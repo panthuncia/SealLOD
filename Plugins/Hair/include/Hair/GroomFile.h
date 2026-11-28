@@ -10,7 +10,8 @@
 namespace br::hair {
 
 // Bump with any change to GroomFileHeader, to the array list, or to a struct in HairGPUTypes.h.
-inline constexpr std::uint32_t kGroomSchemaVersion = 1u;
+// 2: the guides' sag-free rest state (GuideRest). 3: the rod solver's (GuideRodRest).
+inline constexpr std::uint32_t kGroomSchemaVersion = 3u;
 inline constexpr char kGroomFileMagic[8] = { 'B', 'R', 'G', 'R', 'O', 'O', 'M', '\0' };
 
 // The arrays of a BuiltGroom, in file order.
@@ -23,6 +24,8 @@ enum class GroomFileArray : std::uint32_t {
     GuideStrandIndices,
     GuideLevelOffsets,
     Points,
+    GuideRest,
+    GuideRodRest,
     Count
 };
 
@@ -42,7 +45,7 @@ struct GroomFileHeader {
     Float3 boundsMax;
     GroomFileArrayDesc arrays[static_cast<std::uint32_t>(GroomFileArray::Count)];
 };
-static_assert(sizeof(GroomFileHeader) == 176u);
+static_assert(sizeof(GroomFileHeader) == 208u);
 
 bool SaveGroomFile(const std::filesystem::path& path, const BuiltGroom& groom, std::string* error = nullptr);
 

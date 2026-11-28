@@ -40,6 +40,9 @@ struct HairCapacities {
     // HairGuidePoint (80 B): guide state, lent to the instances that are simulated or keep a shape (HairGuideRowStats).
     // An instance that cannot get rows is not simulated: its strands follow their roots rigidly, and it is counted.
     std::uint32_t guidePoints = 2097152u;
+    // HairGuideRest (16 B): the sagfree solver's rest state, one row per guide point of every loaded groom; and the rod
+    // solver's (HairGuideRodRest, 32 B) at the same rows.
+    std::uint32_t guideRest = 1048576u;
     std::uint32_t simGroups = 131072u;     // HairSimGroup (16 B): a frame's simulation thread groups, 64 guides each
     // uint (4 B): the voxels of the frame's density volumes, shared out every frame among the instances a view shows
     // (HairVolumeSettings). When they do not go round, every volume is made coarser.
@@ -57,8 +60,16 @@ struct HairCapacities {
 };
 
 // The simulation controls (hair.sim). Guides are simulated with a fixed timestep; the other strands follow them.
+// The guide solver (hair.sim `solver`).
+enum class HairSolver : std::uint32_t {
+    Current = HAIR_SOLVER_CURRENT, // XPBD: one bend sweep, the anchored shape pull, the exact stretch solve
+    SagFree = HAIR_SOLVER_SAGFREE, // sag-free rest state; bend and stretch in one banded direct solve; no shape pull
+    Rod = HAIR_SOLVER_ROD,         // Kirchhoff rod: material frames, twist, sag-free rest state, collisions in its solve
+};
+
 struct HairSimSettings {
     bool enabled = false; // off: every strand follows its root rigidly
+    HairSolver solver = HairSolver::Rod; // docs/hair.md, "Solver comparison (B4)": current is the cheap tier
     Float3 gravity{ 0.0f, -9.81f, 0.0f }; // m/s^2
     float damping = 3.0f;                 // 1/s: how fast a point's velocity goes to the air's (the wind, or rest)
     float stretchCompliance = 0.0f;       // XPBD, s^2: 0 keeps segments at their rest length
@@ -82,6 +93,12 @@ struct HairSimSettings {
     // > 0: every frame simulates this much time, whatever the frame's own time step. For measuring: the statistical
     // profiler runs frames with a time step of 0, in which the simulation would take no step.
     float frameSeconds = 0.0f;
+    // The per-object buffer a frame binds is whichever published version was ready, so a frame can bind the version of
+    // the frame before again (a repeat: a moving entity stands still) or one two scene updates on (a skip: it covers two
+    // frames' travel). The runtime counts both from the simulated entities' rows (HairSimStatus). With this on, a
+    // repeat simulates no time and a skip two frames' time, so the hair follows the scene's updates and not the
+    // frames: the simulation then gets the same root motion whatever the publication's timing. Off by default.
+    bool followPublication = false;
 
     // Simulation LOD. An instance's simulation level sFrac follows its coverage: the diameter of its groom's bounds on
     // screen over the height of the view. Above 0 its level 0 guides are simulated, a guide of level k >= 1 when
@@ -112,6 +129,21 @@ struct HairSimSettings {
     // (simulated seconds), and then starts from its rigid pose when a view shows it. 0: it keeps them until an instance
     // in view needs rows, there are no free ones and it is the smallest on screen of those out of view.
     float guideKeepSeconds = 0.0f;
+    // The sagfree solver's controls (docs/hair.md, "The sag-free solver"). Its bend constraint's compliance, s^2: the
+    // groomed shape is the equilibrium at any value, but it is only a stable one when bend is stiff enough to hold
+    // strands that rise from the scalp (about 3e-7 and below on the stress grooms).
+    float sagFreeBendCompliance = 1.0e-7f;
+    float sagFreeShapeCompliance = 0.0f; // its anchored shape pull, as shapeCompliance; 0: none
+    float inertiaScale = 1.0f;           // share of the root's acceleration the strands feel; 1 is physical
+    float maxSpeed = 20.0f;              // m/s, a point's speed relative to its root's motion is clamped to; 0: none
+    // The rod solver's controls (docs/hair.md, "The rod solver"). Its bend rows' compliance at 1 cm segments, s^2 (a
+    // finer strand of the same fibre is stiffer per joint: the compliance goes with the segment length to the fourth);
+    // its twist stiffness against its bend stiffness (GJ / EI); and its anchored shape pull, as shapeCompliance, which
+    // keeps strands that rise from the scalp from falling over (the sag-free rest state holds them up, but is only a
+    // stable equilibrium with bend far stiffer than hair's).
+    float rodBendCompliance = 1.0e-6f;
+    float rodTwistRatio = 0.7f;
+    float rodShapeCompliance = 0.005f;
     bool operator==(const HairSimSettings&) const = default;
 };
 
@@ -140,6 +172,11 @@ struct HairSimMetrics {
     float deviationMean = 0.0f;        // mean over guides of each guide's mean distance from its rigid pose, metres
     bool hasColliders = false;
     float colliderDistance = 0.0f;     // smallest signed distance of a point to a collider's surface, metres
+    // The same for the vertices the main view draws (guides and interpolated strands, from a strand's third stored
+    // point on), and how many of them were inside a collider. Interpolated strands are not collided themselves.
+    bool hasStrandClearance = false;
+    float strandColliderDistance = 0.0f;
+    std::uint32_t strandInsideVertices = 0u;
     // The evaluate pass: how far the first vertex of a drawn strand was from its root frame before it was put on it.
     std::uint32_t guideRoots = 0u;     // drawn strands that are simulated guides
     float guideRootError = 0.0f;       // metres
@@ -184,6 +221,10 @@ struct HairSimStatus {
     double droppedSeconds = 0.0;       // frame time not simulated because a frame hit maxStepsPerFrame
     std::uint64_t cappedFrames = 0u;   // frames that did
     std::uint32_t lastFrameSteps = 0u;
+    // Frames whose per-object buffer repeated the frame before's version, or skipped one, for a simulated entity that
+    // was moving (HairSimSettings::followPublication).
+    std::uint64_t publicationRepeats = 0u;
+    std::uint64_t publicationSkips = 0u;
     std::uint32_t guidePoints = 0u;    // rows of guide state lent out
     std::vector<HairSimMetrics> metrics; // the newest readback of each instance that has one
 };
@@ -717,6 +758,8 @@ struct HairFramePlan {
     std::vector<HairInstanceDispatch> instances; // one per instance whose entity the frame draws
     bool select = false;               // run the select pass (false while the LOD is frozen on a valid selection)
     bool simulate = false;             // run the simulate and guide-level passes over the simulated instances' guides
+    bool sagFree = false;              // the simulate pass runs the sagfree solver's entry point (HairSimSettings::solver)
+    bool rod = false;                  // ... the rod solver's
     // Rows of the frame's HairSimGroup list. The simulate pass is one dispatch over the first simulateGroups rows; the
     // guide-level pass one dispatch per guide level over rows [levelGroupFirst[j], levelGroupFirst[j + 1]), which hold
     // level j's guides of every simulated instance.

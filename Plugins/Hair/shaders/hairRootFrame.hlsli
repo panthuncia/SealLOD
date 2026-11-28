@@ -79,6 +79,25 @@ HairRootFrame HairMakeRootFrame(HairRootBinding binding, float4x4 skin, float4x4
     return frame;
 }
 
+// HairSimSettings::followPublication (the simulate and guide-level passes): the solver's previous root frame is the
+// model matrix the frame before bound (the Hair.SimPrevious row the CPU wrote), not the renderer's previous model,
+// which is the scene update's before and is not what the frame before drew when a frame repeated or skipped a version.
+// A row whose [3][3] is 0 keeps the renderer's. (A struct with a row_major member, as PerObjectBuffer has: a bare
+// row_major matrix as the buffer's element is read transposed.)
+struct HairSimPreviousRow
+{
+    row_major float4x4 model;
+};
+
+PerObjectBuffer HairSimPreviousModel(PerObjectBuffer object, HairSimPreviousRow previous)
+{
+    if (previous.model[3][3] != 0.0f)
+    {
+        object.prevModel = previous.model;
+    }
+    return object;
+}
+
 // A root's frame this frame and under the previous frame's matrices (the previous bone palette and model matrix).
 HairRootFramePair HairMakeRootFramePair(HairInstanceGPU instance, HairRootBinding binding, PerObjectBuffer object, uint frameNumber)
 {

@@ -48,6 +48,7 @@
 #define HAIR_CLUSTERS UintRootConstant1             // StructuredBuffer<HairClusterHeader>
 #define HAIR_STRANDS UintRootConstant2              // StructuredBuffer<HairStrandRecord>
 #define HAIR_ROOT_BINDINGS UintRootConstant3        // StructuredBuffer<HairRootBinding>
+#define HAIR_GUIDE_REST UintRootConstant4           // StructuredBuffer<HairGuideRest>: the sagfree solver's rest state
 #define HAIR_POINTS UintRootConstant5               // StructuredBuffer<HairPackedPoint>
 #define HAIR_GUIDE_STRAND_INDICES UintRootConstant6 // StructuredBuffer<uint>
 #define HAIR_GUIDE_POINT_RANGES UintRootConstant7   // StructuredBuffer<HairGuidePointRange>
@@ -58,12 +59,21 @@
 #define HAIR_SIM_GROUP_FIRST UintRootConstant12     // the dispatch's first row of HAIR_SIM_GROUPS
 #define HAIR_GUIDE_BINDINGS UintRootConstant13      // StructuredBuffer<HairGuideBinding>
 #define HAIR_SIM_GROUPS UintRootConstant14          // StructuredBuffer<HairSimGroup>: a thread group's instance and guides
+#define HAIR_SIM_PREVIOUS UintRootConstant15        // StructuredBuffer<HairSimPreviousRow>: HairSimPreviousModel's rows
+#define HAIR_SIM_SCRATCH UintRootConstant16         // RWStructuredBuffer<float4>: two per guide row, the sagfree solver's; five, the rod solver's
+#define HAIR_GUIDE_FRAMES UintRootConstant17        // RWStructuredBuffer<float4>: two per guide row, the rod solver's material frames
+#define HAIR_GUIDE_ROD_REST UintRootConstant18      // StructuredBuffer<HairGuideRodRest>: the rod solver's rest state
 
 // Stretch solves a substep. One leaves about 1e-3 of a segment's length on a calm strand, two 1e-5; the third is for
 // roots and colliders that jump (a frame that repeats or skips the entity's motion).
 #define HAIR_STRETCH_PASSES 3u
 
 #include "HairShaders/hairRootFrame.hlsli"
+#include "HairShaders/hairSagFree.hlsli"
+
+// The sagfree solver's collide-and-stretch passes after its combined solve: one exact stretch solve between two
+// collisions (the combined solve has stretch in it already).
+#define HAIR_SAGFREE_STRETCH_PASSES 1u
 
 typedef HairRootSkinMatrix HairSkinMatrix;
 
@@ -76,6 +86,8 @@ struct HairColliderMotion
     float3 b1;
     float radius;
 };
+
+#include "HairShaders/hairRod.hlsli"
 
 // The air's velocity at a point: the wind, its speed varying along and across its direction and in time.
 float3 HairWind(HairSimFrameGPU sim, float3 position, float time)
@@ -93,19 +105,10 @@ float3 HairWind(HairSimFrameGPU sim, float3 position, float time)
     return sim.wind * (1.0f + sim.gustAmplitude * gust);
 }
 
-// Signed distance from a point to a capsule's surface, with the nearest point of its axis and that point's parameter.
-float HairCapsuleDistance(float3 position, float3 a, float3 b, float radius, out float3 nearest, out float parameter)
-{
-    const float3 axis = b - a;
-    const float axisSquared = dot(axis, axis);
-    parameter = axisSquared > 1.0e-12f ? saturate(dot(position - a, axis) / axisSquared) : 0.0f;
-    nearest = a + axis * parameter;
-    return distance(position, nearest) - radius;
-}
-
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
+// The body of the solvers' entry points. `sagFree` and `rod` are literals in each, so each compiles to its own solver
+// only: one shader holding two spent registers enough to halve the current solver's speed. The rod solver shares the
+// sagfree solver's integration and safeguards.
+void HairSimulate(uint3 groupId, uint groupIndex, bool sagFree, bool rod)
 {
     StructuredBuffer<HairInstanceGPU> instances = ResourceDescriptorHeap[HAIR_INSTANCES];
     StructuredBuffer<HairSimGroup> simGroups = ResourceDescriptorHeap[HAIR_SIM_GROUPS];
@@ -161,7 +164,8 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     const uint restBase = instance.pointBase + strand.pointOffset;
 
     const HairRootBinding rootBinding = rootBindings[instance.strandBase + strandRow];
-    const PerObjectBuffer object = perObject[instance.perObjectIndex];
+    StructuredBuffer<HairSimPreviousRow> simPrevious = ResourceDescriptorHeap[HAIR_SIM_PREVIOUS];
+    const PerObjectBuffer object = HairSimPreviousModel(perObject[instance.perObjectIndex], simPrevious[instanceIndex]);
     const HairRootFramePair rootFrame = HairMakeRootFramePair(instance, rootBinding, object, sim.frameNumber);
     const float scale = HairModelScale(object.model);
     const HairRootFollow follow = HairMakeRootFollow(rootBinding, rootFrame.current, scale);
@@ -320,6 +324,28 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
         motions[colliderIndex] = motion;
     }
 
+    // The rod solver's frames: last frame's become the previous ones; a guide that starts, or is promoted, takes frames
+    // parallel transported along where its points are.
+    RWStructuredBuffer<float4> guideFrames = ResourceDescriptorHeap[HAIR_GUIDE_FRAMES];
+    StructuredBuffer<HairGuideRodRest> rodRests = ResourceDescriptorHeap[HAIR_GUIDE_ROD_REST];
+    const HairQuat rootRotation = HairRodRootRotation(follow);
+    const HairQuat previousRootRotation = HairRodRootRotation(previousFollow);
+    if (rod && pointCount >= 3u)
+    {
+        if (reset || promoted)
+        {
+            HairRodResetFrames(guidePoints, guideFrames, points, cluster, restBase, base, pointCount, rootRotation, follow.basis[2], 0u);
+            HairRodResetFrames(guidePoints, guideFrames, points, cluster, restBase, base, pointCount, previousRootRotation, follow.basis[2], 1u);
+        }
+        else
+        {
+            for (pointIndex = 0u; pointIndex + 1u < pointCount; ++pointIndex)
+            {
+                guideFrames[2u * (base + pointIndex) + 1u] = guideFrames[2u * (base + pointIndex)];
+            }
+        }
+    }
+
     // When time passes there are enough substeps for how far the root goes and how far the guide's fastest point would.
     // Otherwise one substep of no length puts the kinematic points on the root and takes the rest out of the colliders,
     // which have turned with the entity where the points only moved with the root.
@@ -334,6 +360,25 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     const float3 gravityStep = sim.gravity * (substepSeconds * substepSeconds);
     const float stretchCompliance = sim.stretchCompliance / (substepSeconds * substepSeconds);
     const float bendCompliance = sim.bendCompliance / (substepSeconds * substepSeconds);
+    // The sagfree solver's: its rows' compliances over the substep's length squared, how far its rest state moves rest
+    // offsets and lengths (both scale with gravity), drag along the strand at half the rate across it (a thin
+    // cylinder's, by slender-body theory), and the share of the root's motion each substep hands the points directly.
+    const float forceScale = length(sim.gravity) / 9.81f;
+    const float3 sagFreeCompliance = float3(sim.sagFreeBendCompliance, sim.sagFreeBendCompliance, HAIR_SAGFREE_STRETCH_COMPLIANCE) /
+        (substepSeconds * substepSeconds);
+    const float alongDragShare = 1.0f - exp(-0.5f * sim.damping * substepSeconds);
+    const float carried = substepCount != 0u ? (1.0f - saturate(sim.inertiaScale)) / (float)substepCount : 0.0f;
+    StructuredBuffer<HairGuideRest> guideRests = ResourceDescriptorHeap[HAIR_GUIDE_REST];
+    RWStructuredBuffer<float4> simScratch = ResourceDescriptorHeap[HAIR_SIM_SCRATCH];
+    const uint restRow = instance.guideRestBase + range.offset;
+    HairRodParameters rodParameters;
+    rodParameters.bendCompliance = sim.rodBendCompliance;
+    rodParameters.twistRatio = max(sim.rodTwistRatio, 1.0e-3f);
+    rodParameters.inverseStepSquared = 1.0f / (substepSeconds * substepSeconds);
+    rodParameters.forceScale = forceScale;
+    rodParameters.scale = scale;
+    rodParameters.margin = sim.collisionMargin;
+    uint clampedPoints = 0u;
     for (uint substep = 0u; substep < substepCount; ++substep)
     {
         const float frameShare = (float)(substep + 1u) / (float)substepCount;
@@ -348,8 +393,42 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
             guidePoints[base + pointIndex] = state;
         }
 
+        // 2s. The sagfree solver's integration: drag toward the air from the velocity relative to it, across and along the
+        //     strand; gravity; the velocity clamp relative to the root's motion; and inertia scaling, which moves each
+        //     point by a share of its rigid pose's motion over the substep without giving it that velocity.
+        if ((sagFree || rod) && advance)
+        {
+            const float3 rootStep = guidePoints[base].position - guidePoints[base].solverPrevious;
+            float3 parentPosition = guidePoints[base + 1u].position;
+            const float limit = sim.maxSpeed * substepSeconds;
+            for (pointIndex = 2u; pointIndex < pointCount; ++pointIndex)
+            {
+                HairGuidePoint state = guidePoints[base + pointIndex];
+                float3 step = state.solverSeconds > 0.0f
+                    ? (state.position - state.solverPrevious) * (substepSeconds / state.solverSeconds)
+                    : float3(0.0f, 0.0f, 0.0f);
+                const float3 tangent = HairSafeNormalize(state.position - parentPosition, follow.basis[2]);
+                const float3 relative = HairWind(sim, state.position, time) * substepSeconds - step;
+                const float3 relativeAlong = tangent * dot(relative, tangent);
+                step += (relative - relativeAlong) * dragShare + relativeAlong * alongDragShare;
+                const float3 relativeStep = step - rootStep;
+                const float relativeLength = length(relativeStep);
+                if (sim.maxSpeed > 0.0f && relativeLength > limit)
+                {
+                    step = rootStep + relativeStep * (limit / relativeLength);
+                    ++clampedPoints;
+                }
+                const float3 inertia = (state.rigid - state.previousRigid - rootShift) * carried;
+                parentPosition = state.position;
+                state.solverPrevious = state.position + inertia;
+                state.solverSeconds = substepSeconds;
+                state.position += step + gravityStep + inertia;
+                guidePoints[base + pointIndex] = state;
+            }
+        }
+
         // 2. Integrate. A velocity is kept as the distance covered in a substep, of the length the point last took.
-        for (pointIndex = 2u; pointIndex < pointCount && advance; ++pointIndex)
+        for (pointIndex = 2u; pointIndex < pointCount && advance && !sagFree && !rod; ++pointIndex)
         {
             HairGuidePoint state = guidePoints[base + pointIndex];
             float3 step = state.solverSeconds > 0.0f
@@ -362,8 +441,9 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
             guidePoints[base + pointIndex] = state;
         }
 
-        // 3. Shape: toward the rigid pose at this substep, with a compliance that grows from the root to the tip.
-        for (pointIndex = 2u; pointIndex < pointCount && advance; ++pointIndex)
+        // 3. Shape: toward the rigid pose at this substep, with a compliance that grows from the root to the tip. The
+        //    sagfree solver's is optional: with its compliance at 0 it has none.
+        for (pointIndex = 2u; pointIndex < pointCount && advance && (!(sagFree || rod) || sim.shapeCompliance > 0.0f); ++pointIndex)
         {
             const HairGuidePoint state = guidePoints[base + pointIndex];
             const float along = (float)pointIndex / (float)(pointCount - 1u);
@@ -372,12 +452,49 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
             guidePoints[base + pointIndex].position = state.position + (goal - state.position) / (1.0f + compliance);
         }
 
+        // 4s. The sagfree solver's bend and stretch, in one solve.
+        if (sagFree && advance)
+        {
+            HairSagFreeSolve(guidePoints, simScratch, guideRests, points, cluster, restBase, base, restRow, pointCount, follow, previousFollow,
+                sagFreeCompliance, sim.sagFreeBendCompliance * forceScale, HAIR_SAGFREE_STRETCH_COMPLIANCE * forceScale);
+        }
+
+        // 4r. The rod solver: the colliders projected (the points they hold are then in contact, and the solve keeps them
+        //     on the surface), then bend, stretch and twist in one solve.
+        if (rod && advance)
+        {
+            for (pointIndex = 2u; pointIndex < pointCount && colliderCount != 0u; ++pointIndex)
+            {
+                float3 position = guidePoints[base + pointIndex].position;
+                bool moved = false;
+                for (colliderIndex = 0u; colliderIndex < colliderCount; ++colliderIndex)
+                {
+                    const HairColliderMotion motion = motions[colliderIndex];
+                    const float radius = motion.radius + sim.collisionMargin;
+                    float3 nearest;
+                    float parameter;
+                    if (HairCapsuleDistance(position, lerp(motion.a0, motion.a1, frameShare), lerp(motion.b0, motion.b1, frameShare), radius, nearest,
+                        parameter) < 0.0f)
+                    {
+                        position = nearest + HairSafeNormalize(position - nearest, float3(0.0f, 1.0f, 0.0f)) * radius;
+                        moved = true;
+                    }
+                }
+                if (moved)
+                {
+                    guidePoints[base + pointIndex].position = position;
+                }
+            }
+            HairRodSolve(guidePoints, simScratch, guideFrames, rodRests, points, cluster, restBase, base, restRow, pointCount, follow, previousFollow,
+                rodParameters, motions, colliderCount, frameShare);
+        }
+
         // 4. Bend, the parents first. C = x[i] - x[i-1] - offset, where the offset is the rest offset turned with the
         //    parent segment; its gradient is 1 at the point, -(1 + M) at the parent and M at the grandparent, M being
         //    how the offset turns when the parent segment does.
         HairGuidePoint grandparent = guidePoints[base];
         HairGuidePoint parent = guidePoints[base + 1u];
-        for (pointIndex = 2u; pointIndex < pointCount && advance; ++pointIndex)
+        for (pointIndex = 2u; pointIndex < pointCount && advance && !sagFree && !rod; ++pointIndex)
         {
             HairGuidePoint state = guidePoints[base + pointIndex];
             const float3 restDirection = HairSafeNormalize(parent.rigid - grandparent.rigid, follow.basis[2]);
@@ -404,7 +521,7 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
 
         // 5 and 6. Collide and solve stretch, HAIR_STRETCH_PASSES times, then collide once more: the substep ends with
         // no point inside a collider. The last collision applies friction.
-        const uint lastPass = HAIR_STRETCH_PASSES;
+        const uint lastPass = sagFree ? HAIR_SAGFREE_STRETCH_PASSES : HAIR_STRETCH_PASSES;
         for (uint pass = 0u; pass <= lastPass; ++pass)
         {
             for (pointIndex = 2u; pointIndex < pointCount && colliderCount != 0u; ++pointIndex)
@@ -420,12 +537,13 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
                     float3 nearest;
                     float parameter;
                     const float gap = HairCapsuleDistance(state.position, a, b, radius, nearest, parameter);
-                    if (gap >= 0.0f)
+                    // The rod solver's last pass also gives friction to points just above the surface (HAIR_ROD_FRICTION_BAND).
+                    if (gap >= (rod && pass == lastPass && advance ? HAIR_ROD_FRICTION_BAND : 0.0f))
                     {
                         continue;
                     }
                     const float3 normal = HairSafeNormalize(state.position - nearest, float3(0.0f, 1.0f, 0.0f));
-                    state.position = nearest + normal * radius;
+                    state.position = nearest + normal * max(radius, radius + gap);
                     moved = true;
                     if (pass != lastPass || !advance)
                     {
@@ -490,6 +608,13 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
                 multiplierAfter = multiplier;
             }
         }
+
+        // 7r. The rod solver's frames, after the substep's moves.
+        if (rod)
+        {
+            HairRodUpdateFrames(guidePoints, guideFrames, rodRests, points, cluster, restBase, base, restRow, pointCount,
+                HairQuatNlerp(previousRootRotation, rootRotation, frameShare), rodParameters, follow.basis[2]);
+        }
     }
 
     // What a substep of no length moved keeps its velocity.
@@ -553,6 +678,10 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
         InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_STRETCHED_GUIDES], 1u);
     }
     InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_ROOT_SHIFT], asuint(length(rootShift)));
+    if (clampedPoints != 0u)
+    {
+        InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_CLAMPED_POINTS], clampedPoints);
+    }
     if (reset)
     {
         InterlockedAdd(metrics[metricBase + (keepShape ? HAIR_SIM_METRIC_RESUMED_GUIDES : HAIR_SIM_METRIC_RESET_GUIDES)], 1u);
@@ -573,4 +702,27 @@ void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
         InterlockedMax(metrics[metricBase + ((guideState & HAIR_GUIDE_STATE_CHANGED) != 0u
             ? HAIR_SIM_METRIC_TRANSITION_MOTION : HAIR_SIM_METRIC_STEADY_MOTION)], asuint(motion));
     }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
+{
+    HairSimulate(groupId, groupIndex, false, false);
+}
+
+// HAIR_SOLVER_SAGFREE's.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairSimulateSagFreeCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
+{
+    HairSimulate(groupId, groupIndex, true, false);
+}
+
+// HAIR_SOLVER_ROD's.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairSimulateRodCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
+{
+    HairSimulate(groupId, groupIndex, false, true);
 }

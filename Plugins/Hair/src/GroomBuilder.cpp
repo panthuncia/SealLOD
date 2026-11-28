@@ -1,5 +1,8 @@
 #include "Hair/GroomBuilder.h"
 
+#include "Hair/HairRod.h"
+#include "Hair/HairSagFree.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -788,6 +791,29 @@ bool BuildGroom(const GroomSource& source,
         groom.aggregates[clusterIndex] = BuildAggregate(clusterPoints, cluster.strandCount, pointsPerStrand);
     }
 
+    // The sag-free rest state of every guide, from its points as the GPU decodes them, for the build gravity.
+    for (std::uint32_t rank = 0; rank < guideCount; ++rank) {
+        const std::uint32_t strandIndex = groom.guideStrandIndices[rank];
+        const HairStrandRecord& record = groom.strands[strandIndex];
+        const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
+        std::vector<Float3> guidePoints(HairStrandPointCount(cluster.vertexLevel));
+        for (std::size_t i = 0; i < guidePoints.size(); ++i) guidePoints[i] = DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]);
+        const HairRootBinding& binding = groom.rootBindings[strandIndex];
+        SagFreeRest rest;
+        if (!SolveSagFreeRest(guidePoints, Float3{ 0.0f, -kSagFreeBuildGravity, 0.0f }, binding.restNormal, rest)) {
+            rest.bend.assign(guidePoints.size(), {}); // a guide of two points has nothing to hold up
+            rest.tensions.assign(guidePoints.size(), 0.0f);
+        }
+        PackSagFreeRest(rest, groom.guideRest);
+        RodRest rodRest;
+        if (!SolveRodRest(guidePoints, Float3{ 0.0f, -kSagFreeBuildGravity, 0.0f }, binding.restNormal, rodRest)) {
+            rodRest.bend.assign(guidePoints.size(), {});
+            rodRest.tensions.assign(guidePoints.size(), 0.0f);
+            rodRest.twists.assign(guidePoints.size(), 0.0f);
+        }
+        PackRodRest(rodRest, groom.guideRodRest);
+    }
+
     if (info != nullptr) {
         info->sourceStrandIndices = std::move(sourceStrands);
     }
@@ -854,6 +880,12 @@ std::string ValidateBuiltGroom(const BuiltGroom& groom)
         nextStrand += cluster.strandCount;
     }
     if (nextStrand != strandCount) return "clusters do not cover every strand";
+    std::size_t guidePointCount = 0u;
+    for (std::size_t guide = 0; guide < guideCount; ++guide) {
+        guidePointCount += HairStrandPointCount(groom.clusters[groom.strands[groom.guideStrandIndices[guide]].clusterIndex].vertexLevel);
+    }
+    if (groom.guideRest.size() != guidePointCount) return "guide rest rows do not match the guides' points";
+    if (groom.guideRodRest.size() != guidePointCount) return "guide rod rest rows do not match the guides' points";
     return {};
 }
 

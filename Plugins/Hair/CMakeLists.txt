@@ -18,12 +18,18 @@ add_library(HairCore STATIC
     include/Hair/HairLod.h
     include/Hair/HairLodShared.h
     include/Hair/HairMath.h
+    include/Hair/HairRod.h
+    include/Hair/HairRodShared.h
+    include/Hair/HairSagFree.h
+    include/Hair/HairSagFreeShared.h
     include/Hair/ProceduralGroom.h
     src/AlembicGroomReader.cpp
     src/GroomBuilder.cpp
     src/GroomFile.cpp
     src/GroomSource.cpp
     src/HairFileReader.cpp
+    src/HairRod.cpp
+    src/HairSagFree.cpp
     src/ProceduralGroom.cpp)
 add_library(BasicRenderer::HairCore ALIAS HairCore)
 target_compile_features(HairCore PUBLIC cxx_std_20)
@@ -36,6 +42,8 @@ add_executable(HairCoreTests
     tests/GroomBuilderTests.cpp
     tests/HairBsdfTests.cpp
     tests/HairCoreTests.cpp
+    tests/HairRodTests.cpp
+    tests/HairSagFreeTests.cpp
     tests/HairScatterTests.cpp)
 target_link_libraries(HairCoreTests PRIVATE HairCore Alembic::Alembic)
 add_test(NAME HairCoreTests COMMAND HairCoreTests)
@@ -69,6 +77,8 @@ set(HAIR_SHADER_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairRaster.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairRasterCulled.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairResolve.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSagFree.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairRod.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairRootCheck.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairRootFrame.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSelectEvaluate.hlsl"
@@ -84,6 +94,8 @@ set(HAIR_SHADER_SHARED_HEADERS
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairBsdfShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairGPUTypes.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairLodShared.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairRodShared.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairSagFreeShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairRuntimeGPUTypes.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairScatterShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairVolumeShared.h")

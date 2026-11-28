@@ -31,6 +31,8 @@
 #define HAIR_GUIDE_POINTS UintRootConstant13       // StructuredBuffer<HairGuidePoint>, evaluate only
 #define HAIR_GUIDE_POINT_RANGES UintRootConstant14 // StructuredBuffer<HairGuidePointRange>, evaluate only
 #define HAIR_SIM_METRICS UintRootConstant15        // RWStructuredBuffer<uint>, evaluate only
+#define HAIR_COLLIDERS UintRootConstant17          // StructuredBuffer<HairColliderGPU>, evaluate only: the strand clearance metric
+#define HAIR_GUIDE_FRAMES UintRootConstant18       // StructuredBuffer<float4>, evaluate only: the rod solver's material frames
 
 #include "HairShaders/hairGuideSkin.hlsli"
 #include "HairShaders/hairRootFrame.hlsli"
@@ -204,6 +206,7 @@ struct HairSimulatedStrand
     uint pointBase;     // the strand's first HairPackedPoint
     uint segmentCount;  // stored: 2^k
     bool isGuide;       // a guide: its vertices are its own guide state
+    bool rod;           // the guides are the rod solver's: offsets turn with their material frames (HAIR_SIM_FLAG_ROD)
     uint guideBases[3]; // first HairGuidePoint of each guide; for a guide, slot 0 is its own
     uint guideSegmentCounts[3];
     float guideWeights[3]; // 0 for an unused slot
@@ -236,8 +239,16 @@ HairEvaluatedPoint HairEvaluateSimulatedPoint(HairSimulatedStrand strand, uint p
         {
             continue;
         }
-        const HairEvaluatedPoint skinned =
-            HairSkinToGuide(strand.guideBases[guide], strand.guideSegmentCounts[guide], parameter, rigid, previousRigid);
+        HairEvaluatedPoint skinned;
+        if (strand.rod)
+        {
+            skinned = HairSkinToGuideFrames(strand.guideBases[guide], strand.guideSegmentCounts[guide], parameter, rigid, previousRigid,
+                strand.follow, strand.previousFollow);
+        }
+        else
+        {
+            skinned = HairSkinToGuide(strand.guideBases[guide], strand.guideSegmentCounts[guide], parameter, rigid, previousRigid);
+        }
         evaluated.position += weight * skinned.position;
         evaluated.previousPosition += weight * skinned.previousPosition;
         weightSum += weight;
@@ -252,6 +263,62 @@ HairEvaluatedPoint HairEvaluateSimulatedPoint(HairSimulatedStrand strand, uint p
     evaluated.position /= weightSum;
     evaluated.previousPosition /= weightSum;
     return evaluated;
+}
+
+// A collider at this frame's pose, in world space.
+struct HairWorldCapsule
+{
+    float3 a;
+    float3 b;
+    float radius;
+};
+
+// The instance's colliders at this frame's pose: they follow the attach bone when the instance has one, and the entity
+// (as in hairSimulate.hlsl). Returns how many there are.
+uint HairLoadColliders(HairInstanceGPU instance, PerObjectBuffer object, out HairWorldCapsule capsules[HAIR_MAX_COLLIDERS_PER_INSTANCE])
+{
+    float4x4 transform = object.model;
+    if (instance.skinningInstanceSlot != HAIR_INVALID_INDEX && instance.attachBone != HAIR_INVALID_INDEX)
+    {
+        StructuredBuffer<SkinningInstanceGPUInfo> infos =
+            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
+        StructuredBuffer<HairRootSkinMatrix> bones =
+            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)];
+        const SkinningInstanceGPUInfo info = infos[instance.skinningInstanceSlot];
+        if (instance.attachBone < info.boneCount)
+        {
+            transform = mul(bones[info.transformOffsetMatrices + instance.attachBone], object.model);
+        }
+    }
+    StructuredBuffer<HairColliderGPU> colliders = ResourceDescriptorHeap[HAIR_COLLIDERS];
+    const uint count = min(instance.colliderCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
+    const float scale = HairModelScale(object.model);
+    for (uint index = 0u; index < HAIR_MAX_COLLIDERS_PER_INSTANCE; ++index)
+    {
+        HairWorldCapsule capsule = (HairWorldCapsule)0;
+        if (index < count)
+        {
+            const HairColliderGPU collider = colliders[instance.colliderBase + index];
+            capsule.a = mul(float4(collider.a, 1.0f), transform).xyz;
+            capsule.b = mul(float4(collider.b, 1.0f), transform).xyz;
+            capsule.radius = collider.radius * scale;
+        }
+        capsules[index] = capsule;
+    }
+    return count;
+}
+
+// The smallest signed distance from a point to the colliders' surfaces.
+float HairCollidersDistance(float3 position, HairWorldCapsule capsules[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint count)
+{
+    float least = 1.0e6f;
+    for (uint index = 0u; index < count; ++index)
+    {
+        float3 nearest;
+        float parameter;
+        least = min(least, HairCapsuleDistance(position, capsules[index].a, capsules[index].b, capsules[index].radius, nearest, parameter));
+    }
+    return least;
 }
 
 [shader("compute")]
@@ -352,6 +419,7 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
         // A guide-capable strand binds to itself. Every guide of a simulated instance has live state, whether the solver
         // or the guide-level pass wrote it.
         simulated.isGuide = strand.rank < instance.guideCount;
+        simulated.rod = (instance.simFlags & HAIR_SIM_FLAG_ROD) != 0u;
         for (uint guide = 0u; guide < 3u; ++guide)
         {
             const uint guideRank = strand.guideIndices[guide];
@@ -375,6 +443,13 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
         {
             InterlockedAdd(counters[staleGuideCounter], 1u);
         }
+
+        // The strand clearance metric (main view only): drawn vertices against the instance's colliders at this
+        // frame's pose, from the third stored point on (the first two are held on the root, as a guide's are).
+        HairWorldCapsule clearanceColliders[HAIR_MAX_COLLIDERS_PER_INSTANCE];
+        const uint clearanceCount = shadowView ? 0u : HairLoadColliders(instance, object, clearanceColliders);
+        float clearance = 1.0e6f;
+        uint insideVertices = 0u;
 
         for (vertex = 0u; vertex <= segmentCount; ++vertex)
         {
@@ -409,6 +484,13 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
                 widthFraction = lerp(widthFraction, midpointWidth, visible.geomorph);
             }
 
+            if (pointIndex >= 2u && clearanceCount != 0u)
+            {
+                const float vertexClearance = HairCollidersDistance(evaluated.position, clearanceColliders, clearanceCount);
+                clearance = min(clearance, vertexClearance);
+                insideVertices += vertexClearance < 0.0f ? 1u : 0u;
+            }
+
             HairPoolVertex poolVertex;
             poolVertex.position = evaluated.position;
             poolVertex.width = width * widthFraction * follow.scale;
@@ -417,6 +499,16 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
             poolVertices[poolBase + vertex] = poolVertex;
             poolSegmentIds[poolBase + vertex] =
                 vertex < segmentCount ? HairPackSegmentId(visibleIndex, strandIndex, vertex) : HAIR_INVALID_INDEX;
+        }
+        if (clearanceCount != 0u)
+        {
+            const uint metricBase = visible.instanceIndex * HAIR_SIM_METRIC_COUNT;
+            const int units = (int)clamp(clearance / HAIR_SIM_METRIC_DISTANCE_UNIT, -2.0e9f, 2.0e9f);
+            InterlockedMin(metrics[metricBase + HAIR_SIM_METRIC_STRAND_COLLIDER_DISTANCE], (uint)units + HAIR_SIM_METRIC_DISTANCE_BIAS);
+            if (insideVertices != 0u)
+            {
+                InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES], insideVertices);
+            }
         }
         return;
     }

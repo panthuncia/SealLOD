@@ -36,8 +36,11 @@
 #define HAIR_SIM_METRICS UintRootConstant11         // RWStructuredBuffer<uint>
 #define HAIR_SIM_GROUP_FIRST UintRootConstant12     // the dispatch's first row of HAIR_SIM_GROUPS: one guide level's
 #define HAIR_SIM_GROUPS UintRootConstant13          // StructuredBuffer<HairSimGroup>: a thread group's instance and guides
+#define HAIR_SIM_PREVIOUS UintRootConstant15        // StructuredBuffer<HairSimPreviousRow>: HairSimPreviousModel's rows
+#define HAIR_GUIDE_FRAMES UintRootConstant16        // RWStructuredBuffer<float4>: the rod solver's material frames
 
 #define HAIR_GUIDE_POINT_BUFFER RWStructuredBuffer<HairGuidePoint>
+#define HAIR_GUIDE_FRAME_BUFFER RWStructuredBuffer<float4>
 #include "HairShaders/hairGuideSkin.hlsli"
 #include "HairShaders/hairRootFrame.hlsli"
 
@@ -88,7 +91,8 @@ void HairGuideLevelCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
     const HairClusterHeader cluster = clusters[instance.clusterBase + strand.clusterIndex];
     const uint restBase = instance.pointBase + strand.pointOffset;
     const HairRootBinding rootBinding = rootBindings[instance.strandBase + strandRow];
-    const PerObjectBuffer object = perObject[instance.perObjectIndex];
+    StructuredBuffer<HairSimPreviousRow> simPrevious = ResourceDescriptorHeap[HAIR_SIM_PREVIOUS];
+    const PerObjectBuffer object = HairSimPreviousModel(perObject[instance.perObjectIndex], simPrevious[instanceIndex]);
     const HairRootFramePair rootFrame = HairMakeRootFramePair(instance, rootBinding, object, sim.frameNumber);
     const HairRootFollow follow = HairMakeRootFollow(rootBinding, rootFrame.current, HairModelScale(object.model));
     const HairRootFollow previousFollow = HairMakeRootFollow(rootBinding, rootFrame.previous, HairModelScale(object.prevModel));
@@ -219,6 +223,76 @@ void HairGuideLevelCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
             motion = max(motion, HairGuidePointMotion(state, rootMotion));
         }
         guidePoints[base + pointIndex] = state;
+    }
+
+    // The rod solver's guides: one the solver does not own takes, for each segment, its parents' material frames there,
+    // so the strands skinned to it turn with them (twist included).
+    if ((instance.simFlags & HAIR_SIM_FLAG_ROD) != 0u && !simulated && weightSum > 0.0f)
+    {
+        RWStructuredBuffer<float4> frames = ResourceDescriptorHeap[HAIR_GUIDE_FRAMES];
+        for (uint segment = 0u; segment + 1u < pointCount; ++segment)
+        {
+            const float parameter = ((float)segment + 0.5f) / (float)(pointCount - 1u);
+            for (uint slot = 0u; slot < 2u; ++slot)
+            {
+                float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+                for (uint frameParent = 0u; frameParent < 3u; ++frameParent)
+                {
+                    if (parentWeights[frameParent] <= 0.0f)
+                    {
+                        continue;
+                    }
+                    const HairQuat q = HairGuideFrameAt(parentBases[frameParent], parentSegmentCounts[frameParent], parameter, slot);
+                    const float4 f = float4(q.v, q.w);
+                    sum += parentWeights[frameParent] * (dot(sum, f) < 0.0f ? -f : f);
+                }
+                const HairQuat q = HairQuatNormalize(HairQuatMake(sum.xyz, sum.w));
+                frames[2u * (base + segment) + slot] = float4(q.v, q.w);
+            }
+        }
+    }
+    // A rod guide in a blend: its points were pulled toward the evaluated state above, so its frames are pulled by the
+    // same share toward the evaluated guide's (its parents' there, or the root's orientation for a guide of level 0,
+    // whose evaluated state is the rigid pose: the rest frames are the root's), and then carried onto where its
+    // segments now are, as the solver keeps them. Only this frame's: the previous ones are what the frame before drew.
+    if ((instance.simFlags & HAIR_SIM_FLAG_ROD) != 0u && simulated && pull > 0.0f)
+    {
+        RWStructuredBuffer<float4> frames = ResourceDescriptorHeap[HAIR_GUIDE_FRAMES];
+        const HairQuat root = HairQuatFromColumns(mul(mul(follow.restBasis, float3(1.0f, 0.0f, 0.0f)), follow.basis),
+            mul(mul(follow.restBasis, float3(0.0f, 1.0f, 0.0f)), follow.basis), mul(mul(follow.restBasis, float3(0.0f, 0.0f, 1.0f)), follow.basis));
+        float3 restAt = HairDecodePointPosition(cluster, points[restBase]);
+        float3 at = guidePoints[base].position;
+        for (uint segment = 0u; segment + 1u < pointCount; ++segment)
+        {
+            const float3 restNext = HairDecodePointPosition(cluster, points[restBase + segment + 1u]);
+            const float3 next = guidePoints[base + segment + 1u].position;
+            HairQuat target = root;
+            if (weightSum > 0.0f)
+            {
+                const float parameter = ((float)segment + 0.5f) / (float)(pointCount - 1u);
+                float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+                for (uint frameParent = 0u; frameParent < 3u; ++frameParent)
+                {
+                    if (parentWeights[frameParent] <= 0.0f)
+                    {
+                        continue;
+                    }
+                    const HairQuat q = HairGuideFrameAt(parentBases[frameParent], parentSegmentCounts[frameParent], parameter, 0u);
+                    const float4 f = float4(q.v, q.w);
+                    sum += parentWeights[frameParent] * (dot(sum, f) < 0.0f ? -f : f);
+                }
+                target = HairQuatNormalize(HairQuatMake(sum.xyz, sum.w));
+            }
+            const float4 own = frames[2u * (base + segment)];
+            const float4 goal = float4(target.v, target.w);
+            const float4 blended = lerp(own, dot(own, goal) < 0.0f ? -goal : goal, pull);
+            const float3 restDirection = HairSafeNormalize(restNext - restAt, float3(0.0f, -1.0f, 0.0f));
+            HairQuat q = HairQuatNormalize(HairQuatMake(blended.xyz, blended.w));
+            q = HairRodTransportFrame(q, restDirection, HairSafeNormalize(next - at, HairQuatRotate(q, restDirection)));
+            frames[2u * (base + segment)] = float4(q.v, q.w);
+            restAt = restNext;
+            at = next;
+        }
     }
 
     const uint metricBase = instanceIndex * HAIR_SIM_METRIC_COUNT;

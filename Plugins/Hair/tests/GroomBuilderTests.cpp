@@ -479,7 +479,8 @@ namespace {
         return SameBytes(a.clusters, b.clusters) && SameBytes(a.aggregates, b.aggregates) && SameBytes(a.strands, b.strands) &&
                SameBytes(a.rootBindings, b.rootBindings) && SameBytes(a.guideBindings, b.guideBindings) &&
                SameBytes(a.guideStrandIndices, b.guideStrandIndices) && SameBytes(a.guideLevelOffsets, b.guideLevelOffsets) &&
-               SameBytes(a.points, b.points) && a.boundsMin == b.boundsMin && a.boundsMax == b.boundsMax;
+               SameBytes(a.points, b.points) && SameBytes(a.guideRest, b.guideRest) &&
+               SameBytes(a.guideRodRest, b.guideRodRest) && a.boundsMin == b.boundsMin && a.boundsMax == b.boundsMax;
     }
 
     void CheckRoundTrip(const BuiltGroom& groom)
@@ -499,7 +500,8 @@ namespace {
                                   groom.aggregates.size() * sizeof(HairClusterAggregate) + groom.strands.size() * sizeof(HairStrandRecord) +
                                   groom.rootBindings.size() * sizeof(HairRootBinding) + groom.guideBindings.size() * sizeof(HairGuideBinding) +
                                   (groom.guideStrandIndices.size() + groom.guideLevelOffsets.size()) * sizeof(std::uint32_t) +
-                                  groom.points.size() * sizeof(HairPackedPoint));
+                                  groom.points.size() * sizeof(HairPackedPoint) + groom.guideRest.size() * sizeof(HairGuideRest) +
+                                  groom.guideRodRest.size() * sizeof(HairGuideRodRest));
     }
 
     void ExpectRejected(const std::vector<char>& bytes, const char* expectedInError, int line)
@@ -566,8 +568,8 @@ namespace {
             arrayDesc(changed, GroomFileArray::Strands).stride = 40u;
             ExpectRejected(withHeader(changed), "element size in the strand array", __LINE__);
             changed = header;
-            arrayDesc(changed, GroomFileArray::Points).count += 1u;
-            ExpectRejected(withHeader(changed), "point array lies outside", __LINE__);
+            arrayDesc(changed, GroomFileArray::GuideRodRest).count += 1u; // the last array
+            ExpectRejected(withHeader(changed), "guide rod rest array lies outside", __LINE__);
             changed = header;
             arrayDesc(changed, GroomFileArray::Points).count = 0xFFFFFFFFu;
             ExpectRejected(withHeader(changed), "point array lies outside", __LINE__);

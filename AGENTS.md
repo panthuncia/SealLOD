@@ -191,7 +191,15 @@ does not show is not simulated ("View-following measurements"). Per-instance mem
 frames (each pass works out the ones it needs), and guide state is lent to the instances that are simulated or keep a
 shape, out of a fixed buffer, with a rigid fallback when it runs out ("Guide rows", "On-demand memory measurements").
 Its "POC measurements" section has the
-many-groom scenario's numbers: cost against distance and groom count, memory, continuity and curls under reduction.
+many-groom scenario's numbers: cost against distance and groom count, memory, continuity and curls under reduction. Its "Stress baseline"
+section has the simulation's stress cases (`hair_stress.cs`: shake, wind, drop, turn on three grooms), the metrics, the
+baseline of the current solver and the runner that reruns them per solver. The default solver is `rod` (below; "Solver comparison (B4)" compares the three, and `hair.sim {solver: "current"}`
+selects the old one as the cheap tier). `hair.sim {solver: "sagfree"}` selects the
+second solver (a sag-free rest state solved at build time and kept in the `.groom` file, bend and stretch in one banded
+direct solve; "The sag-free solver", "Sag-free solver measurements"), and `rod` is the third (a
+Kirchhoff rod with a quaternion material frame per segment, bend, stretch and twist in one banded solve with the
+colliders inside it, its own sag-free rest state, and render strands that turn with the guides' frames; "The rod
+solver", "Rod solver measurements").
 
 [docs/clod-simplification-validation.md](docs/clod-simplification-validation.md) covers the opt-in validation of CLod
 simplification results against the original surface: checks, retry policy, settings and Bistro measurements. It also covers

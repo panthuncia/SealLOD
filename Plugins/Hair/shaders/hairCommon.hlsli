@@ -35,6 +35,16 @@ float HairModelScale(float4x4 model)
     return length(model[0].xyz);
 }
 
+// Signed distance from a point to a capsule's surface, with the nearest point of its axis and that point's parameter.
+float HairCapsuleDistance(float3 position, float3 a, float3 b, float radius, out float3 nearest, out float parameter)
+{
+    const float3 axis = b - a;
+    const float axisSquared = dot(axis, axis);
+    parameter = axisSquared > 1.0e-12f ? saturate(dot(position - a, axis) / axisSquared) : 0.0f;
+    nearest = a + axis * parameter;
+    return distance(position, nearest) - radius;
+}
+
 // A strand follows its root rigidly: a rest-space point keeps its offset from the root in the root's frame. The rows of
 // a basis are the tangent, the bitangent and the normal.
 struct HairRootFollow

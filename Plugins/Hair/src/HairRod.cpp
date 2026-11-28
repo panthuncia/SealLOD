@@ -1,0 +1,93 @@
+#include "Hair/HairRod.h"
+
+#include "Hair/HairRodShared.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace br::hair {
+
+namespace {
+
+    Float3 RestDirection(std::span<const Float3> x, std::size_t k, Float3 fallback) { return HairSfNormalize(x[k + 1] - x[k], fallback); }
+
+    // Point j's rows at the groomed shape: every frame the identity in groom space, no shifts, rest twist 0.
+    HairRodRows GroomedRows(std::span<const Float3> x, std::size_t j, Float3 fallback)
+    {
+        const HairQuat identity = HairQuatIdentity();
+        return HairMakeRodRows(x[j], x[j - 1], x[j - 2], identity, RestDirection(x, j - 2, fallback), identity, RestDirection(x, j - 1, fallback),
+            x[j] - x[j - 1], Float3{}, 0.0f, 0.0f, fallback);
+    }
+
+    Float3 BendVector(const HairRodRows& rows, Float4 lambda) { return rows.own.r0 * lambda.x + rows.own.r1 * lambda.y; }
+
+} // namespace
+
+bool SolveRodRest(std::span<const Float3> points, Float3 gravity, Float3 fallback, RodRest& rest)
+{
+    const std::size_t n = points.size();
+    rest = {};
+    if (n < 3u) return false;
+    rest.bend.assign(n, {});
+    rest.tensions.assign(n, 0.0f);
+    rest.twists.assign(n, 0.0f);
+    std::vector<HairRodRows> rows(n);
+    std::vector<Float4> lambda(n);
+    for (std::size_t j = 2; j < n; ++j) rows[j] = GroomedRows(points, j, fallback);
+    for (std::size_t j = n; j-- > 2;) {
+        // Joint j-1's twist: frame j-1 balances it against joint j's and point j+1's bend torque.
+        float twist = j + 1 < n ? lambda[j + 1].w * Length(points[j + 1] - points[j]) : 0.0f;
+        if (j + 1 < n) twist -= HairRodTwistTorque(rows[j + 1].direction, rows[j + 1].goal, BendVector(rows[j + 1], lambda[j + 1]));
+        rest.twists[j] = twist;
+        const float scaled = twist / std::max(Length(points[j] - points[j - 1]), 1.0e-12f); // the row is multiplied by the length
+        Float3 rhs = Float3{} - gravity - rows[j].own.r3 * scaled;
+        if (j + 1 < n) rhs = rhs - HairGrad4Apply(rows[j + 1].parent, lambda[j + 1]);
+        if (j + 2 < n) rhs = rhs - HairGrad4Apply(rows[j + 2].grand, lambda[j + 2]);
+        lambda[j] = Float4{ Dot(rows[j].own.r0, rhs), Dot(rows[j].own.r1, rhs), Dot(rows[j].own.r2, rhs), scaled };
+        rest.bend[j] = BendVector(rows[j], lambda[j]);
+        rest.tensions[j] = -lambda[j].z;
+    }
+    return true;
+}
+
+RodRestResidual RodRestResidualAt(std::span<const Float3> points, Float3 gravity, Float3 fallback, const RodRest& rest)
+{
+    const std::size_t n = points.size();
+    RodRestResidual residual;
+    if (n < 3u) return residual;
+    std::vector<Float3> force(n, gravity);
+    std::vector<float> torque(n, 0.0f); // by frame
+    for (std::size_t j = 2; j < n; ++j) {
+        const HairRodRows rows = GroomedRows(points, j, fallback);
+        const float length = std::max(Length(points[j] - points[j - 1]), 1.0e-12f);
+        const Float4 lambda{ Dot(rows.own.r0, rest.bend[j]), Dot(rows.own.r1, rest.bend[j]), -rest.tensions[j], rest.twists[j] / length };
+        force[j] = force[j] + HairGrad4Apply(rows.own, lambda);
+        if (j - 1 >= 2) force[j - 1] = force[j - 1] + HairGrad4Apply(rows.parent, lambda);
+        if (j - 2 >= 2) force[j - 2] = force[j - 2] + HairGrad4Apply(rows.grand, lambda);
+        // Frame j-2 carries this point's goal; joint j-1 turns frame j-1 one way and frame j-2 the other.
+        torque[j - 2] += HairRodTwistTorque(rows.direction, rows.goal, BendVector(rows, lambda));
+        torque[j - 1] += rest.twists[j];
+        torque[j - 2] -= rest.twists[j];
+    }
+    for (std::size_t j = 2; j < n; ++j) residual.force = std::max(residual.force, Length(force[j]));
+    for (std::size_t k = 1; k + 1 < n; ++k) residual.torque = std::max(residual.torque, std::abs(torque[k]));
+    return residual;
+}
+
+void PackRodRest(const RodRest& rest, std::vector<HairGuideRodRest>& rows)
+{
+    for (std::size_t j = 0; j < rest.bend.size(); ++j) rows.push_back({ rest.bend[j], rest.tensions[j], rest.twists[j], 0.0f, 0.0f, 0.0f });
+}
+
+RodRest UnpackRodRest(std::span<const HairGuideRodRest> rows)
+{
+    RodRest rest;
+    for (const HairGuideRodRest& row : rows) {
+        rest.bend.push_back(row.bend);
+        rest.tensions.push_back(row.tension);
+        rest.twists.push_back(row.twist);
+    }
+    return rest;
+}
+
+} // namespace br::hair

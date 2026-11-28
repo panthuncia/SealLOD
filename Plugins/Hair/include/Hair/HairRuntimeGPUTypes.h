@@ -64,7 +64,7 @@ struct HairInstanceGPU {
     // [-1, 1) and fixed for the strand.
     float melaninVariation;
     float roughnessVariation;
-    uint pad0;
+    uint guideRestBase; // HairGuideRest: the asset's rows, at its HairGuidePointRange offsets (the sagfree solver's)
     float3 sigmaA;
     float betaM;
     float betaN;
@@ -84,6 +84,9 @@ struct HairInstanceGPU {
 // without HAIR_SIM_FLAG_ENABLED. None of its strands should be drawn: the evaluate pass counts those that are
 // (HAIR_COUNTER_UNSEEN_STRANDS_DRAWN).
 #define HAIR_SIM_FLAG_UNSEEN 8u
+// The guides are the rod solver's: their rows have material frames (Hair.GuideFrames), and the evaluate pass turns a
+// strand's offsets with them, twist included.
+#define HAIR_SIM_FLAG_ROD 16u
 
 // A strand root's frame in world space. Nothing stores these from frame to frame: every pass that needs a root's frame
 // works it out (hairRootFrame.hlsli).
@@ -201,9 +204,20 @@ struct HairSimFrameGPU {
     float promoteSeconds;    // simulation LOD: how long a promoted guide's blend from its evaluated state takes
     float demoteSeconds;     // and a demoted guide's blend back onto it
     uint frameNumber;        // HairFrameGPU's: the frame the root frames of this frame's guides were written in
-    uint pad1;
-    uint pad2;
+    uint solver;             // HAIR_SOLVER_*
+    // The sagfree solver's (hairSagFree.hlsli). shapeCompliance above is the solver's own: off (0) by default for it.
+    float sagFreeBendCompliance; // XPBD, s^2: of each point's bend constraint
+    float inertiaScale;          // share of the root's acceleration the strand feels: 1 is physical, 0 moves with the root
+    float maxSpeed;              // m/s: a point's speed relative to its root's motion is clamped to this; 0: no clamp
+    // The rod solver's (hairRod.hlsli); it shares the sagfree solver's inertiaScale and maxSpeed.
+    float rodBendCompliance;     // XPBD, s^2: of a bend row at segments of HAIR_ROD_REFERENCE_LENGTH (it goes with l^4)
+    float rodTwistRatio;         // GJ / EI: twist stiffness against bend stiffness
 };
+
+// HairSimFrameGPU::solver.
+#define HAIR_SOLVER_CURRENT 0u // XPBD: one bend sweep, the anchored shape pull, the exact stretch solve (hairSimulate.hlsl)
+#define HAIR_SOLVER_SAGFREE 1u // sag-free rest state, bend and stretch in one banded direct solve (hairSagFree.hlsli)
+#define HAIR_SOLVER_ROD 2u     // Kirchhoff rod with material frames and twist, sag-free, collisions in the solve (hairRod.hlsli)
 
 // The one row of the frame-state buffer, uploaded every frame that has an active instance.
 struct HairFrameGPU {
@@ -607,8 +621,12 @@ struct HairPoolVertex {
 #define HAIR_SIM_METRIC_EVALUATED_GUIDES 20u  // guides not simulated: evaluated from their parents (level 0: on the rigid pose)
 #define HAIR_SIM_METRIC_RESUMED_GUIDES 21u    // guides that started this frame from the shape their rows held (HAIR_SIM_FLAG_KEEP_SHAPE)
 #define HAIR_SIM_METRIC_STALE_GUIDES 22u      // guides that went on from rows not written for this instance in the frame before (HAIR_GUIDE_STAMP); 0 unless the lending and the passes disagree
+#define HAIR_SIM_METRIC_STRAND_COLLIDER_DISTANCE 23u // evaluate pass, main view: smallest signed distance of a drawn vertex (from a strand's
+                                                     // third stored point on) to a collider's surface, encoded as HAIR_SIM_METRIC_COLLIDER_DISTANCE
 #define HAIR_SIM_METRIC_LEVEL_GUIDES 24u      // HAIR_MAX_GUIDE_LEVELS rows: guides simulated this frame, by level
-#define HAIR_SIM_METRIC_COUNT 32u
+#define HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES 32u // evaluate pass, main view: those drawn vertices inside a collider
+#define HAIR_SIM_METRIC_CLAMPED_POINTS 33u    // sagfree solver: point substeps whose speed the velocity clamp cut
+#define HAIR_SIM_METRIC_COUNT 40u
 #define HAIR_SIM_METRIC_STRETCH_LIMIT 0.02f
 #define HAIR_SIM_METRIC_STRETCH_UNIT 1.0e-7f // a guide's mean stretch error is counted in these, capped at HAIR_SIM_METRIC_SUM_CAP
 #define HAIR_SIM_METRIC_SPEED_UNIT 1.0e-5f   // metres per second
@@ -636,8 +654,9 @@ static_assert(sizeof(HairGuidePoint) == 80u);
 static_assert(sizeof(HairGuidePointRange) == 8u); // a plain two-uint stream, like HairPackedPoint
 static_assert(sizeof(HairColliderGPU) == 32u);
 static_assert(sizeof(HairSimGroup) == 16u);
-static_assert(sizeof(HairSimFrameGPU) == 96u);
-static_assert(HAIR_SIM_METRIC_LEVEL_GUIDES + HAIR_MAX_GUIDE_LEVELS == HAIR_SIM_METRIC_COUNT);
+static_assert(sizeof(HairSimFrameGPU) == 112u);
+static_assert(HAIR_SIM_METRIC_LEVEL_GUIDES + HAIR_MAX_GUIDE_LEVELS == HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES);
+static_assert(HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES < HAIR_SIM_METRIC_COUNT);
 static_assert(sizeof(HairRootFrame) == 48u);
 static_assert(sizeof(HairRootFramePair) == 96u);
 static_assert(sizeof(HairRootCheckSample) == 8u);

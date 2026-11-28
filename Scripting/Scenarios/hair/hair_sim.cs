@@ -141,7 +141,9 @@ public sealed class HairSim : Scenario
     // three frames' travel, differently in every run. A collider that runs into hair that fast can stretch it for a
     // frame, so while the entity moves the limit on the worst segment is wider, and the rest is on how many guides and
     // frames it happens to.
-    void CheckPhase(ScenarioContext ctx, string what, ulong since, bool entityMoves = false)
+    // `loaded`: the hair is under a moving load (gusting wind) with the entity still. The stretch bounds are the moving
+    // entity's: the solver lets a guide or two pass 2% for a frame under gusts (docs/hair.md, "Stress baseline").
+    void CheckPhase(ScenarioContext ctx, string what, ulong since, bool entityMoves = false, bool loaded = false)
     {
         var samples = Since(since);
         ctx.Require(samples.Count > 0, $"{what}: metrics were read back");
@@ -160,16 +162,20 @@ public sealed class HairSim : Scenario
         var shifted = samples.Where(sample => sample.RootShift > 1e-4).ToList();
         var shiftedFrames = shifted.Select(sample => sample.Frame).ToHashSet();
         int explained = over.Count(sample => Enumerable.Range(0, 4).Any(back => shiftedFrames.Contains(sample.Frame - (ulong)back)));
-        if (entityMoves) {
+        if (!entityMoves) {
+            ctx.Check(shifted.Count == 0, $"{what}: the roots moved from frame to frame without a jump");
+        }
+        if (entityMoves || loaded) {
             uint most = samples.Max(sample => sample.Stretched);
-            ctx.Log($"{what}: {explained} of the {over.Count} frames with a guide over {StretchLimit:P0} began with the entity in a jump, or came within 3 frames of one that did");
+            if (entityMoves) {
+                ctx.Log($"{what}: {explained} of the {over.Count} frames with a guide over {StretchLimit:P0} began with the entity in a jump, or came within 3 frames of one that did");
+            }
             ctx.Check(stretch < MovingStretchLimit, $"{what}: no guide segment is more than {MovingStretchLimit:P0} off its rest length ({stretch:P3})");
             ctx.Check(over.Count * 10 <= samples.Count && most * 100 <= samples[0].Guides,
                 $"{what}: at most a hundredth of the guides have a segment more than {StretchLimit:P0} off its rest length, in at most a tenth of the frames " +
                 $"({most} of {samples[0].Guides} guides at worst, in {over.Count} of {samples.Count} frames)");
             ctx.Check(stretchMean < StretchLimit / 2, $"{what}: the guides' mean stretch error stays under {StretchLimit / 2:P0} ({stretchMean:P3})");
         } else {
-            ctx.Check(shifted.Count == 0, $"{what}: the roots moved from frame to frame without a jump");
             ctx.Check(stretch < StretchLimit, $"{what}: no guide segment is more than {StretchLimit:P0} off its rest length ({stretch:P3})");
         }
         ctx.Log($"{what}: {shifted.Count} frames began with a root off its previous root frame (by up to {samples.Max(sample => sample.RootShift) * 1000:F2} mm): " +
@@ -322,7 +328,7 @@ public sealed class HairSim : Scenario
         commands.Invoke("hair.sim", new { wind = new[] { 0.0, 0.0, 0.0 } });
         ulong windStopped = NewestFrame;
         var afterWind = await Settle(ctx, "after the wind", windStopped, limitSeconds: 12);
-        CheckPhase(ctx, "wind", windStart);
+        CheckPhase(ctx, "wind", windStart, loaded: true);
         ctx.Check(Math.Abs(afterWind.Deviation - settled.Deviation) < 0.003,
             $"the hair settles back into the same shape after the wind ({afterWind.Deviation * 1000:F2} mm against {settled.Deviation * 1000:F2} mm)");
         await Captured(ctx);

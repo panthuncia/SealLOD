@@ -381,10 +381,15 @@ Json DescribeSim(const HairSimStatus& status)
         };
         // Absent without colliders.
         if (instance.hasColliders) row["collider_distance"] = instance.colliderDistance;
+        if (instance.hasStrandClearance) {
+            row["strand_collider_distance"] = instance.strandColliderDistance;
+            row["strand_inside_vertices"] = instance.strandInsideVertices;
+        }
         metrics.push_back(std::move(row));
     }
     return {
         { "enabled", settings.enabled },
+        { "solver", settings.solver == HairSolver::SagFree ? "sagfree" : settings.solver == HairSolver::Rod ? "rod" : "current" },
         { "gravity", Float3Json(settings.gravity) },
         { "damping", settings.damping },
         { "stretch_compliance", settings.stretchCompliance },
@@ -400,6 +405,7 @@ Json DescribeSim(const HairSimStatus& status)
         { "collision_margin", settings.collisionMargin },
         { "teleport_distance", settings.teleportDistance },
         { "frame_seconds", settings.frameSeconds },
+        { "follow_publication", settings.followPublication },
         { "lod_full_coverage", settings.lodFullCoverage },
         { "lod_level0_coverage", settings.lodLevel0Coverage },
         { "lod_off_coverage", settings.lodOffCoverage },
@@ -412,10 +418,19 @@ Json DescribeSim(const HairSimStatus& status)
         { "lod_settle_seconds", settings.lodSettleSeconds },
         { "guide_point_budget", settings.guidePointBudget },
         { "guide_keep_seconds", settings.guideKeepSeconds },
+        { "sagfree_bend_compliance", settings.sagFreeBendCompliance },
+        { "sagfree_shape_compliance", settings.sagFreeShapeCompliance },
+        { "rod_bend_compliance", settings.rodBendCompliance },
+        { "rod_twist_ratio", settings.rodTwistRatio },
+        { "rod_shape_compliance", settings.rodShapeCompliance },
+        { "inertia_scale", settings.inertiaScale },
+        { "max_speed", settings.maxSpeed },
         { "steps", status.steps },
         { "simulated_seconds", status.simulatedSeconds },
         { "dropped_seconds", status.droppedSeconds },
         { "capped_frames", status.cappedFrames },
+        { "publication_repeats", status.publicationRepeats },
+        { "publication_skips", status.publicationSkips },
         { "last_frame_steps", status.lastFrameSteps },
         { "guide_points", status.guidePoints },
         { "metrics", std::move(metrics) },
@@ -789,6 +804,13 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         const Json& args = request.args;
         HairSimSettings sim = runtime->SimSettings();
         sim.enabled = args.value("enabled", sim.enabled);
+        if (args.contains("solver")) {
+            const std::string solver = args.value("solver", std::string());
+            if (solver == "current") sim.solver = HairSolver::Current;
+            else if (solver == "sagfree") sim.solver = HairSolver::SagFree;
+            else if (solver == "rod") sim.solver = HairSolver::Rod;
+            else throw std::invalid_argument("hair.sim: unknown solver '" + solver + "': expected current, sagfree or rod");
+        }
         sim.gravity = ReadFloat3(args, "gravity", sim.gravity);
         sim.damping = args.value("damping", sim.damping);
         sim.stretchCompliance = args.value("stretch_compliance", sim.stretchCompliance);
@@ -804,6 +826,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.collisionMargin = args.value("collision_margin", sim.collisionMargin);
         sim.teleportDistance = args.value("teleport_distance", sim.teleportDistance);
         sim.frameSeconds = args.value("frame_seconds", sim.frameSeconds);
+        sim.followPublication = args.value("follow_publication", sim.followPublication);
         sim.lodFullCoverage = args.value("lod_full_coverage", sim.lodFullCoverage);
         sim.lodLevel0Coverage = args.value("lod_level0_coverage", sim.lodLevel0Coverage);
         sim.lodOffCoverage = args.value("lod_off_coverage", sim.lodOffCoverage);
@@ -816,6 +839,13 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.lodSettleSeconds = args.value("lod_settle_seconds", sim.lodSettleSeconds);
         sim.guidePointBudget = args.value("guide_point_budget", sim.guidePointBudget);
         sim.guideKeepSeconds = args.value("guide_keep_seconds", sim.guideKeepSeconds);
+        sim.sagFreeBendCompliance = args.value("sagfree_bend_compliance", sim.sagFreeBendCompliance);
+        sim.sagFreeShapeCompliance = args.value("sagfree_shape_compliance", sim.sagFreeShapeCompliance);
+        sim.rodBendCompliance = args.value("rod_bend_compliance", sim.rodBendCompliance);
+        sim.rodTwistRatio = args.value("rod_twist_ratio", sim.rodTwistRatio);
+        sim.rodShapeCompliance = args.value("rod_shape_compliance", sim.rodShapeCompliance);
+        sim.inertiaScale = args.value("inertia_scale", sim.inertiaScale);
+        sim.maxSpeed = args.value("max_speed", sim.maxSpeed);
         runtime->SetSimSettings(sim);
         if (args.value("reset", false)) runtime->ResetSimulation();
         return DescribeSim(runtime->SimStatus());

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,8 @@ int RunGroomBuilderTests(); // GroomBuilderTests.cpp; returns its failed check c
 int RunAlembicGroomTests(); // AlembicGroomTests.cpp; likewise
 int RunHairBsdfTests();     // HairBsdfTests.cpp; likewise
 int RunHairScatterTests();  // HairScatterTests.cpp; likewise
+int RunHairSagFreeTests();  // HairSagFreeTests.cpp; likewise
+int RunHairRodTests();      // HairRodTests.cpp; likewise
 
 namespace {
 
@@ -193,6 +196,35 @@ namespace {
             CHECK(droopedTipHeight < straightTipHeight - 0.2 * drooped.StrandCount()); // tips are 20 cm lower on average
             // All but a strand or two that came to rest on top of the sphere.
             if (style == ProceduralHairStyle::Straight) CHECK(hanging * 100u >= drooped.StrandCount() * 99u);
+        }
+
+        // A drooping curl's frame turns with the strand, so no segment of it collapses: each is at least a fifth of its
+        // strand's mean. (With the frame left at the root, a tight curl on long hanging hair, as hair_stress.cs's, had
+        // segments a hundredth of the others where the curl's plane came to hold the strand's direction.)
+        {
+            ProceduralGroomSettings curls;
+            curls.strandCount = 300u;
+            curls.pointsPerStrand = 65u;
+            curls.style = ProceduralHairStyle::Curly;
+            curls.capRadius = 0.5f;
+            curls.strandLength = 1.4f;
+            curls.waveAmplitude = 0.028f;
+            curls.waveCount = 8.0f;
+            curls.droop = 6.0f;
+            const GroomSource curled = GenerateGroomOnSphereCap(curls);
+            bool even = true;
+            for (std::uint32_t strand = 0; strand < curled.StrandCount(); ++strand) {
+                const std::uint32_t begin = curled.StrandPointOffset(strand);
+                const std::uint32_t count = curled.StrandPointCount(strand);
+                float length = 0.0f, shortest = 1.0e9f;
+                for (std::uint32_t i = 1; i < count; ++i) {
+                    const float segment = Length(curled.positions[begin + i] - curled.positions[begin + i - 1u]);
+                    length += segment;
+                    shortest = std::min(shortest, segment);
+                }
+                even = even && shortest >= 0.2f * length / static_cast<float>(count - 1u);
+            }
+            CHECK(even);
         }
 
         // On triangles a drooping strand stays on the outer side of its face: here a floor facing +y, pulled down.
@@ -515,6 +547,12 @@ namespace {
 
 int main()
 {
+    if (std::getenv("HAIR_ROD_ONLY") != nullptr) {
+        // The rod solver's tests and reproductions alone (HairRodTests.cpp), for working on the solver.
+        const int failures = RunHairRodTests();
+        std::cout << (failures == 0 ? "rod tests passed\n" : "rod tests failed\n");
+        return failures == 0 ? 0 : 1;
+    }
     TestSphereCapGenerator();
     TestGeneratorDeterminism();
     TestTriangleGenerator();
@@ -525,6 +563,8 @@ int main()
     g_failures += RunAlembicGroomTests();
     g_failures += RunHairBsdfTests();
     g_failures += RunHairScatterTests();
+    g_failures += RunHairSagFreeTests();
+    g_failures += RunHairRodTests();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

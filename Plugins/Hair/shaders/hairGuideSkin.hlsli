@@ -11,6 +11,14 @@
 #define HAIR_GUIDE_POINT_BUFFER StructuredBuffer<HairGuidePoint>
 #endif
 
+// The rod solver's guides also have material frames (Hair.GuideFrames, hairRod.hlsli): a shader that skins to them
+// defines HAIR_GUIDE_FRAMES (the descriptor index), and HAIR_GUIDE_FRAME_BUFFER when it writes them.
+#ifndef HAIR_GUIDE_FRAME_BUFFER
+#define HAIR_GUIDE_FRAME_BUFFER StructuredBuffer<float4>
+#endif
+
+#include "Hair/HairRodShared.h"
+
 // A strand vertex this frame and in the previous one.
 struct HairEvaluatedPoint
 {
@@ -87,5 +95,53 @@ HairEvaluatedPoint HairSkinToGuideChord(uint guideBase, uint guideSegmentCount, 
         HairRotateBetween(previousRigidChord, previousChord, previousRigid - previousGuideRigid);
     return skinned;
 }
+
+#ifdef HAIR_GUIDE_FRAMES
+// A rod guide's material frame at a curve parameter (groom rest space -> world), this frame's (slot 0) or the previous
+// one's (slot 1): the frames are per segment, a point takes the mean of its two segments', and between points they are
+// interpolated.
+HairQuat HairGuideFrameAt(uint guideBase, uint guideSegmentCount, float parameter, uint slot)
+{
+    HAIR_GUIDE_FRAME_BUFFER frames = ResourceDescriptorHeap[HAIR_GUIDE_FRAMES];
+    const float along = parameter * (float)guideSegmentCount;
+    const uint segment = min((uint)along, guideSegmentCount - 1u);
+    const float share = along - (float)segment;
+    const float4 before = frames[2u * (guideBase + max(segment, 1u) - 1u) + slot];
+    const float4 at = frames[2u * (guideBase + segment) + slot];
+    const float4 after = frames[2u * (guideBase + min(segment + 1u, guideSegmentCount - 1u)) + slot];
+    const HairQuat start = HairQuatNlerp(HairQuatMake(before.xyz, before.w), HairQuatMake(at.xyz, at.w), 0.5f);
+    const HairQuat end = HairQuatNlerp(HairQuatMake(at.xyz, at.w), HairQuatMake(after.xyz, after.w), 0.5f);
+    return HairQuatNlerp(start, end, share);
+}
+
+// A world-space vector in the groom's rest orientation, under a root's frame (HairFollowRoot's rotation, inverted).
+float3 HairFollowToRest(HairRootFollow follow, float3 v)
+{
+    return mul(mul(follow.basis, v), follow.restBasis);
+}
+
+// HairSkinToGuide for a rod guide: the point's rigid offset from the guide, in the groom's rest orientation, turned by
+// the guide's material frame there, which carries the guide's twist as well as its bend (the smallest rotation of the
+// tangent carries no twist, so curls of render strands did not turn with a guide that twisted). The offset is taken
+// back to rest orientation through the strand's own root frame.
+HairEvaluatedPoint HairSkinToGuideFrames(uint guideBase, uint guideSegmentCount, float parameter, float3 rigid, float3 previousRigid,
+    HairRootFollow follow, HairRootFollow previousFollow)
+{
+    HAIR_GUIDE_POINT_BUFFER guidePoints = ResourceDescriptorHeap[HAIR_GUIDE_POINTS];
+    const float along = parameter * (float)guideSegmentCount;
+    const uint segment = min((uint)along, guideSegmentCount - 1u);
+    const float share = along - (float)segment;
+    const HairGuidePoint start = guidePoints[guideBase + segment];
+    const HairGuidePoint end = guidePoints[guideBase + segment + 1u];
+
+    HairEvaluatedPoint skinned;
+    skinned.position = lerp(start.position, end.position, share) + HairQuatRotate(HairGuideFrameAt(guideBase, guideSegmentCount, parameter, 0u),
+        HairFollowToRest(follow, rigid - lerp(start.rigid, end.rigid, share)));
+    skinned.previousPosition = lerp(start.previousPosition, end.previousPosition, share) +
+        HairQuatRotate(HairGuideFrameAt(guideBase, guideSegmentCount, parameter, 1u),
+            HairFollowToRest(previousFollow, previousRigid - lerp(start.previousRigid, end.previousRigid, share)));
+    return skinned;
+}
+#endif
 
 #endif // HAIR_GUIDE_SKIN_HLSLI

@@ -57,8 +57,11 @@ namespace {
         // Tangent frame turned by a random angle around the normal, so neighbouring waves are not aligned.
         Float3 tangent, bitangent;
         BuildTangentFrame(normal, tangent, bitangent);
-        const Float3 side = tangent * std::cos(frameAngle) + bitangent * std::sin(frameAngle);
-        const Float3 up = Cross(normal, side);
+        // The waves' frame. A drooping strand carries it along as it turns (below): kept fixed at the root, the curl's
+        // plane comes to hold the strand's direction where it hangs, and the curl collapses into cusps with segments a
+        // hundredth of the others' length.
+        Float3 side = tangent * std::cos(frameAngle) + bitangent * std::sin(frameAngle);
+        Float3 up = Cross(normal, side);
 
         // Droop: the growth direction is pulled toward droopDirection step by step, and the strand lies a little above
         // the obstacle where it would otherwise enter it. A strand growing straight against the pull is started slightly
@@ -88,6 +91,8 @@ namespace {
                     const float step = 1.0f / static_cast<float>(pointCount - 1u);
                     direction = Normalize(direction + down * (settings.droop * step));
                     center = keepOutside(center + direction * (length * step), clearance);
+                    side = Normalize(side - direction * Dot(side, direction));
+                    up = Cross(direction, side);
                 }
                 position = center;
             }

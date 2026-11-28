@@ -1,0 +1,545 @@
+#ifndef BR_HAIR_ROD_SHARED_H
+#define BR_HAIR_ROD_SHARED_H
+
+// The `rod` solver's material frames and the parts of its solve that are not the sagfree solver's, written once for C++
+// and HLSL like HairSagFreeShared.h (whose spellings and block arithmetic it uses): hairRod.hlsli and HairCoreTests' CPU
+// version run this same text.
+//
+// A guide is a Kirchhoff rod: an inextensible, unshearable Cosserat rod. Each segment k (points k and k+1) carries a
+// material frame, kept as the unit quaternion Q_k that turns the groom's rest space into it: Q_k applied to the rest
+// direction of segment k is the segment's direction (the frame is adapted), and the rest frames are the Bishop frames of
+// the groomed strand (parallel transported from the root, so they have no twist). Between neighbouring frames the
+// Darboux vector splits into bend (where segment k+1 points in frame k) and twist (frame k+1's turn about its tangent
+// against frame k parallel transported to it): Bergou et al. 2008, sections 4 and 5; Kugelstadt and Schoemer 2016,
+// section 5, for the Darboux vector of two quaternion frames.
+//
+// - Bend: point i >= 2 belongs at x_{i-1} + Q_{i-2} (rest offset of point i from its parent, plus the sag-free shift):
+//   its parent segment's frame carries the rest offset, so the bend is measured against the neighbouring frame and not
+//   against the root's (the sagfree solver's goal, which stopped being a good linearization once a curl was pulled
+//   far from its rest shape). The rows are HairSagFreeShared.h's, linearized about the frame's direction at the
+//   substep's start.
+// - Twist of joint k (frame k against frame k-1 transported across the joint) is a fourth row of point k+1 in the same
+//   banded solve: with the frames carried by time-parallel transport while the points move, the twist still changes
+//   with the points through the discrete holonomy (Bergou et al. 2008, section 6), and that row is how the twist energy
+//   pushes on them (left out, any finite twist stiffness fed the strands energy).
+// - The frames' turns about their segments have no inertia: the twist is quasistatic (Bergou et al. 2008, section 5:
+//   twist waves are much faster than bending waves). After a substep the frames are carried to where their segments
+//   went and turned by one Newton step of the energy over the turns, the points held: a tridiagonal system along the
+//   strand (HairRodTwistLoad, HairRodTwistAngle).
+
+#include "Hair/HairSagFreeShared.h"
+
+#ifdef __cplusplus
+namespace br::hair {
+struct Float4 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 0.0f;
+};
+inline Float4 operator+(Float4 a, Float4 b) { return { a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w }; }
+inline Float4 operator-(Float4 a, Float4 b) { return { a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w }; }
+inline Float4 operator*(Float4 a, float s) { return { a.x * s, a.y * s, a.z * s, a.w * s }; }
+inline float Dot(Float4 a, Float4 b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+using float4 = Float4;
+#define HAIR_ROD_FLOAT4(x, y, z, w) Float4{ x, y, z, w }
+#define HAIR_ROD_SIN(x) std::sin(x)
+#define HAIR_ROD_COS(x) std::cos(x)
+#define HAIR_ROD_ATAN2(y, x) std::atan2(y, x)
+#else
+#define HAIR_ROD_FLOAT4(x, y, z, w) float4(x, y, z, w)
+#define HAIR_ROD_SIN(x) sin(x)
+#define HAIR_ROD_COS(x) cos(x)
+#define HAIR_ROD_ATAN2(y, x) atan2(y, x)
+#endif
+
+// The twist compliance of a joint against the bend compliance, from the fibre's GJ / EI (the rod solver's
+// `rod_twist_ratio`): with bend rows measured in length (the segment's length times the turn), a joint's bend stiffness
+// is l^2 / alpha_b and its twist stiffness 1 / alpha_t.
+HAIR_SHARED_INLINE float HairRodTwistCompliance(float bendCompliance, float twistRatio, float segmentLength)
+{
+    return bendCompliance / HAIR_SF_MAX(twistRatio * segmentLength * segmentLength, 1.0e-20f);
+}
+
+// A bend row's compliance from the solver's, which is for segments of HAIR_ROD_REFERENCE_LENGTH: the same fibre is
+// stiffer per joint on a finer strand. With bend rows measured in length (l times the joint's turn) and unit point
+// masses, a joint's bend energy EI turn^2 / (2 l) is |C|^2 / (2 alpha) for alpha = rho A l^4 / EI (Bergou et al. 2008's
+// discrete bending energy, per point mass rho A l): so alpha goes with l^4. Without it the curly groom (half the
+// straight groom's segment length) was sixteen times softer at the same setting, and its sag-free rest state unstable.
+#define HAIR_ROD_REFERENCE_LENGTH 0.01f
+
+HAIR_SHARED_INLINE float HairRodBendCompliance(float compliance, float segmentLength)
+{
+    const float r = segmentLength / HAIR_ROD_REFERENCE_LENGTH;
+    return compliance * (r * r) * (r * r);
+}
+
+// The sag-free rest state as the solver applies it: point i's rest offset is moved by its bend compliance times the rest
+// multiplier (`bend`, per unit gravity), and joint i-1's rest twist is its twist compliance times its rest twist
+// multiplier, both times gravity over the build gravity. On soft, long-segmented strands the moves the statics ask for
+// are larger than the segments (hair_sim.cs's 0.9 m strands of 2.8 cm segments: seven times), the prestressed rest shape
+// is then far from stable, and the strands thrashed. So a move is held to HAIR_ROD_MAX_REST_SHIFT of its segment's
+// length and a rest twist to HAIR_ROD_MAX_REST_TWIST radians: where that binds, the groomed shape is not quite the
+// equilibrium and the strand sags toward it as far as the cap leaves (the stress grooms' largest moves are 13 to 16% of
+// a segment, under the cap).
+#define HAIR_ROD_MAX_REST_SHIFT 0.25f
+#define HAIR_ROD_MAX_REST_TWIST 0.25f
+
+HAIR_SHARED_INLINE float3 HairRodRestShift(float3 bend, float bendCompliance, float forceScale, float segmentLength)
+{
+    const float3 shift = bend * (bendCompliance * forceScale);
+    const float size = HAIR_SF_SQRT(HAIR_SF_DOT(shift, shift));
+    const float limit = HAIR_ROD_MAX_REST_SHIFT * segmentLength;
+    return size > limit ? shift * (limit / size) : shift;
+}
+
+HAIR_SHARED_INLINE float HairRodRestTwist(float twist, float twistCompliance, float forceScale)
+{
+    const float rest = twist * twistCompliance * forceScale;
+    return rest > HAIR_ROD_MAX_REST_TWIST ? HAIR_ROD_MAX_REST_TWIST : (rest < -HAIR_ROD_MAX_REST_TWIST ? -HAIR_ROD_MAX_REST_TWIST : rest);
+}
+
+// A unit quaternion: vector part v, scalar part w.
+struct HairQuat {
+    float3 v;
+    float w;
+};
+
+HAIR_SHARED_INLINE HairQuat HairQuatMake(float3 v, float w)
+{
+    HairQuat q;
+    q.v = v;
+    q.w = w;
+    return q;
+}
+
+HAIR_SHARED_INLINE HairQuat HairQuatIdentity()
+{
+    return HairQuatMake(HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f), 1.0f);
+}
+
+// a b: b first, then a.
+HAIR_SHARED_INLINE HairQuat HairQuatMul(HairQuat a, HairQuat b)
+{
+    return HairQuatMake(b.v * a.w + a.v * b.w + HAIR_SF_CROSS(a.v, b.v), a.w * b.w - HAIR_SF_DOT(a.v, b.v));
+}
+
+HAIR_SHARED_INLINE HairQuat HairQuatConjugate(HairQuat q)
+{
+    return HairQuatMake(HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f) - q.v, q.w);
+}
+
+HAIR_SHARED_INLINE HairQuat HairQuatNormalize(HairQuat q)
+{
+    const float lengthSquared = HAIR_SF_DOT(q.v, q.v) + q.w * q.w;
+    const float scale = lengthSquared > 1.0e-20f ? 1.0f / HAIR_SF_SQRT(lengthSquared) : 0.0f;
+    if (lengthSquared > 1.0e-20f) return HairQuatMake(q.v * scale, q.w * scale);
+    return HairQuatIdentity();
+}
+
+HAIR_SHARED_INLINE float3 HairQuatRotate(HairQuat q, float3 v)
+{
+    return v + HAIR_SF_CROSS(q.v, HAIR_SF_CROSS(q.v, v) + v * q.w) * 2.0f;
+}
+
+// The smallest rotation that takes unit `from` to unit `to` (HairSfRotateBetween's).
+HAIR_SHARED_INLINE HairQuat HairQuatBetween(float3 from, float3 to)
+{
+    const float w = 1.0f + HAIR_SF_DOT(from, to);
+    if (w < 1.0e-4f) {
+        const float3 helper = HAIR_SF_ABS(from.x) < 0.9f ? HAIR_SF_FLOAT3(1.0f, 0.0f, 0.0f) : HAIR_SF_FLOAT3(0.0f, 1.0f, 0.0f);
+        return HairQuatMake(HairSfNormalize(HAIR_SF_CROSS(from, helper), helper), 0.0f);
+    }
+    return HairQuatNormalize(HairQuatMake(HAIR_SF_CROSS(from, to), w));
+}
+
+HAIR_SHARED_INLINE HairQuat HairQuatAxisAngle(float3 axis, float angle)
+{
+    return HairQuatMake(axis * HAIR_ROD_SIN(0.5f * angle), HAIR_ROD_COS(0.5f * angle));
+}
+
+// The rotation whose matrix has these columns (the images of x, y and z), for an orthonormal right-handed basis.
+HAIR_SHARED_INLINE HairQuat HairQuatFromColumns(float3 c0, float3 c1, float3 c2)
+{
+    const float trace = c0.x + c1.y + c2.z;
+    HairQuat q;
+    if (trace > 0.0f) {
+        const float s = 2.0f * HAIR_SF_SQRT(trace + 1.0f);
+        q = HairQuatMake(HAIR_SF_FLOAT3((c1.z - c2.y) / s, (c2.x - c0.z) / s, (c0.y - c1.x) / s), 0.25f * s);
+    } else if (c0.x > c1.y && c0.x > c2.z) {
+        const float s = 2.0f * HAIR_SF_SQRT(HAIR_SF_MAX(1.0f + c0.x - c1.y - c2.z, 1.0e-12f));
+        q = HairQuatMake(HAIR_SF_FLOAT3(0.25f * s, (c1.x + c0.y) / s, (c2.x + c0.z) / s), (c1.z - c2.y) / s);
+    } else if (c1.y > c2.z) {
+        const float s = 2.0f * HAIR_SF_SQRT(HAIR_SF_MAX(1.0f + c1.y - c0.x - c2.z, 1.0e-12f));
+        q = HairQuatMake(HAIR_SF_FLOAT3((c1.x + c0.y) / s, 0.25f * s, (c2.y + c1.z) / s), (c2.x - c0.z) / s);
+    } else {
+        const float s = 2.0f * HAIR_SF_SQRT(HAIR_SF_MAX(1.0f + c2.z - c0.x - c1.y, 1.0e-12f));
+        q = HairQuatMake(HAIR_SF_FLOAT3((c2.x + c0.z) / s, (c2.y + c1.z) / s, 0.25f * s), (c0.y - c1.x) / s);
+    }
+    return HairQuatNormalize(q);
+}
+
+// Normalized linear interpolation along the shorter way.
+HAIR_SHARED_INLINE HairQuat HairQuatNlerp(HairQuat a, HairQuat b, float t)
+{
+    const float sign = HAIR_SF_DOT(a.v, b.v) + a.w * b.w < 0.0f ? -1.0f : 1.0f;
+    return HairQuatNormalize(HairQuatMake(a.v * (1.0f - t) + b.v * (sign * t), a.w * (1.0f - t) + b.w * (sign * t)));
+}
+
+// Frame k from frame k-1, both groom rest space -> world: frame k-1 parallel transported across the joint (the
+// smallest rotation from its direction to segment k's), its rest twist taken out (the rest frames are each other's
+// transports, so the rest space's turn from segment k's rest direction back to segment k-1's), then turned by `twist`
+// about segment k. `previous` is frame k-1, `restPrevious` and `rest` the two segments' rest directions (groom space,
+// unit), `direction` segment k's current direction (unit).
+HAIR_SHARED_INLINE HairQuat HairRodNextFrame(HairQuat previous, float3 restPrevious, float3 rest, float3 direction, float twist)
+{
+    const float3 previousDirection = HairQuatRotate(previous, restPrevious);
+    const HairQuat transported = HairQuatMul(HairQuatMul(HairQuatBetween(previousDirection, direction), previous), HairQuatBetween(rest, restPrevious));
+    return HairQuatNormalize(HairQuatMul(HairQuatAxisAngle(direction, twist), transported));
+}
+
+// The root's frame (segment 0): the root's orientation `root` (groom rest space -> world), turned by the smallest
+// rotation from where it puts the rest direction to the segment's current direction (the kinematic points are not
+// always exactly on it within a frame).
+HAIR_SHARED_INLINE HairQuat HairRodRootFrame(HairQuat root, float3 rest, float3 direction)
+{
+    return HairQuatNormalize(HairQuatMul(HairQuatBetween(HairQuatRotate(root, rest), direction), root));
+}
+
+// Time-parallel transport: frame k turned by the smallest rotation from its direction to the segment's current one,
+// with no turn about the segment (the frame the bend rows assumed while the solve moved the points).
+HAIR_SHARED_INLINE HairQuat HairRodTransportFrame(HairQuat frame, float3 rest, float3 direction)
+{
+    return HairQuatNormalize(HairQuatMul(HairQuatBetween(HairQuatRotate(frame, rest), direction), frame));
+}
+
+// Joint k's twist: frame k's turn about its direction against frame k-1 parallel transported across the joint (the
+// angle of HairRodNextFrame's `twist` that gives frame k).
+HAIR_SHARED_INLINE float HairRodTwistAngle(HairQuat previous, float3 restPrevious, HairQuat frame, float3 rest, float3 direction)
+{
+    const HairQuat untwisted = HairRodNextFrame(previous, restPrevious, rest, direction, 0.0f);
+    const HairQuat turn = HairQuatMul(frame, HairQuatConjugate(untwisted));
+    const float sign = turn.w < 0.0f ? -1.0f : 1.0f;
+    return 2.0f * HAIR_ROD_ATAN2(sign * HAIR_SF_DOT(turn.v, direction), sign * turn.w);
+}
+
+// What the bend constraint of a point does to its parent frame's angle about the frame's direction d, as a quadratic in
+// a turn delta of the frame: the bend energy |C across the goal|^2 / (2 alpha_b), C = s - o (s the point's segment, o the
+// goal, which the turn takes to o + delta d x o and whose across directions turn with it), has the slope
+// -(o^ . s) (d x o^) . C_across / alpha_b in delta, o^ the goal's direction; `stiffness` is its Gauss-Newton curvature.
+struct HairRodTwistLoad {
+    float force;
+    float stiffness;
+};
+
+HAIR_SHARED_INLINE HairRodTwistLoad HairRodBendTwistLoad(float3 direction, float3 goal, float3 segment, float bendCompliance)
+{
+    const float3 across = HairSfNormalize(goal, direction);
+    const float3 value = segment - goal;
+    const float3 perpendicular = value - across * HAIR_SF_DOT(across, value);
+    const float3 w = HAIR_SF_CROSS(direction, across) * HAIR_SF_DOT(across, segment);
+    HairRodTwistLoad load;
+    load.force = HAIR_SF_DOT(w, perpendicular) / bendCompliance;
+    load.stiffness = HAIR_SF_DOT(w, w) / bendCompliance;
+    return load;
+}
+
+// The banded system with points in contact: a point on a collider's surface may not move along its normal n during
+// the solve (its inverse mass is I - n n^T; Baraff and Witkin 1998's constrained directions), so a constraint's rows
+// meet at it through W = I - w n n^T, w 1 in contact and 0 not. u W v^T, entry (r, c) = u_r . W v_c.
+HAIR_SHARED_INLINE HairBlock3 HairBlockOuterContact(HairBlock3 u, HairBlock3 v, float3 n)
+{
+    const float3 un = HAIR_SF_FLOAT3(HAIR_SF_DOT(u.r0, n), HAIR_SF_DOT(u.r1, n), HAIR_SF_DOT(u.r2, n));
+    const float3 vn = HAIR_SF_FLOAT3(HAIR_SF_DOT(v.r0, n), HAIR_SF_DOT(v.r1, n), HAIR_SF_DOT(v.r2, n));
+    HairBlock3 b = HairBlockOuter(u, v);
+    b.r0 = b.r0 - vn * un.x;
+    b.r1 = b.r1 - vn * un.y;
+    b.r2 = b.r2 - vn * un.z;
+    return b;
+}
+
+// A move through W: n is the contact normal times w (zero for a free point).
+HAIR_SHARED_INLINE float3 HairContactFilter(float3 move, float3 n)
+{
+    return move - n * HAIR_SF_DOT(move, n);
+}
+
+// The generalized force a bend constraint puts on its parent frame's turn (about the frame's direction d, which turns
+// the goal o by d x o), from its multiplier as a vector across the goal: the rod rest solve's (HairRod.cpp), at the
+// groomed shape.
+HAIR_SHARED_INLINE float HairRodTwistTorque(float3 direction, float3 goal, float3 force)
+{
+    return 0.0f - HAIR_SF_DOT(HAIR_SF_CROSS(direction, goal), force);
+}
+
+// Twist in the solve. Joint k's twist (frame k against frame k-1 transported across the joint) depends on the points
+// as well as on the frames' turns: moving x_{k-1}, x_k or x_{k+1} changes how a frame is transported across the joint,
+// by the discrete holonomy (Bergou et al. 2008, section 6, eq. 9): d psi = kb / (2 |e_{k-1}|) at x_{k-1},
+// -kb / (2 |e_k|) at x_{k+1} and minus their sum at x_k, kb the joint's curvature binormal 2 e_{k-1} x e_k /
+// (|e_{k-1}| |e_k| + e_{k-1} . e_k). Left out of the solve, the twist energy pushed on the points with no reaction and
+// any finite twist stiffness fed the strands energy (curls blew up at rest). So point i >= 2 has a fourth row, the twist
+// of joint i-1 (over points i-2, i-1 and i, like its bend rows), with the frames held as the solve found them: carried
+// by time-parallel transport. The row is multiplied by the segment's rest length l, which puts it in length like the
+// others (the solve is badly conditioned enough without mixed units); its compliance is then alpha_t l^2 = alpha_b / r.
+#define HAIR_ROD_HOLONOMY_SIGN -1.0f
+#define HAIR_ROD_FOLD_GUARD 0.25f
+
+struct HairRodTwistRow {
+    float3 grand;
+    float3 parent;
+    float3 own;
+    float value;
+};
+
+// The twist row of joint i-1 at points i-2, i-1 and i. `frameBefore` and `frame` are frames i-2 and i-1 at the
+// substep's start, `restBefore` and `rest` the two segments' rest directions, `restTwist` the joint's rest twist and
+// `scale` the segment's rest length.
+HAIR_SHARED_INLINE HairRodTwistRow HairMakeRodTwistRow(float3 grandX, float3 parentX, float3 x, HairQuat frameBefore, float3 restBefore,
+    HairQuat frame, float3 rest, float restTwist, float scale)
+{
+    const float3 before = parentX - grandX;
+    const float3 after = x - parentX;
+    const float lengthBefore = HAIR_SF_MAX(HAIR_SF_SQRT(HAIR_SF_DOT(before, before)), 1.0e-9f);
+    const float lengthAfter = HAIR_SF_MAX(HAIR_SF_SQRT(HAIR_SF_DOT(after, after)), 1.0e-9f);
+    const float3 directionBefore = HairSfNormalize(before, HairQuatRotate(frameBefore, restBefore));
+    const float3 direction = HairSfNormalize(after, HairQuatRotate(frame, rest));
+    const HairQuat carriedBefore = HairRodTransportFrame(frameBefore, restBefore, directionBefore);
+    const HairQuat carried = HairRodTransportFrame(frame, rest, direction);
+    const float twist = HairRodTwistAngle(carriedBefore, restBefore, carried, rest, direction);
+    // kb grows without bound as the joint folds back on itself (2 tan(phi / 2)), where the twist is undefined: past
+    // HAIR_ROD_FOLD_GUARD (about 140 degrees) it is held at that angle's size. Without the guard, strands whose first
+    // segments the wind folded back over their root tore.
+    const float bound = lengthBefore * lengthAfter;
+    const float3 binormal = HAIR_SF_CROSS(before, after) * (2.0f / HAIR_SF_MAX(bound + HAIR_SF_DOT(before, after), HAIR_ROD_FOLD_GUARD * bound));
+    HairRodTwistRow row;
+    row.grand = binormal * (HAIR_ROD_HOLONOMY_SIGN * 0.5f * scale / lengthBefore);
+    row.own = binormal * (-HAIR_ROD_HOLONOMY_SIGN * 0.5f * scale / lengthAfter);
+    row.parent = HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f) - row.grand - row.own;
+    row.value = (twist - restTwist) * scale;
+    return row;
+}
+
+// A point's four rows at one point (bend, bend, stretch, twist): a 3-vector each.
+struct HairGrad4 {
+    float3 r0;
+    float3 r1;
+    float3 r2;
+    float3 r3;
+};
+
+// A 4x4 block of the banded system.
+struct HairBlock4 {
+    float4 r0;
+    float4 r1;
+    float4 r2;
+    float4 r3;
+};
+
+HAIR_SHARED_INLINE HairGrad4 HairGrad4From(HairBlock3 b, float3 twist)
+{
+    HairGrad4 g;
+    g.r0 = b.r0;
+    g.r1 = b.r1;
+    g.r2 = b.r2;
+    g.r3 = twist;
+    return g;
+}
+
+// sum_r rows_r * lambda_r: the move the rows' multipliers give the point.
+HAIR_SHARED_INLINE float3 HairGrad4Apply(HairGrad4 g, float4 lambda)
+{
+    return g.r0 * lambda.x + g.r1 * lambda.y + g.r2 * lambda.z + g.r3 * lambda.w;
+}
+
+HAIR_SHARED_INLINE float4 HairGrad4Normal(HairGrad4 g, float3 n)
+{
+    return HAIR_ROD_FLOAT4(HAIR_SF_DOT(g.r0, n), HAIR_SF_DOT(g.r1, n), HAIR_SF_DOT(g.r2, n), HAIR_SF_DOT(g.r3, n));
+}
+
+HAIR_SHARED_INLINE float4 HairGrad4Row(float3 u, float un, HairGrad4 v, float4 vn)
+{
+    return HAIR_ROD_FLOAT4(HAIR_SF_DOT(u, v.r0), HAIR_SF_DOT(u, v.r1), HAIR_SF_DOT(u, v.r2), HAIR_SF_DOT(u, v.r3)) - vn * un;
+}
+
+// u W v^T with W = I - n n^T (n zero for a point not in contact): HairBlockOuterContact for four rows.
+HAIR_SHARED_INLINE HairBlock4 HairGrad4Outer(HairGrad4 u, HairGrad4 v, float3 n)
+{
+    const float4 un = HairGrad4Normal(u, n);
+    const float4 vn = HairGrad4Normal(v, n);
+    HairBlock4 b;
+    b.r0 = HairGrad4Row(u.r0, un.x, v, vn);
+    b.r1 = HairGrad4Row(u.r1, un.y, v, vn);
+    b.r2 = HairGrad4Row(u.r2, un.z, v, vn);
+    b.r3 = HairGrad4Row(u.r3, un.w, v, vn);
+    return b;
+}
+
+HAIR_SHARED_INLINE HairBlock4 HairBlock4Add(HairBlock4 a, HairBlock4 b)
+{
+    HairBlock4 r;
+    r.r0 = a.r0 + b.r0;
+    r.r1 = a.r1 + b.r1;
+    r.r2 = a.r2 + b.r2;
+    r.r3 = a.r3 + b.r3;
+    return r;
+}
+
+HAIR_SHARED_INLINE HairBlock4 HairBlock4Sub(HairBlock4 a, HairBlock4 b)
+{
+    HairBlock4 r;
+    r.r0 = a.r0 - b.r0;
+    r.r1 = a.r1 - b.r1;
+    r.r2 = a.r2 - b.r2;
+    r.r3 = a.r3 - b.r3;
+    return r;
+}
+
+HAIR_SHARED_INLINE HairBlock4 HairBlock4Zero()
+{
+    HairBlock4 r;
+    r.r0 = HAIR_ROD_FLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
+    r.r1 = r.r0;
+    r.r2 = r.r0;
+    r.r3 = r.r0;
+    return r;
+}
+
+HAIR_SHARED_INLINE HairBlock4 HairBlock4Diagonal(float4 d)
+{
+    HairBlock4 r = HairBlock4Zero();
+    r.r0.x = d.x;
+    r.r1.y = d.y;
+    r.r2.z = d.z;
+    r.r3.w = d.w;
+    return r;
+}
+
+HAIR_SHARED_INLINE HairBlock4 HairBlock4Transpose(HairBlock4 a)
+{
+    HairBlock4 r;
+    r.r0 = HAIR_ROD_FLOAT4(a.r0.x, a.r1.x, a.r2.x, a.r3.x);
+    r.r1 = HAIR_ROD_FLOAT4(a.r0.y, a.r1.y, a.r2.y, a.r3.y);
+    r.r2 = HAIR_ROD_FLOAT4(a.r0.z, a.r1.z, a.r2.z, a.r3.z);
+    r.r3 = HAIR_ROD_FLOAT4(a.r0.w, a.r1.w, a.r2.w, a.r3.w);
+    return r;
+}
+
+HAIR_SHARED_INLINE float4 HairBlock4Apply(HairBlock4 a, float4 v)
+{
+    return HAIR_ROD_FLOAT4(HAIR_SF_DOT(a.r0, v), HAIR_SF_DOT(a.r1, v), HAIR_SF_DOT(a.r2, v), HAIR_SF_DOT(a.r3, v));
+}
+
+// a b^T: entry (r, c) = a_r . b_c (both blocks by rows).
+HAIR_SHARED_INLINE HairBlock4 HairBlock4MulTransposed(HairBlock4 a, HairBlock4 b)
+{
+    HairBlock4 r;
+    r.r0 = HairBlock4Apply(b, a.r0);
+    r.r1 = HairBlock4Apply(b, a.r1);
+    r.r2 = HairBlock4Apply(b, a.r2);
+    r.r3 = HairBlock4Apply(b, a.r3);
+    return r;
+}
+
+HAIR_SHARED_INLINE HairBlock4 HairBlock4Cholesky(HairBlock4 a)
+{
+    const float l00 = HAIR_SF_SQRT(HAIR_SF_MAX(a.r0.x, 1.0e-30f));
+    const float l10 = a.r1.x / l00;
+    const float l20 = a.r2.x / l00;
+    const float l30 = a.r3.x / l00;
+    const float l11 = HAIR_SF_SQRT(HAIR_SF_MAX(a.r1.y - l10 * l10, 1.0e-30f));
+    const float l21 = (a.r2.y - l20 * l10) / l11;
+    const float l31 = (a.r3.y - l30 * l10) / l11;
+    const float l22 = HAIR_SF_SQRT(HAIR_SF_MAX(a.r2.z - l20 * l20 - l21 * l21, 1.0e-30f));
+    const float l32 = (a.r3.z - l30 * l20 - l31 * l21) / l22;
+    const float l33 = HAIR_SF_SQRT(HAIR_SF_MAX(a.r3.w - l30 * l30 - l31 * l31 - l32 * l32, 1.0e-30f));
+    HairBlock4 l;
+    l.r0 = HAIR_ROD_FLOAT4(l00, 0.0f, 0.0f, 0.0f);
+    l.r1 = HAIR_ROD_FLOAT4(l10, l11, 0.0f, 0.0f);
+    l.r2 = HAIR_ROD_FLOAT4(l20, l21, l22, 0.0f);
+    l.r3 = HAIR_ROD_FLOAT4(l30, l31, l32, l33);
+    return l;
+}
+
+HAIR_SHARED_INLINE float4 HairLowerSolve4(HairBlock4 l, float4 b)
+{
+    const float y0 = b.x / l.r0.x;
+    const float y1 = (b.y - l.r1.x * y0) / l.r1.y;
+    const float y2 = (b.z - l.r2.x * y0 - l.r2.y * y1) / l.r2.z;
+    const float y3 = (b.w - l.r3.x * y0 - l.r3.y * y1 - l.r3.z * y2) / l.r3.w;
+    return HAIR_ROD_FLOAT4(y0, y1, y2, y3);
+}
+
+HAIR_SHARED_INLINE float4 HairUpperSolve4(HairBlock4 l, float4 y)
+{
+    const float x3 = y.w / l.r3.w;
+    const float x2 = (y.z - l.r3.z * x3) / l.r2.z;
+    const float x1 = (y.y - l.r2.y * x2 - l.r3.y * x3) / l.r1.y;
+    const float x0 = (y.x - l.r1.x * x1 - l.r2.x * x2 - l.r3.x * x3) / l.r0.x;
+    return HAIR_ROD_FLOAT4(x0, x1, x2, x3);
+}
+
+HAIR_SHARED_INLINE HairBlock4 HairRightSolveTransposed4(HairBlock4 b, HairBlock4 l)
+{
+    HairBlock4 r;
+    r.r0 = HairLowerSolve4(l, b.r0);
+    r.r1 = HairLowerSolve4(l, b.r1);
+    r.r2 = HairLowerSolve4(l, b.r2);
+    r.r3 = HairLowerSolve4(l, b.r3);
+    return r;
+}
+
+// HairFactorRow and HairBackRow for four rows a point.
+HAIR_SHARED_INLINE void HairFactorRow4(HairBlock4 diagonal, HairBlock4 nearBlock, HairBlock4 farBlock, float4 rhs, HairBlock4 lDiag1,
+    HairBlock4 lBefore1, float4 y1, HairBlock4 lDiag2, float4 y2, HAIR_SF_OUT(HairBlock4) lNear, HAIR_SF_OUT(HairBlock4) lDiag, HAIR_SF_OUT(float4) y)
+{
+    const HairBlock4 lFar = HairRightSolveTransposed4(farBlock, lDiag2);
+    lNear = HairRightSolveTransposed4(HairBlock4Sub(nearBlock, HairBlock4MulTransposed(lFar, lBefore1)), lDiag1);
+    const HairBlock4 schur = HairBlock4Sub(HairBlock4Sub(diagonal, HairBlock4MulTransposed(lFar, lFar)), HairBlock4MulTransposed(lNear, lNear));
+    lDiag = HairBlock4Cholesky(schur);
+    y = HairLowerSolve4(lDiag, rhs - HairBlock4Apply(lNear, y1) - HairBlock4Apply(lFar, y2));
+}
+
+HAIR_SHARED_INLINE float4 HairBackRow4(HairBlock4 lDiag, float4 y, HairBlock4 lNearAfter, float4 lambda1, HairBlock4 farAfterT, float4 lambda2)
+{
+    const float4 t = y - HairBlock4Apply(HairBlock4Transpose(lNearAfter), lambda1) - HairLowerSolve4(lDiag, HairBlock4Apply(farAfterT, lambda2));
+    return HairUpperSolve4(lDiag, t);
+}
+
+// A point's rows for the rod solver at its own point, its parent and its grandparent, their values, and the bend
+// constraint's goal and parent direction (the frames' twist step needs them).
+struct HairRodRows {
+    HairGrad4 own;
+    HairGrad4 parent;
+    HairGrad4 grand;
+    float4 value;
+    float3 goal;
+    float3 direction;
+};
+
+// Point i >= 2's rows. `frameBefore` and `frame` are frames i-2 and i-1 at the substep's start, `restBefore` and `rest`
+// the rest directions of segments i-2 and i-1 (groom space, unit), `restOffset` the rest offset of point i from its
+// parent (groom space, in world lengths), `bendShift` the sag-free shift of it (groom space), `lengthShift` the stretch
+// row's, `restTwist` joint i-1's rest twist; `fallback` a direction for a segment of no length.
+HAIR_SHARED_INLINE HairRodRows HairMakeRodRows(float3 x, float3 parent, float3 grand, HairQuat frameBefore, float3 restBefore, HairQuat frame,
+    float3 rest, float3 restOffset, float3 bendShift, float lengthShift, float restTwist, float3 fallback)
+{
+    const float3 goal = HairQuatRotate(frameBefore, restOffset + bendShift);
+    const HairBendRow bend = HairMakeBendRowFrom(x, parent, grand, HairQuatRotate(frameBefore, restBefore), goal);
+    const HairSolveRows rows3 = HairMakeSolveRowsFrom(bend, x, parent, HairQuatRotate(frameBefore, restOffset), lengthShift, fallback);
+    const float restLength = HAIR_SF_SQRT(HAIR_SF_DOT(restOffset, restOffset));
+    const HairRodTwistRow twist = HairMakeRodTwistRow(grand, parent, x, frameBefore, restBefore, frame, rest, restTwist, restLength);
+    HairRodRows rows;
+    rows.own = HairGrad4From(rows3.own, twist.own);
+    rows.parent = HairGrad4From(rows3.parent, twist.parent);
+    rows.grand = HairGrad4From(rows3.grand, twist.grand);
+    rows.value = HAIR_ROD_FLOAT4(rows3.value.x, rows3.value.y, rows3.value.z, twist.value);
+    rows.goal = rows3.goal;
+    rows.direction = rows3.direction;
+    return rows;
+}
+
+#ifdef __cplusplus
+} // namespace br::hair
+#endif
+
+#endif // BR_HAIR_ROD_SHARED_H

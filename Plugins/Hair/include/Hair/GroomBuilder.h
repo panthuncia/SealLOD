@@ -52,6 +52,11 @@ struct BuiltGroom {
     std::vector<std::uint32_t> guideStrandIndices; // guide (rank) -> index into `strands`
     std::vector<std::uint32_t> guideLevelOffsets;  // level j owns guides [offsets[j], offsets[j + 1]); level count + 1 entries
     std::vector<HairPackedPoint> points;
+    // The sag-free rest state (HairSagFree.h): one row per point of every guide, guides in rank order, each guide having
+    // its strand's point count.
+    std::vector<HairGuideRest> guideRest;
+    // The rod solver's (HairRod.h), likewise.
+    std::vector<HairGuideRodRest> guideRodRest;
 
     std::uint32_t GuideCount() const { return static_cast<std::uint32_t>(guideBindings.size()); }
     std::uint32_t GuideLevelCount() const

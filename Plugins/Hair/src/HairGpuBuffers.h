@@ -59,6 +59,14 @@ struct HairGpuBuffers {
     std::shared_ptr<org::Buffer> colliders;          // HairColliderGPU, HAIR_MAX_COLLIDERS_PER_INSTANCE rows per instance
     std::shared_ptr<org::Buffer> simFrame;           // HairSimFrameGPU, one row
     std::shared_ptr<org::Buffer> simMetrics;         // uint, HAIR_SIM_METRIC_COUNT rows per instance
+    std::shared_ptr<org::Buffer> simPrevious;
+    // float4, five per guide state row: the sagfree solver's factors between its sweeps (hairSagFree.hlsli, the first two
+    // of a row) and the rod solver's (hairRod.hlsli), within one dispatch.
+    std::shared_ptr<org::Buffer> simScratch;
+    // float4, two per guide state row: the rod solver's material frames, this frame's and the previous one's (hairRod.hlsli).
+    std::shared_ptr<org::Buffer> guideFrames;
+    std::shared_ptr<org::Buffer> guideRodRest; // HairGuideRodRest: the rod solver's rest state, at the guideRest rows
+    std::shared_ptr<org::Buffer> guideRest;          // HairGuideRest: the sagfree solver's rest state, per asset (HairInstanceGPU::guideRestBase)        // float4x4 per instance: the solver's previous model (HairSimSettings::followPublication)
     std::shared_ptr<org::Buffer> simGroups;          // HairSimGroup: the frame's simulation thread groups
     // The hair visibility target (HairRuntimeGPUTypes.h): R32G32_UInt at the render resolution, read as uint64_t.
     std::shared_ptr<org::PixelBuffer> visibility;
