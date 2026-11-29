@@ -479,7 +479,7 @@ namespace {
         return SameBytes(a.clusters, b.clusters) && SameBytes(a.aggregates, b.aggregates) && SameBytes(a.strands, b.strands) &&
                SameBytes(a.rootBindings, b.rootBindings) && SameBytes(a.guideBindings, b.guideBindings) &&
                SameBytes(a.guideStrandIndices, b.guideStrandIndices) && SameBytes(a.guideLevelOffsets, b.guideLevelOffsets) &&
-               SameBytes(a.points, b.points) && SameBytes(a.guideRest, b.guideRest) &&
+               SameBytes(a.points, b.points) && a.material == b.material &&
                SameBytes(a.guideRodRest, b.guideRodRest) && a.boundsMin == b.boundsMin && a.boundsMax == b.boundsMax;
     }
 
@@ -500,7 +500,7 @@ namespace {
                                   groom.aggregates.size() * sizeof(HairClusterAggregate) + groom.strands.size() * sizeof(HairStrandRecord) +
                                   groom.rootBindings.size() * sizeof(HairRootBinding) + groom.guideBindings.size() * sizeof(HairGuideBinding) +
                                   (groom.guideStrandIndices.size() + groom.guideLevelOffsets.size()) * sizeof(std::uint32_t) +
-                                  groom.points.size() * sizeof(HairPackedPoint) + groom.guideRest.size() * sizeof(HairGuideRest) +
+                                  groom.points.size() * sizeof(HairPackedPoint) +
                                   groom.guideRodRest.size() * sizeof(HairGuideRodRest));
     }
 
@@ -586,6 +586,10 @@ namespace {
             changed = header;
             arrayDesc(changed, GroomFileArray::Points).count -= 1u;
             ExpectRejected(withHeader(changed), "runs past the point array", __LINE__);
+            // A physical material out of range (schema 4).
+            changed = header;
+            changed.material.bondingExponent = 3.0f;
+            ExpectRejected(withHeader(changed), "physical material", __LINE__);
         }
         // Indices inside the arrays that point out of range.
         ExpectRejected(poke(GroomFileArray::Clusters, 0u, offsetof(HairClusterHeader, strandCount), HAIR_MAX_STRANDS_PER_CLUSTER + 1u),
@@ -973,8 +977,30 @@ namespace {
         const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         CHECK(ValidateBuiltGroom(groom).empty());
         CheckRoundTrip(groom);
+        {
+            // The physical material (schema 4): the build keeps the settings', and the file keeps it.
+            CHECK(groom.material == GroomPhysicalMaterial{});
+            GroomBuildSettings styled = settings;
+            styled.material.fibreRadius = 60.0e-6f;
+            styled.material.fibreCount = 40.0f;
+            styled.material.bondingExponent = 1.8f;
+            styled.material.staticFriction = 0.6f;
+            styled.material.kineticFriction = 0.45f;
+            styled.material.drag = 5.0f;
+            BuiltGroom styledGroom;
+            CHECK(BuildGroom(source, &dome, styled, styledGroom));
+            CHECK(styledGroom.material == styled.material);
+            CheckRoundTrip(styledGroom);
+            BuiltGroom loaded;
+            CHECK(LoadGroomFile(GroomPath(), loaded));
+            CHECK(loaded.material == styled.material);
+            // Out of range on the way in is clamped (kinetic friction never above static).
+            styled.material.kineticFriction = 0.9f;
+            CHECK(BuildGroom(source, &dome, styled, styledGroom));
+            CHECK(styledGroom.material.kineticFriction == styled.material.staticFriction);
+        }
 
-        const auto bytes = [](const auto& values) { return values.size() * sizeof(values[0]); };
+        const auto bytes =[](const auto& values) { return values.size() * sizeof(values[0]); };
         std::cout << "  50k curly groom (33 source points per strand, " << dome.indices.size() / 3u << "-triangle scalp, default settings):\n"
                   << "    strands " << groom.strands.size() << ", points " << groom.points.size() << ", clusters " << groom.clusters.size() << "\n"
                   << "    guide-capable " << groom.GuideCount() << " in " << groom.GuideLevelCount() << " levels:";

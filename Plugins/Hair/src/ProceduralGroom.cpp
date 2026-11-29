@@ -63,6 +63,16 @@ namespace {
         Float3 side = tangent * std::cos(frameAngle) + bitangent * std::sin(frameAngle);
         Float3 up = Cross(normal, side);
 
+        // The direction the strand leaves its root in: the normal, or (a low exit angle) toward the comb direction.
+        Float3 growth = normal;
+        if (settings.exitAngleRadians < 1.5706f) {
+            Float3 flow = settings.combDirection - normal * Dot(settings.combDirection, normal);
+            flow = Length(flow) > 1.0e-3f ? Normalize(flow) : side;
+            growth = Normalize(normal * std::sin(settings.exitAngleRadians) + flow * std::cos(settings.exitAngleRadians));
+            side = Normalize(side - growth * Dot(side, growth));
+            up = Cross(growth, side);
+        }
+
         // Droop: the growth direction is pulled toward droopDirection step by step, and the strand lies a little above
         // the obstacle where it would otherwise enter it. A strand growing straight against the pull is started slightly
         // to its side, or it would stand balanced.
@@ -79,18 +89,43 @@ namespace {
             const float height = Dot(position - root, normal);
             return height < 0.0f ? position - normal * height : position;
         };
-        Float3 direction = droops ? Normalize(normal + side * 0.05f) : normal;
+        // The settings' obstacles (a body under the head): a point pushed out of one lies `share` of its radius above it, as
+        // on the sphere, and the strand's direction loses its part into the obstacle there, so the strand goes on along the
+        // surface at its full segment length (it drapes over a shoulder instead of piling up on top of it).
+        const float share = obstacle.radius > 0.0f ? clearance / obstacle.radius : 0.02f;
+        const auto keepOutsideObstacles = [&](Float3 position, float margin, Float3* direction) {
+            for (const ProceduralObstacle& o : settings.obstacles) {
+                const Float3 axis = o.b - o.a;
+                const float axisSquared = Dot(axis, axis);
+                const float t = axisSquared > 1.0e-12f ? std::clamp(Dot(position - o.a, axis) / axisSquared, 0.0f, 1.0f) : 0.0f;
+                const Float3 nearest = o.a + axis * t;
+                const Float3 offset = position - nearest;
+                const float distance = Length(offset);
+                const float least = o.radius * (1.0f + margin);
+                if (distance < least && distance > 0.0f) {
+                    const Float3 normal = offset * (1.0f / distance);
+                    position = nearest + normal * least;
+                    if (direction) {
+                        const Float3 along = *direction - normal * std::min(Dot(*direction, normal), 0.0f);
+                        if (Length(along) > 1.0e-6f) *direction = Normalize(along);
+                    }
+                }
+            }
+            return position;
+        };
+        Float3 direction = droops ? Normalize(growth + side * 0.05f) : growth;
         Float3 center = root;
 
         const std::uint32_t pointCount = settings.pointsPerStrand;
         for (std::uint32_t point = 0; point < pointCount; ++point) {
             const float t = static_cast<float>(point) / static_cast<float>(pointCount - 1u);
-            Float3 position = root + normal * (length * t);
+            Float3 position = root + growth * (length * t);
             if (droops) {
                 if (point != 0u) {
                     const float step = 1.0f / static_cast<float>(pointCount - 1u);
                     direction = Normalize(direction + down * (settings.droop * step));
                     center = keepOutside(center + direction * (length * step), clearance);
+                    if (!settings.obstacles.empty()) center = keepOutsideObstacles(center, share, &direction);
                     side = Normalize(side - direction * Dot(side, direction));
                     up = Cross(direction, side);
                 }
@@ -106,7 +141,11 @@ namespace {
                 position = position + side * (amplitude * std::cos(angle)) + up * (amplitude * std::sin(angle));
             }
 
-            groom.positions.push_back(droops && point != 0u ? keepOutside(position, 0.0f) : position);
+            if (droops && point != 0u) {
+                position = keepOutside(position, 0.0f);
+                if (!settings.obstacles.empty()) position = keepOutsideObstacles(position, 0.0f, nullptr);
+            }
+            groom.positions.push_back(position);
             groom.widths.push_back(settings.rootWidth + (settings.tipWidth - settings.rootWidth) * t);
         }
         groom.strandPointOffsets.push_back(static_cast<std::uint32_t>(groom.positions.size()));

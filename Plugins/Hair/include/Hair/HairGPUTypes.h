@@ -71,20 +71,13 @@ struct HairGuideBinding {
     float randomOffset; // delta_g in [0,1): promotes guides one at a time
 };
 
-// The sag-free rest state of one guide point (HairSagFree.h), for the `sagfree` solver: one row per point of every
-// guide, guide by guide in rank order (the offsets of the runtime's HairGuidePointRange). Row j (j >= 2) holds what
-// holds point j's part of the groomed shape up under the build gravity (9.81 m/s^2 along the groom's -Y), per unit
-// point mass: `bend`, the multiplier of point j's bend constraint at rest as a groom-space vector (the solver's rest
-// offset of point j from its parent is moved by bend_compliance times it, turned with the strand), and `tension`, the
-// tension of segment (j-1, j), positive pulling. Rows 0 and 1 (the root's kinematic points) are zero.
-struct HairGuideRest {
-    float3 bend;
-    float tension;
-};
-
-// The rod solver's sag-free rest state of one guide point (HairRod.h), laid out like HairGuideRest: `bend` and `tension`
-// as there but for the rod's constraints, and `twist`, the twist multiplier of joint j-1 (between segments j-2 and j-1)
-// per radian, which sets the joint's rest twist. Rows 0 and 1 are zero.
+// The rod solver's sag-free rest state of one guide point (HairRod.h): one row per point of every guide, guide by guide
+// in rank order (the offsets of the runtime's HairGuidePointRange). Row j (j >= 2) holds what holds point j's part of
+// the groomed shape up under the build gravity (9.81 m/s^2 along the groom's -Y), per unit point mass: `bend`, the
+// multiplier of point j's bend rows at rest as a groom-space vector (the solver's rest offset of point j from its parent
+// is moved by the bend compliance times it, turned with the strand), `tension`, the tension of segment (j-1, j),
+// positive pulling, and `twist`, the twist multiplier of joint j-1 (between segments j-2 and j-1) per radian, which sets
+// the joint's rest twist. Rows 0 and 1 (the root's kinematic points) are zero.
 struct HairGuideRodRest {
     float3 bend;
     float tension;
@@ -130,7 +123,6 @@ static_assert(sizeof(HairStrandRecord) == 48u);
 static_assert(sizeof(HairPackedPoint) == 8u); // the one exception to the 16-byte rule: a plain two-uint stream
 static_assert(sizeof(HairGuideBinding) == 32u);
 static_assert(sizeof(HairRootBinding) == 80u);
-static_assert(sizeof(HairGuideRest) == 16u);
 static_assert(sizeof(HairGuideRodRest) == 32u);
 static_assert(sizeof(HairAggregateControlPoint) == 48u);
 static_assert(sizeof(HairClusterAggregate) == 208u);

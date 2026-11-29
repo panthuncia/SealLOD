@@ -3,6 +3,7 @@
 #include "Hair/GroomSource.h"
 #include "Hair/HairGPUTypes.h"
 #include "Hair/HairMath.h"
+#include "Hair/HairRod.h"
 
 #include <array>
 #include <cstdint>
@@ -36,6 +37,9 @@ struct GroomBuildSettings {
     float clusterShapeWeight = 0.5f;
 
     std::uint32_t seed = 1u; // per-cluster and per-guide random offsets
+
+    // The guides' physical material (HairRod.h), kept in the built groom as it is.
+    GroomPhysicalMaterial material;
 };
 
 // A built groom: exactly the arrays the GPU consumes, plus the guide level table. Everything is in groom rest space,
@@ -52,11 +56,11 @@ struct BuiltGroom {
     std::vector<std::uint32_t> guideStrandIndices; // guide (rank) -> index into `strands`
     std::vector<std::uint32_t> guideLevelOffsets;  // level j owns guides [offsets[j], offsets[j + 1]); level count + 1 entries
     std::vector<HairPackedPoint> points;
-    // The sag-free rest state (HairSagFree.h): one row per point of every guide, guides in rank order, each guide having
-    // its strand's point count.
-    std::vector<HairGuideRest> guideRest;
-    // The rod solver's (HairRod.h), likewise.
+    // The rod solver's sag-free rest state (HairRod.h): one row per point of every guide, guides in rank order, each
+    // guide having its strand's point count.
     std::vector<HairGuideRodRest> guideRodRest;
+    // The guides' physical material, in SI (HairRod.h): the rod solver's compliances, friction and drag come from it.
+    GroomPhysicalMaterial material;
 
     std::uint32_t GuideCount() const { return static_cast<std::uint32_t>(guideBindings.size()); }
     std::uint32_t GuideLevelCount() const

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace br::hair {
 
@@ -11,6 +12,13 @@ enum class ProceduralHairStyle {
     Straight,
     Wavy,  // planar sine around the growth direction
     Curly, // helix around the growth direction
+};
+
+// A capsule from a to b (a sphere when a == b) that a drooping strand stays outside of.
+struct ProceduralObstacle {
+    Float3 a{};
+    Float3 b{};
+    float radius = 0.0f;
 };
 
 // Test-fixture grooms. Lengths are in the caller's units; the defaults are metres on a head-sized sphere.
@@ -34,6 +42,16 @@ struct ProceduralGroomSettings {
     // outer side of its root's face (GenerateGroomOnTriangles).
     float droop = 0.0f;
     Float3 droopDirection{ 0.0f, -1.0f, 0.0f };
+
+    // The angle a strand leaves the surface at, above it. 90 degrees grows along the normal (as before). Lower, the strand
+    // starts toward combDirection laid onto the surface at its root (where that has no length, a direction of its own):
+    // with droop, hair that lies on the scalp near the root and follows the head, as combed hair does.
+    float exitAngleRadians = 1.57079632679f;
+    Float3 combDirection{ 0.0f, -1.0f, 0.0f };
+
+    // Bodies a drooping strand stays outside of besides its own surface (the shoulders and torso under a head): it lies on
+    // them a little above their surface, as on the sphere, so the groomed shape does not pass through them.
+    std::vector<ProceduralObstacle> obstacles;
 
     // Sphere cap (GenerateGroomOnSphereCap only): roots are uniform on the part of the sphere within capAngle of
     // capAxis. The default is the upper hemisphere.

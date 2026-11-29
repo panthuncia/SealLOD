@@ -46,7 +46,8 @@ void AppendPlanRevision(std::vector<uint64_t>& out, const HairFramePlan& plan)
     br::render::AppendRevision(out, plan.select);
     br::render::AppendRevision(out, plan.simulate);
     br::render::AppendRevision(out, plan.simulateGroups);
-    br::render::AppendRevision(out, plan.sagFree);
+    br::render::AppendRevision(out, plan.rod);
+    br::render::AppendRevision(out, plan.cosserat);
     br::render::AppendRevisionRows(out, plan.levelGroupFirst.data(), plan.levelGroupFirst.size());
     br::render::AppendRevision(out, plan.evaluateGroups);
     br::render::AppendRevision(out, plan.rasterRows);
@@ -190,10 +191,11 @@ public:
 
 struct HairSimulateBindings {
     br::PipelineState pipeline;
-    br::PipelineState pipelineSagFree; // the simulate pass's sagfree solver
-    br::PipelineState pipelineRod;     // ... and its rod solver
+    br::PipelineState pipelineRod; // the simulate pass's rod solver
+    br::PipelineState pipelineCosserat; // and its cosserat solver
     org::DeclaredViewToken instances, clusters, strands, rootBindings, points, guideStrandIndices, guidePointRanges,
-        guidePoints, colliders, simFrame, simMetrics, guideBindings, simGroups, simPrevious, guideRest, simScratch, guideFrames, guideRodRest;
+        guidePoints, colliders, simFrame, simMetrics, guideBindings, simGroups, simPrevious, simScratch, guideFrames, guideRodRest,
+        simTrace;
     bool hasBuffers = false;
 };
 
@@ -209,10 +211,10 @@ public:
         HairSimulateBindings bindings{};
         bindings.pipeline = m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(
             L"HairShaders/hairSimulate.hlsl", L"HairSimulateCS", "Hair.Simulate"));
-        bindings.pipelineSagFree = br::render::DeclarePipeline(br::render::ComputePipeline(
-            L"HairShaders/hairSimulate.hlsl", L"HairSimulateSagFreeCS", "Hair.SimulateSagFree"));
         bindings.pipelineRod = br::render::DeclarePipeline(br::render::ComputePipeline(
             L"HairShaders/hairSimulate.hlsl", L"HairSimulateRodCS", "Hair.SimulateRod"));
+        bindings.pipelineCosserat = br::render::DeclarePipeline(br::render::ComputePipeline(
+            L"HairShaders/hairSimulate.hlsl", L"HairSimulateCosseratCS", "Hair.SimulateCosserat"));
         // For the guides' root frames and the colliders: the entities' transforms and the bone palettes.
         builder.ShaderResource(Builtin::PerObjectBuffer, Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo);
@@ -229,12 +231,12 @@ public:
             bindings.guideBindings = builder.ShaderResource(buffers->guideBindings).View();
             bindings.simGroups = builder.ShaderResource(buffers->simGroups).View();
             bindings.simPrevious = builder.ShaderResource(buffers->simPrevious).View();
-            bindings.guideRest = builder.ShaderResource(buffers->guideRest).View();
             bindings.simScratch = builder.UnorderedAccess(buffers->simScratch).View();
             bindings.guideRodRest = builder.ShaderResource(buffers->guideRodRest).View();
             bindings.guideFrames = builder.UnorderedAccess(buffers->guideFrames).View();
             bindings.guidePoints = builder.UnorderedAccess(buffers->guidePoints).View();
             bindings.simMetrics = builder.UnorderedAccess(buffers->simMetrics).View();
+            bindings.simTrace = builder.UnorderedAccess(buffers->simTrace).View();
             bindings.hasBuffers = true;
         }
         return bindings;
@@ -244,13 +246,13 @@ public:
     {
         if (!bindings.hasBuffers || !frame.plan.simulate) return;
         br::render::MiscConstants constants{};
+        constants[19] = recording.Index(bindings.simTrace);
         constants[17] = recording.Index(bindings.guideFrames);
         constants[18] = recording.Index(bindings.guideRodRest);
         constants[0] = recording.Index(bindings.instances);
         constants[1] = recording.Index(bindings.clusters);
         constants[2] = recording.Index(bindings.strands);
         constants[3] = recording.Index(bindings.rootBindings);
-        constants[4] = recording.Index(bindings.guideRest);
         constants[16] = recording.Index(bindings.simScratch);
         constants[5] = recording.Index(bindings.points);
         constants[6] = recording.Index(bindings.guideStrandIndices);
@@ -265,7 +267,7 @@ public:
         constants[14] = recording.Index(bindings.simGroups);
         if (frame.plan.simulateGroups != 0u) {
             br::render::DispatchCompute(recording,
-                frame.plan.rod ? bindings.pipelineRod : frame.plan.sagFree ? bindings.pipelineSagFree : bindings.pipeline, constants,
+                frame.plan.rod ? bindings.pipelineRod : (frame.plan.cosserat ? bindings.pipelineCosserat : bindings.pipeline), constants,
                 frame.plan.simulateGroups);
         }
     }

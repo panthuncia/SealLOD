@@ -1,6 +1,6 @@
-// Tests of the rod solver: its rest state (HairRod.h) and a CPU version of its substep, the same steps in the same order
-// as hairRod.hlsli and hairSimulate.hlsl with the rows, frames and block arithmetic of HairRodShared.h, the text the
-// shader compiles. The head is a sphere collider about the origin and turns about it (the shake); the air is still or a
+// Tests of the rod solver: its rest state (HairRod.h) and a CPU version of its substep (HairRodCpu.h: the same steps in
+// the same order as hairRod.hlsli and hairSimulate.hlsl with the rows, frames and block arithmetic of HairRodShared.h, the
+// text the shader compiles). The head is a sphere collider about the origin and turns about it (the shake); the air is still or a
 // gusting wind. Run from HairCoreTests.cpp's main() (HAIR_ROD_ONLY=1 runs these alone). The numbers it prints are the
 // ones docs/hair.md quotes. HAIR_ROD_SHAKE=0|1|2 runs one reproduction (rest, hard shake, gusts) and prints it, with
 // HAIR_ROD_BEND, HAIR_ROD_TWIST (GJ / EI), HAIR_ROD_SHAPE (shape pull at the tip), HAIR_ROD_NO_CONTACT (colliders only
@@ -9,8 +9,9 @@
 #include "Hair/GroomBuilder.h"
 #include "Hair/HairRod.h"
 #include "Hair/HairRodShared.h"
-#include "Hair/HairSagFree.h"
 #include "Hair/ProceduralGroom.h"
+#include "HairCosseratCpu.h"
+#include "HairRodCpu.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,7 @@
 #include <vector>
 
 using namespace br::hair;
+using namespace br::hair::rodcpu;
 
 namespace {
 
@@ -39,19 +41,15 @@ namespace {
         return value != nullptr ? static_cast<float>(std::atof(value)) : fallback;
     }
 
-    // The solver's defaults (HairSimSettings' rod fields) that these tests run at.
-    struct RodSettings {
-        float substepSeconds = 1.0f / 240.0f;
-        float bendCompliance = 1.0e-6f; // s^2
-        float twistRatio = 0.7f;        // GJ / EI
-        float shapeCompliance = 0.005f; // s^2 at the tip; 0: no pull
-        Float3 gravity{ 0.0f, -9.81f, 0.0f };
-        float damping = 3.0f;
-        float friction = 0.3f;
-        bool restForces = true;   // false: the plain rest state (no sag-free shift)
-        bool contactSolve = true; // false: colliders only projected, after the solve (the sagfree solver's way)
-        bool head = true;
-    };
+    // The head's radius: the stress grooms'; HAIR_ROD_GROOM=sim runs hair_sim.cs's groom on its 0.5 m sphere instead.
+    float kHeadRadius = 0.09f;
+    bool g_neck = true;
+
+    // HAIR_COS_SHAKE=0|1|2 runs the rest, shake or gust reproduction under the cosserat solver (HairCosseratCpu.h), with
+    // HAIR_COS_SUBSTEPS substeps of 1/60 s (a multiple of 4) and the physics tests' other HAIR_COS_* settings.
+    bool g_cosseratRun = false;
+    int g_cosseratSubsteps = 1; // per rod substep of 1/240 s
+    CosseratSettings g_cosserat;
 
     RodSettings DefaultSettings()
     {
@@ -62,299 +60,15 @@ namespace {
         s.contactSolve = std::getenv("HAIR_ROD_NO_CONTACT") == nullptr;
         s.head = std::getenv("HAIR_ROD_NO_HEAD") == nullptr;
         s.restForces = std::getenv("HAIR_ROD_PLAIN") == nullptr;
+        s.headRadius = kHeadRadius;
+        s.neck = g_neck;
+        // Diagnostics: stage 2's bilateral contact, friction coefficients, frames not carried, the frames' Newton steps.
+        s.unilateral = std::getenv("HAIR_ROD_BILATERAL") == nullptr;
+        s.staticFriction = EnvFloat("HAIR_ROD_MU_STATIC", s.staticFriction);
+        s.kineticFriction = std::min(EnvFloat("HAIR_ROD_MU_KINETIC", s.kineticFriction), s.staticFriction);
+        s.carryFrames = std::getenv("HAIR_ROD_NO_CARRY") == nullptr;
+        s.twistIterations = static_cast<int>(EnvFloat("HAIR_ROD_TWIST_STEPS", static_cast<float>(s.twistIterations)));
         return s;
-    }
-
-    // The head's radius: the stress grooms'; HAIR_ROD_GROOM=sim runs hair_sim.cs's groom on its 0.5 m sphere instead.
-    float kHeadRadius = 0.09f;
-    constexpr float kMargin = 0.002f;
-    constexpr float kContactBand = 1.0e-5f; // a point this close to the margin's surface is in contact
-    constexpr float kFrictionBand = 5.0e-4f; // and this close takes friction (HAIR_ROD_FRICTION_BAND in the shader)
-
-    struct Strand {
-        std::vector<Float3> rest; // groom space; the head turns it into the world by `root`
-        RodRest rod;
-        Float3 normal;
-        std::vector<Float3> x, previous, rigid;
-        std::vector<HairQuat> frames; // by segment
-        HairQuat root = HairQuatIdentity();
-        HairQuat previousRoot = HairQuatIdentity();
-    };
-
-    float ForceScale(const RodSettings& s) { return s.restForces ? Length(s.gravity) / kSagFreeBuildGravity : 0.0f; }
-
-    Float3 RestDirection(const Strand& strand, int k) { return HairSfNormalize(strand.rest[k + 1] - strand.rest[k], strand.normal); }
-
-    float SegmentLength(const Strand& strand, int k) { return Length(strand.rest[k + 1] - strand.rest[k]); }
-
-    // Joint k's (between frames k-1 and k) twist compliance and rest twist.
-    // Point i's bend rows' compliance (they measure segment i-1 in its parent's frame).
-    float BendCompliance(const Strand& strand, int i, const RodSettings& s) { return HairRodBendCompliance(s.bendCompliance, SegmentLength(strand, i - 1)); }
-    float TwistCompliance(const Strand& strand, int k, const RodSettings& s)
-    {
-        return HairRodTwistCompliance(BendCompliance(strand, k + 1, s), s.twistRatio, SegmentLength(strand, k));
-    }
-    float RestTwist(const Strand& strand, int k, const RodSettings& s)
-    {
-        return HairRodRestTwist(strand.rod.twists[k + 1], TwistCompliance(strand, k, s), ForceScale(s));
-    }
-    // Point i's sag-free move of its rest offset.
-    Float3 RestShift(const Strand& strand, int i, const RodSettings& s)
-    {
-        return HairRodRestShift(strand.rod.bend[i], BendCompliance(strand, i, s), ForceScale(s), SegmentLength(strand, i - 1));
-    }
-
-    // The colliders: the head, a sphere about the origin, and (the stress grooms') hair_stress.cs's neck, a capsule under
-    // it along the turning axis. The point on the nearer surface's axis and its gap to the surface plus the margin.
-    bool g_neck = true;
-    Float3 NearestAxisPoint(Float3 x, float& gap)
-    {
-        gap = Length(x) - (kHeadRadius + kMargin);
-        Float3 nearest{};
-        if (g_neck) {
-            const float y = std::clamp(x.y, -0.288f, -0.081f);
-            const Float3 axis{ 0.0f, y, 0.0f };
-            const float neckGap = Length(x - axis) - (0.0504f + kMargin);
-            if (neckGap < gap) {
-                gap = neckGap;
-                nearest = axis;
-            }
-        }
-        return nearest;
-    }
-
-    Float3 ContactNormal(const Strand& strand, int j, const RodSettings& s)
-    {
-        if (j < 2 || !s.head || !s.contactSolve) return Float3{};
-        float gap;
-        const Float3 axis = NearestAxisPoint(strand.x[j], gap);
-        return gap <= kContactBand ? Normalize(strand.x[j] - axis) : Float3{};
-    }
-
-    HairRodRows Rows(const Strand& strand, int i, const RodSettings& s)
-    {
-        const float scale = ForceScale(s);
-        return HairMakeRodRows(strand.x[i], strand.x[i - 1], strand.x[i - 2], strand.frames[i - 2], RestDirection(strand, i - 2), strand.frames[i - 1],
-            RestDirection(strand, i - 1), strand.rest[i] - strand.rest[i - 1], RestShift(strand, i, s),
-            HAIR_SAGFREE_STRETCH_COMPLIANCE * strand.rod.tensions[i] * scale, RestTwist(strand, i - 1, s), strand.normal);
-    }
-
-    // Frames parallel transported from the root along the strand as it is (Bishop frames, no twist): where a guide
-    // starts.
-    void ResetFrames(Strand& strand)
-    {
-        const int n = static_cast<int>(strand.x.size());
-        strand.frames[0] = HairRodRootFrame(strand.root, RestDirection(strand, 0), HairSfNormalize(strand.x[1] - strand.x[0], strand.normal));
-        for (int k = 1; k + 1 < n; ++k) {
-            strand.frames[k] = HairRodNextFrame(strand.frames[k - 1], RestDirection(strand, k - 1), RestDirection(strand, k),
-                HairSfNormalize(strand.x[k + 1] - strand.x[k], strand.normal), 0.0f);
-        }
-    }
-
-    // The frames after the substep's moves (hairRod.hlsli's HairRodUpdateFrames): each is carried to its segment's new
-    // direction (time-parallel transport, which is what the rows assumed), then the frames' turns about their segments
-    // are solved for with the points held: one Newton step of the energy over the turns (each joint's twist, and the
-    // bend of the point whose goal each frame carries), a tridiagonal system eliminated from the tip and solved from
-    // the root.
-    void UpdateFrames(Strand& strand, const RodSettings& s)
-    {
-        const int n = static_cast<int>(strand.x.size());
-        const int last = n - 2;
-        const float scale = ForceScale(s);
-        std::vector<HairQuat> carried(static_cast<std::size_t>(n - 1));
-        std::vector<Float3> direction(static_cast<std::size_t>(n - 1));
-        for (int k = 0; k <= last; ++k) {
-            direction[k] = HairSfNormalize(strand.x[k + 1] - strand.x[k], HairQuatRotate(strand.frames[k], RestDirection(strand, k)));
-            carried[k] = k == 0 ? HairRodRootFrame(strand.root, RestDirection(strand, 0), direction[0])
-                                : HairRodTransportFrame(strand.frames[k], RestDirection(strand, k), direction[k]);
-        }
-        std::vector<float> pivot(static_cast<std::size_t>(n - 1)), reduced(static_cast<std::size_t>(n - 1));
-        float nextCoupling = 0.0f, nextResidual = 0.0f, nextPivot = 1.0f, nextReduced = 0.0f;
-        for (int k = last; k >= 1; --k) {
-            HairRodTwistLoad load{ 0.0f, 0.0f };
-            if (k + 2 < n) {
-                const int i = k + 2;
-                const float compliance = BendCompliance(strand, i, s);
-                const Float3 goal = HairQuatRotate(carried[k], strand.rest[i] - strand.rest[i - 1] + RestShift(strand, i, s));
-                load = HairRodBendTwistLoad(direction[k], goal, strand.x[i] - strand.x[i - 1], compliance);
-            }
-            const float coupling = 1.0f / TwistCompliance(strand, k, s);
-            const float residual = HairRodTwistAngle(carried[k - 1], RestDirection(strand, k - 1), carried[k], RestDirection(strand, k), direction[k]) -
-                RestTwist(strand, k, s);
-            // Row k: (stiffness + b_k + b_{k+1}) d_k - b_k d_{k-1} - b_{k+1} d_{k+1} = force - b_k r_k + b_{k+1} r_{k+1}.
-            const float diagonal = load.stiffness + coupling + nextCoupling;
-            const float rhs = load.force - coupling * residual + nextCoupling * nextResidual;
-            pivot[k] = diagonal - (k < last ? nextCoupling * nextCoupling / nextPivot : 0.0f);
-            reduced[k] = rhs + (k < last ? nextCoupling * nextReduced / nextPivot : 0.0f);
-            nextCoupling = coupling;
-            nextResidual = residual;
-            nextPivot = pivot[k];
-            nextReduced = reduced[k];
-        }
-        strand.frames[0] = carried[0];
-        float turn = 0.0f;
-        for (int k = 1; k <= last; ++k) {
-            turn = (reduced[k] + turn / TwistCompliance(strand, k, s)) / pivot[k];
-            strand.frames[k] = HairQuatNormalize(HairQuatMul(HairQuatAxisAngle(direction[k], turn), carried[k]));
-        }
-    }
-
-    // The combined solve (hairRod.hlsli's): the banded system of four rows a point with the contact filter.
-    void BandedSolve(Strand& strand, const RodSettings& s)
-    {
-        const int n = static_cast<int>(strand.x.size());
-        const float h2 = s.substepSeconds * s.substepSeconds;
-        std::vector<HairBlock4> lowerNear(static_cast<std::size_t>(n)), lowerDiag(static_cast<std::size_t>(n));
-        std::vector<Float4> y(static_cast<std::size_t>(n));
-        std::vector<Float3> normals(static_cast<std::size_t>(n));
-        for (int j = 0; j < n; ++j) normals[j] = ContactNormal(strand, j, s);
-        HairRodRows previous{}, previous2{};
-        HairBlock4 lDiag1 = HairBlock4Diagonal({ 1, 1, 1, 1 }), lDiag2 = lDiag1, lBefore1 = HairBlock4Zero();
-        Float4 y1{}, y2{};
-        for (int i = 2; i < n; ++i) {
-            const HairRodRows rows = Rows(strand, i, s);
-            const float bend = BendCompliance(strand, i, s);
-            const HairBlock4 compliance = HairBlock4Diagonal(
-                Float4{ bend, bend, HAIR_SAGFREE_STRETCH_COMPLIANCE, bend / s.twistRatio } * (1.0f / h2));
-            HairBlock4 diagonal = HairBlock4Add(HairGrad4Outer(rows.own, rows.own, normals[i]), compliance);
-            HairBlock4 nearBlock = HairBlock4Zero(), farBlock = HairBlock4Zero();
-            if (i - 1 >= 2) {
-                diagonal = HairBlock4Add(diagonal, HairGrad4Outer(rows.parent, rows.parent, normals[i - 1]));
-                nearBlock = HairGrad4Outer(rows.parent, previous.own, normals[i - 1]);
-            }
-            if (i - 2 >= 2) {
-                diagonal = HairBlock4Add(diagonal, HairGrad4Outer(rows.grand, rows.grand, normals[i - 2]));
-                nearBlock = HairBlock4Add(nearBlock, HairGrad4Outer(rows.grand, previous.parent, normals[i - 2]));
-                farBlock = HairGrad4Outer(rows.grand, previous2.own, normals[i - 2]);
-            }
-            HairBlock4 lNear, lDiag;
-            Float4 yi;
-            HairFactorRow4(diagonal, nearBlock, farBlock, Float4{} - rows.value, lDiag1, lBefore1, y1, lDiag2, y2, lNear, lDiag, yi);
-            lowerNear[i] = lNear;
-            lowerDiag[i] = lDiag;
-            y[i] = yi;
-            previous2 = previous;
-            previous = rows;
-            lDiag2 = lDiag1;
-            lDiag1 = lDiag;
-            lBefore1 = lNear;
-            y2 = y1;
-            y1 = yi;
-        }
-        std::vector<Float3> moved(static_cast<std::size_t>(n));
-        Float4 lambda1{}, lambda2{};
-        HairRodRows next{}, next2{};
-        for (int i = n - 1; i >= 2; --i) {
-            const HairRodRows rows = Rows(strand, i, s);
-            const HairBlock4 nearAfter = i + 1 < n ? lowerNear[i + 1] : HairBlock4Zero();
-            const HairBlock4 farAfterT = i + 2 < n ? HairBlock4Transpose(HairGrad4Outer(next2.grand, rows.own, normals[i])) : HairBlock4Zero();
-            const Float4 lambda = HairBackRow4(lowerDiag[i], y[i], nearAfter, lambda1, farAfterT, lambda2);
-            moved[i] = moved[i] + HairGrad4Apply(rows.own, lambda);
-            if (i - 1 >= 2) moved[i - 1] = moved[i - 1] + HairGrad4Apply(rows.parent, lambda);
-            if (i - 2 >= 2) moved[i - 2] = moved[i - 2] + HairGrad4Apply(rows.grand, lambda);
-            // A point is written when the loop reaches it: the rows of i+1 and i+2 that also move it came first.
-            strand.x[i] = strand.x[i] + HairContactFilter(moved[i], normals[i]);
-            next2 = next;
-            next = rows;
-            lambda2 = lambda1;
-            lambda1 = lambda;
-        }
-    }
-
-    void Collide(Strand& strand, const RodSettings& s, bool friction)
-    {
-        if (!s.head) return;
-        for (std::size_t j = 2; j < strand.x.size(); ++j) {
-            float gap;
-            const Float3 axis = NearestAxisPoint(strand.x[j], gap);
-            // A point the solve held on the surface, or that its tangential move left just above it, is in contact too:
-            // it takes friction (without, strands lying on the head kept sliding round it).
-            if (gap >= (friction ? kFrictionBand : 0.0f)) continue;
-            const Float3 normal = Normalize(strand.x[j] - axis);
-            strand.x[j] = strand.x[j] - normal * std::min(gap, 0.0f);
-            if (friction) {
-                // The head turns about its centre: its surface moves with the root's rotation.
-                const Float3 surfaceStep = HairQuatRotate(strand.root, HairQuatRotate(HairQuatConjugate(strand.previousRoot), strand.x[j])) - strand.x[j];
-                const Float3 relative = strand.x[j] - strand.previous[j] - surfaceStep;
-                const float outward = Dot(relative, normal);
-                const Float3 kept = (relative - normal * outward) * (1.0f - s.friction) + normal * std::max(outward, 0.0f);
-                strand.previous[j] = strand.x[j] - kept - surfaceStep;
-            }
-        }
-    }
-
-    void StretchSolve(Strand& strand)
-    {
-        const int n = static_cast<int>(strand.x.size());
-        std::vector<float> pivot(static_cast<std::size_t>(n)), solved(static_cast<std::size_t>(n));
-        Float3 normalBefore{};
-        float pivotBefore = 1.0f, solvedBefore = 0.0f;
-        for (int c = 1; c + 1 < n; ++c) {
-            const Float3 delta = strand.x[c + 1] - strand.x[c];
-            const Float3 normal = Normalize(delta);
-            const float lowerWeight = c == 1 ? 0.0f : 1.0f;
-            const float offDiagonal = -lowerWeight * Dot(normalBefore, normal);
-            const float pv = lowerWeight + 1.0f - offDiagonal * offDiagonal / pivotBefore;
-            const float sv = (Length(strand.rest[c + 1] - strand.rest[c]) - Length(delta) - offDiagonal * solvedBefore) / pv;
-            pivot[c + 1] = pv;
-            solved[c + 1] = sv;
-            normalBefore = normal;
-            pivotBefore = pv;
-            solvedBefore = sv;
-        }
-        Float3 normalAfter{};
-        float multiplierAfter = 0.0f;
-        for (int c = n - 2; c >= 1; --c) {
-            const Float3 normal = Normalize(strand.x[c + 1] - strand.x[c]);
-            const float multiplier = solved[c + 1] + Dot(normal, normalAfter) * multiplierAfter / pivot[c + 1];
-            strand.x[c + 1] = strand.x[c + 1] + normal * multiplier - normalAfter * multiplierAfter;
-            normalAfter = normal;
-            multiplierAfter = multiplier;
-        }
-    }
-
-    void Turn(Strand& strand, HairQuat root)
-    {
-        strand.previousRoot = strand.root;
-        strand.root = root;
-        for (std::size_t j = 0; j < strand.rest.size(); ++j) strand.rigid[j] = HairQuatRotate(root, strand.rest[j]);
-    }
-
-    // One substep: kinematic root, integrate (drag across the strand at `damping` and along it at half that, toward the
-    // air; gravity), the optional shape pull, colliders projected (points in contact are then held on the surface by the
-    // solve), the combined solve, collide and the exact stretch solve three times, collide with friction, the frames'
-    // update.
-    void Substep(Strand& strand, const RodSettings& s, Float3 air)
-    {
-        const int n = static_cast<int>(strand.x.size());
-        const float h = s.substepSeconds;
-        for (int j = 0; j < 2; ++j) {
-            strand.previous[j] = strand.x[j];
-            strand.x[j] = strand.rigid[j];
-        }
-        const float across = 1.0f - std::exp(-s.damping * h), along = 1.0f - std::exp(-0.5f * s.damping * h);
-        for (int j = 2; j < n; ++j) {
-            Float3 step = strand.x[j] - strand.previous[j];
-            const Float3 tangent = HairSfNormalize(strand.x[j] - strand.x[j - 1], strand.normal);
-            const Float3 relative = air * h - step;
-            const Float3 relativeAlong = tangent * Dot(relative, tangent);
-            step = step + (relative - relativeAlong) * across + relativeAlong * along;
-            strand.previous[j] = strand.x[j];
-            strand.x[j] = strand.x[j] + step + s.gravity * (h * h);
-        }
-        for (int j = 2; j < n && s.shapeCompliance > 0.0f; ++j) {
-            const float u = static_cast<float>(j) / static_cast<float>(n - 1);
-            const float c = s.shapeCompliance * u * u / (h * h);
-            strand.x[j] = strand.x[j] + (strand.rigid[j] - strand.x[j]) * (1.0f / (1.0f + c));
-        }
-        if (s.contactSolve) Collide(strand, s, false);
-        BandedSolve(strand, s);
-        for (int pass = 0; pass < 3; ++pass) { // HAIR_ROD_STRETCH_PASSES
-            Collide(strand, s, false);
-            StretchSolve(strand);
-        }
-        Collide(strand, s, true);
-        UpdateFrames(strand, s);
     }
 
     std::vector<Strand> GuidesOf(const ProceduralGroomSettings& groomSettings, std::uint32_t maxVertexLevel, std::uint32_t guides)
@@ -507,7 +221,11 @@ namespace {
             return largest;
         };
         const float before = gradient();
-        for (int iteration = 0; iteration < 8; ++iteration) UpdateFrames(strand, s);
+        float turn = 1.0f;
+        for (int iteration = 0; iteration < 8; ++iteration) {
+            turn = UpdateFrames(strand, s, turn < HAIR_ROD_TWIST_EXACT_BELOW);
+            if (std::getenv("HAIR_ROD_TWIST_DEBUG")) std::cout << "  step " << iteration << ": largest turn " << turn << ", slope " << gradient() / before << "\n";
+        }
         return gradient() / std::max(before, 1.0e-12f);
     }
 
@@ -535,7 +253,18 @@ namespace {
                 Turn(strand, Yaw(yaw));
                 Float3 air{};
                 if (mode == 2 && t < 2.0f) air.x = 12.0f * (1.0f + 0.6f * std::sin(6.2832f * t));
-                Substep(strand, s, air);
+                if (g_cosseratRun) {
+                    // The cosserat solver's substeps within the rod's (g_cosseratSubsteps of them), the head turned at each.
+                    RodSettings c = s;
+                    c.substepSeconds = h / static_cast<float>(g_cosseratSubsteps);
+                    for (int sub = 0; sub < g_cosseratSubsteps; ++sub) {
+                        const float ts = static_cast<float>(step) * h + static_cast<float>(sub + 1) * c.substepSeconds;
+                        Turn(strand, Yaw(mode == 1 ? 0.698f * std::sin(6.2832f * 3.0f * std::min(ts, 0.75f)) : 0.0f));
+                        CosseratSubstep(strand, c, g_cosserat, air);
+                    }
+                } else {
+                    Substep(strand, s, air);
+                }
                 const float stretchNow = Stretch(strand);
                 strandStretch = std::max(strandStretch, stretchNow);
                 deviation[static_cast<std::size_t>(step)] += Deviation(strand) / static_cast<float>(strands.size());
@@ -551,7 +280,7 @@ namespace {
 
     void Print(const char* name, const char* what, const MotionResult& r)
     {
-        std::cout << "rod: " << name << ", " << what << ": stretch max " << r.stretchMax * 100.0f << "% (" << r.blownUp
+        std::cout << (g_cosseratRun ? "cosserat: " : "rod: ") << name << ", " << what << ": stretch max " << r.stretchMax * 100.0f << "% (" << r.blownUp
                   << " guides over 10%), deviation peak " << r.deviationPeak * 1000.0f << " mm, at the end: mean from the rigid pose "
                   << r.styleLoss * 1000.0f << " mm, fastest point " << r.restSpeed * 1000.0f << " mm/s" << std::endl;
     }
@@ -573,10 +302,10 @@ namespace {
             }
             std::cout << "rod: " << name << ": largest rest shift " << shift * 100.0f << "% of its segment, largest rest twist " << twist << " rad" << std::endl;
         }
-        if (const char* shake = std::getenv("HAIR_ROD_SHAKE")) {
+        if (const char* shake = std::getenv(g_cosseratRun ? "HAIR_COS_SHAKE" : "HAIR_ROD_SHAKE")) {
             const int mode = std::atoi(shake);
             Print(name, mode == 1 ? "shake_hard, 3 s" : (mode == 2 ? "wind_gust, 4 s" : "rest, 2 s"),
-                Run(strands, settings, mode, mode == 0 ? 2.0f : (mode == 1 ? 3.0f : 4.0f)));
+                Run(strands, settings, mode, EnvFloat("HAIR_REPRO_SECONDS", mode == 0 ? 2.0f : (mode == 1 ? 3.0f : 4.0f))));
             return;
         }
 
@@ -633,6 +362,16 @@ namespace {
 
 int RunHairRodTests()
 {
+    if (std::getenv("HAIR_COS_SHAKE")) {
+        g_cosseratRun = true;
+        if (const char* v = std::getenv("HAIR_COS_ITERATIONS")) g_cosserat.iterations = std::atoi(v);
+        if (const char* v = std::getenv("HAIR_COS_RATIO")) g_cosserat.stretchRatio = static_cast<float>(std::atof(v));
+        if (const char* v = std::getenv("HAIR_COS_STRETCH")) g_cosserat.stretchPasses = std::atoi(v);
+        if (const char* v = std::getenv("HAIR_COS_EXACT")) g_cosserat.exactSteps = std::atoi(v);
+        if (const char* v = std::getenv("HAIR_COS_ADAPTIVE")) g_cosserat.adaptiveStart = std::atoi(v) != 0;
+        if (const char* v = std::getenv("HAIR_COS_FUSED")) g_cosserat.fused = std::atoi(v) != 0;
+        if (const char* v = std::getenv("HAIR_COS_SUBSTEPS")) g_cosseratSubsteps = std::max(std::atoi(v) / 4, 1);
+    }
     if (const char* groom = std::getenv("HAIR_ROD_GROOM"); groom != nullptr && std::string(groom) == "sim") {
         // hair_sim.cs's groom: 0.9 m wavy strands of 33 points on a 0.5 m sphere.
         kHeadRadius = 0.5f;

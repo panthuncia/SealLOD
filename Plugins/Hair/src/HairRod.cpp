@@ -21,7 +21,48 @@ namespace {
 
     Float3 BendVector(const HairRodRows& rows, Float4 lambda) { return rows.own.r0 * lambda.x + rows.own.r1 * lambda.y; }
 
+    constexpr float kPi = 3.14159265358979f;
+
 } // namespace
+
+GroomPhysicalMaterial ClampPhysicalMaterial(const GroomPhysicalMaterial& material)
+{
+    GroomPhysicalMaterial m = material;
+    m.fibreRadius = std::clamp(m.fibreRadius, 1.0e-7f, 1.0e-2f);
+    m.fibreDensity = std::clamp(m.fibreDensity, 1.0f, 1.0e5f);
+    m.youngsModulus = std::clamp(m.youngsModulus, 1.0e3f, 1.0e13f);
+    m.shearRatio = std::clamp(m.shearRatio, 1.0e-3f, 10.0f);
+    m.fibreCount = std::clamp(m.fibreCount, 1.0f, 1.0e7f);
+    m.bondingExponent = std::clamp(m.bondingExponent, 1.0f, 2.0f);
+    m.staticFriction = std::clamp(m.staticFriction, 0.0f, 10.0f);
+    m.kineticFriction = std::clamp(m.kineticFriction, 0.0f, m.staticFriction);
+    m.drag = std::clamp(m.drag, 0.0f, 1.0e3f);
+    m.pad0 = m.pad1 = m.pad2 = 0.0f;
+    return m;
+}
+
+float GuideLinearDensity(const GroomPhysicalMaterial& material)
+{
+    const GroomPhysicalMaterial m = ClampPhysicalMaterial(material);
+    return m.fibreCount * m.fibreDensity * kPi * m.fibreRadius * m.fibreRadius;
+}
+
+float GuideBendStiffness(const GroomPhysicalMaterial& material)
+{
+    const GroomPhysicalMaterial m = ClampPhysicalMaterial(material);
+    const double r2 = static_cast<double>(m.fibreRadius) * m.fibreRadius;
+    return static_cast<float>(std::pow(static_cast<double>(m.fibreCount), m.bondingExponent) * m.youngsModulus * kPi * r2 * r2 / 4.0);
+}
+
+RodCompliances RodCompliancesOf(const GroomPhysicalMaterial& material)
+{
+    const GroomPhysicalMaterial m = ClampPhysicalMaterial(material);
+    const double reference = static_cast<double>(HAIR_ROD_REFERENCE_LENGTH);
+    RodCompliances c;
+    c.bendCompliance = static_cast<float>(static_cast<double>(GuideLinearDensity(m)) / GuideBendStiffness(m) * reference * reference * reference * reference);
+    c.twistRatio = 2.0f * m.shearRatio;
+    return c;
+}
 
 bool SolveRodRest(std::span<const Float3> points, Float3 gravity, Float3 fallback, RodRest& rest)
 {

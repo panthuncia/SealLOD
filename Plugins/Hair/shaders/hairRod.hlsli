@@ -4,18 +4,24 @@
 // The rod solver (HairSimFrameGPU::solver HAIR_SOLVER_ROD), called by hairSimulate.hlsl: a guide is a Kirchhoff rod (an
 // inextensible, unshearable Cosserat rod) with a material frame per segment (Hair.GuideFrames), bend and twist measured
 // between neighbouring frames, and a sag-free rest state (HairGuideRodRest). HairRodShared.h holds the rows, the frames
-// and the block arithmetic, the same text HairCoreTests runs on the CPU (tests/HairRodTests.cpp); docs/hair.md, "The rod
-// solver", has the model.
+// and the block arithmetic, the same text HairCoreTests runs on the CPU (tests/HairRodCpu.h); docs/hair.md, "The rod
+// solver" and "Rod corrections (S1)", has the model.
 //
 // A substep, after the integration and the shape pull: the colliders are projected and the points they hold are in
-// contact; one banded solve takes bend, stretch and twist of the whole strand at once (four rows a point: two bend rows,
-// the stretch row of its segment and the twist row of its joint, block pentadiagonal with 4x4 blocks, factored by block
-// Cholesky from the root and solved from the tip), with a point in contact unable to move along its collider's normal;
-// then collide and the exact stretch solve, three times, and friction; then the frames' update (HairRodUpdateFrames).
+// contact (and, with hair.sim rod_stick, held by static friction where the collider has carried them: HairRodHeld); the
+// frames are carried onto their segments as they now are (HairRodCarryFrames); one banded solve takes bend,
+// stretch and twist of the whole strand at once (four rows a point: two bend rows, the stretch row of its segment and the
+// twist row of its joint, block pentadiagonal with 4x4 blocks, factored by block Cholesky from the root and solved from
+// the tip), with a point in contact unable to move into its colliders, and taken again without the contacts it would
+// pull on (unilateral contact); then collide (the first time with Coulomb friction, HairRodFrictionMove) and the exact
+// stretch solve, three times, and collide; then the frames' update to torque equilibrium (HairRodUpdateFrames, iterated).
 //
 // Between the sweeps a point's factors live in its own guide row (the lower triangle of L_ii in scratch0, scratch1,
-// guideBlend, guideState, previousRigid and rigid: fields the solver rewrites before anyone reads them) and in five float4
-// of Hair.SimScratch (L(i, i-1)'s four rows and the forward solution). The back sweep puts rigid and previousRigid back.
+// solverSeconds, guideState, previousRigid and rigid: fields the solver rewrites before anyone reads them) and in five
+// float4 of Hair.SimScratch (L(i, i-1)'s four rows and the forward solution; the back sweep leaves the move it gave the
+// point and its normal reaction in the last). The back sweep puts rigid, previousRigid and solverSeconds back. A point's
+// guideBlend holds, through a substep, the normal reaction its contacts gave it (metres: every correction along a
+// collider's normal) up to the friction, which it bounds.
 //
 // Hair.GuideFrames holds two float4 a guide row: the frame of the segment that starts at the row's point (a quaternion
 // from the groom's rest space to the world), this frame's and the previous frame's (for the evaluate pass's previous
@@ -23,22 +29,63 @@
 
 #include "Hair/HairRodShared.h"
 
-#define HAIR_ROD_SCRATCH_STRIDE 5u
-// A point within this distance of a collider's margin is in contact: the solve holds it on the surface.
+#define HAIR_ROD_SCRATCH_STRIDE 6u
+// The sixth float4 of a point's scratch: the move static friction made to hold it on its collider at the substep's start
+// (w 1), which a point that then slides gives back (HairRodUndoSolve).
+#define HAIR_ROD_SCRATCH_HELD 5u
+// A point within this distance of a collider's margin is in contact: the solve does not let it into the surface.
 #define HAIR_ROD_CONTACT_BAND 1.0e-5f
-// A point within this distance of it takes friction (a tangential move leaves a point held on a curved surface just above
-// it; without friction there, strands lying on the head kept sliding round it).
-#define HAIR_ROD_FRICTION_BAND 5.0e-4f
+// The most solves a substep takes: each after the first lets go of the contacts the one before would have pulled on. The
+// last keeps the contacts it has.
+#define HAIR_ROD_CONTACT_SOLVES 3u
+// The frames' update is a Newton step of the twist energy over the frames' turns; it is repeated until no frame turns by
+// more than HAIR_ROD_TWIST_TOLERANCE radians, at most HAIR_ROD_TWIST_ITERATIONS times (docs/hair.md, "Rod corrections
+// (S1)", has the measurements these come from).
+#define HAIR_ROD_TWIST_ITERATIONS 4u
+#define HAIR_ROD_TWIST_TOLERANCE 1.0e-4f
 
 struct HairRodParameters
 {
     float bendCompliance; // at segments of HAIR_ROD_REFERENCE_LENGTH
     float twistRatio;     // GJ / EI
     float inverseStepSquared;
+    float substepSeconds;
     float forceScale;     // gravity's magnitude over the build gravity
     float scale;          // the entity's: groom lengths to world lengths
     float margin;         // collision margin
+    float staticFriction; // mu_s: how much tangential holding a held point's normal reaction allows
 };
+
+// Which contact normals of each point the solve has let go of this substep: bit i - 2 of a uint2 is point i's (a guide
+// has at most 65 points). `a` for a point's first contact normal, `b` for its second (HairRodContactNormals' order).
+// `held`: the points static friction holds where they lay at the substep's start (the solve does not move them), and
+// `slid`: those of them it could not hold, which slide from the next solve on.
+struct HairRodReleased
+{
+    uint2 a;
+    uint2 b;
+    uint2 held;
+    uint2 slid;
+};
+
+
+bool HairRodBit(uint2 mask, uint i)
+{
+    const uint bit = i - 2u;
+    return (((bit < 32u ? mask.x : mask.y) >> (bit & 31u)) & 1u) != 0u;
+}
+
+uint2 HairRodSetBit(uint2 mask, uint i)
+{
+    const uint bit = i - 2u;
+    return bit < 32u ? uint2(mask.x | (1u << bit), mask.y) : uint2(mask.x, mask.y | (1u << (bit & 31u)));
+}
+
+// A point held by static friction in this solve: held at the start, not slid since, its first normal not let go of.
+bool HairRodHeld(HairRodReleased released, uint i)
+{
+    return HairRodBit(released.held, i) && !HairRodBit(released.slid, i) && !HairRodBit(released.a, i);
+}
 
 HairQuat HairRodLoadFrame(RWStructuredBuffer<float4> frames, uint row, uint slot)
 {
@@ -58,9 +105,14 @@ HairQuat HairRodRootRotation(HairRootFollow follow)
         mul(mul(follow.restBasis, float3(0.0f, 1.0f, 0.0f)), follow.basis), mul(mul(follow.restBasis, float3(0.0f, 0.0f, 1.0f)), follow.basis));
 }
 
-// The contact normal of a point (zero when it is not on a collider's surface), colliders at this substep's pose.
-float3 HairRodContactNormal(float3 x, HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare, float margin)
+// The normals of the first two colliders whose surface (plus the margin) a point is on (zero for none), colliders at this
+// substep's pose: the surface as it is when the solve runs.
+void HairRodContactNormals(float3 x, HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare,
+    float margin, out float3 a, out float3 b)
 {
+    a = float3(0.0f, 0.0f, 0.0f);
+    b = a;
+    uint found = 0u;
     for (uint c = 0u; c < colliderCount; ++c)
     {
         const HairColliderMotion motion = motions[c];
@@ -68,12 +120,30 @@ float3 HairRodContactNormal(float3 x, HairColliderMotion motions[HAIR_MAX_COLLID
         float parameter;
         const float gap = HairCapsuleDistance(x, lerp(motion.a0, motion.a1, frameShare), lerp(motion.b0, motion.b1, frameShare),
             motion.radius + margin, nearest, parameter);
-        if (gap <= HAIR_ROD_CONTACT_BAND)
+        if (gap <= HAIR_ROD_CONTACT_BAND && found < 2u)
         {
-            return HairSafeNormalize(x - nearest, float3(0.0f, 1.0f, 0.0f));
+            const float3 n = HairSafeNormalize(x - nearest, float3(0.0f, 1.0f, 0.0f));
+            if (found == 0u)
+            {
+                a = n;
+            }
+            else
+            {
+                b = n;
+            }
+            ++found;
         }
     }
-    return float3(0.0f, 0.0f, 0.0f);
+}
+
+// A point's contact in the solve: the span of the normals it has not been let go of.
+HairRodContact HairRodPointContact(float3 x, HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare,
+    float margin, HairRodReleased released, uint i, out float3 a, out float3 b)
+{
+    HairRodContactNormals(x, motions, colliderCount, frameShare, margin, a, b);
+    HairRodContact contact = HairRodContactSpan(a, b, !HairRodBit(released.a, i), !HairRodBit(released.b, i));
+    contact.keep = HairRodHeld(released, i) && dot(contact.e0, contact.e0) > 0.5f ? 0.0f : 1.0f;
+    return contact;
 }
 
 // Point i's rows (i >= 2), and its bend compliance. `rest*` are the groom-space rest points i, i-1, i-2.
@@ -86,20 +156,25 @@ HairRodRows HairRodPointRows(RWStructuredBuffer<float4> frames, HairGuideRodRest
     const float twistCompliance = HairRodTwistCompliance(bendCompliance, p.twistRatio, restLength);
     return HairMakeRodRows(x, parent, grand, HairRodLoadFrame(frames, base + i - 2u, 0u), HairSfNormalize(restParent - restGrand, fallback),
         HairRodLoadFrame(frames, base + i - 1u, 0u), HairSfNormalize(restPoint - restParent, fallback), restOffset,
-        HairRodRestShift(rest.bend, bendCompliance, p.forceScale, restLength), HAIR_SAGFREE_STRETCH_COMPLIANCE * rest.tension * p.forceScale,
+        HairRodRestShift(rest.bend, bendCompliance, p.forceScale, restLength), HAIR_ROD_STRETCH_COMPLIANCE * rest.tension * p.forceScale,
         HairRodRestTwist(rest.twist * p.scale, twistCompliance, p.forceScale), fallback);
 }
 
 HairBlock4 HairRodCompliance(float bendCompliance, HairRodParameters p)
 {
-    return HairBlock4Diagonal(float4(bendCompliance, bendCompliance, HAIR_SAGFREE_STRETCH_COMPLIANCE, bendCompliance / p.twistRatio) *
+    return HairBlock4Diagonal(float4(bendCompliance, bendCompliance, HAIR_ROD_STRETCH_COMPLIANCE, bendCompliance / p.twistRatio) *
         p.inverseStepSquared);
 }
 
-void HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> scratch, RWStructuredBuffer<float4> frames,
+// One solve. `traceRow`: the substep's first row in Hair.SimTrace when this guide is traced (HAIR_SIM_TRACE_* in
+// HairRuntimeGPUTypes.h), HAIR_INVALID_INDEX otherwise; the solve writes each point's contact rows and multipliers there.
+// Unless `lastSolve`, a contact normal the solve would pull on is let go of (`released`), and the count of those is returned:
+// the moves are then taken back (HairRodUndoSolve) and the caller solves again.
+uint HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> scratch, RWStructuredBuffer<float4> frames,
     StructuredBuffer<HairGuideRodRest> rests, StructuredBuffer<HairPackedPoint> points, HairClusterHeader cluster, uint restBase, uint base,
     uint restRow, uint pointCount, HairRootFollow follow, HairRootFollow previousFollow, HairRodParameters p,
-    HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare)
+    HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare, RWStructuredBuffer<uint> trace, uint traceRow,
+    inout HairRodReleased released, bool lastSolve)
 {
     const float3 fallback = follow.basis[2];
     const float3 zero3 = float3(0.0f, 0.0f, 0.0f);
@@ -118,30 +193,32 @@ void HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
     float3 x1 = guidePoints[base + 1u].position;
     float3 restGrand = HairDecodePointPosition(cluster, points[restBase]);
     float3 restParent = HairDecodePointPosition(cluster, points[restBase + 1u]);
-    float3 normal1 = zero3; // the kinematic points are never in contact
-    float3 normal2 = zero3;
+    HairRodContact contact1 = HairRodNoContact(); // the kinematic points are never in contact
+    HairRodContact contact2 = contact1;
+    float3 normalA;
+    float3 normalB;
     uint i;
     for (i = 2u; i < pointCount; ++i)
     {
         HairGuidePoint state = guidePoints[base + i];
         const float3 restPoint = HairDecodePointPosition(cluster, points[restBase + i]);
-        const float3 normal = HairRodContactNormal(state.position, motions, colliderCount, frameShare, p.margin);
+        const HairRodContact contact = HairRodPointContact(state.position, motions, colliderCount, frameShare, p.margin, released, i, normalA, normalB);
         float bendCompliance;
         const HairRodRows rows = HairRodPointRows(frames, rests[restRow + i], p, base, i, state.position, x1, x2, restPoint, restParent, restGrand,
             fallback, bendCompliance);
-        HairBlock4 diagonal = HairBlock4Add(HairGrad4Outer(rows.own, rows.own, normal), HairRodCompliance(bendCompliance, p));
+        HairBlock4 diagonal = HairBlock4Add(HairGrad4Outer(rows.own, rows.own, contact), HairRodCompliance(bendCompliance, p));
         HairBlock4 nearBlock = HairBlock4Zero();
         HairBlock4 farBlock = HairBlock4Zero();
         if (i >= 3u)
         {
-            diagonal = HairBlock4Add(diagonal, HairGrad4Outer(rows.parent, rows.parent, normal1));
-            nearBlock = HairGrad4Outer(rows.parent, previousPoint, normal1);
+            diagonal = HairBlock4Add(diagonal, HairGrad4Outer(rows.parent, rows.parent, contact1));
+            nearBlock = HairGrad4Outer(rows.parent, previousPoint, contact1);
         }
         if (i >= 4u)
         {
-            diagonal = HairBlock4Add(diagonal, HairGrad4Outer(rows.grand, rows.grand, normal2));
-            nearBlock = HairBlock4Add(nearBlock, HairGrad4Outer(rows.grand, previousParent, normal2));
-            farBlock = HairGrad4Outer(rows.grand, previous2Point, normal2);
+            diagonal = HairBlock4Add(diagonal, HairGrad4Outer(rows.grand, rows.grand, contact2));
+            nearBlock = HairBlock4Add(nearBlock, HairGrad4Outer(rows.grand, previousParent, contact2));
+            farBlock = HairGrad4Outer(rows.grand, previous2Point, contact2);
         }
         HairBlock4 lNear;
         HairBlock4 lDiag;
@@ -152,11 +229,11 @@ void HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
         x1 = state.position;
         restGrand = restParent;
         restParent = restPoint;
-        normal2 = normal1;
-        normal1 = normal;
+        contact2 = contact1;
+        contact1 = contact;
         state.scratch0 = lDiag.r0.x;
         state.scratch1 = lDiag.r1.x;
-        state.guideBlend = lDiag.r1.y;
+        state.solverSeconds = lDiag.r1.y;
         state.guideState = asuint(lDiag.r2.x);
         state.previousRigid = float3(lDiag.r2.y, lDiag.r2.z, lDiag.r3.x);
         state.rigid = float3(lDiag.r3.y, lDiag.r3.z, lDiag.r3.w);
@@ -191,12 +268,13 @@ void HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
     float3 restPoint = HairDecodePointPosition(cluster, points[restBase + last]);
     restParent = HairDecodePointPosition(cluster, points[restBase + last - 1u]);
     float3 xParent = guidePoints[base + last - 1u].position;
+    uint releases = 0u;
     for (i = last; i >= 2u; --i)
     {
         HairGuidePoint state = guidePoints[base + i];
         restGrand = HairDecodePointPosition(cluster, points[restBase + i - 2u]);
         const float3 xGrand = guidePoints[base + i - 2u].position;
-        const float3 normal = HairRodContactNormal(state.position, motions, colliderCount, frameShare, p.margin);
+        const HairRodContact contact = HairRodPointContact(state.position, motions, colliderCount, frameShare, p.margin, released, i, normalA, normalB);
         float bendCompliance;
         const HairRodRows rows = HairRodPointRows(frames, rests[restRow + i], p, base, i, state.position, xParent, xGrand, restPoint, restParent,
             restGrand, fallback, bendCompliance);
@@ -209,10 +287,10 @@ void HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
         const float4 y = scratch[slot + 4u];
         HairBlock4 lDiag;
         lDiag.r0 = float4(state.scratch0, 0.0f, 0.0f, 0.0f);
-        lDiag.r1 = float4(state.scratch1, state.guideBlend, 0.0f, 0.0f);
+        lDiag.r1 = float4(state.scratch1, state.solverSeconds, 0.0f, 0.0f);
         lDiag.r2 = float4(asfloat(state.guideState), state.previousRigid.x, state.previousRigid.y, 0.0f);
         lDiag.r3 = float4(state.previousRigid.z, state.rigid.x, state.rigid.y, state.rigid.z);
-        const HairBlock4 farAfterT = HairBlock4Transpose(HairGrad4Outer(next2Grand, rows.own, normal)); // zero until i + 2 is a point
+        const HairBlock4 farAfterT = HairBlock4Transpose(HairGrad4Outer(next2Grand, rows.own, contact)); // zero until i + 2 is a point
         const float4 lambda = HairBackRow4(lDiag, y, nearAfter, lambda1, farAfterT, lambda2);
         movedPoint += HairGrad4Apply(rows.own, lambda);
         if (i >= 3u)
@@ -225,14 +303,55 @@ void HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
         }
 
         // A point is written when the loop reaches it: the rows of i+1 and i+2 that also move it came first. A point
-        // in contact does not move along its collider's normal.
-        const float3 move = HairContactFilter(movedPoint, normal);
-        state.position += all(move == move) ? move : zero3;
+        // in contact does not move into its colliders, and a normal the move would pull it away from is let go of.
+        if (!lastSolve)
+        {
+            bool releaseA;
+            bool releaseB;
+            HairRodContactRelease(movedPoint, normalA, normalB, !HairRodBit(released.a, i), !HairRodBit(released.b, i), releaseA, releaseB);
+            if (contact.keep == 0.0f)
+            {
+                // A held point the solve would pull off is first let slide, its normal kept: held in every direction, the
+                // solve's reaction on it is no guide to whether it leaves the surface. One it would not pull off slides when
+                // holding it takes more than static friction can: the slide its holding took back and the solve's move
+                // along the surface, against mu_s times its normal reaction (the projection's and the solve's).
+                const float3 along = movedPoint - contact.e0 * dot(movedPoint, contact.e0) - contact.e1 * dot(movedPoint, contact.e1);
+                const float3 heldMove = scratch[slot + HAIR_ROD_SCRATCH_HELD].xyz;
+                if (releaseA || releaseB ||
+                    length(along - heldMove) > p.staticFriction * (state.guideBlend + HairContactReaction(movedPoint, contact)))
+                {
+                    released.slid = HairRodSetBit(released.slid, i);
+                    ++releases;
+                }
+                releaseA = false;
+                releaseB = false;
+            }
+            if (releaseA)
+            {
+                released.a = HairRodSetBit(released.a, i);
+            }
+            if (releaseB)
+            {
+                released.b = HairRodSetBit(released.b, i);
+            }
+            releases += (releaseA ? 1u : 0u) + (releaseB ? 1u : 0u);
+        }
+        const bool finite = all(movedPoint == movedPoint);
+        const float3 move = finite ? HairContactFilter(movedPoint, contact) : zero3;
+        const float reaction = finite ? HairContactReaction(movedPoint, contact) : 0.0f;
+        state.position += move;
+        state.guideBlend += reaction;
+        scratch[slot + 4u] = float4(move, reaction);
+        if (traceRow != HAIR_INVALID_INDEX)
+        {
+            HairTraceStore(trace, traceRow + i * HAIR_SIM_TRACE_POINT_ROWS + 5u, float4(contact.e0, dot(movedPoint, contact.e0)));
+            HairTraceStore(trace, traceRow + i * HAIR_SIM_TRACE_POINT_ROWS + 6u, lambda);
+        }
         state.rigid = HairFollowRoot(follow, restPoint);
         state.previousRigid = HairFollowRoot(previousFollow, restPoint);
         state.scratch0 = 0.0f;
         state.scratch1 = 0.0f;
-        state.guideBlend = 0.0f;
+        state.solverSeconds = p.substepSeconds;
         state.guideState = 0u;
         guidePoints[base + i] = state;
 
@@ -247,6 +366,54 @@ void HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
         restPoint = restParent;
         restParent = restGrand;
         xParent = xGrand;
+    }
+    return releases;
+}
+
+// Takes a solve's moves and normal reactions back (HairRodSolve left them in each point's fifth scratch row), and gives a
+// point that is no longer held (it slides, or its contact was let go of) back the slide its holding took.
+void HairRodUndoSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> scratch, uint base, uint pointCount,
+    HairRodReleased released)
+{
+    for (uint i = 2u; i < pointCount; ++i)
+    {
+        const uint slot = HAIR_ROD_SCRATCH_STRIDE * (base + i);
+        const float4 done = scratch[slot + 4u];
+        float3 position = guidePoints[base + i].position - done.xyz;
+        if (HairRodBit(released.held, i) && !HairRodHeld(released, i))
+        {
+            const float4 held = scratch[slot + HAIR_ROD_SCRATCH_HELD];
+            position -= held.xyz;
+            scratch[slot + HAIR_ROD_SCRATCH_HELD] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        guidePoints[base + i].position = position;
+        guidePoints[base + i].guideBlend -= done.w;
+    }
+}
+
+// Each frame carried onto its segment as the points now are (time-parallel transport; the root's frame is the root's
+// orientation `root` turned onto the first segment), so that the rows' frames are adapted: the twist row's holonomy is
+// exact only then (docs/hair.md, "Physics reference (S0)").
+void HairRodCarryFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> frames, StructuredBuffer<HairPackedPoint> points,
+    HairClusterHeader cluster, uint restBase, uint base, uint pointCount, HairQuat root, float3 fallback)
+{
+    float3 restAt = HairDecodePointPosition(cluster, points[restBase]);
+    float3 at = guidePoints[base].position;
+    for (uint k = 0u; k + 1u < pointCount; ++k)
+    {
+        const float3 restNext = HairDecodePointPosition(cluster, points[restBase + k + 1u]);
+        const float3 next = guidePoints[base + k + 1u].position;
+        const float3 restDirection = HairSfNormalize(restNext - restAt, fallback);
+        HairQuat frame = root;
+        if (k != 0u)
+        {
+            frame = HairRodLoadFrame(frames, base + k, 0u);
+        }
+        const float3 direction = HairSfNormalize(next - at, HairQuatRotate(frame, restDirection));
+        // The root's frame is the root's orientation turned onto its segment; the others are carried.
+        HairRodStoreFrame(frames, base + k, 0u, HairRodTransportFrame(frame, restDirection, direction));
+        restAt = restNext;
+        at = next;
     }
 }
 
@@ -284,13 +451,15 @@ HairQuat HairRodCarried(RWStructuredBuffer<float4> frames, uint row, float3 rest
     return HairRodTransportFrame(frame, restDirection, direction);
 }
 
-// The frames after a substep (HairRodTests.cpp's UpdateFrames): each carried to its segment's new direction, then the
+// The frames after a substep (HairRodCpu.h's UpdateFrames): each carried to its segment's new direction, then the
 // frames' turns about their segments solved for with the points held, one Newton step of the energy over the turns
 // (each joint's twist; the bend of the point whose goal each frame carries): a tridiagonal system eliminated from the
-// tip (the pivots and reduced right sides kept in the rows' scratch0 and scratch1) and solved from the root.
-void HairRodUpdateFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> frames, StructuredBuffer<HairGuideRodRest> rests,
+// tip (the pivots and reduced right sides kept in the rows' scratch0 and scratch1) and solved from the root. `exact`: the
+// bend's exact curvature in the step, not Gauss-Newton's (HairRodBendTwistLoad). Returns the largest turn it made: the
+// caller repeats it until that is small (torque equilibrium).
+float HairRodUpdateFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> frames, StructuredBuffer<HairGuideRodRest> rests,
     StructuredBuffer<HairPackedPoint> points, HairClusterHeader cluster, uint restBase, uint base, uint restRow, uint pointCount, HairQuat root,
-    HairRodParameters p, float3 fallback)
+    HairRodParameters p, float3 fallback, bool exact)
 {
     const uint last = pointCount - 2u; // the last frame
     float nextCoupling = 0.0f;
@@ -333,7 +502,7 @@ void HairRodUpdateFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
             const float compliance = HairRodBendCompliance(p.bendCompliance, length(restOffset));
             const float3 goal = HairQuatRotate(carried, restOffset + HairRodRestShift(rests[restRow + k + 2u].bend, compliance, p.forceScale,
                 length(restOffset)));
-            load = HairRodBendTwistLoad(direction, goal, xAfter2 - xAfter, compliance);
+            load = HairRodBendTwistLoad(direction, goal, xAfter2 - xAfter, compliance, exact);
         }
         const float segmentLength = length(restAfter - restAt) * p.scale;
         const float twistCompliance = HairRodTwistCompliance(HairRodBendCompliance(p.bendCompliance, segmentLength), p.twistRatio, segmentLength);
@@ -364,6 +533,7 @@ void HairRodUpdateFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
     HairRodStoreFrame(frames, base, 0u, HairRodRootFrame(root, rootRest,
         HairSfNormalize(guidePoints[base + 1u].position - guidePoints[base].position, HairQuatRotate(root, rootRest))));
     float turn = 0.0f;
+    float largest = 0.0f;
     for (k = 1u; k <= last; ++k)
     {
         const float3 restNext = HairDecodePointPosition(cluster, points[restBase + k + 1u]);
@@ -374,9 +544,12 @@ void HairRodUpdateFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
         const float segmentLength = length(restNext - restAt2) * p.scale;
         const float coupling = 1.0f / HairRodTwistCompliance(HairRodBendCompliance(p.bendCompliance, segmentLength), p.twistRatio, segmentLength);
         turn = (guidePoints[base + k].scratch1 + coupling * turn) / guidePoints[base + k].scratch0;
+        turn = turn == turn ? turn : 0.0f;
+        largest = max(largest, abs(turn));
         HairRodStoreFrame(frames, base + k, 0u, HairQuatNormalize(HairQuatMul(HairQuatAxisAngle(direction, turn), carried)));
         restAt2 = restNext;
     }
+    return largest;
 }
 
 #endif // HAIR_ROD_HLSLI

@@ -22,8 +22,10 @@ int RunGroomBuilderTests(); // GroomBuilderTests.cpp; returns its failed check c
 int RunAlembicGroomTests(); // AlembicGroomTests.cpp; likewise
 int RunHairBsdfTests();     // HairBsdfTests.cpp; likewise
 int RunHairScatterTests();  // HairScatterTests.cpp; likewise
-int RunHairSagFreeTests();  // HairSagFreeTests.cpp; likewise
 int RunHairRodTests();      // HairRodTests.cpp; likewise
+int RunHairRodPhysicsTests(); // HairRodPhysicsTests.cpp; likewise
+int RunHairRodContactTests(); // HairRodContactTests.cpp; likewise
+int RunHairCosseratTests();   // HairCosseratTests.cpp; likewise
 
 namespace {
 
@@ -553,6 +555,23 @@ int main()
         std::cout << (failures == 0 ? "rod tests passed\n" : "rod tests failed\n");
         return failures == 0 ? 0 : 1;
     }
+    if (std::getenv("HAIR_ROD_PHYSICS_ONLY") != nullptr) {
+        // The rod's derivative checks and the single-strand physics suite alone (HairRodPhysicsTests.cpp).
+        const int failures = RunHairRodPhysicsTests();
+        std::cout << (failures == 0 ? "rod physics tests passed\n" : "rod physics tests failed\n");
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_COS_ONLY") != nullptr) {
+        const int failures = RunHairCosseratTests();
+        std::cout << (failures == 0 ? "cosserat tests passed" : "cosserat tests FAILED") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_ROD_CONTACT_ONLY") != nullptr) {
+        // The rod's contact, friction and twist-equilibrium tests alone (HairRodContactTests.cpp).
+        const int failures = RunHairRodContactTests();
+        std::cout << (failures == 0 ? "rod contact tests passed\n" : "rod contact tests failed\n");
+        return failures == 0 ? 0 : 1;
+    }
     TestSphereCapGenerator();
     TestGeneratorDeterminism();
     TestTriangleGenerator();
@@ -563,8 +582,10 @@ int main()
     g_failures += RunAlembicGroomTests();
     g_failures += RunHairBsdfTests();
     g_failures += RunHairScatterTests();
-    g_failures += RunHairSagFreeTests();
     g_failures += RunHairRodTests();
+    g_failures += RunHairRodPhysicsTests();
+    g_failures += RunHairRodContactTests();
+    g_failures += RunHairCosseratTests();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

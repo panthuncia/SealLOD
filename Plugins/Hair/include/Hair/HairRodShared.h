@@ -1,9 +1,9 @@
 #ifndef BR_HAIR_ROD_SHARED_H
 #define BR_HAIR_ROD_SHARED_H
 
-// The `rod` solver's material frames and the parts of its solve that are not the sagfree solver's, written once for C++
-// and HLSL like HairSagFreeShared.h (whose spellings and block arithmetic it uses): hairRod.hlsli and HairCoreTests' CPU
-// version run this same text.
+// The `rod` solver's material frames, its rows and its block arithmetic, written once for C++ and HLSL like
+// HairBendRowShared.h (whose spellings and bend rows it uses): hairRod.hlsli and HairCoreTests' CPU version run this same
+// text.
 //
 // A guide is a Kirchhoff rod: an inextensible, unshearable Cosserat rod. Each segment k (points k and k+1) carries a
 // material frame, kept as the unit quaternion Q_k that turns the groom's rest space into it: Q_k applied to the rest
@@ -15,8 +15,8 @@
 //
 // - Bend: point i >= 2 belongs at x_{i-1} + Q_{i-2} (rest offset of point i from its parent, plus the sag-free shift):
 //   its parent segment's frame carries the rest offset, so the bend is measured against the neighbouring frame and not
-//   against the root's (the sagfree solver's goal, which stopped being a good linearization once a curl was pulled
-//   far from its rest shape). The rows are HairSagFreeShared.h's, linearized about the frame's direction at the
+//   against the root's (stage 2's sag-free solver's goal, which stopped being a good linearization once a curl was
+//   pulled far from its rest shape). The rows are HairBendRowShared.h's, linearized about the frame's direction at the
 //   substep's start.
 // - Twist of joint k (frame k against frame k-1 transported across the joint) is a fourth row of point k+1 in the same
 //   banded solve: with the frames carried by time-parallel transport while the points move, the twist still changes
@@ -27,7 +27,7 @@
 //   went and turned by one Newton step of the energy over the turns, the points held: a tridiagonal system along the
 //   strand (HairRodTwistLoad, HairRodTwistAngle).
 
-#include "Hair/HairSagFreeShared.h"
+#include "Hair/HairBendRowShared.h"
 
 #ifdef __cplusplus
 namespace br::hair {
@@ -226,42 +226,138 @@ HAIR_SHARED_INLINE float HairRodTwistAngle(HairQuat previous, float3 restPreviou
 // What the bend constraint of a point does to its parent frame's angle about the frame's direction d, as a quadratic in
 // a turn delta of the frame: the bend energy |C across the goal|^2 / (2 alpha_b), C = s - o (s the point's segment, o the
 // goal, which the turn takes to o + delta d x o and whose across directions turn with it), has the slope
-// -(o^ . s) (d x o^) . C_across / alpha_b in delta, o^ the goal's direction; `stiffness` is its Gauss-Newton curvature.
+// -(o^ . s) (d x o^) . C_across / alpha_b in delta, o^ the goal's direction. `stiffness` is its curvature: the energy is
+// (|s|^2 - f^2) / (2 alpha_b), f = o^(delta) . s = (a - c) cos delta + b sin delta + c with a = o^ . s, b = (d x o^) . s
+// and c = (d . o^)(d . s), so its second derivative at delta = 0 is (a (a - c) - b^2) / alpha_b (with `exact`).
+// Otherwise it is the Gauss-Newton curvature a^2 |d x o^|^2 / alpha_b (stage 2's), the same at the goal and larger away
+// from it: a safe but short step, so one step did not reach the minimum and several converge only linearly. The exact
+// one converges in two or three steps near the minimum, but is small or negative where a segment is far from its goal
+// (the energy is not convex in the turn there), and steps on it then went to some other stationary point. So the frames'
+// update takes Gauss-Newton steps until the turns are small (HAIR_ROD_TWIST_EXACT_BELOW) and exact ones after, the exact
+// curvature held at HAIR_ROD_TWIST_CURVATURE_FLOOR of the Gauss-Newton one or above (docs/hair.md, "Rod corrections
+// (S1)").
+#define HAIR_ROD_TWIST_CURVATURE_FLOOR 0.1f
+#define HAIR_ROD_TWIST_EXACT_BELOW 0.15f
+
 struct HairRodTwistLoad {
     float force;
     float stiffness;
 };
 
-HAIR_SHARED_INLINE HairRodTwistLoad HairRodBendTwistLoad(float3 direction, float3 goal, float3 segment, float bendCompliance)
+HAIR_SHARED_INLINE HairRodTwistLoad HairRodBendTwistLoad(float3 direction, float3 goal, float3 segment, float bendCompliance, bool exact)
 {
     const float3 across = HairSfNormalize(goal, direction);
-    const float3 value = segment - goal;
-    const float3 perpendicular = value - across * HAIR_SF_DOT(across, value);
-    const float3 w = HAIR_SF_CROSS(direction, across) * HAIR_SF_DOT(across, segment);
+    const float3 turned = HAIR_SF_CROSS(direction, across);
+    const float a = HAIR_SF_DOT(across, segment);
+    const float b = HAIR_SF_DOT(turned, segment);
+    const float c = HAIR_SF_DOT(direction, across) * HAIR_SF_DOT(direction, segment);
     HairRodTwistLoad load;
-    load.force = HAIR_SF_DOT(w, perpendicular) / bendCompliance;
-    load.stiffness = HAIR_SF_DOT(w, w) / bendCompliance;
+    load.force = a * b / bendCompliance;
+    const float gaussNewton = a * a * HAIR_SF_DOT(turned, turned);
+    load.stiffness = (exact ? HAIR_SF_MAX(a * (a - c) - b * b, HAIR_ROD_TWIST_CURVATURE_FLOOR * gaussNewton) : gaussNewton) / bendCompliance;
     return load;
 }
 
-// The banded system with points in contact: a point on a collider's surface may not move along its normal n during
-// the solve (its inverse mass is I - n n^T; Baraff and Witkin 1998's constrained directions), so a constraint's rows
-// meet at it through W = I - w n n^T, w 1 in contact and 0 not. u W v^T, entry (r, c) = u_r . W v_c.
-HAIR_SHARED_INLINE HairBlock3 HairBlockOuterContact(HairBlock3 u, HairBlock3 v, float3 n)
+// Contact in the solve (docs/hair.md, "Rod corrections (S1)"). A point on a collider's surface may not move into it during
+// the solve: it meets the rows through W = I - e0 e0^T - e1 e1^T instead of the identity (Baraff and Witkin 1998's
+// constrained directions), e0 and e1 an orthonormal span of the normals of the colliders it touches (at most two; a
+// third is left to the projections after the solve), zero for directions it is free along. The constraint is
+// unilateral: the force that holds the point, -(W's complement applied to the move the rows give it), is a sum of the
+// normals with coefficients that must not be negative (a collider can push, not pull). A solve that would pull a point
+// onto a surface lets go of that normal and is taken again without it (hairRod.hlsli's HairRodSolve): the active set
+// from the sign of the normal reaction.
+struct HairRodContact {
+    float3 e0;
+    float3 e1;
+    float keep; // 1; 0 for a point held by static friction: W = 0, the solve does not move it at all (step S3)
+};
+
+HAIR_SHARED_INLINE HairRodContact HairRodNoContact()
 {
-    const float3 un = HAIR_SF_FLOAT3(HAIR_SF_DOT(u.r0, n), HAIR_SF_DOT(u.r1, n), HAIR_SF_DOT(u.r2, n));
-    const float3 vn = HAIR_SF_FLOAT3(HAIR_SF_DOT(v.r0, n), HAIR_SF_DOT(v.r1, n), HAIR_SF_DOT(v.r2, n));
-    HairBlock3 b = HairBlockOuter(u, v);
-    b.r0 = b.r0 - vn * un.x;
-    b.r1 = b.r1 - vn * un.y;
-    b.r2 = b.r2 - vn * un.z;
-    return b;
+    HairRodContact c;
+    c.e0 = HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f);
+    c.e1 = c.e0;
+    c.keep = 1.0f;
+    return c;
 }
 
-// A move through W: n is the contact normal times w (zero for a free point).
-HAIR_SHARED_INLINE float3 HairContactFilter(float3 move, float3 n)
+// Two normals closer than this to parallel count as one.
+#define HAIR_ROD_CONTACT_PARALLEL 1.0e-3f
+// A normal is let go of when the solve would pull on it by more than this (metres a substep).
+#define HAIR_ROD_RELEASE_TOLERANCE 1.0e-7f
+
+// The span of a point's contact normals `a` and `b` (unit, or zero for none) that are kept.
+HAIR_SHARED_INLINE HairRodContact HairRodContactSpan(float3 a, float3 b, bool keepA, bool keepB)
 {
-    return move - n * HAIR_SF_DOT(move, n);
+    HairRodContact c = HairRodNoContact();
+    const bool hasA = keepA && HAIR_SF_DOT(a, a) > 0.5f;
+    const bool hasB = keepB && HAIR_SF_DOT(b, b) > 0.5f;
+    if (hasA) {
+        c.e0 = a;
+        if (hasB) {
+            const float3 t = b - a * HAIR_SF_DOT(a, b);
+            const float s = HAIR_SF_SQRT(HAIR_SF_DOT(t, t));
+            if (s > HAIR_ROD_CONTACT_PARALLEL) c.e1 = t * (1.0f / s);
+        }
+    } else if (hasB) {
+        c.e0 = b;
+    }
+    return c;
+}
+
+// Which of the kept normals the solve's move `moved` (before the filter) would pull on: the reaction -P moved, P the
+// projection onto their span, written as alpha a + beta b. Each normal must push (alpha, beta >= 0).
+HAIR_SHARED_INLINE void HairRodContactRelease(float3 moved, float3 a, float3 b, bool keepA, bool keepB, HAIR_SF_OUT(bool) releaseA,
+    HAIR_SF_OUT(bool) releaseB)
+{
+    releaseA = false;
+    releaseB = false;
+    const bool hasA = keepA && HAIR_SF_DOT(a, a) > 0.5f;
+    bool hasB = keepB && HAIR_SF_DOT(b, b) > 0.5f;
+    if (hasA && hasB) {
+        const float c = HAIR_SF_DOT(a, b);
+        const float3 t = b - a * c;
+        const float s = HAIR_SF_SQRT(HAIR_SF_DOT(t, t));
+        if (s > HAIR_ROD_CONTACT_PARALLEL) {
+            const float beta = -HAIR_SF_DOT(moved, t) / (s * s);
+            const float alpha = -HAIR_SF_DOT(moved, a) - beta * c;
+            releaseA = alpha < -HAIR_ROD_RELEASE_TOLERANCE;
+            releaseB = beta < -HAIR_ROD_RELEASE_TOLERANCE;
+            return;
+        }
+        hasB = false; // parallel to a: it adds nothing
+    }
+    if (hasA) releaseA = HAIR_SF_DOT(moved, a) > HAIR_ROD_RELEASE_TOLERANCE;
+    else if (hasB) releaseB = HAIR_SF_DOT(moved, b) > HAIR_ROD_RELEASE_TOLERANCE;
+}
+
+// A move through W.
+HAIR_SHARED_INLINE float3 HairContactFilter(float3 move, HairRodContact c)
+{
+    return (move - c.e0 * HAIR_SF_DOT(move, c.e0) - c.e1 * HAIR_SF_DOT(move, c.e1)) * c.keep;
+}
+
+// The normal reaction the contact gave the point in a solve, as a length (the move into the surface W took out): what
+// bounds its friction.
+HAIR_SHARED_INLINE float HairContactReaction(float3 move, HairRodContact c)
+{
+    return HAIR_SF_MAX(0.0f - HAIR_SF_DOT(move, c.e0), 0.0f) + HAIR_SF_MAX(0.0f - HAIR_SF_DOT(move, c.e1), 0.0f);
+}
+
+// Coulomb friction for a point in contact, in positions (Macklin et al. 2014, "Unified particle physics", section 6.1):
+// `relative` is its move over the substep against the collider's material point under it, `n` the contact normal and
+// `reaction` the normal correction the contact made in the substep, both per unit mass, so mu times it bounds the
+// tangential correction in the same units. Static: a slide within mu_s times the reaction is taken back whole, so the
+// point stays on the material point it lay on. Kinetic: at most mu_k times the reaction is taken off it. The correction
+// to add to the point; it only ever shortens the slide against the surface, so friction takes energy out of the motion
+// relative to the collider and never puts any in.
+HAIR_SHARED_INLINE float3 HairRodFrictionMove(float3 relative, float3 n, float reaction, float staticFriction, float kineticFriction)
+{
+    const float3 tangential = relative - n * HAIR_SF_DOT(relative, n);
+    const float slide = HAIR_SF_SQRT(HAIR_SF_DOT(tangential, tangential));
+    if (slide <= staticFriction * reaction) return HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f) - tangential;
+    const float share = kineticFriction * reaction / slide;
+    return tangential * (0.0f - (share < 1.0f ? share : 1.0f));
 }
 
 // The generalized force a bend constraint puts on its parent frame's turn (about the frame's direction d, which turns
@@ -361,16 +457,22 @@ HAIR_SHARED_INLINE float4 HairGrad4Row(float3 u, float un, HairGrad4 v, float4 v
     return HAIR_ROD_FLOAT4(HAIR_SF_DOT(u, v.r0), HAIR_SF_DOT(u, v.r1), HAIR_SF_DOT(u, v.r2), HAIR_SF_DOT(u, v.r3)) - vn * un;
 }
 
-// u W v^T with W = I - n n^T (n zero for a point not in contact): HairBlockOuterContact for four rows.
-HAIR_SHARED_INLINE HairBlock4 HairGrad4Outer(HairGrad4 u, HairGrad4 v, float3 n)
+// u W v^T with W = I - e0 e0^T - e1 e1^T (zero vectors for a point not in contact): entry (r, c) = u_r . W v_c.
+HAIR_SHARED_INLINE HairBlock4 HairGrad4Outer(HairGrad4 u, HairGrad4 v, HairRodContact c)
 {
-    const float4 un = HairGrad4Normal(u, n);
-    const float4 vn = HairGrad4Normal(v, n);
+    const float4 un = HairGrad4Normal(u, c.e0);
+    const float4 vn = HairGrad4Normal(v, c.e0);
+    const float4 um = HairGrad4Normal(u, c.e1);
+    const float4 vm = HairGrad4Normal(v, c.e1);
     HairBlock4 b;
-    b.r0 = HairGrad4Row(u.r0, un.x, v, vn);
-    b.r1 = HairGrad4Row(u.r1, un.y, v, vn);
-    b.r2 = HairGrad4Row(u.r2, un.z, v, vn);
-    b.r3 = HairGrad4Row(u.r3, un.w, v, vn);
+    b.r0 = HairGrad4Row(u.r0, un.x, v, vn) - vm * um.x;
+    b.r1 = HairGrad4Row(u.r1, un.y, v, vn) - vm * um.y;
+    b.r2 = HairGrad4Row(u.r2, un.z, v, vn) - vm * um.z;
+    b.r3 = HairGrad4Row(u.r3, un.w, v, vn) - vm * um.w;
+    b.r0 = b.r0 * c.keep;
+    b.r1 = b.r1 * c.keep;
+    b.r2 = b.r2 * c.keep;
+    b.r3 = b.r3 * c.keep;
     return b;
 }
 

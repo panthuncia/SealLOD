@@ -11,7 +11,7 @@ namespace {
     constexpr std::uint32_t kArrayCount = static_cast<std::uint32_t>(GroomFileArray::Count);
     constexpr const char* kArrayNames[kArrayCount] = { "cluster",     "aggregate",          "strand",            "root binding",
                                                        "guide binding", "guide strand index", "guide level offset", "point",
-                                                       "guide rest", "guide rod rest" };
+                                                       "guide rod rest" };
 
     // Calls visit(array, vector) for each array of the groom, in file order. `Groom` is BuiltGroom or const BuiltGroom.
     template <typename Groom, typename Visit>
@@ -21,7 +21,7 @@ namespace {
                visit(GroomFileArray::Strands, groom.strands) && visit(GroomFileArray::RootBindings, groom.rootBindings) &&
                visit(GroomFileArray::GuideBindings, groom.guideBindings) && visit(GroomFileArray::GuideStrandIndices, groom.guideStrandIndices) &&
                visit(GroomFileArray::GuideLevelOffsets, groom.guideLevelOffsets) && visit(GroomFileArray::Points, groom.points) &&
-               visit(GroomFileArray::GuideRest, groom.guideRest) && visit(GroomFileArray::GuideRodRest, groom.guideRodRest);
+               visit(GroomFileArray::GuideRodRest, groom.guideRodRest);
     }
 
     bool Parse(const std::vector<char>& bytes, BuiltGroom& groom, std::string& error)
@@ -72,6 +72,11 @@ namespace {
         }
         groom.boundsMin = header.boundsMin;
         groom.boundsMax = header.boundsMax;
+        groom.material = header.material;
+        if (!(ClampPhysicalMaterial(header.material) == header.material)) {
+            error = "the physical material is out of range";
+            return false;
+        }
         error = ValidateBuiltGroom(groom);
         return error.empty();
     }
@@ -86,6 +91,7 @@ bool SaveGroomFile(const std::filesystem::path& path, const BuiltGroom& groom, s
     header.headerBytes = sizeof(GroomFileHeader);
     header.boundsMin = groom.boundsMin;
     header.boundsMax = groom.boundsMax;
+    header.material = groom.material;
     std::uint64_t cursor = sizeof(GroomFileHeader);
     ForEachArray(groom, [&](GroomFileArray array, const auto& values) {
         GroomFileArrayDesc& desc = header.arrays[static_cast<std::uint32_t>(array)];

@@ -193,13 +193,22 @@ shape, out of a fixed buffer, with a rigid fallback when it runs out ("Guide row
 Its "POC measurements" section has the
 many-groom scenario's numbers: cost against distance and groom count, memory, continuity and curls under reduction. Its "Stress baseline"
 section has the simulation's stress cases (`hair_stress.cs`: shake, wind, drop, turn on three grooms), the metrics, the
-baseline of the current solver and the runner that reruns them per solver. The default solver is `rod` (below; "Solver comparison (B4)" compares the three, and `hair.sim {solver: "current"}`
-selects the old one as the cheap tier). `hair.sim {solver: "sagfree"}` selects the
-second solver (a sag-free rest state solved at build time and kept in the `.groom` file, bend and stretch in one banded
-direct solve; "The sag-free solver", "Sag-free solver measurements"), and `rod` is the third (a
-Kirchhoff rod with a quaternion material frame per segment, bend, stretch and twist in one banded solve with the
-colliders inside it, its own sag-free rest state, and render strands that turn with the guides' frames; "The rod
-solver", "Rod solver measurements").
+baseline of the current solver and the runner that reruns them per solver. The default solver is `rod` (a
+Kirchhoff rod with a quaternion material frame per segment, bend, stretch and twist in one banded solve with unilateral
+contact and Coulomb friction inside it, its own sag-free rest state, a physical material per groom in SI units kept in
+the `.groom` file, and render strands that turn with the guides' frames; "The rod solver", "Rod solver measurements",
+"Rod corrections (S1)"); `hair.sim {solver: "cosserat"}` selects step S2's Stable Cosserat Rods prototype ("The Cosserat solver"; "Cosserat prototype measurements (S2, stopped)": stable on every stress groom only at 16 substeps, 1.5 to 5 times the rod's cost); `hair.sim {solver: "current"}` selects the old one as the cheap tier ("Solver comparison (B4)"
+compares them with stage 2's `sagfree` solver, deleted in step S1). "Physics reference (S0)" maps a physical fibre (SI) to the solvers' compliances and
+has the rod's finite-difference derivative checks, a single-strand physics suite of both solvers against beam theory
+(CPU in `HairCoreTests`, GPU in `hair_physics.cs`), the per-substep simulation trace (`hair.trace`) and what it showed
+about the guides that keep moving after violent motion, the physically plausible test grooms and body colliders of
+`hair_stress.cs`, and its strain and penetration metrics. "Rod corrections (S1)" has the rod's unilateral contact,
+Coulomb friction, twist to torque equilibrium and physical material (`GroomPhysicalMaterial`, `.groom` schema 4), their
+CPU tests (`HairRodContactTests.cpp`), what they did to the guides that kept moving, how far the shape pull can be
+lowered, and their cost. "Body contact (S3)" has colliders that follow a second entity (`hair.colliders {body_entity}`:
+a body the head turns on), grooms laid over a body (procedural `obstacles`), collider travel in the substep count and
+what it guarantees against a collider passing through hair (`hair.sim {count_tunnels}`), static friction inside the
+rod's solve (`rod_stick`, off by default, and why), and the drape-over-a-shoulder tests on the CPU and the GPU.
 
 [docs/clod-simplification-validation.md](docs/clod-simplification-validation.md) covers the opt-in validation of CLod
 simplification results against the original surface: checks, retry policy, settings and Bistro measurements. It also covers

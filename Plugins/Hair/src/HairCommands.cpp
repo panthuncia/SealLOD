@@ -46,6 +46,21 @@ ProceduralGroomSettings ReadProcedural(const Json& spec)
     settings.waveCount = spec.value("wave_count", settings.waveCount);
     settings.droop = spec.value("droop", settings.droop);
     settings.droopDirection = ReadFloat3(spec, "down", settings.droopDirection);
+    settings.exitAngleRadians = spec.value("exit_degrees", 90.0f) * (3.14159265358979f / 180.0f);
+    settings.combDirection = ReadFloat3(spec, "comb", settings.combDirection);
+    // Capsules {a, b, radius} (spheres {center, radius}) a drooping strand stays outside of, beside the cap's sphere: a
+    // body the groom reaches, so that its groomed shape lies on it and does not pass through it.
+    if (const auto obstacles = spec.find("obstacles"); obstacles != spec.end()) {
+        if (!obstacles->is_array()) throw std::runtime_error("obstacles must be an array");
+        for (const Json& obstacle : *obstacles) {
+            ProceduralObstacle o;
+            o.a = ReadFloat3(obstacle, "a", ReadFloat3(obstacle, "center", o.a));
+            o.b = ReadFloat3(obstacle, "b", o.a);
+            o.radius = obstacle.value("radius", 0.0f);
+            if (!(o.radius > 0.0f)) throw std::runtime_error("an obstacle needs a radius above 0");
+            settings.obstacles.push_back(o);
+        }
+    }
     if (settings.strandCount == 0u || settings.pointsPerStrand < 2u) {
         throw std::runtime_error("a procedural groom needs at least one strand and two points per strand");
     }
@@ -119,6 +134,46 @@ Json DescribeLod(const HairLodSettings& lod)
         { "coverage", CoverageModeText(lod.coverage) }, { "coverage_accumulate", lod.accumulateCoverage },
         { "detail_exponent", lod.detailExponent },
     };
+}
+
+// The guides' physical material (GroomPhysicalMaterial, SI), as hair.load and hair.material take it under `physical`,
+// with what the rod solver derives from it.
+Json DescribePhysical(const GroomPhysicalMaterial& material)
+{
+    const RodCompliances rod = RodCompliancesOf(material);
+    return {
+        { "fibre_radius", material.fibreRadius },
+        { "fibre_density", material.fibreDensity },
+        { "youngs_modulus", material.youngsModulus },
+        { "shear_ratio", material.shearRatio },
+        { "fibre_count", material.fibreCount },
+        { "bonding_exponent", material.bondingExponent },
+        { "static_friction", material.staticFriction },
+        { "kinetic_friction", material.kineticFriction },
+        { "drag", material.drag },
+        { "linear_density", GuideLinearDensity(material) },
+        { "bend_stiffness", GuideBendStiffness(material) },
+        { "rod_bend_compliance", rod.bendCompliance },
+        { "rod_twist_ratio", rod.twistRatio },
+    };
+}
+
+// A physical material from a command's `physical` object; a field not given keeps `material`'s value.
+void ReadPhysical(const Json& args, GroomPhysicalMaterial& material)
+{
+    const auto physical = args.find("physical");
+    if (physical == args.end()) return;
+    const Json& p = *physical;
+    material.fibreRadius = p.value("fibre_radius", material.fibreRadius);
+    material.fibreDensity = p.value("fibre_density", material.fibreDensity);
+    material.youngsModulus = p.value("youngs_modulus", material.youngsModulus);
+    material.shearRatio = p.value("shear_ratio", material.shearRatio);
+    material.fibreCount = p.value("fibre_count", material.fibreCount);
+    material.bondingExponent = p.value("bonding_exponent", material.bondingExponent);
+    material.staticFriction = p.value("static_friction", material.staticFriction);
+    material.kineticFriction = p.value("kinetic_friction", material.kineticFriction);
+    material.drag = p.value("drag", material.drag);
+    material = ClampPhysicalMaterial(material);
 }
 
 // The layered path's material, as hair.attach and hair.material take it.
@@ -378,18 +433,30 @@ Json DescribeSim(const HairSimStatus& status)
             { "demoted_guides", instance.demotedGuides },
             { "transition_motion", instance.transitionMotion },
             { "steady_motion", instance.steadyMotion },
+            { "compression_max", instance.compressionMax },
+            { "strain_p50", instance.strainP50 },
+            { "strain_p95", instance.strainP95 },
+            { "strain_p99", instance.strainP99 },
+            { "strain_segments", instance.strainSegments },
+            { "contact_releases", instance.contactReleases },
+            { "contact_resolves", instance.contactResolves },
+            { "twist_iterations", instance.twistIterations },
+            { "twist_residual", instance.twistResidual },
+            { "substeps_max", instance.substepsMax },
+            { "tunnels", instance.tunnels },
         };
         // Absent without colliders.
         if (instance.hasColliders) row["collider_distance"] = instance.colliderDistance;
         if (instance.hasStrandClearance) {
             row["strand_collider_distance"] = instance.strandColliderDistance;
             row["strand_inside_vertices"] = instance.strandInsideVertices;
+            row["strand_inside_strands"] = instance.strandInsideStrands;
         }
         metrics.push_back(std::move(row));
     }
     return {
         { "enabled", settings.enabled },
-        { "solver", settings.solver == HairSolver::SagFree ? "sagfree" : settings.solver == HairSolver::Rod ? "rod" : "current" },
+        { "solver", settings.solver == HairSolver::Rod ? "rod" : (settings.solver == HairSolver::Cosserat ? "cosserat" : "current") },
         { "gravity", Float3Json(settings.gravity) },
         { "damping", settings.damping },
         { "stretch_compliance", settings.stretchCompliance },
@@ -418,13 +485,19 @@ Json DescribeSim(const HairSimStatus& status)
         { "lod_settle_seconds", settings.lodSettleSeconds },
         { "guide_point_budget", settings.guidePointBudget },
         { "guide_keep_seconds", settings.guideKeepSeconds },
-        { "sagfree_bend_compliance", settings.sagFreeBendCompliance },
-        { "sagfree_shape_compliance", settings.sagFreeShapeCompliance },
         { "rod_bend_compliance", settings.rodBendCompliance },
-        { "rod_twist_ratio", settings.rodTwistRatio },
         { "rod_shape_compliance", settings.rodShapeCompliance },
+        { "cosserat_iterations", settings.cosseratIterations },
+        { "cosserat_stretch_ratio", settings.cosseratStretchRatio },
+        { "cosserat_stretch_passes", settings.cosseratStretchPasses },
+        { "cosserat_sag_free", settings.cosseratSagFree },
+        { "cosserat_fused", settings.cosseratFused },
+        { "cosserat_shape_compliance", settings.cosseratShapeCompliance },
         { "inertia_scale", settings.inertiaScale },
         { "max_speed", settings.maxSpeed },
+        { "count_tunnels", settings.countTunnels },
+        { "rod_sag_free", settings.rodSagFree },
+        { "rod_stick", settings.rodStick },
         { "steps", status.steps },
         { "simulated_seconds", status.simulatedSeconds },
         { "dropped_seconds", status.droppedSeconds },
@@ -580,6 +653,7 @@ Json DescribeStats(const HairStats& stats)
             { "color", { instance.material.baseColor.x, instance.material.baseColor.y, instance.material.baseColor.z } },
             { "roughness", instance.material.roughness },
             { "material", DescribeMaterial(instance.material) },
+            { "physical", DescribePhysical(instance.physical) },
             { "active", instance.active },
             { "strands", instance.strands },
             { "guide_rows", instance.guideRows },
@@ -612,7 +686,15 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         // How the groom is built (GroomBuildSettings); a .groom file is loaded as it was built.
         groom.build.maxGuideCount = args.value("max_guides", groom.build.maxGuideCount);
         groom.build.maxVertexLevel = args.value("max_vertex_level", groom.build.maxVertexLevel);
+        groom.build.minVertexLevel = (std::min)(args.value("min_vertex_level", groom.build.minVertexLevel), groom.build.maxVertexLevel);
         groom.offset = ReadFloat3(args, "offset", groom.offset);
+        // The guides' physical material: the defaults with the fields given. Without `physical` a built groom takes the
+        // defaults and a .groom file keeps its own; with it, a .groom file's is replaced too.
+        if (args.contains("physical")) {
+            GroomPhysicalMaterial physical;
+            ReadPhysical(args, physical);
+            groom.material = physical;
+        }
         if (const auto upAxis = args.find("up_axis"); upAxis != args.end()) {
             const std::string axis = upAxis->get<std::string>();
             if (axis != "y" && axis != "z") throw std::runtime_error("up_axis must be y or z");
@@ -621,7 +703,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         std::string error;
         const auto asset = runtime->LoadGroom(groom, error);
         if (!asset) throw std::runtime_error(error);
-        return Json{ { "asset", *asset } };
+        return Json{ { "asset", *asset }, { "physical", DescribePhysical(runtime->AssetPhysicalMaterial(*asset)) } };
     });
     commands.Register("hair.attach", [runtime](const br::diagnostics::ControlRequest& request) {
         const Json& args = request.args;
@@ -642,17 +724,22 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         if (instance == args.end() || !instance->is_number_unsigned()) throw std::runtime_error("hair.material needs instance");
         const std::uint32_t id = instance->get<std::uint32_t>();
         HairMaterial material;
+        GroomPhysicalMaterial physical;
         bool found = false;
         for (const auto& info : runtime->Stats().instanceInfo) {
             if (info.id != id) continue;
             material = info.material;
+            physical = info.physical;
             found = true;
         }
         if (!found) throw std::runtime_error("no hair instance " + std::to_string(id));
         ReadMaterial(args, material);
+        ReadPhysical(args, physical);
         std::string error;
-        if (!runtime->SetInstanceMaterial(id, material, error)) throw std::runtime_error(error);
-        return Json{ { "instance", id }, { "material", DescribeMaterial(material) } };
+        if (!runtime->SetInstanceMaterial(id, material, error) || !runtime->SetInstancePhysicalMaterial(id, physical, error)) {
+            throw std::runtime_error(error);
+        }
+        return Json{ { "instance", id }, { "material", DescribeMaterial(material) }, { "physical", DescribePhysical(physical) } };
     });
     commands.Register("hair.clear", [runtime](const br::diagnostics::ControlRequest&) {
         runtime->Clear();
@@ -807,9 +894,9 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         if (args.contains("solver")) {
             const std::string solver = args.value("solver", std::string());
             if (solver == "current") sim.solver = HairSolver::Current;
-            else if (solver == "sagfree") sim.solver = HairSolver::SagFree;
             else if (solver == "rod") sim.solver = HairSolver::Rod;
-            else throw std::invalid_argument("hair.sim: unknown solver '" + solver + "': expected current, sagfree or rod");
+            else if (solver == "cosserat") sim.solver = HairSolver::Cosserat;
+            else throw std::invalid_argument("hair.sim: unknown solver '" + solver + "': expected current, rod or cosserat");
         }
         sim.gravity = ReadFloat3(args, "gravity", sim.gravity);
         sim.damping = args.value("damping", sim.damping);
@@ -839,16 +926,42 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.lodSettleSeconds = args.value("lod_settle_seconds", sim.lodSettleSeconds);
         sim.guidePointBudget = args.value("guide_point_budget", sim.guidePointBudget);
         sim.guideKeepSeconds = args.value("guide_keep_seconds", sim.guideKeepSeconds);
-        sim.sagFreeBendCompliance = args.value("sagfree_bend_compliance", sim.sagFreeBendCompliance);
-        sim.sagFreeShapeCompliance = args.value("sagfree_shape_compliance", sim.sagFreeShapeCompliance);
+        for (const char* retired : { "sagfree_bend_compliance", "sagfree_shape_compliance", "rod_twist_ratio" }) {
+            // The twist ratio is each groom's now (its physical material's shear_ratio); the sagfree solver is gone.
+            if (args.contains(retired)) throw std::invalid_argument(std::string("hair.sim: ") + retired + " is gone: see hair.material {physical}");
+        }
         sim.rodBendCompliance = args.value("rod_bend_compliance", sim.rodBendCompliance);
-        sim.rodTwistRatio = args.value("rod_twist_ratio", sim.rodTwistRatio);
         sim.rodShapeCompliance = args.value("rod_shape_compliance", sim.rodShapeCompliance);
+        sim.cosseratIterations = args.value("cosserat_iterations", sim.cosseratIterations);
+        sim.cosseratStretchRatio = args.value("cosserat_stretch_ratio", sim.cosseratStretchRatio);
+        sim.cosseratStretchPasses = args.value("cosserat_stretch_passes", sim.cosseratStretchPasses);
+        sim.cosseratSagFree = args.value("cosserat_sag_free", sim.cosseratSagFree);
+        sim.cosseratFused = args.value("cosserat_fused", sim.cosseratFused);
+        sim.cosseratShapeCompliance = args.value("cosserat_shape_compliance", sim.cosseratShapeCompliance);
         sim.inertiaScale = args.value("inertia_scale", sim.inertiaScale);
         sim.maxSpeed = args.value("max_speed", sim.maxSpeed);
+        sim.countTunnels = args.value("count_tunnels", sim.countTunnels);
+        sim.rodSagFree = args.value("rod_sag_free", sim.rodSagFree);
+        sim.rodStick = args.value("rod_stick", sim.rodStick);
         runtime->SetSimSettings(sim);
         if (args.value("reset", false)) runtime->ResetSimulation();
         return DescribeSim(runtime->SimStatus());
+    });
+    // The simulation trace: {mode: "guide", instance, rank} follows one guide (instance is its row: its place in
+    // hair.stats' instance_list), {mode: "auto", speed} the first guide that ends a frame faster than `speed` m/s,
+    // {mode: "off"} stops. Each call empties the trace; read it with hair.dump {buffer: "sim_trace"}.
+    commands.Register("hair.trace", [runtime](const br::diagnostics::ControlRequest& request) {
+        const Json& args = request.args;
+        const std::string mode = args.value("mode", std::string("off"));
+        std::uint32_t code = HAIR_SIM_TRACE_MODE_OFF;
+        if (mode == "guide") code = HAIR_SIM_TRACE_MODE_GUIDE;
+        else if (mode == "auto") code = HAIR_SIM_TRACE_MODE_AUTO;
+        else if (mode != "off") throw std::invalid_argument("hair.trace: unknown mode '" + mode + "': expected off, guide or auto");
+        const std::uint32_t instance = args.value("instance", 0u), rank = args.value("rank", 0u);
+        const float speed = args.value("speed", 0.05f);
+        runtime->SetSimTrace(code, instance, rank, speed);
+        return Json{ { "mode", mode }, { "instance", instance }, { "rank", rank }, { "speed", speed }, { "rows", HAIR_SIM_TRACE_ROWS },
+            { "header_rows", HAIR_SIM_TRACE_HEADER_ROWS }, { "point_rows", HAIR_SIM_TRACE_POINT_ROWS } };
     });
     // Simulation LOD, for testing: forces one instance's simulation level; a negative level gives it back to hair.sim.
     commands.Register("hair.simlevel", [runtime](const br::diagnostics::ControlRequest& request) {
@@ -860,7 +973,8 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         if (!runtime->SetInstanceSimLevel(instance->get<std::uint32_t>(), level, error)) throw std::runtime_error(error);
         return Json{ { "instance", instance->get<std::uint32_t>() }, { "level", level } };
     });
-    // Replaces an instance's colliders: spheres {center, radius} and capsules {a, b, radius}, in the entity's mesh space.
+    // Replaces an instance's colliders: spheres {center, radius} and capsules {a, b, radius}, in the entity's mesh space, or with
+    // {body: true} in the mesh space of body_entity, which they then follow (docs/hair.md, "Body contact (S3)").
     commands.Register("hair.colliders", [runtime](const br::diagnostics::ControlRequest& request) {
         const Json& args = request.args;
         const auto instance = args.find("instance");
@@ -873,13 +987,16 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
                 collider.a = ReadFloat3(spec, "a", ReadFloat3(spec, "center", collider.a));
                 collider.b = ReadFloat3(spec, "b", collider.a);
                 collider.radius = spec.value("radius", 0.0f);
+                collider.body = spec.value("body", false);
                 if (!(collider.radius > 0.0f)) throw std::runtime_error("a collider needs a radius above 0");
                 colliders.push_back(collider);
             }
         }
+        // body_entity: the scene entity the colliders marked `body` follow (in its mesh space).
+        const std::string bodyEntity = args.value("body_entity", std::string());
         std::string error;
-        if (!runtime->SetColliders(instance->get<std::uint32_t>(), colliders, error)) throw std::runtime_error(error);
-        return Json{ { "instance", instance->get<std::uint32_t>() }, { "colliders", colliders.size() } };
+        if (!runtime->SetColliders(instance->get<std::uint32_t>(), colliders, bodyEntity, error)) throw std::runtime_error(error);
+        return Json{ { "instance", instance->get<std::uint32_t>() }, { "colliders", colliders.size() }, { "body_entity", bodyEntity } };
     });
     commands.Register("hair.capture", [runtime](const br::diagnostics::ControlRequest& request) {
         const std::string path = request.args.value("path", std::string());

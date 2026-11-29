@@ -293,15 +293,25 @@ uint HairLoadColliders(HairInstanceGPU instance, PerObjectBuffer object, out Hai
     StructuredBuffer<HairColliderGPU> colliders = ResourceDescriptorHeap[HAIR_COLLIDERS];
     const uint count = min(instance.colliderCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
     const float scale = HairModelScale(object.model);
+    // `body` colliders follow the instance's body entity when it has one.
+    float4x4 bodyTransform = transform;
+    float bodyScale = scale;
+    if (instance.bodyObjectIndex != HAIR_INVALID_INDEX)
+    {
+        StructuredBuffer<PerObjectBuffer> perObject = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerObjectBuffer)];
+        bodyTransform = perObject[instance.bodyObjectIndex].model;
+        bodyScale = HairModelScale(bodyTransform);
+    }
     for (uint index = 0u; index < HAIR_MAX_COLLIDERS_PER_INSTANCE; ++index)
     {
         HairWorldCapsule capsule = (HairWorldCapsule)0;
         if (index < count)
         {
             const HairColliderGPU collider = colliders[instance.colliderBase + index];
-            capsule.a = mul(float4(collider.a, 1.0f), transform).xyz;
-            capsule.b = mul(float4(collider.b, 1.0f), transform).xyz;
-            capsule.radius = collider.radius * scale;
+            const bool body = collider.frame == HAIR_COLLIDER_FRAME_BODY;
+            capsule.a = mul(float4(collider.a, 1.0f), body ? bodyTransform : transform).xyz;
+            capsule.b = mul(float4(collider.b, 1.0f), body ? bodyTransform : transform).xyz;
+            capsule.radius = collider.radius * (body ? bodyScale : scale);
         }
         capsules[index] = capsule;
     }
@@ -508,6 +518,7 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
             if (insideVertices != 0u)
             {
                 InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES], insideVertices);
+                InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_STRAND_INSIDE_STRANDS], 1u);
             }
         }
         return;
