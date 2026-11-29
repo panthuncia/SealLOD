@@ -537,9 +537,38 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
     rodParameters.scale = scale;
     rodParameters.margin = sim.collisionMargin;
     rodParameters.staticFriction = instance.staticFriction;
+    rodParameters.exactBend = (sim.testFlags & HAIR_SIM_TEST_EXACT_BEND) != 0u ? 1.0f : 0.0f;
+    rodParameters.admit = (sim.testFlags & HAIR_SIM_TEST_ADMIT) != 0u ? 1.0f : 0.0f;
+    rodParameters.fold = (sim.testFlags & HAIR_SIM_TEST_FOLD) != 0u ? 1.0f : 0.0f;
     // Static friction in the solve as well as after it: hair.sim rod_stick, off by default (HAIR_SIM_TEST_NO_STICK set: step S1's
     // friction after the solve only; docs/hair.md, "Body contact (S3)").
     const bool stick = (sim.testFlags & HAIR_SIM_TEST_NO_STICK) == 0u;
+    // The trace's meta rows (step S4c; HAIR_SIM_TRACE_META in HairRuntimeGPUTypes.h): what a CPU replay needs to rebuild the
+    // guide without its groom, as the trace starts.
+    if (tracing && rod && traceCursor == 0u && substepCount != 0u)
+    {
+        HairTraceStore(simTrace, HAIR_SIM_TRACE_META, float4(rodParameters.bendCompliance, rodParameters.twistRatio, rodParameters.forceScale, scale));
+        HairTraceStore(simTrace, HAIR_SIM_TRACE_META + 1u, float4(sim.collisionMargin, instance.staticFriction, instance.kineticFriction, drag));
+        HairTraceStore(simTrace, HAIR_SIM_TRACE_META + 2u, float4(sim.shapeCompliance, asfloat(sim.testFlags), sim.maxSpeed, sim.inertiaScale));
+        HairTraceStore(simTrace, HAIR_SIM_TRACE_META + 3u, float4(sim.gravity, substepSeconds));
+        HairTraceStore(simTrace, HAIR_SIM_TRACE_META + 4u, float4(rootRotation.v, rootRotation.w));
+        HairTraceStore(simTrace, HAIR_SIM_TRACE_META + 5u, float4(follow.basis[2], asfloat(colliderCount)));
+        for (colliderIndex = 0u; colliderIndex < HAIR_MAX_COLLIDERS_PER_INSTANCE; ++colliderIndex)
+        {
+            const uint row = HAIR_SIM_TRACE_META + HAIR_SIM_TRACE_META_COLLIDERS + 2u * colliderIndex;
+            HairTraceStore(simTrace, row, float4(motions[colliderIndex].a1, motions[colliderIndex].radius));
+            HairTraceStore(simTrace, row + 1u, float4(motions[colliderIndex].b1, asfloat(motions[colliderIndex].frame)));
+        }
+        for (pointIndex = 0u; pointIndex < pointCount; ++pointIndex)
+        {
+            const uint row = HAIR_SIM_TRACE_META + HAIR_SIM_TRACE_META_POINTS + 3u * pointIndex;
+            const HairGuideRodRest rest = rodRests[restRow + pointIndex];
+            HairTraceStore(simTrace, row, float4(HairDecodePointPosition(cluster, points[restBase + pointIndex]), rest.stiffness));
+            HairTraceStore(simTrace, row + 1u, float4(rest.bend, rest.tension));
+            HairTraceStore(simTrace, row + 2u, float4(guidePoints[base + pointIndex].rigid, rest.twist));
+        }
+        simTrace[7] = HAIR_SIM_TRACE_HEADER_ROWS;
+    }
     // The cosserat solver's: k~_bt (EI over rho A) from the bend compliance at 1 cm, its rest state for this frame, and
     // a velocity history that starts empty with the guide.
     const float cosseratBend = 1.0e-8f / max(rodParameters.bendCompliance, 1.0e-20f);
@@ -562,6 +591,8 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
     uint tunnels = 0u;
     uint contactReleases = 0u;
     uint contactResolves = 0u;
+    uint contactAdmissions = 0u;
+    float solvePenetration = 0.0f; // deepest a point ended a substep's last solve inside a collider (the first projection after it)
     uint twistIterations = 0u;
     float twistResidual = 0.0f;
     for (uint substep = 0u; substep < substepCount; ++substep)
@@ -752,10 +783,8 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                     position = moved;
                     released.held = HairRodSetBit(released.held, pointIndex);
                 }
-                if (stick)
-                {
-                    simScratch[HAIR_ROD_SCRATCH_STRIDE * (base + pointIndex) + HAIR_ROD_SCRATCH_HELD] = held;
-                }
+                // Written whether or not static friction holds anything: the row also keeps the substep's admitted contacts.
+                simScratch[HAIR_ROD_SCRATCH_STRIDE * (base + pointIndex) + HAIR_ROD_SCRATCH_HELD] = held;
                 guidePoints[base + pointIndex].position = position;
                 guidePoints[base + pointIndex].guideBlend = reaction;
             }
@@ -764,11 +793,14 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 HairTracePositions(simTrace, guidePoints, base, pointCount, traceRow, 1u, asfloat(sim.frameNumber));
             }
             HairRodCarryFrames(guidePoints, guideFrames, points, cluster, restBase, base, pointCount, substepRoot, follow.basis[2]);
+            uint solves = 0u;
+            uint substepAdmissions = 0u;
             for (uint solve = 0u; solve < HAIR_ROD_CONTACT_SOLVES; ++solve)
             {
+                ++solves;
                 const uint releases = HairRodSolve(guidePoints, simScratch, guideFrames, rodRests, points, cluster, restBase, base, restRow, pointCount,
                     follow, previousFollow, rodParameters, motions, colliderCount, frameShare, simTrace, traceRow, released,
-                    solve + 1u == HAIR_ROD_CONTACT_SOLVES);
+                    solve + 1u == HAIR_ROD_CONTACT_SOLVES, substepAdmissions);
                 if (releases == 0u)
                 {
                     break;
@@ -776,6 +808,17 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 contactReleases += releases;
                 ++contactResolves;
                 HairRodUndoSolve(guidePoints, simScratch, base, pointCount, released);
+            }
+            contactAdmissions += substepAdmissions;
+            // The trace's contact row (step S4c): the last solve's reaction, the point's contact state, the solves and admissions.
+            for (pointIndex = 0u; pointIndex < pointCount && traceRow != HAIR_INVALID_INDEX; ++pointIndex)
+            {
+                const uint slot = HAIR_ROD_SCRATCH_STRIDE * (base + pointIndex);
+                const float4 heldRow = simScratch[slot + HAIR_ROD_SCRATCH_HELD];
+                const uint state = pointIndex < 2u ? 0u
+                    : (HairRodBit(released.held, pointIndex) ? 1u : 0u) | (HairRodBit(released.slid, pointIndex) ? 2u : 0u) | (heldRow.w < -0.5f ? 4u : 0u);
+                HairTraceStore(simTrace, traceRow + pointIndex * HAIR_SIM_TRACE_POINT_ROWS + 11u,
+                    float4(pointIndex < 2u ? 0.0f : simScratch[slot + 4u].w, (float)state, (float)solves, (float)substepAdmissions));
             }
         }
         else if (traceRow != HAIR_INVALID_INDEX)
@@ -855,6 +898,10 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                     {
                         // Every push out of a collider is part of the point's normal reaction this substep.
                         state.guideBlend -= gap;
+                        if (pass == 0u)
+                        {
+                            solvePenetration = max(solvePenetration, -gap);
+                        }
                         continue;
                     }
                     if (cosserat)
@@ -940,6 +987,12 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 guidePoints[base + constraint + 1u].position = upper.position;
                 normalAfter = normal;
                 multiplierAfter = multiplier;
+            }
+            // The trace's rows after each stretch pass, with the normal reaction so far (step S4c).
+            for (pointIndex = 0u; pointIndex < pointCount && rod && traceRow != HAIR_INVALID_INDEX; ++pointIndex)
+            {
+                HairTraceStore(simTrace, traceRow + pointIndex * HAIR_SIM_TRACE_POINT_ROWS + 8u + min(pass, 2u),
+                    float4(guidePoints[base + pointIndex].position, pointIndex >= 2u ? guidePoints[base + pointIndex].guideBlend : 0.0f));
             }
         }
 
@@ -1068,8 +1121,11 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_STRAIN_HISTOGRAM + binIndex], count);
         }
     }
-    // The trace's automatic pick: the first guide that ends a frame above the speed takes the trace, from the next frame.
-    if (sim.traceMode == HAIR_SIM_TRACE_MODE_AUTO && speedMax > sim.traceSpeed && simTrace[0] == HAIR_SIM_TRACE_STATE_ARMED)
+    // The trace's automatic pick: the first guide that ends a frame above the speed (or, HAIR_SIM_TRACE_MODE_STRAIN, with a
+    // segment strained more than traceSpeed) takes the trace, from the next frame.
+    const bool traceWanted = (sim.traceMode == HAIR_SIM_TRACE_MODE_AUTO && speedMax > sim.traceSpeed) ||
+        (sim.traceMode == HAIR_SIM_TRACE_MODE_STRAIN && stretchMax > sim.traceSpeed);
+    if (traceWanted && simTrace[0] == HAIR_SIM_TRACE_STATE_ARMED)
     {
         uint previousState;
         InterlockedCompareExchange(simTrace[0], HAIR_SIM_TRACE_STATE_ARMED, HAIR_SIM_TRACE_STATE_TRACING, previousState);
@@ -1117,6 +1173,14 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
         }
         InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_TWIST_ITERATIONS], twistIterations);
         InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_TWIST_RESIDUAL], asuint(twistResidual));
+        if (contactAdmissions != 0u)
+        {
+            InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_CONTACT_ADMISSIONS], contactAdmissions);
+        }
+        if (solvePenetration > 0.0f)
+        {
+            InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_SOLVE_PENETRATION], asuint(solvePenetration));
+        }
     }
     if (reset)
     {

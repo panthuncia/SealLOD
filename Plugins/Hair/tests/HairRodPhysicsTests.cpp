@@ -17,7 +17,9 @@
 // goal) without the l^4 scaling, so its `bend_compliance` for the same fibre is rho A l^4 / EI at its own l.
 
 #include "Hair/GroomBuilder.h"
+#include "Hair/HairFileReader.h"
 #include "Hair/HairRodShared.h"
+#include "Hair/HairRuntimeGPUTypes.h"
 #include "Hair/ProceduralGroom.h"
 #include "HairCosseratCpu.h"
 #include "HairRodCpu.h"
@@ -30,6 +32,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -126,7 +129,7 @@ namespace {
         D3 goal;
         D3 b0, b1;
     };
-    RowValues Values(const RowInputs& in, const D3* basis)
+    RowValues Values(const RowInputs& in, const D3* basis, bool fold = false)
     {
         RowValues out{};
         const D3 restDirection = Rot(in.frameBefore, in.restBefore);
@@ -143,6 +146,16 @@ namespace {
         const D3 c = in.x - in.parent - out.goal;
         out.v[0] = Dot(b0, c);
         out.v[1] = Dot(b1, c);
+        if (fold) {
+            // Step S4c's fold-aware bend (HairMakeBendRowFold): r_k = l theta / |q| b_k . (s - o^ f).
+            const D3 s = in.x - in.parent, unit = Unit(out.goal, parentDirection);
+            const double f = Dot(unit, s);
+            const D3 q = s - unit * f;
+            const double Q = std::max(Len(q), 1.0e-4 * Len(s));
+            const double rho = Len(in.restOffset) * std::atan2(Q, f) / Q;
+            out.v[0] = rho * Dot(b0, q);
+            out.v[1] = rho * Dot(b1, q);
+        }
         out.v[2] = Len(in.x - in.parent) - Len(in.restOffset) + in.lengthShift;
         const D3 before = in.parent - in.grand, after = in.x - in.parent;
         const D3 directionBefore = Unit(before, restDirection);
@@ -150,13 +163,20 @@ namespace {
         const DQ carriedBefore = Transport(in.frameBefore, in.restBefore, directionBefore);
         const DQ carried = Transport(in.frame, in.rest, direction);
         out.v[3] = (TwistAngle(carriedBefore, in.restBefore, carried, in.rest, direction) - in.restTwist) * Len(in.restOffset);
+        if (fold) {
+            // Its twist energy times w (HairRodFoldWeight): the value times sqrt(w).
+            const double open = 1.0 + Dot(before, after) / (Len(before) * Len(after));
+            out.v[3] *= std::sqrt(std::min(1.0, std::max(open, 0.0) / static_cast<double>(HAIR_ROD_FOLD_GUARD_SMALL)));
+        }
         return out;
     }
 
-    HairRodRows AnalyticRows(const RowInputs& in)
+    // exact: the bend rows as the exact gradient of the bend energy (step S4b, HairMakeBendRowExact).
+    HairRodRows AnalyticRows(const RowInputs& in, bool exact = false, bool fold = false)
     {
-        return HairMakeRodRows(ToF(in.x), ToF(in.parent), ToF(in.grand), ToF(in.frameBefore), ToF(in.restBefore), ToF(in.frame), ToF(in.rest),
-            ToF(in.restOffset), ToF(in.bendShift), static_cast<float>(in.lengthShift), static_cast<float>(in.restTwist), Float3{ 0.0f, 0.0f, 1.0f });
+        return HairMakeRodRowsFold(ToF(in.x), ToF(in.parent), ToF(in.grand), ToF(in.frameBefore), ToF(in.restBefore), ToF(in.frame), ToF(in.rest),
+            ToF(in.restOffset), ToF(in.bendShift), static_cast<float>(in.lengthShift), static_cast<float>(in.restTwist), Float3{ 0.0f, 0.0f, 1.0f }, exact,
+            fold);
     }
 
     Float3 RowAt(const HairRodRows& rows, int point, int row)
@@ -176,10 +196,12 @@ namespace {
         double largest = 0.0; // the row's largest entry (the rows are dimensionless: lengths over lengths)
     };
 
-    Agreement CheckRow(const RowInputs& base, int row, bool frozenBasis, double segment)
+    Agreement CheckRow(const RowInputs& base, int row, bool frozenBasis, double segment, bool fold = false)
     {
-        const HairRodRows analytic = AnalyticRows(base);
-        const D3 basis[2] = { ToD(analytic.own.r0), ToD(analytic.own.r1) };
+        const HairRodRows analytic = AnalyticRows(base, false, fold);
+        // The pair the rows hold: their own rows at the point are it (the fold-aware rows are not: theirs is the goal's pair).
+        const RowValues pair = Values(base, nullptr, fold);
+        const D3 basis[2] = { fold ? pair.b0 : ToD(analytic.own.r0), fold ? pair.b1 : ToD(analytic.own.r1) };
         double largest = 1e-30;
         for (int p = 0; p < 3; ++p) largest = std::max(largest, Len(ToD(RowAt(analytic, p, row))));
         Agreement a;
@@ -191,7 +213,7 @@ namespace {
                     RowInputs plus = base, minus = base;
                     Comp(PointOf(plus, p), c) += step * segment;
                     Comp(PointOf(minus, p), c) -= step * segment;
-                    const double numeric = (Values(plus, frozenBasis ? basis : nullptr).v[row] - Values(minus, frozenBasis ? basis : nullptr).v[row]) /
+                    const double numeric = (Values(plus, frozenBasis ? basis : nullptr, fold).v[row] - Values(minus, frozenBasis ? basis : nullptr, fold).v[row]) /
                         (2.0 * step * segment);
                     D3 exact = ToD(RowAt(analytic, p, row));
                     worst = std::max(worst, std::abs(numeric - Comp(exact, c)));
@@ -332,6 +354,55 @@ namespace {
         }
     }
 
+    // Step S4c: the fold-aware rows (HairMakeBendRowFold, the twist row with the consistent small guard) against central
+    // differences of their values, from straight to a joint folded right back, and the frames' load from the arc energy
+    // (HairRodBendTwistLoadFold) against its finite differences in the turn.
+    void FoldDerivativeChecks()
+    {
+        std::printf("rod S4c: finite-difference checks of the fold-aware rows (double reference)\n");
+        const double l = 0.01;
+        const double joints[] = { 0.5, 45.0, 90.0, 135.0, 150.0, 170.0, 178.0 };
+        const char* rowNames[4] = { "bend 0", "bend 1", "stretch", "twist" };
+        for (const double off : { 0.0, 6.0 }) {
+            for (const double degrees : joints) {
+                // Rest turn 20 degrees: the turn from the goal is the joint's less that (and up to 178 + 20 against it).
+                const RowInputs in = Joint(degrees * kPi / 180.0, 20.0 * kPi / 180.0, off, l);
+                for (int row = 0; row < 4; ++row) {
+                    const Agreement a = CheckRow(in, row, true, l, true);
+                    std::printf("  %-8s frames %-10s joint %5.1f deg: rel. error %.2e at step %.0e, largest entry %.3f\n", rowNames[row], off == 0.0 ? "adapted" : "6 deg off",
+                        degrees, a.best, a.bestStep, a.largest);
+                    // Bend and stretch rows: exact everywhere. Twist: where the frames are adapted and the guard does not bind
+                    // (its weight's own derivative is left out of the row).
+                    if (row < 3) CHECK(a.best < 1.0e-3);
+                    else if (off == 0.0 && degrees < 170.0) CHECK(a.best < 1.0e-3);
+                }
+            }
+        }
+        for (const double degrees : joints) {
+            const RowInputs in = Joint(degrees * kPi / 180.0, 20.0 * kPi / 180.0, 0.0, l);
+            const D3 d = Unit(in.parent - in.grand, D3{ 0, 0, 1 });
+            const D3 o = Rot(in.frameBefore, in.restOffset + in.bendShift);
+            const D3 s = in.x - in.parent;
+            const double alpha = 1.0e-6, rest = Len(in.restOffset);
+            const auto energy = [&](double delta) {
+                const D3 goal = Unit(Rot(AxisAngle(d, delta), o), d);
+                const double f = Dot(goal, s), Q = Len(s - goal * f);
+                const double theta = std::atan2(Q, f);
+                return 0.5 * rest * rest * theta * theta / alpha;
+            };
+            const HairRodTwistLoad gn = HairRodBendTwistLoadFold(ToF(d), ToF(o), ToF(s), static_cast<float>(rest), static_cast<float>(alpha), false);
+            const HairRodTwistLoad exact = HairRodBendTwistLoadFold(ToF(d), ToF(o), ToF(s), static_cast<float>(rest), static_cast<float>(alpha), true);
+            const double e = 1e-4;
+            const double slope = (energy(e) - energy(-e)) / (2 * e);
+            const double curvature = (energy(e) - 2 * energy(0) + energy(-e)) / (e * e);
+            const double forceError = std::abs(exact.force + slope) / std::max(std::abs(slope), 1e-6 * std::abs(exact.stiffness));
+            std::printf("  fold load joint %5.1f deg: force %.4e vs -dE/dturn %.4e (rel. %.2e); stiffness %.4e (Gauss-Newton), %.4e (exact, floored) vs %.4e\n",
+                degrees, exact.force, -slope, forceError, gn.stiffness, exact.stiffness, curvature);
+            CHECK(forceError < 1.0e-3);
+            if (curvature > 0.2 * gn.stiffness) CHECK(std::abs(exact.stiffness - curvature) <= 1.0e-2 * std::max(std::abs(curvature), gn.stiffness * 1e-3));
+        }
+    }
+
     // The energy of a whole strand in double (frames held as given and carried by time-parallel transport, the bend
     // across the goal's own basis) against the analytic gradient the solve uses: sum over rows of value / compliance times
     // the row's gradient. Returns the largest error over the largest gradient component.
@@ -370,21 +441,26 @@ namespace {
             in.restTwist = 0.0;
             return in;
         };
+        bool fold = false; // step S4c's fold-aware rows
         const auto energy = [&](const std::vector<D3>& p, bool frozen, const std::vector<std::array<D3, 2>>* bases) {
             double e = 0.0;
             for (int i = 2; i < n; ++i) {
-                const RowValues v = Values(inputs(p, i), frozen ? (*bases)[i].data() : nullptr);
+                const RowValues v = Values(inputs(p, i), frozen ? (*bases)[i].data() : nullptr, fold);
                 e += 0.5 * (v.v[0] * v.v[0] + v.v[1] * v.v[1]) / bendAlpha + 0.5 * v.v[2] * v.v[2] / stretchAlpha +
                     0.5 * v.v[3] * v.v[3] / (bendAlpha / twistRatio);
             }
             return e;
         };
+        for (const int form : { 0, 1, 2 }) {
+        const bool exact = form == 1;
+        fold = form == 2;
         std::vector<std::array<D3, 2>> bases(n);
         std::vector<D3> gradient(n);
         for (int i = 2; i < n; ++i) {
-            const HairRodRows rows = AnalyticRows(inputs(x, i));
-            bases[i] = { ToD(rows.own.r0), ToD(rows.own.r1) };
-            const RowValues v = Values(inputs(x, i), bases[i].data());
+            const HairRodRows rows = AnalyticRows(inputs(x, i), exact, fold);
+            const RowValues pair = Values(inputs(x, i), nullptr, fold);
+            bases[i] = { fold ? pair.b0 : ToD(rows.own.r0), fold ? pair.b1 : ToD(rows.own.r1) };
+            const RowValues v = Values(inputs(x, i), bases[i].data(), fold);
             const double scaled[4] = { v.v[0] / bendAlpha, v.v[1] / bendAlpha, v.v[2] / stretchAlpha, v.v[3] / (bendAlpha / twistRatio) };
             for (int p = 0; p < 3; ++p) {
                 for (int r = 0; r < 4; ++r) gradient[i - 2 + p] = gradient[i - 2 + p] + ToD(RowAt(rows, p, r)) * scaled[r];
@@ -405,10 +481,14 @@ namespace {
                 errorFull = std::max(errorFull, std::abs(numericFull - Comp(g, c)));
             }
         }
-        std::printf("rod S0: whole-strand energy gradient (12 points, wavy rest, pulled out of shape, frames 0.4 mm off): analytic vs finite "
-                    "differences %.2e of its largest component (bend basis held), %.2e (basis turning with the goal)\n",
-            errorFrozen / largest, errorFull / largest);
-        CHECK(errorFrozen / largest < 1.0e-3);
+        std::printf("rod S0: whole-strand energy gradient (12 points, wavy rest, pulled out of shape, frames 0.4 mm off), %s bend rows: analytic vs "
+                    "finite differences %.2e of its largest component (bend basis held), %.2e (basis turning with the goal: the energy's gradient)\n",
+            fold ? "fold-aware (S4c)" : exact ? "exact (S4b)" : "Gauss-Newton", errorFrozen / largest, errorFull / largest);
+        // Gauss-Newton rows differentiate the values across a held pair; the exact rows (step S4b) and the fold-aware ones
+        // (step S4c) are the energy's gradient.
+        if (exact || fold) CHECK(errorFull / largest < 1.0e-3);
+        else CHECK(errorFrozen / largest < 1.0e-3);
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -707,19 +787,30 @@ namespace {
 
     // ---------------------------------------------------------------------------------------------------------------
     // Replaying a GPU trace (hair.trace, hair_stress.cs HAIR_STRESS_TRACE) on the CPU reference: HAIR_ROD_REPLAY=<trace
-    // file> with HAIR_ROD_REPLAY_GROOM (straight, wavy, curly, combed, shoulder: hair_stress.cs's grooms, built here as the
-    // runtime builds them), HAIR_ROD_REPLAY_YAW (the head's yaw in degrees while traced), HAIR_ROD_REPLAY_PULL (the rod's
-    // shape pull) and HAIR_ROD_REPLAY_FROM (the substep to start from). It starts the CPU substep from the traced guide's
-    // state (positions, velocities, frames), compares the next substeps with the GPU's, then runs on for 4 s with the
-    // contacts held in the solve (the GPU's way) and with them only projected after it, and prints how fast the guide
-    // still moves. Not part of the test run.
+    // file>. It starts the CPU substep from the traced guide's state at substep HAIR_ROD_REPLAY_FROM (positions,
+    // velocities, frames), compares the next substeps with the GPU's, then runs on for HAIR_ROD_REPLAY_SECONDS (4) with the
+    // solver as the trace's run had it and with variants (HAIR_ROD_REPLAY_VARIANTS, a comma list of their numbers; all by
+    // default), and prints how fast the guide still moves over the last second (round(1 / h) substeps). Not part of the
+    // test run.
+    //
+    // The guide: a trace from step S4c on carries it (HAIR_SIM_TRACE_META: rest points and rows, material, settings, the
+    // root's orientation, the colliders in the world), and the replay takes everything from there. An older trace is
+    // rebuilt from its groom: HAIR_ROD_REPLAY_GROOM (straight, wavy, curly, combed, shoulder: hair_stress.cs's procedural
+    // grooms; wstraight, wcurly: Cem Yuksel's files from HAIR_ROD_REPLAY_HAIR_DIR with hair_stress.cs's fit and colliders),
+    // the root's yaw fitted to both kinematic points (HAIR_ROD_REPLAY_YAW, degrees, fixes it instead; a model's 90 degree
+    // base yaw is part of it) and the head's translation from point 0 (the body follows the head's translation, turned by
+    // HAIR_ROD_REPLAY_BODY_YAW); the run's settings from HAIR_ROD_REPLAY_PULL, _STICK, _TWIST_SCALE, _EXACT. For either,
+    // the substep is the trace's own (row 0's w), and HAIR_ROD_REPLAY_ADMIT / _FOLD (1 or 0) set step S4c's options.
 
     struct TraceFile {
-        std::uint32_t state = 0, instance = 0, rank = 0, points = 0, substeps = 0;
-        std::vector<float> rows; // [substep][point][8][4]
+        std::uint32_t state = 0, instance = 0, rank = 0, points = 0, substeps = 0, headerRows = 2, pointRows = 8;
+        std::vector<float> header; // the header rows (meta from row HAIR_SIM_TRACE_META), 4 floats a row
+        std::vector<float> rows;   // [substep][point][pointRows][4]
+        bool HasMeta() const { return headerRows > 2u; }
+        const float* Meta(std::uint32_t row) const { return header.data() + 4u * (HAIR_SIM_TRACE_META + row); }
         const float* Row(std::uint32_t substep, std::uint32_t point, std::uint32_t slot) const
         {
-            return rows.data() + ((static_cast<std::size_t>(substep) * points + point) * 8u + slot) * 4u;
+            return rows.data() + ((static_cast<std::size_t>(substep) * points + point) * pointRows + slot) * 4u;
         }
     };
 
@@ -735,26 +826,62 @@ namespace {
         trace.instance = header[1];
         trace.rank = header[2];
         trace.points = header[3];
-        const std::size_t available = (bytes.size() - 40u) / (16u * 8u * std::max<std::uint32_t>(trace.points, 1u));
+        // Since step S4c header[7] holds the header's rows (and a point has 12 rows); before, 0 (2 rows, 8 a point).
+        trace.headerRows = header[7] != 0u ? header[7] : 2u;
+        trace.pointRows = header[7] != 0u ? HAIR_SIM_TRACE_POINT_ROWS : 8u;
+        const std::size_t headerBytes = 16u * trace.headerRows;
+        if (bytes.size() < 8u + headerBytes) return false;
+        trace.header.resize(4u * trace.headerRows);
+        std::memcpy(trace.header.data(), bytes.data() + 8, headerBytes);
+        const std::size_t available = (bytes.size() - 8u - headerBytes) / (16u * trace.pointRows * std::max<std::uint32_t>(trace.points, 1u));
         trace.substeps = static_cast<std::uint32_t>(std::min<std::size_t>(header[4], available));
-        trace.rows.resize(static_cast<std::size_t>(trace.substeps) * trace.points * 32u);
-        std::memcpy(trace.rows.data(), bytes.data() + 40, trace.rows.size() * sizeof(float));
+        trace.rows.resize(static_cast<std::size_t>(trace.substeps) * trace.points * trace.pointRows * 4u);
+        std::memcpy(trace.rows.data(), bytes.data() + 8 + headerBytes, trace.rows.size() * sizeof(float));
         return trace.points >= 3u;
     }
 
-    void ReplayTrace(const char* path)
+    const char* Env(const char* name) { return std::getenv(name); }
+    bool EnvFlag(const char* name, bool fallback) { return Env(name) ? std::atoi(Env(name)) != 0 : fallback; }
+
+    // The traced guide as a CPU strand, with its run's settings: its rest points and rows, normal, root and colliders.
+    struct ReplayGuide {
+        Strand strand;
+        RodSettings settings;
+        std::string name;
+        float rootError = 0.0f; // how far the kinematic points are from the rigid pose the root gives them
+    };
+
+    // An old trace's groom, rebuilt as hair_stress.cs loads it (HAIR_ROD_REPLAY_GROOM).
+    bool RebuildGroom(const std::string& groomName, BuiltGroom& groom, bool& body, bool& model, float& headRadius)
     {
-        TraceFile trace;
-        if (!ReadTrace(path, trace)) {
-            std::printf("replay: cannot read trace %s\n", path);
-            return;
-        }
-        const std::string groomName = std::getenv("HAIR_ROD_REPLAY_GROOM") ? std::getenv("HAIR_ROD_REPLAY_GROOM") : "straight";
-        const float yaw = std::getenv("HAIR_ROD_REPLAY_YAW") ? static_cast<float>(std::atof(std::getenv("HAIR_ROD_REPLAY_YAW"))) : 40.0f;
-        const float pull = std::getenv("HAIR_ROD_REPLAY_PULL") ? static_cast<float>(std::atof(std::getenv("HAIR_ROD_REPLAY_PULL"))) : 0.005f;
-        const std::uint32_t from = std::getenv("HAIR_ROD_REPLAY_FROM") ? static_cast<std::uint32_t>(std::atoi(std::getenv("HAIR_ROD_REPLAY_FROM"))) : 0u;
-        // hair_stress.cs's grooms, in the head's mesh space (the 0.5 sphere), the entity scaled by 0.18.
         const float headScale = 0.18f;
+        body = groomName == "shoulder" || EnvFlag("HAIR_ROD_REPLAY_BODY", false);
+        model = groomName == "wstraight" || groomName == "wcurly";
+        headRadius = 0.09f;
+        std::string error;
+        if (model) {
+            // hair_stress.cs's ModelFit: Z-up onto +Y, unit scale, offset; vertex levels 5 / 6; head collider radius.
+            const bool straight = groomName == "wstraight";
+            const float unitScale = straight ? 0.016218f : 0.016735f;
+            const Float3 offset = straight ? Float3{ 0.184055f, -0.471993f, -0.006498f } : Float3{ 0.186672f, -0.508775f, 0.000462f };
+            headRadius = (straight ? 0.4405f : 0.4332f) * headScale;
+            const std::string folder = Env("HAIR_ROD_REPLAY_HAIR_DIR") ? Env("HAIR_ROD_REPLAY_HAIR_DIR") : ".";
+            GroomSource source;
+            if (!LoadHairFile(folder + "/" + (straight ? "wStraight.hair" : "wCurly.hair"), source, &error)) {
+                std::printf("replay: cannot read the model (%s)\n", error.c_str());
+                return false;
+            }
+            for (Float3& p : source.positions) p = Float3{ p.x, p.z, -p.y } * unitScale + offset;
+            for (float& w : source.widths) w *= unitScale;
+            GroomBuildSettings build;
+            build.maxVertexLevel = straight ? 5u : 6u;
+            if (!BuildGroom(source, nullptr, build, groom, &error)) {
+                std::printf("replay: cannot build the model (%s)\n", error.c_str());
+                return false;
+            }
+            return true;
+        }
+        // hair_stress.cs's procedural grooms, in the head's mesh space (the 0.5 sphere), the entity scaled by 0.18.
         ProceduralGroomSettings g;
         g.strandCount = 20000u;
         g.capRadius = 0.5f;
@@ -775,7 +902,6 @@ namespace {
         }
         g.waveAmplitude = g.style == ProceduralHairStyle::Straight ? 0.0f : g.waveAmplitude;
         // A groom with the body is laid over it (step S3: hair_stress.cs's obstacles, in the head's mesh space).
-        const bool body = groomName == "shoulder" || (std::getenv("HAIR_ROD_REPLAY_BODY") && std::string(std::getenv("HAIR_ROD_REPLAY_BODY")) == "1");
         if (body) {
             const float m = 1.0f / headScale;
             g.obstacles.push_back({ Float3{ 0.0f, -0.45f, 0.0f }, Float3{ 0.0f, -1.6f, 0.0f }, 0.28f });
@@ -784,88 +910,341 @@ namespace {
         }
         GroomBuildSettings build;
         build.maxVertexLevel = maxLevel;
-        BuiltGroom groom;
-        std::string error;
-        if (!BuildGroom(GenerateGroomOnSphereCap(g), nullptr, build, groom, &error) || trace.rank >= groom.GuideCount()) {
+        if (!BuildGroom(GenerateGroomOnSphereCap(g), nullptr, build, groom, &error)) {
             std::printf("replay: cannot build the groom (%s)\n", error.c_str());
-            return;
+            return false;
         }
-        std::size_t row = 0u;
-        for (std::uint32_t rank = 0; rank < trace.rank; ++rank) {
-            const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
-            row += HairStrandPointCount(groom.clusters[record.clusterIndex].vertexLevel);
+        return true;
+    }
+
+    bool LoadReplayGuide(const TraceFile& trace, std::uint32_t from, ReplayGuide& guide)
+    {
+        const std::uint32_t count = trace.points;
+        Strand& strand = guide.strand;
+        RodSettings& settings = guide.settings;
+        Float3 x0{}, x1{};
+        {
+            const float* a = trace.Row(from, 0u, 3u);
+            const float* b = trace.Row(from, 1u, 3u);
+            x0 = Float3{ a[0], a[1], a[2] };
+            x1 = Float3{ b[0], b[1], b[2] };
         }
-        const std::uint32_t strandIndex = groom.guideStrandIndices[trace.rank];
-        const HairStrandRecord& record = groom.strands[strandIndex];
-        const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-        const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
-        if (count != trace.points) {
-            std::printf("replay: guide %u has %u points here, %u in the trace: not the same groom\n", trace.rank, count, trace.points);
-            return;
-        }
-        Strand strand;
-        for (std::uint32_t i = 0; i < count; ++i) strand.rest.push_back(DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]) * headScale);
-        strand.rod = UnpackRodRest(std::span<const HairGuideRodRest>(groom.guideRodRest).subspan(row, count));
-        for (float& twist : strand.rod.twists) twist *= headScale; // hairRod.hlsli: rest.twist * p.scale
-        strand.normal = groom.rootBindings[strandIndex].restNormal;
-        const Float3 center{ 0.0f, 1.6f, 0.0f };
-        RodSettings settings;
-        settings.shapeCompliance = pull;
-        // The body capsules: hair_stress.cs's shoulder groom has them, and HAIR_STRESS_BODY=1 adds them to any.
-        settings.body = body;
-        // HAIR_ROD_REPLAY_PLAIN=1: the plain rest state (hair.sim rod_sag_free false).
-        settings.restForces = !(std::getenv("HAIR_ROD_REPLAY_PLAIN") && std::string(std::getenv("HAIR_ROD_REPLAY_PLAIN")) == "1");
-        const HairQuat root = HairQuatAxisAngle(Float3{ 0.0f, 1.0f, 0.0f }, yaw * static_cast<float>(kPi) / 180.0f);
-        const auto start = [&](std::uint32_t k) {
-            Strand s = strand;
-            s.x.resize(count);
-            s.previous.resize(count);
-            s.rigid.resize(count);
-            s.frames.resize(count - 1u);
+        if (trace.HasMeta()) {
+            // Everything from the trace (HAIR_SIM_TRACE_META): world coordinates as the GPU had them.
+            const float* m0 = trace.Meta(0u);
+            const float* m1 = trace.Meta(1u);
+            const float* m2 = trace.Meta(2u);
+            const float* m3 = trace.Meta(3u);
+            const float* m4 = trace.Meta(4u);
+            const float* m5 = trace.Meta(5u);
+            const float scale = m0[3];
+            std::uint32_t flags = 0u, colliders = 0u;
+            std::memcpy(&flags, &m2[1], 4);
+            std::memcpy(&colliders, &m5[3], 4);
+            settings.bendCompliance = m0[0];
+            settings.twistRatio = m0[1];
+            settings.restForces = m0[2] > 0.0f && (flags & HAIR_SIM_TEST_PLAIN_REST) == 0u;
+            settings.gravity = Float3{ m3[0], m3[1], m3[2] };
+            settings.margin = m1[0];
+            settings.staticFriction = m1[1];
+            settings.kineticFriction = m1[2];
+            settings.damping = m1[3];
+            settings.shapeCompliance = m2[0];
+            settings.stickInSolve = (flags & HAIR_SIM_TEST_NO_STICK) == 0u;
+            settings.exactBend = (flags & HAIR_SIM_TEST_EXACT_BEND) != 0u;
+            settings.admitContacts = (flags & HAIR_SIM_TEST_ADMIT) != 0u;
+            settings.foldBend = (flags & HAIR_SIM_TEST_FOLD) != 0u;
+            settings.head = false; // the colliders are the trace's (below)
+            strand.root = strand.previousRoot = HairQuatMake(Float3{ m4[0], m4[1], m4[2] }, m4[3]);
+            strand.normal = Float3{ m5[0], m5[1], m5[2] };
+            std::vector<Float3> rigid(count);
+            strand.rest.resize(count);
+            strand.rod.bend.resize(count);
+            strand.rod.tensions.resize(count);
+            strand.rod.twists.resize(count);
+            strand.stiffness.resize(count);
             for (std::uint32_t i = 0; i < count; ++i) {
-                const float* end = trace.Row(k, i, 3u);
-                const float* previous = trace.Row(k, i, 4u);
-                s.x[i] = Float3{ end[0], end[1], end[2] } - center;
-                s.previous[i] = Float3{ previous[0], previous[1], previous[2] } - center;
-                if (i + 1u < count) {
-                    const float* q = trace.Row(k, i, 7u);
-                    s.frames[i] = HairQuatMake(Float3{ q[0], q[1], q[2] }, q[3]);
+                const float* p0 = trace.Meta(HAIR_SIM_TRACE_META_POINTS + 3u * i);
+                const float* p1 = trace.Meta(HAIR_SIM_TRACE_META_POINTS + 3u * i + 1u);
+                const float* p2 = trace.Meta(HAIR_SIM_TRACE_META_POINTS + 3u * i + 2u);
+                strand.rest[i] = Float3{ p0[0], p0[1], p0[2] } * scale;
+                strand.stiffness[i] = p0[3] > 0.0f ? p0[3] : 1.0f;
+                strand.rod.bend[i] = Float3{ p1[0], p1[1], p1[2] };
+                strand.rod.tensions[i] = p1[3];
+                strand.rod.twists[i] = p2[3] * scale; // hairRod.hlsli: rest.twist * p.scale
+                rigid[i] = Float3{ p2[0], p2[1], p2[2] };
+            }
+            strand.offset = strand.previousOffset = rigid[0] - HairQuatRotate(strand.root, strand.rest[0]);
+            guide.rootError = std::max(Length(HairQuatRotate(strand.root, strand.rest[1]) + strand.offset - rigid[1]), Length(rigid[0] - x0));
+            guide.rootError = std::max(guide.rootError, Length(HairQuatRotate(strand.root, strand.rest[1]) + strand.offset - x1));
+            // The colliders, in the world as the trace started, into the head's space (they follow the root, which stays).
+            const HairQuat back = HairQuatConjugate(strand.root);
+            for (std::uint32_t c = 0; c < std::min(colliders, HAIR_MAX_COLLIDERS_PER_INSTANCE); ++c) {
+                const float* a = trace.Meta(HAIR_SIM_TRACE_META_COLLIDERS + 2u * c);
+                const float* b = trace.Meta(HAIR_SIM_TRACE_META_COLLIDERS + 2u * c + 1u);
+                Capsule capsule;
+                capsule.a = HairQuatRotate(back, Float3{ a[0], a[1], a[2] } - strand.offset);
+                capsule.b = HairQuatRotate(back, Float3{ b[0], b[1], b[2] } - strand.offset);
+                capsule.radius = a[3];
+                settings.extra.push_back(capsule);
+            }
+            guide.name = "meta";
+        } else {
+            const std::string groomName = Env("HAIR_ROD_REPLAY_GROOM") ? Env("HAIR_ROD_REPLAY_GROOM") : "straight";
+            BuiltGroom groom;
+            bool body = false, model = false;
+            float headRadius = 0.09f;
+            if (!RebuildGroom(groomName, groom, body, model, headRadius)) return false;
+            if (trace.rank >= groom.GuideCount()) {
+                std::printf("replay: guide %u is not in the rebuilt groom (%u guides)\n", trace.rank, groom.GuideCount());
+                return false;
+            }
+            const float headScale = 0.18f;
+            std::size_t row = 0u;
+            for (std::uint32_t rank = 0; rank < trace.rank; ++rank) {
+                const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
+                row += HairStrandPointCount(groom.clusters[record.clusterIndex].vertexLevel);
+            }
+            const std::uint32_t strandIndex = groom.guideStrandIndices[trace.rank];
+            const HairStrandRecord& record = groom.strands[strandIndex];
+            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
+            if (HairStrandPointCount(cluster.vertexLevel) != count) {
+                std::printf("replay: guide %u has %u points here, %u in the trace: not the same groom\n", trace.rank, HairStrandPointCount(cluster.vertexLevel), count);
+                return false;
+            }
+            for (std::uint32_t i = 0; i < count; ++i) strand.rest.push_back(DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]) * headScale);
+            strand.rod = UnpackRodRest(std::span<const HairGuideRodRest>(groom.guideRodRest).subspan(row, count));
+            for (float& twist : strand.rod.twists) twist *= headScale; // hairRod.hlsli: rest.twist * p.scale
+            strand.normal = groom.rootBindings[strandIndex].restNormal;
+            settings.shapeCompliance = Env("HAIR_ROD_REPLAY_PULL") ? static_cast<float>(std::atof(Env("HAIR_ROD_REPLAY_PULL"))) : 0.005f;
+            settings.body = body;
+            settings.headRadius = headRadius;
+            if (model) {
+                settings.neckRadius = 0.25f * headScale;
+                settings.bodyDrop = 0.05f;
+            }
+            // HAIR_ROD_REPLAY_PLAIN=1: the plain rest state (hair.sim rod_sag_free false).
+            settings.restForces = !EnvFlag("HAIR_ROD_REPLAY_PLAIN", false);
+            settings.stickInSolve = EnvFlag("HAIR_ROD_REPLAY_STICK", false);
+            // HAIR_ROD_REPLAY_TWIST_SCALE: a factor on GJ / EI (step S4a: 0.107 is a twist bonding exponent of 1 at the defaults).
+            if (const char* t = Env("HAIR_ROD_REPLAY_TWIST_SCALE")) settings.twistRatio *= static_cast<float>(std::atof(t));
+            settings.exactBend = EnvFlag("HAIR_ROD_REPLAY_EXACT", false);
+            // The root: hair_stress.cs's head is at (0, 1.6, 0) at home and may have moved (a drop): the yaw that puts both
+            // kinematic points on the rigid pose (or HAIR_ROD_REPLAY_YAW), the translation from point 0.
+            const Float3 home{ 0.0f, 1.6f, 0.0f };
+            const auto fit = [&](float degrees, Float3& offset) {
+                const HairQuat q = HairQuatAxisAngle(Float3{ 0.0f, 1.0f, 0.0f }, degrees * static_cast<float>(kPi) / 180.0f);
+                offset = x0 - home - HairQuatRotate(q, strand.rest[0]);
+                return Length(HairQuatRotate(q, strand.rest[1]) + offset - (x1 - home));
+            };
+            float yaw = 0.0f;
+            Float3 offset{};
+            if (const char* asked = Env("HAIR_ROD_REPLAY_YAW")) {
+                yaw = static_cast<float>(std::atof(asked));
+            } else {
+                float best = 1e30f;
+                for (float d = 0.0f; d < 360.0f; d += 0.25f) {
+                    const float e = fit(d, offset);
+                    if (e < best) { best = e; yaw = d; }
+                }
+                for (float step = 0.1f; step > 1e-4f; step *= 0.5f) {
+                    for (const float d : { yaw - step, yaw + step }) {
+                        const float e = fit(d, offset);
+                        if (e < best) { best = e; yaw = d; }
+                    }
                 }
             }
-            s.root = s.previousRoot = root;
-            Turn(s, root);
-            s.previousRoot = root;
-            s.reaction.assign(count, 0.0f);
-            // Since step S3 hair_stress.cs's body is an entity of its own that the head turns on: it stays at the home pose.
-            s.hasBody = body;
-            return s;
-        };
-        // How well the rigid pose explains the kinematic points (the yaw is right).
-        Strand first = start(from);
-        std::printf("replay: %s guide %u (%u points), %u substeps traced, from substep %u; root points off their rigid pose by %.2e m\n", groomName.c_str(),
-            trace.rank, count, trace.substeps, from, std::max(Length(first.x[0] - first.rigid[0]), Length(first.x[1] - first.rigid[1])));
+            guide.rootError = fit(yaw, offset);
+            strand.root = strand.previousRoot = HairQuatAxisAngle(Float3{ 0.0f, 1.0f, 0.0f }, yaw * static_cast<float>(kPi) / 180.0f);
+            strand.offset = strand.previousOffset = offset + home;
+            // The body (since step S3 an entity of its own): where the head went, not turned with it.
+            strand.hasBody = body;
+            const float bodyYaw = Env("HAIR_ROD_REPLAY_BODY_YAW") ? static_cast<float>(std::atof(Env("HAIR_ROD_REPLAY_BODY_YAW"))) : 0.0f;
+            strand.body = strand.previousBody = HairQuatAxisAngle(Float3{ 0.0f, 1.0f, 0.0f }, bodyYaw * static_cast<float>(kPi) / 180.0f);
+            strand.bodyOffset = strand.previousBodyOffset = offset + home;
+            char name[96];
+            std::snprintf(name, sizeof(name), "%s, yaw %.2f deg, head moved %.1f mm", groomName.c_str(), yaw, 1e3 * Length(offset));
+            guide.name = name;
+        }
+        // The trace's own substep (row 0's w) unless HAIR_ROD_REPLAY_SUBSTEPS says how many a 1/60 s frame.
+        settings.substepSeconds = trace.Row(from, 0u, 0u)[3] > 0.0f ? trace.Row(from, 0u, 0u)[3] : settings.substepSeconds;
+        if (const char* k = Env("HAIR_ROD_REPLAY_SUBSTEPS")) settings.substepSeconds = 1.0f / (60.0f * static_cast<float>(std::max(std::atoi(k), 1)));
+        // Step S4b's diagnostics: the drag (1/s), the twist's push in the solve, the frames' Newton steps and their tolerance.
+        if (const char* k = Env("HAIR_ROD_REPLAY_DRAG")) settings.damping = static_cast<float>(std::atof(k));
+        if (const char* k = Env("HAIR_ROD_REPLAY_SOLVE_TWIST")) settings.solveTwistScale = static_cast<float>(std::atof(k));
+        if (const char* k = Env("HAIR_ROD_REPLAY_TWIST_ITERATIONS")) settings.twistIterations = std::atoi(k);
+        if (const char* k = Env("HAIR_ROD_REPLAY_TWIST_TOLERANCE")) settings.twistTolerance = static_cast<float>(std::atof(k));
+        if (trace.HasMeta()) {
+            if (Env("HAIR_ROD_REPLAY_STICK")) settings.stickInSolve = EnvFlag("HAIR_ROD_REPLAY_STICK", false);
+            if (Env("HAIR_ROD_REPLAY_EXACT")) settings.exactBend = EnvFlag("HAIR_ROD_REPLAY_EXACT", false);
+            if (const char* p = Env("HAIR_ROD_REPLAY_PULL")) settings.shapeCompliance = static_cast<float>(std::atof(p));
+        }
+        settings.admitContacts = EnvFlag("HAIR_ROD_REPLAY_ADMIT", settings.admitContacts);
+        settings.foldBend = EnvFlag("HAIR_ROD_REPLAY_FOLD", settings.foldBend);
+        if (const char* k = Env("HAIR_ROD_REPLAY_FOLD_PARTS")) settings.foldParts = std::atoi(k);
+        g_holdInStretch = EnvFlag("HAIR_ROD_REPLAY_HOLD", false); // step S4a's variant
+        // The state at `from`.
+        strand.x.resize(count);
+        strand.previous.resize(count);
+        strand.rigid.resize(count);
+        strand.frames.resize(count - 1u);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const float* end = trace.Row(from, i, 3u);
+            const float* previous = trace.Row(from, i, 4u);
+            strand.x[i] = Float3{ end[0], end[1], end[2] };
+            strand.previous[i] = Float3{ previous[0], previous[1], previous[2] };
+            if (i + 1u < count) {
+                const float* q = trace.Row(from, i, 7u);
+                strand.frames[i] = HairQuatMake(Float3{ q[0], q[1], q[2] }, q[3]);
+            }
+        }
+        for (std::uint32_t i = 0; i < count; ++i) strand.rigid[i] = HairQuatRotate(strand.root, strand.rest[i]) + strand.offset;
+        // HAIR_ROD_REPLAY_FROM_REST=1: the guide at rest on its groomed shape instead of the traced state (its release).
+        if (EnvFlag("HAIR_ROD_REPLAY_FROM_REST", false)) {
+            strand.x = strand.previous = strand.rigid;
+            ResetFrames(strand);
+        }
+        strand.reaction.assign(count, 0.0f);
+        return true;
+    }
+
+    // What a run of the replay ends with: over the last second, the fastest point, mean kinetic energy, points on a
+    // collider, the most reversed segment (the smallest cosine of a segment against its goal) and the most folded joint
+    // (the smallest cosine between adjacent segments); over the whole run, contact events, solves and penetration.
+    struct ReplayRun {
+        double fastest = 0.0, kinetic = 0.0, contacts = 0.0, goalCosine = 1.0, jointCosine = 1.0, penetration = 0.0;
+        int releases = 0, resolves = 0, admissions = 0, iterations = 0, steps = 0, fastestPoint = 0;
+        float residual = 0.0f;
+        float strain = 0.0f; // the largest strain of the shake (HAIR_ROD_REPLAY_SHAKE)
+        bool finite = true;
+    };
+
+    ReplayRun RunReplay(Strand s, const RodSettings& v, float seconds, bool watch)
+    {
+        ReplayRun run;
+        // HAIR_ROD_REPLAY_SHAKE=<degrees>,<hz>,<cycles> (step S4c): first hair_stress.cs's shake about the head's centre (the
+        // first collider's), in frames of 1/60 s at the replay's substep, and the largest strain it gives (run.strain).
+        if (const char* shake = Env("HAIR_ROD_REPLAY_SHAKE")) {
+            float degrees = 40.0f, hz = 3.0f, cycles = 2.25f;
+            std::sscanf(shake, "%f,%f,%f", &degrees, &hz, &cycles);
+            const std::vector<Capsule> colliders = Colliders(v);
+            const Float3 center = colliders.empty() ? s.offset : HairQuatRotate(s.root, colliders[0].a) + s.offset;
+            const HairQuat root0 = s.root;
+            const Float3 offset0 = s.offset;
+            const int frames = static_cast<int>(std::ceil(cycles / hz * 60.0f));
+            const int substeps = std::max(1, static_cast<int>(std::lround((1.0f / 60.0f) / v.substepSeconds)));
+            for (int f = 1; f <= frames; ++f) {
+                const float t = static_cast<float>(f) / 60.0f;
+                const HairQuat q = HairQuatAxisAngle(Float3{ 0.0f, 1.0f, 0.0f }, degrees * static_cast<float>(kPi) / 180.0f * std::sin(2.0f * static_cast<float>(kPi) * hz * t));
+                Frame(s, v, 1.0f / 60.0f, HairQuatMul(q, root0), center + HairQuatRotate(q, offset0 - center), s.body, s.bodyOffset, 0, substeps);
+                for (std::size_t j = 2; j < s.x.size(); ++j) run.strain = std::max(run.strain, std::abs(Length(s.x[j] - s.x[j - 1]) / Length(s.rest[j] - s.rest[j - 1]) - 1.0f));
+            }
+        }
+        const std::uint32_t count = static_cast<std::uint32_t>(s.x.size());
+        run.steps = static_cast<int>(std::lround(seconds / v.substepSeconds));
+        const int window = static_cast<int>(std::lround(1.0 / v.substepSeconds)); // one second of substeps
+        int samples = 0, windowReleases = 0, windowSlips = 0, windowAdmissions = 0;
+        for (int k = 0; k < run.steps; ++k) {
+            const SubstepStats stats = Substep(s, v, Float3{});
+            run.releases += stats.releases;
+            run.resolves += stats.resolves;
+            run.admissions += stats.admissions;
+            run.iterations += stats.iterations;
+            run.residual = std::max(run.residual, stats.residual);
+            run.penetration = std::max(run.penetration, static_cast<double>(stats.solvePenetration));
+            windowReleases += stats.releases;
+            windowSlips += stats.slips;
+            windowAdmissions += stats.admissions;
+            if (watch && (k + 1) % (window / 4) == 0) {
+                std::uint32_t at = 2;
+                float fastest = 0.0f;
+                for (std::uint32_t i = 2; i < count; ++i) {
+                    const float speed = Length(s.x[i] - s.previous[i]) / v.substepSeconds;
+                    if (speed > fastest) { fastest = speed; at = i; }
+                }
+                std::printf("    t %.2f s: fastest point %u at %.1f mm/s, %.3f mm off the nearest collider; in contact:", (k + 1) * v.substepSeconds, at,
+                    fastest * 1000.0f, NearestGap(s, s.x[at], v) * 1000.0f);
+                for (std::uint32_t i = 2; i < count; ++i) if (NearestGap(s, s.x[i], v) <= 1.0e-4f) std::printf(" %u", i);
+                std::printf("; %d releases (%d slides, %d admissions) in the window\n", windowReleases, windowSlips, windowAdmissions);
+                windowReleases = windowSlips = windowAdmissions = 0;
+            }
+            if (k >= run.steps - window) {
+                for (std::uint32_t i = 2; i < count; ++i) {
+                    const double speed = Length(s.x[i] - s.previous[i]) / v.substepSeconds;
+                    if (speed > run.fastest) { run.fastest = speed; run.fastestPoint = static_cast<int>(i); }
+                    run.kinetic += 0.5 * speed * speed;
+                    run.contacts += NearestGap(s, s.x[i], v) <= kContactBand ? 1 : 0; // on a collider's surface, held or not
+                    const HairRodRows rows = Rows(s, static_cast<int>(i), v);
+                    run.goalCosine = std::min(run.goalCosine, static_cast<double>(Dot(HairSfNormalize(s.x[i] - s.x[i - 1], s.normal), HairSfNormalize(rows.goal, s.normal))));
+                    run.jointCosine = std::min(run.jointCosine, static_cast<double>(Dot(HairSfNormalize(s.x[i] - s.x[i - 1], s.normal), HairSfNormalize(s.x[i - 1] - s.x[i - 2], s.normal))));
+                }
+                ++samples;
+            }
+        }
+        run.kinetic /= std::max(samples, 1);
+        run.contacts /= std::max(samples, 1);
+        run.finite = Finite(s);
+        return run;
+    }
+
+    void ReplayTrace(const char* path)
+    {
+        TraceFile trace;
+        if (!ReadTrace(path, trace)) {
+            std::printf("replay: cannot read trace %s\n", path);
+            return;
+        }
+        const std::uint32_t from = Env("HAIR_ROD_REPLAY_FROM") ? static_cast<std::uint32_t>(std::atoi(Env("HAIR_ROD_REPLAY_FROM"))) : 0u;
+        if (from >= trace.substeps) {
+            std::printf("replay: the trace has %u substeps, not %u\n", trace.substeps, from + 1u);
+            return;
+        }
+        ReplayGuide guide;
+        if (!LoadReplayGuide(trace, from, guide)) return;
+        const RodSettings& settings = guide.settings;
+        const std::uint32_t count = trace.points;
+        std::printf("replay: guide %u (%u points, %s), %u substeps traced, from substep %u, h 1/%.0f s; kinematic points off their rigid pose by %.2e m; "
+                    "pull %.4g, stick %d, exact %d, GJ/EI %.4f, admit %d, fold %d\n",
+            trace.rank, count, guide.name.c_str(), trace.substeps, from, 1.0 / settings.substepSeconds, guide.rootError, settings.shapeCompliance,
+            settings.stickInSolve ? 1 : 0, settings.exactBend ? 1 : 0, settings.twistRatio, settings.admitContacts ? 1 : 0, settings.foldBend ? 1 : 0);
         // Fidelity: the CPU's next substeps against the GPU's (close only when the trace is of the solver as it is now).
-        Strand cpu = first;
+        Strand cpu = guide.strand;
         for (std::uint32_t k = from + 1u; k < std::min(trace.substeps, from + 65u); ++k) {
-            Substep(cpu, settings, Float3{});
+            RodSettings step = settings;
+            if (trace.Row(k, 0u, 0u)[3] > 0.0f) step.substepSeconds = trace.Row(k, 0u, 0u)[3];
+            Substep(cpu, step, Float3{});
             float worst = 0.0f;
             for (std::uint32_t i = 0; i < count; ++i) {
                 const float* end = trace.Row(k, i, 3u);
-                worst = std::max(worst, Length(cpu.x[i] - (Float3{ end[0], end[1], end[2] } - center)));
+                worst = std::max(worst, Length(cpu.x[i] - Float3{ end[0], end[1], end[2] }));
             }
             const std::uint32_t n = k - from;
             if (n == 1u || n == 4u || n == 16u || n == 64u) std::printf("  after %2u substeps the CPU is %.3e m from the GPU (largest point)\n", n, worst);
         }
-        // Run on, 4 s, the solver as it is (unilateral contact, frames carried, twist to equilibrium) and variants.
+        const float seconds = Env("HAIR_ROD_REPLAY_SECONDS") ? static_cast<float>(std::atof(Env("HAIR_ROD_REPLAY_SECONDS"))) : 4.0f;
+        // Run on, the solver as it is (unilateral contact, frames carried, twist to equilibrium) and variants.
         const char* names[] = { "as built (unilateral, carried, twist to equilibrium):", "bilateral contact (stage 2's lock):",
             "bilateral, frames not carried, one twist step:", "contacts only projected after the solve:", "twist 100 times weaker:",
             "pull 0.0025:", "pull 0:", "no friction:", "one twist step a substep:", "frames not carried:",
             "stage 2 (bilateral, not carried, one Gauss-Newton step, its friction):", "stage 2 with Coulomb friction:",
             "stage 2 with unilateral contact:", "stage 2 with frames carried and twist to equilibrium:", "as built with stage 2's friction:",
             "stage 2, its friction without the 0.5 mm band:", "stage 2, its friction keeping inward velocity:", "stage 2, its friction only inward:",
-            "stage 2, no friction at all:", "step S1's friction (no static friction in the solve):" };
-        for (int variant = 0; variant < 20; ++variant) {
-            Strand s = first;
+            "stage 2, no friction at all:", "step S1's friction (no static friction in the solve):", "bend rows the other way (exact <-> Gauss-Newton, S4b):",
+            "bend rows the other way, pull 0:", "contact admission the other way (S4c):", "fold-aware bend the other way (S4c):",
+            "admission and fold-aware bend both the other way (S4c):" };
+        constexpr int kVariants = 25;
+        std::vector<int> variants;
+        if (const char* list = Env("HAIR_ROD_REPLAY_VARIANTS")) {
+            for (const char* c = list; *c;) {
+                variants.push_back(std::atoi(c));
+                while (*c && *c != ',') ++c;
+                if (*c == ',') ++c;
+            }
+        } else {
+            for (int variant = 0; variant < kVariants; ++variant) variants.push_back(variant);
+        }
+        for (const int variant : variants) {
+            if (variant < 0 || variant >= kVariants) continue;
             RodSettings v = settings;
             if (variant == 1) v.unilateral = false;
             if (variant == 2) {
@@ -908,64 +1287,36 @@ namespace {
                 v.staticFriction = v.kineticFriction = 0.0f;
             }
             if (variant == 19) v.stickInSolve = false;
-            double fastestEnd = 0.0, kinetic = 0.0, residual = 0.0;
-            int contacts = 0, samples = 0, releases = 0, iterations = 0;
-            const int steps = static_cast<int>(4.0f / v.substepSeconds);
-            const bool watch = variant == 0 && std::getenv("HAIR_ROD_REPLAY_WATCH");
-            int windowReleases = 0, windowSlips = 0;
-            for (int k = 0; k < steps; ++k) {
-                const SubstepStats stats = Substep(s, v, Float3{});
-                releases += stats.releases;
-                iterations += stats.iterations;
-                residual = std::max(residual, static_cast<double>(stats.residual));
-                windowReleases += stats.releases;
-                windowSlips += stats.slips;
-                if (watch && (k + 1) % 60 == 0) {
-                    // Every 0.25 s: the fastest point, its gap to the nearest collider, and the contact events since.
-                    std::uint32_t at = 2;
-                    float fastest = 0.0f;
-                    for (std::uint32_t i = 2; i < count; ++i) {
-                        const float speed = Length(s.x[i] - s.previous[i]) / v.substepSeconds;
-                        if (speed > fastest) { fastest = speed; at = i; }
-                    }
-                    std::printf("    t %.2f s: fastest point %u at %.1f mm/s, %.3f mm off the nearest collider; in contact:", (k + 1) * v.substepSeconds, at,
-                        fastest * 1000.0f, NearestGap(s, s.x[at], v) * 1000.0f);
-                    for (std::uint32_t i = 2; i < count; ++i) if (NearestGap(s, s.x[i], v) <= 1.0e-4f) std::printf(" %u", i);
-                    std::printf("; %d releases (%d slides) in the window\n", windowReleases, windowSlips);
-                    windowReleases = windowSlips = 0;
-                }
-                if (k >= steps - 240) {
-                    for (std::uint32_t i = 2; i < count; ++i) {
-                        const double speed = Length(s.x[i] - s.previous[i]) / v.substepSeconds;
-                        fastestEnd = std::max(fastestEnd, speed);
-                        kinetic += 0.5 * speed * speed;
-                        contacts += NearestGap(s, s.x[i], v) <= kContactBand ? 1 : 0; // on a collider's surface, held or not
-                    }
-                    ++samples;
-                }
-            }
-            std::printf("  %-72s last second: fastest point %.4f m/s, mean kinetic energy %.3e J/kg, %.1f points on a collider; "
-                        "%d releases, %.2f twist steps a substep (largest last turn %.1e rad)%s\n",
-                names[variant], fastestEnd, kinetic / samples, static_cast<double>(contacts) / samples, releases,
-                static_cast<double>(iterations) / steps, residual, Finite(s) ? "" : " (NOT FINITE)");
+            if (variant == 20 || variant == 21) v.exactBend = !settings.exactBend;
+            if (variant == 21) v.shapeCompliance = 0.0f;
+            if (variant == 22 || variant == 24) v.admitContacts = !settings.admitContacts;
+            if (variant == 23 || variant == 24) v.foldBend = !settings.foldBend;
+            const ReplayRun run = RunReplay(guide.strand, v, seconds, variant == 0 && Env("HAIR_ROD_REPLAY_WATCH"));
+            std::printf("  %-72s last second: fastest point %.4f m/s (point %d), mean kinetic energy %.3e J/kg, %.1f points on a collider, goal cosine %+.3f, "
+                        "joint cosine %+.3f; %d releases, %d admissions, %.3f solves a substep, solve penetration %.1f um, %.2f twist steps a substep "
+                        "(largest last turn %.1e rad); shake strain %.1f%%%s\n",
+                names[variant], run.fastest, run.fastestPoint, run.kinetic, run.contacts, run.goalCosine, run.jointCosine, run.releases, run.admissions,
+                1.0 + static_cast<double>(run.resolves) / run.steps, 1e6 * run.penetration, static_cast<double>(run.iterations) / run.steps,
+                static_cast<double>(run.residual), 100.0 * run.strain, run.finite ? "" : " (NOT FINITE)");
         }
         // The same state under the cosserat solver (step S2): its frames are the rod's (groom rest space -> world), its
         // settings g_cosserat's (HAIR_COS_*), at HAIR_COS_SUBSTEPS substeps a frame (16 by default here).
-        {
-            Strand s = first;
+        if (!Env("HAIR_ROD_REPLAY_VARIANTS")) {
+            Strand s = guide.strand;
             RodSettings v = settings;
-            const int perRodStep = std::getenv("HAIR_COS_SUBSTEPS") ? std::max(std::atoi(std::getenv("HAIR_COS_SUBSTEPS")) / 4, 1) : 4;
+            const int perRodStep = Env("HAIR_COS_SUBSTEPS") ? std::max(std::atoi(Env("HAIR_COS_SUBSTEPS")) / 4, 1) : 4;
             v.substepSeconds = settings.substepSeconds / static_cast<float>(perRodStep);
             CosseratSettings c = g_cosserat;
-            if (!std::getenv("HAIR_COS_STRETCH")) c.stretchPasses = 1;
+            if (!Env("HAIR_COS_STRETCH")) c.stretchPasses = 1;
             // The traced velocity is a move over a rod substep: the same velocity over the cosserat substep.
-            for (std::size_t i = 0; i < s.x.size(); ++i) s.previous[i] = s.x[i] - (first.x[i] - first.previous[i]) * (1.0f / static_cast<float>(perRodStep));
+            for (std::size_t i = 0; i < s.x.size(); ++i) s.previous[i] = s.x[i] - (guide.strand.x[i] - guide.strand.previous[i]) * (1.0f / static_cast<float>(perRodStep));
             double fastestEnd = 0.0, kinetic = 0.0;
             int samples = 0;
-            const int steps = static_cast<int>(4.0f / v.substepSeconds);
+            const int steps = static_cast<int>(std::lround(seconds / v.substepSeconds));
+            const int window = static_cast<int>(std::lround(1.0 / v.substepSeconds));
             for (int k = 0; k < steps; ++k) {
                 CosseratSubstep(s, v, c, Float3{});
-                if (k >= steps - 240 * perRodStep) {
+                if (k >= steps - window) {
                     for (std::uint32_t i = 2; i < count; ++i) {
                         const double speed = Length(s.x[i] - s.previous[i]) / v.substepSeconds;
                         fastestEnd = std::max(fastestEnd, speed);
@@ -1003,6 +1354,7 @@ int RunHairRodPhysicsTests()
         return g_failures;
     }
     DerivativeChecks();
+    FoldDerivativeChecks();
     EnergyGradientCheck();
     PhysicsSuite();
     return g_failures;

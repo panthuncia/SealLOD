@@ -77,12 +77,14 @@ struct HairGuideBinding {
 // multiplier of point j's bend rows at rest as a groom-space vector (the solver's rest offset of point j from its parent
 // is moved by the bend compliance times it, turned with the strand), `tension`, the tension of segment (j-1, j),
 // positive pulling, and `twist`, the twist multiplier of joint j-1 (between segments j-2 and j-1) per radian, which sets
-// the joint's rest twist. Rows 0 and 1 (the root's kinematic points) are zero.
+// the joint's rest twist. `stiffness` multiplies the bend and twist stiffness of point j's rows (local stiffening, step
+// S4a: ApplyRodStiffening in GroomBuilder.h); 0, as the builder writes it, means 1. Rows 0 and 1 (the root's kinematic
+// points) are zero.
 struct HairGuideRodRest {
     float3 bend;
     float tension;
     float twist;
-    float pad0;
+    float stiffness;
     float pad1;
     float pad2;
 };

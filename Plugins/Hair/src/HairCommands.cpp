@@ -148,6 +148,7 @@ Json DescribePhysical(const GroomPhysicalMaterial& material)
         { "shear_ratio", material.shearRatio },
         { "fibre_count", material.fibreCount },
         { "bonding_exponent", material.bondingExponent },
+        { "twist_bonding_exponent", material.twistBondingExponent },
         { "static_friction", material.staticFriction },
         { "kinetic_friction", material.kineticFriction },
         { "drag", material.drag },
@@ -170,6 +171,7 @@ void ReadPhysical(const Json& args, GroomPhysicalMaterial& material)
     material.shearRatio = p.value("shear_ratio", material.shearRatio);
     material.fibreCount = p.value("fibre_count", material.fibreCount);
     material.bondingExponent = p.value("bonding_exponent", material.bondingExponent);
+    material.twistBondingExponent = p.value("twist_bonding_exponent", material.twistBondingExponent);
     material.staticFriction = p.value("static_friction", material.staticFriction);
     material.kineticFriction = p.value("kinetic_friction", material.kineticFriction);
     material.drag = p.value("drag", material.drag);
@@ -444,6 +446,8 @@ Json DescribeSim(const HairSimStatus& status)
             { "twist_residual", instance.twistResidual },
             { "substeps_max", instance.substepsMax },
             { "tunnels", instance.tunnels },
+            { "contact_admissions", instance.contactAdmissions },
+            { "solve_penetration", instance.solvePenetration },
         };
         // Absent without colliders.
         if (instance.hasColliders) row["collider_distance"] = instance.colliderDistance;
@@ -498,6 +502,9 @@ Json DescribeSim(const HairSimStatus& status)
         { "count_tunnels", settings.countTunnels },
         { "rod_sag_free", settings.rodSagFree },
         { "rod_stick", settings.rodStick },
+        { "rod_exact_bend", settings.rodExactBend },
+        { "rod_admit", settings.rodAdmit },
+        { "rod_fold", settings.rodFold },
         { "steps", status.steps },
         { "simulated_seconds", status.simulatedSeconds },
         { "dropped_seconds", status.droppedSeconds },
@@ -688,6 +695,54 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         groom.build.maxVertexLevel = args.value("max_vertex_level", groom.build.maxVertexLevel);
         groom.build.minVertexLevel = (std::min)(args.value("min_vertex_level", groom.build.minVertexLevel), groom.build.maxVertexLevel);
         groom.offset = ReadFloat3(args, "offset", groom.offset);
+        // Local stiffening (step S4a): the safety factor (0: none) and the metres a groom-space unit is.
+        groom.rodStiffen = (std::max)(args.value("rod_stiffen", 0.0f), 0.0f);
+        groom.rodStiffenScale = args.value("rod_stiffen_scale", 1.0f);
+        // The rest-state inverse (step S4b): {colliders: [{a, b, radius} or {center, radius}] in groom space, scale (metres a
+        // groom-space unit), margin, contact_distance (metres), max_shift, max_twist, iterations, stability: true or
+        // {substep_seconds, release_seconds, perturb_seconds, kick, drift_tolerance, speed_tolerance, rounds, max_factor,
+        // stick, exact_bend}}.
+        if (const auto inverse = args.find("rod_inverse"); inverse != args.end() && inverse->is_object()) {
+            groom.rodInverse = true;
+            RodInverseSettings& s = groom.rodInverseSettings;
+            s.metresPerUnit = inverse->value("scale", s.metresPerUnit);
+            s.margin = inverse->value("margin", s.margin);
+            s.contactDistance = inverse->value("contact_distance", s.contactDistance);
+            s.maxShift = inverse->value("max_shift", s.maxShift);
+            s.maxTwist = inverse->value("max_twist", s.maxTwist);
+            s.iterations = inverse->value("iterations", s.iterations);
+            s.stiffenToBounds = inverse->value("stiffen_to_bounds", s.stiffenToBounds);
+            if (const auto colliders = inverse->find("colliders"); colliders != inverse->end() && colliders->is_array()) {
+                for (const Json& c : *colliders) {
+                    RodCollider collider;
+                    if (c.contains("center")) collider.a = collider.b = ReadFloat3(c, "center", Float3{});
+                    else {
+                        collider.a = ReadFloat3(c, "a", Float3{});
+                        collider.b = ReadFloat3(c, "b", collider.a);
+                    }
+                    collider.radius = c.value("radius", 0.0f);
+                    groom.rodInverseColliders.push_back(collider);
+                }
+            }
+            if (const auto stability = inverse->find("stability"); stability != inverse->end() && (stability->is_object() || (stability->is_boolean() && stability->get<bool>()))) {
+                RodStabilitySettings t;
+                t.metresPerUnit = s.metresPerUnit;
+                t.margin = s.margin;
+                if (stability->is_object()) {
+                    t.substepSeconds = stability->value("substep_seconds", t.substepSeconds);
+                    t.releaseSeconds = stability->value("release_seconds", t.releaseSeconds);
+                    t.perturbSeconds = stability->value("perturb_seconds", t.perturbSeconds);
+                    t.kick = stability->value("kick", t.kick);
+                    t.driftTolerance = stability->value("drift_tolerance", t.driftTolerance);
+                    t.speedTolerance = stability->value("speed_tolerance", t.speedTolerance);
+                    t.rounds = stability->value("rounds", t.rounds);
+                    t.maxFactor = stability->value("max_factor", t.maxFactor);
+                    t.stick = stability->value("stick", t.stick);
+                    t.exactBend = stability->value("exact_bend", t.exactBend);
+                }
+                groom.rodStability = t;
+            }
+        }
         // The guides' physical material: the defaults with the fields given. Without `physical` a built groom takes the
         // defaults and a .groom file keeps its own; with it, a .groom file's is replaced too.
         if (args.contains("physical")) {
@@ -703,7 +758,22 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         std::string error;
         const auto asset = runtime->LoadGroom(groom, error);
         if (!asset) throw std::runtime_error(error);
-        return Json{ { "asset", *asset }, { "physical", DescribePhysical(runtime->AssetPhysicalMaterial(*asset)) } };
+        const RodStiffeningStats stiffening = runtime->AssetRodStiffening(*asset);
+        Json reply{ { "asset", *asset }, { "physical", DescribePhysical(runtime->AssetPhysicalMaterial(*asset)) },
+            { "stiffening", { { "rows", stiffening.rows }, { "stiffened_rows", stiffening.stiffenedRows }, { "largest", stiffening.largest } } } };
+        if (const auto inverse = runtime->AssetRodInverse(*asset)) {
+            const RodInverseApplyStats& s = *inverse;
+            reply["rod_inverse"] = { { "guides", s.guides }, { "contact_points", s.contactPoints }, { "bounded_guides", s.boundedGuides },
+                { "iterations_mean", s.iterationsMean }, { "iterations_max", s.iterationsMax }, { "force_residual_max", s.forceResidualMax },
+                { "torque_residual_max", s.torqueResidualMax }, { "prestress_share_mean", s.prestressShareMean }, { "contact_share_mean", s.contactShareMean },
+                { "largest_shift", s.largestShift }, { "inverse_seconds", s.inverseSeconds }, { "bound_stiffened_rows", s.boundStiffenedRows },
+                { "bound_largest_factor", s.boundLargestFactor }, { "checked", s.checked }, { "unstable", s.unstable },
+                { "stiffened_guides", s.stiffenedGuides }, { "stiffened_rows", s.stiffenedRows }, { "rows", s.rows }, { "largest_factor", s.largestFactor },
+                { "release_drift_median", s.releaseDriftMedian }, { "release_drift_p95", s.releaseDriftP95 }, { "release_drift_max", s.releaseDriftMax },
+                { "perturbed_drift_median", s.perturbedDriftMedian }, { "perturbed_drift_p95", s.perturbedDriftP95 },
+                { "perturbed_drift_max", s.perturbedDriftMax }, { "stability_seconds", s.stabilitySeconds } };
+        }
+        return reply;
     });
     commands.Register("hair.attach", [runtime](const br::diagnostics::ControlRequest& request) {
         const Json& args = request.args;
@@ -943,6 +1013,9 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.countTunnels = args.value("count_tunnels", sim.countTunnels);
         sim.rodSagFree = args.value("rod_sag_free", sim.rodSagFree);
         sim.rodStick = args.value("rod_stick", sim.rodStick);
+        sim.rodExactBend = args.value("rod_exact_bend", sim.rodExactBend);
+        sim.rodAdmit = args.value("rod_admit", sim.rodAdmit);
+        sim.rodFold = args.value("rod_fold", sim.rodFold);
         runtime->SetSimSettings(sim);
         if (args.value("reset", false)) runtime->ResetSimulation();
         return DescribeSim(runtime->SimStatus());
@@ -956,7 +1029,8 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         std::uint32_t code = HAIR_SIM_TRACE_MODE_OFF;
         if (mode == "guide") code = HAIR_SIM_TRACE_MODE_GUIDE;
         else if (mode == "auto") code = HAIR_SIM_TRACE_MODE_AUTO;
-        else if (mode != "off") throw std::invalid_argument("hair.trace: unknown mode '" + mode + "': expected off, guide or auto");
+        else if (mode == "strain") code = HAIR_SIM_TRACE_MODE_STRAIN; // step S4c: "speed" is then a strain (0.5: 50%)
+        else if (mode != "off") throw std::invalid_argument("hair.trace: unknown mode '" + mode + "': expected off, guide, auto or strain");
         const std::uint32_t instance = args.value("instance", 0u), rank = args.value("rank", 0u);
         const float speed = args.value("speed", 0.05f);
         runtime->SetSimTrace(code, instance, rank, speed);

@@ -86,6 +86,48 @@ bool BuildGroom(const GroomSource& source,
                 std::string* error = nullptr,
                 GroomBuildInfo* info = nullptr);
 
+// Local stiffening of every guide (step S4a; RodStiffening in HairRod.h, with the groom's material): writes each guide
+// row's HairGuideRodRest::stiffness. `metresPerUnit`: metres a groom-space unit (the scale of the entity it will be
+// attached to). Returns how many rows were stiffened, over how many, and the largest factor.
+struct RodStiffeningStats {
+    std::uint32_t stiffenedRows = 0u;
+    std::uint32_t rows = 0u;
+    float largest = 1.0f;
+};
+RodStiffeningStats ApplyRodStiffening(BuiltGroom& groom, float metresPerUnit, float safety);
+
+// The rest-state inverse of every guide (step S4b; SolveRodRestInverse in HairRod.h), with the colliders in groom space:
+// replaces each guide's rest state, and with `stability` runs the stability check (RodStabilityCheck) on the result and
+// writes the local stiffening it needs into HairGuideRodRest::stiffness. Guides run on several threads.
+struct RodInverseApplyStats {
+    std::uint32_t guides = 0u;
+    std::uint32_t contactPoints = 0u;   // guide points that may lean on a collider
+    std::uint32_t boundedGuides = 0u;   // guides with a bound or cone limit still violated
+    std::uint32_t iterationsMax = 0u;
+    float iterationsMean = 0.0f;
+    float forceResidualMax = 0.0f;      // m/s^2
+    float torqueResidualMax = 0.0f;
+    float prestressShareMean = 0.0f;    // bend prestress over the walk's, mean over guides
+    float contactShareMean = 0.0f;      // weight carried by the colliders, mean over guides
+    float largestShift = 0.0f;
+    float inverseSeconds = 0.0f;
+    // stiffenToBounds: rows stiffened so that their rest moves fit their bounds, and the largest factor that took.
+    std::uint32_t boundStiffenedRows = 0u;
+    float boundLargestFactor = 1.0f;
+    // The stability check (when asked).
+    std::uint32_t checked = 0u;
+    std::uint32_t unstable = 0u;        // guides still outside the tolerances at the end (their drift is recorded)
+    std::uint32_t stiffenedGuides = 0u;
+    std::uint32_t stiffenedRows = 0u;
+    std::uint32_t rows = 0u;            // rows that bend (points >= 2)
+    float largestFactor = 1.0f;
+    float releaseDriftMedian = 0.0f, releaseDriftP95 = 0.0f, releaseDriftMax = 0.0f;       // m, per guide (largest point)
+    float perturbedDriftMedian = 0.0f, perturbedDriftP95 = 0.0f, perturbedDriftMax = 0.0f; // m
+    float stabilitySeconds = 0.0f;
+};
+RodInverseApplyStats ApplyRodInverse(BuiltGroom& groom, std::span<const RodCollider> colliders, const RodInverseSettings& settings,
+    const RodStabilitySettings* stability);
+
 // Checks array sizes and that every index in the groom is in range (clusters partition the strands, strands fit the
 // point array, guides reference the level below). Returns an empty string when consistent, otherwise the first
 // problem. The .groom loader runs this on everything it reads.

@@ -3,10 +3,13 @@
 #include "Hair/HairRod.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <queue>
 #include <span>
+#include <thread>
 #include <utility>
 
 namespace br::hair {
@@ -813,6 +816,145 @@ bool BuildGroom(const GroomSource& source,
         info->sourceStrandIndices = std::move(sourceStrands);
     }
     return true;
+}
+
+RodStiffeningStats ApplyRodStiffening(BuiltGroom& groom, float metresPerUnit, float safety)
+{
+    RodStiffeningStats stats;
+    std::size_t row = 0u;
+    for (std::uint32_t rank = 0; rank < groom.GuideCount(); ++rank) {
+        const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
+        const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
+        std::vector<Float3> guidePoints(HairStrandPointCount(cluster.vertexLevel));
+        for (std::size_t i = 0; i < guidePoints.size(); ++i) guidePoints[i] = DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]);
+        const std::vector<float> factors = RodStiffening(guidePoints, groom.material, metresPerUnit, safety);
+        for (std::size_t i = 0; i < factors.size() && row < groom.guideRodRest.size(); ++i, ++row) {
+            groom.guideRodRest[row].stiffness = factors[i] > 1.0f ? factors[i] : 0.0f;
+            stats.rows += i >= 2u ? 1u : 0u;
+            stats.stiffenedRows += factors[i] > 1.0f ? 1u : 0u;
+            stats.largest = std::max(stats.largest, factors[i]);
+        }
+    }
+    return stats;
+}
+
+RodInverseApplyStats ApplyRodInverse(BuiltGroom& groom, std::span<const RodCollider> colliders, const RodInverseSettings& settings,
+    const RodStabilitySettings* stability)
+{
+    RodInverseApplyStats stats;
+    const std::uint32_t guideCount = groom.GuideCount();
+    stats.guides = guideCount;
+    std::vector<std::size_t> rowOf(guideCount + 1u, 0u);
+    for (std::uint32_t rank = 0; rank < guideCount; ++rank) {
+        const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
+        rowOf[rank + 1u] = rowOf[rank] + HairStrandPointCount(groom.clusters[record.clusterIndex].vertexLevel);
+    }
+    if (rowOf[guideCount] != groom.guideRodRest.size()) return stats;
+    std::vector<RodInverseStats> inverse(guideCount);
+    std::vector<RodStabilityResult> checks(guideCount);
+    std::vector<double> inverseTime(guideCount, 0.0), checkTime(guideCount, 0.0);
+    std::vector<std::uint32_t> boundRows(guideCount, 0u);
+    std::vector<float> boundLargest(guideCount, 1.0f);
+    std::atomic<std::uint32_t> next{ 0u };
+    const auto work = [&]() {
+        for (std::uint32_t rank = next++; rank < guideCount; rank = next++) {
+            const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
+            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
+            std::vector<Float3> guidePoints(HairStrandPointCount(cluster.vertexLevel));
+            for (std::size_t i = 0; i < guidePoints.size(); ++i) guidePoints[i] = DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]);
+            const Float3 normal = groom.rootBindings[groom.guideStrandIndices[rank]].restNormal;
+            std::vector<float> stiffness(guidePoints.size(), 1.0f);
+            for (std::size_t i = 0; i < guidePoints.size(); ++i) {
+                const float factor = groom.guideRodRest[rowOf[rank] + i].stiffness;
+                stiffness[i] = factor > 0.0f ? factor : 1.0f;
+            }
+            const auto start = std::chrono::steady_clock::now();
+            RodRest rest;
+            if (!SolveRodRestInverse(guidePoints, Float3{ 0.0f, -kRodBuildGravity, 0.0f }, normal, colliders, settings, stiffness, rest, inverse[rank])) continue;
+            // Up to three passes: the regularizer weighs rest changes by compliance, so a stiffened guide may lean on its contacts differently.
+            for (int pass = 0; pass < 3 && settings.stiffenToBounds && inverse[rank].boundsActive > 0; ++pass) {
+                // Where a rest move is past its bound the rest state is not an equilibrium: stiffen those rows until it fits.
+                for (std::size_t i = 0; i < guidePoints.size() && i < inverse[rank].boundFactor.size(); ++i) {
+                    if (inverse[rank].boundFactor[i] <= 1.0f) continue;
+                    stiffness[i] *= inverse[rank].boundFactor[i];
+                    boundLargest[rank] = std::max(boundLargest[rank], stiffness[i]);
+                }
+                SolveRodRestInverse(guidePoints, Float3{ 0.0f, -kRodBuildGravity, 0.0f }, normal, colliders, settings, stiffness, rest, inverse[rank]);
+            }
+            if (settings.stiffenToBounds) {
+                for (std::size_t i = 2; i < stiffness.size(); ++i) boundRows[rank] += stiffness[i] > 1.0f ? 1u : 0u;
+            }
+            const auto solved = std::chrono::steady_clock::now();
+            inverseTime[rank] = std::chrono::duration<double>(solved - start).count();
+            if (stability) {
+                checks[rank] = RodStabilityCheck(guidePoints, rest, normal, colliders, *stability, stiffness);
+                checkTime[rank] = std::chrono::duration<double>(std::chrono::steady_clock::now() - solved).count();
+            }
+            for (std::size_t i = 0; i < guidePoints.size(); ++i) {
+                HairGuideRodRest& row = groom.guideRodRest[rowOf[rank] + i];
+                row.bend = rest.bend[i];
+                row.tension = rest.tensions[i];
+                row.twist = rest.twists[i];
+                if (stability || settings.stiffenToBounds) row.stiffness = stiffness[i] > 1.0f ? stiffness[i] : 0.0f;
+            }
+        }
+    };
+    const unsigned threadCount = std::max(1u, std::min(std::thread::hardware_concurrency(), 32u));
+    const auto wall = std::chrono::steady_clock::now();
+    std::vector<std::thread> threads;
+    for (unsigned t = 1; t < threadCount; ++t) threads.emplace_back(work);
+    work();
+    for (std::thread& thread : threads) thread.join();
+    const double wallSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall).count();
+    double inverseSum = 0.0, checkSum = 0.0, iterations = 0.0, prestress = 0.0, contact = 0.0;
+    std::vector<float> release, perturbed;
+    for (std::uint32_t rank = 0; rank < guideCount; ++rank) {
+        const RodInverseStats& s = inverse[rank];
+        stats.contactPoints += static_cast<std::uint32_t>(s.contactPoints);
+        stats.boundedGuides += s.boundsActive > 0 ? 1u : 0u;
+        stats.iterationsMax = std::max(stats.iterationsMax, static_cast<std::uint32_t>(s.iterations));
+        stats.forceResidualMax = std::max(stats.forceResidualMax, s.forceResidual);
+        stats.torqueResidualMax = std::max(stats.torqueResidualMax, s.torqueResidual);
+        stats.largestShift = std::max(stats.largestShift, s.largestShift);
+        stats.boundStiffenedRows += boundRows[rank];
+        stats.boundLargestFactor = std::max(stats.boundLargestFactor, boundLargest[rank]);
+        iterations += s.iterations;
+        prestress += s.prestressShare;
+        contact += s.contactShare;
+        inverseSum += inverseTime[rank];
+        checkSum += checkTime[rank];
+        if (!stability) continue;
+        const RodStabilityResult& c = checks[rank];
+        ++stats.checked;
+        stats.unstable += c.stable ? 0u : 1u;
+        stats.stiffenedGuides += c.stiffenedRows > 0 ? 1u : 0u;
+        stats.stiffenedRows += static_cast<std::uint32_t>(c.stiffenedRows);
+        stats.largestFactor = std::max(stats.largestFactor, c.largestFactor);
+        release.push_back(c.releaseDrift);
+        perturbed.push_back(c.perturbedDrift);
+    }
+    for (std::uint32_t rank = 0; rank < guideCount; ++rank) stats.rows += static_cast<std::uint32_t>(rowOf[rank + 1u] - rowOf[rank] - 2u);
+    if (guideCount > 0u) {
+        stats.iterationsMean = static_cast<float>(iterations / guideCount);
+        stats.prestressShareMean = static_cast<float>(prestress / guideCount);
+        stats.contactShareMean = static_cast<float>(contact / guideCount);
+    }
+    // Times are each phase's share of the wall time (the two run interleaved on the same threads).
+    const double total = std::max(inverseSum + checkSum, 1.0e-12);
+    stats.inverseSeconds = static_cast<float>(wallSeconds * inverseSum / total);
+    stats.stabilitySeconds = static_cast<float>(wallSeconds * checkSum / total);
+    const auto percentile = [](std::vector<float> v, double share) {
+        if (v.empty()) return 0.0f;
+        std::sort(v.begin(), v.end());
+        return v[std::min(v.size() - 1u, static_cast<std::size_t>(std::floor(share * static_cast<double>(v.size() - 1u) + 0.5)))];
+    };
+    stats.releaseDriftMedian = percentile(release, 0.5);
+    stats.releaseDriftP95 = percentile(release, 0.95);
+    stats.releaseDriftMax = percentile(release, 1.0);
+    stats.perturbedDriftMedian = percentile(perturbed, 0.5);
+    stats.perturbedDriftP95 = percentile(perturbed, 0.95);
+    stats.perturbedDriftMax = percentile(perturbed, 1.0);
+    return stats;
 }
 
 std::string ValidateBuiltGroom(const BuiltGroom& groom)

@@ -21,6 +21,7 @@ add_library(HairCore STATIC
     include/Hair/HairLodShared.h
     include/Hair/HairMath.h
     include/Hair/HairRod.h
+    include/Hair/HairRodCpu.h
     include/Hair/HairRodShared.h
     include/Hair/ProceduralGroom.h
     src/AlembicGroomReader.cpp
@@ -29,6 +30,7 @@ add_library(HairCore STATIC
     src/GroomSource.cpp
     src/HairFileReader.cpp
     src/HairRod.cpp
+    src/HairRodInverse.cpp
     src/ProceduralGroom.cpp)
 add_library(BasicRenderer::HairCore ALIAS HairCore)
 target_compile_features(HairCore PUBLIC cxx_std_20)
@@ -45,7 +47,9 @@ add_executable(HairCoreTests
     tests/HairCosseratTests.cpp
     tests/HairRodContactTests.cpp
     tests/HairRodCpu.h
+    tests/HairRodLingerTests.cpp
     tests/HairRodPhysicsTests.cpp
+    tests/HairRodRestTests.cpp
     tests/HairRodTests.cpp
     tests/HairScatterTests.cpp)
 target_link_libraries(HairCoreTests PRIVATE HairCore Alembic::Alembic)

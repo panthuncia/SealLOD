@@ -1,6 +1,7 @@
 #include "Hair/GroomSource.h"
 #include "Hair/HairFileReader.h"
 #include "Hair/HairGPUTypes.h"
+#include "Hair/HairRodCpu.h"
 #include "Hair/ProceduralGroom.h"
 
 #include <algorithm>
@@ -26,6 +27,8 @@ int RunHairRodTests();      // HairRodTests.cpp; likewise
 int RunHairRodPhysicsTests(); // HairRodPhysicsTests.cpp; likewise
 int RunHairRodContactTests(); // HairRodContactTests.cpp; likewise
 int RunHairCosseratTests();   // HairCosseratTests.cpp; likewise
+int RunHairRodRestTests();    // HairRodRestTests.cpp (step S4b); likewise
+int RunHairRodLingerTests();  // HairRodLingerTests.cpp (step S4c); likewise
 
 namespace {
 
@@ -549,6 +552,15 @@ namespace {
 
 int main()
 {
+    // Step S4c's options on for every CPU rod test (HairRodCpu.h's RodSettings defaults): contact admission, fold-aware bend.
+    br::hair::rodcpu::g_defaultAdmit = std::getenv("HAIR_ROD_TEST_ADMIT") != nullptr && std::atoi(std::getenv("HAIR_ROD_TEST_ADMIT")) != 0;
+    br::hair::rodcpu::g_defaultFold = std::getenv("HAIR_ROD_TEST_FOLD") != nullptr && std::atoi(std::getenv("HAIR_ROD_TEST_FOLD")) != 0;
+    if (std::getenv("HAIR_ROD_S4C_ONLY") != nullptr) {
+        // Step S4c's contact admission and fold tests alone (HairRodLingerTests.cpp).
+        const int failures = RunHairRodLingerTests();
+        std::cout << (failures == 0 ? "rod S4c tests passed\n" : "rod S4c tests failed\n");
+        return failures == 0 ? 0 : 1;
+    }
     if (std::getenv("HAIR_ROD_ONLY") != nullptr) {
         // The rod solver's tests and reproductions alone (HairRodTests.cpp), for working on the solver.
         const int failures = RunHairRodTests();
@@ -572,6 +584,12 @@ int main()
         std::cout << (failures == 0 ? "rod contact tests passed\n" : "rod contact tests failed\n");
         return failures == 0 ? 0 : 1;
     }
+    if (std::getenv("HAIR_ROD_REST_ONLY") != nullptr) {
+        // Step S4b's energy, rest-state inverse and stability tests alone (HairRodRestTests.cpp).
+        const int failures = RunHairRodRestTests();
+        std::cout << (failures == 0 ? "rod rest tests passed\n" : "rod rest tests failed\n");
+        return failures == 0 ? 0 : 1;
+    }
     TestSphereCapGenerator();
     TestGeneratorDeterminism();
     TestTriangleGenerator();
@@ -586,6 +604,8 @@ int main()
     g_failures += RunHairRodPhysicsTests();
     g_failures += RunHairRodContactTests();
     g_failures += RunHairCosseratTests();
+    g_failures += RunHairRodRestTests();
+    g_failures += RunHairRodLingerTests();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

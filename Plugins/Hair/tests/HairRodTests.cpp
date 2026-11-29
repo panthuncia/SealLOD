@@ -360,8 +360,44 @@ namespace {
 
 } // namespace
 
+namespace {
+
+    // Local stiffening (step S4a, RodStiffening): a hanging strand needs none; an upright 25 cm strand of one real fibre
+    // (N 1, b 1) needs q L^3 / (8 EI) at its foot (W = q L, h = L / 2: 17.8), less up the strand, 1 at the top; the
+    // safety factor scales it; and the twist bonding exponent changes GJ / EI by N^(b_t - b).
+    void TestStiffening()
+    {
+        GroomPhysicalMaterial fibre;
+        fibre.fibreCount = 1.0f;
+        fibre.bondingExponent = 1.0f;
+        std::vector<Float3> up, down;
+        for (int i = 0; i <= 25; ++i) {
+            up.push_back(Float3{ 0.0f, 0.01f * static_cast<float>(i), 0.0f });
+            down.push_back(Float3{ 0.0f, -0.01f * static_cast<float>(i), 0.0f });
+        }
+        const std::vector<float> hanging = RodStiffening(down, fibre, 1.0f, 1.0f);
+        CHECK(std::all_of(hanging.begin(), hanging.end(), [](float f) { return f == 1.0f; }));
+        const std::vector<float> upright = RodStiffening(up, fibre, 1.0f, 1.0f);
+        const double q = GuideLinearDensity(fibre) * kRodBuildGravity, L = 0.24; // the strand beyond joint 1
+        const double expected = q * L * L * L / (8.0 * GuideBendStiffness(fibre));
+        std::cout << "stiffening: upright 25 cm fibre, factor at the foot " << upright[2] << " (expected " << expected << "), mid " << upright[13]
+                  << ", top " << upright.back() << "\n";
+        CHECK(std::abs(upright[2] - expected) < 0.02 * expected);
+        CHECK(upright[13] < upright[2] && upright[13] > 1.0f);
+        const std::vector<float> doubled = RodStiffening(up, fibre, 1.0f, 2.0f);
+        CHECK(std::abs(doubled[2] - 2.0f * upright[2]) < 1.0e-3f * upright[2]);
+        GroomPhysicalMaterial loose; // the defaults with twist bonded as loose fibres
+        loose.twistBondingExponent = 1.0f;
+        const float ratio = RodCompliancesOf(loose).twistRatio / RodCompliancesOf(GroomPhysicalMaterial{}).twistRatio;
+        CHECK(std::abs(ratio - std::pow(100.0f, 1.0f - loose.bondingExponent)) < 1.0e-3f * ratio);
+        CHECK(ClampPhysicalMaterial(GroomPhysicalMaterial{}).twistBondingExponent == 0.0f);
+    }
+
+} // namespace
+
 int RunHairRodTests()
 {
+    TestStiffening();
     if (std::getenv("HAIR_COS_SHAKE")) {
         g_cosseratRun = true;
         if (const char* v = std::getenv("HAIR_COS_ITERATIONS")) g_cosserat.iterations = std::atoi(v);

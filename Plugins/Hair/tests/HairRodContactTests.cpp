@@ -436,9 +436,17 @@ namespace {
                     const Float3 across = HairSfNormalize(goal, d);
                     const Float3 perpendicular = value - across * Dot(across, value);
                     e += 0.5 * Dot(perpendicular, perpendicular) / compliance;
+                    if (s.foldBend) {
+                        // Step S4c's arc energy l^2 theta^2 / (2 alpha) in place of the above (HairMakeBendRowFold).
+                        const Float3 segment = strand.x[i] - strand.x[i - 1];
+                        const double l = SegmentLength(strand, i - 1);
+                        const double theta = std::atan2(Length(segment - across * Dot(across, segment)), Dot(across, segment));
+                        e += 0.5 * l * l * theta * theta / compliance - 0.5 * Dot(perpendicular, perpendicular) / compliance;
+                    }
                 }
                 const double twist = HairRodTwistAngle(frames[k - 1], RestDirection(strand, k - 1), frames[k], RestDirection(strand, k), d) - RestTwist(strand, k, s);
-                e += 0.5 * twist * twist / TwistCompliance(strand, k, s);
+                const double weight = s.foldBend ? HairRodFoldWeight(strand.x[k] - strand.x[k - 1], strand.x[k + 1] - strand.x[k], HAIR_ROD_FOLD_GUARD_SMALL) : 1.0;
+                e += 0.5 * weight * twist * twist / TwistCompliance(strand, k, s);
             }
             return e;
         };
@@ -523,7 +531,8 @@ namespace {
     {
         RodSettings s;
         s.body = true;
-        s.shapeCompliance = 0.0f;
+        // HAIR_ROD_TEST_PULL (step S4c): the drapes with the shape pull on (a compliance), for measurement.
+        s.shapeCompliance = std::getenv("HAIR_ROD_TEST_PULL") ? static_cast<float>(std::atof(std::getenv("HAIR_ROD_TEST_PULL"))) : 0.0f;
         s.restForces = false;
         s.stickInSolve = stick;
         return s;
@@ -675,7 +684,8 @@ namespace {
         std::vector<Float3> corners{ Normalize(Float3{ 0.67f, -0.74f, 0.0f }) * 0.09f };
         for (float degrees = 0.0f; degrees <= 90.0f; degrees += 7.5f) corners.push_back(OnShoulder(0.12f, front ? degrees : -degrees));
         corners.push_back(corners.back() + Float3{ 0.0f, -0.15f, 0.0f });
-        Strand strand = PathStrand(corners, 0.01f);
+        // HAIR_ROD_TEST_SEGMENT (step S4c): the drape's segment length (metres; 1 cm), e.g. a coarse guide's 3 cm.
+        Strand strand = PathStrand(corners, std::getenv("HAIR_ROD_TEST_SEGMENT") ? static_cast<float>(std::atof(std::getenv("HAIR_ROD_TEST_SEGMENT"))) : 0.01f);
         Run(strand, s, 0.0f, 3.0f, [](float) { return Pose{}; });
         return strand;
     }

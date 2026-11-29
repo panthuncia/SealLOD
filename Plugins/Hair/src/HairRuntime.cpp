@@ -53,6 +53,8 @@ constexpr std::uint32_t kSimScratchStride = 6u;
 struct Asset {
     BuiltGroom groom;
     std::string source;
+    RodStiffeningStats stiffening; // what hair.load rod_stiffen did (step S4a)
+    std::optional<RodInverseApplyStats> inverse; // what hair.load rod_inverse did (step S4b)
     std::uint32_t clusterBase = 0u;
     float maxStrandWidth = 0.0f; // the widest strand's diameter, rest space
     std::uint32_t strandBase = 0u;
@@ -506,7 +508,7 @@ struct HairRuntime::State {
     std::uint32_t traceMode = HAIR_SIM_TRACE_MODE_OFF;
     float traceSpeed = 0.0f;
     bool traceHeaderPending = false;
-    std::array<std::uint32_t, 4u * HAIR_SIM_TRACE_HEADER_ROWS> traceHeader{};
+    std::array<std::uint32_t, 8u> traceHeader{}; // the header's first two rows (the meta rows are the shader's)
     std::uint32_t dumpsInFlight = 0u;
     std::uint32_t dumpsWritten = 0u;
     std::uint32_t dumpsFailed = 0u;
@@ -712,6 +714,9 @@ HairRuntime::HairRuntime(HairCapacities capacities)
         m_state->sim.rodBendCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
     }
     if (const char* value = std::getenv("BR_HAIR_ROD_STICK")) m_state->sim.rodStick = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_ROD_EXACT_BEND")) m_state->sim.rodExactBend = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_ROD_ADMIT")) m_state->sim.rodAdmit = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_ROD_FOLD")) m_state->sim.rodFold = std::atoi(value) != 0;
     if (const char* compliance = std::getenv("BR_HAIR_ROD_SHAPE_COMPLIANCE")) {
         m_state->sim.rodShapeCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
     }
@@ -780,6 +785,17 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
 
     // The physical material asked for replaces the file's (or the build settings').
     if (request.material) asset.groom.material = ClampPhysicalMaterial(*request.material);
+    // Local stiffening (step S4a) for that material.
+    if (request.rodStiffen > 0.0f) asset.stiffening = ApplyRodStiffening(asset.groom, request.rodStiffenScale, request.rodStiffen);
+    // The rest-state inverse (step S4b), for that material, and the stability check after it.
+    if (request.rodInverse) {
+        RodInverseSettings settings = request.rodInverseSettings;
+        settings.compliances = RodCompliancesOf(asset.groom.material);
+        settings.staticFriction = asset.groom.material.staticFriction;
+        std::optional<RodStabilitySettings> stability = request.rodStability;
+        if (stability) stability->material = asset.groom.material;
+        asset.inverse = ApplyRodInverse(asset.groom, request.rodInverseColliders, settings, stability ? &*stability : nullptr);
+    }
     const BuiltGroom& groom = asset.groom;
     const auto clusters = static_cast<std::uint32_t>(groom.clusters.size());
     const auto strands = static_cast<std::uint32_t>(groom.strands.size());
@@ -857,6 +873,18 @@ GroomPhysicalMaterial HairRuntime::AssetPhysicalMaterial(std::uint32_t asset) co
 {
     std::scoped_lock lock(m_state->mutex);
     return asset < m_state->assets.size() ? m_state->assets[asset].groom.material : GroomPhysicalMaterial{};
+}
+
+RodStiffeningStats HairRuntime::AssetRodStiffening(std::uint32_t asset) const
+{
+    std::scoped_lock lock(m_state->mutex);
+    return asset < m_state->assets.size() ? m_state->assets[asset].stiffening : RodStiffeningStats{};
+}
+
+std::optional<RodInverseApplyStats> HairRuntime::AssetRodInverse(std::uint32_t asset) const
+{
+    std::scoped_lock lock(m_state->mutex);
+    return asset < m_state->assets.size() ? m_state->assets[asset].inverse : std::nullopt;
 }
 
 std::optional<std::uint32_t> HairRuntime::AttachGroom(std::uint32_t asset, std::string entityName, std::string boneName,
@@ -1078,7 +1106,7 @@ void HairRuntime::SetSimTrace(std::uint32_t mode, std::uint32_t instance, std::u
     state.traceSpeed = (std::max)(speed, 0.0f);
     state.traceHeader.fill(0u);
     state.traceHeader[0] = mode == HAIR_SIM_TRACE_MODE_GUIDE ? HAIR_SIM_TRACE_STATE_TRACING
-        : mode == HAIR_SIM_TRACE_MODE_AUTO                   ? HAIR_SIM_TRACE_STATE_ARMED
+        : mode == HAIR_SIM_TRACE_MODE_AUTO || mode == HAIR_SIM_TRACE_MODE_STRAIN ? HAIR_SIM_TRACE_STATE_ARMED
                                                              : HAIR_SIM_TRACE_STATE_FULL;
     state.traceHeader[1] = mode == HAIR_SIM_TRACE_MODE_GUIDE ? instance : HAIR_INVALID_INDEX;
     state.traceHeader[2] = mode == HAIR_SIM_TRACE_MODE_GUIDE ? rank : HAIR_INVALID_INDEX;
@@ -2489,6 +2517,8 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
                 metrics.twistResidual = asFloat(rows[HAIR_SIM_METRIC_TWIST_RESIDUAL]);
                 metrics.substepsMax = rows[HAIR_SIM_METRIC_SUBSTEPS_MAX];
                 metrics.tunnels = rows[HAIR_SIM_METRIC_TUNNELS];
+                metrics.contactAdmissions = rows[HAIR_SIM_METRIC_CONTACT_ADMISSIONS];
+                metrics.solvePenetration = asFloat(rows[HAIR_SIM_METRIC_SOLVE_PENETRATION]);
                 auto& kept = locked->instances[index].simMetrics;
                 if (!kept.valid || metrics.frame >= kept.frame) kept = metrics;
             }
@@ -2951,7 +2981,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     simFrame.traceMode = state.traceMode;
     simFrame.traceSpeed = state.traceSpeed;
     simFrame.testFlags = (state.sim.countTunnels ? HAIR_SIM_TEST_COUNT_TUNNELS : 0u) | (state.sim.rodSagFree ? 0u : HAIR_SIM_TEST_PLAIN_REST) |
-        (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK);
+        (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK) | (state.sim.rodExactBend ? HAIR_SIM_TEST_EXACT_BEND : 0u) |
+        (state.sim.rodAdmit ? HAIR_SIM_TEST_ADMIT : 0u) | (state.sim.rodFold ? HAIR_SIM_TEST_FOLD : 0u);
     upload(state.buffers->simFrame, 0u, &simFrame, sizeof(simFrame));
     if (state.traceHeaderPending) {
         // A trace starts from an empty buffer: its header, read by the simulate pass from this frame on.

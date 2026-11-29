@@ -12,13 +12,16 @@
 
 namespace br::hair {
 
-// HLSL's float4 and uint3, for HairVolumeGPU.
+// HLSL's float4 and uint3, for HairVolumeGPU (Float4 is HairRodShared.h's too: whichever comes first defines it).
+#ifndef BR_HAIR_FLOAT4_DEFINED
+#define BR_HAIR_FLOAT4_DEFINED
 struct Float4 {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
     float w = 0.0f;
 };
+#endif
 struct UInt3 {
     std::uint32_t x = 0u;
     std::uint32_t y = 0u;
@@ -255,6 +258,15 @@ struct HairSimFrameGPU {
 // The rod solver's friction as step S1 built it, after the solve only, and not static friction inside the solve as
 // well (hair.sim rod_stick false, the default; docs/hair.md, "Body contact (S3)" has why both are there).
 #define HAIR_SIM_TEST_NO_STICK 4u
+// The rod solver's bend rows as the exact gradient of its bend energy (hair.sim rod_exact_bend; step S4b, docs/hair.md,
+// "Rest-state inverse and pull-off gate (S4b)"); without it, step S0's Gauss-Newton rows.
+#define HAIR_SIM_TEST_EXACT_BEND 8u
+// Step S4c (docs/hair.md, "Lingering fixes (S4c)"), off unless asked for: contact admission (hair.sim rod_admit: a free
+// point a solve takes into a collider becomes a contact row of the next solve, with its gap), and the fold-aware bend
+// energy (hair.sim rod_fold: Bergou's 2 tan(turn / 2) curvature against the goal, which charges a reversed segment, with
+// the twist row's fold guard shrunk to HAIR_ROD_FOLD_GUARD_SMALL in the rows and the frames' solve alike).
+#define HAIR_SIM_TEST_ADMIT 16u
+#define HAIR_SIM_TEST_FOLD 32u
 
 // HairSimFrameGPU::cosseratFlags.
 #define HAIR_COSSERAT_FLAG_SAG_FREE 1u // the sag-free rest state (prestressed directors, turned rest joints)
@@ -264,7 +276,18 @@ struct HairSimFrameGPU {
 // guide, for finding out what a guide that will not come to rest is doing. HAIR_SIM_TRACE_HEADER_ROWS rows of header,
 // then HAIR_SIM_TRACE_POINT_ROWS rows a point a substep, the substeps one after another, until the buffer is full.
 //   header row 0 (uint bits): state (HAIR_SIM_TRACE_STATE_*), instance row, guide rank, point count;
-//   header row 1 (uint bits): substeps written, the frame the guide was taken in, the frame of the last substep written, 0.
+//   header row 1 (uint bits): substeps written, the frame the guide was taken in, the frame of the last substep written,
+//     the header's rows (HAIR_SIM_TRACE_HEADER_ROWS; 0 in traces before step S4c, which had 2 header rows, no meta rows
+//     and 8 rows a point).
+//   header rows 2 .. (HAIR_SIM_TRACE_META_ROWS of them; step S4c, the rod solver's, written as the trace starts): what a CPU
+//     replay needs to rebuild the guide without its groom (HairRodReplay.cpp in the tests):
+//     meta 0: bend compliance at 1 cm (s^2), GJ / EI, force scale (gravity over the build gravity; 0 without the sag-free
+//             rest state), the entity's scale;  1: collision margin, mu_s, mu_k, drag (1/s);
+//     2: shape pull compliance, test flags (HAIR_SIM_TEST_*, uint bits), max speed, inertia scale;  3: gravity, substep seconds;
+//     4: the root's orientation (groom rest space -> world, quaternion v, w);  5: the fallback direction, collider count (uint bits);
+//     6 + 2c, 7 + 2c (c < HAIR_MAX_COLLIDERS_PER_INSTANCE): collider c in the world, a and radius, b and its frame (uint bits);
+//     22 + 3i .. 24 + 3i (point i): its groom-space rest point and stiffness factor (HairGuideRodRest's), its rest row's
+//     bend and tension, its rigid position in the world and the rest row's twist (before the entity's scale).
 //   a point's rows in a substep: 0 position after integration and the shape pull, w substep seconds;
 //     1 after the colliders' projection before the rod solve, w the frame number (uint bits);
 //     2 after the solve (the rod's combined solve; `current`'s bend sweep), w the substep within the frame;
@@ -273,15 +296,23 @@ struct HairSimFrameGPU {
 //     5 the rod solve's first contact normal (0 for a free point), w the normal part of the move the last solve gave the
 //       point before the contact filter took it out (positive: away from the collider; such a contact is let go of);
 //     6 the rod solve's multipliers (bend, bend, stretch, twist rows of this point);
-//     7 the material frame of the segment that starts at the point, at the substep's end (zero for the last point).
+//     7 the material frame of the segment that starts at the point, at the substep's end (zero for the last point);
+//     8, 9, 10 (step S4c) after the rod's stretch passes 1, 2 and 3, w the point's normal reaction so far (metres);
+//     11 (step S4c) the last solve's normal reaction (metres), the point's contact state (1 held by static friction, 2 slid,
+//       4 admitted by the solve: a contact the solve crossed), the solves the substep took, the contacts it admitted.
 #define HAIR_SIM_TRACE_MODE_OFF 0u
-#define HAIR_SIM_TRACE_MODE_GUIDE 1u // the guide hair.trace names, from the frame after the command
-#define HAIR_SIM_TRACE_MODE_AUTO 2u  // the first guide whose fastest point ends a frame above traceSpeed
+#define HAIR_SIM_TRACE_MODE_GUIDE 1u  // the guide hair.trace names, from the frame after the command
+#define HAIR_SIM_TRACE_MODE_AUTO 2u   // the first guide whose fastest point ends a frame above traceSpeed
+#define HAIR_SIM_TRACE_MODE_STRAIN 3u // the first guide whose largest segment strain ends a frame above traceSpeed (step S4c)
 #define HAIR_SIM_TRACE_STATE_ARMED 0u
 #define HAIR_SIM_TRACE_STATE_TRACING 1u
 #define HAIR_SIM_TRACE_STATE_FULL 2u
-#define HAIR_SIM_TRACE_HEADER_ROWS 2u
-#define HAIR_SIM_TRACE_POINT_ROWS 8u
+#define HAIR_SIM_TRACE_META 2u        // the first meta row
+#define HAIR_SIM_TRACE_META_ROWS 224u
+#define HAIR_SIM_TRACE_META_COLLIDERS 6u
+#define HAIR_SIM_TRACE_META_POINTS 22u
+#define HAIR_SIM_TRACE_HEADER_ROWS 226u // 2 + HAIR_SIM_TRACE_META_ROWS
+#define HAIR_SIM_TRACE_POINT_ROWS 12u
 #define HAIR_SIM_TRACE_ROWS 1048576u // 16 MB
 
 // HairSimFrameGPU::solver.
@@ -716,6 +747,11 @@ struct HairPoolVertex {
 // HAIR_SIM_TEST_COUNT_TUNNELS, the point substeps in which a collider passed through a guide point (and collider pairs).
 #define HAIR_SIM_METRIC_SUBSTEPS_MAX 80u
 #define HAIR_SIM_METRIC_TUNNELS 81u
+// Contact admission (step S4c, HAIR_SIM_TEST_ADMIT): contacts a solve crossed (a free point it took into a collider) and
+// took in as rows of the next solve; and the deepest any point ended the substep's last solve inside a collider, before
+// the projections (float bits, metres; measured with or without admission).
+#define HAIR_SIM_METRIC_CONTACT_ADMISSIONS 82u
+#define HAIR_SIM_METRIC_SOLVE_PENETRATION 83u
 #define HAIR_SIM_METRIC_COUNT 84u
 // A strain's bin, and the strain at a bin's lower edge (bin >= 1).
 #define HAIR_SIM_METRIC_STRAIN_BIN(strain) \

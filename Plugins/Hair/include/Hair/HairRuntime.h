@@ -162,6 +162,14 @@ struct HairSimSettings {
     // a shoulder come to rest (docs/hair.md, "Body contact (S3)"). Off: step S1's friction, after the solve only
     // (HAIR_SIM_TEST_NO_STICK).
     bool rodStick = false;
+    // The rod's bend rows as the exact gradient of its bend energy (step S4b; HAIR_SIM_TEST_EXACT_BEND). Off: step S0's
+    // Gauss-Newton rows. BR_HAIR_ROD_EXACT_BEND sets it at start.
+    bool rodExactBend = false;
+    // Step S4c (docs/hair.md, "Lingering fixes (S4c)"), off by default: contact admission (HAIR_SIM_TEST_ADMIT: a free point a
+    // solve takes into a collider becomes a contact row of the next solve) and the fold-aware bend energy (HAIR_SIM_TEST_FOLD).
+    // BR_HAIR_ROD_ADMIT and BR_HAIR_ROD_FOLD set them at start.
+    bool rodAdmit = false;
+    bool rodFold = false;
     bool operator==(const HairSimSettings&) const = default;
 };
 
@@ -253,6 +261,10 @@ struct HairSimMetrics {
     // HairSimSettings::countTunnels the point substeps a collider passed through a point in (docs/hair.md, "Body contact (S3)").
     std::uint32_t substepsMax = 0u;
     std::uint32_t tunnels = 0u;
+    // Contact admission (step S4c): contacts the solves crossed and took in, and the deepest a point ended a substep's last
+    // solve inside a collider, before the projections (metres).
+    std::uint32_t contactAdmissions = 0u;
+    float solvePenetration = 0.0f;
 };
 
 struct HairSimStatus {
@@ -635,6 +647,15 @@ struct HairGroomRequest {
     GroomBuildSettings build;
     // The guides' physical material: a built groom takes build.material; a .groom file keeps its own unless this is set.
     std::optional<GroomPhysicalMaterial> material;
+    // Local stiffening (step S4a, ApplyRodStiffening): above 0 the safety factor, with the metres a groom-space unit is.
+    float rodStiffen = 0.0f;
+    float rodStiffenScale = 1.0f;
+    // The rest-state inverse (step S4b, ApplyRodInverse) with these colliders (groom space) and settings, and with
+    // rodStability the stability check and local stiffening after it. After rodStiffen.
+    bool rodInverse = false;
+    std::vector<RodCollider> rodInverseColliders;
+    RodInverseSettings rodInverseSettings;
+    std::optional<RodStabilitySettings> rodStability;
 };
 
 // The material of an instance. Each path has its own.
@@ -878,6 +899,10 @@ public:
     std::optional<std::uint32_t> LoadGroom(const HairGroomRequest& request, std::string& error);
     // A loaded asset's physical material (the defaults for an asset that does not exist).
     GroomPhysicalMaterial AssetPhysicalMaterial(std::uint32_t asset) const;
+    // What local stiffening did to an asset at load (HairGroomRequest::rodStiffen).
+    RodStiffeningStats AssetRodStiffening(std::uint32_t asset) const;
+    // What the rest-state inverse did to an asset at load (HairGroomRequest::rodInverse); nullopt when it did not run.
+    std::optional<RodInverseApplyStats> AssetRodInverse(std::uint32_t asset) const;
     // Attaches an asset to the entity named `entityName`: the entity itself when it is renderable, otherwise its
     // first renderable child (a model's root names its first part). With `boneName` the roots follow that joint of
     // the entity's skeleton. Without it they follow each root's own skin binding when the groom has one and the

@@ -14,6 +14,10 @@
 //   combed   - straight, 25 cm, 33 points, leaving the scalp at 15 degrees toward the back and down (hair_stress.cs's
 //              comb direction) and lying on the head under its droop: hair supported by the scalp near the root;
 //   shoulder - the same, 40 cm, 20 degrees: long enough to reach the shoulders, with the body colliders.
+// Two of Cem Yuksel's models (step S4a) run only when named, from HAIR_STRESS_HAIR_DIR (never in the repository):
+//   wstraight, wcurly - wStraight.hair / wCurly.hair, 50,000 strands, fitted to the head (ModelFit below), the face along
+//              the file's +x (the head entity yawed 90 degrees so it looks down -z), a 4.5 cm neck, and with the body
+//              5 cm lower than the procedural grooms' (under the hair's lowest point).
 // HAIR_STRESS_BODY=1 adds the body to any groom: shoulders (a capsule across, 34 cm wide, radius 5 cm, its axis 26 cm
 // under the head's centre, so its top is 21 cm under it) and a torso (radius 13 cm, its axis from 36 to 66 cm under the
 // head's centre). Since step S3 they are a body entity's of their own ("stress-body", a 12 cm ball inside the torso,
@@ -37,6 +41,12 @@
 //   sharp_left, sharp_right - head and body turn 90 degrees in 0.15 s (+ and -), held;
 //   body_turn  - head and body turn 180 degrees in 0.4 s (the turn case with the body turning too), held;
 //   shrug      - the body rises 5 cm and comes back in 0.2 s, the head still.
+// Step S4a's small perturbations, run only when named (does settled hair come back to where it lay?):
+//   puff       - 3 m/s across the head for 0.1 s;
+//   nudge      - the head yaws 6 degrees in 0.1 s and back in 0.1 s (a twist at every root);
+//   bob        - the head rises 1 cm and comes back in 0.15 s.
+// Every case also reports release_drift (median, p95, largest distance of the guide points from the groomed shape in
+// the settled state before the motion: what releasing the groom from its groomed shape does) and drift_after.
 // Each case starts from a reset, settles, runs its motion, and settles again. It writes:
 //   <HAIR_STRESS_OUT>.json        - one row per case (metric definitions in docs/hair.md);
 //   <HAIR_STRESS_OUT>_frames.csv  - every frame's metrics, by groom, case and phase.
@@ -57,6 +67,9 @@
 //                          still faster than that, follows it for HAIR_STRESS_TRACE_SECONDS (4) and writes the trace to
 //                          <HAIR_STRESS_OUT>_trace_<groom>_<case>.bin (hair.dump sim_trace; HAIR_SIM_TRACE_* in
 //                          HairRuntimeGPUTypes.h). Nothing is written for a case with no such guide.
+//   HAIR_STRESS_TRACE_STRAIN - step S4c: a strain (1 is 100%): hair.trace {mode: strain} armed as each case's motion starts
+//                          takes the first guide strained more than that and writes what it traced by the motion's end to
+//                          <HAIR_STRESS_OUT>_strain_<groom>_<case>.bin.
 //   HAIR_STRESS_SETTLE   - mean: the rest window after a case follows B1's settle (the guides' mean speed under 3 mm/s
 //                          for 30 steps). By default it follows a second settle, by the fastest point (under 50 mm/s for
 //                          120 steps, within the same 20 s), so a long groom still swinging down is not measured as
@@ -68,6 +81,15 @@
 //   HAIR_STRESS_STICK    - 0: hair.sim rod_stick false (step S1's friction, after the solve only).
 //   HAIR_STRESS_DRAPE    - 1: checks of the drape over the shoulders for the body grooms (docs/hair.md, "Body contact
 //                          (S3)"): it stays through the walk and shrug cases, and a sharp turn takes some off.
+//   HAIR_STRESS_PHYSICAL - step S4a: a JSON object sent as hair.load physical (e.g. {"bonding_exponent": 1.75}).
+//   HAIR_STRESS_STIFFEN  - step S4a: hair.load rod_stiffen (local stiffening's safety factor; 0, the default: none).
+//   HAIR_STRESS_EXIT     - step S4a: the exit angle (degrees from the scalp) of the procedural grooms that lie on it.
+//   HAIR_STRESS_HAIR_DIR - the folder holding wStraight.hair and wCurly.hair.
+//   HAIR_STRESS_INVERSE  - step S4b: 1 (or a JSON object of hair.load rod_inverse fields) runs the rest-state inverse at
+//                          load with this scenario's colliders (head, neck and, with the body, shoulders and torso, in the
+//                          groom's space at the home pose); HAIR_STRESS_STABILITY=1 (or a JSON object of its fields) adds the
+//                          stability check and local stiffening, at the run's substep, BR_HAIR_ROD_STICK and
+//                          BR_HAIR_ROD_EXACT_BEND. The load reply (rod_inverse) is kept in the results.
 //   HAIR_PATH            - as in the other hair scenarios.
 //   BasicRenderer.exe --script scenarios/hair/hair_stress.cs --script-exit --script-fixed-dt 0.0166667
 // Needs a host with the hair plugin (the demo), in raster mode.
@@ -95,8 +117,21 @@ public sealed class HairStress : Scenario
     const double RootShiftThreshold = 1e-4;
 
     // Length 0 is HairLength; ExitDegrees 90 grows along the normal; Default: in the set run when HAIR_STRESS_GROOMS is unset.
+    // A groom with a Model is a Cem Yuksel .hair file (step S4a) from HAIR_STRESS_HAIR_DIR, fitted to the head (below).
     sealed record Groom(string Name, string Style, uint Points, uint MaxVertexLevel, double WaveAmplitude, double WaveCount, uint Seed,
-        double Length = 0.0, double ExitDegrees = 90.0, bool Body = false, bool Default = true);
+        double Length = 0.0, double ExitDegrees = 90.0, bool Body = false, bool Default = true, ModelFit? Model = null);
+
+    // A Yuksel model on the head (step S4a; fit_head.py in the step's tools): the file's Z-up points onto +Y, scaled by
+    // UnitScale (mesh units a file unit) and moved by Offset so the sphere fitted to its roots by least squares is the head's
+    // centre at 9 cm; the head collider's radius (mesh units) is the 10th percentile of the roots' distances from it less
+    // 2 mm, so nearly every root lies on or outside it. The face looks along the file's +x, so the head entity is yawed 90
+    // degrees (BaseYaw) to look down -z like the procedural grooms. Neck: radius 4.5 cm (the hair hanging at the nape is
+    // 5.1 cm from the head's axis); shoulders and torso as the procedural body but lowered 5 cm (their top 26 cm under the
+    // head's centre, under the hair's lowest point, 24 to 25 cm).
+    sealed record ModelFit(string File, double UnitScale, double[] Offset, double HeadColliderRadius);
+    const double ModelBaseYaw = 90.0;
+    const double ModelNeckRadius = 0.25;  // mesh units (4.5 cm)
+    const double ModelBodyDrop = 0.05;    // metres the shoulders and torso sit lower for a model
 
     static readonly Groom[] Grooms = {
         new("straight", "straight", 33, 5, 0.0, 0.0, 11),
@@ -104,6 +139,10 @@ public sealed class HairStress : Scenario
         new("curly", "curly", 65, 6, 0.005, 8.0, 13),
         new("combed", "straight", 33, 5, 0.0, 0.0, 14, Length: 0.25, ExitDegrees: 15.0, Default: false),
         new("shoulder", "straight", 33, 5, 0.0, 0.0, 15, Length: 0.40, ExitDegrees: 20.0, Body: true, Default: false),
+        new("wstraight", "file", 0, 5, 0.0, 0.0, 0, Default: false,
+            Model: new("wStraight.hair", 0.016218, new[] { 0.184055, -0.471993, -0.006498 }, 0.4405)),
+        new("wcurly", "file", 0, 6, 0.0, 0.0, 0, Default: false,
+            Model: new("wCurly.hair", 0.016735, new[] { 0.186672, -0.508775, 0.000462 }, 0.4332)),
     };
     // Where the plausible grooms are combed toward at the root (mesh space; the face looks down -z): back and down.
     static readonly double[] CombDirection = { 0.0, -0.4, 1.0 };
@@ -215,6 +254,12 @@ public sealed class HairStress : Scenario
         BodyTurn("body_turn", 180.0, 0.4),
         new("shrug", "the body rises 5 cm and comes back in 0.2 s, the head still", 12,
             k => new Pose(HeadHome, 0.0, 0.0, 0.05 * Math.Sin(Math.PI * Math.Min(k * FrameSeconds / 0.2, 1.0))), StillAir, Default: false),
+        // Step S4a's small perturbations (not in the default set): does the settled hair come back to where it was?
+        new("puff", "a puff of 3 m/s across the head for 0.1 s", 6, k => Home(), new Air(new[] { 0.0, 0.0, 3.0 }, 0.0, 0.7), Default: false),
+        new("nudge", "the head yaws 6 deg in 0.1 s and back in 0.1 s (a twist at every root)", 12,
+            k => Home(6.0 * Math.Sin(Math.PI * Math.Min(k * FrameSeconds / 0.2, 1.0))), StillAir, Default: false),
+        new("bob", "the head rises 1 cm and comes back in 0.15 s", 9,
+            k => new Pose(HeadHome + new Vec3(0f, (float)(0.01 * Math.Sin(Math.PI * Math.Min(k * FrameSeconds / 0.15, 1.0))), 0f), 0.0), StillAir, Default: false),
     };
 
     // One frame's metrics (hair.sim). NaN where the reply has null (a NaN on the GPU) or nothing.
@@ -222,7 +267,7 @@ public sealed class HairStress : Scenario
         double SpeedMax, double SpeedMean, double Deviation, double ColliderDistance, double StrandColliderDistance, uint StrandInside,
         double SteadyMotion, double RootShift, uint StaleGuides, bool InView, bool Starved,
         uint StrandInsideStrands, uint DrawnStrands, double CompressionMax, double StrainP50, double StrainP95, double StrainP99,
-        uint Tunnels, uint SubstepsMax);
+        uint Tunnels, uint SubstepsMax, uint Admissions = 0u, double SolvePenetration = 0.0, uint Resolves = 0u);
 
     static double Number(System.Text.Json.JsonElement row, string name) =>
         row.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.Number ? value.GetDouble() : double.NaN;
@@ -253,7 +298,9 @@ public sealed class HairStress : Scenario
                 row.GetProperty("guide_roots").GetUInt32() + row.GetProperty("strand_roots").GetUInt32(),
                 Number(row, "compression_max"), Number(row, "strain_p50"), Number(row, "strain_p95"), Number(row, "strain_p99"),
                 row.TryGetProperty("tunnels", out var tunnelsRow) ? tunnelsRow.GetUInt32() : 0u,
-                row.TryGetProperty("substeps_max", out var substepsRow) ? substepsRow.GetUInt32() : 0u);
+                row.TryGetProperty("substeps_max", out var substepsRow) ? substepsRow.GetUInt32() : 0u,
+                row.TryGetProperty("contact_admissions", out var admissionsRow) ? admissionsRow.GetUInt32() : 0u, Number(row, "solve_penetration"),
+                row.TryGetProperty("contact_resolves", out var resolvesRow) ? resolvesRow.GetUInt32() : 0u);
             _rows[sample.Frame] = sample;
         }
         // The GPU's own invariant counters, from the last 32 frames read back.
@@ -383,6 +430,86 @@ public sealed class HairStress : Scenario
         return (counted > 0 ? sum / counted : 0.0, max, bestError);
     }
 
+    // The colliders in the world at a pose, as hair.colliders has them (head, neck and, with the body, shoulders and torso),
+    // their radii with the collision margin.
+    List<(Vec3 A, Vec3 B, double Radius)> WorldColliders(Groom groom, Pose pose)
+    {
+        double head = (groom.Model?.HeadColliderRadius ?? 0.5) * HeadScale, neck = (groom.Model != null ? ModelNeckRadius : 0.28) * HeadScale;
+        const double margin = 0.002;
+        var list = new List<(Vec3, Vec3, double)> {
+            (pose.Position, pose.Position, head + margin),
+            (pose.Position + new Vec3(0f, (float)(-0.45 * HeadScale), 0f), pose.Position + new Vec3(0f, (float)(-1.6 * HeadScale), 0f), neck + margin),
+        };
+        if (HasBody(groom)) {
+            Vec3 center = pose.Position + BodyOffset + new Vec3(0f, (float)pose.BodyLift, 0f);
+            Quat turn = Quat.AxisAngle((0, 1, 0), pose.BodyYawDegrees);
+            double y = -BodyOffset.Y, drop = _bodyDrop;
+            Vec3 At(double x, double up) => center + turn * new Vec3((float)x, (float)(y + up - drop), 0f);
+            list.Add((At(-0.17, -0.26), At(0.17, -0.26), 0.05 + margin));
+            list.Add((At(0.0, -0.36), At(0.0, -0.66), 0.13 + margin));
+        }
+        return list;
+    }
+
+    static double CapsuleGap(Vec3 x, (Vec3 A, Vec3 B, double Radius) c)
+    {
+        Vec3 ab = c.B - c.A;
+        double t = ab.LengthSquared > 1e-12 ? Math.Clamp(Vec3.Dot(x - c.A, ab) / ab.LengthSquared, 0.0, 1.0) : 0.0;
+        return Vec3.Distance(x, c.A + ab * (float)t) - c.Radius;
+    }
+
+    // Step S4c's end states (the pull-off gate's criterion: a moved guide must end supported). Guides are the runs of rows
+    // that start with two kinematic points (on their rigid pose); a guide moved when one of its points' offsets from the
+    // rigid pose changed by more than 5 mm (the head's turn taken out, as StyleChange). Each moved guide is penetrating (a
+    // free point more than 1 mm inside a collider's surface plus the margin), resting on a surface (a free point within
+    // 1 mm of one), hanging below its support (no point higher than its root plus 5 mm), or floating (held up by nothing
+    // but its own stiffness).
+    Dictionary<string, object?> EndStates(Groom groom, (Vec3 Position, Vec3 Rigid)[] before, (Vec3 Position, Vec3 Rigid)[] after, Pose final)
+    {
+        Quat turn = Quat.AxisAngle((0, 1, 0), final.YawDegrees);
+        double errorA = 0.0, errorB = 0.0;
+        for (int i = 0; i < before.Length; ++i) {
+            errorA = Math.Max(errorA, Vec3.Distance(turn * (before[i].Rigid - HeadHome), after[i].Rigid - final.Position));
+            errorB = Math.Max(errorB, Vec3.Distance(turn.Inverse * (before[i].Rigid - HeadHome), after[i].Rigid - final.Position));
+        }
+        if (errorB < errorA) turn = turn.Inverse;
+        var colliders = WorldColliders(groom, final);
+        int guides = 0, moved = 0, penetrating = 0, resting = 0, hanging = 0, floating = 0;
+        int start = 0;
+        while (start < after.Length) {
+            int end = start + 2;
+            while (end < after.Length && !((after[end].Position - after[end].Rigid).LengthSquared == 0 && end + 1 < after.Length &&
+                (after[end + 1].Position - after[end + 1].Rigid).LengthSquared == 0)) ++end;
+            ++guides;
+            double change = 0.0, deepest = 1e9, rootY = after[start].Position.Y, highest = -1e9;
+            for (int j = start + 2; j < end; ++j) {
+                change = Math.Max(change, Vec3.Distance(turn * (before[j].Position - before[j].Rigid), after[j].Position - after[j].Rigid));
+                foreach (var c in colliders) deepest = Math.Min(deepest, CapsuleGap(after[j].Position, c));
+                highest = Math.Max(highest, after[j].Position.Y);
+            }
+            if (change > 0.005) {
+                ++moved;
+                if (deepest < -0.001) ++penetrating;
+                else if (deepest <= 0.001) ++resting;
+                else if (highest <= rootY + 0.005) ++hanging;
+                else ++floating;
+            }
+            start = end;
+        }
+        return new() { ["guides"] = guides, ["moved"] = moved, ["resting"] = resting, ["hanging"] = hanging, ["floating"] = floating, ["penetrating"] = penetrating };
+    }
+
+    // How far the guide points are from their groomed shape in a dump (step S4a): the median, 95th percentile and largest
+    // distance from the rigid pose over the simulated points (the kinematic ones are on it exactly). Taken before a case,
+    // after a reset from the groomed shape and the settle, it is what releasing the groom does to it (release drift).
+    static Dictionary<string, object?> Drift((Vec3 Position, Vec3 Rigid)[]? guides)
+    {
+        if (guides == null) return new() { ["points"] = 0 };
+        var distances = guides.Where(g => (g.Position - g.Rigid).LengthSquared > 0).Select(g => (double)Vec3.Distance(g.Position, g.Rigid)).OrderBy(d => d).ToList();
+        double At(double share) => distances.Count == 0 ? double.NaN : distances[Math.Min(distances.Count - 1, (int)Math.Floor(share * (distances.Count - 1) + 0.5))];
+        return new() { ["points"] = distances.Count, ["median_m"] = Json(At(0.5)), ["p95_m"] = Json(At(0.95)), ["max_m"] = Json(At(1.0)) };
+    }
+
     static double Max(IEnumerable<double> values, double empty = double.NaN)
     {
         var list = values.ToList();
@@ -456,10 +583,14 @@ public sealed class HairStress : Scenario
     static readonly Vec3 BodyOffset = (0, -0.51, 0);
     const float BodyScale = 0.24f;
 
+    string _loadReply = "";
+    double _bodyDrop; // metres the shoulders and torso sit lower (ModelBodyDrop for a model)
+    double _baseYaw; // the head entity's yaw at home: ModelBaseYaw for a model's groom (its face along +x), else 0
+
     void SetPose(Pose pose)
     {
         _head!.Position = pose.Position;
-        _head.Rotation = Quat.AxisAngle((0, 1, 0), pose.YawDegrees);
+        _head.Rotation = Quat.AxisAngle((0, 1, 0), pose.YawDegrees + _baseYaw);
         if (_body != null) {
             _body.Position = pose.Position + BodyOffset + new Vec3(0f, (float)pose.BodyLift, 0f);
             _body.Rotation = Quat.AxisAngle((0, 1, 0), pose.BodyYawDegrees);
@@ -470,7 +601,7 @@ public sealed class HairStress : Scenario
 
     // The guide points lying on the shoulder capsule (within 1 mm of its surface plus the margin) in a dump, in the body's
     // space (metres from its centre, before its turn): where the hair lies on the shoulders.
-    static Dictionary<int, Vec3> OnShoulders((Vec3 Position, Vec3 Rigid)[] guides, Pose pose)
+    static Dictionary<int, Vec3> OnShoulders((Vec3 Position, Vec3 Rigid)[] guides, Pose pose, double drop)
     {
         var on = new Dictionary<int, Vec3>();
         Vec3 center = pose.Position + BodyOffset + new Vec3(0f, (float)pose.BodyLift, 0f);
@@ -478,7 +609,7 @@ public sealed class HairStress : Scenario
         for (int i = 0; i < guides.Length; ++i) {
             Vec3 local = back * (guides[i].Position - center);
             double x = Math.Clamp(local.X, -0.17, 0.17);
-            double distance = Vec3.Distance(local, new Vec3((float)x, 0.25f, 0f));
+            double distance = Vec3.Distance(local, new Vec3((float)x, (float)(0.25 - drop), 0f));
             if (distance - 0.052 < 1e-3) on[i] = local;
         }
         return on;
@@ -486,6 +617,30 @@ public sealed class HairStress : Scenario
 
     static void SetAir(ScenarioContext ctx, Air air) =>
         ctx.Commands.Invoke("hair.sim", new { wind = air.Wind, gust_amplitude = air.GustAmplitude, gust_frequency = air.GustFrequency });
+
+    // The colliders as the inverse sees them (step S4b): in the groom's space (the head's mesh space) at the home pose, the
+    // head and neck as hair.colliders gets them and the body's shoulders and torso taken from the body entity's space.
+    object[] InverseColliders(Groom groom)
+    {
+        double headCollider = groom.Model?.HeadColliderRadius ?? 0.5, neckRadius = groom.Model != null ? ModelNeckRadius : 0.28;
+        var list = new List<object> {
+            new { center = new[] { 0.0, 0.0, 0.0 }, radius = headCollider },
+            new { a = new[] { 0.0, -0.45, 0.0 }, b = new[] { 0.0, -1.6, 0.0 }, radius = neckRadius },
+        };
+        if (HasBody(groom)) {
+            double yaw = groom.Model != null ? ModelBaseYaw : 0.0, drop = groom.Model != null ? ModelBodyDrop : 0.0;
+            Quat back = Quat.AxisAngle((0, 1, 0), -yaw);
+            double[] ToGroom(double x, double y, double z)
+            {
+                Vec3 local = back * new Vec3((float)x, (float)y, (float)z);
+                return new[] { (double)local.X / HeadScale, (double)local.Y / HeadScale, (double)local.Z / HeadScale };
+            }
+            // Metres from the head's centre at home (hair.colliders' body capsules: the body entity BodyOffset under it).
+            list.Add(new { a = ToGroom(-0.17, -0.26 - drop, 0.0), b = ToGroom(0.17, -0.26 - drop, 0.0), radius = 0.05 / HeadScale });
+            list.Add(new { a = ToGroom(0.0, -0.36 - drop, 0.0), b = ToGroom(0.0, -0.66 - drop, 0.0), radius = 0.13 / HeadScale });
+        }
+        return list.ToArray();
+    }
 
     async Task<uint> LoadGroom(ScenarioContext ctx, Groom groom)
     {
@@ -504,25 +659,69 @@ public sealed class HairStress : Scenario
             new { a = new[] { -0.17 * m, -0.26 * m, 0.0 }, b = new[] { 0.17 * m, -0.26 * m, 0.0 }, radius = 0.05 * m },
             new { a = new[] { 0.0, -0.36 * m, 0.0 }, b = new[] { 0.0, -0.66 * m, 0.0 }, radius = 0.13 * m },
         } : Array.Empty<object>();
-        uint asset = commands.Invoke("hair.load", new {
-            procedural = new { style = groom.Style, strands = StrandCount, seed = groom.Seed, radius = 0.5, length = length / lengthScale, droop = Droop,
+        // Step S4a's support options: HAIR_STRESS_PHYSICAL a JSON object for hair.load physical (the guides' material, e.g.
+        // {"bonding_exponent": 2}), HAIR_STRESS_STIFFEN hair.load rod_stiffen (local stiffening at build), HAIR_STRESS_EXIT the
+        // procedural non-radial grooms' exit angle (degrees from the scalp) in place of their own.
+        string? physicalJson = Environment.GetEnvironmentVariable("HAIR_STRESS_PHYSICAL");
+        object? physical = string.IsNullOrWhiteSpace(physicalJson) ? null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(physicalJson);
+        double stiffen = double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_STIFFEN"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var stiffenAsked) ? stiffenAsked : 0.0;
+        double exitDegrees = groom.ExitDegrees < 90.0 && double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_EXIT"),
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var exitAsked) ? exitAsked : groom.ExitDegrees;
+        _baseYaw = groom.Model != null ? ModelBaseYaw : 0.0;
+        _bodyDrop = groom.Model != null ? ModelBodyDrop : 0.0;
+        var load = new Dictionary<string, object?> { ["max_vertex_level"] = groom.MaxVertexLevel, ["rod_stiffen"] = stiffen, ["rod_stiffen_scale"] = HeadScale };
+        if (physical != null) load["physical"] = physical;
+        if (Environment.GetEnvironmentVariable("HAIR_STRESS_INVERSE") is string inverseAsked && inverseAsked != "0" && inverseAsked != "") {
+            var inverse = new Dictionary<string, object?>();
+            if (inverseAsked.TrimStart().StartsWith("{")) {
+                foreach (var p in System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(inverseAsked).EnumerateObject()) inverse[p.Name] = p.Value;
+            }
+            inverse["colliders"] = InverseColliders(groom);
+            inverse["scale"] = HeadScale;
+            inverse["margin"] = 0.002;
+            if (Environment.GetEnvironmentVariable("HAIR_STRESS_STABILITY") is string stabilityAsked && stabilityAsked != "0" && stabilityAsked != "") {
+                var stability = new Dictionary<string, object?>();
+                if (stabilityAsked.TrimStart().StartsWith("{")) {
+                    foreach (var p in System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(stabilityAsked).EnumerateObject()) stability[p.Name] = p.Value;
+                }
+                uint substepsAsked = uint.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_SUBSTEPS"), out var sub) && sub > 0 ? sub : 4u;
+                if (!stability.ContainsKey("substep_seconds")) stability["substep_seconds"] = FrameSeconds / substepsAsked;
+                if (!stability.ContainsKey("stick")) stability["stick"] = Environment.GetEnvironmentVariable("BR_HAIR_ROD_STICK") == "1";
+                if (!stability.ContainsKey("exact_bend")) stability["exact_bend"] = Environment.GetEnvironmentVariable("BR_HAIR_ROD_EXACT_BEND") == "1";
+                inverse["stability"] = stability;
+            }
+            load["rod_inverse"] = inverse;
+        }        if (groom.Model is ModelFit fit) {
+            string folder = (Environment.GetEnvironmentVariable("HAIR_STRESS_HAIR_DIR") ?? "").Replace('\\', '/');
+            string file = folder + "/" + fit.File;
+            ctx.Require(System.IO.File.Exists(file), $"HAIR_STRESS_HAIR_DIR holds {fit.File} ({file})");
+            load["path"] = file;
+            load["unit_scale"] = fit.UnitScale;
+            load["offset"] = fit.Offset;
+            load["up_axis"] = "z";
+        } else {
+            load["procedural"] = new { style = groom.Style, strands = StrandCount, seed = groom.Seed, radius = 0.5, length = length / lengthScale, droop = Droop,
                 wave_amplitude = groom.WaveAmplitude / lengthScale, wave_count = groom.WaveCount, root_width = RootWidth / s, tip_width = TipWidth / s,
-                points = groom.Points, exit_degrees = groom.ExitDegrees, comb = CombDirection, obstacles },
-            max_vertex_level = groom.MaxVertexLevel,
-        }).GetProperty("asset").GetUInt32();
+                points = groom.Points, exit_degrees = exitDegrees, comb = CombDirection, obstacles };
+        }
+        var loaded = commands.Invoke("hair.load", load);
+        uint asset = loaded.GetProperty("asset").GetUInt32();
+        _loadReply = loaded.ToString();
         uint instance = commands.Invoke("hair.attach", new { asset, entity = "stress-head", color = new[] { 0.10, 0.06, 0.03 } })
             .GetProperty("instance").GetUInt32();
         // The head sphere, and a neck under it (radius 5 cm, from 8 to 29 cm below the head's centre), in mesh space; and
         // the body (shoulders and torso) for the grooms that reach it or HAIR_STRESS_BODY=1, in the body entity's mesh space
-        // (metres from its centre over its scale), following it.
+        // (metres from its centre over its scale), following it. A model's head and neck are its fit's.
+        double headCollider = groom.Model?.HeadColliderRadius ?? 0.5, neckRadius = groom.Model != null ? ModelNeckRadius : 0.28;
         var colliders = new List<object> {
-            new { center = new[] { 0.0, 0.0, 0.0 }, radius = 0.5 },
-            new { a = new[] { 0.0, -0.45, 0.0 }, b = new[] { 0.0, -1.6, 0.0 }, radius = 0.28 },
+            new { center = new[] { 0.0, 0.0, 0.0 }, radius = headCollider },
+            new { a = new[] { 0.0, -0.45, 0.0 }, b = new[] { 0.0, -1.6, 0.0 }, radius = neckRadius },
         };
         if (HasBody(groom)) {
-            double k = 1.0 / BodyScale, y = -BodyOffset.Y;
-            colliders.Add(new { a = new[] { -0.17 * k, (y - 0.26) * k, 0.0 }, b = new[] { 0.17 * k, (y - 0.26) * k, 0.0 }, radius = 0.05 * k, body = true });
-            colliders.Add(new { a = new[] { 0.0, (y - 0.36) * k, 0.0 }, b = new[] { 0.0, (y - 0.66) * k, 0.0 }, radius = 0.13 * k, body = true });
+            double k = 1.0 / BodyScale, y = -BodyOffset.Y, drop = groom.Model != null ? ModelBodyDrop : 0.0;
+            colliders.Add(new { a = new[] { -0.17 * k, (y - 0.26 - drop) * k, 0.0 }, b = new[] { 0.17 * k, (y - 0.26 - drop) * k, 0.0 }, radius = 0.05 * k, body = true });
+            colliders.Add(new { a = new[] { 0.0, (y - 0.36 - drop) * k, 0.0 }, b = new[] { 0.0, (y - 0.66 - drop) * k, 0.0 }, radius = 0.13 * k, body = true });
         }
         commands.Invoke("hair.colliders", new { instance, colliders = colliders.ToArray(), body_entity = HasBody(groom) ? "stress-body" : "" });
         await ctx.WaitUntilStable();
@@ -549,6 +748,8 @@ public sealed class HairStress : Scenario
         var grooms = Grooms.Where(g => groomFilter.Length == 0 ? g.Default : groomFilter.Contains(g.Name)).ToList();
         double? traceSpeed = double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_TRACE"), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out var speed) ? speed : null;
+        double? traceStrain = double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_TRACE_STRAIN"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var strainAsked) ? strainAsked : null;
         double traceSeconds = double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_TRACE_SECONDS"), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? seconds : 4.0;
         var cases = Cases.Where(c => caseFilter.Length == 0 ? c.Default : caseFilter.Contains(c.Name)).ToList();
@@ -602,8 +803,12 @@ public sealed class HairStress : Scenario
             ["grooms"] = grooms.Select(g => new Dictionary<string, object?> {
                 ["name"] = g.Name, ["strands"] = StrandCount, ["points"] = g.Points, ["length_m"] = g.Length > 0.0 ? g.Length : HairLength, ["length_variation"] = 0.2,
                 ["root_width_m"] = RootWidth, ["tip_width_m"] = TipWidth, ["wave_amplitude_m"] = g.WaveAmplitude, ["wave_count"] = g.WaveCount, ["droop"] = Droop,
-                ["exit_degrees"] = g.ExitDegrees, ["body"] = g.Body || Environment.GetEnvironmentVariable("HAIR_STRESS_BODY") == "1" }).ToList(),
+                ["exit_degrees"] = g.ExitDegrees, ["body"] = g.Body || Environment.GetEnvironmentVariable("HAIR_STRESS_BODY") == "1", ["model"] = g.Model?.File }).ToList(),
+            ["physical"] = Environment.GetEnvironmentVariable("HAIR_STRESS_PHYSICAL"), ["stiffen"] = Environment.GetEnvironmentVariable("HAIR_STRESS_STIFFEN"),
+            ["exit_override"] = Environment.GetEnvironmentVariable("HAIR_STRESS_EXIT"),
         };
+        var loads = new Dictionary<string, object?>();
+        _run["load_replies"] = loads;
 
         if (costDir != null) {
             await CostMode(ctx, grooms, costDir);
@@ -615,6 +820,7 @@ public sealed class HairStress : Scenario
         long staleGuides = 0, starvedRows = 0, outOfViewRows = 0;
         foreach (var groom in grooms) {
             await LoadGroom(ctx, groom);
+            loads[groom.Name] = System.Text.Json.JsonSerializer.Deserialize<object>(_loadReply);
             var loaded = commands.Invoke("hair.stats");
             ctx.Log($"stress: {groom.Name}: {loaded.GetProperty("strands")} strands, {loaded.GetProperty("instance_list")[0].GetProperty("guide_rows")} guide points");
             commands.Invoke("hair.sim", new { enabled = true });
@@ -641,12 +847,33 @@ public sealed class HairStress : Scenario
                 long repeats0 = sim0.GetProperty("publication_repeats").GetInt64(), skips0 = sim0.GetProperty("publication_skips").GetInt64();
                 ulong motionStart = StepsNow(ctx);
                 SetAir(ctx, stress.AirDuring);
+                // Step S4c: HAIR_STRESS_TRACE_STRAIN arms the trace for the first guide strained more than that during the motion.
+                if (traceStrain.HasValue) commands.Invoke("hair.trace", new { mode = "strain", speed = traceStrain.Value });
+                // Step S4c: HAIR_STRESS_TRACE_SHOULDER=<case> traces, through that case's motion, the guide with the most points
+                // lying on the shoulders (its rank: guides by row order), written as <HAIR_STRESS_OUT>_shoulder_<groom>_<case>.bin.
+                bool shoulderTrace = Environment.GetEnvironmentVariable("HAIR_STRESS_TRACE_SHOULDER") == stress.Name && before != null && HasBody(groom);
+                if (shoulderTrace) {
+                    var on = OnShoulders(before!, Home(), _bodyDrop);
+                    var counts = new Dictionary<int, int>();
+                    int rank = -1;
+                    for (int row = 0; row < before!.Length; ++row) {
+                        if ((before[row].Position - before[row].Rigid).LengthSquared == 0 && row + 1 < before.Length &&
+                            (before[row + 1].Position - before[row + 1].Rigid).LengthSquared == 0 && (row == 0 ||
+                            (before[row - 1].Position - before[row - 1].Rigid).LengthSquared != 0)) ++rank;
+                        if (on.ContainsKey(row)) counts[rank] = counts.GetValueOrDefault(rank) + 1;
+                    }
+                    int best = counts.Count == 0 ? 0 : counts.OrderByDescending(p => p.Value).First().Key;
+                    ctx.Log($"stress: shoulder trace of guide {best} ({counts.GetValueOrDefault(best)} points on the shoulders)");
+                    commands.Invoke("hair.trace", new { mode = "guide", instance = 0u, rank = (uint)best });
+                }
                 for (int k = 1; k <= stress.Frames; ++k) {
                     SetPose(stress.PoseAt(k));
                     await Step(ctx);
                     if (captures && k == stress.Frames / 2) Capture(ctx, $"stress_{groom.Name}_{stress.Name}_1_motion");
                 }
                 SetAir(ctx, StillAir);
+                string? strainTracePath = traceStrain.HasValue ? await Trace(ctx, $"{_outBase}_strain_{groom.Name}_{stress.Name}.bin", 0.25) : null;
+                if (shoulderTrace) strainTracePath = await Trace(ctx, $"{_outBase}_shoulder_{groom.Name}_{stress.Name}.bin", 2.0);
                 ulong motionEnd = StepsNow(ctx);
                 ulong? postSettled = await Settle(ctx, motionEnd, SettleLimitSeconds);
                 ulong postStart = StepsNow(ctx);
@@ -684,8 +911,8 @@ public sealed class HairStress : Scenario
                 // on them within 1 cm of where they lay (in the body's space).
                 int shoulderBefore = 0, shoulderAfter = 0, shoulderKept = 0;
                 if (HasBody(groom) && before != null && after != null && before.Length == after.Length) {
-                    var onBefore = OnShoulders(before, Home());
-                    var onAfter = OnShoulders(after, stress.Final);
+                    var onBefore = OnShoulders(before, Home(), _bodyDrop);
+                    var onAfter = OnShoulders(after, stress.Final, _bodyDrop);
                     shoulderBefore = onBefore.Count;
                     shoulderAfter = onAfter.Count;
                     shoulderKept = onBefore.Count(p => onAfter.TryGetValue(p.Key, out var at) && Vec3.Distance(at, p.Value) < 0.01);
@@ -726,10 +953,18 @@ public sealed class HairStress : Scenario
                     ["inside_strand_fraction_peak"] = Json(Max(stressRows.Select(InsideFraction))),
                     ["inside_strand_fraction_mean"] = Json(Mean(stressRows.Select(InsideFraction))),
                     ["trace"] = tracePath,
+                    ["strain_trace"] = strainTracePath,
                     ["tunnels"] = Between(motionStart).Sum(r => (long)r.Tunnels),
                     ["substeps_max"] = Between(motionStart).Count == 0 ? 0u : Between(motionStart).Max(r => r.SubstepsMax),
+                    // Step S4c: contacts the solves crossed and took in, solves taken again, the deepest a point ended a last solve
+                    // inside a collider (from the motion on).
+                    ["contact_admissions"] = Between(motionStart).Sum(r => (long)r.Admissions),
+                    ["contact_resolves"] = Between(motionStart).Sum(r => (long)r.Resolves),
+                    ["solve_penetration_max"] = Between(motionStart).Where(r => Finite(r.SolvePenetration)).Select(r => r.SolvePenetration).DefaultIfEmpty(0.0).Max(),
                     ["shoulder_points_before"] = shoulderBefore, ["shoulder_points_after"] = shoulderAfter, ["shoulder_points_kept"] = shoulderKept,
                     ["style_change_mean_m"] = Json(style.Item1), ["style_change_max_m"] = Json(style.Item2), ["style_rigid_error_m"] = Json(style.Item3),
+                    ["release_drift"] = Drift(before), ["drift_after"] = Drift(after),
+                    ["end_states"] = before != null && after != null && before.Length == after.Length ? EndStates(groom, before, after, stress.Final) : null,
                     ["reset_guides_in_motion"] = stressRows.Sum(r => (long)r.ResetGuides),
                     ["root_shift_frames"] = stressRows.Count(r => r.RootShift > RootShiftThreshold),
                     ["root_shift_max_m"] = Json(Max(stressRows.Select(r => r.RootShift), 0.0)),
@@ -755,7 +990,7 @@ public sealed class HairStress : Scenario
                     double keptShare = shoulderBefore > 0 ? (double)shoulderKept / shoulderBefore : double.NaN;
                     ctx.Log($"stress: {groom.Name} {stress.Name}: {shoulderBefore} guide points on the shoulders before, {shoulderAfter} after, {shoulderKept} kept " +
                         $"({keptShare:P0}); {result["tunnels"]} tunnels, up to {result["substeps_max"]} substeps");
-                    _drape[stress.Name] = keptShare;
+                    if (shoulderBefore > 0) _drape[groom.Name + "/" + stress.Name] = keptShare; // grooms that reach the shoulders only
                 }
                 _rows.Clear();
             }
@@ -765,11 +1000,19 @@ public sealed class HairStress : Scenario
         // The drape (HAIR_STRESS_DRAPE): it stays through walking and a shrug, and a sharp turn takes some off. (Looking
         // round drags the hair on the shoulders with its roots, so it is reported, not checked.)
         if (drapeChecks) {
-            foreach (string name in new[] { "walk", "shrug" }) {
-                if (_drape.TryGetValue(name, out var kept)) ctx.Check(kept >= 0.75, $"drape: {name} keeps {kept:P0} of the hair on the shoulders where it lay (>= 75%)");
+            foreach (var drapeGroom in grooms) {
+                // With the shape pull off (BR_HAIR_ROD_SHAPE_COMPLIANCE 0) hair resting somewhere new after a motion is
+                // intended (the pull-off gate's criteria, docs/hair.md "Lingering fixes (S4c)"): reported, not checked.
+                bool pullOff = Environment.GetEnvironmentVariable("BR_HAIR_ROD_SHAPE_COMPLIANCE") is string pull &&
+                    double.TryParse(pull, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var compliance) && compliance == 0.0;
+                foreach (string name in new[] { "walk", "shrug" }) {
+                    if (!_drape.TryGetValue(drapeGroom.Name + "/" + name, out var kept)) continue;
+                    if (pullOff) ctx.Log($"stress: drape: {drapeGroom.Name} {name} keeps {kept:P0} of the hair on the shoulders where it lay (pull off: reported)");
+                    else ctx.Check(kept >= 0.75, $"drape: {drapeGroom.Name} {name} keeps {kept:P0} of the hair on the shoulders where it lay (>= 75%)");
+                }
+                var sharp = new[] { "sharp_left", "sharp_right" }.Select(n => drapeGroom.Name + "/" + n).Where(_drape.ContainsKey).Select(n => _drape[n]).ToList();
+                if (sharp.Count > 0) ctx.Check(sharp.Min() < 0.75, $"drape: {drapeGroom.Name}: a sharp turn takes hair off the shoulders (kept {string.Join(", ", sharp.Select(v => v.ToString("P0")))})");
             }
-            var sharp = new[] { "sharp_left", "sharp_right" }.Where(_drape.ContainsKey).Select(n => _drape[n]).ToList();
-            if (sharp.Count > 0) ctx.Check(sharp.Min() < 0.75, $"drape: a sharp turn takes hair off the shoulders (kept {string.Join(", ", sharp.Select(v => v.ToString("P0")))})");
         }
         // The invariants, over every case.
         await Step(ctx, 40);
@@ -817,7 +1060,10 @@ public sealed class HairStress : Scenario
         }
         await Step(ctx, (int)Math.Round(seconds / FrameSeconds));
         header = await Header() ?? header;
-        uint rows = 2u + header[4] * header[3] * 8u;
+        // Since step S4c the header holds its own row count (header[7]: 2 header rows and the meta rows) and a point has 12 rows;
+        // before, 2 and 8.
+        uint headerRows = header[7] != 0u ? header[7] : 2u, pointRows = header[7] != 0u ? 12u : 8u;
+        uint rows = headerRows + header[4] * header[3] * pointRows;
         uint written = ctx.Commands.Invoke("hair.stats").GetProperty("dumps").GetProperty("written").GetUInt32();
         ctx.Commands.Invoke("hair.dump", new { buffer = "sim_trace", path, rows });
         for (int frame = 0; frame < 600; ++frame) {

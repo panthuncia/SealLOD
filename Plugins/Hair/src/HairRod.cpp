@@ -37,7 +37,8 @@ GroomPhysicalMaterial ClampPhysicalMaterial(const GroomPhysicalMaterial& materia
     m.staticFriction = std::clamp(m.staticFriction, 0.0f, 10.0f);
     m.kineticFriction = std::clamp(m.kineticFriction, 0.0f, m.staticFriction);
     m.drag = std::clamp(m.drag, 0.0f, 1.0e3f);
-    m.pad0 = m.pad1 = m.pad2 = 0.0f;
+    m.twistBondingExponent = m.twistBondingExponent <= 0.0f ? 0.0f : std::clamp(m.twistBondingExponent, 1.0f, 2.0f);
+    m.pad1 = m.pad2 = 0.0f;
     return m;
 }
 
@@ -60,7 +61,9 @@ RodCompliances RodCompliancesOf(const GroomPhysicalMaterial& material)
     const double reference = static_cast<double>(HAIR_ROD_REFERENCE_LENGTH);
     RodCompliances c;
     c.bendCompliance = static_cast<float>(static_cast<double>(GuideLinearDensity(m)) / GuideBendStiffness(m) * reference * reference * reference * reference);
-    c.twistRatio = 2.0f * m.shearRatio;
+    // GJ / EI = 2 G / E for a fibre; with twist bonded by b_t and bend by b, times N^(b_t - b).
+    const float twistExponent = m.twistBondingExponent > 0.0f ? m.twistBondingExponent : m.bondingExponent;
+    c.twistRatio = static_cast<float>(2.0 * m.shearRatio * std::pow(static_cast<double>(m.fibreCount), static_cast<double>(twistExponent - m.bondingExponent)));
     return c;
 }
 
@@ -113,6 +116,27 @@ RodRestResidual RodRestResidualAt(std::span<const Float3> points, Float3 gravity
     for (std::size_t j = 2; j < n; ++j) residual.force = std::max(residual.force, Length(force[j]));
     for (std::size_t k = 1; k + 1 < n; ++k) residual.torque = std::max(residual.torque, std::abs(torque[k]));
     return residual;
+}
+
+std::vector<float> RodStiffening(std::span<const Float3> points, const GroomPhysicalMaterial& material, float metresPerUnit, float safety)
+{
+    const std::size_t n = points.size();
+    std::vector<float> factors(n, 1.0f);
+    if (n < 3u || safety <= 0.0f) return factors;
+    const double q = static_cast<double>(GuideLinearDensity(material)) * kRodBuildGravity; // N/m
+    const double stiffness = GuideBendStiffness(material);                                  // N m^2
+    // From the tip: the strand beyond joint j-1 is segments j-1 .. n-2, each its length's mass at its middle.
+    double length = 0.0, moment = 0.0; // metres of strand beyond, and their sum of length times height
+    for (std::size_t j = n; j-- > 2;) {
+        const double l = Length(points[j] - points[j - 1]) * static_cast<double>(metresPerUnit);
+        length += l;
+        moment += l * 0.5 * (points[j].y + points[j - 1].y) * static_cast<double>(metresPerUnit);
+        const double h = moment / length - points[j - 1].y * static_cast<double>(metresPerUnit);
+        if (h <= 0.0) continue;
+        const double needed = 0.5 * q * length * h * h;
+        factors[j] = static_cast<float>(std::max(1.0, safety * needed / stiffness));
+    }
+    return factors;
 }
 
 void PackRodRest(const RodRest& rest, std::vector<HairGuideRodRest>& rows)

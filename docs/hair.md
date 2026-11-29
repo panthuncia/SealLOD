@@ -276,7 +276,7 @@ for a plugin to register one, so the LOD controls are a command too.
 
 | Command | Fields | Reply |
 |---|---|---|
-| `hair.load` | `path` (a `.groom`, `.hair` or `.abc` file), or `procedural`: `{style, strands, seed, points, length, radius, center, axis, cap_angle_degrees, root_width, tip_width, wave_amplitude, wave_count, droop, down, exit_degrees, comb}`. For `.hair` and `.abc`: `unit_scale`, `up_axis` (`"y"` or `"z"`), `offset` (`[x, y, z]`). For everything but a `.groom`: `max_guides`, `max_vertex_level`, `min_vertex_level` (the builder's `maxGuideCount`, `maxVertexLevel` and `minVertexLevel`; equal levels give every strand `2^level + 1` points). For any source: `physical`, the guides' physical material (`{fibre_radius, fibre_density, youngs_modulus, shear_ratio, fibre_count, bonding_exponent, static_friction, kinetic_friction, drag}`, SI; the defaults with the fields given; see [The rod solver](#the-rod-solver)). | `asset`, `physical` (the asset's material and what the rod derives from it) |
+| `hair.load` | `path` (a `.groom`, `.hair` or `.abc` file), or `procedural`: `{style, strands, seed, points, length, radius, center, axis, cap_angle_degrees, root_width, tip_width, wave_amplitude, wave_count, droop, down, exit_degrees, comb}`. For `.hair` and `.abc`: `unit_scale`, `up_axis` (`"y"` or `"z"`), `offset` (`[x, y, z]`). For everything but a `.groom`: `max_guides`, `max_vertex_level`, `min_vertex_level` (the builder's `maxGuideCount`, `maxVertexLevel` and `minVertexLevel`; equal levels give every strand `2^level + 1` points). For any source: `physical`, the guides' physical material (`{fibre_radius, fibre_density, youngs_modulus, shear_ratio, fibre_count, bonding_exponent, twist_bonding_exponent, static_friction, kinetic_friction, drag}`, SI; the defaults with the fields given; see [The rod solver](#the-rod-solver)). For any source: `rod_stiffen` (above 0: local stiffening's safety factor, step S4a) with `rod_stiffen_scale` (metres a groom-space unit, 1 by default). For any source: `rod_inverse` (step S4b: the rest-state inverse after `rod_stiffen`), `{colliders: [{a, b, radius} or {center, radius}] in groom space, scale, margin, contact_distance, max_shift, max_twist, iterations, stiffen_to_bounds, stability: true or {substep_seconds, release_seconds, perturb_seconds, kick, drift_tolerance, speed_tolerance, rounds, max_factor, stick, exact_bend}}` ([Rest-state inverse and pull-off gate (S4b)](#rest-state-inverse-and-pull-off-gate-s4b)). | `asset`, `physical` (the asset's material and what the rod derives from it), `stiffening` (`rows`, `stiffened_rows`, `largest`), with `rod_inverse` its statistics (`rod_inverse`: residuals, bounded guides, contact points and weight share, stiffened rows, release drifts on the CPU, seconds) |
 | `hair.attach` | `asset`, `entity` (a scene entity's name), optional `bone`, and the material: `color` (`[r, g, b]`, linear) and `roughness` for the surface path; for the layered path `preset`, `melanin`, `redness`, `hair_color`, `sigma_a`, `beta_m`, `beta_n`, `alpha_degrees`, `eta`, `melanin_variation`, `roughness_variation` ([Material parameters](#material-parameters)) | `instance` |
 | `hair.material` | `instance`, and any of `hair.attach`'s material fields, and `physical` with any of `hair.load`'s physical fields: only those given change | `instance`, `material`, `physical` |
 | `hair.clear` | | Drops every instance and asset. |
@@ -892,7 +892,8 @@ teleports, the metrics, guide rows, simulation LOD and view-following. Its entry
 for the shader and the CPU tests ([`HairRodShared.h`](../Plugins/Hair/include/Hair/HairRodShared.h), with the bend rows
 in [`HairBendRowShared.h`](../Plugins/Hair/include/Hair/HairBendRowShared.h)). Step S1 of the simulation rework changed
 its contact, friction, twist and material ("Rod corrections (S1)" has why and what it measured); step S3 put static
-friction inside its solve as an option, `rod_stick`, off by default ("Body contact (S3)").
+friction inside its solve as an option, `rod_stick`, off by default ("Body contact (S3)"); step S4a ran it with the pull
+off and added a twist bonding exponent and local stiffening as options ("Pull-off dynamics and support options (S4a)"); step S4b added exact bend rows (`rod_exact_bend`) and a rest-state inverse (`hair.load {rod_inverse}`) as options ("Rest-state inverse and pull-off gate (S4b)").
 
 **Why this form.** Stage 2's sag-free solver (deleted in step S1) showed two things: a direct solve over the whole
 strand is what holds a groomed shape (Gauss-Seidel sweeps of the bend constraint could not), and a bend goal turned from
@@ -988,6 +989,7 @@ guide, bonded with `b` 1.4839.
 | `shear_ratio` | 0.35 | `G / E` (0.35: a Poisson ratio of 3/7); `GJ / EI` is twice it |
 | `fibre_count` | 100 | `N`, fibres a guide stands for (at least 1) |
 | `bonding_exponent` | 1.4839 | `b` in [1, 2]: bend stiffness `N^b` times a fibre's. 1.4839 gives the stage 2 rod's 1e-6 s^2 |
+| `twist_bonding_exponent` | 0 | `b_t`, 0 or in [1, 2]: twist stiffness `N^b_t` times a fibre's, so `GJ / EI = 2 G / E * N^(b_t - b)`; 0 means `b` (step S4a: 1, loose fibres each twisting on their own, is what let pull-off drapes settle) |
 | `static_friction`, `kinetic_friction` | 0.4, 0.3 | Coulomb's coefficients against the colliders (kinetic at most static; recalled for hair on skin, not measured) |
 | `drag` | 3 | 1/s: how fast a point's velocity goes to the air's (`current` takes `hair.sim`'s `damping`) |
 
@@ -997,7 +999,9 @@ Replies also give `linear_density` (kg/m, `N rho pi r^2`), `bend_stiffness` (N m
 clamped into range, a `.groom` file whose material is out of range is refused.
 
 **Rest state.** The builder solves the rod's own ([`HairRod.h`](../Plugins/Hair/include/Hair/HairRod.h)) and the `.groom`
-file keeps it (`HairGuideRodRest`, 32 bytes a guide point). At the groomed shape every frame is the identity in groom
+file keeps it (`HairGuideRodRest`, 32 bytes a guide point; its `stiffness`, 0 meaning 1, is local stiffening's factor on
+the bend and twist stiffness of the point's rows, written at load by `hair.load {rod_stiffen}`: "Pull-off dynamics and
+support options (S4a)"). At the groomed shape every frame is the identity in groom
 space and every twist 0, and the strand is statically determinate, walked from the tip: at point `j` the twist multiplier
 of joint `j-1` is the one of joint `j` plus the bend torque on frame `j-1` (from point `j+1`'s bend rows: frame `j-1` must
 be at rest), and then an orthonormal 3x3 system gives point `j`'s bend multipliers and its segment's tension from its
@@ -1036,6 +1040,7 @@ not the guide's; with one matrix for every root the two are the same.
 | `inertia_scale`, `max_speed` | 1, 20 | Share of the root's acceleration the strands feel; m/s a point's speed relative to its root's motion is clamped to (0: none). |
 | `rod_stick` | false | Static friction inside the solve as well as after it ([Body contact (S3)](#body-contact-s3): what lets a drape come to rest with the shape pull off; with the pull on it keeps draped hair moving). `BR_HAIR_ROD_STICK` sets it at start. |
 | `rod_sag_free` | true | For tests: false runs the rod without its sag-free rest state (the groomed shape is the rest shape and gravity bends it). |
+| `rod_exact_bend` | false | Step S4b: the bend rows as the exact gradient of the bend energy (`HairMakeBendRowExact`); false: step S0's Gauss-Newton rows. `BR_HAIR_ROD_EXACT_BEND` sets it at start. |
 | `count_tunnels` | false | For measuring: count the points a collider passes through (metric `tunnels`; a test of every point against every collider each substep). |
 
 `hair.sim`'s `damping` and `friction` are `current`'s; the rod's are its material's. The old `rod_twist_ratio` is the
@@ -6577,6 +6582,978 @@ S2's `cost_rod_rod_s2.json`):
 - **The free-strand lingering** under the pull: the traced guide above (`linger_s3l\stress_default_s3l_r13_trace_*.bin`)
   reproduces on the CPU and is the case to keep for S4, which takes the pull away.
 
+## Pull-off dynamics and support options (S4a)
+
+Measured 2026-11-29 (step S4a of the simulation rework, on the `rod` solver): the rod run with the anchored shape pull off
+(`rod_shape_compliance` 0, which skips the pull's loop entirely; it is not a stiff pull) and static friction in the solve
+(`rod_stick`), on the stress suite and on three grooms that lie on the head and body, what keeps such hair moving, and
+what each way of holding hair up buys and costs. Nothing default changed. Raw results and the tools are in the S4a
+scratch folder (`hairS4a`, durable copy `hair_tools\hairS4a`).
+
+### What changed and why this form
+
+- **Acceptance grooms.** `hair_stress.cs` gains Cem Yuksel's `wStraight` and `wCurly` (`wstraight`, `wcurly`, run only
+  when named, from `HAIR_STRESS_HAIR_DIR`; the models are not in the repository). `fit_head.py` (step tools) fits a sphere
+  to each model's roots by least squares and gives the unit scale and offset that put its centre on the head's at a 9 cm
+  scalp; the head collider is the 10th percentile of the roots' distances less 2 mm (7.9 / 7.8 cm: 0.3 / 0.14% of the
+  non-root points start inside it), the neck 4.5 cm (the hair at the nape hangs 5.1 cm from the head's axis), the face is
+  the file's +x (the lowest roots, the nape, are at -x), so the head entity is yawed 90 degrees, and the shoulders and torso
+  sit 5 cm lower than the procedural body's, under the hair's lowest point (24 / 25 cm under the head's centre). The
+  radial stress grooms stay as B1's suite; the acceptance grooms for "pull off" are `combed` and `shoulder` (both with the
+  body) and `wstraight` with the body; `wcurly` is fitted and selectable but was not run in this step.
+- **Perturbation cases** (`puff`: 3 m/s for 0.1 s; `nudge`: a 6 degree yaw and back in 0.2 s, which twists every root;
+  `bob`: 1 cm up and back in 0.15 s), and per case **release drift**: the median, 95th percentile and largest distance of
+  the guide points from the groomed shape in the settled state after a reset (`release_drift`, and `drift_after`).
+- **Support options as inputs**: `HAIR_STRESS_PHYSICAL` (a `hair.load physical` object, for the bonding exponent `b`),
+  `HAIR_STRESS_STIFFEN` (local stiffening, below) and `HAIR_STRESS_EXIT` (the exit angle of the procedural grooms that lie
+  on the head).
+- **Local stiffening** (`hair.load {rod_stiffen, rod_stiffen_scale}`, `RodStiffening` in `HairRod.h`,
+  `ApplyRodStiffening` in `GroomBuilder.h`): a factor per guide row on its bend and twist stiffness, kept in
+  `HairGuideRodRest::stiffness` (the old `pad0`; 0, as the builder writes it, is 1, so `.groom` files need no new schema).
+  The criterion is a column's: where the strand beyond a joint has its weight `W` centred a height `h` above the joint,
+  that part leans on the joint like an upright column, which buckles under its own weight at `EI = 0.51 W h^2` (`q L^3 /
+  7.84` with `h = L / 2`) and under a tip load at `0.41 W h^2`; the factor is `max(1, safety * 0.5 W h^2 / EI)` with the
+  guide's `W` and `EI`, each segment's mass at its middle. Applied at load to the asset's material, in metres through
+  `rod_stiffen_scale` (the entity's scale is not known at load). It is S4a's simple stand-in for S4b's stability check.
+- **A twist bonding exponent** (`GroomPhysicalMaterial::twistBondingExponent`, `hair.load physical`
+  `twist_bonding_exponent`; the old `pad0`; 0, the default, means `b`): a guide's twist stiffness goes with `N^b_t` times
+  a fibre's, so `GJ / EI = 2 G / E * N^(b_t - b)`. Physically a bundle of loose fibres twisted about its axis twists each
+  fibre on its own (`b_t` = 1) even where friction between them bonds their bending; numerically it is what removed the
+  pull-off oscillations (below).
+
+### What keeps hair moving with the pull off
+
+The pull off and `rod_stick` on, everything else the default (`base\`, one run each; lingering is the fastest point above
+50 mm/s in the rest window):
+
+| groom | lingering case runs | release drift median / p95 / max |
+|---|---|---|
+| straight / wavy / curly (no body) | 8 of 18 | (radial grooms fall over: style change up to 330 to 376 mm) |
+| `combed` with the body | 6 of 12 | 0.1 / 2.7 / 16 mm |
+| `shoulder` | 12 of 12 | 10.4 / 40.7 / 328 mm |
+
+The traces (`HAIR_STRESS_TRACE`, `linger_analyse.py`) and their CPU replays (`HAIR_ROD_REPLAY`, now with
+`HAIR_ROD_REPLAY_STICK=1` for static friction in the solve and `HAIR_ROD_REPLAY_TWIST_SCALE` for a factor on `GJ / EI`;
+the CPU follows the GPU to 1e-7 to 8e-5 m over 64 substeps) show four different things:
+
+1. **Slow falls, not lingering.** The straight `wind_gust` and curly cases' traced guides touch nothing and lose their
+   energy over the trace (kinetic 1.4 to 1e-7 J/kg): radial strands that fell over still swinging down when the window
+   opened.
+2. **A two-substep oscillation through contact and twist.** `combed` `turn` and `body_turn`: the first free point of a
+   guide (point 2, on the scalp) alternates between two positions 1.2 mm apart every substep (a 120 Hz peak, kinetic
+   energy exactly constant, 0.29 m/s); in one substep the solve lifts it off the scalp (its contact released), in the next
+   the free solve takes it back into the scalp and the projection stops it. The same pattern holds `wavy` `wind_gust`
+   (1 m/s) and the `shoulder` guides (0.06 to 0.56 m/s). On the CPU it comes to rest with bilateral contact, or with the
+   twist stiffness lower (`GJ / EI` x 0.3: 0.9 mm/s; x 0.1: 0.7), and does not with: friction off, step S1's friction,
+   eight twist steps to 1e-6 rad, frames not carried, a release tolerance up to 50 um, or a contact let go of being taken
+   back when the next solve would move the point into the surface (tried and removed). The twist is quasistatic and
+   solved after the positions; at `GJ / EI` 0.7 the twist coupling of the first joints is stiff enough against their bend
+   that the split between the two solves, with the contact switching, has a two-substep cycle. With `GJ / EI` x 0.107
+   (a twist bonding exponent of 1) every traced `combed` and `shoulder` guide but one kind settles to 0.1 to 4 mm/s.
+3. **Hops at g h** (`combed`'s 40 to 58 mm/s, 41 mm/s being gravity's speed over a 1/240 s substep): a point held by
+   static friction is moved off its surface by the stretch passes after the solve, is free (out of the contact band) in
+   the next substep, falls back and is held again. Giving held points no inverse mass in the stretch passes removes it on
+   the CPU (`HAIR_ROD_REPLAY_HOLD=1`: 38.6 to 0.0 mm/s on three traces), but on the GPU it made the `shoulder` groom
+   explode (11 m/s) and `combed` linger in 3 of 14 cases, and it broke two CPU drape checks (the front drape dislodged
+   by walking; the quarter turns no longer asymmetric): a segment between two held points can then not be brought back
+   to its length, and the banded solve's stretch row between them has no movable point. Reverted; it stays a replay
+   variant. Under 50 mm/s these hops do not count as lingering, and the stick-off runs have none.
+4. **A two-substep cycle at the neck under `wstraight`** (67.7 mm/s in every case, the stick on or off, `b_t` 1 or not; a
+   guide point at the nape on the 4.5 cm neck in contact every other substep): gone at 8 substeps a step (`wstraight`
+   lingers in 1 of 11 cases there, the others at 9 to 16 mm/s). With the default pull it does not occur (0 of 11). The
+   same kind of steady jitter appears in every case and before any motion when the guides are stiffer (73 mm/s at `b`
+   1.75, 140 to 330 mm/s at 2, 4 substeps): it is a time-step artefact that grows with stiffness. Not replayed (the CPU
+   replay builds only the procedural grooms).
+
+The free-strand mode S3 traced under the pull (`linger_s3l` r13: 0.58 m/s on the CPU) comes to rest with the pull off
+(2.9 mm/s); with no pull there is nothing left of it.
+
+### Support options compared
+
+The acceptance grooms (`combed` and `shoulder` with the body, `wstraight` with the body), the pull off unless said, one
+run each, 11 cases (the six of B1, `walk`, `sharp_right`, `puff`, `nudge`, `bob`; the first three rows have 14, with
+`look`, `sharp_left` and `shrug`). Lingering: case runs whose fastest point is above 50 mm/s in the rest window. Release
+drift: the guide points' distance from the groomed shape once settled after a reset. Perturbations: the largest style
+change any guide point took from `puff`, `nudge` and `bob`, and how many of them left it lingering. Motion: deviation peak
+over `current`'s on the six B1 cases, mean (range). `options_table.md` in the step's tools has every row; `stick` is
+`rod_stick`, `b_t` the twist bonding exponent.
+
+| configuration | `combed`: lingering, drift med / p95 / max mm, perturbation | `shoulder` | `wstraight` | motion % of `current` | GJ / EI |
+|---|---|---|---|---|---|
+| the default (pull 0.005, no stick) | 1 of 11; 0.0 / 1.2 / 9.8; 27 mm, 0 | 2 of 11; 1.9 / 6.6 / 17; 39 mm, 0 | 0 of 11; 0.0 / 3.2 / 8.0; 0.4 mm, 0 | 83 to 96 | 0.70 |
+| `current` | 0 of 11; 2.3 / 7.5 / 37 | 0 of 11; 3.4 / 13 / 43 | 0 of 11; 3.3 / 12 / 25 | 100 | |
+| (b) contact and friction only at the S1 default material (stick) | 5 of 14; 0.1 / 2.7 / 16; 42 mm, 1 | 14 of 14; 10 / 41 / 328 | 12 of 14; 0.0 / 22 / 58 | 134 to 226 | 0.70 |
+| (b) + `b_t` 1 (stick) | 1 of 14; 0.1 / 2.6 / 16; 42 mm, 0 | 3 of 14; 11 / 42 / 313 | 11 of 14 (68 mm/s jitter); 0.0 / 23 / 60 | 136 to 228 | 0.075 |
+| (b) + `b_t` 1, no stick | 1 of 11 | 6 of 11 | 10 of 11 (jitter) | 145 to 199 | 0.075 |
+| (b) + `b_t` 1 (stick), 8 substeps | 2 of 11; 0.1 / 2.5 / 22; 40 mm, 0 | 4 of 11; 11 / 42 / 313 | **1 of 11**; 0.0 / 23 / 59; 2.7 mm, 0 | 146 to 231 | 0.075 |
+| (a) `b` 1 (loose real fibres, 40 um; `b_t` 1) | 11 of 11; 12 / 50 / 235 | 3 of 11; 32 / 93 / 325 | 1 of 11; 4.0 / 57 / 140 | 177 to 219 | 0.70 |
+| (a) `b` 1.75 (225 um equivalent) | 11 of 11 (73 mm/s jitter); 0.0 / 2.0 / 10 | 4 of 11; 0.4 / 6.8 / 178 | 11 of 11 (123 mm/s jitter); 0.0 / 6.1 / 26 | 104 to 173 | 0.022 |
+| (a) `b` 2 (bonded, 400 um) | 11 of 11 (330 mm/s jitter); 0.0 / 2.1 / 12 | 11 of 11; 0.0 / 2.0 / 38 | 11 of 11 (140 mm/s); 0.0 / 6.9 / 86 | 83 to 158 | 0.007 |
+| (c) local stiffening, safety 1 at the default `b` | no row needs it: the same as (b) + `b_t` 1 (1 of 11; 4 of 11; 8 of 11) | | | | 0.075 |
+| (d) exit 5 degrees (procedural grooms) | 5 of 11; 0.1 / 2.5 / 14 | 2 of 11; 7.2 / 27 / 295 | (a file: unchanged) | 147 to 210 | 0.075 |
+
+| (c) local stiffening at `b` 1, safety 1 / 4 | 11 of 11 either way (1 row of 29,768 stiffened at 4) | 4 / 3 of 11 (1 / 2 rows of 34,400, at most x1.3 / x5.3) | 1 of 11 (no row) | 171 to 224 | 0.70 |
+
+What each buys and costs:
+
+- **(b) Contact and friction alone** hold hair that lies on the scalp: `combed` releases with a median drift of 0.1 mm
+  (p95 2.6 mm), as with the pull, and `wstraight` 0.0 mm median (p95 23 mm: the guides that hang free over the ears and
+  nape swing down a little). They do not hold what lies on nothing: the `shoulder` groom's guides that leave the scalp at
+  20 degrees and reach the shoulders release by 11 mm median, 42 mm p95 and 31 cm at most (a guide that falls off its
+  shoulder). The cost: the oscillations above, which `b_t` 1 and 8 substeps take most of; motion is 1.4 to 2.3 times
+  `current`'s (the pull is what made the rod "low motion" in B3/B4).
+- **(a) Bonding (`b`)** buys release drift: at `b` 1.75 `shoulder` drifts 0.4 / 6.8 mm and at 2 by 0.0 / 2.0 mm, the
+  pull's range. It costs motion (83 to 158% of `current` at 2 against 146 to 231% at the default) and, at 4 substeps, a
+  steady jitter that grows with the stiffness (73 mm/s at 1.75, 140 to 330 mm/s at 2, in every case and before any
+  motion): a stiffer guide's bending modes outrun 1/240 s substeps against the contacts. `b` 1 (each fibre bending on its
+  own, the physical value for 100 unbonded fibres) cannot hold `combed` (12 mm median drift, 23 cm at most). In fibre
+  terms (a single fibre of the same density and modulus with the guide's compliance): `b` 1 is 40 um, 1.25 is 71 um,
+  1.4839 (the default) 122 um, 1.75 225 um, 2 400 um; the self-supporting upright length `(7.84 EI / q)^(1/3)` is 9.5,
+  14, 20, 30 and 44 cm.
+- **(c) Local stiffening** by the column criterion finds nothing to stiffen at the default material on these grooms (0 of
+  29,768 rows of `combed` at safety 1): with 100 fibres bonded at 1.48 every rising section is already shorter than its
+  20 cm self-supporting length. On the real fibre (`b` 1) it stiffens one or two rows of a groom at safety 4: these grooms droop from the root, so the
+  strand beyond a joint hangs (its weight's centre below the joint) almost everywhere, and what they do at `b` 1 (slide
+  and sag over the scalp's curve: 12 mm median release drift on `combed`) is not a column buckling. A criterion for that
+  has to come from the strand's stiffness against its supports (S4b's stability check), not from its height.
+- **(d) A lower exit angle** (5 degrees for `combed` and `shoulder`) lays more of the hair on the scalp: `shoulder`'s
+  release drift falls from 11 / 42 to 7.2 / 27 mm, lingering from 4 to 2 of 11; `combed` gets worse (5 of 11, against
+  1): it is already lying, and more contact means more of the contact oscillation.
+- **(e) Combinations.** Measured: `b_t` 1 with stick and 8 substeps (the best overall), and `b_t` 1 with each of the
+  others above. Not measured as combinations: `b` 1.75 or 2 at 8 or more substeps (the jitter is a time-step artefact
+  and would need checking at the substeps that remove it) and exit 5 with `b` 1.75.
+
+### The exit check
+
+**No pull-off configuration passes.** The best, the pull off with `rod_stick`, `b_t` 1 and 8 substeps, lingers in 2 of 11
+`combed` cases (`drop`, `turn`: 0.13 m/s), 4 of 11 `shoulder` cases (`turn` 0.83 m/s, `shake_mid`, `shake_hard`, `bob`:
+0.06 to 0.13 m/s) and 1 of 11 `wstraight` (`wind_gust`, 0.62 m/s), where the default lingers in 1, 2 and 0. Its release
+drift meets the plan's 1 to 2 mm median on `combed` and `wstraight` (0.1 and 0.0 mm) and not on `shoulder` (11 mm), and its
+motion is well above `current`'s. The causes found are the two-substep contact and twist cycle (most of it removed by
+`b_t` 1, the rest by more substeps, at twice the cost), the hops of held points (under the threshold), and for `shoulder`
+a groom whose groomed shape is not supported by what it lies on (a guide falls 31 cm at release). The defaults are
+unchanged.
+
+### The stress suite, regression and cost
+
+- **The radial stress grooms with the pull off** (`rod_stick`, `b_t` 1, 4 substeps, one run, `suite\`): 11 of 18 case runs
+  linger (every curly case at 0.29 to 1.3 m/s; straight and wavy winds and drop). With nothing to hold them the radial
+  strands fall over the head and keep falling and sliding; they are not acceptance grooms for "pull off", as the plan says.
+- **The regression with the defaults** passes every hair scenario (`hair_single` 23 checks, both `hair_lod_sweep` runs
+  462, `hair_sim` 67, `hair_sim_lod` 101, `hair_crowd` 500 and 495, `hair_stress` 41). Nothing default changed: a
+  `HairGuideRodRest::stiffness` of 0 is 1 and a twist bonding exponent of 0 is `b`.
+- **Cost** (`stress_cost.py`, profiler, display awake, every guide simulated), `Hair::Simulate` ms, the default against
+  the pull off with `rod_stick` and `b_t` 1 at 4 substeps: straight 1.01 / 1.01 at rest, 2.25 / 2.40 shaking (+-0.3),
+  1.45 / 1.99 in gusts; wavy 2.94 / 4.04, 6.46 / 6.09 (+-0.8), 4.38 / 5.04; curly 7.24 / 11.12, 10.4 / 10.7 (+-1.7),
+  10.3 / 12.4. The pull's loop is gone; what costs is static friction in the solve on hair that has fallen onto the head
+  (held points that slide take solves again). 8 substeps double the substep work. The default's curly rest is S3's within
+  4% (6.98).
+
+### Scenarios and checks
+
+- `HairCoreTests` passes, with `TestStiffening` in `HairRodTests.cpp` (a hanging strand needs no stiffening; an upright
+  25 cm single fibre needs `q L^3 / 8 EI` = 15.74 at its foot, matched exactly; the safety factor scales it; `b_t` changes
+  `GJ / EI` by `N^(b_t - b)`; 0 is kept as "same as `b`"). The CPU drape checks of step S3 pass as they did (they are
+  sensitive to rounding: rewriting the stretch solve's update as `x + (a - b)` instead of `x + a - b` flipped a quarter-turn
+  outcome, so its weighted variant keeps the old arithmetic where the weight is 1).
+- The regression with the defaults passes every hair scenario (above).
+- `hair_stress.cs` passes its checks in every run of this step (every case settles, no NaN, invariant counters 0).
+- Runs in this step overlapped for a while (three demo instances at once ran out of VRAM; the orchestrator stopped them):
+  every result from overlapping runs was discarded and rerun one demo at a time (`run.ps1` now waits for a lock and for
+  no demo process before it launches one).
+- Not done: the debug-layer drive (no pass or binding changed; one shader function reads a field that was padding).
+
+### For S4b
+
+- **The inverse has two jobs this step separates.** Release drift is the static problem: `shoulder` needs a rest state
+  its supports can hold (a guide falls 31 cm at release, p95 42 mm), and bonding `b` 1.75 to 2 or a lower exit angle
+  buys most of it. Lingering is the dynamic one, and it is mostly not about support: it is the two-substep contact/twist
+  cycle, which grows with stiffness at a fixed substep. A stiffer rest state (bonding, or local stiffening that actually
+  binds, e.g. at `b` 1) needs the substeps to go with it; S4b's stability check should be of the discrete substep (the
+  linearized step map), not only of the continuous Hessian.
+- **Twist.** `b_t` 1 (`GJ / EI` 0.075 at the defaults) is what made pull-off drapes settle; keep the twist bonding
+  exponent as a material parameter of the inverse and of S6's variation.
+- **The column criterion is too weak to bind** at the default bonding: if S4b wants local stiffening it has to come from
+  the inverse's stability check (Hsu's), not from this criterion.
+- **What still lingers at the best configuration** (8 substeps, `rod_stick`, `b_t` 1; traced in `tr8\`): every traced guide
+  is a 9-point guide (a coarse cluster's vertex level 3, 3 to 5 cm segments) with its energy constant over 10 s: `combed`
+  `drop` and `turn` at 0.07 to 0.19 m/s in 5 to 6.5 Hz cycles of a few millimetres at the tip, `shoulder` `turn` at 0.48 m/s,
+  13 Hz, its point 2 in contact 97% of the substeps, and `wstraight` `wind_gust` a guide touching nothing that swings 14 cm
+  at 1 Hz and gains energy (108.8 to 110.9 J/kg kinetic plus gravitational over the trace): the coarse guides' rows are the
+  stiffest per joint and their Gauss-Newton bend rows the furthest from conservative (S0's derivative checks), so the
+  sag-free rest state's prestress feeds them once they are away from the groomed shape. S4b's inverse should be checked on
+  the coarse guides first, and the bend rows' missing goal-turn derivative (S0) is the candidate to make exact.
+- **Traces to keep:** `combed` `turn` under the pull off at 4 substeps (`base\..._trace_combed_turn.bin`: the 0.29 m/s
+  two-substep cycle at point 2, settles on the CPU with `b_t` 1), the four in `tr8\`, and the S3 free strand (settles with
+  the pull off).
+- **The CPU replay builds only procedural grooms**; replaying `wstraight` needs the `.hair` loader and the fit in
+  `HairRodPhysicsTests.cpp`'s replay.
+
+## Rest-state inverse and pull-off gate (S4b)
+
+Measured 2026-11-29 (step S4b of the simulation rework, on the `rod` solver): the rod's bend forces made the exact gradient
+of its bend energy (an option), a regularized rest-state inverse with the colliders' reactions as unknowns, a stability
+check of the discrete substep with local stiffening, and the gate S4 measured with the shape pull off. Nothing default
+changed. Raw results and the tools are in the S4b scratch folder (`hairS4b`, durable copy `hair_tools\hairS4b`).
+
+### What changed and why this form
+
+- **Exact bend rows** (`hair.sim {rod_exact_bend}`, `BR_HAIR_ROD_EXACT_BEND`, `HAIR_SIM_TEST_EXACT_BEND`; off by default).
+  S0 found the bend rows differentiate the two values across a fixed pair of directions and leave out that the pair turns
+  with the goal. Written out, the value `b . (s - o)` (s the point's segment, o the goal) has the extra term
+  `(s . o^ - |o|) (-b . do^)` from the pair's turn, and the pair's turn about `o^` itself cancels between the two rows in
+  the energy's gradient; since `do^ = do / |o|`, the exact gradient is the Gauss-Newton row with its goal part (at the
+  grandparent, and its share at the parent) scaled by `(o^ . s) / |o|`: one multiply a row (`HairMakeBendRowExact` in
+  `HairBendRowShared.h`, `HairMakeRodRowsExact`). That is the smallest change that makes every elastic force of the solve
+  the gradient of one energy (the twist row and the frames' twist step were already exact); a Bergou/Korner curvature in
+  material frames would have changed the energy itself, the sag-free rest state and every row. The solve's matrix stays
+  `J J^T + alpha / h^2` (Gauss-Newton in the Hessian, exact in the force), so it is still a linearly implicit Euler step.
+- **The CPU substep moved into the library** (`include/Hair/HairRodCpu.h`; `tests/HairRodCpu.h` forwards to it) so that
+  the stability check can run it at load. `g_frictionAudit` is per thread.
+- **The rest-state inverse** (`SolveRodRestInverse` in `HairRod.h`, `src/HairRodInverse.cpp`; `ApplyRodInverse` in
+  `GroomBuilder.h`; `hair.load {rod_inverse}`). In the rod's native rest parameters (the `RodRest` multipliers per unit
+  gravity the walk gives, of which the runtime's rest moves, rest-length changes and rest twists are compliance times; no
+  `.groom` schema change). Unknowns: those multipliers and, for every guide point within `contact_distance` (3 mm) of a
+  collider's surface plus the margin, a reaction: normal `n >= 0`, tangential within `mu_s n`. A strand held at its root
+  is statically determinate for any loads, so the walk balances it exactly for any reactions and its multipliers are
+  linear in them: Takahashi and Batty's force residual (theirs weighted by `M^-1`; here every point is a unit mass
+  standing for `rho A l`, so the residual is the force per unit mass) is zero by construction, and what is minimized over
+  the reactions is their regularizer: the rest change from the plain rest state, each joint's rest move over its segment
+  and rest twist in radians, each rest length's change over its length. Bounds (`max_shift` 0.25 of a segment,
+  `max_twist` 0.25 rad: the runtime's caps) and the friction cone are penalties, raised in three stages (1e2, 1e4, 1e8);
+  Gauss-Newton with the exact Jacobians of every residual (the multipliers are linear in the reactions; the bounds' and
+  the cone's violations are linearized where violated), a back-tracking line search, at most 30 steps a stage. The
+  reactions are then put inside the cone, the multipliers that balance them taken from the walk, and rest moves still
+  past a bound held at it as the runtime holds them: what that leaves unbalanced is the residual reported. A first
+  version minimized the force residual plus a weighted regularizer over multipliers and reactions together, as the
+  paper does; with the regularizer's weight small enough not to trade away balance (1e-6), the directions that move load
+  between rows and contacts had curvatures 1e-13 of the balance's, and the unconstrained Gauss-Newton steps leapt far
+  outside the cone (every first step rejected by the line search). Eliminating the balance removed that.
+- **Stiffening to the bounds** (`rod_inverse {stiffen_to_bounds}`): where the inverse asks for a rest move or twist past
+  its bound, the rest state is not an equilibrium and the guide sags as far as the cap leaves. A point's rows divide their
+  compliance by its stiffness factor and the rest move is compliance times multiplier, so a factor of `asked / bound`
+  (times 1.02) brings it within the bound with the same multipliers: the inverse is solved again with those factors.
+- **The stability check** (`RodStabilityCheck`, `rod_inverse {stability}`): per guide on the CPU, the production substep
+  (`HAIR_STRESS_SUBSTEPS`'s), the pull off, `rod_stick` and `rod_exact_bend` as the run has them, the groom's material and
+  the colliders: released from the groomed shape at rest for 0.75 s, then kicked (5 cm/s at the tip across the strand,
+  less toward the root) for 0.75 s. Stable when the largest point's distance from the groomed shape stays under 2 mm after
+  each phase and the fastest point ends under 20 mm/s. Otherwise the rows of the joints that bent most (at least half the
+  worst joint's change of bend) are doubled in stiffness (Hsu et al. 2023's local stiffening), at most 4 rounds and a
+  factor of 16; the best try is kept and, if still outside the tolerances, its drift recorded (the relaxed target). It is
+  the discrete step map at the production substep, contacts and friction included, not the continuous Hessian (S4a's
+  finding that the jitter is a time-step artefact that grows with stiffness).
+- `hair_stress.cs`: `HAIR_STRESS_INVERSE` (1 or a JSON object of `rod_inverse` fields) runs the inverse at load with the
+  scenario's colliders in the groom's space at the home pose (head, neck and, with the body, the shoulders and torso taken
+  from the body entity's space); `HAIR_STRESS_STABILITY` adds the check.
+
+### Conservative elastic forces: what they change
+
+[`HairRodRestTests.cpp`](../Plugins/Hair/tests/HairRodRestTests.cpp) (`HAIR_ROD_REST_ONLY=1`): a free guide (no drag, no
+contact, no pull, the sag-free rest state on) turned 50 degrees out of its rest shape about its root and let go, 10 s at
+1/240 s, 8 guides a groom; the energy (kinetic, gravitational, and each row's value squared over twice its compliance,
+per unit mass of a point), its largest rise over where it started as a share of the energy the release had to give:
+
+| guides | Gauss-Newton rows | exact rows |
+|---|---|---|
+| `combed`, 9 points (3 cm segments); with `b_t` 1 | 0.0000; 0.0000 | 0.0000; 0.0000 |
+| `combed`, 33 points | 0.0000 | 0.0000 |
+| radial (exit 90 degrees), 9 points | **3.20** (the energy rose to four times its start) | 0.0000 |
+| radial, 33 points | 0.0000 | 0.0000 |
+
+At the end every exact run has lost 99.4 to 100% of the released energy (backward Euler's damping, `omega h / 2`, S0).
+S0's whole-strand gradient check now also passes with the turning pair: the exact rows are the energy's gradient to
+7.1e-6 of its largest component (Gauss-Newton rows: 1.3e-4), and the Gauss-Newton rows remain the held-pair derivative to
+7.1e-6. So S0's suspicion holds where it was aimed: **on coarse guides pulled far from the goal the Gauss-Newton force
+field pumps energy**, and the exact rows remove that.
+
+It is not what keeps the S4a traces moving. The four `tr8` traces (`combed` `drop` and `turn`, `shoulder` `turn`;
+`wstraight` cannot be replayed) replayed on the CPU at their run's settings (pull off, `rod_stick`, `b_t` 1, 8 substeps;
+`HAIR_ROD_REPLAY_EXACT`, `HAIR_ROD_REPLAY_SUBSTEPS`, `replay.ps1`), fastest point in the last second:
+
+| trace | Gauss-Newton | exact rows | other variants (exact rows) |
+|---|---|---|---|
+| `combed` `turn` (9 points, point 2 on the scalp) | 0.086 m/s | 0.12 m/s | twist's push left out of the position solve (`HAIR_ROD_REPLAY_SOLVE_TWIST=0`, the frames' update kept): 1.0 mm/s |
+| `shoulder` `turn` (9 points, point 3 on the head) | 0.66 m/s | 0.65 m/s | drag 0 / 10 per s: 0.63 / 0.63; 16 substeps: 0.82; twist step to 1e-7 rad: 0.65; twist's push out of the solve: 0.72; GJ / EI x0.3: 0.35; **twist x0.01: 0.2 mm/s; pull 0.0025: 3.3 mm/s** |
+
+The `shoulder` cycle is a limit cycle (2.7 Hz, the same numbers to four digits every period) that survives drag of 10/s
+and 16 substeps: something puts energy into it at a rate the drag cannot match, and it needs the twist coupling and a
+point on a collider. With the bend forces now exactly conservative and the free strand bounded, the candidates left
+are the twist's coupling through the contact (projection, and the frames re-solved after positions that contact moved)
+and the fold guard of the twist row; this step did not find which. On the GPU the exact rows change the suite within
+its run-to-run spread (below).
+
+### The inverse and the stability check: what they find
+
+On the CPU (`HairRodRestTests.cpp`): without colliders the inverse is the walk (prestress within 1.4e-6 of it, residual
+9e-4 m/s^2, which is the float rows' own); on the combed groom on the head 26 of 224 (9-point) and 167 of 992 (33-point)
+guide points may lean on the scalp, and they take 1 to 4% of the weight, the rows' bend prestress falling to 0.94 / 0.99
+of the walk's; a level 25 cm single fibre asks rest moves of 4.2 segments, is held at the bound and left 27.5 m/s^2
+unbalanced, and stiffened by the factors the inverse asks (up to 17, a 165 um fibre's stiffness) it balances within its
+bounds (residual 0). A 15 cm strand of 100 loose fibres rising at 60 degrees drifts 270 mm released; the stability check
+stiffens 12 rows up to x8 in 7 rounds and holds it to 0.27 / 1.29 mm (release / kicked).
+
+At load on the GPU's grooms (`hair.load` replies, 4,096 guides each; the default material with `b_t` 1):
+
+| groom | guides past a bound (walk) | weight on the colliders | prestress of the walk's | stiffened to the bounds: rows, largest factor (fibre equivalent) | inverse time |
+|---|---|---|---|---|---|
+| `combed` | 449 | 5.6% | 0.89 | 652 of 29,768 rows, x3.8 (240 um) | 0.02 to 0.04 s |
+| `shoulder` | **3,339** (rest moves asked up to 1.95 segments) | 7.7 to 8.0% | 0.86 | 5,487 of 34,400, x13.9 (455 um) | 0.02 to 0.04 s |
+| `wstraight` | 877 | 0.04% | 1.00 | 1,650 of 41,616, x9.3 (372 um) | 0.006 s |
+| `wcurly` | (13 left after) | 0.8% | 1.00 | 25,231 of 258,048, x29.4 (660 um) | 0.04 s |
+
+The fibre equivalent is a single fibre of the same density and modulus with the guide's stiffened compliance (the
+default guide is 122 um: `122 um * sqrt(factor)`). The **finding that matters most**: the sag-free rest state was not an
+equilibrium for most of the shoulder groom's guides (and a tenth to a fifth of the others'). The walk asked rest moves
+past the runtime's cap of a quarter segment, the cap held them, and the guide sagged by what the cap left: that, not
+the contacts, is the shoulder groom's 10 mm median and 31 cm worst release drift. Contact carries little because little
+of these groomed shapes lies within 3 mm of a collider (the generator keeps strands 1 to 5% of a radius off the head).
+
+The stability check (combed / shoulder / wstraight, with the inverse stiffened to the bounds, 4 rounds, factor up to 16,
+8 substeps): 410 / 1,055 / 46 guides still outside the tolerances after it; it stiffened 2,465 / 11,714 / 2,281 rows of
+29,768 / 34,400 / 41,616 (8 / 34 / 5%; guides 22 / 95 / 22%), most x2 to x16 (up to a 490 um fibre equivalent). CPU
+release drift after it, per guide's largest point: median 0.22 / 0.48 / 0.01 mm, p95 2.7 / 13.7 / 0.8 mm. Cost 3.8 /
+7.8 / 2.9 s per groom on 24 threads (the inverse itself 0.02 s).
+
+### The configurations on the GPU
+
+Acceptance grooms with the body, 11 cases (the six of B1, `walk`, `sharp_right`, `puff`, `nudge`, `bob`), one run each
+(`m3\`, `table_q1.md`); all with the pull off, `rod_stick` and `b_t` 1; `x` exact bend rows, `I` the inverse, `b`
+stiffened to the bounds, `S` the stability check:
+
+| configuration | `combed`: lingering; release drift med / p95 / max mm | `shoulder` | `wstraight` | motion % of `current` |
+|---|---|---|---|---|
+| S4a's best (8 substeps), rerun | 4 of 11; 0.1 / 2.5 / 22 | 2; 10.9 / 42 / 313 | 1; 0.0 / 23 / 59 | 134 to 207 |
+| `x`, 8 substeps | 2 (plus `drop` never settled); 0.1 / 2.5 / 23 | 6; 10.5 / 40 / 313 | 2; 0.0 / 21 / 56 | 140 to 209 |
+| `x`, 4 substeps | 2; 0.1 / 2.5 / 15 | 4; 10.4 / 40 / 312 | 9 (the neck jitter); 0.0 / 22 / 57 | 147 to 212 |
+| `xI`, 8 | 3; 0.1 / 3.3 / 20 | 4; 10.4 / 45 / 313 | 3; 0.0 / 21 / 56 | 152 to 198 |
+| **`xIb`, 8** | 2; 0.1 / 3.0 / 20 | 6; **1.4 / 20 / 112** | 2; 0.0 / **1.4** / 22 | 137 to 224 |
+| `xIbS`, 8 | 8 (all three perturbations); 0.1 / 1.8 / 10 | 5; 0.4 / 14 / 90 | 2; 0.0 / 0.8 / 22 | 143 to 180 |
+| `current` (S4a) | 0; 2.3 / 7.5 / 37 | 0; 3.4 / 13 / 43 | 0; 3.3 / 12 / 25 | 100 |
+
+- **Exact rows** change the suite within its run-to-run spread (lingering 7 against 10 of 33; S4a's same configuration
+  had 7): the GPU's lingering is not the bend rows' pumping.
+- **The inverse alone** changes nothing measurable (contacts carry 0.04 to 8% of the weight).
+- **Stiffening to the bounds** is what fixes release drift: `shoulder` 10.9 to 1.4 mm median, 42 to 20 mm p95, 313 to
+  112 mm worst; `wstraight` p95 23 to 1.4 mm.
+- **The stability check's stiffening** takes release drift a little further (`shoulder` 0.4 / 14 / 90) but makes `combed`
+  linger after every small perturbation (stiffer coarse guides, the S4a jitter): its tolerances hold on the CPU at 2 mm
+  but the GPU's rest window counts 50 mm/s. Not worth it as built.
+
+### The gate
+
+Three runs of the best configuration, `xIb` (the pull off, `rod_stick`, `b_t` 1, 8 substeps, exact bend rows, the inverse
+stiffened to its bounds), on the acceptance grooms with the body, 12 cases (the 11 above and `shrug`) and the drape checks;
+`wcurly` and the radial stress grooms once (`m3\stress_default_B8xIb_g*`, `_gc`, `_rad`):
+
+| target | `combed` | `shoulder` | `wstraight` | verdict |
+|---|---|---|---|---|
+| release drift median 1 to 2 mm (p95 / max) | 0.14 mm (2.9 / 20) | 1.36 mm (20.6 / 112) | 0.01 mm (1.4 / 22) | **pass** on the median (identical in all three runs); the shoulder groom's tail is not |
+| perturbations settle (`puff`, `nudge`, `bob`: lingering, style change max) | 0 of 9; 14 to 42 mm | 4 of 9 (40 to 89 mm/s); **280 mm** (a puff of 3 m/s for 0.1 s takes a guide off a shoulder) | 0 of 9; 2 mm | **fail** (`shoulder`) |
+| stress cases: no lingering (fastest point over 50 mm/s in the rest window) | 8 of 36 (0.5 to 2.4 m/s after `shake_hard`, `drop`, `turn`, `sharp_right`) | 18 of 36 (0.05 to 1.6 m/s) | 7 of 36 (`shake_hard`, `wind_gust` 1.1 m/s) | **fail** (`current`: 0; the pull's default: 1 / 2 / 0 of 11 in S4a) |
+| drape stays (`walk`, `shrug` keep 75% of the shoulder points) | 63 to 66% / 63 to 69% | 66 to 67% / 78% | (no hair on the shoulders) | **fail** (`walk`); S3 with the pull: 97 to 98% |
+| drape dislodges (sharp turn) | 37 to 39% kept | 58 to 59% kept | | pass |
+| motion at least `current`'s (deviation peak over the B1 cases) | 176% (77 to 317) | 192% (67 to 303) | 137% (78 to 196) | pass on the mean, not every case |
+| `wcurly` (65-point guides, curls on a head) | | | 12 of 12 lingering, strain up to 610%, release drift p95 171 mm | **fail**: the pull-off rod does not hold a curly groom |
+| radial stress grooms (expected to fall) | straight 3, wavy 1, curly 6 of 6 lingering; style change up to 345 mm; curly strain 15% | | | fall over, as expected |
+
+Cost (`stress_cost.py`, statistical profiler, display awake, every guide simulated, radial grooms), `Hair::Simulate` ms,
+the defaults against `xIb`: straight 1.04 / 2.06 at rest, 2.41 / 3.15 shaking, 1.49 / 3.96 in gusts; wavy 3.10 / 8.23,
+7.23 / 7.46, 4.61 / 10.36; curly 7.72 / 21.28, 11.63 / 17.52, 10.92 / 22.94 (`results\cost_default_s4b.json`,
+`cost_default_s4bG.json`). Twice the substeps and static friction on hair that has fallen onto the head: 1.3 to 2.8 times
+the default. The inverse costs 0.01 to 0.04 s a groom at load, the stability check 3 to 8 s.
+
+The regression with the defaults (`regress_s4b.out`): every hair scenario passes but one `hair_sim_lod` run ("dollying
+away, the level never rises", R2's known 1-in-10 failure); it passed twice more on rerun (101 checks each). Nothing default changed: `rod_exact_bend` is off,
+the inverse runs only when `hair.load` asks, and a `.groom` file's rest state is the walk's.
+
+### Can the pull go?
+
+**No, not yet.** What S4b settles: the release problem is solved (the static half of S4a's split): with the inverse
+stiffened to its bounds every acceptance groom releases with a median drift under 1.5 mm, and the shoulder groom's
+fall of 31 cm is gone (112 mm at worst). It was the walk's rest moves held at the runtime's cap, not missing support.
+What it does not settle: the dynamic half. After violent motion, with no pull, coarse guides land in states they keep
+cycling in (8 to 18 of 36 case runs; `current` 0), a puff of wind knocks a guide off a shoulder for good, a walk moves a
+third of the hair lying on the shoulders, and curly hair does not hold at all. The exact bend rows remove a real energy
+source (the Gauss-Newton rows quadrupled a coarse radial guide's energy on the CPU) but not the one these traces show:
+a limit cycle that needs the twist coupling and a point on a collider and survives drag of 10/s and 16 substeps.
+
+Recommended, as proposals (defaults unchanged):
+
+1. **Keep the pull as the default.** Take `rod_exact_bend` on with it (a correctness fix, no measured cost: one multiply a
+   row; it must pass the default suite first, which this step did not run with it on).
+2. **Use the inverse with `stiffen_to_bounds` wherever the sag-free rest state is used**, pull or not: it makes the rest
+   state an equilibrium where the cap now breaks it (11 to 82% of guides). It is cheap (0.04 s a groom) and needs only
+   the colliders at load. Make it the builder's default once the default suite has been run with it.
+3. **Next for the pull-off path**: find the twist and contact limit cycle (the `shoulder` `turn` trace in `hairS4a\tr8`
+   reproduces it on the CPU in a second; candidates: the frames re-solved after contact moved the points, and the twist
+   row's fold guard), then the stability check's stiffening against the GPU's own lingering speed, and curly guides.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes (ctest `-R HairCore`), with `HairRodRestTests.cpp`: the energy test (exact rows never above
+  their start, 1% of the released energy allowed), S0's whole-strand gradient check of the exact rows against the turning
+  pair, the inverse's residual without colliders, with the head (contacts used, rest moves no larger than the walk's) and
+  at its bounds (held, residual reported, and balanced once stiffened by the factors it asks), and the stability check
+  (a hanging strand stable and unstiffened; a rising soft strand unstable, then held by stiffening). No earlier check
+  changed; the CPU substep's default is the Gauss-Newton rows, so its printed numbers are the same.
+- The regression with the defaults passes (above). `hair_stress.cs` gains `HAIR_STRESS_INVERSE` / `HAIR_STRESS_STABILITY`,
+  and its drape checks are now per groom (before, a groom that does not reach the shoulders, run last, left NaN in them).
+- Not done: the debug-layer drive (no pass or binding changed; one shader field); the default suite with
+  `rod_exact_bend` on; the stability check's tolerances matched to the GPU's lingering threshold.
+- Traces and replays: `replay_tr8.txt`, `replay.ps1` (`HAIR_ROD_REPLAY_EXACT`, `_SUBSTEPS`, `_DRAG`, `_SOLVE_TWIST`,
+  `_TWIST_ITERATIONS`, `_TWIST_TOLERANCE`).
+### Follow-up investigation of the lingering guides
+
+**Two different changes stopped two different cycles in CPU replay.** Reducing the twist row's fold guard suppressed
+the folded shoulder cycle and the free `wstraight` swing. Admitting a contact first crossed by the rod solve suppressed
+the nape jitter at four substeps. Each surviving cycle serves as a control for the other experiment. These are
+single-guide results from archived GPU states. The whole-groom GPU gate and timings above still apply.
+
+#### Where the guides fold
+
+For each recorded substep of S4a's `tr8` captures, take the projected positions, immediately before the banded solve
+(trace slot 1). Normalize adjacent segments and compute their dot product. The guard in
+[`HairMakeRodTwistRow`](../Plugins/Hair/include/Hair/HairRodShared.h) is active when that dot is below −0.75
+(138.6 degrees). **Every capture spent every recorded substep past the guard at the joint between segments 0 and 1.**
+All other joints stayed below that angle. The archived pull-on straight hard shake also folded for its whole capture,
+but at the joint between segments 3 and 4.
+
+| GPU capture | Substeps | Angle between the first two segments | Substeps ending with any free point on a collider |
+|---|---:|---:|---:|
+| combed drop, guide 2493 | 2,432 | 164.5–173.2° | 462 |
+| combed turn, guide 2047 | 2,432 | 170.3–174.9° | 397 |
+| shoulder turn, guide 2087 | 2,432 | 167.4–172.5° | 2,432 |
+| wstraight wind gust, guide 1651 | 2,424 | 151.6–174.2° | 0 |
+
+At the shoulder fold the position gradient of twist is only 3.4–9.6% of the unguarded value, while the frame
+solve still sees the full twist residual. That ratio is `(1 + dot) / 0.25`. Increasing the number of frame iterations
+cannot repair this mismatch. A rise in kinetic plus gravitational energy alone does not establish an increase in total
+energy because the sag-free elastic prestress can do work.
+
+**Guard ablation.** In a temporary CPU build, change only `HAIR_ROD_FOLD_GUARD` from 0.25 to 0.005. For the eight-substep
+comparisons use exact bend rows, `rod_stick`, zero pull, the walk rest state of the captures, and twist ratio scaled by
+0.107. Replay four seconds and measure peak point speed over the final second using `round(1 / h)` samples. Ranges
+are from trace offsets 0, 300, 900 and 1500 for the eight-substep turn and gust captures, and 0, 300 and 900 for
+the shorter four-substep captures. These are different starting phases of the same guide.
+
+| CPU replay | Original guard, mm/s | Smaller guard, mm/s |
+|---|---:|---:|
+| shoulder turn, eight substeps | 653.9 | 0.8–21.8 |
+| combed turn, eight substeps | 120.1–120.4 | 2.2–2.3 |
+| wstraight wind gust, eight substeps | 664.0–664.1 | 2.7–5.8 |
+| S4a combed turn, four substeps, original bend rows and twist ratio | 294.9 | 0.1 |
+| S3 straight hard shake, four substeps, default pull, original rows and friction | 583.8–586.0 | 3.8–6.2 |
+
+The guard alone can leave a quiet strand pointing backwards. The two bend residuals in
+[`HairMakeBendRowExact`](../Plugins/Hair/include/Hair/HairBendRowShared.h) measure the segment across its goal direction.
+At fixed segment length the energy is proportional to `sin²(angle to goal)`, with equal minima at 0 and 180 degrees.
+The stretch row sees the same length in both poses. At trace offset zero, the dot of the outgoing segment with its
+prestressed goal was −0.963 on shoulder, −0.923 on combed turn and −0.912 on wstraight. All three remained negative
+in the last second with the smaller guard.
+
+A second CPU trial changed only the first movable joint's bend energy to
+`restLength² × (1 − dot(unitSegment, unitGoal)) / bendCompliance`, with the smaller guard. The parent frame is
+kinematic there. The two transverse unit-segment components scaled by
+`restLength × sqrt(2 / (1 + dot))` give the corresponding two residuals. Differentiating the scale as well as the
+components matters. From offset zero, all three returned to the forward hemisphere. Their final-second goal dots
+were about +0.75, +0.95 and +1.00, and peak speeds were 15.0, 3.7 and 11.5 mm/s respectively. With the original
+guard, the same bend change alone left the shoulder at 373 mm/s. This two-component representation itself needs
+special treatment at an exact reversal.
+
+The next rod experiment should preserve the small-angle stiffness while charging energy for a reversed segment,
+including at interior joints. A material-frame curvature energy and a step-length limit before adjacent tangents reach
+antiparallel are one route. Derive the position rows, frame torque and inverse rest parameters from the same energy.
+Try a coupled position/frame correction if the residual still grows after contact. Simply removing the guard previously
+tore strongly wind-folded strands. Test entry into a fold from a good state as well as escape from an already folded
+trace. [Bergou et al., *Discrete Elastic Rods*, especially §§4–6](https://www.cs.jhu.edu/~misha/Fall09/Bergou08.pdf)
+
+#### A contact the solve creates
+
+The four-substep `wstraight look` capture (guide 612, 17 points) never reaches the guard. At substep 700 the
+post-solve stages leave point 4 about 20 µm off the neck. At 701 it starts the banded solve outside the 10 µm contact
+band. The solve moves it about 284 µm inward along the neck normal, then collision and stretch give back about
+245 µm. The fastest point is its neighbour. The current active-set loop can release contacts present at assembly,
+but a free point crossing a new surface during the solve goes through this cleanup path.
+
+A diagnostic saved the predicted strand just before `ContactSolve`, tried the solve, and checked for a point that
+started outside the band and ended inside a collider. On a hit it restored the predictor, brought that point to
+the nearest surface, carried the frames, and redid the solve once with the new normal. From offsets 0, 300 and 900,
+**68.2 mm/s fell below 0.05 mm/s** at the same four substeps. Reducing the fold guard alone gave 68.2 mm/s.
+The contact retry alone left the folded shoulder replay at 653.9 mm/s.
+
+For the shader, add violated normals to the existing bounded active-set loop. Keep the predictor and linearize the
+gap as `g + n·dx >= 0` so that the distance to the surface is accounted for when a new row enters. Keep impulses per
+collider and measure residual penetration and added solves per guide. The diagnostic only tested an endpoint and one
+stationary neck capsule. Moving surfaces, a two-collider crease and exhaustion of the retry budget need their own tests.
+
+#### Friction, style and acceptance
+
+- **Friction and the stretch pass.** Step 3's pull moves the predictor, `rod_stick` may undo that move, and step 5
+  can apply static friction again after a point has been classified as sliding. It uses the first surface normal with
+  the accumulated scalar reaction. Put the existing quadratic shape spring in the same constrained step as stretch and
+  contact. Its stiffness adds a per-point diagonal and its moving goal contributes to the right-hand side, preserving
+  the band's width. Use the normal impulse for that surface to bound its tangential impulse. Keep slide, stick and
+  separation consistent through length correction. When two held points make a length row infeasible, test whether a
+  tangential hold must release at the friction limit, and permit a compliant stretch residual if the anchors still
+  conflict. A small pivot cannot make an immovable row feasible. Validate the static slope angle, the moving-shoulder
+  walk and the directional quarter-turn release under both pull settings. [Daviet et al., frictional contact in hair](https://gdaviet.fr/files/hairContactSiggraphAsia2011.pdf)
+- **Curly hair.** In the archived `B8xIb_gc` hard shake, peak strain was 609.8%, peak frame p99 was 0.8192%,
+  and the guide substep count reached 64. On the puff the peak was 188.8%, with one stretched guide at peak and a
+  frame p99 peak of 0.0045%. In a rest-geometry check of the imported wcurly groom, 61 of 4,096 kinematic
+  point-1 positions lay inside the expanded head or neck, but in every case the penetration was less than the length
+  to point 2. These geometries do not force positive stretch by that simple lower bound. Capture the **maximum-strain
+  edge**, its rest length, per-pass lengths, contact IDs and impulses. The fastest-point trigger can pick a different
+  guide. Treat the separate 171 mm p95 release drift as a support problem to test after isolating the strain spike.
+  For regions relying on neighbouring locks, test a sparse set of inter-guide supports against walking, release on a
+  sharp turn and retained curl. [Derouet-Jourdan et al., inverse hair modeling with frictional contact](https://elan.inrialpes.fr/people/bertails/Papiers/inverseDynamicHairModeling.html)
+- **Replay and cost.** The temporary replay used the production hair reader and builder with `hair_stress.cs`'s
+  fitted axes, scale, offset, colliders and 90° base yaw for wstraight. With the captured rows, largest point error
+  after 64 substeps was 77 µm on the wind gust and 1.4 µm on the nape. The stock replay assumes a head centre of
+  (0, 1.6, 0), which puts the combed drop's root 515 mm away. Reconstruct the settled translation and verify both
+  kinematic points before comparing variants. The stock replay also labels a fixed 240 samples as a second, which
+  covers only half a second at eight substeps. For repeatable regression, save the loaded guide's rest rows, material,
+  contact transforms and actual timestep with each trace. Keep the S4b GPU gate, including the 75% walk-retention
+  target and sharp-turn dislodging. Compare four-substep cost, added solves, fraction of guides needing refinement
+  and total elastic plus kinetic plus gravitational energy on fixed, undriven fixtures. A GPU local/global solver
+  coupling DER and Coulomb friction is a published comparison if per-guide retries become expensive.
+  [Daviet, *Interactive Hair Simulation on the GPU using ADMM*](https://research.nvidia.com/labs/prl/publication/daviet23/)
+
+For a first GPU comparison, keep the production pull and material as the control, test contact admission by itself
+on the four-substep nape, then test fold handling on both the default hard shake and the pull-off turn. Run the
+six-second passive drape and the original strong-wind tearing case before the full S4b gate. Keep the cheap inverse
+stiffening to its bounds as a separate static-support comparison. Its shoulder release median of 1.4 mm is worth
+preserving. Extra load-time stiffening and eight substeps for every guide would obscure the cost and effect of
+the two dynamic changes. Report ranges across runs and mirrored drapes for the quarter-turn test, which is sensitive
+to rounding.
+
+## Lingering fixes (S4c)
+
+Measured 2026-11-29 (step S4c of the simulation rework, on the `rod` solver): the two causes the follow-up investigation
+found, each fixed as an option, the trace and replay made trustworthy for it, and the gate S4 configuration measured with
+and without them at 8 and at 4 substeps. Nothing default changed. Raw results and the tools are in the S4c scratch folder
+(`hairS4c`, durable copy `hair_tools\hairS4c`).
+
+### What changed and why this form
+
+- **The trace carries its guide** (`HAIR_SIM_TRACE_META`, `HAIR_SIM_TRACE_HEADER_ROWS` 226, `HAIR_SIM_TRACE_POINT_ROWS` 12 in
+  [`HairRuntimeGPUTypes.h`](../Plugins/Hair/include/Hair/HairRuntimeGPUTypes.h)). As a trace starts, the simulate pass
+  writes 224 meta rows after the header: the material and settings the guide ran with (bend compliance, `GJ / EI`, force
+  scale, entity scale, margin, `mu_s`, `mu_k`, drag, pull, test flags, gravity, the substep), the root's orientation, the
+  colliders in the world, and per point its groom-space rest point, its `HairGuideRodRest` row (bend, tension, twist,
+  stiffness) and its rigid position. Header word 7 holds the header's row count (0 in older traces, which keep their 2
+  header rows and 8 rows a point). A point's new rows are its positions after each of the three stretch passes (with its
+  normal reaction so far) and its contact row (the last solve's reaction, held / slid / admitted, the substep's solves and
+  admissions). `hair.trace {mode: "strain"}` takes the first guide whose largest segment strain ends a frame above `speed`
+  (a strain), and `hair_stress.cs`'s `HAIR_STRESS_TRACE_STRAIN` arms it as each case's motion starts.
+- **The replay** (`HAIR_ROD_REPLAY` in [`HairRodPhysicsTests.cpp`](../Plugins/Hair/tests/HairRodPhysicsTests.cpp)) takes a
+  meta trace as it is, in world coordinates, and needs no groom. An older trace is rebuilt from its groom as before, and
+  now also from Cem Yuksel's files (`HAIR_ROD_REPLAY_GROOM` `wstraight`, `wcurly`, `HAIR_ROD_REPLAY_HAIR_DIR`: the
+  production reader and builder with `hair_stress.cs`'s fit, colliders, 4.5 cm neck and body 5 cm lower); its root's yaw is
+  fitted to both kinematic points and the head's translation taken from point 0 (the stock replay put the head at
+  (0, 1.6, 0), 515 mm from where the combed drop left it), and the body follows the head's translation. Either way the
+  substep is the trace's own (row 0's `w`; the stock replay assumed 1/240 s), the last-second measures cover `round(1/h)`
+  substeps (the stock replay's 240 were half a second at 8 substeps), and `HAIR_ROD_REPLAY_VARIANTS` picks the variants
+  (22 to 24 switch this step's options). Against the GPU after 64 substeps: 1.3e-5 m on a meta trace (`wstraight` nape),
+  2.2e-5 m on the `tr8` gust, 1.6 to 1.8e-4 m on the `tr8` combed traces (exact `b_t` 1, `GJ / EI` 0.0752), 4e-6 m on the
+  rebuilt `wstraight` look; both kinematic points within 1.2e-7 m of the reconstructed root.
+- **Contact admission** (`hair.sim {rod_admit}`, `BR_HAIR_ROD_ADMIT`, `HAIR_SIM_TEST_ADMIT`; off by default). In the solve's
+  back sweep, a point that started the solve off every collider's contact band (and has no contact let go of, and is not
+  held) and that the solve's move takes more than the band into a collider has that collider admitted: the solve is taken
+  again (within the existing budget of 3) with the collider's normal `n` as a contact of the point and its gap `g` kept,
+  `n . dx = -g` (the linearized `g + n . dx >= 0`, active): the point goes to the surface and no further, and it is let go
+  of like any contact when the solve would pull on it (the release test and the normal reaction are measured on the
+  solve's move less the prescribed one). The prescribed move `p` (`HairRodAdmittedMove`; with two admitted normals, the
+  smallest move meeting both) enters the banded system's right side as `-J p` and the point's move as `W J^T lambda + p`, so
+  the band keeps its width. A point's admitted colliders (at most two, after the ones it lies on) are kept for the substep
+  in the `w` of its `HAIR_ROD_SCRATCH_HELD` row, which only a held point used before; that row is now written every
+  substep. The diagnostic of the investigation brought the point to the surface and solved again; this keeps the
+  predictor and puts the gap in the row, so a released admission leaves the point where its prediction was.
+  Metrics `contact_admissions` and `solve_penetration` (the deepest a point ends a substep's last solve inside a collider,
+  measured in the first projection after it, with or without admission).
+- **Fold-aware bend** (`hair.sim {rod_fold}`, `BR_HAIR_ROD_FOLD`, `HAIR_SIM_TEST_FOLD`; off by default). The bend rows
+  measured the segment `s` across its goal, `|s| sin(theta)`: their energy has equal minima at the goal and at a segment
+  turned right back, which is where every lingering `tr8` guide sat. `HairMakeBendRowFold`
+  ([`HairBendRowShared.h`](../Plugins/Hair/include/Hair/HairBendRowShared.h)) measures the turn itself,
+  `r = l theta q^` (`q` the segment across the goal, `theta = atan2(|q|, o^ . s)`, `l` the rest length), as two rows across
+  the goal, `rho b_k . (s - o^ f)` with `rho = l theta / |q|`. Its energy `l^2 theta^2 / (2 alpha)` is a circular arc's,
+  `EI theta^2 / (2 l)`, at any turn: the same as before for small turns (the walk's rows at the groomed shape are
+  identical, so the sag-free rest state and the inverse are unchanged), the largest at a reversal, and pushing a reversed
+  segment forward with the full force `l^2 theta / alpha` (the old rows push with none). With `o^ f` in the value and the
+  pair `b_k` held, the rows' derivative through the goal is the energy's exact gradient (the pair's own turn cancels
+  between the two rows), so these rows are exact whatever `rod_exact_bend` says. Candidates considered: `1 - cos(theta)`
+  (the investigation's trial) charges a reversal but its two rows degenerate there (their radial derivative goes to zero
+  with the gradient while the azimuthal one diverges, and a Gauss-Newton step at 170 degrees is `-2 tan(theta / 2)`, 23
+  rad); Bergou's `2 tan(theta / 2)` charges it without bound and is a conformal chart, but is 1.6 times the arc's energy at
+  90 degrees and 8 times at 150, and would release thousands of J/kg unfolding the traced guides; a step-length limit is
+  not an energy and would not make the rows, frames and inverse agree. The arc is the physical one and its Gauss-Newton
+  step in the turn is exact (`r` is linear in `theta`); its only cost is that the azimuthal rows near a reversal are stiff
+  in the Gauss-Newton matrix (`theta / sin theta`), which resists going round the reversal but not out of it. The frames'
+  solve takes the same energy's slope and curvature (`HairRodBendTwistLoadFold`).
+  The twist row's guard becomes small and consistent (`HAIR_ROD_FOLD_GUARD_SMALL` 0.005 and `HairRodFoldWeight` in
+  [`HairRodShared.h`](../Plugins/Hair/include/Hair/HairRodShared.h)): a weight `w = min(1, (1 + cos phi) / 0.005)` on the
+  joint's twist energy, so the row and its value are `sqrt(w)` times the unguarded ones and the frames' solve sees
+  `w / alpha_t`; `sqrt(w) kb` stays bounded (by `2 sqrt(2 / 0.005)`) as a joint folds, and the frames no longer see the
+  full twist where the rows see a twentieth of it. The derivative of `w` itself is left out of the rows (it is zero below
+  174 degrees). Every joint gets this, not only the first movable one.
+- **Bit-identical defaults.** Without the options the CPU and the shader do the same arithmetic as before (the frames'
+  update keeps dividing by the twist compliance where the fold-aware form multiplies by the weighted coupling: the S3 drape
+  checks are sensitive enough to the rounding to fail otherwise). `HAIR_ROD_TEST_ADMIT=1` and `HAIR_ROD_TEST_FOLD=1` turn
+  the options on for every CPU rod test (`g_defaultAdmit`, `g_defaultFold` in
+  [`HairRodCpu.h`](../Plugins/Hair/include/Hair/HairRodCpu.h)); `HAIR_ROD_TEST_PULL` puts the pull on the drape tests.
+
+### The pull-off gate's criteria (user decision, 2026-11-29)
+
+The checks on distance from the groom (the walk and shrug keeping 75% of the shoulder points within 1 cm of where they
+lay, a perturbation's style change) were set when the shape pull was on. With the pull off, hair that moves and comes to
+rest somewhere new after a motion is the intended behaviour, not a failure. From now on pull-off runs are judged on:
+
+- **Settling:** the fastest guide point under 50 mm/s in the rest window after each case.
+- **No energy gain** on fixed, undriven guides (`HairRodRestTests.cpp`'s energy fixture: kinetic plus gravitational plus
+  elastic never above its start).
+- **A supported final state:** every guide that moved (a point's offset from the rigid pose changed by more than 5 mm,
+  the head's turn taken out) classified by its end state (`hair_stress.cs`'s `end_states`): resting on a surface (a free
+  point within 1 mm of a collider's surface plus the margin), hanging below its support (no point higher than its root
+  plus 5 mm), floating (held up by its own stiffness alone), or penetrating (a free point more than 1 mm inside), with the
+  counts reported.
+- **Slip consistent with friction:** the slope's onset at `atan(mu_s)` (`HairRodContactTests.cpp`) and the GPU's walk slip
+  against the fine-resolution CPU drape reference.
+- **Release drift after load.**
+- **Sharp turns take drapes off** when hard enough.
+
+Walk retention and perturbation displacement are reported as measurements with their end-state classes, not as pass or
+fail; `hair_stress.cs`'s walk and shrug drape checks are log lines when the pull is off (`BR_HAIR_ROD_SHAPE_COMPLIANCE`
+0), and checks still with the pull on.
+
+### On the CPU: the traces, contact admission and folds
+
+CPU replays of the GPU traces (`rp.ps1` in the step's tools), fastest point over the last of 4 s, the run's settings
+(the `tr8` traces: pull off, `rod_stick`, `b_t` 1, 8 substeps, exact bend rows; the S4a combed turn and the nape: 4
+substeps, Gauss-Newton rows; the S3 hard shake: the default pull, no stick, 4 substeps), offsets 0, 300 and 900 where
+given as a range; the last columns are the most reversed segment's cosine to its goal over the last second:
+
+| trace | as built, mm/s | contact admission | fold-aware bend | both | goal cosine as built / fold-aware |
+|---|---:|---:|---:|---:|---|
+| `shoulder` `turn` (`tr8`, guide 2087) | 653.9 | 653.9 | 8.8 | 9.2 | -0.970 / +0.871 |
+| `combed` `drop` (`tr8`, head 515 mm down) | 246.6 | 246.6 | 3.0 | 3.0 | -0.973 / +0.963 |
+| `combed` `turn` (`tr8`) | 120.4 | 120.4 | 3.7 | 3.7 | -0.943 / +0.954 |
+| `wstraight` `wind_gust` (`tr8`, a free guide) | 663.9 | 663.9 | 11.8 | 11.8 | -0.989 / +0.999 |
+| `combed` `turn`, 4 substeps (S4a `base`) | 294.9 | 294.9 | 0.1 to 1.4 | 0.1 | -0.994 / +0.968 |
+| `wstraight` `look`, 4 substeps (nape, guide 612) | 68.2 | **0.1** (1 admission in 4 s) | 68.1 | 0.1 | +0.997 / +0.997 |
+| S3 straight `shake_hard`, the default pull (r13) | 574.3 to 580.9 | the same | **2.3 to 2.4** | 2.3 to 2.4 | -0.998 / +0.983 |
+| S4c `default` straight `shake_hard` (the 1 of 30 below, r14) | 797.1 | 797.1 | 2.2 | 2.2 | -0.998 / +0.976 |
+| S4c `B4a` `wstraight` `wind_gust` (what admission left, below) | 220.6 | | 12.1 | | -0.997 / +1.000 |
+
+The two causes are separate, as the investigation found: every folded trace comes forward with the fold-aware bend and
+is untouched by admission, and the nape cycle stops with admission alone and is untouched by the bend. Folded guides with
+the old rows sit at the energy's second minimum; with the arc energy they turn forward in under a second and settle at
+mm/s. On the nape, one admission (the solve that crossed the neck taken again with it) ends a 68 mm/s two-substep cycle.
+Admission also takes out what the solve pushes into colliders when nothing else changes: the fold-aware shoulder replay's
+solve penetration 693 to 42 um, the combed ones 0.5 to 1 mm to 0.
+
+`HairRodLingerTests.cpp` (`HAIR_ROD_S4C_ONLY=1`):
+
+| test | without | with |
+|---|---|---|
+| admission: a strand whose bend pulls it onto a sphere 0.2 mm under it, 1 s, no gravity: solve penetration, admissions, solves a substep | 627.5 um | 0.0 um, 13, 1.054 |
+| the same sphere moving along the strand at 5 cm/s | 2,284 um | 4.5 um, 161, 1.667 |
+| a crease of two capsules under the strand | 566 um | 0.0 um, 16, 1.067 |
+| a capsule along the whole strand, solve budget 1 / 2 / 3 | 1,349 um each | 1,349 (identical: no next solve) / 14 / 0.0 um |
+| after the projections, every case | 0 | 0 |
+| fold escape: a 9-point guide (3 cm segments) folded at its first free joint by 120 / 150 / 165 / 170 / 175 degrees, no gravity, cosine to the goal after 2 s | -1.000 every one (the old energy takes it into the reversal) | +1.000 every one |
+| fold entry: 24 radial straight guides in `wind_gust` on the CPU (12 m/s +-60%, 4 s, then 3 s still), 9 points, pull off: most folded joint, guides ending with a reversed segment, largest strain | 156 deg, 8 of 24, 0.03% | 89 deg, 0, 0.02% |
+| the same, 33 points, pull off | 133 deg, 1 of 24, 0.45% | 35 deg, 0, 0.35% |
+| the same with the default pull, 9 / 33 points | 78 / 34 deg, 0, 0.01 / 0.28% | 68 / 21 deg, 0, 0.01 / 0.25% |
+
+The finite-difference checks (`FoldDerivativeChecks` in `HairRodPhysicsTests.cpp`, double reference): the fold-aware bend
+rows are the exact derivative of their values at every joint from 0.5 to 178 degrees, frames adapted or 6 degrees off
+(1e-7 to 1.4e-6 of the largest entry); the twist row with the small guard is exact where it does not bind (under 170
+degrees, adapted frames: 2e-7 to 8e-7) and off by 2% at 178 degrees (the weight's own derivative, left out); the frames'
+load is the arc energy's slope to 1e-7 and its exact curvature its second derivative where above the floor. The
+whole-strand energy gradient: 7.1e-6 of its largest component (Gauss-Newton rows 1.3e-4, exact rows 7.1e-6). The energy
+fixture (`HairRodRestTests.cpp`, free guides pulled 50 degrees out, no drag, no contact, no pull): the fold-aware rows never
+rise above their start (0.0000 of the released energy on every guide set, where the Gauss-Newton rows rise to 3.56 times
+it on the 9-point radial guides) and lose 99.4 to 100% of it by the end, as the exact rows do.
+
+**The strong-wind case that motivated the guard** (B3: strands whose first segments the wind folded back over their root
+tore without it) does not tear with the small, consistent guard: the CPU gusts above (strain at most 0.45%) and the GPU's
+`wind_gust` and `wind_steady` on the radial straight and wavy grooms (below: strain at most 2.3%).
+
+The existing CPU tests with the options on (`HAIR_ROD_TEST_ADMIT`, `HAIR_ROD_TEST_FOLD`): the physics suite, the rest-state
+inverse and stability tests and the S1 release, slope (slip begins at 21.8 / 21.3 degrees, as without) and crease tests
+pass. Two kinds of check do not:
+- **The directional quarter-turn release of the drape hung over the shoulder** (S3: a sharp 90 degree turn takes it off one
+  way and not the other). Mirrored drapes give exactly mirrored results in every configuration; what changes is where the
+  release happens. Hung in front (the behind drape is the mirror), sharp turns of +60 / -60 / +90 / -90 degrees in 0.15 s:
+  without the options stays / stays / dislodged / stays; with admission dislodged / stays / stays / stays; with the
+  fold-aware bend dislodged / stays / stays / stays; with both it stays through all four. With the pull on (0.005) it stays
+  through all of them in every configuration. A point the turn drives into the shoulder is a contact of the solve, held
+  by friction, instead of being pushed out by the projection after it: the drape is held harder. The rest, the walk, the
+  head turn and the shrugs keep it in every configuration (walk 9 of 9 / 10 of 10 points kept, also with 3 cm segments).
+- With the fold-aware bend, the moving-capsule test's comparison with the frictionless run (`below`: it compares kinetic
+  plus gravitational energy of two different trajectories and leaves the elastic energy out; a soft strand sliding over
+  the capsule bends more than 90 degrees, where the two bend energies differ most). Its other checks (energy never rising,
+  relative positions the same at rest and moving) pass.
+
+### On the GPU: each change on its own, then the gate
+
+One demo at a time, `m4.ps1` in the step's tools; lingering is the fastest point above 50 mm/s in the rest window.
+
+| experiment | without | with |
+|---|---|---|
+| contact admission alone, `wstraight` with the body, the pull off, `rod_stick`, `b_t` 1, **4 substeps**, 12 cases | 11 of 12 lingering (the 68 mm/s nape cycle in every case but `puff`); solve penetration up to 3.4 mm | **1 of 12** (`wind_gust`: a folded free guide, 220.6 mm/s, which the fold-aware bend takes to 12.1 mm/s in its CPU replay); the other cases 3 to 17 mm/s; 1.1 mm; 92,000 admissions a case (0.7% of guide substeps) |
+| fold-aware bend, the **default pull**, straight `shake_hard`, 30 runs | 1 of 30 (754 mm/s; its replay 797 mm/s, 2.2 with the fold-aware bend); strain up to 8.7% | **0 of 30**; strain up to 4.3% |
+| the gate configuration (`B8xIb`), `shoulder` `turn`, 3 runs: as it is / fold-aware / admission / both | 3 of 3 (732 mm/s) | fold-aware 0 of 3 (31 mm/s), admission 3 of 3 (663), both 0 of 3 (33); release drift median 1.36 to 0.50 mm with the fold-aware bend |
+| strong wind on the radial grooms, one run: the default and the pull off (`rod_stick`, `b_t` 1, 4 substeps), `wind_steady` and `wind_gust` | default straight / wavy gust strain 0.83 / 1.83%; pull off straight gust lingering at 1,568 mm/s, wavy gust strain 7.5% | fold-aware: 0.78 / 1.82%; pull off 5.6 mm/s, wavy 2.3%; **no tearing** anywhere |
+| the default suite (radial grooms, B1's six cases), 3 runs: the defaults / both options | straight 1 of 18 lingering (`shake_hard`, 696 mm/s); strain max curly 3.6%, wavy 5.4% | 0 of 18 on every groom; strain max curly 1.7%, wavy 3.0% |
+
+**The gate configuration** (`xIb`: the pull off, `rod_stick`, `b_t` 1, exact bend rows, the inverse stiffened to its bounds),
+the acceptance grooms with the body, 12 cases and the drape cases; `B8xIb` is S4b's three runs (the code path without the
+options is the same arithmetic), `af` both of this step's options; motion against a fresh `current` run of the same cases
+(`gate_table.md` in the step's tools has every column):
+
+| configuration | `combed`: lingering; rest speed max | `shoulder` | `wstraight` | release drift median mm (combed / shoulder / wstraight) | motion % of `current` (mean) | strain max % |
+|---|---|---|---|---|---|---|
+| 8 substeps, S4b (`B8xIb`, 3 runs) | 8 of 36; 2,367 mm/s | 18 of 36; 1,569 | 7 of 36; 1,091 | 0.14 / 1.36 / 0.01 | 156 / 214 / 148 | 1.7 / 1.2 / 1.6 |
+| **8 substeps, both options** (`B8xIbaf`, 3 runs) | **1 of 36** (`turn`); 70 | **1 of 36** (`bob`); 82 | **0 of 36**; 7 | 0.05 / 0.50 / 0.00 | 160 / 269 / 147 | 0.5 / 1.1 / 2.1 |
+| 4 substeps (`B4xIb`, 2 runs) | 19 of 24; 786 | 10 of 24; 805 | 20 of 24; 722 | 0.13 / 1.35 / 0.01 | 143 / 239 / 146 | 3.7 / 1.3 / 4.9 |
+| 4 substeps, both options (`B4xIbaf`, 3 runs) | 31 of 36; **59** | 6 of 36; 124 | **0 of 36**; 14 | 0.06 / 0.50 / 0.00 | 151 / 213 / 138 | 1.5 / 1.1 / 2.7 |
+| `current` (1 run) | 0 of 12; 1.1 | 0 of 12; 2.6 | 0 of 12; 1.2 | 2.30 / 3.41 / 3.34 | 100 | 21 / 8.5 / 18 |
+
+- **At 8 substeps the options take the gate's lingering from 33 of 108 case runs to 2.** The two left settle in their CPU
+  replays within the 4 s (11.5 and 1.7 mm/s): the `combed` `turn` guide takes the solve budget of 3 every substep, eight
+  points on the scalp holding and sliding in turn (960 slides in a quarter second); without static friction in the solve
+  it is at 1.5 mm/s.
+- **At 4 substeps `wstraight` and `shoulder` are settled or nearly (0 and 6 of 36) but `combed` is not (31 of 36), at 50 to 59
+  mm/s** where it was 786 without the options. Its traces show free points kicked at the substeps where the solve was taken
+  again (a held point elsewhere on the guide sliding or let go of: `hops.py` in the tools), every second or two, and the
+  tips swinging; their CPU replays settle to 0.2 mm/s without static friction in the solve and to 1.0 to 1.2 mm/s at 8
+  substeps. So **8 substeps are still needed with `rod_stick`** on the combed groom, for the stick's hold and slide, not for
+  the folds or the nape any more; 4 substeps without `rod_stick` are measured below.
+- Release drift is better with the fold-aware bend (the shoulder groom's median 1.36 to 0.50 mm): the old rows let some
+  guides settle reversed at their first joint even after release.
+- Motion stays above `current`'s; strain stays at 0.5 to 2.7% where `current` reaches 8.5 to 21%.
+- Measured, not judged (the criteria above): the walk keeps 52 to 66% of the points on the shoulders within 1 cm of where
+  they lay (S4b 63 to 67%), the shrug 63 to 77%, the sharp turn 39 to 60% (the drapes come off); `shoulder`'s `puff` moves a
+  guide by 283 mm (S4b 280).
+
+**By the pull-off criteria** (one run each of the gate's 12 cases, `_es`; end states of the guides that moved more than 5
+mm: resting on a surface / hanging below the root / floating / penetrating):
+
+| configuration | settled (case runs; combed / shoulder / wstraight) | end states of moved guides, combed | shoulder | wstraight |
+|---|---|---|---|---|
+| 8 substeps (`B8xIb`) | 10 / 9 / 10 of 12 | 2,445: 2,145 / 233 / 67 / 0 | 10,450: 8,962 / 1,403 / 85 / 0 | 590: 99 / 325 / 166 / 0 |
+| 8 substeps, both options (`B8xIbaf`) | 11 / 12 / 12 of 12 (`combed` `sharp_right` at 180 mm/s) | 1,883: 1,798 / 85 / 0 / 0 | 9,524: 9,034 / 467 / 23 / 0 | 0 moved |
+| 4 substeps, both options (`B4xIbaf`, run 3) | (31 of 36 combed above 50 mm/s) | 1,891: 1,801 / 90 / 0 / 0 | 9,296: 8,841 / 428 / 27 / 0 | 0 moved |
+| `current` | 12 / 12 / 12 of 12 | 229: 196 / 33 / 0 / 0 | 3,840: 3,041 / 756 / 43 / 0 | 0 moved |
+
+No moved guide ends penetrating in any configuration; with the options fewer end floating.
+Energy: the fixture above (no rise on any guide set). Slip: the slope onset at 21.8 degrees without the options and with admission, 21.3 with the
+fold-aware bend (the tested step is 0.5 degree; atan(mu_s) is 21.8). Release drift: medians 0.05 / 0.50 / 0.00 mm with both options. Sharp turns take 40 to 60% of the
+shoulder drapes off.
+
+**Static friction in the solve at 4 substeps.** `rod_stick` off (step S1's friction after the solve only) with both options,
+the gate's 12 cases: one run each: at 4 substeps (`B4xIbafN`) `combed` 1, `shoulder`
+3 (`bob`, `shake_hard`, `turn`, up to 796 mm/s: the shoulder drape that step S1's friction never settles, S3) and `wstraight` 0
+of 12 lingering, against 31 / 6 / 0 of 36 with `rod_stick`; at 8 substeps (`B8xIbafN`) 2 / 1 / 0 of 12. Static friction in
+the solve is what keeps the combed groom moving at 4 substeps, and what the shoulder groom needs to settle at all.
+
+### Walking: why the GPU's drapes move and the CPU's do not
+
+The CPU drapes keep every point on the shoulder through the walk (1 cm and 3 cm segments, with and without the options);
+the GPU keeps 52 to 66%. A traced guide of each body groom on the shoulders through the walk (`HAIR_STRESS_TRACE_SHOULDER=walk`,
+`walk_trace.py`): the `shoulder` groom's guide 136 (17 points; points 12 to 14 on the shoulder) and the `combed` groom's 298
+(points 15 and 16). Its points on the shoulder end a substep off the contact band (10 um) in 28 to 88% of the substeps,
+by 70 to 460 um (median; p90 0.9 to 4.5 mm), and a point held at a substep's start slides in 55 to 71% of the substeps it
+is held; the stretch passes lift a held point by at most 0.11 mm and by more than 10 um in only 1 to 3% of the substeps.
+So it is not the `g h` hops of held points, nor a contact error (no penetration, the same with admission). The cause
+it points to: the body's colliders go from one frame's pose to the next on a straight line, so their velocity changes in
+steps at every 1/60 s frame (the walk's 2 cm bob at 2 Hz, 3.2 m/s^2, is a step of 0.05 m/s a frame); after a step down the
+hair resting on the shoulder needs 2 to 3 substeps of gravity to catch up, about 0.1 mm off it, and without contact it
+has no friction for those substeps and slides. The CPU drape hangs most of its length below the shoulder and wraps over
+it with 9 to 10 points on it, which pulls it onto the surface harder than the GPU guides' two or three. Nothing was
+changed for it (the criteria accept hair that slides); a collider path that is smooth across frames (the frame's
+velocity at its ends) would be the thing to try if the slide is not wanted.
+
+### Curly hair: what the strain spikes are
+
+`wcurly` (65-point guides, segments of 0.3 to 3.8 mm, rest joints of about 110 degrees), one run of `shake_hard`, `puff`,
+`turn`, `wind_gust` with the strain trace (`HAIR_STRESS_TRACE_STRAIN=1.0`, `strain_trace.py`): every case lingers with or
+without the options; strain up to 1,099% without, **6,995% with** (rest speed 61 m/s). The traces show two different things:
+
+- **The stretch passes do not converge on a folded curl** (without the options: `shake_hard`, guide 3629, a free guide at
+  5 m/s): the most strained edge is +68% after the integration, +79% after the solve, and +294%, +74%, +309% after the three
+  exact stretch passes. On a zigzag of nearly antiparallel 3 mm segments the stretch solve's tridiagonal system is close to
+  singular (`2 - 2 cos(pi / (n + 1))` for a fully folded chain) and its linearized step overshoots.
+- **A root inside the head collider** (`turn`, guide 1674): kinematic point 1 sits 7.6 mm inside the head's surface plus the
+  margin (the fitted collider is the 10th percentile of the roots' distances less 2 mm, so a tenth of the roots are
+  inside it), and every substep's last projection puts point 2 back on the surface, 3.2 mm segments stretched by 160 to
+  200%; the guide never settles (3 solves every substep).
+- **The fold-aware bend makes the curls unstable at 8 substeps.** On the CPU (the traced guide 3279 released from rest and
+  shaken as `shake_hard` shakes, `HAIR_ROD_REPLAY_FROM_REST`, `HAIR_ROD_REPLAY_SHAKE`): the old rows 0.0% strain, the
+  fold-aware rows 2,027 to 3,620% (with or without admission, static friction or exact rows); the twist row's small guard
+  alone 0.0% (`HAIR_ROD_REPLAY_FOLD_PARTS`); at 16 and 32 substeps the fold-aware rows give 0.0%. So it is a step-size
+  limit: the arc energy is stiffer than the old one at large turns (2.5 times at 90 degrees) on segments whose bend
+  compliance is `(l / 1 cm)^4` small. Holding the rows' azimuthal part near a reversal did not help (tried and removed).
+- Release drift p95 170 mm either way: the support problem the investigation named, not touched here.
+
+None of these was fixed in this step. Proposals: a fitted head collider inside every root (the 1st percentile, or the
+roots projected onto it at load); a step limit or a few Gauss-Seidel sweeps in the exact stretch solve where adjacent
+segments are nearly antiparallel; and the fold-aware bend only where the substep is short enough for the segment (or
+16 substeps for curls).
+
+### Cost
+
+`Hair::Simulate`, statistical profiler, every guide of the radial grooms simulated (`stress_cost.py`, the display kept awake; a first
+pair of the defaults' and the options' runs without the keep-awake gave the same numbers within 0.4 ms), ms, rest / shaking / gusts:
+
+| configuration | straight | wavy | curly |
+|---|---|---|---|
+| the defaults | 1.15 / 2.80 / 1.73 | 3.43 / 7.35 / 5.26 | 8.33 / 12.04 / 12.22 |
+| the defaults with both options | 1.18 / 3.04 / 1.88 | 3.54 / 8.59 / 5.70 | 8.69 / 11.88 / 13.19 |
+| 8 substeps, the gate (`B8xIb`) | 2.37 / 3.53 / 4.38 | 9.33 / 8.27 / 11.87 | 24.6 / 19.5 / 26.6 |
+| 8 substeps, both options (`B8xIbaf`) | 2.48 / 3.61 / 4.25 | 9.32 / 10.07 / 13.00 | 26.6 / 21.5 / 29.4 |
+| 4 substeps, both options (`B4xIbaf`) | 1.28 / 2.84 / 2.12 | 4.75 / 7.79 / 6.63 | 13.5 / 30.8 / 15.3 |
+
+Both options together add 2 to 4% at rest and 0 to 11% in motion at a fixed substep (the admissions' extra solves: 0.7% of guide substeps on
+`wstraight`, and the fold-aware rows' three turn gradients a point). Halving the substeps halves the cost where it settles
+(straight, wavy); the radial curly groom at 4 substeps with the pull off shakes at 30.8 ms, more substeps taken adaptively.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes (ctest `-R HairCore`), with `HairRodLingerTests.cpp` (`HAIR_ROD_S4C_ONLY=1`), the fold-aware rows in
+  `FoldDerivativeChecks` and the whole-strand gradient check, and the fold-aware rows in the energy fixture. With
+  `HAIR_ROD_TEST_ADMIT=1` / `HAIR_ROD_TEST_FOLD=1` the existing tests pass but for the quarter-turn checks and, with the
+  fold-aware bend, the moving-capsule comparison (above).
+- The regression with the defaults passes every hair scenario (`regress_s4c.out`: `hair_single` 23 checks, both
+  `hair_lod_sweep` runs 462, `hair_sim` 67, `hair_sim_lod` 101, `hair_crowd` 500 and 495, `hair_stress` 41). With both
+  options (`BR_HAIR_ROD_ADMIT=1`, `BR_HAIR_ROD_FOLD=1`, `regress_s4caf.out`) every scenario passes but one `hair_sim_lod`
+  run ("dollying away, the level never rises", R2's known 1-in-10 failure); rerun three more times with the options it failed once more and passed twice (2 of 4 with the
+  options; with the defaults 3 of 3 passed in this step, and S4b's one failure had the same signature, `sFrac` 1.639,
+  coverage 0.1947). That check may be more likely to fail with the options; it is the evaluated-guide level logic, which
+  neither option touches, so the cause is not known.
+- `hair_stress.cs`: `end_states` per case, `HAIR_STRESS_TRACE_STRAIN`, `HAIR_STRESS_TRACE_SHOULDER`, the walk and shrug drape
+  checks as log lines with the pull off; `contact_admissions`, `contact_resolves`, `solve_penetration_max` per case.
+- Not done: the debug-layer drive (no pass or binding changed; the trace buffer's layout and a scratch row's use did).
+
+### What is still open, and proposals
+
+1. **Defaults unchanged.** Proposed, with the evidence above: **`rod_fold` on with the default pull** (straight
+   `shake_hard` 1 in 30 lingering to 0 in 30, the default suite 1 in 18 to 0 in 18, strain lower everywhere, the regression
+   green, `Hair::Simulate` +2 to +4% at rest and within the spread shaking) except that **`wcurly` needs 16 substeps with it**; and **`rod_admit` on** (the nape cycle
+   gone at 4 substeps, solve penetration down by a factor of 3 to 30, cost within noise), with the quarter-turn drape test's
+   outcome moving (the drape is held harder) as its visible change.
+2. **The pull-off gate at 8 substeps now settles** (3 of 144 case runs above 50 mm/s against 33 of 108), its moved guides
+   rest or hang (0 penetrating, 23 of about 11,000 floating), release drift medians 0.05 / 0.50 / 0.00 mm. At 4 substeps the
+   combed groom does not settle with `rod_stick`: the stick's hold and slide churn (proposal: suggestion 3 of the
+   investigation, below).
+3. **Suggestion 3 was not built.** After admission and the fold-aware bend the gate's lingering at 8 substeps is gone,
+   and what is left is the stick's hold and slide at 4 substeps and the walk's slide. The walk's slide is the frame-wise
+   collider path (not a solver defect); the 4-substep churn is what putting the pull, stick, slide and stretch into one
+   consistent step would address (slides kick free points of the same guide, every solve taken again). Proposal: build it
+   when 4 substeps are wanted for the pull-off path, with the stick-off measurement above as its baseline.
+4. Curly hair (above): the stretch solve on folded curls, the roots inside the head collider, the fold-aware bend's step
+   limit, and support (release drift p95 170 mm).
+5. The drape's 90-degree release with both options: held through every sharp turn on the CPU (a point the turn drives
+   into the shoulder is a contact of the solve and friction holds it). On the GPU the sharp turn still takes 40 to 60% of
+   the shoulder drapes off.
+
+### S4c review and next experiments
+
+Admission is the stronger candidate for independent promotion. Its affine gap condition fits the banded solve, the
+nape ablation isolates its effect, and the one-, two- and three-solve tests expose its budget limit. Fold handling
+recovers both the direction and the settling speed of the folded guides. Keep the two options independently selectable.
+For the three main grooms the comparable eight-substep runs improved from 33/108 lingering to 2/108 (3/144 including
+the fourth run). Zero penetrating end states counts **moved guides at the end of the case**, with a 1 mm threshold.
+Intermediate solve penetration, kinematic pins, and interpolated render strands need their own measurements.
+
+#### Curly strain and prescribed root motion
+
+The archived turn on wcurly guide 1674 separates a collider-fit error from a motion error. In frame 3992, kinematic
+point 1 is 2.04 mm inside the expanded head at **both** ends of the frame. Its 3.17 mm edge to point 2 can reach
+the surface from that depth. Between those endpoints, 45° apart about the head centre, the shader linearly interpolates
+the point's world position. The midpoint of the chord is 7.97 mm inside. Nonpenetration then requires at least
+`7.97 / 3.17 − 1` ≈ **151% tensile strain**, even with an exact constraint solver. More substeps sample the same chord.
+My earlier rest-geometry check measured the endpoints and missed this transient.
+
+Interpolate the rigid head pose and transform both kinematic points from their local positions at each substep.
+Sample the same pose for the collider geometry, material-point displacement for friction and root-driven goals.
+Do this for head and body in their own frames, including skipped pose publications. Preserve elapsed simulation time
+and zero-time repeats. Verify that a pin's distance to a co-rotating sphere and the length between pins stay constant
+through 45° and 90° sweeps. Then measure the distribution of pinned-point depths at the fitted home pose. Fit the
+collider or a root-region collision allowance to that distribution and recheck support elsewhere on the scalp.
+
+I reproduced the stretch corrections independently using the recorded post-solve positions, rest lengths and the
+Jacobian of the length constraints. For guide 3629 at substep 170, the three reconstructed point sets agreed with
+the archived GPU sets within 0.4 µm. The chain's maximum absolute engineering strain was 515% before the passes,
+then 325%, 174%, 309%. Halving only the last correction gave 141%. The reported +294%, +74%, +309% track one edge
+and can tell a different story from the maximum over the guide.
+
+A temporary CPU replay kept the tridiagonal solve and tried step lengths 1, ½, ¼, … down to 1/256 whenever the
+pre-pass maximum absolute strain exceeded 0.1% and the proposed correction increased it. If none improved or
+matched the initial maximum, it discarded that pass. From the recorded guides' rest shapes, using the replay's
+40°, 3 Hz, 2.25-cycle shake and adaptive substep count, these are peak absolute strains **during the shake**:
+
+| Guide and minimum substeps per frame | Original, frame ends | Bounded correction, frame ends | Original, substep ends | Bounded correction, substep ends |
+|---|---:|---:|---:|---:|
+| 3279, fold and admission, 8 | 2,027% | 0.016% | 2,747% | 14.32% |
+| 3279, fold and admission, 12 | 0.013% | 0.013% | 0.040% | 3.93% |
+| 3629, original rows, 8 | 130.6% | 8.24% | 148.9% | 27.67% |
+
+The bounded run on 3279 at eight stayed at eight substeps. The original run reached 49 after the instability began.
+At four, even the bounded version reached 2,081% at substep ends. The twelve-substep control also shows that a
+locally improving correction can worsen the trajectory's peak. Use this backtracking as a CPU comparison. For a GPU
+prototype, keep the common full-step path and test a bounded retry or additional local substeps when a large strain
+residual stops decreasing. Compare against unmodified twelve- and sixteen-substep controls. For a per-guide minimum,
+start with local bend compliance including the inverse's stiffness factor, then calibrate against residuals and the
+actual error from the bend goal. A rest curl at 110° can have zero bend error. Profile the imported wcurly groom
+separately from the radial curly groom in the cost table.
+
+#### Walking and static friction
+
+I replayed the initial states of the two archived shoulder walk traces, on the same 5 s walk plus its 0.5 s fade
+and 1 s at rest. Head and body have the same translation in this case. One trial linearly interpolated the regular
+60 Hz samples, the other evaluated the scenario's exact sinusoid at every substep. With both options and eight
+substeps, the share of point-substeps in the 10 µm shoulder band went from 53.4% to 54.9% on shoulder guide 136
+and 48.6% to 49.4% on combed guide 298. Shoulder points 12–14 ended 11.0, 11.2 and 11.7 mm from their starts
+with linear interpolation, and 8.0, 12.7 and 16.6 mm away with the sinusoid. These are two guides under regular
+publication. The exact path changes slip in both directions. It does not establish smoother translation as the cure
+for the GPU walk. A recorded publication schedule, substep body poses and matching surface velocities would make a
+stronger A/B. Keep the user's pull-off criteria and report body-relative slip and support.
+
+For stick churn, a temporary CPU variant skipped repeat friction on points still held and applied only kinetic
+friction in cleanup on points originally held but released. The four-substep combed walk replay's last-second peak
+went from 31.5 to 29.6 mm/s (stick disabled: 0.2). Doubling the contact-solve budget from three to six alone gave
+31.5. On the eight-substep combed turn, the cleanup change gave 11.5 to 0.6 mm/s, still using three solves per
+substep. The four-substep case is the one to develop against. Retain each collider's normal and tangential impulse,
+carry its stick/slide decision through length correction, and release a tangential hold when its required impulse
+exceeds the Coulomb bound. Develop with the pull off so the drape itself supplies the support, then include the
+shape spring's diagonal stiffness and moving goal in the same solve. Test passive draping, slope onset and a mirrored
+angle–duration release sweep. The GPU groom and the CPU single drape have different wrap and load.
+[Daviet's GPU rod/contact solver and stick–slip validation](https://research.nvidia.com/labs/prl/publication/daviet23/)
+
+#### Defaults and S5
+
+The default `HairCoreTests` passed on rerun. The admission-only contact suite failed its directional quarter-turn
+checks. With both options the suite also failed the moving-capsule comparison and the hung drape's passive drift
+check (1.56 mm over the next 3 s at rest against the 1 mm tolerance). The front-hanging drape kept all ten points
+in the walking check yet reported a fastest point of 391 mm/s after the hold. Track both slip and settling independently.
+Use full energy and external work for the moving-capsule test. Repeat the simulation-LOD scenario and run the
+debug-layer trace drive before promotion. For fold, also add an exactly antiparallel joint and a prestressed equilibrium test.
+The twist weight's positional derivative is omitted when the guard is active. The arc bend rows multiply a floored
+ratio by the transverse component, so exactly collinear, reversed input can still return two zero residuals. And for
+a shift that makes the angle to the rest goal nonzero, the old and new angular forces differ even at the groomed
+pose. Measure the full static residual after the inverse. The improved release medians remain valid.
+
+Keep an eight-substep pull-off reference while developing the four-substep contact path. Start S5's grid on stable
+guides once single-guide strain and contact work are bounded. Compare grid off/on for inter-guide velocity dispersion,
+volume recovery, curl shape and frame cost. An isolated guide and a uniformly translating group are useful controls
+for artificial drag. The outstanding 170 mm wcurly p95 release drift is a separate support test, since velocity
+damping supplies no static force at rest.
+[McAdams et al., *Detail Preserving Continuum Simulation of Straight Hair*](https://mass.math.ucdavis.edu/~jteran/papers/MWSST09.pdf)
+
+The new comparisons above are temporary CPU experiments and analysis of existing GPU traces. No new whole-groom
+GPU timing or acceptance run was taken for these variants.
+
 ## Units and axes
 
 - **Units.** `GroomSource`, `ScalpMesh`, `BuiltGroom` and `.groom` files are in metres. Importers convert:
@@ -6617,5 +7594,5 @@ solver's rest state and CPU substep (the substep is in `HairRodCpu.h`, which the
 `HairRodPhysicsTests.cpp` the rod's derivative checks, the single-strand physics suite and the trace replay
 ([Physics reference (S0)](#physics-reference-s0); `HAIR_ROD_PHYSICS_ONLY=1` runs it alone), and
 `HairRodContactTests.cpp` its unilateral contact, friction and twist equilibrium ([Rod corrections (S1)](#rod-corrections-s1);
-`HAIR_ROD_CONTACT_ONLY=1`). Temporary files go to
+`HAIR_ROD_CONTACT_ONLY=1`), and `HairRodRestTests.cpp` the energy conservation of the elastic forces, the rest-state inverse and the stability check ([Rest-state inverse and pull-off gate (S4b)](#rest-state-inverse-and-pull-off-gate-s4b); `HAIR_ROD_REST_ONLY=1`). Temporary files go to
 the system temp directory.
