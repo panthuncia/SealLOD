@@ -20,6 +20,9 @@ public sealed class HairSim : Scenario
     // Settled: the guides' mean speed stays under this for SettledSteps simulation steps.
     const double SettleSpeed = 0.003;
     const ulong SettledSteps = 30;
+    // And its fastest guide point under this (step S4f, as hair_stress.cs's fastest-point settle): since step S4e the rod's
+    // rest state is an equilibrium, so the mean speed is under SettleSpeed from the first frame while a few guides still swing.
+    const double FastSettleSpeed = 0.05;
     // The most a segment may be off its rest length, as a share of it, at any time.
     const double StretchLimit = 0.02;
     // And while the entity moves, which it does in jumps (CheckPhase).
@@ -111,16 +114,20 @@ public sealed class HairSim : Scenario
     }
 
     // Runs until the hair has settled, and returns the last sample: until the frames read back end with a run under
-    // SettleSpeed that covers SettledSteps simulation steps. The settle time is from the first sample after `since` to
-    // the first frame of that run, in simulation steps. A frame takes one step with a fixed 1/60 s frame.
+    // SettleSpeed (mean) and FastSettleSpeed (fastest point) that covers SettledSteps simulation steps. The settle time is
+    // from the first sample after `since` to the first frame of that run, in simulation steps. A frame takes one step with
+    // a fixed 1/60 s frame. Samples before a reset in the window (a reset restarts the step count) are left out: they are
+    // the state the reset left, and a run through them would wait for the new step count to pass the old one.
     async Task<Sample> Settle(ScenarioContext ctx, string what, ulong since, double limitSeconds)
     {
         int limitFrames = (int)(limitSeconds * 60.0);
         for (int frame = 0; frame < limitFrames; ++frame) {
             await Step(ctx);
             var samples = Since(since);
+            int lastReset = samples.FindLastIndex(sample => sample.ResetGuides > 0);
+            if (lastReset > 0) samples = samples.Skip(lastReset).ToList();
             int run = 0;
-            for (int i = samples.Count - 1; i >= 0 && samples[i].SpeedMean < SettleSpeed; --i) ++run;
+            for (int i = samples.Count - 1; i >= 0 && samples[i].SpeedMean < SettleSpeed && samples[i].SpeedMax < FastSettleSpeed; --i) ++run;
             if (run < 4 || samples[^1].Steps < samples[samples.Count - run].Steps + SettledSteps - 1) continue;
             // The first frame of the settled run that the samples end with.
             var first = samples[samples.Count - run];
@@ -181,7 +188,10 @@ public sealed class HairSim : Scenario
         ctx.Log($"{what}: {shifted.Count} frames began with a root off its previous root frame (by up to {samples.Max(sample => sample.RootShift) * 1000:F2} mm): " +
             string.Join(", ", shifted.Take(12).Select(sample => $"{sample.Frame - since}: {sample.RootShift * 1000:F1} mm")));
         ctx.Check(distance >= 0.0, $"{what}: no simulated guide point is inside a collider (nearest {distance * 1000:F3} mm)");
-        ctx.Check(samples.All(sample => sample.GuideRoots > 0 && sample.StrandRoots > 0), $"{what}: guides and interpolated strands are drawn in every frame");
+        // Guides with their own geometry (the builder's default since step S5) draw their strands skinned to them like any
+        // other strand: they count as interpolated strands then (HAIR_SIM_FLAG_OWN_GUIDES), and no drawn strand is a guide.
+        ctx.Check(samples.All(sample => sample.StrandRoots > 0 && sample.GuideRoots + sample.StrandRoots > 0),
+            $"{what}: interpolated strands (and guides, unless they have their own geometry) are drawn in every frame");
         ctx.Check(guideRoot < RootTolerance && strandRoot < RootTolerance, $"{what}: evaluated roots are within {RootTolerance} m of their root frames");
         ctx.Check(samples.All(sample => !double.IsNaN(sample.SpeedMean) && !double.IsNaN(sample.Deviation) && sample.SpeedMax < 100.0),
             $"{what}: no guide point is lost (speeds stay finite)");
@@ -262,7 +272,11 @@ public sealed class HairSim : Scenario
         ctx.Check(firstFrames.Skip(1).All(sample => sample.ResetGuides == 0), "and is not reset again");
         var settled = await Settle(ctx, "at rest", start, limitSeconds: 12);
         CheckPhase(ctx, "at rest", start);
-        ctx.Check(settled.Deviation > 0.002, $"gravity moved the hair off its rigid pose ({settled.Deviation * 1000:F2} mm on average)");
+        // Under the rod solver (the default) the rest state is an equilibrium of the groomed shape (since step S4e the inverse
+        // stiffened to its bounds): gravity leaves the hair within 2 mm of it. Under `current`, gravity sags it.
+        bool rodSolver = (Environment.GetEnvironmentVariable("BR_HAIR_SOLVER") ?? "rod") == "rod";
+        if (rodSolver) ctx.Check(settled.Deviation < 0.002, $"the rest state holds the groomed shape under gravity ({settled.Deviation * 1000:F2} mm off its rigid pose on average)");
+        else ctx.Check(settled.Deviation > 0.002, $"gravity moved the hair off its rigid pose ({settled.Deviation * 1000:F2} mm on average)");
         bool fixedStep = Math.Abs(ctx.DeltaTime - 1.0 / 60.0) < 1e-5;
         if (fixedStep) {
             var atRest = Since(start);

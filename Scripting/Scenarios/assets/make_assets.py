@@ -1,12 +1,12 @@
-"""Writes the small models the example scenarios use: cube.glb, plane.glb, sphere.glb and skinned_bar.glb, beside
-this script.
+"""Writes the small models the example scenarios use: cube.glb, plane.glb, sphere.glb, skinned_bar.glb, and strand hair's
+test bust, bust.glb and bust_turn.glb (step S8a: see bust()), beside this script.
 
     python make_assets.py
 
 The outputs are committed (a few kilobytes), so a scenario run needs no generation step. Standard library only. Each
 model is one mesh at the origin, positions and normals only, with a plain base-colour material: metres, +Y up.
-skinned_bar.glb is the one skinned model: a 1 m bar with two joints, "base" and "tip", and a looping clip that swings
-the tip.
+skinned_bar.glb is a 1 m bar with two joints, "base" and "tip", and a looping clip that swings the tip. The busts are
+skinned (chest, neck, head); bust_turn.glb adds a looping clip that turns the head 60 degrees either way.
 """
 
 import json
@@ -97,6 +97,165 @@ def skinned_bar(radius=0.08, height=1.0, sides=12, rings=16):
     return (positions, normals, indices), skin
 
 
+def _ellipsoid_radius(d, up, down, side, front, back):
+    """The distance from the centre to an ellipsoid of a different semi-axis in each half-space, along unit vector d."""
+    ay = up if d[1] >= 0.0 else down
+    az = back if d[2] >= 0.0 else front
+    return 1.0 / math.sqrt((d[0] / side) ** 2 + (d[1] / ay) ** 2 + (d[2] / az) ** 2)
+
+
+# The bust's head, in the units of the stress scenarios' head (sphere.glb's, radius 0.5; the scenarios scale the entity by
+# 0.18, so 1 unit is 18 cm): 9.4 cm from the centre to the crown, 10.8 cm to the chin, 8.3 cm to each side, 9.4 cm to the
+# back and 9 cm to the brow (near the 0.5 sphere the procedural grooms grow on, and the 8.8 cm sphere the Yuksel models'
+# roots lie on, so that a groom fitted to the scalp moves less than a centimetre). The face looks down -z.
+BUST_HEAD = dict(up=0.52, down=0.60, side=0.46, front=0.50, back=0.52)
+
+
+def bust(segments=64):
+    """A head-and-shoulders test model for strand hair's mesh colliders (step S8a): one skinned mesh of three closed or
+    open parts, in the stress scenarios' head units (see BUST_HEAD), the head's centre at the origin.
+    - The body: one surface of stacked elliptical rings from the crown (a pole) through the head, a 5 cm neck and the
+      shoulders (36 cm across) to a torso cut 61 cm under the head's centre, where it is left open (an open mesh).
+    - Two ears: thin closed flaps (5 mm thick, 6 cm tall), about 3 mm off the head's sides and tilted out at the top
+      (a groove narrower than two collision margins behind each).
+    - A collar: a thin closed ring (1.1 cm tube) sunk into the neck 16 cm under the head's centre, standing about 7 mm out of it (a thin ridge).
+    Joints: chest (0, -1.6, 0), neck (0, -1.0, 0) and head (0, -0.35, 0); the head part follows the head, the neck blends
+    from the chest to the head, the shoulders, torso and collar follow the chest. Returns the mesh and its skin (no clip:
+    see bust_turn)."""
+    positions, normals, indices, joints, weights = [], [], [], [], []
+    h = BUST_HEAD
+
+    def head_weight(y):
+        return min(1.0, max(0.0, (y + 1.1) / 0.75))  # 0 at the neck's base, 1 from the jaw up
+
+    def add_vertex(p, n, wh):
+        positions.append(p)
+        length = math.sqrt(sum(c * c for c in n)) or 1.0
+        normals.append([c / length for c in n])
+        joints.append([0, 2, 0, 0])
+        weights.append([1.0 - wh, wh, 0.0, 0.0])
+
+    # Rings (y, half-width along x, half-depth toward the face (-z), half-depth toward the back (+z)), top to bottom.
+    rings = []
+    for k in range(1, 25):  # the head, by polar angle from the crown to 150 degrees
+        t = math.radians(150.0 * k / 24.0)
+        y = h["up"] * math.cos(t) if t <= math.pi / 2 else h["down"] * math.cos(t)
+        s = math.sin(t)
+        rings.append((y, h["side"] * s, h["front"] * s, h["back"] * s))
+    neck = 0.30  # 5.4 cm
+    y_jaw = rings[-1][0]
+    for k in range(1, 7):  # the jaw into the neck
+        f = k / 6.0
+        e = 0.5 - 0.5 * math.cos(math.pi * f)
+        y = y_jaw + (-0.95 - y_jaw) * f
+        rings.append((y, rings[23][1] + (neck - rings[23][1]) * e, rings[23][2] + (neck - rings[23][2]) * e,
+                      rings[23][3] + (neck - rings[23][3]) * e))
+    for k in range(1, 13):  # the neck's base into the shoulders: a rounded top, 36 cm across, 22 cm deep
+        f = k / 12.0
+        e = math.sin(0.5 * math.pi * f)
+        y = -0.95 - 0.55 * f
+        rings.append((y, neck + (1.0 - neck) * e, neck + (0.55 - neck) * e, neck + (0.60 - neck) * e))
+    for k in range(1, 9):  # the torso, slightly narrowing, cut open at -3.4
+        f = k / 8.0
+        rings.append((-1.5 - 1.9 * f, 1.0 - 0.1 * f, 0.55, 0.60))
+    top = len(positions)
+    add_vertex([0.0, h["up"], 0.0], [0.0, 1.0, 0.0], 1.0)
+    for y, sx, szf, szb in rings:
+        for segment in range(segments):
+            phi = 2.0 * math.pi * segment / segments
+            c, s = math.cos(phi), math.sin(phi)
+            sz = szb if s >= 0.0 else szf
+            add_vertex([sx * c, y, sz * s], [c / max(sx, 1e-3), 0.0, s / max(sz, 1e-3)], head_weight(y))
+    first = top + 1
+    for segment in range(segments):  # the crown's fan
+        indices += [top, first + (segment + 1) % segments, first + segment]
+    for ring in range(len(rings) - 1):
+        a0 = first + ring * segments
+        b0 = a0 + segments
+        for segment in range(segments):
+            a, a1 = a0 + segment, a0 + (segment + 1) % segments
+            b, b1 = b0 + segment, b0 + (segment + 1) % segments
+            indices += [a, a1, b, a1, b1, b]
+    # Smooth normals over the body from its triangles (the rings' are only a guide).
+    accum = [[0.0, 0.0, 0.0] for _ in range(len(positions) - top)]
+    for t in range(0, len(indices), 3):
+        i0, i1, i2 = indices[t:t + 3]
+        p0, p1, p2 = positions[i0], positions[i1], positions[i2]
+        u = [p1[i] - p0[i] for i in range(3)]
+        v = [p2[i] - p0[i] for i in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        for i in (i0, i1, i2):
+            for c in range(3):
+                accum[i - top][c] += n[c]
+    for i, n in enumerate(accum):
+        length = math.sqrt(sum(c * c for c in n)) or 1.0
+        normals[top + i] = [c / length for c in n]
+
+    def add_ellipsoid(center, radii, tilt_z, wh, stacks=12, slices=20):
+        base = len(positions)
+        ct, st = math.cos(tilt_z), math.sin(tilt_z)
+        for i in range(stacks + 1):
+            t = math.pi * i / stacks
+            for j in range(slices):
+                phi = 2.0 * math.pi * j / slices
+                s = 0.0 if i in (0, stacks) else math.sin(t)  # exact poles, so that a proxy welds them
+                local = [radii[0] * s * math.cos(phi), radii[1] * math.cos(t), radii[2] * s * math.sin(phi)]
+                ln = [local[0] / radii[0] ** 2, local[1] / radii[1] ** 2, local[2] / radii[2] ** 2]
+                p = [ct * local[0] - st * local[1] + center[0], st * local[0] + ct * local[1] + center[1], local[2] + center[2]]
+                n = [ct * ln[0] - st * ln[1], st * ln[0] + ct * ln[1], ln[2]]
+                add_vertex(p, n, wh)
+        for i in range(stacks):
+            for j in range(slices):
+                a, a1 = base + i * slices + j, base + i * slices + (j + 1) % slices
+                b, b1 = a + slices, a1 + slices
+                indices.extend([a, a1, b, a1, b1, b])
+        # (The pole rings are degenerate rings of one point repeated: zero-area triangles the field skips.)
+
+    for side in (-1.0, 1.0):  # the ears: a flap 0.03 thick (5.4 mm), 0.34 tall, 0.2 deep, its top tilted 15 degrees out
+        add_ellipsoid([side * 0.50, -0.05, 0.03], [0.015, 0.17, 0.10], side * math.radians(-15.0), 1.0)
+
+    # The collar: a torus about the vertical sunk into the neck just above its base (16 cm under the head's centre), tube radius 0.03 (5.4 mm), standing 0.04 (7 mm) out of
+    # it: a thin ridge. (A first collar stood 1.5 cm off the neck: the 1 cm passage it left between the two was narrower than
+    # two collision margins and two field cells, and hair hanging through it never came to rest.)
+    base = len(positions)
+    ring_y, major, minor, around, tube = -0.88, neck + 0.01, 0.03, 48, 10
+    for i in range(around):
+        phi = 2.0 * math.pi * i / around
+        c, s = math.cos(phi), math.sin(phi)
+        for j in range(tube):
+            psi = 2.0 * math.pi * j / tube
+            r = major + minor * math.cos(psi)
+            add_vertex([r * c, ring_y + minor * math.sin(psi), r * s], [math.cos(psi) * c, math.sin(psi), math.cos(psi) * s], 0.0)
+    for i in range(around):
+        for j in range(tube):
+            a = base + i * tube + j
+            a1 = base + i * tube + (j + 1) % tube
+            b = base + ((i + 1) % around) * tube + j
+            b1 = base + ((i + 1) % around) * tube + (j + 1) % tube
+            indices += [a, a1, b, a1, b1, b]
+
+    def translate(y):
+        return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -y, 0, 1]
+
+    # Weights name joints 0 (chest) and 2 (head); the neck joint (1) carries the head and is where a turn clip pivots.
+    skin = {
+        "joints": joints,
+        "weights": weights,
+        "nodes": [("chest", None, [0.0, -1.6, 0.0]), ("neck", 0, [0.0, 0.6, 0.0]), ("head", 1, [0.0, 0.65, 0.0])],
+        "inverse_bind": [translate(-1.6), translate(-1.0), translate(-0.35)],
+        "clip": None,
+    }
+    return (positions, normals, indices), skin
+
+
+def bust_turn_clip(degrees=60.0, seconds=4.0):
+    """A looping head turn for bust(): the neck joint yaws 0, +degrees, 0, -degrees, 0 at equal intervals over `seconds`
+    (the head follows it, the neck's skin twists between the chest and the head)."""
+    times = [seconds * k / 8.0 for k in range(9)]
+    angles = [0.0, 0.7, 1.0, 0.7, 0.0, -0.7, -1.0, -0.7, 0.0]
+    return (1, times, [[0.0, math.sin(0.5 * math.radians(degrees * a)), 0.0, math.cos(0.5 * math.radians(degrees * a))] for a in angles])
+
+
 def write_glb(path, name, mesh, base_color, roughness=0.6, metallic=0.0, skin=None):
     positions, normals, indices = mesh
     blob = bytearray()
@@ -144,17 +303,18 @@ def write_glb(path, name, mesh, base_color, roughness=0.6, metallic=0.0, skin=No
         joint_nodes = list(range(first_joint, len(nodes)))
         nodes[0]["skin"] = 0
         extra["skins"] = [{"name": name, "joints": joint_nodes, "inverseBindMatrices": inverse_bind, "skeleton": first_joint}]
-        joint, times, rotations = skin["clip"]
-        time_accessor = len(accessors)
-        keys = add(times, "f", "SCALAR", None, len(times))
-        keys["min"], keys["max"] = [min(times)], [max(times)]
-        rotation_accessor = len(accessors)
-        add([c for rotation in rotations for c in rotation], "f", "VEC4", None, len(rotations))
-        extra["animations"] = [{
-            "name": "swing",
-            "samplers": [{"input": time_accessor, "output": rotation_accessor, "interpolation": "LINEAR"}],
-            "channels": [{"sampler": 0, "target": {"node": joint_nodes[joint], "path": "rotation"}}],
-        }]
+        if skin["clip"] is not None:
+            joint, times, rotations = skin["clip"]
+            time_accessor = len(accessors)
+            keys = add(times, "f", "SCALAR", None, len(times))
+            keys["min"], keys["max"] = [min(times)], [max(times)]
+            rotation_accessor = len(accessors)
+            add([c for rotation in rotations for c in rotation], "f", "VEC4", None, len(rotations))
+            extra["animations"] = [{
+                "name": "swing",
+                "samplers": [{"input": time_accessor, "output": rotation_accessor, "interpolation": "LINEAR"}],
+                "channels": [{"sampler": 0, "target": {"node": joint_nodes[joint], "path": "rotation"}}],
+            }]
     while len(blob) % 4:
         blob.append(0)
 
@@ -185,7 +345,11 @@ def main():
     write_glb(here / "sphere.glb", "sphere", sphere(), (0.85, 0.85, 0.9), roughness=0.25, metallic=1.0)
     bar, bar_skin = skinned_bar()
     write_glb(here / "skinned_bar.glb", "skinned_bar", bar, (0.3, 0.6, 0.35), skin=bar_skin)
-    for name in ("cube.glb", "plane.glb", "sphere.glb", "skinned_bar.glb"):
+    bust_mesh, bust_skin = bust()
+    write_glb(here / "bust.glb", "bust", bust_mesh, (0.75, 0.6, 0.5), roughness=0.5, skin=bust_skin)
+    bust_skin["clip"] = bust_turn_clip()
+    write_glb(here / "bust_turn.glb", "bust_turn", bust_mesh, (0.75, 0.6, 0.5), roughness=0.5, skin=bust_skin)
+    for name in ("cube.glb", "plane.glb", "sphere.glb", "skinned_bar.glb", "bust.glb", "bust_turn.glb"):
         print(here / name, (here / name).stat().st_size, "bytes")
 
 

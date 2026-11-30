@@ -181,23 +181,26 @@ this summary on every run.
 
 ## The `.groom` file
 
-[`GroomFile.h`](../Plugins/Hair/include/Hair/GroomFile.h): one little-endian file, a 240-byte `GroomFileHeader`
+[`GroomFile.h`](../Plugins/Hair/include/Hair/GroomFile.h): one little-endian file, a 320-byte `GroomFileHeader`
 followed by the raw arrays, uncompressed.
 
 | Header field | Type | Meaning |
 |---|---|---|
 | `magic` | `char[8]` | `BRGROOM\0` |
-| `schemaVersion` | `uint32` | `kGroomSchemaVersion`, currently 4 (2: the guide rest array; 3: the guide rod rest array; 4: the physical material, and no guide rest array) |
-| `headerBytes` | `uint32` | 240 |
+| `schemaVersion` | `uint32` | `kGroomSchemaVersion`, currently 6 (2: the guide rest array; 3: the guide rod rest array; 4: the physical material, and no guide rest array; 5: the guides' own rest points; 6: the rig: ties, guide constraints and bundles, [Ties, bundles and braids (S7)](#ties-bundles-and-braids-s7)) |
+| `headerBytes` | `uint32` | 320 |
 | `fileBytes` | `uint64` | size of the whole file |
 | `boundsMin`, `boundsMax` | 3 floats each | groom bounds |
-| `arrays[9]` | `{ uint64 byteOffset; uint32 count; uint32 stride; }` | one per array |
+| `arrays[14]` | `{ uint64 byteOffset; uint32 count; uint32 stride; }` | one per array |
 | `material` | `GroomPhysicalMaterial`, 12 floats | the guides' physical material in SI ([The rod solver](#the-rod-solver)); a file whose material is out of range is refused |
 
 The arrays are written in `GroomFileArray` order: clusters, aggregates, strands, root bindings, guide bindings, guide
 strand indices, guide level offsets, points, guide rod rest (`HairGuideRodRest`, 32 bytes: one row per point of every
 guide, guides in rank order; the sag-free rest state of [The rod solver](#the-rod-solver), which the builder solves for
-every groom, built at load or saved).
+every groom, built at load or saved; since step S6 also each guide's varied material, its `friction` and `mass` factors in
+what was padding, 0 meaning 1, so older files read as unvaried: [Variation (S6)](#variation-s6)), guide rest points and
+guide point counts (step S4f), and since step S7 the rig: ties (`HairTie`), guide constraints (`HairGuideConstraint`, by
+rank; empty without a rig) and bundles (`HairBundle`) ([Ties, bundles and braids (S7)](#ties-bundles-and-braids-s7)).
 
 **Versioning rule:** bump `kGroomSchemaVersion` with any change to `GroomFileHeader`, to the array list, or to a
 struct in `HairGPUTypes.h`. The loader accepts only the current version; there is no migration. The runtime-only
@@ -276,7 +279,7 @@ for a plugin to register one, so the LOD controls are a command too.
 
 | Command | Fields | Reply |
 |---|---|---|
-| `hair.load` | `path` (a `.groom`, `.hair` or `.abc` file), or `procedural`: `{style, strands, seed, points, length, radius, center, axis, cap_angle_degrees, root_width, tip_width, wave_amplitude, wave_count, droop, down, exit_degrees, comb}`. For `.hair` and `.abc`: `unit_scale`, `up_axis` (`"y"` or `"z"`), `offset` (`[x, y, z]`). For everything but a `.groom`: `max_guides`, `max_vertex_level`, `min_vertex_level` (the builder's `maxGuideCount`, `maxVertexLevel` and `minVertexLevel`; equal levels give every strand `2^level + 1` points). For any source: `physical`, the guides' physical material (`{fibre_radius, fibre_density, youngs_modulus, shear_ratio, fibre_count, bonding_exponent, twist_bonding_exponent, static_friction, kinetic_friction, drag}`, SI; the defaults with the fields given; see [The rod solver](#the-rod-solver)). For any source: `rod_stiffen` (above 0: local stiffening's safety factor, step S4a) with `rod_stiffen_scale` (metres a groom-space unit, 1 by default). For any source: `rod_inverse` (step S4b: the rest-state inverse after `rod_stiffen`), `{colliders: [{a, b, radius} or {center, radius}] in groom space, scale, margin, contact_distance, max_shift, max_twist, iterations, stiffen_to_bounds, stability: true or {substep_seconds, release_seconds, perturb_seconds, kick, drift_tolerance, speed_tolerance, rounds, max_factor, stick, exact_bend}}` ([Rest-state inverse and pull-off gate (S4b)](#rest-state-inverse-and-pull-off-gate-s4b)). | `asset`, `physical` (the asset's material and what the rod derives from it), `stiffening` (`rows`, `stiffened_rows`, `largest`), with `rod_inverse` its statistics (`rod_inverse`: residuals, bounded guides, contact points and weight share, stiffened rows, release drifts on the CPU, seconds) |
+| `hair.load` | `path` (a `.groom`, `.hair` or `.abc` file), or `procedural`: `{style, strands, seed, points, length, radius, center, axis, cap_angle_degrees, root_width, tip_width, wave_amplitude, wave_count, droop, down, exit_degrees, comb}`. For `.hair` and `.abc`: `unit_scale`, `up_axis` (`"y"` or `"z"`), `offset` (`[x, y, z]`). For everything but a `.groom`: `max_guides`, `max_vertex_level`, `min_vertex_level` (the builder's `maxGuideCount`, `maxVertexLevel` and `minVertexLevel`; equal levels give every strand `2^level + 1` points). Since step S4f also `guide_segments_per_turn`, `guide_min_segments`, `guide_smoothing`, `guide_select_shape`, `guide_bind_shape` (the guides' own geometry and the guide set and binding by shape; defaults since step S5 6, 8, 4, 0, 1; [Groom validation and dense-groom preprocessing (S4f)](#groom-validation-and-dense-groom-preprocessing-s4f)). For any source: `physical`, the guides' physical material (`{fibre_radius, fibre_density, youngs_modulus, shear_ratio, fibre_count, bonding_exponent, twist_bonding_exponent, static_friction, kinetic_friction, drag}`, SI; the defaults with the fields given; see [The rod solver](#the-rod-solver)). For any source: `rod_stiffen` (above 0: local stiffening's safety factor, step S4a) with `rod_stiffen_scale` (metres a groom-space unit, 1 by default). For any source: `rod_inverse` (step S4b: the rest-state inverse after `rod_stiffen`), `{colliders: [{a, b, radius} or {center, radius}] in groom space, scale, margin, contact_distance, max_shift, max_twist, iterations, stiffen_to_bounds, stability: true or {substep_seconds, release_seconds, perturb_seconds, kick, drift_tolerance, speed_tolerance, rounds, max_factor, stick}}`; without it (since step S4e) the inverse runs without colliders and stiffened to its bounds, with `rod_stiffen_scale` as its scale, and `rod_rest: "walk"` keeps the plain sag-free walk ([Rest-state inverse and pull-off gate (S4b)](#rest-state-inverse-and-pull-off-gate-s4b)). For everything but a `.groom` (step S6): `variation`, `true` for the preset or `{preset, seed, radius, modulus, friction, curl_amplitude, curl_phase, correlation_length, clump_share, bound}` (sigmas of the logarithms, the phase in radians, the length in metres through `rod_stiffen_scale`; none by default; [Variation (S6)](#variation-s6)). Since step S8a: `scalp` (`{source, center, shell, fit, bind}`: a loaded model's collision proxy as the groom's scalp mesh, the groom fitted to it and its roots bound to its joints), `rod_inverse {mesh: true}` (that mesh among the inverse's colliders), and for `.hair` and `.abc` `yaw_degrees` ([Mesh collision (S8a)](#mesh-collision-s8a)). | `asset`, `physical` (the asset's material and what the rod derives from it), `stiffening` (`rows`, `stiffened_rows`, `largest`), with `rod_inverse` its statistics (`rod_inverse`: residuals, bounded guides, contact points and weight share, stiffened rows, release drifts on the CPU, seconds), `variation` (the settings, the guides' stiffness, friction and mass factors as loaded, and the groom's `checksum`) |
 | `hair.attach` | `asset`, `entity` (a scene entity's name), optional `bone`, and the material: `color` (`[r, g, b]`, linear) and `roughness` for the surface path; for the layered path `preset`, `melanin`, `redness`, `hair_color`, `sigma_a`, `beta_m`, `beta_n`, `alpha_degrees`, `eta`, `melanin_variation`, `roughness_variation` ([Material parameters](#material-parameters)) | `instance` |
 | `hair.material` | `instance`, and any of `hair.attach`'s material fields, and `physical` with any of `hair.load`'s physical fields: only those given change | `instance`, `material`, `physical` |
 | `hair.clear` | | Drops every instance and asset. |
@@ -285,13 +288,16 @@ for a plugin to register one, so the LOD controls are a command too.
 | `hair.render` | Any of `path` (`surface` or `layered`), `depth_alpha`, `coverage_saturation`, `reactive`, `reactive_strength`, `reactive_pixels`, `ambient`, `lights` (`list` or `grid`), and the layered path's rasterizer: `raster` (`auto`, `direct` or `culled`), `auto_width_pixels`, `first_pass` (`previous`, `prefix`, `both` or `all`), `opaque_coverage`, `occlude_opaque`, `occlude_saturated`, `saturation`, `hidden_detail`, `detail_rate_up`, `detail_rate_down`, `hint_decay`, `raster_profile`, `late_pass` | Every value. See [The layered path](#the-layered-path) and [The culled rasterizer](#the-culled-rasterizer). |
 | `hair.volume` | Any of `enabled`, `dual_scattering`, `voxel_pixels`, `max_resolution`, `voxel_budget`, `steps`, `environment_steps`, `bias`, `density_factor`, `margin`, `scalp_depth`, `splat` (`trilinear` or `nearest`), `jitter` (`vertex` or `frame`) | Every value, and the last frame's volumes. See [The density volume](#the-density-volume). |
 | `hair.shadows` | Any of `enabled`, `detail_scale`, `force_detail`, `coverage` (`temporal`, `fixed` or `opaque`), `receiver_bias`, `dynamic_radius` | Every value, and the last frame's shadow casting on the CPU. See [Shadow casting](#shadow-casting). |
-| `hair.debug` | `view`: `off`, `cluster`, `detail`, `strand`, `rank`, `vertex_level`, `coverage`, `layers`, `alpha`, `reactive`, `lobe_r`, `lobe_tt`, `lobe_trt`, `environment`, `direct`, `density`, `transmittance`, `fibre_count`, `scatter_global`, `scatter_local` or `vertex_density` | `view`. See [Debug view](#debug-view). |
+| `hair.debug` | `view`: `off`, `cluster`, `detail`, `strand`, `rank`, `vertex_level`, `coverage`, `layers`, `alpha`, `reactive`, `lobe_r`, `lobe_tt`, `lobe_trt`, `environment`, `direct`, `density`, `transmittance`, `fibre_count`, `scatter_global`, `scatter_local`, `vertex_density` or `guides` (step S4f: the guides alone; `metric` `speed`, `strain`, `contact`, `substeps` or `file`, `scale`, and `metric_file` / `column` / `asset` to load a column of `HairGroomCheck`'s per-guide file) | `view`; with `guides` its `metric`, `scale`, `metric_file`. See [Debug view](#debug-view) and [The guide view](#the-guide-view). |
 | `hair.capture` | `path` (a `.bmp` file to write) | `state`: `pending`. `hair.stats` reports when it is written. |
 | `hair.probe` | `path` (a binary file to write) | `state`: `pending`. See [Probing the targets](#probing-the-targets). |
-| `hair.sim` | Any of `enabled`, `gravity` (`[x, y, z]`), `damping`, `shape_compliance`, `bend_compliance`, `stretch_compliance`, `step_seconds`, `substeps`, `max_steps`, `wind` (`[x, y, z]`), `gust_amplitude`, `gust_frequency`, `friction`, `collision_margin`, `teleport_distance`, `frame_seconds`, `follow_publication`, `lod_full_coverage`, `lod_level0_coverage`, `lod_off_coverage`, `lod_rate`, `lod_force_level`, `lod_point_budget`, `promote_seconds`, `demote_seconds`, `lod_view_grace_seconds`, `lod_settle_seconds`, `guide_point_budget`, `guide_keep_seconds`, and the rod's `solver`, `rod_bend_compliance`, `rod_shape_compliance`, `inertia_scale`, `max_speed` ([The rod solver](#the-rod-solver)); `reset: true` | Every control, the step counters and each instance's last metrics. See [Simulation](#simulation), [Simulation LOD](#simulation-lod) and [Guide rows](#guide-rows). |
+| `hair.sim` | Any of `enabled`, `gravity` (`[x, y, z]`), `damping`, `shape_compliance`, `bend_compliance`, `stretch_compliance`, `step_seconds`, `substeps`, `max_steps`, `wind` (`[x, y, z]`), `gust_amplitude`, `gust_frequency`, `wind_source` (`procedural`, the default, or `hair`), `procedural_wind_speed`, `medium` (an object of `hair.medium`'s fields), `friction`, `collision_margin`, `teleport_distance`, `frame_seconds`, `follow_publication`, `lod_full_coverage`, `lod_level0_coverage`, `lod_off_coverage`, `lod_rate`, `lod_force_level`, `lod_point_budget`, `promote_seconds`, `demote_seconds`, `lod_view_grace_seconds`, `lod_settle_seconds`, `guide_point_budget`, `guide_keep_seconds`, and the rod's `solver`, `rod_bend_compliance`, `rod_shape_compliance`, `inertia_scale`, `max_speed` ([The rod solver](#the-rod-solver)); `reset: true` | Every control, the step counters and each instance's last metrics. See [Simulation](#simulation), [Simulation LOD](#simulation-lod) and [Guide rows](#guide-rows). |
 | `hair.simlevel` | `instance`, `level` | `instance`, `level`. Forces one instance's simulation level; a negative level gives it back to `hair.sim`'s rule. For testing. |
 | `hair.colliders` | `instance`, `colliders`: up to 8 of `{center, radius}` (a sphere) or `{a, b, radius}` (a capsule), in the entity's mesh space; `{..., body: true}` in the mesh space of `body_entity` (a scene entity by name), which it then follows | `instance`, `colliders` (the count), `body_entity`. An empty list removes them. |
-| `hair.dump` | `buffer` (`pool_vertices`, `visible_clusters`, `guide_points`, `instances`, `clusters`, `strands`, `guide_bindings` or `sim_trace`), `path`, optional `rows` | `state`: `pending`. See [Dumping buffers](#dumping-buffers). |
+| `hair.mesh_proxy` | `source` (a part of a model file's path), `triangles` (default 4,096; 0 stops asking) | `source`, `triangles`. Meshes imported from then on from a matching file keep a collision proxy (step S8a). |
+| `hair.mesh_collider` | `instance`, and `entity` (empty: removes it), `voxel` (m, 0.004), `max_resolution` (160), `margin` (m, 0.02), `solve` (true; false: measured only) | The collider's status. See [Mesh collision (S8a)](#mesh-collision-s8a). |
+| `hair.dump` | `buffer` (`pool_vertices`, `visible_clusters`, `guide_points`, `instances`, `clusters`, `strands`, `guide_bindings`, `sim_trace`, and since step S8a `mesh_colliders`, `mesh_vertices`, `mesh_triangles`, `mesh_skinned`, `mesh_fields`), `path`, optional `rows` | `state`: `pending`. See [Dumping buffers](#dumping-buffers). |
+| `hair.medium` | `preset` (`air` or `water`; a preset also selects the physical drag), `density` (kg/m^3), `viscosity` (Pa s), `buoyancy`, `added_mass`, `drag` (`rate`, the default, or `physical`) | The medium, the drag model and what the drag gives the default fibre in it (rates across and along, the terminal velocity falling broadside). Every instance moves through it. See [Physical drag and media (M0)](#physical-drag-and-media-m0). |
 | `hair.trace` | `mode`: `guide` with `instance` (its row: its place in `hair.stats`' `instance_list`) and `rank`, `auto` with `speed` (m/s, default 0.05), or `off` | `mode` and the trace's layout. Follows one guide's every substep into `Hair.SimTrace`; read it with `hair.dump {buffer: "sim_trace"}`. See "The simulation trace" in [Physics reference (S0)](#physics-reference-s0). |
 | `hair.stats` | `continuous` (optional): read the GPU counters and the simulation's metrics back every frame | See [Checking it](#checking-it). |
 
@@ -346,18 +352,19 @@ that entity in one of three modes:
 
 An instance whose entity the renderer does not draw (not loaded yet, destroyed) is skipped that frame.
 
-**No scalp mesh at attach time.** `BuildGroom` can transfer skin weights from a `ScalpMesh`, but the runtime cannot
-give it one: a renderer `Mesh` keeps no CPU vertices or skin weights after upload (the importers pass
-`MeshCpuDataPolicy::ReleaseAfterUpload`; what stays is cluster LOD pages and one vertex's debug sample). So a groom
-built at load time attaches rigidly or to one bone. `per_root` needs a `.groom` built offline with the scalp, and
-nothing in the tree writes one outside the tests. Giving the runtime a scalp would take an importer path that keeps a
-mesh's positions, indices, joints and weights (or decodes them from the cluster LOD cache) and hands them to
-`BuildGroom` at attach.
+**A scalp mesh at load (step S8a).** A renderer `Mesh` keeps no CPU vertices or skin weights after upload (the importers
+pass `MeshCpuDataPolicy::ReleaseAfterUpload`). Until step S8a a groom built at load could therefore only attach rigidly or
+to one bone. Now a model whose file was named with `hair.mesh_proxy` before it was loaded keeps a decimated **collision
+proxy** with its skin weights (`Extensions/MeshCollisionProxy.h`), and `hair.load {scalp: {source, ...}}` builds the groom
+with it as its `ScalpMesh`: every root takes the joints and weights of the mesh under it, and the instance attaches
+`per_root` on a skinned entity of that model ([Mesh collision (S8a)](#mesh-collision-s8a)). A `.groom` file built offline
+still needs its scalp at its build.
 
 ### GPU data
 
 The runtime makes thirty-six pooled buffers when the first groom is loaded, at fixed sizes (`HairCapacities`, 568 MB
-at the defaults), and never resizes them. A groom that does not fit the asset buffers, or an instance past the
+at the defaults when this was written; 974 MB after the stage 3 buffers, 666 MB after step S9's
+[sizing](#crowd-tiers-and-memory-s9)), and never resizes them. A groom that does not fit the asset buffers, or an instance past the
 instance rows, is refused with an error that names the row count and the capacity. Three kinds of buffer are shared
 out at run time and can run short without anything being refused: `Hair.VisibleClusters` and the two pool buffers hold
 one frame's selection and are filled on the GPU (what does not fit is dropped for the frame and counted,
@@ -391,16 +398,21 @@ frame among the grooms a view shows (when they do not go round, every volume is 
 | `Hair.ShadowClusters`, `Hair.ShadowClusterMasks` | `HairVisibleCluster`, `uint` | 65,535 | by the shadow select pass, in a frame that draws hair into the shadow map: the clusters the shadow view keeps and the clipmaps each is drawn into |
 | `Hair.ShadowPoolVertices`, `Hair.ShadowPoolSegmentIds` | `HairPoolVertex`, `uint` | 1,048,576 | by the shadow evaluate pass: the shadow view's strands |
 | `Hair.GuidePointRanges` | `HairGuidePointRange` | 65,536 | once per asset |
-| `Hair.GuidePoints` | `HairGuidePoint` | 2,097,152 | by the simulate and guide-level passes: the rows of the instances that are simulated |
+| `Hair.GuidePoints` | `HairGuidePoint` | 1,048,576 (2,097,152 before step S9) | by the simulate and guide-level passes: the rows of the instances that are simulated |
 | `Hair.SimGroups` | `HairSimGroup` | 131,072 | every frame an instance is simulated: the thread groups of the simulate and guide-level passes |
 | `Hair.Colliders` | `HairColliderGPU` | 8,192 (8 per instance) | when an instance's colliders change (`frame`: the instance's transform or its body entity's) |
 | `Hair.SimFrame` | `HairSimFrameGPU` | 1 | every frame |
 | `Hair.SimMetrics` | `uint` | 86,016 (84 per instance) | by the simulate, guide-level and evaluate passes; reset by an upload every frame the simulation is on |
 | `Hair.SimPrevious` | `float4x4` | 2,048 (two per instance: its entity's, then from row 1,024 its body entity's) | every frame the simulation is on: the solver's previous model under `follow_publication`, zeros otherwise |
 | `Hair.GuideRodRest` | `HairGuideRodRest` | 1,048,576 | once per asset: the rod solver's rest state |
-| `Hair.SimScratch` | `float4` | 12,582,912 (six per guide row) | by the simulate pass, within its dispatch: the rod solver's factors, and the move that holds a point by static friction |
+| `Hair.SimScratch` | `float4` | 1,835,008 (seven per row of `HairCapacities::simScratchRows`, 262,144) | by the simulate pass, within its dispatch: the rod (and cosserat) solver's factors, and the move that holds a point by static friction; lent per frame to the guides the pass covers (step S9, [Crowd tiers and memory (S9)](#crowd-tiers-and-memory-s9)) |
 | `Hair.GuideFrames` | `float4` | 4,194,304 (two per guide row) | by the simulate and guide-level passes under the rod solver: material frames, this frame's and the previous |
 | `Hair.RootCheckList`, `Hair.RootCheck` | `HairRootCheckSample`, `HairRootFramePair` | 4,096 | the self-check's: an upload and the root-check pass, in a frame that samples |
+| `Hair.MeshColliders` | `HairMeshColliderGPU` (80 B) | 1,024 (one per instance row) | step S8a: when an instance's mesh collider's row changes (its field's slots, its entity's row) |
+| `Hair.MeshVertices`, `Hair.MeshTriangles` | `HairMeshVertexGPU` (48 B), `HairMeshTriangleGPU` (16 B) | 65,536 and 131,072 | once per mesh collider: its proxy |
+| `Hair.MeshSkinned` | `float4` | 131,072 (two slots of the vertex rows) | by the mesh field pass: the proxy skinned |
+| `Hair.MeshFields` | `uint2` | 2,097,152 | by the mesh field pass: the fields' cells (two slots for a skinned collider) |
+| `Hair.MeshScratchA`, `Hair.MeshScratchB` | `uint` | 1,048,576 | by the mesh field pass, within one build: seeds, the jump flood's ids, the winding counts |
 
 There are also two textures, made at the render resolution of the first frame and made again when that changes:
 `Hair.Visibility`, the [hair visibility target](#the-hair-visibility-target), and `Hair.Coverage`, the
@@ -514,7 +526,8 @@ again. A pass does nothing with an instance flagged simulated that has no rows.
 
 `hair.stats` reports the lending under `memory.guide_state` ([Checking it](#checking-it)).
 
-**What the capacity admits.** 2,097,152 rows are 62 grooms of 1,024 guides at 33 points, or 15 of the builder's
+**What the capacity admits.** (Step S9 halved the capacity to 1,048,576 rows: [Crowd tiers and memory (S9)](#crowd-tiers-and-memory-s9).)
+2,097,152 rows are 62 grooms of 1,024 guides at 33 points, or 15 of the builder's
 default 4,096 guides, simulated or kept at once. `HairCapacities` is a constructor argument; the buffer is not grown at
 run time. Growing it would mean a new buffer and a copy of the live rows on the render thread's upload path, with every
 pass declaring again, as the visibility target is replaced; it was not built.
@@ -781,8 +794,10 @@ has at each substep, between the previous frame's and this frame's, which is the
 that it moves at most 8 mm in one unless the frame would need more than 64 of them. A point inside
 `radius + collision_margin` (2 mm) is put on that surface along the collider's normal; under `current` it loses
 `friction` (0.3) of its sliding speed relative to the collider, under `rod` it takes Coulomb friction against the
-collider's material point ([The rod solver](#the-rod-solver)). The two kinematic points are not collided. There are no signed distance fields
-and hair does not collide with hair.
+collider's material point ([The rod solver](#the-rod-solver)). The two kinematic points are not collided. Hair does not
+collide with hair. Since step S8a an instance may also have one **mesh collider** (`hair.mesh_collider`): a signed distance
+field of a scene entity's collision proxy in that entity's mesh space, which takes the collider slot after the capsules and
+goes through the same contact, admission and friction code ([Mesh collision (S8a)](#mesh-collision-s8a)).
 
 **Controls** (`hair.sim`), with their defaults:
 
@@ -875,7 +890,7 @@ head. What is left is that a skip's two steps take the root along a straight lin
 `rigid` instances only (a bone's previous palette comes from the renderer as before). [Stress baseline](#stress-baseline)
 measures what it changes and what run-to-run variation remains.
 
-**Not built:** hair against hair, signed distance field colliders, interpolating the simulated state between steps for
+**Not built:** hair against hair, interpolating the simulated state between steps for
 frames shorter than a step. Twist, material frames and the physical material are the rod solver's
 ([The rod solver](#the-rod-solver)).
 
@@ -893,7 +908,7 @@ for the shader and the CPU tests ([`HairRodShared.h`](../Plugins/Hair/include/Ha
 in [`HairBendRowShared.h`](../Plugins/Hair/include/Hair/HairBendRowShared.h)). Step S1 of the simulation rework changed
 its contact, friction, twist and material ("Rod corrections (S1)" has why and what it measured); step S3 put static
 friction inside its solve as an option, `rod_stick`, off by default ("Body contact (S3)"); step S4a ran it with the pull
-off and added a twist bonding exponent and local stiffening as options ("Pull-off dynamics and support options (S4a)"); step S4b added exact bend rows (`rod_exact_bend`) and a rest-state inverse (`hair.load {rod_inverse}`) as options ("Rest-state inverse and pull-off gate (S4b)").
+off and added a twist bonding exponent and local stiffening as options ("Pull-off dynamics and support options (S4a)"); step S4b added exact bend rows and a rest-state inverse (`hair.load {rod_inverse}`) as options ("Rest-state inverse and pull-off gate (S4b)"); step S4c added contact admission and the arc (fold-aware) bend energy, step S4d the rigid pose path and the bounded stretch correction. **Since step S4e these are the only paths** ("Friction through the solve (S4e)"): the bend rows are the arc rows, the exact gradient of the arc energy (`HairMakeBendRowFold`; the Gauss-Newton `|s| sin(theta)` rows, their exact form and the 0.25 twist guard are gone), contact admission is always on, the pins, shape goal and colliders follow the rigid pose interpolated within each frame, every stretch pass is bounded, and every groom's rest state is the inverse without colliders stiffened to its bounds (`hair.load {rod_rest: "walk"}` keeps the plain sag-free walk for comparisons). Step S4e added friction through the solve and its stretch passes as an option, `rod_friction_solve` (with `rod_stick`).
 
 **Why this form.** Stage 2's sag-free solver (deleted in step S1) showed two things: a direct solve over the whole
 strand is what holds a groomed shape (Gauss-Seidel sweeps of the bend constraint could not), and a bend goal turned from
@@ -991,7 +1006,7 @@ guide, bonded with `b` 1.4839.
 | `bonding_exponent` | 1.4839 | `b` in [1, 2]: bend stiffness `N^b` times a fibre's. 1.4839 gives the stage 2 rod's 1e-6 s^2 |
 | `twist_bonding_exponent` | 0 | `b_t`, 0 or in [1, 2]: twist stiffness `N^b_t` times a fibre's, so `GJ / EI = 2 G / E * N^(b_t - b)`; 0 means `b` (step S4a: 1, loose fibres each twisting on their own, is what let pull-off drapes settle) |
 | `static_friction`, `kinetic_friction` | 0.4, 0.3 | Coulomb's coefficients against the colliders (kinetic at most static; recalled for hair on skin, not measured) |
-| `drag` | 3 | 1/s: how fast a point's velocity goes to the air's (`current` takes `hair.sim`'s `damping`) |
+| `drag` | 3 | 1/s: how fast a point's velocity goes to the air's under the rate drag model, the default (`current` takes `hair.sim`'s `damping`); the physical drag model takes the medium and the fibre's radius and density instead ([Physical drag and media (M0)](#physical-drag-and-media-m0)) |
 
 Replies also give `linear_density` (kg/m, `N rho pi r^2`), `bend_stiffness` (N m^2, `N^b E pi r^4 / 4`), and the derived
 `rod_bend_compliance` and `rod_twist_ratio`. A built groom takes the defaults unless `hair.load` gives `physical`; a
@@ -1001,7 +1016,8 @@ clamped into range, a `.groom` file whose material is out of range is refused.
 **Rest state.** The builder solves the rod's own ([`HairRod.h`](../Plugins/Hair/include/Hair/HairRod.h)) and the `.groom`
 file keeps it (`HairGuideRodRest`, 32 bytes a guide point; its `stiffness`, 0 meaning 1, is local stiffening's factor on
 the bend and twist stiffness of the point's rows, written at load by `hair.load {rod_stiffen}`: "Pull-off dynamics and
-support options (S4a)"). At the groomed shape every frame is the identity in groom
+support options (S4a)"; it also holds the inverse's stiffening to its bounds and, since step S6, the guide's varied material,
+which can be below 1: "Variation (S6)"). At the groomed shape every frame is the identity in groom
 space and every twist 0, and the strand is statically determinate, walked from the tip: at point `j` the twist multiplier
 of joint `j-1` is the one of joint `j` plus the bend torque on frame `j-1` (from point `j+1`'s bend rows: frame `j-1` must
 be at rest), and then an orthonormal 3x3 system gives point `j`'s bend multipliers and its segment's tension from its
@@ -1040,7 +1056,11 @@ not the guide's; with one matrix for every root the two are the same.
 | `inertia_scale`, `max_speed` | 1, 20 | Share of the root's acceleration the strands feel; m/s a point's speed relative to its root's motion is clamped to (0: none). |
 | `rod_stick` | false | Static friction inside the solve as well as after it ([Body contact (S3)](#body-contact-s3): what lets a drape come to rest with the shape pull off; with the pull on it keeps draped hair moving). `BR_HAIR_ROD_STICK` sets it at start. |
 | `rod_sag_free` | true | For tests: false runs the rod without its sag-free rest state (the groomed shape is the rest shape and gravity bends it). |
-| `rod_exact_bend` | false | Step S4b: the bend rows as the exact gradient of the bend energy (`HairMakeBendRowExact`); false: step S0's Gauss-Newton rows. `BR_HAIR_ROD_EXACT_BEND` sets it at start. |
+| `rod_friction_solve` | false | Step S4e, with `rod_stick`: friction through the solve and the stretch passes, one decision a contact (a held point outside its friction cone slides with kinetic friction as an impulse of the solve; a point already sliding faster than its cone at the substep's start is not held; held points are anchors of the stretch passes and let go when the passes take them out of the cone; a stretch row between two points the solve cannot move is left out, its residual a demand on their holding). [Friction through the solve (S4e)](#friction-through-the-solve-s4e). `BR_HAIR_ROD_FRICTION_SOLVE` sets it at start. |
+| `grid` | true | Step S5: the collective grid, a world-aligned grid per simulated instance that every guide splats into at a frame's start and the simulate pass gathers from before its substeps ([Collective grid (S5)](#collective-grid-s5)). Off: nothing of it runs. |
+| `grid_pic` | 0.3 | Share a 1/60 s that a guide point's velocity takes toward the other guides' in its cells (PIC; a rate, so the same at any frame length). With `grid_pressure` 0 too the grid is filled and measured only. |
+| `grid_pressure`, `grid_threshold` | 0, 1.25 | Compression-only pressure: m/s^2 at an overpressure of 1 a cell, above `grid_threshold` times the densest cell of the instance's rest frame. |
+| `grid_voxel`, `grid_max_resolution` | 0.02, 32 | Cell size (m), larger where the groom would need more cells a side than the maximum. Metrics `grid_resolution`, `grid_voxel`, `grid_cells`, `grid_dense_cells`, `grid_mass_max`, `grid_mass`, `grid_rest_mass_max` (kg), `grid_points`, `grid_pic_mean`, `grid_pressure_mean` (m/s); status `grid_cells_used`, `grid_starved`. |
 | `count_tunnels` | false | For measuring: count the points a collider passes through (metric `tunnels`; a test of every point against every collider each substep). |
 
 `hair.sim`'s `damping` and `friction` are `current`'s; the rod's are its material's. The old `rod_twist_ratio` is the
@@ -1051,9 +1071,10 @@ guides and substeps), `contact_resolves` (solves taken again after a release), `
 steps) and `twist_residual` (the largest turn a substep's last step still made, radians).
 
 **Memory.** `Hair.GuideFrames` 64 MB (two `float4` per guide row at 2,097,152 rows), `Hair.GuideRodRest` 32 MB (at the
-guide-rest capacity of 1,048,576 rows), and `Hair.SimScratch` 192 MB (six `float4` a guide row: the factors `L(i, i-1)`
-and the forward solution, whose row is then the move and reaction a solve gave the point, and the move that holds the
-point by static friction; the lower triangle of `L_ii` is in the guide row's own spare fields). All three are allocated
+guide-rest capacity of 1,048,576 rows), and `Hair.SimScratch` 224 MB (seven `float4` a guide row: the factors `L(i, i-1)`
+and the forward solution, whose row is then the move and reaction a solve gave the point, the move that holds the
+point by static friction, and since step S4e its holding or kinetic friction impulse; the lower triangle of `L_ii` is in
+the guide row's own spare fields). All three are allocated
 whatever the solver.
 
 [`HairRodTests.cpp`](../Plugins/Hair/tests/HairRodTests.cpp) runs the same substep on the CPU ([`HairRodCpu.h`](../Plugins/Hair/tests/HairRodCpu.h)): the rest state leaves
@@ -7553,6 +7574,3354 @@ damping supplies no static force at rest.
 
 The new comparisons above are temporary CPU experiments and analysis of existing GPU traces. No new whole-groom
 GPU timing or acceptance run was taken for these variants.
+
+## Curly stretch and root motion (S4d)
+
+Measured 2026-11-29 (step S4d of the simulation rework, on the `rod` solver), from the S4c review above: telemetry for the
+strain inside a frame, a bounded stretch correction and selective refinement for curls, the rigid pose interpolated within
+a frame instead of each pinned point's chord, a refit of the Yuksel models' head collider, and a test of smoothing the
+body's path within a frame on the walk. Every new option is off by default; without them the arithmetic is the same as
+before. Raw results and the tools are in the S4d scratch folder (`hairS4d`, durable copy `hair_tools\hairS4d`).
+
+### What changed and why this form
+
+- **Substep-peak strain** (`HAIR_SIM_METRIC_SUBSTEP_STRAIN_MAX`, `hair.sim` metrics `substep_strain_max`; `hair_stress.cs`'s
+  `substep_strain_max` per case beside `strain_max`). The rod's simulate pass measures the largest |strain| of a guide's
+  segments at the end of every substep (after the last projection), not only at the frame's end. On the CPU,
+  `SubstepStats::peakStrain`, `FrameResult::peakStrain` / `endStrain` in [`HairRodCpu.h`](../Plugins/Hair/include/Hair/HairRodCpu.h).
+- **Bounded stretch correction** (`hair.sim {rod_stretch_bound}`, `BR_HAIR_ROD_STRETCH_BOUND`, `HAIR_SIM_TEST_STRETCH_BOUND`).
+  The exact tridiagonal stretch solve stays; with the option each of its three passes works out its whole correction first
+  (kept in the first `float4` of each point's rod scratch, free after the solve), and when that correction would raise the
+  guide's largest |strain| from above `HAIR_ROD_STRETCH_BOUND_ABOVE` (0.1%), takes 1/2, 1/4, ... of it down to 1/256, the first
+  that does not raise it, or none (`HAIR_ROD_STRETCH_BOUND_HALVINGS` 8 in [`HairRodShared.h`](../Plugins/Hair/include/Hair/HairRodShared.h)).
+  This is backtracking by halving, not a line search: it asks only that a pass not make the largest strain worse, as the
+  review's CPU trial did. Metrics `stretch_raised`, `stretch_shortened`, `stretch_discarded`. On the CPU, `StretchSolve`'s
+  `bound`.
+- **Selective refinement** (`hair.sim {rod_refine_substeps, rod_refine_strain}`, `BR_HAIR_ROD_REFINE_SUBSTEPS`,
+  `_STRAIN`; `HairSimFrameGPU::refineSubsteps`, `refineStrain`, default 0 = off and 0.1%). The criterion: a stretch pass
+  whose full correction raises the guide's largest strain from above `rod_refine_strain` (the bound's test; with the bound
+  on, the passes it shortens). From that substep the rest of the frame is taken at a whole multiple of the asked substeps
+  (`HairRodRefineFactor`: at 8 asked, 12 or 16 both give 16; at 4, 12 gives 12 and 16 gives 16), so every substep stays the
+  same share of the frame and the switch needs no other change; the guide starts the next `HAIR_ROD_REFINE_HOLD_FRAMES` (30)
+  frames refined (row 0's `scratch0`). A first criterion, the frame's substep-peak strain refining the next frames, was
+  tried on the CPU and dropped (below: it reacts a frame after the blow-up). Metrics `refined_guides`, `added_substeps`.
+- **The rigid pose within a frame** (`hair.sim {rod_pose_path}`, `BR_HAIR_ROD_POSE_PATH`, `HAIR_SIM_TEST_POSE_PATH`). Before,
+  every point the root's frame places went from its frame-start position to its frame-end one on a straight line,
+  `lerp(previousPosition, rigid, frameShare)`; under a turn that chord cuts inside the head. Now the transform the hair
+  follows (the entity's, or its attach bone's) and the body's are each a pose (`HairRodPose`: rotation, uniform scale,
+  translation; `HairPoseOf` in `hairSimulate.hlsl` from the frame's two model matrices, the previous one with the root
+  shift), interpolated per substep (`HairRodPoseLerp`: normalized lerp of the rotation the short way, the frames' own
+  `substepRoot` rule, lerp of translation and scale), and every consumer takes it:
+  - the pins (points 0 and 1): each frame-start position carried by the pose from the frame's start to the substep's, the
+    frame-end one likewise from its end, blended by the substep's share (`HairRodPosePoint`: under a rigid attachment the
+    two are the same point; under skinning that also deforms, the blend goes from one to the other);
+  - the shape pull's goal, the same way from `previousRigid + rootShift` and `rigid`;
+  - the colliders: each axis end placed by its frame's pose at the substep (kept as both ends of `HairColliderMotion`, so
+    every reader's `lerp(a0, a1, frameShare)` returns it exactly; the tunnel count takes the last substep's pose);
+  - the colliders' material points for friction and static friction (`HairColliderSurfaceStep`): the substep's motion
+    of the pose (`HairRodPoseCarry` from this substep's pose back to the last one's), not the frame's linear change over the
+    substep count.
+  Unchanged, with the reason: the velocity clamp is relative to the root's actual step (point 0's move in the substep), so
+  it follows the new path by itself; the inertia scaling (`carried`) is zero at the default `inertia_scale` 1 and keeps the
+  linear share; the material frames' root rotation (`substepRoot`) was already the interpolated pose; the wind's time and the
+  frame's end state (`rigid`, `previousRigid`) are as before. A frame whose transform does not turn (its 3x3 part unchanged)
+  keeps the chord and the old arithmetic, so non-rotating motion is bit-identical; skipped publications are one frame of
+  twice the time between the two poses, repeats a frame of none (as before). The CPU reference already interpolated the
+  root's pose in `Frame`; `RodSettings::chordPath` reproduces the shader's old chord there, for comparisons.
+- **Smoothed translation** (`hair.sim {rod_smooth_path}`, with `rod_pose_path` and `follow_publication`; the walk test only).
+  The translation within a frame becomes a cubic Hermite whose velocity at the start is the last frame's chord velocity
+  and at the end this frame's (`HairRodSmoothTranslation`): the velocity is continuous across frames where the linear path
+  steps. The pose before the frame's start comes from two new rows a groom of `Hair.SimPrevious` (`HairInstanceGPU::pathPreviousRow`:
+  the entity's and the body's model before the frame's previous one, with the simulated seconds between them in `[0][3]`),
+  which `TrackPublication` keeps from the actual publication schedule (the last frame each entity moved in, and how long
+  that frame simulated). The material points move along the same path, so the contact's surface velocity matches it.
+- **The head collider of the Yuksel models** (`hair_stress.cs`'s `ModelFit`, `fit_pins.py` in the step's tools): see below.
+- Tests: [`HairRodStretchTests.cpp`](../Plugins/Hair/tests/HairRodStretchTests.cpp) (`HAIR_ROD_S4D_ONLY=1`). Replay:
+  `HAIR_ROD_REPLAY_BOUND`, `_REFINE` (substeps a 1/60 s), `_REFINE_STRAIN`, `_REFINE_MODE`, `_CHORD`, `_TURN=<degrees>,<seconds>,<stride>`
+  (hair_stress.cs's turn in frames of `stride` / 60 s: a publication that delivers every stride-th pose), `_FRAMES` (a line a
+  frame), `_PHASES=<n>` (the largest strain after each phase of the first n substeps).
+
+### Curly stretch on the CPU: where the strain comes from, the bound and refinement
+
+The three `wcurly` guides the S4c traces hold (3279 and 1330 from the gate configuration with admission and the fold-aware
+bend, 3629 without), each released from rest on its groomed shape and shaken as the review did (40 degrees, 3 Hz, 2.25
+cycles, `HAIR_ROD_REPLAY_SHAKE`, adaptive substeps on top of the minimum), the largest |strain| over the shake at the frames'
+ends and at the substeps' ends (`cpu_matrix.ps1` in the step's tools; refinement to 12 or 16 is the in-frame criterion above):
+
+| guide | minimum substeps | as built: frame ends / substep ends | bounded | refinement alone (to 12 / 16) | bounded and refinement (to 12 / 16) |
+|---|---:|---|---|---|---|
+| 3279 | 4 | 2,141% / 4,374% | 781% / 2,157% | 3,485% / 5,776%; 1,888% / 4,912% | 0.014% / 39.4%; 0.012% / 39.4% |
+| 3279 | 8 | 2,027% / 2,747% | **0.010% / 14.3%** | 2,606% / 4,789% (both 16) | 0.011% / 14.3% |
+| 3279 | 12 | **0.013% / 0.040%** | 0.012% / 3.95% | | |
+| 3279 | 16 | 0.016% / 0.022% | 0.011% / 1.04% | | |
+| 3629 | 4 | 9.0% / 41% | 4.9% / 41% | 0.006% / 41% | 0.003% / 41% |
+| 3629 | 8 | 131% / 149% | 7.5% / 21% | 51% / 54% | 0.050% / 21% |
+| 3629 | 12 | 0.007% / 0.007% | 0.003% / 0.004% | | |
+| 1330 | 4 | 1,617% / 1,852% (64 substeps, 73 m/s after) | 80% / 119% | 1,860% / 1,860%; 1,540% / 1,549% | 0.005% / 87%; 80% / 99% |
+| 1330 | 8 | 2,006% / 2,134% (106 m/s after) | 64% / 186% | 1,595% (both) | 0.026% / 52% |
+| 1330 | 12 | 0.008% / 0.009% | 0.004% / 0.005% | | |
+
+This reproduces the review's rows (3279 at 8: 2,027 / 2,747% as built, 0.010 / 14.3% bounded, against 0.016 / 14.32%; at 12
+the original's better substep peak, 0.040% against 3.95%) and extends them:
+
+- **Every blow-up starts in the shake's first frame**, from rest (`HAIR_ROD_REPLAY_FRAMES`, `_PHASES`): on 3279 at 8 substeps
+  the first substep's first stretch pass takes the guide's largest strain from 20% to 149%, the next substep's integration
+  carries that correction's velocity to 131%, and by the frame's end it is 2,027%. The segment is always the same one:
+  guide 3279's segments are 3.48, 3.76, **0.34**, 3.69 mm from the root (the builder resamples at equal arc length; a chord
+  of 0.34 mm out of 3.7 mm of arc is a hairpin in the source curl), and the passes' corrections of the long segments beside it
+  run across it. At 12 substeps the same pass takes 8.6% to 41% and the next two bring it back to 0.04%. The CPU test
+  reproduces this in isolation: a curl folded into hairpins (3.5 mm segments joined by 0.34 mm ones), the long segments 10 /
+  20 / 40% long, has its largest strain raised by the first full pass to 84 / 225 / 526%, ends three passes at 1.8 / 39 /
+  173%; bounded, 7.3 / 14.4 / 31.8%.
+- **The bound stops the blow-ups at 4 and 8 substeps but costs accuracy where the passes would have recovered:** a pass that
+  overshoots and is then corrected by the next is cut short, so at 12 and 16 substeps the bounded substep peak is higher
+  (3.95 and 1.04% against 0.040 and 0.022% on 3279) and the frame-end strain is the same. The review's reading is right.
+- **Refinement alone does not help**, with either criterion: by the time a substep's strain or a raising pass shows the
+  problem, the curl has already been thrown (the first frame's first substeps), and more, shorter substeps from there do not
+  bring it back (1330 stays at 64 substeps and 70 to 100 m/s). The first criterion tried, the frame's substep-peak strain
+  refining the next frames, was worse (it reacts a frame later); it is kept on the CPU only as `refineMode` 1.
+- **Bounded and refined together are the best at 4 and 8 substeps** (frame-end strain 0.003 to 0.05%, settled), with
+  substep peaks of 14 to 87% left in the first frame. Fixed 12 or 16 substeps without the bound remain the cleanest single
+  guides (substep peaks under 0.05%).
+- After the shake the guides settle (0.4 to 6 mm/s over the last second of 4 s) in every configuration that did not blow up,
+  except 3629 bounded and refined at 8 (246 mm/s, its fastest point swinging; bounded alone 1.0 mm/s).
+
+### Curly stretch on the GPU
+
+Imported `wcurly` with the body, the gate configuration (`B8xIbaf`: the pull off, `rod_stick`, `b_t` 1, exact rows, the
+inverse stiffened to its bounds, admission, the fold-aware bend), the cases `shake_hard`, `puff`, `turn` and `wind_gust`,
+one run each, S4a's head fit (this matrix ran before the refit below); strain at frame ends / at substep ends, the
+fastest point in the rest window, stretch passes the bound shortened (per case run), refinement's added substeps (per
+case run); every row lingers on all four cases (`wcurly_matrix.md` in the step's tools):
+
+| substeps | configuration | strain max %: frame ends / substep ends | rest speed max m/s | passes shortened | substeps added | substeps max |
+|---:|---|---|---:|---:|---:|---:|
+| 4 | as built | 8,050 / 8,050 | 81.5 | | | 64 |
+| 4 | bounded | 3,110 / 3,260 | 1.38 | 10,180 | | 64 |
+| 4 | refined to 12 / 16 | 4,540 / 6,390; 4,640 / 5,090 | 82.3; 83.6 | | 104,966; 192,790 | 64 |
+| 4 | bounded and refined to 12 / 16 | 1,590 / 2,300; 277 / 2,140 | 1.74; 1.60 | 2,969; 1,235 | 190,971; 180,658 | 64 |
+| 8 | as built | 5,990 / 9,790 | 66.5 | | | 64 |
+| 8 | bounded | 915 / 5,390 | 0.97 | 1,381 | | 64 |
+| 8 | refined to 16 | 3,340 / 5,090 | 61.9 | | 5,236 | 64 |
+| 8 | bounded and refined to 16 | 151 / 2,300 | 0.98 | 1,317 | 27,145 | 54 |
+| 12 | as built | 4,170 / 4,170 | 49.4 | | | 64 |
+| 12 | bounded | 2,240 / 2,240 | 1.14 | 217 | | 64 |
+| 16 | as built | 4,290 / 4,290 | 43.7 | | | 64 |
+| 16 | bounded | 71 / 1,250 | 1.13 | 230 | | 32 |
+
+- **On the GPU 12 and 16 substeps do not clean up the curls.** The CPU's single guides were clean at 12; the GPU groom (4,096
+  guides) has guides that blow up in `shake_hard` and `turn` at every substep count without the bound (44 to 82 m/s).
+- **The bound takes out every blow-up at every substep count**: the fastest point after the motion goes from 44-82 m/s to
+  1.0-1.4 m/s, the frame-end strain is lower everywhere, by 2 to 60 times; the substep peaks stay in the thousands of percent
+  for a few guides at 4 to 12 substeps.
+- **Refinement alone does nothing on the GPU either**, and its test fires constantly once a guide has blown up (millions of
+  raised passes a case). Bounded and refined lowers the frame-end strain further (4 substeps: 3,110 to 277%; 8: 915 to 151%)
+  but leaves the rest speed and the substep peaks where the bound alone leaves them, for 180,000 to 190,000 added guide
+  substeps a case at 4 and 27,000 at 8. Refinement is not proposed.
+- **The remaining `wcurly` lingering is not stretch, and not motion.** With the bound, `puff`, `nudge`, `shrug`, `wind_*` end
+  with strain at 0.3 to 3% and the fastest point at 0.75 to 1.0 m/s, and the groom never comes to rest before any case
+  starts either: after its release at load the fastest point is at 1.5 m/s (mean 0.4 mm/s, so a handful of guides), the
+  same with and without the new options and with either head fit (0.8 to 1.1 m/s with S4a's), and with the default pull at
+  13.8 m/s. So it is the release of `wcurly`'s rest state: a few guides do not come to rest on their own, which guides and
+  why was not found in this step (no trace was taken of them); it belongs with S5's static-support experiment.
+
+### The rigid pose within a frame
+
+**The review's mechanism is confirmed.** On the CPU (`HairRodStretchTests.cpp`): pins on a head that turns 45 or 90 degrees in
+one frame while it moves 2 cm, a sphere about a centre 1 cm off the turn's axis turning with it: on the pose path a pin's
+gap to the sphere and the distance between the two pins change by at most 4.5e-8 and 2.2e-8 m over the frame's substeps; on
+the chord the gap changes by 4.8 mm (45 degrees) and 17.9 mm (90), the pins' distance by 0.23 and 0.86 mm, whatever the
+substep count. Without a turn the pose path is the chord to 1.2e-7 m.
+
+Guide 1674 (S4c's `turn` trace, its meta), released from rest and turned as `hair_stress.cs`'s `turn` turns (180 degrees in
+0.4 s) with S4a's head fit, 8 substeps a 1/60 s (`HAIR_ROD_REPLAY_TURN`, `cpu_1674_turn.txt`):
+
+| publication | path | strain max: frame ends / substep ends | pins' deepest inside the head plus margin | fastest point 2 s later |
+|---|---|---|---:|---:|
+| every 4th pose (about 47 degrees a frame at the turn's fastest) | chord (the shader before) | 17.5% / 241.6% | 10.15 mm | 1,162 mm/s |
+| every 4th pose | pose path | 0.31% / 0.59% | 4.41 mm | 9.5 mm/s |
+| every pose (12 degrees a frame) | chord | 0.63% / 4.28% | 4.81 mm | 3.8 mm/s |
+| every pose | pose path | 0.59% / 0.64% | 4.41 mm | 9.0 mm/s |
+
+The 4.41 mm that is left is the head fit (this guide's root starts inside the collider), which the refit below removes.
+
+**On the GPU, the defaults with the pose path** (the default pull, `rod`, 4 substeps): the regression passes every hair
+scenario with and without it (`regress_s4d.out`, `regress_s4dP.out`: `hair_single` 23, both `hair_lod_sweep` 462, `hair_sim`
+67, `hair_sim_lod` 101, `hair_crowd` 500 and 495, `hair_stress` 41), and the default suite (radial grooms, B1's six cases,
+3 runs each) is unchanged where it does not turn and better where it does:
+
+| radial groom, 18 case runs | lingering | strain max %: frame ends / substep ends, defaults | with the pose path |
+|---|---|---|---|
+| straight | 0 / 0 | 6.17 / 9.42 | 7.16 / 9.90 |
+| wavy | 0 / 0 | 8.0 / 8.0 | 4.86 / 5.18 |
+| curly | 0 / 0 | 3.6 / **15.8** | 3.6 / **4.4** |
+
+(straight's frame-end maximum is one `shake_hard` frame either way; the spread between runs is larger than the change.)
+The acceptance grooms with the default pull, one run each: lingering combed 0 / 0, shoulder 3 / 3 (the shoulder drape's
+`shake_hard` and `sharp_right` with both, `turn` without and `walk` with: 1.4 to 1.8 m/s), wstraight 0 / 0; end states within
+two guides of each other. Imported `wcurly` with the default pull lingers in every case with and without (it never settles at rest
+either, 13.8 m/s, below).
+
+### Refitting the Yuksel models' head
+
+`fit_pins.py` (in the step's tools) places each model as `hair_stress.cs` does, resamples every strand as `ResampleStrand`
+does (65 points for `wcurly`, 33 for `wstraight`), and measures its two pinned points against the head sphere plus the 2 mm
+margin, at the home pose. The roots lie 75 to 90 mm from the fitted centre (median 90): a sphere is a poor scalp.
+
+| model, head radius | roots (point 0) inside | points 1 inside (deepest) | free points inside | free points within 2 mm outside (supported) |
+|---|---:|---:|---:|---:|
+| `wcurly`, S4a's 77.98 mm (0.4332 mesh) | 4,999 of 50,000 | **819** (2.10 mm) | 1,806 | 3,500 |
+| `wcurly`, refit 75.77 mm (0.4210) | 2,391 | **0** | 593 | 1,044 |
+| `wcurly`, every pin outside, 73.29 mm | 0 | 0 | 124 | 354 |
+| `wstraight`, S4a's 79.29 mm (0.4405) | 4,998 | **622** (2.64 mm) | 2,268 | 6,875 |
+| `wstraight`, refit 76.55 mm (0.4253) | 2,529 | **0** | 163 | 1,023 |
+| `wstraight`, every pin outside, 72.89 mm | 0 | 0 | 1 | 24 |
+
+The refit (now `hair_stress.cs`'s default; `HAIR_STRESS_HEAD_FIT=s4a` gives the old one) is the largest sphere every point 1
+is outside of, less 0.1 mm: point 0 is never projected (both ends of segment 0 are pinned), so only point 1 can force a
+conflict, and with it outside point 2 can always reach the surface. The roots that stay inside are those of drawn strands
+only. The cost is support: the scalp under the hair is 2.2 to 2.7 mm further in, and the free points the head carries (within
+2 mm of it) fall by 70 to 85%; making every pin outside would take 5 to 6 mm off and almost all of the support. A head
+mesh (S8) is the real fix. With the refit, `wcurly` still never settles at rest (1.5 m/s, as with the old fit's 0.8 to 1.1),
+so the roots inside the head were not its lingering's cause.
+
+### On the GPU: the gate configuration and the default pull with the new options
+
+The refit head (above) in every run below. "New" is the pose path and the bounded stretch together (refinement left out:
+above). Lingering is the fastest point above 50 mm/s in the rest window; end states of the guides that moved more than
+5 mm: resting / hanging / floating / penetrating (`item5_table.md` and `gate_table.md` in the step's tools):
+
+| configuration, grooms | case runs lingering | rest speed max mm/s | strain max %: frame ends / substep ends | moved guides' end states | release drift median mm |
+|---|---|---|---|---|---|
+| gate, `combed` / `shoulder` / `wstraight`, 12 cases and the drape, 2 runs | 1 / 4 / 0 of 24 (`sharp_right`; `bob`, `shrug` twice, `turn`) | 677 / 641 / 11 | 0.48 / 1.54 / 2.09; substep 0.70 / 1.70 / 2.26 | 3,738: 3,562 / 176 / 0 / 0; 18,808: 17,822 / 936 / 50 / 0; none moved | 0.05 / 0.50 / 0.00 |
+| gate + new, the same | **0 / 0 / 0 of 24** | 40 / 40 / 4.7 | 0.52 / 0.51 / 2.09; substep 1.55 / 2.08 / 2.26 | 3,896: 3,717 / 179 / 0 / 0; 18,731: 17,762 / 920 / 49 / 0; none | 0.05 / 0.50 / 0.00 |
+| default pull, the same, 1 run | 0 / 3 / 0 of 12 | 9 / 1,434 / 0.9 | 1.48 / 2.46 / 3.62 | 176; 2,924 (26 floating); none | 0.02 / 1.85 / 0.02 |
+| default pull + pose path | 0 / 3 / 0 of 12 | 9 / 1,771 / 0.9 | 1.48 / 2.31 / 4.53 | 178; 2,924 (26 floating); none | the same |
+| gate, `wcurly`, 12 cases | 12 of 12 | 71,337 | 6,730 / 11,500 | 12,747: 5,679 / 2,548 / 4,520 / 0 | 0.07 |
+| gate + new, `wcurly` | 12 of 12 | **1,000** | **419 / 896** | 12,183: 5,580 / 2,246 / 4,357 / 0 | 0.06 |
+| default pull, `wcurly` / + pose path | 12 / 12 of 12 | 18,533 / 20,272 | 15,500 either | 999 / 991 | 0.07 |
+| gate, radial grooms (straight / wavy / curly), B1's 6 cases | 0 / 1 / 4 of 6 | 8 / 53 / 97 | 0.46 / 4.0 / 0.69; substep 0.63 / 4.2 / 6.0 | floating 117 / 536 / 8,906 | |
+| gate + new, radial grooms | 0 / 2 / 5 of 6 | 9 / 77 / 212 | 0.16 / 3.8 / 0.23; substep 0.77 / 5.0 / 9.6 | floating 118 / 517 / 8,897 | |
+
+- **The acceptance grooms settle in every case run with the new options** (0 of 72, the fastest rest point 40 mm/s) against 5
+  of 72 for the gate as it was (the run that straddled a shader re-stage, `_g`, 4 of 72, is not used). Of the reference's
+  lingering runs only `turn` and `sharp_right` turn the head; on the others (`bob`, `shrug`, and `_g`'s `drop`, `nudge`) the
+  new options do the same arithmetic as without (the head does not turn and the bound never acted on these grooms: no pass
+  raised the strain), so those differences are the run-to-run spread of the publication schedule, and the evidence for the
+  pose path here is the turning cases only. No moved guide ends penetrating; end states and release drift are unchanged.
+- **The default pull with the pose path** is the defaults' behaviour: the same lingering (the `shoulder` drape, as S4c), the
+  same end states, the default suite above. It is not worse anywhere measured; the `curly` substep peak is 3.6 times
+  lower.
+- **`wcurly`**: the new options take out the blow-ups (71 m/s and 6,730% to 1.0 m/s and 419%) but not the lingering, which
+  is the rest-state release noted above (1.5 m/s before any case with the gate configuration, 13.8 m/s with the default pull).
+- **The radial grooms with the pull off** are S4c's unsupported grooms (most moved curly guides end floating): neither better
+  nor worse with the new options within one run each (curly 4 to 5 of 6, wavy 1 to 2); the bound did not act on them.
+- Measured, not judged: the walk keeps 55 to 66% of the shoulder points, the shrug 60 to 77%, the sharp turn 37 to 65%, with
+  and without (S4c: 52 to 66 / 63 to 77 / 39 to 60%).
+
+### Walking with a smoother body path (a test)
+
+The gate configuration on the two body grooms, the `walk` case, with the shoulder trace (`HAIR_STRESS_TRACE_SHOULDER=walk`:
+the guide with the most points on the shoulders, `walk_band.py` in the step's tools) and the end states, under the actual
+publication schedule (`follow_publication`: about 150 repeats and 90 skips in each walk): as built (3 runs), with the pose
+path (3 runs; a walk does not turn, so its path is the same chord and this is a repeat of the first), and with the
+smoothed translation (2 runs: the body's and the head's velocity continuous across frames, the material points moving with
+them). Shoulder band: the share of point-substeps of the traced guide's shoulder points in the 10 um contact band; slip:
+their net displacement relative to the body over the walk; kept: the points of the whole groom on the shoulders within 1 cm
+of where they lay:
+
+| configuration | `shoulder` guide 136: band / net slip mm | `combed` guide 298: band / net slip mm | kept on the shoulders, `shoulder` / `combed` | moved guides' end states |
+|---|---|---|---|---|
+| as built | 45.6 to 54.8% / 25 to 31 | 37.5 to 37.9% / 14 to 45 | 622 to 634 of 943 / 27 to 34 of 62 | all resting or hanging, 2 floating |
+| pose path (the same path) | 42.9 to 56.8% / 27 to 30 | 38.6 to 54.8% / 18 to 26 | 618 to 622 / 28 to 38 | the same |
+| smoothed translation | 48.8 to 51.8% / 25 to 27 | 38.0 to 39.4% / 4.5 to 22 | 620 to 622 / 32 to 37 | the same, none penetrating |
+
+Smoothing the body's path within the frame changes none of these beyond the spread between runs of the same
+configuration, as the review's CPU trial found (53.4 to 54.9% and 48.6 to 49.4%). The walk's slide is not the frame-wise
+velocity steps of the colliders, or not only them; the S4c reading that it was is not supported. The guide traced on the
+`shoulder` groom is held at 58 to 64% of the substeps and slides at 55 to 63% (it is held at a substep's start and slides in
+its solve), which points at S4e's stick and slide, not the path. `rod_smooth_path` stays a test option.
+
+(A first set of smoothed runs was invalid and is not in the table: the pose path left the pins a rounding off their root
+frame at the frame's end, and `hair_stress.cs` finds a guide's rows by its pins sitting exactly on it. The pose path now puts
+them on it exactly at the last substep, as the chord did.)
+
+### Cost
+
+`Hair::Simulate`, statistical profiler, every guide simulated, the display kept awake, one launch a configuration with the
+three radial grooms and imported `wcurly` (`stress_cost.py`; the body colliders on for all four, so the radial figures are
+not comparable with S4c's table, which had no body), ms, rest / shaking / gusts:
+
+| configuration | straight | wavy | curly | `wcurly` (imported) |
+|---|---|---|---|---|
+| the defaults | 1.64 / 3.25 / 1.89 | 4.41 / 8.30 / 5.64 | 8.76 / 12.81 / 12.46 | 24.6 / 27.7 / 25.8 |
+| the defaults with the pose path | 1.64 / 3.47 / 1.89 | 4.41 / 8.24 / 5.63 | 8.74 / 13.35 / 12.54 | 24.1 / 30.0 / 27.0 |
+| the gate (`B8xIbaf`) | 4.23 / 4.01 / 4.55 | 10.92 / 11.41 / 13.59 | 27.5 / 22.2 / 30.1 | **129.2 / 68.4 / 125.2** |
+| the gate with the pose path and the bound | 4.41 / 4.87 / 4.81 | 11.72 / 12.31 / 14.43 | 30.0 / 24.6 / 33.1 | **31.0 / 31.0 / 31.1** |
+
+- The pose path costs nothing measurable at rest or in gusts (it does nothing there) and 0 to 8% shaking.
+- The bound with the pose path costs 4 to 12% with the pull off at 8 substeps (21% on straight shaking): the bound's two
+  strain sweeps a stretch pass, whether or not it acts, and the pose path's share while the head turns.
+- **Imported `wcurly` at the gate configuration costs 125 to 129 ms**, not the radial curly groom's 27 to 30: its blown-up guides
+  run at 64 substeps. With the bound it is 31 ms (and the defaults 24.6 to 27.7 ms, the pull's blow-ups at rest included).
+- The substep-peak strain metric is computed in every rod frame (one sweep a substep). It was not timed on its own (no
+  build without it); against S4c's table it cannot be separated from the body colliders added here.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes (ctest `-R HairCore`, `ctest_final.txt`), with `HairRodStretchTests.cpp` (`HAIR_ROD_S4D_ONLY=1`).
+- The regression with the defaults passes every hair scenario (`regress_s4d.out`, above), and with the pose path
+  (`regress_s4dP.out`); `hair_sim_lod` passed in all three runs taken (no failure of R2's flake was seen; the five-run flake
+  rates were not taken: no default arithmetic changed, and the runs were dropped for time).
+- `hair_stress.cs`: `substep_strain_max`, `stretch_raised`, `stretch_shortened`, `stretch_discarded`, `refined_guide_frames`,
+  `added_substeps` per case; the Yuksel models' refit head (`HAIR_STRESS_HEAD_FIT=s4a` for S4a's).
+- A trap fixed in this step: a shader's include of a shared header straight from `hairSimulate.hlsl` (compiled from memory)
+  cannot find that header's own includes at run time, though `check_shaders.sh` (with `-I .`) compiles it; include shared
+  headers through a file in `HairShaders/` (here, after `hairRod.hlsli`).
+- Not done: the debug-layer drive (no pass or binding changed; `Hair.SimPrevious` grew to four rows an instance).
+
+### What is still open, and proposals
+
+1. **Defaults unchanged.** Proposed: **`rod_pose_path` on** (a correctness fix: the same arithmetic without a turn, the
+   regression and the default suite green, curly substep peaks 3.6 times lower, no cost at rest, 0 to 8% shaking) and
+   **`rod_stretch_bound` on wherever the pull is off or curls are simulated** (it takes out every curl blow-up seen at 4 to 16
+   substeps and cuts imported `wcurly`'s cost by 4 times; it costs 4 to 12% (21% on one case) and, at 12 and 16 substeps, raises substep peaks
+   that the unbounded passes would have recovered). Refinement and the smoothed path stay test options.
+2. **`wcurly` does not settle at rest** (a few guides, 1.5 m/s with the pull off, 13.8 m/s with the default pull, before any
+   motion, with either head fit). Next: trace the fastest guide at rest (`hair.trace` auto mode at load) and replay it; with
+   the default pull it is the pull fighting something (S4c's fold step limit at 8 substeps is the first suspect).
+3. The bound leaves the first frames' substep peaks (14 to 2,000%) where a hairpin's short segment is crossed by its
+   neighbours' corrections. A stretch solve that knows the hairpin (a Gauss-Seidel sweep or a step limit where adjacent
+   segments are nearly antiparallel, as S4c proposed) or resampling the source curls without sub-millimetre chords at build
+   would address the cause; neither was tried.
+4. The refit head loses 70 to 85% of the support near the scalp; a head mesh (S8) is the fix.
+5. For S4e: the walk's slide is not the frame-wise velocity steps; the traced shoulder guide is held and then slides in its
+   solve in most substeps (58 to 64% held, 55 to 63% sliding): that is the stick and slide churn S4e is to replace.
+6. For S5: the gate's remaining lingering after this step is none on the acceptance grooms (0 of 72); release drift medians
+   0.05 / 0.50 / 0.00 mm unchanged; `wcurly`'s rest release (2 above) is the static-support experiment's first case.
+
+## Friction through the solve (S4e)
+
+Measured 2026-11-29 (step S4e of the simulation rework, on the `rod` solver): first several demo instances at once for
+correctness runs, then the user's direction to take the best-quality defaults and delete the paths that were simply worse
+(item 0b), then friction carried through the rod's solve and its stretch passes as an option. Raw results and the tools are
+in the S4e scratch folder (`hairS4e`, durable copy `hair_tools\hairS4e`).
+
+### Several demo instances at once
+
+The runner (`run.ps1` in the step's tools; `stress2.ps1` and `m4.ps1` take `-Slot`) has slots. `-Slot 0`, the default, is a
+**solo** run: it takes `demo.lock` in the scratchpad, then waits until no slot is held and no `BasicRenderer*.exe` is alive.
+`-Slot k` (1 to 3) takes `demo_slot<k>.lock`, waiting while another run holds it or a solo run holds `demo.lock`, and runs its
+own copy of the demo, `BasicRenderer_hair_s<k>.exe` (copied from `BasicRenderer_hair.exe` when that is newer), waiting for
+that copy only. Results, logs and the per-run `.cmd` are per run name, and `--script-fixed-dt` fixes each instance's frame
+time. `vram.ps1` samples the card's use and each instance's dedicated memory every 2 s; `mi_compare.py` compares two runs case
+by case.
+
+The same configuration (the defaults, the acceptance grooms with the body, `wind_steady`, `wind_gust`, `puff`, `shake_hard`)
+run solo, then twice at once, then solo again (`mi\`):
+
+| | solo 1 | solo 2 | pair A | pair B |
+|---|---|---|---|---|
+| wall seconds | 139 | 133 | 216 | 236 |
+| air-driven cases (9 groom-case runs): fastest rest point, strain max | the same to three figures in all four runs | | | |
+| `shake_hard` (3 grooms), fields differing from solo 1 | | 40 to 57 of 99 | 42 to 58 | 42 to 52 |
+
+- **Two instances give the solo results.** The air-driven cases agree to three figures between all four runs; what differs
+  (a rest window one or two frames longer, contact re-solve counts within 1%) differs as much between the two solo runs. The
+  head-driven `shake_hard` differs between the two solo runs as much as between solo and pair: it follows the publication
+  schedule (`follow_publication`), which is not deterministic run to run (B1). So "the same counts" holds for what is
+  deterministic solo; the publication-driven cases are within their solo spread.
+- **GPU memory: 4.1 GB a demo instance** (the renderer's frame graph, 2.5 to 2.9 GB placed, the CLod frontiers and the hair
+  buffers), 5.5 GB on the card with one, 9.5 GB with two, of 12.2 GB. Two at once gain about 1.2 times the throughput of two
+  in a row (they share the GPU).
+- **Three do not fit.** `HAIR_STRESS_LEAN=1` (new: shadows, GTAO, bloom, SSR, IBL, texture streaming and occlusion culling
+  off through settings) leaves an instance at 4,150 MB: the memory is allocated whatever those features do. Three at once
+  reached 11.6 GB of 12.2 and Windows began taking dedicated memory from the instances (3.1 to 3.5 GB each); the third was
+  stopped. Cutting it would need a renderer setting for its frame-graph and CLod capacities, a core change outside this step.
+- **Rule:** at most two instances for correctness runs; cost and anything sensitive to wall-clock time solo.
+
+### New defaults, and the paths deleted (item 0b, user direction 2026-11-29)
+
+"Take the best-quality defaults now, and remove old paths that are simply worse and offer little or no performance
+advantage." What the rod now always does, and what went:
+
+- **The arc bend rows are the only bend rows** (`HairMakeRodRows` is `HairMakeBendRowFold`'s rows with the small twist guard).
+  Deleted: the Gauss-Newton `|s| sin(theta)` rows and their exact form (`HairMakeBendRowExact`, `HairMakeBendRowFrom`,
+  `HairMakeRodRowsExact`, `hair.sim rod_exact_bend`, `HAIR_SIM_TEST_EXACT_BEND`), the 0.25 twist guard (`HAIR_ROD_FOLD_GUARD`), the
+  frames' load of the old energy, `rod_fold` and `HAIR_SIM_TEST_FOLD`. The arc rows are the exact gradient of their energy, so
+  they subsume `rod_exact_bend`. The rest walk (`SolveRodRest`) and the inverse take the same rows (at the groomed shape they
+  are the old rows to rounding).
+- **Contact admission always** (`rod_admit`, `HAIR_SIM_TEST_ADMIT` gone).
+- **The rigid pose path always**, for every solver (`rod_pose_path`, `HAIR_SIM_TEST_POSE_PATH` and the chord branch gone; a frame
+  that does not turn still takes the chord, which is the same path).
+- **The smoothed path deleted** (`rod_smooth_path`, `HairRodSmoothTranslation`, `HairInstanceGPU::pathPreviousRow` (now a pad),
+  `Hair.SimPrevious`'s two path rows an instance, and their bookkeeping in `TrackPublication`): it had no effect (S4d).
+- **The bounded stretch correction always** (`rod_stretch_bound`, `HAIR_SIM_TEST_STRETCH_BOUND` gone). The question was whether to
+  bound only below 12 substeps, where the CPU's single guides were clean without it. On the GPU groom the bound took out every
+  blow-up at 12 and 16 substeps too (`wcurly`: 49 and 44 m/s to 1.1 m/s; strain 4,290% to 71% at 16), and the default pull runs at
+  4 substeps; a raised substep peak on a clean guide (0.04% to 3.95% on 3279 at 12) is the price. CPU: `RodSettings::stretchBound`
+  defaults true, false only for comparisons.
+- **The default rest state is the inverse without colliders, stiffened to its bounds**, applied at load to every groom
+  (`HairRuntime`'s load; `rod_stiffen_scale` is its metres a groom-space unit): the walk, its rest moves held at their bounds and
+  the rows stiffened until they fit, since the capped walk is not an equilibrium. `hair.load {rod_rest: "walk"}` keeps the plain
+  walk for comparisons; `rod_inverse` (with colliders) works as before. The CPU tests of the rest state use it too
+  (`HairRodTests.cpp`'s `GuidesOf`; `HAIR_ROD_REST_WALK=1` for the walk): curly hair two seconds at rest 0.12 mm and 2.8 mm/s.
+- **Selective refinement deleted** (below: one combined `wcurly` run; it lowers strain, not lingering).
+- **`b_t` 1 was not made the default.** At `GJ / EI` 0.075 the frames' Newton steps stop converging on a strand pulled out of
+  shape: the twist step's energy slope after eight steps is 74% / 1.0% / 96% of its start on the straight / wavy / curly test
+  guides (1.4% / 0.1% / 0.008% at the default `b_t`), and the contact suite's twist-convergence checks fail. The frames' solve needs
+  work (a damped or line-searched step) before the softer twist can be the default. `b_t` stays 0 (= `b`).
+- Left as they were: `rod_stick` (below), the shape pull, the `cosserat` and `current` solvers, and `RodStabilityCheck` (off, a
+  load-time tool; it is worth keeping only as a diagnostic: the inverse's stiffening to bounds is what the default uses).
+
+**Tests that pinned the old behaviour, and why they changed** (all in `tests/`):
+- `HairRodPhysicsTests.cpp`: step S0's finite-difference checks of the Gauss-Newton rows and their frame load removed (the
+  rows are gone; `FoldDerivativeChecks` checks the solve's rows); the whole-strand gradient check runs on the arc rows only; the
+  replay's variants 20, 22 to 24 (the deleted options) are skipped and it reads `HAIR_SIM_TEST_FRICTION_SOLVE` from a trace.
+- `HairRodRestTests.cpp`: the energy fixture runs the arc rows only.
+- `HairRodLingerTests.cpp`: admission's reference without it is the same run with one solve a substep (admission has no next
+  solve); the fold tests check the arc energy's result (the old energy's comparison went with it).
+- `HairRodTests.cpp`: the twist minimizer's energy is the arc energy with the fold weight; the walk's linear balance at the
+  groomed shape is checked to 2e-3 g, not 1e-3 g (curly hair's 13% rest moves: 1.3e-3 g; the run at rest is the real check).
+- `HairRodStretchTests.cpp`: the smoothed path's test removed.
+- `HairRodContactTests.cpp`: the drapes run with friction through the solve (below; `HAIR_ROD_TEST_OLD_STICK=1` for S3's
+  static friction); the quarter-turn checks gave way to the mirrored sweep (`TestReleaseSweep`; the mirror check stays); the
+  moving capsule's energy includes the elastic energy and its "below the frictionless run" comparison is reported, not checked
+  (two different trajectories); the crease's "on both surfaces" is not checked with static friction; the along-shoulder strand
+  without friction must lie 5 mm from the friction-held one, not 1 cm (its patch ends now slip where their elastic demand is
+  beyond the cone, which S3's re-stick held).
+
+### Friction through the solve: the mechanism
+
+On the CPU replays of S4c's four-substep `combed` traces (30 traces, the gate with admission and the fold-aware bend; all
+replay the GPU to 1.6e-6 m over 64 substeps) every one lingers at 29 to 31 mm/s with `rod_stick`, 1.43 solves a substep and
+about 410 slides in 4 s, and settles at 0.2 mm/s with S1's friction. The traced guide has one point on the scalp, point 2,
+next to the kinematic root. Three things were wrong, each found in the replay:
+
+1. **Two friction tests that disagree.** The solve lets a held point slide when the impulse that holds it (the slide its
+   holding took back, and the rows' push along the surface) is beyond `mu_s` times its normal impulse. After that solve the
+   cleanup's Coulomb friction (`HairRodFrictionMove`) tests the point's realized slide, a displacement, against the same bound;
+   next to a stiff root the displacement is tiny, so the cleanup stuck it back. Every substep: hold, slide, re-solve, re-stick.
+   The rest of the guide was solved for a slide that did not happen, and the stretch passes then kicked point 3 (the 31 mm/s).
+2. **Rows that cannot be satisfied.** A stretch row between two points the solve cannot move (point 1 and a held point 2, or
+   two held points side by side) has no solution but its residual, and its multiplier (the residual over a compliance of 1e-9)
+   is millimetres of "reaction": on the strand lying along the shoulder, demands of 1 to 50 mm a substep against a cone of
+   0.07 mm. That is why held points "slid" nearly every substep in S4c's and S4d's traces (held 58 to 64% of substeps and sliding
+   55 to 63% in the walk): the slide decision read a number with no physical meaning. (Bend and twist rows over fixed points
+   keep their finite compliance: their multipliers are elastic forces. Leaving them out too made the kinetic friction push
+   points the way they slid.)
+3. **The stretch passes moved held points** (and S4a's attempt to hold them there blew up: its back substitution left out the
+   shared point's weight, so a row between two anchors, solved with a pivot of 1e-6, threw its neighbour).
+
+**What `rod_friction_solve` does** (`RodSettings::frictionSolve` in [`HairRodCpu.h`](../Plugins/Hair/include/Hair/HairRodCpu.h),
+`HairRodSolve` and `HairRodUndoSolve` in [`hairRod.hlsli`](../Plugins/Hair/shaders/hairRod.hlsli), steps 4r to 6 of
+`hairSimulate.hlsl`; with `rod_stick`):
+- a stretch row between two points the solve cannot move is left out (`HAIR_ROD_ANCHOR_COMPLIANCE`, 1e20), and its residual
+  is a demand on the held ends instead (each the share it would take if free: all of it against point 1, half between two
+  held points), added to their holding impulse;
+- a held point outside its cone slides from the next solve with kinetic friction as an impulse of that solve, `mu_k` times its
+  normal impulse along its holding impulse (prescribed like an admitted contact's move: the band keeps its width), and is not
+  given friction again after the solve (the cleanup skips the points the solve held or let slide);
+- where the solve's move with that impulse takes the sliding point back past where it was held, along the friction, the slide
+  went the other way: friction is turned to oppose it (stopping it at its hold, at most reversing the impulse). Over the CPU
+  tests no friction impulse did positive work on the slide from the hold (the largest, 1e-10 m^2 per unit mass, is rounding);
+- a point whose slide over the substep is already beyond the cone of the projection's normal impulse is not held at all: it
+  slides from the first solve with kinetic friction against its slide (without this, guides lying on the scalp with many points
+  held and slid every substep; below);
+- held points are anchors of the stretch passes (inverse mass 0, the tridiagonal's back substitution with the shared point's
+  weight); a pass whose push on an anchor (with the anchor rows' demand) takes its holding out of the cone lets it slide from
+  the next pass.
+The per-contact state is a point's held move (scratch row 5, kept and marked when given back) and its holding or kinetic
+impulse with its normal impulse (a seventh scratch `float4`, `HAIR_ROD_SCRATCH_FRICTION`: `Hair.SimScratch` 192 to 224 MB).
+Metrics `friction_slides`, `stretch_releases`, `friction_overshoots`. Both contact normals share one tangent plane and one bound
+(`mu` times their summed normal impulse); with one `mu` for every collider that is the same cone as one per collider.
+
+**`rod_pull_in_solve`** (CPU only, `RodSettings::pullInSolve`): the shape pull's spring as the point's mass in the solve and the
+stretch passes, `c / (1 + c)` inverse mass, its predictor pulled as before, friction impulses per unit mass. On the drapes with
+the pull at 0.005 it changes nothing measurable (passive drift 0.00 mm either way, below), so it was not ported.
+
+### On the CPU: the checks
+
+`HairRodContactTests.cpp`'s step S4e tests (`RunHairRodFrictionTests`, `HAIR_ROD_S4E_ONLY=1`; `HAIR_ROD_S4E_OLD=1` adds S3's static
+friction for comparison), the drapes hung over the shoulder (1 cm segments, the pull off, 4 substeps), with the new defaults:
+
+| check | S3's static friction in the solve | friction through the solve |
+|---|---|---|
+| slope slip onset (`atan(mu_s)` = 21.80 degrees) | 21.8 | 21.8 |
+| six-second passive drape after 3 s settled: largest drift, fastest at the end | 1.96 mm, 0.43 mm/s | **0.00 mm, 0.00 mm/s** |
+| the same with the default pull (0.005) | 0.49 mm, 2.82 mm/s | 0.00 mm, 0.01 mm/s |
+| S4c's flagged drape: drift over 3 s at rest; fastest point after the walk's hold | 1.56 mm; 391 mm/s | 0.64 mm; 0.2 mm/s (contact suite) |
+| mirrored release sweep, 30 to 150 degrees in 0.1 to 0.4 s either way: front runs dislodged; pairs not mirrored | 7 of 40; 0 of 20 | 1 of 40; 0 of 20 |
+| friction's work on a slide from its hold (`FrictionAudit`) | | at most 5e-11 m^2 per unit mass (rounding), 228,430 impulses |
+
+- **The release sweep is mirrored exactly** in both (the drape behind under +angle is the front one under -angle, point for
+  point). With S3's friction which turns dislodge is irregular (60 degrees in 0.1 s takes the drape off, 120 does not, 90 in 0.4 s
+  does): those releases were the hold-and-slide churn. With friction through the solve the drapes stay through nearly every sharp
+  turn (one release in 40: 150 degrees in 0.1 s); hung over a shoulder from the head, they are held by friction against the
+  shoulder at every turn tried. The quarter-turn's one-way release that S3 checked does not happen any more: its cause was the churn.
+- The 6-degree drape along the top of the shoulder now settles 2 to 7 mm from where it lies without friction (S3: 48 mm): its ends
+  carry an elastic demand beyond the cone and slip, which S3's re-stick held. Reported, not checked.
+- `HAIR_ROD_TEST_PULL_SOLVE=1` (the pull in the solve) changes none of these.
+
+### On the GPU
+
+The acceptance grooms with the body, 13 cases (the gate's 12 and `sharp_left`), the drape checks and the shoulder trace, one run
+each, two at a time (`q_e2.ps1`; tables by `s4e_table.py`, `before_tables.md` for the earlier runs). "Gate": the pull off, `rod_stick`,
+`b_t` 1, the inverse with colliders stiffened to its bounds; with the new defaults, so S4d's pose path and bound are in every row.
+Lingering: the fastest point above 50 mm/s in the rest window; kept: points on the shoulders within 1 cm of where they lay.
+
+| configuration | `combed`: lingering, rest max mm/s | `shoulder` | `wstraight` | solves again a case (combed / shoulder) | `shoulder` kept: walk / sharp L / sharp R | moved: rest / hang / float / pen (shoulder) |
+|---|---|---|---|---|---|---|
+| default pull (new defaults) | 0 of 13, 5.4 | 1 of 13 (`turn`), 103 | 0, 0.6 | 0.37M / 0.81M | 841 / 611 / 600 of 847 | 2,820 / 0 / 0 / 0 |
+| S4d: default pull (old defaults, 12 cases) | 0 of 12, 9.1 | 3 of 12, 1,434 | 0, 0.9 | 0.51M / 0.50M | 742 / - / 494 of 752 | 2,706 / 192 / 26 / 0 |
+| gate, 4 substeps (`G4`) | 11 of 13, 57 | 2 of 13 (sharp turns), 81 | 0, 3.6 | 4.99M / 2.72M | 559 / 505 / 543 of 938 | 9,934 / 433 / 28 / 0 |
+| **gate, 4 substeps, friction through the solve** (`G4F`) | **13 of 13, 121** | **0 of 13, 38** | 0, 3.0 | **2.15M / 0.97M** | **918 / 747 / 742 of 992** | 4,239 / 452 / 32 / 0 |
+| gate, 8 substeps (`G8`) | 0 of 13, 31 | 1 of 13 (`bob`), 60 | 0, 4.7 | 2.64M / 4.63M | 618 / 535 / 566 of 945 | 9,845 / 444 / 25 / 0 |
+| gate, 8 substeps, friction through the solve (`G8F`) | 0 of 13, 14 | 4 of 13 (`bob`, `nudge`, `puff`, `shrug`), 211 | 0, 4.8 | 0.86M / 1.52M | 941 / 763 / 748 of 993 | 4,583 / 467 / 27 / 0 |
+| S4c: gate, 4 substeps with admission and fold (`B4xIbaf`, 3 runs) | 31 of 36, 59 | 6 of 36, 124 | 0 of 36, 14 | 5.2M / 2.7M | 549 / - / 532 of 940 | 8,841 / 428 / 27 / 0 |
+| default pull with `rod_stick` and friction through the solve (`DF`) | 0 of 13, 28 | 0 of 13, 19 | 0, 0.6 | 0.37M / 0.63M | 841 / 753 / 730 of 856 | 2,333 / 4 / 0 / 0 |
+
+No moved guide ends penetrating in any configuration; release drift medians are unchanged (0.02 to 0.06 / 0.50 / 0.00 mm).
+
+- **On the shoulder groom friction through the solve does what it was built for**: at 4 substeps it settles every case (0 of 13,
+  38 mm/s, where the gate had 2 of 13 and S4c 6 of 36), takes a third of the solves, and keeps the drape on the shoulders through
+  the walk (918 of 992 points, against 559 of 938): the walk's slide S4c and S4d traced was the hold-and-slide churn, and it is gone.
+  The sharp turns take a quarter of the drape off (747 and 742 kept), so `hair_stress.cs`'s drape check "a sharp turn takes hair
+  off" fails at 8 substeps (77 and 75% kept against its 75%); with the pull off that is a measurement.
+- **On the combed groom it is worse at 4 substeps**: 13 of 13 at up to 121 mm/s, where the gate had 11 of 13 at 57. The traced
+  guides (215 and 696 in `traces\g4f_combed_walk_*.bin`; the replay follows the GPU to 3e-5 m over 64 substeps) lie on the scalp
+  with seven to ten points on it, and keep moving with friction through the solve and settle with S3's friction (3 to 4 mm/s, though
+  at three solves every substep). Split by part: the solve's kinetic impulse alone lingers (1.2 m/s), the stretch anchors alone settle
+  (0.0 mm/s) and so do the stretch anchors with the kinematic slide, but that combination makes the drapes fall off (538 mm/s, 15 of
+  40 sweep runs dislodged). The cause: a chain of held points on the curved scalp carries elastic demands of 1 to 10 mm a substep (a
+  stiff rod bent against its rest shape), far beyond `mu_s` times the normal impulse (0.1 to 0.2 mm), so most of the chain slides
+  every substep with a kinetic impulse decided from a solve in which all its neighbours were held: the decisions are made point by
+  point from one solve each, and on a chain they oscillate. At 8 substeps the same guides settle (14 mm/s).
+- **Four substeps against eight**: with friction through the solve the shoulder groom no longer needs eight; the combed groom does
+  (0 of 13 at 8, 13 of 13 at 4), and with S3's friction it needs eight too (11 of 13 at 4). So 8 substeps are still needed for hair
+  lying on the scalp with `rod_stick`.
+- **With the default pull**, `rod_stick` with friction through the solve (`DF`) settles all three grooms (0 of 39; the shoulder
+  groom's rest max 19 mm/s against the default's 103), holds the drapes harder through sharp turns (the drape check fails: 85 to 91%
+  kept), and costs the same solves as the default. It is the clearest win measured here, on these grooms in one run.
+
+**Refinement deleted.** `wcurly`, the gate at 8 substeps with the bound, with and without refinement to 16 (`G8_wc`, `G8R_wc`):
+lingering 13 of 13 either way at 1.0 m/s, frame-end strain 1,190 to 161% and substep peaks 1,310 to 339% for 166,000 added guide
+substeps: it lowers curls' strain but neither their lingering nor their rest speed, as S4d found, so it went (`rod_refine_substeps`,
+`rod_refine_strain`, `HairRodRefineFactor`, `HAIR_ROD_REFINE_HOLD_FRAMES`, the metrics `refined_guides` and `added_substeps`; the
+frame struct's two fields are pads).
+
+**`wcurly` with the default pull fails**: 13 of 13 lingering at up to 79 m/s and a non-finite metric in `drop` ("every metric stays
+finite" fails), where S4d had 12 of 12 at 18.5 m/s and finite. The arc bend energy has a step-size limit on `wcurly`'s 0.3 to 3.8 mm
+curled segments (S4c: unstable at 8 substeps, stable at 16), and the default pull runs at 4: this is the deleted path mattering.
+`wcurly` never settled with the default pull before either (13.8 m/s at rest, S4d), so no usable state was lost, but a NaN is new.
+
+**The default suite and the regression with the new defaults** (pull on, 4 substeps): the radial grooms' B1 cases, 0 of 18 lingering
+(S4d 0 of 54), strain max at frame ends / substep ends straight 0.79 / 2.03%, wavy 2.48 / 2.95%, curly 1.67 / 3.42% (S4d: 6.17 / 9.42,
+8.0 / 8.0, 3.6 / 15.8%), release drift medians 0.02 / 0.08 / 0.10 mm. The regression (`regress_s4e.out`, `regress_s4e2.out`):
+`hair_single` 23, both `hair_lod_sweep` 462, `hair_sim_lod` 101, `hair_crowd` 500 and 495, `hair_stress` 41 pass. `hair_sim` fails
+two checks: "gravity moved the hair off its rigid pose" (0.19 mm: the rest state is now an equilibrium; the check now asks the rod to
+hold the groomed shape within 2 mm and `current` to sag, and passes), and "it settles as it did at first" after a reset, 0.309 against
+0.190 mm off the rigid pose (tolerance 0.1 mm; reproducible to the digit, so the reset does not return some state; not found).
+
+### Cost
+
+`Hair::Simulate`, statistical profiler, every guide simulated, body colliders on, the display kept awake, one solo launch a
+configuration (`stress_cost.py`), ms, rest / shaking / gusts:
+
+| configuration | straight | wavy | curly | `wcurly` |
+|---|---|---|---|---|
+| S4d's defaults | 1.64 / 3.25 / 1.89 | 4.41 / 8.30 / 5.64 | 8.76 / 12.81 / 12.46 | 24.6 / 27.7 / 25.8 |
+| the new defaults | 1.98 / 3.95 / 2.18 | 5.23 / 10.67 / 6.54 | 12.43 / 16.80 / 15.78 | 25.3 / 38.6 / 34.6 |
+| gate, 4 substeps (`G4`) | 2.22 / 3.75 / 2.43 | 5.95 / 8.87 / 7.54 | 15.75 / 16.55 / 18.44 | 17.2 / 34.6 / 20.3 |
+| gate, 4 substeps, friction through the solve | 1.92 / 3.82 / 2.28 | 5.35 / 9.38 / 7.31 | 14.90 / 16.43 / 17.72 | 16.7 / 34.0 / 18.5 |
+
+- **The new defaults cost 15 to 42% more** (curly rest 8.8 to 12.4 ms): the bounded stretch correction's two strain sweeps a pass on
+  every substep, the arc rows (three turn gradients a point), admission's extra solves and the stiffened rest rows. S4c and S4d
+  measured the pieces at 2 to 4% and 4 to 12% each, on different configurations; together they are more.
+- Friction through the solve costs nothing: 2 to 10% less than the gate without it (fewer solves).
+- Memory: `Hair.SimScratch` 192 to 224 MB.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes (ctest `-R HairCore`, `ctest_final.txt`), with the S4e tests (`HAIR_ROD_S4E_ONLY=1`). With
+  `HAIR_ROD_TEST_OLD_STICK=1` the drapes' rest and walk checks fail (S3's static friction with the new defaults: the 1.56 mm drift
+  and 391 mm/s S4c flagged).
+- The regression as above (one `hair_sim` check open). `hair_stress.cs`: `friction_slides`, `stretch_releases`,
+  `friction_overshoots` per case; `HAIR_STRESS_LEAN`.
+- Not done: the debug-layer drive (the simulate pass's scratch grew to seven rows a point; no pass or binding changed).
+
+### What is still open, and proposals
+
+1. **Friction through the solve stays an option** (`rod_friction_solve`, with `rod_stick`). It fixes the hold-and-slide churn of a
+   few contacts (S4c's combed traces, the drapes, the shoulder groom and its walk, at a third of the solves) and does not yet fix
+   chains of contacts with large elastic demand (the combed groom at 4 substeps). Proposal: decide the chain's stick and slide
+   together, a few Jacobi or Gauss-Seidel sweeps over the held points' cone projections inside one solve (Daviet's per-contact
+   impulses with the band kept), or slide at most the points furthest outside their cones per solve; the replay traces above are
+   the cases to develop against.
+2. **With the pull on, `rod_stick` plus friction through the solve is the best configuration measured** (0 of 39 lingering, the
+   shoulder drape settling at 19 mm/s against the default's 103 mm/s). Proposed for the user's decision after a second run and the
+   default suite with it.
+3. **`wcurly` with the default pull now produces a NaN** (arc rows at 4 substeps on curled sub-millimetre segments). Proposal: the
+   arc rows' step limit (a turn cap per substep, or more substeps for segments under a length) or resampling the curls at build.
+4. The new defaults cost 15 to 42% at the default pull; the bound's sweeps are the first place to look.
+5. `b_t` 1 needs a damped frames' step before it can be the default.
+6. `hair_sim.cs`'s "settles as it did at first" after a reset (0.12 mm apart).
+7. For S5: the stable reference is still 8 substeps for hair on the scalp; `wcurly`'s rest release is unchanged.
+
+## Groom validation and dense-groom preprocessing (S4f)
+
+Measured 2026-11-30 (step S4f of the simulation rework, on the `rod` solver): first the three regressions S4e's defaults left
+(item 0), then a CPU tool that builds a groom as the runtime does and checks every guide before the GPU sees it, a guide view,
+the guides' own geometry and binding by shape, and auto-tuning of those builder settings on the CPU with one GPU confirmation
+a groom. Raw results and the tools are in the S4f scratch folder (`hairS4f`, durable copy `hair_tools\hairS4f`). Runs were kept
+as short as the question allowed (user direction): the start alone (`HAIR_STRESS_START`, two seconds), four cases instead of
+thirteen, `HAIR_STRESS_SETTLE_LIMIT`, and the CPU tool wherever it answered the question.
+
+### Item 0: what S4e's defaults broke, and the fixes
+
+**`wcurly`'s non-finite `drop` and its 79 m/s.** The CPU tool (below) found the guides that blow up at the default pull and 4
+substeps: 18 of 4,096 at rest or under the shake (`--scan 4,6,8,12,16,24`: 12 need 6 substeps, a few 8 to 24). Traced
+substep by substep (`--trace 3279 --trace-frames 26,31`), guide 3279 is the hairpin S4d named: segments of 3.48, 3.76, **0.34**,
+3.69 mm from the root. Each substep gravity's drop `g h^2` (0.17 mm at 4 substeps) stretches the segment beside the pinned root
+by 4%; the solve restores it by moving point 2, which turns the 0.34 mm chord by about 30 degrees in one linearized step; the
+solve leaves 0.5 to 4.7% strain on the chord, the stretch passes take it out, and that becomes velocity: a cycle that grows
+slowly for half a second and then explodes within two frames (0.3 to 21 m/s). The cause is the bend compliance: it was
+`alpha (l / 1 cm)^4` of each joint's own chord `l`, so the 0.34 mm chord's joints were ten thousand times stiffer than their
+neighbours'. But the curl was resampled at equal arc length: that chord stands for 3.7 mm of fibre, as every segment of the
+guide does, and its point for the same mass.
+
+- **Fix: bend compliance from the material length** (`HairRodBendComplianceOf` in
+  [`HairRodShared.h`](../Plugins/Hair/include/Hair/HairRodShared.h)). With unit point masses standing for `rho A L` (`L` the fibre a
+  segment holds) and rows measuring the chord `l` times the turn, a joint's energy `EI turn^2 / (2 L)` gives
+  `alpha = alpha_ref (l / l_ref)^2 (L / l_ref)^2`; `L` is the guide's mean rest chord (CPU `Strand::materialLength`, set every
+  substep; the inverse; the shader's `HairRodParameters::materialLength`, summed from the rest points at a frame's start). With
+  `l = L` it is the old `l^4`, so a strand of equal segments is unchanged; the twist compliance from it is `rho A L^2 / GJ`, the
+  material's. On the CPU (`wc_mat`): the fastest point at rest 35.2 to 0.80 m/s (all that is left is the buckling below),
+  lingering after the shake 11 to 5 guides, the shake's largest strain 2,108% to 273%. One guide (344: rest joints of 166 and
+  174 degrees) still went non-finite after the shake.
+- **And a guard:** a guide whose state stops being finite is put back on its rest pose, at rest, and counted
+  (`HAIR_SIM_METRIC_NONFINITE_RESETS`, `hair.sim` metrics `nonfinite_resets`, `hair_stress.cs` `nonfinite_resets`; the CPU's
+  `Frame` does the same). One guide's failure no longer spreads into a frame's metrics.
+- Tried and removed: adaptive substeps from the joints' bending rate (`HairRodJointTurn`, a turn cap of 0.25 rad a substep): the
+  explosion comes from a small cycle within a frame, so the rate shows nothing until it is too late (3279: 21 m/s either way);
+  and a static minimum of substeps from the shortest segment: not predictive (guides with 0.35 mm chords were calm at 4).
+- On the GPU (`wcurly`, the default pull, 13 cases, one run): no non-finite metric (S4e: `drop`), strain max 3,512% to 540%,
+  substep peaks 9,026% to 1,167%; every case still ends with one or two guides at 0.32 m/s (the buckling front, below).
+
+**`hair_sim.cs`'s "settles as it did at first".** The reset returns every state: logged frame by frame, the run after the
+reset is the first run to the last digit (steps 1 to 12). The check compared two different moments. Since S4e the rest
+state is an equilibrium, so the guides' mean speed is under the settle threshold from the first frame while a few guides
+still swing (0.25 to 0.35 m/s at step 14): the first settle fired at step 30, 0.19 mm off the rigid pose; after the reset
+the window began with three frames from before it, whose step count (597) the restarted count had to pass, so it fired ten
+seconds later, settled, at 0.31 mm. Fixed in the scenario: `Settle` leaves out the samples before a reset and also asks the
+fastest point to be under 50 mm/s (`FastSettleSpeed`, as `hair_stress.cs` does). Both settles now end at the settled
+state.
+
+**Cost.** The bounded stretch correction could act only on a pass that starts above `HAIR_ROD_STRETCH_BOUND_ABOVE`; every other
+pass took its whole correction through the scratch rows and a strain sweep. Such a pass now moves the points directly in its
+back substitution (the same arithmetic; friction through the solve keeps the weighted path). With the material length (which
+took `wcurly`'s blow-ups out), `Hair::Simulate`, statistical profiler, solo, body colliders on, ms rest / shaking / gusts:
+
+| | straight | wavy | curly | `wcurly` |
+|---|---|---|---|---|
+| S4d's defaults | 1.64 / 3.25 / 1.89 | 4.41 / 8.30 / 5.64 | 8.76 / 12.81 / 12.46 | 24.6 / 27.7 / 25.8 |
+| S4e's defaults | 1.98 / 3.95 / 2.18 | 5.23 / 10.67 / 6.54 | 12.43 / 16.80 / 15.78 | 25.3 / 38.6 / 34.6 |
+| now | 1.82 / 3.92 / 2.12 | 4.94 / 10.18 / 7.63 | 9.68 / 15.85 / 14.79 | 14.27 / 30.47 / 18.35 |
+
+What is left over S4d (+10 to 12% at rest, +20 to 24% shaking on the radial grooms) is the price of S4e's quality defaults:
+the arc rows' turn gradients, contact admission's extra solves, the stiffened rest rows' twist iterations (1.7 to 1.9 Newton
+steps a substep on the CPU) and the bound in motion.
+
+**Checks.** The default suite (B1's six cases on the radial grooms, one run): strains as S4e (largest 2.1%, substep 4.0%), no
+non-finite; `curly` `shake_hard` ended at 64 mm/s (S4e 5 mm/s), a publication-driven case near the threshold. `hair_sim.cs`
+passes.
+
+**Regression** (`regress_f3.out`, with the CPU tool running beside it): `hair_single` 23, both `hair_lod_sweep` 462,
+`hair_sim_lod` 101, `hair_crowd` 500 and 495, `hair_stress` 41 pass; `hair_sim` failed "every guide starts on its rest pose"
+(0 of 4,096: the first frame's metrics row was not read back while the CPU was loaded) and passed every check when rerun
+alone (`reg_sim_f5`).
+
+### The validation tool (`HairGroomCheck`)
+
+[`tools/HairGroomCheck.cpp`](../Plugins/Hair/tools/HairGroomCheck.cpp), target `HairGroomCheck` (links `HairCore` only). It builds
+a groom exactly as `hair.load` does: the production readers (`.hair`, Alembic, `.groom`) or `hair_stress.cs`'s grooms
+(`straight`, `wavy`, `curly`, `combed`, `shoulder`, and `wstraight` / `wcurly` with its fit and head), `BuildGroom` with the
+builder settings asked, then the runtime's default rest state (the inverse stiffened to its bounds). Every guide goes on
+`hair_stress.cs`'s head at its home pose (head sphere, neck, and with `--body 1` the shoulders and torso) and through the CPU rod
+substep (`HairRodCpu.h`, the shader's text) on all cores, frame by frame with the shader's substep count: released at rest
+(`--rest`, 2 s), shaken as `shake_hard` shakes (`--shake 40,3,2.25`), at rest again (`--after`). A sample of render strands
+(`--samples`, 512) goes through the same protocol as if each were a guide (its own geometry and rest state), and is compared at
+every frame of the motion with what the evaluate pass gives it from its guides (`HairSkinToGuideFrames` on the CPU): the
+interpolation error. Per guide it reports:
+
+- geometry: length, segment lengths (shortest, median, longest), segments under 0.5 mm, joints turning more than 120 degrees
+  (hairpins), turning, free points starting inside a collider and how deep, point 1's gap;
+- the rest state: its force and torque residual, largest rest move, bounds active, stiffening factors;
+- the run: the fastest point at rest (and when and where), strain, drift from the groomed shape, the same under the shake and
+  after it, guard resets, substeps taken and the cost units;
+- for a guide whose fastest point at rest passes `--burst` (0.1 m/s), the release again without colliders, at 16 substeps and
+  both: `cause` contact, step, contact_or_step, or rest_state (neither helps);
+- the interpolation error of the strands it drives.
+
+Per region (crown; front, back, left, right, upper and lower, around the face direction) and for the groom: the same,
+summarized, plus a cost estimate. Outputs in `--out`: `<tag>.json`, `<tag>_guides.csv` (one row a guide, `rank` first: what
+`hair.debug` loads) and `<tag>_guides.ply` (the guides at rest as polylines coloured by `--ply-metric`, red at its 95th
+percentile; MeshLab shows the edges). Diagnostics: `--trace <rank>` (a line a frame), `--trace-frames a,b` (every phase of
+every substep in those frames: largest strain and where, most folded joint), `--scan 4,8,16` (each guide's fewest stable
+substeps), `--limit`. Builder options: `--max-guides`, `--max-vertex-level`, `--guide-segments-per-turn`,
+`--guide-min-segments`, `--guide-smoothing`, `--guide-select-shape`, `--guide-bind-shape`. A full `wcurly` check (4,096 guides
+of 65 points, 512 samples, 8 s of protocol) takes about 60 s on 24 threads; resampled guides 15 s.
+
+```
+HairGroomCheck --groom wcurly --hair-dir <folder with wCurly.hair> --out check --tag wc
+HairGroomCheck --groom wcurly --hair-dir ... --auto 1 --max-error-mm 10 --out auto --tag wcurly
+```
+
+**Cost estimate.** A guide costs its points times its substeps (a frame's mean) at `a` ns each, plus `b` ns each times the share
+of substeps in which some guide of its wave of 32 (rank order, as the dispatch groups them) solves again: the wave waits for it.
+Fitted to `Hair::Simulate` at rest on four grooms (the table above): `a` 8.8 ns, `b` 7.3 ns (`kCostA`, `kCostB`;
+`HAIR_CHECK_NS_A` / `_B` override). Predicted against measured, ms: straight 1.43 / 1.82, wavy 5.22 / 4.94, curly 9.61 / 9.68,
+`wcurly` 14.26 / 14.27. Short guides are underestimated (straight: 9 points a guide, a fixed per-guide cost the model leaves
+out); a three-term fit with a per guide-substep term gets straight to 1.60 but was not kept (four grooms, three parameters).
+
+### The guide view
+
+`hair.debug {view: "guides", metric, scale}`: the select pass keeps each cluster's guide strands only (a cluster's strands are in
+rank order and the guides are the lowest ranks; `HairFrameGPU::guideView`), every one of them whatever the LOD, and the overlay
+colours them blue at 0 through green and yellow to red at `scale` (white above twice it). Live metrics (`Hair.GuideDebug`, a
+`float4` a guide the simulate pass writes at a frame's end while the view is on): `speed` (the fastest point, m/s), `strain`
+(the largest at a substep's end), `contact` (points the last substep's contacts pushed), `substeps`. From a file:
+`hair.debug {view: "guides", metric_file: "<tag>_guides.csv", column: "rest_speed_max", asset: 0, scale: 0.5}` loads one column
+of the tool's per-guide file into `Hair.GuideMetric` (`metric: "file"`). Strands are drawn at their real width: with thin hair,
+`hair.lod {coverage: "off"}` makes the guides easier to see. `hair_stress.cs`: `HAIR_STRESS_GUIDE_VIEW=speed` adds the view to the
+start captures, `HAIR_STRESS_GUIDE_FILE=<csv>|<column>|<scale>` a file metric.
+
+### Why `wcurly` bursts at start
+
+The tool's release of every `wcurly` guide at the default pull (`check\wc_mat2`, after the material-length fix): 420 of 4,096
+guides pass 0.1 m/s at rest, and they are not scattered: 329 of the 453 guides at the front and top of the head
+(`front_upper`) and 83 of 143 below them, against 0 to 6 elsewhere. They are the longest guides (median 418 mm, against
+265 mm for the rest), curls that rise over the crown and forehead before they fall; their rest state needed stiffening to its
+bounds (factors 1.7 to 3.2, rest moves at the 0.25 bound). Each starts at rest, its speed grows over 5 to 10 frames to 0.7 to
+0.8 m/s at its middle points (30 to 40 of 65), it drops by 47 to 62 mm and stays there (0.01 m/s after two seconds). Without
+colliders they burst the same; at 16 substeps they burst harder (1.1 to 1.3 m/s). That is an **unstable equilibrium**: the
+inverse makes the groomed shape an equilibrium, but a rising section this long cannot be a stable one (the physics report's
+buckling limit, "What the research and the audit established"), and the pull (0.005) is too weak to hold it. The burst the
+user saw is these guides buckling forward and down, the top of the groom pushed up as they fold. Other suspects were measured
+and are minor: points inside colliders (12 guides, the 4 that burst after the fix all of this kind, 0.4 m/s at step 2:
+hair laid at the head's surface less the margin settling), and the hairpins, which caused the blow-ups of item 0, not the
+burst. On the GPU (`HAIR_STRESS_START`, two seconds from the groomed shape): the fastest point 0.80 m/s at step 10, still
+0.19 m/s after two seconds, as the CPU had it (0.80 at frame 8).
+
+**What removes it is the guides' geometry**, not the rest state: with each guide resampled to a few segments a curl turn
+(below), the front guides no longer buckle (bursting 420 to 4 on the CPU, all contact; GPU fastest 0.42 m/s at step 2 and
+0.0006 m/s after two seconds). A guide of 8 to 19 segments of about 21 mm, smoothed, holds the front's rise that 64 segments
+of 4 mm do not: its arc bend energy over a turn is spread over fewer, longer joints, and the inverse's rest moves fit their
+bounds with less stiffening. The render strands keep the curls (they are offsets of their own rest shape, turned by the
+guides' frames). Captures of the same camera before and after, two thirds of a second in, the groom and the guide view by the
+live speed and by the tool's predicted `rest_speed_max`: `cap\wcurly_before_after_sheet.png` in the step's tools (before: the
+crown raised, its guides red in both views; after: flat, all blue).
+
+### The guides' own geometry and binding by shape
+
+Builder settings (`GroomBuildSettings`, `hair.load` fields, `hair_stress.cs`'s `HAIR_STRESS_BUILD`, the tool's options):
+
+- **`guide_segments_per_turn`** (0 off; **6 by default since step S5**, with `guide_min_segments` 8): every guide is its source strand smoothed (`guide_smoothing`, 4 Laplacian
+  passes, the root, its first point and the tip held) and resampled at equal arc length to this many segments a curl turn
+  (turns counted on the smoothed strand), at least `guide_min_segments` (16 in this step, 8 since S5) and at most 64 (`HAIR_MAX_GUIDE_SEGMENTS`).
+  `ResampleGuide` in [`GroomBuilder.cpp`](../Plugins/Hair/src/GroomBuilder.cpp). This is the guide point count adapted to the
+  curl, and the minimum segment length tied to the curl wavelength: `wcurly`'s guides go from 65 points of 3.6 mm (shortest
+  chord 0.34 mm, 300 guides with joints turning more than 120 degrees) to 9 to 20 points (median 12), segments of 21 mm median (shortest chord
+  2.2 mm, 24 guides with such joints).
+- **`guide_bind_shape`** (0 off; **1 by default since step S5**): a render strand binds to the three guides nearest it in (root, this weight times
+  shape: its points at a quarter, half, three quarters and the tip of its length, less its root) among the guides within three
+  times its third-nearest root's distance, with inverse-distance weights: a strand keeps to the guides of its clump and curl
+  rather than averaging across a parting or a curl's phase. This is the grouping: dense, coherent regions bind to few guides
+  alike; divergent ones pick the guides that move like them.
+- **`guide_select_shape`** (0 off): the guide set chosen by farthest-point sampling in the same (root, shape) space, denser where
+  nearby strands differ; flagged and ranked first, so the levels work as before. On `wcurly` (8 segments a turn) it made the
+  interpolation worse alone (median 4.8 to 5.2 mm) and better only with binding by shape (3.5 against 3.7 mm with binding
+  alone), and it added contact bursts (4 to 17): kept as an option, not proposed.
+- `max_guides` as before, chosen per groom by the tuning.
+
+The format: a `BuiltGroom` carries every guide's rest points and point count (`guideRestPoints`, `guidePointCounts`; rows
+parallel to `guideRodRest`); without the settings they are the guide's strand as decoded, bit for bit. `.groom` schema 5
+(header 272 bytes). The runtime uploads them to `Hair.GuideRestPoints` (16 bytes a row), and the rod, the cosserat solver and
+the guide-level pass read a guide's rest from there; a groom whose guides have their own geometry sets
+`HAIR_SIM_FLAG_OWN_GUIDES`, and the evaluate pass then skins a guide's own strand to its guide by curve parameter like any other
+strand. `GuideRestPoints` and `GuideRestRows` in [`GroomBuilder.h`](../Plugins/Hair/include/Hair/GroomBuilder.h) are the one
+place the CPU reads a guide's rest points.
+
+Each change measured alone on the CPU, `wcurly` (full protocol, 512 samples; interpolation error in motion, median / 95th
+percentile of the sampled strands' mean error over the shake, mm):
+
+| change | guide points | bursting at rest | lingering after the shake | non-finite | interpolation | predicted ms rest / shake |
+|---|---:|---:|---:|---:|---|---|
+| as it is (65 points) | 266,240 | 420 | 4 | 1 | 6.7 / 13.4 | 13.7 / 15.3 |
+| resampled, 8 a turn | 72,886 | 4 | 0 | 0 | 4.8 / 10.1 | 3.1 / 3.5 |
+| and binding by shape | 72,886 | 4 | 0 | 0 | 3.7 / 7.8 | 3.1 / 3.5 |
+| and the guide set by shape | 72,886 | 17 | 0 | 0 | 3.5 / 6.8 | 3.1 / 3.5 |
+
+The sampled strands' reference is the strand simulated as a guide would be with the same settings (its own resampled
+geometry and rest state), skinned to itself: the interpolation error is what binding to other guides loses, not the
+difference between resolutions (a first version compared with the strands simulated at 65 points, which buckle where the
+resampled guides do not, and reported 23 mm at rest).
+
+**Per-region rest or support parameters.** The one support need the tool shows is the hair laid at the scalp on `combed` and
+`shoulder` (186 and 240 guides bursting at 0.4 to 0.5 m/s, all contact: points at the head's surface less the margin settling).
+The inverse with the head's colliders as contacts (`--inverse-colliders 1`, hair.load's `rod_inverse` with `hair_stress.cs`'s
+colliders) does not help (323 and 371, more of them rest-state); resampling adds some (337 and 268). Nothing was built for it:
+it is the sphere head's fit, which a head mesh replaces (S8).
+
+### Auto-tuning on the CPU
+
+`HairGroomCheck --auto 1 --max-error-mm 10 [--budget-ms 0]`: candidates are the groom at its strands' resolution, the same with
+binding by shape, and resampled guides at 6, 8 and 12 segments a turn with at least 8 or 16, all bound by shape; then the
+cheapest of those within the error with half and a quarter of the guides. Trials take a shorter protocol (1.5 s at rest, the
+shake, 4 s after, 256 samples). A candidate is stable when no guide is reset and no more guides burst or linger than at the
+groom's own resolution (a release burst is the groom's rest state, not these settings; a first version asked for none and
+rejected everything, and one with a 2 s after-window counted slow decay as lingering). Of the stable candidates within the
+error and the budget (by default the groom's own predicted cost) the one with the least error is chosen, and run through the
+full protocol. Writes `<tag>_autotune.json` and the chosen run's files as `<tag>_auto`. Each groom took 2 to 6 minutes on 24
+threads.
+
+| groom | chosen | guide points | bursting / lingering (CPU) | interpolation median / p95 mm | predicted ms rest | measured ms rest / shake / gust |
+|---|---|---|---|---|---|---|
+| `wcurly` | 6 a turn, at least 8, bound | 266,240 to 51,814 | 419 / 4 to 4 / 0 | 6.5 / 12.1 to 3.7 / 7.4 | 13.7 to 2.07 | 14.27 / 30.47 / 18.35 to **1.94 / 5.11 / 2.06** |
+| `wstraight` | 6 a turn, at least 8, bound, 2,048 guides | 49,808 to 18,432 | 5 / 0 to 2 / 0 | 3.5 / 9.7 to 2.6 / 5.0 | 1.92 to 0.69 | to 0.74 / 1.84 / 0.84 |
+| `combed` | bound (resampling adds contact bursts) | 37,960 | 186 / 0 | 6.0 / 11.9 to 2.1 / 4.3 | 2.23 | unchanged |
+| `shoulder` | bound (likewise) | 42,592 | 240 / 1 | 8.3 / 20.7 to 3.3 / 8.5 | 2.65 | unchanged |
+| straight (radial) | 6 a turn, at least 8, bound | 38,448 to 36,864 | 0 / 0 | 6.9 / 13.9 to 2.8 / 5.8 | 1.43 to 1.37 | 1.82 / 3.92 / 2.12 to 1.12 / 2.33 / 1.31 |
+| wavy (radial) | 12 a turn, at least 8, bound | 135,168 to 49,869 | 0 / 0 | 10.9 / 17.2 to 3.3 / 5.4 | 5.24 to 1.88 | 4.94 / 10.18 / 7.63 to 1.65 / 3.50 / 2.14 |
+| curly (radial) | 6 a turn, at least 8, bound | 266,240 to 91,535 | 0 / 0 | 5.7 / 13.3 to 3.3 / 6.5 | 9.60 to 3.37 | 9.68 / 15.85 / 14.79 to 3.15 / 5.31 / 3.97 |
+
+Predicted against measured at rest with the chosen settings: straight 1.37 / 1.12, wavy 1.89 / 1.65, curly 3.39 / 3.15,
+`wstraight` 0.69 / 0.74, `wcurly` 2.08 / 1.94 ms (within 7 to 23%). Binding by shape is the one change that helps every groom
+(the 95th percentile error falls by 40 to 70%); resampling is the cost change, 3 to 7 times cheaper on curls and waves at the
+same or lower error; fewer guides was chosen once (`wstraight`), where its error did not rise.
+
+**GPU confirmation**, one short run a configuration (`q_f4.ps1`: every groom with the body, the start and `shake_hard`, `turn`,
+`wind_gust`, `drop`, settles capped at 6 s; `conf\` in the step's tools):
+
+| | defaults | tuned |
+|---|---|---|
+| case runs lingering (the fastest point above 50 mm/s in the rest window) | 6 of 28: `wcurly` 4 of 4 (0.32 m/s), curly `shake_hard` 61 mm/s, `shoulder` `wind_gust` 287 mm/s | 1 of 28: `shoulder` `wind_gust` 287 mm/s (its settings unchanged but the binding) |
+| strain max (frame ends / substep ends) | 518% / 899% (`wcurly`) | 1.5% / 4.6% |
+| non-finite, guard resets | 0, 0 | 0, 0 |
+| start, fastest point: `wcurly` / `wstraight` / straight / wavy / curly / combed / shoulder, m/s | 0.80 / 0.34 / 0.39 / 0.16 / 0.10 / 0.54 / 0.46 | 0.42 / 0.19 / 0.39 / 0.23 / 0.19 / 0.54 / 0.46 |
+| `wcurly` 2 s after the start | 0.19 m/s | 0.0006 m/s |
+| motion: deviation peak, curly `shake_hard` / wavy / straight | 48 / 87 / 113 mm | 96 / 107 / 92 mm |
+
+Every start's fastest point but `wcurly`'s comes at step 2 or 3: the contact settling above, unchanged by the settings. The
+resampled radial grooms move more under the shake (the guides are not stiffer, the strands' interpolation follows them more
+closely). End states: no guide reset, no non-finite metric. Render-strand quality in the captures: the render strands keep their
+curls (the groom image in the sheet above).
+
+### Proposed defaults
+
+- **Binding by shape on** (`guide_bind_shape` 1): every groom's interpolation error falls by 40 to 70% for nothing at run time.
+- **Resampled guides on**, 6 segments a curl turn, at least 8 (`guide_segments_per_turn` 6, `guide_min_segments` 8), except where
+  the tool shows more contact bursts (the grooms laid on the scalp, which the tool flags): `wcurly`'s burst and lingering gone,
+  Simulate 3 to 7 times cheaper on curls and waves. Making it the builder's default changes every groom's guides (and the
+  tests' grooms, whose helpers already read `GuideRestPoints`); left off in this step for the user's decision.
+- The material-length bend compliance and the guard are in (correctness fixes); the guide set by shape stays an option.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes (ctest `-R HairCore`, `ctest_f3.txt`), with `TestGuideGeometryAndShape` in `GroomBuilderTests.cpp`
+  (without the setting a guide is its strand bit for bit; with it fewer points, root and tip the source's, counts in range,
+  bindings normalized, the `.groom` round trip) and the file-format tests for schema 5. The CPU rod tests' groom helpers read
+  `GuideRestPoints`.
+- `hair_stress.cs`: `HAIR_STRESS_BUILD`, `HAIR_STRESS_START` (with `HAIR_STRESS_GUIDE_VIEW`, `HAIR_STRESS_GUIDE_FILE`),
+  `HAIR_STRESS_SETTLE_LIMIT`, `nonfinite_resets`; `hair_sim.cs`'s settle (above).
+- Not done: the debug-layer drive (new buffers `Hair.GuideRestPoints`, `Hair.GuideDebug`, `Hair.GuideMetric`; the select pass
+  binds `Hair.Strands`).
+
+### What is still open
+
+1. **For S5:** the guides do not touch each other; resampled `wcurly` is stable alone, so S5's grid starts from settled guides.
+   The resampled radial grooms move more under the shake (deviation peaks up to twice): the grid's collective damping is the
+   place for it, not a stiffer guide.
+2. **For S8:** hair laid at the scalp (`combed`, `shoulder`, and 4 `wcurly` guides) settles at 0.4 to 0.5 m/s in its first
+   frames because the sphere head is not the scalp the hair was laid on (12 `wcurly` guides start inside it); the inverse with
+   the head's colliders does not fix it. A head mesh does. The tool's contact cause and `inside_points` columns find these
+   guides.
+3. The cost model leaves out a per-guide cost (straight's 9-point guides are underestimated by 21% at their own resolution) and
+   was fitted on four grooms at rest; shaking is predicted from the same constants (`wcurly` 15.3 against 30.5 ms measured at its
+   own resolution: under the shake the substeps the guides take are not the CPU's), so the shake estimate is a lower bound.
+4. `curly` `shake_hard` lingering at 61 to 64 mm/s at its own resolution (two runs, publication-driven, near the threshold); not
+   with the tuned settings.
+5. The remaining cost over S4d at the strands' resolution (+10 to 24%) is S4e's quality; the substep-end strain sweep
+   (`substep_strain_max`, one a substep) is a metric only and could be folded into the last collision.
+
+## Collective grid (S5)
+
+Measured 2026-11-30 (step S5 of the simulation rework, on the `rod` solver): first S4f's builder defaults made the defaults
+and the contact bursts their resampling added on the grooms laid on the head (item 0), then a grid per groom through which
+the guides, which never touched each other, exchange velocity and push out of dense cells. Raw results and the tools are in
+the S5 scratch folder (`hairS5`, durable copy `hair_tools\hairS5`). Runs were short (the start and four cases, settles
+capped at 6 s, one run a configuration, two instances at once for correctness, cost solo).
+
+### Item 0: the builder's defaults, and the bursts resampling added
+
+`GroomBuildSettings` now defaults to `guideSegmentsPerTurn` 6, `guideMinSegments` 8 and `guideBindShapeWeight` 1
+(`guide_select_shape` stays 0). The CPU rod tests and the builder test that pin a guide to its strand set the old values
+explicitly (their grooms and thresholds were written for guides at the strands' resolution).
+
+**Why resampling added bursts on `combed` and `shoulder`.** `HairGroomCheck` (short protocol, `cmp_geo.py` over the per-guide
+files): every guide that bursts at release starts with free points inside the head or shoulders, and resampling raised the
+guides starting inside from 376 to 556 on `combed` (deepest 1.15 to 1.75 mm) and the depth on `shoulder` from 1.6 to 3.3 mm.
+Two causes, both in `ResampleGuide`: the Laplacian smoothing shrinks a strand laid on a convex surface into it, and the
+resampling put points on the source's chords, which lie inside the surface the strand was laid on.
+
+Tried: a non-shrinking (Taubin) smoothing fixes the laid hair but counts more curl turns (curly guide points 91,535 to
+131,216) and gives curls worse interpolation (`wcurly` median 3.75 to 4.68 mm: the Laplacian draws a curl's guide toward its
+centre line, which is what the render strands want); Taubin positions with the Laplacian's turn count, 3.75 to 4.44 mm.
+**Kept:** a guide takes the points nearest equal arc lengths of the smoothed strand for a curl (one turn or more) and of the
+source for a strand that turns less, never points on chords; a source with no more segments than asked for is its own guide.
+
+| CPU, full protocol, new defaults | bursting at rest | before (own resolution / S4f resampled) | guide points | interpolation median |
+|---|---:|---|---:|---|
+| `combed` (body) | 178 | 186 / 337 | 36,864 | 2.05 mm |
+| `shoulder` (body) | 156 | 240 / 268 | 36,864 | 3.23 mm |
+| `wcurly` | 4 | 419 / 4 | 51,814 (S4f tuned: the same) | 3.75 mm (3.7) |
+| curly | 0 | 0 / 0 | 91,535 (the same) | 3.35 mm (3.3) |
+
+The bursts left on the laid grooms are contact settling at step 2 (the sphere head is not the scalp they were laid on: S8),
+unchanged on the GPU (start: `combed` 0.54, `shoulder` 0.47 m/s at step 2, as S4f's).
+
+**GPU, the defaults** (`conf\stress_default_i0_*`, one run): the radial grooms through B1's six cases 0 of 18 lingering,
+strain at most 0.47%; the acceptance grooms (body) through the start and four cases: `combed`, `wstraight`, `wcurly` 0 of 12,
+`shoulder` 3 of 4 (shake_hard 0.69, wind_gust 1.65, turn 0.08 m/s; S4f's defaults 1 of 4, wind_gust 0.29 m/s). The CPU tool
+finds `shoulder`'s lingering the same at its own resolution and resampled (152 and 159 guides after the shake), so this is
+the shoulder groom's known run-to-run lingering (S3: 7 of 24), not the resampling; it is open (below).
+
+### What the grid is
+
+`hair.sim {grid, grid_pic, grid_pressure, grid_threshold, grid_voxel, grid_max_resolution}`; `HairGridShared.h` (the
+arithmetic, C++ and HLSL), `hairGrid.hlsli` / `hairGrid.hlsl` (`HairGridClearCS`, `HairGridSplatCS`, `HairGridMeasureCS`),
+the gather at the start of `HairSimulate` in `hairSimulate.hlsl`, pass `Hair::Grid` (`HairGridPass` in `HairExtension.cpp`),
+`GuideFibreLengths` in `GroomBuilder.h`.
+
+- **One grid per simulated instance**, a world-aligned cube about the groom's bounds centre through the entity's transform,
+  its origin on whole voxels: it translates with the character and does not turn with the head. Half its side is the radius
+  no strand can leave (each strand's root distance from the centre plus its length, `Asset::gridRadius`), at the entity's
+  scale, plus one cell for the origin's snap. Voxel `grid_voxel` (2 cm), made larger where the groom would need more than
+  `grid_max_resolution` (32) a side: the stress grooms reach the 32-cell cap, with voxels a little over 2 cm.
+- **Mass from fibres and arc length.** Every render strand's length is shared among the guides it binds to by its weights,
+  and each guide spreads its share over its points by the arc about them (`GuideFibreLengths`, uploaded as
+  `Hair.GuideRestPoints`' w). The groom's total is the length of all its drawn strands whatever its guide count (CPU: 2,261 m
+  with 4,096 and with 1,024 guides), and **every guide splats, simulated or evaluated**, so the simulation LOD does not change
+  the mass either. A render strand stands for one fibre: mass is fibre length times the material's `rho pi r^2`.
+- **When.** At a frame's start, before `Hair::Simulate`, from the rows the frame before left (`Hair::Grid`: clear, splat over
+  the guide levels' thread groups, measure), and the simulate pass gathers from it before its substeps: once a frame, in every
+  frame that takes a step, with shares of the simulated time since it last acted. Splat and gather read the same rows in the
+  same frame. (A first version filled the grid at a frame's end and read it in the next; with frames that take no step, which
+  `follow_publication` makes and a renderer faster than the fixed step makes all the time, the rows moved in between.)
+- **Kernel:** trilinear, splat and gather (`HairVolumeCornerWeight`, the render volume's). **Atomics**, int32 fixed point: a
+  mass unit is 1/1024 of the groom's mean guide point (`HairInstanceGPU::gridMassScale`), momentum in mass units at 1 cm/s,
+  velocities clamped to 20 m/s. A sorted splat was not needed: the splat costs below.
+- **What a point gets** (`HairGridPicTerm`, `HairGridPressureTerm`): with `M` a cell's mass, and `Mo`, `Po` its mass and
+  momentum less the point's own guide's (worked out again from the same rows, as the same integers),
+  `dv = s sum_c w_c (Po - Mo u) / M - a dt sum_c grad w_c p_c Mo / M`, `p_c = max(M_c / M0 - 1, 0)`. The first term is PIC
+  toward the other guides' velocity, in proportion to how much of the cell is theirs: `s` is `grid_pic` a 1/60 s (0.3), as a
+  rate. The second is a compression-only pressure (Petrovic et al.'s density gradient, local, no solve): `M0` is
+  `grid_threshold` (1.25) times the densest cell of the instance's rest frame (the first grid frame after a reset), `a` is
+  `grid_pressure` (m/s^2). The change goes into the velocity the integration takes (`solverPrevious`); the kinematic points 0
+  and 1 splat but are not changed. Velocities are absolute less one reference velocity for the instance (its entity's
+  translation, only to keep the numbers small): the exchange acts on differences only.
+- **The grid carries no static load**: PIC exchanges momentum, and the pressure acts only above the rest frame's densest cell.
+
+#### Data layout for stage 4
+
+`Hair.SimGrid`: cells of `HAIR_GRID_CHANNELS` int32, cell-major (`cell * HAIR_GRID_CHANNELS + channel`), a grid's cells
+`((z * n + y) * n + x)` from `HairInstanceGPU::gridCellBase`. Channels now: mass (0), momentum xyz (1-3), fibre volume (4, in
+mass units over the fibre density: the mass's number for one material, kept apart for wet hair). Stage 4 appends the
+orientation tensor Q (six, splatted like the mass: `xx, yy, zz, xy, xz, yz`) at 5 and a fluid velocity (three, written by its
+own passes) at 11 by raising `HAIR_GRID_CHANNELS` to 14; nothing else moves. `Hair.GridState` per instance (`HairGridStateGPU`):
+origin, frame seconds, frame, cell base, resolution, rest maximum. Because the origin is on whole voxels, a persistent field
+(M2's air) shifts by whole cells when the character moves. Two things stage 4 must change: cells are lent anew every frame (a
+persistent field needs a stable allocation), and M3's two-way coupling needs the grid's mass in kilograms
+(`HairSimMetrics::gridKilogramsPerUnit` is the conversion).
+
+**The render density volumes** (`HairVolumeSettings`) are per view, sized in pixels (8 px voxels), filled from the render
+strands' pool with the LOD's width, isotropic, without velocity, and rebuilt for lighting. Shared: the trilinear corner weight
+(`HairVolumeCornerWeight`, included). Not shared: the volume's box, budget and stochastic rounding (the grid needs exact sums
+so a guide's own share can be taken out). M1's transmittance march could read either; the grid's fibre volume is the
+LOD-invariant one for aerodynamics, the render volume the view's.
+
+#### Memory and the crowd
+
+20 bytes a cell; `HairCapacities::gridCells` 1,048,576 (20 MB) lent each frame to the simulated instances in turn; an instance
+past them has no grid that frame (`hair.sim` `grid_starved`). A 32^3 grid is 655 KB, a 16^3 one 82 KB; `Hair.GridState` 32 B
+an instance.
+
+### Controls
+
+- **Off against measured-only:** with `grid` on and both coefficients 0, `wind_gust` and `wind_steady` (deterministic) match
+  the run before the grid existed to the digit (`G0` against `i0`).
+- **A guide alone** (CPU, `HairGridTests.cpp`, the shared arithmetic and the shader's loop): 0 m/s exactly, at PIC share 1 and
+  pressure over its own curl's density; with another guide 10 cm away, 0.
+- **A group moving as one** (CPU): 16 guides at 1.34 m/s, largest PIC change 1.1e-3 m/s at share 1 (fixed point); one of them
+  reversed is pulled toward the others. On the GPU at rest the mean change is 5e-8 m/s. In the `drop` case's free fall the grid
+  does act (mean 0.02 to 0.07 m/s a frame): the hair is not moving as one there (drag toward still air against kinematic roots).
+- **Momentum** (CPU, two guides of mass 1 and 3 in the same cells): the exchange's net momentum is 7e-6 of what it moves.
+- **Guide count** (CPU, an 8,000-strand curly groom): total mass the same with 4,096 and 1,024 guides and at the strands'
+  resolution; cell masses at 2 cm differ by 22% (L1 over the total) between 4,096 and 1,024 guides and by 19% between resampled
+  guides and the strands' resolution (the mass sits on fewer, smoother curves). LOD on the GPU: the crowd's instances (below).
+
+### Results (one run a configuration; G0 the grid measured only)
+
+Configurations: G1 PIC 0.3; G2 PIC 0.7 (Huang et al. 2023's FLIP 0.3); G3 PIC 0.3 and pressure 10 m/s^2. Settle: by the mean
+speed / by the fastest point, s; energy: the time the squared mean point speed takes to fall to 1% of its value at the motion's
+end; deviation: the peak of the guides' mean distance from their rigid pose.
+
+| groom, case | settle G0 / G1 / G2 (s, mean) | energy to 1% G0 / G1 / G2 (s) | deviation peak G0 / G1 / G2 (mm) |
+|---|---|---|---|
+| curly shake_hard | 0.90 / 0.87 / 0.77 | 0.23 / 0.23 / 0.15 | 91 / 76 / 90 |
+| curly turn | 1.00 / 0.82 / 0.82 | 0.33 / 0.32 / 0.25 | 57 / 54 / 56 |
+| wavy shake_hard | 2.35 / 2.15 / 1.82 | 0.42 / 0.28 / 0.25 | 93 / 94 / 82 |
+| straight shake_hard | 2.47 / 2.40 / 1.98 | 0.43 / 0.40 / 0.27 | 97 / 107 / 95 |
+| straight turn | 2.57 / 2.25 / 2.23 | 0.67 / 0.55 / 0.38 | 81 / 61 / 77 |
+| `wcurly` shake_hard | 2.20 / 1.35 / 1.13 | 0.57 / 0.40 / 0.25 | 90 / 72 / 76 |
+| `wcurly` turn | 2.28 / 1.35 / 1.12 | 0.72 / 0.45 / 0.35 | 50 / 57 / 54 |
+| `wstraight` shake_hard | 2.38 / 1.75 / 1.55 | 0.60 / 0.45 / 0.28 | 78 / 74 / 77 |
+| `combed` shake_hard | 2.52 / 2.00 / 1.68 | 0.60 / 0.30 / 0.28 | 98 / 80 / 86 |
+| `shoulder` shake_hard | 2.43 / 1.72 / 1.55 | 0.47 / 0.32 / 0.30 | 138 / 110 / 101 |
+
+| | G0 | G1 | G2 | G3 |
+|---|---|---|---|---|
+| lingering (fastest point over 50 mm/s at rest), 28 case runs | 3 (`shoulder`) | 2 (`shoulder`) | 2 (`shoulder`) | 1 (`shoulder`) |
+| rest window, fastest point, radial grooms and `wcurly`/`wstraight` | 0.1 to 1.4 mm/s | 0.1 to 0.8 | 0.0 to 0.2 | 0.1 to 0.7 |
+| `combed` `wind_gust` rest, fastest point | 3.0 mm/s | 21.9 | 33.9 | 21.9 |
+| occupied cells before / after the case | unchanged (within 2%) in every configuration | | | |
+
+- **Collective damping: yes.** The settle after a hard shake or a head turn is 10 to 40% shorter with PIC 0.3 and 20 to 50%
+  with 0.7, the energy falls to 1% 30 to 50% sooner on the Yuksel and laid grooms, and the rest window is quieter, without any
+  case starting to linger.
+- **The resampled grooms' extra motion under shake** (S4f: curly deviation peak 48 to 96 mm): G1 brings curly to 76 mm,
+  `wcurly` 90 to 72; G2 does less there (90, 76). The deviation peak is mostly the hair swinging with the head, which the grid
+  does not and should not remove; what it removes is the guides moving apart.
+- **Volume: not measurable this way.** The occupied cells (2.7 cm) do not change with any configuration: with the pull on the
+  curls keep their shape, and the volume retention the plan names needs the pull off, where the release drift (S4f, 170 mm
+  on curls) is a static-support question this grid does not answer. The pressure (G3) acted on a few cells in the hard cases
+  (mean 0.2 to 1 mm/s a point) and changed nothing measurable.
+- **Contact hair:** `combed`'s `wind_gust` rest rose from 3 to 22 to 34 mm/s (under the threshold, and not in its other
+  cases); `shoulder` lingers with and without the grid. Not traced.
+
+### Cost
+
+Statistical profiler, solo, body colliders on, every guide simulated, ms (`stress_cost.py`, `results\cost_default_s5off/s5on2.json`):
+
+| groom | `Hair::Simulate` rest, off / on | `Hair::Grid` rest | grid total at rest | `Hair::Simulate` shake, off / on |
+|---|---|---|---|---|
+| straight | 1.106 / 1.122 | 0.089 | +0.11 | 2.25 / 1.96 |
+| wavy | 1.113 / 1.144 | 0.094 | +0.13 | 2.47 / 1.85 |
+| curly | 3.190 / 3.531 | 0.228 | +0.57 | 5.43 / 4.69 |
+| `wcurly` | 1.927 / 2.148 | 0.186 | +0.41 | 5.03 / 3.47 |
+
+- Grid off costs what S4f's tuned settings did (straight 1.12, curly 3.15, `wcurly` 1.94): the gather's code costs nothing
+  unused. On, the gather (a guide's own amounts, quadratic in its points: curly's 22-point guides pay most) adds 0.02 to 0.34
+  ms, the grid pass 0.09 to 0.26 ms (its clear, splat and measure together; the crowd below shows the splat dominates).
+- **Under the shake the simulate pass is cheaper with the grid** (by 13 to 31%): the damped guides' fastest points take fewer
+  adaptive substeps.
+- **The crowd** (`s5_crowd.py`, 100 grooms of 1,024 guides, 26 simulated near, solo): hair passes 3.05 ms off, 3.53 ms on
+  (`Hair::Grid` 0.42, Simulate +0.07), 3.47 ms with 16-cell grids (`Hair::Grid` 0.38: the splat over all 26,600 guides, not
+  the cells, is the cost); 712,173 cells lent (106,496 at 16), none starved; facing away 0. **LOD invariance on the GPU:** each
+  asset's grid mass is the same to five digits on every instance whatever its simulation level (0.27 to 1.8: e.g. 0.013925 kg).
+
+### Proposed default
+
+**`grid` on, `grid_pic` 0.3, `grid_pressure` 0** (made the default): the damping is clearly better on every groom and costs
+little; 0.7 damps more but moved contact hair more (`combed` gust) and its motion gain was smaller. The pressure stays an
+option until a pull-off volume test can show it.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes, with `HairGridTests.cpp` (`HAIR_GRID_ONLY=1`).
+- The regression with the grid on by default (`regress_s5.out`, `regress_s5b.out`; two instances): `hair_single` 23,
+  both `hair_lod_sweep` 462, `hair_crowd` 500 and 495, `hair_stress` 41, `hair_sim` 67, `hair_sim_lod` 101 pass. Two checks
+  were written for guides at their strands' resolution and failed with step S5's builder defaults, not the grid: `hair_sim`'s
+  "guides are drawn" (guides with their own geometry draw their strands skinned like any other, `HAIR_SIM_FLAG_OWN_GUIDES`, so
+  no drawn strand counts as a guide) and `hair_sim_lod`'s fixed 40,000-point budget (4,096 guides now have 36,864 points, so
+  it never bound); the budget is now 60% of the groom's points.
+- `hair_stress.cs`: `HAIR_STRESS_GRID` (hair.sim fields), each case's `grid` block, and grid columns in the frames file.
+- Not done: the debug-layer drive (new buffers `Hair.SimGrid`, `Hair.GridState`; the simulate pass binds both).
+
+### What is still open, and proposals for S6
+
+1. **Static support and volume** (pull off): the grid gives none by design. S6's variation and the support work need a
+   pull-off volume measure (occupied cells or the radius of gyration at rest after release); the pressure is the piece to test
+   there, with a threshold from the rest frame per cell rather than the densest cell.
+2. **Contact hair and the grid**: `combed`'s gust rest speed; trace one guide with `hair.trace` with the grid on and off.
+   `shoulder`'s lingering (with and without the grid) is the S3/S4e question.
+3. **Crowd tiers (S9)**: lower resolution for level-0-only instances, or no grid for them; a stable allocation once stage 4
+   keeps fields across frames.
+4. **For S6:** variation will make neighbouring guides move differently on purpose; measure the grid with it on, since PIC
+   pulls them back together (a lower share where variation is wanted).
+
+## Variation (S6)
+
+Measured 2026-11-30 (step S6 of the simulation rework, on the `rod` solver, with S5's grid on unless said): seeded, spatially
+correlated variation of the guides' material and of the strands' curl, made once at build and before the rest state, so that
+neighbouring guides differ as real fibres do without any per-frame noise. Raw results and the tools are in the S6 scratch folder
+(`hairS6`, durable copy `hair_tools\hairS6`). Runs were short (the start and three cases, settles capped at 6 s, one run a
+configuration, two instances at once for correctness, look and cost solo).
+
+### What is varied, and where it lives
+
+[`GroomVariation.h`](../Plugins/Hair/include/Hair/GroomVariation.h) / [`GroomVariation.cpp`](../Plugins/Hair/src/GroomVariation.cpp);
+`GroomBuildSettings::variation` (`GroomVariationSettings`), `hair.load {variation}`.
+
+- **The latent.** Each varied quantity has a standard normal `z` per strand: `sqrt(clump_share)` times a field over the roots
+  plus `sqrt(1 - clump_share)` times the strand's own draw, bounded to `+-bound` (2.5). The field is 64 random Fourier features
+  of a squared-exponential covariance of length `correlation_length` (3 cm by default: neighbours within it vary together, a
+  clump), normalized to mean 0 and variance 1 over the groom's guides (material) or strands (curl): a head is only a few
+  correlation lengths across, so one draw's mean over it was 0.5 standard deviations off and would have moved the groom's mean
+  material. A positive quantity takes the bounded lognormal factor `exp(sigma z - sigma^2 / 2)`. Every draw is a hash of (seed,
+  quantity, source strand), so the result does not depend on order or threads (`GroomVariationField`).
+- **Material, per guide** (`VariationOfGuide`, `ApplyGuideMaterialVariation`), in the rows the rod already reads: every guide
+  point is a unit mass standing for `rho A l`, so a guide's bend and twist compliance goes with `rho A / EI = 4 rho / (E r^2)`. A
+  radius factor `fr` and a modulus factor `fm` therefore multiply the rows' stiffness by `fr^2 fm`
+  (`HairGuideRodRest::stiffness`, which also holds local stiffening and the inverse's stiffening to its bounds, multiplied);
+  `G / E` is fixed, so the twist ratio is unchanged. Friction: one factor on `mu_s` and `mu_k` (so `mu_k <= mu_s` holds), in
+  `HairGuideRodRest::friction`; the simulate pass multiplies the instance's coefficients by its guide's first row's (the CPU
+  substep by `Strand::frictionFactor`). Mass: `fr^2` in `HairGuideRodRest::mass`, which `GuideFibreLengths` multiplies into the
+  mass the guide brings to the collective grid (S5). The two new fields were the struct's padding, zero, and zero means 1, so
+  `.groom` files need no new schema; memory per guide point is unchanged (32 bytes).
+- **Curl, per strand** (`VaryGroomCurl`, `VaryStrandCurl`), in the source before anything is built from it, so render strands,
+  guides (S4f's resampling) and the binding by shape all see the varied shape. A strand's centre line is the strand averaged over
+  one curl period of arc (shrunk at the ends, so root and tip are their own centre); the period is counted as the angle the offset
+  from the centre line sweeps about it (2 pi a period for a helix and for a wave, whose offset crosses the line twice), twice, from
+  a first guess by the tangent's turning (which undercounts a helix by the sine of its pitch angle: on S6's test helix the window
+  was 40% too long and the amplitude came out 1.24 for 1.2). The offset from the centre line is scaled by the amplitude factor and
+  turned about the line by the phase (`curl_phase` times `z`, radians), from nothing at the root over the first period (the exit
+  direction stays). Strands that curl or wave less than half a period are left as they are: straight and drooping hair has no
+  curl to vary.
+- **Before the rest state.** The material is in the rows when the runtime solves the rest state (the inverse, stiffened to its
+  bounds), and the inverse and the CPU substep now take a stiffness factor below 1 (both had floored it at 1, the shader had
+  not). So each varied guide's rest offsets are its own compliance times the (statically determinate) multipliers: its groomed
+  shape is its equilibrium.
+- **Not varied:** drag (the scope names four quantities; drag per unit mass would go with `1/r` or `1/r^2` and is a candidate),
+  render widths (the visible width is the groom's), the bonding exponent (the modulus does the same to the compliance), and
+  regions: one correlation length per groom.
+
+### Controls (CPU, `HairVariationTests.cpp`)
+
+`HAIR_VARIATION_ONLY=1` runs them alone.
+
+- **Off is off:** a build with no variation (a seed alone) has the same checksum as the plain build.
+- **Seeds:** the same seed twice gives the same checksum; seed 2 a different one.
+- **Spread and correlation** (4,000 roots of the curly groom): the latent's mean 0.005, standard deviation 0.98; the
+  correlation of pairs closer than half the length 0.57 (the clump share is 0.7), of pairs further than three lengths -0.10.
+  Over 1,024 guides the log of the stiffness factor has a standard deviation of 0.220 (asked `sqrt(4 sigma_r^2 + sigma_m^2)` =
+  0.224), friction 0.147 (asked 0.15).
+- **Curl:** a helix (radius 5 mm, 8 turns) varied by amplitude 1.2 has radius 1.209 times its own at mid-length, and a phase of
+  0.6 radians lies within 0.18 mm of the helix shifted by 0.6; amplitude 1 and phase 0 leave it within 1e-6 m; the root and its
+  exit stay; a drooping straight strand is not changed.
+- **Equilibrium:** a curly groom with the radius varied by 0.2, released with the pull off and no colliders, moves at most
+  0.28 mm in three frames, as the unvaried groom does (0.24 mm); the same stiffness factors put on after the rest state was
+  solved move it 3.67 mm.
+
+**Repeatability, CPU and runtime.** `HairGroomCheck --variation 1` prints the checksum of the groom as the runtime loads it, and
+`hair.load`'s reply has the same: `wcurly` `4bb1e0543fdf2f1f`, `wstraight` `94b0cacc881a94fc` (unvaried `6b78ed56ba1d1cbb`,
+`dfb5b7cb8d9f163d`; seed 2 `02e97ee781369fa1`). On the GPU (`wcurly`, `wind_steady`, the pull on, steps aligned): the same seed
+in two runs differs by at most 6e-8 m in the mean deviation and 5e-7 m/s in the mean speed (rounding); seed 2 by 4e-4 m and
+6e-3 m/s.
+
+### Results
+
+Grooms `curly` (radial), `wcurly` and `wstraight` with the body; cases `shake_hard`, `turn`, `wind_gust` (`drop` left out: its
+return to the start is a 44 cm lift, a different motion); each motion three times without a reset
+(`HAIR_STRESS_REPEAT=3`); one run a configuration; V0 no variation, V1 the preset (seed 1). The spread is how far each settled
+state's guide points are from the first settled state's (offsets from the rigid pose, mean over the points, the larger of
+repeats 2 and 3; the largest point's in brackets).
+
+**With the shape pull (the default, 0.005):**
+
+| groom, case | spread V0 / V1, grid on (mm) | spread V0 / V1, grid off (mm) | settle V0 / V1, grid on (s, mean) | strain max V0 / V1 |
+|---|---|---|---|---|
+| curly shake_hard | 0.013 (52) / 0.012 (44) | 0.013 (49) / 0.004 (16) | 0.85 / 0.87 | 0.31 / 0.13% |
+| curly turn | 0.006 (37) / 0.007 (40) | 0.002 (22) / 0.008 (42) | 0.87 / 0.85 | 0.25 / 0.14% |
+| curly wind_gust | 0.001 (4) / 0.003 (42) | 0.010 (47) / 0.007 (46) | 0.70 / 0.70 | 0.44 / 0.39% |
+| `wcurly` shake_hard / turn / gust | 0.000 (0.3) / 0.000 (0.2) | 0.001 (0.4) / 0.001 (0.3) | 1.33 / 1.37 | 0.16 / 0.06% |
+| `wstraight` shake_hard / turn / gust | 0.000 (0.1) / 0.000 (0.1) | 0.001 (0.1) / 0.001 (0.2) | 1.72 / 1.87 | 0.24 / 0.30% |
+
+The pull returns every groom to one state, varied or not: the Yuksel grooms to within a third of a millimetre at the worst
+point, the radial curly groom with a few guides (tens of millimetres) landing on another side of a neighbour in either
+configuration. Nothing lingered (0 of 27 settled windows in each configuration), no end state penetrates. **The grid and the
+variation:** the grid's mean velocity change per point is the same within 10% with and without variation (`wcurly` shake
+0.053 / 0.052 m/s, curly 0.041 / 0.048): 10% radius variation does not make neighbours disagree enough for PIC to fight it,
+and turning the grid off changes the spread no more than run-to-run. The curly groom's fastest point takes longer to settle
+with variation (0.75 to 1.53 s after the shake, 0.75 to 2.12 s after the turn, grid on): its softest guides swing longer.
+
+**With the pull off** (`BR_HAIR_ROD_SHAPE_COMPLIANCE=0`, `rod_stick`, 8 substeps; `shake_hard` and `turn`; the pull-off
+criteria):
+
+| groom, case | spread V0 / V1, repeats 2 and 3 (mm) | largest point V0 / V1 (mm) | end states V0 / V1: moved, resting, floating | cells / gyration after V0 / V1 |
+|---|---|---|---|---|
+| curly shake_hard | 0.136, 0.142 / 0.115, 0.154 | 291 / 235 | 29, 10, 18 / 31, 9, 21 | 0.981 / 0.9990 ; 0.979 / 0.9987 |
+| curly turn | 0.085, 0.112 / 0.114, 0.148 | 230 / 271 | 22, 1, 21 / 26, 2, 24 | 0.981 / 0.9989 ; 0.976 / 0.9987 |
+| `wcurly` shake_hard | 0.003, 0.003 / 0.003, 0.004 | 0.7 / 1.3 | 0 / 0 | 0.990 / 0.9993 ; 0.992 / 0.9993 |
+| `wcurly` turn | 0.002, 0.003 / 0.003, 0.003 | 0.5 / 0.4 | 1, 1, 0 / 0 | 0.993 / 0.9993 ; 0.994 / 0.9993 |
+| `wstraight` shake_hard / turn | 0.001 / 0.001 | 0.3 / 0.7 | 0 / 0 | 0.991-0.993 / 0.9999 both |
+
+- **Spread.** The radial curly groom settles into nearby states that differ (0.1 to 0.15 mm mean, a few guides 20 to 30 cm, the
+  floating ones of this non-physical groom flipping over), and about as much without variation as with it (turn +30%, shake
+  the same). The Yuksel grooms, lying on the head, come back to one state within a millimetre either way: what holds them is
+  the head and static friction, not their material. **Variation at the roadmap's spreads does not by itself give history:**
+  each guide still has one equilibrium near its groomed shape, now its own one. History comes from contact and friction
+  (S7's and S8's ties and body), with variation deciding which neighbour goes where.
+- **Start.** `wcurly` 0.770 to 0.755 m/s, `wstraight` 0.551 to 0.625 m/s at step 2 (contact settling at the sphere head, as
+  S4f); the radial curly groom 0.098 to 0.292 m/s and still 73 mm/s two seconds in (11.6 without variation): its softest guides
+  (stiffness factor down to 0.54) are less stable on a rising, unsupported curl, which the rest state makes an equilibrium but
+  not a stable one (S4f's buckling). With the pull on, curly starts at 0.207 against 0.184 m/s and is still within 2.4 mm/s.
+- Lingering 1 of 3 on curly `shake_hard` in both; no penetrating end state.
+
+**Look** (solo, `HAIR_STRESS_LEAN` off, two seconds after the start, the camera 0.7 m from the head's axis):
+`look\wcurly_variation_sheet.png` and `look\wstraight_variation_sheet.png` in the step's tools (left no variation, middle the
+preset, right the guides coloured by their stiffness factor, blue at a half, red at twice: the correlated clumps).
+The render strands barely change: the mean grey difference is 1.4 levels on `wcurly` (0.6% of the pixels by more than 20)
+and 0.2 on `wstraight`; close up (`look\wcurly_zoom.png`) individual curls at the tips differ, nothing reads as more natural.
+
+### The volume measure, and the compression-only pressure
+
+Every case now reports `volume_before` and `volume_after` (`Volume` in `hair_stress.cs`): in the settled guide dump, the 1 cm
+cells the guide segments touch, the guides' radius of gyration about the head's centre and their mean height, each against the
+rigid pose (the groomed shape) in the same dump, and the share of guide points that changed 1 cm shell about the head's
+centre. With the pull off, releasing the groom keeps 99.2 to 99.6% of the cells and 99.93% or more of the gyration; after the
+shake or the turn 97.6 to 99.4% of the cells (the radial curly groom least). S5's pressure at 10 m/s^2 (threshold 1.25 times
+the rest frame's densest cell) changes none of it to three digits: its mean velocity change is 1e-5 to 7e-4 m/s a point. The
+hair does not compress below the rest frame's density under release or these motions; it sags and spreads where it is not
+supported, which a compression-only pressure does not resist. The pressure stays an option; a test of it needs a case that
+compresses hair (a groom pressed against the body or a hat, S8).
+
+### Cost
+
+Statistical profiler, solo, body colliders on, every guide simulated, `Hair::Simulate` ms at rest / shaking / gusts
+(`results\cost_default_s6V0.json`, `_s6V1.json`):
+
+| groom | no variation | the preset |
+|---|---|---|
+| curly | 3.45 / 4.52 / 4.26 | 3.60 / 4.99 / 4.43 |
+| `wcurly` | 2.13 / 3.37 / 2.31 | 2.20 / 2.95 / 2.37 |
+
+The per-frame work is the same (one more row read a guide); the varied curls resample to slightly fewer guide points (curly
+91,534 to 90,887, `wcurly` 51,814 to 51,695). At rest the varied grooms cost 3 to 4% more (0.07 to 0.15 ms: softer guides take
+more of the adaptive and Newton steps); under motion one run either way (+10% curly shake, -12% `wcurly` shake). Build (CPU
+tool): `wcurly` 0.3 to 1.8 s, `wstraight` 0.2 to 0.6 s, on one thread (every strand's centre line three times, and 64 features
+a draw); threading it over strands is straightforward if it matters.
+
+### Proposed default
+
+**Off.** At the roadmap's spreads the variation does not look better (the render strands hardly change), does not make the
+settled states differ more with or without the pull (contact and friction decide that), costs 3 to 4% at rest and 1.5 s more
+to build `wcurly`, and makes the
+radial curly groom's start worse with the pull off. It stays an option: `hair.load {variation: true}` (the preset) or its
+fields, and `HairGroomCheck --variation 1`, deterministic for a seed on the CPU and the GPU.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes (`ctest -R HairCore`), with `HairVariationTests.cpp` (above).
+- `hair_stress.cs`: `HAIR_STRESS_VARIATION`, `HAIR_STRESS_REPEAT` (each case's `repeats`), `volume_before` and `volume_after` on
+  every case. The default suite and `hair_sim.cs` pass (the default arithmetic is unchanged: the friction factor is 1, the
+  stiffness rows are what they were).
+- `HairGroomCheck`: `--variation`, `--var-*`, the checksum and the factors in its summary, and per-guide columns `var_stiffness`,
+  `var_stiffness_rel` (for the guide view: 0 at half, 0.5 at 1, 1 at twice), `var_friction`, `var_mass`.
+
+### What is still open, for S7
+
+1. **History needs contact.** With the pull off the Yuksel grooms come back to one state whatever their material: they rest
+   on the head held by static friction. Ties, bundles and the body mesh (S7, S8) are where settled states can differ; variation
+   is ready to decide which neighbour goes where once they exist.
+2. **Per-region settings.** One correlation length and one set of spreads per groom. Regions (a fringe stiffer, the nape
+   curlier) need region ids in the source; the field takes a length per quantity easily.
+3. **Drag** is not varied (per unit mass it goes with `1/r` to `1/r^2`); the render widths are not either. Both are one line
+   each in `VariationOfGuide` and the builder.
+4. **Unstable rising curls** (the radial curly groom, pull off): the softest varied guides make S4f's buckling worse at the
+   start. A stability check after the inverse (S4b's `RodStabilityCheck`, off by default) would stiffen them; or the bound on the
+   stiffness factor could depend on how far a guide rises above its root.
+5. **Pressure** needs a compressing case (hair pressed by the body or a hat, S8) before it can be judged.
+
+## Ties, bundles and braids (S7)
+
+Built and measured 2026-11-30 (step S7 of the simulation rework, on the `rod` solver with the default pull and S5's grid):
+hairstyles held by ties, pins and bundles, as local mechanical constraints on the guides (the roadmap's item 5), not as a
+second groom target. Raw results and the tools are in the S7 scratch folder (`hairS7`, durable copy `hair_tools\hairS7`).
+Runs were short (one groom a launch, 1.5 s phases, two instances at once for correctness, cost solo).
+
+### The rig
+
+[`GroomSource.h`](../Plugins/Hair/include/Hair/GroomSource.h) holds the rig an importer or a generator gives the builder:
+
+- **Ties** (`GroomTie`): a ring at `center` with an `axis` (the direction the tied hair leaves it) and an inner `radius`,
+  `mode` locked or sliding, `attach` to the groom's transform (the head or bone the groom follows) or free (moving with its
+  members), Coulomb's `static_friction` and `kinetic_friction` of the ring on the hair, and `grip`, the normal force it presses
+  each member guide with (newtons). Members are strands (`strandTies`, with the arc length where each crosses the ring,
+  `strandTieArcLengths`) or bundles at an arc length along their rods (`GroomTie::bundles`). A strand passes through one tie, a
+  rod through any number.
+- **Pins** (`GroomPin`): an arc-length range `[from, to]` of strands held to the transform; `to` below 0 means up to the strand's
+  tie, `tie` the members of one tie (released with it) or -1 every strand.
+- **Bundles** (`GroomBundle`): a centre rod (`rod`, root first: where the members join it), a `radius`, the fibres it holds
+  (`fibre_count`) and their `bonding_exponent`; members carry the bundle (`strandBundles`), the arc length at which they join it
+  (`strandBundleArcLengths`, their parameter) and their offset in the rod's frame there (`strandBundleOffsets`).
+
+**The sidecar.** Any `.hair` or `.abc` groom file may have a JSON rig next to it, `<file>.rig.json` (`GroomRig.h`,
+`ReadGroomRig`, `LoadGroomRigFile`; `hair.load {rig}` gives one inline, as an object or its text, for any source but a
+`.groom` file, which keeps the rig it was built with). Positions and lengths are in the groom's space as the builder gets it
+(after the file's `unit_scale`, axis turn and `offset`):
+
+```json
+{
+  "ties": [ { "center": [0.0, 0.03, 0.10], "axis": [0.0, -0.29, 0.96], "radius": 0.012,
+              "mode": "locked", "attach": "transform", "static_friction": 0.4, "kinetic_friction": 0.3, "grip": 0.02,
+              "strands": "through",
+              "bundles": [ { "bundle": 0, "arc_length": 0.12 } ] } ],
+  "pins": [ { "tie": 0, "from": 0.0, "to": -1 } ],
+  "bundles": [ { "rod": [[0, -0.01, 0.1], [0, -0.05, 0.105], [0, -0.09, 0.11]], "radius": 0.007,
+                 "fibre_count": 3000, "bonding_exponent": 1.5, "guide_strand": -1, "strands": [12, 13, 14] } ]
+}
+```
+
+A tie's `strands` is `"through"` (every strand whose polyline crosses the ring's plane within its radius, at its first such
+crossing) or a list of strand indices (each at its crossing of the plane, else its point nearest the centre). A bundle's
+`strands` is a list; each joins the rod at its point nearest the rod's root. Every field but the positions has the default shown
+in `GroomSource.h`. A malformed rig is refused with the reason (`hair.load` fails).
+
+**Generators.** `GeneratePonytail` and `GenerateBraid` in [`ProceduralGroom.h`](../Plugins/Hair/include/Hair/ProceduralGroom.h)
+(`hair.load {procedural: {style: "ponytail" | "braid", ...}}`, fields `tie_direction`, `tie_distance`, `tie_radius`,
+`tail_direction`, `tail_spread`, `tie_mode`, `tie_attach`, `tie_grip`, `tie_static_friction`, `tie_kinetic_friction`,
+`pin_scalp`, `scalp_points`, `guides`, and for the braid `bundle_radius`, `braid_period`, `braid_length`, `tuft_length`,
+`bundle_fibres`, `bundle_bonding`, `cross_ties`). The ponytail lays each strand over the scalp from a root on the cap to the
+ring (along the great circle toward the tie, 3% of the radius above the sphere, rising to the ring in its last part), through
+the ring at an offset in its disc, and lets it droop and fan out from there; the first `guides` strands are flagged as guides,
+and the hair before the tie is pinned unless `pin_scalp` is false. The braid gathers three bundles at a tie at the nape, weaves
+their centre rods (bundle `b` at phase `2 pi b / 3`: a figure of eight, 1.6 bundle radii across and 0.8 through at twice the
+rate, drawn together at the end), ties the rods together every third of a period (free ties) and at the end, and lays each
+member around its rod at a fixed offset in the rod's rotation-minimizing frame, ending in the tuft.
+
+### What the builder does with it
+
+`BuildGroom` ([`GroomBuilder.cpp`](../Plugins/Hair/src/GroomBuilder.cpp)) changes only where a strand is not free from its root:
+
+- **Guides.** A bundle's guide is one member (`guide_strand`, else its first), flagged; with bundles the guides are the flagged
+  strands only (a member that is not the bundle's guide must not be simulated on its own). Otherwise the guide set is as before
+  (flagged strands rank first).
+- **Binding by rig.** A strand binds only to guides of its own key (its bundle, else its tie, else none: `RigKey`), and a guide's
+  parents in the level below likewise where that level has any: no render strand blends hair inside a tie with hair outside
+  it. A bundle member binds to its rod alone, with weight 1, and follows it around the rod's material frames (the rod
+  skinning, which carries twist): members are evaluated around the rod frame.
+- **Guide geometry** (`BuildRigGuide`). A tied guide is its strand resampled with a point exactly at the tie and at each pin's
+  ends (`ResampleWithKnots`: equal arc lengths within each piece, pieces taking segments by length); the free part keeps the
+  segment count S4f's resampling gives the guide, the pinned part gets its share on top. A bundle's guide is its rod with a
+  point at each tie along it.
+- **Constraints** (`HairGuideConstraint`, by rank, `.groom` array `GuideConstraints`): the pinned points (a mask, bit `i - 2` as
+  the rod's own masks), the points held by ties (the k-th by tie `tie + k`: a rod's ties are consecutive), the guide's tie
+  parameter (where its tie point is, as a share of its points; 0 for a rod, whose root is where its members join it) and a
+  bundle's radius. A tie on the transform pins its tie point.
+- **Render strands.** `HairStrandRecord::tieParameter` (where the strand meets its tie or bundle, a share of its arc length) and
+  `bundle`, in what were its pads. The evaluate pass samples each guide at the strand's parameter mapped piecewise, `[0, t_r]`
+  onto `[0, t_g]` and the rest onto the rest, so the strand's tie crossing meets its guide's (a member's part before the rod maps
+  onto the rod's root and follows it rigidly).
+- **Rest state.** The rod's rest state is solved for the part of a guide after its last pinned point (`GuideRestStart`: that
+  point and the one before are the part's kinematic root); the pinned rows hold nothing. The inverse takes the whole guide's
+  mean chord for its bend compliance (`RodInverseSettings::materialLength`), as the solver has it.
+- **Bundles' material.** A rod's rows take the bundle's stiffness over the groom's, `N_b^(b_b - 1) / N^(b - 1)` (bend and twist
+  stiffness over mass; 5.9 for the braid's 3,000 fibres bonded at 1.5), and its fibre count's mass for the grid.
+- **Ties and bundles** as built: `HairTie` (48 B; the grip stored over the guides' linear density, so the shader divides by a
+  segment's length for an acceleration) and `HairBundle` (16 B).
+- **Validation** (`ValidateBuiltGroom`): constraint rows for every guide or none, masks inside the guides, tie ranges in range,
+  at most 32 ties (`HAIR_MAX_TIES`: a release mask per instance), and **a free tie's members in one block of 32 ranks** (one wave
+  of the simulate pass; below).
+
+`.groom` schema 6 (header 320 bytes): the three arrays and the strand record's two fields. Clustering, ranking, bounds and LOD
+are unchanged: clusters still group by root and tip, which keeps a tail's strands together; bounds cover every point; the LOD
+drops strands by rank within clusters, and a tied strand's guides are what keep it tied.
+
+### The constraint formulation, and why
+
+The roadmap's warning holds: a tie couples guides, so it is not a row of one guide's banded solve. Three formulations were
+measured on the CPU first (`HairTieTests.cpp`, the rod's CPU substep split in three, `SubstepSolve`, `SubstepStretchPass`,
+`SubstepFinish`, so that a tie can act between the strands' parts), on a ponytail of 200 strands, every one a guide, 9 cm head,
+`shake_hard`:
+
+| free tie (ring moves with its members) | containment past the radius | strain max | tips from the coupled run |
+|---|---|---|---|
+| projected in every substep, before each stretch pass (chosen) | 5.07 mm | 0.67% | - |
+| the same and once more after the last pass | 0 mm | 16% | - |
+| the same with the tie points anchors of the stretch passes | 0 mm | 86% | - |
+| lagged a frame (the ring from the frame's start, moved on at its velocity) | 14.2 mm | 10.7% | 18.5 mm |
+| none (the strands alone) | 65 mm | 0.06% | 19.8 mm |
+
+So: **a tie on the transform is a pin, inside the banded solve; a free tie is a Jacobi projection in every substep.**
+
+- **Pins** (and a locked tie on the transform) are kinematic points: each substep puts them on the substep's rigid pose (the
+  pose path, as the shape pull's goal), the integration, the pull, the projections and the collisions leave them, and in the
+  solve they meet the rows through `W = 0` (the held point's path of S3/S4e, with no contact). Rows over pinned points only are
+  left out (an anchor's compliance), the stretch passes take them as anchors (the bounded, weighted path), and a frame whose
+  segment lies between pins is held as the root's is. Two of these were found on the CPU: without holding the pinned frames the
+  pinned run was a chain of torsion springs and the tail's rest twist turned it (19 mm of drift at rest, 0.28 mm held; the guides
+  without the tie 0.38 mm); and a pin's reaction is a couple, so the load a tie carries is the sum over its clamp (the tie point,
+  the pinned run before it and the kinematic points it reaches: `ClampReaction`, the shader's `clampFirst..clampLast`).
+- **Free ties** (`HairProjectFreeTies` in [`hairSimulate.hlsl`](../Plugins/Hair/shaders/hairSimulate.hlsl)): before each stretch
+  pass, each tie's member points are kept within its radius of their centroid, the corrections' mean taken off (the ring has no
+  mass: the projection makes no net impulse), four Jacobi rounds. Its members share a wave (the builder keeps them in one block
+  of 32 ranks), so the sums are wave intrinsics and need no barrier; the guides of such a wave all take its most substeps
+  (`WaveActiveMax`), the only change to a guide's own schedule. A tie with more than 32 simulated members would need the lagged
+  ring (worse on both counts above) or a per-substep dispatch: not built.
+- **AVBD** (augmented Lagrangian) was not built: on the GPU the coupling's cost is the communication between guides, not the
+  constraint's stiffness, and the projection above is already exact at its point. Its warm-started multipliers would be the way to
+  make the free tie hard inside the solve (the 5 mm the passes leave); see "What is still open".
+- **Sliding** (a tie on the transform, `mode` sliding): the tie point is pinned at its slot moved along the ring's axis by a slide
+  `s` (kept between frames in its guide's row 0, `scratch0`). After each solve the clamp's reaction along the axis is the pull
+  through the ring; past `mu_s` times the grip (an acceleration: grip over the linear density over the segment's length, times
+  `h^2`) the slot moves by what is left after `mu_k` times it over the mass of the guide past the tie: Coulomb's law in one
+  dimension, S4e's static and kinetic friction along the strand. At most a segment either way. The slide moves the clamp, not
+  material: the segment between the pins stretches by it (it is not measured as strain), and released it snaps back.
+- **Bundles** are guides like any other, at a collision margin of `collision_margin + radius` (the rod collides as a thick rod);
+  ties along them are free ties. The braid's three rods are one wave.
+- **Release** (`hair.tie {instance, tie, release}`, `HairRuntime::SetTieReleased`): a per-instance mask
+  (`HairInstanceGPU::tieReleased`); a released tie's members lose their pins and its projection, and the guide is an ordinary
+  guide from its root from the next frame.
+
+Everything is the rod solver's: the `current` and `cosserat` solvers ignore the rig (their guides are free).
+
+### CPU tests (`HairTieTests.cpp`, `HAIR_TIE_ONLY=1`, `HAIR_TIE_VERBOSE=1` prints the numbers)
+
+Ponytail of 200 strands (every one a guide), head 9 cm, a neck capsule, 8 substeps a frame, the pull 0.005 unless said:
+
+| test | result |
+|---|---|
+| builder: every guide through its tie at a knot, pins up to it, rest state from it | all 600 / 600 guides; crossing inside the ring (0.00 mm); `.groom` round trip, checksum equal |
+| sidecar: the same tie read back as `"through"` | 600 of 600 strands, arc lengths within 0.000 mm; malformed rigs refused |
+| braid build | 3 guides (the rods, 65 points), 16 ties, members bound to their rod alone, rod stiffness 5.9 |
+| locked tie at rest, 1.5 s | drift 0.28 mm; the tie carries **0.992** of the tail's weight |
+| locked tie, `shake_hard`, a 90 degree turn | containment 0 (pinned); strain max 0.00% / 0.00% |
+| tie removed at rest, pull off / on | the tie's points fall 35.7 mm / 8.7 mm in 2 s; strain max 0.01%; end speed 0.07 / 0.009 m/s |
+| sliding tie (grip 0.02 N a guide, `mu_s` 0.4: holds 8 mN; the tail weighs about 2 mN) | a pull at the tip of 0 / 3 / 12 mN: slides 0.000 / 0.000 / 8.0 mm in 1 s |
+| free tie formulations | the table above |
+| braid on `shake_hard` | the rods' points past a tie's radius: 0.00 mm with the ties, 0.53 mm without (stiff rods); strain 0.00% |
+
+### On the GPU (`hair_ties.cs`)
+
+[`hair_ties.cs`](../Scripting/Scenarios/hair/hair_ties.cs): one rigged procedural groom on `hair_stress.cs`'s head (the sphere
+scaled to 9 cm, the neck capsule), every guide simulated, `frame_seconds` 1/60, through rest (1.5 s from the groomed shape),
+`shake_hard` and 1.5 s still, a 90 degree turn in 0.5 s and 1.5 s held, for the sliding tie a pull along the ring's axis
+(gravity turned onto it: 1 g, then 6 g, 1 s each, before the shake), and the release (every tie released, the pull turned off,
+2 s). `HAIR_TIES_GROOM`: `ponytail` (8,000 strands, 32 guides, locked tie on the head, scalp pinned), `ponytail_free` (the free
+tie, no pins), `ponytail_slide`, `braid` (3,000 strands, 3 rods, 15 free ties). Per-frame metrics in `<HAIR_TIES_OUT>_frames.csv`;
+`hair.sim`'s new metrics `tie_containment` (the largest distance a free tie's member ended a substep past its radius, m),
+`tie_load_share` (the clamps' vertical reaction over the weight of the guide points past them, the frame's last substep) and
+`tie_slide` (m). Runner `ties.ps1` in the step's tools.
+
+| groom | rest | `shake_hard` | turn | heavy pull | release | checks |
+|---|---|---|---|---|---|---|
+| ponytail (locked) | load share **0.987**, fastest 0.005 m/s | fastest 8.5 m/s, strain 0.00%, containment 0 | 1.25 m/s | - | 1.19 m/s, strain 0.04%, still swinging (0.19 m/s) after 2 s | 10 / 10 |
+| ponytail_free | 0.005 m/s | containment **4.1 mm** past 12 mm, strain 0.35% | containment 0.02 mm | - | 0.02 m/s | 10 / 10 |
+| ponytail_slide | load share 0.987 | after the pulls: 14.9 m/s, the slide to its limit (32.4 mm), strain 0.59% | 1.62 m/s | 1 g: **0 mm**; 6 g: **29.6 mm** | 4.4 m/s, strain 2.2% (the slid length snaps back) | 12 / 12 |
+| braid | 0.001 m/s | 2.4 m/s, containment 0.00 mm | 0.49 m/s | - | no motion (stiff rods at rest) | 10 / 10 |
+
+No guide was reset, no metric went non-finite, no stale guide rows. The tie's containment on the transform is exact (a pin);
+the free tie's 4 mm is the stretch passes after its last projection, as on the CPU. A first sliding run moved the slot by the
+whole excess impulse (a single point's mass): `shake_hard`'s swing slid it a segment in a few substeps and yanked the tail to
+54 m/s; dividing by the tail's points gives the run in the table. Shaken before the pulls (an earlier run) the slot slid 6.5 mm and the
+fastest point reached 7.5 m/s: the swing pulls harder than the grip, as a loose band would let it.
+
+**Captures** (from behind and to the side; rest, mid-shake, end of shake, mid-turn, mid-release, end of release), in the step's
+tools: `ties\ponytail_sheet.png` and `ties\braid_sheet.png`. The braid keeps its weave through the shake and the turn.
+
+### Cost
+
+Solo, the statistical profiler, `Hair::Simulate`, ms (`ties_cost.py`; every guide simulated; rest and a looping `shake_hard`):
+
+| groom | guide points | rest | shake |
+|---|---:|---:|---:|
+| ponytail, locked tie, scalp pinned | 401 | 1.154 | 3.119 |
+| the same strands untied (32 guides) | 288 | 0.559 | 1.597 |
+| ponytail, free tie | 288 | 0.587 | 1.623 |
+| braid (3 rods, 15 cross ties and the end tie) | 195 | 5.129 | 4.403 |
+| braid, the end tie only | 195 | 4.547 | 3.713 |
+| the braid's strands untied (3 guides) | 62 | 1.077 | 2.879 |
+
+These grooms are one or two thread groups: the pass takes as long as its longest guide, not its total work. The free tie costs
+5% (the wave sums); pinning the scalp costs the pinned points (39% more, still solved, at `W = 0`) and the weighted stretch
+path; the braid's cost is its 65-point rods (a rod's resolution is the generator's: 64 segments for 30 cm; 32 would halve it) and
+its 15 cross ties 0.6 to 1.0 ms.
+
+### Scenarios and checks
+
+- `HairCoreTests` passes (`ctest -R HairCore`), with `HairTieTests.cpp`; the CPU substep's split and pins change nothing without
+  a rig (the rod tests' numbers are unchanged).
+- `hair_ties.cs` for the four grooms (above). `hair_sim.cs` (67 / 67) and `hair_stress.cs`'s default suite (41 / 41) pass.
+- Default arithmetic is unchanged without a rig (every new branch is off: no pins, no free tie member, the remap the identity),
+  so the full regression was not run.
+- LOD and view-following: the tied grooms have one guide level (32 guides, or the 3 rods), so the simulation LOD is on or off; a
+  tied render strand dropped by LOD loses nothing (its guides keep the tie). Not measured: a tied groom with guides in several
+  levels (a level above 0 is evaluated from its parents of the same tie, which do not hold its pins).
+- The grid (S5) counts each guide's points once (pins included: their mass is real hair), so tied hair is not counted twice.
+
+### What is still open
+
+1. **Free ties larger than a wave.** A tie with more than 32 simulated members (a full-density ponytail with thousands of
+   guides) needs another formulation: the lagged ring is worse on both counts (table above); a dispatch per substep, or
+   AVBD-style warm-started multipliers inside each guide's solve, are the candidates. The builder refuses such a groom.
+2. **The free tie inside the solve.** The 4 to 5 mm a free tie's members leave its radius under `shake_hard` is what the stretch
+   passes do after the projection; a stiff attachment row in the solve (the S4e weights) would remove it.
+3. **Sliding moves the clamp, not material.** The tail's rest length is not lengthened by the slide; the pre-tie part keeps its
+   shape; released, the slid length snaps back (4.2 m/s). Material flow through the ring (a moving crossing coordinate) and a
+   grip from the radial reaction (the hair pressed against the ring) are not built.
+4. **Pinned points are still solved** (at `W = 0`): starting the solve at a guide's rest start would make a pinned scalp free.
+5. **For S8:** the scalp part of a ponytail lies on the sphere at 3% of its radius; a head mesh will want the generator to lay
+   it on the mesh. Render strands of the pinned part follow their guides rigidly; physically guided interpolation (S8) applies
+   to the tail only.
+6. **For S9:** ties tie guides of one level; a crowd tier that drops guide levels must keep each tie's members (the roadmap:
+   "preserve an accessory's kinematic constraint even at low LOD"); the braid's rods are latency-bound (one wave), so many
+   braided characters batch well but one costs its rods' length.
+7. **Not built:** a bun, elastic bands (a radius DOF), crossing order and unbraiding (the braid is three stiff rods held
+   together, its weave in their rest shapes), ties attached to a bone other than the groom's, the `current` and `cosserat`
+   solvers' rigs, a free tie's orientation (its members are kept near their centroid, not at fixed offsets).
+
+## Mesh collision (S8a)
+
+Built and measured 2026-11-30 (step S8a of the simulation rework, on the `rod` solver with the default pull and S5's grid):
+guides collide with a character's own mesh, through a signed distance field of a decimated, skinned copy of it, beside the
+capsules and spheres. Raw results and the tools are in the S8a scratch folder (`hairS8a`, durable copy `hair_tools\hairS8a`).
+Runs were short (one or two grooms a launch, two instances at once for correctness, cost solo).
+
+### What changed and why this form
+
+- **A collision proxy kept at import, by the renderer (the one core change).** A mesh keeps no CPU geometry after upload,
+  so the copy has to be taken while the importer still has it: [`Extensions/MeshCollisionProxy.h`](../BasicRenderer/include/BasicRenderer/Extensions/MeshCollisionProxy.h)
+  (`docs/renderer-architecture.md`, "Mesh collision proxies"). A plugin asks for it **by source file, before the model is
+  loaded** (`hair.mesh_proxy {source, triangles}`), because the mesh exists before any entity and is shared by every entity
+  made from it; it finds it **per entity** afterwards, through the entity's meshes. The proxy is welded, decimated with
+  `meshopt_simplify` (4,096 triangles by default) and keeps each vertex's four strongest skin influences. Off by default:
+  without a request nothing is read or kept. On a CLod cache hit the source is read for the proxy alone and dropped, so the
+  mesh is built exactly as a hit builds it.
+- **One field per instance, in its entity's mesh space.** `hair.mesh_collider {instance, entity, voxel, max_resolution,
+  margin, solve}` gives an instance a mesh collider: the proxies of that entity's meshes merged into one mesh, its field a box
+  of cells around the proxy's bounds clipped to the groom's reach (S5's `gridRadius` about the groom's middle, when the
+  collider's entity is the instance's own and so shares the groom's space), grown by the margin (2 cm), at `voxel` metres (4 mm)
+  at the entity's scale, coarser where a side would need more than `max_resolution` cells (160) or the box more cells than the build's scratch (1 M). In mesh space the entity's own
+  rigid motion is the simulate pass's pose path, exactly as for capsules (each substep's interpolated pose; S4d), so a field
+  is built **once** for a rigid entity and again only for a skinned one whose pose changed in a frame its instance is
+  simulated. A skinned collider has two field slots: the frame before's stays, and a query lerps the two by the substep's
+  frame share. That is the sweep for the skin's own motion (a head joint turning within the entity); fast whole-character
+  motion is the pose path's and needs nothing from the field.
+- **Built on the GPU** (`Hair::MeshField`, [`hairMeshField.hlsl`](../Plugins/Hair/shaders/hairMeshField.hlsl), before the grid
+  and simulate passes): the proxy skinned by the entity's bone palette, every triangle splatted into the cells within 2 voxels
+  of it (an atomic minimum of distance and triangle: those cells get their nearest triangle exactly), a jump flood of triangle
+  ids over the rest (JFA+1: steps from the box's largest power of two down to 1, then 1 again), the **winding number along z**
+  (each triangle's crossings with the columns of cell centres, summed up each column), and each cell's distance to its
+  triangle, negative where its winding is above 0. The arithmetic is one text for C++ and HLSL,
+  [`HairMeshFieldShared.h`](../Plugins/Hair/include/Hair/HairMeshFieldShared.h); [`HairMeshField.cpp`](../Plugins/Hair/src/HairMeshField.cpp)
+  builds the same field on the CPU (the tests, the rest-state inverse, the groom fit).
+- **The sign is the winding number, not the nearest feature's normal.** The first build signed each cell by the angle-weighted
+  pseudonormal of its nearest feature (Baerentzen and Aanaes 2005), which is exact for one closed surface. The test bust is a
+  union of closed parts (body, two ears, a collar), and a point inside the chest that is nearer to the collar ring's surface
+  than to the chest's took the collar's "outside": cells 6.6 mm apart read +24.7 and -20.4 mm, and guides fell through
+  (below). The winding number is right for any union of closed, consistently wound parts, overlapping or not. **Open
+  meshes:** a column through a hole takes the winding of the part it misses; everywhere else the sign is right. The bust's
+  torso is cut by a horizontal plane, which no column (along z) passes through, so its field is right everywhere; a mesh open
+  where z-rays pass (a garment's sleeve end facing forward) would need its holes closed or another axis.
+- **Queries** ([`hairMeshField.hlsli`](../Plugins/Hair/shaders/hairMeshField.hlsli)): the trilinear distance and its trilinear
+  gradient, in mesh units, scaled by the entity's scale; outside the box, far (no contact). The contact normal is the gradient.
+- **In the solver, the field is one more collider** ([`hairSimulate.hlsl`](../Plugins/Hair/shaders/hairSimulate.hlsl)): it takes
+  the instance's collider slot after its capsules (`HairColliderMotion::kind`, so an instance keeps at most 7 capsules beside
+  it), and one function, `HairColliderGap`, gives every caller the gap, the normal and the surface point for either kind: the
+  rod's projections, contact normals, contact admission, the static hold, the collide passes, the trace and the metrics
+  (S1's unilateral contact, S4c's admission and S4e's friction run unchanged on it). A field's surface point is found by up to three Newton
+  steps along the gradient (a trilinear field's gradient is shorter than 1 in creases and by thin parts, where one step of the gap
+  left points 2 mm inside); a point more than 1 mm out takes one step. **Friction's surface motion** is the field frame's rigid
+  motion over the substep (`HairColliderSurfaceStep`, the pose path's) plus, for a skinned collider, the motion of the material
+  point on the nearest cell's triangle between the two builds (`HairColliderDeformStep`, by barycentrics). The substeps count
+  the field's travel: the furthest a corner of its box moves rigidly and the furthest a proxy vertex moved by skinning.
+- **Tunnelling.** Capsules keep their previous-pose sweep (S3). For a field, a guard in the rod's first projection
+  (`HairFieldPathCrossed`): when a point's substep path from where it started to where the integration took it has both ends
+  outside but a point at a quarter, half or three quarters inside the mesh itself (not only its margin: a point sliding over a
+  convex surface cuts its chord into the margin), or its ends lie on opposite sides of a sheet thinner than a voxel, it is put
+  back at the last sample outside before the projection. `count_tunnels` counts the guard's catches as `tunnels`.
+- **Metrics measure against the mesh.** The evaluate pass's strand clearance (`strand_collider_distance`,
+  `strand_inside_vertices`, `strand_inside_strands`) is against the mesh collider alone when an instance has one; with
+  `solve: false` the mesh collider is measured but not collided with, so capsules can be compared against the mesh they stand
+  for on the same scene. The evaluate pass reads the field at the frame's pose (`HairMeshFieldDistance`): what S8b's
+  interpolation needs is readable there.
+- **Grooms built at load are fitted to a scalp mesh** (`hair.load {scalp: {source, center, shell, fit, bind}}`, the proxy of a
+  model already loaded): `FitGroomToScalp` moves each root onto the mesh along the ray from `center` (the outermost surface within
+  `shell` of the farthest root: over an ear, not under it), lays the strand's points within `shell` of where the roots lay on a
+  smoothed copy of that surface (a box blur over about 8 degrees, so an ear's outline does not kink the hair), blending into the
+  root's move further out, and pushes every point out of the whole mesh along a CPU field's gradient to a clearance (2% of the
+  root's distance). With `bind` the groom is built with the mesh as its `ScalpMesh`, so every root takes the mesh's joints and
+  weights: **per-root attachment for grooms built at load** (the gap noted under Attachment), on any skinned model whose source
+  was asked for. `hair.load {yaw_degrees}` turns a file groom about +Y (a model facing +x onto a mesh facing -z).
+- **The rest-state inverse sees the mesh** as it sees capsules: `hair.load {rod_inverse: {mesh: true}}` adds the scalp mesh's
+  field (built on the CPU at rest in groom space, 6 mm cells) to its colliders; `ContactAt` takes its gradient as the contact
+  normal. The stability check does not see it (its CPU substep has capsules only).
+
+### The test bust
+
+No skinned head-and-shoulders model was in the tree, so `make_assets.py` makes one (`bust()`; `bust.glb` and `bust_turn.glb` in
+`Scripting/Scenarios/assets`, 300 KB each), in the stress scenarios' head units (the sphere's: the entity is scaled by 0.18):
+
+- **The body**: one surface of stacked elliptical rings from the crown through the head (9.4 cm from the centre to the crown,
+  10.8 cm to the chin, 8.3 cm to each side, 9 cm to the brow and 9.4 cm to the back: near the 0.5 sphere the procedural grooms
+  grow on and the 8.8 cm sphere the Yuksel models' roots lie on, so that a fitted groom moves less than a centimetre; the
+  first version's 10.4 cm crown moved the Yuksel roots up to 2.2 cm and kinked them), a 5.4 cm neck, shoulders 36 cm across
+  and a torso cut open 61 cm under the head's centre (a horizontal cut: the open-mesh case).
+- **Two ears**: closed flaps 5.4 mm thick and 6 cm tall, about 3 mm off the head's sides, tilted out at the top: the groove behind
+  an ear is narrower than two collision margins (hair cannot rest in it).
+- **A collar**: a closed ring of 1.1 cm tube sunk into the neck 16 cm under the head's centre, standing 7.7 mm out of it (a thin ridge;
+  a first collar 1.5 cm off the neck left a passage hair could not rest in: "Thin parts" below).
+- **Skin**: joints chest, neck and head; the head part follows the head, the neck blends from the chest to the head, the
+  shoulders, torso and collar follow the chest. `bust_turn.glb` adds a looping 4 s clip that turns the neck joint 60 degrees
+  either way (the head with it, the neck's skin twisting).
+
+8,256 triangles; the proxy keeps 4,096 (`meshopt_simplify`), with the torso's 64 open edges.
+`hair_stress.cs` runs on it with `HAIR_STRESS_MESH` (`mesh`: the mesh collider alone; `capsules`: four capsules fitted inside it,
+head, neck, shoulders and torso, with the mesh collider measuring only), `HAIR_STRESS_BUST=turn` (the clip; case `animate`
+watches it), `HAIR_STRESS_VOXEL`, `HAIR_STRESS_FIELD_MAX` and `HAIR_STRESS_PROXY_TRIANGLES`, and the diagnostics
+`HAIR_STRESS_FIELD_DUMP`, `HAIR_STRESS_START_DUMP` and `HAIR_STRESS_TRACE_START`. On the bust every groom is fitted to the scalp
+(`hair.load scalp`), the procedural ones generated over the bust's capsules (their obstacles), the Yuksel ones turned to face it
+(`yaw_degrees` 90), and there is no body entity: the bust's body moves with its head.
+
+### Results: the start, penetration and settling (one run a configuration)
+
+`hair_stress.cs`, the default solver and controls, 4 substeps, one run each; "mesh" the bust with its mesh collider alone,
+"capsules" the same bust and grooms with four capsules fitted inside it (the mesh collider measuring only), "sphere" the
+existing scenario (the 9 cm sphere, the neck capsule and, for `shoulder` and the Yuksel grooms, the body capsules). Penetration is
+the evaluate pass's strand clearance against what the instance measures: the mesh in "mesh" and "capsules" (so those two
+compare what a viewer sees on the bust), the sphere and capsules themselves in "sphere" (not comparable with the other two).
+Raw files: `hairS8a\results\qh` (`s8_table.py`).
+
+**The start** (the fastest guide point over the first 2 s from the groomed shape, m/s; every groom at rest by 2 s):
+
+| groom | sphere | bust, capsules | bust, mesh |
+|---|---|---|---|
+| `combed` | 0.299 | 0.567 | **0.108** |
+| `shoulder` | 0.469 | 1.008 | **0.055** |
+| `wstraight` | 0.400 | 0.980 | 2.497 |
+| `wcurly` | 0.375 | 0.341 | **0.126** |
+
+On the mesh the procedural grooms start 3 to 9 times calmer than on the sphere: hair laid on the scalp is laid on a surface that
+is there, where the sphere's 4 to 8 mm misfit (and the capsules' 1 to 2 cm) made it fall or be pushed. `wstraight`'s 2.5 m/s is
+a few guides at the nape lying across the collar ridge, which slide off it in the first frames (it is at rest by 2 s).
+Getting here took three fixes found by dumping the start (`HAIR_STRESS_START_DUMP`): the procedural grooms were generated
+through the bust's shoulders (3.6 and 6.6 m/s; they now take the bust's capsules as obstacles and the fit pushes every point
+and segment out of the mesh), the Yuksel grooms were moved up to 2.2 cm by a too tall head (6.5 m/s; the head was reshaped), and
+hair hung through a first collar's 1 cm gap from the neck (below, "Thin parts").
+
+**Penetration and settling** (inside strands: the largest share of drawn strands with a vertex inside, in a case; depth: the
+deepest drawn vertex, mm; settle: seconds by the fastest point, "no" not within 6 s with the rest window's fastest point, m/s):
+
+| groom, case | capsules: inside / depth / settle | mesh: inside / depth / settle | mesh: guide clearance mm, tunnels caught |
+|---|---|---|---|
+| `combed` shake_hard | 21.6% / 34.7 / 1.68 | **5.1%** / 26.0 / no, 0.112 | -0.73, 176 |
+| `combed` turn | 57.5% / 32.7 / 1.68 | **23.7%** / 16.2 / 2.02 (rest 0.28) | -1.23, 67 |
+| `combed` drop | 28.8% / 24.7 / 1.18 | **3.8%** / 19.2 / 1.15 (rest 0.43) | 1.73, 40 |
+| `shoulder` shake_hard | 58.4% / 93.8 / no, 0.60 | **18.8%** / 26.9 / 1.75 | 1.85, 1 |
+| `shoulder` turn | 93.3% / 76.1 / no, 1.20 | **31.5%** / 23.4 / 1.73 | 1.86, 3 |
+| `shoulder` drop | 83.6% / 75.4 / 1.27 (rest 0.38) | **10.2%** / 17.6 / 0.93 | 2.00, 7 |
+| `wstraight` shake_hard | 63.2% / 27.1 / 1.42 | **8.0%** / 11.1 / no, 0.205 | 0.35, 144 |
+| `wstraight` turn | 92.6% / 37.9 / 2.30 | **46.2%** / 16.4 / no, 0.067 | 0.99, 37 |
+| `wcurly` shake_hard | 21.0% / 40.6 / 1.10 | **8.7%** / 59.8 / no, 0.159 | 0.19, 87 |
+| `wcurly` turn | 56.2% / 41.1 / 1.12 | **23.0%** / 22.1 / 1.10 | 1.92, 19 |
+| `straight` shake_hard | 2.8% / 11.1 / 1.82 | 10.7% / 7.4 / 1.82 | 0.43, 24 |
+| `straight` turn | 16.0% / 27.1 / 1.92 | **14.1%** / 11.5 / no, 0.197 | -2.39, 1 |
+| `straight` drop | 10.4% / 20.0 / 1.82 | **2.0%** / 11.6 / 1.63 | 2.00, 0 |
+| `wavy` shake_hard | 12.9% / 19.8 / 1.67 | 19.2% / 15.0 / 1.68 | 0.25, 57 |
+| `wavy` turn | 30.1% / 24.4 / 1.80 | **11.7%** / 12.7 / 1.67 | -0.85, 0 |
+| `wavy` drop | 5.0% / 21.7 / 1.57 | 6.1% / 18.8 / 1.32 | 0.53, 0 |
+| `curly` shake_hard | 0.06% / 7.6 / 0.75 | 0.06% / 7.0 / 0.73 | 2.00, 0 |
+| `curly` turn | 1.5% / 20.4 / 1.75 | 1.6% / 12.4 / 0.72 | 2.00, 0 |
+| `curly` drop | 0.4% / 7.8 / 0.55 | 14.6% / 16.9 / 0.67 | 1.29, 4 |
+
+- **What a viewer sees go through the bust** falls 2 to 8 times with the mesh on every groom that lies on it or reaches the
+  shoulders (combed, shoulder, the Yuksel models), and the deepest drawn vertex is shallower in 17 of 19 cases. Capsules inside a
+  real shape leave the hair a centimetre or two inside it wherever the shape bulges past them (the crown, the back of the head,
+  the shoulders' slope), and the long grooms lie through the shoulders (84 to 93% of strands). The short radial grooms
+  (`straight`, `wavy`, `curly`) touch little but the head and are about even; `curly`'s drop and `wavy`'s shake are worse on the
+  mesh (interpolated curls between guides that do collide; S8b's interpolation is the fix for drawn strands).
+- **Settling is worse on the mesh**: 5 of 19 cases do not settle within 6 s and two more settle with a guide still moving in the
+  rest window (capsules: 2 and 1; the sphere: the `shoulder` groom's known lingering, S1), and the guides end a frame up to
+  2.4 mm inside the surface in 4 cases (capsules never). Every lingering
+  guide traced (`HAIR_STRESS_TRACE`, `tr_where.py`) is at an **ear**: a segment straddling the ear's front edge, one point outside
+  it and the next in the 3 mm groove behind it, the two contact normals opposite, oscillating at 0.02 to 0.15 m/s. Point contact
+  cannot hold a segment off a part thinner than the segment is long. Colliding segment middles as well (moving a segment out as a
+  whole in every collide pass) was tried and made it worse (combed and shoulder no longer settled, 826 tunnels caught, strain
+  27%) and was taken out; what it needs is segment contact inside the solve (open, below).
+- **Tunnels caught** are the guard's catches (a path through the mesh put back where it entered), almost all at the ears and the
+  collar ridge; on the sphere and capsules the previous-pose sweep catches none at these speeds (S3).
+
+### Thin parts: the ears and the collar
+
+- **The field resolves a part about two cells thick.** On the CPU (`HairMeshFieldTests.cpp`, a 5 mm flap): the inside reads
+  -2.5 mm at 2 mm cells, -0.5 mm at 4 mm and +0.5 mm (no inside) at 6 mm; the gradient on either side always points away from it.
+  With the 2 mm margin a part thinner than that still pushes points out to the side they are on; what it cannot do is stop a path
+  through it, which is the guard's job, or hold a segment that straddles it (above).
+- **A passage narrower than two margins and two cells is closed.** The first collar stood 1.5 cm off the neck: hair hanging
+  through the 1 cm gap was in contact with both sides at once and never came to rest (2 to 3 m/s, traced), and a field of 4.6 mm
+  cells saw neither surface where it is. The collar is now a ridge sunk into the neck (7.7 mm proud). The ears stand 3 mm off the
+  head: that groove is closed to hair, and the lingering above is hair caught across an ear's edge.
+- **Grooms are fitted through thin parts with a fine field.** The fit's push-out uses cells of a tenth of the shell (2.7 mm on
+  the bust) and moves a segment whose middle is inside out as a whole; at a fifth (5.4 mm) the old collar's 9 mm tube was not
+  seen and the Yuksel grooms started threaded through it.
+
+### A head turn through long hair (the skinned bust)
+
+`HAIR_STRESS_BUST=turn`: `bust_turn.glb`, whose clip turns the head 60 degrees either way every 4 s; the grooms on the head joint
+(`bone: head`), the field built again every frame from the bone palette (two slots, blended by the substeps), the capsules of the
+neck and the body following the entity and those of the head the joint. Case `animate` (4 s; the clip never stops, so its settle
+checks fail by design):
+
+| groom | capsules: inside strands / depth mm | mesh: inside strands / depth mm | mesh: guide clearance mm, tunnels caught |
+|---|---|---|---|
+| `shoulder` | 38.1% / 48.6 | **9.0%** / 26.7 | 2.00, 0 |
+| `wstraight` | 23.4% / 22.3 | **6.1%** / 13.4 | 0.94, 23 |
+
+The neck's skin twists between the chest and the head, which no capsule follows; the mesh collider does, and the hair turning
+across the shoulders stays on them.
+
+### Compression-only pressure (S5) in a compressed case
+
+S6 found nothing compressed for the pressure to act on. On the bust the `shoulder` groom falls onto the shoulders in `drop`
+(stopped at 6 g) and is dragged across them in `animate`: the densest grid cell rises to 1.16 times the rest frame's in the drop
+and 1.03 times in the turn, under the 1.25 threshold, so `grid_pressure` 10 m/s^2 never acts; at a threshold of 1.05 it acts on 4
+to 6 cells with a mean change of 1 to 2 mm/s, and the settled volume (S6's measure) is unchanged to 0.1%. Hair that falls on a
+shoulder spreads over it rather than piles up; a case that compresses hair needs something to press it (a hand, a hat, a
+pillow), which this scenario does not have.
+
+### Field accuracy, memory and cost against resolution
+
+**Accuracy** on the bust (GPU fields dumped at load, `hair.dump mesh_fields`, against the exact signed distance at 1,700 random
+points within 1 cm of the surface; `s8_field_check.py`), and on the CPU for a head with an ear (`HairMeshFieldTests.cpp`,
+`HAIR_MESH_FIELD_VERBOSE=1`):
+
+| voxel | bust cells | bust error: mean / p95 / max mm | head+ear (CPU): mean / max mm, CPU build ms | sign errors |
+|---|---|---|---|---|
+| 2 mm | (over the scratch) | | 0.019 / 0.81, 3,530 | 0 |
+| 3 mm | | | 0.037 / 1.00, 1,130 | 0 |
+| 4 mm | 100 x 157 x 62 (0.97 M) | 0.039 / 0.122 / 1.47 | 0.061 / 1.88, 498 | 0 |
+| 6 mm | 67 x 105 x 42 (0.30 M) | 0.075 / 0.212 / 2.35 | 0.107 / 1.66, 163 | 0 |
+| 8 mm | 50 x 79 x 31 (0.12 M) | 0.121 / 0.327 / 3.72 | 0.263 / 4.36, 79 | 0 |
+
+The largest errors are at the ears and the collar ridge (parts two cells thick). Every cell's distance is exact to its triangle
+(the splat's band exactly, the flood's few misses far from the surface: 0 to 10 of 400 sampled cells, none within the band).
+
+**Memory** (pooled, at the defaults): field cells 2,097,152 x 8 B (16 MB), the build's scratch 2 x 1,048,576 x 4 B (8 MB),
+proxy vertices 65,536 x 48 B and two skinned slots of 16 B, triangles 131,072 x 16 B, the rows 1,024 x 80 B: 33 MB in all. The bust
+at 4 mm takes 0.97 M cells (7.8 MB; twice that when skinned); the default box is capped at 160 cells a side and at the scratch
+(1 M cells), coarsening the voxel to fit.
+
+**Cost** (statistical profiler, solo, display awake, `stress_cost.py`; 2560 x 1600, every guide simulated, ms):
+
+| groom, state | `Hair::Simulate` bust, capsules | bust, mesh | turning bust, capsules | turning bust, mesh (4.7 / 6 / 8 mm) |
+|---|---|---|---|---|
+| `straight` rest | 1.49 | 1.16 | | |
+| `straight` shake | 2.37 | 2.41 | | |
+| `straight` gusts | 1.74 | 1.81 | | |
+| `shoulder` rest | 1.62 | 1.86 | 1.88 | 2.10 / 1.88 / 1.84 |
+| `shoulder` shake | 4.12 | 3.41 | 3.25 | 3.49 / 3.74 / 3.67 |
+| `shoulder` gusts | 2.05 | 2.11 | 2.03 | 2.03 / 2.26 / 2.22 |
+
+- **The query costs about what four capsules do**: the simulate pass with the mesh is within -22 to +15% of the capsules' (one
+  field query, eight cell reads and up to three Newton steps when a point is in contact, against four capsule tests), the
+  differences mostly the substeps each collider's travel asks for.
+- **The build**: `Hair::MeshField` for the `shoulder` groom's box on the bust, in every frame (`always_build`; the profiler's frames
+  do not advance the clip, so the per-pose rebuild does not fire under it): **3.51 ms at 4.7 mm (0.74 M cells), 1.83 ms at 6 mm
+  (0.30 M), 0.98 ms at 8 mm (0.12 M)**, about 4.7 ns a cell, mostly the jump flood (nine passes of 27 triangle distances a
+  cell). A rigid entity's field is built once; a skinned one in each simulated frame its pose changed. The flood over every cell is
+  the obvious saving (most cells are within a few centimetres of the surface, and none needs more than its band beyond the hair's
+  reach), not taken in this step.
+- The turning bust's frame is 4 ms longer than the rigid bust's with capsules too: the skinned mesh itself.
+
+### Controls
+
+| Field | Default | Meaning |
+|---|---|---|
+| `hair.mesh_proxy {source, triangles}` | 4,096 triangles | Meshes imported from now on from a file whose path contains `source` keep a collision proxy (0 stops asking). Before the model is loaded. |
+| `hair.mesh_collider {instance, entity, voxel, max_resolution, margin, solve, always_build}` | 0.004 m, 160, 0.02 m, true, false | The instance's mesh collider: `entity`'s proxies (empty: none). `solve: false` measures it (the strand clearance) without colliding; `always_build` builds the field in every simulated frame (for measuring the build). With `instance` alone: its status (`state` pending/ready/failed, `proxy_triangles`, `source_triangles`, `boundary_edges`, `skinned`, `voxel` as built, `resolution`, `builds`, `cells`). |
+| `hair.load {scalp: {source, center, shell, fit, bind}}` | fit, bind true | Fit the groom to a scalp mesh and bind its roots to its joints (above). `shell` in groom units (the bust's 0.15: 2.7 cm). |
+| `hair.load {rod_inverse: {mesh: true}}` | false | The scalp mesh among the rest-state inverse's colliders. |
+| `hair.load {yaw_degrees}` | 0 | A file groom turned about +Y after its offset. |
+| `hair.dump {buffer}` | | Adds `mesh_colliders`, `mesh_vertices`, `mesh_triangles`, `mesh_skinned`, `mesh_fields`. |
+
+### Proposed default
+
+**Mesh colliders stay opt-in, per instance** (they need a proxy asked for before the model is loaded, and a character), and are
+the better choice for long hair that reaches a body: on the bust they cut what goes visibly through it 2 to 8 times and start
+grooms laid on the scalp 3 to 9 times calmer than the sphere. The voxel default stays 4 mm, built once for a rigid entity (its
+near-surface error is a fiftieth of the margin, and it still sees the ears); a skinned character rebuilt every frame should take
+6 mm (1.8 ms against 3.5 ms a frame, twice the error, the ears no longer seen as solid) until the build is cheaper. Capsules stay the default collider and the control. Before mesh colliders could be
+the default for every groom the ear trap (segments across a thin edge) must be fixed: on short radial grooms the mesh is no
+better than capsules and settles worse.
+
+### Scenarios and checks
+
+- `HairCoreTests` (ctest `HairCore`): passes, with `HairMeshFieldTests.cpp` (`HAIR_MESH_FIELD_ONLY=1`): the exact distance and
+  the field's sign on a sphere, an open dome (points under its opening outside, inside under its crown, the gradient outward), a
+  union of two overlapping spheres (a point inside the large one nearer to the small one's surface is inside: the case the
+  pseudonormal sign got wrong), a thin flap at three voxels, the accuracy table, and a groom fitted to a scalp (roots on it, every
+  other point outside it, every position finite).
+- The renderer's public-header compile test (`tests/PublicHeaders/Extensions_MeshCollisionProxy.cpp`) builds with the library.
+- GPU: the field dump against the exact distance (0 sign errors, cells exact to their triangle) before the runs; `hair_stress.cs`
+  on the bust (mesh, capsules) and the sphere as above, every run passing its checks but the `animate` case's settle (by design).
+- Regression: ﻿the default scenarios (the capsule path now goes through `HairColliderGap`, and the simulate shader is larger): `hair_single`,
+  `hair_lod_sweep` off and on, `hair_sim` (67/67), `hair_crowd` with and without simulation, `hair_ties` ponytail and
+  `hair_stress` (41/41) pass; `hair_sim_lod` failed once on "dollying away, the level never rises" (R2's known 1-in-10 flake) and
+  passed on the rerun. Against step S7's `hair_stress` run the deterministic wind cases match (peak speeds and deviations to the
+  digit; the largest stretch differs in the third digit, the compiler's arithmetic in the rewritten collider calls); the moving
+  cases are within the run-to-run spread "Frames that do not follow one another" documents, except `straight` drop's peak speed
+  (7.1 m/s against 3.8 and 4.1 in S7 and S6), whose drop rides on publication jumps that already moved it 100-fold in stretch
+  between S6 and S7.
+
+### What is still open, and what S8b needs
+
+- **Segments across thin parts** (the ears): point contact holds a point off a part, not a segment. A segment term in the
+  solve (its closest point to the field's zero set as a contact row), or ears modelled thicker in the proxy, are the candidates;
+  moving segment middles out after the solve was tried and rejected.
+- **Guides end frames up to 2.4 mm inside** in four cases: the projection is exact to the trilinear field (Newton steps), but the
+  stretch passes after it and the guard's put-backs are not re-collided in the same substep.
+- **Open meshes** whose holes face along z are signed wrong in the columns through the holes (closing them, or a second axis
+  voted with the first, would do).
+- **One mesh collider per instance**, in one entity's space; a character made of several entities (a separate head) needs
+  several, which the collider slots allow but the runtime does not yet make.
+- **The proxy's skin is the source's four strongest influences**; the build does not follow a renderer's skeleton LOD or
+  procedural wind palettes (as the root frames do not).
+- **For S8b:** the evaluate pass already binds the field (`Hair.MeshColliders`, `Hair.MeshFields`; root constants 20 and 21) and
+  calls `HairMeshFieldDistance` at the frame's pose, with the gradient; a render strand's points can be pushed out or turned by it
+  there. It will also want the skinned proxy (`Hair.MeshSkinned`, for the surface's motion under a strand) and probably the field
+  of the frame before (the second slot) for previous positions. Interpolated strands are where most of the remaining penetration
+  is (the guides themselves keep the margin in most cases).
+- **Per-root scalp binding is reached for grooms built at load** (`scalp.bind`); a `.groom` file built offline still needs the
+  scalp at its build.
+
+## Render strands by guided interpolation (S8b)
+
+Built and measured 2026-11-30 (step S8b of the simulation rework, on the `rod` solver with the default pull and S5's grid):
+render strands of near clusters can be rebuilt from their roots by physically guided interpolation (Hsu, Wang, Pan, Gao,
+Yuksel and Wu 2024, "Real-Time Physically Guided Hair Interpolation") instead of frame skinning, with a penalty that keeps
+them out of the colliders. `hair.sim {pgi}`, off by default. Raw results and the tools are in the S8b scratch folder
+(`hairS8b`, durable copy `hair_tools\hairS8b`). Runs were short (one or two grooms a launch, two instances at once for
+correctness, cost solo); frame skinning and guided interpolation were compared **on the same motion in the same run**
+(`hair.sim {pgi_alternate}`: the guides' simulation does not depend on how render strands are drawn, so odd frames are guided
+and even frames skinned, and every measure is taken over each kind of frame).
+
+### What changed and why this form
+
+- **One sweep from the root, a segment at a time (their Algorithm 1).** For segment `i` of a render strand the evaluate pass
+  finds the frame `Q_i` (a unit quaternion from the groom's rest space to the world, the rod's kind of frame) that balances a
+  bend toward a preferred frame `P` against a normalized force `s` on the segment's far end, and puts its far end at
+  `x_i + l_i Q_i t_i` (`l_i`, `t_i` its rest length and direction). The local solve is their Eq. 15-17 with Theorem 4.1 written
+  for any rest direction `t` (not only a frame axis): maximize `4 P.q + s.(q t q*)`; the second term is `q^T M q` with
+  `M q = -s q t`, `(2M)^2 = 4|s|^2 I`, so `q` is proportional to `(lambda I + 2M) P`, with their over-estimated multiplier
+  `lambda = 2|s| + 4` (always the maximum; it under-turns a large force slightly). The bend weight 4 makes a small force across
+  the segment turn it by `|s|` radians. One function, `HairPgiSolveSegment` in
+  [`HairInterpShared.h`](../Plugins/Hair/include/Hair/HairInterpShared.h), shared by the shader and the CPU.
+- **No extra memory: the rest Darboux vectors are the identity in the rod's frames.** They measure bend and twist as
+  `q_i* q_{i+1}` against its rest value with `q` the material frames; with `Q_i = q_i q0_i*` that difference has the norm of
+  `Q_i* Q_{i+1} - 1`, so every rest Darboux vector is the identity and the strand's rest shape (its curl) lives in its rest
+  directions, which its stored points already give. Nothing is built or kept per render strand.
+- **What the guides give: their joints' turns, not a force.** A Kirchhoff rod has no shear strain, so there is no `f_ss` to
+  interpolate. The guides' joint turns `R_k = Q_k Q_{k-1}*` (world rotation vectors) are interpolated by curve parameter along
+  each guide and by weight over the strand's three guides, and turn the frame before into the preferred frame
+  (`P = R Q_{i-1}`). Two other transfers were measured on the CPU and not kept: the force that, acting on the guide's own
+  segment in this solve, gives the guide's turn, applied to the strand's own segment (`HairPgiForceFromTurn`; equal or slightly
+  worse), and the turn of the guides' interpolated frames between segment middles (`hair.sim {pgi_transfer: "frames"}`, kept as
+  an option; no better on the CPU, 1.5-2 times the slow-motion vertex motion of skinning on the GPU, see below).
+- **Drift toward frame skinning by force, 5% (their Eq. 22-23).** `s = 0.05 ((x_skinned,i+1 - x_i) / l_i - P t_i)`: each
+  segment leans 5% of the way toward where frame skinning puts its end. 0 was best on two of five grooms and worst on the
+  procedural curls; 10% worse everywhere.
+- **The penalty as a force on the segment (their Eq. 19-20), solved again.** Where the end is within the margin (0.5 mm) of
+  the mesh collider's surface (the capsules' without a mesh collider the simulation collides with), the force gains
+  `(margin - gap) / l` along the normal and the segment is solved again, at most twice (`HAIR_PGI_PENALTY_SOLVES`), gain 1. A
+  single solve at gain 2 left nothing inside but turned the joint at the contact more sharply than projecting the points
+  would (0.35 rad against 0.29 in `HairInterpTests.cpp`'s plane test); gain 1 twice leaves 0.1 mm and 0.28 rad, and the length is
+  kept either way. The normal is the field's **central difference a voxel apart** (`HairStrandFieldNormal`): the trilinear
+  field's own gradient jumps at voxel faces, and with it a strand resting against the mesh turned a segment one way or the
+  other from frame to frame and moved everything beyond by up to a centimetre at rest.
+- **At the stored resolution, both frames.** The sweep runs over the strand's stored points whatever level is drawn (the drawn
+  vertices are every `2^(k - level)`-th), so its shape does not change with the vertex level, and the geomorph moves the odd
+  drawn vertices toward their neighbours' midpoints after it. The previous frame's sweep runs beside it with the guides'
+  previous frames, the previous root frame, the colliders at their previous pose and a skinned field's previous slot, so a
+  pool row's previous position is where the last frame put that vertex and motion vectors follow the guided strand. Both start
+  on their root frames (starting the previous one at the skinned evaluation's previous root left a constant micrometre in every
+  vertex's frame-to-frame motion).
+- **Near clusters only, faded.** A cluster drawn within `pgi_near_levels` (1) vertex levels of its stored level is guided; one
+  level further its strands are blended back to frame skinning by the fractional level (the select pass's), and below that they
+  are skinned and cost nothing more. The shadow view keeps frame skinning (its levels are coarse; a guided strand's shadow is
+  then off by its offset, a millimetre on average).
+- **What stays skinned.** Guides (their own state), strands of an instance not on the rod solver (no frames), and in a rigged
+  instance (S7) strands tied or in a bundle: one sweep from the root cannot also pass through a tie, and frame skinning's tie
+  remap takes them through it and keeps a bundle's members on their rod. S4f's guides with their own geometry are only a guide
+  shape: the turns are sampled by curve parameter, so a guide of 9 or of 60 points gives the same field.
+
+### Penetration against frame skinning (GPU, `hair_stress.cs`, one run a configuration, both kinds of frame in it)
+
+Drawn vertices of interpolated strands, from a strand's third stored point, against the mesh (on the bust, whatever collides)
+or the capsules (on the sphere head), over the case's motion and settle (`render_skinned`, `render_guided` in each case's
+results; inside share: the drawn strands with a vertex inside, mean over the frames and the worst frame; depth: mean over the
+vertices inside, and the deepest).
+
+| head, groom, case | inside share mean, skinned / guided | worst frame | depth mean mm | deepest mm |
+|---|---|---|---|---|
+| bust mesh, `wstraight` shake_hard (3 runs) | 1.2-2.0% / 0.34-0.43% | 6.3-14.8% / 1.7-3.0% | 0.7 / 0.5 | 11-12 / 5-9 |
+| bust mesh, `wstraight` turn (2 runs) | 1.7-2.7% / 0.47-0.57% | 25-33% / 5.7-11.6% | 1.1-1.3 / 0.6 | 17 / 9-11 |
+| bust mesh, `wcurly` shake_hard (4 runs) | 1.2-1.6% / 0.08-0.20% | 6.2-9.5% / 0.5-2.0% | 1.1-2.7 / 0.5-2.9 | 26-74 / 7-50 |
+| bust mesh, `wcurly` turn (2 runs) | 1.4-1.7% / 0.10-0.19% | 21-34% / 1.4-4.6% | 1.4-1.5 / 0.6 | 20-22 / 6-8 |
+| bust mesh, `combed` shake_hard / turn | 0.78 / 0.21%, 1.31 / 0.36% | 6.1 / 1.2%, 22 / 7.6% | 0.9 / 0.4 | 14 / 5, 16 / 13 |
+| bust mesh, `straight` shake_hard / turn | 0.017 / 0.004%, 0.22 / 0.05% | 0.6 / 0.3%, 10.5 / 1.4% | 0.8 / 0.6, 2.1 / 1.0 | 7 / 3, 11 / 9 |
+| turning bust (skinned field), `shoulder` animate | 6.4% / 0.05% | 9.0 / 0.12% | 1.7 / 0.4 | 27 / 2 |
+| turning bust, `wstraight` animate | 3.6% / 0.72% | 6.1 / 1.2% | 1.5 / 0.8 | 13 / 8 |
+| bust, capsules colliding, `wstraight` shake_hard / turn | 6.9 / 6.5%, 10.6 / 10.5% | 58 / 53%, 86 / 91% | 3.3 / 3.4, 5.1 / 5.1 | 30 / 26, 36 / 34 |
+| bust, capsules colliding, `wcurly` shake_hard / turn | 2.9 / 2.8%, 3.4 / 3.3% | 18 / 18%, 59 / 61% | 2.5 / 2.4, 3.9 / 4.0 | 33 / 27, 40 / 30 |
+| sphere head, `straight` / `combed` shake_hard | 0.13 / 0%, 0.09 / 0% | 11 / 0%, 0.7 / 0% | 1.8 / -, 0.8 / - | 12 / 0, 21 / 0 |
+| sphere head, `curly` shake_hard | 0 / 0% | | | |
+
+- **With the mesh collider the guided strands are inside 3.5 to 15 times less often (mean share), about half as deep on
+  average, and the deepest points rise in every row but one `wcurly` run**; the skinned bust's head turn through long hair goes from 6.4% of the strands to 0.05%.
+  What is left is mostly where the guides themselves are inside (the deepest guided points sit where a guide's own segment
+  crossed the ear or the collar at that frame: 50 mm in one `wcurly` shake against 74 mm skinned) and at the ears, which the
+  penalty cannot reach from a segment whose start is already past them.
+- **With capsules colliding on the bust nothing changes**: the penalty pushes out of the capsules the simulation uses, and the
+  measure is against the mesh, which the capsules do not cover (ears, collar, the shoulders' shape). The penalty is only as good
+  as the collider it is given.
+- **On the sphere head** (capsules collide and are measured) the guided strands are never inside; frame skinning was inside
+  0.1% of the time, up to 21 mm deep on `combed`.
+
+### Shape (CPU, `HairGroomCheck`, 256 sampled strands, shake_hard; GPU length)
+
+The CPU tool simulates each sampled render strand as if it were a guide of its own (its own geometry and rest state) and
+compares, at every frame of the shake, where frame skinning and guided interpolation put it (`--pgi-*`, the json's `pgi` block;
+the final settings, `cpu\final_*.txt`). Error: mean distance from that reference, median and 95th percentile over the samples.
+Length: `|length / rest length - 1|`. Curl amplitude: the points' RMS distance from their moving average over one rest curl
+turn, over the reference's (median, 5th and 95th percentile). **Caveat:** the reference is itself the strand frame skinned to
+its own simulated (resampled) guide, so the joint-turn error and the curl amplitude against it lean toward skinning; length is
+not biased.
+
+| groom | error mm, skinned / guided | length error p50 / p95, skinned | guided | curl amplitude, skinned / guided | joint turn error deg | inside share, deepest mm |
+|---|---|---|---|---|---|---|
+| `straight` | 2.93 / 2.01 (p95 5.1 / 4.3) | 1.04% / 2.07% | 0 | 1.00 / 1.00 | 0.88 / 0.80 | 0.29% / 0.01%, 5.6 / 1.0 |
+| `curly` | 3.24 / 2.92 (6.2 / 5.6) | 0.71% / 1.45% | 0 | 1.00 [1.00, 1.01] / 1.00 [1.00, 1.01] | 0.56 / 0.72 | 0.02% / 0.03%, 4.6 / 1.2 |
+| `combed` | 1.99 / 1.50 (4.2 / 3.3) | 0.64% / 1.73% | 0 | 1.00 / 1.00 | 0.50 / 0.49 | 0.87% / 0, 11.5 / 0 |
+| `wstraight` | 2.98 / 2.71 (6.1 / 5.1) | 0.64% / 1.35% | 0 | 1.00 [0.96, 1.05] / 1.00 [0.96, 1.04] | 0.82 / 1.28 | 0.20% / 0.04%, 8.7 / 0.7 |
+| `wcurly` | 3.92 / 3.83 (7.0 / 6.7) | 0.65% / 1.46% | 0 | 1.00 [0.98, 1.03] / 1.01 [0.99, 1.04] | 0.81 / 1.08 | 1.22% / 0.18%, 8.7 / 1.3 |
+
+- **Arc length is kept exactly** (by construction); frame skinning stretches and shortens strands by 0.6-1.0% on average under a
+  hard shake, 1.4-2.1% at the 95th percentile, and on the GPU **up to 13-43% on single strands** in the worst frame (`length_error_max`;
+  the guided strands' worst is 0.6-1.3%, the geomorph between levels).
+- **The interpolation error falls** on every groom (by 31% on `straight`, 25% `combed`, 10% `curly` and `wstraight`, 2% `wcurly`):
+  less than skinning's stretch alone would suggest, because the guides of a strand disagree and no interpolation knows which
+  is right.
+- **Curls are kept**: the curl amplitude stays within 1-2% of the reference in both, with guided slightly fuller on `wcurly`
+  (curls are not drawn out by a stretched skin). Joint turns differ from the (skinned) reference a little more on the Yuksel
+  grooms (1.1-1.3 against 0.8 degrees).
+
+### Temporal stability
+
+Frame-to-frame motion of the drawn vertices of interpolated strands at rest (each vertex's move against its previous-frame
+evaluation, the pool's motion vector; mean over strands of their vertices' mean, and the largest), in the settled windows of
+`nudge` (a 6-degree twitch, then 20 s to settle) on the bust and the sphere:
+
+| head, groom | mean, skinned / guided | largest, skinned / guided |
+|---|---|---|
+| bust mesh, `wstraight` | 0.078 / 0.026 um | 0.047 / 0.094 mm |
+| bust mesh, `wcurly` | 0.045 / 0.041 um | 0.016 / 0.009 mm |
+| sphere, `curly` | 0.028 / 0.040 um | 0.003 / 0.001 mm |
+
+- **No popping or jitter at rest.** Two defects were found and fixed on the way: the trilinear gradient's jumps at voxel faces
+  (a strand against the mesh moved up to 1 cm between frames; now 0.1 mm) and a previous sweep started off the root frame (a
+  constant 0.5 um floor).
+- **While hair is still moving slowly** (the guides' fastest point at 0.05-0.4 m/s after a shake), the guided strands' largest
+  vertex move is 0.2-1.4 times skinning's with the joint transfer (1.5-2 times with the frame transfer, one run each): a turn
+  at a joint moves everything beyond it, so a guide's local kink at the ears (S8a's trap) reaches further along a guided
+  strand than along a skinned one. With a penalty gain of 2 and one solve it was 3 times; gain 1 solved twice took that away.
+
+### Cost
+
+Statistical profiler, solo, 2560 x 1600, display awake, every guide simulated (`cost_s8b.sh`: `stress_cost.py` with
+`BR_HAIR_PGI` 0 and 1 on the bust with its mesh collider; `s8b_crowd.py` toggling `hair.sim pgi` on the crowd); ms.
+
+| | `Hair::Evaluate` skinned | guided | ratio |
+|---|---|---|---|
+| `wstraight` (50,000 strands) rest / shake / gusts | 0.54 / 0.53 / 0.52 | 1.37 / 1.36 / 1.32 | 2.5x |
+| `wcurly` (50,000 strands, 1.65 M points) rest / shake / gusts | 1.83 / 1.83 / 1.81 | 4.25 / 4.40 / 4.13 | 2.3-2.4x |
+| crowd near (79,000 of 158,000 drawn interpolated strands guided) | 1.71 | 2.84 | 1.66x |
+| crowd facing away | 0.04 | 0.04 | 1x |
+
+- **Ours is 130-150% over frame skinning, not Hsu et al.'s 22%** (0.35 ms for 107k strands on a 4090). Where it goes: the drift
+  target is the skinned position at **every stored point** (a whole frame skinning again, for the 5%), the sweep runs **twice**
+  (this frame's and the previous frame's, for exact motion vectors; their LHS gives no motion vectors), each joint turn reads two
+  frames of each of three guides for both slots, and a strand drawn below its stored level is still swept at its stored
+  resolution. Their interpolation splits off a per-guide force kernel and a single pass per strand. Not optimized in this step.
+- Whole frame: `wstraight` 13.3 to 14.3 ms, `wcurly` 17.9 to 20.4 ms; the crowd near 16.6 to 18.1 ms.
+
+### Memory
+
+**None per render strand**: the rest Darboux vectors are the identity in the rod's frames (above) and the rest directions come
+from the stored points. `HairFrameGPU` grew from 176 to 192 bytes and the simulation metrics by nine rows an instance (36 bytes).
+No buffer was added. The CPU tool keeps three polylines a sample.
+
+### The ear trap (timeboxed, not solved)
+
+A segment contact for segments whose two points the field pushes opposite ways (one in front of the ear, one in the groove
+behind it): the deepest of three samples along the segment moved out of the mesh along the field's normal there, by moving both
+points with the weights that move that point the whole way (the second point alone next to the root), once before the solve and
+in the last collide pass (`hair.sim rod_segment_contact`, tried in `results\qc`). **Worse, and taken out:** seven of eight cases on
+the bust did not settle within 6 s (against four of eight without it, among them `combed` and `straight` turn, which settle
+without it), the rest speed rose to 0.4-1.1 m/s, and `wcurly` shake_hard blew up (a non-finite guide, a peak of 2,617 m/s,
+strain 23,500%). Moving a segment's points along one normal fights the point projections and the stretch passes that follow,
+which push them back along their own; at a thin part the normal at the middle is as ambiguous as at the ends. With S8a's
+segment-middle collision in every pass, the second simple position-level form rejected. What is left: a contact row for the
+segment's closest point inside the banded solve (S8a's proposal), or ears made thicker in the proxy than in the mesh drawn.
+
+### Controls
+
+| Field | Default | Meaning |
+|---|---|---|
+| `hair.sim {pgi}` | false | Render strands of near clusters by guided interpolation (rod solver only). `BR_HAIR_PGI=1` sets it at start. |
+| `pgi_drift` | 0.05 | The drift correction's share toward the frame-skinned strand. |
+| `pgi_penalty` | 1 | The penalty's gain (0: none); solved again up to twice. |
+| `pgi_margin` | 0.0005 | Metres off the colliders' surfaces the penalty keeps a strand. |
+| `pgi_near_levels` | 1 | Clusters drawn within this many vertex levels of their stored level are guided; one level further they fade to skinning. |
+| `pgi_transfer` | `joints` | `frames`: the turn of the guides' interpolated frames between segment middles instead. |
+| `pgi_alternate` | false | Measurement: guided in odd frames only (one run compares both on the same motion). |
+
+Metrics (`hair.sim` rows, main view, interpolated strands): `strand_inside_depth_mean`, `pgi_strands`, `pgi_penalties`,
+`pgi_offset_mean`/`_max` (guided against skinned), `vertex_motion_mean`/`_max`, `length_error_mean`/`_max`.
+`hair_stress.cs` reports `render_skinned` and `render_guided` in each case, and with `HAIR_STRESS_PGI_CAPTURE=1` captures the
+settled hair both ways from the view and from a close-up (`HAIR_STRESS_CLOSE`).
+
+### Captures
+
+`hair_tools\hairS8b\cap\`: `stress_<wcurly|wstraight>_nudge_2_after_<skinned|guided>.png` (the side view) and
+`..._3_close_<skinned|guided>.png` (where the hair meets the back of the neck and the right shoulder), the bust with its mesh
+collider, settled, the same camera, solo, `HAIR_STRESS_LEAN` off (`_full` at 2560 x 1600, the others at half size). At rest the
+difference is small (strand ends lying on the shoulder lie closer to it, none through it); the gains above are in motion.
+
+### Proposed default
+
+**Off by default, for now; on with a mesh collider when the evaluate pass can afford it.** Guided interpolation is clearly
+better on what it was asked to fix: with the mesh collider 3.5-15 times fewer strands through the body, half as deep, the skinned
+head turn through long hair from 6.4% to 0.05%, arc length kept where skinning stretches single strands by up to 40%, no jitter
+at rest, curls kept. But the cost is 2.3-2.5 times the evaluate pass on a dense groom (+0.8 to +2.4 ms) and 1.66 times on the
+crowd near (+1.1 ms), against 1.22 in the paper, and with capsules (today's default collider) the penetration it removes is small
+or, on the bust, none. Turning it on should come with a mesh collider, and after the cost work below (S9).
+
+### Scenarios and checks
+
+- `HairCoreTests` (ctest `HairCore`): passes (120 s), with `HairInterpTests.cpp` (`HAIR_INTERP_ONLY=1`, `HAIR_INTERP_VERBOSE=1`):
+  rotation vectors round trip, the local solve's response (no force: the preferred frame; along the segment: no turn; small
+  across: `d x s`), the force transfer's inverse within 2e-4 rad, a strand rebuilt from its own guide's turns to 1e-5 m and a
+  fine strand on a coarse guide keeping its length, and a strand bent through a plane held out of it to 0.1 mm with its length
+  kept and no joint sharper than projecting the points.
+- GPU: `hair_stress.cs` on the bust (mesh, capsules, the turning bust) and the sphere as above, every run passing its checks but
+  the `animate` case's settle (by design) and the segment-contact experiment's `wcurly` (reverted).
+- Regression (defaults unchanged: with `pgi` off the evaluate pass writes the same positions; the metrics moved into one
+  function): `hair_single`, `hair_lod_sweep` simulated, `hair_sim` (67/67), `hair_sim_lod` (101/101), `hair_crowd` pass. With
+  `BR_HAIR_PGI=1`: `hair_lod_sweep` simulated, `hair_sim` and `hair_crowd` pass; `hair_sim_lod` fails one check twice, "the
+  difference grows as the level falls" (level 2 2.75 / 2.28 mm against level 1 2.43 / 2.21 mm, default run 2.25 / 2.48). That
+  check compares guide dumps, which guided interpolation does not touch; the scenario does not fix `frame_seconds`, so the
+  slower evaluate pass changes how the guides step, and levels 1 and 2 are within a tenth of a millimetre of each other.
+
+### What is still open, for S9
+
+- **Cost.** The drift target at every stored point (a coarser target, or the skinned position of the drawn vertices only), one
+  sweep with the previous positions from last frame's pool (needs a per-strand history across LOD changes), and guide turns
+  computed once per guide joint (a small per-guide pass) are the candidates; Hsu et al.'s 22% is the mark.
+- **Tied strands and bundle members stay skinned**; a sweep that meets a tie (two-point boundary) is not built.
+- **The shadow view draws skinned strands**; a guided strand's shadow is off by its offset (1 mm mean, up to 3-15 cm on single
+  strands in hard motion).
+- **The ear trap** (above), and what it does to guided strands near the ears in slow motion.
+- **Capsule colliders give the penalty little** on a real body: the penalty should use the mesh collider whenever there is one,
+  even when the simulation collides with capsules (one line; not done because S8a's capsules-on-bust is a comparison mode).
+
+## Crowd tiers and memory (S9)
+
+Built and measured 2026-11-30 (step S9 of the simulation rework). A simulated groom is now in one of three crowd tiers by its
+size on screen, the rod solver's scratch is lent per frame to the guides being simulated, guides at rest sleep, and guided
+interpolation (S8b) costs less. Raw results and the tools are in the S9 scratch folder (`hairS9`, durable copy
+`hair_tools\hairS9`): `s9_crowd.py` (the crowd under the profiler, with every buffer's memory), `stress_cost.py` (the bust
+grooms), `s9_tiers.py` (pops from `hair_tiers.cs`'s per-frame CSV). Cost runs solo; correctness runs two at a time.
+
+### What changed and why this form
+
+- **Measured first.** The crowd (`hair_crowd.cs`'s 100 grooms of 1,024 guides, swaying) at the defaults before this step: the
+  harness's first crowd simulates 26 instances, its second 43 (the 17 more are instances with `sFrac` under 0.25 that keep
+  going once started: the far ones). Of the 43, 40 had `sFrac` at or under 1, level 0 alone. `Hair::Grid` +
+  `Hair::Simulate` + `Hair::GuideLevels` was 1.69 ms (26) and 2.38 ms (43), already under the plan's 2.5 ms (the `current`
+  solver's 43, step B4), with the current solver on the same 43 at 1.51 ms. The grid was the part that did not follow the
+  groom's size (0.42 / 0.66 ms: every guide of every simulated instance splats). Pooled memory was 974 MB, 488 MB of it guide
+  state and the rod's buffers: `Hair.SimScratch` 224 MB (seven `float4` for every guide row, held or not, whatever the
+  solver), `Hair.GuidePoints` 160 MB, `Hair.GuideFrames` 64 MB, `Hair.GuideRodRest` 32 MB, `Hair.GuideRestPoints` 16 MB, while
+  a frame simulated 18,054 to 27,846 guide points and the guide rows in use were 442,368 (203,000 of them kept shapes).
+- **Three tiers by coverage, with hysteresis** (`TierFor` and the tier loop at the end of `PlanSimLevels` in
+  [`HairRuntime.cpp`](../Plugins/Hair/src/HairRuntime.cpp)). The boundaries are the simulation LOD's own: far below coverage
+  0.125 (`lod_level0_coverage`: level 0 alone), near at 0.25 (`sFrac` 2) and above, mid between; and far beyond
+  `tier_far_distance` metres when that is set. An instance crosses a boundary only once its coverage is 15% past it and it has
+  been in its tier for 0.5 s; one that starts takes its tier at once. The tiers leave room for stage 4's medium tiers (far M0,
+  mid M0 + M1, near M2-M3).
+  - **Near:** the frame's solver (rod), the grid, guided interpolation when `pgi` is on. Guided interpolation follows the tier
+    through `HairInstanceGPU::pgiTierWeight`, ramped over `pgi_tier_seconds` (0.25 s), so strands fade between frame skinning
+    and guided interpolation instead of jumping.
+  - **Mid:** the rod with a grid of at most `tier_mid_grid_resolution` (16) cells a side, frame skinning.
+  - **Far:** the rod without a grid (S5's open item: level 0 instances get no grid). A rig's instances are never far.
+- **Why the far tier is not the current solver.** It was built that way first (`HAIR_SIM_FLAG_CURRENT_TIER`: the current
+  solver's entry point in a second dispatch, carrying the material frames onto its segments every frame so that the
+  guide-level and evaluate passes see live frames in every tier and the drawing method never changes). Leaving the far tier
+  then kicked the hair: the largest vertex move in the frame the rod took over was 26-28 mm against 8 mm in the frames either
+  side with the head swaying, and 12 mm against 3.4 with it still. Resetting the frames on entry (`HAIR_SIM_FLAG_TIER_ENTER`)
+  and turning the grid off changed nothing (26 mm); the far tier on the rod removed it (below). The two solvers' states do not
+  map onto each other, and a blend between them was not built. What the current solver saves is small here: the simulate pass
+  is held by its slowest thread groups (the rod's near instances), so the far tier on the current solver took it from 1.07 to
+  0.87 ms on the 43, and one merged dispatch with a branch per group did no better (0.785 against 0.789 ms on the 26; taken
+  out). It stays as `hair.sim {tier_far_current: true}` and as what an instance gets in a frame the scratch does not go round
+  for it.
+- **Scratch lent per frame** (`UpdateFrame`): only the rod and cosserat solvers' instances get `Hair.SimScratch` rows, as many
+  as the guides the simulate pass covers that frame (a prefix of the guide rows: levels 0 to the highest asked for lately),
+  from a pool of `HairCapacities::simScratchRows` (262,144 rows of 112 bytes, 28 MB). The rod's scratch lives within one
+  dispatch, so a row's place may change every frame (`HairInstanceGPU::simScratchBase`; the shaders index it through
+  `HairRodScratchSlot`). The cosserat solver's velocity history in it starts again when its rows moved
+  (`HAIR_SIM_FLAG_SCRATCH_MOVED`); it now uses the rod's stride. The crowd lends 6,912 to 29,952 rows a frame (0.8-3.4 MB).
+- **Guide rows halved** (`HairCapacities::guidePoints` 2,097,152 to 1,048,576 rows): the crowd's high water was 442,368 with
+  every kept shape; 1,048,576 rows hold the 43 simulated crowd grooms 2.4 times over with their kept shapes, or seven
+  builder-default grooms of 4,096 guides at 33 points. `Hair.GuideFrames` follows them. The asset buffers
+  (`Hair.GuideRodRest`, `Hair.GuideRestPoints`, 48 MB) were left: a groom that does not fit them is refused, and the stress
+  scenarios load several.
+- **Sleep, per guide, on the GPU** (`hairSimulate.hlsl` before the frames' carry, `hairGuideLevels.hlsl` after the parents).
+  A simulated guide counts quiet steps in `guideState` (bits 16-23): its fastest point under `sleep_speed` (2 mm/s) and the
+  grid's change for it under the same, with nothing that would move it: its root's frame (current and previous equal, no root
+  shift), its colliders, its mesh field and the head's and body's poses still, no promotion or demotion, no change to any
+  `hair.sim` control this frame (`HAIR_SIM_SLEEP_WAKE_ALL`), no gust on a wind (`HAIR_SIM_SLEEP_GUSTY`). After `sleep_seconds`
+  (0.5 s) of quiet steps it sleeps (`HAIR_GUIDE_STATE_ASLEEP`): it takes no substeps, its velocity is zeroed, and its rows hold
+  no motion (the loop that starts every frame already makes the previous position the position and copies the frames). It
+  wakes in the first frame anything would move it, with that frame's root motion, from exactly where it was. An evaluated guide
+  whose parents are all asleep (a level 0 guide: whose root is still) sleeps too, and one that slept in the frame before as
+  well only takes the frame's stamp. A rig's guides sleep by wave (a free tie's members share one), so a tie's members wake
+  together. Sleep is decided on the GPU in the frame itself, not from the CPU's readback, which is frames late: a guide never
+  takes a frame of root motion asleep. A tier change does not wake a guide.
+- **Guided interpolation's cost** (`pgi_fast`, on; `HAIR_PGI_FLAG_FAST` in `hairSelectEvaluate.hlsl`). One sweep, this
+  frame's: a vertex's previous position is the frame-skinned strand's previous position moved by the guided strand's offset
+  from it now (the offset's change over one frame is taken as none). The frame-skinned strand (the drift's target and that
+  base) is evaluated every `HAIR_PGI_SAMPLE_POINTS` (4) stored points, or at the drawn vertices when they are further apart,
+  and its offset from the rigid strand is interpolated in between and put back on the rigid strand. Interpolating positions
+  along the chord was tried first and was wrong: the chord of four 1.5 cm segments of hair lying on the bust's shoulders cuts
+  into the body by its sagitta, and `wstraight`'s guided strands were inside 2.7% of the time (against 1.4% skinned and 0.5%
+  with S8b's sweeps) with a 4 mm mean offset. Not built: the guide joints' turns once per guide joint (a buffer of 16 MB and a
+  write in two passes), and a sweep at the drawn resolution (it changes the shape with the level, which S8b's stored resolution
+  was chosen to avoid).
+- **`hair_sim_lod` with PGI on.** The suspicion was half right. The scenario let the simulation take the wall clock's time a
+  frame (`frame_seconds` 0), so a slow frame took two steps and a fast one none; it now fixes `frame_seconds` at 1/60. With that
+  the swing still differs between runs, by the frames whose published transform repeats or skips one ("Frames that do not
+  follow one another"): level 1's mean was 2.39, 2.61 and 3.11 mm in three runs, guided interpolation on or off (it does not
+  touch the guides the check compares), and neighbouring levels came within 0.02 mm of each other. The check now asks for the
+  order across two levels (level 3 below level 1) and between neighbours within a tenth.
+
+### Memory
+
+Pooled buffers 974 MB to 666 MB (`hair.stats` `memory`): `Hair.SimScratch` 224 to 28 MB, `Hair.GuidePoints` 160 to 80 MB,
+`Hair.GuideFrames` 64 to 32 MB. `HairInstanceGPU` grew from 192 to 208 bytes (scratch base, tier, the guided-interpolation
+weight, a pad).
+
+| per crowd groom (1,024 guides of 9 points: 9,216 guide rows) | before | after |
+|---|---|---|
+| guide state + frames, while simulated or kept | 0.74 + 0.29 MB | the same |
+| solver scratch | 1.03 MB reserved for every row held, simulated or kept | lent for the frame: 64 KB at level 0 (576 rows), 1.03 MB with every guide |
+| grid | 655 KB (32 cells a side) whatever its size | near 655 KB, mid 82 KB (16 a side), far none |
+
+The crowd at its 43: 27,852 simulated guide points; scratch 29,952 rows (3.4 MB) a frame; grid cells 69,632 (1.4 MB) against
+1,027,839 (20.6 MB, the whole pool) without tiers.
+
+### Cost
+
+Statistical profiler, solo, 2560 x 1600, display awake (`s9_crowd_final.out`); ms; "sim" is `Hair::Grid` +
+`Hair::Simulate` + `Hair::GuideLevels`. Near: the crowd from its front (every head in view at its LOD), swaying 2 cm; far: from
+52 m up; away: facing away.
+
+| crowd | `Hair::Grid` | `Hair::Simulate` | `Hair::GuideLevels` | sim | `Hair::Evaluate` |
+|---|---|---|---|---|---|
+| before S9, 26 simulated, near | 0.419 | 0.817 | 0.458 | 1.69 | 1.72 |
+| tiers (2 near, 1 mid, 23 far), 26, near | 0.071 | 0.806 | 0.415 | **1.29** | 1.73 |
+| before S9, 43 simulated, near | 0.656 | 1.029 | 0.697 | 2.38 | 2.26 |
+| tiers off, 43, near (same session) | 0.646 | 1.074 | 0.630 | 2.35 | 2.29 |
+| tiers (2 near, 1 mid, 40 far), 43, near | 0.081 | 1.042 | 0.624 | **1.75** | 2.29 |
+| current solver, no tiers, 43, near | 0.655 | 0.326 | 0.437 | 1.42 | 2.46 |
+| tiers, 43, near, still, asleep (3,095 guides and 40,937 evaluated) | 0.080 | 0.116 | 0.034 | **0.23** | 2.25 |
+| tiers, 43, near, still, sleep off | 0.080 | 0.970 | 0.627 | 1.68 | 2.26 |
+| far (no groom simulated: coverage under `lod_off_coverage`) | 0 | 0 | 0 | 0 | 0.30 |
+| facing away | 0 | 0 | 0 | 0 | 0.04 |
+
+- **The target is met**: the 43-instance crowd's simulation 2.38 to 1.75 ms (plan: at or under the old `current` solver's
+  2.5 ms), the 26-instance one 1.69 to 1.29 ms; a still crowd costs 0.23 ms. The gain is the grid (0.66 to 0.08 ms) and sleep;
+  the simulate pass is held by the rod's slowest groups, not by the number of guides.
+- With the far tier on the current solver (`tier_far_current`) the 43 came to 1.55 ms (`Hair::Simulate` 0.87), at the price
+  of the kick described above.
+- `Hair::GuideLevels` follows the simulated grooms, not their tier: it evaluates every guide of every simulated instance (40,937
+  on the 43), and is the second part of the swaying crowd's simulation after the simulate pass.
+
+**Guided interpolation** (`Hair::Evaluate`, ms; the bust with its mesh collider, every guide simulated, `stress_cost.py`; the
+crowd near without tiers, 43 instances, every interpolated strand of a near cluster guided):
+
+| | frame skinning | S8b (two sweeps) | `pgi_fast` | fast / skinned |
+|---|---|---|---|---|
+| `wstraight` rest / shake / gusts | 0.52 / 0.54 / 0.53 | 1.27 / 1.49 / 1.46 | 1.02 / 0.87 / 0.86 | 1.6-1.9x (S8b 2.4-2.8x) |
+| `wcurly` rest / shake / gusts | 1.87 / 1.87 / 1.82 | 4.70 / 4.89 / 4.58 | 2.76 / 2.83 / 2.66 | 1.46-1.52x (S8b 2.5x) |
+| crowd, 43, near | 2.29 | 3.77 | 2.81 | 1.22x (S8b 1.64x) |
+| crowd with tiers (only the near tier guided) | 2.29 | | 2.52 | 1.10x |
+
+Quality of `pgi_fast` against S8b's two sweeps (one run each, bust with its mesh collider, shake_hard, both kinds of frame in
+each run as in S8b; `results\qpgi`): drawn strands inside the mesh, mean share, skinned / guided: `wstraight` 1.9% / 0.53%
+(S8b 1.7% / 0.47%), `wcurly` 1.6% / 0.17% (1.2% / 0.14%), `wstraight` turn 2.6% / 0.70%; deepest guided point 10.6 / 9.1 mm
+(S8b 9.8 / 5.3); arc length still exact (0.000-0.001%); offset from skinning 1.25 / 0.72 mm mean (S8b 0.63 / 0.52); at rest the
+guided vertices move no more than the skinned ones (`wstraight` largest 1.44 / 1.42 mm, `wcurly` 0.415 / 0.414 mm; S8b's second
+sweep had 2.9 and 1.1 mm).
+
+### Pops at tier changes and on waking
+
+`hair_tiers.cs` (one crowd groom, 11 cm head): (a) settle still near the camera, (b) start swaying, (c) dolly from 1.5 m to 8 m
+and back swaying (near, mid, far and back), (d) the same still. Largest move of a drawn vertex in a frame (the evaluate pass's
+`vertex_motion_max`) in the three frames from a tier change, against the most in the five frames either side; and the same
+scenario with tiers and sleep off (`HAIR_TIERS_TIERS=0 HAIR_TIERS_SLEEP=0`) for the motion itself.
+
+| change | swaying: at the change / either side | still |
+|---|---|---|
+| near to mid (3.3 m, coverage 0.21) | 2.5 / 9.9 mm | 0.002 / 0.002 mm (asleep) |
+| mid to far (6.6 m, 0.106) | 6.2 / 19.3 mm | 0.002 / 0.002 |
+| far to mid (4.7 m, 0.144) | 2.7 / 5.3 mm | 0.002 / 0.002 |
+| mid to near (2.3 m, 0.288) | 5.8 / 22.6 mm | 0.002 / 0.002 |
+| far to mid, far tier on the current solver (`tier_far_current`) | 26-28 / 8 mm | 12 / 3.4 mm |
+
+- **No tier change shows**: each change's frames move less than the frames around them (the swing's own motion, 5-23 mm a
+  frame at the tips, with the publication jumps' spikes). Still, the hair sleeps through every change.
+- **Waking**: settled and still, all 445 simulated guides and 960 evaluated ones asleep, the largest vertex move 0.0019 mm a
+  frame (the same with sleep off: the rod's rest is that still). In the frames the head starts to sway the first moves are
+  6.07 and 4.03 mm with sleep and 6.07 and 4.03 mm without it: no pop.
+
+### Controls
+
+| `hair.sim` field | Default | Meaning |
+|---|---|---|
+| `tiers` | true | The crowd tiers (`BR_HAIR_TIERS=0` at start: every instance near). |
+| `tier_near_coverage`, `tier_far_coverage` | 0.25, 0.125 | The boundaries, in coverage (the simulation LOD's). |
+| `tier_far_distance` | 0 | Above 0: far beyond this many metres too. |
+| `tier_hysteresis`, `tier_min_seconds` | 0.15, 0.5 | How far past a boundary (a share) and how long in its tier before an instance changes tier. |
+| `tier_mid_grid_resolution` | 16 | The mid tier's grid, cells a side at most. |
+| `pgi_tier_seconds` | 0.25 | Guided interpolation's fade in and out of the near tier. |
+| `tier_far_current` | false | The far tier on the current solver (carrying the frames; kicks the hair on leaving it). |
+| `sleep_speed`, `sleep_seconds` | 0.002, 0.5 | A guide's fastest point under this (m/s) for this long with nothing moving it sleeps; 0: none (`BR_HAIR_SLEEP=0`). |
+| `pgi_fast` | true | One sweep and the frame-skinned strand sampled every 4 points (`BR_HAIR_PGI_FAST`); false: S8b's two sweeps. |
+
+`hair.sim` reports `tier_instances` (near, mid, far this frame), `tier_changes`, `scratch_rows`, `scratch_starved`, and per
+instance `tier`, `scratch_rows`, `sleeping_guides`, `woken_guides`, `sleeping_evaluated` (metrics rows 115-117,
+`HAIR_SIM_METRIC_COUNT` 118). `HairCapacities::simScratchRows` sizes the scratch.
+
+### Proposed default
+
+- **Tiers and sleep on** (made the default; the regression passes with them).
+- **Guided interpolation for the near tier, with a mesh collider: proposed, not made the default.** With `pgi_fast` it costs
+  1.46-1.52x frame skinning on `wcurly`, 1.6-1.9x on `wstraight` (whose strands are cheap to skin), 1.22x on the untiered crowd
+  and 1.10x on the tiered one, with S8b's penetration gains kept (3-9 times fewer strands through the bust) and no extra motion
+  at rest. That is inside the 1.3-1.5x mark on the dense groom and the crowd and just outside it on `wstraight`. The proposal:
+  `pgi` on where an instance has a mesh collider and is in the near tier; capsules give it little (S8b).
+
+### Scenarios and checks
+
+- `HairCoreTests` (ctest `HairCore`): passes (118 s).
+- Regression with the new defaults (`regress_s9.out`, two slots): `hair_single` 23, `hair_lod_sweep` off and simulated 462 each,
+  `hair_sim` 67, `hair_sim_lod` 101, `hair_crowd` 499 and 495 (not simulated), `hair_stress` 41, `hair_tiers` 3: all pass, no
+  error lines. The crowd's invariants (`stale_guides`, `stale_guides_drawn`, `unseen_strands_drawn`) are 0 in every
+  configuration measured, with sleep and with tiers changing.
+- `hair_sim_lod` with `BR_HAIR_PGI=1`: one of two runs failed the old order check by 0.015 mm before the check was changed
+  (above); the other passed.
+- New scenario `hair/hair_tiers.cs` (`HAIR_TIERS_OUT`, `HAIR_TIERS_TIERS`, `_SLEEP`, `_GRID`, `_FAR_CURRENT`).
+- Not done: the debug-layer drive.
+
+### What is still open, for stage 4
+
+- **`Hair::GuideLevels` does not follow the tiers**: a far groom evaluates all 1,024 guides from its 64 every frame (0.62 ms on
+  the 43). Render strands of a far groom bound to level 0 only, or a guide-level pass that stops at the levels the drawn
+  strands use, would take most of it.
+- **The simulate pass's floor**: the rod's slowest groups set the pass's time. Fewer substeps for the far tier, per instance,
+  were not tried.
+- **The current solver as a tier** needs a state transfer to the rod (a blend over a fraction of a second, or settling the rod
+  onto the current shape) before it can be used; it saves 0.2 ms on the 43.
+- **Guided interpolation**: the joint turns once per guide joint (the remaining large term), and tied and bundled strands.
+- **Sleep and the grid**: the grid is still filled for sleeping grooms (0.08 ms on the still crowd). Stage 4's air (M2) needs a
+  wake condition for the air's motion around a sleeping groom.
+- The tier boundaries are the LOD's and were not tuned on real characters; per-tier budgets for stage 4 are to be set there
+  (far M0, mid M0 + M1, near M2-M3).
+
+## Physical drag and media (M0)
+
+Built and measured 2026-11-30 (stage 4, step M0 of the medium-aware simulation; the user's writeup's sections 3.1, 5 and 7).
+Hair's drag can now come from the fluid it moves through and the fibre's geometry instead of a rate per groom, with buoyancy,
+air and water presets, and hair reads the ProceduralWind plugin's wind where that plugin runs. **The default drag is still the
+rate** (below: on independent fibres the physical drag stretches curly guides in strong wind). Raw results and the tools are
+in the M0 scratch folder (`hairM0`, durable copy `hair_tools\hairM0`): `m0_table.py` (the tables below from `hair_stress.cs`
+results), `cost_m0.sh` (the solo profile), `q_wind.ps1` (the wind-sharing runs), `results\cpu_drag_final.txt` (the CPU tables).
+
+### Item 0: guided interpolation by default where there is a mesh collider
+
+The orchestrator's decision after S9: `hair.sim {pgi}` is now on by default, and its weight (`pgiTierWeight`, the tier loop in
+`PlanSimLevels`) goes to 1 only for a near-tier instance that has a mesh collider (`hair.mesh_collider`); every other instance
+stays frame skinned. Only `hair_stress.cs` with `HAIR_STRESS_MESH` uses a mesh collider. Checked: `wstraight` `turn` on the bust
+draws all 50,000 strands guided in every frame (`pgi_strands`), with at most 1.2% of strands inside the mesh (0.6% on average
+over the case), and the capsule runs below draw none guided. The bust `turn` keeps one guide over 50 mm/s in the rest window
+(201-205 mm/s) with the old drag and the physical one alike: S8a's ear trap, not this step.
+
+### What changed and why this form
+
+- **The force on a fibre** ([`HairDragShared.h`](../Plugins/Hair/include/Hair/HairDragShared.h), one text for HLSL and C++).
+  Across the fibre, a cylinder's drag per length `F = 1/2 rho_f d C_D(Re) |w| w`, `w` the velocity relative to the fluid and
+  `Re = rho_f |w| d / mu`: **Lamb's (1911) Oseen solution** `C_D = 8 pi / (Re (2.002 - ln Re))` up to Re 0.5 (checked against
+  its statement as `16 pi / (Re (1 - 2 gamma - 2 ln(Re / 8)))`, experimentally accurate to about Re 1), **White's fit to the
+  measured curve** (*Viscous Fluid Flow*) `C_D = 1 + 10 Re^(-2/3)` from Re 2 (recalled, not checked against the book: it gives
+  3.15 at Re 10 and 1.46 at Re 100, the standard curve's values), and a smoothstep in `ln Re` between them (no jump: neighbouring
+  samples 0.8% apart in Re differ by at most 0.8%). In the writeup's form `F = a w + b |w| w` that is `a = 4 pi mu / (2.002 -
+  ln Re)`, `b = 0` in Lamb's range and `a = 5 mu Re^(1/3)`, `b = rho_f d / 2` in White's: the coefficients are chosen by the
+  Reynolds number. Below Re 1e-3 the rate is held (the two-dimensional Stokes paradox; a finite fibre's slender-body drag gives
+  the same 1.4 mu). Along the fibre: half the linear part at the along speed's Reynolds number and no form drag (Gray and
+  Hancock's slender-body ratio, and the cross-flow principle). Hair in air at 0.1 to 20 m/s is at Re 0.5 to 100, so both terms
+  matter, as the writeup says.
+- **Per fibre, so invariant by construction.** A guide stands for `fibre_count` fibres: its mass is N times a fibre's and,
+  with the fibres taken as independent cylinders, its drag area N times one fibre's, so the drag per unit mass is one fibre's
+  whatever N, the guide count or the simulation level (`DragCoefficientsOf` in [`HairRod.h`](../Plugins/Hair/include/Hair/HairRod.h):
+  `mu / lambda`, `rho_f d / mu`, `rho_f / rho_h`, the added mass ratio; `lambda = rho_h pi r^2`). That independence is also
+  the model's limit: it has no shielding, so a groom feels what a single hair feels, which is stage 4 M1's to change.
+- **Integrated exactly, so stable at any substep.** At step 2r each point's velocity relative to the air is split across and
+  along the strand, and each part is relaxed under the buoyant weight `(1 - rho_f / rho_h) g` by the exact solution of
+  `dw/dt = a - k w` over the substep, `k` the rate at the substep's start speed: `w e^(-kh) + a h (1 - e^(-kh)) / (kh)`
+  (`HairDragRelaxedStep`, in [`hairDrag.hlsli`](../Plugins/Hair/shaders/hairDrag.hlsli) and `HairRodCpu.h`). It cannot
+  overshoot whatever `kh`, and a point at its terminal velocity stays there exactly. Gravity's part of the move is in the
+  result, so the integration no longer adds `g h^2` after it. **Added mass** (`hair.medium {added_mass}`, off): a cylinder's
+  `rho_f pi r^2` across it (coefficient 1, potential flow) divides what acts across; the solve's own inertia does not see it.
+- **A fix on the way:** step 2r took a point's direction from its parent as just moved, so point 2 took the kinematic point 1
+  where the substep puts it, which tilted the drag's axes by the substep's travel over a segment (a falling strand's terminal
+  velocity came out 6% high on the CPU). Both drag models now take the strand's direction where the substep starts. It changes
+  the default arithmetic (the regression below was run for it).
+- **The medium is per scene** (`hair.medium`, `HairSimSettings::medium`; every instance's coefficients from its material and
+  it; air 1.2 kg/m^3 and 1.8e-5 Pa s, water 998 and 1e-3). The rate (`GroomPhysicalMaterial::drag`) stays as the drag model
+  `rate` (`HairSimFrameGPU::dragModel`), the default; a preset selects the physical drag. The current solver (the far tier's
+  fallback) keeps `hair.sim`'s `damping`.
+- **One wind for foliage and hair, with no dependency between the plugins.** The renderer already had a consumer-neutral
+  view of ProceduralWind's field (`shaders/include/dynamicWindShared.hlsli`: the frame state's layout and the field's sampling);
+  this step adds to it the sampling in renderer space (`DynamicWindSampleRenderer`) and the gust every consumer multiplies by
+  (`DynamicWindGust`, two sines on the wind's clock with a per-consumer phase: ProceduralWind's transient path now calls it,
+  the same arithmetic as before), and a core header with the resources' names (`Extensions/DynamicWindField.h`;
+  ProceduralWind's `DynamicWindGPU.h` takes its names from it). `Hair::Simulate` looks the frame state up by name in its graph
+  when it is declared (`RequestResourcePtr`, allowing failure) and declares it and the two field slices when they are there;
+  the shader then takes the air's velocity as the field's exposure vector times its strength times `hair.sim
+  procedural_wind_speed` (m/s at strength 1; 10 by default, so SARP's 0.35 is a 3.5 m/s breeze) times `DynamicWindGust` at the
+  wind's own clock, whenever `wind_source` is `procedural` (the default) and the plugin's strength is above 0, and `hair.sim
+  wind` otherwise. A guide does not sleep while it reads the field. The hair plugin links nothing of ProceduralWind's. The older
+  bone path (`SimulateWindBonesCS`) has its own gust and was left alone.
+- **To test it in the demo** (which does not have ProceduralWind), `BR_DEMO_PROCEDURAL_WIND="strength,gust,x,y"` adds the
+  plugin with that state (Skyrim-space direction; with no world cache its field is that direction everywhere).
+
+### CPU tests against theory (`HairDragTests.cpp`, `HAIR_DRAG_ONLY=1`, `HAIR_DRAG_VERBOSE=1` prints these)
+
+Default fibre (radius 40 um, 1300 kg/m^3), default rod (1e-6 s^2 at 1 cm; shape pull 0.005 where it says), 1/240 s substeps.
+
+| Test | Theory | Code |
+|---|---|---|
+| Terminal velocity of a point, air, broadside / end-on | 0.45049 / 0.85744 m/s (Re 2.4 / 4.6) | the same to 5 digits at h = 1/240, 1/60 and 1/15 s |
+| Terminal velocity of a point, water (buoyant), broadside / end-on | 3.7893 / 6.3538 mm/s | the same to 5 digits at every h |
+| A free 10 cm strand falling broadside (the root speed at which it stays straight) | air 0.45049, water 0.0037893 m/s | 0.45058 (+0.02%), 0.0037893 |
+| Static deflection of a 10 cm cantilever in a steady wind across it, simulated over theory (`q L^4 / 8 EI`), 8 / 16 / 32 segments | 1 | 0.05 m/s (Re 0.27): 0.88 / 0.93 / 0.96; 0.5 m/s (Re 2.7): 0.86 / 0.91 / 0.93; 1.5 m/s (Re 8): 0.83 / 0.88 / 0.91 (as S0's uniform load, converging) |
+| Drag per unit mass for 1, 100 and 10,000 fibres a guide | equal | equal (exactly) |
+| Head turn (25 cm strand hanging 9 cm from the axis, 90 degrees in 0.15 s, 4 s), with the pull: tip's peak distance from its rigid pose / settle (tip under 5 mm/s for 0.25 s) | | rate 108 mm / 2.53 s; air 101 mm / 0.90 s; water 130 mm / 2.73 s; water with added mass 130 mm / 2.67 s |
+| The same, pull off | | rate 161 mm / 3.17 s; air 160 mm / 1.18 s; water 159 mm, not settled in 4 s: it floats up 96 mm (the rest state is groomed for air's weight) |
+| Stability, water: 1 substep of 1/60 s and of 1/15 s | finite, settles | finite, settles (0.9 s, 0.33 s), peak 107 and 46 mm |
+
+**What the stability test found:** in water the result depends on the substep, far more than in air. The tip's largest
+difference from the 16-substep run is 7 mm in air at 4 substeps (the rate: 23 mm) and 75 mm in water, and 16 against 64
+substeps in water still differ by 31 mm. The drag is exact for what it sees, but the constraints' moves (the pull, bending,
+stretch) are made after it with unit mass: in water `kh` is 2.5 at 1/240 s, the drag takes nearly all of the velocity the
+constraints gave in the substep before, and a strand creeps back toward its shape at a rate that goes with the substep
+(`h / c`) instead of the overdamped rate `1 / (c k)`. Added mass changes nothing for the same reason (a fibre's drag time in
+water is 2 ms). Drag in the solve's mass (`M + h C` in the banded solve and the stretch passes, as `rod_pull_in_solve`'s
+weights do on the CPU) is what would make water converge; not built.
+
+### On the GPU: the writeup's benchmarks (one run a configuration)
+
+`hair_stress.cs` (`HAIR_STRESS_MEDIUM`, a `hair.medium` object; new cases `stop`: moving away from the camera at 1.2 m/s and
+stopped in 0.08 s, 1.5 g; `gust_short`: 8 m/s across for 0.3 s), capsules, the rod's defaults, settle limit 8 s. Cells:
+deviation peak mm / settle by the fastest point s / rest window's fastest point mm/s / strain max % / stretched guides at most /
+style loss mm. No case lingered (over 50 mm/s) and no end state is floating or penetrating in any run. The old drag is the
+rate with the tangent fix.
+
+| groom | case | old drag (rate 3/s) | physical, air | physical, water |
+|---|---|---|---|---|
+| wstraight | turn (180 deg in 0.4 s) | 52.9 / 1.40 / 0.0 / 0.16 / 0 / 0.02 | 61.3 / 0.38 / 0.0 / 0.05 / 0 / 0.03 | 104.2 / 1.85 / 4.9 / 0.18 / 0 / 1.87 |
+| wstraight | stop | 39.3 / 1.33 / 0.0 / 0.26 / 0 / 0.02 | 67.7 / 0.42 / 0.0 / 0.10 / 0 / 0.03 | 140.3 / 2.13 / 4.8 / 0.50 / 0 / 2.01 |
+| wstraight | gust_short | 55.6 / 1.10 / 0.0 / 0.12 / 0 / 0.02 | 157.6 / 0.47 / 0.0 / 2.81 / 2 / 0.03 | (a current: strain 56%) |
+| wstraight | wind_steady (6 m/s) | 43.2 / 1.23 / 0.0 / 0.12 / 0 / 0.02 | 144.7 / 0.47 / 0.0 / 0.14 / 0 / 0.03 | (45%) |
+| wstraight | wind_gust (12 m/s +-60%) | 78.5 / 1.40 / 0.0 / 0.20 / 0 / 0.02 | 164.6 / 0.47 / 0.0 / **9.55** / 50 / 0.03 | (273%) |
+| wcurly | turn | 59.1 / 1.05 / 0.0 / 0.25 / 0 / 0.05 | 81.7 / 0.45 / 0.0 / 0.01 / 0 / 0.04 | 121.9 / 4.97 / 2.9 / **62.7** / 8 / 5.69 |
+| wcurly | stop | 32.5 / 0.98 / 0.0 / 0.07 / 0 / 0.05 | 65.8 / 0.42 / 0.0 / 0.23 / 0 / 0.04 | 142.2 / 2.08 / 4.4 / **50.7** / 9 / 5.80 |
+| wcurly | gust_short | 40.4 / 0.87 / 0.0 / 0.01 / 0 / 0.05 | 106.7 / 0.82 / 0.0 / **134.7** / 136 / 0.06 | (530%) |
+| wcurly | wind_steady | 31.6 / 0.88 / 0.0 / 0.01 / 0 / 0.05 | 98.0 / 0.72 / 0.0 / **139.5** / 14 / 0.06 | (344%) |
+| wcurly | wind_gust | 53.4 / 0.98 / 0.0 / 0.02 / 0 / 0.05 | 112.7 / 0.62 / 0.0 / **473.0** / 672 / 0.04 | (799%) |
+
+The stress suite's own wind cases on its procedural grooms (rate, then physical air; same cells without the style loss):
+
+| groom | wind_steady | wind_gust |
+|---|---|---|
+| straight | 39.8 / 1.37 / 0.0 / 0.00 / 0; 127.6 / 0.68 / 0.0 / 0.08 / 0 | 69.4 / 1.67 / 0.0 / 0.08 / 0; 142.7 / 0.82 / 0.0 / 1.76 / 0 |
+| wavy | 38.9 / 1.35 / 0.0 / 0.00 / 0; 128.8 / 0.55 / 0.0 / 0.09 / 0 | 68.8 / 1.53 / 0.0 / 0.07 / 0; 146.6 / 1.27 / 15.2 / 2.53 / 6 |
+| curly | 27.7 / 0.57 / 0.0 / 0.05 / 0; 120.5 / 0.95 / 0.0 / 0.17 / 0 | 55.4 / 0.60 / 0.0 / 0.32 / 0; 147.6 / 0.95 / 0.0 / **112.7** / 3,313 |
+
+The water rows are "a dense groom submerged": the head turning and the character stopping under water (the wind cases in
+water are currents of 6 to 19 m/s and say nothing useful; their strain is in brackets). In water hair settles in 2 to 5 s,
+keeps creeping at 3 to 5 mm/s in the rest window as it floats (buoyancy takes 77% of its weight; the rest state is groomed for
+air), and its style moves 2 to 6 mm.
+
+**How the motion changed with physical air** (nothing else retuned): hair settles 2 to 3 times sooner after every motion
+(0.4-0.8 s against 0.9-1.7 s), lags the head further in a turn or a stop (deviation +16 to +100%), and follows wind far more
+(3 to 4 times the deviation): at 6 m/s the drag on a single fibre is 54 times its weight and at 19 m/s 400 times, and without
+shielding every guide feels that. Curly guides cannot hold such loads in the rod as it is: a few to a few thousand of them
+stretch (up to 473%) in the strong winds, which the rate never did; straight hair stretches 2 to 10% in the gusts. Head motion
+in still air is fine (strain at most 0.23%).
+
+### One wind for foliage and hair (`hair_wind_share.cs`)
+
+A wavy groom (10,000 strands) on an 11 cm head, physical air, the guides' mean deviation from their rigid pose: at rest, with
+`wind_source` `procedural`, and with `hair.sim`'s wind set to the field's speed with no gust. With
+`BR_DEMO_PROCEDURAL_WIND=0.6,0.5,0,1` (6 m/s along renderer -z): rest 0.01 mm, the field 44.35 mm (spread 6.04 mm over 6 s,
+36 to 53 mm with the gust), `hair.sim`'s steady 6 m/s 42.87 mm (spread 0). Without the plugin the `procedural` source is
+`hair.sim`'s still air (0.01 mm). Both runs pass with no error lines. The groom is radially symmetric, so the run checks the
+field's speed and gust, not its direction.
+
+### Cost (solo profile, `stress_cost.py`, every guide simulated, 1/60 s)
+
+`Hair::Simulate`, rate against physical air: `wstraight` rest 0.136 / 0.136 ms, shaking 1.777 / 1.809, in the gust 1.359 /
+1.358; `wcurly` rest 0.431 / 0.432, shaking 3.775 / 3.534, in the gust 2.549 / 2.561. No measurable cost (the shaking rows
+differ by the motion).
+
+### Controls
+
+| Control | Default | Meaning |
+|---|---|---|
+| `hair.medium` `preset` | air | `air` (1.2 kg/m^3, 1.8e-5 Pa s) or `water` (998, 1e-3); also selects `drag: physical`. |
+| `hair.medium` `density`, `viscosity` | air's | kg/m^3, Pa s. |
+| `hair.medium` `buoyancy`, `added_mass` | true, false | The fluid's weight of the fibre's volume off gravity; a cylinder's added mass across the strand. |
+| `hair.medium` `drag` | `rate` | `physical` (this section) or `rate` (the groom's `drag`, 1/s, half of it along, no buoyancy). |
+| `hair.sim` `wind_source` | `procedural` | `procedural`: ProceduralWind's field where it is in the graph and blowing, else `wind`; `hair`: `wind` always. |
+| `hair.sim` `procedural_wind_speed` | 10 | m/s of air at the field's strength 1 and exposure 1. |
+
+GPU data: `HairInstanceGPU` 208 to 224 bytes (`dragBuoyancy`, `dragViscousRate`, `dragReynoldsPerSpeed`, `dragAddedMass`),
+`HairSimFrameGPU` 160 to 176 (`dragModel`, `windSource`, `proceduralWindSpeed`); the simulate pass's root constant 30 is the
+wind frame state's descriptor (`HAIR_INVALID_INDEX` without it).
+
+### Proposed default
+
+**The rate stays the default; the physical drag is `hair.medium`'s.** Physical air is better on settling and costs nothing,
+but it is worse on the suite's winds (curly guides stretched 113 to 473%, where the rate stays under 0.4%), and the rule was
+"no worse on the suite". The cause is the model's missing shielding, not the drag law: proposed for M1 to make the physical
+drag the default once the volumetric transmittance scales the wind and the drag inside the groom, and to rerun this table
+then. The rate model is kept for that comparison.
+
+### Scenarios and checks
+
+- `HairCoreTests` (ctest `HairCore`): passes (116 s), with the drag tests and the tangent fix.
+- Regression with the new defaults (`regress_m0.out`, two slots): `hair_single` 23, `hair_lod_sweep` off and simulated 462 each, `hair_sim` 67, `hair_tiers` 3,
+  `hair_sim_lod` 101, `hair_crowd` 500 and 495 (not simulated), `hair_stress` 41: all pass, no error lines.
+- `hair_stress.cs` runs above: every check passes; new `HAIR_STRESS_MEDIUM` and cases `stop`, `gust_short`.
+- New scenario `hair/hair_wind_share.cs` (`HAIR_WIND_OUT`): passes with and without the plugin.
+- ProceduralWind's shader with the shared gust compiles (`SimulateWindInstancesCS`, `SimulateWindBonesCS`); its foliage path
+  was not run (the demo has no trees with wind profiles), and SARP's host was not built (agents may not build it).
+- Not done: the debug-layer drive.
+
+### What is still open, for M1
+
+- **Shielding** is what the physical drag needs before it can be the default: the transmittance through S5's grid's fibre
+  volume should scale the relative wind (and the drag in still air) inside the groom.
+- **Drag in the solve's mass** for water (`M + h C` per point, anisotropic, in the banded solve and the stretch passes): until
+  then water results depend on the substep and curls stretch 50-63% under water.
+- **Strong loads on curls:** guides stretched under the physical drag's winds although the substep count follows their speed;
+  the bounded stretch correction gave up rather than hold them.
+- The medium is per scene, not per instance (a per-instance override would be one more field on the instance's row).
+- The ProceduralWind field's speed scale (`procedural_wind_speed`) is a guess: its strength is a forcing scale for trees.
+  Direction was not checked on the GPU (symmetric groom), only the speed and the gust.
+- The rest state is solved for air's weight; a groom that lives under water would want its rest state for the buoyant weight.
+
+## Volumetric wind and shielding (M1)
+
+Built and measured 2026-11-30 (stage 4, step M1 of the medium-aware simulation; the user's writeup's sections 1.1, 4.3 and 7).
+With the physical drag (`hair.medium`), the air now reaches a guide point through the hair and the body in front of it: the
+collective grid's fibres take the air's momentum as it crosses them, the body's colliders stop it, and the air left inside the
+groom moves with the hair. The drag is also in the rod solve's mass, so water no longer depends on the substep. **The default
+drag is still the rate** (below: curly guides still stretch in the strongest gust). Raw results and the tools are in the M1
+scratch folder (`hairM1`, durable copy `hair_tools\hairM1`): `m0_table.py` (the tables), `q_g1_jobs.txt` (the runs),
+`cost_m1.sh` (the solo profiles), `results\` (the tables and cost files), `air_scheme.py` (the march's integration, against a
+fine reference).
+
+**Licence.** Unity's `com.unity.demoteam.hair` is under the Unity Companion License (use in Unity-dependent projects only), so
+nothing was taken from it. Its wind kernels (`HairSimComputeVolume.compute`: `KVolumeWind`, `WindTransmittanceSegment`,
+`WindTransmittanceBackground`) were read for reference only. Its transmittance is `exp(-k * sum rho^(2/3) ds)` with an artist's
+`k`, solids at transmittance 0, and a background march along the cell's velocity. The form below is derived independently.
+
+### What changed and why this form
+
+- **The air a point sees** (`hairSimulate.hlsl`, at the frame's start, kept in the point's eighth scratch row
+  `HAIR_ROD_SCRATCH_AIR`): `u = v + T (u_free - v)`. `u_free` is the free air (`hair.sim` wind or the ProceduralWind field), `v`
+  is the hair's mean velocity about the point (the grid's momentum over its mass, trilinear, the point's own guide included), and
+  `T` is the transmittance gathered from the grid's cells. The relative wind a point sees, `u - v = T (u_free - v)`, is the free
+  relative wind scaled by `T`, as the plan asks. Inside dense hair `T` is near 0, so the trapped air moves with the hair and drag
+  acts only against a point's motion relative to its neighbours: **stationary-air resistance**. The same formula covers wind and
+  still air. In still air the relative flow is the hair's own motion, `-v`, and the march below goes along `v`, so the hair at
+  the front of a moving groom meets the air. Unity's separate background term is not needed.
+- **The transmittance** (pass `Hair::Grid`'s fourth dispatch, `HairGridAirCS` in `hairGrid.hlsl`; one more float a cell,
+  `Hair.GridAir`). For each cell, the relative flow at its centre is `u_free - v_cell`. The march goes upstream from the cell's
+  face, one voxel a step, to the grid's edge, and integrates the **air's one-dimensional momentum balance** through the fibres:
+  `rho_f U dU/ds = -L mu F(Re) U`. Here `L` is the fibre length per cubic metre (the grid's fibre-volume channel: a unit is
+  `1 / gridMassScale` metres of fibre, times the entity's scale, over `voxel^3`) and `F` is the same cross factor the fibres'
+  drag uses (`HairDragCrossFactor`), so **the air loses what the fibres take**. In optical-depth form this is
+  `dU/ds = -sigma U` with **`sigma = L (d / 2) C_D(Re)`**: the fibres' frontal area per cubic metre times half their drag
+  coefficient. That is the physical calibration of `k`, from the fibre volume fraction `phi = L pi r^2` and the diameter:
+  `sigma = 2 phi C_D / (pi d)`. `hair.medium shield_scale` (1) is the artist's scale on it.
+  - Unity's `rho^(2/3)` is not used: it has no derivation, and for randomly placed fibres the optical depth is linear in the
+    frontal area per volume (Beer-Lambert). The orientation factor is taken as 1 (wind across the hair); M3's orientation tensor
+    supplies the real one.
+  - Numbers for the default 80 um fibre (`HairDragTests.cpp`): at `phi` 0.5%, `sigma` is 247 / 122 / 72 per metre at 0.5 / 2 /
+    8 m/s (`C_D` 6.2 / 3.1 / 1.8). The test grooms are about 2% in their bulk (wcurly holds 0.093 kg of fibre), so the air
+    stops within a few millimetres of the windward surface.
+  - **Integration** (`HairAirAttenuated`): each step is two halves, each exact for the loss linearized about the half's start
+    speed, `dU/ds = -(A + B U)`. At low speed the loss is nearly constant, so the air stops within a finite depth. Holding
+    `sigma` over a 2 cm step was up to 77% off against a fine Runge-Kutta reference; this scheme is within 6%.
+  - **What a cell holds** (`HairAirCellSpeed`): the speed at which the cell's fibres, all moving at it, would take exactly the
+    momentum flux the air loses crossing them, `sink F(U_eff) U_eff = (U_in^2 - U_out^2) / 2d`. It is not the value at the
+    centre: with the air stopped a few millimetres into the hair, every cell with hair in it read nearly 0, and the points took
+    a third of what the air lost (first GPU try: wcurly in the steady wind, 0.38 N taken of 1.16 N lost). It is not the path's
+    mean speed either, because quadratic drag undercounts it.
+  - **The gather** takes the root mean square of the corners' `T`, not their mean. In the form-drag range a point's drag goes
+    as `T^2`, and the mean lost up to half the force where neighbouring cells differ.
+  - **Solid occlusion:** each step evaluates the instance's capsules (head and body, at the frame's pose, through the attach
+    bone when there is one) and the mesh collider's field (`HairMeshFieldDistance` in its entity's mesh space). A step within
+    half a voxel of a surface lets through the share outside it, so the air behind the head is stopped.
+- **The momentum balance is measured** (metrics `air_lost_newtons`, `air_taken_newtons`): what the air loses crossing the cells
+  (the air pass) against what the guide points take along the relative flow (the simulate pass). It is 0.64 to 1.11 over the
+  wind cases below (wstraight 0.99, wcurly in the steady wind 0.74). The momentum the air loses is therefore what the hair
+  receives, within the grid's resolution, not an independent per-fibre drag on every fibre. M0's unshielded drag put 10 or more
+  times the momentum flux of the wind into the groom.
+- **Tiers and sleep.** The near and mid tiers have grids (mid at 16 cells a side) and are shielded by them. **The far tier has
+  no grid.** Its points take `v` as the entity's velocity and `T` as one scalar per asset, `HairInstanceGPU::airFarTransmittance`.
+  That scalar is the root mean square of `T` over the guide points, last measured on any gridded instance of the asset (metric
+  `HAIR_SIM_METRIC_AIR_SQUARES_SUM`, read back by `HairRuntime`), and 1 before any. The root mean square keeps the groom's total
+  force where the drag is quadratic. A crowd's far grooms are thus shielded like their near copies at no cost. Sleep is
+  unchanged: a gust on a wind (`HAIR_SIM_SLEEP_GUSTY`) and the ProceduralWind field already keep guides awake, and in a steady
+  wind a guide that has come to rest sleeps, because nothing that sets its `T` moves while every guide about it is still.
+- **Drag in the solve's mass** (`hair.medium drag_in_solve`, on; with the physical drag only). Backward Euler with the drag in
+  the step is `(M + h C)(x - y~) / h^2 = F(x)`, where `y~` is the drag-relaxed target M0 already computes. So every constraint
+  correction sees each point's inverse mass as `w = 1 / (1 + a + h k)`, where `k` is the drag rate across at the substep's
+  start speed and `a` is the added-mass ratio (`HairDragSolveWeight`). `w` is used in:
+  - the banded rod solve (`contact.keep *= w`, the normal reaction times `w`);
+  - both stretch-pass paths (the pivots and the back substitution);
+  - the shape pull (compliance over `w`).
+
+  One weight per point, isotropic. The solve's bend rows act across the strand, and the stretch rows are stiff, so only the
+  weights' ratios matter there. An anisotropic `W` in the banded solve's outer products is not built. The rate model's
+  arithmetic is untouched (`g_HairDragInSolve` false: every weight is exactly 1). The rate run of `wstraight` in the steady wind
+  is deterministic and matches M0's to about 1e-6 relative: deviation peak 43.245047 against 43.245107 mm. That is the
+  recompiled shader's rounding, not a change of arithmetic. The cosserat solver gets the shielded air but not the weights.
+- Data: `HairSimFrameGPU` 176 to 192 bytes (`airFlags`, `airShieldScale`, `airKinematicViscosity`, `airDensity`);
+  `HairInstanceGPU` keeps 224 (`airFarTransmittance` in the former pad); `Hair.SimScratch` 7 to 8 float4 a row (128 B; the pool
+  28 to 32 MB); `Hair.GridAir` 4 MB; metrics 118 to 127 (`HAIR_SIM_METRIC_COUNT` 128). **The grid's int channel layout is
+  unchanged** (5 now; Q at 5 and a fluid velocity at 11 when M2/M3 raise it). M1's air is a float per cell in a parallel
+  buffer, because it is written by its own pass, not splatted.
+
+### CPU tests (`HairDragTests.cpp`, `HAIR_DRAG_ONLY=1 HAIR_DRAG_VERBOSE=1`)
+
+| Test | Result |
+|---|---|
+| Head turn (M0's), largest tip difference from the 64-substep run, drag in the mass off / on | air: 4 substeps 9.1 / 5.3 mm, 16 substeps 2.0 / 1.3 mm; **water: 98.8 / 3.3 mm and 31.1 / 6.6 mm**; water with added mass 79.3 / 11.0 and 20.6 / 7.3 mm |
+| The same, the rate model | bit for bit the same with the option on and off |
+| Air through a uniform slab (0.1 to 2% fibre, 0.5 to 8 m/s, 1 / 2 / 4 cm) against a fine Runge-Kutta integration | within 7% of `T` (0.014 where `T` < 0.2); e.g. 0.5%, 8 m/s: 0.436 / 0.116 / 0 against 0.437 / 0.126 / 0 |
+| `sigma` against `L (d/2) C_D` | equal (1e-3) |
+| A cell's speed: its fibres' drag at it over the momentum flux the air loses (0.05 to 2%, 0.3 to 20 m/s) | 1.000 to 1.002 |
+
+With the drag in the mass, water's head turn no longer settles in 2.7 s. The strand creeps back at the overdamped rate,
+`1 / (c k)`, and floats (rest 63 to 74 mm at every substep count). The 4-substep "settle" M0 measured was the artifact.
+
+### On the GPU: M0's table again (one run a configuration)
+
+`hair_stress.cs`, capsules, the rod's defaults, settle limit 8 s, `HAIR_STRESS_MEDIUM {"preset": "air"}` (shielding and drag in
+the mass on). The rate and unshielded air columns are M0's runs (the rate's arithmetic is unchanged). Cells: deviation peak mm /
+settle by the fastest point s / rest window's fastest point mm/s / strain max % / stretched guides at most / style loss mm. No
+case lingered, and no end state is floating or penetrating.
+
+| groom | case | rate (M0) | physical air (M0) | **physical air, shielded** |
+|---|---|---|---|---|
+| wstraight | turn | 52.9 / 1.40 / 0.0 / 0.16 / 0 / 0.02 | 61.3 / 0.38 / 0.0 / 0.05 / 0 / 0.03 | 68.6 / 2.03 / 2.3 / 0.18 / 0 / 0.03 |
+| wstraight | stop | 39.3 / 1.33 / 0.0 / 0.26 / 0 / 0.02 | 67.7 / 0.42 / 0.0 / 0.10 / 0 / 0.03 | 43.4 / 1.92 / 1.9 / 0.29 / 0 / 0.03 |
+| wstraight | gust_short | 55.6 / 1.10 / 0.0 / 0.12 / 0 / 0.02 | 157.6 / 0.47 / 0.0 / 2.81 / 2 / 0.03 | 55.9 / 1.97 / 1.7 / 0.06 / 0 / 0.03 |
+| wstraight | wind_steady | 43.2 / 1.23 / 0.0 / 0.12 / 0 / 0.02 | 144.7 / 0.47 / 0.0 / 0.14 / 0 / 0.03 | 41.1 / 1.95 / 1.6 / 0.03 / 0 / 0.03 |
+| wstraight | wind_gust | 78.5 / 1.40 / 0.0 / 0.20 / 0 / 0.02 | 164.6 / 0.47 / 0.0 / 9.55 / 50 / 0.03 | 78.7 / 1.98 / 2.0 / 0.08 / 0 / 0.02 |
+| wcurly | turn | 59.1 / 1.05 / 0.0 / 0.25 / 0 / 0.05 | 81.7 / 0.45 / 0.0 / 0.01 / 0 / 0.04 | 73.5 / 1.40 / 0.0 / 0.72 / 0 / 0.09 |
+| wcurly | stop | 32.5 / 0.98 / 0.0 / 0.07 / 0 / 0.05 | 65.8 / 0.42 / 0.0 / 0.23 / 0 / 0.04 | 41.9 / 1.20 / 0.0 / 0.09 / 0 / 0.09 |
+| wcurly | gust_short | 40.4 / 0.87 / 0.0 / 0.01 / 0 / 0.05 | 106.7 / 0.82 / 0.0 / **134.7** / 136 / 0.06 | 25.9 / 0.93 / 0.0 / 0.01 / 0 / 0.09 |
+| wcurly | wind_steady | 31.6 / 0.88 / 0.0 / 0.01 / 0 / 0.05 | 98.0 / 0.72 / 0.0 / **139.5** / 14 / 0.06 | 18.6 / 0.92 / 0.0 / 0.01 / 0 / 0.09 |
+| wcurly | wind_gust | 53.4 / 0.98 / 0.0 / 0.02 / 0 / 0.05 | 112.7 / 0.62 / 0.0 / **473.0** / 672 / 0.04 | 36.9 / 1.08 / 0.0 / **101.9** / 41 / 0.09 |
+
+The stress suite's own wind cases (rate; unshielded air; shielded air):
+
+| groom | wind_steady | wind_gust |
+|---|---|---|
+| straight | 39.8 / 1.37 / 0.0 / 0.00 / 0; 127.6 / 0.68 / 0.0 / 0.08 / 0; 64.8 / 1.92 / 4.1 / 0.02 / 0 | 69.4 / 1.67 / 0.0 / 0.08 / 0; 142.7 / 0.82 / 0.0 / 1.76 / 0; 93.0 / 1.92 / 4.3 / 1.38 / 0 |
+| wavy | 38.9 / 1.35 / 0.0 / 0.00 / 0; 128.8 / 0.55 / 0.0 / 0.09 / 0; 63.5 / 1.75 / 2.9 / 0.07 / 0 | 68.8 / 1.53 / 0.0 / 0.07 / 0; 146.6 / 1.27 / 15.2 / 2.53 / 6; 92.6 / 1.75 / 3.0 / 0.80 / 0 |
+| curly | 27.7 / 0.57 / 0.0 / 0.05 / 0; 120.5 / 0.95 / 0.0 / 0.17 / 0; 50.2 / 0.70 / 0.0 / 0.22 / 0 | 55.4 / 0.60 / 0.0 / 0.32 / 0; 147.6 / 0.95 / 0.0 / **112.7** / 3,313; 92.1 / 0.95 / 0.0 / **59.8** / 821 |
+
+The whole default suite (3 grooms, 6 cases), shielded against the rate (M0's regression run): every case passes with no
+lingering. Deviations are within -23% to +54% of the rate's. Settles are 0.0 to 0.4 s longer. The rest window's fastest point is
+2.5 to 4.8 mm/s on straight and wavy hair, against 0.0: this is the bulk sway still decaying, which reaches 0 later; it is not a
+gain. The curly gust above is the one strain failure (`results\table_suiteall.md`).
+
+- **Strain under wind:** with shielding, curly strain is back at the rate's level in the steady wind and the short gust (0.01%
+  where unshielded air gave 135 to 140%), and much lower in the strong gust (wcurly 473 to 102%, the suite's curly 113 to 60%).
+  That is not under 1 to 2%. In the 12 m/s plus or minus 60% gust, the outer points take 410 to 640 m/s^2 (40 to 65 times
+  gravity: an exposed fibre's real drag at 19 m/s), and the curled guides on the windward surface cannot hold that load.
+  Straight and wavy hair stay at 1.4% and under.
+- **Drag in the mass in air** changes little: wcurly without it (`shnoins`) 17.6 / 35.7 / 24.5 mm deviation and 0.01 / 115.8 /
+  0.01% strain (steady / gust / short), against 18.6 / 36.9 / 25.9 and 0.01 / 101.9 / 0.01 with it. Shielding is what fixed the
+  winds.
+- **Motion:** in wind, the shielded groom moves about as the rate makes it (wstraight within 5%; wcurly 40% less, because its
+  curls are denser), and a third to a quarter as much as unshielded air. **It settles slower than both**: 1.2 to 2.0 s against
+  the rate's 1.0 to 1.4 and unshielded air's 0.4 to 0.5. This is the physics of the model: a swinging groom carries its air with
+  it, and only its outer layer meets still air. In the turn, the air loses 0.009 to 0.019 N, which is a bluff body's drag at
+  that speed, about 0.25 /s of damping on the bulk swing. M0's faster settling came from counting every fibre as exposed, which
+  over-damps the bulk 25 or more times. What damps the bulk now is the grid's PIC (internal) and the rod.
+
+**Inner against outer, and behind the head** (means over each case's motion):
+
+| case | transmittance, mean (windward / downwind of the groom's centre) | points the air reaches with < half its relative velocity | drag on inner / outer points, m/s^2 |
+|---|---|---|---|
+| wstraight wind_steady (6 m/s) | 0.078 (0.160 / 0.076) | 98% | 12 / 126 |
+| wstraight wind_gust | 0.078 (0.157 / 0.089) | 99% | 37 / 412 |
+| wcurly wind_steady | 0.075 (0.152 / 0.071) | 98% | 13 / 160 |
+| wcurly wind_gust | 0.070 (0.156 / 0.071) | 99% | 36 / 510 |
+| straight (suite) wind_steady | 0.176 (0.293 / 0.152) | 89% | 27 / 143 |
+| curly (suite) wind_gust | 0.158 (0.361 / 0.115) | 92% | 87 / 641 |
+| wstraight turn (still air) | 0.055 | 96% | 0.6 / 4.1 |
+| wcurly turn (still air) | 0.043 | 97% | 1.4 / 6.7 |
+
+Outer points take 5 to 15 times the drag of inner ones. Downwind of the head, the transmittance is half to a third of the
+windward side's.
+
+### Water and the substep (`HAIR_STRESS_MEDIUM {"preset": "water"}`, turn and stop)
+
+| groom, case | M0 (no drag in the mass), 4 substeps | no drag in the mass, 16 | **drag in the mass, 4** | **drag in the mass, 16** |
+|---|---|---|---|---|
+| wstraight turn | 104.2 / 1.85 / 4.9 / 0.18 | 125.5 / 1.92 / 17.2 / 0.14 | 155.0 / 4.48 / 15.2 / 0.42 | 155.1 / 4.08 / 18.5 / 0.43 |
+| wstraight stop | 140.3 / 2.13 / 4.8 / 0.50 | 138.1 / 2.98 / 13.8 / 0.15 | 167.7 / - / 44.1 / 0.49 | 163.0 / - / 50.8 / 0.08 |
+| wcurly turn | 121.9 / 4.97 / 2.9 / **62.7** | 131.7 / 3.05 / 14.1 / 0.06 | 147.2 / 5.83 / 33.7 / **87.8** | 144.1 / 5.43 / 35.2 / 0.26 |
+| wcurly stop | 142.2 / 2.08 / 4.4 / **50.7** | 125.6 / 3.43 / 15.5 / 0.20 | 159.3 / - / 39.1 / **32.2** | 162.1 / - / 30.9 / 0.24 |
+
+(deviation peak mm / settle s / rest window's fastest point mm/s / strain %; "-": not settled in 8 s.)
+
+- **The substep dependence is gone from the motion**: 4 and 16 substeps agree to within 3% on every peak, and the settle and
+  rest speeds are alike. Without the drag in the mass, 4 against 16 substeps differ by 17 to 21% on the peaks. Water now creeps
+  and floats instead of "settling". The end states show it: 158 to 1,275 guides moved and up to 236 floating. The rest state is
+  groomed for air's weight, and buoyancy takes 77% of it (M0's open item). One run (wstraight stop, 16 substeps) ends its rest
+  window at 50.8 mm/s, the scenario's lingering mark: this is that slow float, not a cycle.
+- **Curls under water at 4 substeps still stretch** (88% and 32%; 0.24 to 0.26% at 16). The drag in the mass does not cure
+  this. The water case needs 16 substeps, or the strong-load stretch work below.
+
+### Cost (solo profile, `stress_cost.py` and `s9_crowd.py`, every guide simulated, 1/60 s)
+
+`Hair::Grid` and `Hair::Simulate`, ms, the rate against shielded physical air, in the same session
+(`results\cost_default_m1_rate/shield.json`):
+
+| groom | rest | shaking | in the gust |
+|---|---|---|---|
+| wstraight `Hair::Grid` | 0.107 / 0.114 | 0.054 / 0.110 | 0.110 / **0.398** |
+| wstraight `Hair::Simulate` | 0.140 / 0.159 | 1.797 / 1.674 | 1.399 / 1.627 |
+| wcurly `Hair::Grid` | 0.187 / 0.199 | 0.104 / 0.138 | 0.185 / **0.489** |
+| wcurly `Hair::Simulate` | 0.441 / 0.479 | 3.854 / 3.460 | 2.597 / 2.983 |
+
+- The air pass costs what its marches cost. At rest in still air no cell has a relative flow, so it costs nothing measurable.
+  In a wind every cell marches about 30 steps across a 32-cell grid: 0.29 to 0.30 ms. The simulate pass adds the gather
+  (0.02 to 0.04 ms at rest). In the gust it rises by 0.23 to 0.39 ms, since the points move differently. Shaking, it is
+  cheaper (fewer adaptive substeps on calmer guides).
+- **The crowd** (`s9_crowd.py`, 100 grooms, 26 simulated near with tiers: 2 near, 1 mid, 23 far; swaying, still air): `Hair::Grid`
+  0.072 to 0.304 ms, `Hair::Simulate` 0.773 to 0.861 (0.830 with physical air unshielded), the simulation (grid, simulate,
+  guide levels) **1.25 to 1.57 ms**. Facing away, 0. The far tier pays only its scalar.
+- M0's cost table compared the rate with the rate: `cost_m0.sh` set `HAIR_STRESS_MEDIUM`, but `stress_cost.py` did not pass it
+  to the demo. It does now. M0's "no measurable cost" for physical air is therefore unmeasured; the crowd's 0.830 against 0.773
+  ms (the drag correlation's arithmetic, without shielding) is the measurement.
+
+### Controls
+
+| Control | Default | Meaning |
+|---|---|---|
+| `hair.medium` `shielding` | true | With the physical drag: the air through the grid's fibres and the body (`HairGridAirCS`), the air inside moving with the hair. |
+| `hair.medium` `shield_scale` | 1 | The artist's scale on the fibres' optical depth (0: no shielding). |
+| `hair.medium` `drag_in_solve` | true | With the physical drag: the drag in the rod solve's mass (`HairDragSolveWeight`). |
+
+`hair.sim` metrics per instance: `air_points`, `air_transmittance_mean`, `air_transmittance_rms`, `air_far_transmittance`,
+`air_leeward_points`, `air_leeward_mean`, `air_windward_mean`, `air_inner_points`, `air_inner_force_mean`,
+`air_outer_force_mean`, `air_lost_newtons`, `air_taken_newtons`. `hair_stress.cs` reports them per case (`air`).
+
+### Proposed default
+
+**The rate stays the default.** Physical air with shielding is consistent with the drag law and the momentum the wind carries.
+It cuts the stretch of curly hair in wind by 5 to 14 times (to the rate's in the steady wind and the short gust). It costs
+0.3 ms a groom in wind (the air pass) and 0.3 ms on the 26-instance crowd. It is not "no worse than the rate on the suite": the curly gust still stretches guides 60 to 102% where the rate
+keeps them under 0.4%, every motion settles slower (0.0 to 0.6 s), and the rest window keeps 2 to 5 mm/s on the radial grooms.
+The physical model is `hair.medium {preset: "air"}`. Making it the default needs (1) curls that hold the gust's load on their
+exposed layer (the stretch item below), and (2) a decision on bulk damping. Physically, air barely damps a swinging groom; the
+rate's 3/s is mostly an internal-friction stand-in. The plan's "faster settling of physical air" came from the unshielded
+model's overcounting and does not survive shielding.
+
+### Scenarios and checks
+
+- `HairCoreTests` (ctest `HairCore`): passes, with M1's drag-in-mass, slab, and cell-speed tests.
+- `hair_stress.cs` runs above: every check passes (`q_g1.out`). New per-case `air` block.
+- The regression on the final build (`regress_m1.out`, two slots; the scratch stride, frame row and metrics changed for every run): `hair_single` 23, `hair_lod_sweep` off and simulated 462 each, `hair_sim` 67, `hair_tiers` 3, `hair_sim_lod` 101, `hair_crowd` 499 and 495 (not simulated), `hair_stress` 41: all pass, no error lines.
+- Not done: the debug-layer drive; the mesh bust with shielding (the field occlusion is the same code path as the colliders'
+  `HairColliderGap` field branch, but untested on the GPU); a crowd in wind.
+
+### What is still open, for M2
+
+- **Strong loads on curls**: wcurly and curly guides still stretch 60 to 100% in the 12 m/s plus or minus 60% gust, on the
+  exposed layer (the rod's stretch passes give up under 40 to 65 g). This now limits physical air, not the drag law.
+- **Bulk damping**: with shielding, the air damps a moving groom as a bluff body (about 0.25 /s). Settling relies on the grid's
+  PIC and the rod. An internal-friction model, or a PIC tied to the fibre volume fraction, would replace the rate's role.
+- **Resolution**: the air stops within millimetres while cells are 2 to 4 cm. The cell's momentum-conserving speed and the RMS
+  gather keep the totals (taken / lost 0.64 to 1.11), but not the fine profile. M2's finer grids, or a sub-cell depth, would.
+- **No flow round the groom**: the march is one-dimensional along the free flow. Air that goes around the head, wakes, and
+  entrainment after motion stops are M2's. Downwind of the head, `T` is only what the head's colliders and the hair in front
+  leave.
+- **Anisotropy**: the optical depth ignores the fibres' orientation (wind along the hair is taken as across). That is M3's
+  orientation tensor. The drag in the mass is isotropic (the across rate).
+- Water: the rest state for buoyant weight (M0's item) now shows as a steady float; curls under water need 16 substeps.
+- The rate model's shader was recompiled, so its results differ from M0's in the last digits (about 1e-6), while staying
+  deterministic.
+
+## Local airflow (M2)
+
+Built and measured 2026-11-30 (stage 4, step M2 of the medium-aware simulation; the user's writeup's sections 1.2, 3.3, 4.1 to
+4.3, 6 and 7). With the physical drag and `hair.medium {airflow: true}`, a near-tier character now has a persistent,
+incompressible air velocity field about it. The field is in its collective grid, moves with it, flows round its head and
+body, and exchanges momentum with its hair both ways: hair moving through still air entrains it, and the air keeps moving
+after the hair stops. **The default drag is still the rate** (below). Raw results and the tools are in the M2 scratch folder
+(`hairM2`, durable copy `hair_tools\hairM2`): `q_g1_jobs.txt` (the runs), `m0_table.py` and `fieldsum.py` (the tables),
+`results\` (tables and cost files), `cost_m2.sh` (the solo profiles), `q_tiers.ps1` (the tier runs), `air_slice.py` and `viz\`
+(the field drawn).
+
+### What changed and why this form
+
+- **The grid is the collective grid.** The field lives in S5's grid of the instance, in the fluid channels the stage 4 layout
+  reserved (`HairGridShared.h`: `HAIR_GRID_CHANNELS` 5 to 14, the orientation tensor Q reserved at 5 for M3 and not written,
+  the fluid at `HAIR_GRID_FLUID` 11). The grid is world-aligned and its origin is on whole voxels, so it translates with the
+  character and does not turn with the head. For an instance with a field the cube is larger by `air_margin` (25%), for the air
+  about the hair, and has at most `air_resolution` (32) cells a side. `wcurly` then has 5.8 cm cells, against 4.6 cm without the
+  margin. The S5 grid's PIC and the M1 march use the same, larger cells for
+  such an instance.
+- **A stable allocation** (S5's open item, for every grid): an instance holds its block of cells from frame to frame
+  (`RowAllocator` `gridBlocksAir` / `gridBlocksRest` in `HairRuntime.cpp`, `ReleaseGridBlock`) while its grid keeps its size.
+  Grids that may hold a field take theirs from the first `HairCapacities::airCells` (393,216) cells, which the air passes'
+  working rows cover (`Hair.AirWork`, two `float4` a cell, 12.6 MB). Others take the rest first. The clear pass leaves the
+  fluid channels alone (`HAIR_GRID_CLEARED_CHANNELS`). A block that changes size, or an instance that loses its grid, starts
+  the field again. With the default (no airflow) this changes where a grid's cells are, not what is in them: M1's
+  `wstraight` `wind_steady` with shielding reproduces M1's run to the digit (deviation peak 41.1 mm, strain 0.03%).
+- **A staggered (MAC) grid.** Each cell holds the velocity's x, y and z components on its lower x, y and z faces. The
+  projection then leaves a divergence of zero up to the pressure solve's tolerance. A collocated grid (the classic real-time
+  form) keeps a mismatch between its gradient and its divergence and a checkerboard mode. The storage is the same three
+  floats a cell. The outermost layer of cells is the far field: its faces hold the free air, and its pressure is 0, so air
+  comes in and goes out freely on every side (`HairAirFarCell`, `HairAirFarFace` in `HairAirShared.h`).
+- **The field holds the disturbance of the free air.** The air is `U + u'`. `U` is the free air (`hair.sim` wind or the
+  ProceduralWind field), and `u'` is what the channels hold. The free air is the far field's flow, which its own pressure
+  drives, and the disturbance obeys the same equations, advected by the whole velocity. So the wind reaches the inside of the
+  grid at once and leaves it at once, and no history of the free air is kept. Found in the first runs: storing the whole
+  velocity, a wind switched on stalled inside the grid. The open sides (pressure 0 on both) cannot hold the pressure
+  difference that would drive it in: the hair saw 0.08 m/s of a 6 m/s wind and the field held 107 J. A disturbance
+  advected against the free air "a step ago" failed for the opposite reason: `hair.sim` wind has no history.
+- **The solver, once a frame** (`shaders/hairAir.hlsl`; seven passes inside `Hair::Grid`, after the grid's splat and measure,
+  over the air cell groups, with a barrier between them):
+  1. `HairAirAdvectCS`: semi-Lagrangian advection of the disturbance, a midpoint (second-order) backtrace through the whole
+     air as the last step left it. The field is read at the origin it was written at (`HairGridStateGPU::airOrigin`) and
+     written at the grid's origin now, so the advection is also the field's shift by whole cells when the grid translates.
+     The result goes to `Hair.AirWork`.
+  2. `HairAirVorticityCS`: the vorticity at each cell's centre, and whether the centre is inside a body (the instance's
+     capsules at the frame's pose, through the attach bone, and its mesh collider's field, as M1's march finds them).
+  3. `HairAirForcesCS`: on a face next to a body, the body's own velocity there (its rigid motion over the frame), so no air
+     goes through it. Elsewhere, vorticity confinement (Fedkiw, Stam and Jensen 2001), `epsilon h (N x omega)`, with
+     `air_vorticity` epsilon 0.3.
+  4. `HairAirPressureCS`, `air_pressure_iterations` (20) times two: red-black Gauss-Seidel sweeps of `phi = p dt / rho`, with
+     over-relaxation 1.7, warm-started from the step before while the grid has not moved. The far field is `phi = 0`, and a
+     body is no flow (its face is left as it is).
+  5. `HairAirProjectCS`: `u -= grad phi` on every solved face, with a copy in `Hair.AirWork`.
+  6. `HairAirExchangeCS`: the exchange with the hair (below), last.
+  7. `HairAirMeasureCS`: the divergence left after the projection and after the exchange, the energy, the largest
+     disturbance, the wake, and the field's new origin.
+
+  The default is semi-Lagrangian with a midpoint backtrace, without MacCormack or BFECC (see the results for what the
+  numerical diffusion leaves). Red-black Gauss-Seidel was enough (below); multigrid was not built. Lattice Boltzmann was not
+  evaluated: the semi-Lagrangian solver did not disappoint on the measures.
+- **The exchange with the hair** (writeup section 4.2; `HairAirExchangeShare` in `HairAirShared.h`). For each solved face,
+  the hair is the two cells either side: `m_h` is half their mass in kilograms, `v` their momentum over their mass (as M1's
+  hair velocity), and the air's mass `m_f = rho voxel^3`. The drag per unit hair mass is a fibre's across at the relative
+  speed, `rate` (M0's law, orientation factor 1: M3's tensor supplies the real one). Then
+  `u' = u - s (u - v)` with `s = r a / (1 + a (1 + r))`, `a = dt rate` and `r = m_h / m_f`. This is the writeup's
+  `J = dt k (u - v) / (1 + dt k (1/m_f + 1/m_h))` with `k = m_h rate`: implicit, stable for any `k`, momentum-conserving
+  (`m_f (u - u') = m_h (v' - v)`), and with much hair in a cell both go to the mass-weighted mean, so the air moves with the
+  hair. It is the same as backward Euler in the relative velocity, `J = dt k (u' - v')`. The guides read `u'`, the air after
+  the exchange, and each point's own implicit drag toward it takes `J / m_h` (exactly for one point at the cell's mean
+  velocity; per point and with the exact exponential, approximately). **The exchange is last** because the first build
+  exchanged before the projection: the pressure then pushed back into the groom air the exchange had slowed, and the hair
+  took 1.46 times what the air lost (`wcurly` in the steady wind). Its divergence is the next step's projection's to remove.
+- **No transmittance on top of the field.** Inside an instance that reads the field, the guides take `u'` as the air at
+  their fibres, with no transmittance (the simulate pass's row: velocity `u'`, transmittance 0). The exchange has already
+  taken from the air what the hair takes, so multiplying it by M1's `T` would count the shielding twice. M1's march stays as
+  the air of the mid tier, of the blend while the field fades in or out, and of the far tier's scalar. `HairGridAirCS`
+  skips an instance whose guides read only the field. What the field does not have is M1's sub-cell profile: within a 3 to
+  6 cm cell every fibre sees the same air.
+- **Two-way.** The hair moves the air through the exchange: hair moving through still air entrains it, and the
+  entrained air keeps moving after the hair stops, until it leaves the grid or the exchange gives it back.
+- **Blending, tiers and sleep.** The field is the near tier's (`AirFieldWanted`). Each instance's `airFieldWeight` ramps
+  toward 1 in the near tier and toward 0 outside it over `air_fade_seconds` (0.25 s); one that starts takes it at once. An
+  instance keeps its field, at the field's grid size, while its weight is above 0. The simulate pass's gather blends exactly,
+  `air = (1 - w)(v + T (U - v)) + w u'`, kept as the same row (velocity, transmittance), so the substeps' arithmetic did not
+  change. Sleep: a guide does not count a step as quiet while any of its points sees air faster than `air_sleep_speed`
+  (2 cm/s) relative to it. The air passes do nothing for an instance whose last step left the field quiet (no disturbance
+  over that speed; `HairGridStateGPU::airQuiet`, set by the splat pass) when its hair is still (the grid's measure pass now
+  takes the fastest hair velocity, `hairSpeedMax`) and no free air blows. Every pass decides alike from the same rows.
+- **Update rate.** The field steps every `air_interval` grid frames over the seconds since it last stepped (1 by default;
+  `air_hero_coverage` above 0 marks an instance covering at least that much of the view as a hero, which steps every frame
+  at `air_hero_resolution`). In between it holds, and the guides read it where it was written.
+- **Data.** `HairInstanceGPU` 224 to 240 bytes (`airFieldWeight`, `airFieldSeconds`, `airFieldFlags`); `HairSimFrameGPU` 192 to
+  208 (`airVorticity`, `airPressureIterations`, `airOverRelaxation`, `airSleepSpeed`); `HairGridStateGPU` 32 to 64
+  (`airOrigin`, `airQuiet`, `hairSpeedMax`, `airDisturbanceMax`); metrics 128 to 140 (`HAIR_SIM_METRIC_COUNT` 141);
+  `Hair.SimGrid` 20 to 56 MB; `Hair.AirWork` 12.6 MB.
+
+### CPU tests (`HairDragTests.cpp`, `HAIR_DRAG_ONLY=1`)
+
+`HairAirExchangeShare` and `HairAirExchangeHairShare`, for mass ratios `m_h / m_f` 0.001 to 1,000 and `dt rate` 1e-4 to
+1e4: the air loses what the hair gains (1e-5), with no overshoot. The relative velocity after the step is exactly
+`1 / (1 + a (1 + r))` of what it was. With `a` at 1e4 the air goes to the mass-weighted mean, within 1e-3. Split into 1,000
+steps, it decays as the coupled pair's exact solution, `exp(-a (1 + r))`, within 0.01. The far field's faces are checked as
+well. The field's solver itself has no CPU twin; its divergence and energy are measured on the GPU (below).
+
+### On the GPU: M1's table again (one run a configuration)
+
+`hair_stress.cs`, capsules, the rod's defaults, settle limit 8 s, `HAIR_STRESS_MEDIUM {"preset": "air", "airflow": true}`
+(shielding and the drag in the mass on, as in M1). The rate column is M0's run, and the shielded column is M1's; neither's
+arithmetic changed. Cells: deviation peak mm / settle by the fastest point s / rest window's fastest point mm/s / strain max %
+/ stretched guides at most / end states moved, floating, penetrating / style loss mm. No case lingered.
+
+| groom | case | rate (M0) | physical air, shielded (M1) | **physical air, local air field (M2)** |
+|---|---|---|---|---|
+| wstraight | turn | 52.9 / 1.40 / 0.0 / 0.16 / 0 / 0,0,0 / 0.02 | 68.6 / 2.03 / 2.3 / 0.18 / 0 / 0,0,0 / 0.03 | 56.4 / **1.03** / 0.1 / 0.10 / 0 / 0,0,0 / 0.03 |
+| wstraight | stop | 39.3 / 1.33 / 0.0 / 0.26 / 0 / 0,0,0 / 0.02 | 43.4 / 1.92 / 1.9 / 0.29 / 0 / 0,0,0 / 0.03 | 50.1 / **0.95** / 0.4 / 0.27 / 0 / 0,0,0 / 0.04 |
+| wstraight | gust_short | 55.6 / 1.10 / 0.0 / 0.12 / 0 / 0,0,0 / 0.02 | 55.9 / 1.97 / 1.7 / 0.06 / 0 / 0,0,0 / 0.03 | 59.5 / **1.07** / 0.0 / 0.13 / 0 / 0,0,0 / 0.03 |
+| wstraight | wind_steady | 43.2 / 1.23 / 0.0 / 0.12 / 0 / 0,0,0 / 0.02 | 41.1 / 1.95 / 1.6 / 0.03 / 0 / 0,0,0 / 0.03 | 45.2 / **1.03** / 0.0 / 0.15 / 0 / 0,0,0 / 0.04 |
+| wstraight | wind_gust | 78.5 / 1.40 / 0.0 / 0.20 / 0 / 0,0,0 / 0.02 | 78.7 / 1.98 / 2.0 / 0.08 / 0 / 0,0,0 / 0.02 | 70.6 / **1.05** / 3.3 / 0.23 / 0 / 0,0,0 / 0.04 |
+| wcurly | turn | 59.1 / 1.05 / 0.0 / 0.25 / 0 / 0,0,0 / 0.05 | 73.5 / 1.40 / 0.0 / 0.72 / 0 / 0,0,0 / 0.09 | 64.6 / **0.97** / 0.1 / 0.02 / 0 / 0,0,0 / 0.11 |
+| wcurly | stop | 32.5 / 0.98 / 0.0 / 0.07 / 0 / 0,0,0 / 0.05 | 41.9 / 1.20 / 0.0 / 0.09 / 0 / 0,0,0 / 0.09 | 41.9 / **0.82** / 0.3 / 0.07 / 0 / 0,0,0 / 0.11 |
+| wcurly | gust_short | 40.4 / 0.87 / 0.0 / 0.01 / 0 / 0,0,0 / 0.05 | 25.9 / 0.93 / 0.0 / 0.01 / 0 / 0,0,0 / 0.09 | 29.8 / 0.92 / 0.2 / 0.02 / 0 / 0,0,0 / 0.13 |
+| wcurly | wind_steady | 31.6 / 0.88 / 0.0 / 0.01 / 0 / 0,0,0 / 0.05 | 18.6 / 0.92 / 0.0 / 0.01 / 0 / 0,0,0 / 0.09 | 26.1 / 1.02 / 0.2 / 0.01 / 0 / 0,0,0 / 0.14 |
+| wcurly | wind_gust | 53.4 / 0.98 / 0.0 / 0.02 / 0 / 0,0,0 / 0.05 | 36.9 / 1.08 / 0.0 / **101.9** / 41 / 0,0,0 / 0.09 | 49.5 / 0.97 / 0.2 / **1.26** / 0 / 0,0,0 / 0.12 |
+
+The writeup's benchmarks are these cases: the sudden head rotation in still air (`turn`), the moving character stopping
+abruptly (`stop`), the short crosswind gust (`gust_short`), the airflow behind the head (the winds, and the wake below), and
+entrainment after the motion stops (`stop`, `turn`, and the energy below).
+
+The stress suite's default cases on its procedural grooms (rate: M1's regression run; shielded: M1's; field: this step's;
+`results\table_m2suite.md`):
+
+| groom | case | rate | shielded (M1) | **field (M2)** |
+|---|---|---|---|---|
+| straight | shake_mid / shake_hard | 46.1 / 1.58; 98.0 / 1.82 | 44.6 / 1.98; 96.1 / 1.73 (rest 4.6 mm/s) | 42.5 / **0.67**; 96.3 / **0.73** |
+| straight | drop / turn | 22.3 / 1.60; 84.6 / 1.93 | 48.6 / 1.68; 75.6 / 2.02 | 34.2 / **0.50**; 79.6 / **0.73** |
+| straight | wind_steady / wind_gust | 39.8 / 1.37; 69.4 / 1.67 (0.08%) | 64.8 / 1.92; 93.0 / 1.92 (1.39%) | 88.0 / 0.87; 115.0 / 0.80 (0.02%) |
+| wavy | shake_mid / shake_hard | 37.2 / 1.40; 82.6 / 1.62 | 40.5 / 1.83; 97.0 / 1.70 | 44.8 / **0.65**; 94.7 / **0.70** |
+| wavy | drop / turn | 52.3 / 1.50; 75.3 / 1.77 | 54.4 / 1.57; 55.3 / 1.85 | 40.9 / **0.52** (1 guide floating); 79.2 / **0.68** (rest 4.6 mm/s) |
+| wavy | wind_steady / wind_gust | 38.9 / 1.35; 68.8 / 1.53 (0.07%) | 63.5 / 1.75; 92.6 / 1.75 (0.80%) | 85.8 / 0.97; 113.0 / 0.88 (0.06%, rest 5.3 mm/s, 1 guide floating) |
+| curly | shake_mid / shake_hard | 33.3 / 0.63; 80.0 / 0.77 | 23.8 / 0.67; 74.1 / 0.73 | 36.5 / **0.45**; 85.8 / **0.50** |
+| curly | drop / turn | 24.5 / 0.57; 40.4 / 0.72 | 24.6 / 0.58; 74.2 / 0.73 | 26.0 / 0.67; 62.8 / **0.53** |
+| curly | wind_steady / wind_gust | 27.7 / 0.57; 55.4 / 0.60 (**0.32%**) | 50.2 / 0.70; 92.1 / 0.95 (**59.8%**, 821 guides) | 70.3 / 1.07; 96.6 / 1.18 (**4.30%**, 1 guide) |
+
+(deviation peak mm / settle s; strain in brackets where it is over 0.05%; the rest windows are under 2 mm/s unless given.)
+
+- **Settling: the entrained air damps the bulk.** Every head motion settles sooner with the field than with M1's shielded air
+  and than with the rate: `wstraight` 0.95 to 1.07 s against M1's 1.92 to 2.03 and the rate's 1.10 to 1.40; the suite's
+  shakes, drops and turns 0.45 to 0.73 s against 1.58 to 2.02 (straight, wavy) and 0.63 to 0.77 (curly). The rest windows
+  are quiet again (M1's 1.6 to 4.8 mm/s on the radial grooms is gone, except the wavy turn and gust at 4.6 and 5.3 mm/s). The
+  reason is the open question M1 left: shielded air damped a swinging groom only as a bluff body, because the air inside it
+  was taken to move with the hair and nothing outside it moved. With a field, the hair sets the air about it moving, the
+  air carries that momentum out of the groom (and the exchange then drags against hair that moves differently from it), and
+  the air the hair entrained pushes it on after the head stops, then passes it and leaves. In still-air motion the air takes
+  4 to 6 times M1's momentum from the hair (`air_lost` in the turn 0.049 to 0.081 N against 0.009 to 0.019 N). **So yes:
+  entrained air gives the collective damping that shielded air lacked.**
+- **Strain in the gusts:** the exposed curls no longer fail: `wcurly` in the 12 m/s plus or minus 60% gust 1.26% (M1 101.9%),
+  the suite's curly 4.30% on one guide (M1 59.8% on 821). Without the sub-cell march the windward fibres no longer take the
+  whole momentum flux of the gust on a few millimetres; the air slows over the first cell and goes round the groom.
+- **Motion in wind:** larger than M1's and the rate's on the procedural grooms (straight in the steady wind 88 mm against 65
+  and 40), and about the rate's on the Yuksel grooms (`wstraight` 45 against 43, `wcurly` 26 against 32). The flow round
+  the groom accelerates air over the outer layer, which M1's one-dimensional march could not have.
+- **Against the rate on the suite** it is not "no worse": the curly gust's 4.30% against 0.32%, two cases with one guide
+  floating at the end (wavy drop and gust), and the wavy turn and gust rest windows.
+
+### The field's own measures
+
+From the air passes' metrics (`air_field` in each case's results; means over the stepped frames unless given):
+
+| case | divergence after the projection, rms / largest (mm/s, as `|div| voxel`) | before / after the exchange, rms (mm/s) | energy peak / at the motion's end / rest (J) | to a tenth after the motion (s) | wake: speed along the free air over its speed |
+|---|---|---|---|---|---|
+| wstraight wind_steady | 0.24 / 59 | 46 / 26 | 1.87 / 1.38 / 0.002 | 0.67 | 0.04 |
+| wstraight wind_gust | 2.65 / 141 | 79 / 41 | 8.80 / 4.76 / 0.024 | 0.43 | 0.12 |
+| wstraight turn | 0.14 / 16 | 2.8 / 1.5 | 0.045 / 0.045 / 0.009 | over 8 | - |
+| wstraight stop | 0.16 / 20 | 4.2 / 2.2 | 0.104 / 0.069 / 0.003 | 0.80 | - |
+| wcurly wind_steady | 0.07 / 29 | 33 / 17 | 2.14 / 1.58 / 0.006 | 0.50 | 0.02 |
+| wcurly wind_gust | 0.98 / 71 | 60 / 31 | 9.42 / 5.40 / 0.009 | 0.35 | 0.07 |
+| wcurly turn | 0.13 / 24 | 2.2 / 1.3 | 0.050 / 0.050 / 0.004 | 1.95 | - |
+| wcurly stop | 0.06 / 7 | 2.9 / 1.2 | 0.089 / 0.070 / 0.004 | 1.00 | - |
+
+- **Divergence:** twenty red-black sweeps with over-relaxation 1.7, warm-started, take the divergence the advection and the
+  forces leave (2 to 80 mm/s rms, as a speed) to 0.06 to 2.7 mm/s rms. The largest left in a cell is 7 to 141 mm/s, in the
+  first frames of a gust next to the head. The exchange, last, leaves 1 to 41 mm/s, which the next step removes. Iterations
+  did not need multigrid at 32 cells (but see the cost at 64).
+- **Energy over time** (`_frames.csv` `air_energy`): in still air, a head turn puts 0.05 J into the air about the groom. It
+  stays there through the turn and decays over 1 to 2 s after (`wcurly` to a tenth in 1.95 s, `wstraight` not to a tenth in
+  8 s: it keeps a slow 0.01 J eddy that the far field takes away slowly). That is the entrained air. After the stop, it
+  falls to a tenth in 0.8 to 1.0 s. After a wind, the disturbance (the wake and the flow round the head) leaves with the
+  free air in 0.35 to 0.67 s.
+- **The wake:** one to three head radii downwind of the head and within a head radius of its axis, the air moves at 2 to 4%
+  of the free air in steady wind (12% and 7% in the gusts): the head and the groom behind it shelter a dead-air column that
+  reaches the grid's downwind side (`viz\..._wind_steady_motion_slices.png`). The numerical diffusion of semi-Lagrangian
+  advection at 6 cm cells leaves no shedding to see: the column is steady.
+- **Momentum balance** (as M1's `air_lost` / `air_taken`, along the free air relative to the hair): what the hair took over
+  what the field's exchange took from the air is 0.73 / 0.79 (`wstraight` steady and gust), 0.66 / 0.78 (`wcurly`), and
+  1.3 / 1.4 in still-air turns, against M1's 0.64 to 1.11. The two differ because the hair's own drag works per point, with
+  the exact exponential, at each point's velocity through the substeps, while the exchange uses the cells' mean hair
+  velocity once a frame; exchanging before the projection had been worse (1.46 in the steady wind).
+- **Vorticity confinement** (epsilon 0.3) changes nothing measurable here: `wcurly` in the steady wind with it off moves
+  26.4 against 26.1 mm, with the wake at 0.017 against 0.020 of the free air. It is kept for finer grids, where eddies can
+  form.
+
+### Resolution and update rate (`wcurly`, turn / stop / steady wind)
+
+| | deviation mm | settle s | the hair's take over the air's loss | `Hair::Grid` rest / shaking / gust, ms |
+|---|---|---|---|---|
+| 32 cells, every frame | 64.6 / 41.9 / 26.1 | 0.97 / 0.82 / 1.02 | 1.37 / 0.95 / 0.66 | 0.307 / 0.474 / 0.895 |
+| 64 cells, every frame | 58.7 / 39.3 / 25.5 | 1.32 / 1.13 / 1.07 | 1.25 / 0.92 / 0.62 | 3.024 / 1.530 / 2.943 |
+| 32 cells, every other frame | 61.8 / 40.5 / 25.6 | 0.88 / 0.80 / 1.03 | 4.2 / 3.9 / 1.96 | 0.602 / 0.293 / 0.619 |
+
+- **64 cells** (2.9 cm against 5.8 cm) damp less: the settles are 0.05 to 0.35 s longer, between the rate's and M1's (turn
+  1.32 s against the rate's 1.05 and M1's 1.40). Finer cells hold less hair each, so the air in a cell moves less with the hair. It costs
+  3 to 6 times as much. Not worth it on these grooms.
+- **Every other frame** keeps the motion within 4% and the settles, at about half the cost while moving. But the hair then
+  takes 2 to 4 times what the air gives up: the field is stepped with twice the seconds while the hair reads it every
+  frame. This is fine for near (not hero) characters, as the plan suggested, with the balance as its price.
+
+### Tiers, fading and sleep (`hair_tiers.cs` with `HAIR_TIERS_MEDIUM {"preset": "air", "airflow": true}`)
+
+New field `HAIR_TIERS_MEDIUM` (a `hair.medium` object). With tiers and sleep on, against both off (`tiers_m2on.csv`,
+`tiers_m2off.csv`, `s9_tiers.py`):
+
+- **Sleep:** settled near the camera, the field quiet and all 445 simulated guides asleep, the largest vertex move 0.0019 mm
+  a frame, as in S9. The air passes then do nothing.
+- **Waking:** the first moves when the head starts to sway are 5.9 and 3.6 mm (S9 without the field: 6.1 and 4.0): no pop.
+- **Tier changes, swaying** (the field fades out when the groom goes near to mid and in when it comes back): the largest move
+  in the three frames of each change against the most in the frames either side is 7.9 against 12.7 mm (near to mid), 5.3
+  against 19.6, 5.1 against 8.5, and 10.3 against 10.7 mm (mid to near). No change shows. Still, the dolly's changes move
+  0.002 to 0.016 mm (the fade wakes a few guides).
+
+### Cost (solo profile, `stress_cost.py` and `s9_crowd.py`, every guide simulated, 1/60 s)
+
+`Hair::Grid` (which now records the air passes), ms, M1's shielded air against the field (`results\cost_m2_table.txt`; one
+session):
+
+| groom | rest | shaking | in the gust |
+|---|---|---|---|
+| wstraight, M1 / field | 0.115 / 0.824 | 0.107 / 0.445 | 0.519 / 0.799 |
+| wcurly, M1 / field | 0.186 / 0.307 | 0.168 / 0.474 | 0.584 / 0.895 |
+| wcurly, field at 64 cells | 3.024 | 1.530 | 2.943 |
+| wcurly, field every other frame | 0.602 | 0.293 | 0.619 |
+
+- At 32 cells a character's field costs 0.12 to 0.70 ms more than M1's march (0.3 to 0.9 ms for `Hair::Grid` in all). The
+  field is 47 dispatches over 32,768 cells (the pressure solve's 40 sweeps are most of them). `Hair::Simulate` is unchanged
+  or cheaper (`wcurly` shaking 3.60 to 3.01 ms: the damped guides take fewer adaptive substeps). The rest figures are not
+  asleep (the cost harness forces every guide to simulate at its level) and vary from session to session (`wstraight` at
+  rest above its shaking figure); take the moving ones.
+- At 64 cells it is 3 ms: there the sweeps do dominate, and multigrid would be the next step if close-ups were wanted.
+- **The crowd** (`s9_crowd.py`, 100 grooms, 26 simulated: 2 near, 1 mid, 23 far; swaying, still air): `Hair::Grid` 0.329 to
+  0.984 ms for the two near fields, hair passes 3.99 to 4.65 ms. `Hair::Simulate` 0.866 to 0.873.
+- Memory: `Hair.SimGrid` 20 to 56 MB (14 channels), `Hair.AirWork` 12.6 MB; pooled 722 MB (`s9_crowd`).
+
+### Controls
+
+| `hair.medium` field | Default | Meaning |
+|---|---|---|
+| `airflow` | false | With the physical drag: a local air field for the near tier's instances. |
+| `air_resolution` | 32 | Cells a side at most of a field's grid (4 to 64). |
+| `air_margin` | 0.25 | How much larger a field's grid is than the groom's own (a share). |
+| `air_interval` | 1 | A near instance's field steps every this many grid frames (1 to 8). |
+| `air_hero_coverage`, `air_hero_resolution` | 0 (off), 64 | An instance covering at least this much of the view steps every frame at that resolution. |
+| `air_vorticity` | 0.3 | Vorticity confinement's epsilon (of the voxel). |
+| `air_pressure_iterations`, `air_over_relaxation` | 20, 1.7 | Red-black Gauss-Seidel iterations (two sweeps each) and their over-relaxation. |
+| `air_sleep_speed` | 0.02 | m/s: air slower than this counts as still (the field's sleep; a guide's sleep). |
+| `air_fade_seconds` | 0.25 | The guides' fade into and out of the field at a tier change. |
+
+`hair.sim` metrics per instance: `air_field_weight`, `air_field_steps`, `air_field_cells`, `air_field_solid`,
+`air_divergence_rms`, `air_divergence_max`, `air_divergence_before_rms`, `air_divergence_final_rms`, `air_energy`,
+`air_speed_max`, `air_wake_cells`, `air_wake_speed`, `air_field_points`, `air_relative_max`; `hair.sim`'s
+`air_field_instances`. `hair_stress.cs` reports them per case (`air_field`) and in the frames file. `hair.dump` takes
+`sim_grid` and `grid_state`.
+
+### Visualising the field
+
+`hair_stress.cs` with `HAIR_STRESS_AIR_DUMP=1` dumps the grid's cells, the grid states and the instance rows at three
+quarters of each case's motion and a quarter of a second after it. `hairM2\air_slice.py <stem> --scale 2` draws two slices
+through the grid's centre (from above and from the front). The colour is the disturbance of the free air, the arrows are
+its in-plane velocity, grey cells hold hair, and the far-field layer is black. The drawings of this step's runs are in
+`hairM2\viz\`: the wake column behind the head in the winds, the air turning with the head, and the air still moving on
+ahead of the groom a quarter of a second after the stop.
+
+### Proposed default
+
+**The rate stays the default, and the field is `hair.medium {preset: "air", airflow: true}`.** Physical air with the field is
+the best-damped configuration measured so far: it settles faster than the rate on every head motion, with quiet rest
+windows. It fixes M1's curly gust (102% to 1.3%; the suite's curly 60% to 4.3%), and it costs 0.1 to 0.7 ms a near
+character (0.65 ms on the crowd's two). It is still not "no worse than the rate on the suite": the curly gust stretches one
+guide 4.3% (the rate 0.32%), two cases end with a guide floating (wavy drop and gust), and the wavy turn and gust rest
+windows keep 4.6 to 5.3 mm/s. It also changes the look in wind (straight and wavy hair blow 30 to 60% further than with the
+rate). Physical air plus the field is the candidate default once the curly gust strain and the floating guides are
+understood; the user should judge the motion in wind.
+
+### Scenarios and checks
+
+- `HairCoreTests` (ctest `HairCore`): passes (116.8 s), with the exchange tests.
+- `hair_stress.cs` runs above: every check passes (`q_g1.out`). New per-case `air_field` block, frames-file columns, and
+  `HAIR_STRESS_AIR_DUMP`.
+- `hair_tiers.cs` with the field: passes (above); new `HAIR_TIERS_MEDIUM`.
+- M1's arithmetic is unchanged by the stable allocation and the 14 channels: `wstraight` `wind_steady` with shielding
+  reproduces M1's numbers (41.1 mm, 0.03%).
+- The regression on the final build (`regress_m2.out`, two slots; the stable grid allocation, the 14 channels and the metrics are new for every run): `hair_single` 23, `hair_lod_sweep` off and simulated 462 each, `hair_sim` 67, `hair_tiers` 3, `hair_sim_lod` 101, `hair_crowd` 498 and 495 (not simulated), `hair_stress` 41: all pass, no error lines. The default arithmetic did not change (airflow is off).
+- Not done: the debug-layer drive; the mesh bust with the field (the field's bodies use the same `HairMeshFieldDistance`
+  as M1's march); water with the field.
+
+### What is still open, for M3
+
+- **Anisotropy.** The exchange uses a fibre's drag across, isotropic. M3's orientation tensor (channels 5 to 10, reserved)
+  goes into `HairAirExchangeCS` as `D = k_perp (I - Q) + k_par Q` per face, with the same implicit form along its principal
+  directions. The face's hair is already the two cells' aggregate, so Q splats beside the mass.
+- **Sub-cell shielding.** Within a 3 to 6 cm cell every fibre sees the same air. M1's momentum-conserving cell speed is not
+  used with the field. Combining them would count the shielding twice unless the march ran on the field's own relative
+  velocity and only redistributed within a cell.
+- **Momentum balance per point.** The hair takes 0.66 to 1.4 times what the exchange removes (2 to 4 times at every other
+  frame). Splatting each point's actual drag impulse back into the cells (the air losing exactly what the points took, as a
+  correction in the next step) would close it.
+- **The remaining failures against the rate:** the curly gust's 4.3% guide and the floating end states.
+- **Multigrid** for 64-cell close-ups (3 ms), and a CPU skip of a sleeping field's dispatches (47 dispatches that each do
+  nothing still cost their launch).
+- The far tier's scalar (`airFarTransmittance`) now also takes the field instances' share of the free relative flow; it was
+  not checked separately.
+- A skinned mesh field's own deformation is not in the bodies' velocity (only its entity's rigid motion).
+
+## Anisotropic porous coupling (M3)
+
+Built and measured 2026-11-30 (stage 4, step M3 of the medium-aware simulation; the user's writeup's sections 1.4, 1.5, 3.2,
+3.3 and 4.2). With the physical drag and the local air field (`hair.medium {preset: "air", airflow: true}`), the hair in a cell
+is now a porous medium of oriented fibres. The grid holds its orientation tensor. The field's exchange takes the resistance
+tensor `D = k_perp (I - Q) + k_par Q`, with coefficients from the fibre volume fraction, the viscosity and the relative speed.
+The guides that read the field take the same law per fibre, so the air loses what the hair takes. Two defects of M2 were
+found and fixed on the way: the exchange's rates were taken at the wrong speed, and a flow through the grid never stopped.
+**The default drag is still the rate** (below). Raw results and the tools are in the M3 scratch folder (`hairM3`, durable
+copy `hair_tools\hairM3`): `q_g1_jobs.txt` to `q_g6_jobs.txt` (the runs), `m0_table.py` and `m3_balance.py` (the tables),
+`air_locate.py` (where a field's disturbance is), `results\` (tables, cost and the final runs' results), `cost_m3.sh`.
+
+### What changed and why this form
+
+- **The orientation tensor** (`HairGridSplatCS` in `hairGrid.hlsl`, channels `HAIR_GRID_ORIENTATION` 5 to 10). An instance
+  with a field and the porous coupling splats `sum V t t^T` beside its mass, in the same fibre volume units and with the same
+  trilinear weights (six more atomics a corner; other instances do not). `t` is a guide point's direction from the point
+  before it (point 0's toward point 1), as the simulate pass takes it. **A guide is not its fibres**, though. Resampled guides
+  are smoothed centre lines (S5): a curl's guide follows the curl's axis, while its fibres wind round it. Each guide row
+  therefore carries its fibres' alignment `a`, the mean `cos^2` between the drawn strands bound to it and their interpolated
+  guide direction at the same curve parameter (`GuideFibreAlignments` in `GroomBuilder.h`, weighted like
+  `GuideFibreLengths`). It splats `a t t^T + (1 - a) / 2 (I - t t^T)` (`HairAirFibreTensor`): fibres spread evenly round
+  `t`. On the GPU the value rides in `Hair.GuideRodRest`'s `mass`, which no shader read (the mass factor is already in
+  `Hair.GuideRestPoints`' w). It is uploaded at load and needs no schema change. Comparing against each strand's own guide
+  tangent instead of the interpolated one counted the spread between guides twice.
+- **The correlation.** Stylianopoulos et al. (2008, *Permeability calculations in three-dimensional isotropic and oriented
+  fiber networks*, Phys. Fluids 20, 123601; checked against its text) compute the network's drag tensor as
+  `D = (1/V) sum R^T C R`, the sum over fibres of each fibre's principal drag coefficients turned to its direction. With the
+  periodic square array's coefficients per length (Drummond and Tahir 1984; Sangani and Acrivos 1982):
+  - along a fibre, `F / (mu U) = 4 pi / (-ln phi - 1.476 + 2 phi - 0.5 phi^2)`;
+  - across it, `8 pi / (-ln phi - 1.476 + 2 phi - 1.774 phi^2 + 4.078 phi^3)`.
+
+  This predicts their directly computed permeability of isotropic and oriented networks from 0.3 to 15%. An isolated fibre's
+  drag, M0's, overpredicts permeability 2 to 8 times. A fibre of direction `t` has the tensor
+  `C_perp (I - t t^T) + C_par t t^T`, so the volume sum is **exactly the writeup's `k_perp (I - Q) + k_par Q`**. These are
+  Stokes-flow (Darcy) values. The fibre's linear drag is the larger of them and M0's linear part at the Reynolds number
+  (`HairDragRateAcrossIn`, `HairDragRateAlongIn` in `HairDragShared.h`). Neighbours screen a fibre's disturbance within
+  their spacing, an isolated fibre's at the Oseen length, and the shorter one sets the log term. White's form drag
+  (Forchheimer's quadratic term) is added across as in M0, and nothing along. At `phi -> 0` this is M0's law exactly
+  (checked). The ratio along over across is 1/2 in the dilute limit, M0's slender-body ratio. At 0.3 m/s the default fibre's
+  rates across are 18.6 /s isolated, 20.1 at 0.5%, 30.0 at 2% and 70.4 at 10%. `phi` comes from the grid's fibre volume (a
+  unit is `1 / gridMassScale` metres of fibre of diameter `(rho_f d / mu) nu`), clamped to 0.3, where the expansions stop
+  holding.
+- **The tensor solve on the MAC grid** (`HairAirExchangeCS`, `HairAirExchangeTensor` in `HairAirShared.h`). The tensor lives at
+  cell centres and the velocity on faces, so each face does the work. A face's hair is its two cells' aggregate, as in M2:
+  their summed mass and momentum, and now their summed `V t t^T` over their summed `V` (`HairAirOrientation`: over the
+  trace, so `tr Q = 1` whatever the rounding) and their mean `phi`. The face's air is the full relative velocity `w`
+  interpolated there (its own component and the other two). With `A = dt D` per unit hair mass and `r = m_h / m_f`, the
+  implicit step `J = m_h A (w - J (1/m_f + 1/m_h))` solves to `J / m_f = S w`, where
+  `S = r A (I + (1 + r) A)^-1` and the hair's share is `H = S / r`. The face keeps the row of `S` for its own component.
+  `A` and the inverse are functions of one tensor and commute, so `S` is symmetric (a 3x3 adjugate inverse, no
+  eigendecomposition). Along each of `Q`'s principal directions it is M2's scalar exchange with that direction's rate.
+  Every face reads the air and hair from before the exchange, so the faces together take the same implicit step a 3x3 solve
+  at the cell centres would. The step stays momentum-conserving (`m_f S w = m_h H w`, to 1e-5 on the CPU) and stable for any
+  rate.
+- **Rates at the relative velocity the hair will see** (`HAIR_AIR_EXCHANGE_PASSES`, 3). M2 took the rate at the relative speed
+  before the exchange. Inside a dense cell the air slows 2 to 5 times in one step, and form drag goes with the speed. The
+  exchange therefore took a rate up to 5 times the one the hair's own drag then used toward the slowed air: in the wind cases
+  the hair took 0.55 to 0.69 of what the air lost. Now the rates are taken at the air after the step against the hair as it
+  was, which is what the guides read. This is backward Euler in the drag law too, found by three fixed-point passes (within
+  3% of converged on the CPU, `tools\fixpoint.py`). The balance in wind rises to 0.73 to 1.28 (below).
+- **The guides' drag** (`HairDragRelaxedStepIn` in `hairDrag.hlsli`). A guide point that reads the field takes the fibre array's
+  drag at the fraction about it. `phi` is gathered once a frame, trilinear, times the field's fade weight, so it fades in and
+  out with the field. It is kept in a ninth scratch row, `HAIR_ROD_SCRATCH_POROUS`, with the direction of the free relative
+  flow for the measure. The along and across split is the point's own tangent, as in M0. The cell's `D` is the volume mean
+  of these per-fibre tensors (`HairAirDragTensor`; checked on the CPU), so the hair side is the same tensor. The drag in the
+  solve's mass takes the new rate.
+- **A sponge on inflow** (`HairAirSpongeFactor`, `hair.medium air_sponge` 20 /s). This is M2's floating guides and rest
+  speeds (traced below). With `phi = 0` on every side, a flow through the grid, in at one side and out at another, is
+  divergence-free and needs no pressure. No pressure can stop it, since both of its ends are at 0, and semi-Lagrangian
+  advection carries it along itself without loss. It never stops. In the three solved layers next to the far field,
+  wherever the whole air flows into the grid, the disturbance now decays at `air_sponge ((4 - layer) / 3)^2`: air arriving
+  from far away is the free air. Air flowing out, a wake leaving, is left alone. A sponge on every boundary face also killed
+  the through-flow, but it imposed the free air where the wake leaves and raised the wake's speed from M2's 0.04 / 0.12 to
+  0.07 / 0.16 of the free air (`wstraight` steady and gust). The inflow sponge gives 0.042 / 0.130.
+- **Measured, not built:** an eddy viscosity (Smagorinsky, `C` 0.17, with `|omega|` for the strain rate) did not stop the
+  through-flow (0.023 against 0.03 J left; the column's shear of about 7 /s gives `nu_t` 2e-4, a 46 s decay). It was
+  removed. Vorticity confinement off changed nothing either (0.032 J).
+- **Data.** `HairSimFrameGPU` keeps 208 bytes (`airPad2` became `airSponge`); `HAIR_SIM_AIR_POROUS` (airFlags bit 1);
+  `Hair.SimScratch` 8 to 9 float4 a row (`HAIR_ROD_SCRATCH_STRIDE`, `kSimScratchStride`; the pool 32 to 36 MB); metric
+  `HAIR_SIM_METRIC_AIR_TAKEN_STEPS` (141, `HAIR_SIM_METRIC_COUNT` 142). `hair.medium {air_porous, air_sponge}`; with both
+  off (`air_porous: false, air_sponge: 0`) M2's field is reproduced to the digit (`wstraight` `wind_steady` 45.2 mm,
+  settle 1.03 s, strain 0.15%, as M2's run).
+
+### LOD invariance of Q (CPU, `HairGridTests.cpp` `TestOrientationInvariance`)
+
+An 8,000-strand groom of each style built with 4,096 and 1,024 guides, `Q`'s sums splatted from the guides and, as the
+reference, from the drawn strands themselves (each segment at its middle). Cells: the sum over cells of the Frobenius
+difference of the `V t t^T` sums over the total volume. `tr(Q^2)` volume-weighted: 1 aligned, 1/3 isotropic.
+
+| groom, cells | `tr(Q^2)`: strands / guides / guides with alignment | against the strands: guides / with alignment | 4,096 against 1,024 guides (with alignment) |
+|---|---|---|---|
+| straight, 6 cm | 0.82 / 0.80 / 0.77 | 11.4% / 10.6% | 1.6% |
+| wavy, 6 cm | 0.59 / 0.72 / 0.49 | 16.0% / 14.6% | 2.4% |
+| curly, 6 cm | 0.39 / 0.60 / 0.36 | 28.5% / 11.3% | 2.7% |
+| straight / wavy / curly, 2 cm | 0.94 / 0.66 / 0.44 strands; with alignment 0.86 / 0.54 / 0.39 | 22.0 / 24.4 / 33.1% guides; 21.4 / 21.5 / 15.4% with | 8.9 / 9.5 / 6.5% |
+
+`Q` is LOD-invariant as the mass is: within 3% between guide counts at the field's cells, because it is weighted by the same
+fibre volume. **Against the fibres, the guides alone make curls look aligned** (0.60 against 0.39). With the alignment, curly
+hair's `Q` is within 11% of its strands', about as close as the mass itself is (S5: 19 to 22% at 2 cm). Wavy hair is
+over-corrected (0.49 against 0.59): its fibres spread in a plane, not evenly round the guide. The test checks that the
+alignment always brings the guides closer to the strands, and at 6 cm within 5% between guide counts and within 16% of the
+strands. On the GPU every guide splats, simulated or evaluated, so the simulation level does not change `Q` either.
+
+### CPU tests (`HairDragTests.cpp`, `HAIR_DRAG_ONLY=1`, `HAIR_DRAG_VERBOSE=1` prints the numbers)
+
+- Array factors against the expansions in doubles (1e-4). Along over across: 0.500 at 0.1%, 0.492 at 30%.
+- With `phi` 0, the rates are M0's bit for bit. With fibres about, they are never below M0's.
+- The tensor exchange, for alignments 1, 0.7 and 1/3, rates 1e-3 to 30, mass ratios 0.01 to 100:
+  - along the fibres and across them, it is the scalar exchange with that direction's rate (1e-4);
+  - the air's loss is `r` times the hair's gain, component by component, for any relative velocity (1e-5);
+  - the relative velocity left satisfies backward Euler.
+- The cell's tensor is the volume mean of its fibres' (1e-5).
+- **Streaming straight hair** (all fibres along the flow; the cell's hair over its air `phi rho_h / rho_f`; one 1/60 s step).
+  The air keeps 1.2 to 1.9 times as much of its relative velocity flowing along the fibres as across them:
+
+| `phi` | 1 m/s along / across / M2 | 6 m/s | 12 m/s |
+|---|---|---|---|
+| 0.1% | 0.85 / 0.75 / 0.73 | 0.79 / 0.64 / 0.61 | 0.76 / 0.60 / 0.57 |
+| 0.5% | 0.56 / 0.42 / 0.35 | 0.46 / 0.30 / 0.24 | 0.42 / 0.27 / 0.21 |
+| 2% | 0.20 / 0.13 / 0.12 | 0.20 / 0.12 / 0.07 | 0.18 / 0.11 / 0.06 |
+
+### On the GPU: M2's table again (one run a configuration)
+
+`hair_stress.cs`, capsules, the rod's defaults, settle limit 8 s, `HAIR_STRESS_MEDIUM {"preset": "air", "airflow": true}`
+(M3's defaults: porous coupling and sponge on). The rate, M1 and M2 columns are their steps' runs; their arithmetic did not
+change. Cells: deviation peak mm / settle by the fastest point s / rest window's fastest point mm/s / strain max % /
+stretched guides at most / end states moved, floating, penetrating / style loss mm. No case lingered.
+
+| groom | case | rate (M0) | shielded (M1) | field (M2) | **porous (M3)** |
+|---|---|---|---|---|---|
+| wstraight | wind_steady | 43.2 / 1.23 / 0.0 / 0.12 / 0 / 0,0,0 / 0.02 | 41.1 / 1.95 / 1.6 / 0.03 / 0 / 0,0,0 / 0.03 | 45.2 / 1.03 / 0.0 / 0.15 / 0 / 0,0,0 / 0.04 | 55.2 / 1.07 / 0.0 / 0.15 / 0 / 0,0,0 / 0.11 |
+| wstraight | wind_gust | 78.5 / 1.40 / 0.0 / 0.20 / 0 / 0,0,0 / 0.02 | 78.7 / 1.98 / 2.0 / 0.08 / 0 / 0,0,0 / 0.02 | 70.6 / 1.05 / 3.3 / 0.23 / 0 / 0,0,0 / 0.04 | 84.9 / 1.07 / 1.1 / 0.23 / 0 / 0,0,0 / 0.11 |
+| wstraight | turn | 52.9 / 1.40 / 0.0 / 0.16 / 0 / 0,0,0 / 0.02 | 68.6 / 2.03 / 2.3 / 0.18 / 0 / 0,0,0 / 0.03 | 56.4 / 1.03 / 0.1 / 0.10 / 0 / 0,0,0 / 0.03 | 57.1 / 1.07 / 0.0 / 0.10 / 0 / 0,0,0 / 0.09 |
+| wstraight | stop | 39.3 / 1.33 / 0.0 / 0.26 / 0 / 0,0,0 / 0.02 | 43.4 / 1.92 / 1.9 / 0.29 / 0 / 0,0,0 / 0.03 | 50.1 / 0.95 / 0.4 / 0.27 / 0 / 0,0,0 / 0.04 | 50.8 / 0.98 / 0.6 / 0.25 / 0 / 0,0,0 / 0.10 |
+| wstraight | gust_short | 55.6 / 1.10 / 0.0 / 0.12 / 0 / 0,0,0 / 0.02 | 55.9 / 1.97 / 1.7 / 0.06 / 0 / 0,0,0 / 0.03 | 59.5 / 1.07 / 0.0 / 0.13 / 0 / 0,0,0 / 0.03 | 71.8 / 1.08 / 0.0 / 0.14 / 0 / 0,0,0 / 0.11 |
+| wcurly | wind_steady | 31.6 / 0.88 / 0.0 / 0.01 / 0 / 0,0,0 / 0.05 | 18.6 / 0.92 / 0.0 / 0.01 / 0 / 0,0,0 / 0.09 | 26.1 / 1.02 / 0.2 / 0.01 / 0 / 0,0,0 / 0.14 | 34.3 / 1.00 / 0.4 / 0.02 / 0 / 0,0,0 / 0.37 |
+| wcurly | wind_gust | 53.4 / 0.98 / 0.0 / 0.02 / 0 / 0,0,0 / 0.05 | 36.9 / 1.08 / 0.0 / **101.9** / 41 / 0,0,0 / 0.09 | 49.5 / 0.97 / 0.2 / 1.26 / 0 / 0,0,0 / 0.12 | 57.9 / 0.95 / 0.4 / **21.9** / 6 / 0,0,0 / 0.34 |
+| wcurly | turn | 59.1 / 1.05 / 0.0 / 0.25 / 0 / 0,0,0 / 0.05 | 73.5 / 1.40 / 0.0 / 0.72 / 0 / 0,0,0 / 0.09 | 64.6 / 0.97 / 0.1 / 0.02 / 0 / 0,0,0 / 0.11 | 65.7 / 0.87 / 0.1 / 0.02 / 0 / 0,0,0 / 0.34 |
+| wcurly | stop | 32.5 / 0.98 / 0.0 / 0.07 / 0 / 0,0,0 / 0.05 | 41.9 / 1.20 / 0.0 / 0.09 / 0 / 0,0,0 / 0.09 | 41.9 / 0.82 / 0.3 / 0.07 / 0 / 0,0,0 / 0.11 | 41.4 / 0.83 / 0.6 / 0.17 / 0 / 0,0,0 / 0.32 |
+| wcurly | gust_short | 40.4 / 0.87 / 0.0 / 0.01 / 0 / 0,0,0 / 0.05 | 25.9 / 0.93 / 0.0 / 0.01 / 0 / 0,0,0 / 0.09 | 29.8 / 0.92 / 0.2 / 0.02 / 0 / 0,0,0 / 0.13 | 40.4 / 0.87 / 0.5 / 0.04 / 0 / 0,0,0 / 0.37 |
+
+The stress suite's default cases (rate: M1's regression run; `results\table_m3suite.md` has every cell):
+
+| groom | case | rate | shielded (M1) | field (M2) | **porous (M3)** |
+|---|---|---|---|---|---|
+| straight | shake_mid / shake_hard | 46.1 / 1.58; 98.0 / 1.82 | 44.6 / 1.98; 96.1 / 1.73 (rest 4.6 mm/s) | 42.5 / 0.67; 96.3 / 0.73 | 40.7 / 0.65; 91.4 / 0.70 |
+| straight | drop / turn | 22.3 / 1.60; 84.6 / 1.93 | 48.6 / 1.68; 75.6 / 2.02 | 34.2 / 0.50; 79.6 / 0.73 | 51.6 / 0.48; 72.9 / 0.72 |
+| straight | wind_steady / wind_gust | 39.8 / 1.37; 69.4 / 1.67 (0.08%) | 64.8 / 1.92; 93.0 / 1.92 (1.39%) | 88.0 / 0.87; 115.0 / 0.80 | 93.8 / 0.87; 117.1 / 0.88 (rest 3.3 mm/s) |
+| wavy | shake_mid / shake_hard | 37.2 / 1.40; 82.6 / 1.62 | 40.5 / 1.83; 97.0 / 1.70 | 44.8 / 0.65; 94.7 / 0.70 | 43.4 / 0.53; 94.4 / 0.57 |
+| wavy | drop / turn | 52.3 / 1.50; 75.3 / 1.77 | 54.4 / 1.57; 55.3 / 1.85 | 40.9 / 0.52 (1 floating); 79.2 / 0.68 (rest 4.6) | 60.1 / 0.52; 78.8 / 0.72 |
+| wavy | wind_steady / wind_gust | 38.9 / 1.35; 68.8 / 1.53 (0.07%) | 63.5 / 1.75; 92.6 / 1.75 (0.80%) | 85.8 / 0.97; 113.0 / 0.88 (rest 5.3, 1 floating) | 94.1 / 0.87; 117.6 / 0.95 (0.12%, rest 2.5) |
+| curly | shake_mid / shake_hard | 33.3 / 0.63; 80.0 / 0.77 | 23.8 / 0.67; 74.1 / 0.73 | 36.5 / 0.45; 85.8 / 0.50 | 40.3 / 0.35; 89.0 / 0.48 |
+| curly | drop / turn | 24.5 / 0.57; 40.4 / 0.72 | 24.6 / 0.58; 74.2 / 0.73 | 26.0 / 0.67; 62.8 / 0.53 | 39.1 / 0.62; 83.4 / 0.55 |
+| curly | wind_steady / wind_gust | 27.7 / 0.57; 55.4 / 0.60 (**0.32%**) | 50.2 / 0.70; 92.1 / 0.95 (**59.8%**, 821 guides) | 70.3 / 1.07; 96.6 / 1.18 (**4.30%**, 1 guide) | 82.1 / 1.00; 107.6 / 1.20 (**4.84%**, 2 guides) |
+
+(deviation peak mm / settle s; strain in brackets where it is over 0.05%; the rest windows are under 1 mm/s unless given.)
+
+- **M2's floating end states and rest windows are gone**: no case of either table ends with a guide floating or penetrating.
+  The rest windows are 0.0 to 0.8 mm/s except the straight and wavy gusts (3.3 and 2.5 mm/s; M2's wavy gust 5.3, wavy
+  turn 4.6, now 0.1). Settling stays the fastest measured: 0.35 to 1.20 s on the suite against the rate's 0.57 to 1.93.
+- **Strain in the strongest gust is not fixed** (traced below): curly 4.84% on 2 guides, `wcurly` 21.9% on up to 6.
+- **Motion:** in wind the hair moves 2 to 31% further than with M2's field: more air reaches it (the exchange no longer
+  overstates the rate). Against the rate, the Yuksel grooms blow 8 to 28% further and the suite's procedural grooms 70 to
+  200% further (straight in the steady wind 94 against 40 mm). The drops
+  deviate more (straight 52 against M2's 34 mm): the array drag couples the hair more tightly to the air it entrained in the
+  fall. The style loss doubles to 0.1 to 0.4 mm; nothing moves a guide over 5 mm.
+
+**Straight hair streaming in wind.** The share of the free relative air that reaches the guide points (`air.transmittance_mean`
+with the field) is the measure. In the suite's steady wind it rises from M2's 0.29 to 0.36 on straight hair (+23%), 0.29 to
+0.35 on wavy (+21%) and 0.28 to 0.33 on curly (+21%). In the gust it rises 0.27 to 0.37 (+35%) on straight against 0.24 to
+0.30 (+25%) on curly. On the Yuksel grooms: `wstraight` 0.179 to 0.189 in the steady wind, `wcurly` 0.150 to 0.176. Hair that
+lies along the flow lets more of it through, and aligned hair more than curled.
+
+### The momentum balance
+
+What the hair takes over what the field's exchange takes from the air, along the free relative flow (`m3_balance.py`). M1
+and M2's `air_taken` is a snapshot at the frame's start: each point's mass times the across rate on its whole relative
+velocity at its last velocity. It is not what the substeps' drag did, and it overstates the take 1.2 to 3.4 times where the
+point's velocity changes over the frame. M3 adds `air_taken_steps`, the drag's actual change of each point's velocity over
+the substeps (the move less the old one and gravity's part) times its mass, along its free relative flow, over the frame's
+seconds.
+
+| | M2 (snapshot) | M3, snapshot | **M3, over the substeps** |
+|---|---|---|---|
+| `wstraight` steady / gust | 0.73 / 0.79 | 1.26 / 1.71 | **0.88 / 0.81** |
+| `wcurly` steady / gust | 0.66 / 0.78 | 1.29 / 1.89 | **0.74 / 0.73** |
+| suite winds (straight, wavy, curly) | 1.20 to 1.49 | 2.1 to 3.4 | **0.96 to 1.28** |
+| still-air turns, `wstraight` / `wcurly` | 1.31 / 1.38 | 1.56 / 1.82 | **1.43 / 1.59** |
+| suite shakes, drops, turns | (not measured) | 1.5 to 2.7 | **1.20 to 1.51** |
+| stops, `wstraight` / `wcurly` | 1.30 / 0.94 | 1.58 / 1.17 | **0.29 / 0.71** |
+
+- **In wind** the hair takes 0.73 to 1.28 of what the air loses. Taking the rates at the speed before the exchange, as M2
+  did, left it at 0.55 to 0.69 on the Yuksel grooms (`m3a`, the same build otherwise). The same tensor on both sides closes
+  the part of the gap the drag law made.
+- **What is left is the coupling's other assumption.** The exchange solves the two-body step: the hair yields to the air, by
+  `H w`. Hair driven by its root (a turn, a shake) or held by its own stiffness (in steady wind) does not yield, so it takes
+  `k (u' - v)` rather than `k (u' - v')` (1.2 to 1.6 in motion). In stops the hair decelerates with the head while the air
+  goes on, and the measure's direction, set at each frame's start, sees little of that (0.29 to 0.71). Closing it fully needs
+  the hair's actual impulse fed back to the air (M2's per-point proposal, for M4).
+
+### The M2 failures, traced
+
+- **The floating end states and the rest windows** (wavy `drop` and `wind_gust`; wavy `turn` and `wind_gust`). The scenario now
+  lists the moved guides (`end_states.moved_guides`: rank, kind, worst point, shift, height over the root, gap). Both
+  floating states were guide 4057: 9 points on the crown, standing 12 cm up, its tip pushed 5 to 8.6 mm down. Sleep was the
+  first suspect: overdamped creep falling under `sleep_speed` while still displaced. With sleep off (`m2sl`) it floated
+  just the same, so sleep is not the cause. The field after the gust was: 3.6 s later it still held 0.03 J, with 17,000 of
+  27,000 cells over 0.1 m/s, nearly all without hair. Its fastest part was a vertical column at 0.79 m/s, with 0.13 m^3/s
+  entering the grid's top side and leaving its bottom. At the crown it blew down at 0.20 to 0.24 m/s (`air_locate.py` on
+  `HAIR_STRESS_AIR_DUMP`'s new `rest` dump). That is the through-flow the sponge now removes: 0.0007 J left, the fastest
+  disturbance 0.155 m/s and none at the hair, no guide moved over 5 mm. It also explains M2's `wstraight` turn eddy that
+  "did not fall to a tenth in 8 s": it now does in 0.92 s.
+- **Curly strain in the 12 m/s +-60% gust.** The suite's curly is at 4.84% on 2 guides (M2 4.30% on 1); `wcurly` at 21.9% on
+  6 (M2 1.26%). A strain trace (`HAIR_STRESS_TRACE_STRAIN 0.02`) of the suite's curly with M2's field showed the same event
+  at 33% on 32 guides in one frame. That run's case list was shorter, so the gust's phase at its onset differed (the
+  scenario's clock). The strain comes in the gust's first frames, or (`wcurly`) frames 11 to 20, on guides at 1 to 3 m/s.
+  It falls back within 3 frames, and the traced guide's stretch passes ended every substep at 0%. The cause is load: the
+  outer curls in sparse cells, where the exchange barely slows the air (`r` small), take the gust's peak of up to 19 m/s,
+  hundreds of g on a fibre. The rod's stretch passes cannot hold that for a frame (M1's open item). The rate never loads a
+  fibre so. Anisotropy does not change it. The implicit rates make it worse on `wcurly` (4.7% with the rates taken before the
+  exchange), because more air reaches the outer curls. **Not fixed.**
+
+### Tiers (`hair_tiers.cs`, `HAIR_TIERS_MEDIUM {"preset": "air", "airflow": true}`, `tiers_m3on/off.csv`)
+
+With tiers and sleep on, against both off (`s9_tiers.py`):
+
+- **Sleep:** settled near the camera, the field quiet and all 445 simulated guides asleep, the largest vertex move 0.0019 mm a
+  frame, as in M2.
+- **Waking:** the first moves when the head starts to sway are 5.95 and 3.55 mm (M2 5.9 and 3.6): no pop.
+- **Tier changes, swaying:** the largest move in the three frames of each change against the most in the frames either side.
+  Near to mid 2.3 against 9.5 mm, far to mid 2.5 against 5.6, mid to near 8.7 against 17.5. Mid to far is 28.8 against 21.1
+  mm (the run without tiers: 21.1 in the same frames; M2's run 5.3 against 19.6). No M3 code runs at mid to far: the field is
+  the near tier's and had faded out 200 frames before. That change is S9's far-tier hand-over at a different phase of the
+  sway; it was not rerun. Still, the dolly's changes move 0.002 to 0.017 mm.
+
+### Cost (solo profile, `cost_m3.sh`: `stress_cost.py` and `s9_crowd.py`, every guide simulated, 1/60 s)
+
+`Hair::Grid` (the splat and the air passes) and `Hair::Simulate`, ms, M2's field (`air_porous` false, `air_sponge` 0) against M3's,
+one session (`results\cost_default_m3_m2.json`, `_m3.json`):
+
+| groom | rest | shaking | in the gust |
+|---|---|---|---|
+| wstraight `Hair::Grid`, M2 / M3 | 0.824 / 0.954 | 0.381 / 0.441 | 0.802 / 0.930 |
+| wstraight `Hair::Simulate` | 0.172 / 0.175 | 1.301 / 1.250 | 1.450 / 1.481 |
+| wcurly `Hair::Grid` | 0.313 / 0.513 | 0.447 / 0.564 | 0.898 / 1.118 |
+| wcurly `Hair::Simulate` | 0.539 / 0.543 | 2.727 / 2.587 | 2.937 / 2.994 |
+
+- M3 adds 0.06 to 0.22 ms to `Hair::Grid` a near character: the orientation splat (six more atomics a corner) and the
+  exchange's three passes of a 3x3 solve a face. The sponge is a few cells' test. `Hair::Simulate` is unchanged within the
+  noise (the `phi` gather and the ninth scratch row).
+- **The crowd** (`s9_crowd.py`, 100 grooms, 26 simulated: 2 near with fields, 1 mid, 23 far; swaying, still air): hair passes
+  4.611 ms (M2) against 4.616 (M3), `Hair::Grid` 0.976 / 0.971, `Hair::Simulate` 0.848 / 0.857: no measurable difference.
+- Memory: `Hair.SimScratch` 32 to 36 MB; pooled 722 to 726 MB (`s9_crowd`).
+
+### Controls
+
+| `hair.medium` field | Default | Meaning |
+|---|---|---|
+| `air_porous` | true | With the local air field: the orientation tensor's splat, the resistance tensor in the exchange (rates at the relative velocity after it), and the fibre array's drag on the guides that read the field. Off: M2's isotropic exchange, rates before it, M0's drag. |
+| `air_sponge` | 20 | 1/s: the sponge's rate at the outermost solved layer, where air flows into the grid (0: none, as M2). |
+
+`hair.sim` metric per instance: `air_taken_steps_newtons`. `hair_stress.cs` reports it per case (`air.taken_steps_newtons_mean`,
+`air.lost_field_newtons_mean`; frames column `air_taken_steps`), lists the moved guides in `end_states.moved_guides`, and
+dumps the field at the rest window's end as well (`HAIR_STRESS_AIR_DUMP`).
+
+### Proposed default
+
+**The rate stays the default; the porous field is `hair.medium {preset: "air", airflow: true}`.** M3 removes M2's floating end
+states and most of its rest-window motion, and keeps the fastest settling measured. It brings the momentum balance in wind to
+0.73 to 1.28 and is consistent with a published permeability correlation. It still fails "no worse than the rate on the suite"
+in two places:
+- **strain in the 12 m/s +-60% gust on curls**: 4.84% (suite curly, 2 guides) and 21.9% (`wcurly`, 6 guides), against the
+  rate's 0.32% and 0.02%;
+- **rest windows of 2.5 to 3.3 mm/s** after the suite's straight and wavy gusts, against the rate's 0.0. This is under the
+  50 mm/s lingering mark, but it is not zero.
+
+It also blows hair further than the rate: 8 to 28% on the Yuksel grooms, 70 to 200% on the suite's procedural grooms (2 to 31%
+further than M2's field). That look is for the user to judge. Making it the default needs the strong-load stretch work on exposed curls first.
+
+### Scenarios and checks
+
+- `HairCoreTests` (ctest `HairCore`): passes (163.9 s), with the array drag, tensor exchange, streaming and `Q` invariance tests.
+- `hair_stress.cs` runs above: every check passes (`q_g*.out`), no error lines.
+- `hair_tiers.cs` with the field: passes on and off (3 checks each), no error lines.
+- The default arithmetic is unchanged: the rate model never runs the exchange or splats `Q`; the scratch stride is layout; the
+  alignment rides in a field no shader read. Checked: `wstraight` `wind_steady` with the defaults gives a deviation peak of 43.245036 mm and strain 0.1156% (M0 43.245107, M1 43.245047; 0.1159%): the recompiled shader's rounding, as M1 found. The full
+  regression was not rerun (the step's rule: only when default arithmetic changes).
+- Not done: the debug-layer drive; the mesh bust with the field; water with the field.
+
+### What is still open, for M4
+
+- **Strong loads on exposed curls** (above): the stretch passes under hundreds of g, or a gust front that does not arrive as a
+  step. This is what stops physical air from being the default.
+- **Momentum balance per point:** feed the hair's actual drag impulse back to the air (`air_taken_steps` already measures
+  it per guide) to close the 1.2 to 1.6 in driven motion and the stops.
+- **Wavy `Q`**: the alignment assumes fibres spread evenly round the guide. A planar wave is over-corrected (`tr(Q^2)` 0.49
+  against its strands' 0.59). A second moment in the wave's plane would cost one more value a row.
+- **M1's march** (the mid tier) still takes the fibres as across the flow, with no orientation and no array drag. The cell's
+  `Q` is splatted only for field instances.
+- The sponge's rate (20 /s, three layers) was chosen, not swept. Fields of 64 cells have the same three layers, so their
+  sponge is thinner relative to the grid.
+- From M2: multigrid for 64-cell fields, a CPU skip of a sleeping field's dispatches, and a skinned mesh's own deformation in
+  the bodies' velocity.
 
 ## Units and axes
 
