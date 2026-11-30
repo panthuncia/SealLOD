@@ -33,6 +33,9 @@
 #include <BasicRenderer/Diagnostics/SettingsCommands.h>
 #include <Hair/HairCommands.h>
 #include <Hair/HairExtension.h>
+#include <ProceduralWind/ProceduralWindExtension.h>
+
+#include <cstdio>
 
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include <BasicRenderer/Renderer.h>
@@ -1928,6 +1931,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     pipelineRecipe.AddExtension("Hair", [hairRuntime] {
         return std::make_unique<br::hair::HairExtension>(hairRuntime);
     }, br::render::kVisibilityEpoch);
+    // Opt-in (stage 4 M0 of the hair plugin): BR_DEMO_PROCEDURAL_WIND="strength,gust[,x,y]" adds the ProceduralWind plugin
+    // with that wind state (Skyrim-space direction; with no world cache its field is that direction everywhere), so that a
+    // scenario can check that hair reads the wind foliage does (docs/hair.md, "Physical drag and media (M0)").
+    if (const char* wind = std::getenv("BR_DEMO_PROCEDURAL_WIND")) {
+        float strength = 0.35f, gust = 0.2f, x = 1.0f, y = 0.0f;
+        std::sscanf(wind, "%f,%f,%f,%f", &strength, &gust, &x, &y);
+        const auto windRuntime = br::wind::GetProceduralWindRuntime();
+        windRuntime->SetWindState({ x, y, 0.0f }, strength, gust);
+        pipelineRecipe.AddExtension("ProceduralWind", [windRuntime] {
+            return std::make_unique<br::wind::ProceduralWindExtension>(windRuntime);
+        }, br::render::kVisibilityEpoch);
+        spdlog::info("Demo: ProceduralWind added (strength {}, gust {}, direction {} {}).", strength, gust, x, y);
+    }
     renderer.Initialize(hwnd, x_res, y_res, std::move(pipelineRecipe));
     hairRuntime->Initialize(renderer);
     spdlog::info("Renderer initialized.");

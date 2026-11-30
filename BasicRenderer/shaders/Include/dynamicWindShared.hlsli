@@ -89,4 +89,22 @@ float3 DynamicWindSampleLevel0(float2 positionSkyrimXY, DynamicWindFrameGPU fram
 	return lerp(a.xyz, b.xyz, frame.fieldInterpolation);
 }
 
+// The same exposure/direction vector at a renderer-space position (+Y up), in renderer space. The field stays in native
+// Skyrim space (X, Y, Z-up); renderer space is (X, Z, -Y).
+float3 DynamicWindSampleRenderer(float3 positionWS, DynamicWindFrameGPU frame)
+{
+	const float3 windSkyrim = DynamicWindSampleLevel0(float2(positionWS.x, -positionWS.z), frame);
+	return float3(windSkyrim.x, windSkyrim.z, -windSkyrim.y);
+}
+
+// The gust factor every consumer multiplies its forcing by, so that foliage and other consumers (strand hair) gust alike:
+// two incommensurate sines on the wind's clock (frame.currentTime), offset by a per-consumer phase (DynamicWindPhase).
+float DynamicWindGust(float time, float gustStrength, float phase)
+{
+	const float gustNoise =
+		0.70f * sin(time * 0.71f + phase) +
+		0.30f * sin(time * 1.93f + phase * 1.37f);
+	return max(0.0f, 1.0f + gustStrength * gustNoise);
+}
+
 #endif

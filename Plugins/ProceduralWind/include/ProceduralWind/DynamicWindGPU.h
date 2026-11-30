@@ -1,5 +1,7 @@
 #pragma once
 
+#include <BasicRenderer/Extensions/DynamicWindField.h>
+
 #include <cstdint>
 
 namespace br::wind {
@@ -34,11 +36,9 @@ struct DynamicWindFrameGPU {
 
 static_assert(sizeof(DynamicWindFrameGPU) == 80u);
 
-inline constexpr const char* DynamicWindFieldSlice0ResourceName =
-    "Builtin::DynamicWind::FieldSlice0";
-inline constexpr const char* DynamicWindFieldSlice1ResourceName =
-    "Builtin::DynamicWind::FieldSlice1";
-inline constexpr const char* DynamicWindFrameStateResourceName =
-    "Builtin::DynamicWind::FrameState";
+// The names are the renderer's (Extensions/DynamicWindField.h), so that consumers find the field without this plugin.
+inline constexpr const char* DynamicWindFieldSlice0ResourceName = br::extensions::DynamicWindFieldSlice0ResourceName;
+inline constexpr const char* DynamicWindFieldSlice1ResourceName = br::extensions::DynamicWindFieldSlice1ResourceName;
+inline constexpr const char* DynamicWindFrameStateResourceName = br::extensions::DynamicWindFrameStateResourceName;
 
 } // namespace br::wind

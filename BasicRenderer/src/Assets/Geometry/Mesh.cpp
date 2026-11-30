@@ -530,6 +530,9 @@ std::shared_ptr<Mesh> MeshIngestBuilder::Build(
 			std::move(m_skinningDebugPositions),
 			std::move(m_skinningDebugNormals));
 	}
+	if (mesh && m_collisionProxy) {
+		br::extensions::AttachMeshCollisionProxy(mesh, m_collisionProxy);
+	}
 	return mesh;
 }
 

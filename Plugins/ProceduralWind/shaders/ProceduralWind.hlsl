@@ -968,10 +968,8 @@ void SimulateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
             const float3 dragAxis = WindSafeNormalize(cross(branchAxis, acrossBranch), branchTangent);
 
             const float phase = WindPhase(inst.stableSceneId ^ driver.phaseSeed ^ 0x68bc21ebu);
-            const float gustNoise =
-                0.70f * sin(WT_TIME * 0.71f + phase) +
-                0.30f * sin(WT_TIME * 1.93f + phase * 1.37f);
-            const float gust = max(0.0f, 1.0f + WT_GUST * (1.0f - saturate(driver.gustAttenuation)) * gustNoise);
+            // The consumers' shared gust (dynamicWindShared.hlsli), so that strand hair gusts as foliage does.
+            const float gust = DynamicWindGust(WT_TIME, WT_GUST * (1.0f - saturate(driver.gustAttenuation)), phase);
             const float forcing = driver.influence * WT_STRENGTH * response * gust * inst.windWeight;
             maximumForcing = max(maximumForcing, abs(forcing));
 

@@ -29,6 +29,40 @@ supply device, PSO, and buffer facilities; asset import uses processing and cach
 implementations; diagnostics reads feature state for menus and telemetry. Generic
 state-graph and scheduler code does not depend on feature managers.
 
+## Mesh collision proxies (an extension point)
+
+A mesh keeps no CPU geometry after upload. A plugin that needs a mesh's shape on its own terms (strand hair's mesh
+colliders, `docs/hair.md`, "Mesh collision (S8a)") asks for a **collision proxy** with
+`include/BasicRenderer/Extensions/MeshCollisionProxy.h`, which is off by default and costs nothing for any other mesh:
+
+- `RequestMeshCollisionProxies(sourcePathPart, maxTriangles)`, before the model is loaded: every mesh imported from a
+  source whose path contains `sourcePathPart` (case-insensitive, either slash) keeps one. The request names a source and
+  not a scene entity because the mesh is shared by every entity made from it and exists before any of them.
+- The glTF extractor (`GlTFGeometryExtractor.cpp`) makes the proxy from the source vertices, skin influences and indices
+  with `MakeMeshCollisionProxy` (welded by position, collapsed triangles dropped, `meshopt_simplify` toward the budget,
+  the four strongest influences renormalized) and hands it to the `MeshIngestBuilder` (`SetCollisionProxy`), whose
+  `Build` attaches it to the `Mesh` (`AttachMeshCollisionProxy`). On a CLod cache hit the source geometry is read for the
+  proxy alone and dropped again (`MeshIngestBuilder::ReleaseSourceGeometry`), so the mesh is built exactly as a hit
+  builds it.
+- `FindMeshCollisionProxy(mesh)` gives a plugin the proxy of a mesh it reaches through an entity's
+  `Components::MeshInstances`; `FindMeshCollisionProxies(sourcePathPart)` every live one of a source (for work done
+  before an entity exists, such as fitting a groom to a scalp at load).
+
+A proxy is positions in the mesh's bind pose and mesh space, triangle indices, and joints and weights indexing the skin's
+joints (the bone palette's order). Not covered: a scene loaded from its scene cache alone (`.brscene.json`), which has no
+source geometry, and importers other than glTF. The registry holds weak references to the meshes and is thread-safe.
+
+## The dynamic wind field (a shared interface)
+
+The ProceduralWind plugin publishes its wind in the frame graphs it builds for: a frame state (one `DynamicWindFrameGPU`
+row: the field's slices, origin, cell size and direction bracket, the wind's clock, strength and gust) and the field's two
+direction slices, registered under the names in `include/BasicRenderer/Extensions/DynamicWindField.h`. A consumer that must
+not depend on the plugin (strand hair, `docs/hair.md`, "Physical drag and media (M0)") looks the frame state up by name in
+its graph, allowing failure (`RenderGraph::RequestResourcePtr(name, true)`), declares it and the slices when they are there,
+and reads them through `shaders/include/dynamicWindShared.hlsli`: `DynamicWindSampleLevel0` (Skyrim space) or
+`DynamicWindSampleRenderer` (renderer space) for the exposure vector, and `DynamicWindGust` for the gust every consumer
+shares, so that foliage and other consumers gust alike. Neither side links the other.
+
 ## The frame graph
 
 The renderer owns one `org::GraphHost` (`m_frameHost`, set up in `RendererLifecycle.cpp`).

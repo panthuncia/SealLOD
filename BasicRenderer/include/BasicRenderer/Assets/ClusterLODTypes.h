@@ -28,6 +28,7 @@
 #include <BasicRenderer/Assets/MeshData.h>
 #include "BasicRenderer/Scene/Animation/DynamicWindMetadata.h"
 #include "BasicRenderer/Scene/Animation/SkeletonArtifact.h"
+#include <BasicRenderer/Extensions/MeshCollisionProxy.h>
 
 // Forward declarations for GPU-side types only needed by MeshIngestBuilder::Build()
 class Material;
@@ -967,6 +968,28 @@ public:
 		m_clusterLODBuilderSettings = settings;
 	}
 
+	// Extensions/MeshCollisionProxy.h: the collision proxy an importer made from this builder's source geometry (when a
+	// plugin asked for one), kept for the mesh Build makes. Off by default: null.
+	void SetCollisionProxy(std::shared_ptr<const br::extensions::MeshCollisionProxy> proxy) {
+		m_collisionProxy = std::move(proxy);
+	}
+
+	const std::shared_ptr<const br::extensions::MeshCollisionProxy>& GetCollisionProxy() const {
+		return m_collisionProxy;
+	}
+
+	// Drops the appended source geometry: an importer that read it only for the collision proxy (its cluster LOD data came
+	// from the cache) builds the mesh as a cache hit does, from no source vertices.
+	void ReleaseSourceGeometry() {
+		m_vertices = {};
+		m_skinningVertices = {};
+		m_skinningDebugJoints = {};
+		m_skinningDebugWeights = {};
+		m_skinningDebugPositions = {};
+		m_skinningDebugNormals = {};
+		m_indices = {};
+	}
+
 	const ClusterLODBuilderSettings& GetClusterLODBuilderSettings() const {
 		return m_clusterLODBuilderSettings;
 	}
@@ -985,4 +1008,5 @@ private:
 	std::vector<MeshUvSetData> m_uvSets;
 	std::shared_ptr<const ClusterLODMaterialAppearance> m_materialAppearance;
 	ClusterLODBuilderSettings m_clusterLODBuilderSettings{};
+	std::shared_ptr<const br::extensions::MeshCollisionProxy> m_collisionProxy;
 };

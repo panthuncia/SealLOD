@@ -1381,7 +1381,10 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
         }
     }
     ingest.SetUvSets(std::move(uvSets));
-	if (prebuiltData.has_value()) {
+	// Extensions/MeshCollisionProxy.h: a plugin asked for this source's collision proxy. On a cache hit the source is read
+	// for the proxy alone and dropped again below.
+	const std::uint32_t collisionProxyTriangles = br::extensions::MeshCollisionProxyRequest(doc.sourcePath.generic_string());
+	if (prebuiltData.has_value() && collisionProxyTriangles == 0u) {
 		return MeshPreprocessResult(std::move(ingest), std::move(cacheIdentity), std::move(prebuiltData));
 	}
 
@@ -1593,6 +1596,18 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 
 	ingest.ReserveIndices(allIndices.size());
 	ingest.AppendIndices(allIndices.data(), allIndices.size());
+
+	if (collisionProxyTriangles != 0u) {
+		const auto& vertices = ingest.GetVertices();
+		const auto& skinning = ingest.GetSkinningVertices();
+		ingest.SetCollisionProxy(br::extensions::MakeMeshCollisionProxy(vertices.data(), vertices.size() / vertexSize, vertexSize,
+			skinning.empty() ? nullptr : skinning.data(), skinningVertexSize, allIndices.data(), allIndices.size(), collisionProxyTriangles,
+			doc.sourcePath.generic_string()));
+		if (prebuiltData.has_value()) {
+			ingest.ReleaseSourceGeometry();
+			return MeshPreprocessResult(std::move(ingest), std::move(cacheIdentity), std::move(prebuiltData));
+		}
+	}
 
 	if (!prebuiltData.has_value()) {
 		ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();

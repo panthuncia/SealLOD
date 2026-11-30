@@ -405,6 +405,7 @@ set(SOURCES
     "src/Scene/Ingestion/SceneAssetRequestService.cpp"
     "src/Scene/Ingestion/SceneEntityMaterializationService.cpp"
     "src/Scene/Ingestion/SceneEntityRenderState.cpp"
+    "src/Assets/Geometry/MeshCollisionProxy.cpp"
     "src/Scene/Ingestion/SceneRenderBridge.cpp"
     "src/Scene/Ingestion/SceneRenderableResidencyService.cpp"
     "src/Scene/Ingestion/SceneSourceStateStore.cpp"
@@ -722,6 +723,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_RenderGraphExtensionRegistration.cpp"
     "tests/PublicHeaders/Extensions_RenderDeviceAccess.cpp"
     "tests/PublicHeaders/Extensions_SceneEntityRenderState.cpp"
+    "tests/PublicHeaders/Extensions_MeshCollisionProxy.cpp"
     "tests/PublicHeaders/Extensions_UpscalerReactiveMask.cpp"
     "tests/PublicHeaders/Extensions_PipelineDescs.cpp"
     "tests/PublicHeaders/Extensions_ShaderCompilationTypes.cpp"
@@ -1749,6 +1751,7 @@ target_link_libraries(${BASICRENDERER_DEMO_TARGET}
 PRIVATE
     ${PROJECT_NAME}
     BasicRenderer::HairPlugin
+    BasicRenderer::ProceduralWindPlugin
     ${BASICRENDERER_SPDLOG_TARGET}
     imgui::imgui
     Pix::headers
