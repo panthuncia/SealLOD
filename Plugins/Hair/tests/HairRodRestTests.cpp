@@ -62,6 +62,9 @@ namespace {
     BuiltGroom Build(const ProceduralGroomSettings& g, std::uint32_t level, std::uint32_t guides)
     {
         GroomBuildSettings build;
+        // Guides at their strands' resolution, as these tests were written (the builder's defaults resample them since step S5).
+        build.guideSegmentsPerTurn = 0.0f;
+        build.guideBindShapeWeight = 0.0f;
         build.maxVertexLevel = level;
         build.minVertexLevel = level;
         build.maxGuideCount = guides;
@@ -77,11 +80,10 @@ namespace {
         std::size_t row = 0u;
         for (std::uint32_t rank = 0; rank < groom.GuideCount(); ++rank) {
             const std::uint32_t strandIndex = groom.guideStrandIndices[rank];
-            const HairStrandRecord& record = groom.strands[strandIndex];
-            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-            const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
+            const std::vector<Float3> guideRest = GuideRestPoints(groom, rank); // step S4f: the guide's own rest points
+            const std::uint32_t count = static_cast<std::uint32_t>(guideRest.size());
             Guide guide;
-            for (std::uint32_t i = 0; i < count; ++i) guide.points.push_back(DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]));
+            for (std::uint32_t i = 0; i < count; ++i) guide.points.push_back(guideRest[i]);
             guide.normal = groom.rootBindings[strandIndex].restNormal;
             guide.rest = UnpackRodRest(std::span<const HairGuideRodRest>(groom.guideRodRest).subspan(row, count));
             row += count;
@@ -191,16 +193,14 @@ namespace {
         for (const Config& config : configs) {
             const BuiltGroom groom = Build(Combed(256u, config.exit), config.level, 8u);
             const std::vector<Guide> guides = GuidesOf(groom);
-            for (const int form : { 0, 1, 2 }) {
-                const bool exact = form != 0; // step S4c's fold-aware rows (form 2) are exact too
+            {
+                // The solve's rows (since step S4e only the arc rows, the exact gradient of their energy).
                 RodSettings s;
                 s.shapeCompliance = 0.0f;
                 s.damping = 0.0f;
                 s.head = false;
                 s.contactSolve = false;
                 s.twistRatio *= config.twistScale;
-                s.exactBend = form == 1;
-                s.foldBend = form == 2;
                 double worstGain = 0.0, worstFinal = -1e30, bestFinal = 1e30;
                 bool finite = true;
                 for (const Guide& guide : guides) {
@@ -211,12 +211,10 @@ namespace {
                     finite = finite && run.finite;
                 }
                 std::printf("  %-36s %-13s largest gain over the start %.4f of the released energy; at the end %+.3f to %+.3f%s\n", config.name,
-                    form == 2 ? "fold-aware" : exact ? "exact rows" : "Gauss-Newton", worstGain, bestFinal, worstFinal, finite ? "" : " (NOT FINITE)");
-                // With the exact rows the energy stays bounded by where it started (to 1% of what the release gave).
-                if (exact) {
-                    CHECK(finite);
-                    CHECK(worstGain < 0.01);
-                }
+                    "arc rows", worstGain, bestFinal, worstFinal, finite ? "" : " (NOT FINITE)");
+                // The energy stays bounded by where it started (to 1% of what the release gave).
+                CHECK(finite);
+                CHECK(worstGain < 0.01);
             }
         }
     }

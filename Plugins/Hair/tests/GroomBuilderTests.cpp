@@ -501,7 +501,8 @@ namespace {
                                   groom.rootBindings.size() * sizeof(HairRootBinding) + groom.guideBindings.size() * sizeof(HairGuideBinding) +
                                   (groom.guideStrandIndices.size() + groom.guideLevelOffsets.size()) * sizeof(std::uint32_t) +
                                   groom.points.size() * sizeof(HairPackedPoint) +
-                                  groom.guideRodRest.size() * sizeof(HairGuideRodRest));
+                                  groom.guideRodRest.size() * sizeof(HairGuideRodRest) + groom.guideRestPoints.size() * sizeof(Float3) +
+                                  groom.guidePointCounts.size() * sizeof(std::uint32_t));
     }
 
     void ExpectRejected(const std::vector<char>& bytes, const char* expectedInError, int line)
@@ -568,8 +569,8 @@ namespace {
             arrayDesc(changed, GroomFileArray::Strands).stride = 40u;
             ExpectRejected(withHeader(changed), "element size in the strand array", __LINE__);
             changed = header;
-            arrayDesc(changed, GroomFileArray::GuideRodRest).count += 1u; // the last array
-            ExpectRejected(withHeader(changed), "guide rod rest array lies outside", __LINE__);
+            arrayDesc(changed, GroomFileArray::GuidePointCounts).count += 1u; // the last array
+            ExpectRejected(withHeader(changed), "guide point count array lies outside", __LINE__);
             changed = header;
             arrayDesc(changed, GroomFileArray::Points).count = 0xFFFFFFFFu;
             ExpectRejected(withHeader(changed), "point array lies outside", __LINE__);
@@ -611,6 +612,9 @@ namespace {
     GroomBuildSettings SmallTestSettings()
     {
         GroomBuildSettings settings;
+        // Guides at their strands' resolution, as these tests were written (the builder's defaults resample them since step S5).
+        settings.guideSegmentsPerTurn = 0.0f;
+        settings.guideBindShapeWeight = 0.0f;
         settings.maxGuideCount = 1024u;
         settings.guideLevelBase = 16u; // levels end at 16, 64, 256, 1024
         return settings;
@@ -771,6 +775,69 @@ namespace {
             std::cout << "  build " << g_label << " (257 source points, vertex level " << groom.clusters[0].vertexLevel << "): max source deviation "
                       << stats.maxSourceDeviation * 1000.0f << " mm\n";
         }
+    }
+
+    // Step S4f: the guides' own geometry and the guide set and binding by shape.
+    void TestGuideGeometryAndShape()
+    {
+        g_label = "guide geometry";
+        ProceduralGroomSettings generator;
+        generator.strandCount = 3000u;
+        generator.pointsPerStrand = 65u;
+        generator.style = ProceduralHairStyle::Curly;
+        generator.waveCount = 6.0f;
+        generator.seed = 12u;
+        const GroomSource source = GenerateGroomOnSphereCap(generator);
+        GroomBuildSettings settings = SmallTestSettings();
+        settings.maxVertexLevel = 6u;
+        BuiltGroom plain;
+        std::string error;
+        CHECK(BuildGroom(source, nullptr, settings, plain, &error));
+        // Without the setting every guide is its strand as decoded.
+        bool same = true;
+        for (std::uint32_t rank = 0; rank < plain.GuideCount() && same; ++rank) {
+            const HairStrandRecord& record = plain.strands[plain.guideStrandIndices[rank]];
+            const HairClusterHeader& cluster = plain.clusters[record.clusterIndex];
+            const std::vector<Float3> rest = GuideRestPoints(plain, rank);
+            same = rest.size() == HairStrandPointCount(cluster.vertexLevel);
+            for (std::size_t i = 0; i < rest.size() && same; ++i) same = Length(rest[i] - DecodeHairPointPosition(cluster, plain.points[record.pointOffset + i])) == 0.0f;
+        }
+        CHECK(same);
+        settings.guideSegmentsPerTurn = 6.0f;
+        settings.guideMinSegments = 8u;
+        settings.guideSelectShapeWeight = 1.0f;
+        settings.guideBindShapeWeight = 1.0f;
+        BuiltGroom own;
+        GroomBuildInfo info;
+        CHECK(BuildGroom(source, nullptr, settings, own, &error, &info));
+        CHECK(ValidateBuiltGroom(own).empty());
+        CHECK(GuideRestRows(own).back() == own.guideRodRest.size());
+        // Fewer points than the strands, every count in range, root and tip the source's.
+        bool fewer = false, ends = true, inRange = true;
+        for (std::uint32_t rank = 0; rank < own.GuideCount(); ++rank) {
+            const std::vector<Float3> rest = GuideRestPoints(own, rank);
+            const std::uint32_t sourceStrand = info.sourceStrandIndices[own.guideStrandIndices[rank]];
+            const Float3 root = source.positions[source.StrandPointOffset(sourceStrand)];
+            const Float3 tip = source.positions[source.StrandPointOffset(sourceStrand) + source.StrandPointCount(sourceStrand) - 1u];
+            fewer = fewer || rest.size() < 65u;
+            inRange = inRange && rest.size() >= 9u && rest.size() <= HAIR_MAX_GUIDE_SEGMENTS + 1u;
+            ends = ends && Length(rest.front() - root) == 0.0f && Length(rest.back() - tip) == 0.0f;
+        }
+        CHECK(fewer && ends && inRange);
+        // The guide set is the shape selection's: maxGuideCount guides, ranked first; bindings normalized.
+        CHECK(own.GuideCount() == settings.maxGuideCount);
+        bool normalized = true;
+        for (const HairStrandRecord& record : own.strands) {
+            float total = 0.0f;
+            for (int i = 0; i < 3; ++i) total += record.guideIndices[i] == HAIR_INVALID_INDEX ? 0.0f : record.guideWeights[i];
+            normalized = normalized && std::abs(total - 1.0f) < 1.0e-4f;
+        }
+        CHECK(normalized);
+        // The .groom file keeps the guides' own geometry.
+        CHECK(SaveGroomFile(GroomPath(), own, &error));
+        BuiltGroom loaded;
+        CHECK(LoadGroomFile(GroomPath(), loaded, &error));
+        CHECK(loaded.guideRestPoints.size() == own.guideRestPoints.size() && loaded.guidePointCounts == own.guidePointCounts);
     }
 
     void TestLodHelper()
@@ -1036,6 +1103,7 @@ int RunGroomBuilderTests()
     TestBuildAllStyles();
     TestResampleConverges();
     TestAuthoredGuides();
+    TestGuideGeometryAndShape();
     TestSmallAndInvalidInputs();
     PrintLargeGroomSummary();
     return g_failures;

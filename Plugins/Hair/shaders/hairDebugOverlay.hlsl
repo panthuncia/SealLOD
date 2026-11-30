@@ -25,6 +25,10 @@
 #define HAIR_VOLUMES UintRootConstant13          // StructuredBuffer<HairVolumeGPU>: the density volumes
 #define HAIR_VOXELS UintRootConstant14           // StructuredBuffer<uint>: their voxels
 #define HAIR_VOLUME_COUNT UintRootConstant15     // rows of the volume buffer in use; 0: no volumes this frame
+#define HAIR_GUIDE_DEBUG UintRootConstant17      // StructuredBuffer<float4>: the guide view's live metrics (step S4f)
+#define HAIR_GUIDE_METRIC UintRootConstant18     // StructuredBuffer<float>: its metric from a file
+#define HAIR_GUIDE_METRIC_KIND UintRootConstant19 // HAIR_GUIDE_METRIC_*
+#define HAIR_GUIDE_METRIC_SCALE asfloat(UintRootConstant20) // the value drawn red
 
 // The density view looks through at most this many volumes, and this many voxels of each.
 #define HAIR_DENSITY_VIEW_VOLUMES 128u
@@ -168,6 +172,37 @@ float4 HairDebugOverlayPS(FULLSCREEN_VS_OUTPUT input) : SV_Target
         const uint rank = strands[instance.strandBase + cluster.strandOffset + strandIndex].rank;
         const float kept = 1.0f - (float)rank / (float)max(instance.strandCount, 1u);
         color = lerp(float3(0.15f, 0.1f, 0.6f), float3(1.0f, 1.0f, 1.0f), kept * kept);
+    }
+    else if (HAIR_DEBUG_VIEW == HAIR_DEBUG_VIEW_GUIDES)
+    {
+        // A guide's metric over its scale, blue at 0 through green and yellow to red at 1 (white above 2).
+        StructuredBuffer<HairInstanceGPU> instances = ResourceDescriptorHeap[HAIR_INSTANCES];
+        StructuredBuffer<HairClusterHeader> clusters = ResourceDescriptorHeap[HAIR_CLUSTERS];
+        StructuredBuffer<HairStrandRecord> strands = ResourceDescriptorHeap[HAIR_STRANDS];
+        const HairInstanceGPU instance = instances[visible.instanceIndex];
+        const HairClusterHeader cluster = clusters[instance.clusterBase + visible.clusterIndex];
+        const uint rank = strands[instance.strandBase + cluster.strandOffset + strandIndex].rank;
+        if (rank >= instance.guideCount)
+        {
+            return float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        float value;
+        if (HAIR_GUIDE_METRIC_KIND == HAIR_GUIDE_METRIC_FILE)
+        {
+            StructuredBuffer<float> guideMetric = ResourceDescriptorHeap[HAIR_GUIDE_METRIC];
+            value = guideMetric[instance.guideBase + rank];
+        }
+        else
+        {
+            StructuredBuffer<float4> guideDebug = ResourceDescriptorHeap[HAIR_GUIDE_DEBUG];
+            const float4 live = guideDebug[instance.guideBase + rank];
+            value = HAIR_GUIDE_METRIC_KIND == HAIR_GUIDE_METRIC_SPEED ? live.x : HAIR_GUIDE_METRIC_KIND == HAIR_GUIDE_METRIC_STRAIN ? live.y
+                : HAIR_GUIDE_METRIC_KIND == HAIR_GUIDE_METRIC_CONTACT ? live.z : live.w;
+        }
+        const float t = saturate(value / max(HAIR_GUIDE_METRIC_SCALE, 1.0e-9f));
+        color = saturate(float3(1.5f - abs(4.0f * t - 3.0f), 1.5f - abs(4.0f * t - 2.0f), 1.5f - abs(4.0f * t - 1.0f)));
+        color = value > 2.0f * HAIR_GUIDE_METRIC_SCALE ? float3(1.0f, 1.0f, 1.0f) : color;
+        color *= (segmentIndex & 1u) != 0u ? 0.8f : 1.0f;
     }
     else if (HAIR_DEBUG_VIEW == HAIR_DEBUG_VIEW_VERTEX_LEVEL)
     {

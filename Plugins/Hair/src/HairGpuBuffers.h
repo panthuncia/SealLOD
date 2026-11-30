@@ -64,10 +64,34 @@ struct HairGpuBuffers {
     std::shared_ptr<org::Buffer> simScratch;
     // float4, two per guide state row: the rod solver's material frames, this frame's and the previous one's (hairRod.hlsli).
     std::shared_ptr<org::Buffer> guideFrames;
+    std::shared_ptr<org::Buffer> guideDebug;  // float4 a guide (instance guideBase + rank): the guide view's live metrics (step S4f)
+    std::shared_ptr<org::Buffer> guideMetric; // float a guide (asset guideBase + rank): a metric loaded from a file (step S4f)
+    std::shared_ptr<org::Buffer> guideRestPoints; // float4 per guide rest row: the guides' own rest points, groom space (step S4f)
     std::shared_ptr<org::Buffer> guideRodRest; // HairGuideRodRest: the rod solver's rest state, per asset (HairInstanceGPU::guideRestBase)
     std::shared_ptr<org::Buffer> simGroups;          // HairSimGroup: the frame's simulation thread groups
+    // Step S7: the rigs. HairGuideConstraint by guide (asset guideBase + rank) and HairTie by asset (HairInstanceGPU::tieBase).
+    std::shared_ptr<org::Buffer> guideConstraints;
+    std::shared_ptr<org::Buffer> ties;
+    // The collective grid (step S5): every simulated instance's cells (int32, HAIR_GRID_CHANNELS a cell, filled by the grid
+    // pass, read by the next frame's simulate pass) and HairGridStateGPU per instance row.
+    std::shared_ptr<org::Buffer> simGrid;
+    std::shared_ptr<org::Buffer> gridState;
+    std::shared_ptr<org::Buffer> gridAir; // stage 4 M1: float a grid cell, its transmittance (hairGrid.hlsl's HairGridAirCS)
+    // Stage 4 M2: the air field's working rows, two float4 a grid cell (hairAir.hlsl), for the cells below HairCapacities::airCells
+    // (where the instances with a field have their grids).
+    std::shared_ptr<org::Buffer> airWork;
     // uint, float4 rows as four uints: the simulation trace (hair.trace; HAIR_SIM_TRACE_* in HairRuntimeGPUTypes.h).
     std::shared_ptr<org::Buffer> simTrace;
+    // Step S8a's mesh colliders: HairMeshColliderGPU per instance row; the proxies' HairMeshVertexGPU and HairMeshTriangleGPU;
+    // float4 a vertex per skinned slot (two slots of HairCapacities::meshVertices); the fields' cells (uint2); and the
+    // field pass's scratch (uint a cell, two buffers: the splat's seeds, then the jump flood's ping and pong).
+    std::shared_ptr<org::Buffer> meshColliders;
+    std::shared_ptr<org::Buffer> meshVertices;
+    std::shared_ptr<org::Buffer> meshTriangles;
+    std::shared_ptr<org::Buffer> meshSkinned;
+    std::shared_ptr<org::Buffer> meshFields;
+    std::shared_ptr<org::Buffer> meshScratchA;
+    std::shared_ptr<org::Buffer> meshScratchB;
     // The hair visibility target (HairRuntimeGPUTypes.h): R32G32_UInt at the render resolution, read as uint64_t.
     std::shared_ptr<org::PixelBuffer> visibility;
     // The coverage target, the same size: R32_UInt, the summed coverage of the segments over each pixel.

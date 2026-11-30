@@ -77,6 +77,21 @@ HAIR_SHARED_INLINE float HairRodBendCompliance(float compliance, float segmentLe
     return compliance * (r * r) * (r * r);
 }
 
+// Step S4f: the same for a segment whose chord `segmentLength` stands for `materialLength` of fibre. Every point is a unit
+// mass standing for rho A L of fibre (L the material length a segment holds, the same for every segment of a strand
+// resampled at equal arc length), and the row measures l times the turn (l the chord), so the joint's bend energy
+// EI turn^2 / (2 L) is |C|^2 / (2 alpha) for alpha = rho A l^2 L^2 / EI: compliance (l / l_ref)^2 (L / l_ref)^2. With
+// l = L it is HairRodBendCompliance. A chord much shorter than the fibre it stands for (a hairpin of a curl folded
+// within one segment: 0.34 mm of chord for 3.7 mm of fibre) was given l^4, ten thousand times the joint stiffness of
+// its neighbours, which the substep cannot resolve (docs/hair.md, "Groom validation and dense-groom preprocessing (S4f)").
+// The twist compliance from it (HairRodTwistCompliance with the chord) is then rho A L^2 / GJ: the material's.
+HAIR_SHARED_INLINE float HairRodBendComplianceOf(float compliance, float segmentLength, float materialLength)
+{
+    const float r = segmentLength / HAIR_ROD_REFERENCE_LENGTH;
+    const float m = materialLength / HAIR_ROD_REFERENCE_LENGTH;
+    return compliance * (r * r) * (m * m);
+}
+
 // The sag-free rest state as the solver applies it: point i's rest offset is moved by its bend compliance times the rest
 // multiplier (`bend`, per unit gravity), and joint i-1's rest twist is its twist compliance times its rest twist
 // multiplier, both times gravity over the build gravity. On soft, long-segmented strands the moves the statics ask for
@@ -247,27 +262,12 @@ struct HairRodTwistLoad {
     float stiffness;
 };
 
-HAIR_SHARED_INLINE HairRodTwistLoad HairRodBendTwistLoad(float3 direction, float3 goal, float3 segment, float bendCompliance, bool exact)
-{
-    const float3 across = HairSfNormalize(goal, direction);
-    const float3 turned = HAIR_SF_CROSS(direction, across);
-    const float a = HAIR_SF_DOT(across, segment);
-    const float b = HAIR_SF_DOT(turned, segment);
-    const float c = HAIR_SF_DOT(direction, across) * HAIR_SF_DOT(direction, segment);
-    HairRodTwistLoad load;
-    load.force = a * b / bendCompliance;
-    const float gaussNewton = a * a * HAIR_SF_DOT(turned, turned);
-    load.stiffness = (exact ? HAIR_SF_MAX(a * (a - c) - b * b, HAIR_ROD_TWIST_CURVATURE_FLOOR * gaussNewton) : gaussNewton) / bendCompliance;
-    return load;
-}
-
-// The same for the fold-aware bend energy (step S4c, HairMakeBendRowFold): E = l^2 theta^2 / (2 alpha_b), theta =
+// The bend energy of the arc bend rows (HairMakeBendRowFold) in a frame's turn about its segment: E = l^2 theta^2 / (2 alpha_b), theta =
 // atan2(|q|, f), f(delta) = (a - c) cos delta + b sin delta + c as above and |q|^2 = |s|^2 - f^2. With R = theta / |q|
 // (HairRodTurnRatio): the slope -dE/ddelta = l^2 R b / alpha_b, the second derivative l^2 ((b / |q|)^2 (1 - R a) +
 // R (a - c)) / alpha_b, and the Gauss-Newton curvature of the two rows l^2 ((b / |q|)^2 + R^2 (a^2 (|d x o^|^2 -
 // (b / |q|)^2) + b^2)) / alpha_b (|d r / ddelta|^2 / alpha_b), both l^2 |d x o^|^2 / alpha_b at the goal as above.
-HAIR_SHARED_INLINE HairRodTwistLoad HairRodBendTwistLoadFold(float3 direction, float3 goal, float3 segment, float restLength, float bendCompliance,
-    bool exact)
+HAIR_SHARED_INLINE HairRodTwistLoad HairRodBendTwistLoad(float3 direction, float3 goal, float3 segment, float restLength, float bendCompliance, bool exact)
 {
     const float3 across = HairSfNormalize(goal, direction);
     const float3 turned = HAIR_SF_CROSS(direction, across);
@@ -410,12 +410,12 @@ HAIR_SHARED_INLINE float HairRodTwistTorque(float3 direction, float3 goal, float
 // by time-parallel transport. The row is multiplied by the segment's rest length l, which puts it in length like the
 // others (the solve is badly conditioned enough without mixed units); its compliance is then alpha_t l^2 = alpha_b / r.
 #define HAIR_ROD_HOLONOMY_SIGN -1.0f
-#define HAIR_ROD_FOLD_GUARD 0.25f
-// With the fold-aware bend rows (step S4c, hair.sim rod_fold) the guard is much smaller, and consistent: it is a weight
-// w = min(1, (1 + cos phi) / guard) on the joint's twist energy, w (twist - rest)^2 / (2 alpha_t), so the twist row is
-// sqrt(w) times the unguarded one (its value too) and the frames' solve sees w / alpha_t. The guard above only shrank
-// the row's gradient, to (1 + cos phi) / 0.25 of the energy's, while the frames' solve saw the full twist (docs/hair.md,
-// "Follow-up investigation of the lingering guides"). sqrt(w) kb stays bounded (by 2 sqrt(2 / guard)) as the joint folds.
+// kb grows without bound as the joint folds back on itself (2 tan(phi / 2)), where the twist is undefined. The guard
+// (step S4c; the only one since step S4e) is a weight w = min(1, (1 + cos phi) / guard) on the joint's twist energy,
+// w (twist - rest)^2 / (2 alpha_t), so the twist row is sqrt(w) times the unguarded one (its value too) and the frames'
+// solve sees w / alpha_t. (Stage 2's guard of 0.25 shrank only the row's gradient while the frames' solve saw the full
+// twist: docs/hair.md, "Follow-up investigation of the lingering guides".) sqrt(w) kb stays bounded (by
+// 2 sqrt(2 / guard)) as the joint folds.
 // The derivative of w itself is left out of the rows (it is zero wherever the guard does not bind).
 #define HAIR_ROD_FOLD_GUARD_SMALL 0.005f
 
@@ -437,8 +437,8 @@ struct HairRodTwistRow {
 // The twist row of joint i-1 at points i-2, i-1 and i. `frameBefore` and `frame` are frames i-2 and i-1 at the
 // substep's start, `restBefore` and `rest` the two segments' rest directions, `restTwist` the joint's rest twist and
 // `scale` the segment's rest length.
-HAIR_SHARED_INLINE HairRodTwistRow HairMakeRodTwistRowFold(float3 grandX, float3 parentX, float3 x, HairQuat frameBefore, float3 restBefore,
-    HairQuat frame, float3 rest, float restTwist, float scale, bool fold)
+HAIR_SHARED_INLINE HairRodTwistRow HairMakeRodTwistRow(float3 grandX, float3 parentX, float3 x, HairQuat frameBefore, float3 restBefore,
+    HairQuat frame, float3 rest, float restTwist, float scale)
 {
     const float3 before = parentX - grandX;
     const float3 after = x - parentX;
@@ -449,26 +449,17 @@ HAIR_SHARED_INLINE HairRodTwistRow HairMakeRodTwistRowFold(float3 grandX, float3
     const HairQuat carriedBefore = HairRodTransportFrame(frameBefore, restBefore, directionBefore);
     const HairQuat carried = HairRodTransportFrame(frame, rest, direction);
     const float twist = HairRodTwistAngle(carriedBefore, restBefore, carried, rest, direction);
-    // kb grows without bound as the joint folds back on itself (2 tan(phi / 2)), where the twist is undefined: past
-    // HAIR_ROD_FOLD_GUARD (about 140 degrees) it is held at that angle's size. Without the guard, strands whose first
+    // The row and its value times sqrt(w) (HAIR_ROD_FOLD_GUARD_SMALL), kb unguarded. Without a guard, strands whose first
     // segments the wind folded back over their root tore.
     const float bound = lengthBefore * lengthAfter;
-    // With `fold` (HAIR_ROD_FOLD_GUARD_SMALL): the row and its value times sqrt(w), kb unguarded.
-    const float weight = fold ? HAIR_SF_SQRT(HairRodFoldWeight(before, after, HAIR_ROD_FOLD_GUARD_SMALL)) : 1.0f;
-    const float3 binormal = fold ? HAIR_SF_CROSS(before, after) * (2.0f * weight / HAIR_SF_MAX(bound + HAIR_SF_DOT(before, after), 1.0e-12f * bound))
-                                 : HAIR_SF_CROSS(before, after) * (2.0f / HAIR_SF_MAX(bound + HAIR_SF_DOT(before, after), HAIR_ROD_FOLD_GUARD * bound));
+    const float weight = HAIR_SF_SQRT(HairRodFoldWeight(before, after, HAIR_ROD_FOLD_GUARD_SMALL));
+    const float3 binormal = HAIR_SF_CROSS(before, after) * (2.0f * weight / HAIR_SF_MAX(bound + HAIR_SF_DOT(before, after), 1.0e-12f * bound));
     HairRodTwistRow row;
     row.grand = binormal * (HAIR_ROD_HOLONOMY_SIGN * 0.5f * scale / lengthBefore);
     row.own = binormal * (-HAIR_ROD_HOLONOMY_SIGN * 0.5f * scale / lengthAfter);
     row.parent = HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f) - row.grand - row.own;
     row.value = (twist - restTwist) * scale * weight;
     return row;
-}
-
-HAIR_SHARED_INLINE HairRodTwistRow HairMakeRodTwistRow(float3 grandX, float3 parentX, float3 x, HairQuat frameBefore, float3 restBefore,
-    HairQuat frame, float3 rest, float restTwist, float scale)
-{
-    return HairMakeRodTwistRowFold(grandX, parentX, x, frameBefore, restBefore, frame, rest, restTwist, scale, false);
 }
 
 // A point's four rows at one point (bend, bend, stretch, twist): a 3-vector each.
@@ -678,23 +669,17 @@ struct HairRodRows {
 // the rest directions of segments i-2 and i-1 (groom space, unit), `restOffset` the rest offset of point i from its
 // parent (groom space, in world lengths), `bendShift` the sag-free shift of it (groom space), `lengthShift` the stretch
 // row's, `restTwist` joint i-1's rest twist; `fallback` a direction for a segment of no length.
-// `exactBend` (step S4b): the bend rows as the exact gradient of the bend energy (HairMakeBendRowExact), so that every
-// elastic force of the solve is the gradient of one energy.
-// `fold` (step S4c): the fold-aware bend rows (HairMakeBendRowFold, which are the exact gradient of their energy whatever
-// `exactBend` says) and the twist row with the small, consistent fold guard (HAIR_ROD_FOLD_GUARD_SMALL).
-HAIR_SHARED_INLINE HairRodRows HairMakeRodRowsFold(float3 x, float3 parent, float3 grand, HairQuat frameBefore, float3 restBefore, HairQuat frame,
-    float3 rest, float3 restOffset, float3 bendShift, float lengthShift, float restTwist, float3 fallback, bool exactBend, bool fold)
+// The bend rows are the arc rows (HairMakeBendRowFold, step S4c), the exact gradient of the arc bend energy; the twist
+// row has the small, consistent fold guard (HAIR_ROD_FOLD_GUARD_SMALL). Since step S4e they are the only rows (the
+// Gauss-Newton rows of the |s| sin(theta) energy and their exact form, hair.sim rod_exact_bend, are gone).
+HAIR_SHARED_INLINE HairRodRows HairMakeRodRows(float3 x, float3 parent, float3 grand, HairQuat frameBefore, float3 restBefore, HairQuat frame,
+    float3 rest, float3 restOffset, float3 bendShift, float lengthShift, float restTwist, float3 fallback)
 {
     const float3 goal = HairQuatRotate(frameBefore, restOffset + bendShift);
     const float restLength = HAIR_SF_SQRT(HAIR_SF_DOT(restOffset, restOffset));
-    HairBendRow bend; // (HLSL has no conditional operator on structs)
-    if (fold) {
-        bend = HairMakeBendRowFold(x, parent, grand, HairQuatRotate(frameBefore, restBefore), goal, restLength);
-    } else {
-        bend = HairMakeBendRowExact(x, parent, grand, HairQuatRotate(frameBefore, restBefore), goal, exactBend);
-    }
+    const HairBendRow bend = HairMakeBendRowFold(x, parent, grand, HairQuatRotate(frameBefore, restBefore), goal, restLength);
     const HairSolveRows rows3 = HairMakeSolveRowsFrom(bend, x, parent, HairQuatRotate(frameBefore, restOffset), lengthShift, fallback);
-    const HairRodTwistRow twist = HairMakeRodTwistRowFold(grand, parent, x, frameBefore, restBefore, frame, rest, restTwist, restLength, fold);
+    const HairRodTwistRow twist = HairMakeRodTwistRow(grand, parent, x, frameBefore, restBefore, frame, rest, restTwist, restLength);
     HairRodRows rows;
     rows.own = HairGrad4From(rows3.own, twist.own);
     rows.parent = HairGrad4From(rows3.parent, twist.parent);
@@ -703,13 +688,6 @@ HAIR_SHARED_INLINE HairRodRows HairMakeRodRowsFold(float3 x, float3 parent, floa
     rows.goal = rows3.goal;
     rows.direction = rows3.direction;
     return rows;
-}
-
-HAIR_SHARED_INLINE HairRodRows HairMakeRodRowsExact(float3 x, float3 parent, float3 grand, HairQuat frameBefore, float3 restBefore, HairQuat frame,
-    float3 rest, float3 restOffset, float3 bendShift, float lengthShift, float restTwist, float3 fallback, bool exactBend)
-{
-    return HairMakeRodRowsFold(x, parent, grand, frameBefore, restBefore, frame, rest, restOffset, bendShift, lengthShift, restTwist, fallback, exactBend,
-        false);
 }
 
 // Contact admission (step S4c, hair.sim rod_admit): a point the solve took into a collider it was not in contact with is
@@ -737,10 +715,69 @@ HAIR_SHARED_INLINE float3 HairRodAdmittedMove(float3 a, float gapA, float3 b, fl
     return HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f);
 }
 
-HAIR_SHARED_INLINE HairRodRows HairMakeRodRows(float3 x, float3 parent, float3 grand, HairQuat frameBefore, float3 restBefore, HairQuat frame,
-    float3 rest, float3 restOffset, float3 bendShift, float lengthShift, float restTwist, float3 fallback)
+// Step S4d (docs/hair.md, "Curly stretch and root motion (S4d)").
+//
+// The bounded stretch correction (hair.sim rod_stretch_bound): a stretch pass whose full correction raises the guide's
+// largest |strain| (over the segments it solves), when that was above HAIR_ROD_STRETCH_BOUND_ABOVE before the pass, is
+// taken at 1/2, 1/4, ... of its length down to 1/2^HAIR_ROD_STRETCH_BOUND_HALVINGS, the first that does not raise it;
+// if none, the pass is left out. Backtracking by halving, not a line search: it only asks that the pass not make the
+// largest strain worse.
+#define HAIR_ROD_STRETCH_BOUND_ABOVE 1.0e-3f
+#define HAIR_ROD_STRETCH_BOUND_HALVINGS 8u
+
+
+// A segment's |strain| against its rest length.
+HAIR_SHARED_INLINE float HairRodSegmentStrain(float3 lower, float3 upper, float restLength)
 {
-    return HairMakeRodRowsExact(x, parent, grand, frameBefore, restBefore, frame, rest, restOffset, bendShift, lengthShift, restTwist, fallback, false);
+    const float3 d = upper - lower;
+    return restLength > 1.0e-9f ? HAIR_SF_ABS(HAIR_SF_SQRT(HAIR_SF_DOT(d, d)) / restLength - 1.0f) : 0.0f;
+}
+
+// The rigid pose a frame's substeps take (hair.sim rod_pose_path): the transform the hair, its root and its colliders
+// follow, as a rotation, a uniform scale and a translation, world = R (local) s + t. Between the frame's two poses the
+// rotation is interpolated along the arc (normalized lerp of the quaternions, the shorter way: not constant speed, but
+// every substep pose is a rigid motion, which is what keeps a pin's distance to a collider that turns with it) and the
+// translation and scale linearly.
+struct HairRodPose {
+    HairQuat rotation;
+    float3 translation;
+    float scale;
+};
+
+HAIR_SHARED_INLINE HairRodPose HairRodPoseLerp(HairRodPose a, HairRodPose b, float t)
+{
+    HairRodPose pose;
+    pose.rotation = HairQuatNlerp(a.rotation, b.rotation, t);
+    pose.translation = a.translation + (b.translation - a.translation) * t;
+    pose.scale = a.scale + (b.scale - a.scale) * t;
+    return pose;
+}
+
+HAIR_SHARED_INLINE float3 HairRodPoseApply(HairRodPose pose, float3 local)
+{
+    return HairQuatRotate(pose.rotation, local) * pose.scale + pose.translation;
+}
+
+HAIR_SHARED_INLINE float3 HairRodPoseLocal(HairRodPose pose, float3 world)
+{
+    return HairQuatRotate(HairQuatConjugate(pose.rotation), world - pose.translation) * (1.0f / HAIR_SF_MAX(pose.scale, 1.0e-12f));
+}
+
+// Where pose `to` takes a world point that moves with pose `from`.
+HAIR_SHARED_INLINE float3 HairRodPoseCarry(HairRodPose from, HairRodPose to, float3 world)
+{
+    return HairRodPoseApply(to, HairRodPoseLocal(from, world));
+}
+
+// A point that follows the pose at substep share `t` (the pins, the shape pull's goal): the frame's start, `start` (where
+// the last frame left it, at pose `from`), and its end, `end` (at pose `to`), each carried to the substep's pose `at`, and
+// blended by `t`. Under a rigid attachment both carried points are the same; under skinning that also deforms they are
+// not, and the blend goes from one to the other. With no rotation this is the chord the pins took before.
+HAIR_SHARED_INLINE float3 HairRodPosePoint(HairRodPose from, HairRodPose to, HairRodPose at, float3 start, float3 end, float t)
+{
+    const float3 a = HairRodPoseCarry(from, at, start);
+    const float3 b = HairRodPoseCarry(to, at, end);
+    return a + (b - a) * t;
 }
 
 #ifdef __cplusplus

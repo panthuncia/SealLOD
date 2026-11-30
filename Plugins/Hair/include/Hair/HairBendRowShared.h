@@ -115,54 +115,6 @@ HAIR_SHARED_INLINE float3 HairSfTurnGradient(float3 r, float3 d, float3 o, float
     return first + second - r * third;
 }
 
-// The bend constraint of a point at `x`, with parent and grandparent, from the reference direction of the parent segment
-// (unit) and the offset to turn with it: the rod solver's are its parent's material frame at the substep's start
-// (hairRod.hlsli).
-//
-// `exact` (step S4b): the rows are the exact gradient of the bend energy |C across the goal|^2 / (2 alpha). Without it
-// they are the derivatives of the two values across a fixed pair of directions (Gauss-Newton): they leave out that the
-// pair turns with the goal, so the force -J^T C / alpha is not the gradient of any energy (S0's derivative checks) and
-// can feed a prestressed strand energy round a cycle. With C = s - o, s = x - parent and o = |o| o^, the value b . C has
-// the extra term (s . o^ - |o|) (-b . do^) from the pair's turn (the pair's turn about o^ itself cancels between the
-// two rows in the energy's gradient), and do^ = do / |o|: so the goal's part of the rows (at the grandparent, and its
-// share at the parent) is scaled by (o^ . s) / |o|, which is 1 at the goal and falls as the point leaves it.
-HAIR_SHARED_INLINE HairBendRow HairMakeBendRowExact(float3 x, float3 parent, float3 grand, float3 restDirection, float3 restOffset, bool exact)
-{
-    const float3 parentSegment = parent - grand;
-    const float parentLength = HAIR_SF_MAX(HAIR_SF_SQRT(HAIR_SF_DOT(parentSegment, parentSegment)), 1.0e-9f);
-    const float3 direction = HairSfNormalize(parentSegment, restDirection);
-    const float3 offset = HairSfRotateBetween(restDirection, direction, restOffset);
-    float3 b0;
-    float3 b1;
-    HairSfAcross(HairSfNormalize(offset, direction), b0, b1);
-    const float3 c = x - parent - offset;
-    HairBendRow row;
-    row.point0 = b0;
-    row.point1 = b1;
-    // d(R o)/dx_g = -d(R o)/dx_p = -(I - d d^T) d(R o)/dd / L.
-    const float3 g0 = HairSfTurnGradient(restDirection, direction, restOffset, b0);
-    const float3 g1 = HairSfTurnGradient(restDirection, direction, restOffset, b1);
-    float goalScale = 1.0f / parentLength;
-    if (exact) {
-        const float offsetLength = HAIR_SF_SQRT(HAIR_SF_DOT(offset, offset));
-        goalScale *= offsetLength > 1.0e-12f ? HAIR_SF_DOT(offset, x - parent) / (offsetLength * offsetLength) : 1.0f;
-    }
-    row.grand0 = (g0 - direction * HAIR_SF_DOT(direction, g0)) * goalScale;
-    row.grand1 = (g1 - direction * HAIR_SF_DOT(direction, g1)) * goalScale;
-    row.parent0 = HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f) - b0 - row.grand0;
-    row.parent1 = HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f) - b1 - row.grand1;
-    row.value0 = HAIR_SF_DOT(b0, c);
-    row.value1 = HAIR_SF_DOT(b1, c);
-    row.goal = offset;
-    row.direction = direction;
-    return row;
-}
-
-HAIR_SHARED_INLINE HairBendRow HairMakeBendRowFrom(float3 x, float3 parent, float3 grand, float3 restDirection, float3 restOffset)
-{
-    return HairMakeBendRowExact(x, parent, grand, restDirection, restOffset, false);
-}
-
 // The fold-aware bend constraint (step S4c, hair.sim rod_fold; docs/hair.md, "Lingering fixes (S4c)"). The rows above
 // measure the segment s across its goal o^ (|s| sin theta, theta the turn from the goal), so their energy
 // |s|^2 sin^2(theta) / (2 alpha) is as small at a segment turned right back (theta = 180 degrees) as at the goal, and a
@@ -172,7 +124,7 @@ HAIR_SHARED_INLINE HairBendRow HairMakeBendRowFrom(float3 x, float3 parent, floa
 // reversal, and pushing a reversed segment forward with the full force l^2 theta / alpha (the rows above push with
 // nothing). As two rows across the goal: r_k = rho b_k . (s - o^ f), rho = l theta / |q|, the pair (b0, b1) held: with
 // o^ f in the value, the rows' derivative through the goal is the exact gradient of the energy (the pair's own turn
-// cancels between the two rows, as for HairMakeBendRowExact). theta = atan2(|q|, f); rho depends on |s| and f, and its
+// cancels between the two rows). theta = atan2(|q|, f); rho depends on |s| and f, and its
 // derivatives are taken as series where |q| << f. The direction q^ is undefined at an exact reversal only (|q| is held
 // at HAIR_ROD_FOLD_ACROSS_FLOOR of |s| there). Bergou et al. 2008's curvature 2 tan(theta / 2) was the other candidate:
 // it also charges a reversal (without bound), but is 1.6 times the arc's energy at 90 degrees and 8 times at 150.
@@ -197,7 +149,10 @@ HAIR_SHARED_INLINE float HairRodTurnRatio(float along, float across, float lengt
     return ratio;
 }
 
-// The fold-aware bend rows of a point (the arguments as HairMakeBendRowExact's, and the segment's rest length).
+// The fold-aware (arc) bend rows of a point at `x`, with parent and grandparent, from the reference direction of the
+// parent segment (unit; the rod solver's: its parent's material frame at the substep's start), the offset to turn with
+// it, and the segment's rest length. Since step S4e the rod's only bend rows (the Gauss-Newton |s| sin(theta) rows and
+// their exact form are gone).
 HAIR_SHARED_INLINE HairBendRow HairMakeBendRowFold(float3 x, float3 parent, float3 grand, float3 restDirection, float3 restOffset, float restLength)
 {
     const float3 parentSegment = parent - grand;

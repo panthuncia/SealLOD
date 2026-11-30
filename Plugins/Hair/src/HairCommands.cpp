@@ -1,12 +1,17 @@
 #include "Hair/HairCommands.h"
 
 #include "Hair/HairBsdfShared.h"
+#include "Hair/HairDragShared.h"
+#include "Hair/HairRod.h"
 
+#include <BasicRenderer/Extensions/MeshCollisionProxy.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -28,10 +33,36 @@ ProceduralGroomSettings ReadProcedural(const Json& spec)
     if (!spec.is_object()) throw std::runtime_error("procedural must be an object");
     ProceduralGroomSettings settings;
     const std::string style = spec.value("style", "straight");
-    if (style == "straight") settings.style = ProceduralHairStyle::Straight;
+    if (style == "straight" || style == "ponytail" || style == "braid") settings.style = ProceduralHairStyle::Straight;
     else if (style == "wavy") settings.style = ProceduralHairStyle::Wavy;
     else if (style == "curly") settings.style = ProceduralHairStyle::Curly;
-    else throw std::runtime_error("unknown procedural style " + style + ": expected straight, wavy or curly");
+    else throw std::runtime_error("unknown procedural style " + style + ": expected straight, wavy, curly, ponytail or braid");
+    // Step S7: the ponytail and the braid (GeneratePonytail, GenerateBraid), in the groom's units.
+    settings.tieDirection = ReadFloat3(spec, "tie_direction", settings.tieDirection);
+    settings.tieDistance = spec.value("tie_distance", settings.tieDistance);
+    settings.tieRadius = spec.value("tie_radius", settings.tieRadius);
+    settings.tailDirection = ReadFloat3(spec, "tail_direction", settings.tailDirection);
+    settings.tailSpread = spec.value("tail_spread", settings.tailSpread);
+    const std::string tieMode = spec.value("tie_mode", std::string("locked"));
+    if (tieMode != "locked" && tieMode != "sliding") throw std::runtime_error("tie_mode is locked or sliding");
+    settings.tieMode = tieMode == "sliding" ? GroomTieMode::Sliding : GroomTieMode::Locked;
+    const std::string tieAttach = spec.value("tie_attach", std::string("transform"));
+    if (tieAttach != "transform" && tieAttach != "free") throw std::runtime_error("tie_attach is transform or free");
+    settings.tieAttach = tieAttach == "free" ? GroomTieAttach::Free : GroomTieAttach::Transform;
+    settings.tieStaticFriction = spec.value("tie_static_friction", settings.tieStaticFriction);
+    settings.tieKineticFriction = spec.value("tie_kinetic_friction", settings.tieKineticFriction);
+    settings.tieGrip = spec.value("tie_grip", settings.tieGrip);
+    settings.pinScalp = spec.value("pin_scalp", settings.pinScalp);
+    settings.scalpPoints = spec.value("scalp_points", settings.scalpPoints);
+    settings.guideCount = spec.value("guides", settings.guideCount);
+    settings.lengthVariation = spec.value("length_variation", settings.lengthVariation);
+    settings.bundleRadius = spec.value("bundle_radius", settings.bundleRadius);
+    settings.braidPeriod = spec.value("braid_period", settings.braidPeriod);
+    settings.braidLength = spec.value("braid_length", settings.braidLength);
+    settings.tuftLength = spec.value("tuft_length", settings.tuftLength);
+    settings.bundleFibres = spec.value("bundle_fibres", settings.bundleFibres);
+    settings.bundleBonding = spec.value("bundle_bonding", settings.bundleBonding);
+    settings.crossTies = spec.value("cross_ties", settings.crossTies);
     settings.strandCount = spec.value("strands", settings.strandCount);
     settings.seed = spec.value("seed", settings.seed);
     settings.pointsPerStrand = spec.value("points", settings.pointsPerStrand);
@@ -100,6 +131,7 @@ constexpr DebugViewName kDebugViews[] = {
     { "density", HairDebugView::Density },   { "transmittance", HairDebugView::Transmittance },
     { "fibre_count", HairDebugView::FibreCount }, { "scatter_global", HairDebugView::ScatterGlobal },
     { "scatter_local", HairDebugView::ScatterLocal }, { "vertex_density", HairDebugView::VertexDensity },
+    { "guides", HairDebugView::Guides },
 };
 
 const char* DebugViewText(HairDebugView view)
@@ -157,6 +189,93 @@ Json DescribePhysical(const GroomPhysicalMaterial& material)
         { "rod_bend_compliance", rod.bendCompliance },
         { "rod_twist_ratio", rod.twistRatio },
     };
+}
+
+// Stage 4 M0: the medium, the drag model and the wind's source (hair.medium, hair.sim), with what the drag gives the default
+// fibre in it (HairDragShared.h): the rates across and along at 0.1 and 1 m/s and the terminal velocity falling broadside.
+Json DescribeMedium(const HairSimSettings& settings)
+{
+    const HairDragCoefficients c = DragCoefficientsOf(GroomPhysicalMaterial{}, settings.medium);
+    const float g = 9.81f * (1.0f - c.buoyancy);
+    float low = 0.0f, high = 100.0f; // the speed at which the drag across balances the buoyant weight
+    for (int k = 0; k < 60; ++k) {
+        const float mid = 0.5f * (low + high);
+        (HairDragRateAcross(mid, c.viscousRate, c.reynoldsPerSpeed) * mid < g ? low : high) = mid;
+    }
+    return {
+        { "density", settings.medium.density },
+        { "viscosity", settings.medium.viscosity },
+        { "buoyancy", settings.medium.buoyancy },
+        { "added_mass", settings.medium.addedMass },
+        { "drag", settings.dragModel == HairDragModel::Physical ? "physical" : "rate" },
+        // Stage 4 M1 (with the physical drag): shielding through the grid and the body, its scale, the drag in the solve's mass.
+        { "shielding", settings.shielding },
+        { "shield_scale", settings.shieldScale },
+        { "drag_in_solve", settings.dragInSolve },
+        // Stage 4 M2 (with the physical drag): the local air field of the near tier's instances.
+        { "airflow", settings.airflow },
+        { "air_resolution", settings.airResolution },
+        { "air_hero_resolution", settings.airHeroResolution },
+        { "air_hero_coverage", settings.airHeroCoverage },
+        { "air_margin", settings.airMargin },
+        { "air_interval", settings.airInterval },
+        { "air_vorticity", settings.airVorticity },
+        { "air_pressure_iterations", settings.airPressureIterations },
+        { "air_over_relaxation", settings.airOverRelaxation },
+        { "air_sleep_speed", settings.airSleepSpeed },
+        { "air_fade_seconds", settings.airFadeSeconds },
+        { "air_porous", settings.airPorous }, // stage 4 M3
+        { "air_sponge", settings.airSponge },
+        { "default_fibre", {
+            { "reynolds_per_metre_per_second", c.reynoldsPerSpeed },
+            { "rate_across_0_1", HairDragRateAcross(0.1f, c.viscousRate, c.reynoldsPerSpeed) },
+            { "rate_across_1", HairDragRateAcross(1.0f, c.viscousRate, c.reynoldsPerSpeed) },
+            { "rate_along_1", HairDragRateAlong(1.0f, c.viscousRate, c.reynoldsPerSpeed) },
+            { "terminal_broadside", 0.5f * (low + high) },
+            { "buoyancy_share", c.buoyancy },
+        } },
+    };
+}
+
+// hair.medium's arguments: `preset` ("air" or "water", which also selects the physical drag) first, then any field.
+void ReadMedium(const Json& args, HairSimSettings& settings)
+{
+    if (args.contains("preset")) {
+        const std::string preset = args.value("preset", std::string());
+        if (preset == "air") settings.medium = kHairMediumAir;
+        else if (preset == "water") settings.medium = kHairMediumWater;
+        else throw std::invalid_argument("hair.medium: unknown preset '" + preset + "': expected air or water");
+        // A preset is a medium for the physical drag (the rate ignores the medium) unless `drag` says otherwise.
+        settings.dragModel = HairDragModel::Physical;
+    }
+    settings.medium.density = args.value("density", settings.medium.density);
+    settings.medium.viscosity = args.value("viscosity", settings.medium.viscosity);
+    settings.medium.buoyancy = args.value("buoyancy", settings.medium.buoyancy);
+    settings.medium.addedMass = args.value("added_mass", settings.medium.addedMass);
+    if (settings.medium.density < 0.0f || !(settings.medium.viscosity > 0.0f)) throw std::invalid_argument("hair.medium: density >= 0 and viscosity > 0");
+    settings.shielding = args.value("shielding", settings.shielding);
+    settings.shieldScale = args.value("shield_scale", settings.shieldScale);
+    settings.dragInSolve = args.value("drag_in_solve", settings.dragInSolve);
+    settings.airflow = args.value("airflow", settings.airflow); // stage 4 M2
+    settings.airResolution = args.value("air_resolution", settings.airResolution);
+    settings.airHeroResolution = args.value("air_hero_resolution", settings.airHeroResolution);
+    settings.airHeroCoverage = args.value("air_hero_coverage", settings.airHeroCoverage);
+    settings.airMargin = args.value("air_margin", settings.airMargin);
+    settings.airInterval = args.value("air_interval", settings.airInterval);
+    settings.airVorticity = args.value("air_vorticity", settings.airVorticity);
+    settings.airPressureIterations = args.value("air_pressure_iterations", settings.airPressureIterations);
+    settings.airOverRelaxation = args.value("air_over_relaxation", settings.airOverRelaxation);
+    settings.airSleepSpeed = args.value("air_sleep_speed", settings.airSleepSpeed);
+    settings.airFadeSeconds = args.value("air_fade_seconds", settings.airFadeSeconds);
+    settings.airPorous = args.value("air_porous", settings.airPorous); // stage 4 M3
+    settings.airSponge = args.value("air_sponge", settings.airSponge);
+    if (!(settings.shieldScale >= 0.0f)) throw std::invalid_argument("hair.medium: shield_scale >= 0");
+    if (args.contains("drag")) {
+        const std::string model = args.value("drag", std::string());
+        if (model == "physical") settings.dragModel = HairDragModel::Physical;
+        else if (model == "rate") settings.dragModel = HairDragModel::Rate;
+        else throw std::invalid_argument("hair.medium: unknown drag '" + model + "': expected physical or rate");
+    }
 }
 
 // A physical material from a command's `physical` object; a field not given keeps `material`'s value.
@@ -448,6 +567,73 @@ Json DescribeSim(const HairSimStatus& status)
             { "tunnels", instance.tunnels },
             { "contact_admissions", instance.contactAdmissions },
             { "solve_penetration", instance.solvePenetration },
+            { "substep_strain_max", instance.substepStrainMax },
+            { "stretch_raised", instance.stretchRaised },
+            { "stretch_shortened", instance.stretchShortened },
+            { "stretch_discarded", instance.stretchDiscarded },
+            { "friction_slides", instance.frictionSlides },
+            { "stretch_releases", instance.stretchReleases },
+            { "friction_overshoots", instance.frictionOvershoots },
+            { "nonfinite_resets", instance.nonfiniteResets },
+            // Step S5: the collective grid in that frame (resolution 0: none).
+            { "grid_resolution", instance.gridResolution },
+            { "grid_voxel", instance.gridVoxel },
+            { "grid_cells", instance.gridCells },
+            { "grid_dense_cells", instance.gridDenseCells },
+            { "grid_mass_max", instance.gridMassMax },
+            { "grid_mass", instance.gridMass },
+            { "grid_rest_mass_max", instance.gridRestMassMax },
+            { "grid_points", instance.gridPoints },
+            { "grid_pic_mean", instance.gridPicMean },
+            { "grid_pressure_mean", instance.gridPressureMean },
+            // Stage 4 M1: shielding at the frame's start (air_points 0: no grid shielded the instance; it took air_far_transmittance).
+            { "air_points", instance.airPoints },
+            { "air_transmittance_mean", instance.airTransmittanceMean },
+            { "air_transmittance_rms", instance.airTransmittanceRms },
+            { "air_far_transmittance", instance.airFarTransmittance },
+            { "air_leeward_points", instance.airLeewardPoints },
+            { "air_leeward_mean", instance.airLeewardMean },
+            { "air_windward_mean", instance.airWindwardMean },
+            { "air_inner_points", instance.airInnerPoints },
+            { "air_inner_force_mean", instance.airInnerForceMean },
+            { "air_outer_force_mean", instance.airOuterForceMean },
+            { "air_lost_newtons", instance.airLost },
+            { "air_taken_newtons", instance.airTaken },
+            // Stage 4 M2: the local air field in that frame (air_field_steps 0: it did not step; air_field_weight 0: no field read).
+            { "air_field_weight", instance.airFieldWeight },
+            { "air_field_steps", instance.airFieldSteps },
+            { "air_field_cells", instance.airFieldCells },
+            { "air_field_solid", instance.airFieldSolid },
+            { "air_divergence_rms", instance.airDivergenceRms },
+            { "air_divergence_max", instance.airDivergenceMax },
+            { "air_divergence_before_rms", instance.airDivergenceBeforeRms },
+            { "air_divergence_final_rms", instance.airDivergenceFinalRms },
+            { "air_energy", instance.airEnergy },
+            { "air_speed_max", instance.airSpeedMax },
+            { "air_wake_cells", instance.airWakeCells },
+            { "air_wake_speed", instance.airWakeSpeed },
+            { "air_field_points", instance.airFieldPoints },
+            { "air_relative_max", instance.airRelativeMax },
+            { "air_taken_steps_newtons", instance.airTakenSteps }, // stage 4 M3
+            // Step S7: the ties.
+            { "tie_containment", instance.tieContainment },
+            { "tie_load_share", instance.tieLoadShare },
+            { "tie_slide", instance.tieSlide },
+            // Step S8b.
+            { "strand_inside_depth_mean", instance.strandInsideDepthMean },
+            { "pgi_strands", instance.pgiStrands },
+            { "pgi_penalties", instance.pgiPenalties },
+            { "pgi_offset_mean", instance.pgiOffsetMean },
+            { "pgi_offset_max", instance.pgiOffsetMax },
+            { "vertex_motion_mean", instance.vertexMotionMean },
+            { "vertex_motion_max", instance.vertexMotionMax },
+            { "length_error_mean", instance.lengthErrorMean },
+            { "length_error_max", instance.lengthErrorMax },
+            { "tier", instance.tier },
+            { "scratch_rows", instance.scratchRows },
+            { "sleeping_guides", instance.sleepingGuides },
+            { "woken_guides", instance.wokenGuides },
+            { "sleeping_evaluated", instance.sleepingEvaluated },
         };
         // Absent without colliders.
         if (instance.hasColliders) row["collider_distance"] = instance.colliderDistance;
@@ -470,6 +656,9 @@ Json DescribeSim(const HairSimStatus& status)
         { "substeps", settings.substeps },
         { "max_steps", settings.maxStepsPerFrame },
         { "wind", Float3Json(settings.wind) },
+        { "wind_source", settings.windSource == HairWindSource::Procedural ? "procedural" : "hair" },
+        { "procedural_wind_speed", settings.proceduralWindSpeed },
+        { "medium", DescribeMedium(settings) },
         { "gust_amplitude", settings.gustAmplitude },
         { "gust_frequency", settings.gustFrequency },
         { "friction", settings.friction },
@@ -502,9 +691,39 @@ Json DescribeSim(const HairSimStatus& status)
         { "count_tunnels", settings.countTunnels },
         { "rod_sag_free", settings.rodSagFree },
         { "rod_stick", settings.rodStick },
-        { "rod_exact_bend", settings.rodExactBend },
-        { "rod_admit", settings.rodAdmit },
-        { "rod_fold", settings.rodFold },
+        { "rod_friction_solve", settings.rodFrictionSolve },
+        { "grid", settings.grid },
+        { "pgi", settings.pgi },
+        { "pgi_drift", settings.pgiDrift },
+        { "pgi_penalty", settings.pgiPenalty },
+        { "pgi_margin", settings.pgiMargin },
+        { "pgi_near_levels", settings.pgiNearLevels },
+        { "pgi_alternate", settings.pgiAlternate },
+        { "pgi_fast", settings.pgiFast },
+        { "pgi_transfer", settings.pgiFrames ? "frames" : "joints" },
+        { "grid_pic", settings.gridPic },
+        { "grid_pressure", settings.gridPressure },
+        { "grid_threshold", settings.gridThreshold },
+        { "grid_voxel", settings.gridVoxel },
+        { "grid_max_resolution", settings.gridMaxResolution },
+        { "grid_cells_used", status.gridCells },
+        { "grid_starved", status.gridStarved },
+        { "air_field_instances", status.airFieldInstances },
+        { "tiers", settings.tiers },
+        { "tier_near_coverage", settings.tierNearCoverage },
+        { "tier_far_coverage", settings.tierFarCoverage },
+        { "tier_far_distance", settings.tierFarDistance },
+        { "tier_hysteresis", settings.tierHysteresis },
+        { "tier_min_seconds", settings.tierMinSeconds },
+        { "tier_mid_grid_resolution", settings.tierMidGridResolution },
+        { "pgi_tier_seconds", settings.pgiTierSeconds },
+        { "tier_far_current", settings.tierFarCurrent },
+        { "sleep_speed", settings.sleepSpeed },
+        { "sleep_seconds", settings.sleepSeconds },
+        { "tier_instances", status.tierInstances },
+        { "tier_changes", status.tierChanges },
+        { "scratch_rows", status.scratchRows },
+        { "scratch_starved", status.scratchStarved },
         { "steps", status.steps },
         { "simulated_seconds", status.simulatedSeconds },
         { "dropped_seconds", status.droppedSeconds },
@@ -688,20 +907,36 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         if (groom.path.empty() == (procedural == args.end())) {
             throw std::runtime_error("hair.load takes either path or procedural");
         }
-        if (procedural != args.end()) groom.procedural = ReadProcedural(*procedural);
+        if (procedural != args.end()) {
+            groom.procedural = ReadProcedural(*procedural);
+            const std::string style = procedural->value("style", std::string("straight"));
+            groom.proceduralShape = style == "ponytail" ? ProceduralGroomShape::Ponytail : style == "braid" ? ProceduralGroomShape::Braid
+                                                                                                       : ProceduralGroomShape::SphereCap;
+        }
+        // Step S7: the rig (GroomRig.h), an object or its JSON text; without it a .hair or .abc file's sidecar is read.
+        if (const auto rig = args.find("rig"); rig != args.end()) groom.rig = rig->is_string() ? rig->get<std::string>() : rig->dump();
         groom.unitScale = args.value("unit_scale", 0.0f);
         // How the groom is built (GroomBuildSettings); a .groom file is loaded as it was built.
         groom.build.maxGuideCount = args.value("max_guides", groom.build.maxGuideCount);
         groom.build.maxVertexLevel = args.value("max_vertex_level", groom.build.maxVertexLevel);
+        // Step S4f: the guides' own geometry (GroomBuildSettings), the guide set's size and binding.
+        groom.build.guideSegmentsPerTurn = args.value("guide_segments_per_turn", groom.build.guideSegmentsPerTurn);
+        groom.build.guideMinSegments = args.value("guide_min_segments", groom.build.guideMinSegments);
+        groom.build.guideSmoothing = args.value("guide_smoothing", groom.build.guideSmoothing);
+        groom.build.guideSelectShapeWeight = args.value("guide_select_shape", groom.build.guideSelectShapeWeight);
+        groom.build.guideBindShapeWeight = args.value("guide_bind_shape", groom.build.guideBindShapeWeight);
         groom.build.minVertexLevel = (std::min)(args.value("min_vertex_level", groom.build.minVertexLevel), groom.build.maxVertexLevel);
         groom.offset = ReadFloat3(args, "offset", groom.offset);
+        groom.yawDegrees = args.value("yaw_degrees", 0.0f);
         // Local stiffening (step S4a): the safety factor (0: none) and the metres a groom-space unit is.
         groom.rodStiffen = (std::max)(args.value("rod_stiffen", 0.0f), 0.0f);
         groom.rodStiffenScale = args.value("rod_stiffen_scale", 1.0f);
+        // Step S4e: rod_rest "walk" keeps the plain sag-free walk instead of the default inverse stiffened to its bounds.
+        groom.rodRestWalk = args.value("rod_rest", std::string("inverse")) == "walk";
         // The rest-state inverse (step S4b): {colliders: [{a, b, radius} or {center, radius}] in groom space, scale (metres a
         // groom-space unit), margin, contact_distance (metres), max_shift, max_twist, iterations, stability: true or
         // {substep_seconds, release_seconds, perturb_seconds, kick, drift_tolerance, speed_tolerance, rounds, max_factor,
-        // stick, exact_bend}}.
+        // stick}}.
         if (const auto inverse = args.find("rod_inverse"); inverse != args.end() && inverse->is_object()) {
             groom.rodInverse = true;
             RodInverseSettings& s = groom.rodInverseSettings;
@@ -738,10 +973,32 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
                     t.rounds = stability->value("rounds", t.rounds);
                     t.maxFactor = stability->value("max_factor", t.maxFactor);
                     t.stick = stability->value("stick", t.stick);
-                    t.exactBend = stability->value("exact_bend", t.exactBend);
                 }
                 groom.rodStability = t;
             }
+        }
+        // Step S6: variation (GroomVariation.h) of a built groom, before its rest state: true for the preset, or an object
+        // {preset, seed, radius, modulus, friction, curl_amplitude, curl_phase (sigmas; radians for the phase),
+        // correlation_length (metres), clump_share, bound}. Lengths in metres through rod_stiffen_scale (metres a unit).
+        if (const auto variation = args.find("variation"); variation != args.end()) {
+            GroomVariationSettings& v = groom.build.variation;
+            if (variation->is_boolean()) {
+                if (variation->get<bool>()) v = PresetGroomVariation();
+            } else if (variation->is_object()) {
+                if (variation->value("preset", false)) v = PresetGroomVariation();
+                v.seed = variation->value("seed", v.seed);
+                v.radius = (std::max)(variation->value("radius", v.radius), 0.0f);
+                v.modulus = (std::max)(variation->value("modulus", v.modulus), 0.0f);
+                v.friction = (std::max)(variation->value("friction", v.friction), 0.0f);
+                v.curlAmplitude = (std::max)(variation->value("curl_amplitude", v.curlAmplitude), 0.0f);
+                v.curlPhase = (std::max)(variation->value("curl_phase", v.curlPhase), 0.0f);
+                v.correlationLength = (std::max)(variation->value("correlation_length", v.correlationLength), 1.0e-4f);
+                v.clumpShare = std::clamp(variation->value("clump_share", v.clumpShare), 0.0f, 1.0f);
+                v.bound = (std::max)(variation->value("bound", v.bound), 0.0f);
+            } else {
+                throw std::runtime_error("hair.load variation is true, false or an object");
+            }
+            v.metresPerUnit = groom.rodStiffenScale;
         }
         // The guides' physical material: the defaults with the fields given. Without `physical` a built groom takes the
         // defaults and a .groom file keeps its own; with it, a .groom file's is replaced too.
@@ -755,12 +1012,44 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
             if (axis != "y" && axis != "z") throw std::runtime_error("up_axis must be y or z");
             groom.zUp = axis == "z";
         }
+        // Step S8a: scalp {source, center, shell, fit, bind}: the collision proxy of a model loaded from `source`
+        // (hair.mesh_proxy before its load) as the groom's scalp mesh, in the groom's space; rod_inverse {mesh: true} adds it
+        // to the rest-state inverse's colliders.
+        if (const auto scalp = args.find("scalp"); scalp != args.end() && scalp->is_object()) {
+            groom.scalpSource = scalp->value("source", std::string());
+            groom.scalpCenter = ReadFloat3(*scalp, "center", Float3{});
+            groom.scalpShell = (std::max)(scalp->value("shell", 0.0f), 0.0f);
+            groom.scalpFit = scalp->value("fit", true);
+            groom.scalpBind = scalp->value("bind", true);
+            if (groom.scalpSource.empty()) throw std::runtime_error("hair.load scalp needs source");
+        }
+        if (const auto inverse = args.find("rod_inverse"); inverse != args.end() && inverse->is_object()) {
+            groom.rodInverseMesh = inverse->value("mesh", false);
+        }
         std::string error;
         const auto asset = runtime->LoadGroom(groom, error);
         if (!asset) throw std::runtime_error(error);
         const RodStiffeningStats stiffening = runtime->AssetRodStiffening(*asset);
+        const std::array<std::uint32_t, 3> rig = runtime->AssetRig(*asset);
         Json reply{ { "asset", *asset }, { "physical", DescribePhysical(runtime->AssetPhysicalMaterial(*asset)) },
-            { "stiffening", { { "rows", stiffening.rows }, { "stiffened_rows", stiffening.stiffenedRows }, { "largest", stiffening.largest } } } };
+            { "stiffening", { { "rows", stiffening.rows }, { "stiffened_rows", stiffening.stiffenedRows }, { "largest", stiffening.largest } } },
+            { "ties", rig[0] }, { "bundles", rig[1] }, { "guides", rig[2] } };
+        if (!groom.scalpSource.empty()) {
+            const std::array<float, 3> scalp = runtime->AssetScalpFit(*asset);
+            reply["scalp"] = { { "fitted_strands", static_cast<std::uint32_t>(scalp[0]) }, { "largest_move", scalp[1] }, { "bound", scalp[2] != 0.0f } };
+        }
+        {
+            const HairRuntime::AssetVariationInfo info = runtime->AssetVariation(*asset);
+            const GroomVariationSettings& v = groom.build.variation;
+            char checksum[24];
+            std::snprintf(checksum, sizeof(checksum), "%016llx", static_cast<unsigned long long>(info.checksum));
+            const auto five = [](const float* f) { return Json::array({ f[0], f[1], f[2], f[3], f[4] }); };
+            reply["variation"] = { { "seed", v.seed }, { "radius", v.radius }, { "modulus", v.modulus }, { "friction", v.friction },
+                { "curl_amplitude", v.curlAmplitude }, { "curl_phase", v.curlPhase }, { "correlation_length", v.correlationLength },
+                { "clump_share", v.clumpShare }, { "bound", v.bound }, { "guides", info.stats.guides },
+                { "stiffness_min_p5_p50_p95_max", five(info.stats.stiffness) }, { "friction_min_p5_p50_p95_max", five(info.stats.friction) },
+                { "mass_min_p5_p50_p95_max", five(info.stats.mass) }, { "checksum", checksum } };
+        }
         if (const auto inverse = runtime->AssetRodInverse(*asset)) {
             const RodInverseApplyStats& s = *inverse;
             reply["rod_inverse"] = { { "guides", s.guides }, { "contact_points", s.contactPoints }, { "bounded_guides", s.boundedGuides },
@@ -774,6 +1063,14 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
                 { "perturbed_drift_max", s.perturbedDriftMax }, { "stability_seconds", s.stabilitySeconds } };
         }
         return reply;
+    });
+    // Step S7: hair.tie {instance, tie, release: true|false}: releases one of an instance's ties (or ties it again).
+    commands.Register("hair.tie", [runtime](const br::diagnostics::ControlRequest& request) {
+        const Json& args = request.args;
+        std::string error;
+        const auto released = runtime->SetTieReleased(args.value("instance", 0u), args.value("tie", 0u), args.value("release", true), error);
+        if (!released) throw std::runtime_error(error);
+        return Json{ { "released", *released } };
     });
     commands.Register("hair.attach", [runtime](const br::diagnostics::ControlRequest& request) {
         const Json& args = request.args;
@@ -852,15 +1149,67 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
     });
     commands.Register("hair.debug", [runtime](const br::diagnostics::ControlRequest& request) {
         const std::string name = request.args.value("view", std::string("cluster"));
+        // Step S4f: the guide view's metric (speed, strain, contact, substeps: live; file: metric_file's column), its scale
+        // (the value drawn red), and a per-guide file of HairGroomCheck's (a CSV with a rank column) for an asset.
+        HairGuideDebugSettings guide = runtime->GuideDebug();
+        if (const auto metric = request.args.find("metric"); metric != request.args.end()) {
+            const std::string m = metric->get<std::string>();
+            const std::pair<const char*, std::uint32_t> metrics[] = { { "speed", HAIR_GUIDE_METRIC_SPEED }, { "strain", HAIR_GUIDE_METRIC_STRAIN },
+                { "contact", HAIR_GUIDE_METRIC_CONTACT }, { "substeps", HAIR_GUIDE_METRIC_SUBSTEPS }, { "file", HAIR_GUIDE_METRIC_FILE } };
+            const auto found = std::ranges::find_if(metrics, [&](const auto& entry) { return m == entry.first; });
+            if (found == std::end(metrics)) throw std::runtime_error("unknown guide metric " + m + ": expected speed, strain, contact, substeps or file");
+            guide.metric = found->second;
+        }
+        guide.scale = request.args.value("scale", guide.scale);
+        Json loaded = nullptr;
+        if (const auto file = request.args.find("metric_file"); file != request.args.end()) {
+            const std::string path = file->get<std::string>();
+            const std::string column = request.args.value("column", std::string("rest_speed_max"));
+            const std::uint32_t asset = request.args.value("asset", 0u);
+            std::ifstream in(path);
+            if (!in) throw std::runtime_error("cannot read " + path);
+            std::string line;
+            std::getline(in, line);
+            const auto split = [](const std::string& text) {
+                std::vector<std::string> cells;
+                std::size_t start = 0;
+                for (std::size_t comma; (comma = text.find(',', start)) != std::string::npos; start = comma + 1) cells.push_back(text.substr(start, comma - start));
+                cells.push_back(text.substr(start));
+                return cells;
+            };
+            const std::vector<std::string> header = split(line);
+            const auto at = std::ranges::find(header, column);
+            const auto rankAt = std::ranges::find(header, std::string("rank"));
+            if (at == header.end() || rankAt == header.end()) throw std::runtime_error(path + " has no rank or " + column + " column");
+            std::vector<float> values;
+            while (std::getline(in, line)) {
+                const std::vector<std::string> cells = split(line);
+                const auto rank = static_cast<std::size_t>(std::atof(cells[static_cast<std::size_t>(rankAt - header.begin())].c_str()));
+                if (values.size() <= rank) values.resize(rank + 1u, 0.0f);
+                values[rank] = static_cast<float>(std::atof(cells[static_cast<std::size_t>(at - header.begin())].c_str()));
+            }
+            std::string error;
+            if (!runtime->SetGuideMetric(asset, std::move(values), error)) throw std::runtime_error(error);
+            loaded = Json{ { "path", path }, { "column", column }, { "asset", asset } };
+            if (request.args.find("metric") == request.args.end()) guide.metric = HAIR_GUIDE_METRIC_FILE;
+        }
+        runtime->SetGuideDebug(guide);
         for (const auto& entry : kDebugViews) {
             if (name == entry.name) {
                 runtime->SetDebugView(entry.view);
-                return Json{ { "view", entry.name } };
+                const char* metricNames[] = { "speed", "strain", "contact", "substeps", "file" };
+                Json reply{ { "view", entry.name } };
+                if (entry.view == HairDebugView::Guides) {
+                    reply["metric"] = metricNames[runtime->GuideDebug().metric];
+                    reply["scale"] = runtime->GuideDebug().scale;
+                    if (!loaded.is_null()) reply["metric_file"] = loaded;
+                }
+                return reply;
             }
         }
         throw std::runtime_error("unknown hair debug view " + name +
             ": expected off, cluster, detail, strand, rank, vertex_level, coverage, layers, alpha, reactive, lobe_r, lobe_tt, "
-            "lobe_trt, environment, direct, density, transmittance, fibre_count, scatter_global, scatter_local or vertex_density");
+            "lobe_trt, environment, direct, density, transmittance, fibre_count, scatter_global, scatter_local, vertex_density or guides");
     });
     // The density volumes. Only the fields given change.
     commands.Register("hair.volume", [runtime](const br::diagnostics::ControlRequest& request) {
@@ -978,6 +1327,14 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.maxStepsPerFrame = args.value("max_steps", sim.maxStepsPerFrame);
         sim.wind = ReadFloat3(args, "wind", sim.wind);
         sim.gustAmplitude = args.value("gust_amplitude", sim.gustAmplitude);
+        if (args.contains("wind_source")) {
+            const std::string source = args.value("wind_source", std::string());
+            if (source == "procedural") sim.windSource = HairWindSource::Procedural;
+            else if (source == "hair") sim.windSource = HairWindSource::Hair;
+            else throw std::invalid_argument("hair.sim: unknown wind_source '" + source + "': expected procedural or hair");
+        }
+        sim.proceduralWindSpeed = args.value("procedural_wind_speed", sim.proceduralWindSpeed);
+        if (args.contains("medium")) ReadMedium(args["medium"], sim);
         sim.gustFrequency = args.value("gust_frequency", sim.gustFrequency);
         sim.friction = args.value("friction", sim.friction);
         sim.collisionMargin = args.value("collision_margin", sim.collisionMargin);
@@ -1013,12 +1370,43 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.countTunnels = args.value("count_tunnels", sim.countTunnels);
         sim.rodSagFree = args.value("rod_sag_free", sim.rodSagFree);
         sim.rodStick = args.value("rod_stick", sim.rodStick);
-        sim.rodExactBend = args.value("rod_exact_bend", sim.rodExactBend);
-        sim.rodAdmit = args.value("rod_admit", sim.rodAdmit);
-        sim.rodFold = args.value("rod_fold", sim.rodFold);
+        sim.rodFrictionSolve = args.value("rod_friction_solve", sim.rodFrictionSolve);
+        sim.grid = args.value("grid", sim.grid);
+        sim.pgi = args.value("pgi", sim.pgi);
+        sim.pgiDrift = args.value("pgi_drift", sim.pgiDrift);
+        sim.pgiPenalty = args.value("pgi_penalty", sim.pgiPenalty);
+        sim.pgiMargin = args.value("pgi_margin", sim.pgiMargin);
+        sim.pgiNearLevels = args.value("pgi_near_levels", sim.pgiNearLevels);
+        sim.pgiAlternate = args.value("pgi_alternate", sim.pgiAlternate);
+        sim.pgiFast = args.value("pgi_fast", sim.pgiFast);
+        if (args.contains("pgi_transfer")) sim.pgiFrames = args.value("pgi_transfer", std::string("joints")) == "frames";
+        sim.gridPic = args.value("grid_pic", sim.gridPic);
+        sim.gridPressure = args.value("grid_pressure", sim.gridPressure);
+        sim.gridThreshold = args.value("grid_threshold", sim.gridThreshold);
+        sim.gridVoxel = args.value("grid_voxel", sim.gridVoxel);
+        sim.gridMaxResolution = args.value("grid_max_resolution", sim.gridMaxResolution);
+        sim.tiers = args.value("tiers", sim.tiers);
+        sim.tierNearCoverage = args.value("tier_near_coverage", sim.tierNearCoverage);
+        sim.tierFarCoverage = args.value("tier_far_coverage", sim.tierFarCoverage);
+        sim.tierFarDistance = args.value("tier_far_distance", sim.tierFarDistance);
+        sim.tierHysteresis = args.value("tier_hysteresis", sim.tierHysteresis);
+        sim.tierMinSeconds = args.value("tier_min_seconds", sim.tierMinSeconds);
+        sim.tierMidGridResolution = args.value("tier_mid_grid_resolution", sim.tierMidGridResolution);
+        sim.pgiTierSeconds = args.value("pgi_tier_seconds", sim.pgiTierSeconds);
+        sim.tierFarCurrent = args.value("tier_far_current", sim.tierFarCurrent);
+        sim.sleepSpeed = args.value("sleep_speed", sim.sleepSpeed);
+        sim.sleepSeconds = args.value("sleep_seconds", sim.sleepSeconds);
         runtime->SetSimSettings(sim);
         if (args.value("reset", false)) runtime->ResetSimulation();
         return DescribeSim(runtime->SimStatus());
+    });
+    // Stage 4 M0: the fluid hair moves through, for every instance ({preset: "air" | "water", density, viscosity, buoyancy,
+    // added_mass, drag: "physical" | "rate"}); the reply describes it.
+    commands.Register("hair.medium", [runtime](const br::diagnostics::ControlRequest& request) {
+        HairSimSettings sim = runtime->SimSettings();
+        ReadMedium(request.args, sim);
+        runtime->SetSimSettings(sim);
+        return DescribeMedium(runtime->SimSettings());
     });
     // The simulation trace: {mode: "guide", instance, rank} follows one guide (instance is its row: its place in
     // hair.stats' instance_list), {mode: "auto", speed} the first guide that ends a frame faster than `speed` m/s,
@@ -1071,6 +1459,42 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         std::string error;
         if (!runtime->SetColliders(instance->get<std::uint32_t>(), colliders, bodyEntity, error)) throw std::runtime_error(error);
         return Json{ { "instance", instance->get<std::uint32_t>() }, { "colliders", colliders.size() }, { "body_entity", bodyEntity } };
+    });
+    // Step S8a: hair.mesh_proxy {source, triangles}: meshes imported from now on from a file whose path contains `source` keep a
+    // collision proxy of at most `triangles` triangles (default 4096; 0 stops asking) (Extensions/MeshCollisionProxy.h).
+    commands.Register("hair.mesh_proxy", [](const br::diagnostics::ControlRequest& request) {
+        const Json& args = request.args;
+        const std::string source = args.value("source", std::string());
+        if (source.empty()) throw std::runtime_error("hair.mesh_proxy needs source");
+        const std::uint32_t triangles = args.value("triangles", 4096u);
+        br::extensions::RequestMeshCollisionProxies(source, triangles);
+        return Json{ { "source", source }, { "triangles", triangles } };
+    });
+    // Step S8a: hair.mesh_collider {instance, entity, voxel (m), max_resolution, margin (m)}: the instance's mesh collider (an
+    // empty entity removes it); with only `instance`, its status. The reply is the collider's status
+    // (HairMeshColliderStatus): pending until the entity is found, its proxy read and its field first built.
+    commands.Register("hair.mesh_collider", [runtime](const br::diagnostics::ControlRequest& request) {
+        const Json& args = request.args;
+        const auto instance = args.find("instance");
+        if (instance == args.end() || !instance->is_number_unsigned()) throw std::runtime_error("hair.mesh_collider needs instance");
+        const std::uint32_t index = instance->get<std::uint32_t>();
+        if (args.contains("entity")) {
+            HairMeshColliderRequest collider;
+            collider.entity = args.value("entity", std::string());
+            collider.voxelMetres = args.value("voxel", collider.voxelMetres);
+            collider.maxResolution = args.value("max_resolution", collider.maxResolution);
+            collider.marginMetres = args.value("margin", collider.marginMetres);
+            collider.solve = args.value("solve", collider.solve);
+            collider.alwaysBuild = args.value("always_build", collider.alwaysBuild); // for measuring the build's cost
+            std::string error;
+            if (!runtime->SetMeshCollider(index, collider, error)) throw std::runtime_error(error);
+        }
+        const auto status = runtime->MeshColliderStatus(index);
+        if (!status) return Json{ { "instance", index }, { "state", "none" } };
+        return Json{ { "instance", index }, { "entity", status->entity }, { "state", status->state }, { "error", status->error },
+            { "proxy_triangles", status->proxyTriangles }, { "proxy_vertices", status->proxyVertices },
+            { "source_triangles", status->sourceTriangles }, { "boundary_edges", status->boundaryEdges }, { "skinned", status->skinned },
+            { "voxel", status->voxelMetres }, { "resolution", status->resolution }, { "builds", status->builds }, { "cells", status->cells } };
     });
     commands.Register("hair.capture", [runtime](const br::diagnostics::ControlRequest& request) {
         const std::string path = request.args.value("path", std::string());

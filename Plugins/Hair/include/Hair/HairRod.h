@@ -3,6 +3,7 @@
 #include "Hair/HairGPUTypes.h"
 #include "Hair/HairMath.h"
 
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -33,7 +34,8 @@ struct GroomPhysicalMaterial {
     float drag = 3.0f;               // 1/s
     // b_t: the twist stiffness goes with N^b_t times a fibre's; 0 (the default) means b. Step S4a: a bundle of loose
     // fibres twisted about its axis twists each fibre on its own (b_t = 1) even where friction between them bonds their
-    // bending.
+    // bending. (Step S4e did not make 1 the default: at GJ / EI 0.075 the frames' Newton steps stop converging on a strand
+    // pulled out of shape; docs/hair.md, "Friction through the solve (S4e)".)
     float twistBondingExponent = 0.0f;
     float pad1 = 0.0f;
     float pad2 = 0.0f;
@@ -44,6 +46,31 @@ static_assert(sizeof(GroomPhysicalMaterial) == 48u);
 // The material with every field in range (radius, density, modulus, ratio and count positive, b in [1, 2], 0 <= mu_k <=
 // mu_s, drag >= 0, b_t 0 or in [1, 2]).
 GroomPhysicalMaterial ClampPhysicalMaterial(const GroomPhysicalMaterial& material);
+
+// Stage 4 M0 (docs/hair.md, "Physical drag and media (M0)"): the fluid hair moves through, in SI. Air and water are the
+// presets (the writeup's section 5). Buoyancy is the fluid's weight of the fibre's volume; added mass (an option, for
+// water) is a cylinder's in potential flow across it, rho_f pi r^2 per length (coefficient 1), and none along it.
+struct HairMedium {
+    float density = 1.2f;     // rho_f, kg/m^3
+    float viscosity = 1.8e-5f; // mu, Pa s
+    bool buoyancy = true;
+    bool addedMass = false;
+    bool operator==(const HairMedium&) const = default;
+};
+inline constexpr HairMedium kHairMediumAir{ 1.2f, 1.8e-5f, true, false };
+inline constexpr HairMedium kHairMediumWater{ 998.0f, 1.0e-3f, true, false };
+
+// What the drag (HairDragShared.h) takes from a material and a medium, per unit mass of one fibre (the guide's N cancels):
+// mu / lambda (1/s, lambda = rho_h pi r^2), rho_f d / mu (s/m: Re per m/s), rho_f / rho_h (the share of gravity buoyancy
+// takes off), and the added mass across over the fibre's mass (0 without it).
+struct HairDragCoefficients {
+    float viscousRate = 0.0f;
+    float reynoldsPerSpeed = 0.0f;
+    float buoyancy = 0.0f;
+    float addedMass = 0.0f;
+    bool operator==(const HairDragCoefficients&) const = default;
+};
+HairDragCoefficients DragCoefficientsOf(const GroomPhysicalMaterial& material, const HairMedium& medium);
 
 // What the rod solver takes from a material: its bend rows' compliance at segments of HAIR_ROD_REFERENCE_LENGTH (1 cm),
 // rho A l^4 / EI with the guide's mass and stiffness, so N^(1 - b) * 4 rho / (E r^2) * 1e-8 m^4 (s^2), and GJ / EI.
@@ -117,11 +144,15 @@ std::vector<float> RodStiffening(std::span<const Float3> points, const GroomPhys
 // and the rows carry only what is left. Rest moves the bounds cannot hold are held at them, as the runtime holds them,
 // and what that leaves unbalanced is the residual reported. Without colliders it is the walk's answer.
 
-// A capsule in groom space (a sphere when a == b).
+// A capsule in groom space (a sphere when a == b); or (step S8a) a mesh's signed distance field in groom space, built on the
+// CPU (HairMeshField.h, which defines RodMeshField), when `field` is set: the inverse then sees the mesh as it sees a capsule
+// (its gradient the normal).
+struct RodMeshField;
 struct RodCollider {
     Float3 a{};
     Float3 b{};
     float radius = 0.0f;
+    std::shared_ptr<const RodMeshField> field;
 };
 
 struct RodInverseSettings {
@@ -137,6 +168,8 @@ struct RodInverseSettings {
     int iterations = 30;             // Gauss-Newton steps at most
     bool stiffenToBounds = false;    // ApplyRodInverse: stiffen the rows of points past a bound by boundFactor, and solve again
     RodCompliances compliances;      // the material's (RodCompliancesOf): bounds and weights are in its rest changes
+    // Step S7: the mean rest chord of the whole guide (groom units) when the points are only its part past its pins; 0: theirs.
+    float materialLength = 0.0f;
 };
 
 struct RodInverseStats {
@@ -175,7 +208,6 @@ struct RodStabilitySettings {
     int rounds = 4;                       // stiffening rounds at most (each doubles the worst joints' stiffness)
     float maxFactor = 16.0f;              // stiffening's largest factor
     bool stick = true;                    // hair.sim rod_stick
-    bool exactBend = true;                // hair.sim rod_exact_bend
     GroomPhysicalMaterial material;
 };
 

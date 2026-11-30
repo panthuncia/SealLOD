@@ -1,15 +1,16 @@
 // Step S4c's tests of the rod solver (docs/hair.md, "Lingering fixes (S4c)"), on the CPU version of its substep
 // (HairRodCpu.h, the shader's text). Run from HairCoreTests.cpp's main() (HAIR_ROD_S4C_ONLY=1 runs these alone).
 //
-// Contact admission (RodSettings::admitContacts, hair.sim rod_admit): a free point that a solve takes into a collider is
-// a contact row of the next solve, with its gap.
+// Contact admission (step S4c; the only path since step S4e): a free point that a solve takes into a collider is a contact
+// row of the next solve, with its gap. The reference without it is the same run with one solve a substep (admission has
+// no next solve to go in).
 // - A contact the solve creates: a strand whose bend pulls it down onto a sphere just under it, from rest: how deep the
-//   last solve of a substep leaves a point inside (what the projections then push out), with and without admission.
+//   last solve of a substep leaves a point inside (what the projections then push out), with one solve and with three.
 // - The same onto a sphere that moves under the strand, onto the crease of two capsules, and with a solve budget of one
 //   and two (the retry budget spent).
-// Fold-aware bend (RodSettings::foldBend, hair.sim rod_fold):
-// - Escape: a guide folded back at its first free joint (170 degrees), no gravity: the old bend energy has a minimum at
-//   the reversal and keeps it there; the arc energy brings it forward.
+// The arc (fold-aware) bend energy (step S4c; the only bend rows since step S4e):
+// - Escape: a guide folded back at its first free joint (120 to 175 degrees), no gravity: the old |s| sin(theta) energy
+//   had a minimum at the reversal and kept it there; the arc energy brings it forward.
 // - Entry: a free strand of the radial stress groom in strong gusting wind (the case that tore before the twist row had
 //   its guard): strain, folding, and that nothing becomes non-finite.
 
@@ -70,8 +71,6 @@ namespace {
         s.head = false;
         s.shapeCompliance = 0.0f;
         s.restForces = false;
-        s.admitContacts = false;
-        s.foldBend = false;
         return s;
     }
 
@@ -163,7 +162,7 @@ namespace {
 
     void TestAdmission()
     {
-        std::printf("rod S4c: contact admission (without / with), a strand whose bend pulls it down from straight onto colliders under it, no gravity:\n");
+        std::printf("rod S4c: contact admission (one solve a substep, so none / three), a strand whose bend pulls it down from straight onto colliders under it, no gravity:\n");
         // a) A sphere (radius 2 cm) under point 7, its surface 0.2 mm below the straight strand: the first solves take point 7
         //    several millimetres into it.
         RodSettings s = Bare();
@@ -171,9 +170,9 @@ namespace {
         const Float3 above{ 0.07f, 0.3f, 0.0f };
         const Float3 center = above - Float3{ 0.0f, radius + s.margin + 2.0e-4f, 0.0f };
         s.extra.push_back({ center, center, radius });
-        RodSettings admit = s;
-        admit.admitContacts = true;
-        const AdmitRun off = BendOnto(s, 1.0f), on = BendOnto(admit, 1.0f);
+        RodSettings single = s;
+        single.contactSolves = 1;
+        const AdmitRun off = BendOnto(single, 1.0f), on = BendOnto(s, 1.0f);
         PrintAdmit("a sphere under the strand, 1 s:", off, on);
         CHECK(off.finite && on.finite);
         CHECK(off.penetration > 1.0e-4f); // the solve did take a point in
@@ -184,8 +183,8 @@ namespace {
 
         // b) The sphere moving under the strand along it at 5 cm/s (the solve's surface moves).
         {
-            const AdmitRun movingOff = BendOnto(s, 1.0f, 0, Float3{ 0.05f, 0.0f, 0.0f });
-            const AdmitRun movingOn = BendOnto(admit, 1.0f, 0, Float3{ 0.05f, 0.0f, 0.0f });
+            const AdmitRun movingOff = BendOnto(single, 1.0f, 0, Float3{ 0.05f, 0.0f, 0.0f });
+            const AdmitRun movingOn = BendOnto(s, 1.0f, 0, Float3{ 0.05f, 0.0f, 0.0f });
             PrintAdmit("the sphere moving along the strand at 5 cm/s, 1 s:", movingOff, movingOn);
             CHECK(movingOff.finite && movingOn.finite);
             CHECK(movingOn.admissions > 0);
@@ -202,9 +201,9 @@ namespace {
                 const Float3 axis{ x, 0.3f - r - crease.margin - 2.0e-4f - 0.004f * (x - 0.06f) / 0.027f, 0.0f };
                 crease.extra.push_back({ axis - Float3{ 0.0f, 0.0f, 0.05f }, axis + Float3{ 0.0f, 0.0f, 0.05f }, r });
             }
-            RodSettings creaseAdmit = crease;
-            creaseAdmit.admitContacts = true;
-            const AdmitRun creaseOff = BendOnto(crease, 1.0f), creaseOn = BendOnto(creaseAdmit, 1.0f);
+            RodSettings creaseSingle = crease;
+            creaseSingle.contactSolves = 1;
+            const AdmitRun creaseOff = BendOnto(creaseSingle, 1.0f), creaseOn = BendOnto(crease, 1.0f);
             PrintAdmit("a crease of two capsules under the strand, 1 s:", creaseOff, creaseOn);
             CHECK(creaseOff.finite && creaseOn.finite);
             CHECK(creaseOn.admissions > 0);
@@ -213,29 +212,25 @@ namespace {
         }
 
         // d) The retry budget: a capsule along the whole strand under it (every point crosses it in the same solves), with
-        //    one solve a substep (admission has no next solve to go in: the same as without) and two (the second is the last).
+        //    two solves a substep (the second is the last) and three, against one (admission has no next solve to go in).
         {
             RodSettings flat = Bare();
             const float r = 0.03f;
             const Float3 axis{ 0.05f, 0.3f - r - flat.margin - 2.0e-4f, 0.0f };
             flat.extra.push_back({ axis - Float3{ 0.1f, 0.0f, 0.0f }, axis + Float3{ 0.1f, 0.0f, 0.0f }, r });
-            for (const int budget : { 1, 2, 3 }) {
+            for (const int budget : { 2, 3 }) {
                 RodSettings a = flat, b = flat;
-                a.contactSolves = b.contactSolves = budget;
-                b.admitContacts = true;
+                a.contactSolves = 1;
+                b.contactSolves = budget;
                 const AdmitRun runOff = BendOnto(a, 1.0f), runOn = BendOnto(b, 1.0f);
                 char name[64];
                 std::snprintf(name, sizeof(name), "a capsule along the strand, %d solve%s a substep, 1 s:", budget, budget > 1 ? "s" : "");
                 PrintAdmit(name, runOff, runOn);
                 CHECK(runOff.finite && runOn.finite);
                 CHECK(runOn.endPenetration < 1.0e-6f);
-                if (budget == 1) {
-                    CHECK(runOn.admissions == 0);
-                    CHECK(std::abs(runOn.penetration - runOff.penetration) < 1.0e-9f && std::abs(runOn.lowest - runOff.lowest) < 1.0e-9f);
-                } else {
-                    CHECK(runOn.admissions > 0);
-                    CHECK(runOn.penetration <= runOff.penetration + 1.0e-6f);
-                }
+                CHECK(runOff.admissions == 0);
+                CHECK(runOn.admissions > 0);
+                CHECK(runOn.penetration <= runOff.penetration + 1.0e-6f);
             }
         }
     }
@@ -266,16 +261,12 @@ namespace {
     void TestFoldEscape()
     {
         std::printf("rod S4c: a guide folded back at its first free joint, no gravity (9 points, 3 cm segments), the first segment's cosine to its goal "
-                    "after 2 s (old bend energy / fold-aware):\n ");
+                    "after 2 s:\n ");
         for (const float degrees : { 120.0f, 150.0f, 165.0f, 170.0f, 175.0f }) {
-            RodSettings old = Bare(), fold = Bare();
-            fold.foldBend = true;
-            float fastOld = 0.0f, fastFold = 0.0f;
-            const float before = FoldedGoalCosine(old, degrees, 2.0f, &fastOld);
-            const float after = FoldedGoalCosine(fold, degrees, 2.0f, &fastFold);
-            std::printf(" %.0f deg: %+.3f / %+.3f (fastest %.1f / %.1f mm/s);", degrees, before, after, 1e3 * fastOld, 1e3 * fastFold);
-            if (degrees >= 150.0f) CHECK(before < -0.5f); // the old energy keeps (or takes) it reversed
-            CHECK(after > 0.9f);                          // the arc energy brings it forward
+            float fastest = 0.0f;
+            const float after = FoldedGoalCosine(Bare(), degrees, 2.0f, &fastest);
+            std::printf(" %.0f deg: %+.3f (fastest %.1f mm/s);", degrees, after, 1e3 * fastest);
+            CHECK(after > 0.9f); // the arc energy brings it forward (the old energy kept it reversed from 150 degrees on)
         }
         std::printf("\n");
     }
@@ -292,6 +283,9 @@ namespace {
         g.droop = 6.0f;
         g.capRadius = 0.09f;
         GroomBuildSettings build;
+        // Guides at their strands' resolution, as these tests were written (the builder's defaults resample them since step S5).
+        build.guideSegmentsPerTurn = 0.0f;
+        build.guideBindShapeWeight = 0.0f;
         build.maxVertexLevel = level;
         build.minVertexLevel = level;
         build.maxGuideCount = count;
@@ -302,11 +296,10 @@ namespace {
         std::size_t row = 0u;
         for (std::uint32_t rank = 0; rank < groom.GuideCount(); ++rank) {
             const std::uint32_t strandIndex = groom.guideStrandIndices[rank];
-            const HairStrandRecord& record = groom.strands[strandIndex];
-            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-            const std::uint32_t n = HairStrandPointCount(cluster.vertexLevel);
+            const std::vector<Float3> guideRest = GuideRestPoints(groom, rank); // step S4f: the guide's own rest points
+            const std::uint32_t n = static_cast<std::uint32_t>(guideRest.size());
             Strand strand;
-            for (std::uint32_t i = 0; i < n; ++i) strand.rest.push_back(DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]));
+            for (std::uint32_t i = 0; i < n; ++i) strand.rest.push_back(guideRest[i]);
             strand.rod = UnpackRodRest(std::span<const HairGuideRodRest>(groom.guideRodRest).subspan(row, n));
             strand.normal = groom.rootBindings[strandIndex].restNormal;
             row += n;
@@ -364,26 +357,20 @@ namespace {
     void TestStrongWind()
     {
         std::printf("rod S4c: the radial straight groom's guides in hair_stress.cs's wind_gust (12 m/s +-60%% at 1 Hz, 4 s, then 3 s still), 4 substeps, "
-                    "with the head and neck: old bend energy / fold-aware\n");
+                    "with the head and neck\n");
         for (const std::uint32_t level : { 3u, 5u }) {
             const std::vector<Strand> strands = RadialGuides(level, 24u);
             for (const float pull : { 0.005f, 0.0f }) {
                 RodSettings s;
                 s.shapeCompliance = pull;
-                s.admitContacts = false;
-                s.foldBend = false;
-                RodSettings fold = s;
-                fold.foldBend = true;
-                const WindRun a = Gust(strands, s), b = Gust(strands, fold);
-                std::printf("  %2zu guides of %2u points, pull %.4f: largest strain %.2f%% / %.2f%%, most folded joint %.0f / %.0f deg, most reversed segment %.0f / %.0f deg "
-                            "from its goal; at the end %d / %d guides with a segment reversed, fastest %.1f / %.1f mm/s%s\n",
-                    strands.size(), level == 3u ? 9u : 33u, pull, 100.0f * a.strain, 100.0f * b.strain, std::acos(std::clamp(a.folded, -1.0f, 1.0f)) * 180.0f / kPi,
-                    std::acos(std::clamp(b.folded, -1.0f, 1.0f)) * 180.0f / kPi, std::acos(std::clamp(a.goal, -1.0f, 1.0f)) * 180.0f / kPi,
-                    std::acos(std::clamp(b.goal, -1.0f, 1.0f)) * 180.0f / kPi, a.reversedAtEnd, b.reversedAtEnd, 1e3 * a.endFastest, 1e3 * b.endFastest,
-                    a.finite && b.finite ? "" : " (NOT FINITE)");
+                const WindRun b = Gust(strands, s);
+                std::printf("  %2zu guides of %2u points, pull %.4f: largest strain %.2f%%, most folded joint %.0f deg, most reversed segment %.0f deg "
+                            "from its goal; at the end %d guides with a segment reversed, fastest %.1f mm/s%s\n",
+                    strands.size(), level == 3u ? 9u : 33u, pull, 100.0f * b.strain, std::acos(std::clamp(b.folded, -1.0f, 1.0f)) * 180.0f / kPi,
+                    std::acos(std::clamp(b.goal, -1.0f, 1.0f)) * 180.0f / kPi, b.reversedAtEnd, 1e3 * b.endFastest, b.finite ? "" : " (NOT FINITE)");
                 CHECK(b.finite);
-                CHECK(b.strain < 0.05f);                  // nothing tears
-                CHECK(b.reversedAtEnd <= a.reversedAtEnd); // and it comes back from folds at least as well
+                CHECK(b.strain < 0.05f);      // nothing tears
+                CHECK(b.reversedAtEnd == 0); // and it comes back from folds (the old energy left up to 8 of 24 reversed)
             }
         }
     }

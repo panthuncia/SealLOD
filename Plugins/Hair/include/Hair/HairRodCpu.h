@@ -8,12 +8,15 @@
 // hair_stress.cs's neck capsule under it and, with `body`, its shoulders and torso. With Strand::hasBody the body
 // capsules are in a body space of their own instead (MoveBody), as hair_stress.cs's body entity is since step S3.
 
+#include "Hair/HairDragShared.h"
 #include "Hair/HairRod.h"
 #include "Hair/HairRodShared.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace br::hair::rodcpu {
@@ -26,10 +29,10 @@ struct Capsule {
     bool body = false;
 };
 
-// Step S4c's options as every RodSettings starts (false, as the runtime's): HairCoreTests sets them from HAIR_ROD_TEST_ADMIT
-// and HAIR_ROD_TEST_FOLD, so that every CPU test can be run with them on.
-inline bool g_defaultAdmit = false;
-inline bool g_defaultFold = false;
+// Step S4e's options as every RodSettings starts (false, as the runtime's): HairCoreTests sets them from
+// HAIR_ROD_TEST_FRICTION and HAIR_ROD_TEST_PULL_SOLVE, so that every CPU test can be run with them on.
+inline bool g_defaultFriction = false;
+inline bool g_defaultPullSolve = false;
 
 // The solver's defaults (HairSimSettings' rod fields and GroomPhysicalMaterial's).
 struct RodSettings {
@@ -39,6 +42,14 @@ struct RodSettings {
     float shapeCompliance = 0.005f; // s^2 at the tip; 0: no pull
     Float3 gravity{ 0.0f, -9.81f, 0.0f };
     float damping = GroomPhysicalMaterial{}.drag; // 1/s: the groom's drag
+    // Stage 4 M0: physical drag (HairDragShared.h) from `drag` in place of the rate `damping`, with buoyancy and the option
+    // of added mass. Off here by default so that the earlier steps' tests keep their exponential rate.
+    bool physicalDrag = false;
+    // Stage 4 M1 (hair.medium drag_in_solve, with the physical drag; on by default there): the drag in the solve's mass. Each free
+    // point's inverse mass in the solve, the stretch passes and the shape pull is HairDragSolveWeight of its drag rate across at
+    // the substep's start (Strand::weight; times the pull's when pullInSolve).
+    bool dragInSolve = false;
+    HairDragCoefficients drag = DragCoefficientsOf(GroomPhysicalMaterial{}, kHairMediumAir);
     float staticFriction = GroomPhysicalMaterial{}.staticFriction;
     float kineticFriction = GroomPhysicalMaterial{}.kineticFriction;
     bool restForces = true;   // false: the plain rest state (no sag-free shift)
@@ -80,18 +91,32 @@ struct RodSettings {
     // the solve held on the collider's material point it lay on (W = 0), and slides (W = I - n n^T, kinetic friction
     // after) only when holding it would take more than mu_s times its normal reaction.
     bool stickInSolve = false;
-    // The bend rows as the exact gradient of the bend energy (step S4b; hair.sim rod_exact_bend, off by default as there).
-    bool exactBend = false;
     // Diagnostic (step S4b): a factor on the twist rows' stiffness in the position solve only (the frames' update keeps
     // the material's): 0 leaves the twist's push on the points out of the solve.
     float solveTwistScale = 1.0f;
-    // Step S4c (hair.sim rod_admit, rod_fold; off by default as there): contact admission (a free point a solve takes into
-    // a collider is a contact row of the next solve, with its gap: HairRodAdmittedMove) and the fold-aware bend energy
-    // (HairMakeBendRowFold, HairRodBendTwistLoadFold, the twist's guard HAIR_ROD_FOLD_GUARD_SMALL in rows and frames alike).
-    bool admitContacts = g_defaultAdmit;
-    bool foldBend = g_defaultFold;
-    // Diagnostic (step S4c): which parts of foldBend are on: 1 the bend rows and their frame load, 2 the twist's small guard, 3 both.
-    int foldParts = 3;
+    // Since step S4e contact admission (step S4c: a free point a solve takes into a collider is a contact row of the next
+    // solve, with its gap: HairRodAdmittedMove) and the arc bend energy (HairMakeBendRowFold, HairRodBendTwistLoad, the
+    // twist's guard HAIR_ROD_FOLD_GUARD_SMALL in rows and frames alike) are the only paths.
+    // Step S4d's bounded stretch correction (StretchSolve, HAIR_ROD_STRETCH_BOUND_ABOVE in HairRodShared.h): on, as the
+    // shader always has it since step S4e; false only for comparisons.
+    bool stretchBound = true;
+    // Step S4e (hair.sim rod_friction_solve, off by default as there; with stickInSolve): friction through the solve and the
+    // stretch passes, one decision a contact. A held point's holding impulse (Strand::friction: tangential, impulse per unit
+    // mass in metres) and normal impulse (Strand::frictionNormal) are measured in the solve; one outside the cone (more than
+    // mu_s times the normal) slides from the next solve with kinetic friction, mu_k times the normal along the holding
+    // impulse, as an impulse of that solve (prescribed, like an admitted contact's move: stuck 3), and is not given friction
+    // again after the solve. A held point stays anchored in the stretch passes (inverse mass 0); a pass whose length rows
+    // take its holding impulse out of the cone lets it slide from the next pass, and a row between two anchors keeps its
+    // residual. A point whose slide over the substep is already outside the cone of the projection's normal impulse is not
+    // held at all: it slides from the first solve (kinetic friction against its slide). frictionParts (diagnostic): 1 the
+    // solve's part, 2 the stretch passes' part, 4 that kinematic part; 7 all (the option).
+    bool frictionSolve = g_defaultFriction;
+    int frictionParts = 7;
+    // Step S4e (hair.sim rod_pull_in_solve, off by default as there): the shape pull inside the solve. Its predictor move is
+    // as before (toward the rigid pose, 1 / (1 + c) of the way, c its compliance over h^2 at the point), and the spring's
+    // stiffness is a point's mass in the solve and the stretch passes: inverse mass c / (1 + c) (Strand::weight), impulses
+    // measured per unit mass.
+    bool pullInSolve = g_defaultPullSolve;
 };
 
 inline bool g_holdInStretch = false; // StretchSolve's holdFixed in Substep (a test variant, step S4a)
@@ -105,6 +130,11 @@ struct FrictionAudit {
     long long applications = 0;
     float worstGrowth = 0.0f;
     float worstAlong = 0.0f;
+    // Friction through the solve (step S4e): the kinetic friction impulses a solve applied, and the largest work one did on
+    // the point's slide from where it was held (impulse . slide, m^2 per unit mass; at most 0: friction never put energy in).
+    long long solveApplications = 0;
+    float solveWorstAlong = -1.0e30f;
+    long long overshoots = 0; // kinetic impulses the solve's move would have taken past the point's hold (stopped there)
 };
 inline thread_local FrictionAudit g_frictionAudit; // per thread: the stability check runs guides on several
 
@@ -119,7 +149,8 @@ struct Strand {
     std::vector<HairQuat> frames; // by segment
     std::vector<float> reaction;  // by point, within a substep: the normal reaction its contacts gave it (metres)
     std::vector<Float3> lastVelocity; // by point: the cosserat solver's velocity a substep ago (HairCosseratCpu.h)
-    std::vector<float> stiffness; // by point: its rows' stiffness factor (local stiffening, step S4a: RodStiffening); empty: 1
+    std::vector<float> stiffness; // by point: its rows' stiffness factor (local stiffening, step S4a: RodStiffening; step S6's material); empty: 1
+    float frictionFactor = 1.0f;  // step S6: the factor on the guide's static and kinetic friction (HairGuideRodRest::friction); Frame applies it
     HairQuat root = HairQuatIdentity();
     HairQuat previousRoot = HairQuatIdentity();
     Float3 offset{};
@@ -131,6 +162,24 @@ struct Strand {
     // then slid in a solve) and the move holding them took (HoldOnSurfaces).
     std::vector<char> stuck;
     std::vector<Float3> held;
+    // Friction through the solve (RodSettings::frictionSolve, step S4e): per point this substep, a held point's holding
+    // impulse and a sliding one's kinetic friction impulse (stuck 3), and the normal impulse that bounds them.
+    std::vector<Float3> friction;
+    std::vector<float> frictionNormal;
+    std::vector<Float3> frictionAnchor; // where a sliding point was held before it slid
+    // Step S7: pinned points (by point, 1; empty: none), held on their rigid pose as the kinematic points are: not
+    // integrated, not collided, W = 0 in the solve, anchors of the stretch passes. `pinReaction`: each pinned point's
+    // reaction over the substep, the move the solve's rows and the stretch passes would have given it (per unit mass,
+    // metres): what holds it.
+    std::vector<char> pinned;
+    std::vector<Float3> pinReaction;
+    std::vector<char> stretchAnchors; // step S7: points the stretch passes do not move (a free tie's members' tie points)
+
+    // The shape pull in the solve (RodSettings::pullInSolve): each point's inverse mass this substep (empty: 1).
+    std::vector<float> weight;
+    // Step S4f: the material length each segment stands for (HairRodBendComplianceOf): the mean of the rest chords, set at
+    // every substep's start (Substep); 0: worked out where needed.
+    float materialLength = 0.0f;
     // The body's pose (MoveBody), which `body` capsules follow when hasBody; without it they follow the root.
     bool hasBody = false;
     HairQuat body = HairQuatIdentity();
@@ -147,9 +196,42 @@ struct SubstepStats {
     float residual = 0.0f; // the largest turn the last one made
     int tunnels = 0;       // points a collider passed through (Collide's count)
     int slips = 0;         // held points that slid (stickInSolve)
-    int admissions = 0;    // contacts the solves crossed and took in (admitContacts)
+    int admissions = 0;    // contacts the solves crossed and took in (contact admission)
     float solvePenetration = 0.0f; // the deepest a point ended the last solve inside a collider, before the projections (metres)
+    // Step S4d: the largest |strain| at the substep's end (MaxStrain), and the stretch passes whose full correction raised the
+    // largest strain (RodSettings::stretchBound only), of them those taken shorter and those left out.
+    float peakStrain = 0.0f;
+    int raisedPasses = 0;
+    int shortenedPasses = 0;
+    int discardedPasses = 0;
+    // Step S4e: held points that left the friction cone in a solve (and slid with kinetic friction in the next), and in a
+    // stretch pass.
+    int frictionSlides = 0;
+    int stretchReleases = 0;
 };
+
+// Step S7: the net reaction of the fixed points holding point t (the run of pinned points through it, and the kinematic
+// points when the run reaches them): the force the free hair on either side puts on its clamp, per unit mass over the substep.
+inline Float3 ClampReaction(const struct Strand& strand, int at);
+
+// Step S7: whether point j is pinned (Strand::pinned).
+inline bool Pinned(const Strand& strand, int j) { return j >= 2 && static_cast<std::size_t>(j) < strand.pinned.size() && strand.pinned[j] != 0; }
+
+inline Float3 ClampReaction(const Strand& strand, int at)
+{
+    Float3 sum{};
+    if (strand.pinReaction.empty()) return sum;
+    int p = at;
+    for (; p >= 2 && Pinned(strand, p); --p) sum = sum + strand.pinReaction[p];
+    if (p < 2) sum = sum + strand.pinReaction[0] + strand.pinReaction[1];
+    return sum;
+}
+
+// A point's inverse mass in the solve and the stretch passes (RodSettings::pullInSolve; 1 without).
+inline float SolveWeight(const Strand& strand, int j) { return strand.weight.empty() ? 1.0f : strand.weight[j]; }
+
+// The part of v along the tangent plane of a contact span.
+inline Float3 ContactTangential(Float3 v, const HairRodContact& c) { return v - c.e0 * Dot(v, c.e0) - c.e1 * Dot(v, c.e1); }
 
 inline float ForceScale(const RodSettings& s) { return s.restForces ? Length(s.gravity) / kRodBuildGravity : 0.0f; }
 
@@ -157,11 +239,20 @@ inline Float3 RestDirection(const Strand& strand, int k) { return HairSfNormaliz
 
 inline float SegmentLength(const Strand& strand, int k) { return Length(strand.rest[k + 1] - strand.rest[k]); }
 
+// The mean rest chord of a strand: the material length each of its segments stands for (step S4f; HairRodBendComplianceOf).
+inline float MaterialLength(const Strand& strand)
+{
+    if (strand.materialLength > 0.0f) return strand.materialLength;
+    float sum = 0.0f;
+    for (std::size_t k = 0; k + 1 < strand.rest.size(); ++k) sum += SegmentLength(strand, static_cast<int>(k));
+    return strand.rest.size() > 1 ? sum / static_cast<float>(strand.rest.size() - 1) : 0.0f;
+}
+
 // Point i's bend rows' compliance (they measure segment i-1 in its parent's frame).
 inline float BendCompliance(const Strand& strand, int i, const RodSettings& s)
 {
-    const float factor = static_cast<std::size_t>(i) < strand.stiffness.size() ? std::max(strand.stiffness[i], 1.0f) : 1.0f;
-    return HairRodBendCompliance(s.bendCompliance, SegmentLength(strand, i - 1)) / factor;
+    const float factor = static_cast<std::size_t>(i) < strand.stiffness.size() && strand.stiffness[i] > 0.0f ? strand.stiffness[i] : 1.0f; // as the shader (step S6: below 1 too)
+    return HairRodBendComplianceOf(s.bendCompliance, SegmentLength(strand, i - 1), MaterialLength(strand)) / factor;
 }
 // Joint k's (between frames k-1 and k) twist compliance and rest twist.
 inline float TwistCompliance(const Strand& strand, int k, const RodSettings& s)
@@ -262,20 +353,9 @@ inline Float3 SurfaceStep(const Strand& strand, Float3 x, const Capsule* c = nul
 
 inline HairRodRows Rows(const Strand& strand, int i, const RodSettings& s)
 {
-    const float scale = ForceScale(s);
-    const auto make = [&](bool fold) {
-        return HairMakeRodRowsFold(strand.x[i], strand.x[i - 1], strand.x[i - 2], strand.frames[i - 2], RestDirection(strand, i - 2), strand.frames[i - 1],
-            RestDirection(strand, i - 1), strand.rest[i] - strand.rest[i - 1], RestShift(strand, i, s),
-            HAIR_ROD_STRETCH_COMPLIANCE * strand.rod.tensions[i] * scale, RestTwist(strand, i - 1, s), strand.normal, s.exactBend, fold);
-    };
-    if (!s.foldBend || s.foldParts == 3) return make(s.foldBend);
-    // A diagnostic split: the bend rows of one form with the twist row of the other.
-    HairRodRows rows = make(s.foldParts == 1), twist = make(s.foldParts == 2);
-    rows.own.r3 = twist.own.r3;
-    rows.parent.r3 = twist.parent.r3;
-    rows.grand.r3 = twist.grand.r3;
-    rows.value.w = twist.value.w;
-    return rows;
+    return HairMakeRodRows(strand.x[i], strand.x[i - 1], strand.x[i - 2], strand.frames[i - 2], RestDirection(strand, i - 2), strand.frames[i - 1],
+        RestDirection(strand, i - 1), strand.rest[i] - strand.rest[i - 1], RestShift(strand, i, s),
+        HAIR_ROD_STRETCH_COMPLIANCE * strand.rod.tensions[i] * ForceScale(s), RestTwist(strand, i - 1, s), strand.normal);
 }
 
 // Frames parallel transported from the root along the strand as it is (Bishop frames, no twist): where a guide starts.
@@ -300,11 +380,11 @@ inline void CarryFrames(Strand& strand)
     }
 }
 
-// Joint k's twist stiffness in the frames' solve: 1 / alpha_t, with the fold-aware rows times the fold weight w of the joint as
-// the points now are (HairRodFoldWeight; the twist row is sqrt(w) times the unguarded one).
+// Joint k's twist stiffness in the frames' solve: 1 / alpha_t times the fold weight w of the joint as the points now are
+// (HairRodFoldWeight; the twist row is sqrt(w) times the unguarded one).
 inline float Coupling(const Strand& strand, int k, const RodSettings& s)
 {
-    const float w = s.foldBend && (s.foldParts & 2) ? HairRodFoldWeight(strand.x[k] - strand.x[k - 1], strand.x[k + 1] - strand.x[k], HAIR_ROD_FOLD_GUARD_SMALL) : 1.0f;
+    const float w = HairRodFoldWeight(strand.x[k] - strand.x[k - 1], strand.x[k + 1] - strand.x[k], HAIR_ROD_FOLD_GUARD_SMALL);
     return w / TwistCompliance(strand, k, s);
 }
 
@@ -332,15 +412,16 @@ inline float UpdateFrames(Strand& strand, const RodSettings& s, bool exact = fal
             const int i = k + 2;
             const float compliance = BendCompliance(strand, i, s);
             const Float3 goal = HairQuatRotate(carried[k], strand.rest[i] - strand.rest[i - 1] + RestShift(strand, i, s));
-            load = s.foldBend && (s.foldParts & 1) ? HairRodBendTwistLoadFold(direction[k], goal, strand.x[i] - strand.x[i - 1], SegmentLength(strand, i - 1), compliance, exact)
-                              : HairRodBendTwistLoad(direction[k], goal, strand.x[i] - strand.x[i - 1], compliance, exact);
+            load = HairRodBendTwistLoad(direction[k], goal, strand.x[i] - strand.x[i - 1], SegmentLength(strand, i - 1), compliance, exact);
         }
         if (k == last) load.force += s.tipTorque;
-        const float coupling = s.foldBend ? Coupling(strand, k, s) : 1.0f / TwistCompliance(strand, k, s);
+        const float coupling = Coupling(strand, k, s);
         const float residual = HairRodTwistAngle(carried[k - 1], RestDirection(strand, k - 1), carried[k], RestDirection(strand, k), direction[k]) -
             RestTwist(strand, k, s);
         // Row k: (stiffness + b_k + b_{k+1}) d_k - b_k d_{k-1} - b_{k+1} d_{k+1} = force - b_k r_k + b_{k+1} r_{k+1}.
-        const float diagonal = load.stiffness + coupling + nextCoupling;
+        // Step S7: a frame whose segment lies between pinned (or kinematic) points is held as the root's is: it does not turn.
+        const bool held = (k <= 1 || Pinned(strand, k)) && Pinned(strand, k + 1);
+        const float diagonal = load.stiffness + coupling + nextCoupling + (held ? 1.0e30f : 0.0f);
         const float rhs = load.force - coupling * residual + nextCoupling * nextResidual;
         pivot[k] = diagonal - (k < last ? nextCoupling * nextCoupling / nextPivot : 0.0f);
         reduced[k] = rhs + (k < last ? nextCoupling * nextReduced / nextPivot : 0.0f);
@@ -352,8 +433,7 @@ inline float UpdateFrames(Strand& strand, const RodSettings& s, bool exact = fal
     strand.frames[0] = carried[0];
     float turn = 0.0f, largest = 0.0f;
     for (int k = 1; k <= last; ++k) {
-        // (Divided, not multiplied, without the fold-aware rows: the drape checks are sensitive to the rounding.)
-        turn = (reduced[k] + (s.foldBend ? turn * Coupling(strand, k, s) : turn / TwistCompliance(strand, k, s))) / pivot[k];
+        turn = (reduced[k] + turn * Coupling(strand, k, s)) / pivot[k];
         if (!std::isfinite(turn)) turn = 0.0f;
         largest = std::max(largest, std::abs(turn));
         strand.frames[k] = HairQuatNormalize(HairQuatMul(HairQuatAxisAngle(direction[k], turn), carried[k]));
@@ -372,7 +452,7 @@ struct SolveTrace {
 // One solve (hairRod.hlsli's HairRodSolve): the banded system of four rows a point with the contact filter. Unless
 // `lastSolve` (or the contact is bilateral), a contact normal the solve would pull on is let go of (`releasedA`/`B`); the
 // count of those is returned, and the caller takes the moves back and solves again.
-// Contact admission (RodSettings::admitContacts, step S4c): the colliders each point was taken in for this substep, by
+// Contact admission (step S4c): the colliders each point was taken in for this substep, by
 // their place in Colliders(s) (-1: none), after the ones it lies on.
 using AdmittedContacts = std::vector<std::array<int, 2>>;
 
@@ -409,6 +489,7 @@ inline int BandedSolve(Strand& strand, const RodSettings& s, std::vector<char>& 
 {
     const int n = static_cast<int>(strand.x.size());
     const float h2 = s.substepSeconds * s.substepSeconds;
+    if (!strand.pinReaction.empty()) strand.pinReaction[0] = strand.pinReaction[1] = Float3{}; // step S7: this solve's
     std::vector<HairBlock4> lowerNear(static_cast<std::size_t>(n)), lowerDiag(static_cast<std::size_t>(n));
     std::vector<Float4> y(static_cast<std::size_t>(n));
     std::vector<HairRodContact> contacts(static_cast<std::size_t>(n), HairRodNoContact());
@@ -416,15 +497,41 @@ inline int BandedSolve(Strand& strand, const RodSettings& s, std::vector<char>& 
     for (int j = 2; j < n; ++j) {
         SolveContactNormals(strand, j, s, admitted, releasedA, releasedB, normalA[j], normalB[j], prescribed[j]);
         contacts[j] = HairRodContactSpan(normalA[j], normalB[j], !releasedA[j], !releasedB[j]);
-        if (stuck && (*stuck)[j] && Dot(contacts[j].e0, contacts[j].e0) > 0.5f) contacts[j].keep = 0.0f;
+        if (stuck && (*stuck)[j] == 1 && Dot(contacts[j].e0, contacts[j].e0) > 0.5f) contacts[j].keep = 0.0f;
+        // Friction through the solve (step S4e): a point that slides carries its kinetic friction impulse into the solve.
+        if (stuck && (*stuck)[j] == 3) prescribed[j] = prescribed[j] + strand.friction[j] * SolveWeight(strand, j);
+        if (!strand.weight.empty()) contacts[j].keep *= SolveWeight(strand, j); // the pull in the solve, the drag in the mass
+        if (Pinned(strand, j)) { // step S7: held where it is, no contact of its own
+            contacts[j] = HairRodNoContact();
+            contacts[j].keep = 0.0f;
+            normalA[j] = normalB[j] = prescribed[j] = Float3{};
+        }
     }
+    // Friction through the solve (step S4e): a stretch row between two points the solve cannot move (held by static
+    // friction, or kinematic) has no solution but its residual, and its multiplier (the residual over a compliance of 1e-9)
+    // is no reaction of anything: such a row is left out (a compliance of kAnchorCompliance), and its residual is kept as a
+    // demand on its held ends instead (each holding the share of it it would take if it were free), tested with their
+    // holding. (Bend and twist rows over fixed points keep their finite compliance: their multipliers are real elastic forces.)
+    constexpr float kAnchorCompliance = 1.0e20f;
+    const auto fixedPoint = [&](int j) { return j < 2 || contacts[j].keep == 0.0f; };
+    std::vector<Float3> anchorDemand(static_cast<std::size_t>(n));
     HairRodRows previous{}, previous2{};
     HairBlock4 lDiag1 = HairBlock4Diagonal({ 1, 1, 1, 1 }), lDiag2 = lDiag1, lBefore1 = HairBlock4Zero();
     Float4 y1{}, y2{};
     for (int i = 2; i < n; ++i) {
         const HairRodRows rows = Rows(strand, i, s);
         const float bend = BendCompliance(strand, i, s);
-        const HairBlock4 compliance = HairBlock4Diagonal(Float4{ bend, bend, HAIR_ROD_STRETCH_COMPLIANCE, bend / (s.twistRatio * std::max(s.solveTwistScale, 1.0e-12f)) } * (1.0f / h2));
+        Float4 rowCompliance{ bend, bend, HAIR_ROD_STRETCH_COMPLIANCE, bend / (s.twistRatio * std::max(s.solveTwistScale, 1.0e-12f)) };
+        if (s.frictionSolve && fixedPoint(i) && fixedPoint(i - 1)) {
+            rowCompliance.z = kAnchorCompliance * h2;
+            const float share = i - 1 < 2 ? 1.0f : 0.5f; // what the free end would take: all of it against the kinematic point 1
+            anchorDemand[i] = anchorDemand[i] + rows.own.r2 * (rows.value.z * share);
+            if (i - 1 >= 2) anchorDemand[i - 1] = anchorDemand[i - 1] - rows.own.r2 * (rows.value.z * share);
+        }
+        // Step S7: rows over pinned points only move nothing; they are left out (and so are not part of a pin's reaction).
+        if (Pinned(strand, i) && fixedPoint(i - 1)) rowCompliance.z = kAnchorCompliance * h2;
+        if (Pinned(strand, i) && fixedPoint(i - 1) && fixedPoint(i - 2)) rowCompliance = Float4{ 1.0f, 1.0f, 1.0f, 1.0f } * (kAnchorCompliance * h2);
+        const HairBlock4 compliance = HairBlock4Diagonal(rowCompliance * (1.0f / h2));
         HairBlock4 diagonal = HairBlock4Add(HairGrad4Outer(rows.own, rows.own, contacts[i]), compliance);
         HairBlock4 nearBlock = HairBlock4Zero(), farBlock = HairBlock4Zero();
         if (i - 1 >= 2) {
@@ -471,10 +578,13 @@ inline int BandedSolve(Strand& strand, const RodSettings& s, std::vector<char>& 
         moved[i] = moved[i] + HairGrad4Apply(rows.own, lambda);
         if (i - 1 >= 2) moved[i - 1] = moved[i - 1] + HairGrad4Apply(rows.parent, lambda);
         if (i - 2 >= 2) moved[i - 2] = moved[i - 2] + HairGrad4Apply(rows.grand, lambda);
+        // Step S7: the kinematic points' share too, for a pin's reaction (the clamp's couple reaches them).
+        if (i - 1 < 2 && !strand.pinReaction.empty()) strand.pinReaction[i - 1] = strand.pinReaction[i - 1] + HairGrad4Apply(rows.parent, lambda);
+        if (i - 2 < 2 && !strand.pinReaction.empty()) strand.pinReaction[i - 2] = strand.pinReaction[i - 2] + HairGrad4Apply(rows.grand, lambda);
         // A point is written when the loop reaches it: the rows of i+1 and i+2 that also move it came first. `wanted`: the
         // move the rows give it against what its admitted contacts prescribe (moved itself without them).
         const Float3 wanted = moved[i] - prescribed[i];
-        if (!lastSolve && s.admitContacts && admitted && !releasedA[i] && !releasedB[i] && !(stuck && (*stuck)[i])) {
+        if (!lastSolve && admitted && !releasedA[i] && !releasedB[i] && !(stuck && (*stuck)[i])) {
             // Contact admission (step S4c): a collider the point was not on that this solve takes it into is taken in.
             const Float3 end = strand.x[i] + HairContactFilter(moved[i], contacts[i]) + prescribed[i];
             const std::vector<Capsule> colliders = Colliders(s);
@@ -494,12 +604,34 @@ inline int BandedSolve(Strand& strand, const RodSettings& s, std::vector<char>& 
                 if (admissions) *admissions += count - had;
             }
         }
+        // Friction through the solve (step S4e): the impulse that holds a held point (the slide its holding took back and the
+        // solve's push along the surface, per unit mass) against the cone of its normal impulse; outside it the point slides
+        // with kinetic friction along it.
+        bool overCone = false;
+        Float3 kinetic{};
+        if (s.frictionSolve && stuck && (*stuck)[i] == 1 && contacts[i].keep == 0.0f) {
+            const float mass = 1.0f / std::max(SolveWeight(strand, i), 1.0e-6f);
+            const Float3 required = ContactTangential((*held)[i] * mass - moved[i] + anchorDemand[i], contacts[i]);
+            const float normal = std::max((*reactionBefore)[i] * mass + HairContactReaction(wanted, contacts[i]), 0.0f);
+            const float length = Length(required);
+            overCone = length > s.staticFriction * normal;
+            kinetic = length > 0.0f ? required * std::min(1.0f, s.kineticFriction * normal / length) : required;
+            strand.friction[i] = overCone && !lastSolve ? kinetic : required; // the last solve's hold stands (the passes may release it)
+            strand.frictionNormal[i] = normal;
+            static int debugLeft = std::getenv("HAIR_ROD_FRICTION_DEBUG") ? std::atoi(std::getenv("HAIR_ROD_FRICTION_DEBUG")) : 0;
+            if (debugLeft > 0 && overCone) {
+                --debugLeft;
+                std::printf("    friction debug: point %d |required| %.3e (held %.3e, solve %.3e) normal %.3e (projection %.3e) mu_s %.2f\n", i, Length(required),
+                    Length((*held)[i]), Length(ContactTangential(moved[i], contacts[i])), normal, (*reactionBefore)[i], s.staticFriction);
+            }
+        }
         if (!lastSolve && s.unilateral) {
             bool releaseA = false, releaseB = false;
             HairRodContactRelease(wanted, normalA[i], normalB[i], !releasedA[i], !releasedB[i], releaseA, releaseB);
             // A held point the solve would pull off is first let slide (its normal kept): holding it in all directions makes
             // the solve's reaction on it no guide to whether it leaves the surface (step S3).
             if (stuck && (*stuck)[i] == 1 && contacts[i].keep == 0.0f && (releaseA || releaseB)) {
+                if (s.frictionSolve) strand.friction[i] = kinetic;
                 (*stuck)[i] = 2;
                 ++releases;
                 releaseA = releaseB = false;
@@ -513,14 +645,37 @@ inline int BandedSolve(Strand& strand, const RodSettings& s, std::vector<char>& 
             if (stuck && (*stuck)[i] == 1 && contacts[i].keep == 0.0f) {
                 const Float3 along = moved[i] - contacts[i].e0 * Dot(moved[i], contacts[i].e0) - contacts[i].e1 * Dot(moved[i], contacts[i].e1);
                 const float normal = (*reactionBefore)[i] + HairContactReaction(wanted, contacts[i]);
-                if (Length(along - (*held)[i]) > s.staticFriction * normal) {
+                if (s.frictionSolve ? overCone : Length(along - (*held)[i]) > s.staticFriction * normal) {
                     (*stuck)[i] = 2; // slides from the next solve
                     ++releases;
                 }
             }
         }
         strand.x[i] = strand.x[i] + HairContactFilter(moved[i], contacts[i]) + prescribed[i];
-        if (!s.frictionProjectionOnly) strand.reaction[i] += HairContactReaction(wanted, contacts[i]);
+        if (Pinned(strand, i) && static_cast<std::size_t>(i) < strand.pinReaction.size()) strand.pinReaction[i] = moved[i];
+        // Friction through the solve (step S4e): kinetic friction only slows a slide. The impulse was set against the push that
+        // held point met (along `friction`); where the solve's move with it takes the point back past where it was held, along
+        // the friction, the slide went the other way: friction is turned to oppose it (at most stopping the point at its hold,
+        // static, or reversing the impulse, kinetic against the new slide).
+        if (stuck && (*stuck)[i] == 3 && i < static_cast<int>(strand.frictionAnchor.size())) {
+            const float length = Length(strand.friction[i]) * SolveWeight(strand, i);
+            if (length > 0.0f) {
+                const Float3 along = strand.friction[i] * (1.0f / Length(strand.friction[i]));
+                const float past = Dot(ContactTangential(strand.x[i] - strand.frictionAnchor[i], contacts[i]), along);
+                float correction = 0.0f;
+                if (past > 0.0f) {
+                    correction = std::min(past, 2.0f * length);
+                    strand.x[i] = strand.x[i] - along * correction;
+                    ++g_frictionAudit.overshoots;
+                }
+                // The audit: the friction impulse applied, against the slide from the hold, never does positive work.
+                const Float3 applied = along * (length - correction);
+                const Float3 slide = ContactTangential(strand.x[i] - strand.frictionAnchor[i], contacts[i]);
+                ++g_frictionAudit.solveApplications;
+                g_frictionAudit.solveWorstAlong = std::max(g_frictionAudit.solveWorstAlong, Dot(applied, slide));
+            }
+        }
+        if (!s.frictionProjectionOnly) strand.reaction[i] += HairContactReaction(wanted, contacts[i]) * SolveWeight(strand, i);
         if (trace) {
             trace->lambda[i] = lambda;
             trace->wanted[i] = moved[i];
@@ -544,12 +699,17 @@ inline void ContactSolve(Strand& strand, const RodSettings& s, SubstepStats& sta
         stuck.assign(n, 0);
         held.assign(n, Float3{});
     }
+    if (strand.friction.size() != n) {
+        strand.friction.assign(n, Float3{});
+        strand.frictionNormal.assign(n, 0.0f);
+        strand.frictionAnchor.assign(n, Float3{});
+    }
     std::vector<Float3> before = strand.x;
     const std::vector<float> reactionBefore = strand.reaction;
     AdmittedContacts admitted(n, { -1, -1 });
     for (int solve = 0; solve < s.contactSolves; ++solve) {
         const int releases = BandedSolve(strand, s, releasedA, releasedB, solve + 1 == s.contactSolves, trace, s.stickInSolve ? &stuck : nullptr, &held,
-            &reactionBefore, s.admitContacts ? &admitted : nullptr, &stats.admissions);
+            &reactionBefore, &admitted, &stats.admissions);
         if (releases == 0) break;
         stats.releases += releases;
         ++stats.resolves;
@@ -557,9 +717,14 @@ inline void ContactSolve(Strand& strand, const RodSettings& s, SubstepStats& sta
         for (std::size_t j = 0; j < n; ++j) {
             stats.slips += stuck[j] == 2 ? 1 : 0;
             if (stuck[j] && (stuck[j] == 2 || releasedA[j])) {
+                if (strand.frictionAnchor.size() == n) strand.frictionAnchor[j] = before[j]; // where it was held (step S4e)
                 before[j] = before[j] - held[j];
                 held[j] = Float3{};
-                stuck[j] = 0;
+                // Friction through the solve (step S4e): one that slides keeps its contact and its kinetic friction impulse.
+                const bool slides = s.frictionSolve && (s.frictionParts & 1) && stuck[j] == 2 && !releasedA[j];
+                stats.frictionSlides += slides ? 1 : 0;
+                stuck[j] = slides ? 3 : 0;
+                if (!slides) strand.friction[j] = Float3{};
             }
         }
         strand.x = before;
@@ -632,8 +797,15 @@ inline void HoldOnSurfaces(Strand& strand, const RodSettings& s)
     strand.stuck.assign(n, 0);
     strand.held.assign(n, Float3{});
     if (!s.stickInSolve) return;
+    const bool sliding = s.frictionSolve && (s.frictionParts & 4);
+    if (sliding && strand.friction.size() != n) {
+        strand.friction.assign(n, Float3{});
+        strand.frictionNormal.assign(n, 0.0f);
+        strand.frictionAnchor.assign(n, Float3{});
+    }
     const std::vector<Capsule> colliders = Colliders(s);
     for (std::size_t j = 2; j < n; ++j) {
+        if (Pinned(strand, static_cast<int>(j))) continue;
         for (const Capsule& c : colliders) {
             Float3 nearest;
             if (CapsuleGap(strand, c, strand.x[j], s.margin, nearest) > kContactBand) continue;
@@ -643,7 +815,18 @@ inline void HoldOnSurfaces(Strand& strand, const RodSettings& s)
             // Back onto the surface it lay on (the slide was along its tangent plane).
             CapsuleGap(strand, c, moved, s.margin, nearest);
             moved = nearest + HairSfNormalize(moved - nearest, normal) * (c.radius + s.margin);
-            strand.held[j] = moved - strand.x[j];
+            // Friction through the solve, its kinematic part (frictionParts 4, step S4e): a point whose slide over the substep
+            // is outside the cone of the projection's normal impulse is not held; it slides from the first solve, kinetic
+            // friction against its slide as the solve's impulse.
+            const Float3 hold = moved - strand.x[j];
+            if (sliding && Length(hold) > s.staticFriction * strand.reaction[j]) {
+                strand.stuck[j] = 3;
+                strand.friction[j] = hold * std::min(1.0f, s.kineticFriction * strand.reaction[j] / Length(hold));
+                strand.frictionNormal[j] = strand.reaction[j];
+                strand.frictionAnchor[j] = moved;
+                break;
+            }
+            strand.held[j] = hold;
             strand.x[j] = moved;
             strand.stuck[j] = 1;
             break;
@@ -658,6 +841,7 @@ inline void Collide(Strand& strand, const RodSettings& s, int friction, int* tun
 {
     const std::vector<Capsule> colliders = Colliders(s);
     for (std::size_t j = 2; j < strand.x.size(); ++j) {
+        if (Pinned(strand, static_cast<int>(j))) continue;
         // The substep's first projection takes the colliders from their last substep's pose to this one's: a point it
         // would put out on the far side of one is a pass through (hairSimulate.hlsl's count).
         if (tunnels) {
@@ -695,7 +879,9 @@ inline void Collide(Strand& strand, const RodSettings& s, int friction, int* tun
         }
         if (friction == 0 || Dot(contactNormal, contactNormal) == 0.0f) continue;
         const Float3 relative = strand.x[j] - strand.previous[j] - SurfaceStep(strand, strand.x[j], contact);
-        if (friction == 1 && strand.reaction[j] > 0.0f && s.legacyFriction == 0.0f) {
+        // Friction through the solve (step S4e): a point the solve held or let slide with kinetic friction has had its friction.
+        const bool decided = s.frictionSolve && (s.frictionParts & 1) && j < strand.stuck.size() && strand.stuck[j] != 0;
+        if (friction == 1 && strand.reaction[j] > 0.0f && s.legacyFriction == 0.0f && !decided) {
             const Float3 move = HairRodFrictionMove(relative, contactNormal, strand.reaction[j], s.staticFriction, s.kineticFriction);
             // Friction may only shorten the slide against the surface (FrictionAudit).
             const Float3 slide = relative - contactNormal * Dot(relative, contactNormal);
@@ -712,10 +898,110 @@ inline void Collide(Strand& strand, const RodSettings& s, int friction, int* tun
     }
 }
 
+// The largest |strain| of the segments the stretch solve works on (1 .. n-2; segment 0 joins the two kinematic points), as
+// the shader's metrics measure it.
+inline float MaxStrain(const Strand& strand)
+{
+    float worst = 0.0f;
+    for (std::size_t c = 1; c + 1 < strand.x.size(); ++c) {
+        if ((c <= 1u || Pinned(strand, static_cast<int>(c))) && Pinned(strand, static_cast<int>(c + 1))) continue; // step S7: between pins
+        worst = std::max(worst, HairRodSegmentStrain(strand.x[c], strand.x[c + 1], Length(strand.rest[c + 1] - strand.rest[c])));
+    }
+    return worst;
+}
+
 // `holdFixed` (a test variant from step S4a, HAIR_ROD_REPLAY_HOLD=1): a point static friction holds (Strand::stuck 1) has
 // no inverse mass in it, as the kinematic point 1 has none. It removed the 40 mm/s hops of points held in the replays but
 // made drapes and the GPU's shoulder groom worse (docs/hair.md, "Pull-off dynamics and support options (S4a)").
-inline void StretchSolve(Strand& strand, bool holdFixed = false)
+// `bound` (step S4d, RodSettings::stretchBound): the pass's correction is worked out whole first, and taken shorter, or not
+// at all, when it would raise the largest strain (HAIR_ROD_STRETCH_BOUND_ABOVE); `stats` counts those passes.
+// `weights` (step S4e: RodSettings::frictionSolve, pullInSolve): each point's inverse mass (0 for an anchor), in the
+// elimination and in the moves; a row between two anchors (or an anchor and point 1) moves nothing and keeps its residual,
+// its multiplier the share of the residual each end would take if free. `reactions`: each point's move at unit inverse
+// mass from the pass's rows (what an anchor's holding takes).
+inline void StretchSolveWeighted(Strand& strand, const std::vector<float>& weights, bool bound, SubstepStats* stats, std::vector<Float3>* reactions,
+    std::vector<Float3>* anchorReactions = nullptr)
+{
+    const int n = static_cast<int>(strand.x.size());
+    std::vector<float> pivot(static_cast<std::size_t>(n)), solved(static_cast<std::size_t>(n));
+    const auto weight = [&](int j) { return j <= 1 ? 0.0f : weights[j]; };
+    Float3 normalBefore{};
+    float pivotBefore = 1.0f, solvedBefore = 0.0f;
+    for (int c = 1; c + 1 < n; ++c) {
+        const Float3 delta = strand.x[c + 1] - strand.x[c];
+        const Float3 normal = Normalize(delta);
+        const float lowerWeight = weight(c), upperWeight = weight(c + 1);
+        const float offDiagonal = -lowerWeight * Dot(normalBefore, normal);
+        const float residual = Length(strand.rest[c + 1] - strand.rest[c]) - Length(delta);
+        float pv = lowerWeight + upperWeight - offDiagonal * offDiagonal / pivotBefore;
+        if (lowerWeight == 0.0f && upperWeight == 0.0f) pv = c == 1 ? 1.0f : 2.0f; // between anchors: decoupled (anchorReactions)
+        pv = std::max(pv, 1.0e-6f);
+        const float sv = (residual - offDiagonal * solvedBefore) / pv;
+        pivot[c + 1] = pv;
+        solved[c + 1] = sv;
+        normalBefore = normal;
+        pivotBefore = pv;
+        solvedBefore = sv;
+    }
+    std::vector<Float3> move(static_cast<std::size_t>(n));
+    if (reactions) reactions->assign(static_cast<std::size_t>(n), Float3{});
+    if (anchorReactions) anchorReactions->assign(static_cast<std::size_t>(n), Float3{});
+    // A row's push on its two ends (n lambda on the upper, -n lambda on the lower): into `reactions`, or for a row between
+    // anchors (which moves nothing, so every pass finds the same residual) into `anchorReactions`.
+    const auto push = [&](int c, Float3 normal, float multiplier) {
+        const bool between = weight(c) == 0.0f && weight(c + 1) == 0.0f;
+        std::vector<Float3>* into = between ? anchorReactions : reactions;
+        if (!into) return;
+        (*into)[c + 1] = (*into)[c + 1] + normal * multiplier;
+        (*into)[c] = (*into)[c] - normal * multiplier;
+    };
+    Float3 normalAfter{};
+    float multiplierAfter = 0.0f;
+    for (int c = n - 2; c >= 1; --c) {
+        const Float3 normal = Normalize(strand.x[c + 1] - strand.x[c]);
+        const float upperWeight = weight(c + 1);
+        const float multiplier = solved[c + 1] + upperWeight * Dot(normal, normalAfter) * multiplierAfter / pivot[c + 1];
+        move[c + 1] = (normal * multiplier - normalAfter * multiplierAfter) * upperWeight;
+        push(c, normal, multiplier);
+        normalAfter = normal;
+        multiplierAfter = multiplier;
+    }
+    float share = 1.0f;
+    if (bound) {
+        const auto worstAt = [&](float t) {
+            float worst = 0.0f;
+            for (int c = 1; c + 1 < n; ++c) {
+                worst = std::max(worst, HairRodSegmentStrain(strand.x[c] + move[c] * t, strand.x[c + 1] + move[c + 1] * t, Length(strand.rest[c + 1] - strand.rest[c])));
+            }
+            return worst;
+        };
+        const float before = MaxStrain(strand);
+        if (before > HAIR_ROD_STRETCH_BOUND_ABOVE && worstAt(1.0f) > before) {
+            share = 0.0f;
+            float trial = 1.0f;
+            for (unsigned halving = 0u; halving < HAIR_ROD_STRETCH_BOUND_HALVINGS; ++halving) {
+                trial *= 0.5f;
+                if (worstAt(trial) <= before) {
+                    share = trial;
+                    break;
+                }
+            }
+            if (stats) {
+                ++stats->raisedPasses;
+                ++(share > 0.0f ? stats->shortenedPasses : stats->discardedPasses);
+            }
+        }
+    }
+    for (int j = 2; j < n; ++j) strand.x[j] = strand.x[j] + move[j] * share;
+    if (reactions && share != 1.0f) {
+        for (Float3& r : *reactions) r = r * share;
+    }
+    if (anchorReactions && share != 1.0f) {
+        for (Float3& r : *anchorReactions) r = r * share;
+    }
+}
+
+inline void StretchSolve(Strand& strand, bool holdFixed = false, bool bound = false, SubstepStats* stats = nullptr)
 {
     const int n = static_cast<int>(strand.x.size());
     std::vector<float> pivot(static_cast<std::size_t>(n)), solved(static_cast<std::size_t>(n));
@@ -737,13 +1023,57 @@ inline void StretchSolve(Strand& strand, bool holdFixed = false)
     }
     Float3 normalAfter{};
     float multiplierAfter = 0.0f;
+    if (!bound) {
+        for (int c = n - 2; c >= 1; --c) {
+            const Float3 normal = Normalize(strand.x[c + 1] - strand.x[c]);
+            const float multiplier = solved[c + 1] + Dot(normal, normalAfter) * multiplierAfter / pivot[c + 1];
+            if (weight(c + 1) > 0.0f) strand.x[c + 1] = strand.x[c + 1] + normal * multiplier - normalAfter * multiplierAfter;
+            normalAfter = normal;
+            multiplierAfter = multiplier;
+        }
+        return;
+    }
+    // The bounded correction: the whole pass's moves first (the same arithmetic, the points not yet moved), then the share of
+    // them taken.
+    // (The two parts of a point's move are kept apart, so that the whole pass adds them in the unbounded order.)
+    std::vector<Float3> move(static_cast<std::size_t>(n)), along(static_cast<std::size_t>(n)), back(static_cast<std::size_t>(n));
     for (int c = n - 2; c >= 1; --c) {
         const Float3 normal = Normalize(strand.x[c + 1] - strand.x[c]);
         const float multiplier = solved[c + 1] + Dot(normal, normalAfter) * multiplierAfter / pivot[c + 1];
-        if (weight(c + 1) > 0.0f) strand.x[c + 1] = strand.x[c + 1] + normal * multiplier - normalAfter * multiplierAfter;
+        if (weight(c + 1) > 0.0f) {
+            along[c + 1] = normal * multiplier;
+            back[c + 1] = normalAfter * multiplierAfter;
+            move[c + 1] = along[c + 1] - back[c + 1];
+        }
         normalAfter = normal;
         multiplierAfter = multiplier;
     }
+    const auto worstAt = [&](float share) {
+        float worst = 0.0f;
+        for (int c = 1; c + 1 < n; ++c) {
+            worst = std::max(worst, HairRodSegmentStrain(strand.x[c] + move[c] * share, strand.x[c + 1] + move[c + 1] * share,
+                Length(strand.rest[c + 1] - strand.rest[c])));
+        }
+        return worst;
+    };
+    const float before = MaxStrain(strand);
+    float share = 1.0f;
+    if (before > HAIR_ROD_STRETCH_BOUND_ABOVE && worstAt(1.0f) > before) {
+        share = 0.0f;
+        float trial = 1.0f;
+        for (unsigned halving = 0u; halving < HAIR_ROD_STRETCH_BOUND_HALVINGS; ++halving) {
+            trial *= 0.5f;
+            if (worstAt(trial) <= before) {
+                share = trial;
+                break;
+            }
+        }
+        if (stats) {
+            ++stats->raisedPasses;
+            ++(share > 0.0f ? stats->shortenedPasses : stats->discardedPasses);
+        }
+    }
+    for (int j = 2; j < n; ++j) strand.x[j] = strand.x[j] + along[j] * share - back[j] * share;
 }
 
 // The body's new pose (Strand::hasBody): rotation `body` about the origin of the body space, then `offset`.
@@ -754,6 +1084,30 @@ inline void MoveBody(Strand& strand, HairQuat body, Float3 offset = Float3{})
     strand.previousBodyOffset = strand.bodyOffset;
     strand.body = body;
     strand.bodyOffset = offset;
+}
+
+// Stage 4 M0 (HairDragShared.h): a point's move over a substep of h seconds from its last move `step`, the air's velocity
+// `air`, the strand's direction `tangent` there and the acceleration `acceleration` (gravity less buoyancy, and any load):
+// the velocity relative to the air, across and along the strand, relaxes exactly toward its terminal value at the drag
+// rates of its speeds at the substep's start; the added mass divides what acts across. hairSimulate.hlsl's step 2r is the
+// same arithmetic.
+// `rateAcross` (when given): the drag rate across at the substep's start speed, without the added mass (stage 4 M1).
+inline Float3 HairDragRelaxedStep(Float3 step, Float3 air, Float3 tangent, Float3 acceleration, const HairDragCoefficients& c, float h,
+    float* rateAcrossOut = nullptr)
+{
+    const Float3 relative = step * (1.0f / h) - air;
+    const float along = Dot(relative, tangent);
+    const Float3 across = relative - tangent * along;
+    const float accelerationAlong = Dot(acceleration, tangent);
+    const Float3 accelerationAcross = acceleration - tangent * accelerationAlong;
+    const float inertia = 1.0f / (1.0f + c.addedMass);
+    const float rateRaw = HairDragRateAcross(Length(across), c.viscousRate, c.reynoldsPerSpeed);
+    if (rateAcrossOut) *rateAcrossOut = rateRaw;
+    const float rateAcross = rateRaw * inertia;
+    const float rateAlong = HairDragRateAlong(std::fabs(along), c.viscousRate, c.reynoldsPerSpeed);
+    const Float3 newAcross = across * HairDragRelaxFactor(rateAcross, h) + accelerationAcross * (inertia * HairDragDriveFactor(rateAcross, h));
+    const float newAlong = along * HairDragRelaxFactor(rateAlong, h) + accelerationAlong * HairDragDriveFactor(rateAlong, h);
+    return (air + newAcross + tangent * newAlong) * h;
 }
 
 // The root's new pose: rotation `root`, then `offset`.
@@ -770,34 +1124,63 @@ inline void Turn(Strand& strand, HairQuat root, Float3 offset = Float3{})
 // air; gravity), the optional shape pull, colliders projected (points on a surface are then in contact in the solve),
 // the frames carried onto their segments, the solves, collide (the first time with friction) and the exact stretch solve
 // three times, collide, the frames' update to torque equilibrium.
-inline SubstepStats Substep(Strand& strand, const RodSettings& s, Float3 air, SolveTrace* trace = nullptr)
+// Step S7: a substep in three parts, so that a tie across strands can act between them (HairTieTests.cpp): SubstepSolve
+// (kinematic and pinned points, integration, the shape pull, the first collision, the solves), SubstepStretchPass (a
+// collision and a stretch pass, the first with friction; three of them), SubstepFinish (the last collision and the frames).
+inline void SubstepSolve(Strand& strand, const RodSettings& s, Float3 air, SubstepStats& stats, SolveTrace* trace = nullptr)
 {
-    SubstepStats stats;
     const int n = static_cast<int>(strand.x.size());
     const float h = s.substepSeconds;
+    strand.materialLength = 0.0f;
+    strand.materialLength = MaterialLength(strand);
     strand.reaction.assign(static_cast<std::size_t>(n), 0.0f);
-    for (int j = 0; j < 2; ++j) {
+    for (int j = 0; j < n; ++j) {
+        if (j >= 2 && !Pinned(strand, j)) continue;
         strand.previous[j] = strand.x[j];
         strand.x[j] = strand.rigid[j];
     }
+    if (!strand.pinned.empty()) strand.pinReaction.assign(static_cast<std::size_t>(n), Float3{});
     const float across = 1.0f - std::exp(-s.damping * h), along = 1.0f - std::exp(-0.5f * s.damping * h);
     if (g_substepHook) g_substepHook(0, strand, h);
     const float stepScale = strand.lastSubstepSeconds > 0.0f ? h / strand.lastSubstepSeconds : 1.0f;
     if (strand.lastSubstepSeconds > 0.0f) strand.lastSubstepSeconds = h;
+    // The strand's direction at each point is taken where the substep starts: the parent as it was before it moved (stage 4
+    // M0: before, point 2 took the kinematic point 1 where this substep puts it and the others their parent as just
+    // integrated, which tilted the drag's axes by the substep's travel over a segment).
+    Float3 parentBefore = strand.previous[1];
+    // Stage 4 M1: with the drag in the solve's mass, each point's inverse mass this substep.
+    const bool dragWeights = s.physicalDrag && s.dragInSolve;
+    if (s.pullInSolve || dragWeights) strand.weight.assign(static_cast<std::size_t>(n), 1.0f);
+    else strand.weight.clear();
     for (int j = 2; j < n; ++j) {
+        const Float3 before = Pinned(strand, j) ? strand.previous[j] : strand.x[j]; // a pinned point has moved already
+        const Float3 tangent = HairSfNormalize(before - parentBefore, strand.normal);
+        parentBefore = before;
+        if (Pinned(strand, j)) continue;
         Float3 step = (strand.x[j] - strand.previous[j]) * stepScale;
-        const Float3 tangent = HairSfNormalize(strand.x[j] - strand.x[j - 1], strand.normal);
+        const Float3 load = j == n - 1 ? s.tipLoad : Float3{};
+        if (s.physicalDrag) {
+            // Stage 4 M0: the velocity relative to the air relaxes exactly under the buoyant weight (HairDragRelaxedStep).
+            float rateAcross = 0.0f;
+            step = HairDragRelaxedStep(step, air, tangent, s.gravity * (1.0f - s.drag.buoyancy) + load, s.drag, h, &rateAcross);
+            if (dragWeights) strand.weight[j] = HairDragSolveWeight(rateAcross, s.drag.addedMass, h);
+            strand.previous[j] = strand.x[j];
+            strand.x[j] = strand.x[j] + step;
+            continue;
+        }
         const Float3 relative = air * h - step;
         const Float3 relativeAlong = tangent * Dot(relative, tangent);
         step = step + (relative - relativeAlong) * across + relativeAlong * along;
         strand.previous[j] = strand.x[j];
-        strand.x[j] = strand.x[j] + step + (s.gravity + (j == n - 1 ? s.tipLoad : Float3{})) * (h * h);
+        strand.x[j] = strand.x[j] + step + (s.gravity + load) * (h * h);
     }
     if (g_substepHook) g_substepHook(1, strand, h);
     for (int j = 2; j < n && s.shapeCompliance > 0.0f; ++j) {
+        if (Pinned(strand, j)) continue;
         const float u = static_cast<float>(j) / static_cast<float>(n - 1);
-        const float c = s.shapeCompliance * u * u / (h * h);
+        const float c = s.shapeCompliance * u * u / (h * h) / (dragWeights ? strand.weight[j] : 1.0f); // stage 4 M1: against the drag's mass
         strand.x[j] = strand.x[j] + (strand.rigid[j] - strand.x[j]) * (1.0f / (1.0f + c));
+        if (s.pullInSolve) strand.weight[j] *= c / (1.0f + c); // the spring's stiffness as mass (step S4e)
     }
     if (g_substepHook) g_substepHook(2, strand, h);
     if (s.contactSolve) Collide(strand, s, 0, &stats.tunnels);
@@ -806,15 +1189,64 @@ inline SubstepStats Substep(Strand& strand, const RodSettings& s, Float3 air, So
     if (s.carryFrames) CarryFrames(strand);
     ContactSolve(strand, s, stats, trace);
     if (g_substepHook) g_substepHook(4, strand, h);
-    for (int pass = 0; pass < 3; ++pass) { // HAIR_STRETCH_PASSES
+}
+
+inline void SubstepStretchPass(Strand& strand, const RodSettings& s, int pass, SubstepStats& stats)
+{
+    const int n = static_cast<int>(strand.x.size());
+    const float h = s.substepSeconds;
+    // Friction through the stretch passes (step S4e): held points are anchors; a pass that takes one's holding impulse out of
+    // its cone lets it slide (inverse mass back) from the next pass. Step S7: pinned points are anchors too.
+    const bool anchors = s.frictionSolve && (s.frictionParts & 2) && s.stickInSolve;
+    const bool weighted = anchors || !strand.weight.empty() || !strand.pinned.empty() || !strand.stretchAnchors.empty();
+    std::vector<float> weights;
+    std::vector<Float3> reactions, anchorReactions;
+    {
         Collide(strand, s, pass == 0 && !s.frictionLast ? 1 : 0);
         if (g_substepHook) g_substepHook(5 + 2 * pass, strand, h);
-        StretchSolve(strand, s.stickInSolve && g_holdInStretch);
+        if (weighted) {
+            weights.assign(static_cast<std::size_t>(n), 1.0f);
+            for (int j = 2; j < n; ++j) {
+                const bool anchored = (anchors && static_cast<std::size_t>(j) < strand.stuck.size() && strand.stuck[j] == 1) || Pinned(strand, j) ||
+                    (static_cast<std::size_t>(j) < strand.stretchAnchors.size() && strand.stretchAnchors[j] != 0);
+                weights[j] = anchored ? 0.0f : SolveWeight(strand, j);
+            }
+            const bool wantReactions = anchors || !strand.pinned.empty();
+            StretchSolveWeighted(strand, weights, s.stretchBound, &stats, wantReactions ? &reactions : nullptr, wantReactions ? &anchorReactions : nullptr);
+            for (int j = 1; j < n && !strand.pinned.empty(); ++j) {
+                if (Pinned(strand, j) || j == 1) strand.pinReaction[j] = strand.pinReaction[j] + reactions[j];
+            }
+            for (int j = 2; j < n && anchors; ++j) {
+                if (strand.stuck[j] != 1) continue;
+                Float3 a, b;
+                ContactNormals(strand, j, s, a, b);
+                const HairRodContact span = HairRodContactSpan(a, b, true, true);
+                // The rows that moved a neighbour add their push to the holding impulse; a row between anchors is the same
+                // demand every pass, so it is tested, not added.
+                strand.friction[j] = strand.friction[j] + ContactTangential(reactions[j], span);
+                if (std::getenv("HAIR_ROD_FRICTION_DEBUG")) {
+                    std::printf("    stretch pass %d point %d: holding %.3e + rows %.3e + anchors %.3e against %.3e\n", pass, j, Length(strand.friction[j] - ContactTangential(reactions[j], span)),
+                        Length(ContactTangential(reactions[j], span)), Length(ContactTangential(anchorReactions[j], span)), s.staticFriction * strand.frictionNormal[j]);
+                }
+                if (Length(strand.friction[j] + ContactTangential(anchorReactions[j], span)) > s.staticFriction * strand.frictionNormal[j]) {
+                    strand.stuck[j] = 3;
+                    strand.friction[j] = Float3{};
+                    ++stats.stretchReleases;
+                }
+            }
+        } else {
+            StretchSolve(strand, s.stickInSolve && g_holdInStretch, s.stretchBound, &stats);
+        }
         if (g_substepHook) g_substepHook(6 + 2 * pass, strand, h);
     }
+}
+
+inline void SubstepFinish(Strand& strand, const RodSettings& s, SubstepStats& stats)
+{
+    const float h = s.substepSeconds;
     if (s.frictionLast) Collide(strand, s, 1);
     Collide(strand, s, 2);
-
+    stats.peakStrain = MaxStrain(strand);
     if (g_substepHook) g_substepHook(11, strand, h);
     // Gauss-Newton steps while the turns are large, exact ones once they are small (HairRodBendTwistLoad).
     stats.residual = 1.0f;
@@ -823,6 +1255,14 @@ inline SubstepStats Substep(Strand& strand, const RodSettings& s, Float3 air, So
         ++stats.iterations;
         if (stats.residual <= s.twistTolerance) break;
     }
+}
+
+inline SubstepStats Substep(Strand& strand, const RodSettings& s, Float3 air, SolveTrace* trace = nullptr)
+{
+    SubstepStats stats;
+    SubstepSolve(strand, s, air, stats, trace);
+    for (int pass = 0; pass < 3; ++pass) SubstepStretchPass(strand, s, pass, stats); // HAIR_STRETCH_PASSES
+    SubstepFinish(strand, s, stats);
     return stats;
 }
 
@@ -838,7 +1278,17 @@ inline int FrameSubsteps(float travel, int asked)
 
 struct FrameResult {
     int substeps = 0;
+    int iterations = 0;   // the frames' Newton steps, over the substeps
+    int resolves = 0;     // solves taken again, over the substeps
+    bool nonfiniteReset = false; // the strand's state stopped being finite and it was put back on its rest pose (the shader's guard)
     int tunnels = 0; // point substeps in which a collider passed through the point (Collide's count), over every collider
+    // Step S4d: the largest |strain| at any substep's end and at the frame's end; the bounded passes.
+    float peakStrain = 0.0f;
+    float endStrain = 0.0f;
+    int raisedPasses = 0;
+    int shortenedPasses = 0;
+    int discardedPasses = 0;
+    int slips = 0; // held points that slid (stickInSolve), over the frame's substeps
 };
 
 // One frame of `seconds`, as the shader takes it: the root goes from its pose now to (root, offset) and the body (with
@@ -847,6 +1297,9 @@ struct FrameResult {
 inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat root, Float3 offset, HairQuat body, Float3 bodyOffset,
     int substeps = 0, int asked = 4, bool colliderTravel = true, Float3 air = Float3{})
 {
+    // Step S6: the guide's own friction (the shader scales the instance's by its first row's factor).
+    s.staticFriction *= strand.frictionFactor;
+    s.kineticFriction *= strand.frictionFactor;
     const std::vector<Capsule> colliders = Colliders(s);
     const HairQuat root0 = strand.root, body0 = strand.body;
     const Float3 offset0 = strand.offset, bodyOffset0 = strand.bodyOffset;
@@ -864,6 +1317,7 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
     float travel = Length((HairQuatRotate(root, strand.rest[0]) + offset) - strand.x[0]);
     const float last = strand.lastSubstepSeconds > 0.0f ? strand.lastSubstepSeconds : s.substepSeconds;
     for (std::size_t j = 2; j < strand.x.size(); ++j) travel = std::max(travel, Length(strand.x[j] - strand.previous[j]) / last * seconds);
+
     if (colliderTravel) {
         for (std::size_t c = 0; c < colliders.size(); ++c) {
             travel = std::max(travel, std::max(Length(CapsulePoint(end, colliders[c], colliders[c].a) - a0[c]),
@@ -874,12 +1328,34 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
     result.substeps = substeps > 0 ? substeps : FrameSubsteps(travel, asked);
     s.substepSeconds = seconds / static_cast<float>(result.substeps);
     if (strand.lastSubstepSeconds <= 0.0f) strand.lastSubstepSeconds = last;
-    for (int k = 1; k <= result.substeps; ++k) {
-        const float share = static_cast<float>(k) / static_cast<float>(result.substeps);
+    int count = result.substeps;
+    int taken = 0;
+    for (int k = 1; k <= count; ++k) {
+        const float share = static_cast<float>(k) / static_cast<float>(count);
         Turn(strand, HairQuatNlerp(root0, root, share), offset0 + (offset - offset0) * share);
         if (strand.hasBody) MoveBody(strand, HairQuatNlerp(body0, body, share), bodyOffset0 + (bodyOffset - bodyOffset0) * share);
-        result.tunnels += Substep(strand, s, air).tunnels;
+        const SubstepStats stats = Substep(strand, s, air);
+        ++taken;
+        result.tunnels += stats.tunnels;
+        result.peakStrain = std::max(result.peakStrain, stats.peakStrain);
+        result.raisedPasses += stats.raisedPasses;
+        result.shortenedPasses += stats.shortenedPasses;
+        result.discardedPasses += stats.discardedPasses;
+        result.slips += stats.slips + stats.stretchReleases;
+        result.iterations += stats.iterations;
+        result.resolves += stats.resolves;
     }
+    result.substeps = taken;
+    // Step S4f: a strand whose state is no longer finite starts again from its rest pose, at rest (hairSimulate.hlsl's guard).
+    bool finite = true;
+    for (const Float3& p : strand.x) finite = finite && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::abs(p.x) < 1.0e30f &&
+        std::abs(p.y) < 1.0e30f && std::abs(p.z) < 1.0e30f;
+    if (!finite) {
+        strand.x = strand.previous = strand.rigid;
+        ResetFrames(strand);
+        result.nonfiniteReset = true;
+    }
+    result.endStrain = MaxStrain(strand);
     return result;
 }
 

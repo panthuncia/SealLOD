@@ -29,6 +29,14 @@ int RunHairRodContactTests(); // HairRodContactTests.cpp; likewise
 int RunHairCosseratTests();   // HairCosseratTests.cpp; likewise
 int RunHairRodRestTests();    // HairRodRestTests.cpp (step S4b); likewise
 int RunHairRodLingerTests();  // HairRodLingerTests.cpp (step S4c); likewise
+int RunHairRodStretchTests(); // HairRodStretchTests.cpp (step S4d); likewise
+int RunHairRodFrictionTests(); // HairRodContactTests.cpp (step S4e); likewise
+int RunHairGridTests();       // HairGridTests.cpp (step S5); likewise
+int RunHairVariationTests();  // HairVariationTests.cpp (step S6); likewise
+int RunHairTieTests();        // HairTieTests.cpp (step S7); likewise
+int RunHairMeshFieldTests();  // HairMeshFieldTests.cpp (step S8a); likewise
+int RunHairInterpTests();     // HairInterpTests.cpp (step S8b); likewise
+int RunHairDragTests();       // HairDragTests.cpp (stage 4 M0); likewise
 
 namespace {
 
@@ -553,12 +561,54 @@ namespace {
 int main()
 {
     // Step S4c's options on for every CPU rod test (HairRodCpu.h's RodSettings defaults): contact admission, fold-aware bend.
-    br::hair::rodcpu::g_defaultAdmit = std::getenv("HAIR_ROD_TEST_ADMIT") != nullptr && std::atoi(std::getenv("HAIR_ROD_TEST_ADMIT")) != 0;
-    br::hair::rodcpu::g_defaultFold = std::getenv("HAIR_ROD_TEST_FOLD") != nullptr && std::atoi(std::getenv("HAIR_ROD_TEST_FOLD")) != 0;
+    br::hair::rodcpu::g_defaultFriction = std::getenv("HAIR_ROD_TEST_FRICTION") != nullptr && std::atoi(std::getenv("HAIR_ROD_TEST_FRICTION")) != 0;
+    br::hair::rodcpu::g_defaultPullSolve = std::getenv("HAIR_ROD_TEST_PULL_SOLVE") != nullptr && std::atoi(std::getenv("HAIR_ROD_TEST_PULL_SOLVE")) != 0;
     if (std::getenv("HAIR_ROD_S4C_ONLY") != nullptr) {
         // Step S4c's contact admission and fold tests alone (HairRodLingerTests.cpp).
         const int failures = RunHairRodLingerTests();
         std::cout << (failures == 0 ? "rod S4c tests passed\n" : "rod S4c tests failed\n");
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_GRID_ONLY") != nullptr) {
+        // Step S5's collective grid tests alone (HairGridTests.cpp).
+        const int failures = RunHairGridTests();
+        std::cout << (failures == 0 ? "grid tests passed" : "grid tests failed") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_DRAG_ONLY") != nullptr) {
+        // Stage 4 M0's physical drag tests alone (HairDragTests.cpp).
+        const int failures = RunHairDragTests();
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_INTERP_ONLY") != nullptr) {
+        const int failures = RunHairInterpTests();
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_MESH_FIELD_ONLY") != nullptr) {
+        const int failures = RunHairMeshFieldTests();
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_TIE_ONLY") != nullptr) {
+        // Step S7's ties, pins and bundles alone (HairTieTests.cpp).
+        const int failures = RunHairTieTests();
+        std::cout << (failures == 0 ? "tie tests passed" : "tie tests failed") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_VARIATION_ONLY") != nullptr) {
+        // Step S6's variation tests alone (HairVariationTests.cpp).
+        const int failures = RunHairVariationTests();
+        std::cout << (failures == 0 ? "variation tests passed" : "variation tests failed") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_ROD_S4E_ONLY") != nullptr) {
+        const int failures = RunHairRodFrictionTests();
+        std::cout << (failures == 0 ? "rod S4e tests passed" : "rod S4e tests failed") << std::endl;
+        return failures == 0 ? 0 : 1;
+    }
+    if (std::getenv("HAIR_ROD_S4D_ONLY") != nullptr) {
+        // Step S4d's pose path and bounded stretch tests alone (HairRodStretchTests.cpp).
+        const int failures = RunHairRodStretchTests();
+        std::cout << (failures == 0 ? "rod S4d tests passed\n" : "rod S4d tests failed\n");
         return failures == 0 ? 0 : 1;
     }
     if (std::getenv("HAIR_ROD_ONLY") != nullptr) {
@@ -600,12 +650,20 @@ int main()
     g_failures += RunAlembicGroomTests();
     g_failures += RunHairBsdfTests();
     g_failures += RunHairScatterTests();
+    g_failures += RunHairGridTests();
+    g_failures += RunHairVariationTests();
+    g_failures += RunHairTieTests();
+    g_failures += RunHairMeshFieldTests();
+    g_failures += RunHairInterpTests();
+    g_failures += RunHairDragTests();
     g_failures += RunHairRodTests();
     g_failures += RunHairRodPhysicsTests();
     g_failures += RunHairRodContactTests();
     g_failures += RunHairCosseratTests();
     g_failures += RunHairRodRestTests();
     g_failures += RunHairRodLingerTests();
+    g_failures += RunHairRodStretchTests();
+    g_failures += RunHairRodFrictionTests();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

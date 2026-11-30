@@ -11,7 +11,8 @@ namespace {
     constexpr std::uint32_t kArrayCount = static_cast<std::uint32_t>(GroomFileArray::Count);
     constexpr const char* kArrayNames[kArrayCount] = { "cluster",     "aggregate",          "strand",            "root binding",
                                                        "guide binding", "guide strand index", "guide level offset", "point",
-                                                       "guide rod rest" };
+                                                       "guide rod rest", "guide rest point", "guide point count", "tie",
+                                                       "guide constraint", "bundle" };
 
     // Calls visit(array, vector) for each array of the groom, in file order. `Groom` is BuiltGroom or const BuiltGroom.
     template <typename Groom, typename Visit>
@@ -21,7 +22,9 @@ namespace {
                visit(GroomFileArray::Strands, groom.strands) && visit(GroomFileArray::RootBindings, groom.rootBindings) &&
                visit(GroomFileArray::GuideBindings, groom.guideBindings) && visit(GroomFileArray::GuideStrandIndices, groom.guideStrandIndices) &&
                visit(GroomFileArray::GuideLevelOffsets, groom.guideLevelOffsets) && visit(GroomFileArray::Points, groom.points) &&
-               visit(GroomFileArray::GuideRodRest, groom.guideRodRest);
+               visit(GroomFileArray::GuideRodRest, groom.guideRodRest) && visit(GroomFileArray::GuideRestPoints, groom.guideRestPoints) &&
+               visit(GroomFileArray::GuidePointCounts, groom.guidePointCounts) && visit(GroomFileArray::Ties, groom.ties) &&
+               visit(GroomFileArray::GuideConstraints, groom.guideConstraints) && visit(GroomFileArray::Bundles, groom.bundles);
     }
 
     bool Parse(const std::vector<char>& bytes, BuiltGroom& groom, std::string& error)

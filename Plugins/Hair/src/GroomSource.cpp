@@ -41,6 +41,35 @@ std::string ValidateGroomSource(const GroomSource& groom)
             }
         }
     }
+    // Step S7: the rig.
+    if (!perStrandOk(groom.strandTies.size()) || groom.strandTieArcLengths.size() != groom.strandTies.size()) return "strand tie arrays do not match the strand count";
+    if (!perStrandOk(groom.strandBundles.size()) || groom.strandBundleArcLengths.size() != groom.strandBundles.size() ||
+        (!groom.strandBundleOffsets.empty() && groom.strandBundleOffsets.size() != groom.strandBundles.size())) {
+        return "strand bundle arrays do not match the strand count";
+    }
+    if (groom.ties.size() > 32u) return "more than 32 ties"; // HAIR_MAX_TIES
+    for (const GroomTie& tie : groom.ties) {
+        if (!(tie.radius > 0.0f) || !(Length(tie.axis) > 0.0f)) return "a tie needs a positive radius and an axis";
+        if (!(tie.staticFriction >= 0.0f) || !(tie.kineticFriction >= 0.0f) || !(tie.grip >= 0.0f)) return "a tie's friction and grip must not be negative";
+        for (const GroomTie::BundleMember& member : tie.bundles) {
+            if (member.bundle >= groom.bundles.size()) return "a tie names a bundle that does not exist";
+        }
+    }
+    for (const GroomPin& pin : groom.pins) {
+        if (pin.tie >= static_cast<std::int32_t>(groom.ties.size()) || pin.tie < -1) return "a pin names a tie that does not exist";
+        if (pin.from < 0.0f || (pin.to >= 0.0f && pin.to < pin.from)) return "a pin's range is empty or negative";
+    }
+    for (const GroomBundle& bundle : groom.bundles) {
+        if (bundle.rod.size() < 3u || !(bundle.radius > 0.0f) || !(bundle.fibreCount >= 1.0f)) return "a bundle needs a rod of three points, a radius and fibres";
+        if (bundle.guideStrand >= static_cast<std::int32_t>(strandCount)) return "a bundle's guide strand is out of range";
+    }
+    for (std::size_t strand = 0; strand < groom.strandTies.size(); ++strand) {
+        if (groom.strandTies[strand] < -1 || groom.strandTies[strand] >= static_cast<std::int32_t>(groom.ties.size())) return "a strand names a tie that does not exist";
+        if (groom.strandTies[strand] >= 0 && !(groom.strandTieArcLengths[strand] > 0.0f)) return "a tied strand needs a positive tie arc length";
+    }
+    for (std::size_t strand = 0; strand < groom.strandBundles.size(); ++strand) {
+        if (groom.strandBundles[strand] < -1 || groom.strandBundles[strand] >= static_cast<std::int32_t>(groom.bundles.size())) return "a strand names a bundle that does not exist";
+    }
     return {};
 }
 

@@ -42,6 +42,20 @@ GroomPhysicalMaterial ClampPhysicalMaterial(const GroomPhysicalMaterial& materia
     return m;
 }
 
+HairDragCoefficients DragCoefficientsOf(const GroomPhysicalMaterial& material, const HairMedium& medium)
+{
+    const GroomPhysicalMaterial m = ClampPhysicalMaterial(material);
+    const float density = std::clamp(medium.density, 0.0f, 1.0e5f);
+    const float viscosity = std::clamp(medium.viscosity, 1.0e-7f, 1.0e3f);
+    const float lambda = m.fibreDensity * kPi * m.fibreRadius * m.fibreRadius;
+    HairDragCoefficients c;
+    c.viscousRate = viscosity / lambda;
+    c.reynoldsPerSpeed = density * 2.0f * m.fibreRadius / viscosity;
+    c.buoyancy = medium.buoyancy ? density / m.fibreDensity : 0.0f;
+    c.addedMass = medium.addedMass ? density / m.fibreDensity : 0.0f;
+    return c;
+}
+
 float GuideLinearDensity(const GroomPhysicalMaterial& material)
 {
     const GroomPhysicalMaterial m = ClampPhysicalMaterial(material);

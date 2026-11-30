@@ -59,7 +59,38 @@ struct ProceduralGroomSettings {
     Float3 capAxis{ 0.0f, 1.0f, 0.0f };
     float capRadius = 0.1f;
     float capAngleRadians = 1.57079632679f;
+
+    // Step S7: hairstyles with a rig (GeneratePonytail, GenerateBraid), on the cap's sphere (the head). Hair from the cap is
+    // laid over the scalp to a tie at tieDirection (from the centre), tieDistance from the centre; the tail leaves the
+    // ring along tailDirection and droops (droop, droopDirection) for strandLength, fanning out by tailSpread. Obstacles
+    // as above (the neck).
+    Float3 tieDirection{ 0.0f, 0.35f, 1.0f };
+    float tieDistance = 0.12f;
+    float tieRadius = 0.012f;
+    Float3 tailDirection{ 0.0f, -0.3f, 1.0f };
+    float tailSpread = 1.5f;
+    GroomTieMode tieMode = GroomTieMode::Locked;
+    GroomTieAttach tieAttach = GroomTieAttach::Transform;
+    float tieStaticFriction = 0.4f;
+    float tieKineticFriction = 0.3f;
+    float tieGrip = 2.0f;       // N a member guide
+    bool pinScalp = true;       // the hair between the root and the tie is pinned (pulled taut over the scalp)
+    std::uint32_t scalpPoints = 12u; // points before the tie (pointsPerStrand: after it)
+    std::uint32_t guideCount = 32u;  // ponytail: the first this many strands are flagged as guides
+    // The braid (GenerateBraid): three bundles of strandCount / 3 strands from a tie at the nape (the tie above), each a centre
+    // rod of bundleRadius woven with period braidPeriod for braidLength along tailDirection, tied together every third of a
+    // period (free ties) and at the end, with a tuft of tuftLength after it.
+    float bundleRadius = 0.007f;
+    float braidPeriod = 0.05f;
+    float braidLength = 0.3f;
+    float tuftLength = 0.04f;
+    float bundleFibres = 3000.0f;
+    float bundleBonding = 1.5f;
+    bool crossTies = true;
 };
+
+// Which generator GenerateProceduralGroom runs.
+enum class ProceduralGroomShape { SphereCap, Ponytail, Braid };
 
 // Strands grow along the sphere normal at their root, and droop from there when settings.droop is set.
 GroomSource GenerateGroomOnSphereCap(const ProceduralGroomSettings& settings);
@@ -70,5 +101,11 @@ GroomSource GenerateGroomOnSphereCap(const ProceduralGroomSettings& settings);
 GroomSource GenerateGroomOnTriangles(const ProceduralGroomSettings& settings,
                                      std::span<const Float3> positions,
                                      std::span<const std::uint32_t> indices);
+
+// Step S7: a ponytail (one tie, the tail's strands its members, guides the first settings.guideCount strands) and a braid
+// (three bundles with centre rods, ties along them; the bundles' guides are their rods). Both fill the source's rig.
+GroomSource GeneratePonytail(const ProceduralGroomSettings& settings);
+GroomSource GenerateBraid(const ProceduralGroomSettings& settings);
+GroomSource GenerateProceduralGroom(const ProceduralGroomSettings& settings, ProceduralGroomShape shape);
 
 } // namespace br::hair

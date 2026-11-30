@@ -1,6 +1,7 @@
 #include "Hair/HairRuntime.h"
 
 #include "Hair/HairBsdfShared.h"
+#include "Hair/HairGridShared.h"
 #include "Hair/HairScatterShared.h"
 
 #include "HairGpuBuffers.h"
@@ -8,9 +9,13 @@
 #include "Hair/AlembicGroomReader.h"
 #include "Hair/GroomBuilder.h"
 #include "Hair/GroomFile.h"
+#include "Hair/GroomRig.h"
 #include "Hair/HairFileReader.h"
+#include "Hair/HairMeshField.h"
+#include "Hair/HairMeshFieldShared.h"
 
 #include <BasicRenderer/Assets/Geometry/MeshInstance.h>
+#include <BasicRenderer/Extensions/MeshCollisionProxy.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include <BasicRenderer/Extensions/SceneEntityRenderState.h>
 #include <BasicRenderer/Extensions/UpscalerReactiveMask.h>
@@ -36,6 +41,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <span>
 #include <utility>
 
 namespace br::hair {
@@ -48,19 +54,22 @@ constexpr std::size_t kUploadChunkBytes = 4u * 1024u * 1024u;
 constexpr std::uint64_t kSelfCheckFrameInterval = 4u;
 constexpr std::uint64_t kNoFrame = ~0ull;
 // float4 rows of Hair.SimScratch a guide row has: the rod solver's factors between its sweeps (hairRod.hlsli).
-constexpr std::uint32_t kSimScratchStride = 6u;
+constexpr std::uint32_t kSimScratchStride = 9u; // stage 4 M3: 8 -> 9
 
 struct Asset {
     BuiltGroom groom;
     std::string source;
     RodStiffeningStats stiffening; // what hair.load rod_stiffen did (step S4a)
     std::optional<RodInverseApplyStats> inverse; // what hair.load rod_inverse did (step S4b)
+    HairRuntime::AssetVariationInfo variation;   // step S6: the guides' material factors and the groom's checksum, as loaded
     std::uint32_t clusterBase = 0u;
     float maxStrandWidth = 0.0f; // the widest strand's diameter, rest space
     std::uint32_t strandBase = 0u;
     std::uint32_t guideBase = 0u;
     std::uint32_t pointBase = 0u;
     std::uint32_t guideRestBase = 0u; // HairGuideRodRest rows: guidePointCount of them
+    std::uint32_t tieBase = 0u;       // step S7: its first row of Hair.Ties
+    bool rig = false;                 // step S7: it has guide constraints (HAIR_SIM_FLAG_RIG)
     std::vector<HairGuidePointRange> guidePointRanges; // by rank: where a guide's points are in an instance's guide state
     std::uint32_t guidePointCount = 0u;                // the guide state rows an instance of this groom needs
     // Simulation LOD: the level each guide is simulated from (0 for level 0, level + random offset above), ascending,
@@ -78,7 +87,24 @@ struct Asset {
     // space: what the select pass tests cluster by cluster, as one sphere.
     float cullRadius = 0.0f;
     bool hasSkinBindings = false; // built with a scalp mesh: the roots carry real joints and weights
+    bool ownGuides = false;       // step S4f: some guide's rest points are not its strand's (HAIR_SIM_FLAG_OWN_GUIDES)
     bool uploaded = false;
+    std::vector<float> guideMetric; // step S4f: the guide view's file metric by rank (HAIR_GUIDE_METRIC_FILE), uploaded once
+    bool guideMetricUploaded = true;
+    // The collective grid (step S5): the fibre length (groom space, metres) each guide rest row stands for, uploaded as
+    // Hair.GuideRestPoints' w (GuideFibreLengths), its mean over the rows, and the radius about the middle of the bounds
+    // that no strand can leave (its root's distance plus its length): the grid's half extent.
+    std::vector<float> guideFibre;
+    // Stage 4 M3: each guide rest row's fibre alignment (GuideFibreAlignments), uploaded in Hair.GuideRodRest's `mass`.
+    std::vector<float> guideAlignment;
+    float meanGuideFibre = 0.0f;
+    float gridRadius = 0.0f;
+    // Stage 4 M1: the root mean square of the transmittance last measured on a gridded instance of this asset
+    // (HAIR_SIM_METRIC_AIR_*), which its instances without a grid (the far tier) take; 1 before any.
+    float airTransmittance = 1.0f;
+    // Step S8a (hair.load scalp): the strands FitGroomToScalp moved and its largest root move (groom units).
+    std::uint32_t scalpFitted = 0u;
+    float scalpLargestMove = 0.0f;
 };
 
 struct Instance {
@@ -91,6 +117,7 @@ struct Instance {
     std::uint32_t guideRowCount = 0u;
     std::vector<HairCollider> colliders;
     bool collidersUploaded = false;
+    std::uint32_t tieReleased = 0u; // step S7: the ties hair.tie released (HairInstanceGPU::tieReleased)
     // The entity its `body` colliders follow (SetColliders), found by name on the scene thread (bodySceneID 0 until then),
     // and that entity's model in the version the frame before bound and Hair.SimPrevious's row for it, as for the
     // instance's own entity below.
@@ -108,6 +135,8 @@ struct Instance {
     bool simMoving = false;        // sFrac is on its way to simTarget
     float simCoverage = 0.0f;
     float simViewExtent = 0.0f;    // OnScreenExtent of its bounds this frame
+    float simDistance = 0.0f;      // step S9: its bounds' middle from the main camera, metres (0: not known)
+    bool simStarted = false;       // step S9: it started being simulated this frame
     bool simInView = false;        // a view shows part of it: it is to be simulated at the level its size there asks for
     bool simUnseen = false;        // not simulated this frame only because no view shows it (HAIR_SIM_FLAG_UNSEEN)
     bool simPlanned = false;       // PlanSimLevels looked at it this frame: its entity is drawn
@@ -123,6 +152,13 @@ struct Instance {
     // pose. Only while it holds rows: taking them back clears this.
     bool simStateValid = false;
     double simOffSeconds = 0.0;    // simulated time spent at level 0 while active: the guides' blend back to the rigid pose
+    // Step S9: its crowd tier (HAIR_SIM_TIER_*), the simulated time it has spent in it, how far its strands are guided (the
+    // near tier's guided interpolation, ramped), and its scratch rows of the last frame it was simulated in.
+    std::uint32_t tier = HAIR_SIM_TIER_NEAR;
+    double tierSeconds = 0.0;
+    float pgiTierWeight = 1.0f;
+    std::uint32_t lastScratchBase = HAIR_INVALID_INDEX;
+    std::uint32_t lastScratchRows = 0u;
     // The entity's model matrix in the per-object version the frame before bound (State::TrackPublication).
     XMFLOAT4X4 publishedModel{};
     bool publishedModelValid = false;
@@ -137,6 +173,18 @@ struct Instance {
     std::uint64_t simulatedFrame = kNoFrame;   // the last frame its guides were simulated in
     HairSimMetrics simMetrics;                 // the newest readback
     HairInstanceGPU gpu{};
+    float gridKilogramsPerUnit = 0.0f; // step S5: what a mass unit of its grid weighs this frame
+    // Stage 4 M2: its grid's cells, held from frame to frame while it keeps a grid of the same size (a field persists in them),
+    // and whether they are below HairCapacities::airCells (where a field can be); its local air field: how far its guides read
+    // it (ramped), the grid frames and simulated seconds since it last stepped, and whether it starts again in its next step.
+    std::uint32_t gridBlockBase = HAIR_INVALID_INDEX;
+    std::uint32_t gridBlockCells = 0u;
+    bool gridBlockAir = false;
+    float airFieldWeight = 0.0f;
+    std::uint32_t airFrames = 0u;
+    double airPendingSeconds = 0.0;
+    bool airFieldReset = true;
+    std::uint64_t gridRestFrame = kNoFrame; // step S5: the frame it was last reset in, until its grid measured the rest frame after it
     bool gpuValid = false; // `gpu` is what the instance buffer holds
     // The material its rows of the scatter table were made for (PlanVolumes).
     HairBsdfMaterial scatterMaterial{};
@@ -145,6 +193,30 @@ struct Instance {
     // mode, the whole palette in PerRoot mode.
     std::vector<XMFLOAT4X4> previousSkin;
     std::uint64_t previousSkinFrame = kNoFrame;
+    // Step S8a: its mesh collider (SetMeshCollider). Its entity and proxy are found on the scene thread; its rows are placed
+    // and its field built on the render thread (State::PlanMeshCollider).
+    struct MeshCollider {
+        HairMeshColliderRequest request;
+        std::uint64_t sceneID = 0u;
+        std::shared_ptr<Skeleton> skeleton;         // its entity's pose, when its meshes are skinned
+        std::shared_ptr<const MeshFieldMesh> mesh;  // every proxy of the entity's meshes, merged
+        std::uint32_t sourceTriangles = 0u;
+        std::string error;                          // set: failed
+        std::uint32_t vertexBase = HAIR_INVALID_INDEX;
+        std::uint32_t triangleBase = HAIR_INVALID_INDEX;
+        std::uint32_t cellBase = HAIR_INVALID_INDEX; // its slots of field cells (two when skinned), slotCells each
+        std::uint32_t slotCells = 0u;
+        std::uint32_t slots = 0u;
+        MeshFieldBox box;
+        float voxelMetres = 0.0f;
+        std::uint32_t slot = 0u;                    // the slot its field was last built into
+        std::uint64_t builtFrame = kNoFrame;
+        std::uint64_t builds = 0u;
+        std::vector<XMFLOAT4X4> palette;            // the skin matrices its field was last built with
+        HairMeshColliderGPU gpu{};
+        bool gpuValid = false;
+    };
+    std::shared_ptr<MeshCollider> meshCollider;
 };
 
 // One root of a self-check: where its row is and what the CPU expects there.
@@ -218,7 +290,9 @@ enum BufferId : std::size_t {
     kBufferPoolSegmentIds, kBufferRootCheckList, kBufferRootCheck, kBufferProbe, kBufferPoolColors, kBufferShadeList,
     kBufferVolumes, kBufferVolumeVoxels, kBufferScatterTables, kBufferShadowClusters, kBufferShadowClusterMasks,
     kBufferShadowPoolVertices, kBufferShadowPoolSegmentIds, kBufferRasterItems, kBufferPoolLate, kBufferRasterArgs,
-    kBufferClusterSeen, kBufferSimPrevious, kBufferSimScratch, kBufferGuideFrames, kBufferGuideRodRest, kBufferSimTrace, kBufferCount
+    kBufferClusterSeen, kBufferSimPrevious, kBufferSimScratch, kBufferGuideFrames, kBufferGuideRodRest, kBufferSimTrace, kBufferGuideDebug, kBufferGuideMetric, kBufferGuideRestPoints, kBufferSimGrid, kBufferGridState, kBufferGridAir, kBufferAirWork, kBufferGuideConstraints, kBufferTies,
+    kBufferMeshColliders, kBufferMeshVertices, kBufferMeshTriangles, kBufferMeshSkinned, kBufferMeshFields, kBufferMeshScratchA, kBufferMeshScratchB,
+    kBufferCount
 };
 
 std::string LowerExtension(const std::filesystem::path& path)
@@ -226,6 +300,17 @@ std::string LowerExtension(const std::filesystem::path& path)
     std::string extension = path.extension().string();
     std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension;
+}
+
+// Step S7: the rig of a groom read from a file: the request's, else the file's sidecar (<file>.rig.json) when there is one.
+bool ApplyRig(const HairGroomRequest& request, const std::filesystem::path& path, GroomSource& source, std::string& error)
+{
+    if (!request.rig.empty()) return ReadGroomRig(request.rig, source, &error);
+    const std::filesystem::path sidecar = GroomRigSidecarPath(path);
+    std::error_code ignored;
+    if (!std::filesystem::exists(sidecar, ignored)) return true;
+    spdlog::info("Hair: the rig of '{}' from '{}'", path.string(), sidecar.string());
+    return LoadGroomRigFile(sidecar, source, &error);
 }
 
 // Yuksel .hair files are Z-up and in their own units: onto +Y up (as the USD importer rotates Z-up stages) and metres,
@@ -237,6 +322,15 @@ void ConvertHairFileUnits(GroomSource& source, float unitScale, bool zUp, Float3
         position = position * unitScale + offset;
     }
     for (auto& width : source.widths) width *= unitScale;
+}
+
+// Step S8a: a file groom turned about +Y by degrees (+x toward -z), about the origin.
+void YawGroom(GroomSource& source, float degrees)
+{
+    if (degrees == 0.0f) return;
+    const float radians = degrees * 3.14159265358979f / 180.0f;
+    const float c = std::cos(radians), s = std::sin(radians);
+    for (auto& p : source.positions) p = { c * p.x + s * p.z, p.y, -s * p.x + c * p.z };
 }
 
 std::shared_ptr<org::Buffer> MakeBuffer(std::uint32_t rows, std::size_t stride, bool unorderedAccess, const char* name)
@@ -318,6 +412,28 @@ float SimLevelForCoverage(const HairSimSettings& sim, float coverage, float leve
 // sees can be a frame from the ones the frame draws with, and an instance has to be simulated before a strand of it is
 // drawn.
 constexpr float kSimViewRadiusMargin = 0.5f;
+
+// Stage 4 M2: whether an instance of this tier has a local air field (hair.medium airflow, with the physical drag; the near tier).
+bool AirFieldWanted(const HairSimSettings& sim, std::uint32_t tier)
+{
+    return sim.airflow && sim.dragModel == HairDragModel::Physical && (!sim.tiers || tier == HAIR_SIM_TIER_NEAR);
+}
+
+// Step S9: the crowd tier an instance's coverage and distance ask for (HAIR_SIM_TIER_*), with hysteresis about the tier it is
+// in: it crosses a boundary only once it is tierHysteresis (a share) past it. `start`: an instance that starts now takes the
+// boundaries as they are. Coverage not known (no matrices, roots on their own joints): near. A rig is never far.
+std::uint32_t TierFor(const HairSimSettings& sim, std::uint32_t tier, float coverage, float distance, bool rig, bool start)
+{
+    if (!sim.tiers || sim.solver == HairSolver::Current || !(coverage > 0.0f)) return HAIR_SIM_TIER_NEAR;
+    const float up = start ? 1.0f : 1.0f + sim.tierHysteresis;
+    const float down = start ? 1.0f : 1.0f - sim.tierHysteresis;
+    const auto above = [&](float threshold, bool now) { return coverage >= threshold * (now ? down : up); };
+    std::uint32_t wanted = above(sim.tierNearCoverage, tier == HAIR_SIM_TIER_NEAR) ? HAIR_SIM_TIER_NEAR
+        : above(sim.tierFarCoverage, tier != HAIR_SIM_TIER_FAR) ? HAIR_SIM_TIER_MID : HAIR_SIM_TIER_FAR;
+    if (sim.tierFarDistance > 0.0f && distance > sim.tierFarDistance * (tier == HAIR_SIM_TIER_FAR ? down : up)) wanted = HAIR_SIM_TIER_FAR;
+    if (rig && wanted == HAIR_SIM_TIER_FAR) wanted = HAIR_SIM_TIER_MID;
+    return wanted;
+}
 // OnScreenExtent of a sphere that the view is inside of, or that reaches behind it.
 constexpr float kWholeView = 1.0e9f;
 
@@ -436,15 +552,48 @@ struct HairRuntime::State {
     std::uint32_t usedGuides = 0u;
     std::uint32_t usedPoints = 0u;
     std::uint32_t usedGuideRest = 0u;
+    std::uint32_t usedTies = 0u; // step S7
+    // Step S8a: the mesh colliders' proxy rows (appended, kept until Clear like the assets') and field cells (freed with
+    // their collider).
+    std::uint32_t usedMeshVertices = 0u;
+    std::uint32_t usedMeshTriangles = 0u;
+    RowAllocator meshCells;
     std::uint32_t instanceStrands = 0u; // strands summed over instances
     std::uint64_t generation = 0u; // bumped by Clear: readbacks asked for before it are dropped
 
     // Guide state, lent to instances (HairGuideRowStats says by what rules).
     RowAllocator guideRows;
+    // Stage 4 M2: the collective grids' cells, held by instances from frame to frame (step S5 lent them anew each frame): the
+    // first HairCapacities::airCells for grids that may hold a local air field (Hair.AirWork covers them), the rest for others
+    // (which take the first part too when the rest is full).
+    RowAllocator gridBlocksAir;
+    RowAllocator gridBlocksRest;
+    void ReleaseGridBlock(Instance& instance)
+    {
+        if (instance.gridBlockBase == HAIR_INVALID_INDEX) return;
+        if (instance.gridBlockAir || instance.gridBlockBase < gridBlocksAir.capacity) {
+            gridBlocksAir.Free(instance.gridBlockBase, instance.gridBlockCells);
+        } else {
+            gridBlocksRest.Free(instance.gridBlockBase - gridBlocksAir.capacity, instance.gridBlockCells);
+        }
+        instance.gridBlockBase = HAIR_INVALID_INDEX;
+        instance.gridBlockCells = 0u;
+        instance.gridBlockAir = false;
+    }
+    void ResetGridBlocks()
+    {
+        const std::uint32_t air = (std::min)(capacities.airCells, capacities.gridCells);
+        gridBlocksAir.Reset(air);
+        gridBlocksRest.Reset(capacities.gridCells - air);
+    }
     HairGuideRowStats guideStats; // the running counts; Stats fills in the rest
     double guideClock = 0.0;      // simulated seconds, never reset: when an instance was last simulated
     std::array<HairBufferUse, kBufferCount> bufferUse;
     std::uint32_t lastSimGroups = 0u;
+    // The collective grid (step S5): simulated seconds since it last acted (at most 0.1 s).
+    double gridPendingSeconds = 0.0;
+    // Step S9: the controls of the frame before: when they change, every sleeping guide wakes.
+    HairSimSettings sleepReference;
     std::uint32_t lastRootChecks = 0u;
 
     std::shared_ptr<HairGpuBuffers> buffers;
@@ -481,6 +630,7 @@ struct HairRuntime::State {
     // The reactive mask this runtime gave the upscaler (Extensions/UpscalerReactiveMask.h), or null.
     std::shared_ptr<org::PixelBuffer> registeredReactiveMask;
     HairDebugView debugView = HairDebugView::Off;
+    HairGuideDebugSettings guideDebug;
     br::render::SceneMutationSubscription sceneHook;
 
     std::uint64_t lastFrame = kNoFrame;
@@ -653,6 +803,26 @@ void HairRuntime::State::RefreshBufferUse()
     Use(kBufferGuidePointRanges, usedGuides);
     Use(kBufferPoints, usedPoints);
     Use(kBufferGuideRodRest, usedGuideRest);
+    Use(kBufferGuideRestPoints, usedGuideRest);
+    Use(kBufferGuideConstraints, usedGuides);
+    Use(kBufferTies, usedTies);
+    Use(kBufferMeshVertices, usedMeshVertices);
+    Use(kBufferMeshTriangles, usedMeshTriangles);
+    Use(kBufferMeshSkinned, 2u * static_cast<std::uint64_t>(usedMeshVertices));
+    bufferUse[kBufferMeshFields].usedRows = meshCells.used;
+    bufferUse[kBufferMeshFields].highWaterRows = meshCells.highWater;
+    std::uint64_t meshColliderRows = 0u;
+    std::uint64_t meshScratch = 0u;
+    for (const auto& instance : instances) {
+        if (!instance.meshCollider) continue;
+        ++meshColliderRows;
+        meshScratch = (std::max)(meshScratch, static_cast<std::uint64_t>(instance.meshCollider->slotCells));
+    }
+    Use(kBufferMeshColliders, meshColliderRows);
+    Use(kBufferMeshScratchA, meshScratch);
+    Use(kBufferMeshScratchB, meshScratch);
+    Use(kBufferGuideDebug, debugView == HairDebugView::Guides ? usedGuides : 0u);
+    Use(kBufferGuideMetric, debugView == HairDebugView::Guides ? usedGuides : 0u);
     Use(kBufferInstances, instanceCount);
     Use(kBufferColliders, instanceCount * HAIR_MAX_COLLIDERS_PER_INSTANCE);
     Use(kBufferSimMetrics, sim.enabled ? instanceCount * HAIR_SIM_METRIC_COUNT : 0u);
@@ -670,10 +840,7 @@ void HairRuntime::State::RefreshBufferUse()
     Use(kBufferScatterTables, scatterRows);
     bufferUse[kBufferGuidePoints].usedRows = guideRows.used;
     bufferUse[kBufferGuidePoints].highWaterRows = guideRows.highWater;
-    // The cosserat solver uses three of the five scratch rows a guide row has (its rest state and inertial targets).
-    bufferUse[kBufferSimScratch].usedRows = sim.solver == HairSolver::Rod ? kSimScratchStride * guideRows.used
-        : (sim.solver == HairSolver::Cosserat ? 3u * guideRows.used : 0u);
-    bufferUse[kBufferSimScratch].highWaterRows = kSimScratchStride * guideRows.highWater;
+    // Hair.SimScratch is lent per frame (step S9): UpdateFrame sets its use.
     bufferUse[kBufferGuideFrames].usedRows = sim.solver != HairSolver::Current ? 2u * guideRows.used : 0u;
     bufferUse[kBufferGuideFrames].highWaterRows = 2u * guideRows.highWater;
     // The visible-cluster list and the strand pool are filled on the GPU: the counter readback sets theirs. The probe
@@ -714,13 +881,18 @@ HairRuntime::HairRuntime(HairCapacities capacities)
         m_state->sim.rodBendCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
     }
     if (const char* value = std::getenv("BR_HAIR_ROD_STICK")) m_state->sim.rodStick = std::atoi(value) != 0;
-    if (const char* value = std::getenv("BR_HAIR_ROD_EXACT_BEND")) m_state->sim.rodExactBend = std::atoi(value) != 0;
-    if (const char* value = std::getenv("BR_HAIR_ROD_ADMIT")) m_state->sim.rodAdmit = std::atoi(value) != 0;
-    if (const char* value = std::getenv("BR_HAIR_ROD_FOLD")) m_state->sim.rodFold = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_PGI")) m_state->sim.pgi = std::atoi(value) != 0; // step S8b
+    // Step S9: BR_HAIR_TIERS=0 starts with every instance in the near tier, BR_HAIR_SLEEP=0 with no guide sleeping.
+    if (const char* value = std::getenv("BR_HAIR_PGI_FAST")) m_state->sim.pgiFast = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_TIERS")) m_state->sim.tiers = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_SLEEP")) m_state->sim.sleepSpeed = std::atoi(value) != 0 ? m_state->sim.sleepSpeed : 0.0f;
+    if (const char* value = std::getenv("BR_HAIR_ROD_FRICTION_SOLVE")) m_state->sim.rodFrictionSolve = std::atoi(value) != 0;
     if (const char* compliance = std::getenv("BR_HAIR_ROD_SHAPE_COMPLIANCE")) {
         m_state->sim.rodShapeCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
     }
     m_state->guideRows.Reset(capacities.guidePoints);
+    m_state->meshCells.Reset(capacities.meshFieldCells);
+    m_state->ResetGridBlocks();
 }
 
 HairRuntime::~HairRuntime() { Shutdown(); }
@@ -753,10 +925,46 @@ void HairRuntime::Shutdown()
 std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& request, std::string& error)
 {
     Asset asset;
+    // Step S8a: the scalp mesh (hair.load scalp): every collision proxy imported from that source, merged.
+    std::shared_ptr<MeshFieldMesh> scalp;
+    if (!request.scalpSource.empty()) {
+        std::vector<Float3> positions;
+        std::vector<std::uint32_t> indices;
+        std::vector<std::array<std::uint32_t, 4>> joints;
+        std::vector<std::array<float, 4>> weights;
+        bool skinned = true;
+        for (const auto& proxy : br::extensions::FindMeshCollisionProxies(request.scalpSource)) {
+            const auto first = static_cast<std::uint32_t>(positions.size());
+            for (const auto& p : proxy->positions) positions.push_back({ p[0], p[1], p[2] });
+            for (const std::uint32_t index : proxy->indices) indices.push_back(first + index);
+            skinned = skinned && proxy->joints.size() == proxy->positions.size();
+            for (std::size_t v = 0u; v < proxy->positions.size(); ++v) {
+                joints.push_back(v < proxy->joints.size() ? proxy->joints[v] : std::array<std::uint32_t, 4>{});
+                weights.push_back(v < proxy->weights.size() ? proxy->weights[v] : std::array<float, 4>{ 1.0f, 0.0f, 0.0f, 0.0f });
+            }
+        }
+        if (indices.empty()) {
+            error = "no collision proxy of a source matching '" + request.scalpSource +
+                "' (hair.mesh_proxy must name it before the model is loaded, and the model must be loaded)";
+            return std::nullopt;
+        }
+        scalp = std::make_shared<MeshFieldMesh>(MakeMeshFieldMesh(positions, indices,
+            skinned ? std::span<const std::array<std::uint32_t, 4>>(joints) : std::span<const std::array<std::uint32_t, 4>>(),
+            skinned ? std::span<const std::array<float, 4>>(weights) : std::span<const std::array<float, 4>>()));
+    }
+    const auto build = [&](GroomSource& source) {
+        if (scalp && request.scalpFit) {
+            asset.scalpFitted = FitGroomToScalp(source, *scalp, request.scalpCenter, request.scalpShell, &asset.scalpLargestMove);
+        }
+        ScalpMesh scalpMesh;
+        if (scalp && request.scalpBind) scalpMesh = MakeScalpMesh(*scalp);
+        return BuildGroom(source, scalp && request.scalpBind ? &scalpMesh : nullptr, request.build, asset.groom, &error);
+    };
     if (request.path.empty()) {
         asset.source = "procedural";
-        const GroomSource source = GenerateGroomOnSphereCap(request.procedural);
-        if (!BuildGroom(source, nullptr, request.build, asset.groom, &error)) return std::nullopt;
+        GroomSource source = GenerateProceduralGroom(request.procedural, request.proceduralShape);
+        if (!request.rig.empty() && !ReadGroomRig(request.rig, source, &error)) return std::nullopt;
+        if (!build(source)) return std::nullopt;
     } else {
         const std::filesystem::path path(request.path);
         const std::string extension = LowerExtension(path);
@@ -768,7 +976,9 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
             GroomSource source;
             if (!LoadHairFile(path, source, &error)) return std::nullopt;
             ConvertHairFileUnits(source, unitScale, request.zUp.value_or(true), request.offset);
-            if (!BuildGroom(source, nullptr, request.build, asset.groom, &error)) return std::nullopt;
+            YawGroom(source, request.yawDegrees);
+            if (!ApplyRig(request, path, source, error)) return std::nullopt;
+            if (!build(source)) return std::nullopt;
         } else if (extension == ".abc") {
             AlembicGroomImportSettings settings;
             settings.unitScale = unitScale;
@@ -776,7 +986,9 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
             GroomSource source;
             if (!LoadAlembicGroom(path, settings, source, &error)) return std::nullopt;
             for (auto& position : source.positions) position = position + request.offset;
-            if (!BuildGroom(source, nullptr, request.build, asset.groom, &error)) return std::nullopt;
+            YawGroom(source, request.yawDegrees);
+            if (!ApplyRig(request, path, source, error)) return std::nullopt;
+            if (!build(source)) return std::nullopt;
         } else {
             error = "unknown groom source '" + request.path + "': expected .groom, .hair or .abc";
             return std::nullopt;
@@ -794,8 +1006,33 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
         settings.staticFriction = asset.groom.material.staticFriction;
         std::optional<RodStabilitySettings> stability = request.rodStability;
         if (stability) stability->material = asset.groom.material;
-        asset.inverse = ApplyRodInverse(asset.groom, request.rodInverseColliders, settings, stability ? &*stability : nullptr);
+        std::vector<RodCollider> colliders = request.rodInverseColliders;
+        if (scalp && request.rodInverseMesh) {
+            // Step S8a: the scalp mesh as a collider of the inverse, its field built here at rest (groom space), cells of
+            // 6 mm at the inverse's scale over the groom's bounds and the contact distance around them.
+            const float metres = (std::max)(settings.metresPerUnit, 1.0e-6f);
+            const float reach = (settings.contactDistance + settings.margin) / metres + 0.02f / metres;
+            auto field = std::make_shared<RodMeshField>();
+            field->box = FitMeshFieldBox(Max(scalp->boundsMin, asset.groom.boundsMin), Min(scalp->boundsMax, asset.groom.boundsMax),
+                0.006f / metres, reach, 128u);
+            field->cells = BuildMeshField(*scalp, scalp->positions, field->box);
+            RodCollider collider;
+            collider.field = std::move(field);
+            colliders.push_back(std::move(collider));
+        }
+        asset.inverse = ApplyRodInverse(asset.groom, colliders, settings, stability ? &*stability : nullptr);
+    } else if (!request.rodRestWalk) {
+        // The default rest state (step S4e): the inverse without colliders, stiffened to its bounds.
+        RodInverseSettings settings;
+        settings.metresPerUnit = request.rodStiffenScale;
+        settings.stiffenToBounds = true;
+        settings.compliances = RodCompliancesOf(asset.groom.material);
+        settings.staticFriction = asset.groom.material.staticFriction;
+        asset.inverse = ApplyRodInverse(asset.groom, {}, settings, nullptr);
     }
+    // Step S6: what the variation left in the rows (with the rest state's stiffening), and the groom's checksum.
+    asset.variation.stats = DescribeGuideVariation(asset.groom);
+    asset.variation.checksum = BuiltGroomChecksum(asset.groom);
     const BuiltGroom& groom = asset.groom;
     const auto clusters = static_cast<std::uint32_t>(groom.clusters.size());
     const auto strands = static_cast<std::uint32_t>(groom.strands.size());
@@ -803,16 +1040,42 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
     const auto points = static_cast<std::uint32_t>(groom.points.size());
     asset.hasSkinBindings = std::ranges::any_of(groom.rootBindings,
         [](const HairRootBinding& binding) { return binding.triangleIndex != HAIR_INVALID_INDEX; });
-    // A guide keeps its cluster's stored vertex level, so guides differ in point count.
+    // Guides differ in point count: their own rest points' (step S4f), by default their strands' (the cluster's level).
     asset.guidePointRanges.reserve(guides);
     for (std::uint32_t rank = 0u; rank < guides; ++rank) {
         const HairStrandRecord& strand = groom.strands[groom.guideStrandIndices[rank]];
-        const std::uint32_t count = HairStrandPointCount(groom.clusters[strand.clusterIndex].vertexLevel);
+        const HairClusterHeader& cluster = groom.clusters[strand.clusterIndex];
+        const std::uint32_t count = groom.guidePointCounts[rank];
+        // Its own geometry when its rest points are not its strand's as decoded.
+        bool own = count != HairStrandPointCount(cluster.vertexLevel);
+        for (std::uint32_t i = 0u; i < count && !own; ++i) {
+            own = Length(groom.guideRestPoints[asset.guidePointCount + i] - DecodeHairPointPosition(cluster, groom.points[strand.pointOffset + i])) > 0.0f;
+        }
+        asset.ownGuides = asset.ownGuides || own;
         asset.guidePointRanges.push_back({ asset.guidePointCount, count });
         asset.guidePointCount += count;
     }
     for (const HairStrandRecord& strand : groom.strands) asset.maxStrandWidth = (std::max)(asset.maxStrandWidth, strand.width);
     const Float3 boundsMiddle = (groom.boundsMin + groom.boundsMax) * 0.5f;
+    asset.guideFibre = GuideFibreLengths(groom);
+    asset.guideAlignment = GuideFibreAlignments(groom); // stage 4 M3
+    if (!asset.guideFibre.empty()) {
+        double sum = 0.0;
+        for (const float fibre : asset.guideFibre) sum += fibre;
+        asset.meanGuideFibre = static_cast<float>(sum / static_cast<double>(asset.guideFibre.size()));
+    }
+    for (const HairStrandRecord& strand : groom.strands) {
+        const HairClusterHeader& cluster = groom.clusters[strand.clusterIndex];
+        const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
+        Float3 previous = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset]);
+        float reach = Distance(previous, boundsMiddle);
+        for (std::uint32_t i = 1u; i < count; ++i) {
+            const Float3 point = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset + i]);
+            reach += Distance(point, previous);
+            previous = point;
+        }
+        asset.gridRadius = (std::max)(asset.gridRadius, reach);
+    }
     for (const HairClusterHeader& cluster : groom.clusters) {
         asset.cullRadius = (std::max)(asset.cullRadius, Distance(cluster.boundsCenter, boundsMiddle) + cluster.boundsRadius);
     }
@@ -848,7 +1111,8 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
         !fits("strands", strands, state.usedStrands, state.capacities.strands) ||
         !fits("guides", guides, state.usedGuides, state.capacities.guides) ||
         !fits("points", points, state.usedPoints, state.capacities.points) ||
-        !fits("guide rest rows", asset.guidePointCount, state.usedGuideRest, state.capacities.guideRest)) {
+        !fits("guide rest rows", asset.guidePointCount, state.usedGuideRest, state.capacities.guideRest) ||
+        !fits("ties", static_cast<std::uint32_t>(groom.ties.size()), state.usedTies, state.capacities.ties)) {
         spdlog::error("Hair: {}", error);
         return std::nullopt;
     }
@@ -858,6 +1122,9 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
     asset.pointBase = state.usedPoints;
     asset.guideRestBase = state.usedGuideRest;
     state.usedGuideRest += asset.guidePointCount;
+    asset.tieBase = state.usedTies;
+    state.usedTies += static_cast<std::uint32_t>(groom.ties.size());
+    asset.rig = !groom.guideConstraints.empty();
     state.usedClusters += clusters;
     state.usedStrands += strands;
     state.usedGuides += guides;
@@ -875,6 +1142,22 @@ GroomPhysicalMaterial HairRuntime::AssetPhysicalMaterial(std::uint32_t asset) co
     return asset < m_state->assets.size() ? m_state->assets[asset].groom.material : GroomPhysicalMaterial{};
 }
 
+std::array<std::uint32_t, 3> HairRuntime::AssetRig(std::uint32_t asset) const
+{
+    std::scoped_lock lock(m_state->mutex);
+    if (asset >= m_state->assets.size()) return {};
+    const BuiltGroom& groom = m_state->assets[asset].groom;
+    return { static_cast<std::uint32_t>(groom.ties.size()), static_cast<std::uint32_t>(groom.bundles.size()), groom.GuideCount() };
+}
+
+std::array<float, 3> HairRuntime::AssetScalpFit(std::uint32_t asset) const
+{
+    std::scoped_lock lock(m_state->mutex);
+    if (asset >= m_state->assets.size()) return {};
+    const Asset& a = m_state->assets[asset];
+    return { static_cast<float>(a.scalpFitted), a.scalpLargestMove, a.hasSkinBindings ? 1.0f : 0.0f };
+}
+
 RodStiffeningStats HairRuntime::AssetRodStiffening(std::uint32_t asset) const
 {
     std::scoped_lock lock(m_state->mutex);
@@ -885,6 +1168,12 @@ std::optional<RodInverseApplyStats> HairRuntime::AssetRodInverse(std::uint32_t a
 {
     std::scoped_lock lock(m_state->mutex);
     return asset < m_state->assets.size() ? m_state->assets[asset].inverse : std::nullopt;
+}
+
+HairRuntime::AssetVariationInfo HairRuntime::AssetVariation(std::uint32_t asset) const
+{
+    std::scoped_lock lock(m_state->mutex);
+    return asset < m_state->assets.size() ? m_state->assets[asset].variation : AssetVariationInfo{};
 }
 
 std::optional<std::uint32_t> HairRuntime::AttachGroom(std::uint32_t asset, std::string entityName, std::string boneName,
@@ -931,7 +1220,11 @@ void HairRuntime::Clear()
     state.assets.clear();
     state.usedClusters = state.usedStrands = state.usedGuides = state.usedPoints = state.instanceStrands = 0u;
     state.usedGuideRest = 0u;
+    state.usedTies = 0u;
+    state.usedMeshVertices = state.usedMeshTriangles = 0u;
+    state.meshCells.Reset(state.capacities.meshFieldCells);
     state.guideRows.Reset(state.capacities.guidePoints);
+    state.ResetGridBlocks();
 }
 
 void HairRuntime::SetSelfCheck(bool enabled, std::uint32_t rootsPerInstance)
@@ -1083,6 +1376,25 @@ void HairRuntime::SetSimSettings(const HairSimSettings& settings)
     clamped.cosseratStretchRatio = std::clamp(settings.cosseratStretchRatio, 1.0e-4f, 1.0e4f);
     clamped.cosseratStretchPasses = (std::min)(settings.cosseratStretchPasses, 3u);
     clamped.cosseratShapeCompliance = (std::max)(settings.cosseratShapeCompliance, 0.0f);
+    clamped.tierFarCoverage = (std::max)(settings.tierFarCoverage, 0.0f);
+    clamped.tierNearCoverage = (std::max)(settings.tierNearCoverage, clamped.tierFarCoverage);
+    clamped.tierFarDistance = (std::max)(settings.tierFarDistance, 0.0f);
+    clamped.tierHysteresis = std::clamp(settings.tierHysteresis, 0.0f, 0.9f);
+    clamped.tierMinSeconds = (std::max)(settings.tierMinSeconds, 0.0f);
+    clamped.tierMidGridResolution = std::clamp(settings.tierMidGridResolution, 4u, 256u);
+    clamped.pgiTierSeconds = (std::max)(settings.pgiTierSeconds, 0.0f);
+    clamped.sleepSpeed = (std::max)(settings.sleepSpeed, 0.0f);
+    clamped.airResolution = std::clamp(settings.airResolution, 4u, 64u); // stage 4 M2
+    clamped.airHeroResolution = std::clamp(settings.airHeroResolution, 4u, 64u);
+    clamped.airHeroCoverage = (std::max)(settings.airHeroCoverage, 0.0f);
+    clamped.airMargin = std::clamp(settings.airMargin, 0.0f, 4.0f);
+    clamped.airInterval = std::clamp(settings.airInterval, 1u, 8u);
+    clamped.airVorticity = std::clamp(settings.airVorticity, 0.0f, 10.0f);
+    clamped.airPressureIterations = std::clamp(settings.airPressureIterations, 0u, 200u);
+    clamped.airOverRelaxation = std::clamp(settings.airOverRelaxation, 0.5f, 1.95f);
+    clamped.airSleepSpeed = (std::max)(settings.airSleepSpeed, 0.0f);
+    clamped.airFadeSeconds = (std::max)(settings.airFadeSeconds, 0.0f);
+    clamped.sleepSeconds = std::clamp(settings.sleepSeconds, 0.0f, 4.0f);
     auto& state = *m_state;
     std::scoped_lock lock(state.mutex);
     if (clamped.enabled && !state.sim.enabled) {
@@ -1144,6 +1456,25 @@ bool HairRuntime::SetInstanceSimLevel(std::uint32_t instance, float level, std::
     return true;
 }
 
+std::optional<std::uint32_t> HairRuntime::SetTieReleased(std::uint32_t instance, std::uint32_t tie, bool released, std::string& error)
+{
+    auto& state = *m_state;
+    std::scoped_lock lock(state.mutex);
+    if (instance >= state.instances.size()) {
+        error = "no hair instance " + std::to_string(instance);
+        return std::nullopt;
+    }
+    Instance& target = state.instances[instance];
+    const std::size_t ties = target.info.asset < state.assets.size() ? state.assets[target.info.asset].groom.ties.size() : 0u;
+    if (tie >= ties) {
+        error = "hair instance " + std::to_string(instance) + " has " + std::to_string(ties) + " ties";
+        return std::nullopt;
+    }
+    target.tieReleased = released ? target.tieReleased | (1u << tie) : target.tieReleased & ~(1u << tie);
+    spdlog::info("Hair: instance {} tie {} {} (released mask {:#x})", instance, tie, released ? "released" : "tied", target.tieReleased);
+    return target.tieReleased;
+}
+
 bool HairRuntime::SetColliders(std::uint32_t instance, const std::vector<HairCollider>& colliders, const std::string& bodyEntity, std::string& error)
 {
     auto& state = *m_state;
@@ -1152,8 +1483,10 @@ bool HairRuntime::SetColliders(std::uint32_t instance, const std::vector<HairCol
         error = "no hair instance " + std::to_string(instance);
         return false;
     }
-    if (colliders.size() > HAIR_MAX_COLLIDERS_PER_INSTANCE) {
-        error = "an instance takes at most " + std::to_string(HAIR_MAX_COLLIDERS_PER_INSTANCE) + " colliders";
+    const std::size_t most = HAIR_MAX_COLLIDERS_PER_INSTANCE - (state.instances[instance].meshCollider ? 1u : 0u);
+    if (colliders.size() > most) {
+        error = "an instance takes at most " + std::to_string(most) + " colliders (" + std::to_string(HAIR_MAX_COLLIDERS_PER_INSTANCE) +
+            " less its mesh collider)";
         return false;
     }
     Instance& target = state.instances[instance];
@@ -1165,6 +1498,58 @@ bool HairRuntime::SetColliders(std::uint32_t instance, const std::vector<HairCol
         target.bodyPublishedModelValid = false;
     }
     return true;
+}
+
+bool HairRuntime::SetMeshCollider(std::uint32_t instance, const HairMeshColliderRequest& request, std::string& error)
+{
+    auto& state = *m_state;
+    std::scoped_lock lock(state.mutex);
+    if (instance >= state.instances.size()) {
+        error = "no hair instance " + std::to_string(instance);
+        return false;
+    }
+    Instance& target = state.instances[instance];
+    if (target.meshCollider && target.meshCollider->cellBase != HAIR_INVALID_INDEX) {
+        state.meshCells.Free(target.meshCollider->cellBase, target.meshCollider->slotCells * target.meshCollider->slots);
+    }
+    target.meshCollider.reset();
+    target.gpuValid = false;
+    if (request.entity.empty()) return true;
+    if (target.colliders.size() >= HAIR_MAX_COLLIDERS_PER_INSTANCE) {
+        error = "the instance has " + std::to_string(target.colliders.size()) + " colliders: a mesh collider takes the last slot";
+        return false;
+    }
+    target.meshCollider = std::make_shared<Instance::MeshCollider>();
+    target.meshCollider->request = request;
+    target.meshCollider->request.voxelMetres = (std::max)(request.voxelMetres, 2.0e-4f);
+    target.meshCollider->request.maxResolution = std::clamp(request.maxResolution, 4u, 256u);
+    target.meshCollider->request.marginMetres = (std::max)(request.marginMetres, 0.0f);
+    return true;
+}
+
+std::optional<HairMeshColliderStatus> HairRuntime::MeshColliderStatus(std::uint32_t instance)
+{
+    auto& state = *m_state;
+    std::scoped_lock lock(state.mutex);
+    if (instance >= state.instances.size() || !state.instances[instance].meshCollider) return std::nullopt;
+    const auto& collider = *state.instances[instance].meshCollider;
+    HairMeshColliderStatus status;
+    status.instance = instance;
+    status.entity = collider.request.entity;
+    status.error = collider.error;
+    status.state = !collider.error.empty() ? "failed" : (collider.builds != 0u ? "ready" : "pending");
+    if (collider.mesh) {
+        status.proxyTriangles = collider.mesh->TriangleCount();
+        status.proxyVertices = static_cast<std::uint32_t>(collider.mesh->positions.size());
+        status.boundaryEdges = collider.mesh->boundaryEdges;
+    }
+    status.sourceTriangles = collider.sourceTriangles;
+    status.skinned = collider.skeleton != nullptr;
+    status.voxelMetres = collider.voxelMetres;
+    status.resolution = { collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] };
+    status.builds = collider.builds;
+    status.cells = collider.slotCells;
+    return status;
 }
 
 HairSimStatus HairRuntime::SimStatus()
@@ -1202,7 +1587,11 @@ float HairRuntime::State::TrackPublication(const HairFrameInputs& inputs, float 
 {
     bool repeat = false;
     bool skip = false;
+    // Step S4d's smoothed path: which instances' entity (and body) moved this frame, from which model, to update the pose
+    // before once the frame's simulated time is known.
+    std::size_t slot = 0u;
     for (auto& instance : instances) {
+        const std::size_t index = slot++;
         const bool known = instance.publishedModelValid;
         instance.publishedModelValid = false;
         instance.simPreviousModel = sim.followPublication && known && instance.info.mode == HairAttachMode::Rigid
@@ -1239,8 +1628,7 @@ float HairRuntime::State::TrackPublication(const HairFrameInputs& inputs, float 
     }
     if (repeat) ++simStatus.publicationRepeats;
     else if (skip) ++simStatus.publicationSkips;
-    if (!sim.followPublication) return frameSeconds;
-    return repeat ? 0.0f : skip ? 2.0f * frameSeconds : frameSeconds;
+    return !sim.followPublication ? frameSeconds : repeat ? 0.0f : skip ? 2.0f * frameSeconds : frameSeconds;
 }
 
 // Simulation LOD: each drawn instance's simulation level for this frame, and whether it is simulated at all. An instance
@@ -1265,6 +1653,7 @@ void HairRuntime::State::PlanSimLevels(const HairFrameInputs& inputs, float simu
         instance.simUnseen = false;
         instance.simPlanned = false;
         instance.simUnsettled = false;
+        instance.simStarted = false;
         if (instance.info.state != HairInstanceState::Attached) continue;
         const auto entity = br::extensions::FindSceneEntityRenderState(instance.stableSceneID);
         if (!entity || entity->perObjectBufferIndex >= inputs.objects.rowCount) continue;
@@ -1274,6 +1663,7 @@ void HairRuntime::State::PlanSimLevels(const HairFrameInputs& inputs, float simu
         // Without the entity's matrices on the CPU neither its coverage nor where it is on screen is known: every guide
         // is simulated. So is a groom whose roots follow their own joints: its bounds on the CPU do not follow them.
         instance.simCoverage = 0.0f;
+        instance.simDistance = 0.0f;
         instance.simViewExtent = kWholeView;
         instance.simInView = true;
         instance.simTarget = levels;
@@ -1293,7 +1683,8 @@ void HairRuntime::State::PlanSimLevels(const HairFrameInputs& inputs, float simu
             const Float3 center = Store(XMVector3Transform(XMVectorSetW(Load((groom.boundsMin + groom.boundsMax) * 0.5f), 1.0f), toWorld));
             const float scale = XMVectorGetX(XMVector3Length(model.r[0]));
             const float radius = 0.5f * Length(groom.boundsMax - groom.boundsMin) * scale;
-            instance.simCoverage = radius * inputs.mainView.projectionScaleY / (std::max)(Distance(center, inputs.cameraPosition), 1.0e-3f);
+            instance.simDistance = Distance(center, inputs.cameraPosition);
+            instance.simCoverage = radius * inputs.mainView.projectionScaleY / (std::max)(instance.simDistance, 1.0e-3f);
             instance.simViewExtent =
                 OnScreenExtent(inputs, center, (asset.cullRadius * (1.0f + kSimViewRadiusMargin) + HAIR_CULL_WIDTH_MARGIN) * scale);
             instance.simInView = instance.simViewExtent > 0.0f;
@@ -1378,6 +1769,7 @@ void HairRuntime::State::PlanSimLevels(const HairFrameInputs& inputs, float simu
             }
             instance->simEvicted = false;
             instance->simActive = true;
+            instance->simStarted = true;
             instance->simMoving = false;
             instance->simOffSeconds = 0.0;
             if (instance->simStateValid) {
@@ -1418,6 +1810,39 @@ void HairRuntime::State::PlanSimLevels(const HairFrameInputs& inputs, float simu
             // Its guides are on the rigid pose: there is no shape to keep.
             instance->simActive = false;
             ReleaseGuideRows(*instance);
+        }
+    }
+
+    // Step S9: each simulated instance's crowd tier. One that starts takes its tier at once; one that is simulated changes
+    // tier once its coverage is past a boundary by the hysteresis and it has been in its tier tierMinSeconds. Guided
+    // interpolation (the near tier's, with a mesh collider) fades in and out over pgiTierSeconds.
+    for (Instance* instance : drawn) {
+        if (!instance->simActive) continue;
+        const bool rig = assets[instance->info.asset].rig;
+        const std::uint32_t wanted = TierFor(sim, instance->tier, instance->simCoverage, instance->simDistance, rig, instance->simStarted);
+        instance->tierSeconds += simulatedSeconds;
+        if (instance->simStarted) {
+            instance->tier = wanted;
+            instance->tierSeconds = 0.0;
+            instance->pgiTierWeight = wanted == HAIR_SIM_TIER_NEAR && instance->meshCollider ? 1.0f : 0.0f;
+        } else if (wanted != instance->tier && instance->tierSeconds >= sim.tierMinSeconds) {
+            instance->tier = wanted;
+            instance->tierSeconds = 0.0;
+            ++simStatus.tierChanges;
+        }
+        // Stage 4 M0's item 0 (orchestrator decision): guided interpolation is the near tier's only for an instance with a mesh
+        // collider (hair.mesh_collider); with capsules it buys nothing (docs/hair.md, "Render strands by guided interpolation (S8b)").
+        const float goal = instance->tier == HAIR_SIM_TIER_NEAR && instance->meshCollider ? 1.0f : 0.0f;
+        const float most = sim.pgiTierSeconds > 0.0f ? simulatedSeconds / sim.pgiTierSeconds : 1.0f;
+        instance->pgiTierWeight += std::clamp(goal - instance->pgiTierWeight, -most, most);
+        // Stage 4 M2: the local air field is the near tier's, with the physical drag and airflow on. Its guides fade into it and
+        // out of it over airFadeSeconds (one that starts takes it at once).
+        const float airGoal = AirFieldWanted(sim, instance->tier) ? 1.0f : 0.0f;
+        if (instance->simStarted) {
+            instance->airFieldWeight = airGoal;
+        } else {
+            const float airMost = sim.airFadeSeconds > 0.0f ? simulatedSeconds / sim.airFadeSeconds : 1.0f;
+            instance->airFieldWeight += std::clamp(airGoal - instance->airFieldWeight, -airMost, airMost);
         }
     }
 
@@ -1869,6 +2294,38 @@ void HairRuntime::SetDebugView(HairDebugView view)
     m_state->debugView = view;
 }
 
+void HairRuntime::SetGuideDebug(const HairGuideDebugSettings& settings)
+{
+    std::scoped_lock lock(m_state->mutex);
+    m_state->guideDebug = settings;
+    m_state->guideDebug.metric = (std::min)(settings.metric, static_cast<std::uint32_t>(HAIR_GUIDE_METRIC_FILE));
+    m_state->guideDebug.scale = (std::max)(settings.scale, 1.0e-9f);
+}
+
+HairGuideDebugSettings HairRuntime::GuideDebug() const
+{
+    std::scoped_lock lock(m_state->mutex);
+    return m_state->guideDebug;
+}
+
+bool HairRuntime::SetGuideMetric(std::uint32_t asset, std::vector<float> values, std::string& error)
+{
+    std::scoped_lock lock(m_state->mutex);
+    if (asset >= m_state->assets.size()) {
+        error = "no hair asset " + std::to_string(asset);
+        return false;
+    }
+    Asset& target = m_state->assets[asset];
+    if (values.size() != target.groom.GuideCount()) {
+        error = "the metric has " + std::to_string(values.size()) + " values; asset " + std::to_string(asset) + " has " +
+            std::to_string(target.groom.GuideCount()) + " guides";
+        return false;
+    }
+    target.guideMetric = std::move(values);
+    target.guideMetricUploaded = false;
+    return true;
+}
+
 bool HairRuntime::CaptureDebugView(const std::string& path, std::string& error)
 {
     std::scoped_lock lock(m_state->mutex);
@@ -1985,6 +2442,36 @@ org::Buffer* HairRuntime::State::DumpTarget(const std::string& name, std::size_t
         stride = 4u * sizeof(std::uint32_t);
         return buffers ? buffers->simTrace.get() : nullptr;
     }
+    // Step S8a: the mesh colliders' rows, proxies, skinned proxies and fields.
+    if (name == "mesh_colliders") {
+        stride = sizeof(HairMeshColliderGPU);
+        return buffers ? buffers->meshColliders.get() : nullptr;
+    }
+    if (name == "mesh_vertices") {
+        stride = sizeof(HairMeshVertexGPU);
+        return buffers ? buffers->meshVertices.get() : nullptr;
+    }
+    if (name == "mesh_triangles") {
+        stride = sizeof(HairMeshTriangleGPU);
+        return buffers ? buffers->meshTriangles.get() : nullptr;
+    }
+    if (name == "mesh_skinned") {
+        stride = 4u * sizeof(float);
+        return buffers ? buffers->meshSkinned.get() : nullptr;
+    }
+    if (name == "mesh_fields") {
+        stride = 2u * sizeof(std::uint32_t);
+        return buffers ? buffers->meshFields.get() : nullptr;
+    }
+    // Stage 4 M2: the collective grids' cells (the local air field in their fluid channels) and their state rows.
+    if (name == "sim_grid") {
+        stride = HAIR_GRID_CHANNELS * sizeof(std::uint32_t);
+        return buffers ? buffers->simGrid.get() : nullptr;
+    }
+    if (name == "grid_state") {
+        stride = sizeof(HairGridStateGPU);
+        return buffers ? buffers->gridState.get() : nullptr;
+    }
     stride = 0u;
     return nullptr;
 }
@@ -1996,7 +2483,7 @@ bool HairRuntime::DumpBuffer(const std::string& buffer, const std::string& path,
     m_state->DumpTarget(buffer, stride);
     if (stride == 0u) {
         error = "unknown buffer '" + buffer +
-            "': expected pool_vertices, visible_clusters, guide_points, instances, clusters, strands, guide_bindings or sim_trace";
+            "': expected pool_vertices, visible_clusters, guide_points, instances, clusters, strands, guide_bindings, sim_trace, sim_grid or grid_state";
         return false;
     }
     m_state->dumpRequests.push_back({ buffer, path, rows });
@@ -2131,6 +2618,68 @@ void HairRuntime::State::ResolvePendingInstances(Scene& scene)
             spdlog::info("Hair: instance {}'s body colliders follow '{}'", instance.info.id, instance.bodyEntity);
         }
     }
+    // Step S8a: the mesh colliders' entities, by name, and the collision proxies of their meshes (merged into one mesh).
+    for (auto& instance : instances) {
+        if (!instance.meshCollider || instance.meshCollider->mesh || !instance.meshCollider->error.empty()) continue;
+        auto& collider = *instance.meshCollider;
+        flecs::world world = scene.GetRoot().world();
+        flecs::entity named;
+        world.each([&](flecs::entity entity, const Components::Name& name) {
+            if (!named.is_valid() && name.name == collider.request.entity) named = entity;
+        });
+        flecs::entity target = named.is_valid() && named.has<Components::MeshInstances>() ? named : flecs::entity();
+        if (named.is_valid() && !target.is_valid()) {
+            named.children([&](flecs::entity child) {
+                if (!target.is_valid() && child.has<Components::MeshInstances>()) target = child;
+            });
+        }
+        const auto* stableID = target.is_valid() ? target.try_get<Components::StableSceneID>() : nullptr;
+        if (!stableID) continue; // not loaded yet: tried again next update
+        std::vector<Float3> positions;
+        std::vector<std::uint32_t> indices;
+        std::vector<std::array<std::uint32_t, 4>> joints;
+        std::vector<std::array<float, 4>> weights;
+        std::shared_ptr<Skeleton> skeleton;
+        std::size_t proxies = 0u;
+        bool skinnedProxies = true;
+        for (const auto& meshInstance : target.get<Components::MeshInstances>().meshInstances) {
+            if (!meshInstance) continue;
+            const auto proxy = br::extensions::FindMeshCollisionProxy(meshInstance->GetMesh());
+            if (!proxy) continue;
+            ++proxies;
+            if (meshInstance->HasSkin() && !skeleton) skeleton = meshInstance->GetSkin();
+            const auto first = static_cast<std::uint32_t>(positions.size());
+            for (const auto& p : proxy->positions) positions.push_back({ p[0], p[1], p[2] });
+            for (const std::uint32_t index : proxy->indices) indices.push_back(first + index);
+            skinnedProxies = skinnedProxies && proxy->joints.size() == proxy->positions.size();
+            for (std::size_t v = 0u; v < proxy->positions.size(); ++v) {
+                joints.push_back(v < proxy->joints.size() ? proxy->joints[v] : std::array<std::uint32_t, 4>{});
+                weights.push_back(v < proxy->weights.size() ? proxy->weights[v] : std::array<float, 4>{ 1.0f, 0.0f, 0.0f, 0.0f });
+            }
+            collider.sourceTriangles += proxy->sourceTriangleCount;
+        }
+        if (proxies == 0u) {
+            collider.error = "entity '" + collider.request.entity +
+                "' has no mesh with a collision proxy (hair.mesh_proxy must name its model's file before the model is loaded)";
+            spdlog::error("Hair: instance {}: {}", instance.info.id, collider.error);
+            continue;
+        }
+        auto mesh = std::make_shared<MeshFieldMesh>(MakeMeshFieldMesh(positions, indices,
+            skinnedProxies ? std::span<const std::array<std::uint32_t, 4>>(joints) : std::span<const std::array<std::uint32_t, 4>>(),
+            skinnedProxies ? std::span<const std::array<float, 4>>(weights) : std::span<const std::array<float, 4>>()));
+        if (mesh->TriangleCount() == 0u || mesh->TriangleCount() > HAIR_MESH_MAX_TRIANGLES) {
+            collider.error = "the collision proxy of '" + collider.request.entity + "' has " + std::to_string(mesh->TriangleCount()) +
+                " triangles (1 to " + std::to_string(HAIR_MESH_MAX_TRIANGLES) + ")";
+            spdlog::error("Hair: instance {}: {}", instance.info.id, collider.error);
+            continue;
+        }
+        collider.sceneID = stableID->value;
+        collider.skeleton = skinnedProxies ? skeleton : nullptr;
+        collider.mesh = std::move(mesh);
+        spdlog::info("Hair: instance {}'s mesh collider is '{}': {} triangles ({} in the source), {} open edges{}", instance.info.id,
+            collider.request.entity, collider.mesh->TriangleCount(), collider.sourceTriangles, collider.mesh->boundaryEdges,
+            collider.skeleton ? ", skinned" : "");
+    }
 }
 
 void HairRuntime::State::CreateBuffers()
@@ -2171,10 +2720,19 @@ void HairRuntime::State::CreateBuffers()
     created->simMetrics =
         make(kBufferSimMetrics, capacities.instances * HAIR_SIM_METRIC_COUNT, sizeof(std::uint32_t), true, "Hair.SimMetrics");
     created->simPrevious = make(kBufferSimPrevious, 2u * capacities.instances, sizeof(XMFLOAT4X4), false, "Hair.SimPrevious");
-    created->simScratch = make(kBufferSimScratch, capacities.guidePoints * kSimScratchStride, 4u * sizeof(float), true, "Hair.SimScratch");
+    created->simScratch = make(kBufferSimScratch, capacities.simScratchRows * kSimScratchStride, 4u * sizeof(float), true, "Hair.SimScratch");
     created->guideFrames = make(kBufferGuideFrames, capacities.guidePoints * 2u, 4u * sizeof(float), true, "Hair.GuideFrames");
     created->guideRodRest = make(kBufferGuideRodRest, capacities.guideRest, sizeof(HairGuideRodRest), false, "Hair.GuideRodRest");
+    created->guideDebug = make(kBufferGuideDebug, capacities.guides, 4u * sizeof(float), true, "Hair.GuideDebug");
+    created->guideRestPoints = make(kBufferGuideRestPoints, capacities.guideRest, 4u * sizeof(float), false, "Hair.GuideRestPoints");
+    created->guideMetric = make(kBufferGuideMetric, capacities.guides, sizeof(float), false, "Hair.GuideMetric");
     created->simGroups = make(kBufferSimGroups, capacities.simGroups, sizeof(HairSimGroup), false, "Hair.SimGroups");
+    created->guideConstraints = make(kBufferGuideConstraints, capacities.guides, sizeof(HairGuideConstraint), false, "Hair.GuideConstraints");
+    created->ties = make(kBufferTies, capacities.ties, sizeof(HairTie), false, "Hair.Ties");
+    created->simGrid = make(kBufferSimGrid, capacities.gridCells * HAIR_GRID_CHANNELS, sizeof(std::uint32_t), true, "Hair.SimGrid");
+    created->gridState = make(kBufferGridState, capacities.instances, sizeof(HairGridStateGPU), true, "Hair.GridState");
+    created->gridAir = make(kBufferGridAir, capacities.gridCells, sizeof(float), true, "Hair.GridAir"); // stage 4 M1
+    created->airWork = make(kBufferAirWork, 2u * (std::min)(capacities.airCells, capacities.gridCells), 4u * sizeof(float), true, "Hair.AirWork"); // stage 4 M2
     created->simTrace = make(kBufferSimTrace, 4u * HAIR_SIM_TRACE_ROWS, sizeof(std::uint32_t), true, "Hair.SimTrace");
     created->volumes = make(kBufferVolumes, capacities.instances, sizeof(HairVolumeGPU), false, "Hair.Volumes");
     created->volumeVoxels = make(kBufferVolumeVoxels, capacities.volumeVoxels, sizeof(std::uint32_t), true, "Hair.VolumeVoxels");
@@ -2192,6 +2750,14 @@ void HairRuntime::State::CreateBuffers()
     created->poolLate = make(kBufferPoolLate, capacities.poolVertices, sizeof(std::uint32_t), true, "Hair.PoolLate");
     created->rasterArgs = make(kBufferRasterArgs, 4u, sizeof(std::uint32_t), true, "Hair.RasterArgs");
     created->clusterSeen = make(kBufferClusterSeen, capacities.clusterStamps * HAIR_CLUSTER_STATE_WORDS, sizeof(std::uint32_t), true, "Hair.ClusterState");
+    // Step S8a: the mesh colliders.
+    created->meshColliders = make(kBufferMeshColliders, capacities.instances, sizeof(HairMeshColliderGPU), false, "Hair.MeshColliders");
+    created->meshVertices = make(kBufferMeshVertices, capacities.meshVertices, sizeof(HairMeshVertexGPU), false, "Hair.MeshVertices");
+    created->meshTriangles = make(kBufferMeshTriangles, capacities.meshTriangles, sizeof(HairMeshTriangleGPU), false, "Hair.MeshTriangles");
+    created->meshSkinned = make(kBufferMeshSkinned, 2u * capacities.meshVertices, 4u * sizeof(float), true, "Hair.MeshSkinned");
+    created->meshFields = make(kBufferMeshFields, capacities.meshFieldCells, 2u * sizeof(std::uint32_t), true, "Hair.MeshFields");
+    created->meshScratchA = make(kBufferMeshScratchA, capacities.meshScratchCells, sizeof(std::uint32_t), true, "Hair.MeshScratchA");
+    created->meshScratchB = make(kBufferMeshScratchB, capacities.meshScratchCells, sizeof(std::uint32_t), true, "Hair.MeshScratchB");
     buffers = std::move(created);
     bufferBytes = bytes;
     spdlog::info("Hair: created the pooled GPU buffers, {:.1f} MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
@@ -2281,8 +2847,26 @@ void HairRuntime::State::UploadAsset(Asset& asset, const HairUpload& upload)
     rows(buffers->guideStrandIndices, asset.guideBase, groom.guideStrandIndices);
     rows(buffers->guidePointRanges, asset.guideBase, asset.guidePointRanges);
     rows(buffers->points, asset.pointBase, groom.points);
-    rows(buffers->guideRodRest, asset.guideRestBase, groom.guideRodRest);
+    {
+        // Stage 4 M3: on the GPU a row's `mass` holds its fibre alignment (the mass factor is already in Hair.GuideRestPoints' w,
+        // and no shader reads it; HairGPUTypes.h).
+        std::vector<HairGuideRodRest> rodRest = groom.guideRodRest;
+        for (std::size_t i = 0; i < rodRest.size(); ++i) rodRest[i].mass = i < asset.guideAlignment.size() ? asset.guideAlignment[i] : 1.0f;
+        rows(buffers->guideRodRest, asset.guideRestBase, rodRest);
+    }
+    rows(buffers->guideConstraints, asset.guideBase, groom.guideConstraints); // step S7
+    rows(buffers->ties, asset.tieBase, groom.ties);
+    {
+        std::vector<XMFLOAT4> restPoints(groom.guideRestPoints.size());
+        // w: the fibre length the row stands for (step S5's grid).
+        for (std::size_t i = 0; i < restPoints.size(); ++i) {
+            restPoints[i] = XMFLOAT4(groom.guideRestPoints[i].x, groom.guideRestPoints[i].y, groom.guideRestPoints[i].z,
+                i < asset.guideFibre.size() ? asset.guideFibre[i] : 0.0f);
+        }
+        rows(buffers->guideRestPoints, asset.guideRestBase, restPoints);
+    }
     asset.uploaded = true;
+    asset.guideMetricUploaded = false;
     assetBytesUploaded += bytes;
     spdlog::info("Hair: uploaded groom '{}', {} bytes", asset.source, bytes);
 }
@@ -2413,7 +2997,7 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
     for (const auto& dispatch : plan.instances) {
         const Instance& instance = instances[dispatch.instanceIndex];
         HairSimMetrics known;
-        known.hasColliders = !instance.colliders.empty();
+        known.hasColliders = !instance.colliders.empty() || instance.meshCollider != nullptr; // step S8a: a mesh collider is one
         known.simLevel = dispatch.simulated != 0u ? instance.simLevel : 0.0f;
         known.targetLevel = instance.simTarget;
         known.coverage = instance.simCoverage;
@@ -2422,6 +3006,12 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
         known.holdsRows = instance.guideRowBase != HAIR_INVALID_INDEX;
         known.starved = instance.simStarved;
         known.levelCount = dispatch.guideLevelCount;
+        known.gridResolution = instance.gpu.gridResolution;
+        known.gridVoxel = instance.gpu.gridVoxel;
+        known.gridKilogramsPerUnit = instance.gridKilogramsPerUnit;
+        known.airFieldWeight = (instance.gpu.airFieldFlags & HAIR_AIR_FIELD_LIVE) != 0u ? instance.gpu.airFieldWeight : 0.0f; // stage 4 M2
+        known.tier = (instance.gpu.simFlags & HAIR_SIM_FLAG_CURRENT_TIER) != 0u ? HAIR_SIM_TIER_FAR : instance.tier;
+        known.scratchRows = instance.gpu.simScratchBase != HAIR_INVALID_INDEX ? instance.lastScratchRows : 0u;
         measured.emplace_back(dispatch.instanceIndex, known);
     }
     readbacks->RequestReadbackCaptureAfterGraph(buffers->simMetrics.get(), {},
@@ -2468,6 +3058,21 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
                 }
                 metrics.strandInsideVertices = rows[HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES];
                 metrics.strandInsideStrands = rows[HAIR_SIM_METRIC_STRAND_INSIDE_STRANDS];
+                metrics.strandInsideDepthMean = metrics.strandInsideVertices > 0u
+                    ? static_cast<float>(rows[HAIR_SIM_METRIC_STRAND_INSIDE_DEPTH]) * HAIR_SIM_METRIC_DISTANCE_UNIT / static_cast<float>(metrics.strandInsideVertices) : 0.0f;
+                metrics.pgiStrands = rows[HAIR_SIM_METRIC_PGI_STRANDS];
+                metrics.pgiPenalties = rows[HAIR_SIM_METRIC_PGI_PENALTIES];
+                {
+                    // The offset is summed over the guided strands' drawn vertices: the mean is per vertex of a strand's mean.
+                    const float strands = static_cast<float>((std::max)(rows[HAIR_SIM_METRIC_STRAND_ROOTS], 1u));
+                    metrics.pgiOffsetMean = static_cast<float>(rows[HAIR_SIM_METRIC_PGI_OFFSET_SUM]) * HAIR_SIM_METRIC_OFFSET_UNIT /
+                        static_cast<float>((std::max)(metrics.pgiStrands, 1u));
+                    metrics.pgiOffsetMax = asFloat(rows[HAIR_SIM_METRIC_PGI_OFFSET_MAX]);
+                    metrics.vertexMotionMean = static_cast<float>(rows[HAIR_SIM_METRIC_VERTEX_MOTION_SUM]) * HAIR_SIM_METRIC_MOTION_UNIT / strands;
+                    metrics.vertexMotionMax = asFloat(rows[HAIR_SIM_METRIC_VERTEX_MOTION_MAX]);
+                    metrics.lengthErrorMean = static_cast<float>(rows[HAIR_SIM_METRIC_LENGTH_ERROR_SUM]) * HAIR_SIM_METRIC_LENGTH_UNIT / strands;
+                    metrics.lengthErrorMax = asFloat(rows[HAIR_SIM_METRIC_LENGTH_ERROR_MAX]);
+                }
                 metrics.compressionMax = asFloat(rows[HAIR_SIM_METRIC_COMPRESSION_MAX]);
                 {
                     // Percentiles of |strain| from the histogram: the upper edge of the bin the share falls in.
@@ -2519,6 +3124,78 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
                 metrics.tunnels = rows[HAIR_SIM_METRIC_TUNNELS];
                 metrics.contactAdmissions = rows[HAIR_SIM_METRIC_CONTACT_ADMISSIONS];
                 metrics.solvePenetration = asFloat(rows[HAIR_SIM_METRIC_SOLVE_PENETRATION]);
+                metrics.substepStrainMax = asFloat(rows[HAIR_SIM_METRIC_SUBSTEP_STRAIN_MAX]);
+                metrics.stretchRaised = rows[HAIR_SIM_METRIC_STRETCH_RAISED];
+                metrics.stretchShortened = rows[HAIR_SIM_METRIC_STRETCH_SHORTENED];
+                metrics.stretchDiscarded = rows[HAIR_SIM_METRIC_STRETCH_DISCARDED];
+                metrics.frictionSlides = rows[HAIR_SIM_METRIC_FRICTION_SLIDES];
+                metrics.stretchReleases = rows[HAIR_SIM_METRIC_STRETCH_RELEASES];
+                metrics.frictionOvershoots = rows[HAIR_SIM_METRIC_FRICTION_OVERSHOOTS];
+                metrics.nonfiniteResets = rows[HAIR_SIM_METRIC_NONFINITE_RESETS];
+                metrics.gridCells = rows[HAIR_SIM_METRIC_GRID_CELLS];
+                metrics.gridDenseCells = rows[HAIR_SIM_METRIC_GRID_DENSE_CELLS];
+                metrics.gridMassMax = static_cast<float>(rows[HAIR_SIM_METRIC_GRID_MASS_MAX]) * known.gridKilogramsPerUnit;
+                metrics.gridMass = static_cast<float>(rows[HAIR_SIM_METRIC_GRID_MASS_SUM]) * known.gridKilogramsPerUnit;
+                metrics.gridRestMassMax = static_cast<float>(rows[HAIR_SIM_METRIC_GRID_REST_MASS_MAX]) * known.gridKilogramsPerUnit;
+                metrics.gridPoints = rows[HAIR_SIM_METRIC_GRID_POINTS];
+                const float gridPoints = static_cast<float>((std::max)(metrics.gridPoints, 1u));
+                metrics.gridPicMean = static_cast<float>(rows[HAIR_SIM_METRIC_GRID_PIC_SUM]) * HAIR_SIM_METRIC_SPEED_UNIT / gridPoints;
+                metrics.gridPressureMean = static_cast<float>(rows[HAIR_SIM_METRIC_GRID_PRESSURE_SUM]) * HAIR_SIM_METRIC_SPEED_UNIT / gridPoints;
+                metrics.tieContainment = asFloat(rows[HAIR_SIM_METRIC_TIE_CONTAINMENT]);
+                metrics.tieLoadShare = rows[HAIR_SIM_METRIC_TIE_WEIGHT] != 0u
+                    ? static_cast<float>(rows[HAIR_SIM_METRIC_TIE_LOAD]) / static_cast<float>(rows[HAIR_SIM_METRIC_TIE_WEIGHT]) : 0.0f;
+                metrics.tieSlide = asFloat(rows[HAIR_SIM_METRIC_TIE_SLIDE]);
+                metrics.sleepingGuides = rows[HAIR_SIM_METRIC_SLEEPING_GUIDES];
+                metrics.wokenGuides = rows[HAIR_SIM_METRIC_WOKEN_GUIDES];
+                metrics.sleepingEvaluated = rows[HAIR_SIM_METRIC_SLEEPING_EVALUATED];
+                // Stage 4 M1: shielding. An asset's instances without a grid take the mean last measured on a gridded one.
+                metrics.airPoints = rows[HAIR_SIM_METRIC_AIR_POINTS];
+                if (locked->instances[index].info.asset < locked->assets.size()) {
+                    metrics.airFarTransmittance = locked->assets[locked->instances[index].info.asset].airTransmittance;
+                }
+                if (metrics.airPoints != 0u) {
+                    const float airPoints = static_cast<float>(metrics.airPoints);
+                    metrics.airTransmittanceMean = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_TRANSMITTANCE_SUM]) * HAIR_SIM_METRIC_AIR_UNIT / airPoints;
+                    metrics.airLeewardPoints = rows[HAIR_SIM_METRIC_AIR_LEEWARD_POINTS];
+                    const std::uint32_t windward = metrics.airPoints - (std::min)(metrics.airLeewardPoints, metrics.airPoints);
+                    const float leewardSum = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_LEEWARD_SUM]) * HAIR_SIM_METRIC_AIR_UNIT;
+                    metrics.airLeewardMean = metrics.airLeewardPoints != 0u ? leewardSum / static_cast<float>(metrics.airLeewardPoints) : 1.0f;
+                    metrics.airWindwardMean = windward != 0u
+                        ? (static_cast<float>(rows[HAIR_SIM_METRIC_AIR_TRANSMITTANCE_SUM]) * HAIR_SIM_METRIC_AIR_UNIT - leewardSum) / static_cast<float>(windward) : 1.0f;
+                    metrics.airInnerPoints = rows[HAIR_SIM_METRIC_AIR_INNER_POINTS];
+                    const std::uint32_t outer = metrics.airPoints - (std::min)(metrics.airInnerPoints, metrics.airPoints);
+                    metrics.airInnerForceMean = metrics.airInnerPoints != 0u
+                        ? static_cast<float>(rows[HAIR_SIM_METRIC_AIR_INNER_FORCE]) * HAIR_SIM_METRIC_AIR_FORCE_UNIT / static_cast<float>(metrics.airInnerPoints) : 0.0f;
+                    metrics.airLost = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_LOST]) * HAIR_SIM_METRIC_AIR_NEWTON_UNIT;
+                    metrics.airTaken = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_TAKEN]) * HAIR_SIM_METRIC_AIR_NEWTON_UNIT;
+                    metrics.airOuterForceMean = outer != 0u
+                        ? static_cast<float>(rows[HAIR_SIM_METRIC_AIR_OUTER_FORCE]) * HAIR_SIM_METRIC_AIR_FORCE_UNIT / static_cast<float>(outer) : 0.0f;
+                    const std::uint32_t assetIndex = locked->instances[index].info.asset;
+                    metrics.airTransmittanceRms = std::sqrt(static_cast<float>(rows[HAIR_SIM_METRIC_AIR_SQUARES_SUM]) * HAIR_SIM_METRIC_AIR_UNIT / airPoints);
+                    if (assetIndex < locked->assets.size()) locked->assets[assetIndex].airTransmittance = metrics.airTransmittanceRms;
+                }
+                // Stage 4 M2: the local air field.
+                metrics.airFieldSteps = rows[HAIR_SIM_METRIC_AIR_FIELD_STEPS];
+                metrics.airFieldCells = rows[HAIR_SIM_METRIC_AIR_FIELD_CELLS];
+                metrics.airFieldSolid = rows[HAIR_SIM_METRIC_AIR_FIELD_SOLID];
+                if (metrics.airFieldCells != 0u) {
+                    const float cells = static_cast<float>(metrics.airFieldCells);
+                    metrics.airDivergenceRms = std::sqrt(static_cast<float>(rows[HAIR_SIM_METRIC_AIR_DIVERGENCE_SQUARES]) / cells) * HAIR_SIM_METRIC_AIR_DIVERGENCE_UNIT;
+                    metrics.airDivergenceBeforeRms =
+                        std::sqrt(static_cast<float>(rows[HAIR_SIM_METRIC_AIR_DIVERGENCE_BEFORE_SQUARES]) / cells) * HAIR_SIM_METRIC_AIR_DIVERGENCE_UNIT;
+                    metrics.airDivergenceFinalRms =
+                        std::sqrt(static_cast<float>(rows[HAIR_SIM_METRIC_AIR_DIVERGENCE_FINAL_SQUARES]) / cells) * HAIR_SIM_METRIC_AIR_DIVERGENCE_UNIT;
+                    metrics.airDivergenceMax = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_DIVERGENCE_MAX]) * 0.1f * HAIR_SIM_METRIC_AIR_DIVERGENCE_UNIT;
+                    metrics.airEnergy = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_ENERGY]) * HAIR_SIM_METRIC_AIR_ENERGY_UNIT;
+                    metrics.airSpeedMax = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_SPEED_MAX]) * 1.0e-3f;
+                    metrics.airWakeCells = rows[HAIR_SIM_METRIC_AIR_WAKE_CELLS];
+                    metrics.airWakeSpeed = metrics.airWakeCells != 0u
+                        ? static_cast<float>(static_cast<std::int32_t>(rows[HAIR_SIM_METRIC_AIR_WAKE_SUM])) * HAIR_SIM_METRIC_AIR_UNIT / static_cast<float>(metrics.airWakeCells)
+                        : 0.0f;
+                }
+                metrics.airFieldPoints = rows[HAIR_SIM_METRIC_AIR_FIELD_POINTS];
+                metrics.airRelativeMax = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_RELATIVE_MAX]) * 1.0e-3f;
+                metrics.airTakenSteps = static_cast<float>(static_cast<std::int32_t>(rows[HAIR_SIM_METRIC_AIR_TAKEN_STEPS])) * HAIR_SIM_METRIC_AIR_NEWTON_UNIT; // stage 4 M3
                 auto& kept = locked->instances[index].simMetrics;
                 if (!kept.valid || metrics.frame >= kept.frame) kept = metrics;
             }
@@ -2660,6 +3337,13 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     }
     for (auto& asset : state.assets) {
         if (!asset.uploaded) state.UploadAsset(asset, upload);
+        if (!asset.guideMetricUploaded) {
+            // The guide view's file metric (step S4f): zeros until one is loaded.
+            std::vector<float> values = asset.guideMetric;
+            values.resize(asset.groom.GuideCount(), 0.0f);
+            if (!values.empty()) UploadRows(upload, state.buffers->guideMetric, asset.guideBase, values.data(), values.size(), sizeof(float));
+            asset.guideMetricUploaded = true;
+        }
     }
 
     const bool checking = state.selfCheck.enabled && !state.selfCheckInFlight &&
@@ -2689,6 +3373,18 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     HairFramePlan plan;
     std::uint64_t planClusters = 0u;
     std::uint64_t planPoints = 0u;
+    std::uint32_t gridCellsUsed = 0u;  // step S5: the frame's grid cells lent out so far
+    state.gridPendingSeconds = (std::min)(state.gridPendingSeconds + static_cast<double>(simSteps) * state.sim.stepSeconds, 0.1);
+    const double gridSeconds = state.gridPendingSeconds; // simulated since the grid last acted
+    std::uint32_t gridStarved = 0u;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> gridded; // instance, cells
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> airFielded; // stage 4 M2: instance, cells of the instances with a local air field
+    std::uint32_t airCellsUsed = 0u;
+    // Step S9: the frame's scratch rows lent so far, the instances the scratch did not go round for, and the far tier's.
+    std::uint32_t scratchRowsUsed = 0u;
+    std::uint32_t scratchStarved = 0u;
+    std::vector<std::uint32_t> currentTierInstances;
+    state.simStatus.tierInstances = {};
     std::uint32_t clusterStampBase = 0u; // instances keep their rows of the cluster stamps: they are only ever added
     for (std::uint32_t index = 0u; index < state.instances.size(); ++index) {
         auto& instance = state.instances[index];
@@ -2713,6 +3409,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         gpu.pointBase = asset.pointBase;
         gpu.pointCount = static_cast<std::uint32_t>(groom.points.size());
         gpu.guideRestBase = asset.guideRestBase;
+        gpu.tieBase = asset.tieBase;
+        gpu.tieReleased = instance.tieReleased;
         gpu.perObjectIndex = entity->perObjectBufferIndex;
         gpu.clusterSeenBase = clusterStampBase <= state.capacities.clusterStamps ? instanceStampBase : HAIR_INVALID_INDEX;
         gpu.skinningInstanceSlot = skinned ? entity->skinningInstanceSlot : HAIR_INVALID_INDEX;
@@ -2731,6 +3429,12 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         gpu.staticFriction = instance.info.physical.staticFriction;
         gpu.kineticFriction = instance.info.physical.kineticFriction;
         gpu.drag = instance.info.physical.drag;
+        const HairDragCoefficients drag = DragCoefficientsOf(instance.info.physical, state.sim.medium); // stage 4 M0
+        gpu.dragBuoyancy = drag.buoyancy;
+        gpu.dragViscousRate = drag.viscousRate;
+        gpu.dragReynoldsPerSpeed = drag.reynoldsPerSpeed;
+        gpu.dragAddedMass = drag.addedMass;
+        gpu.airFarTransmittance = std::clamp(asset.airTransmittance, 0.0f, 1.0f); // stage 4 M1
         gpu.melaninVariation = std::clamp(material.melaninVariation, 0.0f, 1.0f);
         gpu.roughnessVariation = std::clamp(material.roughnessVariation, 0.0f, 1.0f);
         gpu.guidePointBase = instance.guideRowBase;
@@ -2741,6 +3445,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         const bool hasBody = body && body->perObjectBufferIndex < objects.rowCount;
         gpu.bodyObjectIndex = hasBody ? body->perObjectBufferIndex : HAIR_INVALID_INDEX;
         gpu.bodyPreviousRow = hasBody ? state.capacities.instances + index : HAIR_INVALID_INDEX;
+        // Its two path rows (step S4d, rod_smooth_path), after the entities' and the bodies' rows.
         // Simulated only with guide rows to simulate in (PlanSimLevels saw to it).
         if (instance.simActive && instance.guideRowBase == HAIR_INVALID_INDEX) instance.simActive = false;
         if (instance.simActive) {
@@ -2749,10 +3454,14 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             const bool reset = instance.simResetRequested || instance.simulatedFrame == kNoFrame ||
                 instance.simulatedFrame + 1u != frameNumber;
             const bool keepShape = reset && !instance.simResetRequested && instance.simStateValid;
-            if (reset && !keepShape) instance.simSettledSeconds = 0.0;
+            if (reset && !keepShape) {
+                instance.simSettledSeconds = 0.0;
+                instance.gridRestFrame = frameNumber; // the grid's rest frame is the next it runs in (step S5)
+            }
             instance.simStateValid = true;
             gpu.simFlags = HAIR_SIM_FLAG_ENABLED | (reset ? HAIR_SIM_FLAG_RESET : 0u) | (keepShape ? HAIR_SIM_FLAG_KEEP_SHAPE : 0u) |
-                (state.sim.solver != HairSolver::Current ? HAIR_SIM_FLAG_ROD : 0u);
+                (state.sim.solver != HairSolver::Current ? HAIR_SIM_FLAG_ROD : 0u) | (asset.ownGuides ? HAIR_SIM_FLAG_OWN_GUIDES : 0u) |
+                (asset.rig ? HAIR_SIM_FLAG_RIG : 0u);
             gpu.simLevel = instance.simLevel;
             // Which guides the simulate pass looks at: the levels up to the highest the level has asked for lately.
             const double highWindow = state.sim.demoteSeconds + 4.0 * state.sim.stepSeconds;
@@ -2773,6 +3482,314 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         } else {
             instance.simulatedFrame = kNoFrame;
             gpu.simFlags = instance.simUnseen ? HAIR_SIM_FLAG_UNSEEN : 0u;
+        }
+        // Step S9: the guides the simulate pass covers (a guide of level k is simulated from sFrac k + its offset, so levels 0
+        // to floor of the highest sFrac lately can hold one; in the frame an instance starts or is reset, every guide), the
+        // solver that simulates them (the frame's, or the current solver for the far tier), and the scratch rows the frame's
+        // solver needs for them, lent for this frame. An instance the scratch does not go round for is simulated in the far
+        // tier this frame.
+        std::uint32_t coveredGuides = 0u;
+        bool currentTier = false;
+        gpu.simScratchBase = HAIR_INVALID_INDEX;
+        gpu.simTier = instance.tier;
+        gpu.pgiTierWeight = instance.simActive ? instance.pgiTierWeight : 0.0f;
+        if (instance.simActive) {
+            const float high = (std::max)(instance.simHighLevel, instance.simHighLevelBefore);
+            const auto levels = (std::min)(groom.GuideLevelCount(), static_cast<std::uint32_t>(high) + 1u);
+            coveredGuides = (gpu.simFlags & HAIR_SIM_FLAG_RESET) != 0u ? gpu.guideCount : high > 0.0f ? groom.guideLevelOffsets[levels] : 0u;
+            const bool framedSolver = state.sim.solver != HairSolver::Current;
+            currentTier = framedSolver && instance.tier == HAIR_SIM_TIER_FAR && state.sim.tierFarCurrent;
+            if (framedSolver && !currentTier) {
+                const std::uint32_t rows = coveredGuides < gpu.guideCount ? asset.guidePointRanges[coveredGuides].offset : asset.guidePointCount;
+                if (rows <= state.capacities.simScratchRows - scratchRowsUsed) {
+                    gpu.simScratchBase = scratchRowsUsed;
+                    scratchRowsUsed += rows;
+                    instance.lastScratchRows = rows;
+                } else {
+                    currentTier = true;
+                    ++scratchStarved;
+                }
+            }
+            if (currentTier) {
+                gpu.simFlags |= HAIR_SIM_FLAG_CURRENT_TIER;
+                instance.lastScratchRows = 0u;
+            } else if (framedSolver && (instance.gpu.simFlags & HAIR_SIM_FLAG_CURRENT_TIER) != 0u) {
+                gpu.simFlags |= HAIR_SIM_FLAG_TIER_ENTER; // it was in the far tier in the frame before
+            }
+            if (gpu.simScratchBase != instance.lastScratchBase) gpu.simFlags |= HAIR_SIM_FLAG_SCRATCH_MOVED;
+            instance.lastScratchBase = gpu.simScratchBase;
+            if (!(state.sim.sleepSpeed > 0.0f)) gpu.simFlags |= HAIR_SIM_FLAG_NO_SLEEP;
+            ++state.simStatus.tierInstances[(std::min)(currentTier ? HAIR_SIM_TIER_FAR : instance.tier, 2u)];
+        } else {
+            instance.lastScratchBase = HAIR_INVALID_INDEX;
+        }
+        if (currentTier) currentTierInstances.push_back(index);
+        // The collective grid (step S5): cells lent for the frame to the simulated instances in turn, a cube about the
+        // groom that no strand can leave (Asset::gridRadius) at the entity's scale, of gridVoxel cells (larger where that
+        // would take more than gridMaxResolution a side), one cell more a side for the origin's snap to whole voxels.
+        gpu.gridCellBase = HAIR_INVALID_INDEX;
+        instance.gridKilogramsPerUnit = 0.0f;
+        // Stage 4 M2: the grid's cells are held from frame to frame (a block, kept while its size does not change), and an
+        // instance with a local air field (the near tier's, and one fading out of it) has a larger cube (airMargin, for the air
+        // about the hair) of at most airResolution cells a side, below HairCapacities::airCells.
+        gpu.airFieldWeight = 0.0f;
+        gpu.airFieldSeconds = 0.0f;
+        gpu.airFieldFlags = 0u;
+        bool hasGrid = false;
+        const bool airWanted = instance.simActive && state.sim.airflow && state.sim.dragModel == HairDragModel::Physical &&
+            (AirFieldWanted(state.sim, instance.tier) || instance.airFieldWeight > 0.0f);
+        // Step S9: the far tier has none, and the mid tier a coarser one.
+        if (instance.simActive && state.sim.grid && asset.meanGuideFibre > 0.0f && asset.gridRadius > 0.0f && !currentTier &&
+            !(state.sim.tiers && instance.tier == HAIR_SIM_TIER_FAR && !airWanted)) {
+            ObjectMatrices matrices{};
+            float scale = 1.0f;
+            if (objects.image && objects.rowStride >= sizeof(ObjectMatrices) &&
+                ReadImage(*objects.image, static_cast<std::size_t>(entity->perObjectBufferIndex) * objects.rowStride, &matrices, sizeof(matrices))) {
+                scale = XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&matrices.model).r[0]));
+            }
+            const bool hero = airWanted && state.sim.airHeroCoverage > 0.0f && instance.simCoverage >= state.sim.airHeroCoverage;
+            const float extent = 2.0f * asset.gridRadius * scale * (airWanted ? 1.0f + state.sim.airMargin : 1.0f);
+            float voxel = (std::max)(state.sim.gridVoxel, 1.0e-3f);
+            const std::uint32_t most = airWanted ? (hero ? state.sim.airHeroResolution : state.sim.airResolution)
+                : std::clamp(state.sim.tiers && instance.tier == HAIR_SIM_TIER_MID
+                ? (std::min)(state.sim.gridMaxResolution, state.sim.tierMidGridResolution) : state.sim.gridMaxResolution, 4u, 256u);
+            std::uint32_t resolution = static_cast<std::uint32_t>(std::ceil(extent / voxel)) + 1u;
+            if (resolution > most) {
+                resolution = most;
+                voxel = extent / static_cast<float>(most - 1u);
+            }
+            resolution = (std::max)(resolution, 2u);
+            const std::uint32_t cells = resolution * resolution * resolution;
+            if (instance.gridBlockBase != HAIR_INVALID_INDEX && (instance.gridBlockCells != cells || instance.gridBlockAir != airWanted)) {
+                state.ReleaseGridBlock(instance);
+            }
+            if (instance.gridBlockBase == HAIR_INVALID_INDEX) {
+                std::optional<std::uint32_t> block;
+                if (airWanted) {
+                    block = state.gridBlocksAir.Allocate(cells);
+                } else if ((block = state.gridBlocksRest.Allocate(cells))) {
+                    *block += state.gridBlocksAir.capacity;
+                } else {
+                    block = state.gridBlocksAir.Allocate(cells);
+                }
+                if (block) {
+                    instance.gridBlockBase = *block;
+                    instance.gridBlockCells = cells;
+                    instance.gridBlockAir = airWanted;
+                    instance.airFieldReset = true; // new cells hold no field
+                }
+            }
+            if (instance.gridBlockBase != HAIR_INVALID_INDEX) {
+                hasGrid = true;
+                gpu.gridCellBase = instance.gridBlockBase;
+                gpu.gridResolution = resolution;
+                gpu.gridCentre = (groom.boundsMin + groom.boundsMax) * 0.5f;
+                gpu.gridVoxel = voxel;
+                gpu.gridMassScale = HAIR_GRID_POINT_UNITS / asset.meanGuideFibre;
+                // The first frame the grid runs in after a reset measures the rest frame (HAIR_SIM_FLAG_GRID_REST).
+                if (instance.gridRestFrame != kNoFrame && frameNumber > instance.gridRestFrame && simSteps != 0u) {
+                    gpu.simFlags |= HAIR_SIM_FLAG_GRID_REST;
+                    instance.gridRestFrame = kNoFrame;
+                }
+                gridCellsUsed += cells;
+                gridded.emplace_back(index, cells);
+                const GroomPhysicalMaterial& physical = instance.info.physical;
+                instance.gridKilogramsPerUnit = asset.meanGuideFibre * scale * physical.fibreDensity * 3.14159265f *
+                    physical.fibreRadius * physical.fibreRadius / HAIR_GRID_POINT_UNITS;
+                // Stage 4 M2: the local air field, stepped every airInterval grid frames (a hero's every one) over the seconds
+                // since it last stepped; one that starts again steps at once, and its guides read it from that step on.
+                if (airWanted && instance.gridBlockAir) {
+                    instance.airPendingSeconds += static_cast<double>(simSteps) * state.sim.stepSeconds;
+                    if (simSteps != 0u) ++instance.airFrames;
+                    const std::uint32_t interval = hero ? 1u : state.sim.airInterval;
+                    const bool step = simSteps != 0u && (instance.airFieldReset || instance.airFrames >= interval);
+                    gpu.airFieldFlags = HAIR_AIR_FIELD_LIVE | (step && instance.airFieldReset ? HAIR_AIR_FIELD_RESET : 0u);
+                    if (step) {
+                        gpu.airFieldSeconds = static_cast<float>((std::min)(instance.airPendingSeconds, 0.1));
+                        instance.airPendingSeconds = 0.0;
+                        instance.airFrames = 0u;
+                        instance.airFieldReset = false;
+                    }
+                    gpu.airFieldWeight = instance.airFieldReset ? 0.0f : std::clamp(instance.airFieldWeight, 0.0f, 1.0f);
+                    airFielded.emplace_back(index, cells);
+                    airCellsUsed += cells;
+                }
+            } else {
+                ++gridStarved;
+            }
+        }
+        if (!hasGrid) {
+            state.ReleaseGridBlock(instance);
+            instance.airFieldReset = true;
+        }
+        if ((gpu.airFieldFlags & HAIR_AIR_FIELD_LIVE) == 0u) {
+            // No field this frame (none wanted, or no cells for one): its guides take M1's air.
+            if (airWanted) instance.airFieldWeight = 0.0f;
+            instance.airPendingSeconds = 0.0;
+            instance.airFrames = 0u;
+            instance.airFieldReset = true;
+        }
+        // Step S8a: the mesh collider: its proxy placed and uploaded once, its box fitted at its entity's scale once, its field
+        // built the first time and again in each simulated frame its entity's pose changed (a skinned entity), and its row.
+        gpu.meshColliderRow = HAIR_INVALID_INDEX;
+        if (instance.meshCollider && instance.meshCollider->mesh) {
+            auto& collider = *instance.meshCollider;
+            const MeshFieldMesh& mesh = *collider.mesh;
+            const auto colliderEntity = br::extensions::FindSceneEntityRenderState(collider.sceneID);
+            ObjectMatrices colliderMatrices{};
+            const bool colliderDrawn = colliderEntity && colliderEntity->perObjectBufferIndex < objects.rowCount && objects.image &&
+                objects.rowStride >= sizeof(ObjectMatrices) &&
+                ReadImage(*objects.image, static_cast<std::size_t>(colliderEntity->perObjectBufferIndex) * objects.rowStride,
+                    &colliderMatrices, sizeof(colliderMatrices));
+            const auto vertexCount = static_cast<std::uint32_t>(mesh.positions.size());
+            const std::uint32_t triangleCount = mesh.TriangleCount();
+            if (colliderDrawn && collider.error.empty() && collider.vertexBase == HAIR_INVALID_INDEX) {
+                if (vertexCount > state.capacities.meshVertices - state.usedMeshVertices ||
+                    triangleCount > state.capacities.meshTriangles - state.usedMeshTriangles) {
+                    collider.error = "the mesh colliders' proxy rows are full (" + std::to_string(state.capacities.meshVertices) + " vertices, " +
+                        std::to_string(state.capacities.meshTriangles) + " triangles)";
+                } else {
+                    collider.vertexBase = state.usedMeshVertices;
+                    collider.triangleBase = state.usedMeshTriangles;
+                    state.usedMeshVertices += vertexCount;
+                    state.usedMeshTriangles += triangleCount;
+                    std::vector<HairMeshVertexGPU> vertexRows(vertexCount);
+                    for (std::uint32_t v = 0u; v < vertexCount; ++v) {
+                        vertexRows[v].position = mesh.positions[v];
+                        for (int k = 0; k < 4; ++k) {
+                            vertexRows[v].joints[k] = mesh.joints.empty() ? 0u : mesh.joints[v][k];
+                            vertexRows[v].weights[k] = mesh.weights.empty() ? (k == 0 ? 1.0f : 0.0f) : mesh.weights[v][k];
+                        }
+                    }
+                    std::vector<HairMeshTriangleGPU> triangleRows(triangleCount);
+                    for (std::uint32_t t = 0u; t < triangleCount; ++t) {
+                        triangleRows[t].a = mesh.indices[3u * t];
+                        triangleRows[t].b = mesh.indices[3u * t + 1u];
+                        triangleRows[t].c = mesh.indices[3u * t + 2u];
+                    }
+                    UploadRows(upload, state.buffers->meshVertices, collider.vertexBase, vertexRows.data(), vertexCount, sizeof(HairMeshVertexGPU));
+                    UploadRows(upload, state.buffers->meshTriangles, collider.triangleBase, triangleRows.data(), triangleCount,
+                        sizeof(HairMeshTriangleGPU));
+                }
+            }
+            if (colliderDrawn && collider.error.empty() && collider.vertexBase != HAIR_INVALID_INDEX && collider.cellBase == HAIR_INVALID_INDEX) {
+                // The box: the proxy's bounds, clipped to the groom's reach when the collider shares the groom's space (its
+                // entity is the instance's), grown by the margin, at the entity's scale now; coarsened to fit the scratch.
+                const float colliderScale = (std::max)(XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&colliderMatrices.model).r[0])), 1.0e-6f);
+                Float3 low = mesh.boundsMin;
+                Float3 high = mesh.boundsMax;
+                if (collider.sceneID == instance.stableSceneID && asset.gridRadius > 0.0f) {
+                    const Float3 middle = (groom.boundsMin + groom.boundsMax) * 0.5f;
+                    const Float3 reach{ asset.gridRadius, asset.gridRadius, asset.gridRadius };
+                    low = Max(low, middle - reach);
+                    high = Min(high, middle + reach);
+                }
+                std::uint32_t most = collider.request.maxResolution;
+                MeshFieldBox box;
+                for (;;) {
+                    box = FitMeshFieldBox(low, high, collider.request.voxelMetres / colliderScale, collider.request.marginMetres / colliderScale, most);
+                    if (box.CellCount() <= state.capacities.meshScratchCells || most <= 8u) break;
+                    most = most * 7u / 8u;
+                }
+                collider.slots = collider.skeleton ? 2u : 1u;
+                const auto base = box.CellCount() <= state.capacities.meshScratchCells ? state.meshCells.Allocate(box.CellCount() * collider.slots)
+                    : std::optional<std::uint32_t>();
+                if (!base) {
+                    collider.error = "no room for its field (" + std::to_string(box.CellCount() * collider.slots) + " cells; " +
+                        std::to_string(state.meshCells.LargestFree()) + " free in one piece)";
+                } else {
+                    collider.cellBase = *base;
+                    collider.slotCells = box.CellCount();
+                    collider.box = box;
+                    collider.voxelMetres = box.voxel * colliderScale;
+                    spdlog::info("Hair: instance {}'s mesh field: {} x {} x {} cells of {:.2f} mm", instance.info.id, box.resolution[0],
+                        box.resolution[1], box.resolution[2], collider.voxelMetres * 1000.0f);
+                }
+            }
+            if (!collider.error.empty()) {
+                if (!collider.gpuValid || collider.gpu.flags != 0u) {
+                    spdlog::error("Hair: instance {}: mesh collider: {}", instance.info.id, collider.error);
+                }
+                collider.gpuValid = true;
+                collider.gpu.flags = 0u;
+            } else if (colliderDrawn && collider.cellBase != HAIR_INVALID_INDEX) {
+                // The skin matrices (inverse bind * pose) it would be built with now; a skinned collider builds again when they
+                // changed, while its instance is simulated.
+                const bool skinned = collider.skeleton && colliderEntity->skinningInstanceSlot != HAIR_INVALID_INDEX;
+                std::vector<XMFLOAT4X4> palette;
+                if (skinned) {
+                    const auto pose = collider.skeleton->GetBoneMatrices();
+                    const auto inverseBind = collider.skeleton->GetInverseBindMatrices();
+                    const std::size_t bones = (std::min)(pose.size(), inverseBind.size());
+                    palette.resize(bones);
+                    for (std::size_t bone = 0u; bone < bones; ++bone) XMStoreFloat4x4(&palette[bone], XMMatrixMultiply(inverseBind[bone], pose[bone]));
+                }
+                const bool changed = palette.size() != collider.palette.size() ||
+                    (!palette.empty() && std::memcmp(palette.data(), collider.palette.data(), palette.size() * sizeof(XMFLOAT4X4)) != 0);
+                const bool build = collider.builds == 0u || (instance.simActive && (collider.request.alwaysBuild || (skinned && changed)));
+                HairMeshColliderGPU row{};
+                row.origin = collider.box.origin;
+                row.voxel = collider.box.voxel;
+                row.resolutionX = collider.box.resolution[0];
+                row.resolutionY = collider.box.resolution[1];
+                row.resolutionZ = collider.box.resolution[2];
+                row.vertexBase = collider.vertexBase;
+                row.vertexCount = vertexCount;
+                row.triangleBase = collider.triangleBase;
+                row.triangleCount = triangleCount;
+                row.objectIndex = colliderEntity->perObjectBufferIndex;
+                row.previousRow = collider.sceneID == instance.stableSceneID ? index
+                    : (collider.sceneID == instance.bodySceneID && gpu.bodyPreviousRow != HAIR_INVALID_INDEX ? gpu.bodyPreviousRow : HAIR_INVALID_INDEX);
+                row.skinningInstanceSlot = skinned ? colliderEntity->skinningInstanceSlot : HAIR_INVALID_INDEX;
+                row.flags = HAIR_MESH_COLLIDER_FLAG_READY | (collider.request.solve ? 0u : HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY);
+                const auto skinnedBase = [&](std::uint32_t slot) { return slot * state.capacities.meshVertices + collider.vertexBase; };
+                if (build) {
+                    // A skinned collider alternates its two slots, so the frame before's field stays for the substeps' blend.
+                    const std::uint32_t previousSlot = collider.slot;
+                    const bool continuous = collider.builds != 0u && collider.builtFrame + 1u == frameNumber && collider.slots == 2u;
+                    collider.slot = collider.slots == 2u && collider.builds != 0u ? 1u - collider.slot : 0u;
+                    row.fieldBase = collider.cellBase + collider.slot * collider.slotCells;
+                    row.skinnedBase = skinnedBase(collider.slot);
+                    row.previousFieldBase = continuous ? collider.cellBase + previousSlot * collider.slotCells : row.fieldBase;
+                    row.previousSkinnedBase = continuous ? skinnedBase(previousSlot) : row.skinnedBase;
+                    // How far a proxy vertex moved in mesh space since that build (for the substeps' count).
+                    if (continuous && !palette.empty()) {
+                        float travel = 0.0f;
+                        for (std::uint32_t v = 0u; v < vertexCount; ++v) {
+                            XMVECTOR now = XMVectorZero();
+                            XMVECTOR before = XMVectorZero();
+                            const XMVECTOR rest = XMVectorSet(mesh.positions[v].x, mesh.positions[v].y, mesh.positions[v].z, 1.0f);
+                            for (int k = 0; k < 4; ++k) {
+                                const std::uint32_t joint = mesh.joints.empty() ? 0u : mesh.joints[v][k];
+                                const float w = mesh.weights.empty() ? (k == 0 ? 1.0f : 0.0f) : mesh.weights[v][k];
+                                if (!(w > 0.0f) || joint >= palette.size() || joint >= collider.palette.size()) continue;
+                                now = XMVectorAdd(now, XMVectorScale(XMVector4Transform(rest, XMLoadFloat4x4(&palette[joint])), w));
+                                before = XMVectorAdd(before, XMVectorScale(XMVector4Transform(rest, XMLoadFloat4x4(&collider.palette[joint])), w));
+                            }
+                            travel = (std::max)(travel, XMVectorGetX(XMVector3Length(XMVectorSubtract(now, before))));
+                        }
+                        row.travel = travel;
+                    }
+                    if (collider.builds % 600u == 0u) {
+                        spdlog::info("Hair: instance {}'s mesh field build {} (frame {}, skinned {}, {} bones, travel {:.4f})", instance.info.id,
+                            collider.builds + 1u, frameNumber, skinned, palette.size(), row.travel);
+                    }
+                    collider.palette = std::move(palette);
+                    collider.builtFrame = frameNumber;
+                    ++collider.builds;
+                    plan.meshFields.push_back({ index, vertexCount, triangleCount, collider.slotCells, collider.box.resolution[0] * collider.box.resolution[1],
+                        HairMeshFirstJump((std::max)({ collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] })) });
+                } else {
+                    row.fieldBase = row.previousFieldBase = collider.cellBase + collider.slot * collider.slotCells;
+                    row.skinnedBase = row.previousSkinnedBase = skinnedBase(collider.slot);
+                }
+                if (!collider.gpuValid || std::memcmp(&row, &collider.gpu, sizeof(row)) != 0) {
+                    upload(state.buffers->meshColliders, index * sizeof(HairMeshColliderGPU), &row, sizeof(row));
+                    collider.gpu = row;
+                    collider.gpuValid = true;
+                }
+                gpu.meshColliderRow = index;
+            }
         }
         if (!instance.collidersUploaded) {
             HairColliderGPU rows[HAIR_MAX_COLLIDERS_PER_INSTANCE] = {};
@@ -2795,14 +3812,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         HairInstanceDispatch dispatch{ index, gpu.clusterCount, gpu.guideCount };
         dispatch.simulated = instance.simActive ? 1u : 0u;
         dispatch.guideLevelCount = groom.GuideLevelCount();
-        if (instance.simActive) {
-            // A guide of level k is simulated from sFrac k + its offset, so levels 0 to floor(sFrac) can hold one. In the
-            // frame an instance starts or is reset the pass writes every guide's state.
-            const float high = (std::max)(instance.simHighLevel, instance.simHighLevelBefore);
-            const auto levels = (std::min)(dispatch.guideLevelCount, static_cast<std::uint32_t>(high) + 1u);
-            dispatch.simulateGuides =
-                (gpu.simFlags & HAIR_SIM_FLAG_RESET) != 0u ? gpu.guideCount : high > 0.0f ? groom.guideLevelOffsets[levels] : 0u;
-        }
+        if (instance.simActive) dispatch.simulateGuides = coveredGuides; // (above, with the scratch)
         std::ranges::copy(groom.guideLevelOffsets, dispatch.guideLevelOffsets.begin());
         plan.instances.push_back(dispatch);
         plan.simulate = plan.simulate || instance.simActive;
@@ -2874,6 +3884,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     plan.evaluateGroups = static_cast<std::uint32_t>((std::min<std::uint64_t>)(planClusters, state.capacities.visibleClusters));
     plan.rasterRows = static_cast<std::uint32_t>((std::min<std::uint64_t>)(planPoints, state.capacities.poolVertices));
     plan.debugView = state.debugView;
+    plan.guideMetric = state.guideDebug.metric;
+    plan.guideMetricScale = state.guideDebug.scale;
     plan.renderPath = state.render.path;
     plan.reactiveMask = state.registeredReactiveMask != nullptr;
     // Which rasterizer draws the layered path. Auto: the culled one while some groom in view has strands about a pixel
@@ -2917,10 +3929,16 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         const auto append = [&groups](std::uint32_t instance, std::uint32_t first, std::uint32_t end) {
             for (; first < end; first += 64u) groups.push_back({ instance, first, (std::min)(64u, end - first), 0u });
         };
+        // The frame solver's instances, then (step S9) the far tier's, which the current solver's entry point takes.
+        const auto farTier = [&](std::uint32_t index) { return std::ranges::find(currentTierInstances, index) != currentTierInstances.end(); };
         for (const auto& dispatch : plan.instances) {
-            if (dispatch.simulated != 0u) append(dispatch.instanceIndex, 0u, dispatch.simulateGuides);
+            if (dispatch.simulated != 0u && !farTier(dispatch.instanceIndex)) append(dispatch.instanceIndex, 0u, dispatch.simulateGuides);
         }
         plan.simulateGroups = static_cast<std::uint32_t>(groups.size());
+        for (const auto& dispatch : plan.instances) {
+            if (dispatch.simulated != 0u && farTier(dispatch.instanceIndex)) append(dispatch.instanceIndex, 0u, dispatch.simulateGuides);
+        }
+        plan.currentTierGroups = static_cast<std::uint32_t>(groups.size()) - plan.simulateGroups;
         plan.rod = state.sim.solver == HairSolver::Rod;
         plan.cosserat = state.sim.solver == HairSolver::Cosserat;
         for (std::uint32_t level = 0u; level < HAIR_MAX_GUIDE_LEVELS; ++level) {
@@ -2931,19 +3949,57 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             }
         }
         plan.levelGroupFirst[HAIR_MAX_GUIDE_LEVELS] = static_cast<std::uint32_t>(groups.size());
+        // The grid pass's cell groups (step S5).
+        plan.gridGroupFirst = static_cast<std::uint32_t>(groups.size());
+        for (const auto& [instance, cells] : gridded) {
+            for (std::uint32_t first = 0u; first < cells; first += HAIR_GRID_GROUP_CELLS) {
+                groups.push_back({ instance, first, (std::min)(HAIR_GRID_GROUP_CELLS, cells - first), 0u });
+            }
+        }
+        plan.gridGroups = static_cast<std::uint32_t>(groups.size()) - plan.gridGroupFirst;
+        // Stage 4 M2: the local air fields' cell groups.
+        plan.airGroupFirst = static_cast<std::uint32_t>(groups.size());
+        for (const auto& [instance, cells] : airFielded) {
+            for (std::uint32_t first = 0u; first < cells; first += HAIR_GRID_GROUP_CELLS) {
+                groups.push_back({ instance, first, (std::min)(HAIR_GRID_GROUP_CELLS, cells - first), 0u });
+            }
+        }
+        plan.airGroups = static_cast<std::uint32_t>(groups.size()) - plan.airGroupFirst;
+        plan.airPressureIterations = state.sim.airPressureIterations;
+        // Only in a frame that takes a step (one that takes none changes no velocity).
+        plan.grid = plan.gridGroups != 0u && simSteps != 0u;
+        // Stage 4 M1: the grids' air pass, with the physical drag and shielding.
+        plan.gridAir = plan.grid && state.sim.dragModel == HairDragModel::Physical && state.sim.shielding && state.sim.shieldScale > 0.0f;
+        plan.airField = plan.grid && plan.airGroups != 0u;
         if (groups.size() > state.capacities.simGroups) {
             spdlog::error("Hair: {} simulation thread groups do not fit the {} of HairCapacities::simGroups; not simulating this frame",
                 groups.size(), state.capacities.simGroups);
             plan.simulateGroups = 0u;
+            plan.currentTierGroups = 0u;
             plan.levelGroupFirst.fill(0u);
+            plan.grid = false;
+            plan.gridAir = false;
+            plan.gridGroups = plan.gridGroupFirst = 0u;
+            plan.airField = false;
+            plan.airGroups = plan.airGroupFirst = 0u;
         } else if (!groups.empty()) {
             upload(state.buffers->simGroups, 0u, groups.data(), groups.size() * sizeof(HairSimGroup));
         }
-        state.lastSimGroups = plan.levelGroupFirst[HAIR_MAX_GUIDE_LEVELS];
+        state.lastSimGroups = plan.airGroupFirst + plan.airGroups;
     } else {
         state.lastSimGroups = 0u;
     }
     state.Use(kBufferSimGroups, state.lastSimGroups);
+    state.Use(kBufferSimGrid, static_cast<std::uint64_t>(gridCellsUsed) * HAIR_GRID_CHANNELS);
+    state.Use(kBufferGridState, state.sim.grid ? state.instances.size() : 0u);
+    state.Use(kBufferGridAir, plan.gridAir ? gridCellsUsed : 0u);
+    state.Use(kBufferAirWork, 2u * static_cast<std::uint64_t>(airCellsUsed));
+    state.simStatus.airFieldInstances = static_cast<std::uint32_t>(airFielded.size());
+    state.simStatus.gridCells = gridCellsUsed;
+    state.simStatus.gridStarved = gridStarved;
+    state.Use(kBufferSimScratch, static_cast<std::uint64_t>(scratchRowsUsed) * kSimScratchStride);
+    state.simStatus.scratchRows = scratchRowsUsed;
+    state.simStatus.scratchStarved = scratchStarved;
     state.PlanVolumes(inputs, upload, plan);
     state.PlanShadows(inputs, plan, planClusters, planPoints);
     // The evaluate pass's dispatch, as it records it: one over the most clusters the frame can show.
@@ -2980,9 +4036,39 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     simFrame.frameNumber = static_cast<std::uint32_t>(frameNumber);
     simFrame.traceMode = state.traceMode;
     simFrame.traceSpeed = state.traceSpeed;
+    // The collective grid (step S5): its shares of the simulated time since it last acted, and this frame's own seconds.
+    simFrame.gridPicShare = plan.grid ? HairGridPicShare(state.sim.gridPic, static_cast<float>(gridSeconds)) : 0.0f;
+    simFrame.gridPressureStep = plan.grid ? (std::max)(state.sim.gridPressure, 0.0f) * static_cast<float>(gridSeconds) : 0.0f;
+    simFrame.gridThreshold = (std::max)(state.sim.gridThreshold, 0.0f);
+    simFrame.gridFrameSeconds = state.sim.frameSeconds > 0.0f ? state.sim.frameSeconds : inputs.deltaSeconds;
+    if (plan.grid) state.gridPendingSeconds = 0.0;
+    // Step S9: the far tier's shape pull (the current solver's), and sleep: its speed, the quiet steps it takes, and whether
+    // every guide wakes this frame (a control changed) or none can sleep (a gust on a wind: the wind changes every frame).
+    simFrame.currentShapeCompliance = state.sim.shapeCompliance;
+    simFrame.sleepSpeed = (std::max)(state.sim.sleepSpeed, 0.0f);
+    simFrame.sleepControl = std::clamp(static_cast<std::uint32_t>(std::ceil(state.sim.sleepSeconds / (std::max)(state.sim.stepSeconds, 1.0e-4f))), 1u,
+        HAIR_SIM_SLEEP_STEPS_MASK);
+    if (!(state.sim == state.sleepReference)) simFrame.sleepControl |= HAIR_SIM_SLEEP_WAKE_ALL;
+    if (state.sim.gustAmplitude > 0.0f && Length(state.sim.wind) > 0.0f) simFrame.sleepControl |= HAIR_SIM_SLEEP_GUSTY;
+    state.sleepReference = state.sim;
+    simFrame.dragModel = static_cast<std::uint32_t>(state.sim.dragModel);
+    simFrame.windSource = static_cast<std::uint32_t>(state.sim.windSource);
+    simFrame.proceduralWindSpeed = (std::max)(state.sim.proceduralWindSpeed, 0.0f);
+    // Stage 4 M1: shielding and the drag in the solve's mass, with the physical drag only (the rate's arithmetic is unchanged).
+    const bool physicalDrag = state.sim.dragModel == HairDragModel::Physical;
+    simFrame.airShieldScale = physicalDrag && state.sim.shielding ? (std::max)(state.sim.shieldScale, 0.0f) : 0.0f;
+    simFrame.airKinematicViscosity = state.sim.medium.viscosity / (std::max)(state.sim.medium.density, 1.0e-6f);
+    simFrame.airDensity = state.sim.medium.density;
+    // Stage 4 M2: the local air field's solver and sleep.
+    simFrame.airVorticity = state.sim.airVorticity;
+    simFrame.airPressureIterations = state.sim.airPressureIterations;
+    simFrame.airOverRelaxation = state.sim.airOverRelaxation;
+    simFrame.airSleepSpeed = state.sim.airSleepSpeed;
+    simFrame.airSponge = (std::max)(state.sim.airSponge, 0.0f); // stage 4 M3
+    simFrame.airFlags = (physicalDrag && state.sim.dragInSolve ? HAIR_SIM_AIR_DRAG_IN_SOLVE : 0u) |
+        (physicalDrag && state.sim.airflow && state.sim.airPorous ? HAIR_SIM_AIR_POROUS : 0u); // stage 4 M3
     simFrame.testFlags = (state.sim.countTunnels ? HAIR_SIM_TEST_COUNT_TUNNELS : 0u) | (state.sim.rodSagFree ? 0u : HAIR_SIM_TEST_PLAIN_REST) |
-        (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK) | (state.sim.rodExactBend ? HAIR_SIM_TEST_EXACT_BEND : 0u) |
-        (state.sim.rodAdmit ? HAIR_SIM_TEST_ADMIT : 0u) | (state.sim.rodFold ? HAIR_SIM_TEST_FOLD : 0u);
+        (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK) | (state.sim.rodFrictionSolve ? HAIR_SIM_TEST_FRICTION_SOLVE : 0u);
     upload(state.buffers->simFrame, 0u, &simFrame, sizeof(simFrame));
     if (state.traceHeaderPending) {
         // A trace starts from an empty buffer: its header, read by the simulate pass from this frame on.
@@ -3044,6 +4130,13 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     frame.detailRateUp = state.render.detailRateUp;
     frame.hintDecay = std::clamp(state.render.hintDecay, 0.0f, 0.99f);
     frame.detailRateDown = state.render.detailRateDown;
+    frame.guideView = state.debugView == HairDebugView::Guides ? 1u : 0u;
+    frame.pgiFlags = state.sim.pgi && (!state.sim.pgiAlternate || (frameNumber & 1u) != 0u) ? HAIR_PGI_FLAG_ENABLED : 0u;
+    frame.pgiFlags |= (state.sim.pgiFrames ? HAIR_PGI_FLAG_FRAMES : 0u) | (state.sim.pgiFast ? HAIR_PGI_FLAG_FAST : 0u);
+    frame.pgiDrift = std::clamp(state.sim.pgiDrift, 0.0f, 1.0f);
+    frame.pgiPenalty = (std::max)(state.sim.pgiPenalty, 0.0f);
+    frame.pgiMargin = state.sim.pgiMargin;
+    frame.pgiNearLevels = (std::max)(state.sim.pgiNearLevels, 0.0f);
     frame.clusterSeenCapacity = state.capacities.clusterStamps;
     // The debug views that show one part of the response alone, and those of the density volume.
     switch (state.debugView) {

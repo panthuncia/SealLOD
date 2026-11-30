@@ -134,6 +134,9 @@ namespace {
         g.droop = 6.0f;
         g.capRadius = 0.09f;
         GroomBuildSettings build;
+        // Guides at their strands' resolution, as these tests were written (the builder's defaults resample them since step S5).
+        build.guideSegmentsPerTurn = 0.0f;
+        build.guideBindShapeWeight = 0.0f;
         build.maxVertexLevel = build.minVertexLevel = level;
         build.maxGuideCount = guides;
         BuiltGroom groom;
@@ -141,11 +144,10 @@ namespace {
         std::vector<Strand> strands;
         for (std::uint32_t rank = 0; rank < groom.GuideCount(); ++rank) {
             const std::uint32_t strandIndex = groom.guideStrandIndices[rank];
-            const HairStrandRecord& record = groom.strands[strandIndex];
-            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-            const std::uint32_t n = HairStrandPointCount(cluster.vertexLevel);
+            const std::vector<Float3> guideRest = GuideRestPoints(groom, rank); // step S4f: the guide's own rest points
+            const std::uint32_t n = static_cast<std::uint32_t>(guideRest.size());
             Strand strand;
-            for (std::uint32_t i = 0; i < n; ++i) strand.rest.push_back(DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]));
+            for (std::uint32_t i = 0; i < n; ++i) strand.rest.push_back(guideRest[i]);
             strand.normal = groom.rootBindings[strandIndex].restNormal;
             strand.x = strand.previous = strand.rigid = strand.rest;
             strand.reaction.assign(n, 0.0f);

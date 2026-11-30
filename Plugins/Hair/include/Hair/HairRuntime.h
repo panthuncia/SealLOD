@@ -32,17 +32,18 @@ struct HairCapacities {
     std::uint32_t strands = 262144u;   // HairStrandRecord (48 B) + HairRootBinding (80 B)
     std::uint32_t guides = 65536u;     // HairGuideBinding (32 B) + guide strand index (4 B)
     std::uint32_t points = 8388608u;   // HairPackedPoint (8 B)
-    std::uint32_t instances = 1024u;   // HairInstanceGPU (144 B)
+    std::uint32_t instances = 1024u;   // HairInstanceGPU (208 B) + HairGridStateGPU (32 B)
     // Per frame, for the main view. A visible cluster that does not fit either is dropped and counted (HairGpuCounters).
     std::uint32_t visibleClusters = HAIR_MAX_VISIBLE_CLUSTERS; // HairVisibleCluster (32 B); the visibility key's limit
     // HairPoolVertex (32 B) + segment id (4 B) + lit colour (8 B, the layered path's): the drawn vertices of a frame.
     std::uint32_t poolVertices = 4194304u;
     // HairGuidePoint (80 B): guide state, lent to the instances that are simulated or keep a shape (HairGuideRowStats).
     // An instance that cannot get rows is not simulated: its strands follow their roots rigidly, and it is counted.
-    std::uint32_t guidePoints = 2097152u;
+    std::uint32_t guidePoints = 1048576u;
     // HairGuideRodRest (32 B): the rod solver's rest state, one row per guide point of every loaded groom.
     std::uint32_t guideRest = 1048576u;
     std::uint32_t simGroups = 131072u;     // HairSimGroup (16 B): a frame's simulation thread groups, 64 guides each
+    std::uint32_t ties = 4096u;            // step S7: HairTie (48 B), every loaded groom's
     // uint (4 B): the voxels of the frame's density volumes, shared out every frame among the instances a view shows
     // (HairVolumeSettings). When they do not go round, every volume is made coarser.
     std::uint32_t volumeVoxels = 2097152u;
@@ -56,6 +57,35 @@ struct HairCapacities {
     // instance past them has none, and its clusters always count as in front). Each pool row also has a late mask (uint).
     std::uint32_t rasterItems = 8388608u;
     std::uint32_t clusterStamps = 262144u;
+    // The collective grids (step S5): cells of HAIR_GRID_CHANNELS int32 (20 B), lent each frame to the simulated instances
+    // in turn. An instance past them has no grid that frame (HairSimStatus::gridStarved).
+    std::uint32_t gridCells = 1048576u;
+    // Stage 4 M2: the grid cells (from the first) where an instance with a local air field can have its grid; the air passes'
+    // working rows (Hair.AirWork, two float4, 32 B, a cell) cover these. A 64-cell field is 262,144 cells, a 32-cell one 32,768.
+    std::uint32_t airCells = 393216u;
+    // Step S9: guide rows of the rod and cosserat solvers' scratch (HAIR_ROD_SCRATCH_STRIDE float4, 144 B, a row), lent each
+    // frame to the instances those solvers simulate, as many rows as the guides the simulate pass covers. An instance past
+    // them is simulated in the far tier that frame (the current solver; HairSimStatus::scratchStarved).
+    std::uint32_t simScratchRows = 262144u;
+    // Step S8a's mesh colliders (hair.mesh_collider): their proxies' vertices (HairMeshVertexGPU, 48 B, and two skinned slots
+    // of a float4, 32 B) and triangles (HairMeshTriangleGPU, 16 B), every collider's; their fields' cells (uint2, 8 B: two
+    // slots for a skinned collider); and the field pass's scratch for the one field it builds at a time (two uint, 8 B a
+    // cell: a collider's box is coarsened to fit it). A collider that does not fit is refused.
+    std::uint32_t meshVertices = 65536u;
+    std::uint32_t meshTriangles = 131072u;
+    std::uint32_t meshFieldCells = 2097152u;
+    std::uint32_t meshScratchCells = 1048576u;
+};
+
+// Step S8a: one mesh collider's field the mesh field pass builds this frame (HairFramePlan::meshFields).
+struct HairMeshFieldBuild {
+    std::uint32_t row = 0u;       // its row of Hair.MeshColliders
+    std::uint32_t vertices = 0u;
+    std::uint32_t triangles = 0u;
+    std::uint32_t cells = 0u;
+    std::uint32_t columns = 0u;   // the box's columns along z (the winding sum's threads)
+    std::uint32_t firstJump = 0u; // the jump flood's first step (HairMeshFirstJump of the box's longest side)
+    bool operator==(const HairMeshFieldBuild&) const = default;
 };
 
 // The simulation controls (hair.sim). Guides are simulated with a fixed timestep; the other strands follow them.
@@ -64,6 +94,17 @@ enum class HairSolver : std::uint32_t {
     Current = HAIR_SOLVER_CURRENT, // XPBD: one bend sweep, the anchored shape pull, the exact stretch solve
     Rod = HAIR_SOLVER_ROD,         // Kirchhoff rod: material frames, twist, sag-free rest state, collisions in its solve
     Cosserat = HAIR_SOLVER_COSSERAT, // Stable Cosserat Rods: Gauss-Seidel sweeps of positions and closed-form frames
+};
+
+// Stage 4 M0 (docs/hair.md, "Physical drag and media (M0)"): the drag model (hair.medium `drag`) and where the air's
+// velocity comes from (hair.sim `wind_source`).
+enum class HairDragModel : std::uint32_t {
+    Physical = HAIR_DRAG_MODEL_PHYSICAL, // the medium's viscosity and density on each fibre (HairDragShared.h), with buoyancy
+    Rate = HAIR_DRAG_MODEL_RATE,         // stage 3's exponential rate per groom (GroomPhysicalMaterial::drag), for comparison
+};
+enum class HairWindSource : std::uint32_t {
+    Hair = HAIR_WIND_SOURCE_HAIR,             // hair.sim wind and its gust, always
+    Procedural = HAIR_WIND_SOURCE_PROCEDURAL, // the ProceduralWind plugin's field where it is in the graph and blowing; else as Hair
 };
 
 struct HairSimSettings {
@@ -86,6 +127,47 @@ struct HairSimSettings {
     // The most steps one frame takes. A frame longer than that many steps loses the rest of its time (HairSimStatus).
     std::uint32_t maxStepsPerFrame = 4u;
     Float3 wind{};                // m/s
+    // Stage 4 M0: the fluid every instance moves through (hair.medium; air by default), the drag model, and the wind's source
+    // with the air speed the ProceduralWind field gives at strength 1 (m/s; its strength is a forcing scale for foliage).
+    HairMedium medium = kHairMediumAir;
+    // Stage 4 M0's default stays the rate: physical drag on independent fibres (no shielding yet) stretched curly guides
+    // in the stress suite's winds (docs/hair.md, "Physical drag and media (M0)").
+    HairDragModel dragModel = HairDragModel::Rate;
+    // Stage 4 M1 (docs/hair.md, "Volumetric wind and shielding (M1)"), with the physical drag (hair.medium): shielding, the air
+    // through the collective grid's fibres and the body (each cell's transmittance, hairGrid.hlsl's HairGridAirCS), with an
+    // artist's scale on the fibres' optical depth; and the drag in the rod solve's mass (HairDragSolveWeight).
+    bool shielding = true;
+    float shieldScale = 1.0f;
+    bool dragInSolve = true;
+    // Stage 4 M2 (docs/hair.md, "Local airflow (M2)"), with the physical drag (hair.medium): a persistent local air field for
+    // the near tier's instances, in their collective grid (made larger by airMargin, at most airResolution cells a side;
+    // airHeroResolution for an instance covering at least airHeroCoverage of the view, 0: none), stepped every airInterval
+    // grid frames (a hero's every frame), with vorticity confinement of strength airVorticity (of the voxel) and
+    // airPressureIterations red-black Gauss-Seidel sweeps over-relaxed by airOverRelaxation; air slower than airSleepSpeed
+    // (m/s) counts as still. The guides fade between it and M1's air over airFadeSeconds as they enter or leave it.
+    bool airflow = false;
+    std::uint32_t airResolution = 32u;
+    std::uint32_t airHeroResolution = 64u;
+    float airHeroCoverage = 0.0f;
+    float airMargin = 0.25f;
+    std::uint32_t airInterval = 1u;
+    float airVorticity = 0.3f;
+    std::uint32_t airPressureIterations = 20u;
+    float airOverRelaxation = 1.7f;
+    float airSleepSpeed = 0.02f;
+    float airFadeSeconds = 0.25f;
+    // Stage 4 M3 (docs/hair.md, "Anisotropic porous coupling (M3)"), with the local air field: the anisotropic porous coupling
+    // (the grid's orientation tensor, the resistance tensor k_across (I - Q) + k_along Q in the field's exchange, and the fibre
+    // array's drag on the guides that read the field); off: M2's isotropic exchange and M0's drag on independent fibres.
+    bool airPorous = true;
+    // Stage 4 M3: the local air field's sponge, the far-field condition (the disturbance vanishes far away) that its open sides
+    // lack: in the HAIR_AIR_SPONGE_CELLS solved layers next to the far field, where the air flows into the grid, the disturbance
+    // decays at airSponge (1/s) times ((layers + 1 - layer) / layers)^2 (0: none; air flowing out, a wake, is left alone).
+    // Without it a flow through the grid, in at one side and out at the other, never stops (docs/hair.md, "Anisotropic porous
+    // coupling (M3)").
+    float airSponge = 20.0f;
+    HairWindSource windSource = HairWindSource::Procedural;
+    float proceduralWindSpeed = 10.0f;
     float gustAmplitude = 0.5f;   // the wind's speed varies by this share of itself
     float gustFrequency = 0.7f;   // Hz
     // [0, 1]: share of the sliding speed along a collider lost per substep in contact: the current solver's. The rod
@@ -154,6 +236,26 @@ struct HairSimSettings {
     // Measurement: count the point substeps in which a collider passed through a point (HairSimMetrics::tunnels). Costs
     // a test of every point against every collider each substep.
     bool countTunnels = false;
+    // Step S8b: render strands of near clusters by physically guided interpolation (HairInterpShared.h; docs/hair.md,
+    // "Render strands by guided interpolation (S8b)") instead of frame skinning, rod guides only. pgiDrift: the drift
+    // correction's share toward the frame-skinned strand; pgiPenalty: the collider penalty's gain (0: none), keeping the
+    // strand pgiMargin metres off the mesh collider's surface (the capsules' without one); pgiNearLevels: a cluster drawn
+    // within this many vertex levels of its stored level is guided, and one level further it fades to frame skinning.
+    // On by default since stage 4 M0 (item 0): it acts on near-tier instances that have a mesh collider only.
+    bool pgi = true;
+    float pgiDrift = 0.05f;
+    float pgiPenalty = 1.0f;
+    float pgiMargin = 0.0005f;
+    float pgiNearLevels = 1.0f;
+    // Measurement: with pgi on, guided in odd frames only and frame skinned in even ones (the simulation is the same either
+    // way), so that one run compares the two on the same motion (a metrics row with pgi_strands above 0 is a guided frame).
+    bool pgiAlternate = false;
+    // The guides' turns a segment takes: "joints" (their joints' turns interpolated by parameter) or "frames" (the turn of
+    // their interpolated frames between segment middles).
+    bool pgiFrames = false;
+    // Step S9: one sweep (this frame's; previous positions from the frame-skinned strand's moved by the guided offset) and the
+    // drift's target at the drawn vertices only (HAIR_PGI_FLAG_FAST). False: step S8b's two sweeps at every stored point.
+    bool pgiFast = true;
     // Test: false runs the rod solver without its sag-free rest state (HAIR_SIM_TEST_PLAIN_REST): what holds a strand up
     // is then its stiffness and what it lies on, as for a drape over a shoulder supported by friction.
     bool rodSagFree = true;
@@ -162,14 +264,49 @@ struct HairSimSettings {
     // a shoulder come to rest (docs/hair.md, "Body contact (S3)"). Off: step S1's friction, after the solve only
     // (HAIR_SIM_TEST_NO_STICK).
     bool rodStick = false;
-    // The rod's bend rows as the exact gradient of its bend energy (step S4b; HAIR_SIM_TEST_EXACT_BEND). Off: step S0's
-    // Gauss-Newton rows. BR_HAIR_ROD_EXACT_BEND sets it at start.
-    bool rodExactBend = false;
-    // Step S4c (docs/hair.md, "Lingering fixes (S4c)"), off by default: contact admission (HAIR_SIM_TEST_ADMIT: a free point a
-    // solve takes into a collider becomes a contact row of the next solve) and the fold-aware bend energy (HAIR_SIM_TEST_FOLD).
-    // BR_HAIR_ROD_ADMIT and BR_HAIR_ROD_FOLD set them at start.
-    bool rodAdmit = false;
-    bool rodFold = false;
+    // Since step S4e the rod always has step S4b's and S4c's exact arc bend rows and contact admission, and step S4d's pose
+    // path and bounded stretch correction (docs/hair.md, "Friction through the solve (S4e)"); their options are gone.
+    // Friction through the solve and the stretch passes (step S4e, HAIR_SIM_TEST_FRICTION_SOLVE), with rodStick; off by
+    // default. BR_HAIR_ROD_FRICTION_SOLVE sets it at start.
+    bool rodFrictionSolve = false;
+    // The collective grid (step S5; docs/hair.md, "Collective grid (S5)"): a grid per simulated instance, world-aligned and
+    // translating with it, into which every guide splats its mass and its velocity (PIC: absolute, Galilean) once a
+    // frame; at the next frame's start each simulated guide point takes a share of the other guides' velocity there (PIC,
+    // gridPic per 1/60 s) and is pushed out of cells denser than gridThreshold times the densest cell of the instance's
+    // rest frame (compression only, gridPressure m/s^2 at an overpressure of 1 a cell). gridVoxel: cell size, metres, made
+    // larger where the groom would need more than gridMaxResolution cells a side. With both coefficients 0 the grid is
+    // filled and measured (hair.sim metrics grid_*) and changes nothing.
+    bool grid = true;
+    float gridPic = 0.3f;
+    float gridPressure = 0.0f;
+    float gridThreshold = 1.25f;
+    float gridVoxel = 0.02f;
+    std::uint32_t gridMaxResolution = 32u;
+    // Step S9, crowd tiers (docs/hair.md, "Crowd tiers and memory (S9)"): with a solver that keeps frames, each simulated
+    // instance is near, mid or far by its coverage (the simulation LOD's): near at tierNearCoverage and above (the frame's
+    // solver, the grid, guided interpolation when pgi is on), far below tierFarCoverage or beyond tierFarDistance metres
+    // (0: no limit) (the current solver carrying the frames, no grid), mid between (the frame's solver, a grid of at most
+    // tierMidGridResolution cells a side). An instance changes tier only once its coverage is tierHysteresis (a share) past
+    // the boundary and it has spent tierMinSeconds in its tier; guided interpolation fades over pgiTierSeconds. A rig's
+    // instances are never far (the current solver has no ties). Off: every instance is near.
+    bool tiers = true;
+    float tierNearCoverage = 0.25f;
+    float tierFarCoverage = 0.125f;
+    float tierFarDistance = 0.0f;
+    float tierHysteresis = 0.15f;
+    float tierMinSeconds = 0.5f;
+    std::uint32_t tierMidGridResolution = 16u;
+    float pgiTierSeconds = 0.25f;
+    // The far tier's solver: the frame's solver without a grid (false, the default), or the current solver carrying the frames (true:
+    // cheaper, but a groom leaving the far tier is kicked by the change of solver: docs/hair.md, "Crowd tiers and memory (S9)").
+    bool tierFarCurrent = false;
+    // Step S9, sleep: a simulated guide whose fastest point stays under sleepSpeed (m/s) for sleepSeconds with nothing that
+    // would move it takes no substeps until something does (its root, its colliders, the grid, a global control, a blend);
+    // evaluated guides whose parents sleep are not evaluated again. 0: no guide sleeps.
+    float sleepSpeed = 0.002f;
+    float sleepSeconds = 0.5f;
+    // (Step S4d's selective refinement went in step S4e: it lowered curls' frame-end strain but neither their lingering nor
+    // their rest speed.)
     bool operator==(const HairSimSettings&) const = default;
 };
 
@@ -207,6 +344,19 @@ struct HairSimMetrics {
     float strandColliderDistance = 0.0f;
     std::uint32_t strandInsideVertices = 0u;
     std::uint32_t strandInsideStrands = 0u; // drawn strands with at least one of those vertices
+    // Step S8b (interpolated strands of the main view): the mean depth of the vertices inside, metres; strands guided and
+    // segments the penalty solved again; the guided vertices' mean and largest distance from frame skinning; the mean over
+    // strands of their vertices' mean move from the previous frame's evaluation and the largest move of a vertex; the mean
+    // and largest |drawn length / rest length - 1|.
+    float strandInsideDepthMean = 0.0f;
+    std::uint32_t pgiStrands = 0u;
+    std::uint32_t pgiPenalties = 0u;
+    float pgiOffsetMean = 0.0f;
+    float pgiOffsetMax = 0.0f;
+    float vertexMotionMean = 0.0f;
+    float vertexMotionMax = 0.0f;
+    float lengthErrorMean = 0.0f;
+    float lengthErrorMax = 0.0f;
     // Strain (length - rest length) / rest length of the guides' simulated segments: the largest compression, and the
     // 50th, 95th and 99th percentiles of |strain| over every segment of the frame (the upper edge of the histogram bin it
     // falls in: bins a factor sqrt 2 wide from 1e-6), and how many segments that is over.
@@ -265,6 +415,79 @@ struct HairSimMetrics {
     // solve inside a collider, before the projections (metres).
     std::uint32_t contactAdmissions = 0u;
     float solvePenetration = 0.0f;
+    // Step S4d: the largest |strain| at any substep's end; stretch passes that raised the largest strain, of them those the
+    // bound took shorter and left out; guides that took refined substeps and the substeps they added.
+    float substepStrainMax = 0.0f;
+    std::uint32_t stretchRaised = 0u;
+    std::uint32_t stretchShortened = 0u;
+    std::uint32_t stretchDiscarded = 0u;
+    // Step S4e (rod_friction_solve): HAIR_SIM_METRIC_FRICTION_SLIDES, _STRETCH_RELEASES, _FRICTION_OVERSHOOTS.
+    std::uint32_t frictionSlides = 0u;
+    std::uint32_t stretchReleases = 0u;
+    std::uint32_t frictionOvershoots = 0u;
+    std::uint32_t nonfiniteResets = 0u; // step S4f: HAIR_SIM_METRIC_NONFINITE_RESETS
+    // Step S5, the collective grid (HAIR_SIM_METRIC_GRID_*): its resolution and voxel that frame (0: none), occupied cells,
+    // cells over the pressure's threshold, the largest cell mass and the total (kilograms), the rest frame's largest cell
+    // mass, the guide points the simulate pass changed, and the mean change it gave them (m/s) by the PIC and the pressure.
+    std::uint32_t gridResolution = 0u;
+    float gridVoxel = 0.0f;
+    float gridKilogramsPerUnit = 0.0f; // a mass unit (HairGridShared.h), for this instance
+    std::uint32_t gridCells = 0u;
+    std::uint32_t gridDenseCells = 0u;
+    float gridMassMax = 0.0f;
+    float gridMass = 0.0f;
+    float gridRestMassMax = 0.0f;
+    std::uint32_t gridPoints = 0u;
+    float gridPicMean = 0.0f;
+    float gridPressureMean = 0.0f;
+    // Step S7: the ties (HAIR_SIM_METRIC_TIE_*): the largest distance a free tie's member ended a substep's projections past
+    // its radius (m), the share of the weight of the hair past the ties that their clamps carried in the frame's last substep,
+    // and the largest slide of a sliding tie (m).
+    float tieContainment = 0.0f;
+    float tieLoadShare = 0.0f;
+    float tieSlide = 0.0f;
+    // Step S9: its tier that frame (HAIR_SIM_TIER_*), its scratch rows, and sleep (HAIR_SIM_METRIC_SLEEPING_GUIDES, _WOKEN_GUIDES,
+    // _SLEEPING_EVALUATED): simulated guides asleep, guides that woke, evaluated guides asleep.
+    std::uint32_t tier = 0u;
+    std::uint32_t scratchRows = 0u;
+    std::uint32_t sleepingGuides = 0u;
+    std::uint32_t wokenGuides = 0u;
+    std::uint32_t sleepingEvaluated = 0u;
+    // Stage 4 M1 (HAIR_SIM_METRIC_AIR_*): the guide points a grid shielded at the frame's start, their mean transmittance, the
+    // points downwind of the groom's centre and their mean transmittance, the points the air reaches with less than half its
+    // relative velocity (inner), and the mean drag per unit mass (m/s^2) on inner and outer points.
+    std::uint32_t airPoints = 0u;
+    float airTransmittanceMean = 1.0f;
+    float airTransmittanceRms = 1.0f; // what the asset's instances without a grid take
+    std::uint32_t airLeewardPoints = 0u;
+    float airLeewardMean = 1.0f;
+    float airWindwardMean = 1.0f;
+    std::uint32_t airInnerPoints = 0u;
+    float airInnerForceMean = 0.0f;
+    float airOuterForceMean = 0.0f;
+    float airFarTransmittance = 1.0f; // what the instance's guides took when it had no grid (its asset's)
+    // The momentum balance (N): what the air lost crossing the grid's cells and what the guide points took along the flow.
+    float airLost = 0.0f;
+    float airTaken = 0.0f;
+    // Stage 4 M2, the local air field (HAIR_SIM_METRIC_AIR_FIELD_* and the rest): its weight, steps that frame, cells solved
+    // and solid, the divergence's root mean square and largest, as a speed (|div| voxel, m/s), after the projection and before,
+    // the air's kinetic energy relative to the free air (J) and the fastest disturbance (m/s), the wake (cells, and their mean
+    // speed along the free air over its speed), the guide points that read it and the fastest air relative to one (m/s).
+    float airFieldWeight = 0.0f;
+    std::uint32_t airFieldSteps = 0u;
+    std::uint32_t airFieldCells = 0u;
+    std::uint32_t airFieldSolid = 0u;
+    float airDivergenceRms = 0.0f;
+    float airDivergenceMax = 0.0f;
+    float airDivergenceBeforeRms = 0.0f;
+    float airDivergenceFinalRms = 0.0f; // after the exchange with the hair, which the next step's projection removes
+    float airEnergy = 0.0f;
+    float airSpeedMax = 0.0f;
+    std::uint32_t airWakeCells = 0u;
+    float airWakeSpeed = 0.0f;
+    std::uint32_t airFieldPoints = 0u;
+    float airRelativeMax = 0.0f;
+    float airTakenSteps = 0.0f; // stage 4 M3: HAIR_SIM_METRIC_AIR_TAKEN_STEPS, N
 };
 
 struct HairSimStatus {
@@ -279,6 +502,15 @@ struct HairSimStatus {
     std::uint64_t publicationRepeats = 0u;
     std::uint64_t publicationSkips = 0u;
     std::uint32_t guidePoints = 0u;    // rows of guide state lent out
+    std::uint32_t gridCells = 0u;      // step S5: grid cells lent out this frame
+    std::uint32_t gridStarved = 0u;    // simulated instances with no grid this frame (HairCapacities::gridCells ran out)
+    std::uint32_t airFieldInstances = 0u; // stage 4 M2: instances with a local air field this frame
+    // Step S9: scratch rows lent out this frame, and instances the frame's solver would have simulated that got none (they
+    // were simulated in the far tier); simulated instances by tier (near, mid, far) this frame; tier changes so far.
+    std::uint32_t scratchRows = 0u;
+    std::uint32_t scratchStarved = 0u;
+    std::array<std::uint32_t, 3> tierInstances{};
+    std::uint64_t tierChanges = 0u;
     std::vector<HairSimMetrics> metrics; // the newest readback of each instance that has one
 };
 
@@ -530,6 +762,13 @@ enum class HairDebugView : std::uint32_t {
     ScatterGlobal = HAIR_DEBUG_VIEW_SCATTER_GLOBAL,
     ScatterLocal = HAIR_DEBUG_VIEW_SCATTER_LOCAL,
     VertexDensity = HAIR_DEBUG_VIEW_VERTEX_DENSITY,
+    Guides = HAIR_DEBUG_VIEW_GUIDES, // step S4f: the guides alone, coloured by HairGuideDebugSettings::metric
+};
+
+// Step S4f: what the guide view colours a guide by (HAIR_GUIDE_METRIC_*), and the value drawn red.
+struct HairGuideDebugSettings {
+    std::uint32_t metric = HAIR_GUIDE_METRIC_SPEED;
+    float scale = 0.1f;
 };
 
 inline constexpr std::size_t kHairCounterHistoryFrames = 32u;
@@ -634,6 +873,10 @@ struct HairGpuCounters {
 struct HairGroomRequest {
     std::string path;
     ProceduralGroomSettings procedural;
+    ProceduralGroomShape proceduralShape = ProceduralGroomShape::SphereCap; // step S7: a ponytail or a braid
+    // Step S7: the rig (GroomRig.h), as JSON text: applied to any source but a .groom file (which keeps its own). Empty: a
+    // .hair or .abc file's sidecar (<file>.rig.json) when there is one.
+    std::string rig;
     // File units to metres for .hair and .abc. 0 picks 0.01 (centimetres, the UE groom schema's unit) for .abc and
     // 0.003 for .hair: the files name no unit, and at that scale the head under Cem Yuksel's models is 18 cm across.
     // Ignored for the other sources.
@@ -643,6 +886,9 @@ struct HairGroomRequest {
     // Added to every position of a .hair or .abc file after the scale and the rotation, in metres: where the file's
     // origin goes in the rest space of the entity the groom will be attached to.
     Float3 offset{};
+    // Step S8a: degrees a .hair or .abc file's groom is then turned about +Y (about the origin, after the offset), turning
+    // +x toward -z: a model faced along +x onto a mesh that faces -z.
+    float yawDegrees = 0.0f;
     // How a source that is not a .groom is built.
     GroomBuildSettings build;
     // The guides' physical material: a built groom takes build.material; a .groom file keeps its own unless this is set.
@@ -651,11 +897,58 @@ struct HairGroomRequest {
     float rodStiffen = 0.0f;
     float rodStiffenScale = 1.0f;
     // The rest-state inverse (step S4b, ApplyRodInverse) with these colliders (groom space) and settings, and with
-    // rodStability the stability check and local stiffening after it. After rodStiffen.
+    // rodStability the stability check and local stiffening after it. After rodStiffen. Without it (step S4e) every groom
+    // takes the inverse with no colliders and stiffened to its bounds (the walk, its rest moves held at their bounds, and
+    // the rows stiffened until they fit: the walk capped at its bounds alone is not an equilibrium), with rodStiffenScale
+    // the metres a groom-space unit is; rodRestWalk true keeps the plain walk (comparisons only).
     bool rodInverse = false;
+    bool rodRestWalk = false;
     std::vector<RodCollider> rodInverseColliders;
     RodInverseSettings rodInverseSettings;
     std::optional<RodStabilitySettings> rodStability;
+    // Step S8a (hair.load scalp): a scalp mesh for a groom built here, the collision proxy of the meshes imported from the
+    // source whose path contains scalpSource (Extensions/MeshCollisionProxy.h; asked for with hair.mesh_proxy before the
+    // model was loaded), in its mesh space, which must be the groom's (the groom is attached to an entity of that model).
+    // scalpFit moves every strand onto it along the ray from scalpCenter (FitGroomToScalp, with scalpShell); scalpBind
+    // builds the groom with it as its ScalpMesh, so that its roots take the mesh's joints and weights (per-root
+    // attachment); rodInverseMesh adds it to the rest-state inverse's colliders (with rodInverse).
+    std::string scalpSource;
+    Float3 scalpCenter{};
+    float scalpShell = 0.0f;
+    bool scalpFit = true;
+    bool scalpBind = true;
+    bool rodInverseMesh = false;
+};
+
+// Step S8a: an instance's mesh collider (hair.mesh_collider): the collision proxy of a scene entity's meshes as a signed
+// distance field in that entity's mesh space (HairMeshColliderGPU). The entity is found by name like the instance's own;
+// its meshes must have been imported with a proxy (hair.mesh_proxy, Extensions/MeshCollisionProxy.h). The field's box is
+// the proxy's bounds, clipped to the groom's reach (Asset::gridRadius about its bounds' middle) when the collider's entity
+// is the instance's own and so shares the groom's space, grown by marginMetres; cells of voxelMetres at the entity's scale
+// when first built, coarser where a side would take more than maxResolution cells.
+struct HairMeshColliderRequest {
+    std::string entity; // empty: removes the instance's mesh collider
+    float voxelMetres = 0.004f;
+    std::uint32_t maxResolution = 160u;
+    float marginMetres = 0.02f;
+    bool solve = true; // false: measured by the strand clearance metric only, not collided with
+    bool alwaysBuild = false; // for measuring: build the field in every simulated frame, whether or not the pose changed
+};
+
+struct HairMeshColliderStatus {
+    std::uint32_t instance = 0u;
+    std::string entity;
+    std::string state;                  // "pending", "ready" or "failed" (error says why)
+    std::string error;
+    std::uint32_t proxyTriangles = 0u;  // the proxy as kept (all the entity's meshes)
+    std::uint32_t proxyVertices = 0u;
+    std::uint32_t sourceTriangles = 0u; // the source meshes' before decimation
+    std::uint32_t boundaryEdges = 0u;   // open edges of the proxy (a cut is outside: HairMeshFieldShared.h)
+    bool skinned = false;
+    float voxelMetres = 0.0f;           // as built, at the entity's scale
+    std::array<std::uint32_t, 3> resolution{};
+    std::uint64_t builds = 0u;          // field builds so far (a skinned collider builds in each simulated frame its pose changes)
+    std::uint64_t cells = 0u;           // its field's cells (twice that in the field buffer when skinned)
 };
 
 // The material of an instance. Each path has its own.
@@ -830,10 +1123,28 @@ struct HairFramePlan {
     // guide-level pass one dispatch per guide level over rows [levelGroupFirst[j], levelGroupFirst[j + 1]), which hold
     // level j's guides of every simulated instance.
     std::uint32_t simulateGroups = 0u;
+    // Step S9: the far tier's instances, simulated by the current solver's entry point in a second dispatch over rows
+    // [simulateGroups, simulateGroups + currentTierGroups) of the list.
+    std::uint32_t currentTierGroups = 0u;
     std::array<std::uint32_t, HAIR_MAX_GUIDE_LEVELS + 1u> levelGroupFirst{};
+    // The collective grid (step S5): whether the grid pass records, and the rows of the HairSimGroup list after the
+    // guide levels' that cover the frame's grid cells (an instance and HAIR_GRID_GROUP_CELLS cells from firstRank each).
+    // Its splat runs over the guide levels' rows: every guide of every simulated instance.
+    bool grid = false;
+    bool gridAir = false; // stage 4 M1: the grid pass's air pass (shielding with the physical drag)
+    std::uint32_t gridGroupFirst = 0u;
+    std::uint32_t gridGroups = 0u;
+    // Stage 4 M2: the local air fields' step (the grid pass's air passes, hairAir.hlsl), the rows after the grid's that cover the
+    // cells of the instances with a field, and the pressure solve's red-black iterations.
+    bool airField = false;
+    std::uint32_t airGroupFirst = 0u;
+    std::uint32_t airGroups = 0u;
+    std::uint32_t airPressureIterations = 0u;
     std::uint32_t evaluateGroups = 0u; // the most clusters the visible list can hold this frame
     std::uint32_t rasterRows = 0u;     // the most pool rows this frame can use
     HairDebugView debugView = HairDebugView::Off;
+    std::uint32_t guideMetric = HAIR_GUIDE_METRIC_SPEED; // the guide view's (step S4f)
+    float guideMetricScale = 0.1f;
     HairRenderPath renderPath = HairRenderPath::Surface;
     bool reactiveMask = false; // the layered path's composite writes the upscaler's reactive mask
     bool rasterCulled = false; // the layered path is drawn by the culled rasterizer (its targets exist)
@@ -848,6 +1159,8 @@ struct HairFramePlan {
     std::uint32_t shadowRasterRows = 0u;
     bool probe = false; // run the probe pass this frame (CaptureProbe)
     std::uint32_t rootCheckCount = 0u; // rows of the self-check's list this frame: the root-check pass writes their frames
+    // Step S8a: the mesh colliders whose fields the mesh field pass builds this frame, in order.
+    std::vector<HairMeshFieldBuild> meshFields;
     bool operator==(const HairFramePlan&) const = default;
 };
 
@@ -899,10 +1212,21 @@ public:
     std::optional<std::uint32_t> LoadGroom(const HairGroomRequest& request, std::string& error);
     // A loaded asset's physical material (the defaults for an asset that does not exist).
     GroomPhysicalMaterial AssetPhysicalMaterial(std::uint32_t asset) const;
+    // Step S7: an asset's rig: its ties, bundles and guides.
+    std::array<std::uint32_t, 3> AssetRig(std::uint32_t asset) const;
+    // Step S8a: what hair.load scalp did to an asset: the strands it moved onto the scalp mesh, the largest root move
+    // (groom units), and whether its roots are bound to the mesh's joints (per-root attachment).
+    std::array<float, 3> AssetScalpFit(std::uint32_t asset) const;
     // What local stiffening did to an asset at load (HairGroomRequest::rodStiffen).
     RodStiffeningStats AssetRodStiffening(std::uint32_t asset) const;
     // What the rest-state inverse did to an asset at load (HairGroomRequest::rodInverse); nullopt when it did not run.
     std::optional<RodInverseApplyStats> AssetRodInverse(std::uint32_t asset) const;
+    // Step S6: an asset's guide material factors as loaded (after its rest state) and its checksum (BuiltGroomChecksum).
+    struct AssetVariationInfo {
+        GroomVariationStats stats;
+        std::uint64_t checksum = 0u;
+    };
+    AssetVariationInfo AssetVariation(std::uint32_t asset) const;
     // Attaches an asset to the entity named `entityName`: the entity itself when it is renderable, otherwise its
     // first renderable child (a model's root names its first part). With `boneName` the roots follow that joint of
     // the entity's skeleton. Without it they follow each root's own skin binding when the groom has one and the
@@ -943,6 +1267,11 @@ public:
     // Called every frame by a shadow pass of a graph that has a shadow map: hair casts shadows only while one does.
     void NoteShadowPasses(std::uint64_t frameNumber);
     void SetDebugView(HairDebugView view);
+    // Step S4f: the guide view's metric and scale; and a per-guide metric for an asset (by rank; HAIR_GUIDE_METRIC_FILE),
+    // false when the asset does not exist or the values are not one a guide.
+    void SetGuideDebug(const HairGuideDebugSettings& settings);
+    HairGuideDebugSettings GuideDebug() const;
+    bool SetGuideMetric(std::uint32_t asset, std::vector<float> values, std::string& error);
     // The simulation controls take effect in the next frame; values out of range are clamped. Turning it on, and
     // ResetSimulation, put every guide back on its rest pose at rest.
     void SetSimSettings(const HairSimSettings& settings);
@@ -961,6 +1290,14 @@ public:
     // `body` colliders follow (found by name like the instance's own; empty: none, and they follow the instance's
     // transform). False with `error` set otherwise.
     bool SetColliders(std::uint32_t instance, const std::vector<HairCollider>& colliders, const std::string& bodyEntity, std::string& error);
+    // Step S8a: gives an instance a mesh collider (HairMeshColliderRequest; an empty entity removes it). It takes the
+    // collider slot after the capsules, so the instance keeps at most HAIR_MAX_COLLIDERS_PER_INSTANCE - 1 of those. The
+    // entity is found and its proxy read on the scene thread; MeshColliderStatus says when it is ready.
+    bool SetMeshCollider(std::uint32_t instance, const HairMeshColliderRequest& request, std::string& error);
+    std::optional<HairMeshColliderStatus> MeshColliderStatus(std::uint32_t instance);
+    // Step S7: releases (or ties again) one of an instance's ties (its index in the groom's rig): a released tie's members
+    // lose its pins and its projection. Returns the instance's released mask, or nullopt with `error` set.
+    std::optional<std::uint32_t> SetTieReleased(std::uint32_t instance, std::uint32_t tie, bool released, std::string& error);
     // The simulation's counters and the newest metrics read back. A call asks for one more readback, like Stats.
     HairSimStatus SimStatus();
     // Writes a presented frame (the presentation colour: the frame with the debug view and the menu over it) to a

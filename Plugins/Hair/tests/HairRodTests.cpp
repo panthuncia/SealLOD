@@ -74,6 +74,9 @@ namespace {
     std::vector<Strand> GuidesOf(const ProceduralGroomSettings& groomSettings, std::uint32_t maxVertexLevel, std::uint32_t guides)
     {
         GroomBuildSettings build;
+        // Guides at their strands' resolution, as these tests were written (the builder's defaults resample them since step S5).
+        build.guideSegmentsPerTurn = 0.0f;
+        build.guideBindShapeWeight = 0.0f;
         build.maxVertexLevel = maxVertexLevel;
         build.minVertexLevel = maxVertexLevel;
         build.maxGuideCount = guides;
@@ -81,16 +84,24 @@ namespace {
         std::string error;
         const bool built = BuildGroom(GenerateGroomOnSphereCap(groomSettings), nullptr, build, groom, &error);
         CHECK(built);
+        // The runtime's default rest state since step S4e (HairRuntime's load): the inverse without colliders, stiffened to
+        // its bounds (these grooms are in metres). HAIR_ROD_REST_WALK=1 keeps the plain walk.
+        if (std::getenv("HAIR_ROD_REST_WALK") == nullptr) {
+            RodInverseSettings inverse;
+            inverse.stiffenToBounds = true;
+            inverse.compliances = RodCompliancesOf(groom.material);
+            ApplyRodInverse(groom, {}, inverse, nullptr);
+        }
         std::vector<Strand> strands;
         std::size_t row = 0u;
         for (std::uint32_t rank = 0; rank < groom.GuideCount(); ++rank) {
             const std::uint32_t strandIndex = groom.guideStrandIndices[rank];
-            const HairStrandRecord& record = groom.strands[strandIndex];
-            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-            const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
+            const std::vector<Float3> guideRest = GuideRestPoints(groom, rank); // step S4f: the guide's own rest points
+            const std::uint32_t count = static_cast<std::uint32_t>(guideRest.size());
             Strand strand;
-            for (std::uint32_t i = 0; i < count; ++i) strand.rest.push_back(DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]));
+            for (std::uint32_t i = 0; i < count; ++i) strand.rest.push_back(guideRest[i]);
             strand.rod = UnpackRodRest(std::span<const HairGuideRodRest>(groom.guideRodRest).subspan(row, count));
+            for (std::uint32_t i = 0; i < count; ++i) strand.stiffness.push_back(groom.guideRodRest[row + i].stiffness > 0.0f ? groom.guideRodRest[row + i].stiffness : 1.0f);
             strand.normal = groom.rootBindings[strandIndex].restNormal;
             row += count;
             strand.x = strand.previous = strand.rigid = strand.rest;
@@ -199,13 +210,16 @@ namespace {
                     const int i = k + 2;
                     const float compliance = BendCompliance(strand, i, s);
                     const Float3 goal = HairQuatRotate(frames[k], strand.rest[i] - strand.rest[i - 1] + RestShift(strand, i, s));
-                    const Float3 value = strand.x[i] - strand.x[i - 1] - goal;
+                    // The arc bend energy l^2 theta^2 / (2 alpha) (HairMakeBendRowFold; the solve's only bend rows since step S4e).
+                    const Float3 segment = strand.x[i] - strand.x[i - 1];
                     const Float3 across = HairSfNormalize(goal, d);
-                    const Float3 perpendicular = value - across * Dot(across, value);
-                    e += 0.5 * Dot(perpendicular, perpendicular) / compliance;
+                    const double l = SegmentLength(strand, i - 1);
+                    const double theta = std::atan2(Length(segment - across * Dot(across, segment)), Dot(across, segment));
+                    e += 0.5 * l * l * theta * theta / compliance;
                 }
                 const double twist = HairRodTwistAngle(frames[k - 1], RestDirection(strand, k - 1), frames[k], RestDirection(strand, k), d) - RestTwist(strand, k, s);
-                e += 0.5 * twist * twist / TwistCompliance(strand, k, s);
+                const double weight = HairRodFoldWeight(strand.x[k] - strand.x[k - 1], strand.x[k + 1] - strand.x[k], HAIR_ROD_FOLD_GUARD_SMALL);
+                e += 0.5 * weight * twist * twist / TwistCompliance(strand, k, s);
             }
             return e;
         };
@@ -320,7 +334,10 @@ namespace {
         }
         std::cout << "rod: " << name << ", " << strands.size() << " guides of " << strands.front().rest.size() << " points: force left at the groomed shape "
                   << residual.force << " m/s^2, torque on a frame " << residual.torque << std::endl;
-        CHECK(residual.force < 1.0e-3f * 9.81f);
+        // The walk's linear balance at the groomed shape (RodRestResidualAt); since step S4e the rest state is the inverse's
+        // balance of the arc rows, which this measures to second order in the rest moves (curly hair's 13% moves: 1.3e-3 g).
+        // The run at rest below is the solver's own check.
+        CHECK(residual.force < 2.0e-3f * 9.81f);
         CHECK(residual.torque < 1.0e-3f);
         CHECK(frameError < 1.0e-4f);
         const MotionResult rest = Run(strands, settings, 0, 2.0f);

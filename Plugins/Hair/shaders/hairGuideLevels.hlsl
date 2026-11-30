@@ -38,6 +38,7 @@
 #define HAIR_SIM_GROUPS UintRootConstant13          // StructuredBuffer<HairSimGroup>: a thread group's instance and guides
 #define HAIR_SIM_PREVIOUS UintRootConstant15        // StructuredBuffer<HairSimPreviousRow>: HairSimPreviousModel's rows
 #define HAIR_GUIDE_FRAMES UintRootConstant16        // RWStructuredBuffer<float4>: the rod solver's material frames
+#define HAIR_GUIDE_REST_POINTS UintRootConstant17   // StructuredBuffer<float4>: the guides' rest points (step S4f)
 
 #define HAIR_GUIDE_POINT_BUFFER RWStructuredBuffer<HairGuidePoint>
 #define HAIR_GUIDE_FRAME_BUFFER RWStructuredBuffer<float4>
@@ -89,7 +90,9 @@ void HairGuideLevelCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
     const uint strandRow = guideStrandIndices[instance.guideBase + rank];
     const HairStrandRecord strand = strands[instance.strandBase + strandRow];
     const HairClusterHeader cluster = clusters[instance.clusterBase + strand.clusterIndex];
-    const uint restBase = instance.pointBase + strand.pointOffset;
+    // A guide's rest points are its own rows (Hair.GuideRestPoints, step S4f).
+    StructuredBuffer<float4> guideRest = ResourceDescriptorHeap[HAIR_GUIDE_REST_POINTS];
+    const uint restBase = instance.guideRestBase + range.offset;
     const HairRootBinding rootBinding = rootBindings[instance.strandBase + strandRow];
     StructuredBuffer<HairSimPreviousRow> simPrevious = ResourceDescriptorHeap[HAIR_SIM_PREVIOUS];
     const PerObjectBuffer object = HairSimPreviousModel(perObject[instance.perObjectIndex], simPrevious[instanceIndex]);
@@ -134,6 +137,31 @@ void HairGuideLevelCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
     // for this instance in the frame before, or in this one by the simulate pass: counted when not.
     const uint guideStamp = HAIR_GUIDE_STAMP(instanceIndex, sim.frameNumber);
     const uint previousStamp = HAIR_GUIDE_STAMP(instanceIndex, sim.frameNumber - 1u);
+    // Step S9, sleep: a guide the solver does not own, whose root is still and whose parents are all asleep (a level 0 guide:
+    // its root still), is evaluated to what it was in the frame before: it is asleep. One that was asleep in the frame before
+    // as well holds no motion in its rows (position = previous position, frames likewise), so it keeps them and only takes
+    // this frame's stamp.
+    bool asleep = false;
+    if (!simulated && !reset && sim.sleepSpeed > 0.0f && (sim.sleepControl & (HAIR_SIM_SLEEP_WAKE_ALL | HAIR_SIM_SLEEP_GUSTY)) == 0u &&
+        (instance.simFlags & HAIR_SIM_FLAG_NO_SLEEP) == 0u)
+    {
+        asleep = all(rootFrame.current.position == rootFrame.previous.position) && all(rootFrame.current.normal == rootFrame.previous.normal) &&
+            all(rootFrame.current.tangent == rootFrame.previous.tangent);
+        for (uint sleepParent = 0u; sleepParent < 3u && asleep; ++sleepParent)
+        {
+            asleep = parentWeights[sleepParent] <= 0.0f || (guidePoints[parentBases[sleepParent]].guideState & HAIR_GUIDE_STATE_ASLEEP) != 0u;
+        }
+    }
+    if (asleep && (guideState & HAIR_GUIDE_STATE_ASLEEP) != 0u)
+    {
+        if (guidePoints[base + 1u].guideState != previousStamp)
+        {
+            InterlockedAdd(metrics[instanceIndex * HAIR_SIM_METRIC_COUNT + HAIR_SIM_METRIC_STALE_GUIDES], 1u);
+        }
+        guidePoints[base + 1u].guideState = guideStamp;
+        InterlockedAdd(metrics[instanceIndex * HAIR_SIM_METRIC_COUNT + HAIR_SIM_METRIC_SLEEPING_EVALUATED], 1u);
+        return;
+    }
     float motion = 0.0f;
     float3 rootMotion = float3(0.0f, 0.0f, 0.0f);
     for (uint pointIndex = 0u; pointIndex < pointCount; ++pointIndex)
@@ -142,7 +170,7 @@ void HairGuideLevelCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
         if (!simulated)
         {
             // The simulate pass wrote these for the guides it simulated.
-            const float3 rest = HairDecodePointPosition(cluster, points[restBase + pointIndex]);
+            const float3 rest = guideRest[restBase + pointIndex].xyz;
             state.rigid = HairFollowRoot(follow, rest);
             state.previousRigid = HairFollowRoot(previousFollow, rest);
         }
@@ -212,7 +240,7 @@ void HairGuideLevelCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
         {
             rootMotion = state.position - state.previousPosition;
             // CHANGED on a guide that is not simulated: its demotion ended in the frame before.
-            state.guideState = demoted ? HAIR_GUIDE_STATE_CHANGED : simulated ? guideState : 0u;
+            state.guideState = demoted ? HAIR_GUIDE_STATE_CHANGED : simulated ? guideState : (asleep ? HAIR_GUIDE_STATE_ASLEEP : 0u);
             if (!simulated || demoted)
             {
                 state.guideBlend = 0.0f;
@@ -260,11 +288,11 @@ void HairGuideLevelCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
         RWStructuredBuffer<float4> frames = ResourceDescriptorHeap[HAIR_GUIDE_FRAMES];
         const HairQuat root = HairQuatFromColumns(mul(mul(follow.restBasis, float3(1.0f, 0.0f, 0.0f)), follow.basis),
             mul(mul(follow.restBasis, float3(0.0f, 1.0f, 0.0f)), follow.basis), mul(mul(follow.restBasis, float3(0.0f, 0.0f, 1.0f)), follow.basis));
-        float3 restAt = HairDecodePointPosition(cluster, points[restBase]);
+        float3 restAt = guideRest[restBase].xyz;
         float3 at = guidePoints[base].position;
         for (uint segment = 0u; segment + 1u < pointCount; ++segment)
         {
-            const float3 restNext = HairDecodePointPosition(cluster, points[restBase + segment + 1u]);
+            const float3 restNext = guideRest[restBase + segment + 1u].xyz;
             const float3 next = guidePoints[base + segment + 1u].position;
             HairQuat target = root;
             if (weightSum > 0.0f)

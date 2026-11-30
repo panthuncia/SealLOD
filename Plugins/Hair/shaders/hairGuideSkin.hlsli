@@ -18,6 +18,7 @@
 #endif
 
 #include "Hair/HairRodShared.h"
+#include "Hair/HairInterpShared.h"
 
 // A strand vertex this frame and in the previous one.
 struct HairEvaluatedPoint
@@ -112,6 +113,39 @@ HairQuat HairGuideFrameAt(uint guideBase, uint guideSegmentCount, float paramete
     const HairQuat start = HairQuatNlerp(HairQuatMake(before.xyz, before.w), HairQuatMake(at.xyz, at.w), 0.5f);
     const HairQuat end = HairQuatNlerp(HairQuatMake(at.xyz, at.w), HairQuatMake(after.xyz, after.w), 0.5f);
     return HairQuatNlerp(start, end, share);
+}
+
+// Step S8b: a rod guide's joint turn at a curve parameter (HairInterpShared.h), per unit of parameter, this frame's (slot 0)
+// or the previous one's (slot 1): joint k (point k) is frame k against frame k-1, a world rotation vector; the root and the
+// tip have none, and between joints it is interpolated.
+float3 HairGuideTurnAt(uint guideBase, uint guideSegmentCount, float parameter, uint slot)
+{
+    HAIR_GUIDE_FRAME_BUFFER frames = ResourceDescriptorHeap[HAIR_GUIDE_FRAMES];
+    const float along = saturate(parameter) * (float)guideSegmentCount;
+    const uint k = min((uint)along, guideSegmentCount);
+    const float share = along - (float)k;
+    float3 turn = float3(0.0f, 0.0f, 0.0f);
+    [unroll]
+    for (uint j = 0u; j < 2u; ++j)
+    {
+        const uint joint = k + j;
+        const float weight = j == 0u ? 1.0f - share : share;
+        if (joint > 0u && joint < guideSegmentCount && weight > 0.0f)
+        {
+            const float4 before = frames[2u * (guideBase + joint - 1u) + slot];
+            const float4 at = frames[2u * (guideBase + joint) + slot];
+            turn += weight * HairPgiJointTurn(HairQuatMake(before.xyz, before.w), HairQuatMake(at.xyz, at.w));
+        }
+    }
+    return turn * (float)guideSegmentCount;
+}
+
+// The root's orientation: groom rest space -> world (HairFollowRoot without position or scale; hairRod.hlsli's
+// HairRodRootRotation).
+HairQuat HairFollowRotation(HairRootFollow follow)
+{
+    return HairQuatFromColumns(mul(mul(follow.restBasis, float3(1.0f, 0.0f, 0.0f)), follow.basis),
+        mul(mul(follow.restBasis, float3(0.0f, 1.0f, 0.0f)), follow.basis), mul(mul(follow.restBasis, float3(0.0f, 0.0f, 1.0f)), follow.basis));
 }
 
 // A world-space vector in the groom's rest orientation, under a root's frame (HairFollowRoot's rotation, inverted).

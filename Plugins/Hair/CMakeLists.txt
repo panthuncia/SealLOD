@@ -9,17 +9,25 @@ add_library(HairCore STATIC
     include/Hair/AlembicGroomReader.h
     include/Hair/GroomBuilder.h
     include/Hair/GroomFile.h
+    include/Hair/GroomRig.h
     include/Hair/GroomSource.h
+    include/Hair/GroomVariation.h
+    include/Hair/HairAirShared.h
     include/Hair/HairBendRowShared.h
     include/Hair/HairBsdfShared.h
     include/Hair/HairCosseratShared.h
+    include/Hair/HairDragShared.h
     include/Hair/HairFileReader.h
+    include/Hair/HairGridShared.h
     include/Hair/HairScatterShared.h
     include/Hair/HairVolumeShared.h
     include/Hair/HairGPUTypes.h
+    include/Hair/HairInterpShared.h
     include/Hair/HairLod.h
     include/Hair/HairLodShared.h
     include/Hair/HairMath.h
+    include/Hair/HairMeshField.h
+    include/Hair/HairMeshFieldShared.h
     include/Hair/HairRod.h
     include/Hair/HairRodCpu.h
     include/Hair/HairRodShared.h
@@ -27,15 +35,19 @@ add_library(HairCore STATIC
     src/AlembicGroomReader.cpp
     src/GroomBuilder.cpp
     src/GroomFile.cpp
+    src/GroomRig.cpp
     src/GroomSource.cpp
+    src/GroomVariation.cpp
     src/HairFileReader.cpp
+    src/HairMeshField.cpp
     src/HairRod.cpp
     src/HairRodInverse.cpp
     src/ProceduralGroom.cpp)
 add_library(BasicRenderer::HairCore ALIAS HairCore)
 target_compile_features(HairCore PUBLIC cxx_std_20)
 target_include_directories(HairCore PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
-target_link_libraries(HairCore PRIVATE Alembic::Alembic)
+# Step S7: the rig sidecar is JSON.
+target_link_libraries(HairCore PRIVATE Alembic::Alembic nlohmann_json::nlohmann_json)
 
 # The tests link Alembic themselves to write the archives they import.
 add_executable(HairCoreTests
@@ -45,15 +57,26 @@ add_executable(HairCoreTests
     tests/HairCoreTests.cpp
     tests/HairCosseratCpu.h
     tests/HairCosseratTests.cpp
+    tests/HairDragTests.cpp
+    tests/HairGridTests.cpp
+    tests/HairInterpTests.cpp
+    tests/HairMeshFieldTests.cpp
     tests/HairRodContactTests.cpp
     tests/HairRodCpu.h
     tests/HairRodLingerTests.cpp
     tests/HairRodPhysicsTests.cpp
     tests/HairRodRestTests.cpp
+    tests/HairRodStretchTests.cpp
     tests/HairRodTests.cpp
-    tests/HairScatterTests.cpp)
+    tests/HairScatterTests.cpp
+    tests/HairTieTests.cpp
+    tests/HairVariationTests.cpp)
 target_link_libraries(HairCoreTests PRIVATE HairCore Alembic::Alembic)
 add_test(NAME HairCoreTests COMMAND HairCoreTests)
+
+# Step S4f: the CPU groom validation tool (docs/hair.md, "Groom validation and dense-groom preprocessing (S4f)").
+add_executable(HairGroomCheck tools/HairGroomCheck.cpp)
+target_link_libraries(HairGroomCheck PRIVATE HairCore)
 
 # The renderer plugin: runtime, frame graph extension and control commands. It uses the renderer's public headers only.
 add_library(HairPlugin STATIC
@@ -74,14 +97,21 @@ target_link_libraries(HairPlugin PUBLIC HairCore BasicRenderer::BasicRenderer)
 # C++/HLSL headers they share with the plugin in HairShaders/Hair/.
 set(HAIR_SHADER_STAGE_DIR "${CMAKE_BINARY_DIR}/BasicRenderer/HairShaders")
 set(HAIR_SHADER_FILES
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairAir.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairAir.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairBsdf.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairCommon.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairCosserat.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairComposite.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairDebugOverlay.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairDrag.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairGrid.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairGrid.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairGuideLevels.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairGuideSkin.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairHit.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairMeshField.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairMeshField.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairRaster.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairRasterCulled.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairResolve.hlsl"
@@ -98,11 +128,16 @@ set(HAIR_SHADER_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairVolume.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairVolume.hlsli")
 set(HAIR_SHADER_SHARED_HEADERS
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairAirShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairBendRowShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairBsdfShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairCosseratShared.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairDragShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairGPUTypes.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairGridShared.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairInterpShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairLodShared.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairMeshFieldShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairRodShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairRuntimeGPUTypes.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairScatterShared.h"

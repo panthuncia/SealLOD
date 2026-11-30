@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -223,6 +224,50 @@ namespace {
             });
         }
         return order;
+    }
+
+    // Step S4f: a strand's shape, its points at a quarter, half, three quarters and the tip of its length less its root.
+    using Shape = std::array<Float3, 4>;
+    Shape ShapeOf(const GroomSource& source, std::uint32_t strand)
+    {
+        std::vector<Float3> points;
+        std::vector<float> widths;
+        ResampleStrand(source, strand, 2u, points, widths);
+        return { points[1] - points[0], points[2] - points[0], points[3] - points[0], points[4] - points[0] };
+    }
+
+    float ShapeDistanceSquared(const Shape& a, const Shape& b)
+    {
+        float sum = 0.0f;
+        for (int i = 0; i < 4; ++i) sum += DistanceSquared(a[i], b[i]);
+        return 0.25f * sum;
+    }
+
+    // Step S4f: `count` strands by farthest-point sampling in (root, weight times shape), from the strand nearest the
+    // roots' centre. Returns a flag a strand.
+    std::vector<std::uint8_t> SelectGuidesByShape(std::span<const Float3> roots, std::span<const Shape> shapes, std::uint32_t count, float weight)
+    {
+        const std::size_t n = roots.size();
+        std::vector<std::uint8_t> flags(n, 0u);
+        std::vector<float> nearest(n, kFloatMax);
+        Float3 centre{};
+        for (const Float3& r : roots) centre = centre + r;
+        centre = centre * (1.0f / static_cast<float>(std::max<std::size_t>(n, 1u)));
+        std::size_t pick = 0u;
+        for (std::size_t i = 1; i < n; ++i) if (DistanceSquared(roots[i], centre) < DistanceSquared(roots[pick], centre)) pick = i;
+        const float w2 = weight * weight;
+        for (std::uint32_t k = 0; k < count && k < n; ++k) {
+            flags[pick] = 1u;
+            std::size_t next = pick;
+            float farthest = -1.0f;
+            for (std::size_t i = 0; i < n; ++i) {
+                const float d = DistanceSquared(roots[i], roots[pick]) + w2 * ShapeDistanceSquared(shapes[i], shapes[pick]);
+                nearest[i] = std::min(nearest[i], d);
+                if (!flags[i] && nearest[i] > farthest) { farthest = nearest[i]; next = i; }
+            }
+            pick = next;
+        }
+        return flags;
     }
 
     // Splits `strands` in half along the widest feature axis until every part fits a cluster. Appends the end
@@ -536,6 +581,169 @@ namespace {
 
 } // namespace
 
+void ResampleGuide(const GroomSource& source, std::uint32_t strand, const GroomBuildSettings& settings, std::vector<Float3>& positions)
+{
+    const std::uint32_t begin = source.StrandPointOffset(strand);
+    const std::uint32_t count = source.StrandPointCount(strand);
+    std::vector<Float3> smooth(source.positions.begin() + begin, source.positions.begin() + begin + count);
+    // Laplacian passes, the root, its first point (the direction it leaves the scalp) and the tip held.
+    std::vector<Float3> next = smooth;
+    for (std::uint32_t pass = 0; pass < settings.guideSmoothing && count > 3u; ++pass) {
+        for (std::uint32_t i = 2; i + 1u < count; ++i) next[i] = smooth[i] + ((smooth[i - 1u] + smooth[i + 1u]) * 0.5f - smooth[i]) * 0.5f;
+        smooth.swap(next);
+        next = smooth;
+    }
+    // Turns of the smoothed strand.
+    double turning = 0.0;
+    Float3 previous{};
+    bool hasPrevious = false;
+    for (std::uint32_t i = 0; i + 1u < count; ++i) {
+        const Float3 segment = smooth[i + 1u] - smooth[i];
+        const float l = Length(segment);
+        if (!(l > 0.0f)) continue;
+        const Float3 direction = segment * (1.0f / l);
+        if (hasPrevious) turning += std::acos(std::clamp(Dot(previous, direction), -1.0f, 1.0f));
+        previous = direction;
+        hasPrevious = true;
+    }
+    const double turns = turning / (2.0 * 3.14159265358979);
+    const std::uint32_t segments = std::clamp(static_cast<std::uint32_t>(std::ceil(turns * settings.guideSegmentsPerTurn)),
+        std::max(settings.guideMinSegments, 2u), static_cast<std::uint32_t>(HAIR_MAX_GUIDE_SEGMENTS));
+    // Step S5 item 0: a strand with no more segments than that is its own guide, as authored.
+    if (segments + 1u >= count) {
+        positions.assign(source.positions.begin() + begin, source.positions.begin() + begin + count);
+        return;
+    }
+    // Otherwise the points nearest equal arc lengths, one point at most each and room left for the rest, of the smoothed
+    // strand for a curl (the smoothing draws a curl's guide toward its centre line), of the source for a strand that turns
+    // less than once. Step S5 item 0: the smoothing shrank hair laid on the convex scalp or shoulder into it, and points
+    // on a source's chords (the earlier interpolation) lay inside the surface the strand was laid on; such guides started
+    // in contact and settled at release (combed, shoulder).
+    const std::vector<Float3> sourcePoints(source.positions.begin() + begin, source.positions.begin() + begin + count);
+    const std::vector<Float3>& placed = turns < 1.0 ? sourcePoints : smooth;
+    std::vector<double> arc(count, 0.0);
+    for (std::uint32_t i = 1; i < count; ++i) arc[i] = arc[i - 1u] + Length(placed[i] - placed[i - 1u]);
+    positions.resize(segments + 1u);
+    positions.front() = placed.front();
+    positions.back() = placed.back();
+    std::uint32_t at = 0u;
+    for (std::uint32_t i = 1; i < segments; ++i) {
+        const double target = arc.back() * i / segments;
+        const std::uint32_t last = count - 1u - (segments - i); // leaves a point for each of the later ones
+        std::uint32_t k = at + 1u;
+        while (k < last && std::abs(arc[k + 1u] - target) <= std::abs(arc[k] - target)) ++k;
+        positions[i] = placed[k];
+        at = k;
+    }
+}
+
+std::vector<float> GuideFibreLengths(const BuiltGroom& groom)
+{
+    std::vector<double> perGuide(groom.GuideCount(), 0.0);
+    for (const HairStrandRecord& strand : groom.strands) {
+        const HairClusterHeader& cluster = groom.clusters[strand.clusterIndex];
+        const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
+        double length = 0.0;
+        Float3 previous = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset]);
+        for (std::uint32_t i = 1u; i < count; ++i) {
+            const Float3 point = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset + i]);
+            length += Length(point - previous);
+            previous = point;
+        }
+        for (std::uint32_t k = 0u; k < 3u; ++k) {
+            if (strand.guideIndices[k] < perGuide.size()) perGuide[strand.guideIndices[k]] += strand.guideWeights[k] * length;
+        }
+    }
+    std::vector<float> rows(groom.guideRestPoints.size(), 0.0f);
+    std::uint32_t offset = 0u;
+    for (std::uint32_t rank = 0u; rank < groom.GuideCount(); ++rank) {
+        struct { std::uint32_t offset, count; } range{ offset, groom.guidePointCounts[rank] };
+        offset += range.count;
+        double guideLength = 0.0;
+        for (std::uint32_t i = 1u; i < range.count; ++i) {
+            guideLength += Length(groom.guideRestPoints[range.offset + i] - groom.guideRestPoints[range.offset + i - 1u]);
+        }
+        for (std::uint32_t i = 0u; i < range.count && guideLength > 0.0; ++i) {
+            double around = 0.0;
+            if (i > 0u) around += 0.5 * Length(groom.guideRestPoints[range.offset + i] - groom.guideRestPoints[range.offset + i - 1u]);
+            if (i + 1u < range.count) around += 0.5 * Length(groom.guideRestPoints[range.offset + i + 1u] - groom.guideRestPoints[range.offset + i]);
+            // Step S6: a guide of thicker fibres brings more mass (HairGuideRodRest::mass, its fibres' radius squared).
+            const std::size_t row = range.offset + i;
+            const double mass = row < groom.guideRodRest.size() && groom.guideRodRest[row].mass > 0.0f ? groom.guideRodRest[row].mass : 1.0;
+            rows[row] = static_cast<float>(perGuide[rank] * around / guideLength * mass);
+        }
+    }
+    return rows;
+}
+
+std::vector<float> GuideFibreAlignments(const BuiltGroom& groom)
+{
+    const std::uint32_t guideCount = groom.GuideCount();
+    std::vector<std::uint32_t> offsets(guideCount + 1u, 0u);
+    for (std::uint32_t rank = 0u; rank < guideCount; ++rank) offsets[rank + 1u] = offsets[rank] + groom.guidePointCounts[rank];
+    const std::size_t rowCount = groom.guideRestPoints.size();
+    std::vector<double> parameter(rowCount, 0.0);
+    std::vector<Float3> tangent(rowCount);
+    for (std::uint32_t rank = 0u; rank < guideCount; ++rank) {
+        const std::uint32_t o = offsets[rank], n = groom.guidePointCounts[rank];
+        if (n < 2u || o + n > rowCount) continue;
+        for (std::uint32_t i = 1u; i < n; ++i) parameter[o + i] = parameter[o + i - 1u] + Length(groom.guideRestPoints[o + i] - groom.guideRestPoints[o + i - 1u]);
+        const double total = parameter[o + n - 1u];
+        for (std::uint32_t i = 0u; i < n; ++i) {
+            if (total > 0.0) parameter[o + i] /= total;
+            tangent[o + i] = Normalize(i == 0u ? groom.guideRestPoints[o + 1u] - groom.guideRestPoints[o] : groom.guideRestPoints[o + i] - groom.guideRestPoints[o + i - 1u]);
+        }
+    }
+    std::vector<double> sum(rowCount, 0.0), weight(rowCount, 0.0);
+    std::vector<Float3> points;
+    for (const HairStrandRecord& strand : groom.strands) {
+        const HairClusterHeader& cluster = groom.clusters[strand.clusterIndex];
+        const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
+        points.resize(count);
+        double total = 0.0;
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            points[i] = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset + i]);
+            if (i > 0u) total += Length(points[i] - points[i - 1u]);
+        }
+        if (!(total > 0.0)) continue;
+        // Each bound guide's row nearest the segment's curve parameter, walked forward with it.
+        std::uint32_t row[3] = { 0u, 0u, 0u };
+        bool bound[3] = { false, false, false };
+        for (std::uint32_t k = 0u; k < 3u; ++k) {
+            const std::uint32_t rank = strand.guideIndices[k];
+            bound[k] = rank < guideCount && strand.guideWeights[k] > 0.0f && groom.guidePointCounts[rank] >= 2u && offsets[rank + 1u] <= rowCount;
+            if (bound[k]) row[k] = offsets[rank];
+        }
+        double arc = 0.0;
+        for (std::uint32_t i = 1u; i < count; ++i) {
+            const Float3 d = points[i] - points[i - 1u];
+            const double length = Length(d);
+            const double s = (arc + 0.5 * length) / total;
+            arc += length;
+            if (!(length > 0.0)) continue;
+            Float3 interpolated{};
+            for (std::uint32_t k = 0u; k < 3u; ++k) {
+                if (!bound[k]) continue;
+                const std::uint32_t last = offsets[strand.guideIndices[k] + 1u] - 1u;
+                while (row[k] < last && std::abs(parameter[row[k] + 1u] - s) <= std::abs(parameter[row[k]] - s)) ++row[k];
+                interpolated = interpolated + tangent[row[k]] * strand.guideWeights[k];
+            }
+            interpolated = Normalize(interpolated);
+            const double c = Dot(d, interpolated) / length;
+            for (std::uint32_t k = 0u; k < 3u; ++k) {
+                if (!bound[k]) continue;
+                sum[row[k]] += strand.guideWeights[k] * length * c * c;
+                weight[row[k]] += strand.guideWeights[k] * length;
+            }
+        }
+    }
+    std::vector<float> rows(rowCount, 1.0f);
+    for (std::size_t i = 0; i < rowCount; ++i) {
+        if (weight[i] > 0.0) rows[i] = static_cast<float>(std::clamp(sum[i] / weight[i], 0.0, 1.0));
+    }
+    return rows;
+}
+
 void ResampleStrand(const GroomSource& source,
                     std::uint32_t strand,
                     std::uint32_t vertexLevel,
@@ -574,7 +782,171 @@ void ResampleStrand(const GroomSource& source,
     widths.back() = source.widths[begin + sourceCount - 1u];
 }
 
-bool BuildGroom(const GroomSource& source,
+namespace {
+
+// Step S7 (the rig): arc lengths along a polyline.
+std::vector<double> ArcLengths(std::span<const Float3> points)
+{
+    std::vector<double> arc(points.size(), 0.0);
+    for (std::size_t i = 1; i < points.size(); ++i) arc[i] = arc[i - 1u] + Length(points[i] - points[i - 1u]);
+    return arc;
+}
+
+Float3 PointAtArc(std::span<const Float3> points, std::span<const double> arc, double s)
+{
+    if (s <= 0.0) return points.front();
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        if (arc[i] >= s) {
+            const double l = arc[i] - arc[i - 1u];
+            return Lerp(points[i - 1u], points[i], l > 0.0 ? static_cast<float>((s - arc[i - 1u]) / l) : 0.0f);
+        }
+    }
+    return points.back();
+}
+
+// A polyline resampled to `segments` segments at equal arc length within each piece between `knots` (arc lengths, inside
+// the polyline, sorted), each piece taking segments in proportion to its length (at least one): the knots are points
+// of the result. `knotPoints` gets each knot's index.
+std::vector<Float3> ResampleWithKnots(std::span<const Float3> points, std::vector<double> knots, std::uint32_t segments, std::vector<std::uint32_t>& knotPoints)
+{
+    const std::vector<double> arc = ArcLengths(points);
+    const double total = arc.back();
+    knots.erase(std::remove_if(knots.begin(), knots.end(), [&](double k) { return !(k > 0.0 && k < total); }), knots.end());
+    std::sort(knots.begin(), knots.end());
+    knots.erase(std::unique(knots.begin(), knots.end(), [&](double a, double b) { return b - a < 1.0e-6 * total; }), knots.end());
+    std::vector<double> edges{ 0.0 };
+    edges.insert(edges.end(), knots.begin(), knots.end());
+    edges.push_back(total);
+    const std::uint32_t pieces = static_cast<std::uint32_t>(edges.size() - 1u);
+    segments = std::max(segments, pieces);
+    std::vector<std::uint32_t> counts(pieces, 1u);
+    std::uint32_t left = segments - pieces;
+    // Largest remainder: each piece's share of the rest by length.
+    std::vector<std::pair<double, std::uint32_t>> remainders;
+    for (std::uint32_t p = 0; p < pieces; ++p) {
+        const double share = total > 0.0 ? (edges[p + 1u] - edges[p]) / total * left : 0.0;
+        counts[p] += static_cast<std::uint32_t>(std::floor(share));
+        remainders.push_back({ share - std::floor(share), p });
+    }
+    std::uint32_t given = 0u;
+    for (std::uint32_t p = 0; p < pieces; ++p) given += counts[p] - 1u;
+    std::sort(remainders.begin(), remainders.end(), [](auto a, auto b) { return a.first > b.first; });
+    for (std::uint32_t i = 0; given < left && i < remainders.size(); ++i, ++given) ++counts[remainders[i].second];
+    std::vector<Float3> result{ points.front() };
+    knotPoints.clear();
+    for (std::uint32_t p = 0; p < pieces; ++p) {
+        for (std::uint32_t k = 1; k <= counts[p]; ++k) result.push_back(PointAtArc(points, arc, edges[p] + (edges[p + 1u] - edges[p]) * k / counts[p]));
+        if (p + 1u < pieces) knotPoints.push_back(static_cast<std::uint32_t>(result.size() - 1u));
+    }
+    result.back() = points.back();
+    return result;
+}
+
+// The key a strand binds by (step S7): its bundle, else its tie, else none. Strands bind only to guides of their own key,
+// so no render strand blends hair inside a tie or bundle with hair outside it.
+std::int64_t RigKey(const GroomSource& source, std::uint32_t strand)
+{
+    if (!source.strandBundles.empty() && source.strandBundles[strand] >= 0) return 1000000 + source.strandBundles[strand];
+    if (!source.strandTies.empty() && source.strandTies[strand] >= 0) return source.strandTies[strand];
+    return -1;
+}
+
+float StrandArcLength(const GroomSource& source, std::uint32_t strand)
+{
+    const std::uint32_t begin = source.StrandPointOffset(strand);
+    double sum = 0.0;
+    for (std::uint32_t i = begin + 1u; i < begin + source.StrandPointCount(strand); ++i) sum += Length(source.positions[i] - source.positions[i - 1u]);
+    return static_cast<float>(sum);
+}
+
+// Step S7: a guide's geometry and constraints under the rig. A bundle's guide is its rod, with a point at each tie the rod
+// passes through; a tied or pinned strand's guide is its strand with points at its tie and at its pins' ends. Pinned
+// points (and the tie point of a tie on the transform, which holds it) are the guide's pins.
+bool BuildRigGuide(const GroomSource& source, std::uint32_t strand, std::span<const std::uint32_t> bundleGuideStrands, std::vector<Float3>& guidePoints,
+    BuiltGroom& groom, std::uint32_t rank, std::string* error)
+{
+    HairGuideConstraint& c = groom.guideConstraints[rank];
+    const auto fail = [&](const std::string& message) {
+        if (error != nullptr) *error = message;
+        return false;
+    };
+    const std::int32_t strandBundle = source.strandBundles.empty() ? -1 : source.strandBundles[strand];
+    if (strandBundle >= 0 && bundleGuideStrands[strandBundle] == strand) {
+        const GroomBundle& bundle = source.bundles[strandBundle];
+        std::vector<std::pair<float, std::uint32_t>> ties;
+        for (std::uint32_t t = 0; t < source.ties.size(); ++t) {
+            for (const GroomTie::BundleMember& member : source.ties[t].bundles) {
+                if (member.bundle == static_cast<std::uint32_t>(strandBundle)) ties.push_back({ member.arcLength, t });
+            }
+        }
+        std::sort(ties.begin(), ties.end());
+        std::vector<double> knots;
+        for (std::size_t k = 0; k < ties.size(); ++k) {
+            if (ties[k].second != ties[0].second + k) return fail("bundle " + std::to_string(strandBundle) + "'s ties must be consecutive in the order of its rod");
+            knots.push_back(ties[k].first);
+        }
+        std::vector<std::uint32_t> knotPoints;
+        const std::uint32_t segments = std::clamp(static_cast<std::uint32_t>(bundle.rod.size() - 1u), 8u, HAIR_MAX_GUIDE_SEGMENTS);
+        guidePoints = ResampleWithKnots(bundle.rod, knots, segments, knotPoints);
+        if (knotPoints.size() != ties.size()) return fail("a tie on bundle " + std::to_string(strandBundle) + " is not inside its rod");
+        for (const std::uint32_t point : knotPoints) {
+            if (point < 2u) return fail("a tie on bundle " + std::to_string(strandBundle) + " is at its rod's root");
+            SetGuideMaskBit(c.tiePoints, point);
+        }
+        c.tie = ties.empty() ? HAIR_INVALID_INDEX : ties[0].second;
+        c.tieParameter = 0.0f;
+        c.radius = bundle.radius;
+        return true;
+    }
+    const std::int32_t tie = source.strandTies.empty() ? -1 : source.strandTies[strand];
+    const float tieArc = tie >= 0 ? source.strandTieArcLengths[strand] : 0.0f;
+    std::vector<double> knots;
+    if (tie >= 0) knots.push_back(tieArc);
+    std::vector<std::pair<float, float>> ranges;
+    for (const GroomPin& pin : source.pins) {
+        if (pin.tie >= 0 && pin.tie != tie) continue;
+        const float to = pin.to >= 0.0f ? pin.to : tieArc;
+        if (pin.to < 0.0f && tie < 0) continue; // "up to the tie" on an untied strand: nothing
+        ranges.push_back({ pin.from, to });
+        if (pin.from > 0.0f) knots.push_back(pin.from);
+        knots.push_back(to);
+    }
+    if (knots.empty()) return true;
+    const std::uint32_t begin = source.StrandPointOffset(strand);
+    const std::vector<Float3> strandPoints(source.positions.begin() + begin, source.positions.begin() + begin + source.StrandPointCount(strand));
+    std::vector<std::uint32_t> knotPoints;
+    // The free part takes the segments the guide would have had; the pinned part gets its share on top.
+    const double total = ArcLengths(strandPoints).back();
+    double pinnedTo = 0.0;
+    for (const auto& range : ranges) pinnedTo = std::max<double>(pinnedTo, range.second);
+    const double baseSegments = static_cast<double>(std::max<std::size_t>(guidePoints.size(), 3u) - 1u);
+    const auto segments = static_cast<std::uint32_t>(std::min<double>(HAIR_MAX_GUIDE_SEGMENTS,
+        std::round(baseSegments * total / std::max(total - pinnedTo, 0.25 * total))));
+    guidePoints = ResampleWithKnots(strandPoints, knots, segments, knotPoints);
+    if (guidePoints.size() > HAIR_MAX_GUIDE_SEGMENTS + 1u) return fail("a tied guide has more than 64 segments");
+    const std::vector<double> arc = ArcLengths(guidePoints);
+    const double slack = 1.0e-4 * arc.back();
+    for (const auto& [from, to] : ranges) {
+        for (std::uint32_t i = 2; i < guidePoints.size(); ++i) {
+            if (arc[i] >= from - slack && arc[i] <= to + slack) SetGuideMaskBit(c.pins, i);
+        }
+    }
+    if (tie >= 0) {
+        std::uint32_t tiePoint = 0u;
+        for (std::uint32_t i = 1; i < guidePoints.size(); ++i) {
+            if (std::abs(arc[i] - tieArc) < std::abs(arc[tiePoint] - tieArc)) tiePoint = i;
+        }
+        if (tiePoint < 2u || tiePoint + 1u >= guidePoints.size()) return fail("strand " + std::to_string(strand) + "'s tie is at its root or tip");
+        SetGuideMaskBit(c.tiePoints, tiePoint);
+        c.tie = static_cast<std::uint32_t>(tie);
+        c.tieParameter = static_cast<float>(tiePoint) / static_cast<float>(guidePoints.size() - 1u);
+        // A tie on the transform holds its point as a pin (sliding: a pin that may move along the ring's axis).
+        if (source.ties[tie].attach == GroomTieAttach::Transform) SetGuideMaskBit(c.pins, tiePoint);
+    }
+    return true;
+}
+
+bool BuildGroomFromSource(const GroomSource& source,
                 const ScalpMesh* scalp,
                 const GroomBuildSettings& settings,
                 BuiltGroom& groom,
@@ -599,8 +971,42 @@ bool BuildGroom(const GroomSource& source,
         roots[strand] = source.positions[source.StrandPointOffset(strand)];
     }
 
+    // Step S4f: shapes, for the guide set and the binding by shape.
+    std::vector<Shape> shapes;
+    if (settings.guideSelectShapeWeight > 0.0f || settings.guideBindShapeWeight > 0.0f) {
+        shapes.resize(strandCount);
+        for (std::uint32_t strand = 0; strand < strandCount; ++strand) shapes[strand] = ShapeOf(source, strand);
+    }
+    std::vector<std::uint8_t> selectedGuides;
+    if (settings.guideSelectShapeWeight > 0.0f && source.guideFlags.empty()) {
+        selectedGuides = SelectGuidesByShape(roots, shapes, std::min(settings.maxGuideCount, strandCount), settings.guideSelectShapeWeight);
+    }
+    // Step S7: a bundle's guide is one of its members, flagged; with bundles the guides are the flagged strands only (a
+    // member that is not the bundle's guide must not be one: it would be simulated on its own).
+    const bool rig = source.HasRig();
+    std::vector<std::uint32_t> bundleGuideStrands(source.bundles.size(), 0u);
+    std::uint32_t flaggedCount = 0u;
+    if (rig) {
+        if (selectedGuides.empty()) selectedGuides = source.guideFlags;
+        selectedGuides.resize(strandCount, 0u);
+        for (std::size_t b = 0; b < source.bundles.size(); ++b) {
+            std::int32_t guide = source.bundles[b].guideStrand;
+            for (std::uint32_t strand = 0; guide < 0 && strand < source.strandBundles.size(); ++strand) {
+                if (source.strandBundles[strand] == static_cast<std::int32_t>(b)) guide = static_cast<std::int32_t>(strand);
+            }
+            if (guide < 0 || source.strandBundles.empty() || source.strandBundles[guide] != static_cast<std::int32_t>(b)) {
+                if (error != nullptr) *error = "bundle " + std::to_string(b) + " has no member strand for its guide";
+                return false;
+            }
+            bundleGuideStrands[b] = static_cast<std::uint32_t>(guide);
+            selectedGuides[guide] = 1u;
+        }
+        for (const std::uint8_t flag : selectedGuides) flaggedCount += flag != 0u ? 1u : 0u;
+    }
+
     // Rank.
-    const std::vector<std::uint32_t> order = RankStrands(roots, source.guideFlags); // rank -> source strand
+    const std::vector<std::uint32_t> order = RankStrands(roots, selectedGuides.empty() ? std::span<const std::uint8_t>(source.guideFlags)
+                                                                                       : std::span<const std::uint8_t>(selectedGuides)); // rank -> source strand
     std::vector<std::uint32_t> rankOf(strandCount);                                 // source strand -> rank
     for (std::uint32_t rank = 0; rank < strandCount; ++rank) {
         rankOf[order[rank]] = rank;
@@ -631,7 +1037,7 @@ bool BuildGroom(const GroomSource& source,
     }
 
     // Guide-capable set and its levels.
-    const std::uint32_t guideCount = std::min(settings.maxGuideCount, strandCount);
+    const std::uint32_t guideCount = std::min(rig && !source.bundles.empty() ? flaggedCount : settings.maxGuideCount, strandCount);
     groom.guideLevelOffsets.push_back(0u);
     for (std::uint64_t end = settings.guideLevelBase; groom.guideLevelOffsets.back() < guideCount; end *= 4u) {
         groom.guideLevelOffsets.push_back(static_cast<std::uint32_t>(std::min<std::uint64_t>(end, guideCount)));
@@ -675,6 +1081,27 @@ bool BuildGroom(const GroomSource& source,
             HairGuideBinding& binding = groom.guideBindings[guide];
             binding.level = level;
             bindToNearest(parents, guideRoots[guide], parentBegin, binding.parentIndices, binding.parentWeights);
+            if (rig) {
+                // Step S7: parents of the guide's own tie or bundle where the level below has any.
+                const std::int64_t key = RigKey(source, order[guide]);
+                std::array<std::pair<float, std::uint32_t>, 3> best{ { { kFloatMax, HAIR_INVALID_INDEX }, { kFloatMax, HAIR_INVALID_INDEX }, { kFloatMax, HAIR_INVALID_INDEX } } };
+                for (std::uint32_t parent = parentBegin; parent < begin; ++parent) {
+                    if (RigKey(source, order[parent]) != key) continue;
+                    const float d = DistanceSquared(guideRoots[guide], guideRoots[parent]);
+                    if (d >= best[2].first) continue;
+                    best[2] = { d, parent };
+                    std::sort(best.begin(), best.end());
+                }
+                if (best[0].second != HAIR_INVALID_INDEX) {
+                    float total = 0.0f;
+                    for (std::uint32_t i = 0; i < 3u; ++i) {
+                        binding.parentIndices[i] = best[i].second;
+                        binding.parentWeights[i] = best[i].second != HAIR_INVALID_INDEX ? 1.0f / (std::sqrt(best[i].first) + 1.0e-6f) : 0.0f;
+                        total += binding.parentWeights[i];
+                    }
+                    for (std::uint32_t i = 0; i < 3u; ++i) binding.parentWeights[i] /= total;
+                }
+            }
             binding.randomOffset = RandomUnit(settings.seed, 0u, guide);
         }
     }
@@ -725,9 +1152,43 @@ bool BuildGroom(const GroomSource& source,
             record.width = *std::max_element(strandWidths.begin(), strandWidths.end());
             record.clusterIndex = clusterIndex;
             record.guideIndices[0] = record.guideIndices[1] = record.guideIndices[2] = HAIR_INVALID_INDEX;
+            record.tieParameter = 0.0f;
+            record.bundle = HAIR_INVALID_INDEX;
+            const std::int32_t strandBundle = rig && !source.strandBundles.empty() ? source.strandBundles[sourceStrand] : -1;
+            const std::int32_t strandTie = rig && !source.strandTies.empty() ? source.strandTies[sourceStrand] : -1;
+            if (strandBundle >= 0 || strandTie >= 0) {
+                const float length = StrandArcLength(source, sourceStrand);
+                const float at = strandBundle >= 0 ? source.strandBundleArcLengths[sourceStrand] : source.strandTieArcLengths[sourceStrand];
+                record.tieParameter = length > 0.0f ? std::clamp(at / length, 0.0f, 0.999f) : 0.0f;
+                record.bundle = strandBundle >= 0 ? static_cast<std::uint32_t>(strandBundle) : HAIR_INVALID_INDEX;
+            }
             if (record.rank < guideCount) {
                 record.guideIndices[0] = record.rank;
                 record.guideWeights[0] = 1.0f;
+            } else if (strandBundle >= 0) {
+                // Step S7: a bundle member follows its bundle's rod alone.
+                record.guideIndices[0] = rankOf[bundleGuideStrands[strandBundle]];
+                record.guideWeights[0] = 1.0f;
+            } else if (rig) {
+                // Step S7: the three guides of the strand's own tie (or none) nearest in (root, weight times shape).
+                const std::int64_t key = RigKey(source, sourceStrand);
+                const float w2 = settings.guideBindShapeWeight * settings.guideBindShapeWeight;
+                std::array<std::pair<float, std::uint32_t>, 3> best{ { { kFloatMax, HAIR_INVALID_INDEX }, { kFloatMax, HAIR_INVALID_INDEX }, { kFloatMax, HAIR_INVALID_INDEX } } };
+                for (std::uint32_t guide = 0; guide < guideCount; ++guide) {
+                    if (RigKey(source, order[guide]) != key) continue;
+                    float score = DistanceSquared(roots[sourceStrand], guideRoots[guide]);
+                    if (w2 > 0.0f) score += w2 * ShapeDistanceSquared(shapes[sourceStrand], shapes[order[guide]]);
+                    if (score >= best[2].first) continue;
+                    best[2] = { score, guide };
+                    std::sort(best.begin(), best.end());
+                }
+                float total = 0.0f;
+                for (std::uint32_t i = 0; i < 3u; ++i) {
+                    record.guideIndices[i] = best[i].second;
+                    record.guideWeights[i] = best[i].second != HAIR_INVALID_INDEX ? 1.0f / (std::sqrt(best[i].first) + 1.0e-6f) : 0.0f;
+                    total += record.guideWeights[i];
+                }
+                for (std::uint32_t i = 0; i < 3u && total > 0.0f; ++i) record.guideWeights[i] /= total;
             } else {
                 // Authored guides, when every one of them is guide-capable and their weights are usable.
                 std::uint32_t authored = 0u;
@@ -748,6 +1209,25 @@ bool BuildGroom(const GroomSource& source,
                     for (std::uint32_t i = 0; i < authored; ++i) {
                         record.guideWeights[i] /= total;
                     }
+                } else if (settings.guideBindShapeWeight > 0.0f) {
+                    // Step S4f: the three guides nearest in (root, weight times shape) among those near the root.
+                    const PointGrid::Nearest near = guideGrid.FindNearest3(roots[sourceStrand]);
+                    const float radius = 3.0f * near.distances[near.count > 0u ? near.count - 1u : 0u] + 1.0e-6f;
+                    const float w2 = settings.guideBindShapeWeight * settings.guideBindShapeWeight;
+                    std::array<std::pair<float, std::uint32_t>, 3> best{ { { kFloatMax, HAIR_INVALID_INDEX }, { kFloatMax, HAIR_INVALID_INDEX }, { kFloatMax, HAIR_INVALID_INDEX } } };
+                    guideGrid.ForEachWithin(roots[sourceStrand], radius, [&](std::uint32_t guide, float d) {
+                        const float score = d + w2 * ShapeDistanceSquared(shapes[sourceStrand], shapes[order[guide]]);
+                        if (score >= best[2].first) return;
+                        best[2] = { score, guide };
+                        std::sort(best.begin(), best.end());
+                    });
+                    float total = 0.0f;
+                    for (std::uint32_t i = 0; i < 3u; ++i) {
+                        record.guideIndices[i] = best[i].second;
+                        record.guideWeights[i] = best[i].second != HAIR_INVALID_INDEX ? 1.0f / (std::sqrt(best[i].first) + 1.0e-6f) : 0.0f;
+                        total += record.guideWeights[i];
+                    }
+                    for (std::uint32_t i = 0; i < 3u; ++i) record.guideWeights[i] /= total;
                 } else {
                     bindToNearest(guideGrid, roots[sourceStrand], 0u, record.guideIndices, record.guideWeights);
                 }
@@ -794,22 +1274,84 @@ bool BuildGroom(const GroomSource& source,
         groom.aggregates[clusterIndex] = BuildAggregate(clusterPoints, cluster.strandCount, pointsPerStrand);
     }
 
-    // The rod solver's sag-free rest state of every guide, from its points as the GPU decodes them, for the build gravity.
+    // The guides' rest points (step S4f): each guide's strand as the GPU decodes it, or its own geometry.
+    groom.guidePointCounts.resize(guideCount);
+    if (rig) {
+        HairGuideConstraint none{};
+        none.tie = HAIR_INVALID_INDEX;
+        groom.guideConstraints.assign(guideCount, none);
+    }
     for (std::uint32_t rank = 0; rank < guideCount; ++rank) {
         const std::uint32_t strandIndex = groom.guideStrandIndices[rank];
-        const HairStrandRecord& record = groom.strands[strandIndex];
-        const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-        std::vector<Float3> guidePoints(HairStrandPointCount(cluster.vertexLevel));
-        for (std::size_t i = 0; i < guidePoints.size(); ++i) guidePoints[i] = DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]);
+        std::vector<Float3> guidePoints;
+        if (settings.guideSegmentsPerTurn > 0.0f) {
+            ResampleGuide(source, sourceStrands[strandIndex], settings, guidePoints);
+        } else {
+            const HairStrandRecord& record = groom.strands[strandIndex];
+            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
+            guidePoints.resize(HairStrandPointCount(cluster.vertexLevel));
+            for (std::size_t i = 0; i < guidePoints.size(); ++i) guidePoints[i] = DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]);
+        }
+        if (rig && !BuildRigGuide(source, sourceStrands[strandIndex], bundleGuideStrands, guidePoints, groom, rank, error)) return false;
+        groom.guidePointCounts[rank] = static_cast<std::uint32_t>(guidePoints.size());
+        groom.guideRestPoints.insert(groom.guideRestPoints.end(), guidePoints.begin(), guidePoints.end());
+    }
+    if (rig) {
+        // Step S7: the ties and bundles as the GPU reads them.
+        const GroomPhysicalMaterial& m = groom.material;
+        const float linearDensity = m.fibreCount * m.fibreDensity * kPi * m.fibreRadius * m.fibreRadius;
+        for (const GroomTie& tie : source.ties) {
+            HairTie built{};
+            built.center = tie.center;
+            built.radius = tie.radius;
+            built.axis = Normalize(tie.axis);
+            built.mode = tie.mode == GroomTieMode::Sliding ? HAIR_TIE_MODE_SLIDING : HAIR_TIE_MODE_LOCKED;
+            built.attach = tie.attach == GroomTieAttach::Free ? HAIR_TIE_ATTACH_FREE : HAIR_TIE_ATTACH_TRANSFORM;
+            built.staticFriction = tie.staticFriction;
+            built.kineticFriction = std::min(tie.kineticFriction, tie.staticFriction);
+            built.grip = tie.grip / std::max(linearDensity, 1.0e-12f);
+            groom.ties.push_back(built);
+        }
+        for (std::size_t b = 0; b < source.bundles.size(); ++b) {
+            const GroomBundle& bundle = source.bundles[b];
+            HairBundle built{};
+            built.guideRank = rankOf[bundleGuideStrands[b]];
+            for (const std::int32_t member : source.strandBundles) built.memberCount += member == static_cast<std::int32_t>(b) ? 1u : 0u;
+            built.radius = bundle.radius;
+            // Bend (and twist) stiffness over mass, the rod's against a guide's: fibreCount^(b - 1) for each.
+            built.stiffness = std::pow(bundle.fibreCount, bundle.bondingExponent - 1.0f) / std::pow(m.fibreCount, m.bondingExponent - 1.0f);
+            groom.bundles.push_back(built);
+        }
+    }
+    // The rod solver's sag-free rest state of every guide, from its rest points, for the build gravity. Step S7: of the
+    // part of a guide past its pinned points (GuideRestStart).
+    const std::vector<std::size_t> restRows = GuideRestRows(groom);
+    for (std::uint32_t rank = 0; rank < guideCount; ++rank) {
+        const std::uint32_t strandIndex = groom.guideStrandIndices[rank];
+        const std::uint32_t start = GuideRestStart(groom, rank);
+        const std::vector<Float3> guidePoints(groom.guideRestPoints.begin() + static_cast<std::ptrdiff_t>(restRows[rank] + start),
+            groom.guideRestPoints.begin() + static_cast<std::ptrdiff_t>(restRows[rank + 1u]));
         const HairRootBinding& binding = groom.rootBindings[strandIndex];
         RodRest rodRest;
         if (!SolveRodRest(guidePoints, Float3{ 0.0f, -kRodBuildGravity, 0.0f }, binding.restNormal, rodRest)) {
             rodRest.bend.assign(guidePoints.size(), {}); // a guide of two points has nothing to hold up
-            rodRest.bend.assign(guidePoints.size(), {});
             rodRest.tensions.assign(guidePoints.size(), 0.0f);
             rodRest.twists.assign(guidePoints.size(), 0.0f);
         }
+        if (start > 0u) {
+            rodRest.bend.insert(rodRest.bend.begin(), start, Float3{});
+            rodRest.tensions.insert(rodRest.tensions.begin(), start, 0.0f);
+            rodRest.twists.insert(rodRest.twists.begin(), start, 0.0f);
+        }
         PackRodRest(rodRest, groom.guideRodRest);
+    }
+    for (const HairBundle& bundle : groom.bundles) {
+        // A bundle's rod: its rows' stiffness and the mass it brings to the grid are the bundle's fibres'.
+        const float massFactor = source.bundles[&bundle - groom.bundles.data()].fibreCount / std::max(groom.material.fibreCount, 1.0f);
+        for (std::size_t row = restRows[bundle.guideRank]; row < restRows[bundle.guideRank + 1u]; ++row) {
+            groom.guideRodRest[row].stiffness = bundle.stiffness;
+            groom.guideRodRest[row].mass = massFactor;
+        }
     }
 
     if (info != nullptr) {
@@ -818,18 +1360,43 @@ bool BuildGroom(const GroomSource& source,
     return true;
 }
 
+} // namespace
+
+bool BuildGroom(const GroomSource& source,
+                const ScalpMesh* scalp,
+                const GroomBuildSettings& settings,
+                BuiltGroom& groom,
+                std::string* error,
+                GroomBuildInfo* info)
+{
+    // Step S6: the curl is varied in the source, so everything built from it (render strands, guides, binding by shape)
+    // has the varied shape; the material after, into the guides' rows, before any rest state is solved.
+    GroomBuildInfo local;
+    GroomBuildInfo* built = info != nullptr ? info : &local;
+    bool ok = false;
+    if (settings.variation.Curl()) {
+        GroomSource varied = source;
+        VaryGroomCurl(varied, settings.variation);
+        ok = BuildGroomFromSource(varied, scalp, settings, groom, error, built);
+    } else {
+        ok = BuildGroomFromSource(source, scalp, settings, groom, error, built);
+    }
+    if (ok && settings.variation.Material()) ApplyGuideMaterialVariation(groom, built->sourceStrandIndices, settings.variation);
+    return ok;
+}
+
 RodStiffeningStats ApplyRodStiffening(BuiltGroom& groom, float metresPerUnit, float safety)
 {
     RodStiffeningStats stats;
     std::size_t row = 0u;
     for (std::uint32_t rank = 0; rank < groom.GuideCount(); ++rank) {
-        const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
-        const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-        std::vector<Float3> guidePoints(HairStrandPointCount(cluster.vertexLevel));
-        for (std::size_t i = 0; i < guidePoints.size(); ++i) guidePoints[i] = DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]);
+        const std::vector<Float3> guidePoints = GuideRestPoints(groom, rank);
         const std::vector<float> factors = RodStiffening(guidePoints, groom.material, metresPerUnit, safety);
         for (std::size_t i = 0; i < factors.size() && row < groom.guideRodRest.size(); ++i, ++row) {
-            groom.guideRodRest[row].stiffness = factors[i] > 1.0f ? factors[i] : 0.0f;
+            // On top of the factor the row has (step S6's varied material).
+            const float base = groom.guideRodRest[row].stiffness > 0.0f ? groom.guideRodRest[row].stiffness : 1.0f;
+            const float factor = base * std::max(factors[i], 1.0f);
+            groom.guideRodRest[row].stiffness = factor != 1.0f ? factor : 0.0f;
             stats.rows += i >= 2u ? 1u : 0u;
             stats.stiffenedRows += factors[i] > 1.0f ? 1u : 0u;
             stats.largest = std::max(stats.largest, factors[i]);
@@ -838,17 +1405,56 @@ RodStiffeningStats ApplyRodStiffening(BuiltGroom& groom, float metresPerUnit, fl
     return stats;
 }
 
+bool SolveGuideRestState(std::span<const Float3> points, Float3 normal, std::span<const RodCollider> colliders, const RodInverseSettings& settings,
+    std::vector<float>& stiffness, RodRest& rest, RodInverseStats& stats, float* largest)
+{
+    stiffness.resize(points.size(), 1.0f);
+    if (!SolveRodRestInverse(points, Float3{ 0.0f, -kRodBuildGravity, 0.0f }, normal, colliders, settings, stiffness, rest, stats)) return false;
+    // Up to three passes: the regularizer weighs rest changes by compliance, so a stiffened guide may lean on its contacts differently.
+    for (int pass = 0; pass < 3 && settings.stiffenToBounds && stats.boundsActive > 0; ++pass) {
+        // Where a rest move is past its bound the rest state is not an equilibrium: stiffen those rows until it fits.
+        for (std::size_t i = 0; i < points.size() && i < stats.boundFactor.size(); ++i) {
+            if (stats.boundFactor[i] <= 1.0f) continue;
+            stiffness[i] *= stats.boundFactor[i];
+            if (largest) *largest = std::max(*largest, stiffness[i]);
+        }
+        SolveRodRestInverse(points, Float3{ 0.0f, -kRodBuildGravity, 0.0f }, normal, colliders, settings, stiffness, rest, stats);
+    }
+    return true;
+}
+
+std::vector<Float3> GuideRestPoints(const BuiltGroom& groom, std::uint32_t rank)
+{
+    std::size_t first = 0u;
+    for (std::uint32_t r = 0; r < rank; ++r) first += groom.guidePointCounts[r];
+    return std::vector<Float3>(groom.guideRestPoints.begin() + static_cast<std::ptrdiff_t>(first),
+        groom.guideRestPoints.begin() + static_cast<std::ptrdiff_t>(first + groom.guidePointCounts[rank]));
+}
+
+std::uint32_t GuideRestStart(const BuiltGroom& groom, std::uint32_t rank)
+{
+    if (rank >= groom.guideConstraints.size()) return 0u;
+    const HairGuideConstraint& c = groom.guideConstraints[rank];
+    for (std::uint32_t point = std::min(groom.guidePointCounts[rank], 66u); point-- > 2u;) {
+        if (GuideMaskBit(c.pins, point)) return point - 1u;
+    }
+    return 0u;
+}
+
+std::vector<std::size_t> GuideRestRows(const BuiltGroom& groom)
+{
+    std::vector<std::size_t> rowOf(groom.guidePointCounts.size() + 1u, 0u);
+    for (std::size_t rank = 0; rank < groom.guidePointCounts.size(); ++rank) rowOf[rank + 1u] = rowOf[rank] + groom.guidePointCounts[rank];
+    return rowOf;
+}
+
 RodInverseApplyStats ApplyRodInverse(BuiltGroom& groom, std::span<const RodCollider> colliders, const RodInverseSettings& settings,
-    const RodStabilitySettings* stability)
+    const RodStabilitySettings* stability, std::vector<RodInverseStats>* perGuide)
 {
     RodInverseApplyStats stats;
     const std::uint32_t guideCount = groom.GuideCount();
     stats.guides = guideCount;
-    std::vector<std::size_t> rowOf(guideCount + 1u, 0u);
-    for (std::uint32_t rank = 0; rank < guideCount; ++rank) {
-        const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
-        rowOf[rank + 1u] = rowOf[rank] + HairStrandPointCount(groom.clusters[record.clusterIndex].vertexLevel);
-    }
+    const std::vector<std::size_t> rowOf = GuideRestRows(groom);
     if (rowOf[guideCount] != groom.guideRodRest.size()) return stats;
     std::vector<RodInverseStats> inverse(guideCount);
     std::vector<RodStabilityResult> checks(guideCount);
@@ -858,44 +1464,44 @@ RodInverseApplyStats ApplyRodInverse(BuiltGroom& groom, std::span<const RodColli
     std::atomic<std::uint32_t> next{ 0u };
     const auto work = [&]() {
         for (std::uint32_t rank = next++; rank < guideCount; rank = next++) {
-            const HairStrandRecord& record = groom.strands[groom.guideStrandIndices[rank]];
-            const HairClusterHeader& cluster = groom.clusters[record.clusterIndex];
-            std::vector<Float3> guidePoints(HairStrandPointCount(cluster.vertexLevel));
-            for (std::size_t i = 0; i < guidePoints.size(); ++i) guidePoints[i] = DecodeHairPointPosition(cluster, groom.points[record.pointOffset + i]);
+            // Step S7: the part of the guide past its pinned points (GuideRestStart), whose first two points are its root.
+            const std::uint32_t restStart = GuideRestStart(groom, rank);
+            std::vector<Float3> guidePoints = GuideRestPoints(groom, rank);
+            guidePoints.erase(guidePoints.begin(), guidePoints.begin() + restStart);
+            const std::size_t firstRow = rowOf[rank] + restStart;
             const Float3 normal = groom.rootBindings[groom.guideStrandIndices[rank]].restNormal;
             std::vector<float> stiffness(guidePoints.size(), 1.0f);
             for (std::size_t i = 0; i < guidePoints.size(); ++i) {
-                const float factor = groom.guideRodRest[rowOf[rank] + i].stiffness;
+                const float factor = groom.guideRodRest[firstRow + i].stiffness;
                 stiffness[i] = factor > 0.0f ? factor : 1.0f;
             }
             const auto start = std::chrono::steady_clock::now();
+            const std::vector<float> startStiffness = stiffness; // the material's (step S6: varied) and any earlier stiffening
             RodRest rest;
-            if (!SolveRodRestInverse(guidePoints, Float3{ 0.0f, -kRodBuildGravity, 0.0f }, normal, colliders, settings, stiffness, rest, inverse[rank])) continue;
-            // Up to three passes: the regularizer weighs rest changes by compliance, so a stiffened guide may lean on its contacts differently.
-            for (int pass = 0; pass < 3 && settings.stiffenToBounds && inverse[rank].boundsActive > 0; ++pass) {
-                // Where a rest move is past its bound the rest state is not an equilibrium: stiffen those rows until it fits.
-                for (std::size_t i = 0; i < guidePoints.size() && i < inverse[rank].boundFactor.size(); ++i) {
-                    if (inverse[rank].boundFactor[i] <= 1.0f) continue;
-                    stiffness[i] *= inverse[rank].boundFactor[i];
-                    boundLargest[rank] = std::max(boundLargest[rank], stiffness[i]);
-                }
-                SolveRodRestInverse(guidePoints, Float3{ 0.0f, -kRodBuildGravity, 0.0f }, normal, colliders, settings, stiffness, rest, inverse[rank]);
+            // Step S7: the bend compliance goes with the whole guide's mean chord, as the solver has it.
+            RodInverseSettings guideSettings = settings;
+            if (restStart > 0u) {
+                const std::vector<Float3> all = GuideRestPoints(groom, rank);
+                double chords = 0.0;
+                for (std::size_t i = 1; i < all.size(); ++i) chords += Length(all[i] - all[i - 1u]);
+                guideSettings.materialLength = static_cast<float>(chords / static_cast<double>(all.size() - 1u));
             }
+            if (!SolveGuideRestState(guidePoints, normal, colliders, guideSettings, stiffness, rest, inverse[rank], &boundLargest[rank])) continue;
             if (settings.stiffenToBounds) {
-                for (std::size_t i = 2; i < stiffness.size(); ++i) boundRows[rank] += stiffness[i] > 1.0f ? 1u : 0u;
+                for (std::size_t i = 2; i < stiffness.size(); ++i) boundRows[rank] += stiffness[i] > startStiffness[i] ? 1u : 0u;
             }
             const auto solved = std::chrono::steady_clock::now();
             inverseTime[rank] = std::chrono::duration<double>(solved - start).count();
             if (stability) {
-                checks[rank] = RodStabilityCheck(guidePoints, rest, normal, colliders, *stability, stiffness);
+                checks[rank] = RodStabilityCheck(guidePoints, rest, normal, colliders, *stability, stiffness); // (step S7: a pinned guide's part, its own chord)
                 checkTime[rank] = std::chrono::duration<double>(std::chrono::steady_clock::now() - solved).count();
             }
             for (std::size_t i = 0; i < guidePoints.size(); ++i) {
-                HairGuideRodRest& row = groom.guideRodRest[rowOf[rank] + i];
+                HairGuideRodRest& row = groom.guideRodRest[firstRow + i];
                 row.bend = rest.bend[i];
                 row.tension = rest.tensions[i];
                 row.twist = rest.twists[i];
-                if (stability || settings.stiffenToBounds) row.stiffness = stiffness[i] > 1.0f ? stiffness[i] : 0.0f;
+                if (stability || settings.stiffenToBounds) row.stiffness = stiffness[i] != 1.0f ? stiffness[i] : 0.0f;
             }
         }
     };
@@ -934,6 +1540,7 @@ RodInverseApplyStats ApplyRodInverse(BuiltGroom& groom, std::span<const RodColli
         perturbed.push_back(c.perturbedDrift);
     }
     for (std::uint32_t rank = 0; rank < guideCount; ++rank) stats.rows += static_cast<std::uint32_t>(rowOf[rank + 1u] - rowOf[rank] - 2u);
+    if (perGuide) *perGuide = std::move(inverse);
     if (guideCount > 0u) {
         stats.iterationsMean = static_cast<float>(iterations / guideCount);
         stats.prestressShareMean = static_cast<float>(prestress / guideCount);
@@ -1017,11 +1624,48 @@ std::string ValidateBuiltGroom(const BuiltGroom& groom)
         nextStrand += cluster.strandCount;
     }
     if (nextStrand != strandCount) return "clusters do not cover every strand";
+    // The guides' own rest points (step S4f): a count a guide, each 2 to HAIR_MAX_GUIDE_SEGMENTS + 1, rows for all of them.
+    if (groom.guidePointCounts.size() != guideCount) return "guide point counts do not match the guide count";
     std::size_t guidePointCount = 0u;
     for (std::size_t guide = 0; guide < guideCount; ++guide) {
-        guidePointCount += HairStrandPointCount(groom.clusters[groom.strands[groom.guideStrandIndices[guide]].clusterIndex].vertexLevel);
+        const std::uint32_t count = groom.guidePointCounts[guide];
+        if (count < 2u || count > HAIR_MAX_GUIDE_SEGMENTS + 1u) return "guide " + std::to_string(guide) + " has an invalid point count";
+        guidePointCount += count;
     }
+    if (groom.guideRestPoints.size() != guidePointCount) return "guide rest points do not match the guides' point counts";
     if (groom.guideRodRest.size() != guidePointCount) return "guide rod rest rows do not match the guides' points";
+    // Step S7: the rig.
+    if (groom.ties.size() > HAIR_MAX_TIES) return "more ties than HAIR_MAX_TIES";
+    if (!groom.guideConstraints.empty() && groom.guideConstraints.size() != guideCount) return "guide constraints do not match the guide count";
+    std::vector<std::uint32_t> freeBlock(groom.ties.size(), HAIR_INVALID_INDEX);
+    for (std::size_t guide = 0; guide < groom.guideConstraints.size(); ++guide) {
+        const HairGuideConstraint& c = groom.guideConstraints[guide];
+        const std::uint32_t count = groom.guidePointCounts[guide];
+        const std::uint32_t tieCount = static_cast<std::uint32_t>(std::popcount(c.tiePoints[0]) + std::popcount(c.tiePoints[1]));
+        if ((c.tie == HAIR_INVALID_INDEX) != (tieCount == 0u)) return "guide " + std::to_string(guide) + " has tie points without a tie or a tie without points";
+        if (c.tie != HAIR_INVALID_INDEX && (c.tie >= groom.ties.size() || groom.ties.size() - c.tie < tieCount)) return "guide " + std::to_string(guide) + " names a tie that does not exist";
+        for (std::uint32_t point = count; point < 66u; ++point) {
+            if (GuideMaskBit(c.pins, point) || GuideMaskBit(c.tiePoints, point)) return "guide " + std::to_string(guide) + " pins a point it does not have";
+        }
+        if (!(c.tieParameter >= 0.0f && c.tieParameter < 1.0f) || !(c.radius >= 0.0f)) return "guide " + std::to_string(guide) + " has an invalid tie parameter or radius";
+        for (std::uint32_t k = 0; k < tieCount; ++k) {
+            const std::uint32_t tie = c.tie + k;
+            if (groom.ties[tie].attach != HAIR_TIE_ATTACH_FREE) continue;
+            const std::uint32_t block = static_cast<std::uint32_t>(guide) / HAIR_MAX_FREE_TIE_MEMBERS;
+            if (freeBlock[tie] != HAIR_INVALID_INDEX && freeBlock[tie] != block) return "free tie " + std::to_string(tie) + "'s members are not in one block of 32 ranks";
+            freeBlock[tie] = block;
+        }
+    }
+    for (const HairTie& tie : groom.ties) {
+        if (tie.mode > HAIR_TIE_MODE_SLIDING || tie.attach > HAIR_TIE_ATTACH_FREE || !(tie.radius > 0.0f)) return "a tie is malformed";
+    }
+    for (const HairBundle& bundle : groom.bundles) {
+        if (bundle.guideRank >= guideCount || !(bundle.radius > 0.0f) || !(bundle.stiffness > 0.0f)) return "a bundle is malformed";
+    }
+    for (const HairStrandRecord& record : groom.strands) {
+        if (record.bundle != HAIR_INVALID_INDEX && record.bundle >= groom.bundles.size()) return "a strand names a bundle that does not exist";
+        if (!(record.tieParameter >= 0.0f && record.tieParameter < 1.0f)) return "a strand's tie parameter is out of range";
+    }
     return {};
 }
 

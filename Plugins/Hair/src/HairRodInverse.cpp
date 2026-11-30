@@ -2,6 +2,8 @@
 // inverse and pull-off gate (S4b)").
 
 #include "Hair/HairRod.h"
+#include "Hair/HairMeshField.h"
+#include "Hair/HairMeshFieldShared.h"
 
 #include "Hair/HairRodCpu.h"
 #include "Hair/HairRodShared.h"
@@ -102,6 +104,22 @@ namespace {
         bool found = false;
         double best = distance;
         for (const RodCollider& collider : colliders) {
+            if (collider.field) {
+                // Step S8a: a mesh's field, its gradient the normal.
+                Float3 gradient{};
+                const float d = SampleMeshField(collider.field->cells, collider.field->box, x, &gradient);
+                const double gap = static_cast<double>(d) - margin;
+                if (d >= HAIR_MESH_FAR || gap > best) continue;
+                best = gap;
+                found = true;
+                const Float3 n = HairSfNormalize(gradient, Float3{ 0.0f, 1.0f, 0.0f });
+                Float3 e1, e2;
+                HairSfAcross(n, e1, e2);
+                c.n = ToD(n);
+                c.e1 = ToD(e1);
+                c.e2 = ToD(e2);
+                continue;
+            }
             const Float3 axis = collider.b - collider.a;
             const float axisSquared = Dot(axis, axis);
             const float t = axisSquared > 1.0e-12f ? std::clamp(Dot(x - collider.a, axis) / axisSquared, 0.0f, 1.0f) : 0.0f;
@@ -160,6 +178,10 @@ bool SolveRodRestInverse(std::span<const Float3> points, Float3 gravity, Float3 
     const D3 down = ToD(gravity) * (1.0 / g);
     const double mpu = settings.metresPerUnit;
     const double ratio = std::max(static_cast<double>(settings.compliances.twistRatio), 1.0e-6);
+    // The material length each segment stands for (step S4f, HairRodBendComplianceOf): the mean rest chord, in metres.
+    double material = 0.0;
+    for (int k = 0; k + 1 < n; ++k) material += static_cast<double>(Length(points[k + 1] - points[k]));
+    material = (settings.materialLength > 0.0f ? static_cast<double>(settings.materialLength) : material / std::max(n - 1, 1)) * mpu;
 
     // The rows at the groomed shape, and each multiplier's rest change per unit of it (over g): the rest offset's move over
     // its segment (bend), the rest length's change over it (stretch), the rest twist in radians (alpha_t times the
@@ -181,8 +203,8 @@ bool SolveRodRestInverse(std::span<const Float3> points, Float3 gravity, Float3 
         d.torque[1] = HairRodTwistTorque(r.direction, r.goal, r.own.r1);
         d.length = std::max(static_cast<double>(Length(points[j] - points[j - 1])), 1.0e-12);
         const double metres = d.length * mpu;
-        const double factor = static_cast<std::size_t>(j) < stiffness.size() ? std::max(static_cast<double>(stiffness[j]), 1.0) : 1.0;
-        const double bend = HairRodBendCompliance(settings.compliances.bendCompliance, static_cast<float>(metres)) / factor;
+        const double factor = static_cast<std::size_t>(j) < stiffness.size() && stiffness[j] > 0.0f ? static_cast<double>(stiffness[j]) : 1.0; // below 1 too (step S6)
+        const double bend = HairRodBendComplianceOf(settings.compliances.bendCompliance, static_cast<float>(metres), static_cast<float>(material)) / factor;
         change[j].v[0] = change[j].v[1] = bend * g / metres;
         change[j].v[2] = static_cast<double>(HAIR_ROD_STRETCH_COMPLIANCE) * g / metres;
         change[j].v[3] = bend * g / (ratio * metres);
@@ -523,8 +545,9 @@ RodStabilityResult RodStabilityCheck(std::span<const Float3> points, const RodRe
     s.body = false;
     s.margin = settings.margin;
     s.stickInSolve = settings.stick;
-    s.exactBend = settings.exactBend;
-    for (const RodCollider& c : colliders) s.extra.push_back({ c.a * mpu, c.b * mpu, c.radius * mpu, false });
+    for (const RodCollider& c : colliders) {
+        if (!c.field) s.extra.push_back({ c.a * mpu, c.b * mpu, c.radius * mpu, false }); // (a mesh field is the inverse's only)
+    }
 
     std::vector<float> factors(stiffness), best = factors;
     for (float& f : factors) f = std::max(f, 1.0f);

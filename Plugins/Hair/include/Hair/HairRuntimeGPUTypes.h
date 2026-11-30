@@ -75,7 +75,7 @@ struct HairInstanceGPU {
     float eta;
     // The rod solver's, from the groom's physical material (GroomPhysicalMaterial, HairRod.h): its bend rows' compliance at
     // segments of HAIR_ROD_REFERENCE_LENGTH (s^2; it goes with l^4), GJ / EI, Coulomb friction against the colliders, and
-    // the rate at which a point's velocity goes to the air's (1/s).
+    // the old drag's rate at which a point's velocity goes to the air's (1/s; HairSimFrameGPU::dragModel HAIR_DRAG_MODEL_RATE).
     float rodBendCompliance;
     float rodTwistRatio;
     float staticFriction;
@@ -86,9 +86,53 @@ struct HairInstanceGPU {
     // entity's row of Hair.SimPrevious. HAIR_INVALID_INDEX: none, and such colliders follow the instance's transform.
     uint bodyObjectIndex;
     uint bodyPreviousRow;
-    uint pad0;
-    uint pad1;
+    // The collective grid (step S5; HairGridShared.h, hairGrid.hlsl): its first cell in Hair.SimGrid, lent for the frame
+    // to the simulated instances in turn (an instance whose base or resolution changed between two frames skips the
+    // gather once: Hair.GridState); a cube of gridResolution cells a side (0: no grid), each gridVoxel metres, centred on
+    // gridCentre (groom space: the middle of the groom's bounds, through the entity's transform) with its origin on whole
+    // voxels: it translates with the character and does not turn with it. gridMassScale: mass units (HairGridShared.h) a
+    // metre of fibre in groom space stands for, HAIR_GRID_POINT_UNITS over the groom's mean guide point.
+    uint gridCellBase;
+    uint gridResolution;
+    float3 gridCentre;
+    float gridVoxel;
+    float gridMassScale;
+    // Step S7: the asset's first row of Hair.Ties (HairTie), and the ties hair.tie has released (bit per tie).
+    uint tieBase;
+    uint tieReleased;
+    // Step S8a: its mesh collider's row of Hair.MeshColliders (HairMeshColliderGPU; hair.mesh_collider), HAIR_INVALID_INDEX: none.
+    uint meshColliderRow;
+    // Step S9: its first guide row of Hair.SimScratch (HAIR_ROD_SCRATCH_STRIDE float4 a row), lent for the frame to the instances
+    // the rod or the cosserat solver simulates, as many rows as the guides the simulate pass covers have; HAIR_INVALID_INDEX:
+    // none (an instance of the far tier, simulated by the current solver). Its crowd tier (HAIR_SIM_TIER_*); how far its
+    // render strands are drawn by guided interpolation (hair.sim pgi), 0 to 1, ramped over a tier change so that the
+    // strands fade between frame skinning and guided interpolation instead of jumping; a pad.
+    uint simScratchBase;
+    uint simTier;
+    float pgiTierWeight;
+    // Stage 4 M0: physical drag (HairDragShared.h; HairDragCoefficients from the groom's material and the medium, hair.medium),
+    // per unit mass of one fibre: mu / lambda (1/s), Re per m/s, the share of gravity buoyancy takes off, and the added mass
+    // across over the fibre's mass.
+    float dragBuoyancy;
+    float dragViscousRate;
+    float dragReynoldsPerSpeed;
+    float dragAddedMass;
+    // Stage 4 M1: the share of the free air's velocity relative to the hair that reaches this instance's guides when it has
+    // no grid this frame (the far tier): the root mean square of its asset's transmittance over the guide points, as last
+    // measured on a gridded instance; 1 before any.
+    float airFarTransmittance;
+    // Stage 4 M2 (docs/hair.md, "Local airflow (M2)"): how far the guides read the local air field instead of M1's shielded air,
+    // 0 to 1, ramped over hair.medium air_fade_seconds as the instance enters or leaves the field (the near tier, with the
+    // physical drag and airflow on); the seconds the field steps this frame (0: it holds, this frame); HAIR_AIR_FIELD_*; a pad.
+    float airFieldWeight;
+    float airFieldSeconds;
+    uint airFieldFlags;
+    uint airFieldPad;
 };
+
+// HairInstanceGPU::airFieldFlags (stage 4 M2).
+#define HAIR_AIR_FIELD_RESET 1u // this frame the field starts again: the free air everywhere, the bodies' velocity in them
+#define HAIR_AIR_FIELD_LIVE 2u  // the instance has a field (its grid holds one); with airFieldSeconds 0 it holds
 
 // HairInstanceGPU::simFlags.
 #define HAIR_SIM_FLAG_ENABLED 1u // the guide state is live and the other strands follow it; off: every strand follows its root rigidly
@@ -104,6 +148,34 @@ struct HairInstanceGPU {
 // The guides are the rod or the cosserat solver's: their rows have material frames (Hair.GuideFrames), and the evaluate
 // pass turns a strand's offsets with them, twist included.
 #define HAIR_SIM_FLAG_ROD 16u
+// Step S4f: the groom's guides have their own geometry (BuiltGroom::guideRestPoints differ from their strands' points):
+// a guide's own strand is then skinned to it by curve parameter like any other strand, not copied point for point.
+#define HAIR_SIM_FLAG_OWN_GUIDES 32u
+// Step S5: the instance's guides are on their rest pose as this frame starts (it was reset in the last simulated frame): the
+// grid pass takes this frame's largest cell mass as the rest frame's (the pressure's threshold).
+#define HAIR_SIM_FLAG_GRID_REST 64u
+// Step S7: the groom has a rig (ties, pins, bundles): its guides' HairGuideConstraint rows are live (the rod solver's
+// pins and ties; the evaluate pass's tie parameters).
+#define HAIR_SIM_FLAG_RIG 128u
+// Step S9, the crowd's far tier: the instance's guides are simulated by the current solver although the frame's solver keeps
+// material frames (HAIR_SIM_FLAG_ROD stays set): the current solver then carries the frames onto its segments every frame
+// (time-parallel transport, no twist), so the guide-level and evaluate passes read live frames whichever tier it is in, and a
+// change of tier moves nothing.
+#define HAIR_SIM_FLAG_CURRENT_TIER 256u
+// Step S9: its Hair.SimScratch rows are not where they were in the frame before (they are lent per frame): the cosserat
+// solver's velocity history there starts again.
+#define HAIR_SIM_FLAG_SCRATCH_MOVED 512u
+// Step S9: the instance left the far tier this frame: the frame's solver takes its guides from the current solver, whose frames
+// were carried without twist dynamics; they start again parallel transported along the strand (no twist), as a promoted
+// guide's do, so the rod's twist rows do not release what the carrying wound up.
+#define HAIR_SIM_FLAG_TIER_ENTER 2048u
+// Step S9: its guides never sleep (a rig's ties under the current solver, or hair.sim sleep off).
+#define HAIR_SIM_FLAG_NO_SLEEP 1024u
+
+// HairInstanceGPU::simTier (step S9; docs/hair.md, "Crowd tiers and memory (S9)").
+#define HAIR_SIM_TIER_NEAR 0u // the frame's solver (rod by default) with the grid, and guided interpolation when that is on
+#define HAIR_SIM_TIER_MID 1u  // the frame's solver with a coarser grid, frame skinning
+#define HAIR_SIM_TIER_FAR 2u  // the current solver (frames carried), no grid
 
 // A strand root's frame in world space. Nothing stores these from frame to frame: every pass that needs a root's frame
 // works it out (hairRootFrame.hlsli).
@@ -164,6 +236,14 @@ struct HairGuidePoint {
 #define HAIR_GUIDE_STATE_PROMOTING 2u // simulated, in its promotion blend
 #define HAIR_GUIDE_STATE_DEMOTING 4u  // simulated, in its demotion blend
 #define HAIR_GUIDE_STATE_CHANGED 8u   // became simulated this frame, or stopped being simulated in the frame before
+// Step S9, sleep: the guide's rows did not change this frame and hold no motion (position = previous position, frames
+// likewise); set by the simulate pass on a simulated guide that has been at rest long enough with nothing that would move
+// it, and by the guide-level pass on an evaluated guide whose parents (or, at level 0, root) are asleep.
+#define HAIR_GUIDE_STATE_ASLEEP 16u
+// Step S9: a simulated guide's quiet steps in a row (fastest point under HairSimFrameGPU::sleepSpeed, nothing moving it),
+// saturating, in bits 16-23.
+#define HAIR_GUIDE_STATE_QUIET_SHIFT 16u
+#define HAIR_GUIDE_STATE_QUIET_MASK 0xFF0000u
 
 // The most guide levels the runtime handles (the builder's defaults make 4).
 #define HAIR_MAX_GUIDE_LEVELS 8u
@@ -186,6 +266,59 @@ struct HairColliderGPU {
 
 #define HAIR_COLLIDER_FRAME_ENTITY 0u
 #define HAIR_COLLIDER_FRAME_BODY 1u
+// Step S8a: the transform a mesh collider follows (its entity's model matrix, not a bone's): the simulate pass's third frame.
+#define HAIR_COLLIDER_FRAME_FIELD 2u
+#define HAIR_COLLIDER_FRAME_COUNT 3u
+
+// Step S8a (docs/hair.md, "Mesh collision (S8a)"): an instance's mesh collider, a signed distance field of a scene entity's
+// collision proxy (Extensions/MeshCollisionProxy.h) in that entity's mesh space, built on the GPU by the mesh field pass
+// (hairMeshField.hlsl) and queried as one more collider by the simulate pass (after the instance's capsules) and by the
+// evaluate pass's clearance metric. The field is HairMeshFieldShared.h's: resolutionX * Y * Z cells (x fastest), cell (i, j,
+// k) centred at origin + (i + 0.5, j + 0.5, k + 0.5) * voxel, each a uint2 of Hair.MeshFields (asuint(signed distance, mesh
+// units), nearest proxy triangle). A skinned entity's field is built again in every frame its pose changed while the
+// instance is simulated, into the other of two slots: previousFieldBase then holds the frame before's, and a query lerps
+// the two by the substep's frame share; otherwise both name the same cells.
+struct HairMeshColliderGPU {
+    float3 origin;
+    float voxel;
+    uint resolutionX;
+    uint resolutionY;
+    uint resolutionZ;
+    uint fieldBase;
+    uint previousFieldBase;
+    uint vertexBase;    // Hair.MeshVertices (HairMeshVertexGPU)
+    uint vertexCount;
+    uint triangleBase;  // Hair.MeshTriangles (HairMeshTriangleGPU)
+    uint triangleCount;
+    uint skinnedBase;   // Hair.MeshSkinned: a float4 a vertex (its mesh-space position) as built this frame
+    uint previousSkinnedBase; // and as built the frame before (skinnedBase when it was not built again)
+    uint objectIndex;   // the entity's row of Builtin::PerObjectBuffer
+    uint previousRow;   // its row of Hair.SimPrevious (follow_publication), HAIR_INVALID_INDEX: the renderer's previous model
+    uint skinningInstanceSlot; // HAIR_INVALID_INDEX: not skinned (the rest positions are the field's)
+    uint flags;         // HAIR_MESH_COLLIDER_FLAG_*
+    float travel;       // mesh units: the furthest any proxy vertex moved in mesh space since the frame before (skinning)
+};
+
+#define HAIR_MESH_COLLIDER_FLAG_READY 1u // the field holds this collider's cells (built at least once at this box)
+// Measured, not collided with (hair.mesh_collider solve false): the evaluate pass's clearance metric reads it, the simulate pass
+// does not (a comparison of capsules against the mesh they stand for).
+#define HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY 2u
+
+// A proxy vertex at rest (mesh space) and its first four skin influences.
+struct HairMeshVertexGPU {
+    float3 position;
+    uint pad0;
+    uint joints[4];
+    float weights[4];
+};
+
+// A proxy triangle: its corners (collider-relative vertex rows).
+struct HairMeshTriangleGPU {
+    uint a;
+    uint b;
+    uint c;
+    uint pad0;
+};
 
 #define HAIR_MAX_COLLIDERS_PER_INSTANCE 8u
 
@@ -243,9 +376,83 @@ struct HairSimFrameGPU {
     uint cosseratStretchPasses;
     uint cosseratFlags;
     uint testFlags; // HAIR_SIM_TEST_*
-    uint pad0;
-    uint pad1;
-    uint pad2;
+    // The collective grid (step S5), in a frame the grid pass runs: the PIC share (HairGridPicShare of hair.sim grid_pic over
+    // the simulated seconds since the grid last acted), the pressure step (hair.sim grid_pressure, m/s^2, times those seconds:
+    // m/s), the pressure's threshold, a multiple of the largest cell mass of the instance's rest frame (Hair.GridState), and
+    // this frame's own seconds (the entity's motion over it gives the instance's reference velocity, hairGrid.hlsli). 0 and 0:
+    // the grid is measured only, and the simulate pass does not read it.
+    float gridPicShare;
+    float gridPressureStep;
+    float gridThreshold;
+    float gridFrameSeconds;
+    // Step S9: the current solver's shape pull for the instances of the far tier (shapeCompliance above is then the frame's
+    // solver's); sleep: the speed (m/s) under which a guide's fastest point counts as at rest (0: no guide sleeps), and the
+    // quiet steps in a row after which it sleeps (bits 0-7) and HAIR_SIM_SLEEP_* (above them).
+    float currentShapeCompliance;
+    float sleepSpeed;
+    uint sleepControl;
+    // Stage 4 M0: the drag (HAIR_DRAG_MODEL_*), where the air's velocity comes from (HAIR_WIND_SOURCE_*: hair.sim wind, or the
+    // ProceduralWind plugin's field through Builtin::DynamicWind::FrameState when it is in the graph and blowing), and the
+    // air speed (m/s) its field gives at strength 1 and exposure 1 (its strength is a forcing scale, not a speed).
+    uint dragModel;
+    uint windSource;
+    float proceduralWindSpeed;
+    // Stage 4 M1 (docs/hair.md, "Volumetric wind and shielding (M1)"), with the physical drag only: HAIR_SIM_AIR_*; the artist
+    // scale on the fibres' optical depth (hair.medium shield_scale; 0: no shielding, the grid's air pass does not run) and the
+    // medium's kinematic viscosity (m^2/s).
+    uint airFlags;
+    float airShieldScale;
+    float airKinematicViscosity;
+    float airDensity; // kg/m^3: the medium's (the momentum the air loses, a measure)
+    // Stage 4 M2 (docs/hair.md, "Local airflow (M2)"): vorticity confinement's strength (epsilon, of the voxel), the pressure
+    // solve's red-black Gauss-Seidel sweeps and over-relaxation, and the speed (m/s) under which the air counts as still: a
+    // field quieter than it, with still hair and no wind, does not step, and a guide whose points see air faster than it
+    // relative to them does not sleep.
+    float airVorticity;
+    uint airPressureIterations;
+    float airOverRelaxation;
+    float airSleepSpeed;
+    // Stage 4 M3: the sponge's strength next to the far field (1/s at the outermost solved layer; 0: none). docs/hair.md says why.
+    float airSponge;
+};
+// HairSimFrameGPU::airFlags (stage 4 M1).
+#define HAIR_SIM_AIR_DRAG_IN_SOLVE 1u // the drag in the rod solve's mass (HairDragSolveWeight): its solve, the stretch passes, the pull
+// Stage 4 M3 (docs/hair.md, "Anisotropic porous coupling (M3)"), with the local air field: the grid splats the orientation tensor
+// of the field's instances, their exchange takes the resistance tensor, and their guides the fibre array's drag.
+#define HAIR_SIM_AIR_POROUS 2u
+// HairSimFrameGPU::dragModel (stage 4 M0).
+#define HAIR_DRAG_MODEL_PHYSICAL 0u // HairDragShared.h: Lamb's and White's cylinder drag across, half the viscous part along, buoyancy
+#define HAIR_DRAG_MODEL_RATE 1u     // stage 3's: the groom's exponential rate (GroomPhysicalMaterial::drag), half of it along, no buoyancy
+// HairSimFrameGPU::windSource (stage 4 M0).
+#define HAIR_WIND_SOURCE_HAIR 0u       // hair.sim wind with its gust (HairWind)
+#define HAIR_WIND_SOURCE_PROCEDURAL 1u // the ProceduralWind field where the plugin is present and blowing (strength above 0), else HairWind
+// HairSimFrameGPU::sleepControl's flags (step S9).
+#define HAIR_SIM_SLEEP_STEPS_MASK 0xFFu
+#define HAIR_SIM_SLEEP_WAKE_ALL 0x100u // a global control changed this frame (gravity, the wind, its gust): every guide wakes
+#define HAIR_SIM_SLEEP_GUSTY 0x200u    // the wind changes every frame (a gust on a wind): no guide sleeps
+
+// The collective grid's state per instance (Hair.GridState, step S5), written by the grid pass: where its grid was in the
+// frame it was filled in (the frame number, the cell base and resolution it had then, the origin), that frame's seconds
+// (HairSimFrameGPU::gridFrameSeconds) and the largest cell mass of the instance's rest frame, the
+// first it was filled in after a reset (the pressure's threshold is a multiple of it). The simulate pass gathers from the
+// grid only when it was filled this frame at the base and resolution the instance has now.
+struct HairGridStateGPU {
+    float3 origin;
+    float frameSeconds;
+    uint frame;
+    uint cellBase;
+    uint resolution;
+    uint restMassMax;
+    // Stage 4 M2: the origin the air field's cells were last written at (the field shifts to the grid's origin when it steps:
+    // the advection's remap); whether its last step left it quiet (the splat pass sets it from airDisturbanceMax: no
+    // disturbance of the free air over hair.medium air_sleep_speed); the fastest hair in the grid this frame (the measure pass;
+    // mm/s, the world's velocity, not less the reference); the fastest disturbance the field's last step left (mm/s).
+    float3 airOrigin;
+    uint airQuiet;
+    uint hairSpeedMax;
+    uint airDisturbanceMax;
+    uint airPad0;
+    uint airPad1;
 };
 
 // HairSimFrameGPU::testFlags: for tests and measurements, off unless asked for.
@@ -258,15 +465,14 @@ struct HairSimFrameGPU {
 // The rod solver's friction as step S1 built it, after the solve only, and not static friction inside the solve as
 // well (hair.sim rod_stick false, the default; docs/hair.md, "Body contact (S3)" has why both are there).
 #define HAIR_SIM_TEST_NO_STICK 4u
-// The rod solver's bend rows as the exact gradient of its bend energy (hair.sim rod_exact_bend; step S4b, docs/hair.md,
-// "Rest-state inverse and pull-off gate (S4b)"); without it, step S0's Gauss-Newton rows.
-#define HAIR_SIM_TEST_EXACT_BEND 8u
-// Step S4c (docs/hair.md, "Lingering fixes (S4c)"), off unless asked for: contact admission (hair.sim rod_admit: a free
-// point a solve takes into a collider becomes a contact row of the next solve, with its gap), and the fold-aware bend
-// energy (hair.sim rod_fold: Bergou's 2 tan(turn / 2) curvature against the goal, which charges a reversed segment, with
-// the twist row's fold guard shrunk to HAIR_ROD_FOLD_GUARD_SMALL in the rows and the frames' solve alike).
-#define HAIR_SIM_TEST_ADMIT 16u
-#define HAIR_SIM_TEST_FOLD 32u
+// Bits 8 to 256 were steps S4b to S4d's options (exact bend rows, contact admission, the fold-aware bend, the bounded
+// stretch correction, the pose path, the smoothed path); since step S4e the rod always has all of them but the smoothed
+// path, which is gone. Older traces may still carry the bits.
+// Step S4e (docs/hair.md, "Friction through the solve (S4e)"), off unless asked for, with rod_stick: friction through the
+// rod's solve and its stretch passes (hair.sim rod_friction_solve): a held point that leaves its friction cone slides with
+// kinetic friction as an impulse of the next solve, held points are anchors of the stretch passes, and a stretch row
+// between two points the solve cannot move is left out with its residual as a demand on their holding.
+#define HAIR_SIM_TEST_FRICTION_SOLVE 512u
 
 // HairSimFrameGPU::cosseratFlags.
 #define HAIR_COSSERAT_FLAG_SAG_FREE 1u // the sag-free rest state (prestressed directors, turned rest joints)
@@ -369,7 +575,28 @@ struct HairFrameGPU {
     float hintDecay;            // the first pass's guess keeps this share a frame of how far it is past the newest tile depth; 0: the last frame's depths alone
     float detailRateUp;
     float detailRateDown;
+    uint guideView; // step S4f: not 0, the select pass keeps each cluster's guide strands only (HAIR_DEBUG_VIEW_GUIDES)
+    // Step S8b: physically guided interpolation of render strands (HairInterpShared.h), main view, rod guides only.
+    uint pgiFlags;       // HAIR_PGI_FLAG_*; 0: every render strand is frame skinned (HairSkinToGuideFrames)
+    float pgiDrift;      // the drift correction's share toward the frame-skinned strand
+    float pgiPenalty;    // the penalty's gain; 0: no penalty
+    float pgiMargin;     // metres off the colliders' surfaces the penalty keeps a strand
+    float pgiNearLevels; // a cluster drawn within this many vertex levels of its stored level is guided; one level below that it fades to skinned
+    uint pgiPad0;
+    uint pgiPad1;
 };
+
+// HairFrameGPU::pgiFlags.
+#define HAIR_PGI_FLAG_ENABLED 1u
+// The guides' turn a segment takes: from their interpolated frames at its middle and the last one's (HairGuideFrameAt), not
+// from their joints' turns interpolated (HairGuideTurnAt).
+#define HAIR_PGI_FLAG_FRAMES 2u
+// Step S9 (hair.sim pgi_fast): one sweep, previous positions from the frame-skinned strand's moved by this frame's guided offset,
+// and the frame-skinned strand sampled coarsely (hairSelectEvaluate.hlsl).
+#define HAIR_PGI_FLAG_FAST 4u
+// HAIR_PGI_FLAG_FAST: the frame-skinned strand (the drift's target and the previous positions' base) is sampled every this many
+// stored points, or every drawn vertex when they are further apart, and taken along the chord in between.
+#define HAIR_PGI_SAMPLE_POINTS 4u
 
 // HairFrameGPU::rasterFlags.
 #define HAIR_RASTER_FLAG_CULLED 1u            // the culled rasterizer draws the layered path
@@ -596,6 +823,17 @@ struct HairPoolVertex {
 #define HAIR_DEBUG_VIEW_SCATTER_GLOBAL 18u // HAIR_SHADE_DEBUG_SCATTER_GLOBAL
 #define HAIR_DEBUG_VIEW_SCATTER_LOCAL 19u  // HAIR_SHADE_DEBUG_SCATTER_LOCAL
 #define HAIR_DEBUG_VIEW_VERTEX_DENSITY 20u // HAIR_SHADE_DEBUG_DENSITY
+// Step S4f: the guides alone (each cluster's guide strands, every guide drawn whatever the LOD; HairFrameGPU::guideView),
+// coloured by HAIR_GUIDE_METRIC_*: blue at 0 through green and yellow to red at the metric's scale.
+#define HAIR_DEBUG_VIEW_GUIDES 21u
+// Hair.GuideDebug (float4 a guide, written by the simulate pass at a frame's end): the fastest point (m/s), the largest
+// segment strain at any substep's end, the points in contact, the substeps taken. HAIR_GUIDE_METRIC_FILE: Hair.GuideMetric,
+// a value a guide the CPU loaded (hair.debug metric_file: a column of HairGroomCheck's per-guide file).
+#define HAIR_GUIDE_METRIC_SPEED 0u
+#define HAIR_GUIDE_METRIC_STRAIN 1u
+#define HAIR_GUIDE_METRIC_CONTACT 2u
+#define HAIR_GUIDE_METRIC_SUBSTEPS 3u
+#define HAIR_GUIDE_METRIC_FILE 4u
 
 // The composite information target (R8G8_UNorm): x the composited hair alpha, y these bits over 255.
 #define HAIR_COMPOSITE_INFO_LAYER_MASK 3u // occupied layers, 0 to 3
@@ -752,7 +990,120 @@ struct HairPoolVertex {
 // the projections (float bits, metres; measured with or without admission).
 #define HAIR_SIM_METRIC_CONTACT_ADMISSIONS 82u
 #define HAIR_SIM_METRIC_SOLVE_PENETRATION 83u
-#define HAIR_SIM_METRIC_COUNT 84u
+// Step S4d (the rod solver's): the largest |strain| of a guide segment at any substep's end (float bits; STRETCH_MAX is
+// the frame's end), stretch passes that raised the largest strain (with rod_stretch_bound, or the refinement's test) and
+// of those the ones the bound took shorter and left out, guides that took refined substeps (rod_refine_substeps), and the
+// substeps they added.
+#define HAIR_SIM_METRIC_SUBSTEP_STRAIN_MAX 84u
+#define HAIR_SIM_METRIC_STRETCH_RAISED 85u
+#define HAIR_SIM_METRIC_STRETCH_SHORTENED 86u
+#define HAIR_SIM_METRIC_STRETCH_DISCARDED 87u
+// (Rows 88 and 89 were step S4d's selective refinement's, gone in step S4e.)
+// Step S4e (rod_friction_solve): held points that slid with kinetic friction in the solve, that a stretch pass let slide,
+// and sliding points whose friction the solve's move would have taken back past their hold (turned against the slide).
+#define HAIR_SIM_METRIC_FRICTION_SLIDES 90u
+#define HAIR_SIM_METRIC_STRETCH_RELEASES 91u
+#define HAIR_SIM_METRIC_FRICTION_OVERSHOOTS 92u
+// Step S4f: guides whose state stopped being finite this frame, put back on their rest pose (hairSimulate.hlsl).
+#define HAIR_SIM_METRIC_NONFINITE_RESETS 93u
+// Step S5, the collective grid. The grid pass, over the cells: occupied cells (holding HAIR_GRID_OCCUPIED_UNITS or more),
+// cells over the pressure's threshold, the largest cell mass and the grid's total mass (units), and the largest cell mass
+// of the rest frame (the threshold's base). The simulate pass: guide points it gave a velocity change, and the sums of
+// the PIC's and the pressure's changes over them in HAIR_SIM_METRIC_SPEED_UNIT.
+#define HAIR_SIM_METRIC_GRID_CELLS 94u
+#define HAIR_SIM_METRIC_GRID_DENSE_CELLS 95u
+#define HAIR_SIM_METRIC_GRID_MASS_MAX 96u
+#define HAIR_SIM_METRIC_GRID_MASS_SUM 97u
+#define HAIR_SIM_METRIC_GRID_REST_MASS_MAX 98u
+#define HAIR_SIM_METRIC_GRID_POINTS 99u
+#define HAIR_SIM_METRIC_GRID_PIC_SUM 100u
+#define HAIR_SIM_METRIC_GRID_PRESSURE_SUM 101u
+// Step S7: the ties. The largest distance a free tie's member point ended a substep's projections past its radius
+// (asuint float, m); the clamps' vertical reaction and the weight of the hair past them, summed over the guides of the
+// frame's last substep (units of HAIR_SIM_METRIC_TIE_UNIT m per unit mass: their ratio is the share of the hair's weight
+// the ties carry); the largest slide of a sliding tie's point (asuint float, m).
+#define HAIR_SIM_METRIC_TIE_CONTAINMENT 102u
+#define HAIR_SIM_METRIC_TIE_LOAD 103u
+#define HAIR_SIM_METRIC_TIE_WEIGHT 104u
+#define HAIR_SIM_METRIC_TIE_SLIDE 105u
+#define HAIR_SIM_METRIC_TIE_UNIT 1.0e-8f
+// Step S8b, evaluate pass, main view, interpolated (not guide) strands: the depth below the colliders' surfaces summed over
+// the drawn vertices inside (HAIR_SIM_METRIC_DISTANCE_UNIT); strands guided (weight above 0) and their segments solved again
+// for the penalty; the distance of their drawn vertices from where frame skinning puts them, summed (HAIR_SIM_METRIC_OFFSET_UNIT)
+// and largest (float bits); per strand, its drawn vertices' mean move from the previous frame's evaluation (HAIR_SIM_METRIC_MOTION_UNIT,
+// held to HAIR_SIM_METRIC_MOTION_CAP a strand) summed, and the largest move of a vertex (float bits); per strand,
+// |drawn length / rest length - 1| (HAIR_SIM_METRIC_LENGTH_UNIT, held to HAIR_SIM_METRIC_LENGTH_CAP) summed, and the largest.
+#define HAIR_SIM_METRIC_STRAND_INSIDE_DEPTH 106u
+#define HAIR_SIM_METRIC_PGI_STRANDS 107u
+#define HAIR_SIM_METRIC_PGI_PENALTIES 108u
+#define HAIR_SIM_METRIC_PGI_OFFSET_SUM 109u
+#define HAIR_SIM_METRIC_PGI_OFFSET_MAX 110u
+#define HAIR_SIM_METRIC_VERTEX_MOTION_SUM 111u
+#define HAIR_SIM_METRIC_VERTEX_MOTION_MAX 112u
+#define HAIR_SIM_METRIC_LENGTH_ERROR_SUM 113u
+#define HAIR_SIM_METRIC_LENGTH_ERROR_MAX 114u
+#define HAIR_SIM_METRIC_OFFSET_UNIT 1.0e-5f
+#define HAIR_SIM_METRIC_MOTION_UNIT 1.0e-8f
+#define HAIR_SIM_METRIC_MOTION_CAP 20000.0f
+#define HAIR_SIM_METRIC_LENGTH_UNIT 1.0e-5f
+#define HAIR_SIM_METRIC_LENGTH_CAP 20000.0f
+// Step S9, sleep: simulated guides asleep this frame (simulate pass), guides that woke (were asleep in the frame before), and
+// evaluated guides asleep (guide-level pass).
+#define HAIR_SIM_METRIC_SLEEPING_GUIDES 115u
+#define HAIR_SIM_METRIC_WOKEN_GUIDES 116u
+#define HAIR_SIM_METRIC_SLEEPING_EVALUATED 117u
+// Stage 4 M1, at each frame's start (simulate pass), over the guide points the air reaches through a grid: their count and
+// transmittance sum (HAIR_SIM_METRIC_AIR_UNIT), the same for the points downwind of the grid's centre (behind the head in a
+// wind), and the drag per unit mass on the points the air reaches with at least half its relative velocity (outer) and less
+// (inner), with the inner points' count (HAIR_SIM_METRIC_AIR_FORCE_UNIT, m/s^2, a guide's sums capped at HAIR_SIM_METRIC_SUM_CAP).
+#define HAIR_SIM_METRIC_AIR_POINTS 118u
+#define HAIR_SIM_METRIC_AIR_TRANSMITTANCE_SUM 119u
+#define HAIR_SIM_METRIC_AIR_LEEWARD_POINTS 120u
+#define HAIR_SIM_METRIC_AIR_LEEWARD_SUM 121u
+#define HAIR_SIM_METRIC_AIR_INNER_POINTS 122u
+#define HAIR_SIM_METRIC_AIR_INNER_FORCE 123u
+#define HAIR_SIM_METRIC_AIR_OUTER_FORCE 124u
+// The momentum balance (newtons, HAIR_SIM_METRIC_AIR_NEWTON_UNIT): what the air loses crossing the grid's cells (the air pass:
+// each cell's rho (U_in^2 - U_out^2) / 2 voxel^2, its own path), and what the guide points take from it along the relative flow
+// (the simulate pass, at the frame's start: each point's mass times its drag along the free relative flow; a guide's sum at 0
+// at least).
+#define HAIR_SIM_METRIC_AIR_LOST 125u
+#define HAIR_SIM_METRIC_AIR_TAKEN 126u
+// The shielded points' sum of T^2 (HAIR_SIM_METRIC_AIR_UNIT): its root mean square is the far tier's scalar (the drag goes as
+// T^2 where it is quadratic, so that scalar keeps the groom's total wind force).
+#define HAIR_SIM_METRIC_AIR_SQUARES_SUM 127u
+#define HAIR_SIM_METRIC_AIR_UNIT 1.0e-3f
+#define HAIR_SIM_METRIC_AIR_FORCE_UNIT 0.1f
+#define HAIR_SIM_METRIC_AIR_NEWTON_UNIT 1.0e-6f
+// Stage 4 M2, the local airflow (hairAir.hlsl's measure pass, after each air step; docs/hair.md, "Local airflow (M2)"): the
+// air steps taken this frame, the cells solved (interior, not solid) and the solid ones; the divergence after the projection
+// and before it, as a speed (|div| voxel): the sum of squares (HAIR_SIM_METRIC_AIR_DIVERGENCE_UNIT^2, a cell's capped at
+// HAIR_SIM_METRIC_AIR_DIVERGENCE_CAP) and the largest (HAIR_SIM_METRIC_AIR_DIVERGENCE_UNIT / 10); the air's kinetic energy
+// relative to the free air (HAIR_SIM_METRIC_AIR_ENERGY_UNIT, J) and the fastest such disturbance (mm/s); the wake: the cells
+// one to three head radii downwind of the first collider within a head radius of its axis, and the sum of their speed over the
+// free air's (HAIR_SIM_METRIC_AIR_UNIT); the pressure solve's last sweep's largest change of phi, a residual (1e-9 m^2/s).
+#define HAIR_SIM_METRIC_AIR_FIELD_STEPS 128u
+#define HAIR_SIM_METRIC_AIR_FIELD_CELLS 129u
+#define HAIR_SIM_METRIC_AIR_FIELD_SOLID 130u
+#define HAIR_SIM_METRIC_AIR_DIVERGENCE_SQUARES 131u
+#define HAIR_SIM_METRIC_AIR_DIVERGENCE_MAX 132u
+#define HAIR_SIM_METRIC_AIR_DIVERGENCE_BEFORE_SQUARES 133u
+#define HAIR_SIM_METRIC_AIR_ENERGY 134u
+#define HAIR_SIM_METRIC_AIR_SPEED_MAX 135u
+#define HAIR_SIM_METRIC_AIR_WAKE_CELLS 136u
+#define HAIR_SIM_METRIC_AIR_WAKE_SUM 137u
+#define HAIR_SIM_METRIC_AIR_FIELD_POINTS 138u   // simulate pass: guide points that read the field (weight above 0)
+#define HAIR_SIM_METRIC_AIR_RELATIVE_MAX 139u  // simulate pass: the fastest air relative to a point that read it (mm/s)
+#define HAIR_SIM_METRIC_AIR_DIVERGENCE_FINAL_SQUARES 140u // after the exchange too (the field the guides read)
+#define HAIR_SIM_METRIC_AIR_DIVERGENCE_UNIT 1.0e-3f
+#define HAIR_SIM_METRIC_AIR_DIVERGENCE_CAP 1000000u
+#define HAIR_SIM_METRIC_AIR_ENERGY_UNIT 1.0e-7f
+// Stage 4 M3: the momentum the field's guide points took from the air over the frame's substeps (the drag's actual change of
+// their velocity, gravity left out, times their mass, along the free air relative to the hair about each point at the frame's
+// start, over the frame's seconds; signed, HAIR_SIM_METRIC_AIR_NEWTON_UNIT): HAIR_SIM_METRIC_AIR_TAKEN is a snapshot at the frame's
+// start (the across rate on the whole relative velocity), this is what the substeps did.
+#define HAIR_SIM_METRIC_AIR_TAKEN_STEPS 141u
+#define HAIR_SIM_METRIC_COUNT 142u
 // A strain's bin, and the strain at a bin's lower edge (bin >= 1).
 #define HAIR_SIM_METRIC_STRAIN_BIN(strain) \
     ((strain) < HAIR_SIM_METRIC_STRAIN_FIRST ? 0u : min(1u + (uint)(2.0f * log2((strain) / HAIR_SIM_METRIC_STRAIN_FIRST)), HAIR_SIM_METRIC_STRAIN_BINS - 1u))
@@ -778,19 +1129,23 @@ struct HairPoolVertex {
 #define HAIR_PROBE_ROW_CAPACITY 131072u
 
 #ifdef __cplusplus
-static_assert(sizeof(HairInstanceGPU) == 160u);
+static_assert(sizeof(HairInstanceGPU) == 240u);
+static_assert(sizeof(HairGridStateGPU) == 64u);
 static_assert(sizeof(HairGuidePoint) == 80u);
 static_assert(sizeof(HairGuidePointRange) == 8u); // a plain two-uint stream, like HairPackedPoint
 static_assert(sizeof(HairColliderGPU) == 32u);
+static_assert(sizeof(HairMeshColliderGPU) == 80u);
+static_assert(sizeof(HairMeshVertexGPU) == 48u);
+static_assert(sizeof(HairMeshTriangleGPU) == 16u);
 static_assert(sizeof(HairSimGroup) == 16u);
-static_assert(sizeof(HairSimFrameGPU) == 144u);
+static_assert(sizeof(HairSimFrameGPU) == 208u);
 static_assert(HAIR_SIM_METRIC_STRAIN_HISTOGRAM + HAIR_SIM_METRIC_STRAIN_BINS <= HAIR_SIM_METRIC_COUNT);
 static_assert(HAIR_SIM_METRIC_LEVEL_GUIDES + HAIR_MAX_GUIDE_LEVELS == HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES);
 static_assert(HAIR_SIM_METRIC_STRAND_INSIDE_VERTICES < HAIR_SIM_METRIC_COUNT);
 static_assert(sizeof(HairRootFrame) == 48u);
 static_assert(sizeof(HairRootFramePair) == 96u);
 static_assert(sizeof(HairRootCheckSample) == 8u);
-static_assert(sizeof(HairFrameGPU) == 160u);
+static_assert(sizeof(HairFrameGPU) == 192u);
 static_assert(sizeof(HairVolumeGPU) == 80u);
 static_assert(HAIR_COUNTER_INSTANCE_MASK_FIRST + HAIR_COUNTER_INSTANCE_MASK_WORDS == HAIR_COUNTER_COUNT);
 static_assert(sizeof(HairVisibleCluster) == 48u);
