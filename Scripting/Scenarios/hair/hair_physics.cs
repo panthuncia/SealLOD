@@ -1,4 +1,4 @@
-// The single-strand physics suite on the GPU (docs/hair.md, "Physics reference (S0)"): straight horizontal cantilevers of
+// The single-strand physics suite on the GPU (docs/hair.md, "Cost and accuracy references"): straight horizontal cantilevers of
 // one physical fibre at 8, 16, 32 and 64 segments, under each solver, with the shape pull off. For each it loads the
 // strands with a uniform drag load (no gravity, so no sag-free rest state: wind across the strands at `damping`), lets
 // them settle, then turns the wind and the drag off and lets them ring; hair.trace follows guide 0 through all of it and

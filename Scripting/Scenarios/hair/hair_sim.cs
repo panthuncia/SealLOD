@@ -149,7 +149,7 @@ public sealed class HairSim : Scenario
     // frame, so while the entity moves the limit on the worst segment is wider, and the rest is on how many guides and
     // frames it happens to.
     // `loaded`: the hair is under a moving load (gusting wind) with the entity still. The stretch bounds are the moving
-    // entity's: the solver lets a guide or two pass 2% for a frame under gusts (docs/hair.md, "Stress baseline").
+    // entity's: the solver lets a guide or two pass 2% for a frame under gusts (docs/hair.md, "The stress suite").
     void CheckPhase(ScenarioContext ctx, string what, ulong since, bool entityMoves = false, bool loaded = false)
     {
         var samples = Since(since);
