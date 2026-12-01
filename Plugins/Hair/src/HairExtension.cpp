@@ -50,6 +50,9 @@ void AppendPlanRevision(std::vector<uint64_t>& out, const HairFramePlan& plan)
     br::render::AppendRevision(out, plan.simulate);
     br::render::AppendRevision(out, plan.simulateGroups);
     br::render::AppendRevision(out, plan.currentTierGroups);
+    br::render::AppendRevision(out, plan.restInline);
+    br::render::AppendRevision(out, plan.team);
+    br::render::AppendRevision(out, plan.teamCooperative);
     br::render::AppendRevision(out, plan.rod);
     br::render::AppendRevision(out, plan.cosserat);
     br::render::AppendRevisionRows(out, plan.levelGroupFirst.data(), plan.levelGroupFirst.size());
@@ -70,6 +73,7 @@ void AppendPlanRevision(std::vector<uint64_t>& out, const HairFramePlan& plan)
     br::render::AppendRevision(out, plan.gridGroups);
     br::render::AppendRevision(out, plan.rootCheckCount);
     br::render::AppendRevisionRows(out, plan.meshFields.data(), plan.meshFields.size());
+    br::render::AppendRevision(out, plan.colliderRows); // step S11d
 }
 
 // A hair pass declares the plugin's buffers, which appear with the first groom and whose visibility target is made
@@ -201,10 +205,11 @@ struct HairSimulateBindings {
     br::PipelineState pipeline;
     br::PipelineState pipelineRod; // the simulate pass's rod solver
     br::PipelineState pipelineCosserat; // and its cosserat solver
+    br::PipelineState pipelineRodTeam; // step S12d: the rod solver's team kernel (hair.sim dispatch "team")
     org::DeclaredViewToken instances, clusters, strands, rootBindings, points, guideStrandIndices, guidePointRanges,
-        guidePoints, colliders, simFrame, simMetrics, guideBindings, simGroups, simPrevious, simScratch, guideFrames, guideRodRest,
+        guidePoints, colliders, colliderLists, simFrame, simMetrics, guideBindings, simGroups, simPrevious, simScratch, guideFrames, guideRodRest,
         simTrace, guideDebug, guideRestPoints, simGrid, gridState, guideConstraints, ties, meshColliders, meshFields, meshSkinned, meshTriangles,
-        gridAir, contactLoad;
+        gridAir, contactLoad, coverPins;
     // Stage 4 M0: the ProceduralWind plugin's frame state (Extensions/DynamicWindField.h), when it is in the graph.
     org::DeclaredViewToken windFrame;
     bool hasWind = false;
@@ -240,6 +245,8 @@ public:
             L"HairShaders/hairSimulate.hlsl", L"HairSimulateRodCS", "Hair.SimulateRod"));
         bindings.pipelineCosserat = br::render::DeclarePipeline(br::render::ComputePipeline(
             L"HairShaders/hairSimulate.hlsl", L"HairSimulateCosseratCS", "Hair.SimulateCosserat"));
+        bindings.pipelineRodTeam = br::render::DeclarePipeline(br::render::ComputePipeline(
+            L"HairShaders/hairSimulate.hlsl", L"HairSimulateRodTeamCS", "Hair.SimulateRodTeam"));
         // For the guides' root frames and the colliders: the entities' transforms and the bone palettes.
         builder.ShaderResource(Builtin::PerObjectBuffer, Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo);
@@ -252,6 +259,7 @@ public:
             bindings.guideStrandIndices = builder.ShaderResource(buffers->guideStrandIndices).View();
             bindings.guidePointRanges = builder.ShaderResource(buffers->guidePointRanges).View();
             bindings.colliders = builder.ShaderResource(buffers->colliders).View();
+            bindings.colliderLists = builder.ShaderResource(buffers->colliderLists).View(); // step S11d
             bindings.simFrame = builder.ShaderResource(buffers->simFrame).View();
             bindings.guideBindings = builder.ShaderResource(buffers->guideBindings).View();
             bindings.simGroups = builder.ShaderResource(buffers->simGroups).View();
@@ -274,6 +282,7 @@ public:
             bindings.meshSkinned = builder.ShaderResource(buffers->meshSkinned).View();
             bindings.meshTriangles = builder.ShaderResource(buffers->meshTriangles).View();
             bindings.contactLoad = builder.ShaderResource(buffers->contactLoad).View(); // step S10b
+            bindings.coverPins = builder.UnorderedAccess(buffers->coverPins).View(); // step S11e
             bindings.hasBuffers = true;
         }
         return bindings;
@@ -307,6 +316,7 @@ public:
         constants[7] = recording.Index(bindings.guidePointRanges);
         constants[8] = recording.Index(bindings.guidePoints);
         constants[9] = recording.Index(bindings.colliders);
+        constants[33] = recording.Index(bindings.colliderLists); // step S11d
         constants[15] = recording.Index(bindings.simPrevious);
         constants[10] = recording.Index(bindings.simFrame);
         constants[11] = recording.Index(bindings.simMetrics);
@@ -316,14 +326,18 @@ public:
         constants[30] = bindings.hasWind ? recording.Index(bindings.windFrame) : HAIR_INVALID_INDEX; // stage 4 M0
         constants[31] = recording.Index(bindings.gridAir); // stage 4 M1
         constants[32] = recording.Index(bindings.contactLoad); // step S10b
+        constants[34] = frame.plan.restInline ? 1u : 0u; // step S11c: hair.sim dispatch "inline"
+        constants[35] = recording.Index(bindings.coverPins); // step S11e
+        constants[36] = frame.plan.teamCooperative; // step S12d
         if (frame.plan.simulateGroups != 0u) {
             br::render::DispatchCompute(recording,
-                frame.plan.rod ? bindings.pipelineRod : (frame.plan.cosserat ? bindings.pipelineCosserat : bindings.pipeline), constants,
+                frame.plan.team ? bindings.pipelineRodTeam : frame.plan.rod ? bindings.pipelineRod : (frame.plan.cosserat ? bindings.pipelineCosserat : bindings.pipeline), constants,
                 frame.plan.simulateGroups);
         }
         // Step S9: the far tier's instances, by the current solver, after the frame solver's (disjoint rows: no barrier).
         if (frame.plan.currentTierGroups != 0u) {
             constants[12] = frame.plan.simulateGroups;
+            constants[34] = 0u;
             br::render::DispatchCompute(recording, bindings.pipeline, constants, frame.plan.currentTierGroups);
         }
     }
@@ -394,6 +408,49 @@ public:
             br::render::DispatchCompute(recording, bindings.pipeline, constants, groups);
             recording.UavBarrier();
         }
+    }
+};
+
+struct HairCollidersBindings {
+    br::PipelineState pipeline;
+    org::DeclaredViewToken sceneColliders, colliders, meshColliders, simPrevious;
+    bool hasBuffers = false;
+};
+
+// Step S11d (hairColliders.hlsl; docs/hair.md, "Colliders"): the scene's colliders this frame, before the mesh field, grid, simulate and
+// evaluate passes: one thread per row of Hair.SceneColliders, into Hair.ColliderStates (world poses at both ends of the frame, the
+// moved, turned and placed flags, the travel and the swept box).
+class HairCollidersPass final : public HairPass<HairCollidersPass, HairCollidersBindings> {
+public:
+    using HairPass::HairPass;
+
+    HairCollidersBindings Declare(org::PassBuilder& builder)
+    {
+        HairCollidersBindings bindings{};
+        bindings.pipeline = m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(
+            L"HairShaders/hairColliders.hlsl", L"HairColliderStatesCS", "Hair.ColliderStates"));
+        builder.ShaderResource(Builtin::PerObjectBuffer, Builtin::SkeletonResources::BoneTransforms,
+            Builtin::SkeletonResources::SkinningInstanceInfo);
+        if (const auto* buffers = DeclareBuffers()) {
+            bindings.sceneColliders = builder.ShaderResource(buffers->sceneColliders).View();
+            bindings.colliders = builder.UnorderedAccess(buffers->colliders).View();
+            bindings.meshColliders = builder.ShaderResource(buffers->meshColliders).View();
+            bindings.simPrevious = builder.ShaderResource(buffers->simPrevious).View();
+            bindings.hasBuffers = true;
+        }
+        return bindings;
+    }
+
+    static void Record(const HairCollidersBindings& bindings, const HairPassFrame& frame, org::PassRecordContext& recording)
+    {
+        if (!bindings.hasBuffers || frame.plan.colliderRows == 0u) return;
+        br::render::MiscConstants constants{};
+        constants[0] = recording.Index(bindings.sceneColliders);
+        constants[1] = recording.Index(bindings.colliders);
+        constants[2] = recording.Index(bindings.meshColliders);
+        constants[3] = recording.Index(bindings.simPrevious);
+        constants[4] = frame.plan.colliderRows;
+        br::render::DispatchCompute(recording, bindings.pipeline, constants, Groups(frame.plan.colliderRows));
     }
 };
 
@@ -520,7 +577,7 @@ struct HairGridBindings {
     // Stage 4 M2: the local air field's passes (hairAir.hlsl).
     br::PipelineState airAdvect, airVorticity, airForces, airPressure, airProject, airExchange, airMeasure;
     org::DeclaredViewToken instances, guidePointRanges, guidePoints, guideRestPoints, simGrid, gridState, simFrame, simMetrics, simGroups,
-        simPrevious, gridAir, colliders, meshColliders, meshFields, airWork, guideRodRest;
+        simPrevious, gridAir, colliders, colliderLists, meshColliders, meshFields, airWork, guideRodRest;
     // Stage 4 M1: the ProceduralWind plugin's frame state, when it is in the graph (the air pass's free air, as the simulate pass's).
     org::DeclaredViewToken windFrame;
     bool hasWind = false;
@@ -651,6 +708,7 @@ public:
             bindings.gridAir = builder.UnorderedAccess(buffers->gridAir).View(); // stage 4 M1
             bindings.airWork = builder.UnorderedAccess(buffers->airWork).View(); // stage 4 M2
             bindings.colliders = builder.ShaderResource(buffers->colliders).View();
+            bindings.colliderLists = builder.ShaderResource(buffers->colliderLists).View(); // step S11d
             bindings.meshColliders = builder.ShaderResource(buffers->meshColliders).View();
             bindings.meshFields = builder.ShaderResource(buffers->meshFields).View();
             bindings.guideRodRest = builder.ShaderResource(buffers->guideRodRest).View(); // stage 4 M3: the rows' fibre alignment
@@ -689,6 +747,7 @@ public:
             // Stage 4 M1: after the splat (the barrier above), reading the cells the measure pass only reads too.
             constants[11] = recording.Index(bindings.gridAir);
             constants[12] = recording.Index(bindings.colliders);
+            constants[19] = recording.Index(bindings.colliderLists); // step S11d
             constants[13] = recording.Index(bindings.meshColliders);
             constants[14] = recording.Index(bindings.meshFields);
             constants[15] = bindings.hasWind ? recording.Index(bindings.windFrame) : HAIR_INVALID_INDEX;
@@ -700,6 +759,7 @@ public:
             recording.UavBarrier();
             constants[11] = recording.Index(bindings.gridAir);
             constants[12] = recording.Index(bindings.colliders);
+            constants[19] = recording.Index(bindings.colliderLists); // step S11d
             constants[13] = recording.Index(bindings.meshColliders);
             constants[14] = recording.Index(bindings.meshFields);
             constants[15] = bindings.hasWind ? recording.Index(bindings.windFrame) : HAIR_INVALID_INDEX;
@@ -790,7 +850,8 @@ public:
 struct HairEvaluateBindings {
     br::PipelineState pipeline;
     org::DeclaredViewToken instances, clusters, strands, rootBindings, points, frameState, counters, visibleClusters,
-        poolVertices, poolSegmentIds, guidePoints, guidePointRanges, simMetrics, colliders, guideFrames, guideConstraints, meshColliders, meshFields;
+        poolVertices, poolSegmentIds, guidePoints, guidePointRanges, simMetrics, colliders, colliderLists, guideFrames, guideConstraints, meshColliders,
+        meshFields;
     bool hasBuffers = false;
     bool shadowView = false;
 };
@@ -831,6 +892,7 @@ public:
             bindings.guidePointRanges = builder.ShaderResource(buffers->guidePointRanges).View();
             bindings.simMetrics = builder.UnorderedAccess(buffers->simMetrics).View();
             bindings.colliders = builder.ShaderResource(buffers->colliders).View(); // the strand clearance metric
+            bindings.colliderLists = builder.ShaderResource(buffers->colliderLists).View(); // step S11d
             bindings.guideFrames = builder.ShaderResource(buffers->guideFrames).View(); // the rod solver's frames
             bindings.guideConstraints = builder.ShaderResource(buffers->guideConstraints).View(); // the guides' tie parameters (step S7)
             bindings.meshColliders = builder.ShaderResource(buffers->meshColliders).View(); // the clearance metric's mesh collider (step S8a)
@@ -861,6 +923,7 @@ public:
         constants[14] = recording.Index(bindings.guidePointRanges);
         constants[15] = recording.Index(bindings.simMetrics);
         constants[17] = recording.Index(bindings.colliders);
+        constants[22] = recording.Index(bindings.colliderLists); // step S11d
         constants[18] = recording.Index(bindings.guideFrames);
         constants[19] = recording.Index(bindings.guideConstraints);
         constants[20] = recording.Index(bindings.meshColliders);
@@ -1846,6 +1909,7 @@ void HairExtension::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org
     const auto beforeCulling = org::ExternalInsertPoint::Before("CLodOpaque::HierarchicalCullingPass1");
     out.push_back(org::ExternalPassDesc::Compute("Hair::Select", std::make_shared<HairSelectPass>(m_runtime)).At(beforeCulling));
     out.push_back(org::ExternalPassDesc::Compute("Hair::RootCheck", std::make_shared<HairRootCheckPass>(m_runtime)).At(beforeCulling));
+    out.push_back(org::ExternalPassDesc::Compute("Hair::Colliders", std::make_shared<HairCollidersPass>(m_runtime)).At(beforeCulling)); // step S11d
     out.push_back(org::ExternalPassDesc::Compute("Hair::MeshField", std::make_shared<HairMeshFieldPass>(m_runtime)).At(beforeCulling));
     out.push_back(org::ExternalPassDesc::Compute("Hair::Grid", std::make_shared<HairGridPass>(m_runtime, &rg)).At(beforeCulling));
     out.push_back(org::ExternalPassDesc::Compute("Hair::Contacts", std::make_shared<HairContactPass>(m_runtime)).At(beforeCulling)); // step S10b

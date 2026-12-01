@@ -87,8 +87,7 @@ void HairCosseratPrepareRest(RWStructuredBuffer<float4> scratch, StructuredBuffe
 // which bounds the friction (HairRodFrictionMove) in the same units.
 float3 HairCosseratPointStep(RWStructuredBuffer<HairGuidePoint> guidePoints, uint row, float3 x, float3 target, float3 xBefore, float3 dBefore,
     float lBefore, float3 xAfter, float3 dAfter, float lAfter, float inverseStepSquared, float bendStiffness, float ratio,
-    HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare, float margin, HairColliderFrame colliderFrames[HAIR_COLLIDER_FRAME_COUNT],
-    uint substepCount, float staticFriction, float kineticFriction)
+    uint colliderMask, float frameShare, float previousShare, float margin, uint substepCount, float staticFriction, float kineticFriction)
 {
     float stiffness = 0.5f * (lBefore + lAfter) * inverseStepSquared;
     float3 force = (target - x) * stiffness;
@@ -104,10 +103,10 @@ float3 HairCosseratPointStep(RWStructuredBuffer<HairGuidePoint> guidePoints, uin
     float3 moved = x + force / stiffness;
     float reaction = 0.0f;
     float3 contactNormal = float3(0.0f, 0.0f, 0.0f);
-    uint contactFrame = HAIR_COLLIDER_FRAME_ENTITY;
-    for (uint c = 0u; c < colliderCount; ++c)
+    uint contactCollider = 0u;
+    for (uint pending = colliderMask; pending != 0u; pending &= pending - 1u) // step S11b: the guide's colliders
     {
-        const HairColliderMotion motion = motions[c];
+        const HairColliderMotion motion = HairColliderOf(firstbitlow(pending));
         float3 normal;
         float3 surface;
         float parameter;
@@ -116,13 +115,14 @@ float3 HairCosseratPointStep(RWStructuredBuffer<HairGuidePoint> guidePoints, uin
         {
             moved = surface;
             reaction -= gap;
-            contactFrame = dot(contactNormal, contactNormal) == 0.0f ? motion.frame : contactFrame;
+            contactCollider = dot(contactNormal, contactNormal) == 0.0f ? firstbitlow(pending) : contactCollider;
             contactNormal = dot(contactNormal, contactNormal) == 0.0f ? normal : contactNormal;
         }
     }
     if (reaction > 0.0f)
     {
-        const float3 relative = moved - guidePoints[row].solverPrevious - HairColliderSurfaceStep(colliderFrames[contactFrame], moved, (float)max(substepCount, 1u));
+        const float3 relative = moved - guidePoints[row].solverPrevious - HairColliderSurfaceStep(HairColliderOf(contactCollider), moved, previousShare, frameShare,
+            (float)max(substepCount, 1u));
         moved += HairRodFrictionMove(relative, contactNormal, reaction, staticFriction, kineticFriction);
     }
     return all(moved == moved) ? moved : x;
@@ -131,8 +131,8 @@ float3 HairCosseratPointStep(RWStructuredBuffer<HairGuidePoint> guidePoints, uin
 // One sweep of positions, root to tip or (`down`) tip to root, each point seeing its neighbours as the sweep left them
 // (Gauss-Seidel). What a step needs of its neighbours is carried to the next in registers.
 void HairCosseratPositions(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> scratch, RWStructuredBuffer<float4> frames,
-    uint base, uint pointCount, float inverseStepSquared, float bendStiffness, float ratio, HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE],
-    uint colliderCount, float frameShare, float margin, HairColliderFrame colliderFrames[HAIR_COLLIDER_FRAME_COUNT], uint substepCount, float staticFriction, float kineticFriction,
+    uint base, uint pointCount, float inverseStepSquared, float bendStiffness, float ratio,
+    uint colliderMask, float frameShare, float previousShare, float margin, uint substepCount, float staticFriction, float kineticFriction,
     bool down)
 {
     const float3 zero = float3(0.0f, 0.0f, 0.0f);
@@ -150,7 +150,7 @@ void HairCosseratPositions(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStr
             const float3 xAfter = last ? zero : guidePoints[base + i + 1u].position;
             const float3 target = scratch[HairCosseratSlot(base + i, HAIR_COSSERAT_SCRATCH_TARGET)].xyz;
             const float3 x = HairCosseratPointStep(guidePoints, base + i, xAt, target, xBefore, dBefore, restBefore.w, xAfter, dAfter, restAfter.w,
-                inverseStepSquared, bendStiffness, ratio, motions, colliderCount, frameShare, margin, colliderFrames, substepCount, staticFriction, kineticFriction);
+                inverseStepSquared, bendStiffness, ratio, colliderMask, frameShare, previousShare, margin, substepCount, staticFriction, kineticFriction);
             guidePoints[base + i].position = x;
             xBefore = x;
             dBefore = dAfter;
@@ -171,7 +171,7 @@ void HairCosseratPositions(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStr
             const float3 xBefore = guidePoints[base + i - 1u].position;
             const float3 target = scratch[HairCosseratSlot(base + i, HAIR_COSSERAT_SCRATCH_TARGET)].xyz;
             const float3 x = HairCosseratPointStep(guidePoints, base + i, xAt, target, xBefore, dBefore, restBefore.w, xAfter, dAfter, lAfter,
-                inverseStepSquared, bendStiffness, ratio, motions, colliderCount, frameShare, margin, colliderFrames, substepCount, staticFriction, kineticFriction);
+                inverseStepSquared, bendStiffness, ratio, colliderMask, frameShare, previousShare, margin, substepCount, staticFriction, kineticFriction);
             guidePoints[base + i].position = x;
             xAfter = x;
             dAfter = dBefore;
@@ -249,8 +249,8 @@ void HairCosseratFrameAt(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
 // HAIR_COSSERAT_FLAG_FUSED: one sweep an iteration over both, each point's step followed by the orientation of the segment
 // it closes (Gauss-Seidel over positions and orientations together; root to tip, the next tip to root).
 void HairCosseratFusedSweep(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBuffer<float4> scratch, RWStructuredBuffer<float4> frames,
-    uint base, uint pointCount, float inverseStepSquared, float bendStiffness, float ratio, HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE],
-    uint colliderCount, float frameShare, float margin, HairColliderFrame colliderFrames[HAIR_COLLIDER_FRAME_COUNT], uint substepCount, float staticFriction, float kineticFriction,
+    uint base, uint pointCount, float inverseStepSquared, float bendStiffness, float ratio,
+    uint colliderMask, float frameShare, float previousShare, float margin, uint substepCount, float staticFriction, float kineticFriction,
     bool down, HairQuat root)
 {
     const float4 restRoot = scratch[HairCosseratSlot(base, HAIR_COSSERAT_SCRATCH_DIRECTOR)];
@@ -268,7 +268,7 @@ void HairCosseratFusedSweep(RWStructuredBuffer<HairGuidePoint> guidePoints, RWSt
         const float3 xAfter = last ? float3(0.0f, 0.0f, 0.0f) : guidePoints[base + i + 1u].position;
         const float3 x = HairCosseratPointStep(guidePoints, base + i, guidePoints[base + i].position,
             scratch[HairCosseratSlot(base + i, HAIR_COSSERAT_SCRATCH_TARGET)].xyz, guidePoints[base + i - 1u].position, dBefore, restBefore.w, xAfter,
-            dAfter, restAfter.w, inverseStepSquared, bendStiffness, ratio, motions, colliderCount, frameShare, margin, colliderFrames, substepCount,
+            dAfter, restAfter.w, inverseStepSquared, bendStiffness, ratio, colliderMask, frameShare, previousShare, margin, substepCount,
             staticFriction, kineticFriction);
         guidePoints[base + i].position = x;
         if (!down)

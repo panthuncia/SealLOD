@@ -56,10 +56,15 @@ struct HairGpuBuffers {
     // HairGuidePoint: the guide state of the instances that hold rows (HairInstanceGPU::guidePointBase), written by the
     // simulate and guide-level passes.
     std::shared_ptr<org::Buffer> guidePoints;
-    std::shared_ptr<org::Buffer> colliders;          // HairColliderGPU, HAIR_MAX_COLLIDERS_PER_INSTANCE rows per instance
+    // Step S11d: the scene's colliders (HairSceneColliderGPU, the CPU's), their state this frame (HairColliderStateGPU, the collider
+    // pass's) and the instances' lists of them (uint, HAIR_MAX_COLLIDERS_PER_INSTANCE an instance, HAIR_COLLIDER_LIST_*).
+    std::shared_ptr<org::Buffer> sceneColliders;
+    std::shared_ptr<org::Buffer> colliders;
+    std::shared_ptr<org::Buffer> colliderLists;
     std::shared_ptr<org::Buffer> simFrame;           // HairSimFrameGPU, one row
     std::shared_ptr<org::Buffer> simMetrics;         // uint, HAIR_SIM_METRIC_COUNT rows per instance
-    std::shared_ptr<org::Buffer> simPrevious;        // float4x4 per instance: the solver's previous model (HairSimSettings::followPublication)
+    // float4x4: the model the frame before bound (step S10e), per instance and then (step S11d) per entity a collider follows.
+    std::shared_ptr<org::Buffer> simPrevious;
     // float4, five per guide state row: the rod solver's factors between its sweeps (hairRod.hlsli), within one dispatch.
     std::shared_ptr<org::Buffer> simScratch;
     // float4, two per guide state row: the rod solver's material frames, this frame's and the previous one's (hairRod.hlsli).
@@ -85,6 +90,7 @@ struct HairGpuBuffers {
     // its nodes (uint4), and each guide's lock radius (float, asset guideBase + rank; GuideContactRadii).
     std::shared_ptr<org::Buffer> contacts;
     std::shared_ptr<org::Buffer> contactLoad;
+    std::shared_ptr<org::Buffer> coverPins; // step S11e: Hair.CoverPins
     std::shared_ptr<org::Buffer> contactHeads;
     std::shared_ptr<org::Buffer> contactNodes;
     std::shared_ptr<org::Buffer> guideContactRadii;

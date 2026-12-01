@@ -317,6 +317,46 @@ namespace {
         return run;
     }
 
+    // Step S11a: a free point squeezed between two colliders whose normals there oppose (a prop resting on the scalp, a helmet's
+    // shell) cannot meet the tolerance at any step either: two balls on opposite sides of a mid point of the guide, each `depth`
+    // into it (plus the margin). Point 1 is outside both. With room (`depth` below 0: a gap) nothing is futile.
+    struct SqueezeRun {
+        int frames = 0, futileFrames = 0, squeezedFrames = 0, halvingsAfter = 0, extraAfter = 0;
+        FrameResult first;
+    };
+
+    SqueezeRun RunSqueeze(const Strand& guide, float depth, int frames)
+    {
+        RodSettings s;
+        s.head = s.neck = false;
+        s.guarded = true;
+        const std::size_t k = guide.rest.size() / 2;
+        const Float3 along = Normalize(guide.rest[k + 1] - guide.rest[k - 1]);
+        const Float3 side = Normalize(Cross(along, std::abs(along.y) < 0.9f ? Float3{ 0.0f, 1.0f, 0.0f } : Float3{ 1.0f, 0.0f, 0.0f }));
+        const float radius = 0.02f;
+        const float reach = radius + s.margin - depth;
+        s.extra.push_back({ guide.rest[k] + side * reach, guide.rest[k] + side * reach, radius });
+        s.extra.push_back({ guide.rest[k] - side * reach, guide.rest[k] - side * reach, radius });
+        Strand strand = guide;
+        SqueezeRun run;
+        bool wasFutile = false;
+        for (int frame = 0; frame < frames; ++frame) {
+            const FrameResult r = Frame(strand, s, 1.0f / 60.0f, strand.root, strand.offset, strand.body, strand.bodyOffset, 0, 4);
+            CHECK(!r.nonfiniteReset);
+            if (frame == 0) run.first = r;
+            ++run.frames;
+            run.futileFrames += r.guardFutile ? 1 : 0;
+            run.squeezedFrames += r.guardSqueezed ? 1 : 0;
+            CHECK(!r.guardSqueezed || r.guardFutile);
+            if (wasFutile) {
+                run.halvingsAfter += r.guardSplits + r.guardRetries;
+                run.extraAfter += r.guardExtraPasses;
+            }
+            wasFutile = r.guardFutile;
+        }
+        return run;
+    }
+
     void TestGuardedRootInside()
     {
         ProceduralGroomSettings p;
@@ -355,6 +395,18 @@ namespace {
         const FrameResult released = Frame(strand, clear, 1.0f / 60.0f, strand.root, strand.offset, strand.body, strand.bodyOffset, 0, 4);
         CHECK(!released.guardFutile);
         CHECK(!strand.frustrated);
+        // Step S11a: a squeezed point (two balls 3 mm into a mid point, normals opposite) is futile; with 3 mm of room it is not.
+        const SqueezeRun squeezed = RunSqueeze(guide, 0.003f, 6);
+        CHECK(squeezed.squeezedFrames >= 1);
+        CHECK(squeezed.futileFrames == squeezed.squeezedFrames); // point 1 is in neither ball: every futile frame is by the squeeze
+        const SqueezeRun roomy = RunSqueeze(guide, -0.003f, 6);
+        CHECK(roomy.squeezedFrames == 0);
+        CHECK(roomy.futileFrames == 0);
+        std::printf("  guard, a point squeezed 3 mm by two balls: %d of %d frames futile (%d squeezed; first frame %d parts, %d capped, %d halvings, %d extra passes), "
+                    "%d halvings and %d extra passes in frames after a futile one; with 3 mm of room: %d futile\n",
+            squeezed.futileFrames, squeezed.frames, squeezed.squeezedFrames, squeezed.first.substeps, squeezed.first.guardCapped,
+            squeezed.first.guardSplits + squeezed.first.guardRetries, squeezed.first.guardExtraPasses, squeezed.halvingsAfter, squeezed.extraAfter,
+            roomy.futileFrames);
         std::printf("  guard, point 1 12 mm inside a ball: %d of %d frames futile, %d parts (%d capped), %d halvings (first frame: %d parts, %d capped, %d halvings), %d substeps after a futile frame; "
                     "1 mm inside: %d futile, %d parts (%d capped), %d halvings\n",
             deep.futileFrames, deep.frames, deep.parts, deep.capped, deep.halvings, deep.first.substeps, deep.first.guardCapped,

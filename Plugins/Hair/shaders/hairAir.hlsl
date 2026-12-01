@@ -33,7 +33,8 @@
 #define HAIR_SIM_GROUPS UintRootConstant8           // StructuredBuffer<HairSimGroup>
 #define HAIR_SIM_GROUP_FIRST UintRootConstant9      // the dispatch's first row of HAIR_SIM_GROUPS
 #define HAIR_SIM_PREVIOUS UintRootConstant10        // StructuredBuffer<HairSimPreviousRow>
-#define HAIR_COLLIDERS UintRootConstant12           // StructuredBuffer<HairColliderGPU>
+#define HAIR_COLLIDERS UintRootConstant12           // StructuredBuffer<HairColliderStateGPU>: the scene's colliders (step S11d)
+#define HAIR_COLLIDER_LISTS UintRootConstant19      // StructuredBuffer<uint>: the instances' collider lists (step S11d)
 #define HAIR_MESH_COLLIDERS UintRootConstant13      // StructuredBuffer<HairMeshColliderGPU>
 #define HAIR_MESH_FIELDS UintRootConstant14         // StructuredBuffer<uint2>
 #define HAIR_WIND_FRAME UintRootConstant15          // StructuredBuffer<DynamicWindFrameGPU>; HAIR_INVALID_INDEX: not in the graph
@@ -43,6 +44,7 @@
 #include "HairShaders/hairRootFrame.hlsli"
 #include "HairShaders/hairGrid.hlsli"
 #include "HairShaders/hairMeshField.hlsli"
+#include "HairShaders/hairColliders.hlsli"
 #include "HairShaders/hairDrag.hlsli"
 #include "HairShaders/hairAir.hlsli"
 
@@ -203,81 +205,19 @@ float3 HairAirWorkVelocity(RWStructuredBuffer<float4> work, HairAirContext c, fl
     return velocity;
 }
 
-// The bodies the air does not go through: the instance's capsules (the head's on the attach bone or the entity, the body's on
-// its entity) and its mesh collider's field, at the frame's pose and the frame before's (their velocity).
+// The bodies the air does not go through: the instance's colliders (step S11d: its list of the scene's; capsules and solid
+// fields), at the frame's pose, and their motion over the frame (their velocity).
 struct HairAirBodies
 {
-    uint capsuleCount;
-    float3 a[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-    float3 b[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-    float radius[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-    uint frame[HAIR_MAX_COLLIDERS_PER_INSTANCE]; // 0 the head's transform, 1 the body's
-    float4x4 transform[3];                       // the head's, the body's, the field's
-    float4x4 previous[3];
-    bool hasField;
-    HairMeshColliderGPU field;
+    uint listBase;
+    uint count;
 };
 
 HairAirBodies HairAirLoadBodies(HairAirContext c)
 {
-    StructuredBuffer<PerObjectBuffer> perObject = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerObjectBuffer)];
-    StructuredBuffer<HairSimPreviousRow> simPrevious = ResourceDescriptorHeap[HAIR_SIM_PREVIOUS];
-    HairAirBodies bodies = (HairAirBodies)0;
-    float4x4 head = c.object.model;
-    float4x4 headBefore = c.object.prevModel;
-    if (c.instance.skinningInstanceSlot != HAIR_INVALID_INDEX && c.instance.attachBone != HAIR_INVALID_INDEX)
-    {
-        StructuredBuffer<SkinningInstanceGPUInfo> infos = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
-        StructuredBuffer<HairRootSkinMatrix> bones = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)];
-        const SkinningInstanceGPUInfo info = infos[c.instance.skinningInstanceSlot];
-        if (c.instance.attachBone < info.boneCount)
-        {
-            head = mul(bones[info.transformOffsetMatrices + c.instance.attachBone], c.object.model);
-            headBefore = mul(bones[info.previousTransformOffsetMatrices + c.instance.attachBone], c.object.prevModel);
-        }
-    }
-    bodies.transform[0] = head;
-    bodies.previous[0] = headBefore;
-    bodies.transform[1] = head;
-    bodies.previous[1] = headBefore;
-    if (c.instance.bodyObjectIndex != HAIR_INVALID_INDEX)
-    {
-        const PerObjectBuffer body = HairSimPreviousModel(perObject[c.instance.bodyObjectIndex], simPrevious[c.instance.bodyPreviousRow]);
-        bodies.transform[1] = body.model;
-        bodies.previous[1] = body.prevModel;
-    }
-    StructuredBuffer<HairColliderGPU> colliders = ResourceDescriptorHeap[HAIR_COLLIDERS];
-    bodies.capsuleCount = min(c.instance.colliderCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
-    for (uint k = 0u; k < HAIR_MAX_COLLIDERS_PER_INSTANCE; ++k)
-    {
-        if (k < bodies.capsuleCount)
-        {
-            const HairColliderGPU collider = colliders[c.instance.colliderBase + k];
-            const uint frame = collider.frame == HAIR_COLLIDER_FRAME_BODY ? 1u : 0u;
-            bodies.frame[k] = frame;
-            bodies.a[k] = mul(float4(collider.a, 1.0f), bodies.transform[frame]).xyz;
-            bodies.b[k] = mul(float4(collider.b, 1.0f), bodies.transform[frame]).xyz;
-            bodies.radius[k] = collider.radius * HairModelScale(bodies.transform[frame]);
-        }
-    }
-    bodies.transform[2] = c.object.model;
-    bodies.previous[2] = c.object.prevModel;
-    if (c.instance.meshColliderRow != HAIR_INVALID_INDEX)
-    {
-        StructuredBuffer<HairMeshColliderGPU> meshColliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
-        bodies.field = meshColliders[c.instance.meshColliderRow];
-        bodies.hasField = (bodies.field.flags & (HAIR_MESH_COLLIDER_FLAG_READY | HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY)) == HAIR_MESH_COLLIDER_FLAG_READY;
-        if (bodies.field.objectIndex != c.instance.perObjectIndex)
-        {
-            PerObjectBuffer fieldObject = perObject[bodies.field.objectIndex];
-            if (bodies.field.previousRow != HAIR_INVALID_INDEX)
-            {
-                fieldObject = HairSimPreviousModel(fieldObject, simPrevious[bodies.field.previousRow]);
-            }
-            bodies.transform[2] = fieldObject.model;
-            bodies.previous[2] = fieldObject.prevModel;
-        }
-    }
+    HairAirBodies bodies;
+    bodies.listBase = c.instance.colliderListBase;
+    bodies.count = min(c.instance.colliderListCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
     return bodies;
 }
 
@@ -285,37 +225,45 @@ HairAirBodies HairAirLoadBodies(HairAirContext c)
 // motion over the frame (a skinned field's own deformation is left out).
 float HairAirBodyGap(HairAirBodies bodies, HairAirContext c, float3 position, out float3 velocity)
 {
+    StructuredBuffer<uint> lists = ResourceDescriptorHeap[HAIR_COLLIDER_LISTS];
+    StructuredBuffer<HairColliderStateGPU> states = ResourceDescriptorHeap[HAIR_COLLIDERS];
+    StructuredBuffer<HairMeshColliderGPU> meshColliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
     float gap = HAIR_MESH_FAR;
-    uint nearest = 0u;
-    for (uint k = 0u; k < bodies.capsuleCount; ++k)
+    HairRodPose nearestStart = (HairRodPose)0;
+    HairRodPose nearestEnd = (HairRodPose)0;
+    bool found = false;
+    for (uint k = 0u; k < bodies.count; ++k)
     {
-        float3 axisPoint;
-        float parameter;
-        const float d = HairCapsuleDistance(position, bodies.a[k], bodies.b[k], bodies.radius[k], axisPoint, parameter);
+        const HairColliderStateGPU state = states[lists[bodies.listBase + k] & HAIR_COLLIDER_LIST_ROW];
+        if ((state.flags & HAIR_COLLIDER_STATE_READY) == 0u)
+        {
+            continue;
+        }
+        const HairRodPose end = HairColliderEndPose(state);
+        float d;
+        if (state.kind == HAIR_COLLIDER_KIND_FIELD)
+        {
+            float3 gradient;
+            uint cell;
+            d = HairMeshFieldDistance(meshColliders[state.field], HairRodPoseLocal(end, position), 1.0f, gradient, cell);
+            d = d < HAIR_MESH_FAR ? d * end.scale : HAIR_MESH_FAR;
+        }
+        else
+        {
+            float3 axisPoint;
+            float parameter;
+            d = HairCapsuleDistance(position, state.a1, state.b1, state.radius, axisPoint, parameter);
+        }
         if (d < gap)
         {
             gap = d;
-            nearest = bodies.frame[k];
+            nearestStart = HairColliderStartPose(state);
+            nearestEnd = end;
+            found = true;
         }
     }
-    if (bodies.hasField)
-    {
-        const float scale = HairModelScale(bodies.transform[2]);
-        float3 gradient;
-        uint cell;
-        const float3 meshPoint = mul((float3x3)bodies.transform[2], position - bodies.transform[2][3].xyz) / max(scale * scale, 1.0e-12f);
-        const float d = HairMeshFieldDistance(bodies.field, meshPoint, 1.0f, gradient, cell);
-        if (d < HAIR_MESH_FAR && d * scale < gap)
-        {
-            gap = d * scale;
-            nearest = 2u;
-        }
-    }
-    // Where the point was in the frame before, carried with the nearest body: its local point through the previous transform.
-    const float4x4 now = bodies.transform[nearest];
-    const float scale = HairModelScale(now);
-    const float3 local = mul((float3x3)now, position - now[3].xyz) / max(scale * scale, 1.0e-12f);
-    const float3 before = mul(float4(local, 1.0f), bodies.previous[nearest]).xyz;
+    // Where the point was in the frame before, carried with the nearest body: its local point through the start pose.
+    const float3 before = found ? HairRodPoseCarry(nearestEnd, nearestStart, position) : position;
     velocity = c.sim.gridFrameSeconds > 0.0f ? (position - before) / c.sim.gridFrameSeconds : float3(0.0f, 0.0f, 0.0f);
     return gap;
 }
@@ -778,11 +726,16 @@ void HairAirMeasureCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInde
     const float freeSpeed = length(freeCentre);
     float3 head = float3(0.0f, 0.0f, 0.0f);
     float headRadius = 0.0f;
-    if (c.instance.colliderCount != 0u && freeSpeed > 0.1f)
+    if (c.instance.colliderListCount != 0u && freeSpeed > 0.1f)
     {
-        const HairAirBodies bodies = HairAirLoadBodies(c);
-        head = 0.5f * (bodies.a[0] + bodies.b[0]);
-        headRadius = bodies.radius[0];
+        StructuredBuffer<uint> lists = ResourceDescriptorHeap[HAIR_COLLIDER_LISTS];
+        StructuredBuffer<HairColliderStateGPU> states = ResourceDescriptorHeap[HAIR_COLLIDERS];
+        const HairColliderStateGPU first = states[lists[c.instance.colliderListBase] & HAIR_COLLIDER_LIST_ROW];
+        if (first.kind == HAIR_COLLIDER_KIND_CAPSULE)
+        {
+            head = 0.5f * (first.a1 + first.b1);
+            headRadius = first.radius;
+        }
     }
     uint fluid = 0u;
     uint solid = 0u;

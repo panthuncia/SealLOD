@@ -58,6 +58,9 @@ struct RodSettings {
     float staticFriction = GroomPhysicalMaterial{}.staticFriction;
     float kineticFriction = GroomPhysicalMaterial{}.kineticFriction;
     bool restForces = true;   // false: the plain rest state (no sag-free shift)
+    // Step S12a (hair.sim rod_goal_outside, off by default as there): the shape pull's goal is taken out of the colliders it lies in
+    // (GoalOutside, as the shader's HairRodGoalOutside). HAIR_ROD_REPLAY_GOAL_OUTSIDE=1 in a replay.
+    bool pullGoalOutside = false;
     bool contactSolve = true; // false: colliders only projected, after the solve
     bool head = true;         // the head (and neck, and body) colliders exist
     float headRadius = 0.09f;
@@ -327,6 +330,25 @@ inline float CapsuleGap(const Strand& strand, const Capsule& c, Float3 x, float 
     const float t = axisSquared > 1.0e-12f ? std::clamp(Dot(x - a, axis) / axisSquared, 0.0f, 1.0f) : 0.0f;
     nearest = a + axis * t;
     return Length(x - nearest) - (c.radius + margin);
+}
+
+// Step S12a: the shape pull's goal out of the colliders (RodSettings::pullGoalOutside): put on the surface plus the margin of each
+// it lies inside, sweeping over them again while one moved it (at most HAIR_ROD_GOAL_SWEEPS: a goal in the crease of two).
+inline Float3 GoalOutside(const Strand& strand, const RodSettings& s, Float3 goal)
+{
+    const std::vector<Capsule> colliders = Colliders(s);
+    for (int sweep = 0; sweep < HAIR_ROD_GOAL_SWEEPS; ++sweep) {
+        bool moved = false;
+        for (const Capsule& c : colliders) {
+            Float3 nearest;
+            const float gap = CapsuleGap(strand, c, goal, s.margin, nearest);
+            if (gap >= 0.0f) continue;
+            goal = goal - HairSfNormalize(goal - nearest, Float3{ 0.0f, 1.0f, 0.0f }) * gap;
+            moved = true;
+        }
+        if (!moved) break;
+    }
+    return goal;
 }
 
 // The smallest gap over the colliders (1e6 without), and that collider's normal.
@@ -1258,7 +1280,8 @@ inline void SubstepConstrain(Strand& strand, const RodSettings& s, SubstepStats&
         if (Pinned(strand, j)) continue;
         const float u = static_cast<float>(j) / static_cast<float>(n - 1);
         const float c = s.shapeCompliance * u * u / (h * h) / (dragWeights ? strand.weight[j] : 1.0f); // stage 4 M1: against the drag's mass
-        strand.x[j] = strand.x[j] + (strand.rigid[j] - strand.x[j]) * (1.0f / (1.0f + c));
+        const Float3 goal = s.pullGoalOutside ? GoalOutside(strand, s, strand.rigid[j]) : strand.rigid[j];
+        strand.x[j] = strand.x[j] + (goal - strand.x[j]) * (1.0f / (1.0f + c));
         if (s.pullInSolve) strand.weight[j] *= c / (1.0f + c); // the spring's stiffness as mass (step S4e)
     }
     if (g_substepHook) g_substepHook(2, strand, h);
@@ -1397,6 +1420,8 @@ struct FrameResult {
     // Step S10f: a part of the frame ended above the tolerance having started with point 1 inside a collider, so the frame
     // stopped halving (GuardStartedInside; Strand::frustrated is set from it for the next frame).
     bool guardFutile = false;
+    // Step S11a: of those, a part that started with a free point squeezed between two colliders (GuardStartedSqueezed).
+    bool guardSqueezed = false;
 };
 
 // Step S10f (step S10e's limit, hairSimulate.hlsl's HairRodGuardStartedInside): whether point 1 at a part's start (`start`)
@@ -1408,6 +1433,74 @@ inline bool GuardStartedInside(const Strand& strand, Float3 start, const std::ve
         if (CapsuleGap(strand, c, start, 0.0f, nearest) < -depth) return true;
     }
     return false;
+}
+
+// Step S11a (HAIR_ROD_GUARD_SQUEEZE_* in HairRodShared.h; hairSimulate.hlsl's HairRodGuardStartedSqueezed): whether any free point
+// (from 2 on, not pinned) at a part's start (`start`) lies within `band` of the surfaces (plus the margin) of two colliders whose
+// normals there oppose, the colliders where the strand's poses now (the part's end) put them.
+inline bool GuardStartedSqueezed(const Strand& strand, const Strand& start, const std::vector<Capsule>& colliders, float margin, float band)
+{
+    for (std::size_t j = 2; j < start.x.size() && colliders.size() >= 2u; ++j) {
+        if (Pinned(strand, static_cast<int>(j))) continue;
+        Float3 first{};
+        bool found = false;
+        for (const Capsule& c : colliders) {
+            Float3 nearest;
+            if (CapsuleGap(strand, c, start.x[j], margin, nearest) > band) continue;
+            const Float3 normal = HairSfNormalize(start.x[j] - nearest, Float3{ 0.0f, 1.0f, 0.0f });
+            if (found && HairRodGuardOpposed(first, normal)) return true;
+            if (!found) first = normal;
+            found = true;
+        }
+    }
+    return false;
+}
+
+// Step S11b, the collider broad phase as hairSimulate.hlsl takes it: the colliders (a bit each) whose swept box comes within the
+// strand's box (its points now and its rigid pose at the frame's end, grown by twice its fastest point's travel and the change of
+// velocity the air and gravity can give, the root's turn off the chord, the margin and HAIR_SIM_BROAD_SLACK; then again by the kept
+// colliders' travel), and the furthest a kept collider travels (`travel`, from the ends `a0`, `b0` where the colliders were).
+inline unsigned int BroadMask(const Strand& strand, const Strand& end, const RodSettings& s, const std::vector<Capsule>& colliders,
+    const std::vector<Float3>& a0, const std::vector<Float3>& b0, float seconds, float fastest, Float3 air, float& travel)
+{
+    Float3 low = strand.x[0];
+    Float3 high = low;
+    for (std::size_t j = 0; j < strand.x.size(); ++j) {
+        const Float3 rigidEnd = HairQuatRotate(end.root, strand.rest[j]) + end.offset;
+        low = Min(low, Min(strand.x[j], rigidEnd));
+        high = Max(high, Max(strand.x[j], rigidEnd));
+    }
+    const float relax = s.physicalDrag ? 1.0f : std::clamp(s.damping * seconds, 0.0f, 1.0f);
+    const float velocityChange = (Length(air) + fastest) * relax + Length(s.gravity) * seconds;
+    const Float3 far = Max(Float3{ std::abs(low.x - end.offset.x), std::abs(low.y - end.offset.y), std::abs(low.z - end.offset.z) },
+        Float3{ std::abs(high.x - end.offset.x), std::abs(high.y - end.offset.y), std::abs(high.z - end.offset.z) });
+    float grow = 2.0f * (fastest + velocityChange) * seconds + HairBroadBulge(strand.root, end.root, Length(far)) + s.margin + HAIR_SIM_BROAD_SLACK;
+    std::vector<Float3> sweptLow, sweptHigh;
+    std::vector<float> travels;
+    for (std::size_t c = 0; c < colliders.size(); ++c) {
+        const Float3 a1 = CapsulePoint(end, colliders[c], colliders[c].a);
+        const Float3 b1 = CapsulePoint(end, colliders[c], colliders[c].b);
+        const bool body = FollowsBody(strand, colliders[c]);
+        const Float3 from = body ? strand.bodyOffset : strand.offset;
+        const Float3 to = body ? end.bodyOffset : end.offset;
+        const float reach = std::max(std::max(Length(a0[c] - from), Length(b0[c] - from)), std::max(Length(a1 - to), Length(b1 - to)));
+        const float g = colliders[c].radius + HairBroadBulge(body ? strand.body : strand.root, body ? end.body : end.root, reach);
+        sweptLow.push_back(Min(Min(a0[c], b0[c]), Min(a1, b1)) - Float3{ g, g, g });
+        sweptHigh.push_back(Max(Max(a0[c], b0[c]), Max(a1, b1)) + Float3{ g, g, g });
+        travels.push_back(std::max(Length(a1 - a0[c]), Length(b1 - b0[c])));
+    }
+    unsigned int mask = 0u;
+    for (int pass = 0; pass < 2; ++pass) {
+        mask = 0u;
+        travel = 0.0f;
+        for (std::size_t c = 0; c < colliders.size(); ++c) {
+            if (!HairBroadOverlap(low, high, grow, sweptLow[c], sweptHigh[c])) continue;
+            mask |= 1u << c;
+            travel = std::max(travel, travels[c]);
+        }
+        grow += travel;
+    }
+    return mask;
 }
 
 // One frame of `seconds`, as the shader takes it: the root goes from its pose now to (root, offset) and the body (with
@@ -1444,12 +1537,12 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
     const bool frustrated = s.guarded && strand.frustrated;
     for (std::size_t j = 2; j < strand.x.size() && !frustrated; ++j) travel = std::max(travel, Length(strand.x[j] - strand.previous[j]) / last * seconds);
 
-    // The furthest either end of any collider goes over the frame (the guard's futility depth takes its share of a part).
+    // The furthest either end of a collider goes over the frame (the guard's futility depth takes its share of a part). Step S11b:
+    // only the colliders the strand's broad phase keeps (BroadMask); the others cannot touch it this frame.
+    float fastest = 0.0f;
+    for (std::size_t j = 2; j < strand.x.size(); ++j) fastest = std::max(fastest, Length(strand.x[j] - strand.previous[j]) / last);
     float colliderTravelMax = 0.0f;
-    for (std::size_t c = 0; c < colliders.size(); ++c) {
-        colliderTravelMax = std::max(colliderTravelMax, std::max(Length(CapsulePoint(end, colliders[c], colliders[c].a) - a0[c]),
-            Length(CapsulePoint(end, colliders[c], colliders[c].b) - b0[c])));
-    }
+    BroadMask(strand, end, s, colliders, a0, b0, seconds, fastest, air, colliderTravelMax);
     if (colliderTravel) travel = std::max(travel, colliderTravelMax);
     FrameResult result;
     result.substeps = substeps > 0 ? substeps : FrameSubsteps(travel, asked);
@@ -1483,7 +1576,8 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
         int pass = 0;
         for (; pass < 3; ++pass) SubstepStretchPass(strand, s, pass, stats); // HAIR_STRETCH_PASSES
         float worst = MaxStrain(strand);
-        for (; pass < 3 + static_cast<int>(HAIR_ROD_GUARD_EXTRA_PASSES) && worst > HAIR_ROD_GUARD_TOLERANCE; ++pass) {
+        // (Step S11a: none once the frame is futile, as the shader.)
+        for (; pass < 3 + static_cast<int>(HAIR_ROD_GUARD_EXTRA_PASSES) && worst > HAIR_ROD_GUARD_TOLERANCE && !result.guardFutile; ++pass) {
             SubstepStretchPass(strand, s, pass, stats);
             ++result.guardExtraPasses;
             const float next = MaxStrain(strand);
@@ -1494,9 +1588,14 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
         if (stats.peakStrain > HAIR_ROD_GUARD_TOLERANCE) {
             // Step S10e's limits (step S10f: on the CPU too): no halving once a part is seen to have started with point 1 inside
             // a collider (past the colliders' travel over the part), and at most the budget's.
+            // Step S11a: or with a free point squeezed between two colliders.
             if (!result.guardFutile) {
-                result.guardFutile = GuardStartedInside(strand, saved.x[1], colliders,
-                    HAIR_ROD_GUARD_INSIDE + colliderTravelMax * (static_cast<float>(ticks) / static_cast<float>(tickTotal)));
+                const float partTravel = colliderTravelMax * (static_cast<float>(ticks) / static_cast<float>(tickTotal));
+                result.guardFutile = GuardStartedInside(strand, saved.x[1], colliders, HAIR_ROD_GUARD_INSIDE + partTravel);
+                if (!result.guardFutile && GuardStartedSqueezed(strand, saved, colliders, s.margin, HAIR_ROD_GUARD_SQUEEZE_BAND + partTravel)) {
+                    result.guardFutile = true;
+                    result.guardSqueezed = true;
+                }
             }
             if (ticks > 1u && HairRodGuardMayHalve(halvings, result.guardFutile, static_cast<unsigned int>(asked))) {
                 strand = saved;

@@ -32,15 +32,17 @@
 #define HAIR_GUIDE_POINTS UintRootConstant13       // StructuredBuffer<HairGuidePoint>, evaluate only
 #define HAIR_GUIDE_POINT_RANGES UintRootConstant14 // StructuredBuffer<HairGuidePointRange>, evaluate only
 #define HAIR_SIM_METRICS UintRootConstant15        // RWStructuredBuffer<uint>, evaluate only
-#define HAIR_COLLIDERS UintRootConstant17          // StructuredBuffer<HairColliderGPU>, evaluate only: the strand clearance metric
+#define HAIR_COLLIDERS UintRootConstant17          // StructuredBuffer<HairColliderStateGPU>, evaluate only: the scene's colliders (step S11d)
 #define HAIR_GUIDE_FRAMES UintRootConstant18       // StructuredBuffer<float4>, evaluate only: the rod solver's material frames
 #define HAIR_GUIDE_CONSTRAINTS UintRootConstant19  // StructuredBuffer<HairGuideConstraint>, evaluate only: the guides' tie parameters (step S7)
 #define HAIR_MESH_COLLIDERS UintRootConstant20     // StructuredBuffer<HairMeshColliderGPU>, evaluate only: the clearance metric's mesh collider (step S8a)
 #define HAIR_MESH_FIELDS UintRootConstant21        // StructuredBuffer<uint2>, evaluate only: its field
+#define HAIR_COLLIDER_LISTS UintRootConstant22     // StructuredBuffer<uint>, evaluate only: the instances' collider lists (step S11d)
 
 #include "HairShaders/hairGuideSkin.hlsli"
 #include "HairShaders/hairRootFrame.hlsli"
 #include "HairShaders/hairMeshField.hlsli"
+#include "HairShaders/hairColliders.hlsli"
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -295,156 +297,125 @@ HairEvaluatedPoint HairEvaluateSimulatedPoint(HairSimulatedStrand strand, uint p
     return evaluated;
 }
 
-// A collider at this frame's pose, in world space.
-struct HairWorldCapsule
+// Step S11d: an instance's colliders as a strand meets them, from its list (HairInstanceGPU::colliderListBase) of the scene's
+// colliders this frame (Hair.ColliderStates): how many, and whether any is a field that holds its cells (`fields`: the clearance
+// metric then measures against the fields alone, step S8a: what a viewer sees go through) or a solid one (`solidFields`: guided
+// interpolation's penalty then takes the solid fields alone, else the capsules).
+struct HairStrandColliders
 {
-    float3 a;
-    float3 b;
-    float radius;
+    uint listBase;
+    uint count;
+    bool capsules;
+    bool fields;
+    bool solidFields;
 };
 
-// The instance's colliders at this frame's pose (or, `previous`, the previous frame's: the previous model matrices and bone
-// palette): they follow the attach bone when the instance has one, and the entity (as in hairSimulate.hlsl). Returns how
-// many there are.
-uint HairLoadColliders(HairInstanceGPU instance, PerObjectBuffer object, bool previous, out HairWorldCapsule capsules[HAIR_MAX_COLLIDERS_PER_INSTANCE])
+HairStrandColliders HairLoadStrandColliders(HairInstanceGPU instance)
 {
-    float4x4 transform = previous ? object.prevModel : object.model;
-    if (instance.skinningInstanceSlot != HAIR_INVALID_INDEX && instance.attachBone != HAIR_INVALID_INDEX)
+    StructuredBuffer<uint> lists = ResourceDescriptorHeap[HAIR_COLLIDER_LISTS];
+    StructuredBuffer<HairColliderStateGPU> states = ResourceDescriptorHeap[HAIR_COLLIDERS];
+    HairStrandColliders c = (HairStrandColliders)0;
+    c.listBase = instance.colliderListBase;
+    c.count = min(instance.colliderListCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
+    for (uint k = 0u; k < c.count; ++k)
     {
-        StructuredBuffer<SkinningInstanceGPUInfo> infos =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
-        StructuredBuffer<HairRootSkinMatrix> bones =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)];
-        const SkinningInstanceGPUInfo info = infos[instance.skinningInstanceSlot];
-        if (instance.attachBone < info.boneCount)
-        {
-            transform = mul(bones[(previous ? info.previousTransformOffsetMatrices : info.transformOffsetMatrices) + instance.attachBone], transform);
-        }
+        const HairColliderStateGPU state = states[lists[c.listBase + k] & HAIR_COLLIDER_LIST_ROW];
+        const bool field = state.kind == HAIR_COLLIDER_KIND_FIELD;
+        c.capsules = c.capsules || !field;
+        c.fields = c.fields || (field && (state.flags & (HAIR_COLLIDER_STATE_READY | HAIR_COLLIDER_STATE_FIELD_MEASURED)) != 0u);
+        c.solidFields = c.solidFields || (field && (state.flags & HAIR_COLLIDER_STATE_READY) != 0u);
     }
-    StructuredBuffer<HairColliderGPU> colliders = ResourceDescriptorHeap[HAIR_COLLIDERS];
-    const uint count = min(instance.colliderCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
-    const float scale = HairModelScale(previous ? object.prevModel : object.model);
-    // `body` colliders follow the instance's body entity when it has one.
-    float4x4 bodyTransform = transform;
-    float bodyScale = scale;
-    if (instance.bodyObjectIndex != HAIR_INVALID_INDEX)
-    {
-        StructuredBuffer<PerObjectBuffer> perObject = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerObjectBuffer)];
-        bodyTransform = previous ? perObject[instance.bodyObjectIndex].prevModel : perObject[instance.bodyObjectIndex].model;
-        bodyScale = HairModelScale(bodyTransform);
-    }
-    for (uint index = 0u; index < HAIR_MAX_COLLIDERS_PER_INSTANCE; ++index)
-    {
-        HairWorldCapsule capsule = (HairWorldCapsule)0;
-        if (index < count)
-        {
-            const HairColliderGPU collider = colliders[instance.colliderBase + index];
-            const bool body = collider.frame == HAIR_COLLIDER_FRAME_BODY;
-            capsule.a = mul(float4(collider.a, 1.0f), body ? bodyTransform : transform).xyz;
-            capsule.b = mul(float4(collider.b, 1.0f), body ? bodyTransform : transform).xyz;
-            capsule.radius = collider.radius * (body ? bodyScale : scale);
-        }
-        capsules[index] = capsule;
-    }
-    return count;
+    return c;
 }
 
-// The smallest signed distance from a point to the colliders' surfaces, and the normal there.
-float HairCollidersDistance(float3 position, HairWorldCapsule capsules[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint count, out float3 normal)
+// The signed distance (metres) of a world point to a field's surface and the normal there (its gradient; with `centralNormal`
+// by central differences a voxel apart, continuous across the voxels' faces where the trilinear field's own gradient jumps: the
+// penalty (step S8b) pushes along it, and with the gradient's jumps a strand resting against the mesh turned a segment one way
+// or the other from frame to frame); 1e6 outside the field's box. Slot 0: this frame's pose and field; 1: the frame before's
+// (its start pose, a skinned field's previous slot).
+float HairStrandFieldDistance(HairColliderStateGPU state, float3 position, uint slot, bool centralNormal, out float3 normal)
 {
-    float least = 1.0e6f;
-    normal = float3(0.0f, 1.0f, 0.0f);
-    for (uint index = 0u; index < count; ++index)
-    {
-        float3 nearest;
-        float parameter;
-        const float d = HairCapsuleDistance(position, capsules[index].a, capsules[index].b, capsules[index].radius, nearest, parameter);
-        if (d < least)
-        {
-            least = d;
-            normal = HairSafeNormalize(position - nearest, normal);
-        }
-    }
-    return least;
-}
-
-// Step S8a's mesh collider of an instance, at this frame's pose of its entity (slot 0) and the previous frame's (slot 1):
-// world to mesh space, mesh to world for normals, and the uniform scale.
-struct HairStrandField
-{
-    bool ready; // the field holds the collider's cells
-    bool solid; // ... and the simulation collides with it (not HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY)
-    HairMeshColliderGPU field;
-    float4x4 inverse[2];
-    float3x3 toWorld[2];
-    float scale[2];
-};
-
-HairStrandField HairLoadStrandField(HairInstanceGPU instance)
-{
-    HairStrandField f = (HairStrandField)0;
-    if (instance.meshColliderRow == HAIR_INVALID_INDEX)
-    {
-        return f;
-    }
     StructuredBuffer<HairMeshColliderGPU> meshColliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
-    f.field = meshColliders[instance.meshColliderRow];
-    f.ready = (f.field.flags & HAIR_MESH_COLLIDER_FLAG_READY) != 0u;
-    f.solid = f.ready && (f.field.flags & HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY) == 0u;
-    StructuredBuffer<PerObjectBuffer> perObjectRows = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerObjectBuffer)];
-    const PerObjectBuffer row = perObjectRows[f.field.objectIndex];
-    [unroll]
-    for (uint slot = 0u; slot < 2u; ++slot)
+    const HairMeshColliderGPU field = meshColliders[state.field];
+    HairRodPose pose = HairColliderEndPose(state);
+    if (slot != 0u)
     {
-        const float4x4 model = slot == 0u ? row.model : row.prevModel;
-        const float scale = HairModelScale(model);
-        // A rotation and uniform scale with a translation: its inverse from the transpose over the scale squared.
-        const float3x3 linearPart = (float3x3)model;
-        const float3x3 inverseLinear = transpose(linearPart) / max(scale * scale, 1.0e-20f);
-        f.inverse[slot] = float4x4(float4(inverseLinear[0], 0.0f), float4(inverseLinear[1], 0.0f), float4(inverseLinear[2], 0.0f),
-            float4(-mul(model[3].xyz, inverseLinear), 1.0f));
-        f.toWorld[slot] = linearPart;
-        f.scale[slot] = scale;
+        pose = HairColliderStartPose(state);
     }
-    return f;
-}
-
-// The signed distance (metres) of a world point to the field's surface and the normal there; 1e6 outside the field's box.
-// Slot 1 reads the previous frame's field of a skinned collider and its entity's previous pose.
-float HairStrandFieldDistance(HairStrandField f, float3 position, uint slot, out float3 normal)
-{
+    const float3 p = HairRodPoseLocal(pose, position);
+    const float share = slot == 0u ? 1.0f : 0.0f;
     float3 gradient;
     uint cell;
     normal = float3(0.0f, 1.0f, 0.0f);
-    const float d = HairMeshFieldDistance(f.field, mul(float4(position, 1.0f), f.inverse[slot]).xyz, slot == 0u ? 1.0f : 0.0f, gradient, cell);
+    const float d = HairMeshFieldDistance(field, p, share, gradient, cell);
     if (d >= HAIR_MESH_FAR)
     {
         return 1.0e6f;
     }
-    normal = HairSafeNormalize(mul(gradient, f.toWorld[slot]), normal);
-    return d * f.scale[slot];
+    normal = HairSafeNormalize(HairQuatRotate(pose.rotation, gradient), normal);
+    if (centralNormal)
+    {
+        const float h = field.voxel;
+        float3 g;
+        g.x = HairMeshFieldDistance(field, p + float3(h, 0.0f, 0.0f), share, gradient, cell) - HairMeshFieldDistance(field, p - float3(h, 0.0f, 0.0f), share, gradient, cell);
+        g.y = HairMeshFieldDistance(field, p + float3(0.0f, h, 0.0f), share, gradient, cell) - HairMeshFieldDistance(field, p - float3(0.0f, h, 0.0f), share, gradient, cell);
+        g.z = HairMeshFieldDistance(field, p + float3(0.0f, 0.0f, h), share, gradient, cell) - HairMeshFieldDistance(field, p - float3(0.0f, 0.0f, h), share, gradient, cell);
+        if (all(abs(g) < 0.5f * HAIR_MESH_FAR)) // (else a sample left the field's box: the gradient's normal stays)
+        {
+            normal = HairSafeNormalize(HairQuatRotate(pose.rotation, g), normal);
+        }
+    }
+    return d * pose.scale;
 }
 
-// The field's normal at a world point by central differences a voxel apart: continuous across the voxels' faces, where the
-// trilinear field's own gradient jumps. The penalty (step S8b) pushes along it: with the gradient's jumps a strand resting
-// against the mesh turned a segment one way or the other from frame to frame, and everything beyond it moved by up to a
-// centimetre at rest.
-float3 HairStrandFieldNormal(HairStrandField f, float3 position, uint slot, float3 fallback)
+// The smallest signed distance from a point to the instance's colliders' surfaces, and the normal there: its fields alone
+// (`fields`; those that hold their cells, or with `solidOnly` the solid ones), or its capsules alone; at this frame's pose (slot
+// 0) or the frame before's (1). With `centralNormal`, the nearest field's normal by central differences where it is under
+// `normalGap`.
+float HairStrandCollidersDistance(HairStrandColliders c, float3 position, uint slot, bool fields, bool solidOnly, bool centralNormal,
+    float normalGap, out float3 normal)
 {
-    const float3 p = mul(float4(position, 1.0f), f.inverse[slot]).xyz;
-    const float h = f.field.voxel;
-    const float share = slot == 0u ? 1.0f : 0.0f;
-    float3 gradient;
-    uint cell;
-    float3 g;
-    g.x = HairMeshFieldDistance(f.field, p + float3(h, 0.0f, 0.0f), share, gradient, cell) - HairMeshFieldDistance(f.field, p - float3(h, 0.0f, 0.0f), share, gradient, cell);
-    g.y = HairMeshFieldDistance(f.field, p + float3(0.0f, h, 0.0f), share, gradient, cell) - HairMeshFieldDistance(f.field, p - float3(0.0f, h, 0.0f), share, gradient, cell);
-    g.z = HairMeshFieldDistance(f.field, p + float3(0.0f, 0.0f, h), share, gradient, cell) - HairMeshFieldDistance(f.field, p - float3(0.0f, 0.0f, h), share, gradient, cell);
-    if (any(abs(g) >= 0.5f * HAIR_MESH_FAR))
+    StructuredBuffer<uint> lists = ResourceDescriptorHeap[HAIR_COLLIDER_LISTS];
+    StructuredBuffer<HairColliderStateGPU> states = ResourceDescriptorHeap[HAIR_COLLIDERS];
+    float least = 1.0e6f;
+    normal = float3(0.0f, 1.0f, 0.0f);
+    for (uint k = 0u; k < c.count; ++k)
     {
-        return fallback; // a sample left the field's box
+        const HairColliderStateGPU state = states[lists[c.listBase + k] & HAIR_COLLIDER_LIST_ROW];
+        const bool field = state.kind == HAIR_COLLIDER_KIND_FIELD;
+        if (field != fields)
+        {
+            continue;
+        }
+        float d;
+        float3 n;
+        if (field)
+        {
+            const uint wanted = solidOnly ? HAIR_COLLIDER_STATE_READY : (HAIR_COLLIDER_STATE_READY | HAIR_COLLIDER_STATE_FIELD_MEASURED);
+            if ((state.flags & wanted) == 0u)
+            {
+                continue;
+            }
+            d = HairStrandFieldDistance(state, position, slot, false, n);
+        }
+        else
+        {
+            float3 nearest;
+            float parameter;
+            d = HairCapsuleDistance(position, slot == 0u ? state.a1 : state.a0, slot == 0u ? state.b1 : state.b0, state.radius, nearest, parameter);
+            n = HairSafeNormalize(position - nearest, normal);
+        }
+        if (d < least)
+        {
+            least = d;
+            normal = n;
+            if (field && centralNormal && d < normalGap)
+            {
+                HairStrandFieldDistance(state, position, slot, true, normal);
+            }
+        }
     }
-    return HairSafeNormalize(mul(g, f.toWorld[slot]), fallback);
+    return least;
 }
 
 // Step S8b: how far a cluster's strands are guided, 0 to 1. The main view's clusters drawn within pgiNearLevels vertex
@@ -477,13 +448,13 @@ struct HairStrandMeasure
 };
 
 void HairMeasureVertex(inout HairStrandMeasure m, uint vertex, uint pointIndex, float3 position, float3 previousPosition, float3 restPosition,
-    HairWorldCapsule capsules[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint capsuleCount, HairStrandField field)
+    HairStrandColliders colliders)
 {
-    if (pointIndex >= 2u && (capsuleCount != 0u || field.ready))
+    if (pointIndex >= 2u && colliders.count != 0u && (colliders.capsules || colliders.fields))
     {
-        // With a mesh collider the clearance is against the mesh alone (step S8a: what a viewer sees go through).
+        // With a mesh collider the clearance is against the meshes alone (step S8a: what a viewer sees go through).
         float3 normal;
-        const float clearance = field.ready ? HairStrandFieldDistance(field, position, 0u, normal) : HairCollidersDistance(position, capsules, capsuleCount, normal);
+        const float clearance = HairStrandCollidersDistance(colliders, position, 0u, colliders.fields, false, false, 0.0f, normal);
         m.clearance = min(m.clearance, clearance);
         if (clearance < 0.0f)
         {
@@ -501,6 +472,89 @@ void HairMeasureVertex(inout HairStrandMeasure m, uint vertex, uint pointIndex, 
     }
     m.last = position;
     m.lastRest = restPosition;
+}
+
+// Step S11e (docs/hair.md, "Covering hair (helmets, hats)"): a drawn strand of an instance under a cover, after it is evaluated. Its
+// first run of vertices in the capture region (HairCoverCaptures; the run the simulate pass pins on a guide) go into the cavity (HairCoverSquash, by the blend's share: the equip's, 1 while held,
+// none in the release), each previous position by the same move (the motion vectors do not see it); with HAIR_COVER_CULL a vertex above
+// the rim inside the shell's outer surface is hidden, and a segment between two hidden vertices is not drawn. Counted (main view):
+// segments hidden, vertices moved, and of those the ones that were outside the shell above the rim.
+void HairCoverStrand(HairInstanceGPU instance, uint instanceIndex, uint poolBase, uint segmentCount, bool shadowView)
+{
+    StructuredBuffer<uint> lists = ResourceDescriptorHeap[HAIR_COLLIDER_LISTS];
+    StructuredBuffer<HairColliderStateGPU> states = ResourceDescriptorHeap[HAIR_COLLIDERS];
+    RWStructuredBuffer<HairPoolVertex> poolVertices = ResourceDescriptorHeap[HAIR_POOL_VERTICES];
+    RWStructuredBuffer<uint> poolSegmentIds = ResourceDescriptorHeap[HAIR_POOL_SEGMENT_IDS];
+    const HairRodPose pose = HairColliderEndPose(states[lists[instance.colliderListBase + instance.coverSlot] & HAIR_COLLIDER_LIST_ROW]);
+    const uint phase = instance.coverFlags & HAIR_COVER_PHASES;
+    const float share = phase == HAIR_COVER_EQUIP ? saturate(instance.coverTo) : phase == HAIR_COVER_HELD ? 1.0f : 0.0f;
+    const bool cull = (instance.coverFlags & HAIR_COVER_CULL) != 0u;
+    uint culled = 0u;
+    uint clamped = 0u;
+    uint poking = 0u;
+    bool hiddenBefore = false;
+    // The strand's run, as the simulate pass pins a guide's: its first vertex captured, the vertices after it the run takes, and those
+    // before it under the cover back toward the root (step S12c: HairCoverRunTakes, HairCoverUnder).
+    uint first = HAIR_INVALID_INDEX;
+    uint last = 0u;
+    uint vertex;
+    for (vertex = 0u; vertex <= segmentCount && share > 0.0f; ++vertex)
+    {
+        const float3 local = HairRodPoseLocal(pose, poolVertices[poolBase + vertex].position);
+        if (HairCoverRunTakes(instance, local))
+        {
+            first = min(first, vertex);
+            last = vertex;
+        }
+        else if (first != HAIR_INVALID_INDEX)
+        {
+            break;
+        }
+    }
+    for (vertex = first; first != HAIR_INVALID_INDEX && vertex > 0u; --vertex)
+    {
+        if (!HairCoverUnder(instance, HairRodPoseLocal(pose, poolVertices[poolBase + vertex - 1u].position)))
+        {
+            break;
+        }
+        first = vertex - 1u;
+    }
+    for (vertex = 0u; vertex <= segmentCount; ++vertex)
+    {
+        HairPoolVertex poolVertex = poolVertices[poolBase + vertex];
+        float3 local = HairRodPoseLocal(pose, poolVertex.position);
+        const bool above = HairCoverAbove(instance, local);
+        const bool captured = first != HAIR_INVALID_INDEX && vertex >= first && vertex <= last;
+        if (share > 0.0f && captured)
+        {
+            const float3 squashed = HairCoverSquash(instance, local);
+            if (any(squashed != local))
+            {
+                poking += HairCoverWithin(instance, local, instance.coverShell) ? 0u : 1u;
+                ++clamped;
+                local += (squashed - local) * share;
+                const float3 moved = HairRodPoseApply(pose, local) - poolVertex.position;
+                poolVertex.position += moved;
+                poolVertex.previousPosition += moved;
+                poolVertices[poolBase + vertex] = poolVertex;
+            }
+        }
+        const bool hidden = cull && above && HairCoverWithin(instance, local, instance.coverShell);
+        if (hidden && hiddenBefore && vertex > 0u)
+        {
+            poolSegmentIds[poolBase + vertex - 1u] = HAIR_INVALID_INDEX;
+            ++culled;
+        }
+        hiddenBefore = hidden;
+    }
+    if (!shadowView && (culled | clamped) != 0u)
+    {
+        RWStructuredBuffer<uint> metrics = ResourceDescriptorHeap[HAIR_SIM_METRICS];
+        const uint metricBase = instanceIndex * HAIR_SIM_METRIC_COUNT;
+        InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_COVER_CULLED], culled);
+        InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_COVER_CLAMPED], clamped);
+        InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_COVER_POKING], poking);
+    }
 }
 
 [shader("compute")]
@@ -637,12 +691,10 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
         // The strand clearance metric (main view only): drawn vertices against the instance's colliders at this
         // frame's pose, from the third stored point on (the first two are held on the root, as a guide's are); with step
         // S8a's mesh collider, against the mesh alone, in metres.
-        HairWorldCapsule clearanceColliders[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-        const uint capsuleCount = shadowView ? 0u : HairLoadColliders(instance, object, false, clearanceColliders);
-        HairStrandField field = (HairStrandField)0;
+        HairStrandColliders colliders = (HairStrandColliders)0;
         if (!shadowView)
         {
-            field = HairLoadStrandField(instance);
+            colliders = HairLoadStrandColliders(instance);
         }
         HairStrandMeasure measure = (HairStrandMeasure)0;
         measure.clearance = 1.0e6f;
@@ -658,12 +710,9 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
             ? 0.0f : instance.pgiTierWeight * HairPgiWeight(frame, visible, cluster, shadowView);
         if (pgiWeight > 0.0f)
         {
-            // The penalty's colliders: the mesh collider when the simulation collides with it, else the capsules, at each
+            // The penalty's colliders: the mesh colliders when the simulation collides with one, else the capsules, at each
             // frame's pose.
-            HairWorldCapsule previousColliders[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-            const uint previousCount = field.solid ? 0u : HairLoadColliders(instance, object, true, previousColliders);
-            const uint penaltyCount = field.solid ? 0u : capsuleCount;
-            const bool penalty = frame.pgiPenalty > 0.0f && (field.solid || penaltyCount != 0u);
+            const bool penalty = frame.pgiPenalty > 0.0f && (colliders.solidFields || colliders.capsules);
             float guideWeightSum = 0.0f;
             [unroll]
             for (uint g = 0u; g < 3u; ++g)
@@ -797,23 +846,7 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
                     for (uint solve = 0u; penalty && p + 1u >= 2u && solve < HAIR_PGI_PENALTY_SOLVES; ++solve)
                     {
                         float3 normal;
-                        float gap;
-                        if (field.solid)
-                        {
-                            gap = HairStrandFieldDistance(field, next, slot, normal);
-                            if (gap < frame.pgiMargin)
-                            {
-                                normal = HairStrandFieldNormal(field, next, slot, normal);
-                            }
-                        }
-                        else if (slot == 0u)
-                        {
-                            gap = HairCollidersDistance(next, clearanceColliders, penaltyCount, normal);
-                        }
-                        else
-                        {
-                            gap = HairCollidersDistance(next, previousColliders, previousCount, normal);
-                        }
+                        const float gap = HairStrandCollidersDistance(colliders, next, slot, colliders.solidFields, true, true, frame.pgiMargin, normal);
                         if (gap >= frame.pgiMargin)
                         {
                             break;
@@ -867,7 +900,7 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
                         HairDecodePointPosition(cluster, points[pointBase + ((vertex + 1u) << levelShift)])), visible.geomorph);
                 }
                 HairMeasureVertex(measure, vertex, pointIndex, poolVertex.position, poolVertex.previousPosition, restPosition * follow.scale,
-                    clearanceColliders, capsuleCount, field);
+                    colliders);
             }
             if (!shadowView)
             {
@@ -920,7 +953,7 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
                 if (!shadowView)
                 {
                     HairMeasureVertex(measure, vertex, pointIndex, evaluated.position, evaluated.previousPosition, restPosition * follow.scale,
-                        clearanceColliders, capsuleCount, field);
+                        colliders);
                 }
 
                 HairPoolVertex poolVertex;
@@ -933,7 +966,11 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
                     vertex < segmentCount ? HairPackSegmentId(visibleIndex, strandIndex, vertex) : HAIR_INVALID_INDEX;
             }
         }
-        if (!shadowView && (capsuleCount != 0u || field.ready))
+        if (instance.coverSlot < min(instance.colliderListCount, HAIR_MAX_COLLIDERS_PER_INSTANCE) && (instance.coverFlags & HAIR_COVER_PHASES) != 0u)
+        {
+            HairCoverStrand(instance, visible.instanceIndex, poolBase, segmentCount, shadowView); // step S11e
+        }
+        if (!shadowView && (colliders.capsules || colliders.fields))
         {
             const int units = (int)clamp(measure.clearance / HAIR_SIM_METRIC_DISTANCE_UNIT, -2.0e9f, 2.0e9f);
             InterlockedMin(metrics[metricBase + HAIR_SIM_METRIC_STRAND_COLLIDER_DISTANCE], (uint)units + HAIR_SIM_METRIC_DISTANCE_BIAS);

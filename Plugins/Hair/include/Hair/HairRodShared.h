@@ -160,6 +160,24 @@ HAIR_SHARED_INLINE float3 HairQuatRotate(HairQuat q, float3 v)
     return v + HAIR_SF_CROSS(q.v, HAIR_SF_CROSS(q.v, v) + v * q.w) * 2.0f;
 }
 
+#ifdef __cplusplus
+#define HAIR_SF_BRANCH
+#else
+#define HAIR_SF_BRANCH [branch]
+#endif
+
+// Step S12b: HairSfNormalize(v, HairQuatRotate(frame, rest)), the fallback turned only for a segment of no length (the same result;
+// the shader otherwise turns it for every call).
+HAIR_SHARED_INLINE float3 HairSfNormalizeOrTurned(float3 v, HairQuat frame, float3 rest)
+{
+    const float lengthSquared = HAIR_SF_DOT(v, v);
+    HAIR_SF_BRANCH if (lengthSquared > 1.0e-20f)
+    {
+        return v * (1.0f / HAIR_SF_SQRT(lengthSquared));
+    }
+    return HairQuatRotate(frame, rest);
+}
+
 // The smallest rotation that takes unit `from` to unit `to` (HairSfRotateBetween's).
 HAIR_SHARED_INLINE HairQuat HairQuatBetween(float3 from, float3 to)
 {
@@ -461,8 +479,8 @@ HAIR_SHARED_INLINE HairRodTwistRow HairMakeRodTwistRow(float3 grandX, float3 par
     const float3 after = x - parentX;
     const float lengthBefore = HAIR_SF_MAX(HAIR_SF_SQRT(HAIR_SF_DOT(before, before)), 1.0e-9f);
     const float lengthAfter = HAIR_SF_MAX(HAIR_SF_SQRT(HAIR_SF_DOT(after, after)), 1.0e-9f);
-    const float3 directionBefore = HairSfNormalize(before, HairQuatRotate(frameBefore, restBefore));
-    const float3 direction = HairSfNormalize(after, HairQuatRotate(frame, rest));
+    const float3 directionBefore = HairSfNormalizeOrTurned(before, frameBefore, restBefore);
+    const float3 direction = HairSfNormalizeOrTurned(after, frame, rest);
     const HairQuat carriedBefore = HairRodTransportFrame(frameBefore, restBefore, directionBefore);
     const HairQuat carried = HairRodTransportFrame(frame, rest, direction);
     const float twist = HairRodTwistAngle(carriedBefore, restBefore, carried, rest, direction);
@@ -778,6 +796,35 @@ HAIR_SHARED_INLINE float HairRodSegmentStrain(float3 lower, float3 upper, float 
 // slow take four steps each), and hung the device.
 #define HAIR_ROD_GUARD_HALVING_BUDGET 32u
 #define HAIR_ROD_GUARD_INSIDE 2.0e-3f
+// Step S11a: a part that ended above the tolerance having started with any free point squeezed is futile too: the point lay
+// within HAIR_ROD_GUARD_SQUEEZE_BAND (plus the colliders' travel over the part) of the surfaces (plus the margin) of two
+// colliders whose normals there oppose (their cosine below HAIR_ROD_GUARD_SQUEEZE_COSINE: a wedge under 90 degrees, e.g. the
+// scalp and a prop resting on it, or the scalp and a helmet's shell). No shorter part frees a point held between surfaces that
+// leave no room for it (HairRodGuardOpposed; hairSimulate.hlsl's HairRodGuardStartedSqueezed, the CPU's GuardStartedSqueezed).
+// A futile frame also takes no more extra stretch passes (they cannot meet the tolerance either).
+#define HAIR_ROD_GUARD_SQUEEZE_BAND 5.0e-4f
+#define HAIR_ROD_GUARD_SQUEEZE_COSINE 0.0f
+// Step S11a, covered guides (hairSimulate.hlsl): a guide whose point 1 ends the frame deeper than HAIR_ROD_COVER_INSIDE inside a
+// collider holds its run of points from 2 that lie inside that collider or within HAIR_ROD_COVER_BAND of its surface (plus the
+// margin) where they are on the root's frame (kinematic), instead of projecting them out against the root.
+#define HAIR_ROD_COVER_BAND 1.0e-3f
+#define HAIR_ROD_COVER_INSIDE HAIR_ROD_GUARD_INSIDE // S11a: 0 (any depth) left the same rim guides cycling (combed 12 -> 10 awake)
+// Step S12a (hair.sim rod_goal_outside, off by default): the shape pull's goal (the point's rigid pose) is put on the surface plus the
+// margin of each of the guide's colliders it lies inside, sweeping again while one moved it, at most this many times (a goal in the
+// crease of a prop on the scalp; hairSimulate.hlsl's HairRodGoalOutside, the CPU's GoalOutside). A goal inside a collider can never be
+// reached: the pull presses the point into the surface every substep (a prop resting on curls: 3.3 mm a substep). Measured mixed on the
+// GPU (docs/hair.md, "S12a results"), so an option.
+#define HAIR_ROD_GOAL_SWEEPS 3
+// Step S12a (hairSimulate.hlsl, hair.sim rod_frame_velocity): a guide whose points moved less over the frame than this many sleep
+// speeds, while its last substep was this ratio faster than that, ends the frame with its motion over the frame as its velocity.
+#define HAIR_ROD_FRAME_VELOCITY_CAP 5.0f
+#define HAIR_ROD_FRAME_VELOCITY_RATIO 4.0f
+
+// Whether two contact normals of one point oppose (step S11a: the point is squeezed between their colliders).
+HAIR_SHARED_INLINE bool HairRodGuardOpposed(float3 a, float3 b)
+{
+    return HAIR_SF_DOT(a, b) < HAIR_ROD_GUARD_SQUEEZE_COSINE;
+}
 
 // Whether a guarded frame that has halved `halvings` times may halve again (`futile`: a part started with point 1 inside a
 // collider).
@@ -846,6 +893,29 @@ HAIR_SHARED_INLINE float3 HairRodPosePoint(HairRodPose from, HairRodPose to, Hai
     const float3 a = HairRodPoseCarry(from, at, start);
     const float3 b = HairRodPoseCarry(to, at, end);
     return a + (b - a) * t;
+}
+
+// Step S11b, the collider broad phase (hairSimulate.hlsl, "the broad phase"; the CPU reference's Frame): each guide keeps, for
+// the frame, the colliders whose swept box comes within its own swept box (points' starts and rigid ends, grown by its motion
+// estimate, HAIR_SIM_BROAD_SLACK and the margin). Every collider loop takes only those, and its substeps and sleep their travel.
+#define HAIR_SIM_BROAD_SLACK 0.01f
+
+// How far a point carried by the pose path from rotation `a` to `b` (normalized lerp) strays from the chord between its two
+// ends at the same share, `reach` being its distance from the pose's translation: at most twice the arc's sagitta, and at
+// most the chord (both twice what nlerp reaches, checked numerically to 180 degrees). The translation's linear part cancels.
+HAIR_SHARED_INLINE float HairBroadBulge(HairQuat a, HairQuat b, float reach)
+{
+    const float c = HAIR_SF_ABS(HAIR_SF_DOT(a.v, b.v) + a.w * b.w); // the cosine of half the turn
+    const float sagitta = 4.0f * HAIR_SF_MAX(1.0f - c, 0.0f);
+    const float chord = 2.0f * HAIR_SF_SQRT(HAIR_SF_MAX(1.0f - c * c, 0.0f));
+    return reach * (sagitta < chord ? sagitta : chord);
+}
+
+// Whether boxes (low, high) A grown by `grow` and B overlap.
+HAIR_SHARED_INLINE bool HairBroadOverlap(float3 lowA, float3 highA, float grow, float3 lowB, float3 highB)
+{
+    return lowA.x - grow <= highB.x && lowB.x <= highA.x + grow && lowA.y - grow <= highB.y && lowB.y <= highA.y + grow &&
+        lowA.z - grow <= highB.z && lowB.z <= highA.z + grow;
 }
 
 #ifdef __cplusplus

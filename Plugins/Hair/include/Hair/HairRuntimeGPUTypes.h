@@ -54,8 +54,11 @@ struct HairInstanceGPU {
     // while it is simulated or keeps a shape (HairRuntime's guide rows); HAIR_INVALID_INDEX while it has none, and then
     // HAIR_SIM_FLAG_ENABLED is never set.
     uint guidePointBase;
-    uint colliderBase;   // HairColliderGPU, colliderCount rows
-    uint colliderCount;
+    // Step S11d: its colliders, colliderListCount (at most HAIR_MAX_COLLIDERS_PER_INSTANCE) entries of Hair.ColliderLists from
+    // colliderListBase, each a row of Hair.ColliderStates (the scene's colliders, in world space this frame) with
+    // HAIR_COLLIDER_LIST_OWN when the collider follows the instance's own entity.
+    uint colliderListBase;
+    uint colliderListCount;
     uint simFlags;       // HAIR_SIM_FLAG_*
     // sFrac, the instance's fractional simulation level this frame (HairGuideIsSimulated): above 0 its level 0 guides
     // are simulated, and a guide of level k >= 1 when simLevel >= k + its HairGuideBinding::randomOffset. At the
@@ -81,11 +84,10 @@ struct HairInstanceGPU {
     float staticFriction;
     float kineticFriction;
     float drag;
-    // A second transform some colliders follow (HairColliderGPU::frame HAIR_COLLIDER_FRAME_BODY): the row of another
-    // entity in Builtin::PerObjectBuffer (hair.colliders {body_entity}: a body under a head that turns on it), and that
-    // entity's row of Hair.SimPrevious. HAIR_INVALID_INDEX: none, and such colliders follow the instance's transform.
-    uint bodyObjectIndex;
-    uint bodyPreviousRow;
+    // Step S11e (hair.cover; docs/hair.md, "Covering hair (helmets, hats)"): the slot of its collider list that covers it (a helmet's or a
+    // hat's), HAIR_INVALID_INDEX for none (these two were step S11d's pads), and HAIR_COVER_*.
+    uint coverSlot;
+    uint coverFlags;
     // The collective grid (step S5; HairGridShared.h, hairGrid.hlsl): its first cell in Hair.SimGrid, lent for the frame
     // to the simulated instances in turn (an instance whose base or resolution changed between two frames skips the
     // gather once: Hair.GridState); a cube of gridResolution cells a side (0: no grid), each gridVoxel metres, centred on
@@ -100,8 +102,7 @@ struct HairInstanceGPU {
     // Step S7: the asset's first row of Hair.Ties (HairTie), and the ties hair.tie has released (bit per tie).
     uint tieBase;
     uint tieReleased;
-    // Step S8a: its mesh collider's row of Hair.MeshColliders (HairMeshColliderGPU; hair.mesh_collider), HAIR_INVALID_INDEX: none.
-    uint meshColliderRow;
+    uint coverPinBase; // step S11e: its first row of Hair.CoverPins (one a guide by rank), HAIR_INVALID_INDEX for none (step S11d's pad)
     // Step S9: its first guide row of Hair.SimScratch (HAIR_ROD_SCRATCH_STRIDE float4 a row), lent for the frame to the instances
     // the rod or the cosserat solver simulates, as many rows as the guides the simulate pass covers have; HAIR_INVALID_INDEX:
     // none (an instance of the far tier, simulated by the current solver). Its crowd tier (HAIR_SIM_TIER_*); how far its
@@ -142,8 +143,34 @@ struct HairInstanceGPU {
     uint contactBase;
     float contactRadiusScale;
     float contactMassScale;
-    uint contactPad;
+    // Step S11e, the cover's region in the covering collider's mesh space (its entity's units; with HAIR_COVER_*): points above the rim
+    // plane (dot(p - coverCenter, coverAxis) in (coverRim, coverTop)) within the ellipsoid of semi-axes coverRadii (the cavity under the
+    // shell's inner surface) grown by coverReach are captured in the equip; pinned points are squashed into the ellipsoid shrunk by
+    // coverMargin; the evaluate pass hides drawn segments above the rim within it grown by coverShell (HAIR_COVER_CULL). coverFrom and
+    // coverTo: the blend's smoothstepped share (equip, or release) at the frame's start and end.
+    float coverReach;
+    float coverFrom;
+    float coverTo;
+    float coverTop;
+    float coverShell;
+    float3 coverCenter;
+    float coverRim;
+    float3 coverRadii;
+    float coverMargin;
+    float3 coverAxis;
+    uint coverPad;
 };
+
+// HairInstanceGPU::coverFlags (step S11e). One phase at a time: EQUIP (points in the region are captured into the instance's pin mask
+// and moved into the cavity over the blend), HELD (the mask is fixed; pinned points ride the covering collider), RELEASE (pinned points
+// go back to their rigid pose on the head over the blend; then the cover ends). START: the equip's first frame (the stored mask is
+// dropped). CULL: the evaluate pass hides drawn segments under the cover (an opaque helmet).
+#define HAIR_COVER_EQUIP 1u
+#define HAIR_COVER_HELD 2u
+#define HAIR_COVER_RELEASE 4u
+#define HAIR_COVER_START 8u
+#define HAIR_COVER_CULL 16u
+#define HAIR_COVER_PHASES (HAIR_COVER_EQUIP | HAIR_COVER_HELD | HAIR_COVER_RELEASE)
 
 // HairInstanceGPU::airFieldFlags (stage 4 M2).
 #define HAIR_AIR_FIELD_RESET 1u // this frame the field starts again: the free air everywhere, the bodies' velocity in them
@@ -190,6 +217,10 @@ struct HairInstanceGPU {
 // pass takes their loads; with CONTACT_RESET its contact rows are new (or the instance was reset): every slot starts empty.
 #define HAIR_SIM_FLAG_CONTACTS 4096u
 #define HAIR_SIM_FLAG_CONTACT_RESET 8192u
+// Step S11d: its collider list changed this frame (a collider added or replaced, a field built the first time): a collider put into
+// the hair pushes its points out by its depth, which the broad phase's growth does not bound, so every guide takes every collider
+// this frame (as one beside a collider placed by the teleport rule does).
+#define HAIR_SIM_FLAG_COLLIDERS_PLACED 16384u
 
 // HairInstanceGPU::simTier (step S9; docs/hair.md, "Crowd tiers and memory (S9)").
 #define HAIR_SIM_TIER_NEAR 0u // the frame's solver (rod by default) with the grid, and guided interpolation when that is on
@@ -277,29 +308,80 @@ struct HairGuidePointRange {
     uint count; // 2^k + 1
 };
 
-// An analytic collider in the rest space of an instance's entity (its mesh space): a capsule from a to b. A sphere is
-// a capsule with a == b. It follows the instance's attach bone when it has one, and the entity's transform; with
-// `frame` HAIR_COLLIDER_FRAME_BODY it is in the mesh space of the instance's body entity and follows that entity.
-struct HairColliderGPU {
+// Step S11d (docs/hair.md, "Colliders"): a collider of the scene, stored once whatever the instances it touches: a capsule from a
+// to b in its entity's mesh space (a sphere when they meet), or a mesh field (kind HAIR_COLLIDER_KIND_FIELD: its row `field` of
+// Hair.MeshColliders, in the same space). It follows that entity's transform (Builtin::PerObjectBuffer row objectIndex) and, with
+// `bone`, that joint of its pose (skinningInstanceSlot); its pose the frame before is the one the simulation bound then
+// (Hair.SimPrevious row previousRow; all zeros there: the renderer's previous model). The CPU writes the rows (Hair.SceneColliders),
+// the collider pass (hairColliders.hlsl) turns them into Hair.ColliderStates each frame.
+struct HairSceneColliderGPU {
     float3 a;
     float radius;
     float3 b;
-    uint frame; // HAIR_COLLIDER_FRAME_*
+    uint kind; // HAIR_COLLIDER_KIND_*
+    uint objectIndex;
+    uint previousRow;
+    uint skinningInstanceSlot; // HAIR_INVALID_INDEX: not skinned (bone unused)
+    uint bone;                 // HAIR_INVALID_INDEX: the entity's transform
+    uint field;                // a field's row of Hair.MeshColliders
+    uint pad0;
+    uint pad1;
+    uint pad2;
 };
 
-#define HAIR_COLLIDER_FRAME_ENTITY 0u
-#define HAIR_COLLIDER_FRAME_BODY 1u
-// Step S8a: the transform a mesh collider follows (its entity's model matrix, not a bone's): the simulate pass's third frame.
-#define HAIR_COLLIDER_FRAME_FIELD 2u
-#define HAIR_COLLIDER_FRAME_COUNT 3u
+#define HAIR_COLLIDER_KIND_CAPSULE 0u
+#define HAIR_COLLIDER_KIND_FIELD 1u
 
-// Step S8a (docs/hair.md, "Mesh collision (S8a)"): an instance's mesh collider, a signed distance field of a scene entity's
-// collision proxy (Extensions/MeshCollisionProxy.h) in that entity's mesh space, built on the GPU by the mesh field pass
-// (hairMeshField.hlsl) and queried as one more collider by the simulate pass (after the instance's capsules) and by the
-// evaluate pass's clearance metric. The field is HairMeshFieldShared.h's: resolutionX * Y * Z cells (x fastest), cell (i, j,
+// Step S11d: a scene collider this frame, in the world (the collider pass's; one row per HairSceneColliderGPU). Its transform's pose
+// at the frame's start (the one the simulation bound the frame before; the pose path's start) and at its end (rotation x y z w,
+// translation, uniform scale); a capsule's ends at both (a0, b0; a1, b1: the chord the frame's substeps lerp when the transform
+// does not turn) and its ends in mesh space (aLocal, bLocal: the pose path's, when it turns); a field's a0/a1 are its mesh space's
+// origin. `travel`: the furthest an end (a field: its box's corner, or its own skinning) goes over the frame, 0 unless MOVED. The
+// swept box: both ends (corners) at both poses, grown by the radius and the pose path's bulge off the chord (HairBroadBulge).
+struct HairColliderStateGPU {
+    float3 a0;
+    float radius; // world (the end pose's scale)
+    float3 b0;
+    uint kind;
+    float3 a1;
+    uint field;
+    float3 b1;
+    uint flags; // HAIR_COLLIDER_STATE_*
+    float4 startRotation;
+    float3 startTranslation;
+    float startScale;
+    float4 endRotation;
+    float3 endTranslation;
+    float endScale;
+    float3 aLocal;
+    float travel;
+    float3 bLocal;
+    float teleport; // how far its transform's origin went over the frame (HAIR_SIM_COLLIDER_TELEPORT)
+    float3 sweptLow;
+    float skinTravel; // a field's own skinning's share of `travel` (what is left of it when the teleport rule places the field)
+    float3 sweptHigh;
+    float pad0;
+};
+
+#define HAIR_COLLIDER_STATE_MOVED 1u // its transform changed at all this frame (step S11a's HairTransformMoved) or its field was skinned anew
+#define HAIR_COLLIDER_STATE_POSED 2u // its transform turned or scaled: it takes the pose path at every substep
+#define HAIR_COLLIDER_STATE_READY 4u // a capsule, or a field that holds its cells and is solid (not HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY)
+#define HAIR_COLLIDER_STATE_FIELD_MEASURED 8u // a field read only by the evaluate pass's clearance metric (hair.mesh_collider solve false)
+
+// Step S11d: an entry of an instance's collider list (Hair.ColliderLists): the collider's row, and this bit when it follows the
+// instance's own entity (its transform, or its attach bone's): it then starts the frame at the guide's root shift and is never
+// placed by the teleport rule (as the instance's own colliders always were).
+#define HAIR_COLLIDER_LIST_OWN 0x80000000u
+#define HAIR_COLLIDER_LIST_ROW 0x7FFFFFFFu
+
+// Step S8a (docs/hair.md, "Mesh collision (S8a)"): a mesh field, a signed distance field of a scene entity's collision proxy
+// (Extensions/MeshCollisionProxy.h) in that entity's mesh space, built on the GPU by the mesh field pass (hairMeshField.hlsl). Step
+// S11d: one per entity (and settings), shared by every instance whose collider list names it (a HairSceneColliderGPU of kind
+// field), queried as one more collider by the simulate pass and by the evaluate pass's clearance metric. The field is
+// HairMeshFieldShared.h's: resolutionX * Y * Z cells (x fastest), cell (i, j,
 // k) centred at origin + (i + 0.5, j + 0.5, k + 0.5) * voxel, each a uint2 of Hair.MeshFields (asuint(signed distance, mesh
-// units), nearest proxy triangle). A skinned entity's field is built again in every frame its pose changed while the
-// instance is simulated, into the other of two slots: previousFieldBase then holds the frame before's, and a query lerps
+// units), nearest proxy triangle). A skinned entity's field is built again in every frame its pose changed while an
+// instance that lists it is simulated, into the other of two slots: previousFieldBase then holds the frame before's, and a query lerps
 // the two by the substep's frame share; otherwise both name the same cells.
 struct HairMeshColliderGPU {
     float3 origin;
@@ -316,7 +398,7 @@ struct HairMeshColliderGPU {
     uint skinnedBase;   // Hair.MeshSkinned: a float4 a vertex (its mesh-space position) as built this frame
     uint previousSkinnedBase; // and as built the frame before (skinnedBase when it was not built again)
     uint objectIndex;   // the entity's row of Builtin::PerObjectBuffer
-    uint previousRow;   // its row of Hair.SimPrevious (follow_publication), HAIR_INVALID_INDEX: the renderer's previous model
+    uint previousRow;   // its entity's row of Hair.SimPrevious (step S11d: the scene collider's previousRow; for dumps)
     uint skinningInstanceSlot; // HAIR_INVALID_INDEX: not skinned (the rest positions are the field's)
     uint flags;         // HAIR_MESH_COLLIDER_FLAG_*
     float travel;       // mesh units: the furthest any proxy vertex moved in mesh space since the frame before (skinning)
@@ -347,7 +429,9 @@ struct HairMeshTriangleGPU {
     uint pad0;
 };
 
-#define HAIR_MAX_COLLIDERS_PER_INSTANCE 8u
+// Step S11d: an instance's collider list holds at most this many (a guide's broad phase keeps them in a uint mask). The scene's
+// colliders are HairCapacities::sceneColliders.
+#define HAIR_MAX_COLLIDERS_PER_INSTANCE 32u
 
 // One thread group of a simulation dispatch that covers several instances: its 64 threads work on guides
 // [firstRank, firstRank + count) of one instance. The CPU writes the frame's groups (HairFramePlan says which rows each
@@ -520,6 +604,24 @@ struct HairGridStateGPU {
 // rod's solve takes into the field under a face more than 10 degrees away (S10e: 30) has that face admitted as a second contact normal
 // (hairRod.hlsli, HAIR_ROD_FACE_ADMITTED).
 #define HAIR_SIM_TEST_FIELD_FACES 2048u
+// Step S11b (hair.sim broad_check, BR_HAIR_BROAD_CHECK): also test the colliders each guide's broad phase left out, where contacts
+// are tested, and count the contacts they would have made (HAIR_SIM_METRIC_BROAD_MISSES); nothing else changes.
+#define HAIR_SIM_TEST_BROAD_CHECK 4096u
+// Step S12a (hair.sim rod_goal_outside, BR_HAIR_ROD_GOAL_OUTSIDE; off by default): the rod's shape pull goal is put out of the guide's
+// colliders it lies in (HAIR_ROD_GOAL_SWEEPS, hairSimulate.hlsl's HairRodGoalOutside). Off: the goal is the rigid pose, as before.
+#define HAIR_SIM_TEST_GOAL_OUTSIDE 8192u
+// Step S12a (hair.sim rod_frame_velocity, BR_HAIR_ROD_FRAME_VELOCITY; on by default): a rod guide whose points moved less over the
+// frame than the sleep speed would take them, while its last substep was faster, ends the frame with its motion over the frame as its
+// velocity (a substep-scale cycle that leaves the drawn frame-end state still: it can then sleep). Off: as before.
+#define HAIR_SIM_TEST_FRAME_VELOCITY 16384u
+// Step S12c (hair.sim rod_segment_contact, BR_HAIR_ROD_SEGMENT_CONTACT; off by default): segment contact against capsules for the rod
+// (hairSimulate.hlsl's HairRodSegmentContacts): a segment a capsule thinner than it comes into is pushed out by its two points, and
+// before the solve those points take the push's side as a contact plane. Off: points only collide, as before.
+#define HAIR_SIM_TEST_SEGMENT_CONTACT 32768u
+// Step S12c (hair.sim rod_segment_contact_post, with rod_segment_contact; off): the segments pushed out again after the last stretch
+// pass (positions only). Measured: no segment ends a frame inside, but the pushes the stretch passes do not see raise peaks (a 4 mm
+// capsule through hair: 7.3 m/s and 1.1% strain against 1.8 m/s and 0.21% without).
+#define HAIR_SIM_TEST_SEGMENT_CONTACT_POST 65536u
 
 // HairSimFrameGPU::cosseratFlags.
 #define HAIR_COSSERAT_FLAG_SAG_FREE 1u // the sag-free rest state (prestressed directors, turned rest joints)
@@ -568,6 +670,7 @@ struct HairGridStateGPU {
 #define HAIR_SIM_TRACE_META 2u        // the first meta row
 #define HAIR_SIM_TRACE_META_ROWS 224u
 #define HAIR_SIM_TRACE_META_COLLIDERS 6u
+#define HAIR_SIM_TRACE_COLLIDERS 8u // the trace's meta rows hold the first eight of the instance's colliders
 #define HAIR_SIM_TRACE_META_POINTS 22u
 #define HAIR_SIM_TRACE_HEADER_ROWS 226u // 2 + HAIR_SIM_TRACE_META_ROWS
 #define HAIR_SIM_TRACE_POINT_ROWS 14u
@@ -1184,7 +1287,48 @@ struct HairPoolVertex {
 #define HAIR_SIM_METRIC_CONTACT_LIFT 156u
 #define HAIR_SIM_METRIC_CONTACT_WEIGHT 157u
 #define HAIR_SIM_METRIC_CONTACT_WEIGHT_UNIT 1.0e-3f
-#define HAIR_SIM_METRIC_COUNT 158u
+// Step S11a: guides whose frame turned futile by a point squeezed between two colliders (HAIR_ROD_GUARD_SQUEEZE_*; a part of
+// HAIR_SIM_METRIC_GUARD_FUTILE), and guides covered this frame (point 1 inside a collider: a run of points held on the root's
+// frame, HAIR_ROD_COVER_BAND).
+#define HAIR_SIM_METRIC_GUARD_SQUEEZED 158u
+#define HAIR_SIM_METRIC_COVERED_GUIDES 159u
+// Step S11b, the collider broad phase (hairSimulate.hlsl): guides that took substeps and the colliders their broad phase kept,
+// summed; with hair.sim broad_check, the contacts the colliders it left out would have made (must be 0) and the closest any came
+// (distance units, biased, as HAIR_SIM_METRIC_COLLIDER_DISTANCE); the substeps the frame asked of each guide that took any, by
+// HAIR_SIM_METRIC_SUBSTEP_BIN (up to 4, 8, 16, 32, 64).
+#define HAIR_SIM_METRIC_BROAD_GUIDES 160u
+#define HAIR_SIM_METRIC_BROAD_COLLIDERS 161u
+#define HAIR_SIM_METRIC_BROAD_MISSES 162u
+#define HAIR_SIM_METRIC_BROAD_CLOSEST 163u
+#define HAIR_SIM_METRIC_SUBSTEP_BINS 164u
+#define HAIR_SIM_METRIC_SUBSTEP_BIN_COUNT 5u
+#define HAIR_SIM_METRIC_SUBSTEP_BIN(count) ((count) <= 4u ? 0u : (count) <= 8u ? 1u : (count) <= 16u ? 2u : (count) <= 32u ? 3u : 4u)
+// Step S11c: the guides the rest test (HairRestGuide, hairSimulateShared.hlsli) left to the solver's frame (hair.sim dispatch
+// "inline"; 0 with "ranks").
+#define HAIR_SIM_METRIC_ACTIVE_GUIDES 169u
+// Step S11e, covering hair (hair.cover): guides with points pinned by a cover and those points (the simulate pass); drawn segments the
+// evaluate pass hid under it, drawn vertices it squashed into the cavity, and of those the ones that were outside the shell's outer
+// surface above the rim (poking out before the squash).
+#define HAIR_SIM_METRIC_COVER_GUIDES 170u
+#define HAIR_SIM_METRIC_COVER_POINTS 171u
+#define HAIR_SIM_METRIC_COVER_CULLED 172u
+#define HAIR_SIM_METRIC_COVER_CLAMPED 173u
+#define HAIR_SIM_METRIC_COVER_POKING 174u
+// Step S12a (hair.sim rod_frame_velocity): guides that ended the frame with their velocity over it (a substep-scale cycle).
+#define HAIR_SIM_METRIC_FRAME_VELOCITY_GUIDES 175u
+// Step S12b (measurement): each rod guide's serial work in a frame that took substeps, its largest over the instance's guides
+// (HAIR_SIM_METRIC_WORK_MAX + field) and its sum (HAIR_SIM_METRIC_WORK_SUM + field). Fields: parts attempted (guarded parts,
+// retries and forecast splits; substeps unguarded), solves, stretch passes, the bound's strain sweeps, frames steps, the frames'
+// energy sweeps, sweeps over the guide's points of every kind, and those sweeps times its point count.
+#define HAIR_SIM_METRIC_WORK_MAX 176u
+#define HAIR_SIM_METRIC_WORK_SUM 184u
+#define HAIR_SIM_METRIC_WORK_FIELDS 8u
+// Step S12c: with count_tunnels (measurement), guide segments from point 1 on that end the frame inside a capsule by more than 0.1 mm,
+// and the deepest (HAIR_SIM_METRIC_DISTANCE_UNIT); with rod_segment_contact, the segment pushes it made.
+#define HAIR_SIM_METRIC_SEGMENT_INSIDE 192u
+#define HAIR_SIM_METRIC_SEGMENT_DEPTH 193u
+#define HAIR_SIM_METRIC_SEGMENT_CONTACTS 194u
+#define HAIR_SIM_METRIC_COUNT 196u
 // A strain's bin, and the strain at a bin's lower edge (bin >= 1).
 #define HAIR_SIM_METRIC_STRAIN_BIN(strain) \
     ((strain) < HAIR_SIM_METRIC_STRAIN_FIRST ? 0u : min(1u + (uint)(2.0f * log2((strain) / HAIR_SIM_METRIC_STRAIN_FIRST)), HAIR_SIM_METRIC_STRAIN_BINS - 1u))
@@ -1210,11 +1354,12 @@ struct HairPoolVertex {
 #define HAIR_PROBE_ROW_CAPACITY 131072u
 
 #ifdef __cplusplus
-static_assert(sizeof(HairInstanceGPU) == 256u);
+static_assert(sizeof(HairInstanceGPU) == 320u);
 static_assert(sizeof(HairGridStateGPU) == 64u);
 static_assert(sizeof(HairGuidePoint) == 80u);
 static_assert(sizeof(HairGuidePointRange) == 8u); // a plain two-uint stream, like HairPackedPoint
-static_assert(sizeof(HairColliderGPU) == 32u);
+static_assert(sizeof(HairSceneColliderGPU) == 64u);
+static_assert(sizeof(HairColliderStateGPU) == 192u);
 static_assert(sizeof(HairMeshColliderGPU) == 96u);
 static_assert(sizeof(HairMeshVertexGPU) == 48u);
 static_assert(sizeof(HairMeshTriangleGPU) == 16u);

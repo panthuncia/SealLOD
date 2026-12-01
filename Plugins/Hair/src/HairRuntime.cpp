@@ -3,6 +3,7 @@
 #include "Hair/HairBsdfShared.h"
 #include "Hair/HairContactShared.h"
 #include "Hair/HairGridShared.h"
+#include "Hair/HairRodShared.h"
 #include "Hair/HairScatterShared.h"
 
 #include "HairGpuBuffers.h"
@@ -137,6 +138,95 @@ struct Asset {
     float scalpLargestMove = 0.0f;
 };
 
+// Step S8a: a mesh collider's field (step S11d: shared by every instance and scene collider that asks for the same entity and
+// settings; State::fields owns it, row = its row of Hair.MeshColliders). Its entity and proxy are found on the scene thread; its
+// rows are placed and its field built on the render thread (State::PlanColliders).
+struct MeshField {
+    HairMeshColliderRequest request;
+    std::uint32_t row = HAIR_INVALID_INDEX;
+    std::uint64_t sceneID = 0u;
+    std::shared_ptr<Skeleton> skeleton;         // its entity's pose, when its meshes are skinned
+    std::shared_ptr<const MeshFieldMesh> mesh;  // every proxy of the entity's meshes, merged
+    std::uint32_t sourceTriangles = 0u;
+    std::string error;                          // set: failed
+    std::uint32_t vertexBase = HAIR_INVALID_INDEX;
+    std::uint32_t triangleBase = HAIR_INVALID_INDEX;
+    std::uint32_t cellBase = HAIR_INVALID_INDEX; // its slots of field cells (two when skinned), slotCells each
+    std::uint32_t slotCells = 0u;
+    std::uint32_t slots = 0u;
+    MeshFieldBox box;
+    Float3 boxLow{};                            // the mesh-space bounds its box was fitted to (a change makes it again)
+    Float3 boxHigh{};
+    float voxelMetres = 0.0f;
+    std::uint32_t slot = 0u;                    // the slot its field was last built into
+    std::uint64_t builtFrame = kNoFrame;
+    std::uint64_t builds = 0u;
+    std::vector<XMFLOAT4X4> palette;            // the skin matrices its field was last built with
+    HairMeshColliderGPU gpu{};
+    bool gpuValid = false;
+    // This frame (State::PlanColliders): its Hair.SceneColliders row, the instances whose lists name it, whether one of them is
+    // simulated, and whether it is built for the first time (its users' guides asleep wake).
+    std::uint32_t definition = HAIR_INVALID_INDEX;
+    std::uint32_t users = 0u;
+    bool usedBySimulated = false;
+    bool firstBuild = false;
+};
+
+// Step S11d: a collider of the scene (hair.scene_colliders), its entity (and skeleton, for a bone) found on the scene thread, its
+// field (shared), and its world box the frame before (the CPU broad phase sweeps it).
+struct SceneCollider {
+    HairSceneColliderRequest request;
+    std::uint64_t sceneID = 0u;
+    std::shared_ptr<Skeleton> skeleton;
+    std::shared_ptr<MeshField> field;
+    std::string error;
+    Float3 lastLow{};
+    Float3 lastHigh{};
+    bool lastValid = false;
+    // New since hair.scene_colliders set it: an instance whose list it first enters wakes its guides asleep (step S10f: a still
+    // collider put over sleeping hair moves nothing that would wake them). One that enters a list by moving wakes only the guides
+    // near its path (its moved flag, the rest test).
+    bool fresh = true;
+};
+
+// Step S11d: an entity some collider follows, and its row of Hair.SimPrevious (after the instances'): the model the frame before
+// bound, as an instance's own (step S10e), so that its colliders start the frame where the hair was left.
+struct ColliderEntity {
+    std::uint64_t sceneID = 0u;
+    XMFLOAT4X4 publishedModel{};
+    bool publishedModelValid = false;
+    XMFLOAT4X4 simPreviousModel{};
+    std::uint64_t usedFrame = kNoFrame;
+};
+
+// Step S11d: the field for an entity and settings, shared: an existing one, or a new one in a free row (null without one).
+std::shared_ptr<MeshField> FindOrMakeField(std::vector<std::shared_ptr<MeshField>>& fields, std::uint32_t capacity,
+    const HairMeshColliderRequest& request)
+{
+    for (const auto& field : fields) {
+        if (field && field->request == request) return field;
+    }
+    std::uint32_t row = 0u;
+    while (row < fields.size() && fields[row]) ++row;
+    if (row >= capacity) return nullptr;
+    if (row == fields.size()) fields.emplace_back();
+    auto field = std::make_shared<MeshField>();
+    field->request = request;
+    field->request.add = false;
+    field->row = row;
+    fields[row] = field;
+    return field;
+}
+
+HairMeshColliderRequest ClampFieldRequest(HairMeshColliderRequest request)
+{
+    request.voxelMetres = (std::max)(request.voxelMetres, 2.0e-4f);
+    request.maxResolution = std::clamp(request.maxResolution, 4u, 256u);
+    request.marginMetres = (std::max)(request.marginMetres, 0.0f);
+    request.add = false;
+    return request;
+}
+
 struct Instance {
     HairInstanceInfo info;
     std::uint64_t stableSceneID = 0u;
@@ -146,16 +236,49 @@ struct Instance {
     std::uint32_t guideRowBase = HAIR_INVALID_INDEX;
     std::uint32_t guideRowCount = 0u;
     std::vector<HairCollider> colliders;
-    bool collidersUploaded = false;
+    // Step S11d: whether its colliders or mesh colliders changed since its list was last planned (State::PlanColliders): its
+    // guides asleep wake then (step S10f: a still collider put over sleeping hair moves nothing that would wake it).
+    bool collidersChanged = true;
+    bool collidersWake = false; // this frame: its guides asleep wake (collidersChanged, or a field of its list built the first time)
     std::uint32_t tieReleased = 0u; // step S7: the ties hair.tie released (HairInstanceGPU::tieReleased)
-    // The entity its `body` colliders follow (SetColliders), found by name on the scene thread (bodySceneID 0 until then),
-    // and that entity's model in the version the frame before bound and Hair.SimPrevious's row for it, as for the
-    // instance's own entity below.
+    // The entity its `body` colliders follow (SetColliders), found by name on the scene thread (bodySceneID 0 until then), and
+    // (step S11d) each collider's own `entity` (colliderSceneIDs, parallel to colliders; 0 for none or not found yet).
     std::string bodyEntity;
     std::uint64_t bodySceneID = 0u;
-    XMFLOAT4X4 bodyPublishedModel{};
-    bool bodyPublishedModelValid = false;
-    XMFLOAT4X4 bodySimPreviousModel{};
+    std::vector<std::uint64_t> colliderSceneIDs;
+    // Step S11d: its collider list this frame (Hair.ColliderLists entries: HairSceneColliderGPU rows, HAIR_COLLIDER_LIST_OWN), what
+    // the list buffer holds for it, how many of the entries are fields, and its reach (world box) the frame before, for the
+    // broad phase of the scene's colliders.
+    std::vector<std::uint32_t> colliderList;
+    std::vector<std::uint32_t> uploadedColliderList;
+    // Step S11e: each list entry's entity name and whether it is a field (parallel to colliderList), for its cover's collider.
+    std::vector<std::string> colliderListEntities;
+    std::vector<std::uint8_t> colliderListFields;
+    // Step S11e (hair.cover): its cover, phase HAIR_COVER_EQUIP, _HELD or _RELEASE (0: none), the simulated seconds into the phase, the
+    // equip's first frame still to come (START), its rows of Hair.CoverPins, and the slot and blend shares of the last frame.
+    struct Cover {
+        HairCoverRequest request;
+        std::uint32_t phase = 0u;
+        double seconds = 0.0;
+        bool start = false;
+        std::uint32_t pinBase = HAIR_INVALID_INDEX;
+        std::uint32_t pinRows = 0u;
+        std::uint32_t slot = HAIR_INVALID_INDEX;
+        bool found = false; // its collider was listed since the cover was asked for
+        float share = 0.0f;
+    };
+    Cover cover;
+    struct ColliderBox {
+        Float3 low{};
+        Float3 high{};
+        bool valid = false;
+    };
+    std::vector<ColliderBox> colliderBoxes; // its own colliders' world boxes the frame before (the reach cull sweeps them)
+    bool colliderListUploaded = false;
+    std::uint32_t listFields = 0u;
+    Float3 reachLow{};
+    Float3 reachHigh{};
+    bool reachValid = false;
     bool simResetRequested = false;            // by ResetSimulation or by turning the simulation on
     // Simulation LOD (PlanSimLevels).
     bool simActive = false;        // simulated: its guide state is live
@@ -227,30 +350,8 @@ struct Instance {
     // mode, the whole palette in PerRoot mode.
     std::vector<XMFLOAT4X4> previousSkin;
     std::uint64_t previousSkinFrame = kNoFrame;
-    // Step S8a: its mesh collider (SetMeshCollider). Its entity and proxy are found on the scene thread; its rows are placed
-    // and its field built on the render thread (State::PlanMeshCollider).
-    struct MeshCollider {
-        HairMeshColliderRequest request;
-        std::uint64_t sceneID = 0u;
-        std::shared_ptr<Skeleton> skeleton;         // its entity's pose, when its meshes are skinned
-        std::shared_ptr<const MeshFieldMesh> mesh;  // every proxy of the entity's meshes, merged
-        std::uint32_t sourceTriangles = 0u;
-        std::string error;                          // set: failed
-        std::uint32_t vertexBase = HAIR_INVALID_INDEX;
-        std::uint32_t triangleBase = HAIR_INVALID_INDEX;
-        std::uint32_t cellBase = HAIR_INVALID_INDEX; // its slots of field cells (two when skinned), slotCells each
-        std::uint32_t slotCells = 0u;
-        std::uint32_t slots = 0u;
-        MeshFieldBox box;
-        float voxelMetres = 0.0f;
-        std::uint32_t slot = 0u;                    // the slot its field was last built into
-        std::uint64_t builtFrame = kNoFrame;
-        std::uint64_t builds = 0u;
-        std::vector<XMFLOAT4X4> palette;            // the skin matrices its field was last built with
-        HairMeshColliderGPU gpu{};
-        bool gpuValid = false;
-    };
-    std::shared_ptr<MeshCollider> meshCollider;
+    // Step S8a: its mesh colliders (SetMeshCollider; step S11d: several, each a field shared per entity and settings).
+    std::vector<std::shared_ptr<MeshField>> meshFields;
 };
 
 // One root of a self-check: where its row is and what the CPU expects there.
@@ -319,14 +420,14 @@ struct RowAllocator {
 // The pooled buffers, for HairStats::bufferUse.
 enum BufferId : std::size_t {
     kBufferClusters, kBufferAggregates, kBufferStrands, kBufferRootBindings, kBufferGuideBindings, kBufferGuideStrandIndices,
-    kBufferGuidePointRanges, kBufferPoints, kBufferInstances, kBufferColliders, kBufferFrameState, kBufferSimFrame,
+    kBufferGuidePointRanges, kBufferPoints, kBufferInstances, kBufferSceneColliders, kBufferColliders, kBufferColliderLists, kBufferFrameState, kBufferSimFrame,
     kBufferCounters, kBufferSimMetrics, kBufferSimGroups, kBufferGuidePoints, kBufferVisibleClusters, kBufferPoolVertices,
     kBufferPoolSegmentIds, kBufferRootCheckList, kBufferRootCheck, kBufferProbe, kBufferPoolColors, kBufferShadeList,
     kBufferVolumes, kBufferVolumeVoxels, kBufferScatterTables, kBufferShadowClusters, kBufferShadowClusterMasks,
     kBufferShadowPoolVertices, kBufferShadowPoolSegmentIds, kBufferRasterItems, kBufferPoolLate, kBufferRasterArgs,
     kBufferClusterSeen, kBufferSimPrevious, kBufferSimScratch, kBufferGuideFrames, kBufferGuideRodRest, kBufferSimTrace, kBufferGuideDebug, kBufferGuideMetric, kBufferGuideRestPoints, kBufferSimGrid, kBufferGridState, kBufferGridAir, kBufferAirWork, kBufferGuideConstraints, kBufferTies,
     kBufferMeshColliders, kBufferMeshVertices, kBufferMeshTriangles, kBufferMeshSkinned, kBufferMeshFields, kBufferMeshScratchA, kBufferMeshScratchB,
-    kBufferContacts, kBufferContactLoad, kBufferContactHeads, kBufferContactNodes, kBufferGuideContactRadii,
+    kBufferContacts, kBufferContactLoad, kBufferContactHeads, kBufferContactNodes, kBufferGuideContactRadii, kBufferCoverPins,
     kBufferCount
 };
 
@@ -593,6 +694,15 @@ struct HairRuntime::State {
     std::uint32_t usedMeshVertices = 0u;
     std::uint32_t usedMeshTriangles = 0u;
     RowAllocator meshCells;
+    RowAllocator coverRows; // step S11e: Hair.CoverPins
+    // Step S11d: the mesh fields (a row of Hair.MeshColliders each; null rows are free), the scene's colliders, the entities
+    // colliders follow (a Hair.SimPrevious row each, after the instances'), and what the collider buffers hold.
+    std::vector<std::shared_ptr<MeshField>> fields;
+    std::vector<SceneCollider> sceneColliders;
+    std::vector<ColliderEntity> colliderEntities;
+    std::vector<HairSceneColliderGPU> uploadedDefinitions;
+    std::uint64_t collidersDropped = 0u;
+    std::uint32_t colliderRows = 0u;
     std::uint32_t instanceStrands = 0u; // strands summed over instances
     std::uint64_t generation = 0u; // bumped by Clear: readbacks asked for before it are dropped
 
@@ -733,6 +843,8 @@ struct HairRuntime::State {
     std::uint32_t PlanSimSteps(float deltaSeconds);
     float TrackPublication(const HairFrameInputs& inputs, float frameSeconds);
     void PlanSimLevels(const HairFrameInputs& inputs, float simulatedSeconds);
+    void PlanColliders(const HairFrameInputs& inputs, const HairUpload& upload, HairFramePlan& plan, bool simulating);
+    std::uint32_t ColliderEntityRow(std::uint64_t sceneID, std::uint64_t frameNumber);
     void PlanVolumes(const HairFrameInputs& inputs, const HairUpload& upload, HairFramePlan& plan);
     void PlanShadows(const HairFrameInputs& inputs, HairFramePlan& plan, std::uint64_t planClusters, std::uint64_t planPoints);
     std::uint32_t GuideRowBudget() const
@@ -858,10 +970,10 @@ void HairRuntime::State::RefreshBufferUse()
     bufferUse[kBufferMeshFields].highWaterRows = meshCells.highWater;
     std::uint64_t meshColliderRows = 0u;
     std::uint64_t meshScratch = 0u;
-    for (const auto& instance : instances) {
-        if (!instance.meshCollider) continue;
+    for (const auto& field : fields) {
+        if (!field) continue;
         ++meshColliderRows;
-        meshScratch = (std::max)(meshScratch, static_cast<std::uint64_t>(instance.meshCollider->slotCells));
+        meshScratch = (std::max)(meshScratch, static_cast<std::uint64_t>(field->slotCells));
     }
     Use(kBufferMeshColliders, meshColliderRows);
     Use(kBufferMeshScratchA, meshScratch);
@@ -869,9 +981,13 @@ void HairRuntime::State::RefreshBufferUse()
     Use(kBufferGuideDebug, debugView == HairDebugView::Guides ? usedGuides : 0u);
     Use(kBufferGuideMetric, debugView == HairDebugView::Guides ? usedGuides : 0u);
     Use(kBufferInstances, instanceCount);
-    Use(kBufferColliders, instanceCount * HAIR_MAX_COLLIDERS_PER_INSTANCE);
+    Use(kBufferSceneColliders, colliderRows); // step S11d
+    Use(kBufferColliders, colliderRows);
+    Use(kBufferColliderLists, instanceCount * HAIR_MAX_COLLIDERS_PER_INSTANCE);
+    bufferUse[kBufferCoverPins].usedRows = coverRows.used; // step S11e
+    bufferUse[kBufferCoverPins].highWaterRows = coverRows.highWater;
     Use(kBufferSimMetrics, sim.enabled ? instanceCount * HAIR_SIM_METRIC_COUNT : 0u);
-    Use(kBufferSimPrevious, sim.enabled ? 2u * instanceCount : 0u);
+    Use(kBufferSimPrevious, sim.enabled ? instanceCount + colliderEntities.size() : 0u);
     Use(kBufferFrameState, 1u);
     Use(kBufferSimFrame, 1u);
     Use(kBufferCounters, HAIR_COUNTER_COUNT);
@@ -934,12 +1050,24 @@ HairRuntime::HairRuntime(HairCapacities capacities)
     if (const char* value = std::getenv("BR_HAIR_ROD_FRICTION_SOLVE")) m_state->sim.rodFrictionSolve = std::atoi(value) != 0;
     if (const char* value = std::getenv("BR_HAIR_ROD_GUARDED")) m_state->sim.rodGuarded = std::atoi(value) != 0; // step S10a
     if (const char* value = std::getenv("BR_HAIR_ROD_FIELD_FACES")) m_state->sim.rodFieldFaces = std::atoi(value) != 0; // step S10e
+    if (const char* value = std::getenv("BR_HAIR_ROD_GOAL_OUTSIDE")) m_state->sim.rodGoalOutside = std::atoi(value) != 0; // step S12a
+    if (const char* value = std::getenv("BR_HAIR_ROD_SEGMENT_CONTACT")) m_state->sim.rodSegmentContact = std::atoi(value) != 0; // step S12c
+    if (const char* value = std::getenv("BR_HAIR_ROD_FRAME_VELOCITY")) m_state->sim.rodFrameVelocity = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_BROAD_CHECK")) m_state->sim.broadCheck = std::atoi(value) != 0; // step S11b
+    if (const char* value = std::getenv("BR_HAIR_DISPATCH")) { // step S11c
+        const std::string_view text(value);
+        m_state->sim.dispatch = text == "ranks" ? HairSimDispatch::Ranks : text == "team" ? HairSimDispatch::Team : HairSimDispatch::Inline;
+    }
     if (const char* value = std::getenv("BR_HAIR_GUIDE_CONTACTS")) m_state->sim.guideContacts = std::atoi(value) != 0; // step S10b
+    if (const char* value = std::getenv("BR_HAIR_TEAM_COOPERATIVE")) m_state->sim.teamCooperative = static_cast<std::uint32_t>(std::atoi(value)); // step S12d
+    if (const char* value = std::getenv("BR_HAIR_TEAM_SORT")) m_state->sim.teamSort = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_TEAM_COSTLY")) m_state->sim.teamCostly = static_cast<std::uint32_t>(std::atoi(value));
     if (const char* compliance = std::getenv("BR_HAIR_ROD_SHAPE_COMPLIANCE")) {
         m_state->sim.rodShapeCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
     }
     m_state->guideRows.Reset(capacities.guidePoints);
     m_state->meshCells.Reset(capacities.meshFieldCells);
+    m_state->coverRows.Reset(capacities.coverGuides);
     m_state->ResetGridBlocks();
 }
 
@@ -1286,6 +1414,14 @@ void HairRuntime::Clear()
     state.usedTies = 0u;
     state.usedMeshVertices = state.usedMeshTriangles = 0u;
     state.meshCells.Reset(state.capacities.meshFieldCells);
+    state.coverRows.Reset(state.capacities.coverGuides); // step S11e
+    state.fields.clear(); // step S11d
+    state.colliderEntities.clear();
+    state.uploadedDefinitions.clear();
+    for (auto& collider : state.sceneColliders) {
+        collider = SceneCollider{ collider.request };
+        if (collider.request.field) collider.field = FindOrMakeField(state.fields, state.capacities.meshFields, collider.request.fieldRequest);
+    }
     state.guideRows.Reset(state.capacities.guidePoints);
     state.ResetGridBlocks();
 }
@@ -1538,6 +1674,76 @@ std::optional<std::uint32_t> HairRuntime::SetTieReleased(std::uint32_t instance,
     return target.tieReleased;
 }
 
+bool HairRuntime::SetCover(std::uint32_t instance, const HairCoverRequest& request, bool release, std::string& error)
+{
+    auto& state = *m_state;
+    std::scoped_lock lock(state.mutex);
+    if (instance >= state.instances.size()) {
+        error = "no hair instance " + std::to_string(instance);
+        return false;
+    }
+    Instance& target = state.instances[instance];
+    auto& cover = target.cover;
+    if (release) {
+        if (cover.phase == 0u || cover.phase == HAIR_COVER_RELEASE) {
+            error = "hair instance " + std::to_string(instance) + " has no cover to release";
+            return false;
+        }
+        cover.phase = HAIR_COVER_RELEASE;
+        cover.seconds = 0.0;
+        cover.start = false;
+        spdlog::info("Hair: instance {} cover on '{}' released", instance, cover.request.entity);
+        return true;
+    }
+    if (request.entity.empty() || !(request.radii.x > 0.0f && request.radii.y > 0.0f && request.radii.z > 0.0f)) {
+        error = "hair.cover needs an entity and radii above 0";
+        return false;
+    }
+    const std::uint32_t guides = target.info.asset < state.assets.size() ? state.assets[target.info.asset].groom.GuideCount() : 0u;
+    if (cover.pinBase == HAIR_INVALID_INDEX || cover.pinRows != guides) {
+        if (cover.pinBase != HAIR_INVALID_INDEX) state.coverRows.Free(cover.pinBase, cover.pinRows);
+        cover.pinBase = HAIR_INVALID_INDEX;
+        cover.pinRows = 0u;
+        const auto base = state.coverRows.Allocate(guides);
+        if (!base) {
+            error = "the covers' pin rows are full (" + std::to_string(state.capacities.coverGuides) + " guides)";
+            cover.phase = 0u;
+            return false;
+        }
+        cover.pinBase = *base;
+        cover.pinRows = guides;
+    }
+    cover.request = request;
+    const float axisLength = std::sqrt(request.axis.x * request.axis.x + request.axis.y * request.axis.y + request.axis.z * request.axis.z);
+    cover.request.axis = axisLength > 0.0f ? request.axis * (1.0f / axisLength) : Float3{ 0.0f, 1.0f, 0.0f };
+    cover.request.margin = (std::max)(request.margin, 0.0f);
+    cover.request.blendSeconds = (std::max)(request.blendSeconds, 0.0f);
+    cover.request.releaseSeconds = (std::max)(request.releaseSeconds, 0.0f);
+    cover.phase = HAIR_COVER_EQUIP;
+    cover.seconds = 0.0;
+    cover.start = true;
+    cover.found = false;
+    cover.share = 0.0f;
+    spdlog::info("Hair: instance {} covered by '{}' (blend {} s)", instance, request.entity, cover.request.blendSeconds);
+    return true;
+}
+
+std::optional<HairCoverStatus> HairRuntime::CoverStatus(std::uint32_t instance)
+{
+    auto& state = *m_state;
+    std::scoped_lock lock(state.mutex);
+    if (instance >= state.instances.size()) return std::nullopt;
+    const auto& cover = state.instances[instance].cover;
+    HairCoverStatus status;
+    status.phase = cover.phase == HAIR_COVER_EQUIP ? "equip" : cover.phase == HAIR_COVER_HELD ? "held" : cover.phase == HAIR_COVER_RELEASE ? "release" : "none";
+    status.entity = cover.request.entity;
+    status.seconds = static_cast<float>(cover.seconds);
+    status.share = cover.share;
+    status.slot = cover.slot;
+    status.pinRows = cover.pinRows;
+    return status;
+}
+
 bool HairRuntime::SetColliders(std::uint32_t instance, const std::vector<HairCollider>& colliders, const std::string& bodyEntity, std::string& error)
 {
     auto& state = *m_state;
@@ -1546,19 +1752,20 @@ bool HairRuntime::SetColliders(std::uint32_t instance, const std::vector<HairCol
         error = "no hair instance " + std::to_string(instance);
         return false;
     }
-    const std::size_t most = HAIR_MAX_COLLIDERS_PER_INSTANCE - (state.instances[instance].meshCollider ? 1u : 0u);
+    Instance& target = state.instances[instance];
+    const std::size_t most = HAIR_MAX_COLLIDERS_PER_INSTANCE - target.meshFields.size();
     if (colliders.size() > most) {
         error = "an instance takes at most " + std::to_string(most) + " colliders (" + std::to_string(HAIR_MAX_COLLIDERS_PER_INSTANCE) +
-            " less its mesh collider)";
+            " less its mesh colliders)";
         return false;
     }
-    Instance& target = state.instances[instance];
     target.colliders = colliders;
-    target.collidersUploaded = false;
+    target.colliderSceneIDs.assign(colliders.size(), 0u);
+    target.colliderBoxes.clear();
+    target.collidersChanged = true;
     if (target.bodyEntity != bodyEntity) {
         target.bodyEntity = bodyEntity;
         target.bodySceneID = 0u;
-        target.bodyPublishedModelValid = false;
     }
     return true;
 }
@@ -1572,30 +1779,42 @@ bool HairRuntime::SetMeshCollider(std::uint32_t instance, const HairMeshCollider
         return false;
     }
     Instance& target = state.instances[instance];
-    if (target.meshCollider && target.meshCollider->cellBase != HAIR_INVALID_INDEX) {
-        state.meshCells.Free(target.meshCollider->cellBase, target.meshCollider->slotCells * target.meshCollider->slots);
-    }
-    target.meshCollider.reset();
+    target.collidersChanged = true;
     target.gpuValid = false;
+    if (!request.add) target.meshFields.clear(); // (a field no one names any more is freed by the next frame's PlanColliders)
     if (request.entity.empty()) return true;
-    if (target.colliders.size() >= HAIR_MAX_COLLIDERS_PER_INSTANCE) {
-        error = "the instance has " + std::to_string(target.colliders.size()) + " colliders: a mesh collider takes the last slot";
+    const HairMeshColliderRequest wanted = ClampFieldRequest(request);
+    for (const auto& field : target.meshFields) {
+        if (field->request == wanted) return true; // it has it already
+    }
+    if (target.colliders.size() + target.meshFields.size() >= HAIR_MAX_COLLIDERS_PER_INSTANCE) {
+        error = "the instance has " + std::to_string(target.colliders.size() + target.meshFields.size()) + " colliders (at most " +
+            std::to_string(HAIR_MAX_COLLIDERS_PER_INSTANCE) + ")";
         return false;
     }
-    target.meshCollider = std::make_shared<Instance::MeshCollider>();
-    target.meshCollider->request = request;
-    target.meshCollider->request.voxelMetres = (std::max)(request.voxelMetres, 2.0e-4f);
-    target.meshCollider->request.maxResolution = std::clamp(request.maxResolution, 4u, 256u);
-    target.meshCollider->request.marginMetres = (std::max)(request.marginMetres, 0.0f);
+    auto field = FindOrMakeField(state.fields, state.capacities.meshFields, wanted);
+    if (!field) {
+        error = "every mesh field row is taken (" + std::to_string(state.capacities.meshFields) + ")";
+        return false;
+    }
+    target.meshFields.push_back(std::move(field));
     return true;
 }
 
-std::optional<HairMeshColliderStatus> HairRuntime::MeshColliderStatus(std::uint32_t instance)
+std::optional<HairMeshColliderStatus> HairRuntime::MeshColliderStatus(std::uint32_t instance, const std::string& entity)
 {
     auto& state = *m_state;
     std::scoped_lock lock(state.mutex);
-    if (instance >= state.instances.size() || !state.instances[instance].meshCollider) return std::nullopt;
-    const auto& collider = *state.instances[instance].meshCollider;
+    if (instance >= state.instances.size()) return std::nullopt;
+    const MeshField* found = nullptr;
+    for (const auto& field : state.instances[instance].meshFields) {
+        if (entity.empty() || field->request.entity == entity) {
+            found = field.get();
+            break;
+        }
+    }
+    if (!found) return std::nullopt;
+    const MeshField& collider = *found;
     HairMeshColliderStatus status;
     status.instance = instance;
     status.entity = collider.request.entity;
@@ -1612,6 +1831,52 @@ std::optional<HairMeshColliderStatus> HairRuntime::MeshColliderStatus(std::uint3
     status.resolution = { collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] };
     status.builds = collider.builds;
     status.cells = collider.slotCells;
+    status.users = collider.users;
+    status.row = collider.row;
+    return status;
+}
+
+bool HairRuntime::SetSceneColliders(const std::vector<HairSceneColliderRequest>& colliders, std::string& error)
+{
+    auto& state = *m_state;
+    std::scoped_lock lock(state.mutex);
+    if (colliders.size() > state.capacities.sceneColliders) {
+        error = "at most " + std::to_string(state.capacities.sceneColliders) + " scene colliders";
+        return false;
+    }
+    state.sceneColliders.clear();
+    for (const auto& request : colliders) {
+        SceneCollider collider;
+        collider.request = request;
+        if (request.field) {
+            collider.request.fieldRequest = ClampFieldRequest(request.fieldRequest);
+            collider.request.fieldRequest.entity = request.entity;
+            collider.field = FindOrMakeField(state.fields, state.capacities.meshFields, collider.request.fieldRequest);
+            if (!collider.field) {
+                error = "every mesh field row is taken (" + std::to_string(state.capacities.meshFields) + ")";
+                state.sceneColliders.clear();
+                return false;
+            }
+        }
+        state.sceneColliders.push_back(std::move(collider));
+    }
+    return true;
+}
+
+HairRuntime::ColliderStatus HairRuntime::CollidersStatus()
+{
+    auto& state = *m_state;
+    std::scoped_lock lock(state.mutex);
+    ColliderStatus status;
+    status.sceneColliders = static_cast<std::uint32_t>(state.sceneColliders.size());
+    status.rows = state.colliderRows;
+    for (const auto& entity : state.colliderEntities) status.entities += entity.sceneID != 0u ? 1u : 0u;
+    for (const auto& field : state.fields) status.fields += field ? 1u : 0u;
+    status.dropped = state.collidersDropped;
+    for (const auto& instance : state.instances) {
+        status.listLengths.push_back(static_cast<std::uint32_t>(instance.colliderList.size()));
+        status.listFields.push_back(instance.listFields);
+    }
     return status;
 }
 
@@ -1680,18 +1945,6 @@ float HairRuntime::State::TrackPublication(const HairFrameInputs& inputs, float 
         }
         instance.publishedModel = matrices.model;
         instance.publishedModelValid = true;
-        // The body entity's row comes from the same version: its previous model for this frame is the one bound before.
-        const bool bodyKnown = instance.bodyPublishedModelValid;
-        instance.bodyPublishedModelValid = false;
-        instance.bodySimPreviousModel = bodyKnown ? instance.bodyPublishedModel : XMFLOAT4X4{};
-        const auto body = instance.bodySceneID != 0u ? br::extensions::FindSceneEntityRenderState(instance.bodySceneID) : std::nullopt;
-        ObjectMatrices bodyMatrices{};
-        if (body && body->perObjectBufferIndex < inputs.objects.rowCount &&
-            ReadImage(*inputs.objects.image, static_cast<std::size_t>(body->perObjectBufferIndex) * inputs.objects.rowStride, &bodyMatrices,
-                sizeof(bodyMatrices))) {
-            instance.bodyPublishedModel = bodyMatrices.model;
-            instance.bodyPublishedModelValid = true;
-        }
     }
     if (repeat) ++simStatus.publicationRepeats;
     else if (skip) ++simStatus.publicationSkips;
@@ -1891,7 +2144,7 @@ void HairRuntime::State::PlanSimLevels(const HairFrameInputs& inputs, float simu
         if (instance->simStarted) {
             instance->tier = wanted;
             instance->tierSeconds = 0.0;
-            instance->pgiTierWeight = wanted == HAIR_SIM_TIER_NEAR && instance->meshCollider ? 1.0f : 0.0f;
+            instance->pgiTierWeight = wanted == HAIR_SIM_TIER_NEAR && instance->listFields != 0u ? 1.0f : 0.0f;
         } else if (wanted != instance->tier && instance->tierSeconds >= sim.tierMinSeconds) {
             instance->tier = wanted;
             instance->tierSeconds = 0.0;
@@ -1899,7 +2152,7 @@ void HairRuntime::State::PlanSimLevels(const HairFrameInputs& inputs, float simu
         }
         // Stage 4 M0's item 0 (orchestrator decision): guided interpolation is the near tier's only for an instance with a mesh
         // collider (hair.mesh_collider); with capsules it buys nothing (docs/hair.md, "Render strands by guided interpolation (S8b)").
-        const float goal = instance->tier == HAIR_SIM_TIER_NEAR && instance->meshCollider ? 1.0f : 0.0f;
+        const float goal = instance->tier == HAIR_SIM_TIER_NEAR && instance->listFields != 0u ? 1.0f : 0.0f; // (step S11d: any field in its list)
         const float most = sim.pgiTierSeconds > 0.0f ? simulatedSeconds / sim.pgiTierSeconds : 1.0f;
         instance->pgiTierWeight += std::clamp(goal - instance->pgiTierWeight, -most, most);
         // Stage 4 M2: the local air field is the near tier's, with the physical drag and airflow on. Its guides fade into it and
@@ -2510,6 +2763,14 @@ org::Buffer* HairRuntime::State::DumpTarget(const std::string& name, std::size_t
         return buffers ? buffers->simTrace.get() : nullptr;
     }
     // Step S8a: the mesh colliders' rows, proxies, skinned proxies and fields.
+    if (name == "collider_states") { // step S11d: HairColliderStateGPU rows, this frame's
+        stride = sizeof(HairColliderStateGPU);
+        return buffers ? buffers->colliders.get() : nullptr;
+    }
+    if (name == "scene_colliders") {
+        stride = sizeof(HairSceneColliderGPU);
+        return buffers ? buffers->sceneColliders.get() : nullptr;
+    }
     if (name == "mesh_colliders") {
         stride = sizeof(HairMeshColliderGPU);
         return buffers ? buffers->meshColliders.get() : nullptr;
@@ -2665,13 +2926,13 @@ void HairRuntime::State::ResolvePendingInstances(Scene& scene)
         spdlog::info("Hair: instance {} attached groom {} to '{}' ({})", instance.info.id, instance.info.asset,
             instance.info.entity, ModeName(instance.info.mode));
     }
-    // The entities `body` colliders follow, by name, as above (a body found later is used from then on).
-    for (auto& instance : instances) {
-        if (instance.bodyEntity.empty() || instance.bodySceneID != 0u) continue;
+    // The entities colliders follow, by name, as above (one found later is used from then on): an instance's body (its `body`
+    // colliders) and (step S11d) each collider's own entity, and the scene's colliders' (with their skeleton, for a bone).
+    const auto findTarget = [&](const std::string& wanted) {
         flecs::world world = scene.GetRoot().world();
         flecs::entity named;
         world.each([&](flecs::entity entity, const Components::Name& name) {
-            if (!named.is_valid() && name.name == instance.bodyEntity) named = entity;
+            if (!named.is_valid() && name.name == wanted) named = entity;
         });
         flecs::entity target = named.is_valid() && named.has<Components::MeshInstances>() ? named : flecs::entity();
         if (named.is_valid() && !target.is_valid()) {
@@ -2679,27 +2940,49 @@ void HairRuntime::State::ResolvePendingInstances(Scene& scene)
                 if (!target.is_valid() && child.has<Components::MeshInstances>()) target = child;
             });
         }
+        return target;
+    };
+    const auto sceneIDOf = [&](const std::string& wanted) -> std::uint64_t {
+        const flecs::entity target = findTarget(wanted);
         const auto* stableID = target.is_valid() ? target.try_get<Components::StableSceneID>() : nullptr;
-        if (stableID) {
-            instance.bodySceneID = stableID->value;
-            spdlog::info("Hair: instance {}'s body colliders follow '{}'", instance.info.id, instance.bodyEntity);
+        return stableID ? stableID->value : 0u;
+    };
+    for (auto& instance : instances) {
+        if (!instance.bodyEntity.empty() && instance.bodySceneID == 0u) {
+            instance.bodySceneID = sceneIDOf(instance.bodyEntity);
+            if (instance.bodySceneID != 0u) spdlog::info("Hair: instance {}'s body colliders follow '{}'", instance.info.id, instance.bodyEntity);
+        }
+        instance.colliderSceneIDs.resize(instance.colliders.size(), 0u);
+        for (std::size_t c = 0u; c < instance.colliders.size(); ++c) {
+            if (!instance.colliders[c].entity.empty() && instance.colliderSceneIDs[c] == 0u) {
+                instance.colliderSceneIDs[c] = sceneIDOf(instance.colliders[c].entity);
+            }
         }
     }
-    // Step S8a: the mesh colliders' entities, by name, and the collision proxies of their meshes (merged into one mesh).
-    for (auto& instance : instances) {
-        if (!instance.meshCollider || instance.meshCollider->mesh || !instance.meshCollider->error.empty()) continue;
-        auto& collider = *instance.meshCollider;
-        flecs::world world = scene.GetRoot().world();
-        flecs::entity named;
-        world.each([&](flecs::entity entity, const Components::Name& name) {
-            if (!named.is_valid() && name.name == collider.request.entity) named = entity;
-        });
-        flecs::entity target = named.is_valid() && named.has<Components::MeshInstances>() ? named : flecs::entity();
-        if (named.is_valid() && !target.is_valid()) {
-            named.children([&](flecs::entity child) {
-                if (!target.is_valid() && child.has<Components::MeshInstances>()) target = child;
-            });
+    for (auto& collider : sceneColliders) {
+        if (collider.sceneID != 0u || !collider.error.empty()) continue;
+        const flecs::entity target = findTarget(collider.request.entity);
+        const auto* stableID = target.is_valid() ? target.try_get<Components::StableSceneID>() : nullptr;
+        if (!stableID) continue; // not loaded yet: tried again next update
+        collider.sceneID = stableID->value;
+        if (collider.request.bone != HAIR_INVALID_INDEX) {
+            for (const auto& meshInstance : target.get<Components::MeshInstances>().meshInstances) {
+                if (meshInstance && meshInstance->HasSkin()) {
+                    collider.skeleton = meshInstance->GetSkin();
+                    break;
+                }
+            }
+            if (!collider.skeleton) {
+                collider.error = "entity '" + collider.request.entity + "' has no skeleton for bone " + std::to_string(collider.request.bone);
+                spdlog::error("Hair: scene collider: {}", collider.error);
+            }
         }
+    }
+    // Step S8a: the mesh fields' entities, by name, and the collision proxies of their meshes (merged into one mesh).
+    for (auto& fieldPointer : fields) {
+        if (!fieldPointer || fieldPointer->mesh || !fieldPointer->error.empty()) continue;
+        auto& collider = *fieldPointer;
+        const flecs::entity target = findTarget(collider.request.entity);
         const auto* stableID = target.is_valid() ? target.try_get<Components::StableSceneID>() : nullptr;
         if (!stableID) continue; // not loaded yet: tried again next update
         std::vector<Float3> positions;
@@ -2728,7 +3011,7 @@ void HairRuntime::State::ResolvePendingInstances(Scene& scene)
         if (proxies == 0u) {
             collider.error = "entity '" + collider.request.entity +
                 "' has no mesh with a collision proxy (hair.mesh_proxy must name its model's file before the model is loaded)";
-            spdlog::error("Hair: instance {}: {}", instance.info.id, collider.error);
+            spdlog::error("Hair: mesh field {}: {}", collider.row, collider.error);
             continue;
         }
         auto mesh = std::make_shared<MeshFieldMesh>(MakeMeshFieldMesh(positions, indices,
@@ -2737,13 +3020,13 @@ void HairRuntime::State::ResolvePendingInstances(Scene& scene)
         if (mesh->TriangleCount() == 0u || mesh->TriangleCount() > HAIR_MESH_MAX_TRIANGLES) {
             collider.error = "the collision proxy of '" + collider.request.entity + "' has " + std::to_string(mesh->TriangleCount()) +
                 " triangles (1 to " + std::to_string(HAIR_MESH_MAX_TRIANGLES) + ")";
-            spdlog::error("Hair: instance {}: {}", instance.info.id, collider.error);
+            spdlog::error("Hair: mesh field {}: {}", collider.row, collider.error);
             continue;
         }
         collider.sceneID = stableID->value;
         collider.skeleton = skinnedProxies ? skeleton : nullptr;
         collider.mesh = std::move(mesh);
-        spdlog::info("Hair: instance {}'s mesh collider is '{}': {} triangles ({} in the source), {} open edges{}", instance.info.id,
+        spdlog::info("Hair: mesh field {} is '{}': {} triangles ({} in the source), {} open edges{}", collider.row,
             collider.request.entity, collider.mesh->TriangleCount(), collider.sourceTriangles, collider.mesh->boundaryEdges,
             collider.skeleton ? ", skinned" : "");
     }
@@ -2781,12 +3064,15 @@ void HairRuntime::State::CreateBuffers()
         sizeof(std::uint32_t), true, "Hair.Probe");
     created->guidePointRanges = make(kBufferGuidePointRanges, capacities.guides, sizeof(HairGuidePointRange), false, "Hair.GuidePointRanges");
     created->guidePoints = make(kBufferGuidePoints, capacities.guidePoints, sizeof(HairGuidePoint), true, "Hair.GuidePoints");
-    created->colliders = make(kBufferColliders, capacities.instances * HAIR_MAX_COLLIDERS_PER_INSTANCE, sizeof(HairColliderGPU), false,
-        "Hair.Colliders");
+    // Step S11d: the scene's colliders, their states (the collider pass writes them) and the instances' lists.
+    created->sceneColliders = make(kBufferSceneColliders, capacities.sceneColliders, sizeof(HairSceneColliderGPU), false, "Hair.SceneColliders");
+    created->colliders = make(kBufferColliders, capacities.sceneColliders, sizeof(HairColliderStateGPU), true, "Hair.ColliderStates");
+    created->colliderLists = make(kBufferColliderLists, capacities.instances * HAIR_MAX_COLLIDERS_PER_INSTANCE, sizeof(std::uint32_t), false,
+        "Hair.ColliderLists");
     created->simFrame = make(kBufferSimFrame, 1u, sizeof(HairSimFrameGPU), false, "Hair.SimFrame");
     created->simMetrics =
         make(kBufferSimMetrics, capacities.instances * HAIR_SIM_METRIC_COUNT, sizeof(std::uint32_t), true, "Hair.SimMetrics");
-    created->simPrevious = make(kBufferSimPrevious, 2u * capacities.instances, sizeof(XMFLOAT4X4), false, "Hair.SimPrevious");
+    created->simPrevious = make(kBufferSimPrevious, capacities.instances + capacities.colliderEntities, sizeof(XMFLOAT4X4), false, "Hair.SimPrevious");
     created->simScratch = make(kBufferSimScratch, capacities.simScratchRows * kSimScratchStride, 4u * sizeof(float), true, "Hair.SimScratch");
     created->guideFrames = make(kBufferGuideFrames, capacities.guidePoints * 2u, 4u * sizeof(float), true, "Hair.GuideFrames");
     created->guideRodRest = make(kBufferGuideRodRest, capacities.guideRest, sizeof(HairGuideRodRest), false, "Hair.GuideRodRest");
@@ -2806,6 +3092,8 @@ void HairRuntime::State::CreateBuffers()
     created->contactHeads = make(kBufferContactHeads, capacities.contactBuckets + 1u, sizeof(std::uint32_t), true, "Hair.ContactHeads");
     created->contactNodes = make(kBufferContactNodes, capacities.contactNodes, 4u * sizeof(std::uint32_t), true, "Hair.ContactNodes");
     created->guideContactRadii = make(kBufferGuideContactRadii, capacities.guides, sizeof(float), false, "Hair.GuideContactRadii");
+    // Step S11e: the covers' pin masks (hair.cover), a guide's by rank from HairInstanceGPU::coverPinBase.
+    created->coverPins = make(kBufferCoverPins, capacities.coverGuides, 2u * sizeof(std::uint32_t), true, "Hair.CoverPins");
     created->simTrace = make(kBufferSimTrace, 4u * HAIR_SIM_TRACE_ROWS, sizeof(std::uint32_t), true, "Hair.SimTrace");
     created->volumes = make(kBufferVolumes, capacities.instances, sizeof(HairVolumeGPU), false, "Hair.Volumes");
     created->volumeVoxels = make(kBufferVolumeVoxels, capacities.volumeVoxels, sizeof(std::uint32_t), true, "Hair.VolumeVoxels");
@@ -2824,7 +3112,7 @@ void HairRuntime::State::CreateBuffers()
     created->rasterArgs = make(kBufferRasterArgs, 4u, sizeof(std::uint32_t), true, "Hair.RasterArgs");
     created->clusterSeen = make(kBufferClusterSeen, capacities.clusterStamps * HAIR_CLUSTER_STATE_WORDS, sizeof(std::uint32_t), true, "Hair.ClusterState");
     // Step S8a: the mesh colliders.
-    created->meshColliders = make(kBufferMeshColliders, capacities.instances, sizeof(HairMeshColliderGPU), false, "Hair.MeshColliders");
+    created->meshColliders = make(kBufferMeshColliders, capacities.meshFields, sizeof(HairMeshColliderGPU), false, "Hair.MeshColliders");
     created->meshVertices = make(kBufferMeshVertices, capacities.meshVertices, sizeof(HairMeshVertexGPU), false, "Hair.MeshVertices");
     created->meshTriangles = make(kBufferMeshTriangles, capacities.meshTriangles, sizeof(HairMeshTriangleGPU), false, "Hair.MeshTriangles");
     created->meshSkinned = make(kBufferMeshSkinned, 2u * capacities.meshVertices, 4u * sizeof(float), true, "Hair.MeshSkinned");
@@ -3083,7 +3371,8 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
     for (const auto& dispatch : plan.instances) {
         const Instance& instance = instances[dispatch.instanceIndex];
         HairSimMetrics known;
-        known.hasColliders = !instance.colliders.empty() || instance.meshCollider != nullptr; // step S8a: a mesh collider is one
+        known.hasColliders = !instance.colliderList.empty(); // step S11d: its list (its own colliders, its mesh fields, the scene's near it)
+        known.tieLoadShare = instance.simMetrics.tieLoadShare; // step S12a: kept while the rig sleeps (below)
         known.simLevel = dispatch.simulated != 0u ? instance.simLevel : 0.0f;
         known.targetLevel = instance.simTarget;
         known.coverage = instance.simCoverage;
@@ -3228,8 +3517,10 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
                 metrics.gridPicMean = static_cast<float>(rows[HAIR_SIM_METRIC_GRID_PIC_SUM]) * HAIR_SIM_METRIC_SPEED_UNIT / gridPoints;
                 metrics.gridPressureMean = static_cast<float>(rows[HAIR_SIM_METRIC_GRID_PRESSURE_SUM]) * HAIR_SIM_METRIC_SPEED_UNIT / gridPoints;
                 metrics.tieContainment = asFloat(rows[HAIR_SIM_METRIC_TIE_CONTAINMENT]);
+                // Step S12a: measured only in a frame a tied guide took substeps; a rig asleep (nothing moved it since) keeps the share
+                // last measured (it reported 0 before, and hair_ties.cs's locked ponytail failed its load check with sleep on).
                 metrics.tieLoadShare = rows[HAIR_SIM_METRIC_TIE_WEIGHT] != 0u
-                    ? static_cast<float>(rows[HAIR_SIM_METRIC_TIE_LOAD]) / static_cast<float>(rows[HAIR_SIM_METRIC_TIE_WEIGHT]) : 0.0f;
+                    ? static_cast<float>(rows[HAIR_SIM_METRIC_TIE_LOAD]) / static_cast<float>(rows[HAIR_SIM_METRIC_TIE_WEIGHT]) : known.tieLoadShare;
                 metrics.tieSlide = asFloat(rows[HAIR_SIM_METRIC_TIE_SLIDE]);
                 metrics.sleepingGuides = rows[HAIR_SIM_METRIC_SLEEPING_GUIDES];
                 metrics.wokenGuides = rows[HAIR_SIM_METRIC_WOKEN_GUIDES];
@@ -3289,6 +3580,39 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
                 metrics.guardCapped = rows[HAIR_SIM_METRIC_GUARD_CAPPED];
                 metrics.wavePartsMax = rows[HAIR_SIM_METRIC_WAVE_PARTS]; // step S10g
                 metrics.guardFutile = rows[HAIR_SIM_METRIC_GUARD_FUTILE];
+                metrics.guardSqueezed = rows[HAIR_SIM_METRIC_GUARD_SQUEEZED]; // step S11a
+                metrics.coveredGuides = rows[HAIR_SIM_METRIC_COVERED_GUIDES];
+                metrics.activeGuides = rows[HAIR_SIM_METRIC_ACTIVE_GUIDES]; // step S11c
+                metrics.frameVelocityGuides = rows[HAIR_SIM_METRIC_FRAME_VELOCITY_GUIDES]; // step S12a
+                metrics.segmentInside = rows[HAIR_SIM_METRIC_SEGMENT_INSIDE]; // step S12c
+                metrics.segmentDepth = static_cast<float>(rows[HAIR_SIM_METRIC_SEGMENT_DEPTH]) * HAIR_SIM_METRIC_DISTANCE_UNIT;
+                metrics.segmentContacts = rows[HAIR_SIM_METRIC_SEGMENT_CONTACTS];
+                metrics.coverGuides = rows[HAIR_SIM_METRIC_COVER_GUIDES]; // step S11e
+                metrics.coverPoints = rows[HAIR_SIM_METRIC_COVER_POINTS];
+                metrics.coverCulled = rows[HAIR_SIM_METRIC_COVER_CULLED];
+                metrics.coverClamped = rows[HAIR_SIM_METRIC_COVER_CLAMPED];
+                metrics.coverPoking = rows[HAIR_SIM_METRIC_COVER_POKING];
+                metrics.broadGuides = rows[HAIR_SIM_METRIC_BROAD_GUIDES]; // step S11b
+                metrics.broadColliders = rows[HAIR_SIM_METRIC_BROAD_COLLIDERS];
+                for (std::uint32_t bin = 0u; bin < HAIR_SIM_METRIC_SUBSTEP_BIN_COUNT; ++bin) metrics.substepBins[bin] = rows[HAIR_SIM_METRIC_SUBSTEP_BINS + bin];
+                for (std::uint32_t field = 0u; field < HAIR_SIM_METRIC_WORK_FIELDS; ++field) // step S12b
+                {
+                    metrics.workMax[field] = rows[HAIR_SIM_METRIC_WORK_MAX + field];
+                    metrics.workSum[field] = rows[HAIR_SIM_METRIC_WORK_SUM + field];
+                }
+                metrics.broadMisses = rows[HAIR_SIM_METRIC_BROAD_MISSES];
+                metrics.hasBroadClosest = rows[HAIR_SIM_METRIC_BROAD_CLOSEST] != 0xFFFFFFFFu;
+                if (metrics.hasBroadClosest) {
+                    metrics.broadClosest = static_cast<float>(static_cast<std::int32_t>(
+                        rows[HAIR_SIM_METRIC_BROAD_CLOSEST] - HAIR_SIM_METRIC_DISTANCE_BIAS)) * HAIR_SIM_METRIC_DISTANCE_UNIT;
+                    locked->simStatus.broadClosest = (std::min)(locked->simStatus.broadClosest, metrics.broadClosest);
+                }
+                if (metrics.broadMisses != 0u) {
+                    locked->simStatus.broadMisses += metrics.broadMisses;
+                    ++locked->simStatus.broadMissFrames;
+                    spdlog::error("Hair: broad phase missed {} contacts in frame {} (instance {}; closest {} m)", metrics.broadMisses, frameNumber, index,
+                        metrics.broadClosest);
+                }
                 metrics.contacts = rows[HAIR_SIM_METRIC_CONTACTS]; // step S10b
                 metrics.contactsLoaded = rows[HAIR_SIM_METRIC_CONTACTS_LOADED];
                 metrics.contactsSliding = rows[HAIR_SIM_METRIC_CONTACTS_SLIDING];
@@ -3418,6 +3742,559 @@ void HairRuntime::State::RequestSelfCheck(const std::shared_ptr<State>& self, st
         });
 }
 
+// Step S11d: the Hair.SimPrevious row (after the instances') of an entity some collider follows this frame; a new entity takes a
+// free row (one no collider followed last frame). HAIR_INVALID_INDEX when every row is taken.
+std::uint32_t HairRuntime::State::ColliderEntityRow(std::uint64_t sceneID, std::uint64_t frameNumber)
+{
+    std::uint32_t free = HAIR_INVALID_INDEX;
+    for (std::uint32_t row = 0u; row < colliderEntities.size(); ++row) {
+        ColliderEntity& entity = colliderEntities[row];
+        if (entity.sceneID == sceneID) {
+            entity.usedFrame = frameNumber;
+            return capacities.instances + row;
+        }
+        if (free == HAIR_INVALID_INDEX && (entity.sceneID == 0u || (entity.usedFrame != frameNumber && entity.usedFrame + 1u < frameNumber))) {
+            free = row;
+        }
+    }
+    if (free == HAIR_INVALID_INDEX) {
+        if (colliderEntities.size() >= capacities.colliderEntities) return HAIR_INVALID_INDEX;
+        free = static_cast<std::uint32_t>(colliderEntities.size());
+        colliderEntities.emplace_back();
+    }
+    colliderEntities[free] = ColliderEntity{};
+    colliderEntities[free].sceneID = sceneID;
+    colliderEntities[free].usedFrame = frameNumber;
+    return capacities.instances + free;
+}
+
+// Step S11d (docs/hair.md, "Colliders"): every frame, before the instances' rows. The scene's colliders as rows of
+// Hair.SceneColliders: each instance's own (hair.colliders: on its entity and attach bone, its body or a named entity), the mesh
+// fields (shared per entity and settings: one row each, whoever names it), and the scene's (hair.scene_colliders). Each instance's
+// list: its own colliders, its mesh fields, then the scene's whose box swept over the frame comes within its reach (the groom's
+// bounds' middle and Asset::gridRadius, which no strand leaves, at this frame's and the last frame's pose), at most
+// HAIR_MAX_COLLIDERS_PER_INSTANCE (the rest dropped and counted). The entities they follow take Hair.SimPrevious rows (the model
+// the frame before bound, as for the instances' own: step S10e). Then the mesh fields named by some list: their proxies placed,
+// their boxes fitted, built the first time and again in each frame a skinned entity's pose changed while a user is simulated.
+void HairRuntime::State::PlanColliders(const HairFrameInputs& inputs, const HairUpload& upload, HairFramePlan& plan, bool simulating)
+{
+    const std::uint64_t frameNumber = inputs.frameNumber;
+    const HairFrameObjects& objects = inputs.objects;
+    const auto read = [&](std::uint32_t row, ObjectMatrices& matrices) {
+        return objects.image && objects.rowStride >= sizeof(ObjectMatrices) && row < objects.rowCount &&
+            ReadImage(*objects.image, static_cast<std::size_t>(row) * objects.rowStride, &matrices, sizeof(matrices));
+    };
+    const auto same = [](const XMFLOAT4X4& a, const XMFLOAT4X4& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; };
+    // A collider entity's row: its Hair.SimPrevious row, tracked (the model bound the frame before) the first time it is named.
+    std::vector<std::uint8_t> tracked(capacities.colliderEntities, 0u);
+    const auto entityRow = [&](std::uint64_t sceneID) -> std::uint32_t {
+        const std::uint32_t row = ColliderEntityRow(sceneID, frameNumber);
+        if (row == HAIR_INVALID_INDEX || tracked[row - capacities.instances]) return row;
+        tracked[row - capacities.instances] = 1u;
+        ColliderEntity& entity = colliderEntities[row - capacities.instances];
+        const bool known = simulating && entity.publishedModelValid;
+        entity.publishedModelValid = false;
+        entity.simPreviousModel = known ? entity.publishedModel : XMFLOAT4X4{};
+        const auto state = br::extensions::FindSceneEntityRenderState(sceneID);
+        ObjectMatrices matrices{};
+        if (simulating && state && read(state->perObjectBufferIndex, matrices)) {
+            if (known && !same(matrices.previousModel, entity.publishedModel)) {
+                ++simStatus.fieldPreviousMismatches; // (the publication's previous model is not the one the frame before bound)
+                const float dx = matrices.previousModel._41 - entity.publishedModel._41;
+                const float dy = matrices.previousModel._42 - entity.publishedModel._42;
+                const float dz = matrices.previousModel._43 - entity.publishedModel._43;
+                simStatus.fieldPreviousShiftMax = (std::max)(simStatus.fieldPreviousShiftMax, std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+            entity.publishedModel = matrices.model;
+            entity.publishedModelValid = true;
+        }
+        return row;
+    };
+    // An entity's transform this frame for the CPU broad phase: its model, through a joint's skin matrix when `bone` names one.
+    const auto worldOf = [&](std::uint64_t sceneID, const std::shared_ptr<Skeleton>& skeleton, std::uint32_t bone, XMMATRIX& transform) {
+        const auto state = br::extensions::FindSceneEntityRenderState(sceneID);
+        ObjectMatrices matrices{};
+        if (!state || !read(state->perObjectBufferIndex, matrices)) return false;
+        transform = XMLoadFloat4x4(&matrices.model);
+        if (skeleton && bone != HAIR_INVALID_INDEX) {
+            const auto pose = skeleton->GetBoneMatrices();
+            const auto inverseBind = skeleton->GetInverseBindMatrices();
+            if (bone < pose.size() && bone < inverseBind.size()) transform = XMMatrixMultiply(XMMatrixMultiply(inverseBind[bone], pose[bone]), transform);
+        }
+        return true;
+    };
+    const auto boxOf = [](const std::array<Float3, 8>& corners, std::size_t count, float grow, Float3& low, Float3& high) {
+        low = high = corners[0];
+        for (std::size_t k = 1u; k < count; ++k) {
+            low = Min(low, corners[k]);
+            high = Max(high, corners[k]);
+        }
+        low = low - Float3{ grow, grow, grow };
+        high = high + Float3{ grow, grow, grow };
+    };
+    const auto overlap = [](Float3 lowA, Float3 highA, Float3 lowB, Float3 highB) {
+        return lowA.x <= highB.x && lowB.x <= highA.x && lowA.y <= highB.y && lowB.y <= highA.y && lowA.z <= highB.z && lowB.z <= highA.z;
+    };
+
+    std::vector<HairSceneColliderGPU> definitions;
+    for (auto& field : fields) {
+        if (!field) continue;
+        field->definition = HAIR_INVALID_INDEX;
+        field->users = 0u;
+        field->usedBySimulated = false;
+        field->firstBuild = false;
+    }
+    // A field's row (made once a frame, the first time a list names it).
+    const auto fieldDefinition = [&](MeshField& field) -> std::uint32_t {
+        if (field.definition != HAIR_INVALID_INDEX) return field.definition;
+        if (field.sceneID == 0u || !field.error.empty() || definitions.size() >= capacities.sceneColliders) return HAIR_INVALID_INDEX;
+        const auto state = br::extensions::FindSceneEntityRenderState(field.sceneID);
+        if (!state || state->perObjectBufferIndex >= objects.rowCount) return HAIR_INVALID_INDEX;
+        const std::uint32_t previousRow = entityRow(field.sceneID);
+        HairSceneColliderGPU row{};
+        row.kind = HAIR_COLLIDER_KIND_FIELD;
+        row.field = field.row;
+        row.objectIndex = state->perObjectBufferIndex;
+        row.previousRow = previousRow;
+        row.skinningInstanceSlot = HAIR_INVALID_INDEX; // (a field follows its entity's model; its skin deforms the field itself)
+        row.bone = HAIR_INVALID_INDEX;
+        field.definition = static_cast<std::uint32_t>(definitions.size());
+        definitions.push_back(row);
+        return field.definition;
+    };
+
+    // The scene's colliders: their rows and their boxes swept over the frame (this frame's and the last frame's).
+    struct SceneCandidate {
+        std::uint32_t definition = HAIR_INVALID_INDEX;
+        Float3 low{};
+        Float3 high{};
+        std::uint64_t sceneID = 0u;
+        MeshField* field = nullptr;
+        bool fresh = false;
+        std::string entity; // step S11e
+    };
+    std::vector<SceneCandidate> candidates;
+    for (auto& collider : sceneColliders) {
+        XMMATRIX transform;
+        if (collider.sceneID == 0u || !collider.error.empty() || !worldOf(collider.sceneID, collider.skeleton, collider.request.bone, transform)) {
+            collider.lastValid = false;
+            continue;
+        }
+        std::array<Float3, 8> corners{};
+        std::size_t cornerCount = 2u;
+        float grow = 0.0f;
+        if (collider.request.field) {
+            if (!collider.field || !collider.field->mesh) continue;
+            const Float3 low = collider.field->mesh->boundsMin - Float3{ collider.field->request.marginMetres, collider.field->request.marginMetres,
+                collider.field->request.marginMetres };
+            const Float3 high = collider.field->mesh->boundsMax + Float3{ collider.field->request.marginMetres, collider.field->request.marginMetres,
+                collider.field->request.marginMetres };
+            for (std::uint32_t k = 0u; k < 8u; ++k) {
+                const Float3 local{ (k & 1u) ? high.x : low.x, (k & 2u) ? high.y : low.y, (k & 4u) ? high.z : low.z };
+                corners[k] = Store(XMVector3TransformCoord(Load(local), transform));
+            }
+            cornerCount = 8u;
+        } else {
+            corners[0] = Store(XMVector3TransformCoord(Load(collider.request.a), transform));
+            corners[1] = Store(XMVector3TransformCoord(Load(collider.request.b), transform));
+            grow = collider.request.radius * XMVectorGetX(XMVector3Length(transform.r[0]));
+        }
+        Float3 low;
+        Float3 high;
+        boxOf(corners, cornerCount, grow, low, high);
+        SceneCandidate candidate;
+        candidate.low = collider.lastValid ? Min(low, collider.lastLow) : low;
+        candidate.high = collider.lastValid ? Max(high, collider.lastHigh) : high;
+        candidate.sceneID = collider.sceneID;
+        candidate.fresh = collider.fresh;
+        candidate.entity = collider.request.entity;
+        collider.fresh = false;
+        collider.lastLow = low;
+        collider.lastHigh = high;
+        collider.lastValid = true;
+        if (collider.request.field) {
+            candidate.field = collider.field.get();
+        } else {
+            const auto state = br::extensions::FindSceneEntityRenderState(collider.sceneID);
+            if (!state || definitions.size() >= capacities.sceneColliders) continue;
+            HairSceneColliderGPU row{};
+            row.a = collider.request.a;
+            row.b = collider.request.b;
+            row.radius = collider.request.radius;
+            row.kind = HAIR_COLLIDER_KIND_CAPSULE;
+            row.objectIndex = state->perObjectBufferIndex;
+            row.previousRow = entityRow(collider.sceneID);
+            row.skinningInstanceSlot = collider.skeleton ? state->skinningInstanceSlot : HAIR_INVALID_INDEX;
+            row.bone = collider.skeleton ? collider.request.bone : HAIR_INVALID_INDEX;
+            candidate.definition = static_cast<std::uint32_t>(definitions.size());
+            definitions.push_back(row);
+        }
+        candidates.push_back(candidate);
+    }
+
+    // Each instance's list.
+    std::vector<std::uint8_t> planned(instances.size(), 0u);
+    for (std::uint32_t instanceIndex = 0u; instanceIndex < instances.size(); ++instanceIndex) {
+        Instance& instance = instances[instanceIndex];
+        instance.colliderList.clear();
+        instance.colliderListEntities.clear();
+        instance.colliderListFields.clear();
+        instance.listFields = 0u;
+        instance.collidersWake = false;
+        if (instance.info.state != HairInstanceState::Attached) continue;
+        const auto entity = br::extensions::FindSceneEntityRenderState(instance.stableSceneID);
+        if (!entity || entity->perObjectBufferIndex >= objects.rowCount) continue;
+        planned[instanceIndex] = 1u;
+        const bool skinned = instance.skeleton && entity->skinningInstanceSlot != HAIR_INVALID_INDEX;
+        const std::uint32_t attachBone = instance.info.mode == HairAttachMode::Bone ? instance.attachBone : HAIR_INVALID_INDEX;
+        const auto add = [&](std::uint32_t definition, bool own, const std::string& name) {
+            if (definition == HAIR_INVALID_INDEX) return;
+            if (instance.colliderList.size() >= HAIR_MAX_COLLIDERS_PER_INSTANCE) {
+                ++collidersDropped;
+                return;
+            }
+            instance.colliderList.push_back(definition | (own ? HAIR_COLLIDER_LIST_OWN : 0u));
+            instance.colliderListEntities.push_back(name); // step S11e
+            instance.colliderListFields.push_back(definitions[definition].kind == HAIR_COLLIDER_KIND_FIELD ? 1u : 0u);
+        };
+        // Its reach this frame and the last (the groom's bounds' middle through its transform, or its attach joint's, grown by
+        // Asset::gridRadius, which no strand leaves): colliders whose box swept over the frame stays outside it are left out.
+        bool reached = false;
+        Float3 reachLow{};
+        Float3 reachHigh{};
+        {
+            XMMATRIX transform;
+            if (worldOf(instance.stableSceneID, skinned ? instance.skeleton : nullptr, attachBone, transform)) {
+                const Asset& asset = assets[instance.info.asset];
+                const Float3 middle = (asset.groom.boundsMin + asset.groom.boundsMax) * 0.5f;
+                const float scale = XMVectorGetX(XMVector3Length(transform.r[0]));
+                // (Per-root skinning moves roots off the entity's transform: a wider reach stands for that.)
+                const float reach = asset.gridRadius * scale + 2.0f * HAIR_SIM_BROAD_SLACK + (skinned && attachBone == HAIR_INVALID_INDEX ? 0.5f : 0.0f);
+                const Float3 centre = Store(XMVector3TransformCoord(Load(middle), transform));
+                reachLow = centre - Float3{ reach, reach, reach };
+                reachHigh = centre + Float3{ reach, reach, reach };
+                const Float3 lastLow = instance.reachValid ? instance.reachLow : reachLow;
+                const Float3 lastHigh = instance.reachValid ? instance.reachHigh : reachHigh;
+                instance.reachLow = reachLow;
+                instance.reachHigh = reachHigh;
+                instance.reachValid = true;
+                reachLow = Min(reachLow, lastLow);
+                reachHigh = Max(reachHigh, lastHigh);
+                reached = asset.gridRadius > 0.0f;
+            } else {
+                instance.reachValid = false;
+            }
+        }
+        // Its own colliders: on its entity (and attach bone), its body, or a named entity (and that entity's joint).
+        instance.colliderSceneIDs.resize(instance.colliders.size(), 0u);
+        for (std::size_t c = 0u; c < instance.colliders.size(); ++c) {
+            const HairCollider& collider = instance.colliders[c];
+            std::uint64_t sceneID = instance.stableSceneID;
+            if (!collider.entity.empty()) sceneID = instance.colliderSceneIDs[c];
+            else if (collider.body && instance.bodySceneID != 0u) sceneID = instance.bodySceneID;
+            const auto state = sceneID != 0u ? br::extensions::FindSceneEntityRenderState(sceneID) : std::nullopt;
+            if (!state || state->perObjectBufferIndex >= objects.rowCount || definitions.size() >= capacities.sceneColliders) continue;
+            const bool own = sceneID == instance.stableSceneID;
+            // Step S11d: one whose box (this frame's and the last) stays outside the reach is left out of the list (it cannot touch the
+            // hair). A joint of another entity is not posed on the CPU: such a collider is always listed.
+            const bool ownTransform = own && collider.entity.empty();
+            if (reached && (ownTransform || collider.bone == HAIR_INVALID_INDEX)) {
+                XMMATRIX transform;
+                if (worldOf(sceneID, ownTransform && skinned ? instance.skeleton : nullptr, ownTransform ? attachBone : HAIR_INVALID_INDEX, transform)) {
+                    std::array<Float3, 8> ends{};
+                    ends[0] = Store(XMVector3TransformCoord(Load(collider.a), transform));
+                    ends[1] = Store(XMVector3TransformCoord(Load(collider.b), transform));
+                    Float3 low;
+                    Float3 high;
+                    boxOf(ends, 2u, collider.radius * XMVectorGetX(XMVector3Length(transform.r[0])), low, high);
+                    instance.colliderBoxes.resize(instance.colliders.size());
+                    auto& last = instance.colliderBoxes[c];
+                    const Float3 sweptLow = last.valid ? Min(low, last.low) : low;
+                    const Float3 sweptHigh = last.valid ? Max(high, last.high) : high;
+                    last = { low, high, true };
+                    if (!overlap(reachLow, reachHigh, sweptLow, sweptHigh)) continue;
+                }
+            }
+            HairSceneColliderGPU row{};
+            row.a = collider.a;
+            row.b = collider.b;
+            row.radius = collider.radius;
+            row.kind = HAIR_COLLIDER_KIND_CAPSULE;
+            row.objectIndex = state->perObjectBufferIndex;
+            row.previousRow = entityRow(sceneID);
+            if (own && collider.entity.empty()) {
+                row.skinningInstanceSlot = skinned ? entity->skinningInstanceSlot : HAIR_INVALID_INDEX;
+                row.bone = attachBone;
+            } else {
+                row.skinningInstanceSlot = collider.bone != HAIR_INVALID_INDEX ? state->skinningInstanceSlot : HAIR_INVALID_INDEX;
+                row.bone = collider.bone;
+            }
+            definitions.push_back(row);
+            add(static_cast<std::uint32_t>(definitions.size() - 1u), own,
+                !collider.entity.empty() ? collider.entity : collider.body && instance.bodySceneID != 0u ? instance.bodyEntity : instance.info.entity);
+        }
+        // Its mesh fields.
+        for (const auto& field : instance.meshFields) {
+            const std::uint32_t definition = fieldDefinition(*field);
+            if (definition == HAIR_INVALID_INDEX) continue;
+            add(definition, field->sceneID == instance.stableSceneID, field->request.entity);
+            ++instance.listFields;
+            ++field->users;
+            field->usedBySimulated = field->usedBySimulated || instance.simActive;
+        }
+        // The scene's colliders within its reach.
+        if (instance.reachValid) {
+            for (const SceneCandidate& candidate : candidates) {
+                if (!overlap(reachLow, reachHigh, candidate.low, candidate.high)) continue;
+                const bool own = candidate.sceneID == instance.stableSceneID;
+                instance.collidersChanged = instance.collidersChanged || candidate.fresh;
+                if (candidate.field) {
+                    const std::uint32_t definition = fieldDefinition(*candidate.field);
+                    if (definition == HAIR_INVALID_INDEX ||
+                        std::ranges::find(instance.colliderList, definition | (own ? HAIR_COLLIDER_LIST_OWN : 0u)) != instance.colliderList.end()) {
+                        continue;
+                    }
+                    add(definition, own, candidate.entity);
+                    ++instance.listFields;
+                    ++candidate.field->users;
+                    candidate.field->usedBySimulated = candidate.field->usedBySimulated || instance.simActive;
+                } else {
+                    add(candidate.definition, own, candidate.entity);
+                }
+            }
+        }
+    }
+
+    // The mesh fields: a field no instance and no scene collider names any more is freed; one that a list names is planned.
+    for (auto& fieldPointer : fields) {
+        if (!fieldPointer) continue;
+        if (fieldPointer.use_count() == 1) {
+            if (fieldPointer->cellBase != HAIR_INVALID_INDEX) meshCells.Free(fieldPointer->cellBase, fieldPointer->slotCells * fieldPointer->slots);
+            spdlog::info("Hair: mesh field {} ('{}') freed", fieldPointer->row, fieldPointer->request.entity);
+            fieldPointer.reset(); // (its proxy rows stay until Clear, as an asset's)
+            continue;
+        }
+        MeshField& collider = *fieldPointer;
+        if (!collider.gpuValid) {
+            // (Its row may hold a field freed before: nothing until it is built.)
+            const HairMeshColliderGPU empty{};
+            upload(buffers->meshColliders, collider.row * sizeof(HairMeshColliderGPU), &empty, sizeof(empty));
+        }
+        if (collider.definition == HAIR_INVALID_INDEX || !collider.mesh) continue;
+        const MeshFieldMesh& mesh = *collider.mesh;
+        const auto colliderEntity = br::extensions::FindSceneEntityRenderState(collider.sceneID);
+        ObjectMatrices colliderMatrices{};
+        const bool colliderDrawn = colliderEntity && read(colliderEntity->perObjectBufferIndex, colliderMatrices);
+        const auto vertexCount = static_cast<std::uint32_t>(mesh.positions.size());
+        const std::uint32_t triangleCount = mesh.TriangleCount();
+        if (colliderDrawn && collider.error.empty() && collider.vertexBase == HAIR_INVALID_INDEX) {
+            if (vertexCount > capacities.meshVertices - usedMeshVertices || triangleCount > capacities.meshTriangles - usedMeshTriangles) {
+                collider.error = "the mesh colliders' proxy rows are full (" + std::to_string(capacities.meshVertices) + " vertices, " +
+                    std::to_string(capacities.meshTriangles) + " triangles)";
+            } else {
+                collider.vertexBase = usedMeshVertices;
+                collider.triangleBase = usedMeshTriangles;
+                usedMeshVertices += vertexCount;
+                usedMeshTriangles += triangleCount;
+                std::vector<HairMeshVertexGPU> vertexRows(vertexCount);
+                for (std::uint32_t v = 0u; v < vertexCount; ++v) {
+                    vertexRows[v].position = mesh.positions[v];
+                    for (int k = 0; k < 4; ++k) {
+                        vertexRows[v].joints[k] = mesh.joints.empty() ? 0u : mesh.joints[v][k];
+                        vertexRows[v].weights[k] = mesh.weights.empty() ? (k == 0 ? 1.0f : 0.0f) : mesh.weights[v][k];
+                    }
+                }
+                std::vector<HairMeshTriangleGPU> triangleRows(triangleCount);
+                for (std::uint32_t t = 0u; t < triangleCount; ++t) {
+                    triangleRows[t].a = mesh.indices[3u * t];
+                    triangleRows[t].b = mesh.indices[3u * t + 1u];
+                    triangleRows[t].c = mesh.indices[3u * t + 2u];
+                }
+                UploadRows(upload, buffers->meshVertices, collider.vertexBase, vertexRows.data(), vertexCount, sizeof(HairMeshVertexGPU));
+                UploadRows(upload, buffers->meshTriangles, collider.triangleBase, triangleRows.data(), triangleCount, sizeof(HairMeshTriangleGPU));
+            }
+        }
+        // The box: the proxy's bounds, clipped to the grooms' reach when every instance that owns the field (hair.mesh_collider) is on
+        // its entity and no scene collider names it (the field then shares their grooms' space), grown by the margin, at the
+        // entity's scale now; coarsened to fit the scratch. Made again when those bounds change (an owner added or removed).
+        Float3 low = mesh.boundsMin;
+        Float3 high = mesh.boundsMax;
+        {
+            bool clip = true;
+            bool any = false;
+            Float3 reachLow{ 1.0e30f, 1.0e30f, 1.0e30f };
+            Float3 reachHigh{ -1.0e30f, -1.0e30f, -1.0e30f };
+            for (const auto& collider2 : sceneColliders) clip = clip && collider2.field.get() != &collider;
+            for (const auto& instance : instances) {
+                if (std::ranges::find_if(instance.meshFields, [&](const auto& f) { return f.get() == &collider; }) == instance.meshFields.end()) continue;
+                const Asset& asset = assets[instance.info.asset];
+                if (instance.stableSceneID != collider.sceneID || !(asset.gridRadius > 0.0f)) {
+                    clip = false;
+                    break;
+                }
+                const Float3 middle = (asset.groom.boundsMin + asset.groom.boundsMax) * 0.5f;
+                const Float3 reach{ asset.gridRadius, asset.gridRadius, asset.gridRadius };
+                reachLow = Min(reachLow, middle - reach);
+                reachHigh = Max(reachHigh, middle + reach);
+                any = true;
+            }
+            if (clip && any) {
+                low = Max(low, reachLow);
+                high = Min(high, reachHigh);
+            }
+        }
+        const bool boxChanged = collider.cellBase != HAIR_INVALID_INDEX &&
+            (std::memcmp(&low, &collider.boxLow, sizeof(low)) != 0 || std::memcmp(&high, &collider.boxHigh, sizeof(high)) != 0);
+        if (boxChanged) {
+            meshCells.Free(collider.cellBase, collider.slotCells * collider.slots);
+            collider.cellBase = HAIR_INVALID_INDEX;
+            collider.builds = 0u;
+            collider.gpuValid = false;
+        }
+        if (colliderDrawn && collider.error.empty() && collider.vertexBase != HAIR_INVALID_INDEX && collider.cellBase == HAIR_INVALID_INDEX) {
+            const float colliderScale = (std::max)(XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&colliderMatrices.model).r[0])), 1.0e-6f);
+            std::uint32_t most = collider.request.maxResolution;
+            MeshFieldBox box;
+            for (;;) {
+                box = FitMeshFieldBox(low, high, collider.request.voxelMetres / colliderScale, collider.request.marginMetres / colliderScale, most);
+                if (box.CellCount() <= capacities.meshScratchCells || most <= 8u) break;
+                most = most * 7u / 8u;
+            }
+            collider.slots = collider.skeleton ? 2u : 1u;
+            const auto base = box.CellCount() <= capacities.meshScratchCells ? meshCells.Allocate(box.CellCount() * collider.slots)
+                : std::optional<std::uint32_t>();
+            if (!base) {
+                collider.error = "no room for its field (" + std::to_string(box.CellCount() * collider.slots) + " cells; " +
+                    std::to_string(meshCells.LargestFree()) + " free in one piece)";
+            } else {
+                collider.cellBase = *base;
+                collider.slotCells = box.CellCount();
+                collider.box = box;
+                collider.boxLow = low;
+                collider.boxHigh = high;
+                collider.voxelMetres = box.voxel * colliderScale;
+                spdlog::info("Hair: mesh field {} ('{}'): {} x {} x {} cells of {:.2f} mm, {} users", collider.row, collider.request.entity,
+                    box.resolution[0], box.resolution[1], box.resolution[2], collider.voxelMetres * 1000.0f, collider.users);
+            }
+        }
+        if (!collider.error.empty()) {
+            if (!collider.gpuValid || collider.gpu.flags != 0u) {
+                spdlog::error("Hair: mesh field {} ('{}'): {}", collider.row, collider.request.entity, collider.error);
+                HairMeshColliderGPU row{};
+                upload(buffers->meshColliders, collider.row * sizeof(HairMeshColliderGPU), &row, sizeof(row));
+            }
+            collider.gpuValid = true;
+            collider.gpu.flags = 0u;
+        } else if (colliderDrawn && collider.cellBase != HAIR_INVALID_INDEX) {
+            // The skin matrices (inverse bind * pose) it would be built with now; a skinned field builds again when they changed,
+            // while an instance that lists it is simulated.
+            const bool skinnedField = collider.skeleton && colliderEntity->skinningInstanceSlot != HAIR_INVALID_INDEX;
+            std::vector<XMFLOAT4X4> palette;
+            if (skinnedField) {
+                const auto pose = collider.skeleton->GetBoneMatrices();
+                const auto inverseBind = collider.skeleton->GetInverseBindMatrices();
+                const std::size_t bones = (std::min)(pose.size(), inverseBind.size());
+                palette.resize(bones);
+                for (std::size_t bone = 0u; bone < bones; ++bone) XMStoreFloat4x4(&palette[bone], XMMatrixMultiply(inverseBind[bone], pose[bone]));
+            }
+            const bool changed = palette.size() != collider.palette.size() ||
+                (!palette.empty() && std::memcmp(palette.data(), collider.palette.data(), palette.size() * sizeof(XMFLOAT4X4)) != 0);
+            const bool build = collider.builds == 0u || (collider.usedBySimulated && (collider.request.alwaysBuild || (skinnedField && changed)));
+            HairMeshColliderGPU row{};
+            row.origin = collider.box.origin;
+            row.voxel = collider.box.voxel;
+            row.resolutionX = collider.box.resolution[0];
+            row.resolutionY = collider.box.resolution[1];
+            row.resolutionZ = collider.box.resolution[2];
+            row.vertexBase = collider.vertexBase;
+            row.vertexCount = vertexCount;
+            row.triangleBase = collider.triangleBase;
+            row.triangleCount = triangleCount;
+            row.objectIndex = colliderEntity->perObjectBufferIndex;
+            row.previousRow = definitions[collider.definition].previousRow;
+            row.skinningInstanceSlot = skinnedField ? colliderEntity->skinningInstanceSlot : HAIR_INVALID_INDEX;
+            row.flags = HAIR_MESH_COLLIDER_FLAG_READY | (collider.request.solve ? 0u : HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY);
+            // Step S10c: the closing radius in mesh units (below 0: one voxel).
+            row.closeRadius = collider.request.closeMetres < 0.0f ? collider.box.voxel
+                : collider.request.closeMetres * collider.box.voxel / (std::max)(collider.voxelMetres, 1.0e-9f);
+            const auto skinnedBase = [&](std::uint32_t slot) { return slot * capacities.meshVertices + collider.vertexBase; };
+            if (build) {
+                // A skinned field alternates its two slots, so the frame before's field stays for the substeps' blend.
+                const std::uint32_t previousSlot = collider.slot;
+                const bool continuous = collider.builds != 0u && collider.builtFrame + 1u == frameNumber && collider.slots == 2u;
+                collider.slot = collider.slots == 2u && collider.builds != 0u ? 1u - collider.slot : 0u;
+                row.fieldBase = collider.cellBase + collider.slot * collider.slotCells;
+                row.skinnedBase = skinnedBase(collider.slot);
+                row.previousFieldBase = continuous ? collider.cellBase + previousSlot * collider.slotCells : row.fieldBase;
+                row.previousSkinnedBase = continuous ? skinnedBase(previousSlot) : row.skinnedBase;
+                // How far a proxy vertex moved in mesh space since that build (for the substeps' count).
+                if (continuous && !palette.empty()) {
+                    float travel = 0.0f;
+                    for (std::uint32_t v = 0u; v < vertexCount; ++v) {
+                        XMVECTOR now = XMVectorZero();
+                        XMVECTOR before = XMVectorZero();
+                        const XMVECTOR rest = XMVectorSet(mesh.positions[v].x, mesh.positions[v].y, mesh.positions[v].z, 1.0f);
+                        for (int k = 0; k < 4; ++k) {
+                            const std::uint32_t joint = mesh.joints.empty() ? 0u : mesh.joints[v][k];
+                            const float w = mesh.weights.empty() ? (k == 0 ? 1.0f : 0.0f) : mesh.weights[v][k];
+                            if (!(w > 0.0f) || joint >= palette.size() || joint >= collider.palette.size()) continue;
+                            now = XMVectorAdd(now, XMVectorScale(XMVector4Transform(rest, XMLoadFloat4x4(&palette[joint])), w));
+                            before = XMVectorAdd(before, XMVectorScale(XMVector4Transform(rest, XMLoadFloat4x4(&collider.palette[joint])), w));
+                        }
+                        travel = (std::max)(travel, XMVectorGetX(XMVector3Length(XMVectorSubtract(now, before))));
+                    }
+                    row.travel = travel;
+                }
+                if (collider.builds % 600u == 0u) {
+                    spdlog::info("Hair: mesh field {}'s build {} (frame {}, skinned {}, {} bones, travel {:.4f})", collider.row,
+                        collider.builds + 1u, frameNumber, skinnedField, palette.size(), row.travel);
+                }
+                collider.palette = std::move(palette);
+                collider.builtFrame = frameNumber;
+                collider.firstBuild = collider.builds == 0u; // step S10f: a new field wakes its users' guides asleep
+                ++collider.builds;
+                plan.meshFields.push_back({ collider.row, vertexCount, triangleCount, collider.slotCells, collider.box.resolution[0] * collider.box.resolution[1],
+                    HairMeshFirstJump((std::max)({ collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] })), row.closeRadius > 0.0f });
+            } else {
+                row.fieldBase = row.previousFieldBase = collider.cellBase + collider.slot * collider.slotCells;
+                row.skinnedBase = row.previousSkinnedBase = skinnedBase(collider.slot);
+            }
+            if (!collider.gpuValid || std::memcmp(&row, &collider.gpu, sizeof(row)) != 0) {
+                upload(buffers->meshColliders, collider.row * sizeof(HairMeshColliderGPU), &row, sizeof(row));
+                collider.gpu = row;
+                collider.gpuValid = true;
+            }
+        }
+    }
+
+    // What wakes an instance's guides asleep: its colliders changed, or a field of its list built the first time.
+    for (std::uint32_t index = 0u; index < instances.size(); ++index) {
+        Instance& instance = instances[index];
+        bool wake = instance.collidersChanged;
+        for (const std::uint32_t entry : instance.colliderList) {
+            const HairSceneColliderGPU& row = definitions[entry & HAIR_COLLIDER_LIST_ROW];
+            if (row.kind == HAIR_COLLIDER_KIND_FIELD && row.field < fields.size() && fields[row.field] && fields[row.field]->firstBuild) wake = true;
+        }
+        instance.collidersWake = wake;
+        if (planned[index]) instance.collidersChanged = false;
+        if (!instance.colliderListUploaded || instance.colliderList != instance.uploadedColliderList) {
+            std::array<std::uint32_t, HAIR_MAX_COLLIDERS_PER_INSTANCE> entries{};
+            std::ranges::copy(instance.colliderList, entries.begin());
+            upload(buffers->colliderLists, static_cast<std::size_t>(index) * HAIR_MAX_COLLIDERS_PER_INSTANCE * sizeof(std::uint32_t), entries.data(),
+                sizeof(entries));
+            instance.uploadedColliderList = instance.colliderList;
+            instance.colliderListUploaded = true;
+        }
+    }
+    if (definitions.size() != uploadedDefinitions.size() ||
+        (!definitions.empty() && std::memcmp(definitions.data(), uploadedDefinitions.data(), definitions.size() * sizeof(HairSceneColliderGPU)) != 0)) {
+        if (!definitions.empty()) UploadRows(upload, buffers->sceneColliders, 0u, definitions.data(), definitions.size(), sizeof(HairSceneColliderGPU));
+        uploadedDefinitions = definitions;
+    }
+    colliderRows = static_cast<std::uint32_t>(definitions.size());
+    plan.colliderRows = colliderRows;
+}
+
 // Render thread, from the root-binding pass's Update: after the frame's scene synchronization and animation upload.
 void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& upload)
 {
@@ -3463,7 +4340,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     const double simTimeBefore = state.simStatus.simulatedSeconds;
     if (!simulating) {
         // (A model tracked before the simulation stopped is not the frame before's when it starts again.)
-        for (auto& instance : state.instances) instance.publishedModelValid = instance.bodyPublishedModelValid = false;
+        for (auto& instance : state.instances) instance.publishedModelValid = false;
+        for (auto& entity : state.colliderEntities) entity.publishedModelValid = false; // step S11d
     }
     if (simulating) {
         state.simStatus.steps += simSteps;
@@ -3479,6 +4357,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     }
 
     HairFramePlan plan;
+    // Step S11d: the scene's colliders, the instances' lists of them and the mesh fields' builds, before the instances' rows.
+    state.PlanColliders(inputs, upload, plan, simulating);
     std::uint64_t planClusters = 0u;
     std::uint64_t planPoints = 0u;
     std::uint32_t gridCellsUsed = 0u;  // step S5: the frame's grid cells lent out so far
@@ -3486,6 +4366,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     const double gridSeconds = state.gridPendingSeconds; // simulated since the grid last acted
     std::uint32_t gridStarved = 0u;
     std::uint32_t contactRowsUsed = 0u, contactInstances = 0u, contactStarved = 0u; // step S10b
+    bool rigged = false; // step S12d: an instance with a rig (S7) is simulated: the team kernel does not cover ties
     std::vector<std::pair<std::uint32_t, std::uint32_t>> gridded; // instance, cells
     std::vector<std::pair<std::uint32_t, std::uint32_t>> airFielded; // stage 4 M2: instance, cells of the instances with a local air field
     std::uint32_t airCellsUsed = 0u;
@@ -3549,13 +4430,9 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         gpu.melaninVariation = std::clamp(material.melaninVariation, 0.0f, 1.0f);
         gpu.roughnessVariation = std::clamp(material.roughnessVariation, 0.0f, 1.0f);
         gpu.guidePointBase = instance.guideRowBase;
-        gpu.colliderBase = index * HAIR_MAX_COLLIDERS_PER_INSTANCE;
-        gpu.colliderCount = static_cast<std::uint32_t>(instance.colliders.size());
-        // The body its `body` colliders follow, while the renderer draws it (Hair.SimPrevious's second half is the bodies').
-        const auto body = instance.bodySceneID != 0u ? br::extensions::FindSceneEntityRenderState(instance.bodySceneID) : std::nullopt;
-        const bool hasBody = body && body->perObjectBufferIndex < objects.rowCount;
-        gpu.bodyObjectIndex = hasBody ? body->perObjectBufferIndex : HAIR_INVALID_INDEX;
-        gpu.bodyPreviousRow = hasBody ? state.capacities.instances + index : HAIR_INVALID_INDEX;
+        // Step S11d: its collider list (State::PlanColliders).
+        gpu.colliderListBase = index * HAIR_MAX_COLLIDERS_PER_INSTANCE;
+        gpu.colliderListCount = static_cast<std::uint32_t>(instance.colliderList.size());
         // Its two path rows (step S4d, rod_smooth_path), after the entities' and the bodies' rows.
         // Simulated only with guide rows to simulate in (PlanSimLevels saw to it).
         if (instance.simActive && instance.guideRowBase == HAIR_INVALID_INDEX) instance.simActive = false;
@@ -3573,6 +4450,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             gpu.simFlags = HAIR_SIM_FLAG_ENABLED | (reset ? HAIR_SIM_FLAG_RESET : 0u) | (keepShape ? HAIR_SIM_FLAG_KEEP_SHAPE : 0u) |
                 (state.sim.solver != HairSolver::Current ? HAIR_SIM_FLAG_ROD : 0u) | (asset.ownGuides ? HAIR_SIM_FLAG_OWN_GUIDES : 0u) |
                 (asset.rig ? HAIR_SIM_FLAG_RIG : 0u);
+            rigged = rigged || asset.rig;
             gpu.simLevel = instance.simLevel;
             // Which guides the simulate pass looks at: the levels up to the highest the level has asked for lately.
             const double highWindow = state.sim.demoteSeconds + 4.0 * state.sim.stepSeconds;
@@ -3629,12 +4507,76 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             }
             if (gpu.simScratchBase != instance.lastScratchBase) gpu.simFlags |= HAIR_SIM_FLAG_SCRATCH_MOVED;
             instance.lastScratchBase = gpu.simScratchBase;
-            // (Step S10f: and in the frame its colliders or body entity change, so guides asleep wake against them: a still
-            // collider put over sleeping hair moves nothing that would wake it.)
-            if (!(state.sim.sleepSpeed > 0.0f) || !instance.collidersUploaded) gpu.simFlags |= HAIR_SIM_FLAG_NO_SLEEP;
+            // (Step S10f: and in the frame its colliders or body entity change, or a field of its list is first built, so guides
+            // asleep wake against them: a still collider put over sleeping hair moves nothing that would wake it.)
+            if (!(state.sim.sleepSpeed > 0.0f) || instance.collidersWake) gpu.simFlags |= HAIR_SIM_FLAG_NO_SLEEP;
+            if (instance.collidersWake) gpu.simFlags |= HAIR_SIM_FLAG_COLLIDERS_PLACED; // step S11d
             ++state.simStatus.tierInstances[(std::min)(currentTier ? HAIR_SIM_TIER_FAR : instance.tier, 2u)];
         } else {
             instance.lastScratchBase = HAIR_INVALID_INDEX;
+        }
+        // Step S11e (hair.cover): its cover this frame. The covering collider is the first entry of its list on the cover's entity (a
+        // field first); until it is first listed, or while the instance is not simulated, the cover waits. A collider gone from the list
+        // after that (its entity removed) starts the release, which needs none. The blend's share is a smoothstep of the simulated time
+        // into the phase; a frame that resets the guides starts the equip again.
+        gpu.coverSlot = HAIR_INVALID_INDEX;
+        gpu.coverPinBase = HAIR_INVALID_INDEX;
+        gpu.coverFlags = 0u;
+        if (auto& cover = instance.cover; cover.phase != 0u) {
+            cover.slot = HAIR_INVALID_INDEX;
+            for (int pass = 0; pass < 2 && cover.slot == HAIR_INVALID_INDEX; ++pass) {
+                for (std::uint32_t k = 0u; k < instance.colliderList.size() && cover.slot == HAIR_INVALID_INDEX; ++k) {
+                    if (instance.colliderListEntities[k] == cover.request.entity && (pass == 1 || instance.colliderListFields[k] != 0u)) cover.slot = k;
+                }
+            }
+            if (instance.simActive && cover.slot == HAIR_INVALID_INDEX && cover.found && cover.phase != HAIR_COVER_RELEASE) {
+                spdlog::info("Hair: instance {}'s cover collider '{}' is gone: released", index, cover.request.entity);
+                cover.phase = HAIR_COVER_RELEASE;
+                cover.seconds = 0.0;
+                cover.start = false;
+            }
+            cover.found = cover.found || cover.slot != HAIR_INVALID_INDEX;
+            if (instance.simActive && cover.found && cover.pinBase != HAIR_INVALID_INDEX && currentTier == false && state.sim.solver == HairSolver::Rod) {
+                if ((gpu.simFlags & HAIR_SIM_FLAG_RESET) != 0u && cover.phase != HAIR_COVER_RELEASE) {
+                    cover.phase = HAIR_COVER_EQUIP; // (the rows went back to the rigid pose: captured again)
+                    cover.seconds = 0.0;
+                    cover.start = true;
+                }
+                const double blend = cover.phase == HAIR_COVER_RELEASE ? cover.request.releaseSeconds : cover.request.blendSeconds;
+                const auto smooth = [&](double seconds) {
+                    const double t = blend > 0.0 ? std::clamp(seconds / blend, 0.0, 1.0) : 1.0;
+                    return static_cast<float>(t * t * (3.0 - 2.0 * t));
+                };
+                const HairCoverRequest& r = cover.request;
+                gpu.coverSlot = cover.slot;
+                gpu.coverPinBase = cover.pinBase;
+                gpu.coverFrom = cover.phase == HAIR_COVER_HELD ? 1.0f : smooth(cover.seconds);
+                cover.seconds += static_cast<double>(simSteps) * state.sim.stepSeconds;
+                gpu.coverTo = cover.phase == HAIR_COVER_HELD ? 1.0f : smooth(cover.seconds);
+                gpu.coverFlags = cover.phase | (cover.start ? HAIR_COVER_START : 0u) | (r.cull ? HAIR_COVER_CULL : 0u);
+                gpu.coverReach = r.reach;
+                gpu.coverTop = r.top;
+                gpu.coverShell = (std::max)(r.shell, 0.0f);
+                gpu.coverCenter = r.center;
+                gpu.coverRim = r.rim;
+                gpu.coverRadii = r.radii;
+                gpu.coverMargin = r.margin;
+                gpu.coverAxis = r.axis;
+                cover.share = gpu.coverTo;
+                if ((gpu.simFlags & HAIR_SIM_FLAG_RESET) == 0u) cover.start = false; // (the reset frame captures nothing)
+                if (cover.phase != HAIR_COVER_HELD && cover.seconds >= blend && !cover.start) {
+                    if (cover.phase == HAIR_COVER_EQUIP) {
+                        cover.phase = HAIR_COVER_HELD;
+                        cover.seconds = 0.0;
+                    } else {
+                        // The release is over: the points are on their groomed pose and free from the next frame.
+                        cover.phase = 0u;
+                        state.coverRows.Free(cover.pinBase, cover.pinRows);
+                        cover.pinBase = HAIR_INVALID_INDEX;
+                        cover.pinRows = 0u;
+                    }
+                }
+            }
         }
         if (currentTier) currentTierInstances.push_back(index);
         // The collective grid (step S5): cells lent for the frame to the simulated instances in turn, a cube about the
@@ -3742,7 +4684,6 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         gpu.contactBase = HAIR_INVALID_INDEX;
         gpu.contactRadiusScale = 0.0f;
         gpu.contactMassScale = 0.0f;
-        gpu.contactPad = 0u;
         const bool contactsWanted = instance.simActive && state.sim.guideContacts && state.sim.solver == HairSolver::Rod && !currentTier &&
             (!state.sim.tiers || instance.tier == HAIR_SIM_TIER_NEAR) && asset.meanGuideFibre > 0.0f && asset.guideContactRadius.size() == gpu.guideCount;
         if (!contactsWanted && state.sim.guideContacts && instance.simActive && !instance.contactRefusalLogged) {
@@ -3803,183 +4744,6 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             instance.airPendingSeconds = 0.0;
             instance.airFrames = 0u;
             instance.airFieldReset = true;
-        }
-        // Step S8a: the mesh collider: its proxy placed and uploaded once, its box fitted at its entity's scale once, its field
-        // built the first time and again in each simulated frame its entity's pose changed (a skinned entity), and its row.
-        gpu.meshColliderRow = HAIR_INVALID_INDEX;
-        if (instance.meshCollider && instance.meshCollider->mesh) {
-            auto& collider = *instance.meshCollider;
-            const MeshFieldMesh& mesh = *collider.mesh;
-            const auto colliderEntity = br::extensions::FindSceneEntityRenderState(collider.sceneID);
-            ObjectMatrices colliderMatrices{};
-            const bool colliderDrawn = colliderEntity && colliderEntity->perObjectBufferIndex < objects.rowCount && objects.image &&
-                objects.rowStride >= sizeof(ObjectMatrices) &&
-                ReadImage(*objects.image, static_cast<std::size_t>(colliderEntity->perObjectBufferIndex) * objects.rowStride,
-                    &colliderMatrices, sizeof(colliderMatrices));
-            const auto vertexCount = static_cast<std::uint32_t>(mesh.positions.size());
-            const std::uint32_t triangleCount = mesh.TriangleCount();
-            if (colliderDrawn && collider.error.empty() && collider.vertexBase == HAIR_INVALID_INDEX) {
-                if (vertexCount > state.capacities.meshVertices - state.usedMeshVertices ||
-                    triangleCount > state.capacities.meshTriangles - state.usedMeshTriangles) {
-                    collider.error = "the mesh colliders' proxy rows are full (" + std::to_string(state.capacities.meshVertices) + " vertices, " +
-                        std::to_string(state.capacities.meshTriangles) + " triangles)";
-                } else {
-                    collider.vertexBase = state.usedMeshVertices;
-                    collider.triangleBase = state.usedMeshTriangles;
-                    state.usedMeshVertices += vertexCount;
-                    state.usedMeshTriangles += triangleCount;
-                    std::vector<HairMeshVertexGPU> vertexRows(vertexCount);
-                    for (std::uint32_t v = 0u; v < vertexCount; ++v) {
-                        vertexRows[v].position = mesh.positions[v];
-                        for (int k = 0; k < 4; ++k) {
-                            vertexRows[v].joints[k] = mesh.joints.empty() ? 0u : mesh.joints[v][k];
-                            vertexRows[v].weights[k] = mesh.weights.empty() ? (k == 0 ? 1.0f : 0.0f) : mesh.weights[v][k];
-                        }
-                    }
-                    std::vector<HairMeshTriangleGPU> triangleRows(triangleCount);
-                    for (std::uint32_t t = 0u; t < triangleCount; ++t) {
-                        triangleRows[t].a = mesh.indices[3u * t];
-                        triangleRows[t].b = mesh.indices[3u * t + 1u];
-                        triangleRows[t].c = mesh.indices[3u * t + 2u];
-                    }
-                    UploadRows(upload, state.buffers->meshVertices, collider.vertexBase, vertexRows.data(), vertexCount, sizeof(HairMeshVertexGPU));
-                    UploadRows(upload, state.buffers->meshTriangles, collider.triangleBase, triangleRows.data(), triangleCount,
-                        sizeof(HairMeshTriangleGPU));
-                }
-            }
-            if (colliderDrawn && collider.error.empty() && collider.vertexBase != HAIR_INVALID_INDEX && collider.cellBase == HAIR_INVALID_INDEX) {
-                // The box: the proxy's bounds, clipped to the groom's reach when the collider shares the groom's space (its
-                // entity is the instance's), grown by the margin, at the entity's scale now; coarsened to fit the scratch.
-                const float colliderScale = (std::max)(XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&colliderMatrices.model).r[0])), 1.0e-6f);
-                Float3 low = mesh.boundsMin;
-                Float3 high = mesh.boundsMax;
-                if (collider.sceneID == instance.stableSceneID && asset.gridRadius > 0.0f) {
-                    const Float3 middle = (groom.boundsMin + groom.boundsMax) * 0.5f;
-                    const Float3 reach{ asset.gridRadius, asset.gridRadius, asset.gridRadius };
-                    low = Max(low, middle - reach);
-                    high = Min(high, middle + reach);
-                }
-                std::uint32_t most = collider.request.maxResolution;
-                MeshFieldBox box;
-                for (;;) {
-                    box = FitMeshFieldBox(low, high, collider.request.voxelMetres / colliderScale, collider.request.marginMetres / colliderScale, most);
-                    if (box.CellCount() <= state.capacities.meshScratchCells || most <= 8u) break;
-                    most = most * 7u / 8u;
-                }
-                collider.slots = collider.skeleton ? 2u : 1u;
-                const auto base = box.CellCount() <= state.capacities.meshScratchCells ? state.meshCells.Allocate(box.CellCount() * collider.slots)
-                    : std::optional<std::uint32_t>();
-                if (!base) {
-                    collider.error = "no room for its field (" + std::to_string(box.CellCount() * collider.slots) + " cells; " +
-                        std::to_string(state.meshCells.LargestFree()) + " free in one piece)";
-                } else {
-                    collider.cellBase = *base;
-                    collider.slotCells = box.CellCount();
-                    collider.box = box;
-                    collider.voxelMetres = box.voxel * colliderScale;
-                    spdlog::info("Hair: instance {}'s mesh field: {} x {} x {} cells of {:.2f} mm", instance.info.id, box.resolution[0],
-                        box.resolution[1], box.resolution[2], collider.voxelMetres * 1000.0f);
-                }
-            }
-            if (!collider.error.empty()) {
-                if (!collider.gpuValid || collider.gpu.flags != 0u) {
-                    spdlog::error("Hair: instance {}: mesh collider: {}", instance.info.id, collider.error);
-                }
-                collider.gpuValid = true;
-                collider.gpu.flags = 0u;
-            } else if (colliderDrawn && collider.cellBase != HAIR_INVALID_INDEX) {
-                // The skin matrices (inverse bind * pose) it would be built with now; a skinned collider builds again when they
-                // changed, while its instance is simulated.
-                const bool skinned = collider.skeleton && colliderEntity->skinningInstanceSlot != HAIR_INVALID_INDEX;
-                std::vector<XMFLOAT4X4> palette;
-                if (skinned) {
-                    const auto pose = collider.skeleton->GetBoneMatrices();
-                    const auto inverseBind = collider.skeleton->GetInverseBindMatrices();
-                    const std::size_t bones = (std::min)(pose.size(), inverseBind.size());
-                    palette.resize(bones);
-                    for (std::size_t bone = 0u; bone < bones; ++bone) XMStoreFloat4x4(&palette[bone], XMMatrixMultiply(inverseBind[bone], pose[bone]));
-                }
-                const bool changed = palette.size() != collider.palette.size() ||
-                    (!palette.empty() && std::memcmp(palette.data(), collider.palette.data(), palette.size() * sizeof(XMFLOAT4X4)) != 0);
-                const bool build = collider.builds == 0u || (instance.simActive && (collider.request.alwaysBuild || (skinned && changed)));
-                HairMeshColliderGPU row{};
-                row.origin = collider.box.origin;
-                row.voxel = collider.box.voxel;
-                row.resolutionX = collider.box.resolution[0];
-                row.resolutionY = collider.box.resolution[1];
-                row.resolutionZ = collider.box.resolution[2];
-                row.vertexBase = collider.vertexBase;
-                row.vertexCount = vertexCount;
-                row.triangleBase = collider.triangleBase;
-                row.triangleCount = triangleCount;
-                row.objectIndex = colliderEntity->perObjectBufferIndex;
-                row.previousRow = collider.sceneID == instance.stableSceneID ? index
-                    : (collider.sceneID == instance.bodySceneID && gpu.bodyPreviousRow != HAIR_INVALID_INDEX ? gpu.bodyPreviousRow : HAIR_INVALID_INDEX);
-                row.skinningInstanceSlot = skinned ? colliderEntity->skinningInstanceSlot : HAIR_INVALID_INDEX;
-                row.flags = HAIR_MESH_COLLIDER_FLAG_READY | (collider.request.solve ? 0u : HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY);
-                // Step S10c: the closing radius in mesh units (below 0: one voxel).
-                row.closeRadius = collider.request.closeMetres < 0.0f ? collider.box.voxel
-                    : collider.request.closeMetres * collider.box.voxel / (std::max)(collider.voxelMetres, 1.0e-9f);
-                const auto skinnedBase = [&](std::uint32_t slot) { return slot * state.capacities.meshVertices + collider.vertexBase; };
-                if (build) {
-                    // A skinned collider alternates its two slots, so the frame before's field stays for the substeps' blend.
-                    const std::uint32_t previousSlot = collider.slot;
-                    const bool continuous = collider.builds != 0u && collider.builtFrame + 1u == frameNumber && collider.slots == 2u;
-                    collider.slot = collider.slots == 2u && collider.builds != 0u ? 1u - collider.slot : 0u;
-                    row.fieldBase = collider.cellBase + collider.slot * collider.slotCells;
-                    row.skinnedBase = skinnedBase(collider.slot);
-                    row.previousFieldBase = continuous ? collider.cellBase + previousSlot * collider.slotCells : row.fieldBase;
-                    row.previousSkinnedBase = continuous ? skinnedBase(previousSlot) : row.skinnedBase;
-                    // How far a proxy vertex moved in mesh space since that build (for the substeps' count).
-                    if (continuous && !palette.empty()) {
-                        float travel = 0.0f;
-                        for (std::uint32_t v = 0u; v < vertexCount; ++v) {
-                            XMVECTOR now = XMVectorZero();
-                            XMVECTOR before = XMVectorZero();
-                            const XMVECTOR rest = XMVectorSet(mesh.positions[v].x, mesh.positions[v].y, mesh.positions[v].z, 1.0f);
-                            for (int k = 0; k < 4; ++k) {
-                                const std::uint32_t joint = mesh.joints.empty() ? 0u : mesh.joints[v][k];
-                                const float w = mesh.weights.empty() ? (k == 0 ? 1.0f : 0.0f) : mesh.weights[v][k];
-                                if (!(w > 0.0f) || joint >= palette.size() || joint >= collider.palette.size()) continue;
-                                now = XMVectorAdd(now, XMVectorScale(XMVector4Transform(rest, XMLoadFloat4x4(&palette[joint])), w));
-                                before = XMVectorAdd(before, XMVectorScale(XMVector4Transform(rest, XMLoadFloat4x4(&collider.palette[joint])), w));
-                            }
-                            travel = (std::max)(travel, XMVectorGetX(XMVector3Length(XMVectorSubtract(now, before))));
-                        }
-                        row.travel = travel;
-                    }
-                    if (collider.builds % 600u == 0u) {
-                        spdlog::info("Hair: instance {}'s mesh field build {} (frame {}, skinned {}, {} bones, travel {:.4f})", instance.info.id,
-                            collider.builds + 1u, frameNumber, skinned, palette.size(), row.travel);
-                    }
-                    collider.palette = std::move(palette);
-                    collider.builtFrame = frameNumber;
-                    if (collider.builds == 0u) gpu.simFlags |= HAIR_SIM_FLAG_NO_SLEEP; // step S10f: a new field wakes guides asleep
-                    ++collider.builds;
-                    plan.meshFields.push_back({ index, vertexCount, triangleCount, collider.slotCells, collider.box.resolution[0] * collider.box.resolution[1],
-                        HairMeshFirstJump((std::max)({ collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] })), row.closeRadius > 0.0f });
-                } else {
-                    row.fieldBase = row.previousFieldBase = collider.cellBase + collider.slot * collider.slotCells;
-                    row.skinnedBase = row.previousSkinnedBase = skinnedBase(collider.slot);
-                }
-                if (!collider.gpuValid || std::memcmp(&row, &collider.gpu, sizeof(row)) != 0) {
-                    upload(state.buffers->meshColliders, index * sizeof(HairMeshColliderGPU), &row, sizeof(row));
-                    collider.gpu = row;
-                    collider.gpuValid = true;
-                }
-                gpu.meshColliderRow = index;
-            }
-        }
-        if (!instance.collidersUploaded) {
-            HairColliderGPU rows[HAIR_MAX_COLLIDERS_PER_INSTANCE] = {};
-            for (std::size_t collider = 0u; collider < instance.colliders.size(); ++collider) {
-                rows[collider].a = instance.colliders[collider].a;
-                rows[collider].b = instance.colliders[collider].b;
-                rows[collider].radius = instance.colliders[collider].radius;
-                rows[collider].frame = instance.colliders[collider].body ? HAIR_COLLIDER_FRAME_BODY : HAIR_COLLIDER_FRAME_ENTITY;
-            }
-            upload(state.buffers->colliders, gpu.colliderBase * sizeof(HairColliderGPU), rows, sizeof(rows));
-            instance.collidersUploaded = true;
         }
         if (!instance.gpuValid || std::memcmp(&gpu, &instance.gpu, sizeof(gpu)) != 0) {
             upload(state.buffers->instances, index * sizeof(HairInstanceGPU), &gpu, sizeof(gpu));
@@ -4120,6 +4884,14 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         plan.currentTierGroups = static_cast<std::uint32_t>(groups.size()) - plan.simulateGroups;
         plan.rod = state.sim.solver == HairSolver::Rod;
         plan.cosserat = state.sim.solver == HairSolver::Cosserat;
+        plan.restInline = plan.rod && state.sim.dispatch != HairSimDispatch::Ranks;
+        // Step S12d: the team kernel (hairSimulateTeam.hlsli) covers the default rod configuration; what it leaves out takes the
+        // inline kernel for the frame: traces, rigs, static friction or friction through the solve, segment contact, the physical
+        // drag (air rows, drag in the solve) and guide contacts.
+        plan.team = plan.restInline && state.sim.dispatch == HairSimDispatch::Team && state.traceMode == HAIR_SIM_TRACE_MODE_OFF && !rigged &&
+            !state.sim.rodStick && !state.sim.rodFrictionSolve && !state.sim.rodSegmentContact && state.sim.dragModel != HairDragModel::Physical &&
+            contactInstances == 0u;
+        plan.teamCooperative = state.sim.teamCooperative | ((std::min)(state.sim.teamCostly, 255u) << 8u) | (state.sim.teamSort ? 0x80000000u : 0u);
         for (std::uint32_t level = 0u; level < HAIR_MAX_GUIDE_LEVELS; ++level) {
             plan.levelGroupFirst[level] = static_cast<std::uint32_t>(groups.size());
             for (const auto& dispatch : plan.instances) {
@@ -4265,7 +5037,10 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     simFrame.testFlags = (state.sim.countTunnels ? HAIR_SIM_TEST_COUNT_TUNNELS : 0u) | (state.sim.rodSagFree ? 0u : HAIR_SIM_TEST_PLAIN_REST) |
         (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK) | (state.sim.rodFrictionSolve ? HAIR_SIM_TEST_FRICTION_SOLVE : 0u) |
         (state.sim.rodGuarded ? HAIR_SIM_TEST_GUARDED : 0u) | // step S10a
-        (state.sim.rodFieldFaces ? HAIR_SIM_TEST_FIELD_FACES : 0u); // step S10e
+        (state.sim.rodFieldFaces ? HAIR_SIM_TEST_FIELD_FACES : 0u) | // step S10e
+        (state.sim.rodGoalOutside ? HAIR_SIM_TEST_GOAL_OUTSIDE : 0u) | (state.sim.rodFrameVelocity ? HAIR_SIM_TEST_FRAME_VELOCITY : 0u) | // step S12a
+        (state.sim.rodSegmentContact ? HAIR_SIM_TEST_SEGMENT_CONTACT : 0u) | (state.sim.rodSegmentContactPost ? HAIR_SIM_TEST_SEGMENT_CONTACT_POST : 0u) | // step S12c
+        (state.sim.broadCheck ? HAIR_SIM_TEST_BROAD_CHECK : 0u); // step S11b
     upload(state.buffers->simFrame, 0u, &simFrame, sizeof(simFrame));
     if (state.traceHeaderPending) {
         // A trace starts from an empty buffer: its header, read by the simulate pass from this frame on.
@@ -4278,15 +5053,19 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         for (std::size_t index = 0u; index < state.instances.size(); ++index) {
             metrics[index * HAIR_SIM_METRIC_COUNT + HAIR_SIM_METRIC_COLLIDER_DISTANCE] = 0xFFFFFFFFu;
             metrics[index * HAIR_SIM_METRIC_COUNT + HAIR_SIM_METRIC_STRAND_COLLIDER_DISTANCE] = 0xFFFFFFFFu;
+            metrics[index * HAIR_SIM_METRIC_COUNT + HAIR_SIM_METRIC_BROAD_CLOSEST] = 0xFFFFFFFFu; // step S11b
         }
         upload(state.buffers->simMetrics, 0u, metrics.data(), metrics.size() * sizeof(std::uint32_t));
         std::vector<XMFLOAT4X4> previous(state.instances.size());
         for (std::size_t index = 0u; index < state.instances.size(); ++index) previous[index] = state.instances[index].simPreviousModel;
         upload(state.buffers->simPrevious, 0u, previous.data(), previous.size() * sizeof(XMFLOAT4X4));
-        // The bodies' rows, from HairCapacities::instances on (HairInstanceGPU::bodyPreviousRow).
-        for (std::size_t index = 0u; index < state.instances.size(); ++index) previous[index] = state.instances[index].bodySimPreviousModel;
-        upload(state.buffers->simPrevious, static_cast<std::size_t>(state.capacities.instances) * sizeof(XMFLOAT4X4), previous.data(),
-            previous.size() * sizeof(XMFLOAT4X4));
+        // Step S11d: the entities colliders follow, from HairCapacities::instances on (HairSceneColliderGPU::previousRow).
+        if (!state.colliderEntities.empty()) {
+            previous.resize(state.colliderEntities.size());
+            for (std::size_t row = 0u; row < state.colliderEntities.size(); ++row) previous[row] = state.colliderEntities[row].simPreviousModel;
+            upload(state.buffers->simPrevious, static_cast<std::size_t>(state.capacities.instances) * sizeof(XMFLOAT4X4), previous.data(),
+                previous.size() * sizeof(XMFLOAT4X4));
+        }
     }
 
     HairFrameGPU frame{};
@@ -4392,7 +5171,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     if (checking) state.RequestSelfCheck(m_state, frameNumber, std::move(expected));
     if (!state.dumpRequests.empty()) state.RequestDumps(m_state, frameNumber);
     // Also while no instance is simulated: the metrics then say so.
-    if (simulating && (state.continuousCounters || (state.simReadbackWanted && !state.simReadbackInFlight))) {
+    // (Step S11b: every frame while the broad phase is checked.)
+    if (simulating && (state.continuousCounters || state.sim.broadCheck || (state.simReadbackWanted && !state.simReadbackInFlight))) {
         state.RequestSimMetricsReadback(m_state, frameNumber);
     }
 }

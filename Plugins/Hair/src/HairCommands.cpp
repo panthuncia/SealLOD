@@ -634,6 +634,24 @@ Json DescribeSim(const HairSimStatus& status)
             { "guard_capped", instance.guardCapped },
             { "wave_parts", instance.wavePartsMax }, // step S10g
             { "guard_futile", instance.guardFutile },
+            { "guard_squeezed", instance.guardSqueezed }, // step S11a
+            { "active_guides", instance.activeGuides }, // step S11c
+            { "frame_velocity_guides", instance.frameVelocityGuides }, // step S12a
+            { "segment_inside", instance.segmentInside }, { "segment_depth", instance.segmentDepth }, // step S12c
+            { "segment_contacts", instance.segmentContacts },
+            { "covered_guides", instance.coveredGuides },
+            { "cover_guides", instance.coverGuides }, { "cover_points", instance.coverPoints }, { "cover_culled", instance.coverCulled }, // step S11e
+            { "cover_clamped", instance.coverClamped }, { "cover_poking", instance.coverPoking },
+            // Step S11b: the collider broad phase.
+            { "broad_guides", instance.broadGuides },
+            { "broad_colliders_mean", instance.broadGuides != 0u ? static_cast<double>(instance.broadColliders) / instance.broadGuides : 0.0 },
+            { "substep_histogram", std::vector<std::uint32_t>(instance.substepBins, instance.substepBins + HAIR_SIM_METRIC_SUBSTEP_BIN_COUNT) },
+            // Step S12b: the slowest guide's serial work and its sum (parts, solves, passes, bound sweeps, frames steps, energy sweeps,
+            // sweeps, point sweeps: HAIR_SIM_METRIC_WORK_*).
+            { "work_max", std::vector<std::uint32_t>(instance.workMax, instance.workMax + HAIR_SIM_METRIC_WORK_FIELDS) },
+            { "work_sum", std::vector<std::uint32_t>(instance.workSum, instance.workSum + HAIR_SIM_METRIC_WORK_FIELDS) },
+            { "broad_misses", instance.broadMisses },
+            { "broad_closest", instance.hasBroadClosest ? nlohmann::json(instance.broadClosest) : nlohmann::json(nullptr) },
             // Step S10b: guide contacts.
             { "contacts", instance.contacts },
             { "contacts_loaded", instance.contactsLoaded },
@@ -724,6 +742,11 @@ Json DescribeSim(const HairSimStatus& status)
         { "rod_friction_solve", settings.rodFrictionSolve },
         { "rod_guarded", settings.rodGuarded },
         { "rod_field_faces", settings.rodFieldFaces }, // step S10e
+        { "rod_goal_outside", settings.rodGoalOutside }, { "rod_frame_velocity", settings.rodFrameVelocity }, // step S12a
+        { "rod_segment_contact", settings.rodSegmentContact }, { "rod_segment_contact_post", settings.rodSegmentContactPost }, // step S12c
+        { "broad_check", settings.broadCheck }, // step S11b
+        { "dispatch", settings.dispatch == HairSimDispatch::Ranks ? "ranks" : settings.dispatch == HairSimDispatch::Team ? "team" : "inline" }, // S11c, S12d
+        { "team_cooperative", settings.teamCooperative }, { "team_sort", settings.teamSort }, { "team_costly", settings.teamCostly }, // step S12d
         { "guide_contacts", settings.guideContacts }, // step S10b
         { "contact_radius", settings.contactRadius },
         { "contact_cell", settings.contactCell },
@@ -769,6 +792,11 @@ Json DescribeSim(const HairSimStatus& status)
         { "capped_frames", status.cappedFrames },
         { "publication_repeats", status.publicationRepeats },
         { "publication_skips", status.publicationSkips },
+        { "field_previous_mismatches", status.fieldPreviousMismatches }, // step S11a
+        { "field_previous_shift_max", status.fieldPreviousShiftMax },
+        { "broad_misses_total", status.broadMisses }, // step S11b (broad_check)
+        { "broad_miss_frames", status.broadMissFrames },
+        { "broad_closest_min", status.broadClosest },
         { "last_frame_steps", status.lastFrameSteps },
         { "guide_points", status.guidePoints },
         { "metrics", std::move(metrics) },
@@ -1118,6 +1146,38 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         if (!released) throw std::runtime_error(error);
         return Json{ { "released", *released } };
     });
+    // Step S11e: hair.cover {instance, entity, center, radii | radius, axis, rim, top, margin, shell, reach, blend_seconds, release_seconds,
+    // cull}: covers an instance with the collider of its list on `entity` (a helmet's or a hat's mesh field; docs/hair.md, "Covering hair
+    // (helmets, hats)"); {instance, release: true} starts the release; {instance} alone returns the status.
+    commands.Register("hair.cover", [runtime](const br::diagnostics::ControlRequest& request) {
+        const Json& args = request.args;
+        const auto instance = args.find("instance");
+        if (instance == args.end() || !instance->is_number_unsigned()) throw std::runtime_error("hair.cover needs instance");
+        const std::uint32_t index = instance->get<std::uint32_t>();
+        const bool release = args.value("release", false);
+        if (release || args.contains("entity")) {
+            HairCoverRequest cover;
+            cover.entity = args.value("entity", std::string());
+            cover.center = ReadFloat3(args, "center", cover.center);
+            const float radius = args.value("radius", 0.0f);
+            cover.radii = ReadFloat3(args, "radii", Float3{ radius, radius, radius });
+            cover.axis = ReadFloat3(args, "axis", cover.axis);
+            cover.rim = args.value("rim", cover.rim);
+            cover.top = args.value("top", cover.top);
+            cover.margin = args.value("margin", cover.margin);
+            cover.shell = args.value("shell", cover.shell);
+            cover.reach = args.value("reach", cover.reach);
+            cover.blendSeconds = args.value("blend_seconds", cover.blendSeconds);
+            cover.releaseSeconds = args.value("release_seconds", cover.releaseSeconds);
+            cover.cull = args.value("cull", cover.cull);
+            std::string error;
+            if (!runtime->SetCover(index, cover, release, error)) throw std::runtime_error(error);
+        }
+        const auto status = runtime->CoverStatus(index);
+        if (!status) throw std::runtime_error("no hair instance " + std::to_string(index));
+        return Json{ { "instance", index }, { "phase", status->phase }, { "entity", status->entity }, { "seconds", status->seconds },
+            { "share", status->share }, { "slot", status->slot }, { "pin_rows", status->pinRows } };
+    });
     commands.Register("hair.attach", [runtime](const br::diagnostics::ControlRequest& request) {
         const Json& args = request.args;
         const auto asset = args.find("asset");
@@ -1419,7 +1479,19 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.rodFrictionSolve = args.value("rod_friction_solve", sim.rodFrictionSolve);
         sim.rodGuarded = args.value("rod_guarded", sim.rodGuarded); // step S10a
         sim.rodFieldFaces = args.value("rod_field_faces", sim.rodFieldFaces); // step S10e
+        sim.rodGoalOutside = args.value("rod_goal_outside", sim.rodGoalOutside); // step S12a
+        sim.rodSegmentContact = args.value("rod_segment_contact", sim.rodSegmentContact); // step S12c
+        sim.rodSegmentContactPost = args.value("rod_segment_contact_post", sim.rodSegmentContactPost);
+        sim.rodFrameVelocity = args.value("rod_frame_velocity", sim.rodFrameVelocity);
+        sim.broadCheck = args.value("broad_check", sim.broadCheck); // step S11b
+        if (args.contains("dispatch")) { // step S11c
+            const std::string dispatch = args.value("dispatch", std::string("team"));
+            sim.dispatch = dispatch == "ranks" ? HairSimDispatch::Ranks : dispatch == "team" ? HairSimDispatch::Team : HairSimDispatch::Inline;
+        }
         sim.guideContacts = args.value("guide_contacts", sim.guideContacts); // step S10b
+        sim.teamCooperative = (std::min)(args.value("team_cooperative", sim.teamCooperative), 64u); // step S12d
+        sim.teamSort = args.value("team_sort", sim.teamSort);
+        sim.teamCostly = (std::min)(args.value("team_costly", sim.teamCostly), 100u);
         sim.contactRadius = std::clamp(args.value("contact_radius", sim.contactRadius), 0.0f, 10.0f);
         sim.contactCell = std::clamp(args.value("contact_cell", sim.contactCell), 0.002f, 0.1f);
         sim.grid = args.value("grid", sim.grid);
@@ -1488,7 +1560,9 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         return Json{ { "instance", instance->get<std::uint32_t>() }, { "level", level } };
     });
     // Replaces an instance's colliders: spheres {center, radius} and capsules {a, b, radius}, in the entity's mesh space, or with
-    // {body: true} in the mesh space of body_entity, which they then follow (docs/hair.md, "Colliders").
+    // {body: true} in the mesh space of body_entity, which they then follow; step S11d: or with {entity, bone} in that entity's (and
+    // its joint's) mesh space (docs/hair.md, "Colliders"). The reply has its list this frame (its colliders, mesh fields and the
+    // scene's near it).
     commands.Register("hair.colliders", [runtime](const br::diagnostics::ControlRequest& request) {
         const Json& args = request.args;
         const auto instance = args.find("instance");
@@ -1502,6 +1576,8 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
                 collider.b = ReadFloat3(spec, "b", collider.a);
                 collider.radius = spec.value("radius", 0.0f);
                 collider.body = spec.value("body", false);
+                collider.entity = spec.value("entity", std::string()); // step S11d
+                collider.bone = spec.value("bone", collider.bone);
                 if (!(collider.radius > 0.0f)) throw std::runtime_error("a collider needs a radius above 0");
                 colliders.push_back(collider);
             }
@@ -1510,7 +1586,10 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         const std::string bodyEntity = args.value("body_entity", std::string());
         std::string error;
         if (!runtime->SetColliders(instance->get<std::uint32_t>(), colliders, bodyEntity, error)) throw std::runtime_error(error);
-        return Json{ { "instance", instance->get<std::uint32_t>() }, { "colliders", colliders.size() }, { "body_entity", bodyEntity } };
+        const auto status = runtime->CollidersStatus();
+        const std::uint32_t index = instance->get<std::uint32_t>();
+        return Json{ { "instance", index }, { "colliders", colliders.size() }, { "body_entity", bodyEntity },
+            { "list", index < status.listLengths.size() ? status.listLengths[index] : 0u } };
     });
     // Step S8a: hair.mesh_proxy {source, triangles}: meshes imported from now on from a file whose path contains `source` keep a
     // collision proxy of at most `triangles` triangles (default 4096; 0 stops asking) (Extensions/MeshCollisionProxy.h).
@@ -1530,6 +1609,14 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         const auto instance = args.find("instance");
         if (instance == args.end() || !instance->is_number_unsigned()) throw std::runtime_error("hair.mesh_collider needs instance");
         const std::uint32_t index = instance->get<std::uint32_t>();
+        // Step S11d: {instance, status: entity} asks for the status of the instance's field on that entity, changing nothing.
+        if (const auto status = args.find("status"); status != args.end() && status->is_string()) {
+            const auto found = runtime->MeshColliderStatus(index, status->get<std::string>());
+            if (!found) return Json{ { "instance", index }, { "state", "none" } };
+            return Json{ { "instance", index }, { "entity", found->entity }, { "state", found->state }, { "error", found->error },
+                { "builds", found->builds }, { "cells", found->cells }, { "users", found->users }, { "row", found->row },
+                { "voxel", found->voxelMetres }, { "resolution", found->resolution } };
+        }
         if (args.contains("entity")) {
             HairMeshColliderRequest collider;
             collider.entity = args.value("entity", std::string());
@@ -1539,15 +1626,55 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
             collider.closeMetres = args.value("close", collider.closeMetres);
             collider.solve = args.value("solve", collider.solve);
             collider.alwaysBuild = args.value("always_build", collider.alwaysBuild); // for measuring the build's cost
+            collider.add = args.value("add", collider.add); // step S11d: keep its other mesh colliders
             std::string error;
             if (!runtime->SetMeshCollider(index, collider, error)) throw std::runtime_error(error);
         }
-        const auto status = runtime->MeshColliderStatus(index);
+        const auto status = runtime->MeshColliderStatus(index, args.value("entity", std::string()));
+        // (With `entity` the reply is that field's; an empty entity removed them all.)
         if (!status) return Json{ { "instance", index }, { "state", "none" } };
         return Json{ { "instance", index }, { "entity", status->entity }, { "state", status->state }, { "error", status->error },
             { "proxy_triangles", status->proxyTriangles }, { "proxy_vertices", status->proxyVertices },
             { "source_triangles", status->sourceTriangles }, { "boundary_edges", status->boundaryEdges }, { "skinned", status->skinned },
-            { "voxel", status->voxelMetres }, { "resolution", status->resolution }, { "builds", status->builds }, { "cells", status->cells } };
+            { "voxel", status->voxelMetres }, { "resolution", status->resolution }, { "builds", status->builds }, { "cells", status->cells },
+            { "users", status->users }, { "row", status->row } };
+    });
+    // Step S11d: hair.scene_colliders {colliders: [{entity, bone, center | a, b, radius} | {entity, field: {voxel, max_resolution,
+    // margin, close, solve}}]}: replaces the scene's colliders (those of no instance; docs/hair.md, "Colliders"). Every instance whose
+    // reach one comes within takes it into its list each frame. Without `colliders`, the status: rows, entities, fields, list
+    // lengths.
+    commands.Register("hair.scene_colliders", [runtime](const br::diagnostics::ControlRequest& request) {
+        const Json& args = request.args;
+        if (const auto list = args.find("colliders"); list != args.end()) {
+            if (!list->is_array()) throw std::runtime_error("colliders must be an array");
+            std::vector<HairSceneColliderRequest> colliders;
+            for (const Json& spec : *list) {
+                HairSceneColliderRequest collider;
+                collider.entity = spec.value("entity", std::string());
+                if (collider.entity.empty()) throw std::runtime_error("a scene collider needs an entity");
+                collider.bone = spec.value("bone", collider.bone);
+                if (const auto field = spec.find("field"); field != spec.end() && (field->is_object() || (field->is_boolean() && field->get<bool>()))) {
+                    collider.field = true;
+                    const Json settings = field->is_object() ? *field : Json::object();
+                    collider.fieldRequest.voxelMetres = settings.value("voxel", collider.fieldRequest.voxelMetres);
+                    collider.fieldRequest.maxResolution = settings.value("max_resolution", collider.fieldRequest.maxResolution);
+                    collider.fieldRequest.marginMetres = settings.value("margin", collider.fieldRequest.marginMetres);
+                    collider.fieldRequest.closeMetres = settings.value("close", collider.fieldRequest.closeMetres);
+                    collider.fieldRequest.solve = settings.value("solve", collider.fieldRequest.solve);
+                } else {
+                    collider.a = ReadFloat3(spec, "a", ReadFloat3(spec, "center", collider.a));
+                    collider.b = ReadFloat3(spec, "b", collider.a);
+                    collider.radius = spec.value("radius", 0.0f);
+                    if (!(collider.radius > 0.0f)) throw std::runtime_error("a collider needs a radius above 0");
+                }
+                colliders.push_back(std::move(collider));
+            }
+            std::string error;
+            if (!runtime->SetSceneColliders(colliders, error)) throw std::runtime_error(error);
+        }
+        const auto status = runtime->CollidersStatus();
+        return Json{ { "scene_colliders", status.sceneColliders }, { "rows", status.rows }, { "entities", status.entities },
+            { "fields", status.fields }, { "dropped", status.dropped }, { "lists", status.listLengths }, { "list_fields", status.listFields } };
     });
     commands.Register("hair.capture", [runtime](const br::diagnostics::ControlRequest& request) {
         const std::string path = request.args.value("path", std::string());

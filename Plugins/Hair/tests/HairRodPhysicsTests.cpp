@@ -926,7 +926,7 @@ namespace {
             guide.rootError = std::max(guide.rootError, Length(HairQuatRotate(strand.root, strand.rest[1]) + strand.offset - x1));
             // The colliders, in the world as the trace started, into the head's space (they follow the root, which stays).
             const HairQuat back = HairQuatConjugate(strand.root);
-            for (std::uint32_t c = 0; c < std::min(colliders, HAIR_MAX_COLLIDERS_PER_INSTANCE); ++c) {
+            for (std::uint32_t c = 0; c < std::min(colliders, HAIR_SIM_TRACE_COLLIDERS); ++c) {
                 const float* a = trace.Meta(HAIR_SIM_TRACE_META_COLLIDERS + 2u * c);
                 const float* b = trace.Meta(HAIR_SIM_TRACE_META_COLLIDERS + 2u * c + 1u);
                 Capsule capsule;
@@ -1029,6 +1029,8 @@ namespace {
         // and the GPU's old chord path for the rigid pose within a frame (the shake and turn drivers only: the rest of the
         // replay keeps the root where it is).
         settings.stretchBound = EnvFlag("HAIR_ROD_REPLAY_BOUND", settings.stretchBound);
+        // Step S12a: HAIR_ROD_REPLAY_GOAL_OUTSIDE=1: the shape pull's goal out of the colliders (hair.sim rod_goal_outside, off by default).
+        settings.pullGoalOutside = EnvFlag("HAIR_ROD_REPLAY_GOAL_OUTSIDE", settings.pullGoalOutside);
         // Step S4e: friction through the solve (and its parts: 1 the solve, 2 the stretch passes) and the pull in the solve.
         settings.frictionSolve = EnvFlag("HAIR_ROD_REPLAY_FRICTION", settings.frictionSolve);
         if (const char* k = Env("HAIR_ROD_REPLAY_FRICTION_PARTS")) settings.frictionParts = std::atoi(k);

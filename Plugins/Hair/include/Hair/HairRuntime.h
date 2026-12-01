@@ -78,11 +78,20 @@ struct HairCapacities {
     // Step S8a's mesh colliders (hair.mesh_collider): their proxies' vertices (HairMeshVertexGPU, 48 B, and two skinned slots
     // of a float4, 32 B) and triangles (HairMeshTriangleGPU, 16 B), every collider's; their fields' cells (uint2, 8 B: two
     // slots for a skinned collider); and the field pass's scratch for the one field it builds at a time (two uint, 8 B a
-    // cell: a collider's box is coarsened to fit it). A collider that does not fit is refused.
+    // cell: a collider's box is coarsened to fit it). A collider that does not fit is refused. Step S11d: fields are shared
+    // per entity, `meshFields` of them (HairMeshColliderGPU, 96 B), and their cells raised from 2,097,152 (16 MB, about one
+    // skinned 4 mm bust) to 8,388,608 (64 MB: about five skinned 4 mm busts, or sixteen at 6 mm).
     std::uint32_t meshVertices = 65536u;
     std::uint32_t meshTriangles = 131072u;
-    std::uint32_t meshFieldCells = 2097152u;
+    std::uint32_t meshFieldCells = 8388608u;
     std::uint32_t meshScratchCells = 1048576u;
+    std::uint32_t meshFields = 64u;
+    // Step S11d: the scene's colliders (HairSceneColliderGPU, 64 B, and HairColliderStateGPU, 192 B, the collider pass's), every
+    // instance's own and the scene's together; and the entities they follow (a Hair.SimPrevious row each, 64 B). A collider
+    // past them is left out and counted (HairSimStatus::collidersDropped).
+    std::uint32_t sceneColliders = 4096u;
+    std::uint32_t colliderEntities = 1024u;
+    std::uint32_t coverGuides = 65536u; // step S11e: Hair.CoverPins rows (8 B a guide of a covered instance)
 };
 
 // Step S8a: one mesh collider's field the mesh field pass builds this frame (HairFramePlan::meshFields).
@@ -114,6 +123,15 @@ enum class HairDragModel : std::uint32_t {
 enum class HairWindSource : std::uint32_t {
     Hair = HAIR_WIND_SOURCE_HAIR,             // hair.sim wind and its gust, always
     Procedural = HAIR_WIND_SOURCE_PROCEDURAL, // the ProceduralWind plugin's field where it is in the graph and blowing; else as Hair
+};
+
+// Step S11c: how the rod's simulate pass takes its guides (hair.sim dispatch). Both are one dispatch by rank.
+enum class HairSimDispatch : std::uint32_t {
+    Inline, // each thread first takes the rest test (HairRestGuide, hairSimulateShared.hlsli): a guide asleep that stays asleep
+            // is finished there, without the solver's frame
+    Ranks,  // every guide through the solver's frame (before step S11c; for comparisons)
+    Team,   // step S12d: as Inline, with the group's threads working on its guides' points together (HairSimulateRodTeamCS); the
+            // frames it does not cover take Inline's kernel (HairRuntime.cpp, the frame plan)
 };
 
 struct HairSimSettings {
@@ -291,6 +309,28 @@ struct HairSimSettings {
     // Step S10e (HAIR_SIM_TEST_FIELD_FACES): a mesh field valley's second face as a second contact normal in the rod's solve.
     // On by default (it acts only on mesh colliders). BR_HAIR_ROD_FIELD_FACES sets it at start.
     bool rodFieldFaces = true;
+    // Step S12a (HAIR_SIM_TEST_GOAL_OUTSIDE, HAIR_SIM_TEST_FRAME_VELOCITY): the shape pull's goal out of the colliders, and a guide in a
+    // substep-scale cycle (still between frames) ending its frame with its velocity over the frame. The goal is an option (off: mixed
+    // on the GPU, it moved which guides cycle; docs/hair.md "S12a results"); the frame velocity is on. BR_HAIR_ROD_GOAL_OUTSIDE,
+    // BR_HAIR_ROD_FRAME_VELOCITY.
+    bool rodGoalOutside = false;
+    bool rodFrameVelocity = true;
+    // Step S12c (HAIR_SIM_TEST_SEGMENT_CONTACT): segment contact against capsules (thin colliders between two points). Off by default;
+    // BR_HAIR_ROD_SEGMENT_CONTACT.
+    bool rodSegmentContact = false;
+    bool rodSegmentContactPost = false; // and again after the last stretch pass (HAIR_SIM_TEST_SEGMENT_CONTACT_POST; measurement)
+    // Step S11b (HAIR_SIM_TEST_BROAD_CHECK): test every guide's collider broad phase: the colliders it left out are also tested
+    // where contacts are, and the contacts they would have made are counted (HairSimMetrics::broadMisses, which must stay 0;
+    // with it on the metrics are read back every frame and a miss is logged as an error). Measurement only, off.
+    // BR_HAIR_BROAD_CHECK sets it at start.
+    bool broadCheck = false;
+    // Step S11c (docs/hair.md, "Simulation"): how the rod's simulate pass is dispatched. BR_HAIR_DISPATCH sets it at start.
+    HairSimDispatch dispatch = HairSimDispatch::Team; // step S12d (S11c: Inline)
+    // Step S12d (dispatch "team"): a part of the frame with at most this many of a thread group's 64 guides takes the stretch passes, the
+    // frames' update and the banded solve with the group's threads on its points; one with more on each guide's thread.
+    std::uint32_t teamCooperative = 16u;
+    std::uint32_t teamCostly = 0u; // step S12d: % of a part's points near colliders from which it is cooperative whatever its guides (0: never)
+    bool teamSort = false; // step S12d: the team kernel takes its collision work sorted by expected cost (hairSimulateTeam.hlsli); measured neutral
     // Step S10b (docs/hair.md, "Guide contacts"): sparse frictional contacts between the guides of a near-tier instance (rod
     // solver): segments of different guides closer than the sum of their lock radii (GuideContactRadii, times contactRadius)
     // push each other apart (unilateral, equal and opposite, friction with a static anchor), found through a hash of cells of
@@ -344,12 +384,15 @@ struct HairSimSettings {
 // A sphere or a capsule (a != b) in the rest space of an instance's entity: its mesh space, the groom's. It follows
 // the instance's attach bone when it has one, and the entity's transform; a `body` collider is in the mesh space of the
 // instance's body entity (HairRuntime::SetColliders) and follows that entity instead: shoulders that stay where they
-// are while the head turns on them.
+// are while the head turns on them. Step S11d: one with an `entity` is in that entity's mesh space and follows it (any number
+// of bodies), and with a `bone` (index) that joint of its pose.
 struct HairCollider {
     Float3 a{};
     Float3 b{};
     float radius = 0.0f;
     bool body = false;
+    std::string entity;
+    std::uint32_t bone = 0xFFFFFFFFu;
 };
 
 // One instance's simulation metrics for one frame, read back after it (HAIR_SIM_METRIC_* in HairRuntimeGPUTypes.h).
@@ -527,6 +570,30 @@ struct HairSimMetrics {
     std::uint32_t guardCapped = 0u;
     std::uint32_t wavePartsMax = 0u; // step S10g: HAIR_SIM_METRIC_WAVE_PARTS
     std::uint32_t guardFutile = 0u;  // step S10g: HAIR_SIM_METRIC_GUARD_FUTILE
+    std::uint32_t guardSqueezed = 0u; // step S11a: HAIR_SIM_METRIC_GUARD_SQUEEZED
+    std::uint32_t coveredGuides = 0u; // step S11a: HAIR_SIM_METRIC_COVERED_GUIDES
+    std::uint32_t activeGuides = 0u;  // step S11c: HAIR_SIM_METRIC_ACTIVE_GUIDES
+    std::uint32_t frameVelocityGuides = 0u; // step S12a: HAIR_SIM_METRIC_FRAME_VELOCITY_GUIDES
+    std::uint32_t segmentInside = 0u;   // step S12c: HAIR_SIM_METRIC_SEGMENT_INSIDE (count_tunnels)
+    float segmentDepth = 0.0f;          // step S12c: HAIR_SIM_METRIC_SEGMENT_DEPTH, metres
+    std::uint32_t segmentContacts = 0u; // step S12c: HAIR_SIM_METRIC_SEGMENT_CONTACTS
+    std::uint32_t workMax[HAIR_SIM_METRIC_WORK_FIELDS] = {}; // step S12b: HAIR_SIM_METRIC_WORK_MAX (the slowest guide's serial work)
+    std::uint32_t workSum[HAIR_SIM_METRIC_WORK_FIELDS] = {}; // step S12b: HAIR_SIM_METRIC_WORK_SUM
+    // Step S11e (hair.cover): HAIR_SIM_METRIC_COVER_GUIDES, _POINTS, _CULLED, _CLAMPED, _POKING.
+    std::uint32_t coverGuides = 0u;
+    std::uint32_t coverPoints = 0u;
+    std::uint32_t coverCulled = 0u;
+    std::uint32_t coverClamped = 0u;
+    std::uint32_t coverPoking = 0u;
+    // Step S11b: of the guides that took substeps (broadGuides), the colliders their broad phase kept (summed), the substeps the
+    // frame asked of each by HAIR_SIM_METRIC_SUBSTEP_BIN, and with broadCheck the misses and the closest gap of a collider left out
+    // (hasBroadClosest: one was tested).
+    std::uint32_t broadGuides = 0u;
+    std::uint32_t broadColliders = 0u;
+    std::uint32_t substepBins[HAIR_SIM_METRIC_SUBSTEP_BIN_COUNT] = {};
+    std::uint32_t broadMisses = 0u;
+    bool hasBroadClosest = false;
+    float broadClosest = 0.0f;
     // Step S10b, guide contacts: HAIR_SIM_METRIC_CONTACT*; contactLiftShare is the contacts' vertical force over the simulated
     // guides' weight (the share of the weight they pass from guide to guide).
     std::uint32_t contacts = 0u;
@@ -553,6 +620,16 @@ struct HairSimStatus {
     // was moving (HairSimSettings::followPublication).
     std::uint64_t publicationRepeats = 0u;
     std::uint64_t publicationSkips = 0u;
+    // Step S11a: frames in which a mesh field on another entity (neither the instance's nor its body) had a publication's previous
+    // model other than the one the frame before bound (what the field took as its previous pose before S11a), and the furthest
+    // its origin was from that.
+    std::uint64_t fieldPreviousMismatches = 0u;
+    float fieldPreviousShiftMax = 0.0f;
+    // Step S11b, with HairSimSettings::broadCheck: the broad phase's misses over every frame read back, the frames that had any,
+    // and the closest gap of a collider it left out.
+    std::uint64_t broadMisses = 0u;
+    std::uint64_t broadMissFrames = 0u;
+    float broadClosest = 1.0e6f;
     std::uint32_t guidePoints = 0u;    // rows of guide state lent out
     std::uint32_t gridCells = 0u;      // step S5: grid cells lent out this frame
     std::uint32_t gridStarved = 0u;    // simulated instances with no grid this frame (HairCapacities::gridCells ran out)
@@ -982,7 +1059,7 @@ struct HairGroomRequest {
 // is the instance's own and so shares the groom's space, grown by marginMetres; cells of voxelMetres at the entity's scale
 // when first built, coarser where a side would take more than maxResolution cells.
 struct HairMeshColliderRequest {
-    std::string entity; // empty: removes the instance's mesh collider
+    std::string entity; // empty: removes the instance's mesh colliders
     float voxelMetres = 0.004f;
     std::uint32_t maxResolution = 160u;
     float marginMetres = 0.02f;
@@ -992,6 +1069,58 @@ struct HairMeshColliderRequest {
     float closeMetres = 0.008f;
     bool solve = true; // false: measured by the strand clearance metric only, not collided with
     bool alwaysBuild = false; // for measuring: build the field in every simulated frame, whether or not the pose changed
+    // Step S11d (hair.mesh_collider add): keep the instance's other mesh colliders (several per instance); otherwise this one
+    // replaces them. A field is shared by every instance (and scene collider) that asks for the same entity and settings.
+    bool add = false;
+    bool operator==(const HairMeshColliderRequest& other) const
+    {
+        return entity == other.entity && voxelMetres == other.voxelMetres && maxResolution == other.maxResolution &&
+            marginMetres == other.marginMetres && closeMetres == other.closeMetres && solve == other.solve && alwaysBuild == other.alwaysBuild;
+    }
+};
+
+// Step S11d (hair.scene_colliders): a collider of the scene that belongs to no instance: a sphere or capsule in `entity`'s mesh
+// space (and with `bone` its joint's), or with `field` that entity's mesh field (fieldRequest's settings). Every instance whose
+// reach it comes within (a CPU broad phase each frame) takes it into its list.
+struct HairSceneColliderRequest {
+    std::string entity;
+    std::uint32_t bone = 0xFFFFFFFFu;
+    Float3 a{};
+    Float3 b{};
+    float radius = 0.0f;
+    bool field = false;
+    HairMeshColliderRequest fieldRequest;
+};
+
+// Step S11e (hair.cover; docs/hair.md, "Covering hair (helmets, hats)"): a helmet or a hat over an instance's hair. The covering collider
+// is the first entry of the instance's collider list on `entity` (a mesh field first, then a capsule). Its region is in that collider's
+// mesh space (its entity's units, metres at scale 1): above the plane at `rim` along `axis` from `center` (and below `top`), inside the
+// ellipsoid of semi-axes `radii` (the cavity under the shell's inner surface). Over blendSeconds of simulated time the guide points in
+// the region grown by `reach` are pinned and moved into the cavity less `margin`; then they ride the collider until the release, which
+// takes them back to their groomed pose over releaseSeconds. With `cull` the drawn strands under the shell (the region grown by
+// `shell`, its thickness) are not drawn.
+struct HairCoverRequest {
+    std::string entity;
+    Float3 center{};
+    Float3 radii{};
+    Float3 axis{ 0.0f, 1.0f, 0.0f };
+    float rim = 0.0f;
+    float top = 1.0e30f;
+    float margin = 0.002f;
+    float shell = 0.0f;
+    float reach = 1.0f;
+    float blendSeconds = 0.4f;
+    float releaseSeconds = 0.5f;
+    bool cull = true;
+};
+
+struct HairCoverStatus {
+    std::string phase; // "none", "equip", "held" or "release"
+    std::string entity;
+    float seconds = 0.0f;           // simulated time into the phase
+    float share = 0.0f;             // the blend's (smoothstepped) at the last frame's end
+    std::uint32_t slot = 0xFFFFFFFFu; // the covering collider's slot of the instance's list last frame (none: not found yet)
+    std::uint32_t pinRows = 0u;
 };
 
 struct HairMeshColliderStatus {
@@ -1008,6 +1137,8 @@ struct HairMeshColliderStatus {
     std::array<std::uint32_t, 3> resolution{};
     std::uint64_t builds = 0u;          // field builds so far (a skinned collider builds in each simulated frame its pose changes)
     std::uint64_t cells = 0u;           // its field's cells (twice that in the field buffer when skinned)
+    std::uint32_t users = 0u;           // step S11d: the instances whose lists name the field (it is shared per entity and settings)
+    std::uint32_t row = 0u;             // its row of Hair.MeshColliders
 };
 
 // The material of an instance. Each path has its own.
@@ -1185,6 +1316,9 @@ struct HairFramePlan {
     // Step S9: the far tier's instances, simulated by the current solver's entry point in a second dispatch over rows
     // [simulateGroups, simulateGroups + currentTierGroups) of the list.
     std::uint32_t currentTierGroups = 0u;
+    bool restInline = false; // step S11c: HairSimDispatch::Inline with the rod solver: the simulate pass's threads take the rest test
+    bool team = false;       // step S12d: HairSimDispatch::Team and nothing the team kernel leaves to the other: HairSimulateRodTeamCS
+    std::uint32_t teamCooperative = 0u; // HairSimSettings::teamCooperative, and teamSort in bit 31
     std::array<std::uint32_t, HAIR_MAX_GUIDE_LEVELS + 1u> levelGroupFirst{};
     // The collective grid (step S5): whether the grid pass records, and the rows of the HairSimGroup list after the
     // guide levels' that cover the frame's grid cells (an instance and HAIR_GRID_GROUP_CELLS cells from firstRank each).
@@ -1224,6 +1358,7 @@ struct HairFramePlan {
     std::uint32_t rootCheckCount = 0u; // rows of the self-check's list this frame: the root-check pass writes their frames
     // Step S8a: the mesh colliders whose fields the mesh field pass builds this frame, in order.
     std::vector<HairMeshFieldBuild> meshFields;
+    std::uint32_t colliderRows = 0u; // step S11d: Hair.SceneColliders rows the collider pass turns into Hair.ColliderStates
     bool operator==(const HairFramePlan&) const = default;
 };
 
@@ -1350,15 +1485,34 @@ public:
     // Simulation LOD, for testing: one instance takes this sFrac at once, whatever its coverage and
     // HairSimSettings::lodForceLevel. A negative level gives it back to them. False with `error` set for no such instance.
     bool SetInstanceSimLevel(std::uint32_t instance, float level, std::string& error);
-    // Replaces an instance's colliders (at most HAIR_MAX_COLLIDERS_PER_INSTANCE). `bodyEntity` names the scene entity its
-    // `body` colliders follow (found by name like the instance's own; empty: none, and they follow the instance's
-    // transform). False with `error` set otherwise.
+    // Replaces an instance's colliders (with its mesh colliders, at most HAIR_MAX_COLLIDERS_PER_INSTANCE). `bodyEntity` names the
+    // scene entity its `body` colliders follow (found by name like the instance's own; empty: none, and they follow the
+    // instance's transform); a collider's own `entity` names another. False with `error` set otherwise.
     bool SetColliders(std::uint32_t instance, const std::vector<HairCollider>& colliders, const std::string& bodyEntity, std::string& error);
-    // Step S8a: gives an instance a mesh collider (HairMeshColliderRequest; an empty entity removes it). It takes the
-    // collider slot after the capsules, so the instance keeps at most HAIR_MAX_COLLIDERS_PER_INSTANCE - 1 of those. The
-    // entity is found and its proxy read on the scene thread; MeshColliderStatus says when it is ready.
+    // Step S8a: gives an instance a mesh collider (HairMeshColliderRequest; an empty entity removes them all; step S11d: `add` keeps
+    // the others). Each takes a slot of its collider list. The entity is found and its proxy read on the scene thread;
+    // MeshColliderStatus says when it is ready (the instance's first, or the one on `entity`).
     bool SetMeshCollider(std::uint32_t instance, const HairMeshColliderRequest& request, std::string& error);
-    std::optional<HairMeshColliderStatus> MeshColliderStatus(std::uint32_t instance);
+    std::optional<HairMeshColliderStatus> MeshColliderStatus(std::uint32_t instance, const std::string& entity = {});
+    // Step S11e: covers an instance (HairCoverRequest; starts the equip, from the instance's next simulated frame), or with `release`
+    // starts the release of its cover. False with `error` set (no such instance, no cover to release, no rows for its pin masks).
+    bool SetCover(std::uint32_t instance, const HairCoverRequest& request, bool release, std::string& error);
+    std::optional<HairCoverStatus> CoverStatus(std::uint32_t instance);
+    // Step S11d: replaces the scene's colliders (those that belong to no instance; HairSceneColliderRequest). Their entities are
+    // found by name on the scene thread. False with `error` set when there are more than HairCapacities::sceneColliders.
+    bool SetSceneColliders(const std::vector<HairSceneColliderRequest>& colliders, std::string& error);
+    // Step S11d: the scene's colliders this frame: rows written, those an instance's list left out (full), and each instance's
+    // list length (in instance order).
+    struct ColliderStatus {
+        std::uint32_t sceneColliders = 0u;   // hair.scene_colliders' entries
+        std::uint32_t rows = 0u;             // Hair.SceneColliders rows written in the last frame (every instance's own and the scene's)
+        std::uint32_t entities = 0u;         // entities they follow
+        std::uint32_t fields = 0u;           // mesh fields (shared)
+        std::uint64_t dropped = 0u;          // list entries left out because a list was full, summed over frames
+        std::vector<std::uint32_t> listLengths;
+        std::vector<std::uint32_t> listFields;
+    };
+    ColliderStatus CollidersStatus();
     // Step S7: releases (or ties again) one of an instance's ties (its index in the groom's rig): a released tie's members
     // lose its pins and its projection. Returns the instance's released mask, or nullopt with `error` set.
     std::optional<std::uint32_t> SetTieReleased(std::uint32_t instance, std::uint32_t tie, bool released, std::string& error);

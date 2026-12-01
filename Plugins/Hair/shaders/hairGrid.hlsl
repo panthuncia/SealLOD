@@ -32,7 +32,8 @@
 #define HAIR_SIM_PREVIOUS UintRootConstant10        // StructuredBuffer<HairSimPreviousRow>: HairSimPreviousModel's rows
 // Stage 4 M1's air pass (HairGridAirCS):
 #define HAIR_GRID_AIR UintRootConstant11            // RWStructuredBuffer<float>: a cell's transmittance (Hair.GridAir)
-#define HAIR_COLLIDERS UintRootConstant12           // StructuredBuffer<HairColliderGPU>
+#define HAIR_COLLIDERS UintRootConstant12        // StructuredBuffer<HairColliderStateGPU>: the scene's colliders (step S11d)
+#define HAIR_COLLIDER_LISTS UintRootConstant19   // StructuredBuffer<uint>: the instances' collider lists (step S11d)
 #define HAIR_MESH_COLLIDERS UintRootConstant13      // StructuredBuffer<HairMeshColliderGPU>
 #define HAIR_MESH_FIELDS UintRootConstant14         // StructuredBuffer<uint2>: the mesh colliders' fields
 #define HAIR_WIND_FRAME UintRootConstant15          // StructuredBuffer<DynamicWindFrameGPU>; HAIR_INVALID_INDEX: not in the graph
@@ -42,6 +43,7 @@
 #include "HairShaders/hairRootFrame.hlsli"
 #include "HairShaders/hairGrid.hlsli"
 #include "HairShaders/hairMeshField.hlsli"
+#include "HairShaders/hairColliders.hlsli"
 #include "HairShaders/hairDrag.hlsli"
 #include "HairShaders/hairAir.hlsli"
 
@@ -299,50 +301,11 @@ void HairGridAirCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     const float sinkPerUnit = sim.airShieldScale * sim.airKinematicViscosity * HairModelScale(object.model) * instance.dragExposure /
         max(instance.gridMassScale * voxel * voxel * voxel, 1.0e-30f);
 
-    // The colliders at this frame's pose: the capsules on the head (the attach bone's, else the entity's) and the body, and the
-    // mesh collider's field in its entity's mesh space.
-    float4x4 headTransform = object.model;
-    if (instance.skinningInstanceSlot != HAIR_INVALID_INDEX && instance.attachBone != HAIR_INVALID_INDEX)
-    {
-        StructuredBuffer<SkinningInstanceGPUInfo> infos = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
-        StructuredBuffer<HairRootSkinMatrix> bones = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)];
-        const SkinningInstanceGPUInfo info = infos[instance.skinningInstanceSlot];
-        if (instance.attachBone < info.boneCount)
-        {
-            headTransform = mul(bones[info.transformOffsetMatrices + instance.attachBone], object.model);
-        }
-    }
-    const float4x4 bodyTransform = instance.bodyObjectIndex != HAIR_INVALID_INDEX ? perObject[instance.bodyObjectIndex].model : headTransform;
-    StructuredBuffer<HairColliderGPU> colliders = ResourceDescriptorHeap[HAIR_COLLIDERS];
-    const uint capsuleCount = min(instance.colliderCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
-    float3 capsuleA[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-    float3 capsuleB[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-    float capsuleRadius[HAIR_MAX_COLLIDERS_PER_INSTANCE];
-    for (uint c = 0u; c < HAIR_MAX_COLLIDERS_PER_INSTANCE; ++c)
-    {
-        capsuleA[c] = float3(0.0f, 0.0f, 0.0f);
-        capsuleB[c] = capsuleA[c];
-        capsuleRadius[c] = 0.0f;
-        if (c < capsuleCount)
-        {
-            const HairColliderGPU collider = colliders[instance.colliderBase + c];
-            const float4x4 transform = collider.frame == HAIR_COLLIDER_FRAME_BODY ? bodyTransform : headTransform;
-            capsuleA[c] = mul(float4(collider.a, 1.0f), transform).xyz;
-            capsuleB[c] = mul(float4(collider.b, 1.0f), transform).xyz;
-            capsuleRadius[c] = collider.radius * HairModelScale(transform);
-        }
-    }
+    // The colliders at this frame's pose (step S11d: the instance's list of the scene's colliders, each one's end pose).
+    StructuredBuffer<uint> colliderLists = ResourceDescriptorHeap[HAIR_COLLIDER_LISTS];
+    StructuredBuffer<HairColliderStateGPU> colliderStates = ResourceDescriptorHeap[HAIR_COLLIDERS];
     StructuredBuffer<HairMeshColliderGPU> meshColliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
-    HairMeshColliderGPU field = (HairMeshColliderGPU)0;
-    bool hasField = false;
-    float4x4 fieldTransform = object.model;
-    if (instance.meshColliderRow != HAIR_INVALID_INDEX)
-    {
-        field = meshColliders[instance.meshColliderRow];
-        hasField = (field.flags & (HAIR_MESH_COLLIDER_FLAG_READY | HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY)) == HAIR_MESH_COLLIDER_FLAG_READY;
-        fieldTransform = perObject[field.objectIndex].model;
-    }
-    const float fieldScale = HairModelScale(fieldTransform);
+    const uint colliderCount = min(instance.colliderListCount, HAIR_MAX_COLLIDERS_PER_INSTANCE);
 
     const HairAirSource source = HairMakeAirSource(sim, HAIR_WIND_FRAME, instanceIndex);
     const float time = sim.time + sim.stepSeconds * (float)sim.stepCount;
@@ -378,19 +341,25 @@ void HairGridAirCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
                 }
                 // The colliders: the nearest surface's signed distance.
                 float gap = HAIR_MESH_FAR;
-                for (uint c2 = 0u; c2 < capsuleCount; ++c2)
+                for (uint c2 = 0u; c2 < colliderCount; ++c2)
                 {
+                    const HairColliderStateGPU collider = colliderStates[colliderLists[instance.colliderListBase + c2] & HAIR_COLLIDER_LIST_ROW];
+                    if ((collider.flags & HAIR_COLLIDER_STATE_READY) == 0u)
+                    {
+                        continue;
+                    }
+                    if (collider.kind == HAIR_COLLIDER_KIND_FIELD)
+                    {
+                        float3 gradient;
+                        uint nearestCell;
+                        const HairRodPose pose = HairColliderEndPose(collider);
+                        const float d = HairMeshFieldDistance(meshColliders[collider.field], HairRodPoseLocal(pose, p), 1.0f, gradient, nearestCell);
+                        gap = d >= HAIR_MESH_FAR ? gap : min(gap, d * pose.scale);
+                        continue;
+                    }
                     float3 nearest;
                     float parameter;
-                    gap = min(gap, HairCapsuleDistance(p, capsuleA[c2], capsuleB[c2], capsuleRadius[c2], nearest, parameter));
-                }
-                if (hasField)
-                {
-                    float3 gradient;
-                    uint nearestCell;
-                    const float3 meshPoint = mul((float3x3)fieldTransform, p - fieldTransform[3].xyz) / max(fieldScale * fieldScale, 1.0e-12f);
-                    const float d = HairMeshFieldDistance(field, meshPoint, 1.0f, gradient, nearestCell);
-                    gap = d >= HAIR_MESH_FAR ? gap : min(gap, d * fieldScale);
+                    gap = min(gap, HairCapsuleDistance(p, collider.a1, collider.b1, collider.radius, nearest, parameter));
                 }
                 air *= saturate(gap / voxel + 0.5f);
                 // The fibres in the step (trilinear).
