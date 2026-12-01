@@ -3287,6 +3287,8 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
                 metrics.guardRetries = rows[HAIR_SIM_METRIC_GUARD_RETRIES];
                 metrics.guardExtraPasses = rows[HAIR_SIM_METRIC_GUARD_EXTRA_PASSES];
                 metrics.guardCapped = rows[HAIR_SIM_METRIC_GUARD_CAPPED];
+                metrics.wavePartsMax = rows[HAIR_SIM_METRIC_WAVE_PARTS]; // step S10g
+                metrics.guardFutile = rows[HAIR_SIM_METRIC_GUARD_FUTILE];
                 metrics.contacts = rows[HAIR_SIM_METRIC_CONTACTS]; // step S10b
                 metrics.contactsLoaded = rows[HAIR_SIM_METRIC_CONTACTS_LOADED];
                 metrics.contactsSliding = rows[HAIR_SIM_METRIC_CONTACTS_SLIDING];
@@ -3627,7 +3629,9 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             }
             if (gpu.simScratchBase != instance.lastScratchBase) gpu.simFlags |= HAIR_SIM_FLAG_SCRATCH_MOVED;
             instance.lastScratchBase = gpu.simScratchBase;
-            if (!(state.sim.sleepSpeed > 0.0f)) gpu.simFlags |= HAIR_SIM_FLAG_NO_SLEEP;
+            // (Step S10f: and in the frame its colliders or body entity change, so guides asleep wake against them: a still
+            // collider put over sleeping hair moves nothing that would wake it.)
+            if (!(state.sim.sleepSpeed > 0.0f) || !instance.collidersUploaded) gpu.simFlags |= HAIR_SIM_FLAG_NO_SLEEP;
             ++state.simStatus.tierInstances[(std::min)(currentTier ? HAIR_SIM_TIER_FAR : instance.tier, 2u)];
         } else {
             instance.lastScratchBase = HAIR_INVALID_INDEX;
@@ -3950,6 +3954,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
                     }
                     collider.palette = std::move(palette);
                     collider.builtFrame = frameNumber;
+                    if (collider.builds == 0u) gpu.simFlags |= HAIR_SIM_FLAG_NO_SLEEP; // step S10f: a new field wakes guides asleep
                     ++collider.builds;
                     plan.meshFields.push_back({ index, vertexCount, triangleCount, collider.slotCells, collider.box.resolution[0] * collider.box.resolution[1],
                         HairMeshFirstJump((std::max)({ collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] })), row.closeRadius > 0.0f });

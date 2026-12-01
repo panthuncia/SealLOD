@@ -517,7 +517,7 @@ struct HairGridStateGPU {
 // whole and halved when it still ends above the strain tolerance. Off: the arithmetic is the plain substep's, bit for bit.
 #define HAIR_SIM_TEST_GUARDED 1024u
 // Step S10e (docs/hair.md, "Mesh collision"; hair.sim rod_field_faces): a point on one face of a mesh field's valley that the
-// rod's solve takes into the field under a face more than 30 degrees away has that face admitted as a second contact normal
+// rod's solve takes into the field under a face more than 10 degrees away (S10e: 30) has that face admitted as a second contact normal
 // (hairRod.hlsli, HAIR_ROD_FACE_ADMITTED).
 #define HAIR_SIM_TEST_FIELD_FACES 2048u
 
@@ -1050,7 +1050,12 @@ struct HairPoolVertex {
 #define HAIR_SIM_METRIC_STRETCH_RAISED 85u
 #define HAIR_SIM_METRIC_STRETCH_SHORTENED 86u
 #define HAIR_SIM_METRIC_STRETCH_DISCARDED 87u
-// (Rows 88 and 89 were step S4d's selective refinement's, gone in step S4e.)
+// (Rows 88 and 89 were step S4d's selective refinement's, gone in step S4e.) Step S10g (measurement only): the parts each wave's
+// slowest guide attempted (accepted plus taken back; the plain substeps without the guard), summed over waves (a wave runs at
+// its slowest guide, so this over the summed parts per guide is the divergence), and the guides whose frame ended futile
+// (HAIR_GUIDE_STATE_FRUSTRATED set for the next frame).
+#define HAIR_SIM_METRIC_WAVE_PARTS 88u
+#define HAIR_SIM_METRIC_GUARD_FUTILE 89u
 // Step S4e (rod_friction_solve): held points that slid with kinetic friction in the solve, that a stretch pass let slide,
 // and sliding points whose friction the solve's move would have taken back past their hold (turned against the slide).
 #define HAIR_SIM_METRIC_FRICTION_SLIDES 90u

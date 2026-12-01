@@ -1064,6 +1064,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
     // they follow the instance's.
     float4x4 bodyTransform = colliderTransform;
     float4x4 previousBodyTransform = previousColliderTransform;
+    bool collidersTeleported = false; // step S10f: a body or field placed this frame, not swept
     float3 bodyShift = rootShift;
     float bodyScale = scale;
     if (instance.bodyObjectIndex != HAIR_INVALID_INDEX)
@@ -1079,6 +1080,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
         if (distance(bodyTransform[3].xyz, previousBodyTransform[3].xyz) > HAIR_SIM_COLLIDER_TELEPORT)
         {
             previousBodyTransform = bodyTransform;
+            collidersTeleported = true; // step S10f: wakes guides asleep (sleep, below)
         }
     }
     // Step S8a: the mesh collider (hair.mesh_collider), in its entity's mesh space: that entity's model matrix (not a bone's),
@@ -1106,6 +1108,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             if (distance(fieldTransform[3].xyz, previousFieldTransform[3].xyz) > HAIR_SIM_COLLIDER_TELEPORT)
             {
                 previousFieldTransform = fieldTransform; // step S10e: as a body's, above
+                collidersTeleported = true;
             }
         }
         fieldTravel = field.travel;
@@ -1193,7 +1196,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             !airSource.procedural && // stage 4 M0: the ProceduralWind field may change in any frame
             (guideState & (HAIR_GUIDE_STATE_PROMOTING | HAIR_GUIDE_STATE_DEMOTING | HAIR_GUIDE_STATE_CHANGED)) == 0u &&
             !headPosed && !bodyPosed && !fieldPosed && dot(rootMove, rootMove) == 0.0f && dot(rootShift, rootShift) == 0.0f &&
-            colliderTravel == 0.0f;
+            colliderTravel == 0.0f && !collidersTeleported;
         uint quiet = (guideState & HAIR_GUIDE_STATE_QUIET_MASK) >> HAIR_GUIDE_STATE_QUIET_SHIFT;
         if (!undisturbed)
         {
@@ -2533,6 +2536,18 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
         guidePoints[base].guideState = guardFutile ? stored | HAIR_GUIDE_STATE_FRUSTRATED : stored & ~HAIR_GUIDE_STATE_FRUSTRATED;
     }
     InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_SUBSTEPS_MAX], guarded ? guardSubsteps : substepCount);
+    // Step S10g (measurement): the parts the wave's slowest guide attempted, once a wave; guides ending futile.
+    {
+        const uint waveParts = WaveActiveMax(guarded ? guardSubsteps + guardRetries : substepCount);
+        if (WaveIsFirstLane())
+        {
+            InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_WAVE_PARTS], waveParts);
+        }
+    }
+    if (guarded && guardFutile)
+    {
+        InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_GUARD_FUTILE], 1u);
+    }
     if (guarded)
     {
         InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_GUARD_SUBSTEPS], guardSubsteps);

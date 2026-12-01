@@ -275,6 +275,93 @@ namespace {
         }
     }
 
+    // Step S10f: the guard's limits on the CPU (step S10e's, hairSimulate.hlsl): a guide whose point 1 (kinematic) starts a
+    // part more than HAIR_ROD_GUARD_INSIDE inside a collider cannot meet the tolerance at any step (point 2 is put out, point 1
+    // pulls the segment long), so once a part that ends above the tolerance is seen to have started so, the frame halves no
+    // more: its parts are accepted at their length (capped when above the tolerance), and the next frame leaves the fastest
+    // point out of its substep count (Strand::frustrated, the shader's HAIR_GUIDE_STATE_FRUSTRATED). The same ball with point
+    // 1 only 1 mm inside (within HAIR_ROD_GUARD_INSIDE) is halved as before; a frame with the ball gone clears the bit.
+    struct GuardRun {
+        int frames = 0, futileFrames = 0, parts = 0, capped = 0, halvings = 0, afterFutileSubsteps = 0;
+        FrameResult first; // the first frame's
+        bool bitFollows = true; // Strand::frustrated equals the frame's futility after every frame
+    };
+
+    GuardRun RunBall(const Strand& guide, float depth, int frames)
+    {
+        RodSettings s;
+        s.head = s.neck = false;
+        s.guarded = true;
+        // A ball (a prop dropped on the scalp) with point 1 `depth` inside it, its centre along the strand, point 2 4 mm inside.
+        const Float3 along = Normalize(guide.rest[2] - guide.rest[1]);
+        const float toTwo = Length(guide.rest[2] - guide.rest[1]);
+        const float radius = toTwo + 0.004f + depth;
+        const Float3 centre = guide.rest[1] + along * (radius - depth);
+        s.extra.push_back({ centre, centre, radius });
+        Strand strand = guide;
+        GuardRun run;
+        bool wasFutile = false;
+        for (int frame = 0; frame < frames; ++frame) {
+            const FrameResult r = Frame(strand, s, 1.0f / 60.0f, strand.root, strand.offset, strand.body, strand.bodyOffset, 0, 4);
+            CHECK(!r.nonfiniteReset);
+            if (frame == 0) run.first = r;
+            ++run.frames;
+            run.futileFrames += r.guardFutile ? 1 : 0;
+            run.parts += r.substeps;
+            run.capped += r.guardCapped;
+            run.halvings += r.guardSplits + r.guardRetries;
+            if (wasFutile) run.afterFutileSubsteps = std::max(run.afterFutileSubsteps, r.substeps - (r.guardSplits + r.guardRetries));
+            run.bitFollows = run.bitFollows && strand.frustrated == r.guardFutile;
+            wasFutile = r.guardFutile;
+        }
+        return run;
+    }
+
+    void TestGuardedRootInside()
+    {
+        ProceduralGroomSettings p;
+        p.style = ProceduralHairStyle::Straight;
+        p.strandCount = 16;
+        p.pointsPerStrand = 17;
+        p.seed = 5;
+        p.capRadius = 0.09f;
+        p.droop = 4;
+        const GroomSource groom = GenerateGroomOnSphereCap(p);
+        Strand guide;
+        ResampleGuide(groom, 0u, GroomBuildSettings{}, guide.rest);
+        guide.normal = Normalize(guide.rest[1] - guide.rest[0]);
+        CHECK(SolveRodRest(guide.rest, { 0.0f, -kRodBuildGravity, 0.0f }, guide.normal, guide.rod));
+        guide.x = guide.rigid = guide.previous = guide.rest;
+        guide.frames.resize(guide.x.size() - 1);
+        ResetFrames(guide);
+        guide.lastSubstepSeconds = 1.0f / 240.0f;
+
+        const GuardRun deep = RunBall(guide, 0.012f, 6);
+        CHECK(deep.first.guardFutile);  // the first part ends long and started with point 1 inside: futile at once
+        CHECK(deep.first.guardSplits + deep.first.guardRetries == 0);
+        CHECK(deep.first.guardCapped >= 1);
+        CHECK(deep.afterFutileSubsteps == 4); // the fastest point left out: the asked substeps (still root and ball)
+        CHECK(deep.bitFollows);
+        const GuardRun shallow = RunBall(guide, 0.001f, 6);
+        CHECK(shallow.futileFrames == 0);
+        CHECK(shallow.halvings > 0);     // halved as before
+        CHECK(shallow.bitFollows);
+        // The ball gone: a guarded frame is not futile and clears the bit.
+        Strand strand = guide;
+        strand.frustrated = true;
+        RodSettings clear;
+        clear.head = clear.neck = false;
+        clear.guarded = true;
+        const FrameResult released = Frame(strand, clear, 1.0f / 60.0f, strand.root, strand.offset, strand.body, strand.bodyOffset, 0, 4);
+        CHECK(!released.guardFutile);
+        CHECK(!strand.frustrated);
+        std::printf("  guard, point 1 12 mm inside a ball: %d of %d frames futile, %d parts (%d capped), %d halvings (first frame: %d parts, %d capped, %d halvings), %d substeps after a futile frame; "
+                    "1 mm inside: %d futile, %d parts (%d capped), %d halvings\n",
+            deep.futileFrames, deep.frames, deep.parts, deep.capped, deep.halvings, deep.first.substeps, deep.first.guardCapped,
+            deep.first.guardSplits + deep.first.guardRetries, deep.afterFutileSubsteps, shallow.futileFrames, shallow.parts,
+            shallow.capped, shallow.halvings);
+    }
+
 } // namespace
 
 int RunHairRodStretchTests()
@@ -283,5 +370,6 @@ int RunHairRodStretchTests()
     TestPosePath();
     TestBoundedStretch();
     TestGuardedLoads();
+    TestGuardedRootInside();
     return g_failures;
 }

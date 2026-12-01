@@ -770,7 +770,7 @@ HAIR_SHARED_INLINE float HairRodSegmentStrain(float3 lower, float3 upper, float 
 // Step S10e: a guarded frame stops halving (forecast or retry; its parts are then accepted as they end, counted capped)
 // once a part that ended above the tolerance had started with the guide's point 1 (kinematic, on the root frame) deeper than
 // HAIR_ROD_GUARD_INSIDE inside a collider's surface, past what the colliders' own motion over the part explains
-// (hairSimulate.hlsl's HairRodGuardStartedInside; GPU only): no shorter part frees a root held inside a collider (a prop
+// (hairSimulate.hlsl's HairRodGuardStartedInside; the CPU reference's GuardStartedInside, step S10f): no shorter part frees a root held inside a collider (a prop
 // dropped onto the scalp). And after HAIR_ROD_GUARD_HALVING_BUDGET
 // halvings per base substep the frame asked for, whatever the cause (1,000 g on curls takes up to ~80 in a 4-substep frame). A
 // guide runs in a wave with its neighbours, so the slowest guide sets the wave's cost: without these a collider put over

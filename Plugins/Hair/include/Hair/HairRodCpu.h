@@ -203,6 +203,9 @@ struct Strand {
     HairQuat previousBody = HairQuatIdentity();
     Float3 bodyOffset{};
     Float3 previousBodyOffset{};
+    // Step S10f: the guarded frame before stopped halving because a part started with point 1 inside a collider (the shader's
+    // HAIR_GUIDE_STATE_FRUSTRATED): this frame's substep count leaves the fastest point out (Frame).
+    bool frustrated = false;
 };
 
 // What the last substep did, for tests and the trace replay.
@@ -1391,7 +1394,21 @@ struct FrameResult {
     int guardRetries = 0;
     int guardExtraPasses = 0;
     int guardCapped = 0;
+    // Step S10f: a part of the frame ended above the tolerance having started with point 1 inside a collider, so the frame
+    // stopped halving (GuardStartedInside; Strand::frustrated is set from it for the next frame).
+    bool guardFutile = false;
 };
+
+// Step S10f (step S10e's limit, hairSimulate.hlsl's HairRodGuardStartedInside): whether point 1 at a part's start (`start`)
+// lies more than `depth` inside any collider's surface, the colliders where the strand's poses now (the part's end) put them.
+inline bool GuardStartedInside(const Strand& strand, Float3 start, const std::vector<Capsule>& colliders, float depth)
+{
+    for (const Capsule& c : colliders) {
+        Float3 nearest;
+        if (CapsuleGap(strand, c, start, 0.0f, nearest) < -depth) return true;
+    }
+    return false;
+}
 
 // One frame of `seconds`, as the shader takes it: the root goes from its pose now to (root, offset) and the body (with
 // Strand::hasBody) to (body, bodyOffset), each interpolated over the substeps; `substeps` 0 takes the shader's count
@@ -1423,14 +1440,17 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
     end.bodyOffset = bodyOffset;
     float travel = Length((HairQuatRotate(root, strand.rest[0]) + offset) - strand.x[0]);
     const float last = strand.lastSubstepSeconds > 0.0f ? strand.lastSubstepSeconds : s.substepSeconds;
-    for (std::size_t j = 2; j < strand.x.size(); ++j) travel = std::max(travel, Length(strand.x[j] - strand.previous[j]) / last * seconds);
+    // Step S10f: a guarded strand whose last frame was frustrated leaves its fastest point out (as the shader).
+    const bool frustrated = s.guarded && strand.frustrated;
+    for (std::size_t j = 2; j < strand.x.size() && !frustrated; ++j) travel = std::max(travel, Length(strand.x[j] - strand.previous[j]) / last * seconds);
 
-    if (colliderTravel) {
-        for (std::size_t c = 0; c < colliders.size(); ++c) {
-            travel = std::max(travel, std::max(Length(CapsulePoint(end, colliders[c], colliders[c].a) - a0[c]),
-                Length(CapsulePoint(end, colliders[c], colliders[c].b) - b0[c])));
-        }
+    // The furthest either end of any collider goes over the frame (the guard's futility depth takes its share of a part).
+    float colliderTravelMax = 0.0f;
+    for (std::size_t c = 0; c < colliders.size(); ++c) {
+        colliderTravelMax = std::max(colliderTravelMax, std::max(Length(CapsulePoint(end, colliders[c], colliders[c].a) - a0[c]),
+            Length(CapsulePoint(end, colliders[c], colliders[c].b) - b0[c])));
     }
+    if (colliderTravel) travel = std::max(travel, colliderTravelMax);
     FrameResult result;
     result.substeps = substeps > 0 ? substeps : FrameSubsteps(travel, asked);
     s.substepSeconds = seconds / static_cast<float>(result.substeps);
@@ -1452,7 +1472,8 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
         SubstepStats stats;
         SubstepIntegrate(strand, s, air);
         const unsigned int halvings = static_cast<unsigned int>(result.guardSplits + result.guardRetries);
-        if (ticks > HAIR_ROD_GUARD_FORECAST_TICKS && HairRodGuardMayHalve(halvings, false, static_cast<unsigned int>(asked)) && GuardForecastSplits(strand, saved)) {
+        if (ticks > HAIR_ROD_GUARD_FORECAST_TICKS && HairRodGuardMayHalve(halvings, result.guardFutile, static_cast<unsigned int>(asked)) &&
+            GuardForecastSplits(strand, saved)) {
             strand = saved;
             ticks /= 2u;
             ++result.guardSplits;
@@ -1471,7 +1492,13 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
         }
         SubstepFinish(strand, s, stats);
         if (stats.peakStrain > HAIR_ROD_GUARD_TOLERANCE) {
-            if (ticks > 1u && HairRodGuardMayHalve(halvings, false, static_cast<unsigned int>(asked))) { // (step S10e: within the budget)
+            // Step S10e's limits (step S10f: on the CPU too): no halving once a part is seen to have started with point 1 inside
+            // a collider (past the colliders' travel over the part), and at most the budget's.
+            if (!result.guardFutile) {
+                result.guardFutile = GuardStartedInside(strand, saved.x[1], colliders,
+                    HAIR_ROD_GUARD_INSIDE + colliderTravelMax * (static_cast<float>(ticks) / static_cast<float>(tickTotal)));
+            }
+            if (ticks > 1u && HairRodGuardMayHalve(halvings, result.guardFutile, static_cast<unsigned int>(asked))) {
                 strand = saved;
                 ticks /= 2u;
                 ++result.guardRetries;
@@ -1491,7 +1518,10 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
         tick = tickEnd;
         ticks = HairRodGuardNextTicks(tick);
     }
-    if (s.guarded) count = 0;
+    if (s.guarded) {
+        count = 0;
+        strand.frustrated = result.guardFutile; // the shader's HAIR_GUIDE_STATE_FRUSTRATED for the next frame
+    }
     for (int k = 1; k <= count; ++k) {
         const float share = static_cast<float>(k) / static_cast<float>(count);
         Turn(strand, HairQuatNlerp(root0, root, share), offset0 + (offset - offset0) * share);

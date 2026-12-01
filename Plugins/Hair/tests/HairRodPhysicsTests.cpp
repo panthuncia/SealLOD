@@ -1224,6 +1224,87 @@ namespace {
         return run;
     }
 
+    // Step S10f: HAIR_ROD_REPLAY_GUARD=1 replays a guarded trace frame by frame (for a still root and colliders, as
+    // scratch scenario guard_inside.cs makes): each traced frame from the state the frame before ended in (row 3 positions, row 4
+    // solverPrevious, row 7 frames, the last part's length), on the CPU with the guarded substep (its futility and frustrated
+    // rules; the frustrated bit carried from the CPU's frame before), against the GPU's parts: their count, their lengths
+    // and how many ended above the tolerance. Prints a line a frame and the totals.
+    void ReplayGuardFrames(const TraceFile& trace, const ReplayGuide& guide)
+    {
+        std::vector<std::uint32_t> first; // the first part of each frame
+        std::uint32_t lastFrame = 0xFFFFFFFFu;
+        for (std::uint32_t k = 0; k < trace.substeps; ++k) {
+            std::uint32_t frame = 0u;
+            std::memcpy(&frame, &trace.Row(k, 0u, 1u)[3], 4);
+            if (frame != lastFrame) first.push_back(k);
+            lastFrame = frame;
+        }
+        first.push_back(trace.substeps);
+        const std::uint32_t count = trace.points;
+        RodSettings settings = guide.settings;
+        settings.guarded = true;
+        const auto strainOf = [&](const std::vector<Float3>& x) {
+            float worst = 0.0f;
+            for (std::uint32_t c = 1; c + 1 < count; ++c) {
+                worst = std::max(worst, HairRodSegmentStrain(x[c], x[c + 1], Length(guide.strand.rest[c + 1] - guide.strand.rest[c])));
+            }
+            return worst;
+        };
+        bool frustrated = false;
+        int agreeParts = 0, agreeCapped = 0, frames = 0, gpuPartsSum = 0, cpuPartsSum = 0, gpuCappedSum = 0, cpuCappedSum = 0, futileFrames = 0;
+        for (std::size_t f = 1; f + 1 < first.size(); ++f) {
+            const std::uint32_t begin = first[f], end = first[f + 1], before = begin - 1u;
+            Strand cpu = guide.strand;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const float* x = trace.Row(before, i, 3u);
+                const float* v = trace.Row(before, i, 4u);
+                cpu.x[i] = Float3{ x[0], x[1], x[2] };
+                cpu.previous[i] = Float3{ v[0], v[1], v[2] };
+                if (i + 1u < count) {
+                    const float* q = trace.Row(before, i, 7u);
+                    cpu.frames[i] = HairQuatMake(Float3{ q[0], q[1], q[2] }, q[3]);
+                }
+            }
+            cpu.lastSubstepSeconds = trace.Row(before, 0u, 0u)[3];
+            cpu.reaction.assign(count, 0.0f);
+            cpu.frustrated = frustrated;
+            float seconds = 0.0f;
+            int gpuCapped = 0;
+            std::string gpuTicks;
+            std::vector<Float3> x(count);
+            for (std::uint32_t k = begin; k < end; ++k) {
+                seconds += trace.Row(k, 0u, 0u)[3];
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    const float* e = trace.Row(k, i, 3u);
+                    x[i] = Float3{ e[0], e[1], e[2] };
+                }
+                gpuCapped += strainOf(x) > HAIR_ROD_GUARD_TOLERANCE ? 1 : 0;
+                char t[16];
+                std::snprintf(t, sizeof(t), " %.0f", trace.Row(k, 0u, 0u)[3] * 60.0f * 4.0f * static_cast<float>(HAIR_ROD_GUARD_TICKS));
+                if (gpuTicks.size() < 120u) gpuTicks += t;
+            }
+            const FrameResult r = Frame(cpu, settings, seconds, cpu.root, cpu.offset, cpu.body, cpu.bodyOffset, 0, 4);
+            frustrated = r.guardFutile;
+            float apart = 0.0f;
+            for (std::uint32_t i = 0; i < count; ++i) apart = std::max(apart, Length(cpu.x[i] - x[i]));
+            const int gpuParts = static_cast<int>(end - begin);
+            ++frames;
+            agreeParts += gpuParts == r.substeps ? 1 : 0;
+            agreeCapped += gpuCapped == r.guardCapped ? 1 : 0;
+            gpuPartsSum += gpuParts;
+            cpuPartsSum += r.substeps;
+            gpuCappedSum += gpuCapped;
+            cpuCappedSum += r.guardCapped;
+            futileFrames += r.guardFutile ? 1 : 0;
+            std::printf("  frame %2zu: GPU %2d parts (ticks%s) %d above tolerance | CPU %2d parts, %d capped, %d halvings, futile %d, frustrated %d | "
+                        "frame end %.2e m apart\n",
+                f, gpuParts, gpuTicks.c_str(), gpuCapped, r.substeps, r.guardCapped, r.guardSplits + r.guardRetries, r.guardFutile ? 1 : 0,
+                cpu.frustrated ? 1 : 0, apart);
+        }
+        std::printf("replay guard: %d frames: parts agree in %d, capped in %d; parts GPU %d CPU %d, capped GPU %d CPU %d; CPU futile frames %d\n", frames,
+            agreeParts, agreeCapped, gpuPartsSum, cpuPartsSum, gpuCappedSum, cpuCappedSum, futileFrames);
+    }
+
     void ReplayTrace(const char* path)
     {
         TraceFile trace;
@@ -1238,6 +1319,10 @@ namespace {
         }
         ReplayGuide guide;
         if (!LoadReplayGuide(trace, from, guide)) return;
+        if (EnvFlag("HAIR_ROD_REPLAY_GUARD", false)) { // step S10f
+            ReplayGuardFrames(trace, guide);
+            return;
+        }
         const RodSettings& settings = guide.settings;
         const std::uint32_t count = trace.points;
         std::printf("replay: guide %u (%u points, %s), %u substeps traced, from substep %u, h 1/%.0f s; kinematic points off their rigid pose by %.2e m; "

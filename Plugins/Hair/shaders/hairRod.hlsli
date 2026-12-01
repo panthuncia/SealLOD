@@ -271,9 +271,13 @@ void HairRodContactNormals(float3 x, HairColliderMotion motions[HAIR_MAX_COLLIDE
 #define HAIR_ROD_NOT_ADMITTED 15u
 // Step S10e: an admission code's slot holding this is a mesh field's second face (HAIR_ROD_SCRATCH_FACE), not a collider.
 #define HAIR_ROD_FACE_ADMITTED 14u
-// A field face the solve takes a point into is a second face when its normal is more than this cosine's angle (30 degrees)
-// from the face the point lies on.
-#define HAIR_ROD_FACE_COSINE 0.866f
+// A field face the solve takes a point into is a second face when its normal is more than this cosine's angle (10 degrees)
+// from the face the point lies on. Step S10f: 30 degrees (S10e) left a 29 degree valley on the bust (the closed field's
+// crease by the ear) admitted in some substeps only, as the sampled normals straddled the threshold: a point the pull
+// pressed into it took the other face's projection every seventh substep, a period-7 cycle at 85 mm/s (combed shake_hard).
+// Only a point the solve takes inside the field is tested, which a smooth convex surface never does and a smooth concave
+// one (the closing's fillets) does only by less than the contact band for a substep's moves.
+#define HAIR_ROD_FACE_COSINE 0.985f
 
 uint HairRodAdmittedCode(float4 held)
 {
@@ -612,7 +616,7 @@ uint HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
                 ++count;
             }
             // Step S10e (hair.sim rod_field_faces): a point on one face of a mesh field's valley that this solve takes into the
-            // field under another face (normals more than 30 degrees apart) has that face admitted as a second contact: the
+            // field under another face (normals more than 10 degrees apart, HAIR_ROD_FACE_COSINE) has that face admitted as a second contact: the
             // field is one collider, so the loop above never admits it, and the point would otherwise go from face to face
             // in alternate substeps (the ear-front cycle). The face is the plane through where the solve took the point.
             for (uint f = 0u; f < colliderCount && g_HairFieldFaces && count < 2u && had == 1u && code == (HAIR_ROD_NOT_ADMITTED | (HAIR_ROD_NOT_ADMITTED << 4u)); ++f)

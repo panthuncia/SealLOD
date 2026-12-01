@@ -66,7 +66,8 @@
 //   HAIR_STRESS_TRACE    - a speed in m/s: after each case has settled, hair.trace {mode: auto} takes the first guide
 //                          still faster than that, follows it for HAIR_STRESS_TRACE_SECONDS (4) and writes the trace to
 //                          <HAIR_STRESS_OUT>_trace_<groom>_<case>.bin (hair.dump sim_trace; HAIR_SIM_TRACE_* in
-//                          HairRuntimeGPUTypes.h). Nothing is written for a case with no such guide.
+//                          HairRuntimeGPUTypes.h). Nothing is written for a case with no such guide. With HAIR_STRESS_REPEAT
+//                          each repeat's rest window is traced too (_rep<n>.bin, step S10f).
 //   HAIR_STRESS_TRACE_GUIDE - step S10a: a guide rank: hair.trace {mode: guide} on instance 0's guide of that rank from each
 //                          case's motion start, written by the motion's end (plus HAIR_STRESS_TRACE_SECONDS, 0.25 by default) to
 //                          <HAIR_STRESS_OUT>_guide_<groom>_<case>.bin: the same gust phase in every run.
@@ -1533,6 +1534,8 @@ public sealed class HairStress : Scenario
                         ulong repeatEnd = StepsNow(ctx);
                         ulong? repeatSettled = await Settle(ctx, repeatEnd, SettleLimitSeconds);
                         ulong? repeatFast = settleFastest ? await Settle(ctx, repeatEnd, SettleLimitSeconds, fastest: true) : null;
+                        // Step S10f: HAIR_STRESS_TRACE traces a repeat's lingering guide too (<out>_trace_<groom>_<case>_rep<n>.bin).
+                        if (traceSpeed.HasValue) commands.Invoke("hair.trace", new { mode = "auto", speed = traceSpeed.Value });
                         await Step(ctx, RestWindowFrames);
                         var repeatRows = Between(repeatStart, repeatEnd);
                         var state = await DumpGuides(ctx, _outBase + "_dump.bin");
@@ -1552,6 +1555,7 @@ public sealed class HairStress : Scenario
                             ["volume"] = Volume(state, stress.Final.Position),
                             ["rest_speed_max_mps"] = Json(Max(Between(StepsNow(ctx) - (ulong)RestWindowFrames).Select(r => r.SpeedMax))),
                         });
+                        if (traceSpeed.HasValue) await Trace(ctx, $"{_outBase}_trace_{groom.Name}_{stress.Name}_rep{repeat}.bin", traceSeconds);
                         ctx.Log($"stress: {groom.Name} {stress.Name} repeat {repeat}: settled {(repeatSettled.HasValue ? "yes" : "never")}, " +
                             $"from the first settled state {fromFirst.Mean * 1000:F3} mm (max {fromFirst.Max * 1000:F1}), from the last {fromLast.Mean * 1000:F3} mm");
                     }

@@ -525,6 +525,8 @@ struct HairSimMetrics {
     std::uint32_t guardRetries = 0u;
     std::uint32_t guardExtraPasses = 0u;
     std::uint32_t guardCapped = 0u;
+    std::uint32_t wavePartsMax = 0u; // step S10g: HAIR_SIM_METRIC_WAVE_PARTS
+    std::uint32_t guardFutile = 0u;  // step S10g: HAIR_SIM_METRIC_GUARD_FUTILE
     // Step S10b, guide contacts: HAIR_SIM_METRIC_CONTACT*; contactLiftShare is the contacts' vertical force over the simulated
     // guides' weight (the share of the weight they pass from guide to guide).
     std::uint32_t contacts = 0u;

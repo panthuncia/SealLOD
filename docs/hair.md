@@ -1032,7 +1032,7 @@ visible); `guide_roots`, `guide_root_error`, `strand_roots`, `strand_root_error`
 change = first far above second); `nonfinite_resets` (a guide whose state goes non-finite is put back on its rest pose and
 counted); rod: `contact_releases`, `contact_resolves`, `contact_admissions`, `solve_penetration`, `twist_iterations`,
 `twist_residual`, `stretch_raised`, `stretch_shortened`, `stretch_discarded`, `friction_slides`, `stretch_releases`,
-`friction_overshoots`; `guard_substeps`, `guard_splits`, `guard_retries`, `guard_extra_passes`, `guard_capped` (the guarded substep's parts, forecast halvings, parts taken back, extra stretch passes, parts accepted at one tick above the tolerance; with it `substeps_max` is the most parts a guide took); the grid, tier, sleep, pgi, tie and air metrics are named in their sections. `hair.sim` also returns
+`friction_overshoots`; `guard_substeps`, `guard_splits`, `guard_retries`, `guard_extra_passes`, `guard_capped` (the guarded substep's parts, forecast halvings, parts taken back, extra stretch passes, parts accepted at one tick above the tolerance; with it `substeps_max` is the most parts a guide took); `wave_parts` (S10g: per wave, the parts its slowest guide attempted, summed: a wave runs at its slowest guide), `guard_futile` (guides whose frame ended futile); the grid, tier, sleep, pgi, tie and air metrics are named in their sections. `hair.sim` also returns
 `steps`, `simulated_seconds`, `dropped_seconds`, `capped_frames`, `last_frame_steps`, `publication_repeats`, `publication_skips`.
 
 #### Frames that do not follow one another
@@ -1047,8 +1047,12 @@ entity, so pins, goal, colliders and the mesh field start each frame where the h
 `rigid` instances under `follow_publication` had it; the others (the bust's per-root grooms, every groom with it off) started
 from the publication's previous model, corrected in translation only, a frame's turn away from the hair: that put guide points
 17-27 mm inside a turning mesh field ([S10e results](#s10e-results)). `follow_publication` (off) now only changes time: a
-repeat simulates none, a skip two frames. An animated skeleton's previous bone palette is still the publication's. Run-to-run
-variation of publication-driven cases is expected.
+repeat simulates none, a skip two frames. Bone palettes are not part of the publication: the skeleton manager uploads a
+skinned entity's palette in every rendered frame's animation stage into one of two slots and names the other as previous (a
+skeleton not uploaded in a frame gets previous = current, `SkeletonManager::BeginFrame`), so the previous palette is always
+the one bound the frame before, for `bone` and `per_root` roots, bone-attached colliders and the skinned mesh field (whose
+two slots are its last two builds). S10f measured it: `root_shift` 0 on the skinned bust (`bust_turn.glb`, `bone` attach)
+through 24 repeats and 12 skips. Run-to-run variation of publication-driven cases is expected.
 
 ### The rod solver
 
@@ -1079,7 +1083,7 @@ CPU substep `tests/HairRodCpu.h`).
   - **`rod_friction_solve` (option, off, requires `rod_stick`):** one stick/slide decision in the solve instead of two disagreeing tests. Stretch rows between two points the solve cannot move are left out (`HAIR_ROD_ANCHOR_COMPLIANCE` 1e20) and their residual is a demand on the held ends; a held point outside its cone slides with kinetic friction as an impulse of the solve, turned to oppose its slide; a point already beyond the cone is not held at all; held points are anchors (inverse mass 0) of the stretch passes. Metrics `friction_slides`, `stretch_releases`, `friction_overshoots`. Costs nothing (fewer solves).
 - **Twist.** `GJ / EI = 2 G / E * N^(b_t - b)`, default `b_t` 0 meaning `b` (1.4839). Twist is quasistatic, solved after positions.
 - **Non-finite guard.** A guide whose state stops being finite is put back at rest on its rest pose and counted (`nonfinite_resets`; CPU `FrameResult::nonfiniteReset`).
-- **Guarded substep (`rod_guarded`, S10a; the default since S10b).** The user's CPU prototype (`tools/HairLoadProbe.cpp`) ported. A frame's base substeps are 32 ticks each; a guide takes dyadic parts of them. *Forecast*: after the integration, a free point whose move differs from its parent's (point 2's parent is the kinematic point 1) by more than half their rest edge takes the part back and halves it, down to 4 ticks (8 parts a base substep). *Extra stretch passes*: after the usual three, while the largest strain is above 0.25%, up to six more (a collision and a pass each), stopping after one that gains less than 1%. *Retry*: a part that still ends above 0.25% is taken back whole (positions, velocities, normal reactions, frames, kept in `Hair.SimScratch` rows 9-11) and halved, down to one tick; at one tick it is accepted and counted (`guard_capped`). After a part the next is the largest dyadic part aligned where it ends. *Limits (S10e)*: a frame stops halving once a part that ended above the tolerance had started with point 1 (kinematic) more than 2 mm (plus the colliders' travel over the part) inside a collider's surface (`HairRodGuardStartedInside`, `HAIR_ROD_GUARD_INSIDE`: no shorter step frees a root held inside a collider), and after 32 halvings per asked substep (`HAIR_ROD_GUARD_HALVING_BUDGET`; 1,000 g on curls takes up to about 80 in a frame); a guide stopped that way leaves its fastest point out of its next frame's substep count (`HAIR_GUIDE_STATE_FRUSTRATED`). A wave runs at its slowest guide, so without them a collider dropped over a dense groom's scalp halved every frame to one tick (0.3-1 s frames, a device hang). The CPU reference has the budget only. Constants `HAIR_ROD_GUARD_*` and the forecast/next-part rules are in `HairRodShared.h`; the shader loop in `hairSimulate.hlsl` (`HairRodGuardSave`/`Restore`/`ForecastSplits`/`Strain` in `hairRod.hlsli`); the CPU reference is `rodcpu::Frame` with `RodSettings::guarded` (`SubstepIntegrate` + `SubstepConstrain` split so the forecast sits between them), which reproduces the prototype to every printed digit. A wave holding a free tie is never guarded (its members must take the same substeps). Off, the loop is the plain one (`wstraight` `wind_steady` 43.2450 mm / 0.1156%, as before). Collider and surface motion per part are divided by the part's share of the frame (`HairColliderSurfaceStep` etc. take a float divisor). Results: [S10a results](#s10a-results).
+- **Guarded substep (`rod_guarded`, S10a; the default since S10b).** The user's CPU prototype (`tools/HairLoadProbe.cpp`) ported. A frame's base substeps are 32 ticks each; a guide takes dyadic parts of them. *Forecast*: after the integration, a free point whose move differs from its parent's (point 2's parent is the kinematic point 1) by more than half their rest edge takes the part back and halves it, down to 4 ticks (8 parts a base substep). *Extra stretch passes*: after the usual three, while the largest strain is above 0.25%, up to six more (a collision and a pass each), stopping after one that gains less than 1%. *Retry*: a part that still ends above 0.25% is taken back whole (positions, velocities, normal reactions, frames, kept in `Hair.SimScratch` rows 9-11) and halved, down to one tick; at one tick it is accepted and counted (`guard_capped`). After a part the next is the largest dyadic part aligned where it ends. *Limits (S10e)*: a frame stops halving once a part that ended above the tolerance had started with point 1 (kinematic) more than 2 mm (plus the colliders' travel over the part) inside a collider's surface (`HairRodGuardStartedInside`, `HAIR_ROD_GUARD_INSIDE`: no shorter step frees a root held inside a collider), and after 32 halvings per asked substep (`HAIR_ROD_GUARD_HALVING_BUDGET`; 1,000 g on curls takes up to about 80 in a frame); a guide stopped that way leaves its fastest point out of its next frame's substep count (`HAIR_GUIDE_STATE_FRUSTRATED`). A wave runs at its slowest guide, so without them a collider dropped over a dense groom's scalp halved every frame to one tick (0.3-1 s frames, a device hang). The CPU reference has the same limits since S10f (`GuardStartedInside`, `Strand::frustrated`, `FrameResult::guardFutile`). Constants `HAIR_ROD_GUARD_*` and the forecast/next-part rules are in `HairRodShared.h`; the shader loop in `hairSimulate.hlsl` (`HairRodGuardSave`/`Restore`/`ForecastSplits`/`Strain` in `hairRod.hlsli`); the CPU reference is `rodcpu::Frame` with `RodSettings::guarded` (`SubstepIntegrate` + `SubstepConstrain` split so the forecast sits between them), which reproduces the prototype to every printed digit. A wave holding a free tie is never guarded (its members must take the same substeps). Off, the loop is the plain one (`wstraight` `wind_steady` 43.2450 mm / 0.1156%, as before). Collider and surface motion per part are divided by the part's share of the frame (`HairColliderSurfaceStep` etc. take a float divisor). Results: [S10a results](#s10a-results).
 - **Interpolation carries twist**: with `HAIR_SIM_FLAG_ROD` render strands turn with the guides' frames; non-simulated guides take their parents' frames per segment (`hairGuideLevels.hlsl`).
 
 #### The physical material
@@ -1330,7 +1334,7 @@ it, as one more collider beside capsules and spheres.
 - **Build on the GPU** (`Hair::MeshField`, `hairMeshField.hlsl`, before grid and simulate): skin the proxy, splat each triangle into cells within 2 voxels (atomic min of distance and triangle id), jump flood (JFA+1), then **sign by winding number along z** (per-column triangle crossings). Shared arithmetic `HairMeshFieldShared.h`; CPU builder `HairMeshField.cpp` (tests, rest-state inverse, groom fit). The winding number replaced the nearest-feature pseudonormal sign, which failed for unions of closed parts. Open meshes whose holes face along z are signed wrong in those columns.
 - **Gap closing (S10c)** (`close`, 8 mm): after the sign, the field is closed (a morphological closing: dilated by the radius, then eroded) so grooves narrower than twice the radius are solid and have one outward gradient. Seeds are cells at least the radius out with a neighbour under it; each stands for the dilated boundary's point (its centre less its unit central-difference gradient times its distance past the radius); a second jump flood (`HairMeshCloseSeedCS`, `HairMeshCloseJumpCS`) gives every cell under the radius its nearest such point, and the cell takes the smooth minimum of `d` and `radius - reach + voxel` over half a voxel (`HAIR_MESH_CLOSE_BLEND`; S10d, a plain minimum left a crease where the fillet met the face; `HairMeshCloseResolveCS`, then `HairMeshCloseApplyCS`, so every resolve reads the unclosed field; `HairMeshClosedDistance`). The voxel's tolerance absorbs the reach's curvature error (regular surfaces change by under 0.375 voxel; a plane not at all). CPU `CloseMeshField`. A guide segment cannot resolve a narrower groove with point contacts: on the bust the gap behind the ear is 3 mm at its base and about 10 mm at its top, and guides straddling it (one point in the groove, the next outside, opposite normals) jittered in a frame-periodic cycle.
 - **In the solver** the field takes the instance's collider slot after its capsules (so at most 7 capsules). `HairColliderGap` gives gap, normal and surface point for either kind (up to three Newton steps along the gradient). Friction surface motion: `HairColliderSurfaceStep` (rigid) plus `HairColliderDeformStep` (skinning, by barycentrics). Tunnelling guard `HairFieldPathCrossed` in the rod's first projection.
-- **Valleys: two faces (S10e, `rod_field_faces`, default on).** The field is one collider, so contact admission never admitted its second face: a point on one face of a valley (the ear's front, the collar) that the solve moved along it into the other went face to face in alternate substeps (normals 47-80 degrees apart). Now, in the admission pass, a point on the field whose solved position lies inside the field under a face more than 30 degrees from the one it lies on (`HAIR_ROD_FACE_COSINE`) has that face admitted as its second contact normal: the plane through where the solve took it, kept in `Hair.SimScratch` row 12 (stride 13) and the admission code slot `HAIR_ROD_FACE_ADMITTED` (`hairRod.hlsli`). The point then moves only along the crease. A body or another entity's field whose origin moves more than 0.512 m in a frame (64 substeps of 8 mm) is placed, not swept (`HAIR_SIM_COLLIDER_TELEPORT`).
+- **Valleys: two faces (S10e, `rod_field_faces`, default on).** The field is one collider, so contact admission never admitted its second face: a point on one face of a valley (the ear's front, the collar) that the solve moved along it into the other went face to face in alternate substeps (normals 47-80 degrees apart). Now, in the admission pass, a point on the field whose solved position lies inside the field under a face more than 10 degrees from the one it lies on (`HAIR_ROD_FACE_COSINE`; S10e had 30, which left a 29-degree valley by the bust's ear half admitted: [S10f results](#s10f-results)) has that face admitted as its second contact normal: the plane through where the solve took it, kept in `Hair.SimScratch` row 12 (stride 13) and the admission code slot `HAIR_ROD_FACE_ADMITTED` (`hairRod.hlsli`). The point then moves only along the crease. A body or another entity's field whose origin moves more than 0.512 m in a frame (64 substeps of 8 mm) is placed, not swept (`HAIR_SIM_COLLIDER_TELEPORT`).
 - Grooms built at load can be fitted to a scalp mesh (`hair.load {scalp: {source, center, shell, fit, bind}}`, `FitGroomToScalp`), and `bind` gives per-root joint attachment. `hair.load {rod_inverse: {mesh: true}}` adds the mesh to the rest-state inverse (the stability check does not see it). `hair.load {yaw_degrees}` turns a file groom about +Y.
 
 | Control | Default | Meaning |
@@ -1381,7 +1385,7 @@ in `hairSimulate.hlsl` and `hairGuideLevels.hlsl`.
 - **Tiers** use the simulation LOD's coverage: far below 0.125, near at 0.25 and above (`sFrac` 2), mid between, and far beyond `tier_far_distance` if set. A boundary is crossed only once coverage is 15% past it and the instance has stayed 0.5 s; a new instance takes its tier at once. **Near**: rod, full grid, guided interpolation (if `pgi` and a mesh collider), air field; `pgiTierWeight` ramps over `pgi_tier_seconds`. **Mid**: rod, grid at most `tier_mid_grid_resolution` (16) cells a side, frame skinning. **Far**: rod, no grid. Rigged instances are never far.
 - The far tier is not the current solver: carrying frames across solvers kicked the hair (26-28 mm vertex move at the switch vs 8 mm around it). Kept as `tier_far_current` and as the fallback when scratch runs out.
 - **Scratch lent per frame**: only rod and cosserat get `Hair.SimScratch` rows (a prefix of the simulated guide rows), from a pool `HairCapacities::simScratchRows` (327,680 rows since S10c: a groom at the builder's limits, 4,096 guides of 65 points, needs 266,240 and fell to the far tier at 262,144). Row place changes each frame (`HairInstanceGPU::simScratchBase`, `HairRodScratchSlot`); cosserat history restarts when rows moved.
-- **Sleep**: a guide counts quiet steps in `guideState` bits 16-23 (fastest point under `sleep_speed`, grid change under it, root frame, colliders, mesh field and poses still, no control change `HAIR_SIM_SLEEP_WAKE_ALL`, no gust `HAIR_SIM_SLEEP_GUSTY`). After `sleep_seconds` it sleeps (`HAIR_GUIDE_STATE_ASLEEP`): no substeps, velocity zero. Wakes in the first frame anything moves it. Decided on the GPU in-frame (CPU readback is frames late). Evaluated guides sleep when all parents do; rig guides sleep by wave. A tier change does not wake a guide.
+- **Sleep**: a guide counts quiet steps in `guideState` bits 16-23 (fastest point under `sleep_speed`, grid change under it, root frame, colliders, mesh field and poses still, no control change `HAIR_SIM_SLEEP_WAKE_ALL`, no gust `HAIR_SIM_SLEEP_GUSTY`). After `sleep_seconds` it sleeps (`HAIR_GUIDE_STATE_ASLEEP`): no substeps, velocity zero. Wakes in the first frame anything moves it, and (S10f) in the frame its instance's colliders or body entity are replaced, its mesh field is first built, or a body or field is placed by the teleport rule (before, a still collider put over sleeping hair left it asleep inside). Decided on the GPU in-frame (CPU readback is frames late). Evaluated guides sleep when all parents do; rig guides sleep by wave. A tier change does not wake a guide.
 
 | `hair.sim` field | Default | Meaning |
 |---|---|---|
@@ -1603,8 +1607,8 @@ Outputs in `--out`: `<tag>.json`, `<tag>_guides.csv` (one row a guide, `rank` fi
 ### Traces and the CPU replay
 
 - `hair.trace {mode: "guide", instance, rank}` / `{mode: "auto", speed}` (first guide whose fastest point ends a frame faster than `speed`) / `{mode: "strain", speed}` (first guide whose largest strain ends a frame above) / `{mode: "off"}` (dump before it: off empties the header). Writes `Hair.SimTrace` (16 MB; 3,970 substeps of a 33-point guide); dump with `hair.dump {buffer: "sim_trace", rows}`. A trace carries its own meta (`HAIR_SIM_TRACE_META`, 224 rows after the header: material, settings, gravity, substep, root orientation, colliders, per point rest, `HairGuideRodRest` row and rigid position; header word 7 = header row count, its high 16 bits the rows a point since S10a: 14, before 12) plus per-pass positions, normal reaction, a contact row, and (S10a) row 12 the air the integration took with the drag rate across, row 13 the drag's change of velocity with the relative air speed. A part the guarded substep takes back is overwritten by the next. `cap_trace.py` (S10a tools) tabulates air speed, drag acceleration, impulse and strain per frame.
-- `hair_stress.cs`: `HAIR_STRESS_TRACE=<m/s>` arms it after settling; `HAIR_STRESS_TRACE_STRAIN=<strain>` as each case's motion starts; `HAIR_STRESS_TRACE_SHOULDER=walk`; `HAIR_STRESS_TRACE_GUIDE=<rank>` that guide from each motion's start (the same gust phase in every run; `_guide_` files). Writes `<out>_trace_<groom>_<case>.bin`.
-- **Replay**: `HAIR_ROD_REPLAY=<trace>` with `HAIR_ROD_PHYSICS_ONLY=1` starts the CPU rod substep from the traced state; follows the GPU to 1e-7 m after one substep and 1e-6 to 1.8e-4 m after 64, then runs 4 s. A meta trace needs no groom, in world coordinates, with the trace's own substep (row 0's `w`); older traces are rebuilt from the groom (`HAIR_ROD_REPLAY_GROOM` procedural or `wstraight` / `wcurly`, `HAIR_ROD_REPLAY_HAIR_DIR`, `_YAW`, `_PULL`, `_FROM`). Use meta traces: the stock replay of older traces put the head at the wrong place, assumed 1/240 s and miscounted samples at other substep counts.
+- `hair_stress.cs`: `HAIR_STRESS_TRACE=<m/s>` arms it after settling; `HAIR_STRESS_TRACE_STRAIN=<strain>` as each case's motion starts; `HAIR_STRESS_TRACE_SHOULDER=walk`; `HAIR_STRESS_TRACE_GUIDE=<rank>` that guide from each motion's start (the same gust phase in every run; `_guide_` files). Writes `<out>_trace_<groom>_<case>.bin`; with `HAIR_STRESS_REPEAT` each repeat's rest window too (`_rep<n>.bin`, S10f).
+- **Replay**: `HAIR_ROD_REPLAY=<trace>` with `HAIR_ROD_PHYSICS_ONLY=1` starts the CPU rod substep from the traced state; follows the GPU to 1e-7 m after one substep and 1e-6 to 1.8e-4 m after 64, then runs 4 s. A meta trace needs no groom, in world coordinates, with the trace's own substep (row 0's `w`); older traces are rebuilt from the groom (`HAIR_ROD_REPLAY_GROOM` procedural or `wstraight` / `wcurly`, `HAIR_ROD_REPLAY_HAIR_DIR`, `_YAW`, `_PULL`, `_FROM`). Use meta traces: the stock replay of older traces put the head at the wrong place, assumed 1/240 s and miscounted samples at other substep counts. `HAIR_ROD_REPLAY_GUARD=1` (S10f) replays a guarded trace frame by frame (still root and capsules; not mesh fields, which the CPU lacks): each frame from the state the frame before ended in, against the GPU's parts (count, lengths in ticks, ended above the tolerance).
 - Variant env vars: `HAIR_ROD_REPLAY_STICK`, `_TWIST_SCALE`, `_EXACT`, `_SUBSTEPS`, `_DRAG`, `_SOLVE_TWIST`, `_TWIST_ITERATIONS`, `_TWIST_TOLERANCE`, `_HOLD`, `_VARIANTS`, `_BOUND`, `_CHORD`, `_TURN=<degrees>,<seconds>,<stride>`, `_FRAMES`, `_PHASES=<n>`, `_FROM_REST`, `_SHAKE`, `_FOLD_PARTS`. Test-only: `HAIR_ROD_TEST_PULL`, `HAIR_ROD_TEST_PULL_SOLVE`, `HAIR_ROD_TEST_OLD_STICK`, `HAIR_ROD_REST_WALK`, `HAIR_SIM_TEST_FRICTION_SOLVE`. Test selectors: `HAIR_ROD_PHYSICS_ONLY`, `HAIR_ROD_BODY_ONLY`, `HAIR_ROD_REST_ONLY`, `HAIR_ROD_S4C_ONLY`, `HAIR_ROD_S4D_ONLY`, `HAIR_ROD_S4E_ONLY`, `HAIR_COS_ONLY`, `HAIR_COS_SUITE`. `HairCoreTests` runs them all (`ctest -R HairCore`).
 
 ### Self-check
@@ -1826,7 +1830,8 @@ See [Known limits and artifacts](#known-limits-and-artifacts) for image quality,
 
 ### Contacts and colliders
 
-- **Ear trap.** Point contact cannot hold a segment straddling a part thinner than the segment. S10c's gap closing (8 mm, the default for mesh colliders) fills the groove behind the bust's ear; the ear-front and collar cycles between two faces of a field valley are removed by S10e's second-face contact (`rod_field_faces`), and the 17-55% substep strains of mesh cases by S10e's previous-pose fix (they came from the field starting each repeated or skipped frame a frame's turn away from the hair). Left: `combed` `shake_hard` on the bust ends at 85 mm/s in 2 of 5 runs (not traced; [S10e results](#s10e-results)); hair laid at the scalp (`combed`, `shoulder`, 4 `wcurly` guides) settles at 0.4-0.5 m/s in its first frames because the sphere head is not the scalp. Needs a segment contact row inside the solve or thicker ears in the proxy; interpolated strands go through the head and body (a third of shoulder strands inside a collider in motion, 12-23% at rest, 50 mm deep) unless the mesh collider and guided interpolation are on.
+- **Ear trap.** Point contact cannot hold a segment straddling a part thinner than the segment. S10c's gap closing (8 mm, the default for mesh colliders) fills the groove behind the bust's ear; the ear-front and collar cycles between two faces of a field valley are removed by S10e's second-face contact (`rod_field_faces`), and the 17-55% substep strains of mesh cases by S10e's previous-pose fix (they came from the field starting each repeated or skipped frame a frame's turn away from the hair). S10f: `combed` `shake_hard`'s 85 mm/s was a 29-degree valley half admitted, fixed by admitting faces from 10 degrees; `wstraight` `shake_hard` on the bust still lingers in about a third of runs (65-160 mm/s: near-root points whose groomed pose the 8 mm closing puts inside the field, pressed into it by the pull; [S10f results](#s10f-results)). Hair laid at the scalp (`combed`, `shoulder`, 4 `wcurly` guides) settles at 0.4-0.5 m/s in its first frames because the sphere head is not the scalp. Needs a segment contact row inside the solve or thicker ears in the proxy; interpolated strands go through the head and body (a third of shoulder strands inside a collider in motion, 12-23% at rest, 50 mm deep) unless the mesh collider and guided interpolation are on.
+- **Colliders at scale (S10g).** No broad phase: every point tests every collider about 9-27 times a substep, and one collider's travel sets every guide's substeps and blocks every guide's sleep; at most 8 slots, 2 normals a point, one body entity, one field per instance (not shared; the field pool holds about one 4 mm bust). **Mesh-collider instances never sleep:** the field's box corners report 6e-8 m of travel every frame (round-off; a threshold fixes it). Another entity's field takes its previous pose from the publication, not `Hair.SimPrevious`. A collider resting on the scalp is only partly bounded by futility (point 1 only). A helmet needs pin regions, not contact ([Cost overview (S10g)](#cost-overview-s10g)).
 - **Segment contact.** Only points collide: a collider thinner than twice a segment (finger, collar edge) can pass between points. Closest point between segment and capsule axis is proposed, not built.
 - Guides end up to 2.4 mm inside the mesh in four cases (stretch passes and guard put-backs not re-collided in the same substep). Open meshes along z are signed wrong; one collider per instance; proxy skin ignores skeleton LOD; a skinned field's deformation is not in the air bodies' velocity. Short radial grooms are no better than capsules with the mesh, so it cannot yet be the default.
 
@@ -1959,48 +1964,20 @@ Against "no worse than the rate" on the suite: strain now equal or better (0.22%
 
 ### S10b results
 
-Tools and raw results: `C:\Users\matth\.claude\plans\hair_tools\hairS10b` (`progress.txt` indexes them; `s10b_table.py`,
-`s10b_table_g2.md`, `contact_tests.txt`, `cost_s10b.sh`). One run per configuration. Pull-off runs have the body, 8 s settle limit.
+Tools, raw results and the full table: `hair_tools/hairS10b` (`s10b_table_g2.md`). One run per configuration; pull-off runs
+with the body, 8 s settle limit.
 
-**Item 0, `rod_guarded` on by default.** Full regression green (10 scenarios, 0 failed checks). Default suite: no lingering,
-substep strain at most 0.25% (curly gust 0.32% before), deviations within the run spread, winds identical. Acceptance grooms:
-the shoulder groom's `turn` lingered (1.4 m/s; S10a: 3 of 16 plain, 7 of 16 guarded), the rest settled. Cost (`Hair::Simulate`, solo; rest / shake loop / gust loop): curly 0.64 / 5.72 / 5.34 ms, `wstraight` 0.14 / 1.87 / 1.51, `wcurly` 0.45 / 4.11 / 2.80, as S10a measured the guard (plain: 0.64 / 5.82 / 4.96, 0.14 / 1.98 / 1.42, 0.45 / 3.59 / 2.67): nothing at rest, -6% to +14% in motion.
-
-**The two-guide crossing on the production rod** (`HairContactTests.cpp`) matches the user's probe: 44.4% of the upper guide's
-weight passed down (probe 41.8%), equal and opposite impulses, nothing when separated, retained offsets after a lateral push; the
-pair's energy rises 9% of a 5 mm drop's from a low in the first bounces (the force is a frame late).
-
-**Whole grooms on the GPU** (pull off; contacts at the default lock radius; off is the same build):
-
-| groom | contacts at release (segments) | weight passed by contacts at release / after motion | release drift p95 / max mm, off / on | rest max mm/s (`shake_hard`, `sharp_right`, `walk`), off / on | drape kept `walk` / `sharp_right`, off / on | end states floating, on |
-|---|---|---|---|---|---|---|
-| `combed` | 101k (28.7k) | 0.2% / 1.7-7.2% | 1.07 / 8.3, 1.02 / 9.3 | 0 / 2 / 0, 572 / 283 / 526 | 47/54, 30/54; 35/46, 18/46 | 31-150 |
-| `shoulder` | 105k (28.7k) | 0.16% / 3-111% | 0.90 / 7.8, 1.12 / 36 | 522 (flaky) / 9 / 1, 6146 / 2281 / 692 | 630/635, 623/635; 304/550, 187/553 | 53-102 |
-| `wcurly` | 145-149k (37k) | 0.39% / 3.8-8.8% | 1.74 / 11.6, 1.29 / 5.6 | 1 / 0 / 0, 391 / 381 / 475 | (none on the shoulders) | 376-618 |
-| `wcurly` on the bust (mesh), `turn` | 164k | 0.43% / 8.7% | 1.37 / 6.0, 1.06 / 3.7 | 887 / 800 (both linger) | | 284 (penetrating 261, off 6) |
-| 65-point `wcurly` (3,072 guides), `nudge` | 663k (190k) | 5.0% / 6.1% | 250 / 325, 250 / 351 | 99 / 5,904 | | 848 |
-
-With the pull on (`shake_hard`, `turn`) every groom lingers with contacts (585-4,642 mm/s; 0-9 without, but the shoulder
-`turn`). "Floating" end states are guides held up by hair, which the classifier does not know about.
-
-- **Contacts are plentiful** (3.5-4.5 a segment at release, every slot taken; the lock radius from the bound strands' spread puts
-  every groomed neighbour in contact) but **carry almost nothing at release** (0.16-0.43% of the weight, 5% on the 65-point groom):
-  the stiffened rest state already holds the hair. The 65-point `wcurly` 250 mm drift is buckling, unchanged by contacts.
-- **They make hair linger**: a dense network of frame-late forces keeps hair moving after every motion, pull on or off, and pushes
-  drapes off the shoulders; at a tenth of the radius `combed` still held 22.6k contacts and lingered at 78 mm/s.
-
-**Cost** (statistical profiler, solo, no body; rest / shake loop / gust loop, ms): `Hair::Contacts` 26.1 / 7.2 / 29.5 (curly),
-7.0 / 4.1 / 8.8 (`combed`), 6.2 / 3.9 / 8.3 (`wstraight`), 16.5 / 5.6 / 20.4 (`wcurly`); `Hair::Simulate` at rest 3-11x (contacts
-keep guides awake). One near groom's contacts cost 4-30 ms against a whole near-tier simulation of 0.1-6 ms.
-
-**Decision: guide contacts stay optional and off.** The evidence is negative: contacts are plentiful, carry little weight, do
-not fix the release-drift case, add lingering everywhere and cost 4-30 ms a groom. What is missing: an implicit contact (inside the
-banded solve, so a contact does not act a frame late), a lock radius that makes contacts sparse (crossings and layers, not
-groomed neighbours), and a case where support is actually short.
-
-**The continuum alternative (not built).** An MPM-style continuum with a frictional material state (Jiang et al. 2017) on the S5
-grid would carry dense contact without pair lists (guide points as particles, 27-cell transfers; about 1-3 ms and a few MB for a
-near groom at 4 substeps), but it must synchronize every substep across guides, losing the per-guide adaptive and guarded substeps.
+- **`rod_guarded` on by default** (item 0): full regression green, default suite no lingering, substep strain at most 0.25%;
+  `Hair::Simulate` nothing at rest, -6% to +14% in motion.
+- **Guide contacts** reproduce the user's two-guide crossing on the production rod (44.4% of the upper guide's weight passed
+  down, probe 41.8%; equal and opposite impulses). On whole grooms (pull off) they are plentiful (3.5-4.5 a segment at release)
+  but carry 0.16-0.43% of the weight at release (5% on the 65-point `wcurly`, whose 250 mm drift is buckling and unchanged),
+  make every groom linger after motion (283-6,146 mm/s pull off, 585-4,642 pull on), leave 31-848 guides "floating" on hair,
+  and cost 4-30 ms a groom (`Hair::Contacts`; `Hair::Simulate` 3-11x at rest, contacts keep guides awake).
+- **Decision: guide contacts stay optional and off.** Missing: an implicit contact inside the banded solve, a lock radius that
+  makes contacts sparse (crossings and layers, not groomed neighbours), and a case where support is actually short. An MPM-style
+  frictional continuum on the S5 grid (Jiang et al. 2017) would carry dense contact without pair lists (about 1-3 ms a near groom)
+  but must synchronize every substep across guides, losing the per-guide adaptive and guarded substeps. Not built.
 
 ### S10c results
 
@@ -2096,18 +2073,12 @@ Bust, mesh collider (S10d / S10e):
 
 The pull-off `wcurly` ear-front cycle went with it (0 of 10 runs, `turn` and `shake_hard`, lingering).
 
-**Two-face contact (item 2).** With that fixed, traces still showed points alternating between two faces of a valley (`combed`
-point 4, 47 degrees; `wstraight` point 3, 73 degrees): the field is one collider, so admission never took its second face.
-Built `rod_field_faces` ([Mesh collision](#mesh-collision-s8a)); on by default (it acts only on the opt-in mesh collider).
-Mesh cases (`combed`, `shoulder`, `wstraight`, `wcurly` x `shake_hard`, `turn`, pull on): lingering 2 of 8 off, 2 of 21 on;
-rest mm/s off / on: `combed` `shake_hard` 101, 164, 190 / 18, 18, 85, 85, 5; `combed` `turn` 49, 50 / 2, 7, 2, 5; `wstraight`
-`shake_hard` 58 / 2, 31, 26, 29; the others 1-3 either way; strain within tolerance, nothing capped. The `combed` `shake_hard`
-runs that still end at 85 mm/s (2 of 5) are open (not traced: the traced run settled).
+**Two-face contact (item 2).** Traces still showed points alternating between two faces of a valley (`combed` point 4, 47
+degrees; `wstraight` point 3, 73 degrees). Built `rod_field_faces` (on by default; S10f lowered its angle to 10 degrees). Mesh
+cases lingering 2 of 8 off, 2 of 21 on; `combed` `shake_hard` 101-190 off, 5-85 on (rest mm/s).
 
-**`grid_pic_skip_held` (item 3).** 33-point `combed`, pull off, stick + friction through the solve, body, 3 repeats a case
-(rest mm/s): off `shake_hard` 46, 46, 62, `turn` 52, 47, 42, `walk` 52, 57, 54 (mean 51; 5 of 9 just over 50); on 47, 45, 49 /
-46, 43, 42 / 164, 66, 89 (mean 66). Default suite, 2 repeats each: 0 of 36 lingering either way, settle sum 28.0 / 27.6 s, winds
-identical. S10d's single-run gap (178 / 52 / 158 with the grid) did not reproduce. The option stays off.
+**`grid_pic_skip_held` (item 3)** stays off: 33-point `combed`, pull off, stick + friction through the solve, 3 repeats a case:
+rest mean 51 mm/s off, 66 on (`walk` 164 / 66 / 89 on); default suite 0 of 36 lingering either way. S10d's grid gap did not reproduce.
 
 **Device hang (item 4).** Reproduced with the demo's tour: three grooms (the 4,096-guide 65-point curly on the bust), every
 head shaking hard, the body prop switched to a capsule dropped onto the bust's scalp: frames of 1.6 and 8.2 s, then
@@ -2126,6 +2097,73 @@ results: 1,000 g `curly` / `wcurly` 0.81 / 0.25% (S10a 0.81 / 0.25; a budget of 
 5.36, `combed` 0.13 / 2.01 / 1.86, `wstraight` 0.14 / 1.89 / 1.51, `wcurly` 0.44 / 3.69 / 2.77 (S10d 0.64 / 5.31 / 5.11, 0.13 /
 2.13 / 1.79, 0.14 / 1.89 / 1.44, 0.44 / 3.76 / 2.69): flat. `Hair.SimScratch` +5 MB. Full regression green (10 scenarios, 0 failed
 checks); default suite 0 of 36 lingering, substep strain at most 0.25%; HairCoreTests and the Script tests pass.
+
+### S10f results
+
+Tools, raw results: `hair_tools/hairS10f` (`progress.txt`; `tr_cycle.py` tabulates a trace's contacts per substep,
+`guard_inside.cs` makes the guard trace, `q_w.ps1` the repeat queues). Bust, mesh collider, pull on; lingering is rest over
+50 mm/s; `HAIR_STRESS_REPEAT=4` gives four rest windows a launch, each traced (`_rep<n>.bin`).
+
+**`combed` `shake_hard` at 85 mm/s (item 1).** Fresh runs settle (13-40 mm/s, 0 of 6); with repeats 5 of 12 rest windows lingered
+in 2 of 3 launches, every one the same guide (3438) at exactly 85 mm/s. Its trace is a period-7-substep limit cycle with no frame
+input: point 4 sits in a valley of the closed field by the ear whose faces are 28.8 degrees apart, pressed in by the shape pull
+(0.5 mm a substep). S10e's second-face admission needed 30 degrees, so the sampled normals admitted the face in some substeps
+only; every seventh substep the projection took the other face and kicked the point 0.2 mm (85-90 mm/s on its neighbours).
+Points 3 and 5 are free, the guard never splits, grid and friction play no part. **Fix:** `HAIR_ROD_FACE_COSINE` 0.866 -> 0.985
+(10 degrees). After: 0 of 12 (repeats; 2-40 mm/s). The mesh suite (`combed`, `shoulder`, `wstraight`, `wcurly` x `shake_hard`,
+`turn`) and pull-off `wcurly` (`turn`, `shake_hard`: 1 mm/s) stay at substep strain 0.25% with nothing capped.
+`wstraight` `shake_hard` lingers either way (30 degrees: 4 of 12, 65-73 mm/s; 10 degrees: 4 of 9, 69-158 mm/s): a near-root
+point whose groomed pose lies inside the closed field is pushed 1.2 mm a substep into it by the pull, against normals 24 degrees
+apart (a period-2 cycle; with the face admitted every other substep the amplitude doubles), and another guide sits in a narrow
+groove (normals 120 degrees apart). Open: the pull's goal should not lie inside the collider (or the closing should not cover
+the scalp's roots).
+
+**Skeleton previous palette (item 2): not a bug.** Bone palettes are not in the per-object publication: the skeleton manager
+uploads each skinned entity's palette in every rendered frame (two slots, previous = the other; `BeginFrame` sets previous =
+current for a skeleton not uploaded), so the previous palette is the one the frame before bound; the skinned field's two slots
+are its last two builds. Measured on `bust_turn.glb` (`bone` attach, clip turning the head, entity shaken): `root_shift` 0.0 mm
+in every frame through 24 repeats and 12 skips. Nothing changed. Seen on the way: on that bust `shake_hard` caps 135 parts at
+3.82% substep strain (bone-attached roots against a skinned field; not traced) and its rest windows mean nothing (the clip
+keeps turning).
+
+**CPU guard parity (item 3).** `HairRodCpu.h` has the GPU's limits: `GuardStartedInside` (point 1 more than 2 mm plus the
+colliders' travel share inside a capsule at a part that ended above the tolerance: no more halving that frame), the budget, and
+`Strand::frustrated` (the next frame's count without the fastest point). Test `TestGuardedRootInside` (`HairRodStretchTests.cpp`):
+point 1 12 mm inside a ball: futile at once, 4 parts, 3 capped, 0 halvings, 4 substeps the frame after; 1 mm inside: halved as
+before (19 halvings), never futile. GPU trace (`guard_inside.cs`, a sphere over the scalp, point 1 28 mm inside) replayed frame
+by frame (`HAIR_ROD_REPLAY_GUARD=1`): 40 of 40 frames agree (4 parts, all above the tolerance; CPU futile, frustrated, 0
+halvings); with point 1 outside, 28 of 28 frames agree with ends within 1e-6 m.
+
+**Sleep did not wake for a new collider (found on the way).** The first guard trace was empty: guides asleep (S9) stayed asleep
+under a sphere placed over the scalp by `hair.colliders` (0 parts in 40 frames). Now the frame an instance's colliders or body
+entity change, its mesh field's first build, and a teleported body or field wake them (16,000 parts a frame in the same run).
+The demo tour (body switched onto the bust) still passes: worst `Hair::Simulate` 68 ms, worst frame 204 ms.
+
+**Cost and tests.** `Hair::Simulate` (statistical profiler, solo; rest / shake loop / gust loop, ms): curly 0.65 / 5.73 / 5.35,
+`combed` 0.13 / 2.33 / 1.86, `wstraight` 0.14 / 1.98 / 1.51, `wcurly` 0.44 / 3.99 / 2.79 (S10e 0.64 / 5.46 / 5.36, 0.13 / 2.01 /
+1.86, 0.14 / 1.89 / 1.51, 0.44 / 3.69 / 2.77): rest and gusts flat; shake loops +3-16% with no change on their path (capsules,
+awake), within the shake loop's run spread. Default arithmetic unchanged off mesh colliders, so no full regression. HairCoreTests and
+the Script tests pass.
+
+### Cost overview (S10g)
+
+Solo, statistical profiler, 4,096 guides, every guide simulated, surface path; `Hair::Simulate` ms rest / shake loop / gust
+loop (other hair passes in `hair_tools/hairS10g/s10g_report.md`, which also has the code read and the design analysis).
+
+| Configuration | `curly` | `combed` | `wstraight` | `wcurly` |
+|---|---|---|---|---|
+| Default (head + neck capsules) | 0.65 / 6.15 / 5.56 | 0.13 / 2.14 / 1.89 | 0.14 / 2.19 / 1.54 | 0.45 / 4.05 / 2.82 |
+| Bust mesh collider + PGI (Evaluate x1.9-3.3) | 4.62 / 6.88 / 6.26 | 2.28 / 3.39 / 2.65 | 1.81 / 3.80 / 3.19 | 4.70 / 7.28 / 4.26 |
+| Physical air + airflow (`Hair::Grid` 0.5-1.2) | 0.86 / 4.31 / 10.36 | | 0.18 / 1.49 / 1.65 | 0.55 / 3.21 / 4.81 |
+
+Rigs: ponytail (32 guides) 0.20 / 3.66, braid 2.00 / 5.09 (rest / shake). Crowd of 100 (26 simulated): Grid + Simulate +
+GuideLevels 1.33 swaying, 0.17 still. Colliders on `curly`: each capsule adds 0.3-0.45 ms whether near the hair or not (no
+broad phase); one that travels raises every guide's substeps (8 travelling spheres: shake 6.15 -> 14.1); two spheres touching
+the hanging curls wake 19 guides that cost 3.2 ms at rest (they sit in 26 waves: ranks are spread over the scalp); a sphere
+pressing 18 mm into the scalp costs 15.2 ms (228 futile guides, the whole groom kept awake through the grid; 72 ms with
+`rod_guarded` off). Helmet prototype (closed shell as mesh collider over `combed`): hair under it is not pinned (slides 6-9 mm
+mean in a shake), never sleeps (2.4 ms at rest), a tight fit costs 8.75 ms shaking, and putting it on at once leaves 7% of the
+covered guide points inside the shell and 244 poking out; lowering it on over 0.5 s captures cleanly.
 
 ## Units and axes
 

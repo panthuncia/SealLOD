@@ -632,6 +632,8 @@ Json DescribeSim(const HairSimStatus& status)
             { "guard_retries", instance.guardRetries },
             { "guard_extra_passes", instance.guardExtraPasses },
             { "guard_capped", instance.guardCapped },
+            { "wave_parts", instance.wavePartsMax }, // step S10g
+            { "guard_futile", instance.guardFutile },
             // Step S10b: guide contacts.
             { "contacts", instance.contacts },
             { "contacts_loaded", instance.contactsLoaded },
