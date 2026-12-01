@@ -1,5 +1,5 @@
-// HairGroomCheck: CPU validation of a groom's guides before the GPU sees them (step S4f; docs/hair.md, "Groom validation
-// and dense-groom preprocessing (S4f)").
+// HairGroomCheck: CPU validation of a groom's guides before the GPU sees them (step S4f; docs/hair.md,
+// "`HairGroomCheck`").
 //
 // It builds the groom exactly as the runtime's hair.load does (the production .hair / Alembic / .groom readers or
 // hair_stress.cs's procedural and fitted grooms, BuildGroom, then the default rest state: the inverse stiffened to its
@@ -20,10 +20,14 @@
 //   json's "pgi" block): --pgi-drift, --pgi-penalty, --pgi-margin <m>, --pgi-solves, --pgi-transfer joints|frames|force,
 //   builder: --max-vertex-level, --min-vertex-level, --max-guides, --guide-min-segment <m>, --guide-curl-points <n>,
 //   --guide-density <0..1>, --guide-error <m>, --clump-radius <m>, --auto (auto-tuning: --budget-ms, --max-error-mm).
+//   step S10b, guide contacts (HairContactCpu.h) on the whole groom, every guide in lockstep frame by frame (no samples):
+//   --contacts 0|1|2 (off, on, both in turn), --contact-rest <s> (the release at rest), --contact-shake <s> (hair_stress.cs's
+//   shake_hard for this long, then the release again), --contact-cell <m>, --contact-reach <factor>, --contact-radius <factor>.
 
 #include "Hair/GroomBuilder.h"
 #include "Hair/GroomFile.h"
 #include "Hair/HairFileReader.h"
+#include "Hair/HairContactCpu.h"
 #include "Hair/HairInterpShared.h"
 #include "Hair/HairRodCpu.h"
 #include "Hair/ProceduralGroom.h"
@@ -90,6 +94,10 @@ struct Options {
     float budgetMs = 0.0f;  // --budget-ms: Hair::Simulate at rest, predicted (0: none)
     float maxErrorMm = 10.0f; // --max-error-mm: interpolation error in motion, 95th percentile
     bool inverseColliders = false; // --inverse-colliders 1: the rest-state inverse with the head's colliders
+    float twistBonding = -1.0f;    // step S10d: --twist-bonding b_t (GroomPhysicalMaterial::twistBondingExponent; < 0: the groom's)
+    float maxTwist = 0.0f;         // step S10d: --max-twist radians, the rest-state inverse's twist bound (0: RodInverseSettings')
+    int contacts = -1;          // step S10b: --contacts 0|1|2 runs the lockstep contact protocol instead of the check
+    float contactRest = 3.0f, contactShake = 0.0f, contactCell = 0.02f, contactReach = 1.0f, contactRadius = 1.0f;
     // Builder settings (GroomBuildSettings; 0 / negative: the groom's default).
     int maxVertexLevel = 0, minVertexLevel = -1, maxGuides = 0;
     GroomBuildSettings build;
@@ -770,6 +778,8 @@ bool ParseArgs(int argc, char** argv, Options& o)
         else if (k == "--threads") o.threads = static_cast<unsigned>(n);
         else if (k == "--pull") o.pull = f;
         else if (k == "--stick") o.stick = n != 0;
+        else if (k == "--twist-bonding") o.twistBonding = f;
+        else if (k == "--max-twist") o.maxTwist = f;
         else if (k == "--friction-solve") o.frictionSolve = n != 0;
         else if (k == "--substeps") o.substeps = n;
         else if (k == "--rest") o.restSeconds = f;
@@ -785,6 +795,12 @@ bool ParseArgs(int argc, char** argv, Options& o)
         else if (k == "--inverse-colliders") o.inverseColliders = n != 0;
         else if (k == "--budget-ms") o.budgetMs = f;
         else if (k == "--max-error-mm") o.maxErrorMm = f;
+        else if (k == "--contacts") o.contacts = n;
+        else if (k == "--contact-rest") o.contactRest = f;
+        else if (k == "--contact-shake") o.contactShake = f;
+        else if (k == "--contact-cell") o.contactCell = f;
+        else if (k == "--contact-reach") o.contactReach = f;
+        else if (k == "--contact-radius") o.contactRadius = f;
         else if (k == "--pgi-drift") g_pgi.drift = f;
         else if (k == "--pgi-penalty") g_pgi.penalty = f;
         else if (k == "--pgi-margin") g_pgi.margin = f;
@@ -838,6 +854,117 @@ struct Summary {
     bool built = false;
 };
 
+// Step S10b: the guide contacts on the whole groom. Every guide is stepped frame by frame in lockstep with one contact
+// pass (ContactWorld::Step) before each frame: released at rest, optionally shaken and released again. Prints, for contacts
+// off and on: release drift (guide points' distance from the groomed shape: median / p95 / max), the fastest point at the
+// end, the share of the groom's weight the contacts pass down (vertical force over weight), points resting on colliders,
+// contact counts and the cells' load, and the CPU time of the contact pass and of the guides' frames.
+int ContactRun(const Options& o, const BuiltGroom& groom, const Placement& place, const RodSettings& settings, const std::vector<Strand>& start)
+{
+    const std::uint32_t count = static_cast<std::uint32_t>(start.size());
+    const std::vector<std::size_t> rows = GuideRestRows(groom);
+    const std::vector<float> fibre = GuideFibreLengths(groom);
+    double fibreSum = 0.0;
+    for (std::size_t i = 0; i < rows[count]; ++i) fibreSum += fibre[i];
+    const float meanFibre = static_cast<float>(fibreSum / std::max<double>(1.0, static_cast<double>(rows[count])));
+    const std::vector<float> radii = GuideContactRadii(groom);
+    std::vector<ContactGuide> contactGuides(count);
+    std::vector<float> radiusList;
+    for (std::uint32_t g = 0; g < count; ++g) {
+        ContactGuide& c = contactGuides[g];
+        const std::size_t n = start[g].x.size();
+        c.mass.resize(n);
+        for (std::size_t j = 0; j < n; ++j) c.mass[j] = std::max(fibre[rows[g] + j] / meanFibre, 1.0e-3f);
+        c.radius = radii[g] * place.scale * o.contactRadius;
+        double factor = 0.0;
+        for (const float k : start[g].stiffness) factor += k;
+        factor = start[g].stiffness.empty() ? 1.0 : factor / static_cast<double>(start[g].stiffness.size());
+        c.stiffnessPerMass = static_cast<float>(std::pow(HAIR_ROD_REFERENCE_LENGTH, 4.0) * factor / settings.bendCompliance);
+        radiusList.push_back(c.radius);
+    }
+    std::printf("%s: lock radius p10 %.2f p50 %.2f p90 %.2f max %.2f mm; bending reach in 1/60 s (median guide) %.1f cm\n", o.tag.c_str(),
+        1000.0f * Percentile(radiusList, 0.1), 1000.0f * Percentile(radiusList, 0.5), 1000.0f * Percentile(radiusList, 0.9), 1000.0f * Percentile(radiusList, 1.0),
+        100.0f * std::sqrt(std::sqrt(contactGuides[count / 2].stiffnessPerMass) / 60.0f));
+    const int restFrames = static_cast<int>(std::lround(o.contactRest * 60.0f));
+    const int shakeFrames = static_cast<int>(std::lround(o.contactShake * 60.0f));
+    for (int on = o.contacts == 1 ? 1 : 0; on <= (o.contacts == 0 ? 0 : 1); ++on) {
+        std::vector<Strand> guides = start;
+        ContactWorld world;
+        ContactSettings cs;
+        cs.cell = o.contactCell;
+        cs.reachScale = o.contactReach;
+        cs.staticFriction = groom.material.staticFriction;
+        cs.kineticFriction = groom.material.kineticFriction;
+        double contactMs = 0.0, frameMs = 0.0;
+        ContactStats last;
+        double lift = 0.0, weight = 0.0;
+        int sampled = 0;
+        const HairQuat root0 = guides.empty() ? HairQuatIdentity() : guides[0].root;
+        const auto measure = [&](const char* phase) {
+            std::vector<float> drift;
+            float fastest = 0.0f;
+            int resting = 0, freePoints = 0;
+            for (const Strand& s : guides) {
+                fastest = std::max(fastest, FastestSpeed(s));
+                for (std::size_t j = 2; j < s.x.size(); ++j) {
+                    drift.push_back(Length(s.x[j] - s.rigid[j]));
+                    ++freePoints;
+                    if (NearestGap(s, s.x[j], settings) < 0.001f) ++resting;
+                }
+            }
+            std::map<long long, int> perSegment;
+            for (const GuideContact& c : world.contacts) {
+                ++perSegment[(static_cast<long long>(c.a) << 8) | c.ia];
+                ++perSegment[(static_cast<long long>(c.b) << 8) | c.ib];
+            }
+            int most = 0;
+            for (const auto& [k, v] : perSegment) most = std::max(most, v);
+            std::printf("%s contacts %s %s: drift median %.2f p95 %.2f max %.1f mm; fastest %.1f mm/s; contacts carry %.1f%% of the weight (last second); "
+                        "%.1f%% of free points on a collider; %d contacts (%d loaded, %d sliding), most on a segment %d, %d segments touched; "
+                        "busiest cell %d, candidates %lld, slots full %d; contact pass %.1f ms, frames %.1f ms a frame (CPU)\n",
+                o.tag.c_str(), on ? "on" : "off", phase, 1000.0f * Percentile(drift, 0.5), 1000.0f * Percentile(drift, 0.95), 1000.0f * Percentile(drift, 1.0),
+                1000.0f * fastest, weight > 0.0 ? 100.0 * lift / weight : 0.0, 100.0f * resting / std::max(freePoints, 1), last.contacts, last.loaded,
+                last.sliding, most, static_cast<int>(perSegment.size()), last.busiestCell, last.candidates, last.slotsFull,
+                contactMs / std::max(sampled, 1), frameMs / std::max(sampled, 1));
+            std::fflush(stdout);
+        };
+        const auto run = [&](int frames, bool shake) {
+            lift = weight = 0.0;
+            contactMs = frameMs = 0.0;
+            sampled = 0;
+            for (int f = 0; f < frames; ++f) {
+                const auto t0 = std::chrono::steady_clock::now();
+                if (on) {
+                    last = world.Step(guides, contactGuides, 1.0f / 60.0f, cs, settings.gravity, settings.substepSeconds);
+                    if (f >= frames - 60) {
+                        lift += last.lift;
+                        weight += last.weight;
+                    }
+                }
+                const auto t1 = std::chrono::steady_clock::now();
+                HairQuat q = HairQuatIdentity();
+                if (shake) q = Yaw(o.shakeDegrees * std::sin(2.0f * kPiF * o.shakeHz * static_cast<float>(f + 1) / 60.0f));
+                ParallelFor(guides.size(), o.threads, [&](std::size_t g) {
+                    Strand& s = guides[g];
+                    Frame(s, settings, 1.0f / 60.0f, HairQuatMul(q, root0), s.offset, s.body, s.bodyOffset, 0, o.substeps);
+                });
+                const auto t2 = std::chrono::steady_clock::now();
+                contactMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
+                frameMs += std::chrono::duration<double, std::milli>(t2 - t1).count();
+                ++sampled;
+            }
+        };
+        run(restFrames, false);
+        measure("release");
+        if (shakeFrames > 0) {
+            run(shakeFrames, true);
+            run(restFrames, false);
+            measure("after shake");
+        }
+    }
+    return 0;
+}
+
 int Check(const Options& o, Summary& summary)
 {
     const auto wall0 = std::chrono::steady_clock::now();
@@ -849,12 +976,14 @@ int Check(const Options& o, Summary& summary)
         return 1;
     }
     const double buildSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall0).count();
+    if (o.twistBonding >= 0.0f) groom.material.twistBondingExponent = o.twistBonding; // step S10d (hair.load physical's place)
     // The runtime's default rest state (HairRuntime::LoadGroom since step S4e): the inverse without colliders, stiffened to its bounds.
     RodInverseSettings inverseSettings;
     inverseSettings.metresPerUnit = place.scale;
     inverseSettings.stiffenToBounds = true;
     inverseSettings.compliances = RodCompliancesOf(groom.material);
     inverseSettings.staticFriction = groom.material.staticFriction;
+    if (o.maxTwist > 0.0f) inverseSettings.maxTwist = o.maxTwist;
     std::vector<RodInverseStats> inverse;
     const auto rest0 = std::chrono::steady_clock::now();
     // --inverse-colliders 1: the inverse with the head's colliders (hair.load rod_inverse with hair_stress.cs's), in groom
@@ -896,6 +1025,7 @@ int Check(const Options& o, Summary& summary)
         geometry[rank] = MeasureGeometry(guides[rank], settings);
         regions[rank] = Region(points[0], place.face);
     }
+    if (o.contacts >= 0) return ContactRun(o, groom, place, settings, guides);
     // The sampled render strands (not guides), each with its own rest state as a guide would have it.
     std::vector<Sample> samples;
     {

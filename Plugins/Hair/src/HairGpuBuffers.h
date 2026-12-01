@@ -80,6 +80,14 @@ struct HairGpuBuffers {
     // Stage 4 M2: the air field's working rows, two float4 a grid cell (hairAir.hlsl), for the cells below HairCapacities::airCells
     // (where the instances with a field have their grids).
     std::shared_ptr<org::Buffer> airWork;
+    // Step S10b, guide contacts (hairContact.hlsl): HAIR_CONTACT_SLOTS slots of two float4 a contact row (held from frame to frame),
+    // two int4 a contact row of loads (impulse and touches, move), the hash's bucket heads (uint, and the node count after them),
+    // its nodes (uint4), and each guide's lock radius (float, asset guideBase + rank; GuideContactRadii).
+    std::shared_ptr<org::Buffer> contacts;
+    std::shared_ptr<org::Buffer> contactLoad;
+    std::shared_ptr<org::Buffer> contactHeads;
+    std::shared_ptr<org::Buffer> contactNodes;
+    std::shared_ptr<org::Buffer> guideContactRadii;
     // uint, float4 rows as four uints: the simulation trace (hair.trace; HAIR_SIM_TRACE_* in HairRuntimeGPUTypes.h).
     std::shared_ptr<org::Buffer> simTrace;
     // Step S8a's mesh colliders: HairMeshColliderGPU per instance row; the proxies' HairMeshVertexGPU and HairMeshTriangleGPU;

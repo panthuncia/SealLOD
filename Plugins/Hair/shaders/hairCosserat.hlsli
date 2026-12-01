@@ -122,7 +122,7 @@ float3 HairCosseratPointStep(RWStructuredBuffer<HairGuidePoint> guidePoints, uin
     }
     if (reaction > 0.0f)
     {
-        const float3 relative = moved - guidePoints[row].solverPrevious - HairColliderSurfaceStep(colliderFrames[contactFrame], moved, substepCount);
+        const float3 relative = moved - guidePoints[row].solverPrevious - HairColliderSurfaceStep(colliderFrames[contactFrame], moved, (float)max(substepCount, 1u));
         moved += HairRodFrictionMove(relative, contactNormal, reaction, staticFriction, kineticFriction);
     }
     return all(moved == moved) ? moved : x;

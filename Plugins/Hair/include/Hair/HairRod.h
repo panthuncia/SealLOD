@@ -12,8 +12,8 @@ namespace br::hair {
 // The build gravity: rest states are solved for this, along the groom's -Y.
 inline constexpr float kRodBuildGravity = 9.81f;
 
-// The physical material of a groom's guides, in SI, from which the rod solver's compliances come (docs/hair.md, "Rod
-// corrections (S1)"). A guide stands for `fibreCount` fibres of radius `fibreRadius`: its mass is N times a fibre's, and
+// The physical material of a groom's guides, in SI, from which the rod solver's compliances come (docs/hair.md, "The
+// physical material"). A guide stands for `fibreCount` fibres of radius `fibreRadius`: its mass is N times a fibre's, and
 // its bend stiffness N^b times a fibre's, b the bonding exponent between 1 (N loose fibres, each bending on its own) and
 // 2 (a bonded bundle of N, whose second moment of area goes with N^2): the authored "styling stiffness". Twist goes as
 // bend does (GJ / EI = 2 G / E for a round fibre). Friction is Coulomb's against the colliders; drag the rate, per unit
@@ -35,7 +35,7 @@ struct GroomPhysicalMaterial {
     // b_t: the twist stiffness goes with N^b_t times a fibre's; 0 (the default) means b. Step S4a: a bundle of loose
     // fibres twisted about its axis twists each fibre on its own (b_t = 1) even where friction between them bonds their
     // bending. (Step S4e did not make 1 the default: at GJ / EI 0.075 the frames' Newton steps stop converging on a strand
-    // pulled out of shape; docs/hair.md, "Friction through the solve (S4e)".)
+    // pulled out of shape; docs/hair.md, "The physical material".)
     float twistBondingExponent = 0.0f;
     float pad1 = 0.0f;
     float pad2 = 0.0f;
@@ -68,6 +68,9 @@ struct HairDragCoefficients {
     float reynoldsPerSpeed = 0.0f;
     float buoyancy = 0.0f;
     float addedMass = 0.0f;
+    // Step S10a: the drag's exposure, the share of its fibres' isolated drag a lock takes (GroomDragExposure; hair.medium
+    // exposure). It scales the drag rates only (viscousRate's other use, the fibre's mass, is the fibre's own).
+    float exposure = 1.0f;
     bool operator==(const HairDragCoefficients&) const = default;
 };
 HairDragCoefficients DragCoefficientsOf(const GroomPhysicalMaterial& material, const HairMedium& medium);
@@ -128,8 +131,8 @@ RodRestResidual RodRestResidualAt(std::span<const Float3> points, Float3 gravity
 std::vector<float> RodStiffening(std::span<const Float3> points, const GroomPhysicalMaterial& material, float metresPerUnit, float safety);
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Step S4b: the regularized rest-state inverse and the stability check (HairRodInverse.cpp; docs/hair.md, "Rest-state
-// inverse and pull-off gate (S4b)").
+// Step S4b: the regularized rest-state inverse and the stability check (HairRodInverse.cpp; docs/hair.md, "The rest
+// state").
 //
 // The inverse (after Takahashi and Batty 2025) solves for the rest state in the rod's own rest parameters, the same
 // RodRest the walk above gives (bend, tension and twist multipliers per unit gravity, so the runtime's rest offsets, rest

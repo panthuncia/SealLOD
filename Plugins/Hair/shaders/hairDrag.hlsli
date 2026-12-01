@@ -14,8 +14,9 @@
 // `tangent` there and the acceleration `acceleration` (gravity less buoyancy): the velocity relative to the air, across and
 // along the strand, relaxes exactly toward its terminal value at the drag rates of its speeds at the substep's start; the
 // added mass divides what acts across. The result includes the acceleration's part of the move. `rateAcross`: the drag rate
-// across at the substep's start speed (1/s, without the added mass; stage 4 M1's HairDragSolveWeight takes it).
-float3 HairDragRelaxedStep(float3 step, float3 air, float3 tangent, float3 acceleration, HairInstanceGPU instance, float h, out float rateAcross)
+// across at the substep's start speed (1/s, without the added mass; stage 4 M1's HairDragSolveWeight takes it). `exposure`
+// (step S10a): the share of the fibres' isolated drag the point's lock takes (its rates only; 1: the fibre's own).
+float3 HairDragRelaxedStep(float3 step, float3 air, float3 tangent, float3 acceleration, HairInstanceGPU instance, float h, float exposure, out float rateAcross)
 {
     const float3 relative = step / h - air;
     const float along = dot(relative, tangent);
@@ -23,9 +24,9 @@ float3 HairDragRelaxedStep(float3 step, float3 air, float3 tangent, float3 accel
     const float accelerationAlong = dot(acceleration, tangent);
     const float3 accelerationAcross = acceleration - tangent * accelerationAlong;
     const float inertia = 1.0f / (1.0f + instance.dragAddedMass);
-    rateAcross = HairDragRateAcross(length(across), instance.dragViscousRate, instance.dragReynoldsPerSpeed);
+    rateAcross = HairDragRateAcross(length(across), instance.dragViscousRate * exposure, instance.dragReynoldsPerSpeed);
     const float rateAcrossInertial = rateAcross * inertia;
-    const float rateAlong = HairDragRateAlong(abs(along), instance.dragViscousRate, instance.dragReynoldsPerSpeed);
+    const float rateAlong = HairDragRateAlong(abs(along), instance.dragViscousRate * exposure, instance.dragReynoldsPerSpeed);
     const float3 newAcross = across * HairDragRelaxFactor(rateAcrossInertial, h) + accelerationAcross * (inertia * HairDragDriveFactor(rateAcrossInertial, h));
     const float newAlong = along * HairDragRelaxFactor(rateAlong, h) + accelerationAlong * HairDragDriveFactor(rateAlong, h);
     return (air + newAcross + tangent * newAlong) * h;
@@ -35,7 +36,7 @@ float3 HairDragRelaxedStep(float3 step, float3 air, float3 tangent, float3 accel
 // Along of the volume fraction about the point) are `arrayAcross` and `arrayAlong`: the porous coupling's per-fibre drag, whose
 // volume mean is the tensor the local air field's exchange takes from the air.
 float3 HairDragRelaxedStepIn(float3 step, float3 air, float3 tangent, float3 acceleration, HairInstanceGPU instance, float h,
-    float arrayAcross, float arrayAlong, out float rateAcross)
+    float arrayAcross, float arrayAlong, float exposure, out float rateAcross)
 {
     const float3 relative = step / h - air;
     const float along = dot(relative, tangent);
@@ -43,9 +44,9 @@ float3 HairDragRelaxedStepIn(float3 step, float3 air, float3 tangent, float3 acc
     const float accelerationAlong = dot(acceleration, tangent);
     const float3 accelerationAcross = acceleration - tangent * accelerationAlong;
     const float inertia = 1.0f / (1.0f + instance.dragAddedMass);
-    rateAcross = HairDragRateAcrossIn(length(across), instance.dragViscousRate, instance.dragReynoldsPerSpeed, arrayAcross);
+    rateAcross = HairDragRateAcrossIn(length(across), instance.dragViscousRate * exposure, instance.dragReynoldsPerSpeed, arrayAcross);
     const float rateAcrossInertial = rateAcross * inertia;
-    const float rateAlong = HairDragRateAlongIn(abs(along), instance.dragViscousRate, instance.dragReynoldsPerSpeed, arrayAlong);
+    const float rateAlong = HairDragRateAlongIn(abs(along), instance.dragViscousRate * exposure, instance.dragReynoldsPerSpeed, arrayAlong);
     const float3 newAcross = across * HairDragRelaxFactor(rateAcrossInertial, h) + accelerationAcross * (inertia * HairDragDriveFactor(rateAcrossInertial, h));
     const float newAlong = along * HairDragRelaxFactor(rateAlong, h) + accelerationAlong * HairDragDriveFactor(rateAlong, h);
     return (air + newAcross + tangent * newAlong) * h;

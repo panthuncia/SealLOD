@@ -228,6 +228,34 @@ std::vector<float> GuideFibreLengths(const BuiltGroom& groom);
 // where no strand is bound. The tangent of row i is toward it from the row before (row 0: toward row 1), as the shaders take it.
 std::vector<float> GuideFibreAlignments(const BuiltGroom& groom);
 
+// Step S10b (docs/hair.md, "Guide contacts"): each guide's lock radius, in the groom's units: the spread of the drawn strands
+// bound to it about it, the root mean square by binding weight of the distance from a strand's point at a quarter, a half
+// and three quarters of its arc to the guide's point at the same share of the guide's arc. Two guides touch when their
+// closest points come within the sum of their radii. One value per rank; 0 where no strand is bound. With every guide
+// simulated it is the lock a guide stands for; fewer simulated guides stand for wider locks (the runtime scales it).
+std::vector<float> GuideContactRadii(const BuiltGroom& groom);
+
+// Step S10a (docs/hair.md, "Physical drag and media (M0)"): the drag's exposure, measured from the groom's own fibre spacing
+// (the method of tools/hair_exposure_probe.py). A guide stands for a lock of N fibres of diameter d; the air reaches the
+// fibres of a lock less than it reaches N separate ones because fibres in line shadow each other. For sampled points along
+// the drawn strands, a disk across the strand of the lock's envelope radius (`lockRadius`: N fibres at half packing,
+// r sqrt(2 N)) collects the drawn fibres that cross it within 37 degrees of the strand's direction (each strand once, the
+// sampled one included); seen broadside in two directions across the strand, the union of their projected widths over the
+// sum of the widths is the share of the fibres' frontal area the air meets (the silhouette). The exposure of a sample is the
+// mean of its two silhouettes, 1 for a fibre alone; a guide's is the mean over the samples of the strands bound to it, by
+// binding weight. Form drag goes with frontal area, so the exposure scales the drag; it does not change the fibres' mass or
+// volume. Lengths are the groom's times `metresPerUnit`. Every `strandStride`-th strand is sampled at a quarter, a half and
+// three quarters of its points. Depends on the drawn strands only, not the guide count or any LOD.
+struct GroomExposure {
+    std::vector<float> guideExposure; // by rank; the groom's mean where no sample is bound
+    float mean = 1.0f;                // over the samples
+    float silhouetteP10 = 1.0f, silhouetteP50 = 1.0f, silhouetteP90 = 1.0f;
+    float countP10 = 1.0f, countP50 = 1.0f, countP90 = 1.0f, countMax = 1.0f; // aligned fibres in a disk
+    std::uint32_t samples = 0u;
+    double seconds = 0.0;
+};
+GroomExposure GroomDragExposure(const BuiltGroom& groom, float fibreDiameter, float lockRadius, float metresPerUnit, std::uint32_t strandStride = 4u);
+
 // A guide's own geometry (GroomBuildSettings::guideSegmentsPerTurn, step S4f): its source strand smoothed and resampled.
 void ResampleGuide(const GroomSource& source, std::uint32_t strand, const GroomBuildSettings& settings, std::vector<Float3>& positions);
 

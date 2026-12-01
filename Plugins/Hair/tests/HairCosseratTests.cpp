@@ -1,4 +1,4 @@
-// Step S2 of the simulation rework (docs/hair.md, "The Cosserat solver" and "Cosserat prototype measurements (S2)"):
+// Step S2 of the simulation rework (docs/hair.md, "The Cosserat solver"):
 // checks of the `cosserat` solver's arithmetic (HairCosseratShared.h) on its CPU substep (HairCosseratCpu.h). Run from
 // HairCoreTests.cpp's main() (HAIR_COS_ONLY=1 runs these alone). The physics suite's cosserat rows are in
 // HairRodPhysicsTests.cpp, the contact tests' in HairRodContactTests.cpp, the stress reproductions' in HairRodTests.cpp.

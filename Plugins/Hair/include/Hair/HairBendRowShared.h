@@ -115,7 +115,7 @@ HAIR_SHARED_INLINE float3 HairSfTurnGradient(float3 r, float3 d, float3 o, float
     return first + second - r * third;
 }
 
-// The fold-aware bend constraint (step S4c, hair.sim rod_fold; docs/hair.md, "Lingering fixes (S4c)"). The rows above
+// The fold-aware bend constraint (step S4c, hair.sim rod_fold; docs/hair.md, "The rod solver"). The rows above
 // measure the segment s across its goal o^ (|s| sin theta, theta the turn from the goal), so their energy
 // |s|^2 sin^2(theta) / (2 alpha) is as small at a segment turned right back (theta = 180 degrees) as at the goal, and a
 // guide folded back on itself at a joint stays there. These rows measure the turn itself: r = l theta q^ (q = s - o^ f the

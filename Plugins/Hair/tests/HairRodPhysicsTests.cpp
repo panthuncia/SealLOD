@@ -1,4 +1,4 @@
-// Step S0 of the simulation rework (docs/hair.md, "Physics reference (S0)"): a double-precision reference of the rod
+// Step S0 of the simulation rework (docs/hair.md, "Cost and accuracy references"): a double-precision reference of the rod
 // solver's energy with finite-difference checks of every analytic row its solve uses, and a single-strand physics suite
 // in physical units run on the CPU versions of the `rod` substep (HairRodCpu.h, the shader's text) and of the `current`
 // substep (below, hairSimulate.hlsl's). Run from HairCoreTests.cpp's main() (HAIR_ROD_PHYSICS_ONLY=1 runs these alone).
@@ -768,9 +768,10 @@ namespace {
         trace.instance = header[1];
         trace.rank = header[2];
         trace.points = header[3];
-        // Since step S4c header[7] holds the header's rows (and a point has 12 rows); before, 0 (2 rows, 8 a point).
-        trace.headerRows = header[7] != 0u ? header[7] : 2u;
-        trace.pointRows = header[7] != 0u ? HAIR_SIM_TRACE_POINT_ROWS : 8u;
+        // Since step S4c header[7] holds the header's rows (and a point has 12 rows); before, 0 (2 rows, 8 a point). Since step
+        // S10a its high 16 bits hold a point's rows (14).
+        trace.headerRows = header[7] != 0u ? (header[7] & 0xFFFFu) : 2u;
+        trace.pointRows = header[7] == 0u ? 8u : ((header[7] >> 16u) != 0u ? (header[7] >> 16u) : 12u);
         const std::size_t headerBytes = 16u * trace.headerRows;
         if (bytes.size() < 8u + headerBytes) return false;
         trace.header.resize(4u * trace.headerRows);

@@ -135,8 +135,16 @@ void HairGridSplatCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex
             StructuredBuffer<HairGuideRodRest> rodRests = ResourceDescriptorHeap[HAIR_GUIDE_ROD_REST];
             const float3 t = HairSafeNormalize(pointIndex == 0u ? guidePoints[base + 1u].position - state.position : state.position - before,
                 float3(0.0f, -1.0f, 0.0f));
-            const float alignment = rodRests[restBase + pointIndex].mass;
+            const float packed = rodRests[restBase + pointIndex].mass;
+            const float alignment = HairRodRestAlignment(packed);
             fibres = HairAirFibreTensor(t.x, t.y, t.z, alignment > 0.0f ? alignment : 1.0f);
+            // Step S10a: weighted by the guide's exposure (the exchange takes the cell's mean as the trace over the fibre volume).
+            if ((sim.airFlags & HAIR_SIM_AIR_GUIDE_EXPOSURE) != 0u)
+            {
+                const float exposure = HairRodRestExposure(packed);
+                fibres = HairSym3Make(fibres.xx * exposure, fibres.yy * exposure, fibres.zz * exposure, fibres.xy * exposure, fibres.xz * exposure,
+                    fibres.yz * exposure);
+            }
         }
         before = state.position;
         for (uint corner = 0u; corner < 8u; ++corner)
@@ -287,7 +295,8 @@ void HairGridAirCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     const float3 reference = HairGridReferenceVelocity(object.model, object.prevModel, sim.gridFrameSeconds);
     // The air's sink a fibre volume unit gives: L nu, L the fibre length a cubic metre holds (a unit is 1 / gridMassScale metres
     // of fibre in groom space, times the entity's scale), with the artist's scale.
-    const float sinkPerUnit = sim.airShieldScale * sim.airKinematicViscosity * HairModelScale(object.model) /
+    // Step S10a: times the instance's drag exposure (its groom's mean with per-guide exposure).
+    const float sinkPerUnit = sim.airShieldScale * sim.airKinematicViscosity * HairModelScale(object.model) * instance.dragExposure /
         max(instance.gridMassScale * voxel * voxel * voxel, 1.0e-30f);
 
     // The colliders at this frame's pose: the capsules on the head (the attach bone's, else the entity's) and the body, and the

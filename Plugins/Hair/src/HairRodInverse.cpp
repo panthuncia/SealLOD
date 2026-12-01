@@ -1,5 +1,5 @@
-// Step S4b: the rod's regularized rest-state inverse and its stability check (HairRod.h; docs/hair.md, "Rest-state
-// inverse and pull-off gate (S4b)").
+// Step S4b: the rod's regularized rest-state inverse and its stability check (HairRod.h; docs/hair.md, "The rest
+// state").
 
 #include "Hair/HairRod.h"
 #include "Hair/HairMeshField.h"

@@ -15,6 +15,13 @@
 //   HairMeshWindingSumCS - one thread per column: the crossings summed up the column, each cell's winding number;
 //   HairMeshFinalizeCS   - one thread per cell: the distance from its centre to its triangle, negative where its winding
 //                          is above 0, into the collider's field slot.
+// Step S10c, with the collider's closeRadius above 0 (gap closing, HairMeshCloseReach in HairMeshFieldShared.h):
+//   HairMeshCloseSeedCS  - one thread per cell: a cell at least the radius out with a neighbour under it is its own seed
+//                          (scratch A), others none;
+//   HairMeshCloseJumpCS  - the jump flood again, over the cells under the radius, of the reach to the seeds' boundary
+//                          points;
+//   HairMeshCloseResolveCS - one thread per cell: its closed distance into the other scratch buffer;
+//   HairMeshCloseApplyCS - one thread per cell: that into the field slot (after every resolve read the field as it was).
 // The collider's row says where everything is; the CPU makes the row point at the slots this build writes.
 
 #include "HairShaders/hairCommon.hlsli"
@@ -287,6 +294,148 @@ void HairMeshWindingSumCS(uint3 dispatchId : SV_DispatchThreadID)
         sum += (int)winding[column + z * layer];
         winding[column + z * layer] = (uint)sum;
     }
+}
+
+// Step S10c: a field cell's distance, its index clamped into the box.
+float HairMeshFieldValue(RWStructuredBuffer<uint2> cells, HairMeshColliderGPU field, int x, int y, int z)
+{
+    const uint cell = HairMeshCell(clamp(x, 0, (int)field.resolutionX - 1), clamp(y, 0, (int)field.resolutionY - 1), clamp(z, 0, (int)field.resolutionZ - 1),
+        field.resolutionX, field.resolutionY, field.resolutionZ);
+    return asfloat(cells[field.fieldBase + cell].x);
+}
+
+// A closing seed's boundary point (HairMeshCloseSeedPoint), its gradient by central differences.
+float3 HairMeshCloseSeedPointOf(RWStructuredBuffer<uint2> cells, HairMeshColliderGPU field, uint seed)
+{
+    const int3 c = int3(HairMeshCellOf(field, seed));
+    const float3 gradient = float3(HairMeshFieldValue(cells, field, c.x + 1, c.y, c.z) - HairMeshFieldValue(cells, field, c.x - 1, c.y, c.z),
+        HairMeshFieldValue(cells, field, c.x, c.y + 1, c.z) - HairMeshFieldValue(cells, field, c.x, c.y - 1, c.z),
+        HairMeshFieldValue(cells, field, c.x, c.y, c.z + 1) - HairMeshFieldValue(cells, field, c.x, c.y, c.z - 1));
+    return HairMeshCloseSeedPoint(HairMeshCellCentre(field, uint3(c)), gradient, asfloat(cells[field.fieldBase + seed].x), field.closeRadius);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairMeshCloseSeedCS(uint3 dispatchId : SV_DispatchThreadID)
+{
+    StructuredBuffer<HairMeshColliderGPU> colliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
+    const HairMeshColliderGPU field = colliders[HAIR_MESH_ROW];
+    const uint cell = dispatchId.x;
+    if (cell >= HairMeshCellCount(field))
+    {
+        return;
+    }
+    RWStructuredBuffer<uint2> cells = ResourceDescriptorHeap[HAIR_MESH_FIELDS_RW];
+    RWStructuredBuffer<uint> ids = ResourceDescriptorHeap[HAIR_MESH_SCRATCH_A];
+    const int3 c = int3(HairMeshCellOf(field, cell));
+    uint seed = HAIR_INVALID_INDEX;
+    if (asfloat(cells[field.fieldBase + cell].x) >= field.closeRadius)
+    {
+        for (uint k = 0u; k < 6u; ++k)
+        {
+            const int3 o = int3(k == 0u ? -1 : (k == 1u ? 1 : 0), k == 2u ? -1 : (k == 3u ? 1 : 0), k == 4u ? -1 : (k == 5u ? 1 : 0));
+            const uint n = HairMeshCell(c.x + o.x, c.y + o.y, c.z + o.z, field.resolutionX, field.resolutionY, field.resolutionZ);
+            if (n != HAIR_INVALID_INDEX && asfloat(cells[field.fieldBase + n].x) < field.closeRadius)
+            {
+                seed = cell;
+                break;
+            }
+        }
+    }
+    ids[cell] = seed;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairMeshCloseJumpCS(uint3 dispatchId : SV_DispatchThreadID)
+{
+    StructuredBuffer<HairMeshColliderGPU> colliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
+    const HairMeshColliderGPU field = colliders[HAIR_MESH_ROW];
+    const uint cell = dispatchId.x;
+    if (cell >= HairMeshCellCount(field))
+    {
+        return;
+    }
+    const int step = (int)(HAIR_MESH_STEP & 0x7FFFFFFFu);
+    RWStructuredBuffer<uint2> cells = ResourceDescriptorHeap[HAIR_MESH_FIELDS_RW];
+    RWStructuredBuffer<uint> source = ResourceDescriptorHeap[HAIR_MESH_IDS_IN_B ? HAIR_MESH_SCRATCH_B : HAIR_MESH_SCRATCH_A];
+    RWStructuredBuffer<uint> target = ResourceDescriptorHeap[HAIR_MESH_IDS_IN_B ? HAIR_MESH_SCRATCH_A : HAIR_MESH_SCRATCH_B];
+    uint best = source[cell];
+    // Only cells under the radius take a seed (the seeds keep their own).
+    if (asfloat(cells[field.fieldBase + cell].x) >= field.closeRadius)
+    {
+        target[cell] = best;
+        return;
+    }
+    const uint3 xyz = HairMeshCellOf(field, cell);
+    const float3 centre = HairMeshCellCentre(field, xyz);
+    float bestReach = best != HAIR_INVALID_INDEX ? HairMeshCloseReach(centre, HairMeshCloseSeedPointOf(cells, field, best)) : 3.0e38f;
+    for (uint k = 0u; k < 27u; ++k)
+    {
+        if (k == 13u)
+        {
+            continue;
+        }
+        const uint neighbour = HairMeshCell((int)xyz.x + ((int)(k % 3u) - 1) * step, (int)xyz.y + ((int)((k / 3u) % 3u) - 1) * step,
+            (int)xyz.z + ((int)(k / 9u) - 1) * step, field.resolutionX, field.resolutionY, field.resolutionZ);
+        if (neighbour == HAIR_INVALID_INDEX)
+        {
+            continue;
+        }
+        const uint candidate = source[neighbour];
+        if (candidate == HAIR_INVALID_INDEX || candidate == best)
+        {
+            continue;
+        }
+        const float reach = HairMeshCloseReach(centre, HairMeshCloseSeedPointOf(cells, field, candidate));
+        if (reach < bestReach)
+        {
+            bestReach = reach;
+            best = candidate;
+        }
+    }
+    target[cell] = best;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairMeshCloseResolveCS(uint3 dispatchId : SV_DispatchThreadID)
+{
+    StructuredBuffer<HairMeshColliderGPU> colliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
+    const HairMeshColliderGPU field = colliders[HAIR_MESH_ROW];
+    const uint cell = dispatchId.x;
+    if (cell >= HairMeshCellCount(field))
+    {
+        return;
+    }
+    RWStructuredBuffer<uint2> cells = ResourceDescriptorHeap[HAIR_MESH_FIELDS_RW];
+    RWStructuredBuffer<uint> ids = ResourceDescriptorHeap[HAIR_MESH_IDS_IN_B ? HAIR_MESH_SCRATCH_B : HAIR_MESH_SCRATCH_A];
+    RWStructuredBuffer<uint> closed = ResourceDescriptorHeap[HAIR_MESH_IDS_IN_B ? HAIR_MESH_SCRATCH_A : HAIR_MESH_SCRATCH_B];
+    const float d = asfloat(cells[field.fieldBase + cell].x);
+    const uint seed = ids[cell];
+    float value = d;
+    if (seed != HAIR_INVALID_INDEX && d < field.closeRadius)
+    {
+        const float reach = HairMeshCloseReach(HairMeshCellCentre(field, HairMeshCellOf(field, cell)), HairMeshCloseSeedPointOf(cells, field, seed));
+        value = HairMeshClosedDistance(d, reach, field.closeRadius, field.voxel);
+    }
+    closed[cell] = asuint(value);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairMeshCloseApplyCS(uint3 dispatchId : SV_DispatchThreadID)
+{
+    StructuredBuffer<HairMeshColliderGPU> colliders = ResourceDescriptorHeap[HAIR_MESH_COLLIDERS];
+    const HairMeshColliderGPU field = colliders[HAIR_MESH_ROW];
+    const uint cell = dispatchId.x;
+    if (cell >= HairMeshCellCount(field))
+    {
+        return;
+    }
+    RWStructuredBuffer<uint2> cells = ResourceDescriptorHeap[HAIR_MESH_FIELDS_RW];
+    RWStructuredBuffer<uint> closed = ResourceDescriptorHeap[HAIR_MESH_IDS_IN_B ? HAIR_MESH_SCRATCH_A : HAIR_MESH_SCRATCH_B];
+    cells[field.fieldBase + cell].x = closed[cell];
 }
 
 [shader("compute")]

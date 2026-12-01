@@ -64,6 +64,11 @@ struct MeshFieldBuildStats {
 std::vector<MeshFieldCell> BuildMeshField(const MeshFieldMesh& mesh, std::span<const Float3> positions, const MeshFieldBox& box,
     MeshFieldBuildStats* stats = nullptr);
 
+// Step S10c: the field closed by `radius` (mesh units; HairMeshCloseReach / HairMeshClosedDistance), as the field pass's
+// closing passes do it (a jump flood over the seeds of the dilated shape's boundary). Grooves narrower than twice the radius
+// become solid. Returns the cells it changed.
+std::uint32_t CloseMeshField(std::vector<MeshFieldCell>& cells, const MeshFieldBox& box, float radius);
+
 // The exact signed distance from `p` to the mesh at `positions` (every triangle), signed by the winding number along z as
 // the field is (HairMeshColumnCrossing); `normal` gets the outward unit direction from the closest point, `triangle` the nearest.
 float MeshSignedDistance(const MeshFieldMesh& mesh, std::span<const Float3> positions, Float3 p, Float3* normal = nullptr,

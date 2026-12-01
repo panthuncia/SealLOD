@@ -702,6 +702,14 @@ void HairAirExchangeCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
                 // (across Q, along it) and the fibre array's drag at phi (HairDragArrayAcross / Along); the implicit exchange
                 // solved as a 3x3 (HairAirExchangeTensor), of which this face takes its own component's row. Every face uses the
                 // air and hair before the exchange, so this is the same implicit step a cell-centred 3x3 solve would take.
+                // Step S10a: the faces' drag exposure: with per-guide exposure the orientation tensor was splatted weighted by it, so
+                // its trace over the fibre volume is the mean (the tensor's own trace is 1 a fibre); otherwise the instance's.
+                const float traceRaw = (float)(asint(grid[rowA + HAIR_GRID_ORIENTATION]) + asint(grid[rowB + HAIR_GRID_ORIENTATION]) +
+                    asint(grid[rowA + HAIR_GRID_ORIENTATION + 1u]) + asint(grid[rowB + HAIR_GRID_ORIENTATION + 1u]) +
+                    asint(grid[rowA + HAIR_GRID_ORIENTATION + 2u]) + asint(grid[rowB + HAIR_GRID_ORIENTATION + 2u]));
+                const float volumeRaw = (float)max(asint(grid[rowA + HAIR_GRID_FIBRE_VOLUME]) + asint(grid[rowB + HAIR_GRID_FIBRE_VOLUME]), 0);
+                const float exposure = (c.sim.airFlags & HAIR_SIM_AIR_GUIDE_EXPOSURE) != 0u
+                    ? (volumeRaw > 0.0f ? saturate(traceRaw / volumeRaw) : c.instance.dragExposure) : c.instance.dragExposure;
                 const HairSym3 q = HairAirOrientation(
                     (float)(asint(grid[rowA + HAIR_GRID_ORIENTATION]) + asint(grid[rowB + HAIR_GRID_ORIENTATION])),
                     (float)(asint(grid[rowA + HAIR_GRID_ORIENTATION + 1u]) + asint(grid[rowB + HAIR_GRID_ORIENTATION + 1u])),
@@ -723,8 +731,8 @@ void HairAirExchangeCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
                 {
                     const float3 along = float3(HairSym3Row(q, 0u, seen.x, seen.y, seen.z), HairSym3Row(q, 1u, seen.x, seen.y, seen.z),
                         HairSym3Row(q, 2u, seen.x, seen.y, seen.z));
-                    const float rateAcross = HairDragRateAcrossIn(length(seen - along), c.instance.dragViscousRate, c.instance.dragReynoldsPerSpeed, arrayAcross);
-                    const float rateAlong = HairDragRateAlongIn(length(along), c.instance.dragViscousRate, c.instance.dragReynoldsPerSpeed, arrayAlong);
+                    const float rateAcross = HairDragRateAcrossIn(length(seen - along), c.instance.dragViscousRate * exposure, c.instance.dragReynoldsPerSpeed, arrayAcross);
+                    const float rateAlong = HairDragRateAlongIn(length(along), c.instance.dragViscousRate * exposure, c.instance.dragReynoldsPerSpeed, arrayAlong);
                     share = HairAirExchangeTensor(HairAirDragTensor(q, rateAcross * c.seconds, rateAlong * c.seconds), ratio);
                     seen = relative - float3(HairSym3Row(share, 0u, relative.x, relative.y, relative.z), HairSym3Row(share, 1u, relative.x, relative.y, relative.z),
                         HairSym3Row(share, 2u, relative.x, relative.y, relative.z));
@@ -733,7 +741,7 @@ void HairAirExchangeCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
             }
             else
             {
-                const float rate = HairDragRateAcross(length(relative), c.instance.dragViscousRate, c.instance.dragReynoldsPerSpeed);
+                const float rate = HairDragRateAcross(length(relative), c.instance.dragViscousRate * c.instance.dragExposure, c.instance.dragReynoldsPerSpeed);
                 change = HairAirExchangeShare(rate * c.seconds, ratio) * relative[axis];
             }
             const uint row = HairAirFluidRow(c, cell, axis);

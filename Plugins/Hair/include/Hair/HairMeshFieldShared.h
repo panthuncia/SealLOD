@@ -192,6 +192,47 @@ HAIR_SHARED_INLINE uint HairMeshFirstJump(uint longestSide)
     return step;
 }
 
+// Step S10c, gap closing: the field of the proxy closed by `radius` (a morphological closing: dilated by it, then eroded by
+// it), so a groove narrower than twice the radius (behind an ear, between parts) is solid and its distance and gradient
+// are the closed shape's, not two opposite surfaces'. A cell is a seed of the closing's flood when its distance is at
+// least the radius (outside the dilated shape) and one of its six neighbours' is under it; it stands for the point of the
+// dilated shape's boundary `seedPoint` (its centre less its unit gradient times its distance past the radius).
+// `HairMeshCloseReach` is the distance from a cell centre `p` to it: exact for a plane. A cell under the radius then takes
+// the closed shape's distance where that is less than its own (HairMeshClosedDistance).
+HAIR_SHARED_INLINE float3 HairMeshCloseSeedPoint(float3 seedCentre, float3 seedGradient, float seedDistance, float radius)
+{
+    const float g2 = HAIR_MF_DOT(seedGradient, seedGradient);
+    return g2 > 1.0e-12f ? seedCentre - seedGradient * ((seedDistance - radius) / HAIR_MF_SQRT(g2)) : seedCentre;
+}
+
+HAIR_SHARED_INLINE float HairMeshCloseReach(float3 p, float3 seedPoint)
+{
+    const float3 d = p - seedPoint;
+    return HAIR_MF_SQRT(HAIR_MF_DOT(d, d));
+}
+
+// The closed distance of a cell under the radius: radius - reach + `tolerance`, where that is below its own distance. The
+// reach is exact only for a plane: on a curved surface a seed's boundary point is off by up to about a voxel, so the
+// closed shape is taken `tolerance` (a voxel) thinner, and a surface the closing does not change keeps its own distance.
+// Step S10d: a smooth minimum over blend = HAIR_MESH_CLOSE_BLEND tolerance (quadratic: min - h^2 blend / 4, h = 1 -
+// |closed - distance| / blend): the plain minimum of two surfaces that cross at an angle (the tolerance makes them cross where
+// the closing's fillet meets the face) is a crease of the field. Where the closing is exact (a plane: closed = distance +
+// tolerance) nothing changes; elsewhere a surface moves out by at most blend / 4. (A wider blend, a whole voxel, moved the
+// test head's regular surfaces 1.5 mm.)
+#ifndef HAIR_MESH_CLOSE_BLEND
+#define HAIR_MESH_CLOSE_BLEND 0.5f
+#endif
+HAIR_SHARED_INLINE float HairMeshClosedDistance(float distance, float reach, float radius, float tolerance)
+{
+    if (distance >= radius) return distance;
+    const float closed = radius - reach + tolerance;
+    const float lower = closed < distance ? closed : distance;
+    const float apart = closed > distance ? closed - distance : distance - closed;
+    const float blend = HAIR_MESH_CLOSE_BLEND * tolerance;
+    const float h = blend > 0.0f && apart < blend ? 1.0f - apart / blend : 0.0f;
+    return lower - h * h * blend * 0.25f;
+}
+
 #ifdef __cplusplus
 } // namespace br::hair
 #endif

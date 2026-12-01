@@ -242,6 +242,93 @@ std::vector<MeshFieldCell> BuildMeshField(const MeshFieldMesh& mesh, std::span<c
     }    return cells;
 }
 
+std::uint32_t CloseMeshField(std::vector<MeshFieldCell>& cells, const MeshFieldBox& box, float radius)
+{
+    if (!(radius > 0.0f)) return 0u;
+    const int rx = static_cast<int>(box.resolution[0]), ry = static_cast<int>(box.resolution[1]), rz = static_cast<int>(box.resolution[2]);
+    const std::uint32_t cellCount = box.CellCount();
+    const auto at = [&](int x, int y, int z) { return HairMeshCell(x, y, z, box.resolution[0], box.resolution[1], box.resolution[2]); };
+    // The seeds: cells outside the dilated shape with a neighbour inside it.
+    std::vector<std::uint32_t> ids(cellCount, HAIR_INVALID_INDEX), next(cellCount);
+    for (int z = 0; z < rz; ++z) {
+        for (int y = 0; y < ry; ++y) {
+            for (int x = 0; x < rx; ++x) {
+                const std::uint32_t cell = at(x, y, z);
+                if (cells[cell].distance < radius) continue;
+                const int offsets[6][3] = { { -1, 0, 0 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 } };
+                for (const auto& o : offsets) {
+                    const std::uint32_t n = at(x + o[0], y + o[1], z + o[2]);
+                    if (n != HAIR_INVALID_INDEX && cells[n].distance < radius) {
+                        ids[cell] = cell;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    const auto centre = [&](std::uint32_t cell) {
+        const int x = static_cast<int>(cell % box.resolution[0]), y = static_cast<int>((cell / box.resolution[0]) % box.resolution[1]),
+                  z = static_cast<int>(cell / (box.resolution[0] * box.resolution[1]));
+        return CellCentre(box, x, y, z);
+    };
+    // A seed's boundary point (HairMeshCloseSeedPoint), its gradient by central differences (one-sided at the box's sides).
+    const auto seedPoint = [&](std::uint32_t cell) {
+        const int x = static_cast<int>(cell % box.resolution[0]), y = static_cast<int>((cell / box.resolution[0]) % box.resolution[1]),
+                  z = static_cast<int>(cell / (box.resolution[0] * box.resolution[1]));
+        const auto value = [&](int a, int b, int c) {
+            const std::uint32_t n = at(std::clamp(a, 0, rx - 1), std::clamp(b, 0, ry - 1), std::clamp(c, 0, rz - 1));
+            return cells[n].distance;
+        };
+        const Float3 gradient{ value(x + 1, y, z) - value(x - 1, y, z), value(x, y + 1, z) - value(x, y - 1, z), value(x, y, z + 1) - value(x, y, z - 1) };
+        return HairMeshCloseSeedPoint(CellCentre(box, x, y, z), gradient, cells[cell].distance, radius);
+    };
+    std::vector<Float3> points(cellCount);
+    for (std::uint32_t cell = 0u; cell < cellCount; ++cell) {
+        if (ids[cell] != HAIR_INVALID_INDEX) points[cell] = seedPoint(cell);
+    }
+    // The jump flood (JFA+1) of the reach to the dilated shape's boundary.
+    const std::uint32_t firstStep = HairMeshFirstJump(static_cast<std::uint32_t>(std::max({ rx, ry, rz })));
+    for (std::uint32_t step = firstStep, extra = 1u;; step = step > 1u ? step / 2u : 1u) {
+        const int jump = static_cast<int>(step);
+        for (int z = 0; z < rz; ++z) {
+            for (int y = 0; y < ry; ++y) {
+                for (int x = 0; x < rx; ++x) {
+                    const std::uint32_t cell = at(x, y, z);
+                    const Float3 p = CellCentre(box, x, y, z);
+                    std::uint32_t best = ids[cell];
+                    float bestReach = best != HAIR_INVALID_INDEX ? HairMeshCloseReach(p, points[best]) : kFloatMax;
+                    for (int k = 0; k < 27; ++k) {
+                        if (k == 13) continue;
+                        const std::uint32_t neighbour = at(x + (k % 3 - 1) * jump, y + (k / 3 % 3 - 1) * jump, z + (k / 9 - 1) * jump);
+                        if (neighbour == HAIR_INVALID_INDEX) continue;
+                        const std::uint32_t candidate = ids[neighbour];
+                        if (candidate == HAIR_INVALID_INDEX || candidate == best) continue;
+                        const float reach = HairMeshCloseReach(p, points[candidate]);
+                        if (reach < bestReach) {
+                            bestReach = reach;
+                            best = candidate;
+                        }
+                    }
+                    next[cell] = best;
+                }
+            }
+        }
+        std::swap(ids, next);
+        if (step == 1u) {
+            if (extra == 0u) break;
+            --extra;
+        }
+    }
+    std::uint32_t changed = 0u;
+    for (std::uint32_t cell = 0u; cell < cellCount; ++cell) {
+        if (ids[cell] == HAIR_INVALID_INDEX || cells[cell].distance >= radius) continue;
+        const float closed = HairMeshClosedDistance(cells[cell].distance, HairMeshCloseReach(centre(cell), points[ids[cell]]), radius, box.voxel);
+        changed += closed < cells[cell].distance ? 1u : 0u;
+        cells[cell].distance = closed;
+    }
+    return changed;
+}
+
 float MeshSignedDistance(const MeshFieldMesh& mesh, std::span<const Float3> positions, Float3 p, Float3* normal, std::uint32_t* triangle)
 {
     float best = kFloatMax;

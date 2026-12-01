@@ -1,4 +1,4 @@
-// Step S4b's tests of the rod solver (docs/hair.md, "Rest-state inverse and pull-off gate (S4b)"): energy conservation of
+// Step S4b's tests of the rod solver (docs/hair.md, "The rest state"): energy conservation of
 // the elastic forces (the bend rows as the exact gradient of the bend energy against step S0's Gauss-Newton rows), the
 // regularized rest-state inverse (residuals, bounds, contact reactions), and the stability check with local stiffening.
 // Run from HairCoreTests.cpp's main() (HAIR_ROD_REST_ONLY=1 runs these alone). HAIR_ROD_ENERGY_SECONDS sets the energy

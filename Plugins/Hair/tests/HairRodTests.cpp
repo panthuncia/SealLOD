@@ -237,7 +237,7 @@ namespace {
         const float before = gradient();
         float turn = 1.0f;
         for (int iteration = 0; iteration < 8; ++iteration) {
-            turn = UpdateFrames(strand, s, turn < HAIR_ROD_TWIST_EXACT_BELOW);
+            turn = UpdateFrames(strand, s);
             if (std::getenv("HAIR_ROD_TWIST_DEBUG")) std::cout << "  step " << iteration << ": largest turn " << turn << ", slope " << gradient() / before << "\n";
         }
         return gradient() / std::max(before, 1.0e-12f);

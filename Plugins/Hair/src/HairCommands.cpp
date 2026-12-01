@@ -226,6 +226,7 @@ Json DescribeMedium(const HairSimSettings& settings)
         { "air_fade_seconds", settings.airFadeSeconds },
         { "air_porous", settings.airPorous }, // stage 4 M3
         { "air_sponge", settings.airSponge },
+        { "exposure", settings.exposure < 0.0f ? nlohmann::json("groom") : nlohmann::json(settings.exposure) }, // step S10a
         { "default_fibre", {
             { "reynolds_per_metre_per_second", c.reynoldsPerSpeed },
             { "rate_across_0_1", HairDragRateAcross(0.1f, c.viscousRate, c.reynoldsPerSpeed) },
@@ -269,6 +270,16 @@ void ReadMedium(const Json& args, HairSimSettings& settings)
     settings.airFadeSeconds = args.value("air_fade_seconds", settings.airFadeSeconds);
     settings.airPorous = args.value("air_porous", settings.airPorous); // stage 4 M3
     settings.airSponge = args.value("air_sponge", settings.airSponge);
+    // Step S10a: "groom" (each guide's measured exposure) or a share 0 to 1 everywhere.
+    if (args.contains("exposure")) {
+        const auto& value = args["exposure"];
+        if (value.is_string()) {
+            if (value.get<std::string>() != "groom") throw std::invalid_argument("hair.medium: exposure is \"groom\" or a number from 0 to 1");
+            settings.exposure = -1.0f;
+        } else {
+            settings.exposure = std::clamp(value.get<float>(), 0.0f, 1.0f);
+        }
+    }
     if (!(settings.shieldScale >= 0.0f)) throw std::invalid_argument("hair.medium: shield_scale >= 0");
     if (args.contains("drag")) {
         const std::string model = args.value("drag", std::string());
@@ -615,6 +626,23 @@ Json DescribeSim(const HairSimStatus& status)
             { "air_field_points", instance.airFieldPoints },
             { "air_relative_max", instance.airRelativeMax },
             { "air_taken_steps_newtons", instance.airTakenSteps }, // stage 4 M3
+            // Step S10a: the guarded substep.
+            { "guard_substeps", instance.guardSubsteps },
+            { "guard_splits", instance.guardSplits },
+            { "guard_retries", instance.guardRetries },
+            { "guard_extra_passes", instance.guardExtraPasses },
+            { "guard_capped", instance.guardCapped },
+            // Step S10b: guide contacts.
+            { "contacts", instance.contacts },
+            { "contacts_loaded", instance.contactsLoaded },
+            { "contacts_sliding", instance.contactsSliding },
+            { "contacts_created", instance.contactsCreated },
+            { "contacts_released", instance.contactsReleased },
+            { "contact_listings_dropped", instance.contactListingsDropped },
+            { "contact_visits_cut", instance.contactVisitsCut },
+            { "contact_slots_full", instance.contactSlotsFull },
+            { "contact_candidates", instance.contactCandidates },
+            { "contact_lift_share", instance.contactLiftShare },
             // Step S7: the ties.
             { "tie_containment", instance.tieContainment },
             { "tie_load_share", instance.tieLoadShare },
@@ -692,6 +720,10 @@ Json DescribeSim(const HairSimStatus& status)
         { "rod_sag_free", settings.rodSagFree },
         { "rod_stick", settings.rodStick },
         { "rod_friction_solve", settings.rodFrictionSolve },
+        { "rod_guarded", settings.rodGuarded },
+        { "guide_contacts", settings.guideContacts }, // step S10b
+        { "contact_radius", settings.contactRadius },
+        { "contact_cell", settings.contactCell },
         { "grid", settings.grid },
         { "pgi", settings.pgi },
         { "pgi_drift", settings.pgiDrift },
@@ -702,12 +734,16 @@ Json DescribeSim(const HairSimStatus& status)
         { "pgi_fast", settings.pgiFast },
         { "pgi_transfer", settings.pgiFrames ? "frames" : "joints" },
         { "grid_pic", settings.gridPic },
+        { "grid_pic_skip_held", settings.gridPicSkipHeld },
         { "grid_pressure", settings.gridPressure },
         { "grid_threshold", settings.gridThreshold },
         { "grid_voxel", settings.gridVoxel },
         { "grid_max_resolution", settings.gridMaxResolution },
         { "grid_cells_used", status.gridCells },
         { "grid_starved", status.gridStarved },
+        { "contact_instances", status.contactInstances }, // step S10b
+        { "contact_rows", status.contactRows },
+        { "contact_starved", status.contactStarved },
         { "air_field_instances", status.airFieldInstances },
         { "tiers", settings.tiers },
         { "tier_near_coverage", settings.tierNearCoverage },
@@ -1034,6 +1070,13 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         Json reply{ { "asset", *asset }, { "physical", DescribePhysical(runtime->AssetPhysicalMaterial(*asset)) },
             { "stiffening", { { "rows", stiffening.rows }, { "stiffened_rows", stiffening.stiffenedRows }, { "largest", stiffening.largest } } },
             { "ties", rig[0] }, { "bundles", rig[1] }, { "guides", rig[2] } };
+        {
+            // Step S10a: the drag's exposure measured from the fibre spacing (GroomDragExposure).
+            const GroomExposure e = runtime->AssetExposure(*asset);
+            reply["exposure"] = { { "mean", e.mean }, { "silhouette_p10", e.silhouetteP10 }, { "silhouette_p50", e.silhouetteP50 },
+                { "silhouette_p90", e.silhouetteP90 }, { "fibres_p10", e.countP10 }, { "fibres_p50", e.countP50 }, { "fibres_p90", e.countP90 },
+                { "fibres_max", e.countMax }, { "samples", e.samples }, { "seconds", e.seconds } };
+        }
         if (!groom.scalpSource.empty()) {
             const std::array<float, 3> scalp = runtime->AssetScalpFit(*asset);
             reply["scalp"] = { { "fitted_strands", static_cast<std::uint32_t>(scalp[0]) }, { "largest_move", scalp[1] }, { "bound", scalp[2] != 0.0f } };
@@ -1371,6 +1414,10 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.rodSagFree = args.value("rod_sag_free", sim.rodSagFree);
         sim.rodStick = args.value("rod_stick", sim.rodStick);
         sim.rodFrictionSolve = args.value("rod_friction_solve", sim.rodFrictionSolve);
+        sim.rodGuarded = args.value("rod_guarded", sim.rodGuarded); // step S10a
+        sim.guideContacts = args.value("guide_contacts", sim.guideContacts); // step S10b
+        sim.contactRadius = std::clamp(args.value("contact_radius", sim.contactRadius), 0.0f, 10.0f);
+        sim.contactCell = std::clamp(args.value("contact_cell", sim.contactCell), 0.002f, 0.1f);
         sim.grid = args.value("grid", sim.grid);
         sim.pgi = args.value("pgi", sim.pgi);
         sim.pgiDrift = args.value("pgi_drift", sim.pgiDrift);
@@ -1381,6 +1428,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.pgiFast = args.value("pgi_fast", sim.pgiFast);
         if (args.contains("pgi_transfer")) sim.pgiFrames = args.value("pgi_transfer", std::string("joints")) == "frames";
         sim.gridPic = args.value("grid_pic", sim.gridPic);
+        sim.gridPicSkipHeld = args.value("grid_pic_skip_held", sim.gridPicSkipHeld);
         sim.gridPressure = args.value("grid_pressure", sim.gridPressure);
         sim.gridThreshold = args.value("grid_threshold", sim.gridThreshold);
         sim.gridVoxel = args.value("grid_voxel", sim.gridVoxel);
@@ -1436,7 +1484,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         return Json{ { "instance", instance->get<std::uint32_t>() }, { "level", level } };
     });
     // Replaces an instance's colliders: spheres {center, radius} and capsules {a, b, radius}, in the entity's mesh space, or with
-    // {body: true} in the mesh space of body_entity, which they then follow (docs/hair.md, "Body contact (S3)").
+    // {body: true} in the mesh space of body_entity, which they then follow (docs/hair.md, "Colliders").
     commands.Register("hair.colliders", [runtime](const br::diagnostics::ControlRequest& request) {
         const Json& args = request.args;
         const auto instance = args.find("instance");
@@ -1484,6 +1532,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
             collider.voxelMetres = args.value("voxel", collider.voxelMetres);
             collider.maxResolution = args.value("max_resolution", collider.maxResolution);
             collider.marginMetres = args.value("margin", collider.marginMetres);
+            collider.closeMetres = args.value("close", collider.closeMetres);
             collider.solve = args.value("solve", collider.solve);
             collider.alwaysBuild = args.value("always_build", collider.alwaysBuild); // for measuring the build's cost
             std::string error;

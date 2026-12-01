@@ -17,8 +17,13 @@
 //   7. Stage 4 M2 (docs/hair.md, "Local airflow (M2)"): the local air field's exchange with the hair in a cell
 //      (HairAirExchangeShare): momentum-conserving, no overshoot for any rate and mass ratio, the mass-weighted mean in the
 //      limit, and converging to the coupled pair's exact decay when the step is split; the far field's faces.
+//   8. Step S10a, the drag's exposure (HairDragCoefficients::exposure, GroomDragExposure): it scales the drag rates exactly and
+//      nothing else; a fibre alone is fully exposed, a row of touching fibres seen along the row is not; the groom's measure
+//      does not depend on its guide count, and its guides' exposures average to it.
 
+#include "Hair/GroomBuilder.h"
 #include "Hair/HairAirShared.h"
+#include "Hair/ProceduralGroom.h"
 #include "Hair/HairDragShared.h"
 #include "Hair/HairRod.h"
 #include "HairRodCpu.h"
@@ -631,6 +636,72 @@ namespace {
         }
     }
 
+    void TestExposure()
+    {
+        // The rates scale with the exposure, exactly.
+        HairDragCoefficients c = DragCoefficientsOf(GroomPhysicalMaterial{}, kHairMediumAir);
+        float full = 0.0f, half = 0.0f;
+        HairDragRelaxedStep(Float3{ 0.0f, -0.01f, 0.0f } * (1.0f / 240.0f), Float3{}, Float3{ 1.0f, 0.0f, 0.0f }, Float3{}, c, 1.0f / 240.0f, &full);
+        c.exposure = 0.5f;
+        HairDragRelaxedStep(Float3{ 0.0f, -0.01f, 0.0f } * (1.0f / 240.0f), Float3{}, Float3{ 1.0f, 0.0f, 0.0f }, Float3{}, c, 1.0f / 240.0f, &half);
+        CHECK(std::fabs(half - 0.5f * full) <= 1.0e-6f * full);
+
+        // One straight strand alone; sixteen touching strands in a row along x.
+        auto groomOf = [](int count, float spacing) {
+            GroomSource source;
+            source.strandPointOffsets.push_back(0u);
+            for (int s = 0; s < count; ++s) {
+                for (int i = 0; i < 17; ++i) {
+                    source.positions.push_back(Float3{ spacing * static_cast<float>(s), -0.01f * static_cast<float>(i), 0.0f });
+                    source.widths.push_back(80.0e-6f);
+                }
+                source.strandPointOffsets.push_back(static_cast<std::uint32_t>(source.positions.size()));
+            }
+            GroomBuildSettings settings;
+            settings.guideSegmentsPerTurn = 0.0f;
+            BuiltGroom groom;
+            BuildGroom(source, nullptr, settings, groom);
+            return groom;
+        };
+        const float d = 80.0e-6f, lock = 40.0e-6f * std::sqrt(200.0f);
+        const GroomExposure alone = GroomDragExposure(groomOf(1, 0.0f), d, lock, 1.0f, 1u);
+        const GroomExposure row = GroomDragExposure(groomOf(16, 1.0e-4f), d, lock, 1.0f, 1u);
+        CHECK(alone.samples > 0u && alone.mean == 1.0f);
+        // Seen along the row the fibres within the lock radius overlap; seen across it they do not.
+        CHECK(row.mean < 0.75f && row.mean > 0.4f);
+        if (g_verbose) std::printf("S10a exposure: a fibre alone %.3f, a row of touching fibres %.3f (%.0f in the disk)\n", alone.mean, row.mean, row.countP50);
+
+        // A curly groom: the measure does not depend on the guide count, and the guides' exposures average to it.
+        ProceduralGroomSettings p;
+        p.style = ProceduralHairStyle::Curly;
+        p.strandCount = 6000u;
+        p.pointsPerStrand = 33u;
+        p.capRadius = 0.09f;
+        p.droop = 6.0f;
+        p.waveCount = 8.0f;
+        p.waveAmplitude = 0.005f;
+        const GroomSource source = GenerateGroomOnSphereCap(p);
+        float means[2] = {};
+        for (int k = 0; k < 2; ++k) {
+            GroomBuildSettings settings;
+            settings.maxGuideCount = k == 0 ? 4096u : 1024u;
+            BuiltGroom groom;
+            CHECK(BuildGroom(source, nullptr, settings, groom));
+            const GroomExposure e = GroomDragExposure(groom, d, lock, 1.0f, 2u);
+            double sum = 0.0;
+            for (const float g : e.guideExposure) sum += g;
+            means[k] = e.mean;
+            const float guideMean = static_cast<float>(sum / static_cast<double>((std::max)(e.guideExposure.size(), std::size_t{ 1 })));
+            CHECK(std::fabs(guideMean - e.mean) < 0.05f);
+            if (g_verbose) {
+                std::printf("S10a exposure, curly %u guides: mean %.3f (guides' %.3f), silhouette p10/50/90 %.2f/%.2f/%.2f, fibres p10/50/90/max %.0f/%.0f/%.0f/%.0f, %u samples, %.2f s\n",
+                    settings.maxGuideCount, e.mean, guideMean, e.silhouetteP10, e.silhouetteP50, e.silhouetteP90, e.countP10, e.countP50, e.countP90, e.countMax,
+                    e.samples, e.seconds);
+            }
+        }
+        CHECK(means[0] == means[1]);
+    }
+
 } // namespace
 
 int RunHairDragTests()
@@ -648,6 +719,7 @@ int RunHairDragTests()
     TestAirAttenuation();
     TestAirExchange();
     TestPorousCoupling();
+    TestExposure();
     std::cout << (g_failures == 0 ? "drag tests passed\n" : "drag tests failed\n");
     return g_failures;
 }

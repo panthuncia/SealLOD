@@ -1,4 +1,4 @@
-// Step S4c's tests of the rod solver (docs/hair.md, "Lingering fixes (S4c)"), on the CPU version of its substep
+// Step S4c's tests of the rod solver (docs/hair.md, "The rod solver"), on the CPU version of its substep
 // (HairRodCpu.h, the shader's text). Run from HairCoreTests.cpp's main() (HAIR_ROD_S4C_ONLY=1 runs these alone).
 //
 // Contact admission (step S4c; the only path since step S4e): a free point that a solve takes into a collider is a contact

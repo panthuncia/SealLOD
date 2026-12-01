@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
+#include <cstdio>
 #include <iostream>
 #include <random>
 #include <vector>
@@ -225,6 +226,56 @@ namespace {
         }
     }
 
+    // Step S10c: the head with its ear 3 mm off it (TestAccuracyTable's), closed by 4 and 8 mm at 4 mm voxels: the groove
+    // behind the ear becomes solid (a point in it is inside, and the gradient there and just outside the ear points away
+    // from the head, where unclosed it points into the head on the groove's ear side), and away from the ear the field is
+    // what it was (within a quarter of a voxel).
+    void TestCloseGaps(bool verbose)
+    {
+        TestMesh head;
+        AddEllipsoid(head, {}, { 0.081f, 0.104f, 0.099f }, 40, 64);
+        AddEllipsoid(head, { 0.0885f, -0.01f, 0.005f }, { 0.0027f, 0.03f, 0.018f }, 12, 20);
+        const MeshFieldMesh mesh = MakeMeshFieldMesh(head.positions, head.indices);
+        const MeshFieldBox box = FitMeshFieldBox(mesh.boundsMin, mesh.boundsMax, 0.004f, 0.02f, 160u);
+        const std::vector<MeshFieldCell> open = BuildMeshField(mesh, mesh.positions, box);
+        const Float3 groove{ 0.0825f, -0.01f, 0.005f }; // between the head (x 0.081) and the ear (x 0.0858 .. 0.0912)
+        const Float3 beside{ 0.0835f, 0.015f, 0.005f };  // in the groove's mouth, above the ear's middle
+        Float3 g0{}, g1{};
+        const float openGroove = SampleMeshField(open, box, groove, &g0);
+        SampleMeshField(open, box, beside, &g1);
+        if (verbose) std::cout << "  close: open field at the groove " << openGroove * 1000.0f << " mm, gradient x " << g0.x << " (mouth " << g1.x << ")\n";
+        for (const float radius : { 0.004f, 0.008f }) {
+            std::vector<MeshFieldCell> closed = open;
+            const std::uint32_t changed = CloseMeshField(closed, box, radius);
+            Float3 c0{}, c1{};
+            const float closedGroove = SampleMeshField(closed, box, groove, &c0);
+            const float closedMouth = SampleMeshField(closed, box, beside, &c1);
+            if (verbose) std::cout << "    mouth: open " << SampleMeshField(open, box, beside) * 1000.0f << " mm, closed " << closedMouth * 1000.0f << " mm\n";
+            // Away from the ear (x < 0.05 or |y| > 0.06): unchanged.
+            float worst = 0.0f;
+            for (std::uint32_t cell = 0u; cell < box.CellCount(); ++cell) {
+                const int x = static_cast<int>(cell % box.resolution[0]), y = static_cast<int>((cell / box.resolution[0]) % box.resolution[1]);
+                const float px = box.origin.x + (x + 0.5f) * box.voxel, py = box.origin.y + (y + 0.5f) * box.voxel;
+                if (px > 0.05f && std::abs(py + 0.01f) < 0.06f) continue;
+                const float change = std::abs(closed[cell].distance - open[cell].distance);
+                if (verbose && change > 0.5f * box.voxel && std::getenv("HAIR_CLOSE_DEBUG")) {
+                    const int z = static_cast<int>(cell / (box.resolution[0] * box.resolution[1]));
+                    std::printf("    changed cell (%.3f %.3f %.3f) open %.2f mm closed %.2f mm\n", px, py, box.origin.z + (z + 0.5f) * box.voxel,
+                        open[cell].distance * 1000.0f, closed[cell].distance * 1000.0f);
+                }
+                worst = std::max(worst, change);
+            }
+            if (verbose) {
+                std::cout << "  close " << radius * 1000.0f << " mm: " << changed << " cells changed, groove " << closedGroove * 1000.0f << " mm, gradient x "
+                          << c0.x << " (mouth " << c1.x << " " << c1.y << " " << c1.z << "), largest change away from the ear " << worst * 1000.0f << " mm\n";
+            }
+            CHECK(closedGroove < 0.0f);
+            CHECK(c0.x > 0.0f && (c1.x > 0.0f || c1.y > std::abs(c1.x))); // out of the groove: away from the head or up out of its mouth
+            // A quarter voxel for the reach's error, and the smooth minimum's blend (step S10d) at most an eighth more.
+            CHECK(worst < (0.25f + 0.25f * HAIR_MESH_CLOSE_BLEND) * box.voxel);
+        }
+    }
+
     // A procedural groom on a sphere of 0.5 moved onto an ellipsoid head: every root then lies on it.
     void TestFitGroom()
     {
@@ -271,6 +322,7 @@ int RunHairMeshFieldTests()
     TestUnionSign();
     TestThinFlap(verbose);
     TestAccuracyTable(verbose);
+    TestCloseGaps(verbose);
     TestFitGroom();
     std::cout << "HairMeshFieldTests: " << (g_failures == 0 ? "passed" : "FAILED") << "\n";
     return g_failures;

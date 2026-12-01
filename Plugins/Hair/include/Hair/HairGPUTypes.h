@@ -142,6 +142,8 @@ struct HairGuideBinding {
 // `mass`, the factor on the mass the guide brings to the collective grid (its fibres' radius squared; GuideFibreLengths).
 // Rows 0 and 1 (the root's kinematic points) have no bend, tension or twist. (The two step S6 fields were padding, zero:
 // a file written before reads as unvaried.)
+// Step S10a: since then two halves (f16): the alignment low, the row's guide's drag exposure high (GroomDragExposure;
+// HairRodRestAlignment / HairRodRestExposure in hairCommon.hlsli).
 // Stage 4 M3: in the GPU's copy (Hair.GuideRodRest) `mass` holds the row's fibre alignment instead (GuideFibreAlignments in
 // GroomBuilder.h: <cos^2> between the fibres and the guide's direction, for the grid's orientation tensor); the mass factor is
 // already in Hair.GuideRestPoints' w, and no shader reads it as a mass.

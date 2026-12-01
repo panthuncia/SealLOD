@@ -83,7 +83,7 @@ HAIR_SHARED_INLINE float HairRodBendCompliance(float compliance, float segmentLe
 // EI turn^2 / (2 L) is |C|^2 / (2 alpha) for alpha = rho A l^2 L^2 / EI: compliance (l / l_ref)^2 (L / l_ref)^2. With
 // l = L it is HairRodBendCompliance. A chord much shorter than the fibre it stands for (a hairpin of a curl folded
 // within one segment: 0.34 mm of chord for 3.7 mm of fibre) was given l^4, ten thousand times the joint stiffness of
-// its neighbours, which the substep cannot resolve (docs/hair.md, "Groom validation and dense-groom preprocessing (S4f)").
+// its neighbours, which the substep cannot resolve (docs/hair.md, "Guide geometry and shape binding").
 // The twist compliance from it (HairRodTwistCompliance with the chord) is then rho A L^2 / GJ: the material's.
 HAIR_SHARED_INLINE float HairRodBendComplianceOf(float compliance, float segmentLength, float materialLength)
 {
@@ -250,12 +250,18 @@ HAIR_SHARED_INLINE float HairRodTwistAngle(HairQuat previous, float3 restPreviou
 // Otherwise it is the Gauss-Newton curvature a^2 |d x o^|^2 / alpha_b (stage 2's), the same at the goal and larger away
 // from it: a safe but short step, so one step did not reach the minimum and several converge only linearly. The exact
 // one converges in two or three steps near the minimum, but is small or negative where a segment is far from its goal
-// (the energy is not convex in the turn there), and steps on it then went to some other stationary point. So the frames'
-// update takes Gauss-Newton steps until the turns are small (HAIR_ROD_TWIST_EXACT_BELOW) and exact ones after, the exact
-// curvature held at HAIR_ROD_TWIST_CURVATURE_FLOOR of the Gauss-Newton one or above (docs/hair.md, "Rod corrections
-// (S1)").
-#define HAIR_ROD_TWIST_CURVATURE_FLOOR 0.1f
-#define HAIR_ROD_TWIST_EXACT_BELOW 0.15f
+// (the energy is not convex in the turn there). The frames' update takes exact steps, the curvature held at
+// HAIR_ROD_TWIST_CURVATURE_FLOOR of the Gauss-Newton one or above, with a line search on the energy (docs/hair.md, "The rod
+// solver").
+#define HAIR_ROD_TWIST_CURVATURE_FLOOR 0.01f
+// Step S10c: the frames' update takes the exact curvature from its first step, floored at 0.01 of Gauss-Newton's (was
+// 0.1, after Gauss-Newton steps until the turns were under 0.15 rad: at GJ / EI 0.075 those steps oscillated between
+// states 3.9 rad apart or crept), and a step that turns a frame by more than HAIR_ROD_FRAMES_SEARCH_ABOVE radians is
+// halved, up to HAIR_ROD_FRAMES_SEARCH_HALVINGS times, while it raises the frames' energy (HairRodBendEnergy plus the
+// joints' twist) by more than HAIR_ROD_FRAMES_SEARCH_TOLERANCE of it.
+#define HAIR_ROD_FRAMES_SEARCH_ABOVE 0.1f
+#define HAIR_ROD_FRAMES_SEARCH_HALVINGS 4
+#define HAIR_ROD_FRAMES_SEARCH_TOLERANCE 1.0e-6f
 
 struct HairRodTwistLoad {
     float force;
@@ -290,7 +296,18 @@ HAIR_SHARED_INLINE HairRodTwistLoad HairRodBendTwistLoad(float3 direction, float
     return load;
 }
 
-// Contact in the solve (docs/hair.md, "Rod corrections (S1)"). A point on a collider's surface may not move into it during
+// The arc bend energy l^2 theta^2 / (2 alpha_b) of a segment against its goal (HairRodBendTwistLoad's energy; step S10c's
+// line search of the frames' update).
+HAIR_SHARED_INLINE float HairRodBendEnergy(float3 direction, float3 goal, float3 segment, float restLength, float bendCompliance)
+{
+    const float3 across = HairSfNormalize(goal, direction);
+    const float a = HAIR_SF_DOT(across, segment);
+    const float3 q = segment - across * a;
+    const float theta = HAIR_SF_ATAN2(HAIR_SF_SQRT(HAIR_SF_DOT(q, q)), a);
+    return 0.5f * restLength * restLength * theta * theta / bendCompliance;
+}
+
+// Contact in the solve (docs/hair.md, "The rod solver"). A point on a collider's surface may not move into it during
 // the solve: it meets the rows through W = I - e0 e0^T - e1 e1^T instead of the identity (Baraff and Witkin 1998's
 // constrained directions), e0 and e1 an orthonormal span of the normals of the colliders it touches (at most two; a
 // third is left to the projections after the solve), zero for directions it is free along. The constraint is
@@ -414,7 +431,7 @@ HAIR_SHARED_INLINE float HairRodTwistTorque(float3 direction, float3 goal, float
 // (step S4c; the only one since step S4e) is a weight w = min(1, (1 + cos phi) / guard) on the joint's twist energy,
 // w (twist - rest)^2 / (2 alpha_t), so the twist row is sqrt(w) times the unguarded one (its value too) and the frames'
 // solve sees w / alpha_t. (Stage 2's guard of 0.25 shrank only the row's gradient while the frames' solve saw the full
-// twist: docs/hair.md, "Follow-up investigation of the lingering guides".) sqrt(w) kb stays bounded (by
+// twist: docs/hair.md, "The rod solver".) sqrt(w) kb stays bounded (by
 // 2 sqrt(2 / guard)) as the joint folds.
 // The derivative of w itself is left out of the rows (it is zero wherever the guard does not bind).
 #define HAIR_ROD_FOLD_GUARD_SMALL 0.005f
@@ -715,7 +732,7 @@ HAIR_SHARED_INLINE float3 HairRodAdmittedMove(float3 a, float gapA, float3 b, fl
     return HAIR_SF_FLOAT3(0.0f, 0.0f, 0.0f);
 }
 
-// Step S4d (docs/hair.md, "Curly stretch and root motion (S4d)").
+// Step S4d (docs/hair.md, "The rod solver").
 //
 // The bounded stretch correction (hair.sim rod_stretch_bound): a stretch pass whose full correction raises the guide's
 // largest |strain| (over the segments it solves), when that was above HAIR_ROD_STRETCH_BOUND_ABOVE before the pass, is
@@ -731,6 +748,39 @@ HAIR_SHARED_INLINE float HairRodSegmentStrain(float3 lower, float3 upper, float 
 {
     const float3 d = upper - lower;
     return restLength > 1.0e-9f ? HAIR_SF_ABS(HAIR_SF_SQRT(HAIR_SF_DOT(d, d)) / restLength - 1.0f) : 0.0f;
+}
+
+// Step S10a (docs/hair.md, "The rod solver"; hair.sim rod_guarded, off by default): the guarded substep, from the user's
+// CPU prototype (tools/HairLoadProbe.cpp). A frame's base substeps are each HAIR_ROD_GUARD_TICKS ticks; a guide takes
+// dyadic parts of them (Macklin et al. 2019, small steps):
+// - Forecast: after the integration, if any free point's move differs from its parent's (the kinematic point 1's for point
+//   2) by more than HAIR_ROD_GUARD_FORECAST of their rest edge, the step is taken back and halved, down to
+//   HAIR_ROD_GUARD_FORECAST_TICKS (an eighth of a base substep). A rigid translation forecasts nothing.
+// - Extra stretch passes: after the usual three, while the largest |strain| is above HAIR_ROD_GUARD_TOLERANCE, up to
+//   HAIR_ROD_GUARD_EXTRA_PASSES more, each kept, stopping after one that improves it by less than 1%.
+// - Retry: a substep that still ends above HAIR_ROD_GUARD_TOLERANCE is taken back whole (positions, velocities, frames) and
+//   halved, down to one tick (a thirty-second of a base substep); at one tick it is accepted with what it measured.
+// After an accepted part the next is the largest dyadic part aligned where it ends, at most a base substep.
+#define HAIR_ROD_GUARD_TICKS 32u
+#define HAIR_ROD_GUARD_FORECAST_TICKS 4u
+#define HAIR_ROD_GUARD_TOLERANCE 2.5e-3f
+#define HAIR_ROD_GUARD_FORECAST 0.5f
+#define HAIR_ROD_GUARD_EXTRA_PASSES 6u
+#define HAIR_ROD_GUARD_PROGRESS 0.99f
+
+// Whether a point whose free move over the step is `move`, beside its parent's `parentMove`, splits the step.
+HAIR_SHARED_INLINE bool HairRodGuardSplits(float3 move, float3 parentMove, float restLength)
+{
+    const float3 d = move - parentMove;
+    const float limit = HAIR_ROD_GUARD_FORECAST * restLength;
+    return HAIR_SF_DOT(d, d) > limit * limit;
+}
+
+// The ticks of the part that starts at `tick` (> 0): the largest dyadic interval aligned there, at most a base substep.
+HAIR_SHARED_INLINE unsigned int HairRodGuardNextTicks(unsigned int tick)
+{
+    const unsigned int aligned = tick & (0u - tick);
+    return aligned < HAIR_ROD_GUARD_TICKS ? aligned : HAIR_ROD_GUARD_TICKS;
 }
 
 // The rigid pose a frame's substeps take (hair.sim rod_pose_path): the transform the hair, its root and its colliders

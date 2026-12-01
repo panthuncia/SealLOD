@@ -1,6 +1,7 @@
 #include "Hair/HairRuntime.h"
 
 #include "Hair/HairBsdfShared.h"
+#include "Hair/HairContactShared.h"
 #include "Hair/HairGridShared.h"
 #include "Hair/HairScatterShared.h"
 
@@ -54,7 +55,32 @@ constexpr std::size_t kUploadChunkBytes = 4u * 1024u * 1024u;
 constexpr std::uint64_t kSelfCheckFrameInterval = 4u;
 constexpr std::uint64_t kNoFrame = ~0ull;
 // float4 rows of Hair.SimScratch a guide row has: the rod solver's factors between its sweeps (hairRod.hlsli).
-constexpr std::uint32_t kSimScratchStride = 9u; // stage 4 M3: 8 -> 9
+constexpr std::uint32_t kSimScratchStride = 12u; // stage 4 M3: 8 -> 9; step S10a: 9 -> 12 (the guarded substep's kept state)
+
+// Step S10a: a float in [0, 65504] as an IEEE half (round to nearest even on the dropped bits), for values the shaders read with
+// f16tof32 (Hair.GuideRodRest's packed `mass`). Non-finite or negative values give 0.
+std::uint16_t HairFloatToHalf(float value)
+{
+    if (!(value > 0.0f)) return 0u;
+    if (value >= 65504.0f) return 0x7BFFu;
+    std::uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const int exponent = static_cast<int>((bits >> 23u) & 0xFFu) - 127 + 15;
+    if (exponent <= 0) {
+        // Subnormal half: the mantissa with its leading one, shifted.
+        if (exponent < -10) return 0u;
+        const std::uint32_t mantissa = (bits & 0x7FFFFFu) | 0x800000u;
+        const int shift = 14 - exponent;
+        std::uint32_t half = mantissa >> shift;
+        const std::uint32_t rest = mantissa & ((1u << shift) - 1u), halfway = 1u << (shift - 1);
+        if (rest > halfway || (rest == halfway && (half & 1u))) ++half;
+        return static_cast<std::uint16_t>(half);
+    }
+    std::uint32_t half = (static_cast<std::uint32_t>(exponent) << 10u) | ((bits >> 13u) & 0x3FFu);
+    const std::uint32_t rest = bits & 0x1FFFu;
+    if (rest > 0x1000u || (rest == 0x1000u && (half & 1u))) ++half;
+    return static_cast<std::uint16_t>(half);
+}
 
 struct Asset {
     BuiltGroom groom;
@@ -97,6 +123,10 @@ struct Asset {
     std::vector<float> guideFibre;
     // Stage 4 M3: each guide rest row's fibre alignment (GuideFibreAlignments), uploaded in Hair.GuideRodRest's `mass`.
     std::vector<float> guideAlignment;
+    // Step S10b: each guide's lock radius (GuideContactRadii, groom units), uploaded as Hair.GuideContactRadii.
+    std::vector<float> guideContactRadius;
+    // Step S10a: the drag's exposure measured from the groom's fibre spacing (GroomDragExposure, at the load's metres a unit).
+    GroomExposure exposure;
     float meanGuideFibre = 0.0f;
     float gridRadius = 0.0f;
     // Stage 4 M1: the root mean square of the transmittance last measured on a gridded instance of this asset
@@ -180,6 +210,10 @@ struct Instance {
     std::uint32_t gridBlockBase = HAIR_INVALID_INDEX;
     std::uint32_t gridBlockCells = 0u;
     bool gridBlockAir = false;
+    // Step S10b: its contact rows (HairCapacities::contactRows), held while it has guide contacts.
+    std::uint32_t contactBlockBase = HAIR_INVALID_INDEX;
+    std::uint32_t contactBlockRows = 0u;
+    bool contactRefusalLogged = false; // why it has none, once
     float airFieldWeight = 0.0f;
     std::uint32_t airFrames = 0u;
     double airPendingSeconds = 0.0;
@@ -292,6 +326,7 @@ enum BufferId : std::size_t {
     kBufferShadowPoolVertices, kBufferShadowPoolSegmentIds, kBufferRasterItems, kBufferPoolLate, kBufferRasterArgs,
     kBufferClusterSeen, kBufferSimPrevious, kBufferSimScratch, kBufferGuideFrames, kBufferGuideRodRest, kBufferSimTrace, kBufferGuideDebug, kBufferGuideMetric, kBufferGuideRestPoints, kBufferSimGrid, kBufferGridState, kBufferGridAir, kBufferAirWork, kBufferGuideConstraints, kBufferTies,
     kBufferMeshColliders, kBufferMeshVertices, kBufferMeshTriangles, kBufferMeshSkinned, kBufferMeshFields, kBufferMeshScratchA, kBufferMeshScratchB,
+    kBufferContacts, kBufferContactLoad, kBufferContactHeads, kBufferContactNodes, kBufferGuideContactRadii,
     kBufferCount
 };
 
@@ -585,6 +620,16 @@ struct HairRuntime::State {
         const std::uint32_t air = (std::min)(capacities.airCells, capacities.gridCells);
         gridBlocksAir.Reset(air);
         gridBlocksRest.Reset(capacities.gridCells - air);
+        contactBlocks.Reset(capacities.contactRows); // step S10b
+    }
+    // Step S10b: the guide contacts' rows, held by instances from frame to frame.
+    RowAllocator contactBlocks;
+    void ReleaseContactBlock(Instance& instance)
+    {
+        if (instance.contactBlockBase == HAIR_INVALID_INDEX) return;
+        contactBlocks.Free(instance.contactBlockBase, instance.contactBlockRows);
+        instance.contactBlockBase = HAIR_INVALID_INDEX;
+        instance.contactBlockRows = 0u;
     }
     HairGuideRowStats guideStats; // the running counts; Stats fills in the rest
     double guideClock = 0.0;      // simulated seconds, never reset: when an instance was last simulated
@@ -887,6 +932,8 @@ HairRuntime::HairRuntime(HairCapacities capacities)
     if (const char* value = std::getenv("BR_HAIR_TIERS")) m_state->sim.tiers = std::atoi(value) != 0;
     if (const char* value = std::getenv("BR_HAIR_SLEEP")) m_state->sim.sleepSpeed = std::atoi(value) != 0 ? m_state->sim.sleepSpeed : 0.0f;
     if (const char* value = std::getenv("BR_HAIR_ROD_FRICTION_SOLVE")) m_state->sim.rodFrictionSolve = std::atoi(value) != 0;
+    if (const char* value = std::getenv("BR_HAIR_ROD_GUARDED")) m_state->sim.rodGuarded = std::atoi(value) != 0; // step S10a
+    if (const char* value = std::getenv("BR_HAIR_GUIDE_CONTACTS")) m_state->sim.guideContacts = std::atoi(value) != 0; // step S10b
     if (const char* compliance = std::getenv("BR_HAIR_ROD_SHAPE_COMPLIANCE")) {
         m_state->sim.rodShapeCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
     }
@@ -1059,6 +1106,12 @@ std::optional<std::uint32_t> HairRuntime::LoadGroom(const HairGroomRequest& requ
     const Float3 boundsMiddle = (groom.boundsMin + groom.boundsMax) * 0.5f;
     asset.guideFibre = GuideFibreLengths(groom);
     asset.guideAlignment = GuideFibreAlignments(groom); // stage 4 M3
+    asset.guideContactRadius = GuideContactRadii(groom); // step S10b
+    {
+        // Step S10a: the lock is the N fibres a guide stands for at half packing.
+        const GroomPhysicalMaterial& m = groom.material;
+        asset.exposure = GroomDragExposure(groom, 2.0f * m.fibreRadius, m.fibreRadius * std::sqrt(2.0f * (std::max)(m.fibreCount, 1.0f)), request.rodStiffenScale);
+    }
     if (!asset.guideFibre.empty()) {
         double sum = 0.0;
         for (const float fibre : asset.guideFibre) sum += fibre;
@@ -1156,6 +1209,15 @@ std::array<float, 3> HairRuntime::AssetScalpFit(std::uint32_t asset) const
     if (asset >= m_state->assets.size()) return {};
     const Asset& a = m_state->assets[asset];
     return { static_cast<float>(a.scalpFitted), a.scalpLargestMove, a.hasSkinBindings ? 1.0f : 0.0f };
+}
+
+GroomExposure HairRuntime::AssetExposure(std::uint32_t asset) const
+{
+    std::lock_guard lock(m_state->mutex);
+    if (asset >= m_state->assets.size()) return {};
+    GroomExposure exposure = m_state->assets[asset].exposure;
+    exposure.guideExposure.clear();
+    return exposure;
 }
 
 RodStiffeningStats HairRuntime::AssetRodStiffening(std::uint32_t asset) const
@@ -2733,6 +2795,12 @@ void HairRuntime::State::CreateBuffers()
     created->gridState = make(kBufferGridState, capacities.instances, sizeof(HairGridStateGPU), true, "Hair.GridState");
     created->gridAir = make(kBufferGridAir, capacities.gridCells, sizeof(float), true, "Hair.GridAir"); // stage 4 M1
     created->airWork = make(kBufferAirWork, 2u * (std::min)(capacities.airCells, capacities.gridCells), 4u * sizeof(float), true, "Hair.AirWork"); // stage 4 M2
+    // Step S10b, guide contacts.
+    created->contacts = make(kBufferContacts, capacities.contactRows * HAIR_CONTACT_SLOTS * 2u, 4u * sizeof(float), true, "Hair.Contacts");
+    created->contactLoad = make(kBufferContactLoad, capacities.contactRows * 2u, 4u * sizeof(std::int32_t), true, "Hair.ContactLoad");
+    created->contactHeads = make(kBufferContactHeads, capacities.contactBuckets + 1u, sizeof(std::uint32_t), true, "Hair.ContactHeads");
+    created->contactNodes = make(kBufferContactNodes, capacities.contactNodes, 4u * sizeof(std::uint32_t), true, "Hair.ContactNodes");
+    created->guideContactRadii = make(kBufferGuideContactRadii, capacities.guides, sizeof(float), false, "Hair.GuideContactRadii");
     created->simTrace = make(kBufferSimTrace, 4u * HAIR_SIM_TRACE_ROWS, sizeof(std::uint32_t), true, "Hair.SimTrace");
     created->volumes = make(kBufferVolumes, capacities.instances, sizeof(HairVolumeGPU), false, "Hair.Volumes");
     created->volumeVoxels = make(kBufferVolumeVoxels, capacities.volumeVoxels, sizeof(std::uint32_t), true, "Hair.VolumeVoxels");
@@ -2850,8 +2918,20 @@ void HairRuntime::State::UploadAsset(Asset& asset, const HairUpload& upload)
     {
         // Stage 4 M3: on the GPU a row's `mass` holds its fibre alignment (the mass factor is already in Hair.GuideRestPoints' w,
         // and no shader reads it; HairGPUTypes.h).
+        // Step S10a: as two halves (f16), the alignment low and the row's guide's drag exposure high (HairRodRestAlignment,
+        // HairRodRestExposure in hairCommon.hlsli).
         std::vector<HairGuideRodRest> rodRest = groom.guideRodRest;
-        for (std::size_t i = 0; i < rodRest.size(); ++i) rodRest[i].mass = i < asset.guideAlignment.size() ? asset.guideAlignment[i] : 1.0f;
+        for (std::size_t rank = 0; rank < asset.guidePointRanges.size(); ++rank) {
+            const HairGuidePointRange range = asset.guidePointRanges[rank];
+            const float exposure = rank < asset.exposure.guideExposure.size() ? asset.exposure.guideExposure[rank] : 1.0f;
+            for (std::uint32_t k = 0u; k < range.count; ++k) {
+                const std::size_t i = range.offset + k;
+                if (i >= rodRest.size()) break;
+                const float alignment = i < asset.guideAlignment.size() ? asset.guideAlignment[i] : 1.0f;
+                const std::uint32_t packed = static_cast<std::uint32_t>(HairFloatToHalf(alignment)) | (static_cast<std::uint32_t>(HairFloatToHalf(exposure)) << 16u);
+                std::memcpy(&rodRest[i].mass, &packed, sizeof(packed));
+            }
+        }
         rows(buffers->guideRodRest, asset.guideRestBase, rodRest);
     }
     rows(buffers->guideConstraints, asset.guideBase, groom.guideConstraints); // step S7
@@ -2865,6 +2945,7 @@ void HairRuntime::State::UploadAsset(Asset& asset, const HairUpload& upload)
         }
         rows(buffers->guideRestPoints, asset.guideRestBase, restPoints);
     }
+    rows(buffers->guideContactRadii, asset.guideBase, asset.guideContactRadius); // step S10b
     asset.uploaded = true;
     asset.guideMetricUploaded = false;
     assetBytesUploaded += bytes;
@@ -3196,6 +3277,22 @@ void HairRuntime::State::RequestSimMetricsReadback(const std::shared_ptr<State>&
                 metrics.airFieldPoints = rows[HAIR_SIM_METRIC_AIR_FIELD_POINTS];
                 metrics.airRelativeMax = static_cast<float>(rows[HAIR_SIM_METRIC_AIR_RELATIVE_MAX]) * 1.0e-3f;
                 metrics.airTakenSteps = static_cast<float>(static_cast<std::int32_t>(rows[HAIR_SIM_METRIC_AIR_TAKEN_STEPS])) * HAIR_SIM_METRIC_AIR_NEWTON_UNIT; // stage 4 M3
+                metrics.guardSubsteps = rows[HAIR_SIM_METRIC_GUARD_SUBSTEPS]; // step S10a
+                metrics.guardSplits = rows[HAIR_SIM_METRIC_GUARD_SPLITS];
+                metrics.guardRetries = rows[HAIR_SIM_METRIC_GUARD_RETRIES];
+                metrics.guardExtraPasses = rows[HAIR_SIM_METRIC_GUARD_EXTRA_PASSES];
+                metrics.guardCapped = rows[HAIR_SIM_METRIC_GUARD_CAPPED];
+                metrics.contacts = rows[HAIR_SIM_METRIC_CONTACTS]; // step S10b
+                metrics.contactsLoaded = rows[HAIR_SIM_METRIC_CONTACTS_LOADED];
+                metrics.contactsSliding = rows[HAIR_SIM_METRIC_CONTACTS_SLIDING];
+                metrics.contactsCreated = rows[HAIR_SIM_METRIC_CONTACTS_CREATED];
+                metrics.contactsReleased = rows[HAIR_SIM_METRIC_CONTACTS_RELEASED];
+                metrics.contactListingsDropped = rows[HAIR_SIM_METRIC_CONTACT_LISTINGS_DROPPED];
+                metrics.contactVisitsCut = rows[HAIR_SIM_METRIC_CONTACT_VISITS_CUT];
+                metrics.contactSlotsFull = rows[HAIR_SIM_METRIC_CONTACT_SLOTS_FULL];
+                metrics.contactCandidates = rows[HAIR_SIM_METRIC_CONTACT_CANDIDATES];
+                metrics.contactLiftShare = rows[HAIR_SIM_METRIC_CONTACT_WEIGHT] != 0u
+                    ? static_cast<float>(rows[HAIR_SIM_METRIC_CONTACT_LIFT]) / static_cast<float>(rows[HAIR_SIM_METRIC_CONTACT_WEIGHT]) : 0.0f;
                 auto& kept = locked->instances[index].simMetrics;
                 if (!kept.valid || metrics.frame >= kept.frame) kept = metrics;
             }
@@ -3377,6 +3474,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     state.gridPendingSeconds = (std::min)(state.gridPendingSeconds + static_cast<double>(simSteps) * state.sim.stepSeconds, 0.1);
     const double gridSeconds = state.gridPendingSeconds; // simulated since the grid last acted
     std::uint32_t gridStarved = 0u;
+    std::uint32_t contactRowsUsed = 0u, contactInstances = 0u, contactStarved = 0u; // step S10b
     std::vector<std::pair<std::uint32_t, std::uint32_t>> gridded; // instance, cells
     std::vector<std::pair<std::uint32_t, std::uint32_t>> airFielded; // stage 4 M2: instance, cells of the instances with a local air field
     std::uint32_t airCellsUsed = 0u;
@@ -3434,6 +3532,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         gpu.dragViscousRate = drag.viscousRate;
         gpu.dragReynoldsPerSpeed = drag.reynoldsPerSpeed;
         gpu.dragAddedMass = drag.addedMass;
+        // Step S10a: the drag's exposure (hair.medium exposure): the groom's mean with per-guide exposure, else the setting.
+        gpu.dragExposure = state.sim.exposure < 0.0f ? asset.exposure.mean : state.sim.exposure;
         gpu.airFarTransmittance = std::clamp(asset.airTransmittance, 0.0f, 1.0f); // stage 4 M1
         gpu.melaninVariation = std::clamp(material.melaninVariation, 0.0f, 1.0f);
         gpu.roughnessVariation = std::clamp(material.roughnessVariation, 0.0f, 1.0f);
@@ -3622,6 +3722,68 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             state.ReleaseGridBlock(instance);
             instance.airFieldReset = true;
         }
+        // Step S10b, guide contacts (hair.sim guide_contacts): a near-tier instance of the rod solver holds contact rows from
+        // frame to frame (one per guide point of its asset); new rows, or a reset, start with every slot empty. Its guides' lock
+        // radii are at the entity's scale and wider by the square root of the guides each simulated guide stands for, whose
+        // fibre (mass) it carries too.
+        gpu.contactBase = HAIR_INVALID_INDEX;
+        gpu.contactRadiusScale = 0.0f;
+        gpu.contactMassScale = 0.0f;
+        gpu.contactPad = 0u;
+        const bool contactsWanted = instance.simActive && state.sim.guideContacts && state.sim.solver == HairSolver::Rod && !currentTier &&
+            (!state.sim.tiers || instance.tier == HAIR_SIM_TIER_NEAR) && asset.meanGuideFibre > 0.0f && asset.guideContactRadius.size() == gpu.guideCount;
+        if (!contactsWanted && state.sim.guideContacts && instance.simActive && !instance.contactRefusalLogged) {
+            instance.contactRefusalLogged = true;
+            spdlog::info("Hair: instance {} has no guide contacts: solver rod {}, far-tier fallback {}, tier {}, fibre {}, radii {} of {} guides", instance.info.id,
+                state.sim.solver == HairSolver::Rod, currentTier, instance.tier, asset.meanGuideFibre, asset.guideContactRadius.size(), gpu.guideCount);
+        }
+        if (!contactsWanted) {
+            state.ReleaseContactBlock(instance);
+        } else if (instance.contactBlockBase == HAIR_INVALID_INDEX) {
+            if (const auto block = state.contactBlocks.Allocate(asset.guidePointCount)) {
+                instance.contactBlockBase = *block;
+                instance.contactBlockRows = asset.guidePointCount;
+                gpu.simFlags |= HAIR_SIM_FLAG_CONTACT_RESET;
+                std::vector<float> radii = asset.guideContactRadius;
+                std::nth_element(radii.begin(), radii.begin() + radii.size() / 2, radii.end());
+                spdlog::info("Hair: instance {} has guide contacts: {} rows from {}, lock radius median {} (groom units)", instance.info.id,
+                    asset.guidePointCount, *block, radii.empty() ? 0.0f : radii[radii.size() / 2]);
+            } else {
+                ++contactStarved;
+                if (!instance.contactRefusalLogged) {
+                    instance.contactRefusalLogged = true;
+                    spdlog::warn("Hair: instance {} has no guide contacts: its {} rows do not fit HairCapacities::contactRows", instance.info.id, asset.guidePointCount);
+                }
+            }
+        }
+        if (contactsWanted && instance.contactBlockBase != HAIR_INVALID_INDEX) {
+            ObjectMatrices matrices{};
+            float scale = 1.0f;
+            if (objects.image && objects.rowStride >= sizeof(ObjectMatrices) &&
+                ReadImage(*objects.image, static_cast<std::size_t>(entity->perObjectBufferIndex) * objects.rowStride, &matrices, sizeof(matrices))) {
+                scale = XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&matrices.model).r[0]));
+            }
+            // Level 0 is simulated above 0, a guide of level k >= 1 from sFrac k plus its offset (on average a share of the level
+            // that grows from 0 to 1 between k and k + 1).
+            float simulated = 0.0f;
+            const std::uint32_t levelCount = groom.GuideLevelCount();
+            for (std::uint32_t level = 0u; level < levelCount; ++level) {
+                const float share = level == 0u ? 1.0f : std::clamp(instance.simLevel - static_cast<float>(level), 0.0f, 1.0f);
+                simulated += share * static_cast<float>(groom.guideLevelOffsets[level + 1u] - groom.guideLevelOffsets[level]);
+            }
+            const float standsFor = static_cast<float>(gpu.guideCount) / (std::max)(simulated, 1.0f);
+            gpu.contactBase = instance.contactBlockBase;
+            gpu.contactRadiusScale = scale * std::sqrt(standsFor) * state.sim.contactRadius;
+            if ((gpu.simFlags & HAIR_SIM_FLAG_CONTACT_RESET) != 0u) {
+                spdlog::info("Hair: instance {} contacts: entity scale {}, guides simulated {} of {}, radius scale {}, mass scale {}", instance.info.id, scale, simulated,
+                    gpu.guideCount, scale * std::sqrt(standsFor) * state.sim.contactRadius, standsFor / asset.meanGuideFibre);
+            }
+            gpu.contactMassScale = standsFor / asset.meanGuideFibre;
+            gpu.simFlags |= HAIR_SIM_FLAG_CONTACTS;
+            if ((gpu.simFlags & HAIR_SIM_FLAG_RESET) != 0u) gpu.simFlags |= HAIR_SIM_FLAG_CONTACT_RESET;
+            contactRowsUsed += instance.contactBlockRows;
+            ++contactInstances;
+        }
         if ((gpu.airFieldFlags & HAIR_AIR_FIELD_LIVE) == 0u) {
             // No field this frame (none wanted, or no cells for one): its guides take M1's air.
             if (airWanted) instance.airFieldWeight = 0.0f;
@@ -3742,6 +3904,9 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
                     : (collider.sceneID == instance.bodySceneID && gpu.bodyPreviousRow != HAIR_INVALID_INDEX ? gpu.bodyPreviousRow : HAIR_INVALID_INDEX);
                 row.skinningInstanceSlot = skinned ? colliderEntity->skinningInstanceSlot : HAIR_INVALID_INDEX;
                 row.flags = HAIR_MESH_COLLIDER_FLAG_READY | (collider.request.solve ? 0u : HAIR_MESH_COLLIDER_FLAG_MEASURE_ONLY);
+                // Step S10c: the closing radius in mesh units (below 0: one voxel).
+                row.closeRadius = collider.request.closeMetres < 0.0f ? collider.box.voxel
+                    : collider.request.closeMetres * collider.box.voxel / (std::max)(collider.voxelMetres, 1.0e-9f);
                 const auto skinnedBase = [&](std::uint32_t slot) { return slot * state.capacities.meshVertices + collider.vertexBase; };
                 if (build) {
                     // A skinned collider alternates its two slots, so the frame before's field stays for the substeps' blend.
@@ -3778,7 +3943,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
                     collider.builtFrame = frameNumber;
                     ++collider.builds;
                     plan.meshFields.push_back({ index, vertexCount, triangleCount, collider.slotCells, collider.box.resolution[0] * collider.box.resolution[1],
-                        HairMeshFirstJump((std::max)({ collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] })) });
+                        HairMeshFirstJump((std::max)({ collider.box.resolution[0], collider.box.resolution[1], collider.box.resolution[2] })), row.closeRadius > 0.0f });
                 } else {
                     row.fieldBase = row.previousFieldBase = collider.cellBase + collider.slot * collider.slotCells;
                     row.skinnedBase = row.previousSkinnedBase = skinnedBase(collider.slot);
@@ -3971,6 +4136,11 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         // Stage 4 M1: the grids' air pass, with the physical drag and shielding.
         plan.gridAir = plan.grid && state.sim.dragModel == HairDragModel::Physical && state.sim.shielding && state.sim.shieldScale > 0.0f;
         plan.airField = plan.grid && plan.airGroups != 0u;
+        // Step S10b: the contact pass, over the guide levels' rows, in a frame that takes a step.
+        plan.contacts = contactInstances != 0u && simSteps != 0u && plan.levelGroupFirst[HAIR_MAX_GUIDE_LEVELS] > plan.levelGroupFirst[0];
+        plan.contactBuckets = state.capacities.contactBuckets;
+        plan.contactNodes = state.capacities.contactNodes;
+        plan.contactCell = state.sim.contactCell;
         if (groups.size() > state.capacities.simGroups) {
             spdlog::error("Hair: {} simulation thread groups do not fit the {} of HairCapacities::simGroups; not simulating this frame",
                 groups.size(), state.capacities.simGroups);
@@ -3982,6 +4152,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
             plan.gridGroups = plan.gridGroupFirst = 0u;
             plan.airField = false;
             plan.airGroups = plan.airGroupFirst = 0u;
+            plan.contacts = false;
         } else if (!groups.empty()) {
             upload(state.buffers->simGroups, 0u, groups.data(), groups.size() * sizeof(HairSimGroup));
         }
@@ -3997,6 +4168,13 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     state.simStatus.airFieldInstances = static_cast<std::uint32_t>(airFielded.size());
     state.simStatus.gridCells = gridCellsUsed;
     state.simStatus.gridStarved = gridStarved;
+    state.simStatus.contactInstances = contactInstances; // step S10b
+    state.simStatus.contactRows = contactRowsUsed;
+    state.simStatus.contactStarved = contactStarved;
+    state.Use(kBufferContacts, static_cast<std::uint64_t>(contactRowsUsed) * HAIR_CONTACT_SLOTS * 2u);
+    state.Use(kBufferContactLoad, static_cast<std::uint64_t>(contactRowsUsed) * 2u);
+    state.Use(kBufferContactHeads, plan.contacts ? state.capacities.contactBuckets + 1u : 0u);
+    state.Use(kBufferContactNodes, plan.contacts ? state.capacities.contactNodes : 0u);
     state.Use(kBufferSimScratch, static_cast<std::uint64_t>(scratchRowsUsed) * kSimScratchStride);
     state.simStatus.scratchRows = scratchRowsUsed;
     state.simStatus.scratchStarved = scratchStarved;
@@ -4040,6 +4218,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     simFrame.gridPicShare = plan.grid ? HairGridPicShare(state.sim.gridPic, static_cast<float>(gridSeconds)) : 0.0f;
     simFrame.gridPressureStep = plan.grid ? (std::max)(state.sim.gridPressure, 0.0f) * static_cast<float>(gridSeconds) : 0.0f;
     simFrame.gridThreshold = (std::max)(state.sim.gridThreshold, 0.0f);
+    // Step S10d: whether points held by a collider take no PIC change.
+    simFrame.gridFlags = state.sim.gridPicSkipHeld ? HAIR_SIM_GRID_SKIP_HELD : 0u;
     simFrame.gridFrameSeconds = state.sim.frameSeconds > 0.0f ? state.sim.frameSeconds : inputs.deltaSeconds;
     if (plan.grid) state.gridPendingSeconds = 0.0;
     // Step S9: the far tier's shape pull (the current solver's), and sleep: its speed, the quiet steps it takes, and whether
@@ -4066,9 +4246,11 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
     simFrame.airSleepSpeed = state.sim.airSleepSpeed;
     simFrame.airSponge = (std::max)(state.sim.airSponge, 0.0f); // stage 4 M3
     simFrame.airFlags = (physicalDrag && state.sim.dragInSolve ? HAIR_SIM_AIR_DRAG_IN_SOLVE : 0u) |
-        (physicalDrag && state.sim.airflow && state.sim.airPorous ? HAIR_SIM_AIR_POROUS : 0u); // stage 4 M3
+        (physicalDrag && state.sim.airflow && state.sim.airPorous ? HAIR_SIM_AIR_POROUS : 0u) | // stage 4 M3
+        (physicalDrag && state.sim.exposure < 0.0f ? HAIR_SIM_AIR_GUIDE_EXPOSURE : 0u); // step S10a
     simFrame.testFlags = (state.sim.countTunnels ? HAIR_SIM_TEST_COUNT_TUNNELS : 0u) | (state.sim.rodSagFree ? 0u : HAIR_SIM_TEST_PLAIN_REST) |
-        (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK) | (state.sim.rodFrictionSolve ? HAIR_SIM_TEST_FRICTION_SOLVE : 0u);
+        (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK) | (state.sim.rodFrictionSolve ? HAIR_SIM_TEST_FRICTION_SOLVE : 0u) |
+        (state.sim.rodGuarded ? HAIR_SIM_TEST_GUARDED : 0u); // step S10a
     upload(state.buffers->simFrame, 0u, &simFrame, sizeof(simFrame));
     if (state.traceHeaderPending) {
         // A trace starts from an empty buffer: its header, read by the simulate pass from this frame on.

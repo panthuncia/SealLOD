@@ -3,6 +3,7 @@
 #include "Hair/HairRod.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -742,6 +743,250 @@ std::vector<float> GuideFibreAlignments(const BuiltGroom& groom)
         if (weight[i] > 0.0) rows[i] = static_cast<float>(std::clamp(sum[i] / weight[i], 0.0, 1.0));
     }
     return rows;
+}
+
+std::vector<float> GuideContactRadii(const BuiltGroom& groom)
+{
+    const std::uint32_t guideCount = groom.GuideCount();
+    std::vector<std::uint32_t> offsets(guideCount + 1u, 0u);
+    for (std::uint32_t rank = 0u; rank < guideCount; ++rank) offsets[rank + 1u] = offsets[rank] + groom.guidePointCounts[rank];
+    // Each guide's points by share of its arc.
+    std::vector<double> share(groom.guideRestPoints.size(), 0.0);
+    for (std::uint32_t rank = 0u; rank < guideCount; ++rank) {
+        const std::uint32_t o = offsets[rank], n = groom.guidePointCounts[rank];
+        if (n < 2u || o + n > share.size()) continue;
+        for (std::uint32_t i = 1u; i < n; ++i) share[o + i] = share[o + i - 1u] + Length(groom.guideRestPoints[o + i] - groom.guideRestPoints[o + i - 1u]);
+        for (std::uint32_t i = 0u; i < n && share[o + n - 1u] > 0.0; ++i) share[o + i] /= share[o + n - 1u];
+    }
+    const auto guideAt = [&](std::uint32_t rank, double u) {
+        const std::uint32_t o = offsets[rank], n = groom.guidePointCounts[rank];
+        std::uint32_t i = 1u;
+        while (i + 1u < n && share[o + i] < u) ++i;
+        const double span = share[o + i] - share[o + i - 1u];
+        const float t = span > 0.0 ? static_cast<float>(std::clamp((u - share[o + i - 1u]) / span, 0.0, 1.0)) : 0.0f;
+        return groom.guideRestPoints[o + i - 1u] + (groom.guideRestPoints[o + i] - groom.guideRestPoints[o + i - 1u]) * t;
+    };
+    std::vector<double> sum(guideCount, 0.0), weight(guideCount, 0.0);
+    std::vector<Float3> points;
+    std::vector<double> arc;
+    for (const HairStrandRecord& strand : groom.strands) {
+        const HairClusterHeader& cluster = groom.clusters[strand.clusterIndex];
+        const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
+        points.resize(count);
+        arc.assign(count, 0.0);
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            points[i] = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset + i]);
+            if (i > 0u) arc[i] = arc[i - 1u] + Length(points[i] - points[i - 1u]);
+        }
+        if (count < 2u || !(arc.back() > 0.0)) continue;
+        for (const double u : { 0.25, 0.5, 0.75 }) {
+            std::uint32_t i = 1u;
+            while (i + 1u < count && arc[i] < u * arc.back()) ++i;
+            const double span = arc[i] - arc[i - 1u];
+            const float t = span > 0.0 ? static_cast<float>(std::clamp((u * arc.back() - arc[i - 1u]) / span, 0.0, 1.0)) : 0.0f;
+            const Float3 p = points[i - 1u] + (points[i] - points[i - 1u]) * t;
+            for (std::uint32_t k = 0u; k < 3u; ++k) {
+                const std::uint32_t rank = strand.guideIndices[k];
+                if (rank >= guideCount || !(strand.guideWeights[k] > 0.0f) || groom.guidePointCounts[rank] < 2u) continue;
+                const Float3 d = p - guideAt(rank, u);
+                sum[rank] += strand.guideWeights[k] * Dot(d, d);
+                weight[rank] += strand.guideWeights[k];
+            }
+        }
+    }
+    std::vector<float> radii(guideCount, 0.0f);
+    for (std::uint32_t rank = 0u; rank < guideCount; ++rank) {
+        if (weight[rank] > 0.0) radii[rank] = static_cast<float>(std::sqrt(sum[rank] / weight[rank]));
+    }
+    return radii;
+}
+
+GroomExposure GroomDragExposure(const BuiltGroom& groom, float fibreDiameter, float lockRadius, float metresPerUnit, std::uint32_t strandStride)
+{
+    const auto start = std::chrono::steady_clock::now();
+    GroomExposure result;
+    const std::uint32_t guideCount = groom.GuideCount();
+    result.guideExposure.assign(guideCount, 1.0f);
+    if (!(fibreDiameter > 0.0f) || !(lockRadius > 0.0f) || !(metresPerUnit > 0.0f) || groom.strands.empty()) return result;
+    strandStride = (std::max)(strandStride, 1u);
+    // Every drawn segment in metres: start, direction times length, strand.
+    struct Segment {
+        Float3 start;
+        Float3 delta;
+        std::uint32_t strand;
+    };
+    std::vector<Segment> segments;
+    std::vector<std::uint32_t> firstSegment(groom.strands.size() + 1u, 0u);
+    float longest = 0.0f;
+    for (std::size_t s = 0; s < groom.strands.size(); ++s) {
+        const HairStrandRecord& strand = groom.strands[s];
+        const HairClusterHeader& cluster = groom.clusters[strand.clusterIndex];
+        const std::uint32_t count = HairStrandPointCount(cluster.vertexLevel);
+        firstSegment[s] = static_cast<std::uint32_t>(segments.size());
+        Float3 previous = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset]) * metresPerUnit;
+        for (std::uint32_t i = 1u; i < count; ++i) {
+            const Float3 next = DecodeHairPointPosition(cluster, groom.points[strand.pointOffset + i]) * metresPerUnit;
+            segments.push_back({ previous, next - previous, static_cast<std::uint32_t>(s) });
+            longest = (std::max)(longest, Length(next - previous));
+            previous = next;
+        }
+    }
+    firstSegment[groom.strands.size()] = static_cast<std::uint32_t>(segments.size());
+    if (segments.empty()) return result;
+    // A grid of the segments' middles, cells as wide as the reach of a query (the disk and half the longest segment), sorted
+    // by cell key.
+    const float cell = lockRadius + 0.5f * longest;
+    Float3 lo = segments[0].start;
+    for (const Segment& segment : segments) {
+        const Float3 m = segment.start + segment.delta * 0.5f;
+        lo = Float3{ (std::min)(lo.x, m.x), (std::min)(lo.y, m.y), (std::min)(lo.z, m.z) };
+    }
+    auto cellOf = [&](Float3 p) {
+        return std::array<std::int64_t, 3>{ static_cast<std::int64_t>(std::floor((p.x - lo.x) / cell)), static_cast<std::int64_t>(std::floor((p.y - lo.y) / cell)),
+            static_cast<std::int64_t>(std::floor((p.z - lo.z) / cell)) };
+    };
+    auto keyOf = [](std::int64_t x, std::int64_t y, std::int64_t z) {
+        return (static_cast<std::uint64_t>(x + 1) << 42u) | (static_cast<std::uint64_t>(y + 1) << 21u) | static_cast<std::uint64_t>(z + 1);
+    };
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> keyed(segments.size());
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        const auto c = cellOf(segments[i].start + segments[i].delta * 0.5f);
+        keyed[i] = { keyOf(c[0], c[1], c[2]), static_cast<std::uint32_t>(i) };
+    }
+    std::sort(keyed.begin(), keyed.end());
+
+    // The samples split over threads by strand (each its own sums, merged in thread order).
+    struct Partial {
+        std::vector<double> sum, weight;
+        std::vector<float> silhouettes, counts;
+        double total = 0.0;
+        std::uint32_t samples = 0u;
+    };
+    const std::size_t sampled = (groom.strands.size() + strandStride - 1u) / strandStride;
+    const unsigned threadCount = static_cast<unsigned>((std::max<std::size_t>)(1u, (std::min<std::size_t>)({ static_cast<std::size_t>(std::thread::hardware_concurrency()), std::size_t{ 32u }, sampled / 64u + 1u })));
+    std::vector<Partial> partials(threadCount);
+    auto work = [&](unsigned thread) {
+        Partial& part = partials[thread];
+        part.sum.assign(guideCount, 0.0);
+        part.weight.assign(guideCount, 0.0);
+        struct Crossing {
+            std::uint32_t strand;
+            float distance;
+            Float3 centre; // in the disk, from its middle
+        };
+        std::vector<Crossing> crossing;
+        std::vector<float> projected;
+        std::vector<Float3> kept;
+        const std::size_t from = sampled * thread / threadCount, to = sampled * (thread + 1u) / threadCount;
+        for (std::size_t sample = from; sample < to; ++sample) {
+            const std::size_t s = sample * strandStride;
+            const std::uint32_t first = firstSegment[s], segmentCount = firstSegment[s + 1u] - first;
+            if (segmentCount == 0u) continue;
+            for (const float fraction : { 0.25f, 0.5f, 0.75f }) {
+                const Segment& own = segments[first + (std::min)(static_cast<std::uint32_t>(fraction * static_cast<float>(segmentCount)), segmentCount - 1u)];
+                const float ownLength = Length(own.delta);
+                if (!(ownLength > 1.0e-9f)) continue;
+                const Float3 normal = own.delta * (1.0f / ownLength);
+                const Float3 middle = own.start + own.delta * 0.5f;
+                crossing.clear();
+                const auto c = cellOf(middle);
+                for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                    for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                        for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                            if (c[0] + dx < -1 || c[1] + dy < -1 || c[2] + dz < -1) continue;
+                            const std::uint64_t key = keyOf(c[0] + dx, c[1] + dy, c[2] + dz);
+                            auto it = std::lower_bound(keyed.begin(), keyed.end(), std::make_pair(key, 0u));
+                            for (; it != keyed.end() && it->first == key; ++it) {
+                                const Segment& other = segments[it->second];
+                                const float along = Dot(other.delta, normal);
+                                if (!(std::fabs(along) > 0.8f * Length(other.delta))) continue; // within 37 degrees of the strand
+                                const Float3 relative = other.start - middle;
+                                const float t = -Dot(relative, normal) / along;
+                                if (t < 0.0f || t > 1.0f) continue;
+                                const float distance = Length(relative + other.delta * t);
+                                if (distance > lockRadius) continue;
+                                crossing.push_back({ other.strand, distance, relative + other.delta * t });
+                            }
+                        }
+                    }
+                }
+                // Each strand once (the nearest crossing, if one winds through the disk twice).
+                std::sort(crossing.begin(), crossing.end(), [](const Crossing& a, const Crossing& b) {
+                    return a.strand != b.strand ? a.strand < b.strand : a.distance < b.distance;
+                });
+                kept.clear();
+                for (std::size_t k = 0; k < crossing.size(); ++k) {
+                    if (k > 0 && crossing[k].strand == crossing[k - 1].strand) continue;
+                    kept.push_back(crossing[k].centre);
+                }
+                if (kept.empty()) kept.push_back(Float3{}); // the sampled fibre itself (always within the disk)
+                // Two broadside views across the strand.
+                const Float3 seed = std::fabs(normal.x) <= std::fabs(normal.y) && std::fabs(normal.x) <= std::fabs(normal.z) ? Float3{ 1, 0, 0 }
+                    : (std::fabs(normal.y) <= std::fabs(normal.z) ? Float3{ 0, 1, 0 } : Float3{ 0, 0, 1 });
+                const Float3 axisA = Normalize(Cross(seed, normal));
+                const Float3 axisB = Cross(normal, axisA);
+                float exposure = 0.0f;
+                for (const Float3 axis : { axisA, axisB }) {
+                    projected.clear();
+                    for (const Float3& centre : kept) projected.push_back(Dot(centre, axis));
+                    std::sort(projected.begin(), projected.end());
+                    float covered = fibreDiameter;
+                    for (std::size_t k = 1; k < projected.size(); ++k) covered += (std::min)(projected[k] - projected[k - 1], fibreDiameter);
+                    const float silhouette = covered / (fibreDiameter * static_cast<float>(projected.size()));
+                    part.silhouettes.push_back(silhouette);
+                    exposure += 0.5f * silhouette;
+                }
+                part.counts.push_back(static_cast<float>(kept.size()));
+                part.total += exposure;
+                ++part.samples;
+                const HairStrandRecord& strand = groom.strands[s];
+                for (std::uint32_t k = 0u; k < 3u; ++k) {
+                    const std::uint32_t rank = strand.guideIndices[k];
+                    if (rank >= guideCount || !(strand.guideWeights[k] > 0.0f)) continue;
+                    part.sum[rank] += strand.guideWeights[k] * exposure;
+                    part.weight[rank] += strand.guideWeights[k];
+                }
+            }
+        }
+    };
+    {
+        std::vector<std::thread> threads;
+        for (unsigned thread = 1u; thread < threadCount; ++thread) threads.emplace_back(work, thread);
+        work(0u);
+        for (std::thread& thread : threads) thread.join();
+    }
+    std::vector<double> sum(guideCount, 0.0), weight(guideCount, 0.0);
+    std::vector<float> silhouettes, counts;
+    double total = 0.0;
+    for (const Partial& part : partials) {
+        for (std::uint32_t rank = 0u; rank < guideCount; ++rank) {
+            sum[rank] += part.sum[rank];
+            weight[rank] += part.weight[rank];
+        }
+        silhouettes.insert(silhouettes.end(), part.silhouettes.begin(), part.silhouettes.end());
+        counts.insert(counts.end(), part.counts.begin(), part.counts.end());
+        total += part.total;
+        result.samples += part.samples;
+    }
+    if (result.samples == 0u) return result;
+    result.mean = static_cast<float>(total / static_cast<double>(result.samples));
+    for (std::uint32_t rank = 0u; rank < guideCount; ++rank) {
+        result.guideExposure[rank] = weight[rank] > 0.0 ? static_cast<float>(sum[rank] / weight[rank]) : result.mean;
+    }
+    auto percentile = [](std::vector<float>& values, float p) {
+        const std::size_t at = static_cast<std::size_t>(p * static_cast<float>(values.size() - 1u) + 0.5f);
+        std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(at), values.end());
+        return values[at];
+    };
+    result.silhouetteP10 = percentile(silhouettes, 0.1f);
+    result.silhouetteP50 = percentile(silhouettes, 0.5f);
+    result.silhouetteP90 = percentile(silhouettes, 0.9f);
+    result.countP10 = percentile(counts, 0.1f);
+    result.countP50 = percentile(counts, 0.5f);
+    result.countP90 = percentile(counts, 0.9f);
+    result.countMax = *std::max_element(counts.begin(), counts.end());
+    result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return result;
 }
 
 void ResampleStrand(const GroomSource& source,

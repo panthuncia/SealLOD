@@ -90,6 +90,19 @@ float3 HairFollowRoot(HairRootFollow follow, float3 restPoint)
 // guides of an instance that simulates at all (simLevel above 0), and a guide of level k when simLevel >= k + its random
 // offset, so that guides come and go one at a time as the level moves. `binding` is the guide's own. The simulate pass
 // follows this through each guide's blends (HAIR_GUIDE_STATE_*): a guide is still simulated while it is demoted.
+// Step S10a: Hair.GuideRodRest's `mass` on the GPU holds two halves (f16): the row's fibre alignment (stage 4 M3) low and its
+// guide's drag exposure (GroomDragExposure) high; a half of 0 reads as 1.
+float HairRodRestAlignment(float packed)
+{
+    const float a = f16tof32(asuint(packed) & 0xFFFFu);
+    return a > 0.0f ? a : 1.0f;
+}
+float HairRodRestExposure(float packed)
+{
+    const float e = f16tof32(asuint(packed) >> 16u);
+    return e > 0.0f ? e : 1.0f;
+}
+
 bool HairGuideIsSimulated(HairInstanceGPU instance, HairGuideBinding binding)
 {
     return (instance.simFlags & HAIR_SIM_FLAG_ENABLED) != 0u && instance.simLevel > 0.0f &&

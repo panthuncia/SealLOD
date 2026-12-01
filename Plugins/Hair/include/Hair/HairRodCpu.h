@@ -33,12 +33,17 @@ struct Capsule {
 // HAIR_ROD_TEST_FRICTION and HAIR_ROD_TEST_PULL_SOLVE, so that every CPU test can be run with them on.
 inline bool g_defaultFriction = false;
 inline bool g_defaultPullSolve = false;
+// Step S10c: HairCoreTests sets this from HAIR_ROD_TEST_TWIST_RATIO (GJ / EI; 0: the material's), so every CPU test can be
+// run with the twist bonding exponent's GJ / EI (b_t = 1 at the default material: 0.0754).
+inline float g_defaultTwistRatio = 0.0f;
+// The frames' line search (UpdateFrames): steps searched, halvings taken, searches that ran out of halvings.
+inline long long g_framesSearchCount[3] = { 0, 0, 0 };
 
 // The solver's defaults (HairSimSettings' rod fields and GroomPhysicalMaterial's).
 struct RodSettings {
     float substepSeconds = 1.0f / 240.0f;
     float bendCompliance = RodCompliancesOf(GroomPhysicalMaterial{}).bendCompliance; // s^2, a bend row's at 1 cm segments
-    float twistRatio = RodCompliancesOf(GroomPhysicalMaterial{}).twistRatio;         // GJ / EI
+    float twistRatio = g_defaultTwistRatio > 0.0f ? g_defaultTwistRatio : RodCompliancesOf(GroomPhysicalMaterial{}).twistRatio; // GJ / EI
     float shapeCompliance = 0.005f; // s^2 at the tip; 0: no pull
     Float3 gravity{ 0.0f, -9.81f, 0.0f };
     float damping = GroomPhysicalMaterial{}.drag; // 1/s: the groom's drag
@@ -82,6 +87,8 @@ struct RodSettings {
     // shader's HAIR_ROD_TWIST_ITERATIONS and HAIR_ROD_TWIST_TOLERANCE).
     int twistIterations = 4;
     float twistTolerance = 1.0e-4f;
+    // Step S10c (diagnostic): false leaves out the frames' line search (HAIR_ROD_FRAMES_SEARCH_*).
+    bool framesSearch = true;
     // Diagnostics (step S3): Coulomb friction in the last collision of the substep (after the stretch solves) and not the
     // first; and its bound from the projections' normal reaction only, without what the solve's contact filter took out.
     bool frictionLast = false;
@@ -117,6 +124,10 @@ struct RodSettings {
     // stiffness is a point's mass in the solve and the stretch passes: inverse mass c / (1 + c) (Strand::weight), impulses
     // measured per unit mass.
     bool pullInSolve = g_defaultPullSolve;
+    // Step S10a (hair.sim rod_guarded, off by default as there): Frame takes the guarded substep (HAIR_ROD_GUARD_* in
+    // HairRodShared.h): a forecast after the integration that halves a part, extra stretch passes while they make progress,
+    // and a part taken back whole and halved when it still ends above the tolerance. The shader's arithmetic.
+    bool guarded = false;
 };
 
 inline bool g_holdInStretch = false; // StretchSolve's holdFixed in Substep (a test variant, step S4a)
@@ -174,6 +185,12 @@ struct Strand {
     std::vector<char> pinned;
     std::vector<Float3> pinReaction;
     std::vector<char> stretchAnchors; // step S7: points the stretch passes do not move (a free tie's members' tie points)
+    // Step S10b: an acceleration by point (m/s^2), constant over the frame, that the integration adds to gravity: the guide
+    // contacts' forces (HairContactCpu.h) and test loads. Empty: none.
+    std::vector<Float3> load;
+    // Step S10b: a move by point that Frame makes before its first substep, with the point's velocity kept (its previous
+    // position moved too): the guide contacts' push out of a penetration (HairContactCpu.h), which adds no velocity.
+    std::vector<Float3> shift;
 
     // The shape pull in the solve (RodSettings::pullInSolve): each point's inverse mass this substep (empty: 1).
     std::vector<float> weight;
@@ -388,12 +405,44 @@ inline float Coupling(const Strand& strand, int k, const RodSettings& s)
     return w / TwistCompliance(strand, k, s);
 }
 
+// The energy the frames' step minimizes, with the points held (step S10c): each frame k >= 1's bend of point k + 2 (the arc
+// energy, HairRodBendTwistLoad's) and each joint's guarded twist, for `frames` lying on their segments, each first turned
+// about its segment by `share` times `turns[k]` (none when `turns` is empty).
+inline double FramesEnergy(const Strand& strand, const RodSettings& s, const std::vector<HairQuat>& frames, const std::vector<float>& turns = {},
+    float share = 0.0f)
+{
+    const int n = static_cast<int>(strand.x.size());
+    const auto turned = [&](int k) {
+        if (k == 0 || turns.empty()) return frames[k];
+        const Float3 d = HairSfNormalize(strand.x[k + 1] - strand.x[k], HairQuatRotate(frames[k], RestDirection(strand, k)));
+        return HairQuatNormalize(HairQuatMul(HairQuatAxisAngle(d, turns[k] * share), frames[k]));
+    };
+    double e = 0.0;
+    HairQuat before = turned(0);
+    for (int k = 1; k + 1 < n; ++k) {
+        const HairQuat frame = turned(k);
+        const Float3 d = HairSfNormalize(strand.x[k + 1] - strand.x[k], HairQuatRotate(frame, RestDirection(strand, k)));
+        if (k + 2 < n) {
+            const int i = k + 2;
+            const Float3 goal = HairQuatRotate(frame, strand.rest[i] - strand.rest[i - 1] + RestShift(strand, i, s));
+            e += HairRodBendEnergy(d, goal, strand.x[i] - strand.x[i - 1], SegmentLength(strand, i - 1), BendCompliance(strand, i, s));
+        }
+        const float twist = HairRodTwistAngle(before, RestDirection(strand, k - 1), frame, RestDirection(strand, k), d) - RestTwist(strand, k, s);
+        e += 0.5 * static_cast<double>(Coupling(strand, k, s)) * twist * twist;
+        before = frame;
+    }
+    return e;
+}
+
 // The frames after the substep's moves (hairRod.hlsli's HairRodUpdateFrames): each is carried to its segment's new
 // direction (time-parallel transport, which is what the rows assumed), then the frames' turns about their segments are
 // solved for with the points held: one Newton step of the energy over the turns (each joint's twist, and the bend of the
-// point whose goal each frame carries), a tridiagonal system eliminated from the tip and solved from the root.
-// `s.tipTorque` is added to the last frame's row (a test load; the shader has none). Returns the largest turn.
-inline float UpdateFrames(Strand& strand, const RodSettings& s, bool exact = false)
+// point whose goal each frame carries; the bend's exact curvature, floored at HAIR_ROD_TWIST_CURVATURE_FLOOR of
+// Gauss-Newton's), a tridiagonal system eliminated from the tip and solved from the root. Step S10c: a step that turns a
+// frame by more than HAIR_ROD_FRAMES_SEARCH_ABOVE and raises the frames' energy (FramesEnergy) is halved, up to
+// HAIR_ROD_FRAMES_SEARCH_HALVINGS times, until it does not. `s.tipTorque` is added to the last frame's row (a test load; the
+// shader has none). Returns the largest turn taken. `exact` false: Gauss-Newton's curvature (tests).
+inline float UpdateFrames(Strand& strand, const RodSettings& s, bool exact = true)
 {
     const int n = static_cast<int>(strand.x.size());
     const int last = n - 2;
@@ -431,14 +480,32 @@ inline float UpdateFrames(Strand& strand, const RodSettings& s, bool exact = fal
         nextReduced = reduced[k];
     }
     strand.frames[0] = carried[0];
+    std::vector<float> turns(static_cast<std::size_t>(n - 1), 0.0f);
     float turn = 0.0f, largest = 0.0f;
     for (int k = 1; k <= last; ++k) {
         turn = (reduced[k] + turn * Coupling(strand, k, s)) / pivot[k];
         if (!std::isfinite(turn)) turn = 0.0f;
+        turns[k] = turn;
         largest = std::max(largest, std::abs(turn));
         strand.frames[k] = HairQuatNormalize(HairQuatMul(HairQuatAxisAngle(direction[k], turn), carried[k]));
     }
-    return largest;
+    // The line search (step S10c), as the shader's: the frames are written at the full step; the energy before it is theirs
+    // turned back by it, and a smaller share is theirs turned back by the rest.
+    if (!s.framesSearch || largest <= HAIR_ROD_FRAMES_SEARCH_ABOVE) return largest;
+    ++g_framesSearchCount[0];
+    const double before = FramesEnergy(strand, s, strand.frames, turns, -1.0f);
+    float share = 1.0f;
+    double now = FramesEnergy(strand, s, strand.frames);
+    for (int halving = 0; halving < HAIR_ROD_FRAMES_SEARCH_HALVINGS && now > before * (1.0 + HAIR_ROD_FRAMES_SEARCH_TOLERANCE); ++halving) {
+        share *= 0.5f;
+        now = FramesEnergy(strand, s, strand.frames, turns, share - 1.0f);
+        ++g_framesSearchCount[1];
+    }
+    if (now > before * (1.0 + HAIR_ROD_FRAMES_SEARCH_TOLERANCE)) ++g_framesSearchCount[2];
+    if (share < 1.0f) {
+        for (int k = 1; k <= last; ++k) strand.frames[k] = HairQuatNormalize(HairQuatMul(HairQuatAxisAngle(direction[k], turns[k] * (share - 1.0f)), strand.frames[k]));
+    }
+    return largest * share;
 }
 
 // What the combined solve did, for tests that look inside it: each point's multipliers, the move before the contact
@@ -912,7 +979,7 @@ inline float MaxStrain(const Strand& strand)
 
 // `holdFixed` (a test variant from step S4a, HAIR_ROD_REPLAY_HOLD=1): a point static friction holds (Strand::stuck 1) has
 // no inverse mass in it, as the kinematic point 1 has none. It removed the 40 mm/s hops of points held in the replays but
-// made drapes and the GPU's shoulder groom worse (docs/hair.md, "Pull-off dynamics and support options (S4a)").
+// made drapes and the GPU's shoulder groom worse (docs/hair.md, "Rejected approaches").
 // `bound` (step S4d, RodSettings::stretchBound): the pass's correction is worked out whole first, and taken shorter, or not
 // at all, when it would raise the largest strain (HAIR_ROD_STRETCH_BOUND_ABOVE); `stats` counts those passes.
 // `weights` (step S4e: RodSettings::frictionSolve, pullInSolve): each point's inverse mass (0 for an anchor), in the
@@ -1101,10 +1168,10 @@ inline Float3 HairDragRelaxedStep(Float3 step, Float3 air, Float3 tangent, Float
     const float accelerationAlong = Dot(acceleration, tangent);
     const Float3 accelerationAcross = acceleration - tangent * accelerationAlong;
     const float inertia = 1.0f / (1.0f + c.addedMass);
-    const float rateRaw = HairDragRateAcross(Length(across), c.viscousRate, c.reynoldsPerSpeed);
+    const float rateRaw = HairDragRateAcross(Length(across), c.viscousRate * c.exposure, c.reynoldsPerSpeed);
     if (rateAcrossOut) *rateAcrossOut = rateRaw;
     const float rateAcross = rateRaw * inertia;
-    const float rateAlong = HairDragRateAlong(std::fabs(along), c.viscousRate, c.reynoldsPerSpeed);
+    const float rateAlong = HairDragRateAlong(std::fabs(along), c.viscousRate * c.exposure, c.reynoldsPerSpeed);
     const Float3 newAcross = across * HairDragRelaxFactor(rateAcross, h) + accelerationAcross * (inertia * HairDragDriveFactor(rateAcross, h));
     const float newAlong = along * HairDragRelaxFactor(rateAlong, h) + accelerationAlong * HairDragDriveFactor(rateAlong, h);
     return (air + newAcross + tangent * newAlong) * h;
@@ -1127,7 +1194,9 @@ inline void Turn(Strand& strand, HairQuat root, Float3 offset = Float3{})
 // Step S7: a substep in three parts, so that a tie across strands can act between them (HairTieTests.cpp): SubstepSolve
 // (kinematic and pinned points, integration, the shape pull, the first collision, the solves), SubstepStretchPass (a
 // collision and a stretch pass, the first with friction; three of them), SubstepFinish (the last collision and the frames).
-inline void SubstepSolve(Strand& strand, const RodSettings& s, Float3 air, SubstepStats& stats, SolveTrace* trace = nullptr)
+// Step S10a: SubstepSolve in two parts, so the guarded substep can forecast between them: SubstepIntegrate (kinematic and
+// pinned points, integration) and SubstepConstrain (the shape pull, the first collision, the solves).
+inline void SubstepIntegrate(Strand& strand, const RodSettings& s, Float3 air)
 {
     const int n = static_cast<int>(strand.x.size());
     const float h = s.substepSeconds;
@@ -1158,7 +1227,7 @@ inline void SubstepSolve(Strand& strand, const RodSettings& s, Float3 air, Subst
         parentBefore = before;
         if (Pinned(strand, j)) continue;
         Float3 step = (strand.x[j] - strand.previous[j]) * stepScale;
-        const Float3 load = j == n - 1 ? s.tipLoad : Float3{};
+        const Float3 load = (j == n - 1 ? s.tipLoad : Float3{}) + (static_cast<std::size_t>(j) < strand.load.size() ? strand.load[j] : Float3{});
         if (s.physicalDrag) {
             // Stage 4 M0: the velocity relative to the air relaxes exactly under the buoyant weight (HairDragRelaxedStep).
             float rateAcross = 0.0f;
@@ -1175,6 +1244,13 @@ inline void SubstepSolve(Strand& strand, const RodSettings& s, Float3 air, Subst
         strand.x[j] = strand.x[j] + step + (s.gravity + load) * (h * h);
     }
     if (g_substepHook) g_substepHook(1, strand, h);
+}
+
+inline void SubstepConstrain(Strand& strand, const RodSettings& s, SubstepStats& stats, SolveTrace* trace = nullptr)
+{
+    const int n = static_cast<int>(strand.x.size());
+    const float h = s.substepSeconds;
+    const bool dragWeights = s.physicalDrag && s.dragInSolve;
     for (int j = 2; j < n && s.shapeCompliance > 0.0f; ++j) {
         if (Pinned(strand, j)) continue;
         const float u = static_cast<float>(j) / static_cast<float>(n - 1);
@@ -1189,6 +1265,26 @@ inline void SubstepSolve(Strand& strand, const RodSettings& s, Float3 air, Subst
     if (s.carryFrames) CarryFrames(strand);
     ContactSolve(strand, s, stats, trace);
     if (g_substepHook) g_substepHook(4, strand, h);
+}
+
+inline void SubstepSolve(Strand& strand, const RodSettings& s, Float3 air, SubstepStats& stats, SolveTrace* trace = nullptr)
+{
+    SubstepIntegrate(strand, s, air);
+    SubstepConstrain(strand, s, stats, trace);
+}
+
+// Step S10a, the guard's forecast: whether a point from 2 on moved, since the part's start (`start`), further from its
+// parent's move than HAIR_ROD_GUARD_FORECAST of their rest edge (point 2's parent is the kinematic point 1). As the shader's
+// HairRodGuardForecastSplits.
+inline bool GuardForecastSplits(const Strand& strand, const Strand& start)
+{
+    Float3 parentMove = strand.x[1] - start.x[1];
+    for (std::size_t j = 2; j < strand.x.size(); ++j) {
+        const Float3 move = strand.x[j] - start.x[j];
+        if (HairRodGuardSplits(move, parentMove, Length(strand.rest[j] - strand.rest[j - 1]))) return true;
+        parentMove = move;
+    }
+    return false;
 }
 
 inline void SubstepStretchPass(Strand& strand, const RodSettings& s, int pass, SubstepStats& stats)
@@ -1248,10 +1344,10 @@ inline void SubstepFinish(Strand& strand, const RodSettings& s, SubstepStats& st
     Collide(strand, s, 2);
     stats.peakStrain = MaxStrain(strand);
     if (g_substepHook) g_substepHook(11, strand, h);
-    // Gauss-Newton steps while the turns are large, exact ones once they are small (HairRodBendTwistLoad).
+    // Newton steps on the exact curvature, line-searched (step S10c; before it Gauss-Newton steps while the turns were large).
     stats.residual = 1.0f;
     for (int iteration = 0; iteration < s.twistIterations; ++iteration) {
-        stats.residual = UpdateFrames(strand, s, stats.residual < HAIR_ROD_TWIST_EXACT_BELOW);
+        stats.residual = UpdateFrames(strand, s);
         ++stats.iterations;
         if (stats.residual <= s.twistTolerance) break;
     }
@@ -1289,6 +1385,12 @@ struct FrameResult {
     int shortenedPasses = 0;
     int discardedPasses = 0;
     int slips = 0; // held points that slid (stickInSolve), over the frame's substeps
+    // Step S10a (RodSettings::guarded): forecast halvings, parts taken back, extra stretch passes, parts accepted at one tick
+    // still above the tolerance.
+    int guardSplits = 0;
+    int guardRetries = 0;
+    int guardExtraPasses = 0;
+    int guardCapped = 0;
 };
 
 // One frame of `seconds`, as the shader takes it: the root goes from its pose now to (root, offset) and the body (with
@@ -1300,6 +1402,11 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
     // Step S6: the guide's own friction (the shader scales the instance's by its first row's factor).
     s.staticFriction *= strand.frictionFactor;
     s.kineticFriction *= strand.frictionFactor;
+    for (std::size_t j = 2; j < strand.shift.size() && j < strand.x.size(); ++j) {
+        if (Pinned(strand, static_cast<int>(j))) continue;
+        strand.x[j] = strand.x[j] + strand.shift[j];
+        strand.previous[j] = strand.previous[j] + strand.shift[j];
+    }
     const std::vector<Capsule> colliders = Colliders(s);
     const HairQuat root0 = strand.root, body0 = strand.body;
     const Float3 offset0 = strand.offset, bodyOffset0 = strand.bodyOffset;
@@ -1330,6 +1437,60 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
     if (strand.lastSubstepSeconds <= 0.0f) strand.lastSubstepSeconds = last;
     int count = result.substeps;
     int taken = 0;
+    // Step S10a: the guarded substep (HAIR_ROD_GUARD_* in HairRodShared.h), as hairSimulate.hlsl takes it: the frame is
+    // count base substeps of HAIR_ROD_GUARD_TICKS ticks; each part is kept whole before it starts and restored when taken back.
+    const unsigned int tickTotal = static_cast<unsigned int>(count) * HAIR_ROD_GUARD_TICKS;
+    unsigned int tick = 0u;
+    unsigned int ticks = HAIR_ROD_GUARD_TICKS;
+    while (s.guarded && tick < tickTotal) {
+        const unsigned int tickEnd = tick + ticks;
+        const float share = static_cast<float>(tickEnd) / static_cast<float>(tickTotal);
+        const Strand saved = strand;
+        s.substepSeconds = seconds * (static_cast<float>(ticks) / static_cast<float>(tickTotal));
+        Turn(strand, HairQuatNlerp(root0, root, share), offset0 + (offset - offset0) * share);
+        if (strand.hasBody) MoveBody(strand, HairQuatNlerp(body0, body, share), bodyOffset0 + (bodyOffset - bodyOffset0) * share);
+        SubstepStats stats;
+        SubstepIntegrate(strand, s, air);
+        if (ticks > HAIR_ROD_GUARD_FORECAST_TICKS && GuardForecastSplits(strand, saved)) {
+            strand = saved;
+            ticks /= 2u;
+            ++result.guardSplits;
+            continue;
+        }
+        SubstepConstrain(strand, s, stats);
+        int pass = 0;
+        for (; pass < 3; ++pass) SubstepStretchPass(strand, s, pass, stats); // HAIR_STRETCH_PASSES
+        float worst = MaxStrain(strand);
+        for (; pass < 3 + static_cast<int>(HAIR_ROD_GUARD_EXTRA_PASSES) && worst > HAIR_ROD_GUARD_TOLERANCE; ++pass) {
+            SubstepStretchPass(strand, s, pass, stats);
+            ++result.guardExtraPasses;
+            const float next = MaxStrain(strand);
+            if (!(next < worst * HAIR_ROD_GUARD_PROGRESS)) break;
+            worst = next;
+        }
+        SubstepFinish(strand, s, stats);
+        if (stats.peakStrain > HAIR_ROD_GUARD_TOLERANCE) {
+            if (ticks > 1u) {
+                strand = saved;
+                ticks /= 2u;
+                ++result.guardRetries;
+                continue;
+            }
+            ++result.guardCapped;
+        }
+        ++taken;
+        result.tunnels += stats.tunnels;
+        result.peakStrain = std::max(result.peakStrain, stats.peakStrain);
+        result.raisedPasses += stats.raisedPasses;
+        result.shortenedPasses += stats.shortenedPasses;
+        result.discardedPasses += stats.discardedPasses;
+        result.slips += stats.slips + stats.stretchReleases;
+        result.iterations += stats.iterations;
+        result.resolves += stats.resolves;
+        tick = tickEnd;
+        ticks = HairRodGuardNextTicks(tick);
+    }
+    if (s.guarded) count = 0;
     for (int k = 1; k <= count; ++k) {
         const float share = static_cast<float>(k) / static_cast<float>(count);
         Turn(strand, HairQuatNlerp(root0, root, share), offset0 + (offset - offset0) * share);

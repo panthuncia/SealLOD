@@ -15,6 +15,8 @@ add_library(HairCore STATIC
     include/Hair/HairAirShared.h
     include/Hair/HairBendRowShared.h
     include/Hair/HairBsdfShared.h
+    include/Hair/HairContactCpu.h
+    include/Hair/HairContactShared.h
     include/Hair/HairCosseratShared.h
     include/Hair/HairDragShared.h
     include/Hair/HairFileReader.h
@@ -54,6 +56,7 @@ add_executable(HairCoreTests
     tests/AlembicGroomTests.cpp
     tests/GroomBuilderTests.cpp
     tests/HairBsdfTests.cpp
+    tests/HairContactTests.cpp
     tests/HairCoreTests.cpp
     tests/HairCosseratCpu.h
     tests/HairCosseratTests.cpp
@@ -63,6 +66,7 @@ add_executable(HairCoreTests
     tests/HairMeshFieldTests.cpp
     tests/HairRodContactTests.cpp
     tests/HairRodCpu.h
+    tests/HairRodFramesTests.cpp
     tests/HairRodLingerTests.cpp
     tests/HairRodPhysicsTests.cpp
     tests/HairRodRestTests.cpp
@@ -74,7 +78,11 @@ add_executable(HairCoreTests
 target_link_libraries(HairCoreTests PRIVATE HairCore Alembic::Alembic)
 add_test(NAME HairCoreTests COMMAND HairCoreTests)
 
-# Step S4f: the CPU groom validation tool (docs/hair.md, "Groom validation and dense-groom preprocessing (S4f)").
+# Standalone distributed-load experiment. Build explicitly to compare integrators on the same guides.
+add_executable(HairLoadProbe EXCLUDE_FROM_ALL tools/HairLoadProbe.cpp)
+target_link_libraries(HairLoadProbe PRIVATE HairCore)
+
+# Step S4f: the CPU groom validation tool (docs/hair.md, "`HairGroomCheck`").
 add_executable(HairGroomCheck tools/HairGroomCheck.cpp)
 target_link_libraries(HairGroomCheck PRIVATE HairCore)
 
@@ -105,6 +113,8 @@ set(HAIR_SHADER_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairComposite.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairDebugOverlay.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairDrag.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairContact.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairContact.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairGrid.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairGrid.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairGuideLevels.hlsl"
@@ -134,6 +144,7 @@ set(HAIR_SHADER_SHARED_HEADERS
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairCosseratShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairDragShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairGPUTypes.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairContactShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairGridShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairInterpShared.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Hair/HairLodShared.h"

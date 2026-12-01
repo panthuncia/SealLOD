@@ -1,4 +1,4 @@
-// Step S4d's tests of the rod solver (docs/hair.md, "Curly stretch and root motion (S4d)"), on the CPU version of its
+// Step S4d's tests of the rod solver (docs/hair.md, "The rod solver"), on the CPU version of its
 // substep (HairRodCpu.h) and the shared text the shader compiles (HairRodShared.h). Run from HairCoreTests.cpp's main()
 // (HAIR_ROD_S4D_ONLY=1 runs these alone).
 //
@@ -9,10 +9,17 @@
 // - The bounded stretch correction (rod_stretch_bound; StretchSolve's `bound`): where a full pass raises
 //   the largest strain the bounded pass does not (a curl folded into hairpins, the long segments pulled long: their
 //   corrections run across the short segments between them); on a calm strand it is the full pass to the bit.
+// - Step S10a, the guarded substep (RodSettings::guarded, hair.sim rod_guarded): the user's mechanical tests from
+//   tools/HairLoadProbe.cpp on four procedural curly guides with fixed roots and no colliders, a 12-frame pulse after three
+//   quiet frames: a uniform 19 m/s gale (physical air, the pull and the rest state on) and a prescribed 1,000 g (no drag, pull
+//   or rest state). Guarded, every substep ends within 1% strain and the curls straighten under the load; four plain
+//   substeps stretch them far past it.
 
+#include "Hair/GroomBuilder.h"
 #include "Hair/HairRod.h"
 #include "Hair/HairRodCpu.h"
 #include "Hair/HairRodShared.h"
+#include "Hair/ProceduralGroom.h"
 
 #include <algorithm>
 #include <cmath>
@@ -191,6 +198,83 @@ namespace {
     }
 
 
+    // Step S10a: chord from point 1 to the tip over the arc (straightening by bending, not stretch).
+    float Straightness(const Strand& strand)
+    {
+        float arc = 0.0f;
+        for (std::size_t i = 2; i < strand.x.size(); ++i) arc += Length(strand.x[i] - strand.x[i - 1]);
+        return Length(strand.x.back() - strand.x[1]) / arc;
+    }
+
+    void TestGuardedLoads()
+    {
+        ProceduralGroomSettings p;
+        p.style = ProceduralHairStyle::Curly;
+        p.strandCount = 64;
+        p.pointsPerStrand = 65;
+        p.seed = 13;
+        p.capRadius = 0.09f;
+        p.droop = 6;
+        p.waveCount = 8;
+        p.waveAmplitude = 0.005f;
+        const GroomSource groom = GenerateGroomOnSphereCap(p);
+        for (int load = 0; load < 2; ++load) {
+            const bool prescribed = load == 1;
+            float guardedPeak = 0.0f, plainPeak = 0.0f;
+            int straightened = 0, guides = 0, retries = 0, splits = 0;
+            for (unsigned sample = 0; sample < 4; ++sample) {
+                Strand guide;
+                ResampleGuide(groom, sample * 16u, GroomBuildSettings{}, guide.rest);
+                guide.normal = Normalize(guide.rest[1] - guide.rest[0]);
+                if (!SolveRodRest(guide.rest, { 0.0f, -kRodBuildGravity, 0.0f }, guide.normal, guide.rod)) {
+                    CHECK(false);
+                    continue;
+                }
+                guide.x = guide.rigid = guide.previous = guide.rest;
+                guide.frames.resize(guide.x.size() - 1);
+                ResetFrames(guide);
+                guide.lastSubstepSeconds = 1.0f / 240.0f;
+                for (int guarded = 0; guarded < 2; ++guarded) {
+                    Strand strand = guide;
+                    RodSettings s;
+                    s.head = s.neck = false;
+                    s.physicalDrag = s.dragInSolve = !prescribed;
+                    s.drag = DragCoefficientsOf(GroomPhysicalMaterial{}, kHairMediumAir);
+                    if (prescribed) {
+                        s.restForces = false;
+                        s.damping = s.shapeCompliance = 0.0f;
+                    }
+                    s.guarded = guarded != 0;
+                    const float initial = Straightness(strand);
+                    float loaded = initial, peak = 0.0f;
+                    for (int frame = 0; frame < 30; ++frame) {
+                        const bool on = frame >= 3 && frame < 15;
+                        if (prescribed) s.gravity = { on ? 9810.0f : 0.0f, 0.0f, 0.0f };
+                        const FrameResult r = Frame(strand, s, 1.0f / 60.0f, strand.root, strand.offset, strand.body, strand.bodyOffset, 4, 4, false,
+                            Float3{ !prescribed && on ? 19.0f : 0.0f, 0.0f, 0.0f });
+                        CHECK(!r.nonfiniteReset);
+                        peak = std::max(peak, r.peakStrain);
+                        if (frame == 14) loaded = Straightness(strand);
+                        retries += s.guarded ? r.guardRetries : 0;
+                        splits += s.guarded ? r.guardSplits : 0;
+                    }
+                    if (s.guarded) {
+                        guardedPeak = std::max(guardedPeak, peak);
+                        straightened += loaded > initial ? 1 : 0;
+                        ++guides;
+                    } else {
+                        plainPeak = std::max(plainPeak, peak);
+                    }
+                }
+            }
+            std::printf("  guarded substep, %s: substep-end strain %.3f%% guarded (%d splits, %d retries) vs %.2f%% plain; %d of %d guides straightened\n",
+                prescribed ? "1,000 g" : "19 m/s gale", 100.0f * guardedPeak, splits, retries, 100.0f * plainPeak, straightened, guides);
+            CHECK(guardedPeak <= 0.01f);
+            CHECK(straightened == guides);
+            CHECK(plainPeak > 0.05f);
+        }
+    }
+
 } // namespace
 
 int RunHairRodStretchTests()
@@ -198,5 +282,6 @@ int RunHairRodStretchTests()
     g_failures = 0;
     TestPosePath();
     TestBoundedStretch();
+    TestGuardedLoads();
     return g_failures;
 }

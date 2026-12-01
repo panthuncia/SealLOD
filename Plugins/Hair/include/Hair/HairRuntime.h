@@ -63,10 +63,18 @@ struct HairCapacities {
     // Stage 4 M2: the grid cells (from the first) where an instance with a local air field can have its grid; the air passes'
     // working rows (Hair.AirWork, two float4, 32 B, a cell) cover these. A 64-cell field is 262,144 cells, a 32-cell one 32,768.
     std::uint32_t airCells = 393216u;
-    // Step S9: guide rows of the rod and cosserat solvers' scratch (HAIR_ROD_SCRATCH_STRIDE float4, 144 B, a row), lent each
+    // Step S10b, guide contacts (hair.sim guide_contacts, the near tier): contact rows (a guide point each: HAIR_CONTACT_SLOTS slots
+    // of 32 B in Hair.Contacts and 32 B of loads in Hair.ContactLoad), held by an instance from frame to frame while it has
+    // contacts (one that does not fit has none, HairSimStatus::contactStarved); the hash's buckets (uint, 4 B) and the nodes
+    // its segment listings take each frame (uint4, 16 B; a listing past them is dropped and counted).
+    std::uint32_t contactRows = 327680u;
+    std::uint32_t contactBuckets = 262144u;
+    std::uint32_t contactNodes = 1048576u;
+    // Step S9: guide rows of the rod and cosserat solvers' scratch (HAIR_ROD_SCRATCH_STRIDE float4, 192 B since step S10a, a row), lent each
     // frame to the instances those solvers simulate, as many rows as the guides the simulate pass covers. An instance past
-    // them is simulated in the far tier that frame (the current solver; HairSimStatus::scratchStarved).
-    std::uint32_t simScratchRows = 262144u;
+    // them is simulated in the far tier that frame (the current solver; HairSimStatus::scratchStarved). Step S10c: 327,680
+    // (60 MB), so one groom at the builder's limits (4,096 guides of 65 points: 266,240 rows) fits with room for others.
+    std::uint32_t simScratchRows = 327680u;
     // Step S8a's mesh colliders (hair.mesh_collider): their proxies' vertices (HairMeshVertexGPU, 48 B, and two skinned slots
     // of a float4, 32 B) and triangles (HairMeshTriangleGPU, 16 B), every collider's; their fields' cells (uint2, 8 B: two
     // slots for a skinned collider); and the field pass's scratch for the one field it builds at a time (two uint, 8 B a
@@ -85,6 +93,7 @@ struct HairMeshFieldBuild {
     std::uint32_t cells = 0u;
     std::uint32_t columns = 0u;   // the box's columns along z (the winding sum's threads)
     std::uint32_t firstJump = 0u; // the jump flood's first step (HairMeshFirstJump of the box's longest side)
+    bool close = false;           // step S10c: the field is closed (HairMeshColliderGPU::closeRadius > 0)
     bool operator==(const HairMeshFieldBuild&) const = default;
 };
 
@@ -109,7 +118,7 @@ enum class HairWindSource : std::uint32_t {
 
 struct HairSimSettings {
     bool enabled = false; // off: every strand follows its root rigidly
-    HairSolver solver = HairSolver::Rod; // docs/hair.md, "Solver comparison (B4)": current is the cheap tier
+    HairSolver solver = HairSolver::Rod; // docs/hair.md, "Simulation machinery": current is the cheap tier
     Float3 gravity{ 0.0f, -9.81f, 0.0f }; // m/s^2
     // 1/s: how fast a point's velocity goes to the air's (the wind, or rest). The current solver's; the rod solver takes
     // each groom's from its physical material (GroomPhysicalMaterial::drag).
@@ -166,6 +175,12 @@ struct HairSimSettings {
     // Without it a flow through the grid, in at one side and out at the other, never stops (docs/hair.md, "Anisotropic porous
     // coupling (M3)").
     float airSponge = 20.0f;
+    // Step S10a (docs/hair.md, "Physical drag and media (M0)"), with the physical drag: the drag's exposure, the share of a fibre's
+    // isolated drag the fibres of a lock take (shadowing each other). Below 0 ("groom"): each guide's own, measured from its
+    // groom's fibre spacing at load (GroomDragExposure), the instance row taking the groom's mean; 0 or above: that, everywhere.
+    // It scales the drag rates (guides, the air field's exchange, the shielding march), not the fibres' mass or volume. Default
+    // "groom" (step S10a): it acts only with the physical drag, which is opt-in.
+    float exposure = -1.0f;
     HairWindSource windSource = HairWindSource::Procedural;
     float proceduralWindSpeed = 10.0f;
     float gustAmplitude = 0.5f;   // the wind's speed varies by this share of itself
@@ -261,14 +276,25 @@ struct HairSimSettings {
     bool rodSagFree = true;
     // The rod solver holds a point on a collider by static friction inside its solve (step S3). Off by default: with the
     // shape pull on, holding fights the pull and keeps draped hair moving; with the pull off it is what lets a drape over
-    // a shoulder come to rest (docs/hair.md, "Body contact (S3)"). Off: step S1's friction, after the solve only
+    // a shoulder come to rest (docs/hair.md, "The rod solver"). Off: step S1's friction, after the solve only
     // (HAIR_SIM_TEST_NO_STICK).
     bool rodStick = false;
     // Since step S4e the rod always has step S4b's and S4c's exact arc bend rows and contact admission, and step S4d's pose
-    // path and bounded stretch correction (docs/hair.md, "Friction through the solve (S4e)"); their options are gone.
+    // path and bounded stretch correction (docs/hair.md, "The rod solver"); their options are gone.
     // Friction through the solve and the stretch passes (step S4e, HAIR_SIM_TEST_FRICTION_SOLVE), with rodStick; off by
     // default. BR_HAIR_ROD_FRICTION_SOLVE sets it at start.
     bool rodFrictionSolve = false;
+    // Step S10a (docs/hair.md, "The rod solver"; HAIR_SIM_TEST_GUARDED): the guarded substep, a forecast that halves a substep
+    // before its solve, extra stretch passes while they make progress, and a substep taken back whole and halved when it still
+    // ends above 0.25% strain. On by default since step S10b (orchestrator's decision). BR_HAIR_ROD_GUARDED sets it at start.
+    bool rodGuarded = true;
+    // Step S10b (docs/hair.md, "Guide contacts"): sparse frictional contacts between the guides of a near-tier instance (rod
+    // solver): segments of different guides closer than the sum of their lock radii (GuideContactRadii, times contactRadius)
+    // push each other apart (unilateral, equal and opposite, friction with a static anchor), found through a hash of cells of
+    // contactCell metres. Off by default. BR_HAIR_GUIDE_CONTACTS sets it at start.
+    bool guideContacts = false;
+    float contactRadius = 1.0f;
+    float contactCell = 0.03f;
     // The collective grid (step S5; docs/hair.md, "Collective grid (S5)"): a grid per simulated instance, world-aligned and
     // translating with it, into which every guide splats its mass and its velocity (PIC: absolute, Galilean) once a
     // frame; at the next frame's start each simulated guide point takes a share of the other guides' velocity there (PIC,
@@ -278,6 +304,8 @@ struct HairSimSettings {
     // filled and measured (hair.sim metrics grid_*) and changes nothing.
     bool grid = true;
     float gridPic = 0.3f;
+    // Step S10d: a point its colliders pushed on in the last substep (a normal reaction) takes no PIC change. Option, off.
+    bool gridPicSkipHeld = false;
     float gridPressure = 0.0f;
     float gridThreshold = 1.25f;
     float gridVoxel = 0.02f;
@@ -408,7 +436,7 @@ struct HairSimMetrics {
     std::uint32_t twistIterations = 0u;
     float twistResidual = 0.0f;
     // The most substeps a guide took in the frame (its root's, its fastest point's or a collider's travel), and with
-    // HairSimSettings::countTunnels the point substeps a collider passed through a point in (docs/hair.md, "Body contact (S3)").
+    // HairSimSettings::countTunnels the point substeps a collider passed through a point in (docs/hair.md, "The rod solver").
     std::uint32_t substepsMax = 0u;
     std::uint32_t tunnels = 0u;
     // Contact admission (step S4c): contacts the solves crossed and took in, and the deepest a point ended a substep's last
@@ -488,7 +516,26 @@ struct HairSimMetrics {
     std::uint32_t airFieldPoints = 0u;
     float airRelativeMax = 0.0f;
     float airTakenSteps = 0.0f; // stage 4 M3: HAIR_SIM_METRIC_AIR_TAKEN_STEPS, N
+    // Step S10a, the guarded substep: HAIR_SIM_METRIC_GUARD_*.
+    std::uint32_t guardSubsteps = 0u;
+    std::uint32_t guardSplits = 0u;
+    std::uint32_t guardRetries = 0u;
+    std::uint32_t guardExtraPasses = 0u;
+    std::uint32_t guardCapped = 0u;
+    // Step S10b, guide contacts: HAIR_SIM_METRIC_CONTACT*; contactLiftShare is the contacts' vertical force over the simulated
+    // guides' weight (the share of the weight they pass from guide to guide).
+    std::uint32_t contacts = 0u;
+    std::uint32_t contactsLoaded = 0u;
+    std::uint32_t contactsSliding = 0u;
+    std::uint32_t contactsCreated = 0u;
+    std::uint32_t contactsReleased = 0u;
+    std::uint32_t contactListingsDropped = 0u;
+    std::uint32_t contactVisitsCut = 0u;
+    std::uint32_t contactSlotsFull = 0u;
+    std::uint32_t contactCandidates = 0u;
+    float contactLiftShare = 0.0f;
 };
+
 
 struct HairSimStatus {
     HairSimSettings settings;
@@ -504,6 +551,9 @@ struct HairSimStatus {
     std::uint32_t guidePoints = 0u;    // rows of guide state lent out
     std::uint32_t gridCells = 0u;      // step S5: grid cells lent out this frame
     std::uint32_t gridStarved = 0u;    // simulated instances with no grid this frame (HairCapacities::gridCells ran out)
+    std::uint32_t contactInstances = 0u; // step S10b: instances with guide contacts this frame
+    std::uint32_t contactRows = 0u;      // and the contact rows they hold
+    std::uint32_t contactStarved = 0u;   // near-tier instances that wanted contacts and found no rows
     std::uint32_t airFieldInstances = 0u; // stage 4 M2: instances with a local air field this frame
     // Step S9: scratch rows lent out this frame, and instances the frame's solver would have simulated that got none (they
     // were simulated in the far tier); simulated instances by tier (near, mid, far) this frame; tier changes so far.
@@ -931,6 +981,10 @@ struct HairMeshColliderRequest {
     float voxelMetres = 0.004f;
     std::uint32_t maxResolution = 160u;
     float marginMetres = 0.02f;
+    // Step S10c (hair.mesh_collider close): the field closed by this radius (metres; HairMeshCloseReach), so grooves narrower
+    // than twice it (behind an ear) are solid; below 0: the field's voxel as built; 0: not closed. 8 mm: a guide segment
+    // cannot resolve a narrower groove with point contacts (the bust's ear stands 3 to 10 mm off the head).
+    float closeMetres = 0.008f;
     bool solve = true; // false: measured by the strand clearance metric only, not collided with
     bool alwaysBuild = false; // for measuring: build the field in every simulated frame, whether or not the pose changed
 };
@@ -1137,6 +1191,10 @@ struct HairFramePlan {
     // Stage 4 M2: the local air fields' step (the grid pass's air passes, hairAir.hlsl), the rows after the grid's that cover the
     // cells of the instances with a field, and the pressure solve's red-black iterations.
     bool airField = false;
+    bool contacts = false; // step S10b: the contact pass records (over the guide levels' rows), before the simulate pass
+    std::uint32_t contactBuckets = 0u; // and its hash (HairCapacities::contactBuckets, contactNodes; hair.sim contact_cell)
+    std::uint32_t contactNodes = 0u;
+    float contactCell = 0.03f;
     std::uint32_t airGroupFirst = 0u;
     std::uint32_t airGroups = 0u;
     std::uint32_t airPressureIterations = 0u;
@@ -1219,6 +1277,7 @@ public:
     std::array<float, 3> AssetScalpFit(std::uint32_t asset) const;
     // What local stiffening did to an asset at load (HairGroomRequest::rodStiffen).
     RodStiffeningStats AssetRodStiffening(std::uint32_t asset) const;
+    GroomExposure AssetExposure(std::uint32_t asset) const; // step S10a: GroomDragExposure's measure (guideExposure left empty)
     // What the rest-state inverse did to an asset at load (HairGroomRequest::rodInverse); nullopt when it did not run.
     std::optional<RodInverseApplyStats> AssetRodInverse(std::uint32_t asset) const;
     // Step S6: an asset's guide material factors as loaded (after its rest state) and its checksum (BuiltGroomChecksum).

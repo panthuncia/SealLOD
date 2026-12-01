@@ -1,4 +1,4 @@
-// Step S1 of the simulation rework (docs/hair.md, "Rod corrections (S1)"): tests of the rod solver's unilateral contact,
+// Step S1 of the simulation rework (docs/hair.md, "The rod solver"): tests of the rod solver's unilateral contact,
 // Coulomb friction and twist equilibrium on the CPU version of its substep (HairRodCpu.h, the shader's text). Run from
 // HairCoreTests.cpp's main() (HAIR_ROD_CONTACT_ONLY=1 runs these alone). The numbers it prints are the ones docs/hair.md
 // quotes.
@@ -11,7 +11,7 @@
 //   kinetic energy, never gains it.
 // - Twist: the frames' update iterated to torque equilibrium: how far it is after each Newton step under hard motion, and
 //   the energy's slope over the frames' turns that the default number of steps leaves.
-// Step S3 (docs/hair.md, "Body contact (S3)"; HAIR_ROD_BODY_ONLY=1 runs these alone), in frames of 1/60 s as the shader
+// Step S3 (docs/hair.md, "Colliders" and "The rod solver"; HAIR_ROD_BODY_ONLY=1 runs these alone), in frames of 1/60 s as the shader
 // takes them (HairRodCpu.h's Frame) with the body in a space of its own:
 // - Drape: hair hung over the shoulder (front and back) and hair lying along its top, through rest, a walk, a head turn,
 //   sharp turns, shrugs and tosses, with static friction in the solve; step S1's friction alone on the hung drape; and
@@ -423,7 +423,7 @@ namespace {
                     int first = 9;
                     float turn = 1.0f;
                     for (int iteration = 0; iteration < 8; ++iteration) {
-                        turn = UpdateFrames(probe, s, turn < HAIR_ROD_TWIST_EXACT_BELOW);
+                        turn = UpdateFrames(probe, s);
                         after[static_cast<std::size_t>(iteration)].push_back(turn);
                         if (first == 9 && turn <= s.twistTolerance) first = iteration + 1;
                     }
@@ -490,7 +490,7 @@ namespace {
         const float before = slope();
         float turn = 1.0f;
         for (int iteration = 0; iteration < iterations; ++iteration) {
-            turn = UpdateFrames(strand, s, turn < HAIR_ROD_TWIST_EXACT_BELOW);
+            turn = UpdateFrames(strand, s);
             if (turn <= s.twistTolerance) break;
         }
         return slope() / std::max(before, 1.0e-12f);
@@ -543,7 +543,7 @@ namespace {
     }
 
     // ==============================================================================================================
-    // Step S3: body contact (docs/hair.md, "Body contact (S3)"). Frames of 1/60 s taken as the shader takes them
+    // Step S3: body contact (docs/hair.md, "Colliders"). Frames of 1/60 s taken as the shader takes them
     // (HairRodCpu.h's Frame: the substeps from the root's, the fastest point's and the colliders' travel), the stress
     // scene's head, neck, shoulders and torso, the body in a space of its own (MoveBody).
 
@@ -646,6 +646,8 @@ namespace {
         Float3 bodyOffset{};
     };
 
+    int g_runAsked = 4; // step S10c: the base substeps a frame Run asks for (TurnSlipProbe's reference)
+
     // Runs `seconds` of frames of the motion from t0; returns the most tunnels in a frame and adds the substeps taken.
     int Run(Strand& strand, const RodSettings& s, float t0, float seconds, const std::function<Pose(float)>& motion, long long* substeps = nullptr,
         bool colliderTravel = true)
@@ -654,7 +656,7 @@ namespace {
         const int frames = static_cast<int>(seconds / kFrame + 0.5f);
         for (int f = 1; f <= frames; ++f) {
             const Pose p = motion(t0 + static_cast<float>(f) * kFrame);
-            const FrameResult r = Frame(strand, s, kFrame, p.head, p.headOffset, p.body, p.bodyOffset, 0, 4, colliderTravel);
+            const FrameResult r = Frame(strand, s, kFrame, p.head, p.headOffset, p.body, p.bodyOffset, 0, g_runAsked, colliderTravel);
             tunnels += r.tunnels;
             if (substeps) *substeps += r.substeps;
         }
@@ -1059,7 +1061,63 @@ namespace {
     // kinetic plus gravitational energy each phase of the substep made, on the mean (the solve's share is the elastic
     // energy it gives back). HAIR_ROD_PROBE_* change the settings (MU, MU_K, SOLVES, BILATERAL, NO_STICK, PROJ, TWIST,
     // SUBSTEPS a 1/60 s frame) and HAIR_ROD_PROBE_WATCH=<point> prints that point's every phase for 8 substeps. Step S3 found
-    // with it that step S1's friction kept the drape moving at 0.2 to 0.5 m/s ("Body contact (S3)").
+    // with it that step S1's friction kept the drape moving at 0.2 to 0.5 m/s (docs/hair.md, "The rod solver").
+    // Step S10c (HAIR_ROD_S10C_DRAPE=1): what a sharp whole-body turn does to the drape hung over the right shoulder, as an
+    // inertia and friction estimate would have it: the turn's peak spin and spin-up (cosine ramp, 90 degrees in 0.15 s:
+    // 16.4 rad/s, 344 rad/s^2 at 12 cm out: 3.3 g radial, 4.2 g along), and per configuration the largest move of the points
+    // that lay on the shoulder, outward along it (body x) and along the drape (body z), during the turn and in the 0.5 s after,
+    // and what stays.
+    void TurnSlipProbe()
+    {
+        struct Variant {
+            const char* name;
+            RodSettings s;
+            int asked;
+        };
+        RodSettings runtime = DrapeSettings(false); // the runtime's friction (no rod_stick), no pull
+        RodSettings frictionless = runtime;
+        frictionless.staticFriction = frictionless.kineticFriction = 0.0f;
+        RodSettings fine = runtime;
+        fine.substepSeconds = kFrame / 16.0f;
+        RodSettings pulled = runtime;
+        pulled.shapeCompliance = 0.005f;
+        pulled.restForces = true;
+        const Variant variants[] = { { "runtime friction, pull off", runtime, 4 }, { "frictionless", frictionless, 4 },
+            { "runtime friction, 16 substeps", fine, 16 }, { "rod_stick + friction through the solve", DrapeSettings(true), 4 },
+            { "runtime friction, pull 0.005", pulled, 4 } };
+        std::printf("rod S10c: sharp turns of the drape over the right shoulder (front), largest move of the points on the shoulder:\n");
+        for (const Variant& v : variants) {
+            g_runAsked = v.asked;
+            const Strand settled = OverShoulder(true, v.s);
+            for (const float degrees : { 90.0f, -90.0f }) {
+                Strand strand = settled;
+                const DrapeState before = Drape(strand, v.s);
+                float outward = 0.0f, along = 0.0f;
+                const auto motion = [degrees](float t) {
+                    Pose p;
+                    p.head = p.body = Yaw(degrees * Ramp(t, 0.15f));
+                    return p;
+                };
+                for (int f = 1; f <= 39; ++f) {
+                    const float t = static_cast<float>(f) * kFrame;
+                    Run(strand, v.s, t - kFrame, kFrame, motion);
+                    for (std::size_t j = 2; j < strand.x.size(); ++j) {
+                        if (!before.on[j]) continue;
+                        const Float3 d = BodyLocal(strand, strand.x[j]) - before.local[j];
+                        outward = std::max(outward, d.x);
+                        along = std::max(along, std::abs(d.z));
+                    }
+                }
+                const DrapeState after = Drape(strand, v.s);
+                int kept = 0;
+                for (std::size_t j = 2; j < strand.x.size(); ++j) kept += before.on[j] && after.on[j] && Length(after.local[j] - before.local[j]) < 0.01f ? 1 : 0;
+                std::printf("  %-42s %+4.0f deg: outward %6.1f mm, along %6.1f mm, kept %d of %d\n", v.name, degrees, outward * 1000.0f, along * 1000.0f,
+                    kept, before.onShoulder);
+            }
+        }
+        g_runAsked = 4;
+    }
+
     void DrapeProbe()
     {
         RodSettings s = DrapeSettings();
@@ -1146,7 +1204,7 @@ namespace {
 
 namespace {
     // --------------------------------------------------------------------------------------------------------------
-    // Step S4e: friction through the solve (RodSettings::frictionSolve; docs/hair.md, "Friction through the solve (S4e)").
+    // Step S4e: friction through the solve (RodSettings::frictionSolve; docs/hair.md, "The rod solver").
 
     RodSettings FrictionVariant(RodSettings s, int parts)
     {
@@ -1331,6 +1389,10 @@ int RunHairRodContactTests()
 {
     if (std::getenv("HAIR_ROD_S4E_DIAG")) {
         FrictionDiagnostic();
+        return 0;
+    }
+    if (std::getenv("HAIR_ROD_S10C_DRAPE")) {
+        TurnSlipProbe();
         return 0;
     }
     if (std::getenv("HAIR_ROD_DRAPE_PROBE")) {
