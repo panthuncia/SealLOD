@@ -46,8 +46,9 @@ public static unsafe class ScriptRuntime
                     $"runtime {sizeof(Vec3)}/{sizeof(Quat)}/{sizeof(Transform)}");
                 return AbiConstants.Unsupported;
             }
-            if (callbacks->StructSize < (uint)sizeof(BRScriptRuntimeCallbacks)) {
-                Refuse($"host callback table is {callbacks->StructSize} bytes; this runtime fills {sizeof(BRScriptRuntimeCallbacks)}");
+            // A version 1 host's table ends before DrawGui; it never calls it.
+            if (callbacks->StructSize < (uint)RuntimeCallbackSizes.Version1) {
+                Refuse($"host callback table is {callbacks->StructSize} bytes; this runtime needs at least {RuntimeCallbackSizes.Version1}");
                 return AbiConstants.Unsupported;
             }
 
@@ -60,6 +61,7 @@ public static unsafe class ScriptRuntime
             callbacks->Tick = &Tick;
             callbacks->Stop = &Stop;
             callbacks->Shutdown = &Shutdown;
+            if (callbacks->StructSize >= (uint)sizeof(BRScriptRuntimeCallbacks)) callbacks->DrawGui = &DrawGui;
             Native.Log(NativeLogLevel.Info, $"scripting runtime ready (.NET {Environment.Version}, ABI v{AbiConstants.Version})");
             return AbiConstants.Ok;
         } catch (Exception e) {
@@ -92,6 +94,16 @@ public static unsafe class ScriptRuntime
             s_session?.Tick(hostFrameIndex, deltaSeconds);
         } catch (Exception e) {
             Native.Log(NativeLogLevel.Error, $"tick: {e}");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DrawGui()
+    {
+        try {
+            s_session?.DrawGui();
+        } catch (Exception e) {
+            Native.Log(NativeLogLevel.Error, $"draw_gui: {e}");
         }
     }
 

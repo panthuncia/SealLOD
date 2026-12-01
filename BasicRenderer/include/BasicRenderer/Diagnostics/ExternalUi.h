@@ -8,8 +8,9 @@ struct ID3D12Device;
 // For tools that link the renderer and draw their own ImGui windows in its frame.
 namespace br::diagnostics {
 
-// Drawn every frame between ImGui's NewFrame and Render.
-void SetExternalUiPanel(std::function<void()> panel);
+// Drawn every frame between ImGui's NewFrame and Render. A host whose panel offers no way back to a disabled renderer
+// menu passes ownsMenuToggle false, and the renderer then keeps its small "Enable Menu" window.
+void SetExternalUiPanel(std::function<void()> panel, bool ownsMenuToggle = true);
 
 // Whether the renderer's own menu shows. It starts on.
 void SetRendererMenuEnabled(bool enabled);

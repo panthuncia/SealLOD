@@ -6,7 +6,7 @@ namespace BasicRenderer.Scripting.Interop;
 
 internal static class AbiConstants
 {
-    public const uint Version = 1;
+    public const uint Version = 2;
 
     public const int Ok = 0;
     public const int InvalidArgument = -1;
@@ -132,4 +132,81 @@ internal unsafe struct BRScriptRuntimeCallbacks
     public delegate* unmanaged[Cdecl]<ulong, double, void> Tick;
     public delegate* unmanaged[Cdecl]<byte*, void> Stop;
     public delegate* unmanaged[Cdecl]<void> Shutdown;
+
+    // --- version 2 ---
+    public delegate* unmanaged[Cdecl]<void> DrawGui;
+}
+
+/// <summary>The size of BRScriptRuntimeCallbacks up to the end of version 1: a host that old has no DrawGui slot.</summary>
+internal static class RuntimeCallbackSizes
+{
+    public static readonly int Version1 = 8 + 4 * System.IntPtr.Size;
+}
+
+// Mirrors of Scripting/include/BasicRendererScripting/ScriptGuiAbi.h (the "gui" extension).
+internal static class GuiAbi
+{
+    public const string ExtensionName = "gui";
+    public const uint Version = 1;
+
+    public const int WindowAutoResize = 1;
+    public const int WindowNoCollapse = 2;
+    public const int WindowNoMove = 4;
+    public const int WindowNoTitle = 8;
+
+    public const int KeyDown = 1;
+    public const int KeyPressed = 2;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct BRScriptGuiIo
+{
+    public float DisplayWidth, DisplayHeight;
+    public float MouseX, MouseY;
+    public float MouseDeltaX, MouseDeltaY;
+    public float MouseWheel;
+    public float DeltaSeconds;
+    public uint MouseDown;
+    public uint MouseClicked;
+    public uint MouseReleased;
+    public uint Modifiers;
+    public int WantCaptureMouse;
+    public int WantCaptureKeyboard;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct BRScriptGuiV1
+{
+    public uint StructSize;
+    public uint Version;
+    public void* Context;
+
+    // --- version 1 ---
+    public delegate* unmanaged[Cdecl]<void*, byte*, int, float*, int> BeginWindow;
+    public delegate* unmanaged[Cdecl]<void*, void> EndWindow;
+    public delegate* unmanaged[Cdecl]<void*, byte*, void> Text;
+    public delegate* unmanaged[Cdecl]<void*, uint, byte*, void> TextColored;
+    public delegate* unmanaged[Cdecl]<void*, byte*, int> Button;
+    public delegate* unmanaged[Cdecl]<void*, byte*, int*, int> Checkbox;
+    public delegate* unmanaged[Cdecl]<void*, byte*, float*, float, float, byte*, int, int> SliderFloat;
+    public delegate* unmanaged[Cdecl]<void*, byte*, int*, int, int, int> SliderInt;
+    public delegate* unmanaged[Cdecl]<void*, byte*, float*, float, int> DragFloat3;
+    public delegate* unmanaged[Cdecl]<void*, byte*, byte*, int, int> InputText;
+    public delegate* unmanaged[Cdecl]<void*, byte*, int*, byte*, int> Combo;
+    public delegate* unmanaged[Cdecl]<void*, byte*, int, int> CollapsingHeader;
+    public delegate* unmanaged[Cdecl]<void*, byte*, int> TreeNode;
+    public delegate* unmanaged[Cdecl]<void*, void> TreePop;
+    public delegate* unmanaged[Cdecl]<void*, byte*, int, int> Selectable;
+    public delegate* unmanaged[Cdecl]<void*, void> SameLine;
+    public delegate* unmanaged[Cdecl]<void*, void> Separator;
+    public delegate* unmanaged[Cdecl]<void*, byte*, void> PushId;
+    public delegate* unmanaged[Cdecl]<void*, void> PopId;
+    public delegate* unmanaged[Cdecl]<void*, int, void> BeginDisabled;
+    public delegate* unmanaged[Cdecl]<void*, void> EndDisabled;
+    public delegate* unmanaged[Cdecl]<void*, byte*, float*, int, float, float, float, void> PlotLines;
+    public delegate* unmanaged[Cdecl]<void*, float, float, float, float, uint, float, void> DrawLine;
+    public delegate* unmanaged[Cdecl]<void*, float, float, float, uint, float, void> DrawCircle;
+    public delegate* unmanaged[Cdecl]<void*, float, float, uint, byte*, void> DrawText;
+    public delegate* unmanaged[Cdecl]<void*, BRScriptGuiIo*, void> GetIo;
+    public delegate* unmanaged[Cdecl]<void*, int, int> KeyState;
 }

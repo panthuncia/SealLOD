@@ -98,6 +98,7 @@ namespace br::scripting {
         std::function<void(LogLevel, std::string_view)> logSink;
         std::unique_ptr<ScriptBackend> backend;
         std::function<std::optional<std::string>()> failureProbe;
+        std::function<const void*(std::string_view, uint32_t)> extensions;
         BRScriptApiV1 api{};
         BRScriptRuntimeCallbacks callbacks{};
         ScenarioState state = ScenarioState::Idle;
@@ -144,10 +145,16 @@ namespace br::scripting {
 
         static void BR_SCRIPT_CALL ApiRequestExit(void* context, int32_t exitCode) { From(context).requestedExitCode = exitCode; }
 
-        static const void* BR_SCRIPT_CALL ApiGetExtension(void*, const char*, uint32_t)
+        static const void* BR_SCRIPT_CALL ApiGetExtension(void* context, const char* name, uint32_t minimumVersion)
         {
-            // No host extension tables yet; host applications will register them here.
-            return nullptr;
+            auto& impl = From(context);
+            if (!name || !impl.extensions) return nullptr;
+            try {
+                return impl.extensions(name, minimumVersion);
+            } catch (const std::exception& e) {
+                impl.Log(LogLevel::Error, std::format("get_extension({}): {}", name, e.what()));
+                return nullptr;
+            }
         }
 
         static BRScriptStatus BR_SCRIPT_CALL ApiModelInstantiate(void* context, const char* path, const char* name, const BRTransform* transform,
@@ -265,6 +272,7 @@ namespace br::scripting {
         impl->logSink = options.logSink ? std::move(options.logSink) : DefaultLogSink;
         impl->backend = options.backend ? std::move(options.backend) : std::make_unique<ScriptBackend>();
         impl->failureProbe = std::move(options.failureProbe);
+        impl->extensions = std::move(options.extensions);
 
         const auto directory = options.runtimeDirectory.empty() ? ExecutableDirectory() / "scripting" : options.runtimeDirectory;
         const auto fail = [&](std::string message) -> std::unique_ptr<ScriptHost> {
@@ -393,6 +401,13 @@ namespace br::scripting {
     {
         const std::string text(reason);
         m_impl->callbacks.stop(text.c_str());
+    }
+
+    void ScriptHost::DrawGui()
+    {
+        // An older runtime (version 1) leaves draw_gui unset.
+        if (m_impl->state != ScenarioState::Running || m_impl->callbacks.version < 2 || !m_impl->callbacks.draw_gui) return;
+        m_impl->callbacks.draw_gui();
     }
 
     ScenarioState ScriptHost::State() const { return m_impl->state; }

@@ -41,6 +41,9 @@ namespace br::scripting {
         std::unique_ptr<ScriptBackend> backend;
         // Checked every tick while a scenario runs: a message fails it (for example D3D12 validation errors).
         std::function<std::optional<std::string>()> failureProbe;
+        // Answers BRScriptApiV1::get_extension: the host's extension table of that name and at least that version, or
+        // null. "gui" (ScriptGuiAbi.h) gives scenarios menus. Empty: no extensions.
+        std::function<const void*(std::string_view name, uint32_t minimumVersion)> extensions;
     };
 
     class ScriptHost {
@@ -66,6 +69,10 @@ namespace br::scripting {
 
         // Cancels the running or compiling scenario; it ends Failed with this reason.
         void Stop(std::string_view reason = "stopped");
+
+        // Draws the running scenario's menus (its ctx.Gui callbacks) through the "gui" extension. Once per frame,
+        // between ImGui's NewFrame and Render, on the thread that calls Tick. Does nothing without a running scenario.
+        void DrawGui();
 
         ScenarioState State() const;
         // The result document of the last scenario that reached a terminal state; empty before one has.

@@ -24,7 +24,7 @@ extern "C" {
 #define BR_SCRIPT_CALL
 #endif
 
-#define BR_SCRIPT_ABI_VERSION 1u
+#define BR_SCRIPT_ABI_VERSION 2u
 
 /* Status codes returned by API entries. Negative is failure; BRScriptApiV1::get_last_error describes it. */
 typedef int32_t BRScriptStatus;
@@ -204,6 +204,12 @@ typedef struct BRScriptRuntimeCallbacks {
     void(BR_SCRIPT_CALL* stop)(const char* reason);
     /* Stops any scenario and releases the runtime's references to the API table. No call follows. */
     void(BR_SCRIPT_CALL* shutdown)(void);
+
+    /* --- version 2 --- */
+    /* Draws the running scenario's menus through the "gui" extension (ScriptGuiAbi.h). The host calls it once per frame
+     * between ImGui's NewFrame and Render, on the thread that drives tick, and only when version >= 2. The runtime fills
+     * it only when structSize has room for it. */
+    void(BR_SCRIPT_CALL* draw_gui)(void);
 } BRScriptRuntimeCallbacks;
 
 /* The managed entry point: BasicRenderer.Scripting.Runtime.ScriptRuntime.Initialize. Returns BR_SCRIPT_OK, or a
@@ -223,7 +229,7 @@ static_assert(sizeof(BRCameraProjection) == 16);
 static_assert(sizeof(BRSceneStatus) == 32);
 #if INTPTR_MAX == INT64_MAX
 static_assert(sizeof(BRScriptApiV1) == 32 + 24 * 8, "BRScriptApiV1 is append-only: update the managed mirror");
-static_assert(sizeof(BRScriptRuntimeCallbacks) == 8 + 4 * 8, "BRScriptRuntimeCallbacks is append-only: update the managed mirror");
+static_assert(sizeof(BRScriptRuntimeCallbacks) == 8 + 5 * 8, "BRScriptRuntimeCallbacks is append-only: update the managed mirror");
 #endif
 #endif
 

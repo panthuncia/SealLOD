@@ -118,6 +118,7 @@ lights shine along their local +Z.
 | **Commands** | `ctx.Commands.Invoke(name, new { field = ... })` runs any control-pipe command and returns its reply; it throws `CommandFailedException`. `TryInvoke` is the non-throwing form. `await RunJob(name, args)` polls `job.status` once a frame until the job is published. |
 | **Capture** | `await ctx.Capture.Hdr(path, samples?, target?)` runs `capture.hdr` (TESTING.md) and returns the finished job. |
 | **Outcome** | `Check`, `CheckNear(vec, vec, tolerance, msg)`, `Require`, `Fail`, `RequestExit`, plus `Log`, `Warn` and `Error`. |
+| **Menus** | `ctx.Gui`: the scenario's own ImGui windows and the mouse and keys ([Menus](#menus)). |
 | **Errors** | `ScriptApiException` (`IsStaleHandle`, `IsNotFound`, `IsTypeMismatch`, `IsUnsupported`) means the host refused a call. Using a destroyed entity is a stale handle, never a crash. |
 
 ### Animation
@@ -150,6 +151,51 @@ and `Resume` control it. Two rules make animations predictable:
 The runtime compiler allows an animation to be left unawaited (that is the point of them), but **an unawaited `Task` is
 a compile error**. A forgotten `await ctx.Frames(3)` would otherwise silently not wait. The IDE project cannot tell
 the two apart, so it turns that warning (CS4014) off.
+
+### Menus
+
+A scenario can draw ImGui windows in the host's UI frame, beside the renderer's own menu. Register a callback with
+`ctx.Gui.Add(Action)`; the host calls it once per UI frame while the scenario runs (the result is an `IDisposable` that
+stops it). Inside it the widgets draw in immediate mode: call them every frame the widget should show and act on what they
+return.
+
+```csharp
+bool _pull = true;
+float _wind;
+
+public override async Task Run(ScenarioContext ctx)
+{
+    ctx.Gui.Add(() => ctx.Gui.Window("Hair", () =>
+    {
+        if (ctx.Gui.Checkbox("shape pull", ref _pull)) ctx.Commands.Invoke("hair.sim", new { rod_shape_compliance = _pull ? 0.005 : 0.0 });
+        if (ctx.Gui.SliderFloat("wind", ref _wind, 0, 20, "%.1f m/s")) ctx.Commands.Invoke("hair.sim", new { wind = new[] { 0.0, 0.0, (double)_wind } });
+        if (ctx.Gui.Button("Reset")) ctx.Commands.Invoke("hair.sim", new { reset = true });
+    }));
+    await ctx.Until(() => false);   // with TimeoutSeconds = 0: runs until stopped (F5 reloads it)
+}
+```
+
+| | |
+|---|---|
+| **Containers** | `Window(title, body, flags, placement)` (placement x, y, width, height applies the first time a window of that title is shown), `TreeNode(label, body)`, `Id(id, body)` (keeps equal labels in list rows apart), `Disabled(condition, body)`, and `CollapsingHeader(label, defaultOpen)` (returns whether open). Each closes what it opens, also when the body throws. |
+| **Widgets** | `Text(text)`, `Text(color, text)`, `Button`, `Checkbox(label, ref bool)`, `SliderFloat(label, ref float, min, max, format, logarithmic)`, `SliderInt`, `DragVec3(label, ref Vec3, speed)`, `InputText(label, ref string, capacity)`, `Combo(label, ref int, items)`, `Selectable(label, selected)`, `SameLine`, `Separator`, `PlotLines(label, values, min, max, height)`. Value widgets write the user's change back through the `ref` and return true on the frame it changed. |
+| **Overlay** | `DrawLine`, `DrawCircle` (thickness 0 fills), `DrawText`: over the scene and every window, in pixels. Colours are `GuiColor(r, g, b, a)`. |
+| **Input** | `Input` (`GuiInput`: display size, mouse position, delta and wheel, `IsDown`/`Clicked`/`Released(GuiMouseButton)`, `Ctrl`/`Shift`/`Alt`, `WantCaptureMouse`/`WantCaptureKeyboard`), `IsKeyDown(GuiKey)`, `IsKeyPressed(GuiKey)` (keys by Windows virtual-key code). These work at any time; read clicks inside a callback, where each UI frame is seen exactly once. `IsAvailable` is false in a host without menus; then callbacks never run and input reads zero. |
+
+Rules:
+- Callbacks run on the main thread, **inside the renderer's update** (`Menu::Render`, from the demo's external panel), after
+  that frame's scene safe point: entity writes made there land a frame later, commands run at once. Keep them light: queue
+  slow work (a `hair.load`) for `Run`'s own loop, which runs before the update.
+- Callbacks cannot await. A callback that throws fails the scenario at the next tick, with its location, as `Run` throwing
+  would; no callback runs after that.
+- Widgets outside a callback throw `InvalidOperationException`.
+- The fly camera keeps the left mouse button and WASD; the right button and the arrow keys are free for scenarios.
+  `WantCaptureMouse` says the cursor is over a window.
+- Hot reload (F5) stops the scenario, so its callbacks go with its code; the new run registers its own. ImGui remembers
+  window positions by title.
+
+`Scripting/Scenarios/hair/hair_demo.cs` is a full example (placement, picking and dragging with the right button, live
+settings and metrics; [hair.md](hair.md#interactive-demo)).
 
 ### The threading rule
 
@@ -210,8 +256,10 @@ Renderer / Scene (flecs)           and ControlCommandRegistry (the demo's comman
 
 | File | Role |
 |---|---|
-| [`ScriptAbi.h`](../Scripting/include/BasicRendererScripting/ScriptAbi.h) | The C ABI: `BRScriptApiV1` (24 native entries) and `BRScriptRuntimeCallbacks`. |
-| [`ScriptHost.h`](../Scripting/include/BasicRendererScripting/ScriptHost.h) | What a host calls: `Create`, `RunScenario`, `Reload`, `Tick`, `Stop`, `State`, `ResultJson`. Options carry the backend and a failure probe. |
+| [`ScriptAbi.h`](../Scripting/include/BasicRendererScripting/ScriptAbi.h) | The C ABI (version 2): `BRScriptApiV1` (24 native entries) and `BRScriptRuntimeCallbacks` (`draw_gui` since version 2). |
+| [`ScriptGuiAbi.h`](../Scripting/include/BasicRendererScripting/ScriptGuiAbi.h) | The `"gui"` extension table `BRScriptGuiV1` (27 entries): the ImGui subset and the input snapshot behind `ctx.Gui`. |
+| [`ImGuiScriptGui.h`](../Scripting/include/BasicRendererScripting/ImGuiScriptGui.h) | That table over the process's ImGui context (`ImGuiScriptGuiTable()`, in `BasicRendererScriptingRenderer`). |
+| [`ScriptHost.h`](../Scripting/include/BasicRendererScripting/ScriptHost.h) | What a host calls: `Create`, `RunScenario`, `Reload`, `Tick`, `DrawGui`, `Stop`, `State`, `ResultJson`. Options carry the backend, a failure probe and the extension tables (`extensions`). |
 | [`ScriptBackend.h`](../Scripting/include/BasicRendererScripting/ScriptBackend.h) | The scene half of the ABI as a C++ interface. Every entry defaults to "unsupported", and a test can supply a fake. |
 | [`RendererScriptBackend.cpp`](../Scripting/src/Renderer/RendererScriptBackend.cpp) | That interface over BasicRenderer: generation-checked handles (`HandleTable.h`), the write buffer, payloads loaded on worker threads, and the hook. |
 | [`ControlCommandRegistry.h`](../BasicRenderer/include/BasicRenderer/Diagnostics/ControlCommandRegistry.h) | Named JSON commands: `Register`, `Invoke`, `Serve(pipe)`. The demo's commands are registered once, and the pipe and scripts share them. |
@@ -242,7 +290,16 @@ the runtime and Roslyn, so a reload of unchanged sources skips Roslyn (about 0.8
 - **Append-only.** A new entry goes at the end of its table and bumps `BR_SCRIPT_ABI_VERSION`. Existing entries never
   move or change signature.
 - Strings are NUL-terminated UTF-8, valid during the call. `command_invoke`'s reply is valid until the next call.
-- Host-specific API goes in an extension table, found through `get_extension(name, version)`.
+- Host-specific API goes in an extension table, found through `get_extension(name, version)`, which `ScriptHostOptions::extensions`
+  answers. The `"gui"` table (version 1) is the first; it follows the same append-only rule.
+- A runtime and a host of different versions work together on the entries both know: the host calls `draw_gui` only from
+  a version 2 runtime, and the runtime fills it only when the host's `structSize` has room.
+
+**How menus are wired.** The demo hands the runtime `ImGuiScriptGuiTable()` as the `"gui"` extension and installs
+`ScriptHost::DrawGui` as the renderer's external UI panel (`br::diagnostics::SetExternalUiPanel(panel, false)`;
+`false` keeps the renderer's "Enable Menu" window when its menu is off). `Menu::Render` calls the panel between
+`ImGui::NewFrame` and `ImGui::Render`, on the main thread, right after `ScriptHost::Tick`; `draw_gui` runs the running
+scenario's callbacks on its scheduler. Another host draws menus the same way from wherever it builds its ImGui frame.
 
 ### Adding an API entry
 
@@ -265,12 +322,14 @@ the runtime and Roslyn, so a reload of unchanged sources skips Roslyn (about 0.8
 - `nethost.dll` ships beside each host, because `libnethost.lib` is built against the static CRT.
 - `basicrenderer_scripting_deploy(<target> [DESTINATIONS ...])` deploys the runtime, `nethost.dll` and the scenarios.
 - Tests (CPU only, no device):
-  - `ScriptRuntimeTests` (29 cases) runs against `FakeHost`. It covers the scheduler, outcomes, compile errors and the
+  - `ScriptRuntimeTests` (31 cases) runs against `FakeHost` (with a recording `FakeGui` for menus). It covers the scheduler, outcomes, compile errors and the
     unawaited-Task rule, the compile cache, animation timing, channels, loops, orbit and tracks, determinism, every API
-    wrapper, settings restore, commands and jobs, `WaitUntilStable`, and **all example scenarios running to `passed`**.
+    wrapper, settings restore, commands and jobs, `WaitUntilStable`, menus (values written back, balanced scopes, a
+    throwing callback failing the scenario), and **all example scenarios running to `passed`**.
   - `ScriptHostTests` loads CoreCLR through the native host. It calls every ABI entry through the managed API against a
     fake `ScriptBackend` (`fixtures/ApiRoundTrip.cs`). It also covers the failure probe, `Reload`, `Stop`, and refusing
-    a second host.
+    a second host. `fixtures/GuiRoundTrip.cs` draws a menu through a fake `"gui"` table (every value widget, placement,
+    UTF-8 text, colour packing, input snapshot, key state, balanced scopes).
 
 ```powershell
 ctest -C RelWithDebInfo --test-dir build\ninja-renderer-host -R Script --output-on-failure
@@ -281,5 +340,6 @@ ctest -C RelWithDebInfo --test-dir build\ninja-renderer-host -R Script --output-
 - A scripted model created while a static import (Scene Explorer's Load Model) is still publishing its first scene
   stays invisible until the next static membership change, although the geometry roots covering it publish. The demo
   loads no static models at startup, so scenarios do not hit this unless they race a manual Load Model.
-- There is no host-specific extension table yet (SARP does not host scripts), rigid glTF clips cannot be played
-  through `Track`, and there is no static placement for large non-moving content.
+- The only host extension table is `"gui"` (SARP does not host scripts), rigid glTF clips cannot be played through
+  `Track`, and there is no static placement for large non-moving content.
+- Menus cover a small ImGui subset (no tables, popups, colour pickers, plots other than lines, or textures).

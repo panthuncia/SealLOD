@@ -25,8 +25,10 @@
 #include <format>
 //#include <tracy/Tracy.hpp>
 #if BASICRENDERER_HAS_SCRIPTING
+#include <BasicRendererScripting/ImGuiScriptGui.h>
 #include <BasicRendererScripting/RendererScriptBackend.h>
 #include <BasicRendererScripting/ScriptHost.h>
+#include <BasicRenderer/Diagnostics/ExternalUi.h>
 #include <atomic>
 #endif
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
@@ -785,6 +787,7 @@ public:
     void Shutdown()
     {
         SettingsManager::GetInstance().getSettingSetter<std::function<void(const std::string&)>>("loadScript")({});
+        if (m_host) br::diagnostics::SetExternalUiPanel({});
         m_host.reset();
     }
 
@@ -801,8 +804,13 @@ private:
         backend.commands = &commands;
         options.backend = br::scripting::CreateRendererScriptBackend(backend);
         options.failureProbe = [seen = UINT64(0)]() mutable { return ProbeD3D12Validation(seen); };
+        // Scenarios draw menus (ctx.Gui) into the renderer's ImGui frame, from its external panel slot.
+        options.extensions = [](std::string_view name, uint32_t version) -> const void* {
+            return name == BR_SCRIPT_GUI_EXTENSION && version <= BR_SCRIPT_GUI_VERSION ? &br::scripting::ImGuiScriptGuiTable() : nullptr;
+        };
         m_host = br::scripting::ScriptHost::Create(std::move(options), error);
         if (!m_host) return false;
+        br::diagnostics::SetExternalUiPanel([this] { m_host->DrawGui(); }, false);
         RegisterCommands(commands);
         return true;
     }
@@ -2682,6 +2690,30 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             response["fov_deg"] = camera->fov * (180.0f / XM_PI);
             response["aspect"] = camera->aspect;
             return response;
+        });
+        // passes.timing {prefix, max_age}: the render graph's per-pass times whose names start with prefix (all without one),
+        // GPU and CPU, as the menu's Pass Timings window shows them (moving averages, milliseconds). Passes whose last GPU
+        // sample is more than max_age (30) read-backs old are left out: they no longer run.
+        m_commands.Register("passes.timing", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const std::string prefix = request.args.value("prefix", std::string());
+            const std::uint64_t maxAge = request.args.value("max_age", std::uint64_t(30));
+            nlohmann::json passes = nlohmann::json::array();
+            double gpuTotal = 0.0;
+            const auto* graph = renderer.GetRenderGraph();
+            const auto* statistics = graph ? graph->GetStatisticsService() : nullptr;
+            if (statistics) {
+                const auto snapshot = statistics->SnapshotPassStats();
+                const std::uint64_t serial = statistics->GetFrameSerial();
+                for (std::size_t i = 0; i < snapshot.names.size() && i < snapshot.stats.size(); ++i) {
+                    if (!snapshot.names[i].starts_with(prefix)) continue;
+                    const auto& stats = snapshot.stats[i];
+                    if (stats.gpuSampleSerial == 0 || serial - stats.gpuSampleSerial > maxAge) continue;
+                    gpuTotal += stats.gpuTimeEma;
+                    passes.push_back({ { "name", snapshot.names[i] }, { "gpu_ms", stats.gpuTimeEma }, { "cpu_ms", stats.GetCpuTimeEma() } });
+                }
+            }
+            return nlohmann::json{ { "passes", std::move(passes) }, { "gpu_ms", gpuTotal },
+                { "frame_serial", statistics ? statistics->GetFrameSerial() : std::uint64_t(0) } };
         });
         m_commands.Register("job.status", [this, &renderer, hwnd](const br::diagnostics::ControlRequest& request) {
             nlohmann::json response = nlohmann::json::object();

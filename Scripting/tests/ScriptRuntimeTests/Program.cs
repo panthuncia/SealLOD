@@ -58,6 +58,8 @@ internal static class Program
             ("commands and jobs", CommandsAndJobs),
             ("waiting for the scene to settle", WaitUntilStable),
             ("a model that fails to load fails WhenReady", ModelLoadFailure),
+            ("menus: widgets, values, balanced scopes, input", GuiMenus),
+            ("menus: a throwing callback fails the scenario", GuiCallbackThrows),
             ("example scenarios compile", ExamplesCompile),
             ("example scenarios pass on the fake host", ExamplesPassOnFakeHost),
         };
@@ -578,6 +580,79 @@ internal static class Program
             }
             ctx.Check(!model.IsAlive, "a failed model is not alive");
         }, setup: host => host.MissingFiles.Add("missing.glb"));
+    }
+
+    private static void GuiMenus()
+    {
+        var host = AttachFake();
+        var gui = host.FakeGui = new FakeGui();
+        gui.Input.MouseX = 12;
+        gui.Input.MouseDown = 2;
+        gui.KeysDown.Add((int)GuiKey.Q);
+        bool flag = false;
+        float speed = 1f;
+        int clicks = 0, draws = 0;
+        var runner = Runner(async ctx =>
+        {
+            ctx.Check(ctx.Gui.IsAvailable, "the host has menus");
+            try {
+                ctx.Gui.Button("outside");
+                ctx.Fail("a widget outside a callback should throw");
+            } catch (InvalidOperationException) {
+            }
+            ctx.Check(ctx.Gui.Input.MouseX == 12 && ctx.Gui.Input.IsDown(GuiMouseButton.Right) && !ctx.Gui.Input.IsDown(GuiMouseButton.Left),
+                "input reads the host's mouse");
+            ctx.Check(ctx.Gui.IsKeyDown(GuiKey.Q) && !ctx.Gui.IsKeyDown(GuiKey.E), "keys by virtual-key code");
+            var menu = ctx.Gui.Add(() => ctx.Gui.Window("Demo", () =>
+            {
+                draws++;
+                if (ctx.Gui.Button("Go")) clicks++;
+                ctx.Gui.Checkbox("Flag", ref flag);
+                ctx.Gui.SliderFloat("Speed", ref speed, 0, 10);
+                ctx.Gui.TreeNode("More", () => ctx.Gui.Id("row", () => ctx.Gui.Text("inside")));
+            }));
+            await ctx.Until(() => clicks == 1);
+            menu.Dispose();
+            int drawsAtDispose = draws;
+            await ctx.Frames(3);
+            ctx.Check(draws == drawsAtDispose, "a disposed callback is not called again");
+        });
+        for (int frame = 0; frame < 100 && !runner.IsFinished; frame++) {
+            host.Frame();
+            runner.Tick(1.0 / 60);
+            if (frame == 3) {
+                gui.Clicked.Add("Go");
+                gui.Checks["Flag"] = true;
+                gui.Sliders["Speed"] = 4;
+            }
+            runner.DrawGui();
+        }
+        ExpectPassed(runner);
+        Expect(clicks == 1 && flag && speed == 4, $"widget values reach the script (clicks {clicks}, flag {flag}, speed {speed})");
+        Expect(gui.Depth == 0 && gui.MaxDepth == 3, $"window, tree and id scopes balanced (depth {gui.Depth}, max {gui.MaxDepth})");
+        Expect(gui.Calls.Contains("text inside"), "nested contents were drawn");
+        int windows = gui.Calls.Count(c => c == "window Demo");
+        runner.DrawGui();
+        Expect(gui.Calls.Count(c => c == "window Demo") == windows, "nothing is drawn after the scenario ends");
+    }
+
+    private static void GuiCallbackThrows()
+    {
+        var host = AttachFake();
+        var gui = host.FakeGui = new FakeGui();
+        var runner = Runner(async ctx =>
+        {
+            ctx.Gui.Add(() => ctx.Gui.Window("Broken", () => ctx.Gui.TreeNode("Deeper", () => throw new InvalidOperationException("menu bug"))));
+            await ctx.Frames(1000);
+        });
+        for (int frame = 0; frame < 10 && !runner.IsFinished; frame++) {
+            runner.Tick(1.0 / 60);
+            runner.DrawGui();
+        }
+        Expect(runner.IsFinished && runner.State == ScenarioState.Failed, $"the scenario failed ({runner.State})");
+        Expect(runner.Result.Error?.Message.Contains("menu bug") == true, $"with the callback's exception: {runner.Result.Error?.Message}");
+        Expect(gui.Depth == 0, $"the window and tree were closed despite the exception (depth {gui.Depth})");
+        Expect(gui.Calls.Count(c => c == "window Broken") == 1, "a failed callback is not called again");
     }
 
     // --- Examples --------------------------------------------------------------------------------------------------

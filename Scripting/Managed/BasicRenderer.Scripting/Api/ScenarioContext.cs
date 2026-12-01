@@ -32,6 +32,7 @@ public sealed class ScenarioContext
         Settings = new SettingsApi();
         Commands = new CommandsApi(this);
         Capture = new CaptureApi(this);
+        Gui = new GuiApi();
     }
 
     public string ScenarioName { get; }
@@ -61,6 +62,9 @@ public sealed class ScenarioContext
     public CommandsApi Commands { get; }
 
     public CaptureApi Capture { get; }
+
+    /// <summary>Menus: the scenario's own ImGui windows, drawn every UI frame while it runs (see <see cref="GuiApi"/>).</summary>
+    public GuiApi Gui { get; }
 
     internal Animator Animator { get; }
 
@@ -179,6 +183,7 @@ public sealed class ScenarioContext
     internal void Finish()
     {
         Animator.CancelAll(Cancellation);
+        Gui.Clear();
         Settings.Restore();
         try {
             _camera?.ReleaseControl();

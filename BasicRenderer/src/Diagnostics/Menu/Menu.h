@@ -88,7 +88,11 @@ public:
     // pass timings are the runtime's, shared by every graph, and the memory snapshot is the ECS world's.
     void SetEpochGraphs(std::vector<std::pair<uint32_t, org::RenderGraph*>> graphs) { m_epochGraphs = std::move(graphs); }
     // Drawn every frame between ImGui's NewFrame and Render, for tools that link the renderer.
-    void SetExternalPanel(std::function<void()> panel) { m_externalPanel = std::move(panel); }
+    void SetExternalPanel(std::function<void()> panel, bool ownsMenuToggle = true)
+    {
+        m_externalPanel = std::move(panel);
+        m_externalPanelOwnsMenuToggle = ownsMenuToggle;
+    }
     void SetMenuEnabled(bool enabled) { m_menuEnabled = enabled; }
     void Cleanup();
 
@@ -312,6 +316,7 @@ private:
 	bool m_meshShadersSupported = false;
     bool m_menuEnabled = true;
     std::function<void()> m_externalPanel;
+    bool m_externalPanelOwnsMenuToggle = true;
     
     std::filesystem::path environmentsDir;
 

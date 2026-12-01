@@ -4,8 +4,10 @@
 
 #include "BasicRendererScripting/ScriptAbi.h"
 #include "BasicRendererScripting/ScriptBackend.h"
+#include "BasicRendererScripting/ScriptGuiAbi.h"
 #include "BasicRendererScripting/ScriptHost.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +15,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -197,6 +200,114 @@ namespace {
         }
     };
 
+    // The "gui" extension for fixtures/GuiRoundTrip.cs: records what is drawn and answers predictably.
+    struct FakeGui {
+        std::vector<std::string> calls;
+        int depth = 0;
+        float placement[4] = {};
+        uint32_t circleColor = 0;
+
+        static FakeGui& Of(void* context) { return *static_cast<FakeGui*>(context); }
+        static int32_t BR_SCRIPT_CALL BeginWindow(void* c, const char* title, int32_t flags, const float* place)
+        {
+            auto& g = Of(c);
+            g.calls.push_back(std::string("window ") + title + " " + std::to_string(flags));
+            if (place) std::memcpy(g.placement, place, sizeof(g.placement));
+            ++g.depth;
+            return 1;
+        }
+        static void BR_SCRIPT_CALL EndWindow(void* c) { --Of(c).depth; }
+        static void BR_SCRIPT_CALL Text(void* c, const char* text) { Of(c).calls.push_back(std::string("text ") + text); }
+        static void BR_SCRIPT_CALL TextColored(void* c, uint32_t, const char* text) { Text(c, text); }
+        static int32_t BR_SCRIPT_CALL Button(void*, const char* label) { return std::string(label) == "Press" ? 1 : 0; }
+        static int32_t BR_SCRIPT_CALL Checkbox(void*, const char*, int32_t* value) { *value = 1; return 1; }
+        static int32_t BR_SCRIPT_CALL SliderFloat(void* c, const char*, float* value, float, float, const char* format, int32_t)
+        {
+            Of(c).calls.push_back(std::string("format ") + format);
+            *value = 0.75f;
+            return 1;
+        }
+        static int32_t BR_SCRIPT_CALL SliderInt(void*, const char*, int32_t*, int32_t, int32_t) { return 0; }
+        static int32_t BR_SCRIPT_CALL DragFloat3(void*, const char*, float* xyz, float)
+        {
+            if (xyz[0] == 1.0f) for (int i = 0; i < 3; ++i) xyz[i] += 1.0f;
+            return 1;
+        }
+        static int32_t BR_SCRIPT_CALL InputText(void*, const char*, char* buffer, int32_t capacity)
+        {
+            if (std::string(buffer) == "abc" && capacity > 4) std::strcat(buffer, "!");
+            return 1;
+        }
+        static int32_t BR_SCRIPT_CALL Combo(void*, const char*, int32_t* current, const char* items)
+        {
+            // "a\0b\0c\0\0"
+            if (std::memcmp(items, "a\0b\0c\0\0", 7) == 0) *current = 2;
+            return 1;
+        }
+        static int32_t BR_SCRIPT_CALL CollapsingHeader(void*, const char*, int32_t open) { return open; }
+        static int32_t BR_SCRIPT_CALL TreeNode(void* c, const char*) { ++Of(c).depth; return 1; }
+        static void BR_SCRIPT_CALL TreePop(void* c) { --Of(c).depth; }
+        static int32_t BR_SCRIPT_CALL Selectable(void*, const char*, int32_t) { return 0; }
+        static void BR_SCRIPT_CALL Nothing(void*) {}
+        static void BR_SCRIPT_CALL PushId(void* c, const char*) { ++Of(c).depth; }
+        static void BR_SCRIPT_CALL PopId(void* c) { --Of(c).depth; }
+        static void BR_SCRIPT_CALL BeginDisabled(void* c, int32_t) { ++Of(c).depth; }
+        static void BR_SCRIPT_CALL EndDisabled(void* c) { --Of(c).depth; }
+        static void BR_SCRIPT_CALL PlotLines(void*, const char*, const float*, int32_t, float, float, float) {}
+        static void BR_SCRIPT_CALL DrawLine(void*, float, float, float, float, uint32_t, float) {}
+        static void BR_SCRIPT_CALL DrawCircle(void* c, float, float, float, uint32_t color, float) { Of(c).circleColor = color; }
+        static void BR_SCRIPT_CALL DrawText(void*, float, float, uint32_t, const char*) {}
+        static void BR_SCRIPT_CALL GetIo(void*, BRScriptGuiIo* out)
+        {
+            *out = {};
+            out->displayWidth = 800;
+            out->displayHeight = 600;
+            out->mouseX = 10.5f;
+            out->mouseWheel = -1;
+            out->mouseDown = 2;
+            out->mouseClicked = 4;
+            out->modifiers = BR_GUI_MOD_SHIFT;
+            out->wantCaptureMouse = 1;
+        }
+        static int32_t BR_SCRIPT_CALL KeyState(void*, int32_t key) { return key == 'Q' ? (BR_GUI_KEY_DOWN | BR_GUI_KEY_PRESSED) : 0; }
+
+        BRScriptGuiV1 Table()
+        {
+            BRScriptGuiV1 t{};
+            t.structSize = sizeof(t);
+            t.version = BR_SCRIPT_GUI_VERSION;
+            t.context = this;
+            t.begin_window = &BeginWindow;
+            t.end_window = &EndWindow;
+            t.text = &Text;
+            t.text_colored = &TextColored;
+            t.button = &Button;
+            t.checkbox = &Checkbox;
+            t.slider_float = &SliderFloat;
+            t.slider_int = &SliderInt;
+            t.drag_float3 = &DragFloat3;
+            t.input_text = &InputText;
+            t.combo = &Combo;
+            t.collapsing_header = &CollapsingHeader;
+            t.tree_node = &TreeNode;
+            t.tree_pop = &TreePop;
+            t.selectable = &Selectable;
+            t.same_line = &Nothing;
+            t.separator = &Nothing;
+            t.push_id = &PushId;
+            t.pop_id = &PopId;
+            t.begin_disabled = &BeginDisabled;
+            t.end_disabled = &EndDisabled;
+            t.plot_lines = &PlotLines;
+            t.draw_line = &DrawLine;
+            t.draw_circle = &DrawCircle;
+            t.draw_text = &DrawText;
+            t.get_io = &GetIo;
+            t.key_state = &KeyState;
+            return t;
+        }
+    };
+
     br::scripting::ScenarioState RunToEnd(br::scripting::ScriptHost& host, const std::filesystem::path& source, std::string_view scenario = {})
     {
         std::string error;
@@ -248,6 +359,12 @@ int main(int argc, char** argv)
         return "probe failure";
     };
 
+    FakeGui fakeGui;
+    const BRScriptGuiV1 guiTable = fakeGui.Table();
+    options.extensions = [&](std::string_view name, uint32_t version) -> const void* {
+        return name == BR_SCRIPT_GUI_EXTENSION && version <= BR_SCRIPT_GUI_VERSION ? &guiTable : nullptr;
+    };
+
     std::string error;
     auto host = br::scripting::ScriptHost::Create(std::move(options), error);
     if (!host) {
@@ -271,6 +388,33 @@ int main(int argc, char** argv)
     Expect(roundTrip == ScenarioState::Passed, std::string("ApiRoundTrip.cs: ") + br::scripting::ToString(roundTrip) + "\n" + host->ResultJson());
     Expect(fake.environment == "sky", "scene_set_environment reached the backend");
     Expect(fake.inputEnabled, "camera input is restored when the scenario finishes");
+
+    // Menus: the runtime finds the "gui" extension and draws through it once per DrawGui while the scenario runs.
+    {
+        if (host->RunScenario(fixtures / "GuiRoundTrip.cs", {}, error)) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            uint64_t frame = 0;
+            while (!br::scripting::IsTerminal(host->State()) && std::chrono::steady_clock::now() < deadline) {
+                host->Tick(frame++, 1.0 / 60.0);
+                host->DrawGui();
+                if (host->State() == ScenarioState::Compiling) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            Expect(host->State() == ScenarioState::Passed, std::string("GuiRoundTrip.cs: ") + br::scripting::ToString(host->State()) + "\n" + host->ResultJson());
+            const bool sawWindow = std::find(fakeGui.calls.begin(), fakeGui.calls.end(), "window Round trip " + std::to_string(BR_GUI_WINDOW_AUTO_RESIZE)) != fakeGui.calls.end();
+            Expect(sawWindow, "begin_window got the title and flags");
+            Expect(fakeGui.placement[0] == 10 && fakeGui.placement[1] == 20 && fakeGui.placement[2] == 300 && fakeGui.placement[3] == 400,
+                "begin_window got the first-use placement");
+            Expect(std::find(fakeGui.calls.begin(), fakeGui.calls.end(), "text h\xC3\xA9llo") != fakeGui.calls.end(), "text arrives as UTF-8");
+            Expect(std::find(fakeGui.calls.begin(), fakeGui.calls.end(), "format %.2f") != fakeGui.calls.end(), "the slider format arrives");
+            Expect(fakeGui.circleColor == 0xFF4040FFu, "colours are packed 0xAABBGGRR");
+            Expect(fakeGui.depth == 0, "every scope the scenario opened was closed");
+            const auto drawn = fakeGui.calls.size();
+            host->DrawGui();
+            Expect(fakeGui.calls.size() == drawn, "nothing is drawn once the scenario has ended");
+        } else {
+            Expect(false, "RunScenario(GuiRoundTrip.cs): " + error);
+        }
+    }
 
     const auto compileError = RunToEnd(*host, fixtures / "CompileError.cs");
     Expect(compileError == ScenarioState::CompileError, std::string("CompileError.cs: ") + br::scripting::ToString(compileError));

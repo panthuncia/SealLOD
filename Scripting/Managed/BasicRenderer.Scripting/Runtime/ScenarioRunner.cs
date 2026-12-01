@@ -21,6 +21,7 @@ internal sealed class ScenarioRunner
     private readonly FrameScheduler _scheduler;
     private readonly Stopwatch _wall = new();
     private Task? _run;
+    private Exception? _guiFailure;
 
     public ScenarioRunner(Scenario scenario, string name, string source, double timeoutSeconds)
     {
@@ -47,6 +48,10 @@ internal sealed class ScenarioRunner
     public void Tick(double deltaSeconds)
     {
         if (IsFinished) return;
+        if (_guiFailure != null) {
+            Terminate(ErrorResult.FromException(_guiFailure, _scenarioAssembly));
+            return;
+        }
         RunOnScheduler(() =>
         {
             if (_run == null) {
@@ -71,6 +76,21 @@ internal sealed class ScenarioRunner
         }
     }
 
+    /// <summary>
+    /// Runs the scenario's menu callbacks (ctx.Gui) once, on its scheduler like any other scenario code. A callback that
+    /// throws fails the scenario at the next tick, as an exception in Run would; until then no callback runs again.
+    /// </summary>
+    public void DrawGui()
+    {
+        if (IsFinished || _run == null || _guiFailure != null) return;
+        try {
+            RunOnScheduler(Context.Gui.Draw);
+        } catch (Exception e) {
+            _guiFailure = e;
+            Native.Log(NativeLogLevel.Error, $"[{Context.ScenarioName}] a menu callback threw: {e.Message}");
+        }
+    }
+
     /// <summary>Cancels the scenario: pending awaits throw OperationCanceledException and it ends Failed.</summary>
     public void Stop(string reason)
     {
@@ -87,7 +107,9 @@ internal sealed class ScenarioRunner
         }
     }
 
-    private void Terminate(string reason)
+    private void Terminate(string reason) => Terminate(ErrorResult.FromMessage(reason));
+
+    private void Terminate(ErrorResult error)
     {
         _cancellation.Cancel();
         // Let the scenario's finally blocks and cancellation handlers run, on its own context.
@@ -100,7 +122,7 @@ internal sealed class ScenarioRunner
         } catch (Exception e) {
             Native.Log(NativeLogLevel.Warn, $"[{Context.ScenarioName}] error while cancelling: {e.Message}");
         }
-        Complete(ScenarioState.Failed, ErrorResult.FromMessage(reason));
+        Complete(ScenarioState.Failed, error);
     }
 
     private void Finish(Task run)

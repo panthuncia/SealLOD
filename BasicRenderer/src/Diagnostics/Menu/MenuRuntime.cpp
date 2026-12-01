@@ -1061,8 +1061,8 @@ void Menu::Render(const RenderContext& context, rhi::CommandList commandList) {
     }
 
     if (!m_menuEnabled) {
-        // A host with its own panel has its own way back to the menu.
-        if (!m_externalPanel) {
+        // A host with its own panel has its own way back to the menu, unless it says otherwise.
+        if (!m_externalPanel || !m_externalPanelOwnsMenuToggle) {
             ImGui::SetNextWindowBgAlpha(0.8f);
             ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_FirstUseEver);
             ImGui::Begin("Menu", nullptr,

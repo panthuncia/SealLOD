@@ -7,9 +7,9 @@
 
 namespace br::diagnostics {
 
-	void SetExternalUiPanel(std::function<void()> panel)
+	void SetExternalUiPanel(std::function<void()> panel, bool ownsMenuToggle)
 	{
-		Menu::GetInstance().SetExternalPanel(std::move(panel));
+		Menu::GetInstance().SetExternalPanel(std::move(panel), ownsMenuToggle);
 	}
 
 	void SetRendererMenuEnabled(bool enabled)

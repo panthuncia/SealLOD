@@ -88,6 +88,12 @@ internal sealed class ScriptSession
         }
     }
 
+    /// <summary>The running scenario's menus, between the host's ImGui NewFrame and Render.</summary>
+    public void DrawGui()
+    {
+        if (State == ScenarioState.Running) _runner?.DrawGui();
+    }
+
     public void Stop(string reason)
     {
         try {

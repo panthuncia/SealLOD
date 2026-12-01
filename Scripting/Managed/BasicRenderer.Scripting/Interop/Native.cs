@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -41,6 +42,44 @@ internal interface IHostApi
     void SetSetting(string name, int type, object value);
 
     string InvokeCommand(string requestJson);
+
+    /// <summary>The host's "gui" extension (menus), or null when it has none.</summary>
+    IGuiHost? Gui { get; }
+}
+
+/// <summary>
+/// The "gui" extension (ScriptGuiAbi.h) as the API calls it. Widget methods are valid only while the host draws menus
+/// (GuiApi enforces that); <see cref="GetInput"/> and <see cref="KeyState"/> at any time.
+/// </summary>
+internal interface IGuiHost
+{
+    bool BeginWindow(string title, int flags, (float X, float Y, float Width, float Height)? placement);
+    void EndWindow();
+    void Text(string text);
+    void TextColored(uint color, string text);
+    bool Button(string label);
+    bool Checkbox(string label, ref bool value);
+    bool SliderFloat(string label, ref float value, float minimum, float maximum, string format, bool logarithmic);
+    bool SliderInt(string label, ref int value, int minimum, int maximum);
+    bool DragFloat3(string label, ref Vec3 value, float speed);
+    bool InputText(string label, ref string value, int capacity);
+    bool Combo(string label, ref int current, IReadOnlyList<string> items);
+    bool CollapsingHeader(string label, bool defaultOpen);
+    bool TreeNode(string label);
+    void TreePop();
+    bool Selectable(string label, bool selected);
+    void SameLine();
+    void Separator();
+    void PushId(string id);
+    void PopId();
+    void BeginDisabled(bool disabled);
+    void EndDisabled();
+    void PlotLines(string label, ReadOnlySpan<float> values, float minimum, float maximum, float height);
+    void DrawLine(float x0, float y0, float x1, float y1, uint color, float thickness);
+    void DrawCircle(float x, float y, float radius, uint color, float thickness);
+    void DrawText(float x, float y, uint color, string text);
+    BRScriptGuiIo GetInput();
+    int KeyState(int virtualKey);
 }
 
 /// <summary>The host the runtime talks to: the native table once attached, nothing before (logging falls back to the console).</summary>
@@ -81,10 +120,22 @@ internal static class Native
 }
 
 /// <summary>The native API table behind <see cref="IHostApi"/>.</summary>
-internal sealed unsafe class NativeHost(BRScriptApiV1* api) : IHostApi
+internal sealed unsafe class NativeHost : IHostApi
 {
-    private readonly BRScriptApiV1* _api = api;
+    private readonly BRScriptApiV1* _api;
     private void* Context => _api->Context;
+
+    public NativeHost(BRScriptApiV1* api)
+    {
+        _api = api;
+        BRScriptGuiV1* gui;
+        fixed (byte* name = Native.Utf8(GuiAbi.ExtensionName)) {
+            gui = (BRScriptGuiV1*)_api->GetExtension(Context, name, GuiAbi.Version);
+        }
+        if (gui != null && gui->Version >= GuiAbi.Version && gui->StructSize >= (uint)sizeof(BRScriptGuiV1)) Gui = new NativeGui(gui);
+    }
+
+    public IGuiHost? Gui { get; }
 
     private string LastError()
     {
@@ -267,3 +318,171 @@ internal sealed unsafe class NativeHost(BRScriptApiV1* api) : IHostApi
     }
 }
 
+
+/// <summary>The host's "gui" table behind <see cref="IGuiHost"/>.</summary>
+internal sealed unsafe class NativeGui(BRScriptGuiV1* gui) : IGuiHost
+{
+    private readonly BRScriptGuiV1* _gui = gui;
+    private void* Context => _gui->Context;
+
+    public bool BeginWindow(string title, int flags, (float X, float Y, float Width, float Height)? placement)
+    {
+        float* box = stackalloc float[4];
+        if (placement is { } p) {
+            box[0] = p.X;
+            box[1] = p.Y;
+            box[2] = p.Width;
+            box[3] = p.Height;
+        }
+        fixed (byte* t = Native.Utf8(title)) {
+            return _gui->BeginWindow(Context, t, flags, placement.HasValue ? box : null) != 0;
+        }
+    }
+
+    public void EndWindow() => _gui->EndWindow(Context);
+
+    public void Text(string text)
+    {
+        fixed (byte* t = Native.Utf8(text)) _gui->Text(Context, t);
+    }
+
+    public void TextColored(uint color, string text)
+    {
+        fixed (byte* t = Native.Utf8(text)) _gui->TextColored(Context, color, t);
+    }
+
+    public bool Button(string label)
+    {
+        fixed (byte* l = Native.Utf8(label)) return _gui->Button(Context, l) != 0;
+    }
+
+    public bool Checkbox(string label, ref bool value)
+    {
+        int v = value ? 1 : 0;
+        bool changed;
+        fixed (byte* l = Native.Utf8(label)) changed = _gui->Checkbox(Context, l, &v) != 0;
+        value = v != 0;
+        return changed;
+    }
+
+    public bool SliderFloat(string label, ref float value, float minimum, float maximum, string format, bool logarithmic)
+    {
+        float v = value;
+        bool changed;
+        fixed (byte* l = Native.Utf8(label))
+        fixed (byte* f = Native.Utf8(format)) {
+            changed = _gui->SliderFloat(Context, l, &v, minimum, maximum, f, logarithmic ? 1 : 0) != 0;
+        }
+        value = v;
+        return changed;
+    }
+
+    public bool SliderInt(string label, ref int value, int minimum, int maximum)
+    {
+        int v = value;
+        bool changed;
+        fixed (byte* l = Native.Utf8(label)) changed = _gui->SliderInt(Context, l, &v, minimum, maximum) != 0;
+        value = v;
+        return changed;
+    }
+
+    public bool DragFloat3(string label, ref Vec3 value, float speed)
+    {
+        float* xyz = stackalloc float[3];
+        xyz[0] = value.X;
+        xyz[1] = value.Y;
+        xyz[2] = value.Z;
+        bool changed;
+        fixed (byte* l = Native.Utf8(label)) changed = _gui->DragFloat3(Context, l, xyz, speed) != 0;
+        value = new Vec3(xyz[0], xyz[1], xyz[2]);
+        return changed;
+    }
+
+    public bool InputText(string label, ref string value, int capacity)
+    {
+        var buffer = new byte[Math.Max(capacity, Encoding.UTF8.GetByteCount(value) + 1)];
+        Encoding.UTF8.GetBytes(value, 0, value.Length, buffer, 0);
+        bool changed;
+        fixed (byte* l = Native.Utf8(label))
+        fixed (byte* b = buffer) {
+            changed = _gui->InputText(Context, l, b, buffer.Length) != 0;
+            if (changed) value = Native.FromUtf8(b) ?? "";
+        }
+        return changed;
+    }
+
+    public bool Combo(string label, ref int current, IReadOnlyList<string> items)
+    {
+        var list = new StringBuilder();
+        foreach (var item in items) list.Append(item).Append('\0');
+        list.Append('\0');
+        int c = current;
+        bool changed;
+        fixed (byte* l = Native.Utf8(label))
+        fixed (byte* i = Native.Utf8(list.ToString())) {
+            changed = _gui->Combo(Context, l, &c, i) != 0;
+        }
+        current = c;
+        return changed;
+    }
+
+    public bool CollapsingHeader(string label, bool defaultOpen)
+    {
+        fixed (byte* l = Native.Utf8(label)) return _gui->CollapsingHeader(Context, l, defaultOpen ? 1 : 0) != 0;
+    }
+
+    public bool TreeNode(string label)
+    {
+        fixed (byte* l = Native.Utf8(label)) return _gui->TreeNode(Context, l) != 0;
+    }
+
+    public void TreePop() => _gui->TreePop(Context);
+
+    public bool Selectable(string label, bool selected)
+    {
+        fixed (byte* l = Native.Utf8(label)) return _gui->Selectable(Context, l, selected ? 1 : 0) != 0;
+    }
+
+    public void SameLine() => _gui->SameLine(Context);
+
+    public void Separator() => _gui->Separator(Context);
+
+    public void PushId(string id)
+    {
+        fixed (byte* i = Native.Utf8(id)) _gui->PushId(Context, i);
+    }
+
+    public void PopId() => _gui->PopId(Context);
+
+    public void BeginDisabled(bool disabled) => _gui->BeginDisabled(Context, disabled ? 1 : 0);
+
+    public void EndDisabled() => _gui->EndDisabled(Context);
+
+    public void PlotLines(string label, ReadOnlySpan<float> values, float minimum, float maximum, float height)
+    {
+        fixed (byte* l = Native.Utf8(label))
+        fixed (float* v = values) {
+            _gui->PlotLines(Context, l, v, values.Length, minimum, maximum, height);
+        }
+    }
+
+    public void DrawLine(float x0, float y0, float x1, float y1, uint color, float thickness) =>
+        _gui->DrawLine(Context, x0, y0, x1, y1, color, thickness);
+
+    public void DrawCircle(float x, float y, float radius, uint color, float thickness) =>
+        _gui->DrawCircle(Context, x, y, radius, color, thickness);
+
+    public void DrawText(float x, float y, uint color, string text)
+    {
+        fixed (byte* t = Native.Utf8(text)) _gui->DrawText(Context, x, y, color, t);
+    }
+
+    public BRScriptGuiIo GetInput()
+    {
+        BRScriptGuiIo io;
+        _gui->GetIo(Context, &io);
+        return io;
+    }
+
+    public int KeyState(int virtualKey) => _gui->KeyState(Context, virtualKey);
+}

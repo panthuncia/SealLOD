@@ -34,6 +34,7 @@ set(BR_SCRIPTING_MANAGED_SOURCES
     "${BR_SCRIPTING_MANAGED_DIR}/Animation/Ease.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/CommandsApi.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/Entity.cs"
+    "${BR_SCRIPTING_MANAGED_DIR}/Api/GuiApi.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/Math.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/Scenario.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/ScenarioContext.cs"
@@ -61,6 +62,7 @@ set(BR_SCRIPTING_SCENARIO_FILES
     "${CMAKE_CURRENT_LIST_DIR}/Scenarios/SpinningCubes.cs"
     "${CMAKE_CURRENT_LIST_DIR}/Scenarios/ZorahLights.cs"
     "${CMAKE_CURRENT_LIST_DIR}/Scenarios/hair/hair_crowd.cs"
+    "${CMAKE_CURRENT_LIST_DIR}/Scenarios/hair/hair_demo.cs"
     "${CMAKE_CURRENT_LIST_DIR}/Scenarios/hair/hair_lod_sweep.cs"
     "${CMAKE_CURRENT_LIST_DIR}/Scenarios/hair/hair_sim.cs"
     "${CMAKE_CURRENT_LIST_DIR}/Scenarios/hair/hair_sim_lod.cs"
@@ -93,6 +95,7 @@ add_custom_target(BasicRendererScriptingManaged ALL DEPENDS "${BR_SCRIPTING_MANA
 add_library(BasicRendererScripting STATIC
     "include/BasicRendererScripting/ScriptAbi.h"
     "include/BasicRendererScripting/ScriptBackend.h"
+    "include/BasicRendererScripting/ScriptGuiAbi.h"
     "include/BasicRendererScripting/ScriptHost.h"
     "src/DotNetRuntime.h"
     "src/DotNetRuntime.cpp"
@@ -113,15 +116,23 @@ if(MSVC)
     target_compile_options(BasicRendererScripting PRIVATE /EHsc)
 endif()
 
-# The scene backend over BasicRenderer (RendererScriptBackend.h). Separate from the host core, which needs no renderer.
+# The scene backend over BasicRenderer (RendererScriptBackend.h) and the "gui" extension over ImGui (ImGuiScriptGui.h).
+# Separate from the host core, which needs neither renderer nor ImGui.
 add_library(BasicRendererScriptingRenderer STATIC
+    "include/BasicRendererScripting/ImGuiScriptGui.h"
     "include/BasicRendererScripting/RendererScriptBackend.h"
     "src/HandleTable.h"
+    "src/Renderer/ImGuiScriptGui.cpp"
     "src/Renderer/RendererScriptBackend.cpp"
 )
 add_library(BasicRenderer::ScriptingRenderer ALIAS BasicRendererScriptingRenderer)
+# The renderer's own ImGui (one context per process: the renderer creates it, this library draws into it).
+find_package(imgui CONFIG REQUIRED)
+if(TARGET imgui::imgui)
+    set_property(TARGET imgui::imgui PROPERTY INTERFACE_LINK_LIBRARIES "")
+endif()
 # BasicRenderer is defined after this directory; target names resolve at generation.
-target_link_libraries(BasicRendererScriptingRenderer PUBLIC BasicRendererScripting PRIVATE BasicRenderer)
+target_link_libraries(BasicRendererScriptingRenderer PUBLIC BasicRendererScripting PRIVATE BasicRenderer imgui::imgui)
 target_compile_definitions(BasicRendererScriptingRenderer PRIVATE UNICODE _UNICODE)
 if(MSVC)
     target_compile_options(BasicRendererScriptingRenderer PRIVATE /EHsc)

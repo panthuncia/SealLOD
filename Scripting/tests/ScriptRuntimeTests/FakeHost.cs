@@ -193,4 +193,74 @@ internal sealed class FakeHost : IHostApi
         }
         return reply.ToJsonString();
     }
+
+    /// <summary>Null unless a test attaches one.</summary>
+    public FakeGui? FakeGui;
+
+    public IGuiHost? Gui => FakeGui;
+}
+
+/// <summary>
+/// A "gui" extension that records every call as a line ("button Shake") and answers from scripted state: the labels in
+/// <see cref="Clicked"/> report a click, <see cref="Checks"/> and <see cref="Sliders"/> overwrite values, and
+/// <see cref="Input"/> is the mouse. <see cref="Depth"/> tracks the open window, tree and id scopes.
+/// </summary>
+internal sealed class FakeGui : IGuiHost
+{
+    public readonly List<string> Calls = new();
+    public readonly HashSet<string> Clicked = new();
+    public readonly Dictionary<string, bool> Checks = new();
+    public readonly Dictionary<string, float> Sliders = new();
+    public bool WindowsOpen = true;
+    public BRScriptGuiIo Input;
+    public readonly HashSet<int> KeysDown = new();
+    public int Depth;
+    public int MaxDepth;
+
+    private void Open() => MaxDepth = Math.Max(MaxDepth, ++Depth);
+
+    public bool BeginWindow(string title, int flags, (float X, float Y, float Width, float Height)? placement)
+    {
+        Calls.Add($"window {title}");
+        Open();
+        return WindowsOpen;
+    }
+    public void EndWindow() { Calls.Add("end window"); Depth--; }
+    public void Text(string text) => Calls.Add($"text {text}");
+    public void TextColored(uint color, string text) => Calls.Add($"text {text}");
+    public bool Button(string label) { Calls.Add($"button {label}"); return Clicked.Remove(label); }
+    public bool Checkbox(string label, ref bool value)
+    {
+        Calls.Add($"checkbox {label}");
+        if (!Checks.Remove(label, out var next)) return false;
+        value = next;
+        return true;
+    }
+    public bool SliderFloat(string label, ref float value, float minimum, float maximum, string format, bool logarithmic)
+    {
+        Calls.Add($"slider {label}");
+        if (!Sliders.Remove(label, out var next)) return false;
+        value = Math.Clamp(next, minimum, maximum);
+        return true;
+    }
+    public bool SliderInt(string label, ref int value, int minimum, int maximum) { Calls.Add($"slider {label}"); return false; }
+    public bool DragFloat3(string label, ref Vec3 value, float speed) { Calls.Add($"drag {label}"); return false; }
+    public bool InputText(string label, ref string value, int capacity) { Calls.Add($"input {label}"); return false; }
+    public bool Combo(string label, ref int current, IReadOnlyList<string> items) { Calls.Add($"combo {label} {string.Join('|', items)}"); return false; }
+    public bool CollapsingHeader(string label, bool defaultOpen) { Calls.Add($"header {label}"); return defaultOpen; }
+    public bool TreeNode(string label) { Calls.Add($"tree {label}"); Open(); return true; }
+    public void TreePop() { Calls.Add("end tree"); Depth--; }
+    public bool Selectable(string label, bool selected) { Calls.Add($"selectable {label}"); return Clicked.Remove(label); }
+    public void SameLine() { }
+    public void Separator() { }
+    public void PushId(string id) { Calls.Add($"id {id}"); Open(); }
+    public void PopId() { Calls.Add("end id"); Depth--; }
+    public void BeginDisabled(bool disabled) => Open();
+    public void EndDisabled() => Depth--;
+    public void PlotLines(string label, ReadOnlySpan<float> values, float minimum, float maximum, float height) => Calls.Add($"plot {label} {values.Length}");
+    public void DrawLine(float x0, float y0, float x1, float y1, uint color, float thickness) => Calls.Add("line");
+    public void DrawCircle(float x, float y, float radius, uint color, float thickness) => Calls.Add("circle");
+    public void DrawText(float x, float y, uint color, string text) => Calls.Add($"overlay {text}");
+    public BRScriptGuiIo GetInput() => Input;
+    public int KeyState(int virtualKey) => KeysDown.Contains(virtualKey) ? 1 : 0;
 }
