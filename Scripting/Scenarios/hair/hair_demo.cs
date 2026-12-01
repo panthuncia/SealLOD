@@ -17,6 +17,10 @@
 //   arrows, PgUp/PgDn   move the selection across / along the view and up / down; Q / E yaw it
 //   1-9                 motion profile 1-9 on the selection (0 stops)
 //
+// A sphere head can wear a helmet (assets/helmet.glb, a shell over the 9 cm head): "Helmet on" makes it a mesh collider and covers the
+// hair with it (hair.cover: the hair under it pinned and pressed into it over 0.4 s, hidden under it), "Helmet off" releases the cover
+// as the helmet is lifted away (docs/hair.md, "Covering hair (helmets, hats)").
+//
 // Removing a groom rebuilds the others (the hair runtime can only drop every groom at once: hair.clear).
 
 [Scenario("hair-demo", TimeoutSeconds = 0, Description = "Interactive hair demo: place grooms, run motions, drag heads and colliders, change settings.")]
@@ -27,6 +31,8 @@ public sealed class HairDemo : Scenario
     const float HeadScale = 0.18f;          // sphere.glb (radius 0.5) as a 9 cm head; the bust has the same units
     const string BustSource = "assets/bust";
     const string CubeSource = "assets/cube";
+    const string HelmetSource = "assets/helmet";
+    const double HelmetInner = 0.105, HelmetOuter = 0.117, HelmetPolarDegrees = 100.0, HelmetAway = 0.3; // helmet.glb (metres)
     static readonly double[] CombDirection = { 0.0, -0.4, 1.0 };
 
     // hair_stress.cs's grooms. A file groom is a Yuksel .hair fitted to the head (unit scale, offset, head collider radius
@@ -127,6 +133,11 @@ public sealed class HairDemo : Scenario
         public uint? Instance;
         public string LastColliders = "";
         public string LastMesh = "";
+        // Step S11e: its helmet (sphere heads only): the entity, whether it is on (or going on), how far above its seat it is, the
+        // tight one (scale 0.93: 7.7 mm over the scalp instead of 15).
+        public Model? Helmet;
+        public bool HelmetOn, HelmetTight;
+        public double HelmetLift = HelmetAway;
         // A running motion profile: which, since when, and the pose it is relative to.
         public Profile? Motion;
         public double MotionTime;
@@ -211,6 +222,7 @@ public sealed class HairDemo : Scenario
         // The bust's and the cube's meshes keep collision proxies (scalp fitting, the mesh collider); asked before they load.
         commands.Invoke("hair.mesh_proxy", new { source = BustSource, triangles = 4096u });
         commands.Invoke("hair.mesh_proxy", new { source = CubeSource, triangles = 4096u });
+        commands.Invoke("hair.mesh_proxy", new { source = HelmetSource, triangles = 4096u });
         ctx.Scene.DirectionalLight(direction: (-0.6, -0.7, -0.4), intensity: 4f);
         ctx.Scene.Instantiate("../assets/plane.glb", position: (0, 0, 0), name: "demo-floor");
         commands.Invoke("hair.clear");
@@ -251,6 +263,7 @@ public sealed class HairDemo : Scenario
                 StepMotions(dt);
                 StepKeys(dt);
                 StepWind(dt);
+                StepHelmets(dt);
                 UpdateColliders();
                 if (ctx.Frame % 10 == 0) PollMetrics();
             }
@@ -439,6 +452,22 @@ public sealed class HairDemo : Scenario
         commands.Invoke("hair.sim", new { rod_shape_compliance = (double)_pullCompliance, guide_contacts = false, substeps = 4u });
         ReadControls();
 
+        // Step S11e: the helmet on head 1 (hair.cover), a shake under it, and off again.
+        await HelmetOn(head);
+        await Seconds(1.0);
+        var helmet = commands.Invoke("hair.cover", new { instance = head.Instance!.Value });
+        ctx.Check(helmet.GetProperty("phase").GetString() == "held", $"the helmet covers head 1 ({helmet})");
+        _selectedPlacement = head.Id;
+        RunProfile(Profiles[0]);
+        await Seconds(0.5);
+        await Capture("helmet_on_shake");
+        await Seconds(1.5);
+        HelmetOff(head);
+        await Seconds(1.5);
+        helmet = commands.Invoke("hair.cover", new { instance = head.Instance!.Value });
+        ctx.Check(head.Helmet == null && helmet.GetProperty("phase").GetString() == "none", $"the helmet is off ({helmet})");
+        await Capture("helmet_off");
+
         // Remove the middle groom: the others are rebuilt.
         await Remove(_placements[1]);
         ctx.Check(_placements.Count == 2 && _placements.All(p => p.Instance != null), "two grooms after removing one");
@@ -498,6 +527,12 @@ public sealed class HairDemo : Scenario
         uint asset = loaded.GetProperty("asset").GetUInt32();
         p.Instance = commands.Invoke("hair.attach", new { asset, entity = p.Name, color = new[] { 0.10, 0.06, 0.03 } }).GetProperty("instance").GetUInt32();
         p.LastColliders = p.LastMesh = "";
+        if (p.Helmet != null) {
+            // (Rebuilt with its helmet: it goes at once, so that "Helmet on" covers the new instance.)
+            p.Helmet.Destroy();
+            p.Helmet = null;
+            p.HelmetOn = false;
+        }
         _status = $"placed {groom.Name} on {(p.Bust ? "the bust" : "a sphere head")} (instance {p.Instance})";
         await Ctx.NextFrame();
     }
@@ -508,6 +543,8 @@ public sealed class HairDemo : Scenario
         _placements.Remove(p);
         if (_selectedPlacement == p.Id) _selectedPlacement = 0;
         p.Head?.Destroy();
+        p.Helmet?.Destroy();
+        p.Helmet = null;
         Ctx.Commands.Invoke("hair.clear");
         foreach (var other in _placements) other.Instance = null;
         foreach (var other in _placements.ToList()) await LoadHair(other);
@@ -695,11 +732,62 @@ public sealed class HairDemo : Scenario
                 commands.Invoke("hair.colliders", request);
                 p.LastColliders = key;
             }
-            string mesh = cube?.Name ?? "";
+            // Its mesh colliders: the cube, and its helmet while it has one (step S11e).
+            string mesh = cube == null && p.Helmet == null ? "" : (cube?.Name ?? "") + "|" + (p.Helmet?.Name ?? "");
             if (mesh != p.LastMesh) {
-                if (mesh != "") commands.Invoke("hair.mesh_collider", new { instance, entity = mesh, solve = true });
-                else if (p.LastMesh != "") commands.Invoke("hair.mesh_collider", new { instance, entity = "" });
+                if (p.LastMesh != "") commands.Invoke("hair.mesh_collider", new { instance, entity = "" });
+                if (cube != null) commands.Invoke("hair.mesh_collider", new { instance, entity = cube.Name, solve = true, add = true });
+                if (p.Helmet != null) commands.Invoke("hair.mesh_collider", new { instance, entity = p.Helmet.Name, voxel = 0.004, solve = true, add = true });
                 p.LastMesh = mesh;
+            }
+        }
+    }
+
+    // --- The helmet (step S11e) ---------------------------------------------------------------------------------------
+
+    // Puts a sphere head's helmet on: made above the head, a mesh collider and the cover asked at once (the cover's equip places it and
+    // pins the hair it lands on), lowered onto its seat while the cover presses the hair in.
+    async Task HelmetOn(Placement p)
+    {
+        if (p.Bust || p.Instance is not uint instance) {
+            _status = "the helmet fits the sphere head only";
+            return;
+        }
+        p.HelmetOn = true; // (first: StepHelmets takes away a helmet that is off and up)
+        if (p.Helmet == null) {
+            p.HelmetLift = HelmetAway;
+            p.Helmet = Ctx.Scene.Instantiate("../assets/helmet.glb", position: p.Position + new Vec3(0f, (float)HelmetAway, 0f), name: $"demo-helmet-{p.Id}");
+            await p.Helmet.WhenReady();
+        }
+        float scale = p.HelmetTight ? 0.93f : 1f;
+        p.Helmet.Scale = (scale, scale, scale);
+        UpdateColliders();
+        Ctx.Commands.Invoke("hair.cover", new { instance, entity = p.Helmet.Name, center = new[] { 0.0, 0.0, 0.0 }, radius = HelmetInner,
+            axis = new[] { 0.0, 1.0, 0.0 }, rim = HelmetInner * Math.Cos(HelmetPolarDegrees * Math.PI / 180.0), shell = HelmetOuter - HelmetInner,
+            margin = 0.002, blend_seconds = 0.4, release_seconds = 0.5, cull = true });
+        _status = $"helmet on {p.Id} ({(p.HelmetTight ? "tight" : "loose")})";
+    }
+
+    // Takes it off: the cover's release (the hair back to its groomed pose over 0.5 s) as it is lifted away; then it goes.
+    void HelmetOff(Placement p)
+    {
+        if (p.Helmet == null || p.Instance is not uint instance) return;
+        p.HelmetOn = false;
+        Ctx.Commands.TryInvoke("hair.cover", new { instance, release = true }, out _);
+        _status = $"helmet off {p.Id}";
+    }
+
+    // Each frame: helmets follow their heads, going down to their seat (0.3 s) or up and away (0.5 s), and go when away.
+    void StepHelmets(double dt)
+    {
+        foreach (var p in _placements) {
+            if (p.Helmet == null) continue;
+            p.HelmetLift = p.HelmetOn ? Math.Max(0.0, p.HelmetLift - dt * HelmetAway / 0.3) : Math.Min(HelmetAway, p.HelmetLift + dt * HelmetAway / 0.5);
+            p.Helmet.Rotation = p.Rotation;
+            p.Helmet.Position = p.Position + p.Rotation.Rotate(new Vec3(0f, (float)p.HelmetLift, 0f));
+            if (!p.HelmetOn && p.HelmetLift >= HelmetAway) {
+                p.Helmet.Destroy();
+                p.Helmet = null;
             }
         }
     }
@@ -975,6 +1063,16 @@ public sealed class HairDemo : Scenario
                     p.Yaw = yaw;
                     p.Pitch = pitch;
                     p.Head!.Rotation = p.Rotation;
+                }
+                if (!p.Bust) {
+                    // Step S11e: the helmet (hair.cover).
+                    if (gui.Button(p.HelmetOn ? "Helmet off" : "Helmet on")) {
+                        if (p.HelmetOn) HelmetOff(p);
+                        else _jobs.Enqueue(() => HelmetOn(p));
+                    }
+                    gui.SameLine();
+                    gui.Checkbox("tight", ref p.HelmetTight);
+                    gui.SameLine();
                 }
                 if (gui.Button("Remove")) _jobs.Enqueue(() => Remove(p));
             });

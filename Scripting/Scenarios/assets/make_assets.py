@@ -97,6 +97,39 @@ def skinned_bar(radius=0.08, height=1.0, sides=12, rings=16):
     return (positions, normals, indices), skin
 
 
+def helmet(inner=0.105, outer=0.117, polar_degrees=100.0, segments=48, rings=24):
+    """Step S11e (the hair demo's helmet, hair.cover): a closed spherical shell cap from the top down to `polar_degrees` from +Y, inner
+    radius `inner`, outer `outer` (metres; the 9 cm sphere head's seat), the outer surface facing out, the inner facing the centre, and
+    a band joining them at the rim: one closed 2-manifold, so a mesh field signs the shell's material inside and the cavity outside."""
+    polar = math.radians(polar_degrees)
+    positions, normals, indices = [], [], []
+
+    def surface(radius, outward):
+        base = len(positions)
+        for ring in range(rings + 1):
+            theta = polar * ring / rings
+            for s in range(segments + 1):
+                phi = 2.0 * math.pi * s / segments
+                n = [math.sin(theta) * math.cos(phi), math.cos(theta), math.sin(theta) * math.sin(phi)]
+                positions.append([radius * c for c in n])
+                normals.append(n if outward else [-c for c in n])
+        for ring in range(rings):
+            for s in range(segments):
+                a = base + ring * (segments + 1) + s
+                b = a + segments + 1
+                indices.extend([a, a + 1, b, a + 1, b + 1, b] if outward else [a, b, a + 1, a + 1, b, b + 1])
+        return base
+
+    top = surface(outer, True)
+    under = surface(inner, False)
+    last = rings * (segments + 1)
+    for s in range(segments):
+        o0, o1 = top + last + s, top + last + s + 1
+        i0, i1 = under + last + s, under + last + s + 1
+        indices.extend([o0, o1, i0, o1, i1, i0])
+    return positions, normals, indices
+
+
 def _ellipsoid_radius(d, up, down, side, front, back):
     """The distance from the centre to an ellipsoid of a different semi-axis in each half-space, along unit vector d."""
     ay = up if d[1] >= 0.0 else down
@@ -349,7 +382,8 @@ def main():
     write_glb(here / "bust.glb", "bust", bust_mesh, (0.75, 0.6, 0.5), roughness=0.5, skin=bust_skin)
     bust_skin["clip"] = bust_turn_clip()
     write_glb(here / "bust_turn.glb", "bust_turn", bust_mesh, (0.75, 0.6, 0.5), roughness=0.5, skin=bust_skin)
-    for name in ("cube.glb", "plane.glb", "sphere.glb", "skinned_bar.glb", "bust.glb", "bust_turn.glb"):
+    write_glb(here / "helmet.glb", "helmet", helmet(), (0.25, 0.3, 0.35), roughness=0.4)
+    for name in ("cube.glb", "plane.glb", "sphere.glb", "skinned_bar.glb", "bust.glb", "bust_turn.glb", "helmet.glb"):
         print(here / name, (here / name).stat().st_size, "bytes")
 
 
