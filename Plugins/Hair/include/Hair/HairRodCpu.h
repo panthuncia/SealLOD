@@ -1451,7 +1451,8 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
         if (strand.hasBody) MoveBody(strand, HairQuatNlerp(body0, body, share), bodyOffset0 + (bodyOffset - bodyOffset0) * share);
         SubstepStats stats;
         SubstepIntegrate(strand, s, air);
-        if (ticks > HAIR_ROD_GUARD_FORECAST_TICKS && GuardForecastSplits(strand, saved)) {
+        const unsigned int halvings = static_cast<unsigned int>(result.guardSplits + result.guardRetries);
+        if (ticks > HAIR_ROD_GUARD_FORECAST_TICKS && HairRodGuardMayHalve(halvings, false, static_cast<unsigned int>(asked)) && GuardForecastSplits(strand, saved)) {
             strand = saved;
             ticks /= 2u;
             ++result.guardSplits;
@@ -1470,7 +1471,7 @@ inline FrameResult Frame(Strand& strand, RodSettings s, float seconds, HairQuat 
         }
         SubstepFinish(strand, s, stats);
         if (stats.peakStrain > HAIR_ROD_GUARD_TOLERANCE) {
-            if (ticks > 1u) {
+            if (ticks > 1u && HairRodGuardMayHalve(halvings, false, static_cast<unsigned int>(asked))) { // (step S10e: within the budget)
                 strand = saved;
                 ticks /= 2u;
                 ++result.guardRetries;

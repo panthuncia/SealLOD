@@ -312,6 +312,27 @@ void HairTracePositions(RWStructuredBuffer<uint> trace, RWStructuredBuffer<HairG
 #include "HairShaders/hairRod.hlsli"
 #include "HairShaders/hairContact.hlsli"
 
+// Step S10e (HAIR_ROD_GUARD_INSIDE in HairRodShared.h): whether the guarded part that just ended started with the guide's
+// point 1 (its second kinematic point, held on the root frame) more than `depth` inside a collider's surface, from the start
+// position HairRodGuardSave kept, against the colliders as the part leaves them. A shorter part does not fix that: point 2 is
+// put out of the collider whatever the step, and point 1 pulls its segment long.
+bool HairRodGuardStartedInside(RWStructuredBuffer<float4> scratch, uint base,
+    HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare, float depth)
+{
+    const float3 start = scratch[HairRodScratchSlot(base + 1u) + HAIR_ROD_SCRATCH_GUARD].xyz;
+    for (uint c = 0u; c < colliderCount; ++c)
+    {
+        float3 normal;
+        float3 surface;
+        float parameter;
+        if (HairColliderGap(motions[c], start, frameShare, 0.0f, normal, surface, parameter) < -depth)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The rigid motion over the frame of the transform a collider follows (the entity's, or its attach bone's; or the
 // instance's body entity's), for the motion of the collider's material point under a point in contact: this frame's
 // transform's inverse takes a world point to the colliders' rest space, and `change` (this frame's transform less the
@@ -572,6 +593,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
     const HairSimFrameGPU sim = simFrame[0];
     // Stage 4 M1: the drag in the rod solve's mass (hairRod.hlsli's HairRodSolveWeight), with the physical drag only.
     g_HairDragInSolve = rod && sim.dragModel == HAIR_DRAG_MODEL_PHYSICAL && (sim.airFlags & HAIR_SIM_AIR_DRAG_IN_SOLVE) != 0u;
+    g_HairFieldFaces = rod && (sim.testFlags & HAIR_SIM_TEST_FIELD_FACES) != 0u; // step S10e
     const uint strandRow = guideStrandIndices[instance.guideBase + rank];
     const HairStrandRecord strand = strands[instance.strandBase + strandRow];
     const HairClusterHeader cluster = clusters[instance.clusterBase + strand.clusterIndex];
@@ -1051,6 +1073,13 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
         previousBodyTransform = bodyObject.prevModel;
         bodyShift = float3(0.0f, 0.0f, 0.0f);
         bodyScale = HairModelScale(bodyObject.model);
+        // Step S10e: a body that went further this frame than the substeps can follow (HAIR_SIM_COLLIDER_TELEPORT) is put
+        // where it is and not swept through the hair: a teleported prop, or the first frame after body_entity names an
+        // entity whose previous pose is far away (sweeping such a body took 64 substeps of halved parts: a device hang).
+        if (distance(bodyTransform[3].xyz, previousBodyTransform[3].xyz) > HAIR_SIM_COLLIDER_TELEPORT)
+        {
+            previousBodyTransform = bodyTransform;
+        }
     }
     // Step S8a: the mesh collider (hair.mesh_collider), in its entity's mesh space: that entity's model matrix (not a bone's),
     // with its previous one as the frame before bound it, and the root shift when it is the instance's own entity.
@@ -1074,6 +1103,10 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             fieldTransform = fieldObject.model;
             previousFieldTransform = fieldObject.prevModel;
             fieldShift = float3(0.0f, 0.0f, 0.0f);
+            if (distance(fieldTransform[3].xyz, previousFieldTransform[3].xyz) > HAIR_SIM_COLLIDER_TELEPORT)
+            {
+                previousFieldTransform = fieldTransform; // step S10e: as a body's, above
+            }
         }
         fieldTravel = field.travel;
     }
@@ -1240,7 +1273,11 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
     // how far the colliders go. Otherwise one substep of no length puts the kinematic points on the root and takes the
     // rest out of the colliders, which have turned with the entity where the points only moved with the root.
     const uint askedSubsteps = advance ? sim.stepCount * max(sim.substeps, 1u) : 1u;
-    const float travel = advance ? max(max(length(rootMove), fastest * sim.stepSeconds * (float)sim.stepCount), colliderTravel) : 0.0f;
+    // (Step S10e: a guide whose last frame could not meet the guard's tolerance leaves its fastest point out: see
+    // HAIR_GUIDE_STATE_FRUSTRATED.)
+    const bool frustrated = rod && (guideState & HAIR_GUIDE_STATE_FRUSTRATED) != 0u;
+    const float travel = advance
+        ? max(max(length(rootMove), frustrated ? 0.0f : fastest * sim.stepSeconds * (float)sim.stepCount), colliderTravel) : 0.0f;
     uint substepCount = reset || pointCount < 3u || asleep ? 0u
         : clamp((uint)ceil(travel / HAIR_SIM_SUBSTEP_TRAVEL), askedSubsteps, max(askedSubsteps, HAIR_SIM_MAX_SUBSTEPS));
     // Step S7: the members of a free tie project together in every substep (HairProjectFreeTies): every guide of a wave that
@@ -1382,6 +1419,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
     uint guardRetries = 0u;
     uint guardExtraPasses = 0u;
     uint guardCapped = 0u;
+    bool guardFutile = false; // step S10e: a part of this frame started inside a collider (HairRodGuardMayHalve)
     for (uint substep = 0u; guarded ? tick < tickTotal : substep < substepCount; ++substep)
     {
         const uint tickEnd = tick + ticks;
@@ -1604,7 +1642,8 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             }
             // Step S10a, the guard's forecast: a free point whose move this part differs from its parent's by more than
             // HAIR_ROD_GUARD_FORECAST of their rest edge halves the part (taken back before anything else ran).
-            if (guarded && ticks > HAIR_ROD_GUARD_FORECAST_TICKS && HairRodGuardForecastSplits(guidePoints, simScratch, base, pointCount))
+            if (guarded && ticks > HAIR_ROD_GUARD_FORECAST_TICKS && HairRodGuardMayHalve(guardSplits + guardRetries, guardFutile, askedSubsteps) &&
+                HairRodGuardForecastSplits(guidePoints, simScratch, base, pointCount))
             {
                 HairRodGuardRestore(guidePoints, guideFrames, simScratch, base, pointCount);
                 airTakenSteps = airTakenSaved;
@@ -2206,7 +2245,13 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             // Step S10a: a part that still ends above the tolerance is taken back whole and halved, down to one tick.
             if (guarded && endStrain > HAIR_ROD_GUARD_TOLERANCE)
             {
-                if (ticks > 1u)
+                // Step S10e: no halving once a part is seen to have started inside a collider (HAIR_ROD_GUARD_INSIDE).
+                if (!guardFutile)
+                {
+                    guardFutile = HairRodGuardStartedInside(simScratch, base, motions, colliderCount, frameShare,
+                        HAIR_ROD_GUARD_INSIDE + colliderTravel * ((float)ticks / (float)tickTotal));
+                }
+                if (ticks > 1u && HairRodGuardMayHalve(guardSplits + guardRetries, guardFutile, askedSubsteps))
                 {
                     HairRodGuardRestore(guidePoints, guideFrames, simScratch, base, pointCount);
                     slide = slideSaved;
@@ -2481,6 +2526,12 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
         InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_STRETCHED_GUIDES], 1u);
     }
     InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_ROOT_SHIFT], asuint(length(rootShift)));
+    if (guarded)
+    {
+        // Step S10e: whether the next frame starts frustrated (HAIR_GUIDE_STATE_FRUSTRATED).
+        const uint stored = guidePoints[base].guideState;
+        guidePoints[base].guideState = guardFutile ? stored | HAIR_GUIDE_STATE_FRUSTRATED : stored & ~HAIR_GUIDE_STATE_FRUSTRATED;
+    }
     InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_SUBSTEPS_MAX], guarded ? guardSubsteps : substepCount);
     if (guarded)
     {

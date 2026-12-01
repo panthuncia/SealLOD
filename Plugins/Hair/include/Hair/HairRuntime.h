@@ -70,7 +70,7 @@ struct HairCapacities {
     std::uint32_t contactRows = 327680u;
     std::uint32_t contactBuckets = 262144u;
     std::uint32_t contactNodes = 1048576u;
-    // Step S9: guide rows of the rod and cosserat solvers' scratch (HAIR_ROD_SCRATCH_STRIDE float4, 192 B since step S10a, a row), lent each
+    // Step S9: guide rows of the rod and cosserat solvers' scratch (HAIR_ROD_SCRATCH_STRIDE float4, 208 B since step S10e, a row), lent each
     // frame to the instances those solvers simulate, as many rows as the guides the simulate pass covers. An instance past
     // them is simulated in the far tier that frame (the current solver; HairSimStatus::scratchStarved). Step S10c: 327,680
     // (60 MB), so one groom at the builder's limits (4,096 guides of 65 points: 266,240 rows) fits with room for others.
@@ -288,6 +288,9 @@ struct HairSimSettings {
     // before its solve, extra stretch passes while they make progress, and a substep taken back whole and halved when it still
     // ends above 0.25% strain. On by default since step S10b (orchestrator's decision). BR_HAIR_ROD_GUARDED sets it at start.
     bool rodGuarded = true;
+    // Step S10e (HAIR_SIM_TEST_FIELD_FACES): a mesh field valley's second face as a second contact normal in the rod's solve.
+    // On by default (it acts only on mesh colliders). BR_HAIR_ROD_FIELD_FACES sets it at start.
+    bool rodFieldFaces = true;
     // Step S10b (docs/hair.md, "Guide contacts"): sparse frictional contacts between the guides of a near-tier instance (rod
     // solver): segments of different guides closer than the sum of their lock radii (GuideContactRadii, times contactRadius)
     // push each other apart (unilateral, equal and opposite, friction with a static anchor), found through a hash of cells of

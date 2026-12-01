@@ -767,6 +767,24 @@ HAIR_SHARED_INLINE float HairRodSegmentStrain(float3 lower, float3 upper, float 
 #define HAIR_ROD_GUARD_FORECAST 0.5f
 #define HAIR_ROD_GUARD_EXTRA_PASSES 6u
 #define HAIR_ROD_GUARD_PROGRESS 0.99f
+// Step S10e: a guarded frame stops halving (forecast or retry; its parts are then accepted as they end, counted capped)
+// once a part that ended above the tolerance had started with the guide's point 1 (kinematic, on the root frame) deeper than
+// HAIR_ROD_GUARD_INSIDE inside a collider's surface, past what the colliders' own motion over the part explains
+// (hairSimulate.hlsl's HairRodGuardStartedInside; GPU only): no shorter part frees a root held inside a collider (a prop
+// dropped onto the scalp). And after HAIR_ROD_GUARD_HALVING_BUDGET
+// halvings per base substep the frame asked for, whatever the cause (1,000 g on curls takes up to ~80 in a 4-substep frame). A
+// guide runs in a wave with its neighbours, so the slowest guide sets the wave's cost: without these a collider put over
+// the scalp of the 4,096-guide curly on the bust halved its parts to one tick in every frame, 0.3-1 s a frame (frames that
+// slow take four steps each), and hung the device.
+#define HAIR_ROD_GUARD_HALVING_BUDGET 32u
+#define HAIR_ROD_GUARD_INSIDE 2.0e-3f
+
+// Whether a guarded frame that has halved `halvings` times may halve again (`futile`: a part started with point 1 inside a
+// collider).
+HAIR_SHARED_INLINE bool HairRodGuardMayHalve(unsigned int halvings, bool futile, unsigned int askedSubsteps)
+{
+    return !futile && halvings < HAIR_ROD_GUARD_HALVING_BUDGET * askedSubsteps;
+}
 
 // Whether a point whose free move over the step is `move`, beside its parent's `parentMove`, splits the step.
 HAIR_SHARED_INLINE bool HairRodGuardSplits(float3 move, float3 parentMove, float restLength)

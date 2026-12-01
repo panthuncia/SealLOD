@@ -259,6 +259,10 @@ struct HairGuidePoint {
 // likewise); set by the simulate pass on a simulated guide that has been at rest long enough with nothing that would move
 // it, and by the guide-level pass on an evaluated guide whose parents (or, at level 0, root) are asleep.
 #define HAIR_GUIDE_STATE_ASLEEP 16u
+// Step S10e: in the guide's last simulated frame a guarded part that ended above the tolerance had started inside a collider
+// (HAIR_ROD_GUARD_INSIDE: points it cannot bring out, a root inside one). Its next frame's substep count leaves out its
+// fastest point, whose speed the projections inflate in that state (to 64 substeps a frame).
+#define HAIR_GUIDE_STATE_FRUSTRATED 32u
 // Step S9: a simulated guide's quiet steps in a row (fastest point under HairSimFrameGPU::sleepSpeed, nothing moving it),
 // saturating, in bits 16-23.
 #define HAIR_GUIDE_STATE_QUIET_SHIFT 16u
@@ -362,6 +366,9 @@ struct HairSimGroup {
 // (docs/hair.md, "Simulation machinery").
 #define HAIR_SIM_SUBSTEP_TRAVEL 0.008f
 #define HAIR_SIM_MAX_SUBSTEPS 64u
+// Step S10e: a body (or another entity's mesh field) whose origin goes further in a frame than the substeps can follow is put
+// where it is instead of swept through the hair (hairSimulate.hlsl).
+#define HAIR_SIM_COLLIDER_TELEPORT (HAIR_SIM_SUBSTEP_TRAVEL * HAIR_SIM_MAX_SUBSTEPS)
 
 // The one row of the simulation's frame buffer, uploaded every frame.
 struct HairSimFrameGPU {
@@ -509,6 +516,10 @@ struct HairGridStateGPU {
 // a forecast that halves a substep before its solve, extra stretch passes while they make progress, and a substep taken back
 // whole and halved when it still ends above the strain tolerance. Off: the arithmetic is the plain substep's, bit for bit.
 #define HAIR_SIM_TEST_GUARDED 1024u
+// Step S10e (docs/hair.md, "Mesh collision"; hair.sim rod_field_faces): a point on one face of a mesh field's valley that the
+// rod's solve takes into the field under a face more than 30 degrees away has that face admitted as a second contact normal
+// (hairRod.hlsli, HAIR_ROD_FACE_ADMITTED).
+#define HAIR_SIM_TEST_FIELD_FACES 2048u
 
 // HairSimFrameGPU::cosseratFlags.
 #define HAIR_COSSERAT_FLAG_SAG_FREE 1u // the sag-free rest state (prestressed directors, turned rest joints)

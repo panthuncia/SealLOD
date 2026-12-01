@@ -721,6 +721,7 @@ Json DescribeSim(const HairSimStatus& status)
         { "rod_stick", settings.rodStick },
         { "rod_friction_solve", settings.rodFrictionSolve },
         { "rod_guarded", settings.rodGuarded },
+        { "rod_field_faces", settings.rodFieldFaces }, // step S10e
         { "guide_contacts", settings.guideContacts }, // step S10b
         { "contact_radius", settings.contactRadius },
         { "contact_cell", settings.contactCell },
@@ -1415,6 +1416,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.rodStick = args.value("rod_stick", sim.rodStick);
         sim.rodFrictionSolve = args.value("rod_friction_solve", sim.rodFrictionSolve);
         sim.rodGuarded = args.value("rod_guarded", sim.rodGuarded); // step S10a
+        sim.rodFieldFaces = args.value("rod_field_faces", sim.rodFieldFaces); // step S10e
         sim.guideContacts = args.value("guide_contacts", sim.guideContacts); // step S10b
         sim.contactRadius = std::clamp(args.value("contact_radius", sim.contactRadius), 0.0f, 10.0f);
         sim.contactCell = std::clamp(args.value("contact_cell", sim.contactCell), 0.002f, 0.1f);

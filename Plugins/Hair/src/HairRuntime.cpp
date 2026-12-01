@@ -55,7 +55,7 @@ constexpr std::size_t kUploadChunkBytes = 4u * 1024u * 1024u;
 constexpr std::uint64_t kSelfCheckFrameInterval = 4u;
 constexpr std::uint64_t kNoFrame = ~0ull;
 // float4 rows of Hair.SimScratch a guide row has: the rod solver's factors between its sweeps (hairRod.hlsli).
-constexpr std::uint32_t kSimScratchStride = 12u; // stage 4 M3: 8 -> 9; step S10a: 9 -> 12 (the guarded substep's kept state)
+constexpr std::uint32_t kSimScratchStride = 13u; // stage 4 M3: 8 -> 9; step S10a: 9 -> 12 (the guarded substep's kept state); S10e: 13 (a field's second face)
 
 // Step S10a: a float in [0, 65504] as an IEEE half (round to nearest even on the dropped bits), for values the shaders read with
 // f16tof32 (Hair.GuideRodRest's packed `mass`). Non-finite or negative values give 0.
@@ -192,8 +192,8 @@ struct Instance {
     // The entity's model matrix in the per-object version the frame before bound (State::TrackPublication).
     XMFLOAT4X4 publishedModel{};
     bool publishedModelValid = false;
-    // Hair.SimPrevious's row this frame: with followPublication, publishedModel as it was before this frame (a rigid
-    // instance only); all zeros keeps the renderer's previous model.
+    // Hair.SimPrevious's row this frame: publishedModel as it was before this frame (any attach mode, with or without
+    // followPublication; step S10e); all zeros keeps the renderer's previous model.
     XMFLOAT4X4 simPreviousModel{};
     // The highest sFrac of this stretch of simulated time and of the one before, each as long as a demotion takes: a
     // guide the level no longer asks for is still simulated that long, so these say which levels can have such a guide.
@@ -933,6 +933,7 @@ HairRuntime::HairRuntime(HairCapacities capacities)
     if (const char* value = std::getenv("BR_HAIR_SLEEP")) m_state->sim.sleepSpeed = std::atoi(value) != 0 ? m_state->sim.sleepSpeed : 0.0f;
     if (const char* value = std::getenv("BR_HAIR_ROD_FRICTION_SOLVE")) m_state->sim.rodFrictionSolve = std::atoi(value) != 0;
     if (const char* value = std::getenv("BR_HAIR_ROD_GUARDED")) m_state->sim.rodGuarded = std::atoi(value) != 0; // step S10a
+    if (const char* value = std::getenv("BR_HAIR_ROD_FIELD_FACES")) m_state->sim.rodFieldFaces = std::atoi(value) != 0; // step S10e
     if (const char* value = std::getenv("BR_HAIR_GUIDE_CONTACTS")) m_state->sim.guideContacts = std::atoi(value) != 0; // step S10b
     if (const char* compliance = std::getenv("BR_HAIR_ROD_SHAPE_COMPLIANCE")) {
         m_state->sim.rodShapeCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
@@ -1645,6 +1646,11 @@ std::uint32_t HairRuntime::State::PlanSimSteps(float deltaSeconds)
 // RendererSceneSync). A moving entity (previous != model) whose model is the one bound before is a repeat; one whose
 // previous model is not the one bound before is a skip. Returns the time the frame simulates: `frameSeconds`, or with
 // HairSimSettings::followPublication none on a repeat and twice it on a skip.
+// Step S10e: whatever followPublication says, the simulation's previous pose (Hair.SimPrevious) is the model the frame
+// before bound, for every attach mode: the frame then starts its colliders, mesh field, pins and goal where the hair was
+// left. Before, only rigid instances under followPublication had it; the others started from the publication's previous
+// model, a frame's turn away from the hair on every repeat or skip (rootShift corrects translation only), which put
+// guide points 17-27 mm inside a turning mesh field at the start of a part.
 float HairRuntime::State::TrackPublication(const HairFrameInputs& inputs, float frameSeconds)
 {
     bool repeat = false;
@@ -1656,8 +1662,7 @@ float HairRuntime::State::TrackPublication(const HairFrameInputs& inputs, float 
         const std::size_t index = slot++;
         const bool known = instance.publishedModelValid;
         instance.publishedModelValid = false;
-        instance.simPreviousModel = sim.followPublication && known && instance.info.mode == HairAttachMode::Rigid
-            ? instance.publishedModel : XMFLOAT4X4{};
+        instance.simPreviousModel = known ? instance.publishedModel : XMFLOAT4X4{};
         if (instance.info.state != HairInstanceState::Attached) continue;
         const auto entity = br::extensions::FindSceneEntityRenderState(instance.stableSceneID);
         ObjectMatrices matrices{};
@@ -1678,7 +1683,7 @@ float HairRuntime::State::TrackPublication(const HairFrameInputs& inputs, float 
         // The body entity's row comes from the same version: its previous model for this frame is the one bound before.
         const bool bodyKnown = instance.bodyPublishedModelValid;
         instance.bodyPublishedModelValid = false;
-        instance.bodySimPreviousModel = sim.followPublication && bodyKnown ? instance.bodyPublishedModel : XMFLOAT4X4{};
+        instance.bodySimPreviousModel = bodyKnown ? instance.bodyPublishedModel : XMFLOAT4X4{};
         const auto body = instance.bodySceneID != 0u ? br::extensions::FindSceneEntityRenderState(instance.bodySceneID) : std::nullopt;
         ObjectMatrices bodyMatrices{};
         if (body && body->perObjectBufferIndex < inputs.objects.rowCount &&
@@ -3454,6 +3459,10 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         ? state.PlanSimSteps(state.TrackPublication(inputs, state.sim.frameSeconds > 0.0f ? state.sim.frameSeconds : inputs.deltaSeconds))
         : 0u;
     const double simTimeBefore = state.simStatus.simulatedSeconds;
+    if (!simulating) {
+        // (A model tracked before the simulation stopped is not the frame before's when it starts again.)
+        for (auto& instance : state.instances) instance.publishedModelValid = instance.bodyPublishedModelValid = false;
+    }
     if (simulating) {
         state.simStatus.steps += simSteps;
         state.simStatus.simulatedSeconds += static_cast<double>(simSteps) * state.sim.stepSeconds;
@@ -4250,7 +4259,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         (physicalDrag && state.sim.exposure < 0.0f ? HAIR_SIM_AIR_GUIDE_EXPOSURE : 0u); // step S10a
     simFrame.testFlags = (state.sim.countTunnels ? HAIR_SIM_TEST_COUNT_TUNNELS : 0u) | (state.sim.rodSagFree ? 0u : HAIR_SIM_TEST_PLAIN_REST) |
         (state.sim.rodStick ? 0u : HAIR_SIM_TEST_NO_STICK) | (state.sim.rodFrictionSolve ? HAIR_SIM_TEST_FRICTION_SOLVE : 0u) |
-        (state.sim.rodGuarded ? HAIR_SIM_TEST_GUARDED : 0u); // step S10a
+        (state.sim.rodGuarded ? HAIR_SIM_TEST_GUARDED : 0u) | // step S10a
+        (state.sim.rodFieldFaces ? HAIR_SIM_TEST_FIELD_FACES : 0u); // step S10e
     upload(state.buffers->simFrame, 0u, &simFrame, sizeof(simFrame));
     if (state.traceHeaderPending) {
         // A trace starts from an empty buffer: its header, read by the simulate pass from this frame on.

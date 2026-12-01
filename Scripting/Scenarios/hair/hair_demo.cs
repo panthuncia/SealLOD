@@ -162,8 +162,8 @@ public sealed class HairDemo : Scenario
     int _nextId = 1;
 
     // Selection: a placement or a prop (by id; 0 none).
-    // The body prop: the first sphere or capsule added, a body collider for as long as it lives (switching a groom's body
-    // entity from one prop to another hung the GPU in the first live run, so it is never switched).
+    // The body prop: the first sphere or capsule added (or the one picked with "Per substep"), a body collider following its
+    // entity. (Switching it hung the GPU once; step S10e fixed the cause, and the tour switches it.)
     int _selectedPlacement, _selectedProp, _activeProp;
     int _hoverPlacement, _hoverProp;
     // Dragging with the right button.
@@ -350,6 +350,58 @@ public sealed class HairDemo : Scenario
         var capsule = _props[^1];
         await Sweep(capsule, capsule.Position, home + new Vec3(0f, -0.12f, -0.3f), 1.5);
         await Capture("capsule_through");
+        // Step S10e: the body prop (hair.colliders body_entity) switched from the ball to the capsule, the capsule put into the
+        // bust's hair in the same frame while every head shakes hard, then the body switched back and the capsule taken out:
+        // switching the body hung the GPU once (three grooms, the 4,096-guide curly on the bust). The frames must go on, every
+        // groom stay finite, and the worst frame and Hair::Simulate stay bounded (a collider that appears inside hair costs
+        // the guarded substep its whole part budget, not unbounded halving).
+        var bust = _placements.First(p => p.Bust);
+        Vec3 parked = capsule.Position;
+        ulong stepsBefore = commands.Invoke("hair.sim").GetProperty("steps").GetUInt64();
+        double worstSimulateMs = 0.0, worstFrameSeconds = 0.0;
+        async Task Watch(int frames)
+        {
+            for (int frame = 0; frame < frames; ++frame) {
+                await ctx.NextFrame();
+                worstFrameSeconds = Math.Max(worstFrameSeconds, ctx.DeltaTime);
+                if (frame % 3 == 0) {
+                    PollMetrics();
+                    worstSimulateMs = Math.Max(worstSimulateMs, _simulateGpuMs);
+                    if (Environment.GetEnvironmentVariable("HAIR_DEMO_DIAG") == "1") {
+                        foreach (var row in commands.Invoke("hair.sim").GetProperty("metrics").EnumerateArray()) {
+                            string Get(string k) => row.TryGetProperty(k, out var v) ? v.ToString() : "-";
+                            ctx.Log($"diag f{ctx.Frame} i{Get("instance")} sim {_simulateGpuMs:0.0} ms substeps_max {Get("substeps_max")} parts {Get("guard_substeps")} splits {Get("guard_splits")} retries {Get("guard_retries")} capped {Get("guard_capped")} extra {Get("guard_extra_passes")} resolves {Get("contact_resolves")} admissions {Get("contact_admissions")} twist {Get("twist_iterations")} steps {Get("steps")} guides {Get("guides")} speed {Get("speed_max")}");
+                        }
+                    }
+                }
+            }
+        }
+        _allHeads = true;
+        RunProfile(Profiles[1]);
+        await Watch(10);
+        capsule.Position = bust.Position + new Vec3(0f, 0.03f, 0.02f);
+        capsule.Root!.Position = capsule.Position;
+        _activeProp = capsule.Id;
+        await Watch(40);
+        _activeProp = ball.Id;
+        capsule.Position = parked;
+        capsule.Root!.Position = parked;
+        await Watch(40);
+        StopMotions();
+        _allHeads = false;
+        foreach (var p in _placements) {
+            p.Yaw = 0.0;
+            p.Head!.Rotation = p.Rotation;
+        }
+        PollMetrics();
+        ulong stepsAfter = commands.Invoke("hair.sim").GetProperty("steps").GetUInt64();
+        ctx.Log($"tour body_switch: steps {stepsBefore} -> {stepsAfter}, worst Hair::Simulate {worstSimulateMs:0.00} ms, worst frame " +
+            $"{worstFrameSeconds * 1e3:0.0} ms, fastest " + string.Join(", ", _metrics.Select(m => $"{m.Instance}: {m.SpeedMax:0.000} m/s")));
+        ctx.Check(stepsAfter > stepsBefore + 60 && _metrics.Count == 3 && _metrics.All(m => double.IsFinite(m.SpeedMax) && m.SpeedMax < 20.0),
+            "switching the body prop keeps every groom simulated and finite");
+        ctx.Check(worstSimulateMs < 100.0 && worstFrameSeconds < 0.5,
+            $"switching the body prop keeps Hair::Simulate and the frame bounded ({worstSimulateMs:0.00} ms, {worstFrameSeconds * 1e3:0.0} ms)");
+        await Capture("body_switched");
         await Sweep(capsule, capsule.Position, home + new Vec3(0f, -0.3f, -0.6f), 0.5);
         await AddProp(PropKind.Cube, home + new Vec3(-0.3f, -0.1f, 0.06f));
         var cube = _props[^1];
@@ -602,7 +654,7 @@ public sealed class HairDemo : Scenario
         foreach (var p in _placements) p.Motion = null;
     }
 
-    // Every groom's colliders: its head's own, then the props. The body prop (the first sphere or capsule) is a body collider
+    // Every groom's colliders: its head's own, then the props. The body prop (_activeProp) is a body collider
     // following its entity, so its motion is seen per substep; the others are written into each head's mesh space when
     // they or the head move.
     void UpdateColliders()
@@ -988,6 +1040,10 @@ public sealed class HairDemo : Scenario
                 if (gui.Selectable($"{q.Id}: {q.Kind.ToString().ToLowerInvariant()} r {q.Radius * 100:0.#} cm ({role})", q.Id == _selectedProp)) {
                     _selectedProp = q.Id;
                     _selectedPlacement = 0;
+                }
+                if (q.Kind != PropKind.Cube && q.Id != _activeProp) {
+                    gui.SameLine();
+                    if (gui.Button("Per substep")) _activeProp = q.Id;   // the body entity (step S10e: switching is safe now)
                 }
                 gui.SameLine();
                 if (gui.Button("Remove")) RemoveProp(q);

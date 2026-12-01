@@ -29,7 +29,7 @@
 
 #include "Hair/HairRodShared.h"
 
-#define HAIR_ROD_SCRATCH_STRIDE 12u
+#define HAIR_ROD_SCRATCH_STRIDE 13u
 // Step S9: Hair.SimScratch is lent per frame (HairInstanceGPU::simScratchBase): a guide row's scratch is at its row less the
 // instance's first guide row plus the instance's first scratch row. The simulate pass sets the shift once per thread.
 static uint g_HairScratchShift = 0u;
@@ -50,6 +50,12 @@ uint HairRodScratchSlot(uint row)
 // restores (HairRodGuardSave / HairRodGuardRestore): position and solverSeconds, solverPrevious and guideBlend, and the frame
 // of the segment that starts at the point.
 #define HAIR_ROD_SCRATCH_GUARD 9u
+// The thirteenth (step S10e, hair.sim rod_field_faces): the second face of a mesh field's valley admitted for the point this
+// substep (HAIR_ROD_FACE_ADMITTED in its admission code): the face's normal (xyz) and the point's gap to the face's plane at
+// the solve's start (w).
+#define HAIR_ROD_SCRATCH_FACE 12u
+// Step S10e (hair.sim rod_field_faces, HAIR_SIM_TEST_FIELD_FACES): set once per thread by the simulate pass.
+static bool g_HairFieldFaces = false;
 // Whether the drag is in the rod solve's mass this dispatch (HAIR_SIM_AIR_DRAG_IN_SOLVE with the physical drag): set once per
 // thread by the simulate pass. Without it every point's inverse mass is 1, exactly as before stage 4 M1.
 static bool g_HairDragInSolve = false;
@@ -263,6 +269,11 @@ void HairRodContactNormals(float3 x, HairColliderMotion motions[HAIR_MAX_COLLIDE
 // w of its HAIR_ROD_SCRATCH_HELD row (which only a held point uses otherwise): -(1 + a + 16 b), a and b collider indices,
 // HAIR_ROD_NOT_ADMITTED for none.
 #define HAIR_ROD_NOT_ADMITTED 15u
+// Step S10e: an admission code's slot holding this is a mesh field's second face (HAIR_ROD_SCRATCH_FACE), not a collider.
+#define HAIR_ROD_FACE_ADMITTED 14u
+// A field face the solve takes a point into is a second face when its normal is more than this cosine's angle (30 degrees)
+// from the face the point lies on.
+#define HAIR_ROD_FACE_COSINE 0.866f
 
 uint HairRodAdmittedCode(float4 held)
 {
@@ -273,7 +284,8 @@ uint HairRodAdmittedCode(float4 held)
 // (gap 0) then those of the colliders admitted for it (with their gaps, at the point as it is); and the move the admitted
 // ones prescribe (HairRodAdmittedMove; zero without).
 HairRodContact HairRodPointContact(float3 x, HairColliderMotion motions[HAIR_MAX_COLLIDERS_PER_INSTANCE], uint colliderCount, float frameShare,
-    float margin, HairRodReleased released, uint i, float4 held, float4 friction, bool frictionSolve, out float3 a, out float3 b, out float3 prescribed)
+    float margin, HairRodReleased released, uint i, float4 held, float4 friction, float4 face, bool frictionSolve, out float3 a, out float3 b,
+    out float3 prescribed)
 {
     HairRodContactNormals(x, motions, colliderCount, frameShare, margin, a, b);
     prescribed = float3(0.0f, 0.0f, 0.0f);
@@ -285,14 +297,18 @@ HairRodContact HairRodPointContact(float3 x, HairColliderMotion motions[HAIR_MAX
         for (uint slot = 0u; slot < 2u; ++slot)
         {
             const uint c = (code >> (4u * slot)) & 15u;
-            if (c >= colliderCount)
+            if (c >= colliderCount && c != HAIR_ROD_FACE_ADMITTED)
             {
                 continue;
             }
-            float3 n;
-            float3 surface;
-            float parameter;
-            const float gap = HairColliderGap(motions[c], x, frameShare, margin, n, surface, parameter);
+            float3 n = face.xyz; // step S10e: a field's second face is the plane kept for it (its gap at x, the solve's start)
+            float gap = face.w;
+            if (c != HAIR_ROD_FACE_ADMITTED)
+            {
+                float3 surface;
+                float parameter;
+                gap = HairColliderGap(motions[c], x, frameShare, margin, n, surface, parameter);
+            }
             if (dot(a, a) < 0.5f)
             {
                 a = n;
@@ -389,7 +405,7 @@ uint HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
         const float3 restPoint = restPoints[restBase + i].xyz;
         HairRodContact contact = HairRodPointContact(state.position, motions, colliderCount, frameShare, p.margin, released, i,
             scratch[HairRodScratchSlot(base + i) + HAIR_ROD_SCRATCH_HELD], scratch[HairRodScratchSlot(base + i) + HAIR_ROD_SCRATCH_FRICTION],
-            p.frictionSolve > 0.5f, normalA, normalB, prescribed);
+            scratch[HairRodScratchSlot(base + i) + HAIR_ROD_SCRATCH_FACE], p.frictionSolve > 0.5f, normalA, normalB, prescribed);
         contact.keep *= HairRodSolveWeight(scratch, base + i); // stage 4 M1: the drag in the mass (1 without)
         const bool pinned = HairRodBit(pins, i);
         if (pinned)
@@ -501,7 +517,7 @@ uint HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
         const uint frictionSlot = HairRodScratchSlot(base + i) + HAIR_ROD_SCRATCH_FRICTION;
         const float4 frictionRow = scratch[frictionSlot];
         HairRodContact contact = HairRodPointContact(state.position, motions, colliderCount, frameShare, p.margin, released, i, heldRow, frictionRow,
-            p.frictionSolve > 0.5f, normalA, normalB, prescribed);
+            scratch[HairRodScratchSlot(base + i) + HAIR_ROD_SCRATCH_FACE], p.frictionSolve > 0.5f, normalA, normalB, prescribed);
         const float solveWeight = HairRodSolveWeight(scratch, base + i);
         contact.keep *= solveWeight;
         const bool pinned = HairRodBit(pins, i);
@@ -593,6 +609,33 @@ uint HairRodSolve(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStructuredBu
                     continue; // lies on it already, or the solve does not take it in
                 }
                 code = (code & 15u) == HAIR_ROD_NOT_ADMITTED ? (code & 0xF0u) | c : (code & 15u) | (c << 4u);
+                ++count;
+            }
+            // Step S10e (hair.sim rod_field_faces): a point on one face of a mesh field's valley that this solve takes into the
+            // field under another face (normals more than 30 degrees apart) has that face admitted as a second contact: the
+            // field is one collider, so the loop above never admits it, and the point would otherwise go from face to face
+            // in alternate substeps (the ear-front cycle). The face is the plane through where the solve took the point.
+            for (uint f = 0u; f < colliderCount && g_HairFieldFaces && count < 2u && had == 1u && code == (HAIR_ROD_NOT_ADMITTED | (HAIR_ROD_NOT_ADMITTED << 4u)); ++f)
+            {
+                if (motions[f].kind != HAIR_COLLIDER_KIND_FIELD)
+                {
+                    continue;
+                }
+                float3 lying;
+                float3 under;
+                float3 surface;
+                float parameter;
+                if (HairColliderGap(motions[f], state.position, frameShare, p.margin, lying, surface, parameter) > HAIR_ROD_CONTACT_BAND)
+                {
+                    continue;
+                }
+                const float endGap = HairColliderGap(motions[f], end, frameShare, p.margin, under, surface, parameter);
+                if (endGap >= -HAIR_ROD_CONTACT_BAND || dot(lying, under) >= HAIR_ROD_FACE_COSINE)
+                {
+                    continue;
+                }
+                scratch[HairRodScratchSlot(base + i) + HAIR_ROD_SCRATCH_FACE] = float4(under, endGap - dot(under, end - state.position));
+                code = (code & 0xF0u) | HAIR_ROD_FACE_ADMITTED;
                 ++count;
             }
             if (count > had)
