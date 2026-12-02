@@ -1058,10 +1058,12 @@ HairRuntime::HairRuntime(HairCapacities capacities)
         const std::string_view text(value);
         m_state->sim.dispatch = text == "ranks" ? HairSimDispatch::Ranks : text == "team" ? HairSimDispatch::Team : HairSimDispatch::Inline;
     }
+    if (const char* value = std::getenv("BR_HAIR_ASYNC")) m_state->sim.asyncQueue = std::atoi(value) != 0; // step S14a
     if (const char* value = std::getenv("BR_HAIR_GUIDE_CONTACTS")) m_state->sim.guideContacts = std::atoi(value) != 0; // step S10b
     if (const char* value = std::getenv("BR_HAIR_TEAM_COOPERATIVE")) m_state->sim.teamCooperative = static_cast<std::uint32_t>(std::atoi(value)); // step S12d
     if (const char* value = std::getenv("BR_HAIR_TEAM_SORT")) m_state->sim.teamSort = std::atoi(value) != 0;
     if (const char* value = std::getenv("BR_HAIR_TEAM_COSTLY")) m_state->sim.teamCostly = static_cast<std::uint32_t>(std::atoi(value));
+    if (const char* value = std::getenv("BR_HAIR_TEAM_PARALLEL")) m_state->sim.teamParallel = static_cast<std::uint32_t>(std::atoi(value)); // step S13b
     if (const char* compliance = std::getenv("BR_HAIR_ROD_SHAPE_COMPLIANCE")) {
         m_state->sim.rodShapeCompliance = (std::max)(static_cast<float>(std::atof(compliance)), 0.0f);
     }
@@ -4759,6 +4761,7 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         std::ranges::copy(groom.guideLevelOffsets, dispatch.guideLevelOffsets.begin());
         plan.instances.push_back(dispatch);
         plan.simulate = plan.simulate || instance.simActive;
+        plan.evaluatePgi = plan.evaluatePgi || (state.sim.pgi && gpu.pgiTierWeight > 0.0f); // step S14b (HairPgiWeight's conditions)
         planClusters += gpu.clusterCount;
         planPoints += gpu.pointCount;
 
@@ -4891,7 +4894,8 @@ void HairRuntime::UpdateFrame(const HairFrameInputs& inputs, const HairUpload& u
         plan.team = plan.restInline && state.sim.dispatch == HairSimDispatch::Team && state.traceMode == HAIR_SIM_TRACE_MODE_OFF && !rigged &&
             !state.sim.rodStick && !state.sim.rodFrictionSolve && !state.sim.rodSegmentContact && state.sim.dragModel != HairDragModel::Physical &&
             contactInstances == 0u;
-        plan.teamCooperative = state.sim.teamCooperative | ((std::min)(state.sim.teamCostly, 255u) << 8u) | (state.sim.teamSort ? 0x80000000u : 0u);
+        plan.teamCooperative = state.sim.teamCooperative | ((std::min)(state.sim.teamCostly, 255u) << 8u) | ((std::min)(state.sim.teamParallel, 3u) << 16u) |
+            (state.sim.teamSort ? 0x80000000u : 0u);
         for (std::uint32_t level = 0u; level < HAIR_MAX_GUIDE_LEVELS; ++level) {
             plan.levelGroupFirst[level] = static_cast<std::uint32_t>(groups.size());
             for (const auto& dispatch : plan.instances) {

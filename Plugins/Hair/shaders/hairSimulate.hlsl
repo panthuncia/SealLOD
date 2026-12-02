@@ -92,6 +92,10 @@
 // 0: never.
 #define HAIR_TEAM_COSTLY ((HAIR_TEAM_CONTROL >> 8u) & 255u)
 #define HAIR_TEAM_SORTS ((HAIR_TEAM_CONTROL >> 31u) != 0u)
+// Bits 16-17 (step S13b, hair.sim team_parallel): the stretch passes and the frames' update taken in one wave a guide, their tridiagonals
+// by parallel cyclic reduction across its lanes, in every part (HairTeamCyclicSolve, hairSimulateTeam.hlsli).
+#define HAIR_TEAM_PARALLEL_STRETCH (((HAIR_TEAM_CONTROL >> 16u) & 1u) != 0u)
+#define HAIR_TEAM_PARALLEL_FRAMES (((HAIR_TEAM_CONTROL >> 17u) & 1u) != 0u)
 
 // Stretch solves a substep. One leaves about 1e-3 of a segment's length on a calm strand, two 1e-5; the third is for
 // roots and colliders that jump (a frame that repeats or skips the entity's motion).
@@ -1192,7 +1196,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 ++solves;
                 const uint releases = HairRodSolve(guidePoints, simScratch, guideFrames, rodRests, guideRest, restBase, base, restRow, pointCount,
                     follow, previousFollow, rodParameters, colliderMask, frameShare, simTrace, traceRow, released,
-                    solve + 1u == HAIR_ROD_CONTACT_SOLVES, substepAdmissions, frictionOvershoots, rig.pins, rig.clampFirst, rig.clampLast, clampReaction);
+                    solve + 1u == HAIR_ROD_CONTACT_SOLVES, substepAdmissions, frictionOvershoots, rig.pins, rig.clampFirst, rig.clampLast, clampReaction, false);
                 ++workSolves;
                 workSweeps += 2u;
                 if (releases == 0u)

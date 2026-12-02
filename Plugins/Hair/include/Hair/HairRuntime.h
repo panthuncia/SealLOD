@@ -326,11 +326,18 @@ struct HairSimSettings {
     bool broadCheck = false;
     // Step S11c (docs/hair.md, "Simulation"): how the rod's simulate pass is dispatched. BR_HAIR_DISPATCH sets it at start.
     HairSimDispatch dispatch = HairSimDispatch::Team; // step S12d (S11c: Inline)
+    // Step S14a (docs/hair.md, "Passes"): the passes before culling (Select through Evaluate) on the plugin's own compute queue
+    // (kHairAsyncQueueName), overlapping the renderer's culling and rasterization; the rasterizer's passes wait for them. A change
+    // takes effect when the frame graph is next built (any graph rebuild). BR_HAIR_ASYNC sets it at start.
+    bool asyncQueue = false;
     // Step S12d (dispatch "team"): a part of the frame with at most this many of a thread group's 64 guides takes the stretch passes, the
     // frames' update and the banded solve with the group's threads on its points; one with more on each guide's thread.
     std::uint32_t teamCooperative = 16u;
     std::uint32_t teamCostly = 0u; // step S12d: % of a part's points near colliders from which it is cooperative whatever its guides (0: never)
     bool teamSort = false; // step S12d: the team kernel takes its collision work sorted by expected cost (hairSimulateTeam.hlsli); measured neutral
+    // Step S13b: the team kernel's stretch passes (bit 0) and frames' update (bit 1) in one wave a guide, their tridiagonals solved by
+    // parallel cyclic reduction across its lanes (hairSimulateTeam.hlsli, HairTeamCyclicSolve); off: on each guide's thread (measured faster).
+    std::uint32_t teamParallel = 0u;
     // Step S10b (docs/hair.md, "Guide contacts"): sparse frictional contacts between the guides of a near-tier instance (rod
     // solver): segments of different guides closer than the sum of their lock radii (GuideContactRadii, times contactRadius)
     // push each other apart (unilateral, equal and opposite, friction with a static anchor), found through a hash of cells of
@@ -1318,7 +1325,7 @@ struct HairFramePlan {
     std::uint32_t currentTierGroups = 0u;
     bool restInline = false; // step S11c: HairSimDispatch::Inline with the rod solver: the simulate pass's threads take the rest test
     bool team = false;       // step S12d: HairSimDispatch::Team and nothing the team kernel leaves to the other: HairSimulateRodTeamCS
-    std::uint32_t teamCooperative = 0u; // HairSimSettings::teamCooperative, and teamSort in bit 31
+    std::uint32_t teamCooperative = 0u; // HairSimSettings::teamCooperative, teamCostly in bits 8-15, teamParallel in bits 16-17, teamSort in bit 31
     std::array<std::uint32_t, HAIR_MAX_GUIDE_LEVELS + 1u> levelGroupFirst{};
     // The collective grid (step S5): whether the grid pass records, and the rows of the HairSimGroup list after the
     // guide levels' that cover the frame's grid cells (an instance and HAIR_GRID_GROUP_CELLS cells from firstRank each).
@@ -1338,6 +1345,7 @@ struct HairFramePlan {
     std::uint32_t airGroups = 0u;
     std::uint32_t airPressureIterations = 0u;
     std::uint32_t evaluateGroups = 0u; // the most clusters the visible list can hold this frame
+    bool evaluatePgi = false;          // step S14b: some instance's pgiTierWeight is above 0: the main view evaluates with HairEvaluatePgiCS
     std::uint32_t rasterRows = 0u;     // the most pool rows this frame can use
     HairDebugView debugView = HairDebugView::Off;
     std::uint32_t guideMetric = HAIR_GUIDE_METRIC_SPEED; // the guide view's (step S4f)

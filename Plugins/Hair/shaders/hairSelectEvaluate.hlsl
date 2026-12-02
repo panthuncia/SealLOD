@@ -557,9 +557,12 @@ void HairCoverStrand(HairInstanceGPU instance, uint instanceIndex, uint poolBase
     }
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)] // HAIR_MAX_STRANDS_PER_CLUSTER: one thread per strand of a cluster
-void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex)
+// Step S14b: two kernels from one text. HairEvaluatePgiCS holds guided interpolation (step S8b); HairEvaluateCS leaves it out
+// (`pgiKernel` false folds the branch away), so the frame skinning's registers are not sized by the guided sweeps': the CPU takes
+// the guided kernel in a frame where some instance's pgiTierWeight is above 0 (HairFramePlan::evaluatePgi), the only frames where any
+// strand takes the guided path, and in a frame that simulates nothing: the rigid path's strided reads and writes ran 30% slower at the
+// plain kernel's occupancy (twice the groups an SM), the simulated paths 1.5-5% faster.
+void HairEvaluate(uint3 groupId, uint strandIndex, const bool pgiKernel)
 {
     StructuredBuffer<HairFrameGPU> frameState = ResourceDescriptorHeap[HAIR_FRAME_STATE];
     RWStructuredBuffer<uint> counters = ResourceDescriptorHeap[HAIR_COUNTERS];
@@ -706,7 +709,7 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
         // its frame-skinned self by the cluster's weight. Rod guides only: the turns are their frames'.
         const bool tied = rigged && (strand.tieParameter > 0.0f || strand.bundle != HAIR_INVALID_INDEX);
         // Step S9: guided interpolation is the near tier's, faded in and out over a tier change (pgiTierWeight).
-        const float pgiWeight = simulated.isGuide || tied || !simulated.rod || !(instance.pgiTierWeight > 0.0f)
+        const float pgiWeight = !pgiKernel || simulated.isGuide || tied || !simulated.rod || !(instance.pgiTierWeight > 0.0f)
             ? 0.0f : instance.pgiTierWeight * HairPgiWeight(frame, visible, cluster, shadowView);
         if (pgiWeight > 0.0f)
         {
@@ -1020,4 +1023,18 @@ void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex
         poolSegmentIds[poolBase + vertex] =
             vertex < segmentCount ? HairPackSegmentId(visibleIndex, strandIndex, vertex) : HAIR_INVALID_INDEX;
     }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)] // HAIR_MAX_STRANDS_PER_CLUSTER: one thread per strand of a cluster
+void HairEvaluateCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex)
+{
+    HairEvaluate(groupId, strandIndex, false);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void HairEvaluatePgiCS(uint3 groupId : SV_GroupID, uint strandIndex : SV_GroupIndex)
+{
+    HairEvaluate(groupId, strandIndex, true);
 }

@@ -57,6 +57,7 @@ void AppendPlanRevision(std::vector<uint64_t>& out, const HairFramePlan& plan)
     br::render::AppendRevision(out, plan.cosserat);
     br::render::AppendRevisionRows(out, plan.levelGroupFirst.data(), plan.levelGroupFirst.size());
     br::render::AppendRevision(out, plan.evaluateGroups);
+    br::render::AppendRevision(out, plan.evaluatePgi); // step S14b
     br::render::AppendRevision(out, plan.rasterRows);
     br::render::AppendRevision(out, plan.debugView);
     br::render::AppendRevision(out, plan.renderPath);
@@ -849,6 +850,7 @@ public:
 
 struct HairEvaluateBindings {
     br::PipelineState pipeline;
+    br::PipelineState pipelinePgi; // step S14b: HairEvaluatePgiCS, in a frame that guides strands (main view) or simulates nothing
     org::DeclaredViewToken instances, clusters, strands, rootBindings, points, frameState, counters, visibleClusters,
         poolVertices, poolSegmentIds, guidePoints, guidePointRanges, simMetrics, colliders, colliderLists, guideFrames, guideConstraints, meshColliders,
         meshFields;
@@ -871,6 +873,8 @@ public:
         HairEvaluateBindings bindings{};
         bindings.pipeline = m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(
             L"HairShaders/hairSelectEvaluate.hlsl", L"HairEvaluateCS", "Hair.Evaluate"));
+        bindings.pipelinePgi = br::render::DeclarePipeline(br::render::ComputePipeline(
+            L"HairShaders/hairSelectEvaluate.hlsl", L"HairEvaluatePgiCS", "Hair.EvaluatePgi"));
         builder.ShaderResource(Builtin::PerObjectBuffer, Builtin::CameraBuffer, Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo);
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
@@ -928,7 +932,10 @@ public:
         constants[19] = recording.Index(bindings.guideConstraints);
         constants[20] = recording.Index(bindings.meshColliders);
         constants[21] = recording.Index(bindings.meshFields);
-        br::render::DispatchCompute(recording, bindings.pipeline, constants, groups);
+        // Step S14b: the guided kernel when a strand can take it (the shadow view never guides) or when nothing is simulated
+        // (hairSelectEvaluate.hlsl: the rigid path runs faster at its occupancy).
+        const bool guidedKernel = (!bindings.shadowView && frame.plan.evaluatePgi) || !frame.plan.simulate;
+        br::render::DispatchCompute(recording, guidedKernel ? bindings.pipelinePgi : bindings.pipeline, constants, groups);
     }
 
 private:
@@ -1901,12 +1908,23 @@ private:
 HairExtension::HairExtension(std::shared_ptr<HairRuntime> runtime)
     : m_runtime(std::move(runtime)), m_shadowMap(std::make_shared<ShadowMap>()) {}
 
+void HairExtension::Initialize(org::RenderGraph& rg)
+{
+    // Step S14a: made once with the graph (named queues survive rebuilds); used only while hair.sim {async} is on. ManualOnly: no
+    // other pass is scheduled there.
+    rg.CreateQueue(org::QueueKind::Compute, kHairAsyncQueueName, org::QueueAutoAssignmentPolicy::ManualOnly);
+}
+
 void HairExtension::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& out)
 {
     // Before culling, where procedural wind writes its palettes. Selection and evaluation need the main view's camera and
     // the entities' transforms, and nothing of the frame's opaque geometry. Evaluation is last: it draws the strands
     // selection chose from the guide state the two simulation passes leave.
     const auto beforeCulling = org::ExternalInsertPoint::Before("CLodOpaque::HierarchicalCullingPass1");
+    // Step S14a: with hair.sim {async} these passes (to Voxelize) run on the extension's own compute queue, so the renderer's culling
+    // and rasterization do not wait behind them; the first pass that reads what they write (Hair::Classify / Hair::Raster, the
+    // shadow passes) waits for that queue.
+    const std::size_t firstEarly = out.size();
     out.push_back(org::ExternalPassDesc::Compute("Hair::Select", std::make_shared<HairSelectPass>(m_runtime)).At(beforeCulling));
     out.push_back(org::ExternalPassDesc::Compute("Hair::RootCheck", std::make_shared<HairRootCheckPass>(m_runtime)).At(beforeCulling));
     out.push_back(org::ExternalPassDesc::Compute("Hair::Colliders", std::make_shared<HairCollidersPass>(m_runtime)).At(beforeCulling)); // step S11d
@@ -1920,6 +1938,19 @@ void HairExtension::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org
     auto afterEvaluate = beforeCulling;
     afterEvaluate.AlsoAfter("Hair::Evaluate");
     out.push_back(org::ExternalPassDesc::Compute("Hair::Voxelize", std::make_shared<HairVoxelizePass>(m_runtime)).At(afterEvaluate));
+    // Step S14a: an insert point is a hard ordering, so Before(culling) would make the culling wait for this queue. Async, the
+    // group follows the frame's streaming start (the last pass before culling) instead and only the rasterizer's first pass waits
+    // for it; the inputs (transforms, wind palettes, skinning) are written before that anchor.
+    if (m_runtime->SimSettings().asyncQueue) {
+        auto asyncPoint = org::ExternalInsertPoint::After("CLod::StreamingBeginFramePass");
+        asyncPoint.AlsoBefore("Hair::Classify");
+        for (std::size_t i = firstEarly; i < out.size(); ++i) {
+            out[i].OnQueue(kHairAsyncQueueName);
+            auto where = asyncPoint;
+            if (out[i].name == "Hair::Voxelize") where.AlsoAfter("Hair::Evaluate");
+            out[i].At(std::move(where));
+        }
+    }
 
     // The rasterizer tests against the opaque visibility buffer, so it runs once that is complete. Every pass that
     // writes it is placed before MaterialHistogramPass, the first pass to read the finished buffer, so after that pass

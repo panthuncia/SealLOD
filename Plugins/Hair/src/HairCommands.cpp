@@ -747,6 +747,8 @@ Json DescribeSim(const HairSimStatus& status)
         { "broad_check", settings.broadCheck }, // step S11b
         { "dispatch", settings.dispatch == HairSimDispatch::Ranks ? "ranks" : settings.dispatch == HairSimDispatch::Team ? "team" : "inline" }, // S11c, S12d
         { "team_cooperative", settings.teamCooperative }, { "team_sort", settings.teamSort }, { "team_costly", settings.teamCostly }, // step S12d
+        { "team_parallel", settings.teamParallel }, // step S13b
+        { "async", settings.asyncQueue }, // step S14a
         { "guide_contacts", settings.guideContacts }, // step S10b
         { "contact_radius", settings.contactRadius },
         { "contact_cell", settings.contactCell },
@@ -1489,9 +1491,11 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
             sim.dispatch = dispatch == "ranks" ? HairSimDispatch::Ranks : dispatch == "team" ? HairSimDispatch::Team : HairSimDispatch::Inline;
         }
         sim.guideContacts = args.value("guide_contacts", sim.guideContacts); // step S10b
+        sim.asyncQueue = args.value("async", sim.asyncQueue); // step S14a
         sim.teamCooperative = (std::min)(args.value("team_cooperative", sim.teamCooperative), 64u); // step S12d
         sim.teamSort = args.value("team_sort", sim.teamSort);
         sim.teamCostly = (std::min)(args.value("team_costly", sim.teamCostly), 100u);
+        sim.teamParallel = (std::min)(args.value("team_parallel", sim.teamParallel), 3u); // step S13b
         sim.contactRadius = std::clamp(args.value("contact_radius", sim.contactRadius), 0.0f, 10.0f);
         sim.contactCell = std::clamp(args.value("contact_cell", sim.contactCell), 0.002f, 0.1f);
         sim.grid = args.value("grid", sim.grid);

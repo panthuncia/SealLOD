@@ -1,6 +1,13 @@
 // The simulate pass's frame of one guide up to its substeps (hairSimulate.hlsl): included as text in the body of HairSimulate and of
 // the team kernel's HairTeamBegin (step S12d, hairSimulateTeam.hlsli), so both take the same arithmetic. Expects `groupId`,
 // `groupIndex` and `solver`, and HAIR_SIM_LEAVE: how a thread whose guide takes no frame leaves (`return` in HairSimulate).
+// Step S13a: the team kernel's copy (HAIR_SIM_TEAM_FRAME) leaves out what the CPU never gives it (HairRuntime.cpp's plan.team: no trace,
+// physical drag or guide contacts): HAIR_SIM_UNLESS_TEAM(condition) is false there, so those paths are not in its code at all.
+#ifdef HAIR_SIM_TEAM_FRAME
+#define HAIR_SIM_UNLESS_TEAM(condition) false
+#else
+#define HAIR_SIM_UNLESS_TEAM(condition) (condition)
+#endif
     const bool rod = solver == HAIR_SOLVER_ROD;
     const bool cosserat = solver == HAIR_SOLVER_COSSERAT;
     const bool framed = rod || cosserat; // the solver keeps material frames (Hair.GuideFrames)
@@ -77,7 +84,7 @@
 
     const HairSimFrameGPU sim = simFrame[0];
     // Stage 4 M1: the drag in the rod solve's mass (hairRod.hlsli's HairRodSolveWeight), with the physical drag only.
-    g_HairDragInSolve = rod && sim.dragModel == HAIR_DRAG_MODEL_PHYSICAL && (sim.airFlags & HAIR_SIM_AIR_DRAG_IN_SOLVE) != 0u;
+    g_HairDragInSolve = rod && HAIR_SIM_UNLESS_TEAM(sim.dragModel == HAIR_DRAG_MODEL_PHYSICAL) && (sim.airFlags & HAIR_SIM_AIR_DRAG_IN_SOLVE) != 0u;
     g_HairFieldFaces = rod && (sim.testFlags & HAIR_SIM_TEST_FIELD_FACES) != 0u; // step S10e
     const uint strandRow = guideStrandIndices[instance.guideBase + rank];
     const HairStrandRecord strand = strands[instance.strandBase + strandRow];
@@ -92,7 +99,7 @@
     bool tracing = false;
     uint traceCursor = 0u;
     uint traceCapacity = 0u;
-    if (sim.traceMode != HAIR_SIM_TRACE_MODE_OFF)
+    if (HAIR_SIM_UNLESS_TEAM(sim.traceMode != HAIR_SIM_TRACE_MODE_OFF))
     {
         tracing = simTrace[0] == HAIR_SIM_TRACE_STATE_TRACING && simTrace[1] == instanceIndex && simTrace[2] == rank &&
             (simTrace[3] == 0u || simTrace[3] == pointCount);
@@ -209,7 +216,7 @@
     // air is the air at the fibres: the exchange that made it took the momentum the hair takes from it, so no transmittance
     // applies on top (the hair's own implicit drag toward it takes what the field's air lost, HairAirExchangeShare).
     const HairAirSource airSource = HairMakeAirSource(sim, HAIR_WIND_FRAME, instanceIndex);
-    const bool physicalDrag = sim.dragModel == HAIR_DRAG_MODEL_PHYSICAL;
+    const bool physicalDrag = HAIR_SIM_UNLESS_TEAM(sim.dragModel == HAIR_DRAG_MODEL_PHYSICAL);
     const bool shielded = framed && physicalDrag && sim.airShieldScale > 0.0f;
     const bool fieldAir = framed && physicalDrag && (instance.airFieldFlags & HAIR_AIR_FIELD_LIVE) != 0u && instance.airFieldWeight > 0.0f;
     const bool airRows = framed && physicalDrag && (shielded || g_HairDragInSolve || fieldAir);
@@ -668,7 +675,7 @@
     // impulse is taken over the frame as an acceleration in the integration (contactAcceleration). A guide asleep takes
     // neither (it holds still, as a support would).
     const bool contacts = rod && advance && !asleep && !reset && !promoted && pointCount >= 3u &&
-        (instance.simFlags & HAIR_SIM_FLAG_CONTACTS) != 0u && instance.contactBase != HAIR_INVALID_INDEX;
+        HAIR_SIM_UNLESS_TEAM((instance.simFlags & HAIR_SIM_FLAG_CONTACTS) != 0u) && instance.contactBase != HAIR_INVALID_INDEX;
     const uint contactRow = instance.contactBase + (base - instance.guidePointBase);
     const float contactSeconds = max(sim.stepSeconds * (float)sim.stepCount, 1.0e-6f);
     if (contacts)
@@ -879,3 +886,4 @@
     uint guardCapped = 0u;
     bool guardFutile = false; // step S10e: a part of this frame started inside a collider (HairRodGuardMayHalve)
     bool guardSqueezed = false; // step S11a: ... or with a point squeezed between two (a measure)
+#undef HAIR_SIM_UNLESS_TEAM

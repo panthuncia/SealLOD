@@ -10,6 +10,9 @@
 
 namespace br::hair {
 
+// Step S14a: the compute queue the extension makes for the passes before culling when hair.sim {async} is on.
+inline constexpr const char* kHairAsyncQueueName = "Hair.Async";
+
 // The hair passes of a frame graph. Register it in the Visibility epoch (PipelineRecipe::AddExtension). It adds
 // Hair::Select, Hair::RootCheck, Hair::Simulate, Hair::GuideLevels and Hair::Evaluate before culling, Hair::Raster once
 // the opaque visibility buffer is complete, Hair::Resolve and Hair::Probe after material evaluation, and the debug view
@@ -24,6 +27,7 @@ public:
     // What the shade pass needs of the shadow map that no name reaches: its cached pages (src/HairExtension.cpp).
     // Filled when the shadow map gathers hair's passes; the shade pass reads it when it declares.
     struct ShadowMap;
+    void Initialize(org::RenderGraph& rg) override;
     void GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& out) override;
 
     std::string_view GetVirtualShadowCasterProviderId() const noexcept override { return "Hair"; }
