@@ -11,31 +11,45 @@
     const bool rod = solver == HAIR_SOLVER_ROD;
     const bool cosserat = solver == HAIR_SOLVER_COSSERAT;
     const bool framed = rod || cosserat; // the solver keeps material frames (Hair.GuideFrames)
+    const bool fast = solver == HAIR_SOLVER_FAST; // step S17c: the fast solver takes pins, locked ties, covers and the rest test as the rod does
     StructuredBuffer<HairInstanceGPU> instances = ResourceDescriptorHeap[HAIR_INSTANCES];
     StructuredBuffer<HairSimGroup> simGroups = ResourceDescriptorHeap[HAIR_SIM_GROUPS];
-    const HairSimGroup simGroup = simGroups[HAIR_SIM_GROUP_FIRST + groupId.x];
+    const HairSimGroup simGroup = simGroups[HAIR_SIM_GROUP_FIRST + HAIR_SIM_FAST_ROW];
     const uint instanceIndex = simGroup.instanceIndex;
     const HairInstanceGPU instance = instances[instanceIndex];
     // Step S11d: the instance's colliders into the group's memory (a barrier: before any thread returns).
     HairLoadGroupColliders(instance, groupIndex);
 #ifdef HAIR_SIM_TEAM_FRAME
     const uint rank = HairTeamRank(instance, simGroup, groupIndex); // step S16c (team_order)
+    const uint groupSlot = groupIndex;
+    const uint groupGuides = simGroup.count;
+#elif defined(HAIR_SIM_FAST_KERNEL)
+    // Step S17h: HAIR_SIM_FAST_LANES_LOG2 (the dispatch's) lanes a guide, consecutive (hairSimulateShared.hlsli's g_FastLanes): the
+    // dispatch has that many groups a HairSimGroup row (HAIR_SIM_FAST_ROW), each with 64 >> log2 of the row's guides.
+    g_FastLanes = 1u << HAIR_SIM_FAST_LANES_LOG2;
+    g_FastSub = groupIndex & (g_FastLanes - 1u);
+    const uint groupSlot = (HAIR_SIM_FAST_PART << (6u - HAIR_SIM_FAST_LANES_LOG2)) + (groupIndex >> HAIR_SIM_FAST_LANES_LOG2);
+    const uint groupGuides = simGroup.count;
+    const uint rank = simGroup.firstRank + groupSlot;
 #else
     const uint rank = simGroup.firstRank + groupIndex;
+    const uint groupSlot = groupIndex;
+    const uint groupGuides = simGroup.count;
 #endif
     if ((instance.simFlags & HAIR_SIM_FLAG_ENABLED) == 0u || instance.guidePointBase == HAIR_INVALID_INDEX ||
-        groupIndex >= simGroup.count || rank >= instance.guideCount)
+        groupSlot >= groupGuides || rank >= instance.guideCount)
     {
         HAIR_SIM_LEAVE;
     }
     // Step S11c: a guide asleep that stays asleep is done here (HairRestGuide). The others are counted (a group is one instance's).
-    if (rod && HAIR_SIM_REST_INLINE != 0u)
+    // (Step S17c: the fast solver's guides too.)
+    if ((rod || fast) && HAIR_SIM_REST_INLINE != 0u)
     {
-        if (!HairRestGuide(instanceIndex, rank))
+        if (!HairRestGuide(instanceIndex, rank, fast))
         {
             HAIR_SIM_LEAVE;
         }
-        const uint activeLanes = WaveActiveCountBits(true);
+        const uint activeLanes = WaveActiveCountBits(HAIR_LANE_LEAD);
         if (WaveIsFirstLane())
         {
             RWStructuredBuffer<uint> activeMetrics = ResourceDescriptorHeap[HAIR_SIM_METRICS];
@@ -52,7 +66,7 @@
     const uint pointCount = range.count;
     const uint base = instance.guidePointBase + range.offset;
     // Step S9: the solver's scratch rows are lent for the frame (HairInstanceGPU::simScratchBase); an instance of the far tier
-    // (the current solver) has none and does not need any. The current solver keeps the frames of an instance whose rows
+    // (the fast solver) may have none (step S17d2: its bend solve then takes the sweep). The fast solver keeps the frames of an instance whose rows
     // have them (HAIR_SIM_FLAG_ROD: the frame's solver keeps frames, and the far tier carries them).
     if (framed && instance.simScratchBase == HAIR_INVALID_INDEX)
     {
@@ -118,12 +132,12 @@
     const float scale = HairModelScale(object.model);
     const HairRootFollow follow = HairMakeRootFollow(rootBinding, rootFrame.current, scale);
     const HairRootFollow previousFollow = HairMakeRootFollow(rootBinding, rootFrame.previous, HairModelScale(object.prevModel));
-    // Step S7: the guide's pins and ties (the rod solver's only).
+    // Step S7: the guide's pins and ties (the rod solver's; steps S17c, S17g: and the fast solver's).
     HairRigGuide rig = (HairRigGuide)0;
     rig.tie = HAIR_INVALID_INDEX;
     rig.tiePoint = HAIR_INVALID_INDEX;
     rig.clampFirst = HAIR_INVALID_INDEX;
-    if (rod)
+    if (rod || fast)
     {
         rig = HairLoadRigGuide(instance, rank);
     }
@@ -133,6 +147,23 @@
     // A root that jumped is a teleport: the guide starts again from its rest pose.
     const bool reset = instanceReset ||
         distance(rootFrame.current.position, rootFrame.previous.position) > sim.teleportDistance;
+#ifndef HAIR_SIM_TEAM_FRAME
+    // Step S17i: a released sliding tie whose point had slid gives the slide back first (HairTieGiveBack): the guide keeps the tie's
+    // pins, its tie point going back along the axis, until its slide (row 0's scratch0) is 0. (The team kernel takes no ties; a field
+    // for this in HairRigGuide permuted the split kernels' phis.)
+    bool tieGiving = false;
+    if ((rod || fast) && !reset && rig.tie != HAIR_INVALID_INDEX && rig.tiePoint == HAIR_INVALID_INDEX && guidePoints[base].scratch0 != 0.0f)
+    {
+        HairInstanceGPU tied = instance;
+        tied.tieReleased &= ~(1u << rig.tie);
+        const HairRigGuide held = HairLoadRigGuide(tied, rank);
+        if (held.sliding)
+        {
+            rig = held;
+            tieGiving = true;
+        }
+    }
+#endif
 
     // The guide's blend state for this frame. A blend that turns round keeps its pull.
     const bool promoted = !reset && (guideState & HAIR_GUIDE_STATE_SIMULATED) == 0u;
@@ -241,9 +272,18 @@
     // applies on top (the hair's own implicit drag toward it takes what the field's air lost, HairAirExchangeShare).
     const HairAirSource airSource = HairMakeAirSource(sim, HAIR_WIND_FRAME, instanceIndex);
     const bool physicalDrag = HAIR_SIM_UNLESS_TEAM(sim.dragModel == HAIR_DRAG_MODEL_PHYSICAL);
-    const bool shielded = framed && physicalDrag && sim.airShieldScale > 0.0f;
-    const bool fieldAir = framed && physicalDrag && (instance.airFieldFlags & HAIR_AIR_FIELD_LIVE) != 0u && instance.airFieldWeight > 0.0f;
-    const bool airRows = framed && physicalDrag && (shielded || g_HairDragInSolve || fieldAir);
+    // Step S17f: the fast solver's too, where it has scratch rows (its lend's HAIR_ROD_SCRATCH_AIR and _POROUS rows: its bend takes the
+    // first four); one without them takes the free air. Only in the fast solver's kernel (HAIR_SIM_FAST_KERNEL, its pipeline's
+    // define): the entries share this body, and the expression, folded to `framed` in the others, still reshaped the rod kernel's
+    // control flow (docs/hair.md, Traps).
+#ifdef HAIR_SIM_FAST_KERNEL
+    const bool airSolver = framed || (fast && instance.simScratchBase != HAIR_INVALID_INDEX);
+#else
+    const bool airSolver = framed;
+#endif
+    const bool shielded = airSolver && physicalDrag && sim.airShieldScale > 0.0f;
+    const bool fieldAir = airSolver && physicalDrag && (instance.airFieldFlags & HAIR_AIR_FIELD_LIVE) != 0u && instance.airFieldWeight > 0.0f;
+    const bool airRows = airSolver && physicalDrag && (shielded || g_HairDragInSolve || fieldAir);
     uint fieldPoints = 0u;
     float fieldRelativeMax = 0.0f; // m/s: the fastest air relative to a point, for sleep
     uint airPoints = 0u;
@@ -438,7 +478,7 @@
         {
             // A guide that goes on from the state its rows hold must find them written for this instance in the frame
             // before: counted when not. Then the stamp of this frame, which the passes that read the guide check.
-            if (!reset && state.guideState != HAIR_GUIDE_STAMP(instanceIndex, sim.frameNumber - 1u))
+            if (HAIR_LANE_LEAD && !reset && state.guideState != HAIR_GUIDE_STAMP(instanceIndex, sim.frameNumber - 1u))
             {
                 InterlockedAdd(metrics[instanceIndex * HAIR_SIM_METRIC_COUNT + HAIR_SIM_METRIC_STALE_GUIDES], 1u);
             }
@@ -518,7 +558,7 @@
     // points are kinematic (rig.pins): where the frame takes them is HairCoverPinEnd's, below.
     uint2 coverPins = uint2(0u, 0u);
     // (The release needs no collider: its pins go with the head.)
-    const uint coverPhase = rod && pointCount >= 3u && instance.coverPinBase != HAIR_INVALID_INDEX &&
+    const uint coverPhase = (rod || fast) && pointCount >= 3u && instance.coverPinBase != HAIR_INVALID_INDEX &&
         (instance.coverSlot < colliderCount || (instance.coverFlags & HAIR_COVER_RELEASE) != 0u) ? instance.coverFlags & HAIR_COVER_PHASES : 0u;
     HairRodPose coverStart = (HairRodPose)0;
     HairRodPose coverEnd = (HairRodPose)0;
@@ -584,7 +624,7 @@
     // would have touched (HAIR_SIM_METRIC_BROAD_MISSES: must stay 0).
     // (The growth's scalars; the air's at the root only when the ProceduralWind field blows, and only for a guide that takes a mask.)
     const float broadSeconds = advance ? sim.stepSeconds * (float)sim.stepCount : 0.0f;
-    const float broadRelax = physicalDrag ? 1.0f : saturate((framed ? instance.drag : sim.damping) * broadSeconds);
+    const float broadRelax = physicalDrag ? 1.0f : saturate(instance.drag * broadSeconds);
     float colliderTravel = 0.0f;
     uint colliderMask = 0u;
     uint keptFlags = 0u;
@@ -664,7 +704,7 @@
     // frame from the frame's end (the colliders' ends, the held points carried there), so when the collider leaves point 1 the
     // run is free again, from where it was held. A rig's own pins end the run.
     uint2 covered = uint2(0u, 0u);
-    if (rod && !asleep && !reset && pointCount >= 3u && colliderMask != 0u)
+    if ((rod || fast) && !asleep && !reset && pointCount >= 3u && colliderMask != 0u)
     {
         uint cover = HAIR_INVALID_INDEX;
         for (uint pending = colliderMask; pending != 0u && cover == HAIR_INVALID_INDEX; pending &= pending - 1u)
@@ -754,8 +794,8 @@
         : coverWhole ? 1u // step S11e: a wholly pinned guide (its points are carried, nothing is solved)
         : clamp((uint)ceil(travel / HAIR_SIM_SUBSTEP_TRAVEL), askedSubsteps, max(askedSubsteps, HAIR_SIM_MAX_SUBSTEPS));
     // Step S7: the members of a free tie project together in every substep (HairProjectFreeTies): every guide of a wave that
-    // holds one takes the wave's most substeps.
-    if (rod && WaveActiveAnyTrue(rig.freeMember))
+    // holds one takes the wave's most substeps (step S17g: the fast solver's too).
+    if ((rod || fast) && WaveActiveAnyTrue(rig.freeMember))
     {
         const uint most = WaveActiveMax(substepCount);
         substepCount = substepCount != 0u ? most : 0u;
@@ -775,14 +815,13 @@
     float substepSeconds = advance && substepCount != 0u
         ? sim.stepSeconds * (float)sim.stepCount / (float)substepCount
         : sim.stepSeconds / (float)max(sim.substeps, 1u);
-    // The rod solver's drag is its groom's (GroomPhysicalMaterial::drag); the current solver's hair.sim's.
-    const float drag = framed ? instance.drag : sim.damping;
+    // The drag is the groom's (GroomPhysicalMaterial::drag; step S17c: the fast solver's too, before hair.sim damping).
+    const float drag = instance.drag;
     float dragShare = 1.0f - exp(-drag * substepSeconds);
     float3 gravityStep = sim.gravity * (substepSeconds * substepSeconds);
     float stretchCompliance = sim.stretchCompliance / (substepSeconds * substepSeconds);
-    const float bendCompliance = sim.bendCompliance / (substepSeconds * substepSeconds); // the current solver's only
-    // The shape pull: the frame's solver's, or the current solver's for an instance of the far tier (step S9).
-    const float shapeCompliance = framed ? sim.shapeCompliance : sim.currentShapeCompliance;
+    // The shape pull: the frame's solver's, or the fast solver's for an instance of the far tier (step S9) or one that chose it (S17b).
+    const float shapeCompliance = framed ? sim.shapeCompliance : sim.fastShapeCompliance;
     // The rod solver's: how far its rest state moves rest offsets and lengths (both scale with gravity), drag along the
     // strand at half the rate across it (a thin cylinder's, by slender-body theory), the share of the root's motion
     // each substep hands the points directly, and its material.

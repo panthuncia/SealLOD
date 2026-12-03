@@ -691,6 +691,7 @@ void HairTeamEnd(uint3 groupId, uint groupIndex)
 {
     const uint slot = groupIndex;
     const bool rod = true;
+    const bool fast = false; // (step S17c: hairSimulateEnd.hlsli's)
     const bool framed = true;
     StructuredBuffer<HairInstanceGPU> instances = ResourceDescriptorHeap[HAIR_INSTANCES];
     StructuredBuffer<HairSimGroup> simGroups = ResourceDescriptorHeap[HAIR_SIM_GROUPS];

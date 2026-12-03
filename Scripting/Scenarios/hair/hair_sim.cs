@@ -273,8 +273,9 @@ public sealed class HairSim : Scenario
         var settled = await Settle(ctx, "at rest", start, limitSeconds: 12);
         CheckPhase(ctx, "at rest", start);
         // Under the rod solver (the default) the rest state is an equilibrium of the groomed shape (since step S4e the inverse
-        // stiffened to its bounds): gravity leaves the hair within 2 mm of it. Under `current`, gravity sags it.
-        bool rodSolver = (Environment.GetEnvironmentVariable("BR_HAIR_SOLVER") ?? "rod") == "rod";
+        // stiffened to its bounds): gravity leaves the hair within 2 mm of it. Under `fast` too since step S17e (its sag-free rest fit);
+        // under `cosserat`, gravity sags it.
+        bool rodSolver = (Environment.GetEnvironmentVariable("BR_HAIR_SOLVER") ?? "rod") is "rod" or "fast" or "current";
         if (rodSolver) ctx.Check(settled.Deviation < 0.002, $"the rest state holds the groomed shape under gravity ({settled.Deviation * 1000:F2} mm off its rigid pose on average)");
         else ctx.Check(settled.Deviation > 0.002, $"gravity moved the hair off its rigid pose ({settled.Deviation * 1000:F2} mm on average)");
         bool fixedStep = Math.Abs(ctx.DeltaTime - 1.0 / 60.0) < 1e-5;

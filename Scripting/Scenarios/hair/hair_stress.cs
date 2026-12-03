@@ -80,7 +80,8 @@
 //                          lingering; the frames after B1's settle are kept as after_mean_settle.
 //   HAIR_STRESS_SUBSTEPS - hair.sim substeps (4).
 //   HAIR_STRESS_TUNNELS  - 0 turns off hair.sim count_tunnels (on by default: points a collider passed through, by case).
-//   HAIR_STRESS_SAG_FREE - 0: hair.sim rod_sag_free false (the rod's plain rest state; with BR_HAIR_ROD_SHAPE_COMPLIANCE=0
+//   HAIR_STRESS_FAST_PULL - the fast solver's shape pull, hair.sim shape_compliance (0.01; a large value is none; step S17e).
+//   HAIR_STRESS_SAG_FREE - 0: hair.sim rod_sag_free and fast_sag_free false (the rod's plain rest state; with BR_HAIR_ROD_SHAPE_COMPLIANCE=0
 //                          what holds the hair is its stiffness and what it lies on).
 //   HAIR_STRESS_STICK    - 0: hair.sim rod_stick false (step S1's friction, after the solve only).
 //   HAIR_STRESS_DRAPE    - 1: checks of the drape over the shoulders for the body grooms (docs/hair.md, "The stress
@@ -1235,6 +1236,9 @@ public sealed class HairStress : Scenario
         var cases = Cases.Where(c => caseFilter.Length == 0 ? c.Default : caseFilter.Contains(c.Name)).ToList();
         bool countTunnels = Environment.GetEnvironmentVariable("HAIR_STRESS_TUNNELS") != "0" && costDir == null;
         bool sagFree = Environment.GetEnvironmentVariable("HAIR_STRESS_SAG_FREE") != "0";
+        // Step S17e: the fast solver's shape pull (hair.sim shape_compliance; large is none) and its sag-free rest state (fast_sag_free).
+        double fastPull = double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_FAST_PULL"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var pullValue) ? pullValue : 0.01;
         string? stickAsked = Environment.GetEnvironmentVariable("HAIR_STRESS_STICK");
         bool drapeChecks = Environment.GetEnvironmentVariable("HAIR_STRESS_DRAPE") == "1";
         int repeatCount = int.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_REPEAT"), out var repeatAsked) && repeatAsked > 1 ? repeatAsked : 1;
@@ -1265,11 +1269,11 @@ public sealed class HairStress : Scenario
         // Every control, so an earlier session's values do not carry over; every guide simulated (lod_force_level 8): the
         // scenario is about the solver.
         var controls = commands.Invoke("hair.sim", new {
-            enabled = false, gravity = new[] { 0.0, -9.81, 0.0 }, damping = 3.0, stretch_compliance = 0.0, bend_compliance = 1e-5, shape_compliance = 0.01,
+            enabled = false, gravity = new[] { 0.0, -9.81, 0.0 }, damping = 3.0, stretch_compliance = 0.0, bend_compliance = 1e-5, shape_compliance = fastPull,
             step_seconds = FrameSeconds, substeps, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 }, gust_amplitude = 0.5, gust_frequency = 0.7,
             friction = 0.3, collision_margin = 0.002, teleport_distance = 1.0, frame_seconds = FrameSeconds, follow_publication = follow,
             lod_full_coverage = 1.0, lod_level0_coverage = 0.125, lod_off_coverage = 0.03, lod_rate = 2.0, lod_force_level = 8.0, lod_point_budget = 0,
-            promote_seconds = 0.25, demote_seconds = 0.25, count_tunnels = countTunnels, rod_sag_free = sagFree,
+            promote_seconds = 0.25, demote_seconds = 0.25, count_tunnels = countTunnels, rod_sag_free = sagFree, fast_sag_free = sagFree,
         });
         ctx.Require(controls.TryGetProperty("follow_publication", out var followReply) && followReply.GetBoolean() == follow,
             $"hair.sim takes follow_publication ({follow})");
@@ -1277,7 +1281,7 @@ public sealed class HairStress : Scenario
         if (stickAsked != null) commands.Invoke("hair.sim", new { rod_stick = stickAsked != "0" });
         if (solver != null) {
             var reply = commands.Invoke("hair.sim", new { solver });
-            ctx.Require(reply.TryGetProperty("solver", out var named) && named.GetString() == solver, $"hair.sim takes solver \"{solver}\" (reply: {reply})");
+            ctx.Require(reply.TryGetProperty("solver", out var named) && named.GetString() == (solver == "current" ? "fast" : solver), $"hair.sim takes solver \"{solver}\" (reply: {reply})"); // (step S17c: current is fast)
         }
         // Step S5: the collective grid's controls (HAIR_STRESS_GRID).
         if (Environment.GetEnvironmentVariable("HAIR_STRESS_GRID") is string gridAsked && gridAsked.TrimStart().StartsWith("{")) {
@@ -1704,6 +1708,18 @@ public sealed class HairStress : Scenario
                     $"root jumps {result["root_shift_frames"]}, publication repeats {result["publication_repeats"]} skips {result["publication_skips"]}");
                 ctx.Check(!nan, $"{groom.Name} {stress.Name}: every metric stays finite and no point is lost");
                 ctx.Check(postSettled.HasValue, $"{groom.Name} {stress.Name}: the hair settles within {SettleLimitSeconds} s after the motion");
+                if (solver == "fast" || solver == "current") {
+                    // Step S17d: the fast solver's bounds (docs/hair.md, "S17d results"): its length clamp ends every substep with no segment
+                    // more than 1% off its rest length (measured up to 1.00%). Step S17e: with its sag-free rest state the release drift p95 of
+                    // the default grooms is within 0.5 mm (measured 0.08-0.09 mm; S17d2 left 15-16 mm).
+                    double fastStretch = Max(stressRows.Select(r => r.StretchMax));
+                    ctx.Check(fastStretch <= 0.0101, $"{groom.Name} {stress.Name}: fast: no segment ends a frame stretched past 1% (the clamp) ({fastStretch:P2})");
+                    // (Step S17f: in the default medium only: with physical air and the local air field the field's air moves the released
+                    // hair, the rod's too: p95 0.3-0.9 mm for both solvers.)
+                    double sagBound = groom.Default && sagFree && Environment.GetEnvironmentVariable("HAIR_STRESS_MEDIUM") is null ? 0.0005 : double.NaN;
+                    if (((Dictionary<string, object?>)result["release_drift"]!)["p95_m"] is double sagP95 && !double.IsNaN(sagBound))
+                        ctx.Check(sagP95 <= sagBound, $"{groom.Name} {stress.Name}: fast: release drift p95 {sagP95 * 1000:F2} mm within {sagBound * 1000:F1} mm");
+                }
                 if (HasBody(groom)) {
                     double keptShare = shoulderBefore > 0 ? (double)shoulderKept / shoulderBefore : double.NaN;
                     ctx.Log($"stress: {groom.Name} {stress.Name}: {shoulderBefore} guide points on the shoulders before, {shoulderAfter} after, {shoulderKept} kept " +

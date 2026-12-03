@@ -1,7 +1,7 @@
 // The simulate pass's frame of one guide after its substeps (hairSimulate.hlsl): included as text in the body of HairSimulate and
 // of the team kernel's HairTeamEnd (step S12d, hairSimulateTeam.hlsli). Expects the names hairSimulateBegin.hlsli declares and the
 // substep loop's counters.
-    // Step S9: the far tier's current solver carries the frames onto where its segments now are (no twist), so the passes
+    // Step S9: the far tier's fast solver carries the frames onto where its segments now are (no twist), so the passes
     // that read them see live frames in every tier.
     if (!framed && keepsFrames && substepCount != 0u && pointCount >= 3u)
     {
@@ -54,7 +54,8 @@
     // velocity becomes its motion over the frame: a low-pass on the velocity of a guide at rest, which takes the cycle's energy out
     // every frame so that it can count quiet steps (and its neighbours through the grid) and sleep. Smooth motion is not touched: its
     // last substep's speed is its speed over the frame.
-    if (rod && advance && substepCount != 0u && (sim.testFlags & HAIR_SIM_TEST_FRAME_VELOCITY) != 0u && sim.sleepSpeed > 0.0f && pointCount >= 3u)
+    // Step S17d: the fast solver's too (its contacts by projection, length pass and clamp can leave a resting guide a substep cycle).
+    if ((rod || fast) && advance && substepCount != 0u && (sim.testFlags & HAIR_SIM_TEST_FRAME_VELOCITY) != 0u && sim.sleepSpeed > 0.0f && pointCount >= 3u)
     {
         const float frameSeconds = sim.stepSeconds * (float)sim.stepCount;
         float frameMoved = 0.0f;
@@ -137,10 +138,22 @@
         }
         lowerPoint = state;
     }
+#if defined(HAIR_SIM_FAST_KERNEL) && defined(HAIR_SIM_LANES_END)
+    // Step S17h: the guide's lanes' shares of the collisions' broad-phase check; then only its first lane counts it.
+    if (g_FastLanes > 1u)
+    {
+        broadMisses = HairLaneSumU(broadMisses);
+        broadClosest = HairLaneMin(broadClosest);
+    }
+    if (!HAIR_LANE_LEAD)
+    {
+        return;
+    }
+#endif
     const uint metricBase = instanceIndex * HAIR_SIM_METRIC_COUNT;
     const float simulatedPoints = (float)max(pointCount, 3u) - 2.0f;
-    // Step S7: the slide kept for the next frame, and the ties' metrics.
-    if (rod && (instance.simFlags & HAIR_SIM_FLAG_RIG) != 0u)
+    // Step S7: the slide kept for the next frame, and the ties' metrics (steps S17c, S17g: the fast solver's too).
+    if ((rod || fast) && (instance.simFlags & HAIR_SIM_FLAG_RIG) != 0u)
     {
         guidePoints[base].scratch0 = slide;
         InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_TIE_CONTAINMENT], asuint(max(tieWorst, 0.0f)));

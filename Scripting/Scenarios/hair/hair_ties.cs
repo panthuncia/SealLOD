@@ -8,7 +8,9 @@
 //   release  - hair.tie releases the ties, the shape pull is turned off, and the hair falls free for 2 s.
 // HAIR_TIES_GROOM: ponytail (a locked tie on the head, the hair before it pinned), ponytail_free (a free tie, no pins),
 // ponytail_slide (a sliding tie) or braid (three bundles with free ties along them). Per-frame metrics go to
-// <HAIR_TIES_OUT>_frames.csv, one row a phase to <HAIR_TIES_OUT>.json; HAIR_TIES_CAPTURE=1 captures each phase.
+// <HAIR_TIES_OUT>_frames.csv, one row a phase to <HAIR_TIES_OUT>.json; HAIR_TIES_CAPTURE=1 captures each phase. HAIR_TIES_SOLVER=fast
+// (steps S17c, S17g) loads the groom on the fast solver (hair.load {solver}) and checks that it simulated every frame (every rig since
+// S17g); the fast solver's strain is the frame end's.
 //   BasicRenderer.exe --script scenarios/hair/hair_ties.cs --script-exit --script-fixed-dt 0.0166667
 
 [Scenario("hair-ties", TimeoutSeconds = 1800, Description = "Ties, pins and bundles: rest, shake, turn, a heavier pull and a release on a rigged groom.")]
@@ -23,6 +25,7 @@ public sealed class HairTies : Scenario
     readonly System.Text.StringBuilder _csv = new("phase,frame,guides,speed_max,stretch_max,substep_strain_max,tie_containment,tie_load_share,tie_slide,nonfinite_resets,stale_guides,strand_inside_strands,deviation_mean\n");
     readonly List<Dictionary<string, object?>> _phases = new();
     string _capturePrefix = "";
+    static readonly string? Solver = Environment.GetEnvironmentVariable("HAIR_TIES_SOLVER") is string solver && solver != "" ? solver : null;
 
     static double Number(System.Text.Json.JsonElement row, string name) =>
         row.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.Number ? value.GetDouble() : double.NaN;
@@ -30,7 +33,7 @@ public sealed class HairTies : Scenario
     sealed class PhaseStats
     {
         public double SpeedMax, SpeedEnd, StrainMax, Containment, LoadShare = double.NaN, SlideMax, SlideEnd, Deviation;
-        public long Nonfinite, Stale;
+        public long Nonfinite, Stale, OtherSolver;
         public int Frames;
         public bool Nan;
     }
@@ -48,7 +51,8 @@ public sealed class HairTies : Scenario
                 ulong frame = row.GetProperty("frame").GetUInt64();
                 if (frame <= seen) continue;
                 seen = frame;
-                double speed = Number(row, "speed_max"), strain = Number(row, "substep_strain_max"), containment = Number(row, "tie_containment");
+                double speed = Number(row, "speed_max"), strain = Math.Max(Number(row, "substep_strain_max"), Number(row, "stretch_max")), containment = Number(row, "tie_containment");
+                if (Solver != null && !(row.TryGetProperty("solver", out var solverName) && solverName.GetString() == Solver)) ++stats.OtherSolver;
                 double load = Number(row, "tie_load_share"), slide = Number(row, "tie_slide"), deviation = Number(row, "deviation_mean");
                 stats.Nan |= double.IsNaN(speed) || double.IsNaN(strain);
                 stats.SpeedMax = Math.Max(stats.SpeedMax, speed);
@@ -174,6 +178,7 @@ public sealed class HairTies : Scenario
             };
         }
         var load = new Dictionary<string, object?> { ["procedural"] = procedural, ["max_vertex_level"] = 6u, ["rod_stiffen_scale"] = HeadScale };
+        if (Solver != null) load["solver"] = Solver;
         if (!braid) load["max_guides"] = 32u;
         if (groomName.EndsWith("_untied")) {
             load["rig"] = "{}";
@@ -217,7 +222,8 @@ public sealed class HairTies : Scenario
         uint tieCount = braid ? (uint)loaded.GetProperty("ties").GetInt32() : 1u;
         for (uint tie = 0; tie < tieCount; ++tie) commands.Invoke("hair.tie", new { instance, tie, release = true });
         // The shape pull off for the release (HAIR_TIES_RELEASE_PULL to keep it): with it the hair is held near its groomed shape.
-        if (Environment.GetEnvironmentVariable("HAIR_TIES_RELEASE_PULL") != "1") commands.Invoke("hair.sim", new { rod_shape_compliance = 0.0 });
+        // (The fast solver's pull is hair.sim shape_compliance, where 0 holds the rigid pose and a large value is none.)
+        if (Environment.GetEnvironmentVariable("HAIR_TIES_RELEASE_PULL") != "1") commands.Invoke("hair.sim", new { rod_shape_compliance = 0.0, shape_compliance = 1.0e9 });
         var release = await Run(ctx, "release", 120, k => 90.0);
         commands.Invoke("hair.stats", new { continuous = false });
 
@@ -228,14 +234,21 @@ public sealed class HairTies : Scenario
         foreach (var (name, p) in new[] { ("rest", rest), ("shake", shake), ("turn", turn), ("release", release) }) {
             ctx.Check(!p.Nan && p.Nonfinite == 0, $"{groomName} {name}: every metric finite, no guide reset");
             ctx.Check(p.Stale == 0, $"{groomName} {name}: no stale guides");
+            if (Solver != null) {
+                ctx.Check(p.OtherSolver == 0, $"{groomName} {name}: every frame simulated by the {Solver} solver ({p.OtherSolver} frames not)");
+            }
         }
         bool freeTie = braid || groomName == "ponytail_free";
         if (freeTie) {
             ctx.Check(shake.Containment < 0.01 && turn.Containment < 0.01, $"{groomName}: free ties keep their members within 10 mm of their radius ({shake.Containment * 1000:F2}, {turn.Containment * 1000:F2} mm)");
         } else {
-            ctx.Check(Math.Abs(rest.LoadShare - 1.0) < 0.15, $"{groomName}: at rest the tie carries the hair past it (load share {rest.LoadShare:F3})");
+            // (Step S17e: with its sag-free rest state the fast solver's tie carries the tail as the rod's does: ponytail 0.997 with the
+            // pull at 0.01, 1.000 with it off; S17c-S17d2's 0.79-0.81 took a 0.3 tolerance.)
+            double tolerance = 0.15;
+            ctx.Check(Math.Abs(rest.LoadShare - 1.0) < tolerance, $"{groomName}: at rest the tie carries the hair past it (load share {rest.LoadShare:F3})");
         }
-        // (A slid tie, released, gives back the length its slide stretched between its pins: step S7 measured 4.2 m/s, 3.3%.)
+        // (Step S17i: a slid tie, released, gives its slide back before its pins drop (HairTieGiveBack). Let go at once, the length the slide
+        // had put between the pins came back within a substep: S7 4.2 m/s, S17g 5.6 m/s on fast and 18.8 m/s on the rod's guarded substep.)
         ctx.Check(release.SpeedMax < 5.0 && release.StrainMax < 0.1, $"{groomName}: released, the hair falls without exploding (speed {release.SpeedMax:F2} m/s, strain {release.StrainMax:P1})");
         if (light != null && heavy != null) {
             ctx.Check(light.SlideMax < 5e-4, $"{groomName}: the sliding tie holds a pull of the tail's weight (slide {light.SlideMax * 1000:F2} mm)");

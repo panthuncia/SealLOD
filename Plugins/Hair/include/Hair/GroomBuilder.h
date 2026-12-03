@@ -166,6 +166,21 @@ struct RodInverseApplyStats {
 RodInverseApplyStats ApplyRodInverse(BuiltGroom& groom, std::span<const RodCollider> colliders, const RodInverseSettings& settings,
     const RodStabilitySettings* stability, std::vector<RodInverseStats>* perGuide = nullptr);
 
+// Step S17e: the fast solver's sag-free rest state of every guide (SolveFastRest, HairFastRest.cpp), for the groom's material, from
+// the rows' stiffness as built (step S6's variation; so before ApplyRodStiffening and ApplyRodInverse change it), stiffened to its
+// bounds: by guide row (BuiltGroom::guideRodRest's), the multipliers (`bend`) and the rows' stiffness factor (1 for none). As the rod's,
+// a guide with pins is solved from its last pin on (GuideRestStart). Not kept in the .groom file: it is computed at load.
+struct FastRestApplyStats {
+    std::uint32_t guides = 0u;
+    std::uint32_t rows = 0u;           // rows that bend (points >= 2)
+    std::uint32_t stiffenedRows = 0u;  // rows stiffened to the bound
+    float largestFactor = 1.0f;
+    float largestShift = 0.0f;         // the largest move asked, over its segment (before stiffening)
+    float forceResidualMax = 0.0f;     // m/s^2
+    float seconds = 0.0f;
+};
+FastRestApplyStats ApplyFastRest(const BuiltGroom& groom, float metresPerUnit, std::vector<Float3>& bend, std::vector<float>& stiffness);
+
 // One guide's rest state as ApplyRodInverse solves it (without the stability check): the inverse, and with
 // settings.stiffenToBounds its rows stiffened where a rest move is past a bound and solved again (up to three passes).
 // `stiffness` (by point, 1 for none) is where it starts and holds the factors after; `largest` the largest one taken.

@@ -229,6 +229,41 @@ struct RodStabilityResult {
 RodStabilityResult RodStabilityCheck(std::span<const Float3> points, const RodRest& rest, Float3 fallback, std::span<const RodCollider> colliders,
     const RodStabilitySettings& settings, std::vector<float>& stiffness);
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Step S17e: the fast solver's sag-free rest state (HairFastRest.cpp; docs/hair.md, "The fast solver").
+//
+// The fast solver's bend constraint at point i >= 2 is C = x_i - x_{i-1} - o_i, o_i the rest offset turned with the parent
+// segment (HairRodShared.h's HairFastBendRow), solved exactly once a substep (one linearised XPBD step). Its fixed point at rest
+// under gravity g is the groomed shape when J^T mu = -g at every free point (mu the multipliers over h^2, J the constraints'
+// gradient there: I at the point, -(I + M_i) at the parent, M_i at the grandparent) and each rest offset is moved by its
+// compliance times its multiplier, o_i = (P_i - P_{i-1}) + alpha_i mu_i. Held at its root the strand is statically determinate:
+// the walk from the tip gives mu_j = -g + (I + M_{j+1})^T mu_{j+1} - M_{j+2}^T mu_{j+2}. M_i depends on o_i (the moved offset),
+// so the walk is repeated until the moves settle. Points 0 and 1 are the root; pinned points need nothing (the walk balances
+// every free point whatever holds the others). At run time each rest offset moves by alpha_i times `bend`, times gravity over
+// the build gravity (HairRodRestShift, with the rod's cap): the same convention as RodRest::bend.
+struct FastRestSettings {
+    float metresPerUnit = 1.0f;  // groom-space units to metres
+    float bendCompliance = 0.0f; // s^2, the material's at 1 cm (RodCompliancesOf)
+    float materialLength = 0.0f; // the guide's mean rest chord (groom units) when the points are only its part past its pins; 0: theirs
+    float maxShift = 0.25f;      // a rest offset's move over its segment's length (HAIR_ROD_MAX_REST_SHIFT)
+    bool stiffenToBounds = true; // stiffen the rows whose move is past the bound until it fits (as the rod's stiffen_to_bounds)
+    int iterations = 12;         // walks at most
+};
+
+struct FastRestStats {
+    float largestShift = 0.0f;  // the largest move the balance asks, over its segment (before any stiffening)
+    float forceResidual = 0.0f; // m/s^2: the largest force per unit mass left at a free point once the cap holds the moves
+    float largestFactor = 1.0f; // stiffening's largest factor
+    int stiffenedRows = 0;
+    int walks = 0;
+};
+
+// Solves a guide's groom-space points (at least 3) for `gravity` (per unit mass, groom space); `fallback` is the root's normal.
+// `stiffness` (by point; resized, 1 where empty) holds the rows' stiffness factors: where it starts and, with stiffenToBounds,
+// the factors after. `bend` gets the multipliers by point (zero for j < 2).
+bool SolveFastRest(std::span<const Float3> points, Float3 gravity, Float3 fallback, const FastRestSettings& settings, std::vector<float>& stiffness,
+    std::vector<Float3>& bend, FastRestStats& stats);
+
 // Appends one HairGuideRodRest row per point; and back.
 void PackRodRest(const RodRest& rest, std::vector<HairGuideRodRest>& rows);
 RodRest UnpackRodRest(std::span<const HairGuideRodRest> rows);

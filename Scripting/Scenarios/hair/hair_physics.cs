@@ -8,13 +8,13 @@
 //
 // Material (SI, as HairRodPhysicsTests.cpp): E 3.5 GPa, fibre radius 40 um, density 1300 kg/m^3, GJ / EI = 1 / (1 + 0.4),
 // one fibre a guide: the rod takes it as the groom's physical material (hair.load {physical}), so its bend compliance is
-// 4 rho / (E r^2) * 1e-8 = 9.286e-6 s^2; `current`'s bend_compliance = rho A l^4 / EI at its l. The rod's drag is the
-// material's (hair.material {physical: {drag}}), `current`'s hair.sim's damping: both are set together.
+// 4 rho / (E r^2) * 1e-8 = 9.286e-6 s^2; since step S17c the fast solver takes the same material (its joints' compliance rho A l^4 / EI
+// at its l) and drag (hair.material {physical: {drag}}); hair.sim's damping and bend_compliance are set too, for older builds.
 // The drag load per unit mass is q = wind * (1 - exp(-damping h)) / h (hairSimulate.hlsl's integration at rest), chosen
 // for a theoretical tip deflection of 1 mm (q rho A L^4 / 8 EI) on the nominal 10 cm strand.
 //
 // Writes <HAIR_PHYSICS_OUT>.json and <HAIR_PHYSICS_OUT>_<solver>_<segments>.trace (hair.dump sim_trace). Environment:
-// HAIR_PHYSICS_OUT (default hair_physics in the temporary directory), HAIR_PHYSICS_SOLVERS (rod,current),
+// HAIR_PHYSICS_OUT (default hair_physics in the temporary directory), HAIR_PHYSICS_SOLVERS (rod,fast),
 // HAIR_PHYSICS_SEGMENTS (8,16,32,64), HAIR_PHYSICS_SUBSTEPS (4). The cosserat solver takes its other settings from the
 // runtime (BR_HAIR_COSSERAT_* in the environment).
 //   BasicRenderer.exe --script scenarios/hair/hair_physics.cs --script-exit --script-fixed-dt 0.0166667
@@ -62,7 +62,7 @@ public sealed class HairPhysics : Scenario
         ctx.Settings["enablePathTracing"] = false;
         var commands = ctx.Commands;
         string outBase = (Environment.GetEnvironmentVariable("HAIR_PHYSICS_OUT") ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hair_physics")).Replace('\\', '/');
-        var solvers = (Environment.GetEnvironmentVariable("HAIR_PHYSICS_SOLVERS") ?? "rod,current").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var solvers = (Environment.GetEnvironmentVariable("HAIR_PHYSICS_SOLVERS") ?? "rod,fast").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var segmentsList = (Environment.GetEnvironmentVariable("HAIR_PHYSICS_SEGMENTS") ?? "8,16,32,64").Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(int.Parse).ToList();
 
@@ -88,6 +88,7 @@ public sealed class HairPhysics : Scenario
                     procedural = new { style = "straight", strands = 64, seed = 3, radius = 0.5, axis = new[] { 1.0, 0.0, 0.0 }, cap_angle_degrees = 0.5,
                         length = Length, droop = 0.0, root_width = 2 * Radius, tip_width = 2 * Radius, points = segments + 1 },
                     max_vertex_level = level, min_vertex_level = level,
+                    guide_segments_per_turn = 0.0, // step S17d: the guides are the strands (resampled guides were 8 segments at every resolution)
                     physical = new { fibre_radius = Radius, fibre_density = Density, youngs_modulus = E, shear_ratio = 0.5 / (1.0 + Poisson),
                         fibre_count = 1.0, bonding_exponent = 1.0, drag = SettleDamping },
                 }).GetProperty("asset").GetUInt32();
@@ -102,7 +103,7 @@ public sealed class HairPhysics : Scenario
                     wind = new[] { 0.0, -wind, 0.0 }, gust_amplitude = 0.0, frame_seconds = FrameSeconds, lod_force_level = 8.0, teleport_distance = 1.0,
                     follow_publication = true, reset = true,
                 });
-                ctx.Require(reply.GetProperty("solver").GetString() == solver, $"hair.sim takes solver {solver}");
+                ctx.Require(reply.GetProperty("solver").GetString() == (solver == "current" ? "fast" : solver), $"hair.sim takes solver {solver}"); // (step S17c: current is fast)
                 await ctx.Frames(2);
                 commands.Invoke("hair.trace", new { mode = "guide", instance = 0u, rank = 0u });
                 await ctx.Frames((int)Math.Round(SettleSeconds / FrameSeconds));
@@ -143,6 +144,16 @@ public sealed class HairPhysics : Scenario
                 ctx.Check(header != null && header[4] > 0, $"{solver} {segments}: the trace followed guide 0");
                 ctx.Check(!double.IsNaN(after), $"{solver} {segments}: metrics stay finite");
             }
+        }
+        // Step S17d2: the fast solver's static deflection against the rod's at the same resolution (docs/hair.md, "The fast solver"): its
+        // direct bend solve takes the material's stiffness at every resolution (S17d's sweep: 2.2x, 20x, 66x, 84x at 8, 16, 32, 64
+        // segments, its floor), so each resolution is held to 0.8 to 1.25x the rod's.
+        foreach (var fast in results.Where(r => (string?)r["solver"] is "fast" or "current")) {
+            var rod = results.FirstOrDefault(r => (string?)r["solver"] == "rod" && (int)r["segments"]! == (int)fast["segments"]!);
+            if (rod == null) continue;
+            double ratio = (double)fast["static_deviation_mean_m"]! / (double)rod["static_deviation_mean_m"]!;
+            ctx.Log($"physics: fast / rod static deflection at {fast["segments"]} segments: {ratio:F2}");
+            ctx.Check(ratio >= 0.8 && ratio <= 1.25, $"fast {fast["segments"]} segments: static deflection {ratio:F2}x the rod's (0.8 to 1.25)");
         }
         var document = new Dictionary<string, object?> {
             ["scenario"] = "hair-physics", ["length_m"] = Length, ["E_pa"] = E, ["radius_m"] = Radius, ["density"] = Density, ["poisson"] = Poisson,

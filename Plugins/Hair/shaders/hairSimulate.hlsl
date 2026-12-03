@@ -80,7 +80,17 @@
 #define HAIR_CONTACT_LOAD UintRootConstant32        // StructuredBuffer<int4>: two a contact row, Hair.ContactLoad (step S10b, hairContact.hlsl)
 // Step S11c, hair.sim dispatch "inline" (the default): not 0: a guide asleep that stays asleep takes the rest path (HairRestGuide,
 // hairSimulateShared.hlsli) and stops there; 0 ("ranks"): every guide takes this pass's frame, as before.
+#ifdef HAIR_SIM_FAST_KERNEL
+// Step S17h: the fast solver's dispatch also carries its lanes a guide (log2, bits 8-11; hairSimulateShared.hlsli's g_FastLanes):
+// it has that many groups a HairSimGroup row, group g taking row g >> log2's part g & (lanes - 1).
+#define HAIR_SIM_REST_INLINE (UintRootConstant34 & 0xFFu)
+#define HAIR_SIM_FAST_LANES_LOG2 ((UintRootConstant34 >> 8u) & 15u)
+#define HAIR_SIM_FAST_ROW (groupId.x >> HAIR_SIM_FAST_LANES_LOG2)
+#define HAIR_SIM_FAST_PART (groupId.x & ((1u << HAIR_SIM_FAST_LANES_LOG2) - 1u))
+#else
 #define HAIR_SIM_REST_INLINE UintRootConstant34
+#define HAIR_SIM_FAST_ROW groupId.x
+#endif
 #define HAIR_COLLIDER_LISTS UintRootConstant33       // StructuredBuffer<uint>: the instances' collider lists (step S11d, HAIR_COLLIDER_LIST_*)
 #define HAIR_COVER_PINS UintRootConstant35           // RWStructuredBuffer<uint2>: the covers' pin masks, a guide's by rank (step S11e, hair.cover)
 // Step S12d (hair.sim team_cooperative): the team kernel's parts with at most this many guides take the stretch passes, the frames' update
@@ -631,7 +641,7 @@ uint HairBroadMask(uint solidMask, RWStructuredBuffer<HairGuidePoint> guidePoint
 
 #include "HairShaders/hairCosserat.hlsli"
 
-// Step S7: a guide's rig, as the simulate pass uses it (the rod solver only; docs/hair.md, "Ties, bundles and braids (S7)").
+// Step S7: a guide's rig, as the simulate pass uses it (the rod and, since S17g, the fast solver; docs/hair.md, "Ties, bundles and braids (S7)").
 struct HairRigGuide
 {
     uint2 pins;        // pinned points (bit i - 2), none once their tie is released
@@ -760,8 +770,68 @@ float HairProjectFreeTies(RWStructuredBuffer<HairGuidePoint> guidePoints, uint b
     return worst;
 }
 
+// Step S7: a sliding tie's slide after a substep (step S17g: the fast solver's, after its length clamp; the rod's solve has it written out). The pull on
+// its clamp along the ring's axis (the clamp's reaction, per unit mass over the substep) against the ring's grip, Coulomb's law in one
+// dimension: past mu_s times the grip the point slides, by what is left after mu_k times it over the mass past the tie (step S4e's static
+// and kinetic friction, along the strand); at most a segment either way.
+float HairTieSlide(float slide, float3 clampReaction, float3 axis, HairRigGuide rig, StructuredBuffer<float4> guideRest, uint restBase, float scale,
+    float substepSeconds, uint pointCount, bool giving)
+{
+    if (giving)
+    {
+        return HairTieGiveBack(slide, substepSeconds); // step S17i: released, the slide goes back
+    }
+    const float segment = distance(guideRest[restBase + rig.tiePoint + 1u].xyz, guideRest[restBase + rig.tiePoint].xyz) * scale;
+    const float grip = rig.grip / max(segment, 1.0e-6f) * substepSeconds * substepSeconds;
+    const float along = dot(clampReaction, axis);
+    if (abs(along) > rig.staticFriction * grip)
+    {
+        // What is left moves the hair past the tie, its mass the guide's points past it (unit masses).
+        const float tail = (float)max(pointCount - 1u - rig.tiePoint, 1u);
+        slide = clamp(slide + sign(along) * (abs(along) - rig.kineticFriction * grip) / tail, -segment, segment);
+    }
+    return slide;
+}
+
+// Step S17d, the fast solver's length pass (follow the leader, Mueller et al. 2012; HairFastLeaderMove in HairRodShared.h): root to tip,
+// each free point put back at its rest length from its parent along their segment (with `tolerance` above 0, only a segment off its
+// rest length by more than that share, to the nearer bound), its parent's velocity taking HAIR_FAST_LEADER_DAMPING of the move back
+// (its previous position moved by that much).
+void HairFastLengthPass(RWStructuredBuffer<HairGuidePoint> guidePoints, uint base, uint pointCount, uint2 pins, float3 fallback, float tolerance)
+{
+    float3 parentPosition = guidePoints[base + 1u].position;
+    float3 parentRigid = guidePoints[base + 1u].rigid;
+    for (uint pointIndex = 2u; pointIndex < pointCount; ++pointIndex)
+    {
+        float3 position = guidePoints[base + pointIndex].position;
+        const float3 rigid = guidePoints[base + pointIndex].rigid;
+        if (!HairRodBit(pins, pointIndex))
+        {
+            const float3 move = HairFastLeaderMove(position, parentPosition, rigid - parentRigid, fallback, tolerance);
+            position += move;
+            guidePoints[base + pointIndex].position = position;
+            if (pointIndex > 2u && !HairRodBit(pins, pointIndex - 1u))
+            {
+                guidePoints[base + pointIndex - 1u].solverPrevious += HAIR_FAST_LEADER_DAMPING * move;
+            }
+        }
+        parentPosition = position;
+        parentRigid = rigid;
+    }
+}
+
+// Step S17e, the fast solver's sag-free rest state (HairRod.h's SolveFastRest; HairFastCpu.h's FastRestOffset): point i's rest offset is
+// its groomed one moved by its rest row (Hair.GuideRestPoints' second half, HairSimFrameGPU::fastRestRows: xyz its multipliers per unit
+// build gravity in groom space, w its stiffness) times its bend compliance (without h^2) and gravity over the build gravity, at most
+// HAIR_FAST_MAX_REST_SHIFT of the segment, turned into the world as the guide's root frame turns its rest points (HairFollowRoot).
+float3 HairFastRestOffset(float3 rigidOffset, float3 multipliers, float bendCompliance, float forceScale, HairRootFollow follow)
+{
+    const float3 shift = HairFastRestShift(multipliers, bendCompliance, forceScale, length(rigidOffset), HAIR_FAST_MAX_REST_SHIFT);
+    return rigidOffset + mul(mul(follow.restBasis, shift), follow.basis);
+}
+
 // The body of the solvers' entry points. `solver` (HAIR_SOLVER_*) is a literal in each, so each compiles to its own solver
-// only: one shader holding both spent registers enough to halve the current solver's speed.
+// only: one shader holding both spent registers enough to halve the fast solver's speed.
 void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
 {
 #define HAIR_SIM_LEAVE return
@@ -867,8 +937,9 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
 
         // 2r. The rod solver's integration: drag toward the air from the velocity relative to it, across and along the
         //     strand; gravity; the velocity clamp relative to the root's motion; and inertia scaling, which moves each
-        //     point by a share of its rigid pose's motion over the substep without giving it that velocity.
-        if (framed && advance)
+        //     point by a share of its rigid pose's motion over the substep without giving it that velocity. Step S17f: the fast
+        //     solver's too (with the physical drag, exposure, shielding and the local air field's rows where it has scratch rows).
+        if ((framed || fast) && advance)
         {
             const float3 rootStep = guidePoints[base].position - guidePoints[base].solverPrevious;
             const float gravitySquared = dot(sim.gravity, sim.gravity);
@@ -884,8 +955,26 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 HairTraceStore(simTrace, traceRow + pointIndex * HAIR_SIM_TRACE_POINT_ROWS + 12u, float4(0.0f, 0.0f, 0.0f, 0.0f));
                 HairTraceStore(simTrace, traceRow + pointIndex * HAIR_SIM_TRACE_POINT_ROWS + 13u, float4(0.0f, 0.0f, 0.0f, 0.0f));
             }
+#ifdef HAIR_SIM_FAST_KERNEL
+            // Step S17h: the guide's lanes take runs of consecutive points, each from its tip down, so that a point's parent is read
+            // before it moves (its own lane's next point); the run's lowest point's parent (another lane's tip, a kinematic or a
+            // pinned point) is read before any lane moves a point. The same arithmetic a point as root to tip.
+            const uint runLength = (pointCount - 2u + g_FastLanes - 1u) / g_FastLanes;
+            const uint runLow = min(2u + g_FastSub * runLength, pointCount);
+            const uint runHigh = min(runLow + runLength, pointCount);
+            const float3 runParent = runLow - 1u < 2u || HairRodBit(rig.pins, runLow - 1u) ? guidePoints[base + runLow - 1u].solverPrevious
+                                                                                           : guidePoints[base + runLow - 1u].position;
+            const uint clampedBefore = clampedPoints;
+            const float airTakenBefore = airTakenSteps;
+            for (uint runStep = runLow; runStep < runHigh; ++runStep)
+            {
+                pointIndex = runHigh - 1u - (runStep - runLow);
+                parentPosition = pointIndex == runLow ? runParent
+                    : HairRodBit(rig.pins, pointIndex - 1u) ? guidePoints[base + pointIndex - 1u].solverPrevious : guidePoints[base + pointIndex - 1u].position;
+#else
             for (pointIndex = 2u; pointIndex < pointCount; ++pointIndex)
             {
+#endif
                 HairGuidePoint state = guidePoints[base + pointIndex];
                 if (HairRodBit(rig.pins, pointIndex))
                 {
@@ -977,6 +1066,10 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 state.solverPrevious = state.position + inertia;
                 state.solverSeconds = substepSeconds;
                 state.position += step + (physicalDrag ? float3(0.0f, 0.0f, 0.0f) : gravityStep) + inertia;
+                if (fast)
+                {
+                    state.guideBlend = 0.0f; // step S17d: the substep's normal reaction (the collisions' push-out) starts at 0
+                }
                 if (contacts)
                 {
                     // Step S10b: the contacts' impulse over the frame, as an acceleration (the point's mass in the contacts' units).
@@ -987,6 +1080,14 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 }
                 guidePoints[base + pointIndex] = state;
             }
+#ifdef HAIR_SIM_FAST_KERNEL
+            HAIR_SIM_LANE_SYNC();
+            if (g_FastLanes > 1u)
+            {
+                clampedPoints = clampedBefore + HairLaneSumU(clampedPoints - clampedBefore);
+                airTakenSteps = airTakenBefore + HairLaneSum(airTakenSteps - airTakenBefore);
+            }
+#endif
             workSweeps += 1u + (guarded && ticks > HAIR_ROD_GUARD_FORECAST_TICKS ? 1u : 0u); // the integration and the forecast
             // Step S10a, the guard's forecast: a free point whose move this part differs from its parent's by more than
             // HAIR_ROD_GUARD_FORECAST of their rest edge halves the part (taken back before anything else ran).
@@ -1002,23 +1103,9 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             }
         }
 
-        // 2. Integrate. A velocity is kept as the distance covered in a substep, of the length the point last took.
-        for (pointIndex = 2u; pointIndex < pointCount && advance && !framed; ++pointIndex)
-        {
-            HairGuidePoint state = guidePoints[base + pointIndex];
-            float3 step = state.solverSeconds > 0.0f
-                ? (state.position - state.solverPrevious) * (substepSeconds / state.solverSeconds)
-                : float3(0.0f, 0.0f, 0.0f);
-            step += (HairAirVelocity(sim, airSource, state.position, time, frameShare) * substepSeconds - step) * dragShare;
-            state.solverPrevious = state.position;
-            state.solverSeconds = substepSeconds;
-            state.position += step + gravityStep;
-            guidePoints[base + pointIndex] = state;
-        }
-
         // 3. Shape: toward the rigid pose at this substep, with a compliance that grows from the root to the tip. The
         //    rod solver's is optional: with its compliance at 0 it has none.
-        for (pointIndex = 2u; pointIndex < pointCount && advance && (!framed || shapeCompliance > 0.0f); ++pointIndex)
+        for (pointIndex = 2u + HAIR_SIM_LANE_FIRST; pointIndex < pointCount && advance && (!framed || shapeCompliance > 0.0f); pointIndex += HAIR_SIM_LANE_STRIDE)
         {
             if (HairRodBit(rig.pins, pointIndex))
             {
@@ -1039,6 +1126,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             }
             guidePoints[base + pointIndex].position = state.position + (goal - state.position) / (1.0f + compliance);
         }
+        HAIR_SIM_LANE_SYNC(); // (step S17h)
 
         if (traceRow != HAIR_INVALID_INDEX)
         {
@@ -1223,18 +1311,19 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                 ++workSweeps;
             }
             contactAdmissions += substepAdmissions;
-            // Step S7: a sliding tie. The pull on its clamp along the ring's axis (the solve's reaction there, per unit mass over the
-            // substep) against the ring's grip, Coulomb's law in one dimension: past mu_s times the grip the point slides, by what
-            // is left after mu_k times it over the mass past the tie (step S4e's static and kinetic friction, along the strand); at
-            // most a segment either way.
+            // Step S7: a sliding tie, from the solve's reaction on its clamp (HairTieSlide's arithmetic, written out: the call reordered this
+            // kernel's phis).
             if (rig.sliding && advance && rig.tiePoint + 1u < pointCount)
             {
                 const float segment = distance(guideRest[restBase + rig.tiePoint + 1u].xyz, guideRest[restBase + rig.tiePoint].xyz) * scale;
                 const float grip = rig.grip / max(segment, 1.0e-6f) * substepSeconds * substepSeconds;
                 const float along = dot(clampReaction, rigAxis);
-                if (abs(along) > rig.staticFriction * grip)
+                if (tieGiving)
                 {
-                    // What is left moves the hair past the tie, its mass the guide's points past it (unit masses).
+                    slide = HairTieGiveBack(slide, substepSeconds); // step S17i: released, the slide goes back
+                }
+                else if (abs(along) > rig.staticFriction * grip)
+                {
                     const float tail = (float)max(pointCount - 1u - rig.tiePoint, 1u);
                     slide = clamp(slide + sign(along) * (abs(along) - rig.kineticFriction * grip) / tail, -segment, segment);
                 }
@@ -1256,34 +1345,219 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             HairTracePositions(simTrace, guidePoints, base, pointCount, traceRow, 1u, asfloat(sim.frameNumber));
         }
 
-        // 4. Bend, the parents first. C = x[i] - x[i-1] - offset, where the offset is the rest offset turned with the
-        //    parent segment; its gradient is 1 at the point, -(1 + M) at the parent and M at the grandparent, M being
-        //    how the offset turns when the parent segment does.
-        HairGuidePoint grandparent = guidePoints[base];
-        HairGuidePoint parent = guidePoints[base + 1u];
-        for (pointIndex = 2u; pointIndex < pointCount && advance && !framed; ++pointIndex)
+        // 4. Bend (HairFastBend in HairRodShared.h: C = x[i] - x[i-1] - offset, the rest offset turned with the parent segment).
+        //    Step S17c: the compliance is the groom's (GroomPhysicalMaterial, as the rod's bend rows take it: HairRodBendComplianceOf's
+        //    rest chord and material length scaling, over the point's stiffness row), and pinned points are kinematic (inverse mass 0).
+        //    A locked tie's clamp takes the pushes on its points (clampReaction, for the tie's load).
+        //    Step S17d2: solved exactly, once a substep (HairFastFactor: the chain's block Cholesky root to tip, back substitution
+        //    tip to root; multipliers from zero), at HAIR_FAST_BEND_FACTOR (1) times that compliance: the rod's static deflection and
+        //    frequency at any resolution. The factors go in the instance's lent Hair.SimScratch rows (four of a point's: C1 = R(i, i-1) and
+        //    Q_i = R_i^-1, lower triangular; step S17h: substitutions in Cholesky form) and the forward solution in the point's scratch0, scratch1
+        //    and guideBlend (free until the collisions: it is restored to 0); C2 = R(i+2, i) = w_i M_{i+2} Q_i^T is not stored, M is worked out
+        //    again in the back sweep from the points it has not
+        //    moved yet. An instance without scratch rows (the scratch did not go round) takes S17d's symmetric Gauss-Seidel sweep, root to
+        //    tip then tip to root, at HAIR_FAST_SWEEP_FACTOR (2: two sweeps that keep no multipliers apply a compliance twice), stiff only
+        //    where one sweep resolves a joint. Carries are plain vectors (DXC's struct read-ahead trap).
+        const bool fastClamp = fast && rig.clampFirst != HAIR_INVALID_INDEX;
+        if (fast)
         {
-            HairGuidePoint state = guidePoints[base + pointIndex];
-            const float3 restDirection = HairSafeNormalize(parent.rigid - grandparent.rigid, follow.basis[2]);
-            const float3 parentSegment = parent.position - grandparent.position;
-            const float parentLength = max(length(parentSegment), 1.0e-9f);
-            const float3 direction = HairSafeNormalize(parentSegment, restDirection);
-            const float3 offset = HairRotateBetween(restDirection, direction, state.rigid - parent.rigid);
-            // Points 0 and 1 are held on the root.
-            const float parentWeight = pointIndex > 2u ? 1.0f : 0.0f;
-            const float grandparentWeight = pointIndex > 3u ? 1.0f : 0.0f;
-            const float turn = length(offset) / parentLength;
-            const float3 multiplier = (parent.position + offset - state.position) /
-                (1.0f + parentWeight * (1.0f + turn) * (1.0f + turn) + grandparentWeight * turn * turn + bendCompliance);
-            const float3 turned = cross(cross(offset, multiplier), direction) / parentLength; // transpose(M) * multiplier
-            state.position += multiplier;
-            parent.position -= parentWeight * (multiplier + turned);
-            grandparent.position += grandparentWeight * turned;
-            guidePoints[base + pointIndex].position = state.position;
-            guidePoints[base + pointIndex - 1u].position = parent.position;
-            guidePoints[base + pointIndex - 2u].position = grandparent.position;
-            grandparent = parent;
-            parent = state;
+            clampReaction = float3(0.0f, 0.0f, 0.0f); // the last substep's (the end of the frame reads it)
+        }
+        // Step S17e: the sag-free rest state's rows (stiffness and multipliers), or (hair.sim fast_sag_free false) the rod's rows' stiffness and none.
+        // (Step S17f: declared in each branch; declared before them they changed the rod kernels' code, unused there.)
+        if (advance && !framed && instance.simScratchBase != HAIR_INVALID_INDEX)
+        {
+            const bool fastPlain = (sim.testFlags & HAIR_SIM_TEST_FAST_PLAIN_REST) != 0u;
+            const float fastForceScale = fastPlain ? 0.0f : length(sim.gravity) / 9.81f;
+            const uint fastRestRow = sim.fastRestRows + restRow;
+            // Root to tip: rows, factors, the forward solution. Carried: the grandparent (a) and the parent (b) of the point, rows
+            // i-1's and i-2's R^-1 (q1, q2), row i-1's C1 (c1) and turn (t), the forward solutions of rows i-1 and i-2 (y1, y2).
+            float3 aPosition = guidePoints[base].position;
+            float3 aRigid = guidePoints[base].rigid;
+            float3 bPosition = guidePoints[base + 1u].position;
+            float3 bRigid = guidePoints[base + 1u].rigid;
+            float3 q1r0 = float3(1.0f, 0.0f, 0.0f), q1r1 = float3(0.0f, 1.0f, 0.0f), q1r2 = float3(0.0f, 0.0f, 1.0f);
+            float3 q2r0 = q1r0, q2r1 = q1r1, q2r2 = q1r2;
+            float3 c1r0 = float3(0.0f, 0.0f, 0.0f), c1r1 = c1r0, c1r2 = c1r0;
+            float3 tr0 = c1r0, tr1 = c1r0, tr2 = c1r0;
+            float3 y1 = c1r0, y2 = c1r0;
+            for (pointIndex = 2u; pointIndex < pointCount; ++pointIndex)
+            {
+                const float3 position = guidePoints[base + pointIndex].position;
+                const float3 rigid = guidePoints[base + pointIndex].rigid;
+                const float selfWeight = HairRodBit(rig.pins, pointIndex) ? 0.0f : 1.0f;
+                const float parentWeight = pointIndex > 2u && !HairRodBit(rig.pins, pointIndex - 1u) ? 1.0f : 0.0f;
+                const float grandparentWeight = pointIndex > 3u && !HairRodBit(rig.pins, pointIndex - 2u) ? 1.0f : 0.0f;
+                const float4 fastRest = guideRest[fastRestRow + pointIndex];
+                const float stiffness = fastPlain ? rodRests[restRow + pointIndex].stiffness : fastRest.w;
+                const float bendCompliance = HAIR_FAST_BEND_FACTOR * HairRodBendComplianceOf(rodParameters.bendCompliance, length(rigid - bRigid),
+                    rodParameters.materialLength) / (stiffness > 0.0f ? stiffness : 1.0f);
+                const float compliance = bendCompliance * rodParameters.inverseStepSquared;
+                const float3 restOffset = HairFastRestOffset(rigid - bRigid, fastRest.xyz, bendCompliance, fastForceScale, follow);
+                const HairFastBendRowState row = HairFastBendRow(position, bPosition, aPosition, HairSafeNormalize(bRigid - aRigid, follow.basis[2]), restOffset);
+                const HairFastMat3 turn = HairFastTurnMatrix(row.d, row.o, row.sOverL, row.invL);
+                const HairFastFactorRow factor = HairFastFactor(turn, HairFastMat(tr0, tr1, tr2), selfWeight, parentWeight, grandparentWeight, compliance,
+                    HairFastMat(q1r0, q1r1, q1r2), HairFastMat(q2r0, q2r1, q2r2), HairFastMat(c1r0, c1r1, c1r2));
+                const float3 y = HairFastLowerVec(factor.q, (selfWeight + parentWeight + grandparentWeight > 0.0f ? -row.c : float3(0.0f, 0.0f, 0.0f)) -
+                    HairFastMatVec(factor.c1, y1) - HairFastMatVec(factor.c2, y2));
+                const float3 z = y;
+                const uint slot = HairRodScratchSlot(base + pointIndex);
+                simScratch[slot + 0u] = float4(factor.c1.r0, factor.q.r0.x);
+                simScratch[slot + 1u] = float4(factor.c1.r1, factor.q.r1.y);
+                simScratch[slot + 2u] = float4(factor.c1.r2, factor.q.r2.z);
+                simScratch[slot + 3u] = float4(factor.q.r1.x, factor.q.r2.x, factor.q.r2.y, 0.0f);
+                guidePoints[base + pointIndex].scratch0 = z.x;
+                guidePoints[base + pointIndex].scratch1 = z.y;
+                guidePoints[base + pointIndex].guideBlend = z.z;
+                q2r0 = q1r0;
+                q2r1 = q1r1;
+                q2r2 = q1r2;
+                q1r0 = factor.q.r0;
+                q1r1 = factor.q.r1;
+                q1r2 = factor.q.r2;
+                c1r0 = factor.c1.r0;
+                c1r1 = factor.c1.r1;
+                c1r2 = factor.c1.r2;
+                tr0 = turn.r0;
+                tr1 = turn.r1;
+                tr2 = turn.r2;
+                y2 = y1;
+                y1 = y;
+                aPosition = bPosition;
+                aRigid = bRigid;
+                bPosition = position;
+                bRigid = rigid;
+            }
+            // Tip to root: lambda_i = Q_i^T (u_i - C1_{i+1}^T lambda_{i+1} - w_i Q_i M_{i+2}^T lambda_{i+2}); point i moves by w_i (lambda_i -
+            // (I + M_{i+1})^T lambda_{i+1} + M_{i+2}^T lambda_{i+2}). Carried: lambda of rows i+1 and i+2, row i+1's C1 = R(i+1, i), row i+2's turn
+            // (d, o, s/l, 1/l), point i+1's rigid pose, and the weights of points i+1 and i+2. M_{i+1} is worked out from points i and i-1
+            // before point i moves. Down to point 1 for a clamp's push on the kinematic points (point 0 after the loop).
+            float3 lambda1 = float3(0.0f, 0.0f, 0.0f), lambda2 = lambda1;
+            float3 l1r0 = lambda1, l1r1 = lambda1, l1r2 = lambda1;
+            float3 farD = lambda1, farO = lambda1;
+            float farS = 0.0f, farInverse = 0.0f;
+            float3 nextOffset = lambda1; // row i+1's rest offset (step S17e: with its sag-free move)
+            float nextWeight = 0.0f, farWeight = 0.0f;
+            for (pointIndex = pointCount - 1u; pointIndex >= 1u; --pointIndex)
+            {
+                float3 position = guidePoints[base + pointIndex].position;
+                const float3 rigid = guidePoints[base + pointIndex].rigid;
+                const float3 parentPosition = guidePoints[base + pointIndex - 1u].position;
+                const float3 parentRigid = guidePoints[base + pointIndex - 1u].rigid;
+                // Row i+1's turn: its parent segment runs from point i-1 to point i.
+                const HairFastBendRowState nearRow = HairFastBendRow(position, position, parentPosition, HairSafeNormalize(rigid - parentRigid, follow.basis[2]),
+                    nextOffset);
+                const float3 nearTurned = pointIndex + 1u < pointCount ? HairFastTurnTVec(nearRow.d, nearRow.o, nearRow.sOverL, nearRow.invL, lambda1) : float3(0.0f, 0.0f, 0.0f);
+                const float3 farTurned = HairFastTurnTVec(farD, farO, farS, farInverse, lambda2);
+                const float selfWeight = pointIndex >= 2u && !HairRodBit(rig.pins, pointIndex) ? 1.0f : 0.0f;
+                float3 lambda = float3(0.0f, 0.0f, 0.0f);
+                if (pointIndex >= 2u)
+                {
+                    const uint slot = HairRodScratchSlot(base + pointIndex);
+                    const float4 s0 = simScratch[slot + 0u];
+                    const float4 s1 = simScratch[slot + 1u];
+                    const float4 s2 = simScratch[slot + 2u];
+                    const float4 s3 = simScratch[slot + 3u];
+                    const HairFastMat3 q = HairFastMat(float3(s0.w, 0.0f, 0.0f), float3(s3.x, s1.w, 0.0f), float3(s3.y, s3.z, s2.w));
+                    const float3 z = float3(guidePoints[base + pointIndex].scratch0, guidePoints[base + pointIndex].scratch1, guidePoints[base + pointIndex].guideBlend);
+                    // (A pinned point's row still has a multiplier: its parent and grandparent may be free.)
+                    lambda = HairFastLowerTVec(q, z - HairFastMatTVec(HairFastMat(l1r0, l1r1, l1r2), lambda1) - HairFastLowerVec(q, farTurned) * selfWeight);
+                    position += selfWeight * (lambda - lambda1 - nearTurned + farTurned);
+                    guidePoints[base + pointIndex].position = position;
+                    guidePoints[base + pointIndex].guideBlend = 0.0f;
+                    l1r0 = s0.xyz;
+                    l1r1 = s1.xyz;
+                    l1r2 = s2.xyz;
+                }
+                if (fastClamp && pointIndex >= rig.clampFirst && pointIndex <= rig.clampLast)
+                {
+                    // The pushes of the rows of free points i+1 and i+2 on this clamp point (a clamp from 0 holds the kinematic points too).
+                    clampReaction += nextWeight * (-lambda1 - nearTurned) + farWeight * farTurned;
+                }
+                lambda2 = lambda1;
+                lambda1 = lambda;
+                farD = nearRow.d;
+                farO = nearRow.o;
+                farS = nearRow.sOverL;
+                farInverse = nearRow.invL;
+                farWeight = nextWeight;
+                nextWeight = selfWeight;
+                if (pointIndex >= 2u)
+                {
+                    // This row's rest offset, as the root-to-tip sweep took it, for the row below's turn.
+                    const float4 fastRest = guideRest[fastRestRow + pointIndex];
+                    const float stiffness = fastPlain ? rodRests[restRow + pointIndex].stiffness : fastRest.w;
+                    const float bendCompliance = HAIR_FAST_BEND_FACTOR * HairRodBendComplianceOf(rodParameters.bendCompliance, length(rigid - parentRigid),
+                        rodParameters.materialLength) / (stiffness > 0.0f ? stiffness : 1.0f);
+                    nextOffset = HairFastRestOffset(rigid - parentRigid, fastRest.xyz, bendCompliance, fastForceScale, follow);
+                }
+            }
+            if (fastClamp && rig.clampFirst == 0u)
+            {
+                clampReaction += farWeight * HairFastTurnTVec(farD, farO, farS, farInverse, lambda2); // point 0: row 2's push
+            }
+        }
+        else if (advance && !framed)
+        {
+            const bool fastPlain = (sim.testFlags & HAIR_SIM_TEST_FAST_PLAIN_REST) != 0u;
+            const float fastForceScale = fastPlain ? 0.0f : length(sim.gravity) / 9.81f;
+            const uint fastRestRow = sim.fastRestRows + restRow;
+            // Carried: root to tip the grandparent (a) and the parent (b) of the next point; tip to root the next point (a) and its parent (b).
+            float3 aPosition = guidePoints[base].position;
+            float3 aRigid = guidePoints[base].rigid;
+            float3 bPosition = guidePoints[base + 1u].position;
+            float3 bRigid = guidePoints[base + 1u].rigid;
+            for (uint sweep = 0u; sweep < 2u; ++sweep)
+            {
+                const bool back = sweep != 0u;
+                for (uint k = 2u; k < pointCount; ++k)
+                {
+                    pointIndex = back ? pointCount + 1u - k : k;
+                    const uint loaded = back ? pointIndex - 2u : pointIndex;
+                    const float3 loadedPosition = guidePoints[base + loaded].position;
+                    const float3 loadedRigid = guidePoints[base + loaded].rigid;
+                    float3 position = back ? aPosition : loadedPosition;
+                    const float3 rigid = back ? aRigid : loadedRigid;
+                    float3 parentPosition = bPosition;
+                    float3 grandPosition = back ? loadedPosition : aPosition;
+                    const float3 grandRigid = back ? loadedRigid : aRigid;
+                    // Points 0 and 1 are held on the root, pins where the substep put them.
+                    const float selfWeight = HairRodBit(rig.pins, pointIndex) ? 0.0f : 1.0f;
+                    const float parentWeight = pointIndex > 2u && !HairRodBit(rig.pins, pointIndex - 1u) ? 1.0f : 0.0f;
+                    const float grandparentWeight = pointIndex > 3u && !HairRodBit(rig.pins, pointIndex - 2u) ? 1.0f : 0.0f;
+                    const float4 fastRest = guideRest[fastRestRow + pointIndex];
+                    const float stiffness = fastPlain ? rodRests[restRow + pointIndex].stiffness : fastRest.w;
+                    const float bendCompliance = HAIR_FAST_SWEEP_FACTOR * HairRodBendComplianceOf(rodParameters.bendCompliance, length(rigid - bRigid),
+                        rodParameters.materialLength) / (stiffness > 0.0f ? stiffness : 1.0f);
+                    const float compliance = bendCompliance * rodParameters.inverseStepSquared;
+                    const float3 restOffset = HairFastRestOffset(rigid - bRigid, fastRest.xyz, bendCompliance, fastForceScale, follow);
+                    const HairFastBendStep step = HairFastBend(position, parentPosition, grandPosition, HairSafeNormalize(bRigid - grandRigid, follow.basis[2]),
+                        restOffset, selfWeight, parentWeight, grandparentWeight, compliance, float3(0.0f, 0.0f, 0.0f));
+                    if (fastClamp && selfWeight > 0.0f)
+                    {
+                        // (A clamp from 0 holds the kinematic points too.)
+                        clampReaction -= pointIndex - 1u >= rig.clampFirst && pointIndex - 1u <= rig.clampLast ? step.multiplier + step.turned : float3(0.0f, 0.0f, 0.0f);
+                        clampReaction += pointIndex - 2u >= rig.clampFirst && pointIndex - 2u <= rig.clampLast ? step.turned : float3(0.0f, 0.0f, 0.0f);
+                    }
+                    position += selfWeight * step.multiplier;
+                    parentPosition -= parentWeight * (step.multiplier + step.turned);
+                    grandPosition += grandparentWeight * step.turned;
+                    // The point the window leaves is written: root to tip the grandparent, tip to root the point.
+                    guidePoints[base + (back ? pointIndex : pointIndex - 2u)].position = back ? position : grandPosition;
+                    aPosition = parentPosition;
+                    aRigid = bRigid;
+                    bPosition = back ? grandPosition : position;
+                    bRigid = back ? grandRigid : rigid;
+                }
+                // Root to tip ends carrying the tip's parent (a) and the tip (b): the way back starts at the tip.
+                const float3 swapPosition = aPosition;
+                const float3 swapRigid = aRigid;
+                aPosition = bPosition;
+                aRigid = bRigid;
+                bPosition = swapPosition;
+                bRigid = swapRigid;
+            }
+            // (Tip to root ends at point 2: its parent and grandparent, kinematic, did not move.)
         }
 
         if (traceRow != HAIR_INVALID_INDEX)
@@ -1291,14 +1565,25 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             HairTracePositions(simTrace, guidePoints, base, pointCount, traceRow, 2u, (float)substep);
         }
 
-        // 5 and 6. Collide and solve stretch, HAIR_STRETCH_PASSES times, then collide once more: the substep ends with
-        // no point inside a collider. The current solver's last collision applies friction; the rod solver's first one
-        // does, Coulomb's, bounded by the normal reaction the substep's contacts gave the point.
-        uint lastPass = cosserat ? sim.cosseratStretchPasses : HAIR_STRETCH_PASSES;
+        // 5 and 6. Collide and solve stretch, HAIR_STRETCH_PASSES times (the fast solver HAIR_FAST_STRETCH_PASSES, then its length pass),
+        // then collide once more: the substep ends with no point inside a collider (the fast solver's length clamp after it excepted).
+        // Friction is Coulomb's, bounded by the normal reaction the substep's contacts gave the point (every push out of a collider; the
+        // rod's solve's too), against the collider's material point: the rod's in the first collision, before the stretch passes, which
+        // share what it moves with the neighbours; the fast solver's in the last (step S17d: in the first, a few guides of a groom on the
+        // head never slept, 0.2-0.3 ms of Simulate at rest).
+        uint lastPass = cosserat ? sim.cosseratStretchPasses : fast ? HAIR_FAST_STRETCH_PASSES : HAIR_STRETCH_PASSES;
         float guardWorst = 0.0f; // step S10a: the largest |strain| after the last stretch pass
         for (uint pass = 0u; pass <= lastPass; ++pass)
         {
-            for (pointIndex = 2u; pointIndex < pointCount && (colliderMask | unmaskedColliders) != 0u; ++pointIndex)
+            // Step S17d: the fast solver's length pass after its stretch passes, before the last collision (run after it, it pulled resting
+            // points into the margin every substep: a 7-10 mm/s cycle that kept them awake). The last collision's push-outs are then
+            // clamped (below).
+            if (fast && advance && pass == lastPass)
+            {
+                HairFastLengthPass(guidePoints, base, pointCount, rig.pins, follow.basis[2], 0.0f);
+                ++workSweeps;
+            }
+            for (pointIndex = 2u + HAIR_SIM_LANE_FIRST; pointIndex < pointCount && (colliderMask | unmaskedColliders) != 0u; pointIndex += HAIR_SIM_LANE_STRIDE)
             {
                 if (HairRodBit(rig.pins, pointIndex))
                 {
@@ -1321,7 +1606,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                     float3 surface;
                     float parameter;
                     const float gap = HairColliderGap(motion, state.position, frameShare, collisionMargin, normal, surface, parameter);
-                    if (framed && gap <= HAIR_ROD_CONTACT_BAND && dot(contactNormal, contactNormal) == 0.0f)
+                    if ((framed || fast) && gap <= HAIR_ROD_CONTACT_BAND && dot(contactNormal, contactNormal) == 0.0f)
                     {
                         contactNormal = normal;
                         contactCollider = colliderIndex;
@@ -1332,35 +1617,18 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                     }
                     state.position = surface;
                     moved = true;
-                    if (rod)
+                    if (rod || fast)
                     {
                         // Every push out of a collider is part of the point's normal reaction this substep.
                         state.guideBlend -= gap;
-                        if (pass == 0u)
+                        if (rod && pass == 0u)
                         {
                             solvePenetration = max(solvePenetration, -gap);
                         }
-                        continue;
                     }
-                    if (cosserat)
-                    {
-                        continue; // its friction is in its position sweeps
-                    }
-                    if (pass != lastPass || !advance)
-                    {
-                        continue;
-                    }
-                    // Friction: the point's motion along the collider's surface, relative to the collider's own this substep.
-                    // (A capsule on the pose path: none, as its substep ends were taken as both of its ends before step S11d.)
-                    const float3 colliderStep = motion.kind == HAIR_COLLIDER_KIND_FIELD
-                        ? HairColliderSurfaceStep(motion, state.position, previousFrameShare, frameShare, substepDivisor) + HairColliderDeformStep(motion, state.position, frameShare, substepDivisor)
-                        : motion.posed != 0u ? float3(0.0f, 0.0f, 0.0f) : lerp(motion.a1 - motion.a0, motion.b1 - motion.b0, parameter) / substepDivisor;
-                    const float3 relative = state.position - state.solverPrevious - colliderStep;
-                    const float outward = dot(relative, normal);
-                    const float3 kept = (relative - normal * outward) * (1.0f - sim.friction) + normal * max(outward, 0.0f);
-                    state.solverPrevious = state.position - kept - colliderStep;
+                    // (The cosserat solver's friction is in its position sweeps.)
                 }
-                if (framed && advance && dot(contactNormal, contactNormal) > 0.0f && ((rod && pass == 0u) || pass == lastPass))
+                if ((framed || fast) && advance && dot(contactNormal, contactNormal) > 0.0f && ((!cosserat && pass == 0u) || pass == lastPass))
                 {
                     const HairColliderMotion contactMotion = HairColliderOf(contactCollider);
                     const float3 surfaceStep = HairColliderSurfaceStep(contactMotion, state.position, previousFrameShare, frameShare, substepDivisor) +
@@ -1374,6 +1642,10 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                         // what it moves with the point's neighbours.
                         state.position += HairRodFrictionMove(relative, contactNormal, state.guideBlend, staticFriction, kineticFriction);
                     }
+                    if (fast && pass == lastPass && state.guideBlend > 0.0f)
+                    {
+                        state.position += HairRodFrictionMove(relative, contactNormal, state.guideBlend, staticFriction, kineticFriction); // step S17d
+                    }
                     if (pass == lastPass)
                     {
                         // No velocity into the surface is kept.
@@ -1386,6 +1658,7 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                     guidePoints[base + pointIndex] = state;
                 }
             }
+            HAIR_SIM_LANE_SYNC(); // (step S17h)
             ++workSweeps; // the collision
             if (pass == lastPass)
             {
@@ -1402,7 +1675,8 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             workSweeps += 2u; // the stretch pass's elimination and back substitution
             // Step S7: the free ties, before each stretch pass (docs/hair.md, "Ties, bundles and braids (S7)": projected after the
             // last pass, containment was exact on the CPU but strain peaked at 16%; anchoring the tie points in the passes, 86%).
-            if (rod)
+            // Step S17g: the fast solver's too (once more before its length pass: 7.5 -> 6.7 mm on the CPU, not taken).
+            if (rod || fast)
             {
                 HairProjectFreeTies(guidePoints, base, instance, rig, scale, true);
             }
@@ -1471,6 +1745,14 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
                     const float upperWeight = HairRodBit(rig.pins, constraint + 1u) ? 0.0f : g_HairDragInSolve ? HairRodSolveWeight(simScratch, base + constraint + 1u) : 1.0f;
                     multiplier = upper.scratch1 + upperWeight * dot(normal, normalAfter) * multiplierAfter / upper.scratch0;
                     upper.position += (normal * multiplier - normalAfter * multiplierAfter) * upperWeight;
+                    if (fastClamp)
+                    {
+                        // Step S17c: the row's push on a locked tie's clamp from a free point past either end of it (the rod's solve
+                        // measures its rows' push there: HairRodSolve's clampReaction).
+                        const bool lowerHeld = constraint >= rig.clampFirst && constraint <= rig.clampLast;
+                        const bool upperHeld = constraint + 1u >= rig.clampFirst && constraint + 1u <= rig.clampLast;
+                        clampReaction += lowerHeld && !upperHeld ? -normal * multiplier : !lowerHeld && upperHeld ? normal * multiplier : float3(0.0f, 0.0f, 0.0f);
+                    }
                 }
                 else
                 {
@@ -1623,8 +1905,25 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
             }
         }
 
+        // Step S17d: the fast solver's length clamp: no segment ends the substep off its rest length by more than HAIR_FAST_LENGTH_TOLERANCE
+        // (what the last collision's push-outs and friction did: up to 5% on the GPU suite without it).
+        if (fast && advance)
+        {
+            HairFastLengthPass(guidePoints, base, pointCount, rig.pins, follow.basis[2], HAIR_FAST_LENGTH_TOLERANCE);
+            ++workSweeps;
+            // Step S17g: a sliding tie, from its clamp's reaction over the substep (the bend solve's and the stretch passes' pushes on it).
+            // Only in the fast solver's kernel (HAIR_SIM_FAST_KERNEL): a second write of `slide` in the loop, dead there, reordered the
+            // rod kernels' phis (docs/hair.md, Traps: "one body, several kernels").
+#ifdef HAIR_SIM_FAST_KERNEL
+            if (rig.sliding && rig.tiePoint + 1u < pointCount)
+            {
+                slide = HairTieSlide(slide, clampReaction, rigAxis, rig, guideRest, restBase, scale, substepSeconds, pointCount, tieGiving);
+            }
+#endif
+        }
+
         // Step S7: how far the free ties' members ended the substep past their radius (the passes after the last projection).
-        if (rod)
+        if (rod || fast)
         {
             tieWorst = max(tieWorst, HairProjectFreeTies(guidePoints, base, instance, rig, scale, false));
         }
@@ -1720,14 +2019,16 @@ void HairSimulate(uint3 groupId, uint groupIndex, uint solver)
         }
 
     }
+#define HAIR_SIM_LANES_END 1 // (step S17h: the fast kernel's lanes a guide; not the team kernel's copy)
 #include "HairShaders/hairSimulateEnd.hlsli"
+#undef HAIR_SIM_LANES_END
 }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void HairSimulateCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
-    HairSimulate(groupId, groupIndex, HAIR_SOLVER_CURRENT);
+    HairSimulate(groupId, groupIndex, HAIR_SOLVER_FAST);
 }
 
 // HAIR_SOLVER_ROD's.

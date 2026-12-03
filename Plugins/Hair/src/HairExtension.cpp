@@ -50,7 +50,8 @@ void AppendPlanRevision(std::vector<uint64_t>& out, const HairFramePlan& plan)
     br::render::AppendRevision(out, plan.select);
     br::render::AppendRevision(out, plan.simulate);
     br::render::AppendRevision(out, plan.simulateGroups);
-    br::render::AppendRevision(out, plan.currentTierGroups);
+    br::render::AppendRevision(out, plan.fastGroups);
+    br::render::AppendRevision(out, plan.fastLanesLog2); // step S17h
     br::render::AppendRevision(out, plan.restInline);
     br::render::AppendRevision(out, plan.team);
     br::render::AppendRevision(out, plan.teamCooperative);
@@ -251,8 +252,9 @@ public:
                 }
             }
         }
+        // (Step S17f: with HAIR_SIM_FAST_KERNEL, for the fast solver's own code in the shared body; hairSimulateBegin.hlsli.)
         bindings.pipeline = m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(
-            L"HairShaders/hairSimulate.hlsl", L"HairSimulateCS", "Hair.Simulate"));
+            L"HairShaders/hairSimulate.hlsl", L"HairSimulateCS", "Hair.Simulate", { { L"HAIR_SIM_FAST_KERNEL", L"1" } }));
         bindings.pipelineRod = br::render::DeclarePipeline(br::render::ComputePipeline(
             L"HairShaders/hairSimulate.hlsl", L"HairSimulateRodCS", "Hair.SimulateRod"));
         bindings.pipelineCosserat = br::render::DeclarePipeline(br::render::ComputePipeline(
@@ -423,11 +425,13 @@ public:
                 frame.plan.team ? bindings.pipelineRodTeam : frame.plan.rod ? bindings.pipelineRod : (frame.plan.cosserat ? bindings.pipelineCosserat : bindings.pipeline), constants,
                 frame.plan.simulateGroups);
         }
-        // Step S9: the far tier's instances, by the current solver, after the frame solver's (disjoint rows: no barrier).
-        if (frame.plan.currentTierGroups != 0u) {
+        // Step S9: the far tier's instances, by the fast solver, after the frame solver's (disjoint rows: no barrier); step S17b:
+        // and the instances that chose the fast solver (HairInstanceInfo::solver).
+        if (frame.plan.fastGroups != 0u) {
             constants[12] = frame.plan.simulateGroups;
-            constants[34] = 0u;
-            br::render::DispatchCompute(recording, bindings.pipeline, constants, frame.plan.currentTierGroups);
+            // Step S17c: the fast solver's rest test; step S17h: its lanes a guide (log2, bits 8-11), that many groups a row.
+            constants[34] = (frame.plan.restInline ? 1u : 0u) | (frame.plan.fastLanesLog2 << 8u);
+            br::render::DispatchCompute(recording, bindings.pipeline, constants, frame.plan.fastGroups << frame.plan.fastLanesLog2);
         }
     }
 
@@ -929,9 +933,15 @@ public:
         constants[7] = recording.Index(bindings.visibleClusters);
         constants[16] = recording.Index(bindings.clusterSeen);
         constants[9] = recording.Index(bindings.strands);
-        for (const auto& instance : frame.plan.instances) {
-            constants[8] = instance.instanceIndex;
-            br::render::DispatchCompute(recording, bindings.pipeline, constants, Groups(instance.clusterCount));
+        // Step S17a: counting dispatches first (constants[4], HAIR_SELECT_COUNT: the pool rows every instance's clusters ask
+        // for), then the selecting ones, which scale detail to fit the pool when that is more than it holds.
+        for (std::uint32_t counting : { 1u, 0u }) {
+            constants[4] = counting;
+            for (const auto& instance : frame.plan.instances) {
+                constants[8] = instance.instanceIndex;
+                br::render::DispatchCompute(recording, bindings.pipeline, constants, Groups(instance.clusterCount));
+            }
+            if (counting) recording.UavBarrier();
         }
     }
 };

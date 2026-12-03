@@ -49,6 +49,67 @@ groupshared uint gs_HairColliderFlags; // the OR of every solid slot's flags
 static float3 g_HairColliderShift = float3(0.0f, 0.0f, 0.0f);
 static float g_HairColliderShiftLength = 0.0f; // its length (step S12b)
 
+// Step S17h, lanes per guide (docs/hair.md, "The fast solver"): the fast solver's kernel (HAIR_SIM_FAST_KERNEL) gives each guide
+// g_FastLanes (1, 2, 4 .. 16; the CPU's choice, HairSimGroup::count's high bits) consecutive lanes of a wave. They run the guide's
+// serial work alike (the same values: their writes agree) and share its per-point loops: lane g_FastSub takes points 2 + g_FastSub,
+// + g_FastLanes, ... (the integration: a run of consecutive points from the tip). HAIR_SIM_LANE_SYNC after such a loop makes its
+// writes seen by the guide's other lanes before they read them. Only the guide's first lane (HAIR_LANE_LEAD) counts metrics.
+// Every other kernel has one lane a guide: the macros are constants and its code is unchanged.
+#ifdef HAIR_SIM_FAST_KERNEL
+static uint g_FastLanes = 1u;
+static uint g_FastSub = 0u;
+#define HAIR_SIM_LANE_FIRST g_FastSub
+#define HAIR_SIM_LANE_STRIDE g_FastLanes
+#define HAIR_LANE_LEAD (g_FastSub == 0u)
+#define HAIR_SIM_LANE_SYNC() DeviceMemoryBarrier()
+// The sum, the largest and the smallest of a value over the guide's lanes (all active), in lane order.
+float HairLaneSum(float v)
+{
+    const uint first = WaveGetLaneIndex() & ~(g_FastLanes - 1u);
+    float sum = 0.0f;
+    for (uint s = 0u; s < g_FastLanes; ++s)
+    {
+        sum += WaveReadLaneAt(v, first + s);
+    }
+    return sum;
+}
+uint HairLaneSumU(uint v)
+{
+    const uint first = WaveGetLaneIndex() & ~(g_FastLanes - 1u);
+    uint sum = 0u;
+    for (uint s = 0u; s < g_FastLanes; ++s)
+    {
+        sum += WaveReadLaneAt(v, first + s);
+    }
+    return sum;
+}
+float HairLaneMax(float v)
+{
+    const uint first = WaveGetLaneIndex() & ~(g_FastLanes - 1u);
+    float m = v;
+    for (uint s = 0u; s < g_FastLanes; ++s)
+    {
+        m = max(m, WaveReadLaneAt(v, first + s));
+    }
+    return m;
+}
+float HairLaneMin(float v)
+{
+    const uint first = WaveGetLaneIndex() & ~(g_FastLanes - 1u);
+    float m = v;
+    for (uint s = 0u; s < g_FastLanes; ++s)
+    {
+        m = min(m, WaveReadLaneAt(v, first + s));
+    }
+    return m;
+}
+#else
+#define HAIR_SIM_LANE_FIRST 0u
+#define HAIR_SIM_LANE_STRIDE 1u
+#define HAIR_LANE_LEAD true
+#define HAIR_SIM_LANE_SYNC()
+#endif
+
 uint HairGroupColliderFlags(uint slot)
 {
     return asuint(gs_HairColliderHigh[slot].w);
@@ -319,11 +380,18 @@ void HairGridGather(RWStructuredBuffer<HairGuidePoint> guidePoints, StructuredBu
     // points whose cells are next to a point's (the same amounts: the others add nothing).
     uint cellKeys[HAIR_MAX_GUIDE_SEGMENTS + 1u];
     uint j;
+    // Step S17h: a guide whose every point is still, with the reference velocity zero and no pressure, has no own momentum and its
+    // own mass multiplies a zero velocity (HairGridGatherStill's argument): its own amounts change nothing, so the pass over them is
+    // skipped (the same result; a sleeping guide that takes the solver's frame, a rig's or one in a local air field, paid O(n^2)).
+    bool still = all(reference == 0.0f) && !(sim.gridPressureStep > 0.0f);
     for (j = 0u; j < pointCount; ++j)
     {
-        cellKeys[j] = HairGridPackCell(HairGridPlaceOf(guidePoints[base + j].position, gridState.origin, instance.gridVoxel).base);
+        const HairGuidePoint keyed = guidePoints[base + j];
+        cellKeys[j] = HairGridPackCell(HairGridPlaceOf(keyed.position, gridState.origin, instance.gridVoxel).base);
+        still = still && all(keyed.position == keyed.solverPrevious);
     }
-    for (j = 2u; j < pointCount; ++j)
+    // (Step S17h: the guide's lanes share its points, HAIR_SIM_LANE_FIRST and _STRIDE.)
+    for (j = 2u + HAIR_SIM_LANE_FIRST; j < pointCount; j += HAIR_SIM_LANE_STRIDE)
     {
         const HairGuidePoint state = guidePoints[base + j];
         const HairGridPlace place = HairGridPlaceOf(state.position, gridState.origin, instance.gridVoxel);
@@ -336,7 +404,7 @@ void HairGridGather(RWStructuredBuffer<HairGuidePoint> guidePoints, StructuredBu
         {
             own[corner] = int4(0, 0, 0, 0);
         }
-        for (uint k = 0u; k < pointCount; ++k)
+        for (uint k = 0u; k < pointCount && !still; ++k)
         {
             if (any(abs(HairGridUnpackCell(cellKeys[k]) - cellAt) > 1))
             {
@@ -351,15 +419,22 @@ void HairGridGather(RWStructuredBuffer<HairGuidePoint> guidePoints, StructuredBu
             }
             const float massUnits = guideRest[restBase + k].w * instance.gridMassScale;
             const float3 otherVelocity = HairGridPointVelocity(other, substepSeconds, reference);
-            for (uint otherCorner = 0u; otherCorner < 8u; ++otherCorner)
+            // Step S17h: by this point's corner, the other's corner that lands on it (a constant index, so `own` stays in registers;
+            // it was indexed by the other's corner, which put it in local memory). Integer sums: the same amounts.
+            [unroll]
+            for (corner = 0u; corner < 8u; ++corner)
             {
-                const int3 at = offset + int3(otherCorner & 1u, (otherCorner >> 1u) & 1u, (otherCorner >> 2u) & 1u);
-                if (any(at < 0) || any(at > 1) ||
-                    HairGridCornerCell(otherPlace.base.x, otherPlace.base.y, otherPlace.base.z, otherCorner, instance.gridResolution) == HAIR_INVALID_INDEX)
+                const int3 from = int3(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u) - offset;
+                if (any(from < 0) || any(from > 1))
                 {
                     continue;
                 }
-                own[(uint)at.x + 2u * (uint)at.y + 4u * (uint)at.z] += HairGridCornerAmounts(otherPlace, otherCorner, massUnits, otherVelocity);
+                const uint otherCorner = (uint)from.x + 2u * (uint)from.y + 4u * (uint)from.z;
+                if (HairGridCornerCell(otherPlace.base.x, otherPlace.base.y, otherPlace.base.z, otherCorner, instance.gridResolution) == HAIR_INVALID_INDEX)
+                {
+                    continue;
+                }
+                own[corner] += HairGridCornerAmounts(otherPlace, otherCorner, massUnits, otherVelocity);
             }
         }
         float3 pic = float3(0.0f, 0.0f, 0.0f);
@@ -400,7 +475,8 @@ void HairGridGather(RWStructuredBuffer<HairGuidePoint> guidePoints, StructuredBu
         gridPressureSum += length(push);
     }
     // Then every point's change at once: the amounts above read the rows as the grid saw them.
-    for (j = 2u; j < pointCount; ++j)
+    HAIR_SIM_LANE_SYNC();
+    for (j = 2u + HAIR_SIM_LANE_FIRST; j < pointCount; j += HAIR_SIM_LANE_STRIDE)
     {
         if (apply)
         {
@@ -423,6 +499,13 @@ void HairGridGather(RWStructuredBuffer<HairGuidePoint> guidePoints, StructuredBu
             }
         }
     }
+#ifdef HAIR_SIM_FAST_KERNEL
+    // (Step S17h: over the guide's lanes; the callers start them at 0.)
+    HAIR_SIM_LANE_SYNC();
+    gridPicSum = HairLaneSum(gridPicSum);
+    gridPressureSum = HairLaneSum(gridPressureSum);
+    fastest = HairLaneMax(fastest);
+#endif
 }
 
 // The rest test leaves a guide asleep only with its fastest point and the grid's change this far under the sleep speed: nearer,
@@ -483,9 +566,12 @@ void HairGridGatherStill(RWStructuredBuffer<HairGuidePoint> guidePoints, Structu
 // colliders and field; no control, air or blend; its fastest point and the grid's change under the sleep speed by
 // HAIR_REST_MARGIN), and this did what the solver's frame would have done to it: the rigid poses, the frames carried, the stamp
 // and quiet steps, the frame's metrics (keep in step with HairSimulate's point loop, sleep decision and metrics). True: the
-// solver's frame takes the guide (and decides its sleep exactly as before); nothing was written. A rig (its sleep and free
-// ties are a wave's) always takes the solver's frame.
-bool HairRestGuide(uint instanceIndex, uint rank)
+// solver's frame takes the guide (and decides its sleep exactly as before); nothing was written. Step S17h: a rig's guides (their sleep
+// and free ties are a wave's) stay asleep here only all together: when every simulated guide of the wave would; otherwise all take the
+// solver's frame (before, a rig always took it: its sleeping guides' frame start, the grid's O(n^2) gather above all, was ~2 ms a frame
+// for the braid's three long rods). Step S17c: `fast`, the fast solver's kernel (a literal at the call): it needs no scratch rows, and
+// carries frames only for an instance whose rows keep them (HAIR_SIM_FLAG_ROD).
+bool HairRestGuide(uint instanceIndex, uint rank, bool fast)
 {
     StructuredBuffer<HairInstanceGPU> instances = ResourceDescriptorHeap[HAIR_INSTANCES];
     const HairInstanceGPU instance = instances[instanceIndex];
@@ -500,7 +586,7 @@ bool HairRestGuide(uint instanceIndex, uint rank)
     const HairGuidePointRange range = guidePointRanges[instance.guideBase + rank];
     const uint pointCount = range.count;
     const uint base = instance.guidePointBase + range.offset;
-    if (instance.simScratchBase == HAIR_INVALID_INDEX)
+    if (!fast && instance.simScratchBase == HAIR_INVALID_INDEX)
     {
         return false; // the rod's simulate pass does nothing without its scratch rows
     }
@@ -515,6 +601,8 @@ bool HairRestGuide(uint instanceIndex, uint rank)
         }
         return false;
     }
+    const bool rig = (instance.simFlags & HAIR_SIM_FLAG_RIG) != 0u;
+    const uint waveGuides = WaveActiveCountBits(true); // (step S17h: the wave's simulated guides, for a rig's decision below)
 
     // Anything that could wake the guide, start or end a blend, or that the solver's frame measures otherwise: the solver's frame.
     StructuredBuffer<HairSimFrameGPU> simFrame = ResourceDescriptorHeap[HAIR_SIM_FRAME];
@@ -525,7 +613,7 @@ bool HairRestGuide(uint instanceIndex, uint rank)
     const bool airRows = physicalDrag && (sim.airShieldScale > 0.0f || (sim.airFlags & HAIR_SIM_AIR_DRAG_IN_SOLVE) != 0u ||
         ((instance.airFieldFlags & HAIR_AIR_FIELD_LIVE) != 0u && instance.airFieldWeight > 0.0f));
     if (!wanted || instanceReset || (storedState & (asleepState | HAIR_GUIDE_STATE_PROMOTING | HAIR_GUIDE_STATE_DEMOTING)) != asleepState ||
-        (instance.simFlags & (HAIR_SIM_FLAG_NO_SLEEP | HAIR_SIM_FLAG_TIER_ENTER | HAIR_SIM_FLAG_RIG)) != 0u ||
+        (instance.simFlags & (HAIR_SIM_FLAG_NO_SLEEP | HAIR_SIM_FLAG_TIER_ENTER)) != 0u ||
         pointCount < 3u || pointCount > HAIR_MAX_GUIDE_SEGMENTS + 1u || !(sim.sleepSpeed > 0.0f) || sleepSteps == 0u ||
         (sim.sleepControl & (HAIR_SIM_SLEEP_WAKE_ALL | HAIR_SIM_SLEEP_GUSTY)) != 0u || sim.traceMode != HAIR_SIM_TRACE_MODE_OFF ||
         HAIR_GUIDE_DEBUG != HAIR_INVALID_INDEX || airRows)
@@ -669,16 +757,26 @@ bool HairRestGuide(uint instanceIndex, uint rank)
         return true;
     }
 
+    // Step S17h: a rig's guides only all together (the lanes still here are those that would stay asleep).
+    if (rig && WaveActiveCountBits(true) != waveGuides)
+    {
+        return true;
+    }
+
     // It stays asleep. Its rows: the rigid poses under this frame's root frames, the stamp, the quiet steps; its frames carried.
     RWStructuredBuffer<uint> metrics = ResourceDescriptorHeap[HAIR_SIM_METRICS];
     const uint metricBase = instanceIndex * HAIR_SIM_METRIC_COUNT;
+    if (rig && HAIR_LANE_LEAD)
+    {
+        InterlockedMax(metrics[metricBase + HAIR_SIM_METRIC_TIE_SLIDE], asuint(abs(guidePoints[base].scratch0))); // as the frame's end keeps it
+    }
     for (uint p = 0u; p < pointCount; ++p)
     {
         const float3 rest = guideRest[restBase + p].xyz;
         guidePoints[base + p].rigid = HairFollowRoot(follow, rest);
         guidePoints[base + p].previousRigid = HairFollowRoot(previousFollow, rest);
     }
-    if (guidePoints[base + 1u].guideState != HAIR_GUIDE_STAMP(instanceIndex, sim.frameNumber - 1u))
+    if (HAIR_LANE_LEAD && guidePoints[base + 1u].guideState != HAIR_GUIDE_STAMP(instanceIndex, sim.frameNumber - 1u))
     {
         InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_STALE_GUIDES], 1u);
     }
@@ -686,7 +784,7 @@ bool HairRestGuide(uint instanceIndex, uint rank)
     guidePoints[base].guideState = (storedState & ~(HAIR_GUIDE_STATE_CHANGED | HAIR_GUIDE_STATE_QUIET_MASK)) |
         (quietSteps << HAIR_GUIDE_STATE_QUIET_SHIFT) | HAIR_GUIDE_STATE_ASLEEP;
     RWStructuredBuffer<float4> guideFrames = ResourceDescriptorHeap[HAIR_GUIDE_FRAMES];
-    for (uint s = 0u; s + 1u < pointCount; ++s)
+    for (uint s = 0u; s + 1u < pointCount && (!fast || (instance.simFlags & HAIR_SIM_FLAG_ROD) != 0u); ++s)
     {
         guideFrames[2u * (base + s) + 1u] = guideFrames[2u * (base + s)];
     }
@@ -737,6 +835,10 @@ bool HairRestGuide(uint instanceIndex, uint rank)
                 : HairCapsuleDistance(state.position, collider.a1, collider.b1, collider.radius, nearest, parameter));
         }
         lowerPoint = state;
+    }
+    if (!HAIR_LANE_LEAD)
+    {
+        return false; // (step S17h: the guide's first lane counts it)
     }
     const float simulatedPoints = (float)pointCount - 2.0f;
     InterlockedAdd(metrics[metricBase + HAIR_SIM_METRIC_GUIDES], 1u);

@@ -1,7 +1,7 @@
 // Step S0 of the simulation rework (docs/hair.md, "Cost and accuracy references"): a double-precision reference of the rod
 // solver's energy with finite-difference checks of every analytic row its solve uses, and a single-strand physics suite
-// in physical units run on the CPU versions of the `rod` substep (HairRodCpu.h, the shader's text) and of the `current`
-// substep (below, hairSimulate.hlsl's). Run from HairCoreTests.cpp's main() (HAIR_ROD_PHYSICS_ONLY=1 runs these alone).
+// in physical units run on the CPU versions of the `rod` substep (HairRodCpu.h, the shader's text) and of the `fast`
+// substep (HairFastCpu.h, step S17d). Run from HairCoreTests.cpp's main() (HAIR_ROD_PHYSICS_ONLY=1 runs these alone).
 //
 // The checks fail only on what must hold (a row that disagrees with its finite difference where the row is meant to be
 // exact, a solve that does not stay finite); how far each solver is from the theory is printed as findings, the table
@@ -13,8 +13,8 @@
 // m C^2 / (2 alpha) for alpha = rho A l^4 / EI; `rod_bend_compliance` is alpha at l = 1 cm (HAIR_ROD_REFERENCE_LENGTH), so
 // rod_bend_compliance = (rho A / EI) * 1e-8 m^4 = 4 rho / (E r^2) * 1e-8. A twist row (also times l) with compliance
 // alpha_b / ratio gives GJ = ratio EI. A load per unit mass a on a point is the force m a; a torque tau on a frame is
-// tau / m in the twist step's units. `current`'s bend constraint has the same form (C is the point's offset from its
-// goal) without the l^4 scaling, so its `bend_compliance` for the same fibre is rho A l^4 / EI at its own l.
+// tau / m in the twist step's units. The fast solver's bend constraint (C is the point's offset from its goal) takes the same
+// compliance (HairRodBendComplianceOf, times HAIR_FAST_BEND_FACTOR).
 
 #include "Hair/GroomBuilder.h"
 #include "Hair/HairFileReader.h"
@@ -23,6 +23,7 @@
 #include "Hair/ProceduralGroom.h"
 #include "HairCosseratCpu.h"
 #include "HairRodCpu.h"
+#include "Hair/HairFastCpu.h"
 
 #include <algorithm>
 #include <array>
@@ -484,49 +485,7 @@ namespace {
         return s;
     }
 
-    // `current`'s substep (hairSimulate.hlsl, HAIR_SOLVER_CURRENT) without colliders: kinematic root, integrate (drag at
-    // `damping`, gravity, the tip load), the shape pull, one bend sweep from the root, the exact stretch solve three times.
-    void CurrentSubstep(Strand& strand, const RodSettings& s, float bendCompliance)
-    {
-        const int n = static_cast<int>(strand.x.size());
-        const float h = s.substepSeconds;
-        for (int j = 0; j < 2; ++j) {
-            strand.previous[j] = strand.x[j];
-            strand.x[j] = strand.rigid[j];
-        }
-        const float drag = 1.0f - std::exp(-s.damping * h);
-        for (int j = 2; j < n; ++j) {
-            Float3 step = strand.x[j] - strand.previous[j];
-            step = step - step * drag;
-            strand.previous[j] = strand.x[j];
-            strand.x[j] = strand.x[j] + step + (s.gravity + (j == n - 1 ? s.tipLoad : Float3{})) * (h * h);
-        }
-        for (int j = 2; j < n && s.shapeCompliance > 0.0f; ++j) {
-            const float u = static_cast<float>(j) / static_cast<float>(n - 1);
-            const float c = s.shapeCompliance * u * u / (h * h);
-            strand.x[j] = strand.x[j] + (strand.rigid[j] - strand.x[j]) * (1.0f / (1.0f + c));
-        }
-        const float compliance = bendCompliance / (h * h);
-        for (int i = 2; i < n; ++i) {
-            const Float3 restDirection = HairSfNormalize(strand.rigid[i - 1] - strand.rigid[i - 2], strand.normal);
-            const Float3 parentSegment = strand.x[i - 1] - strand.x[i - 2];
-            const float parentLength = std::max(Length(parentSegment), 1.0e-9f);
-            const Float3 direction = HairSfNormalize(parentSegment, restDirection);
-            const Float3 offset = HairSfRotateBetween(restDirection, direction, strand.rigid[i] - strand.rigid[i - 1]);
-            const float parentWeight = i > 2 ? 1.0f : 0.0f;
-            const float grandWeight = i > 3 ? 1.0f : 0.0f;
-            const float turn = Length(offset) / parentLength;
-            const Float3 multiplier = (strand.x[i - 1] + offset - strand.x[i]) *
-                (1.0f / (1.0f + parentWeight * (1.0f + turn) * (1.0f + turn) + grandWeight * turn * turn + compliance));
-            const Float3 turned = Cross(Cross(offset, multiplier), direction) * (1.0f / parentLength);
-            strand.x[i] = strand.x[i] + multiplier;
-            strand.x[i - 1] = strand.x[i - 1] - (multiplier + turned) * parentWeight;
-            strand.x[i - 2] = strand.x[i - 2] + turned * grandWeight;
-        }
-        for (int pass = 0; pass < 3; ++pass) StretchSolve(strand);
-    }
-
-    enum class Solver { Rod, Current, Cosserat };
+    enum class Solver { Rod, Fast, Cosserat };
 
     // The cosserat solver's settings the suite runs, and its substep (environment overrides in RunHairRodPhysicsTests).
     CosseratSettings g_cosserat;
@@ -536,13 +495,12 @@ namespace {
     struct Stepper {
         Solver solver;
         RodSettings settings;
-        float currentBend = 0.0f; // current's bend_compliance for this strand's segments
         CosseratSettings cosserat = g_cosserat;
         void operator()(Strand& strand) const
         {
             if (solver == Solver::Rod) Substep(strand, settings, Float3{});
             else if (solver == Solver::Cosserat) CosseratSubstep(strand, settings, cosserat, Float3{});
-            else CurrentSubstep(strand, settings, currentBend);
+            else fastcpu::Substep(strand, settings); // step S17d: the fast solver's CPU reference (HairFastCpu.h)
         }
     };
 
@@ -606,7 +564,7 @@ namespace {
         PhysicsRow row;
         const double l = length / segments;
         const double mass = m.RhoA() * l; // what each unit point mass stands for
-        Stepper step{ solver, PhysicsSettings(m), static_cast<float>(m.RhoA() / m.EI() * std::pow(l, 4)) };
+        Stepper step{ solver, PhysicsSettings(m) };
         step.settings.shapeCompliance = shapeCompliance;
         step.settings.twistRatio = twistRatio > 0.0f ? twistRatio : step.settings.twistRatio;
         if (solver == Solver::Cosserat) step.settings.substepSeconds = g_cosseratSubstep;
@@ -706,8 +664,8 @@ namespace {
             { "rod, pull off", Solver::Rod, 0.0f, m, static_cast<float>(m.TwistRatio()) },
             { "rod, pull 0.005 (default)", Solver::Rod, 0.005f, m, static_cast<float>(m.TwistRatio()) },
             { "rod, defaults (bend 1e-6, 0.7, 0.005)", Solver::Rod, 0.005f, FibreOf(1.0e-6), 0.7f },
-            { "current, pull off", Solver::Current, 0.0f, m, 0.0f },
-            { "current, pull 0.01 (default)", Solver::Current, 0.01f, m, 0.0f },
+            { "fast, pull off", Solver::Fast, 0.0f, m, 0.0f },
+            { "fast, pull 0.01 (default)", Solver::Fast, 0.01f, m, 0.0f },
             { "cosserat, pull off", Solver::Cosserat, 0.0f, m, 0.0f },
             { "cosserat, pull 0.005", Solver::Cosserat, 0.005f, m, 0.0f },
         };

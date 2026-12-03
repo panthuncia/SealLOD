@@ -19,6 +19,7 @@ add_library(HairCore STATIC
     include/Hair/HairContactShared.h
     include/Hair/HairCosseratShared.h
     include/Hair/HairDragShared.h
+    include/Hair/HairFastCpu.h
     include/Hair/HairFileReader.h
     include/Hair/HairGridShared.h
     include/Hair/HairScatterShared.h
@@ -43,6 +44,7 @@ add_library(HairCore STATIC
     src/HairFileReader.cpp
     src/HairMeshField.cpp
     src/HairRod.cpp
+    src/HairFastRest.cpp
     src/HairRodInverse.cpp
     src/ProceduralGroom.cpp)
 add_library(BasicRenderer::HairCore ALIAS HairCore)
@@ -61,6 +63,7 @@ add_executable(HairCoreTests
     tests/HairCosseratCpu.h
     tests/HairCosseratTests.cpp
     tests/HairDragTests.cpp
+    tests/HairFastTests.cpp
     tests/HairGridTests.cpp
     tests/HairInterpTests.cpp
     tests/HairMeshFieldTests.cpp

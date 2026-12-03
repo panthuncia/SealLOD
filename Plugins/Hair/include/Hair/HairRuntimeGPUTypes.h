@@ -105,7 +105,7 @@ struct HairInstanceGPU {
     uint coverPinBase; // step S11e: its first row of Hair.CoverPins (one a guide by rank), HAIR_INVALID_INDEX for none (step S11d's pad)
     // Step S9: its first guide row of Hair.SimScratch (HAIR_ROD_SCRATCH_STRIDE float4 a row), lent for the frame to the instances
     // the rod or the cosserat solver simulates, as many rows as the guides the simulate pass covers have; HAIR_INVALID_INDEX:
-    // none (an instance of the far tier, simulated by the current solver). Its crowd tier (HAIR_SIM_TIER_*); how far its
+    // none (an instance of the far tier, simulated by the fast solver). Its crowd tier (HAIR_SIM_TIER_*); how far its
     // render strands are drawn by guided interpolation (hair.sim pgi), 0 to 1, ramped over a tier change so that the
     // strands fade between frame skinning and guided interpolation instead of jumping; a pad.
     uint simScratchBase;
@@ -199,19 +199,19 @@ struct HairInstanceGPU {
 // Step S7: the groom has a rig (ties, pins, bundles): its guides' HairGuideConstraint rows are live (the rod solver's
 // pins and ties; the evaluate pass's tie parameters).
 #define HAIR_SIM_FLAG_RIG 128u
-// Step S9, the crowd's far tier: the instance's guides are simulated by the current solver although the frame's solver keeps
-// material frames (HAIR_SIM_FLAG_ROD stays set): the current solver then carries the frames onto its segments every frame
+// Step S9, the crowd's far tier: the instance's guides are simulated by the fast solver although the frame's solver keeps
+// material frames (HAIR_SIM_FLAG_ROD stays set): the fast solver then carries the frames onto its segments every frame
 // (time-parallel transport, no twist), so the guide-level and evaluate passes read live frames whichever tier it is in, and a
-// change of tier moves nothing.
-#define HAIR_SIM_FLAG_CURRENT_TIER 256u
+// change of tier moves nothing. Step S17b: also an instance that chose the fast solver (HairInstanceInfo::solver), in any tier.
+#define HAIR_SIM_FLAG_FAST_TIER 256u
 // Step S9: its Hair.SimScratch rows are not where they were in the frame before (they are lent per frame): the cosserat
 // solver's velocity history there starts again.
 #define HAIR_SIM_FLAG_SCRATCH_MOVED 512u
-// Step S9: the instance left the far tier this frame: the frame's solver takes its guides from the current solver, whose frames
+// Step S9: the instance left the far tier this frame: the frame's solver takes its guides from the fast solver, whose frames
 // were carried without twist dynamics; they start again parallel transported along the strand (no twist), as a promoted
 // guide's do, so the rod's twist rows do not release what the carrying wound up.
 #define HAIR_SIM_FLAG_TIER_ENTER 2048u
-// Step S9: its guides never sleep (a rig's ties under the current solver, or hair.sim sleep off).
+// Step S9: its guides never sleep (a rig's ties under the fast solver, or hair.sim sleep off).
 #define HAIR_SIM_FLAG_NO_SLEEP 1024u
 // Step S10b: guide contacts this frame (HairInstanceGPU::contactBase): the contact pass found and solved them, and the simulate
 // pass takes their loads; with CONTACT_RESET its contact rows are new (or the instance was reset): every slot starts empty.
@@ -225,7 +225,7 @@ struct HairInstanceGPU {
 // HairInstanceGPU::simTier (step S9; docs/hair.md, "Crowd tiers and memory (S9)").
 #define HAIR_SIM_TIER_NEAR 0u // the frame's solver (rod by default) with the grid, and guided interpolation when that is on
 #define HAIR_SIM_TIER_MID 1u  // the frame's solver with a coarser grid, frame skinning
-#define HAIR_SIM_TIER_FAR 2u  // the current solver (frames carried), no grid
+#define HAIR_SIM_TIER_FAR 2u  // the fast solver (frames carried), no grid
 
 // A strand root's frame in world space. Nothing stores these from frame to frame: every pass that needs a root's frame
 // works it out (hairRootFrame.hlsli).
@@ -481,13 +481,13 @@ struct HairSimFrameGPU {
     float stepSeconds;   // one fixed step
     float time;          // simulated seconds before this frame's steps: the gust's clock
     float3 gravity;      // m/s^2
-    float damping;       // 1/s: how fast a point's velocity goes to the air's (the wind, or rest)
+    uint fastRestRows;   // step S17e: the fast solver's rest rows start this far into Hair.GuideRestPoints (its second half; the retired damping's slot)
     float3 wind;         // m/s
     float gustAmplitude; // the wind's speed varies by this share of itself
     float gustFrequency; // Hz
     float stretchCompliance; // XPBD, s^2 (per unit mass): 0 is inextensible
-    float bendCompliance;    // XPBD, s^2: of the constraint that keeps each point where the rest shape puts it after its parents
-    float friction;          // [0, 1]: share of a point's sliding speed along a collider lost per substep in contact
+    float bendCompliance;    // retired in step S17c (the fast solver takes the groom's: HairInstanceGPU::rodBendCompliance)
+    float friction;          // retired in step S17c (the fast solver takes the groom's kinetic friction)
     float collisionMargin;   // metres kept between a point and a collider's surface
     float teleportDistance;  // a root that moved further than this in one frame puts its guide back on the rest pose
     float shapeCompliance;   // XPBD, s^2: of the pull toward the rigid pose at the tip; it falls to 0 at the root
@@ -519,10 +519,10 @@ struct HairSimFrameGPU {
     float gridPressureStep;
     float gridThreshold;
     float gridFrameSeconds;
-    // Step S9: the current solver's shape pull for the instances of the far tier (shapeCompliance above is then the frame's
+    // Step S9: the fast solver's shape pull for the instances of the far tier (shapeCompliance above is then the frame's
     // solver's); sleep: the speed (m/s) under which a guide's fastest point counts as at rest (0: no guide sleeps), and the
     // quiet steps in a row after which it sleeps (bits 0-7) and HAIR_SIM_SLEEP_* (above them).
-    float currentShapeCompliance;
+    float fastShapeCompliance;
     float sleepSpeed;
     uint sleepControl;
     // Stage 4 M0: the drag (HAIR_DRAG_MODEL_*), where the air's velocity comes from (HAIR_WIND_SOURCE_*: hair.sim wind, or the
@@ -647,6 +647,8 @@ struct HairGridStateGPU {
 // last pass is at most HAIR_ROD_STRETCH_SKIP and no collision pass moved it since. Both change results (at the 1e-4 rad and 2e-5 level).
 #define HAIR_SIM_TEST_FRAMES_SETTLE 131072u
 #define HAIR_SIM_TEST_STRETCH_SKIP 262144u
+// Step S17e (hair.sim fast_sag_free false, a test): the fast solver without its sag-free rest state, on the rod's rows' stiffness (S17d2's).
+#define HAIR_SIM_TEST_FAST_PLAIN_REST 524288u
 
 // HairSimFrameGPU::cosseratFlags.
 #define HAIR_COSSERAT_FLAG_SAG_FREE 1u // the sag-free rest state (prestressed directors, turned rest joints)
@@ -702,7 +704,7 @@ struct HairGridStateGPU {
 #define HAIR_SIM_TRACE_ROWS 1048576u // 16 MB
 
 // HairSimFrameGPU::solver.
-#define HAIR_SOLVER_CURRENT 0u // XPBD: one bend sweep, the anchored shape pull, the exact stretch solve (hairSimulate.hlsl)
+#define HAIR_SOLVER_FAST 0u     // ("current" before step S17c) XPBD: one bend sweep, the anchored shape pull, the exact stretch solve (hairSimulate.hlsl)
 #define HAIR_SOLVER_ROD 2u     // Kirchhoff rod with material frames and twist, sag-free, collisions in the solve (hairRod.hlsli)
 #define HAIR_SOLVER_COSSERAT 3u // Stable Cosserat Rods: Gauss-Seidel position and closed-form orientation sweeps (hairCosserat.hlsli)
 
@@ -1102,6 +1104,11 @@ struct HairPoolVertex {
 #define HAIR_COUNTER_CLUSTERS_UNSEEN 63u      // select: kept clusters that drew no pixel in the last frames
 #define HAIR_COUNTER_WAVE_ITERATIONS 64u      // HAIR_RASTER_FLAG_PROFILE: loop iterations of the two passes' waves, times the wave's lanes
 #define HAIR_COUNTER_CLUSTERS_REDUCED 65u     // select: kept clusters drawn at a detail scale below 1
+// Step S17a, select's counting dispatches (HAIR_SELECT_COUNT): the pool rows the frame's visible clusters ask for at their own
+// detail (strand counts rounded up), and two strands' rows of each (the most rounding can add). When the first is past the pool,
+// every cluster's detail is scaled by (capacity - second) / first, so the frame fits whole instead of dropping clusters.
+#define HAIR_COUNTER_POOL_DEMAND 66u
+#define HAIR_COUNTER_POOL_SLACK 67u
 #define HAIR_COUNTER_INSTANCE_MASK_FIRST 68u
 #define HAIR_COUNTER_INSTANCE_MASK_WORDS 32u // 1,024 instances
 #define HAIR_COUNTER_COUNT 100u

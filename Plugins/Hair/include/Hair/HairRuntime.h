@@ -75,7 +75,8 @@ struct HairCapacities {
     std::uint32_t contactNodes = 1048576u;
     // Step S9: guide rows of the rod and cosserat solvers' scratch (HAIR_ROD_SCRATCH_STRIDE float4, 208 B since step S10e, a row), lent each
     // frame to the instances those solvers simulate, as many rows as the guides the simulate pass covers. An instance past
-    // them is simulated in the far tier that frame (the current solver; HairSimStatus::scratchStarved). Step S10c: 327,680
+    // them is simulated in the far tier that frame (the fast solver; HairSimStatus::scratchStarved). Step S17d2: the fast solver's
+    // instances take rows too (four of the thirteen float4 a point: its direct bend solve's factors), from the top down. Step S10c: 327,680
     // (60 MB), so one groom at the builder's limits (4,096 guides of 65 points: 266,240 rows) fits with room for others.
     std::uint32_t simScratchRows = 327680u;
     // Step S8a's mesh colliders (hair.mesh_collider): their proxies' vertices (HairMeshVertexGPU, 48 B, and two skinned slots
@@ -112,11 +113,10 @@ struct HairMeshFieldBuild {
 // The simulation controls (hair.sim). Guides are simulated with a fixed timestep; the other strands follow them.
 // The guide solver (hair.sim `solver`).
 enum class HairSolver : std::uint32_t {
-    Current = HAIR_SOLVER_CURRENT, // XPBD: one bend sweep, the anchored shape pull, the exact stretch solve
+    Fast = HAIR_SOLVER_FAST,         // XPBD: one bend sweep, the anchored shape pull, the exact stretch solve ("current" before S17c)
     Rod = HAIR_SOLVER_ROD,         // Kirchhoff rod: material frames, twist, sag-free rest state, collisions in its solve
     Cosserat = HAIR_SOLVER_COSSERAT, // Stable Cosserat Rods: Gauss-Seidel sweeps of positions and closed-form frames
 };
-
 // Stage 4 M0 (docs/hair.md, "Physical drag and media (M0)"): the drag model (hair.medium `drag`) and where the air's
 // velocity comes from (hair.sim `wind_source`).
 enum class HairDragModel : std::uint32_t {
@@ -144,19 +144,16 @@ enum class HairSimDispatch : std::uint32_t {
 
 struct HairSimSettings {
     bool enabled = false; // off: every strand follows its root rigidly
-    HairSolver solver = HairSolver::Rod; // docs/hair.md, "Simulation machinery": current is the cheap tier
+    HairSolver solver = HairSolver::Rod; // docs/hair.md, "Simulation machinery": fast is the cheap tier
     Float3 gravity{ 0.0f, -9.81f, 0.0f }; // m/s^2
-    // 1/s: how fast a point's velocity goes to the air's (the wind, or rest). The current solver's; the rod solver takes
-    // each groom's from its physical material (GroomPhysicalMaterial::drag).
+    // Retired in step S17c (hair.sim still accepts them; no solver reads them): the fast solver's drag, bend compliance and
+    // friction share, which it now takes from each groom's physical material (GroomPhysicalMaterial) as the rod does.
     float damping = 3.0f;
     float stretchCompliance = 0.0f;       // XPBD, s^2: 0 keeps segments at their rest length
     // XPBD, s^2: how soft the pull of each point toward its rigid pose is at the tip (it stiffens toward the root). Under
     // gravity a free tip settles up to 9.81 * shapeCompliance metres from its rigid pose. It keeps the style.
     float shapeCompliance = 0.01f;
-    // XPBD, s^2: of the constraint that keeps each point where the rest shape puts it after its two parents, which keeps
-    // waves and curls. One sweep a substep makes it stiff against kinks and weak against long bends whatever this is.
-    // With 0 a tightly curled strand on a weak shape pull may never come to rest.
-    float bendCompliance = 1.0e-5f;
+    float bendCompliance = 1.0e-5f; // retired in step S17c (above)
     float stepSeconds = 1.0f / 60.0f; // one fixed step
     std::uint32_t substeps = 4u;      // per step
     // The most steps one frame takes. A frame longer than that many steps loses the rest of its time (HairSimStatus).
@@ -211,9 +208,7 @@ struct HairSimSettings {
     float proceduralWindSpeed = 10.0f;
     float gustAmplitude = 0.5f;   // the wind's speed varies by this share of itself
     float gustFrequency = 0.7f;   // Hz
-    // [0, 1]: share of the sliding speed along a collider lost per substep in contact: the current solver's. The rod
-    // solver's friction is Coulomb's, from each groom's physical material.
-    float friction = 0.3f;
+    float friction = 0.3f; // retired in step S17c (above)
     float collisionMargin = 0.002f; // metres kept between a guide point and a collider's surface
     float teleportDistance = 1.0f;  // a root that moved further than this in one frame puts its guide back on the rest pose
     // > 0: every frame simulates this much time, whatever the frame's own time step. For measuring: the statistical
@@ -300,6 +295,9 @@ struct HairSimSettings {
     // Test: false runs the rod solver without its sag-free rest state (HAIR_SIM_TEST_PLAIN_REST): what holds a strand up
     // is then its stiffness and what it lies on, as for a drape over a shoulder supported by friction.
     bool rodSagFree = true;
+    // Step S17e, test: false runs the fast solver without its sag-free rest state (HAIR_SIM_TEST_FAST_PLAIN_REST), on the rod's
+    // rows' stiffness as before it.
+    bool fastSagFree = true;
     // The rod solver holds a point on a collider by static friction inside its solve (step S3). Off by default: with the
     // shape pull on, holding fights the pull and keeps draped hair moving; with the pull off it is what lets a drape over
     // a shoulder come to rest (docs/hair.md, "The rod solver"). Off: step S1's friction, after the solve only
@@ -354,6 +352,9 @@ struct HairSimSettings {
     HairTeamOrder teamOrder = HairTeamOrder::Auto;
     // Step S16d: the team kernel's groups the GPU holds at once; 0 = from the device (DeviceTeamResidentGroups). BR_HAIR_TEAM_RESIDENT_GROUPS.
     std::uint32_t teamResidentGroups = 0u;
+    // Step S17h: lanes a guide in the fast solver's kernel (1, 2, 4, 8, 16; docs/hair.md, "The fast solver"): the guide's lanes share its
+    // per-point work. 0 (auto): the lanes the fullest fast row leaves idle (64 / its guides, up to 16). BR_HAIR_FAST_LANES.
+    std::uint32_t fastLanes = 0u;
     // Step S15a (dispatch "split"): the most rounds of part kernels (solves, tail) the CPU records; the parts a guide has left after them
     // run in one kernel (HairSimulateSplitFinishCS). BR_HAIR_SPLIT_ROUNDS sets it at start.
     std::uint32_t splitRounds = 32u;
@@ -385,10 +386,10 @@ struct HairSimSettings {
     // Step S9, crowd tiers (docs/hair.md, "Crowd tiers and memory (S9)"): with a solver that keeps frames, each simulated
     // instance is near, mid or far by its coverage (the simulation LOD's): near at tierNearCoverage and above (the frame's
     // solver, the grid, guided interpolation when pgi is on), far below tierFarCoverage or beyond tierFarDistance metres
-    // (0: no limit) (the current solver carrying the frames, no grid), mid between (the frame's solver, a grid of at most
+    // (0: no limit) (the frame's solver without a grid, or the fast solver: tierFarFast), mid between (the frame's solver, a grid of at most
     // tierMidGridResolution cells a side). An instance changes tier only once its coverage is tierHysteresis (a share) past
     // the boundary and it has spent tierMinSeconds in its tier; guided interpolation fades over pgiTierSeconds. A rig's
-    // instances are never far (the current solver has no ties). Off: every instance is near.
+    // instances are never far. Off: every instance is near.
     bool tiers = true;
     float tierNearCoverage = 0.25f;
     float tierFarCoverage = 0.125f;
@@ -397,9 +398,9 @@ struct HairSimSettings {
     float tierMinSeconds = 0.5f;
     std::uint32_t tierMidGridResolution = 16u;
     float pgiTierSeconds = 0.25f;
-    // The far tier's solver: the frame's solver without a grid (false, the default), or the current solver carrying the frames (true:
+    // The far tier's solver (hair.sim tier_far_fast): the frame's solver without a grid (false, the default), or the fast solver carrying the frames (true:
     // cheaper, but a groom leaving the far tier is kicked by the change of solver: docs/hair.md, "Crowd tiers and memory (S9)").
-    bool tierFarCurrent = false;
+    bool tierFarFast = false;
     // Step S9, sleep: a simulated guide whose fastest point stays under sleepSpeed (m/s) for sleepSeconds with nothing that
     // would move it takes no substeps until something does (its root, its colliders, the grid, a global control, a blend);
     // evaluated guides whose parents sleep are not evaluated again. 0: no guide sleeps.
@@ -553,6 +554,8 @@ struct HairSimMetrics {
     // _SLEEPING_EVALUATED): simulated guides asleep, guides that woke, evaluated guides asleep.
     std::uint32_t tier = 0u;
     std::uint32_t scratchRows = 0u;
+    // Step S17b: the solver that simulated it that frame (HAIR_SOLVER_*).
+    std::uint32_t solver = HAIR_SOLVER_ROD;
     std::uint32_t sleepingGuides = 0u;
     std::uint32_t wokenGuides = 0u;
     std::uint32_t sleepingEvaluated = 0u;
@@ -667,6 +670,7 @@ struct HairSimStatus {
     std::uint32_t splitFinishGroups = 0u;
     // Step S16d: whether the last frame's guides were sorted (team_order), its simulate dispatch's groups, and the resident groups compared.
     bool teamOrdered = false;
+    std::uint32_t fastLanes = 1u; // step S17h: the last frame's fast dispatch's lanes a guide
     std::uint32_t simulateGroups = 0u;
     std::uint32_t teamResidentGroups = 0u;
     std::uint32_t gridCells = 0u;      // step S5: grid cells lent out this frame
@@ -679,6 +683,10 @@ struct HairSimStatus {
     // were simulated in the far tier); simulated instances by tier (near, mid, far) this frame; tier changes so far.
     std::uint32_t scratchRows = 0u;
     std::uint32_t scratchStarved = 0u;
+    // Step S17d2: the fast solver's rows (its direct bend solve's factors, lent from the top of the scratch), and fast-solved instances
+    // that got none (their guides took S17d's sweep).
+    std::uint32_t fastScratchRows = 0u;
+    std::uint32_t fastScratchStarved = 0u;
     std::array<std::uint32_t, 3> tierInstances{};
     std::uint64_t tierChanges = 0u;
     std::vector<HairSimMetrics> metrics; // the newest readback of each instance that has one
@@ -971,6 +979,8 @@ struct HairGpuCounters {
     std::uint32_t segmentsSelected = 0u;
     std::uint32_t poolVertices = 0u;     // pool rows in use: at most its capacity
     std::uint32_t overflowClusters = 0u; // visible clusters dropped because the pool or the list was full
+    std::uint32_t poolDemand = 0u;       // step S17a: pool rows the visible clusters asked for at their own detail
+    float poolBudget = 1.0f;             // ... and the detail scale the select pass took to fit the pool (1: it did fit)
     // Raster.
     std::uint32_t pixelsCovered = 0u;  // footprint pixels in front of the opaque surface, counted for each segment
     float coverageSum = 0.0f;          // their coverage, summed: the hair's true projected area in pixels, overlaps counted
@@ -1088,6 +1098,8 @@ struct HairGroomRequest {
     bool scalpFit = true;
     bool scalpBind = true;
     bool rodInverseMesh = false;
+    // Step S17b (hair.load solver): the solver the groom's instances take when attached (HairInstanceInfo::solver). Unset: rod.
+    std::optional<HairSolver> solver;
 };
 
 // Step S8a: an instance's mesh collider (hair.mesh_collider): the collision proxy of a scene entity's meshes as a signed
@@ -1225,6 +1237,10 @@ struct HairInstanceInfo {
     HairMaterial material;
     // The guides' physical material (the rod solver's): its groom's when attached, then hair.material's.
     GroomPhysicalMaterial physical;
+    // Step S17b (docs/hair.md, "Choosing a solver per groom"): its solver, its groom's (hair.load solver) when attached, then
+    // hair.attach's or hair.material's. Rod: the frame's solver (hair.sim solver); Fast: the fast solver, whatever the frame's
+    // (since S17g with any rig). Cosserat is not taken here.
+    HairSolver solver = HairSolver::Rod;
     bool active = false; // the last frame's passes covered it
     std::uint32_t strands = 0u;
     std::uint32_t guideRows = 0u; // the guide rows it needs to be simulated: its groom's guide points
@@ -1351,10 +1367,11 @@ struct HairFramePlan {
     // guide-level pass one dispatch per guide level over rows [levelGroupFirst[j], levelGroupFirst[j + 1]), which hold
     // level j's guides of every simulated instance.
     std::uint32_t simulateGroups = 0u;
-    // Step S9: the far tier's instances, simulated by the current solver's entry point in a second dispatch over rows
-    // [simulateGroups, simulateGroups + currentTierGroups) of the list.
-    std::uint32_t currentTierGroups = 0u;
-    bool restInline = false; // step S11c: HairSimDispatch::Inline with the rod solver: the simulate pass's threads take the rest test
+    // Step S9: the far tier's instances (and, S17b, those that chose the fast solver), simulated by the fast solver's entry point in a second dispatch over rows
+    // [simulateGroups, simulateGroups + fastGroups) of the list.
+    std::uint32_t fastGroups = 0u;
+    std::uint32_t fastLanesLog2 = 0u; // step S17h: the fast dispatch's lanes a guide (log2): fastGroups << it groups (HairSimSettings::fastLanes)
+    bool restInline = false; // step S11c: not HairSimDispatch::Ranks: the rod's and (S17c) the fast solver's threads take the rest test
     bool team = false;       // step S12d: HairSimDispatch::Team and nothing the team kernel leaves to the other: HairSimulateRodTeamCS
     std::uint32_t teamCooperative = 0u; // HairSimSettings::teamCooperative, teamCostly in bits 8-15, teamParallel in bits 16-17, teamSort in bit 31,
                                         // teamOrder in bit 18 (step S16c)
@@ -1464,6 +1481,8 @@ public:
     GroomExposure AssetExposure(std::uint32_t asset) const; // step S10a: GroomDragExposure's measure (guideExposure left empty)
     // What the rest-state inverse did to an asset at load (HairGroomRequest::rodInverse); nullopt when it did not run.
     std::optional<RodInverseApplyStats> AssetRodInverse(std::uint32_t asset) const;
+    // Step S17e: what the fast solver's sag-free rest state (ApplyFastRest) did to an asset at load.
+    FastRestApplyStats AssetFastRest(std::uint32_t asset) const;
     // Step S6: an asset's guide material factors as loaded (after its rest state) and its checksum (BuiltGroomChecksum).
     struct AssetVariationInfo {
         GroomVariationStats stats;
@@ -1482,6 +1501,9 @@ public:
     // Replaces an instance's physical material (the rod solver's), from the next frame. False with `error` set for no
     // such instance.
     bool SetInstancePhysicalMaterial(std::uint32_t instance, const GroomPhysicalMaterial& material, std::string& error);
+    // Step S17b: replaces an instance's solver (HairInstanceInfo::solver: Rod or Current), from the next frame; its guides go on
+    // from where they are. False with `error` set for no such instance or another solver.
+    bool SetInstanceSolver(std::uint32_t instance, HairSolver solver, std::string& error);
     // Drops every instance and asset. The GPU buffers stay.
     void Clear();
 

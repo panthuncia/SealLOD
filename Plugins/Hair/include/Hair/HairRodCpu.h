@@ -194,6 +194,10 @@ struct Strand {
     // Step S10b: a move by point that Frame makes before its first substep, with the point's velocity kept (its previous
     // position moved too): the guide contacts' push out of a penetration (HairContactCpu.h), which adds no velocity.
     std::vector<Float3> shift;
+    // Step S17e: the fast solver's rest multipliers by point (SolveFastRest, groom space, per unit build gravity; HairFastCpu.h). Empty: none.
+    std::vector<Float3> fastRest;
+    // Step S17g: a move added to a pinned point's rigid pose (a sliding tie's slide along its axis; HairFastCpu.h only). Empty: none.
+    std::vector<Float3> pinShift;
 
     // The shape pull in the solve (RodSettings::pullInSolve): each point's inverse mass this substep (empty: 1).
     std::vector<float> weight;

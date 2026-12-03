@@ -98,6 +98,22 @@ ProceduralGroomSettings ReadProcedural(const Json& spec)
     return settings;
 }
 
+// Step S17b: a solver's name (HAIR_SOLVER_*), and an instance's solver field (hair.load, hair.attach, hair.material): rod or fast
+// (step S17c: "current", its name before, is taken as fast).
+const char* SolverName(std::uint32_t solver)
+{
+    return solver == HAIR_SOLVER_ROD ? "rod" : solver == HAIR_SOLVER_COSSERAT ? "cosserat" : "fast";
+}
+
+std::optional<HairSolver> ReadInstanceSolver(const Json& args, const char* command)
+{
+    if (!args.contains("solver")) return std::nullopt;
+    const std::string solver = args.value("solver", std::string());
+    if (solver == "rod") return HairSolver::Rod;
+    if (solver == "fast" || solver == "current") return HairSolver::Fast;
+    throw std::invalid_argument(std::string(command) + ": unknown solver '" + solver + "': expected rod or fast");
+}
+
 const char* StateName(HairInstanceState state)
 {
     switch (state) {
@@ -455,6 +471,8 @@ Json DescribeFrameCounters(const HairGpuCounters& counters, const HairCapacities
         { "pool_vertices", Rows(counters.poolVertices, capacities.poolVertices) },
         { "visible_clusters", Rows(counters.clustersVisible, capacities.visibleClusters) },
         { "overflow_clusters", counters.overflowClusters },
+        { "pool_demand", counters.poolDemand }, // step S17a
+        { "pool_budget", counters.poolBudget },
         { "pixels_covered", counters.pixelsCovered },
         { "coverage_sum", counters.coverageSum },
         { "segments_drawn", counters.segmentsDrawn },
@@ -679,6 +697,7 @@ Json DescribeSim(const HairSimStatus& status)
             { "length_error_max", instance.lengthErrorMax },
             { "tier", instance.tier },
             { "scratch_rows", instance.scratchRows },
+            { "solver", SolverName(instance.solver) }, // step S17b: the solver that simulated it
             { "sleeping_guides", instance.sleepingGuides },
             { "woken_guides", instance.wokenGuides },
             { "sleeping_evaluated", instance.sleepingEvaluated },
@@ -694,7 +713,7 @@ Json DescribeSim(const HairSimStatus& status)
     }
     return {
         { "enabled", settings.enabled },
-        { "solver", settings.solver == HairSolver::Rod ? "rod" : (settings.solver == HairSolver::Cosserat ? "cosserat" : "current") },
+        { "solver", settings.solver == HairSolver::Rod ? "rod" : (settings.solver == HairSolver::Cosserat ? "cosserat" : "fast") },
         { "gravity", Float3Json(settings.gravity) },
         { "damping", settings.damping },
         { "stretch_compliance", settings.stretchCompliance },
@@ -738,6 +757,7 @@ Json DescribeSim(const HairSimStatus& status)
         { "max_speed", settings.maxSpeed },
         { "count_tunnels", settings.countTunnels },
         { "rod_sag_free", settings.rodSagFree },
+        { "fast_sag_free", settings.fastSagFree },
         { "rod_stick", settings.rodStick },
         { "rod_friction_solve", settings.rodFrictionSolve },
         { "rod_guarded", settings.rodGuarded },
@@ -753,6 +773,7 @@ Json DescribeSim(const HairSimStatus& status)
         { "team_parallel", settings.teamParallel }, // step S13b
         { "team_order", settings.teamOrder == HairTeamOrder::Auto ? "auto" : settings.teamOrder == HairTeamOrder::On ? "on" : "off" }, // S16c/S16d
         { "team_resident_groups", settings.teamResidentGroups }, // step S16d
+        { "fast_lanes", settings.fastLanes }, // step S17h
         { "async", settings.asyncQueue }, // step S14a
         { "guide_contacts", settings.guideContacts }, // step S10b
         { "contact_radius", settings.contactRadius },
@@ -786,13 +807,15 @@ Json DescribeSim(const HairSimStatus& status)
         { "tier_min_seconds", settings.tierMinSeconds },
         { "tier_mid_grid_resolution", settings.tierMidGridResolution },
         { "pgi_tier_seconds", settings.pgiTierSeconds },
-        { "tier_far_current", settings.tierFarCurrent },
+        { "tier_far_fast", settings.tierFarFast },
         { "sleep_speed", settings.sleepSpeed },
         { "sleep_seconds", settings.sleepSeconds },
         { "tier_instances", status.tierInstances },
         { "tier_changes", status.tierChanges },
         { "scratch_rows", status.scratchRows },
         { "scratch_starved", status.scratchStarved },
+        { "fast_scratch_rows", status.fastScratchRows },
+        { "fast_scratch_starved", status.fastScratchStarved },
         { "steps", status.steps },
         { "simulated_seconds", status.simulatedSeconds },
         { "dropped_seconds", status.droppedSeconds },
@@ -808,6 +831,7 @@ Json DescribeSim(const HairSimStatus& status)
         { "split_parts_seen", status.splitPartsSeen }, { "split_rounds_recorded", status.splitRounds }, // step S15a
         { "split_finish_groups", status.splitFinishGroups },
         { "team_ordered", status.teamOrdered }, { "simulate_groups", status.simulateGroups }, { "team_resident_groups_used", status.teamResidentGroups }, // S16d
+        { "fast_lanes_used", status.fastLanes }, // S17h
         { "guide_points", status.guidePoints },
         { "metrics", std::move(metrics) },
     };
@@ -957,6 +981,7 @@ Json DescribeStats(const HairStats& stats)
             { "roughness", instance.material.roughness },
             { "material", DescribeMaterial(instance.material) },
             { "physical", DescribePhysical(instance.physical) },
+            { "solver", SolverName(static_cast<std::uint32_t>(instance.solver)) }, // step S17b: what it asks for
             { "active", instance.active },
             { "strands", instance.strands },
             { "guide_rows", instance.guideRows },
@@ -1010,6 +1035,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         groom.rodStiffenScale = args.value("rod_stiffen_scale", 1.0f);
         // Step S4e: rod_rest "walk" keeps the plain sag-free walk instead of the default inverse stiffened to its bounds.
         groom.rodRestWalk = args.value("rod_rest", std::string("inverse")) == "walk";
+        groom.solver = ReadInstanceSolver(args, "hair.load"); // step S17b: its instances' solver
         // The rest-state inverse (step S4b): {colliders: [{a, b, radius} or {center, radius}] in groom space, scale (metres a
         // groom-space unit), margin, contact_distance (metres), max_shift, max_twist, iterations, stability: true or
         // {substep_seconds, release_seconds, perturb_seconds, kick, drift_tolerance, speed_tolerance, rounds, max_factor,
@@ -1134,6 +1160,11 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
                 { "stiffness_min_p5_p50_p95_max", five(info.stats.stiffness) }, { "friction_min_p5_p50_p95_max", five(info.stats.friction) },
                 { "mass_min_p5_p50_p95_max", five(info.stats.mass) }, { "checksum", checksum } };
         }
+        {
+            const FastRestApplyStats f = runtime->AssetFastRest(*asset); // step S17e
+            reply["fast_rest"] = { { "guides", f.guides }, { "rows", f.rows }, { "stiffened_rows", f.stiffenedRows }, { "largest_factor", f.largestFactor },
+                { "largest_shift", f.largestShift }, { "force_residual_max", f.forceResidualMax }, { "seconds", f.seconds } };
+        }
         if (const auto inverse = runtime->AssetRodInverse(*asset)) {
             const RodInverseApplyStats& s = *inverse;
             reply["rod_inverse"] = { { "guides", s.guides }, { "contact_points", s.contactPoints }, { "bounded_guides", s.boundedGuides },
@@ -1195,10 +1226,16 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         HairMaterial material;
         ReadMaterial(args, material);
         std::string error;
+        const auto solver = ReadInstanceSolver(args, "hair.attach"); // step S17b
         const auto instance = runtime->AttachGroom(asset->get<std::uint32_t>(), args.value("entity", std::string()),
             args.value("bone", std::string()), material, error);
         if (!instance) throw std::runtime_error(error);
-        return Json{ { "instance", *instance } };
+        if (solver && !runtime->SetInstanceSolver(*instance, *solver, error)) throw std::runtime_error(error);
+        std::string asked = "rod";
+        for (const auto& info : runtime->Stats().instanceInfo) {
+            if (info.id == *instance) asked = SolverName(static_cast<std::uint32_t>(info.solver));
+        }
+        return Json{ { "instance", *instance }, { "solver", asked } };
     });
     // Only the fields given change.
     commands.Register("hair.material", [runtime](const br::diagnostics::ControlRequest& request) {
@@ -1208,21 +1245,26 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         const std::uint32_t id = instance->get<std::uint32_t>();
         HairMaterial material;
         GroomPhysicalMaterial physical;
+        HairSolver solver = HairSolver::Rod;
         bool found = false;
         for (const auto& info : runtime->Stats().instanceInfo) {
             if (info.id != id) continue;
             material = info.material;
             physical = info.physical;
+            solver = info.solver;
             found = true;
         }
         if (!found) throw std::runtime_error("no hair instance " + std::to_string(id));
         ReadMaterial(args, material);
         ReadPhysical(args, physical);
+        solver = ReadInstanceSolver(args, "hair.material").value_or(solver); // step S17b
         std::string error;
-        if (!runtime->SetInstanceMaterial(id, material, error) || !runtime->SetInstancePhysicalMaterial(id, physical, error)) {
+        if (!runtime->SetInstanceMaterial(id, material, error) || !runtime->SetInstancePhysicalMaterial(id, physical, error) ||
+            !runtime->SetInstanceSolver(id, solver, error)) {
             throw std::runtime_error(error);
         }
-        return Json{ { "instance", id }, { "material", DescribeMaterial(material) }, { "physical", DescribePhysical(physical) } };
+        return Json{ { "instance", id }, { "material", DescribeMaterial(material) }, { "physical", DescribePhysical(physical) },
+            { "solver", SolverName(static_cast<std::uint32_t>(solver)) } };
     });
     commands.Register("hair.clear", [runtime](const br::diagnostics::ControlRequest&) {
         runtime->Clear();
@@ -1428,10 +1470,10 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.enabled = args.value("enabled", sim.enabled);
         if (args.contains("solver")) {
             const std::string solver = args.value("solver", std::string());
-            if (solver == "current") sim.solver = HairSolver::Current;
+            if (solver == "fast" || solver == "current") sim.solver = HairSolver::Fast; // (step S17c: "current", its name before)
             else if (solver == "rod") sim.solver = HairSolver::Rod;
             else if (solver == "cosserat") sim.solver = HairSolver::Cosserat;
-            else throw std::invalid_argument("hair.sim: unknown solver '" + solver + "': expected current, rod or cosserat");
+            else throw std::invalid_argument("hair.sim: unknown solver '" + solver + "': expected fast, rod or cosserat");
         }
         sim.gravity = ReadFloat3(args, "gravity", sim.gravity);
         sim.damping = args.value("damping", sim.damping);
@@ -1485,6 +1527,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.maxSpeed = args.value("max_speed", sim.maxSpeed);
         sim.countTunnels = args.value("count_tunnels", sim.countTunnels);
         sim.rodSagFree = args.value("rod_sag_free", sim.rodSagFree);
+        sim.fastSagFree = args.value("fast_sag_free", sim.fastSagFree);
         sim.rodStick = args.value("rod_stick", sim.rodStick);
         sim.rodFrictionSolve = args.value("rod_friction_solve", sim.rodFrictionSolve);
         sim.rodGuarded = args.value("rod_guarded", sim.rodGuarded); // step S10a
@@ -1514,6 +1557,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
                 : (order->is_boolean() ? order->get<bool>() : order->is_number() && order->get<double>() != 0.0) ? HairTeamOrder::On : HairTeamOrder::Off;
         }
         sim.teamResidentGroups = args.value("team_resident_groups", sim.teamResidentGroups); // step S16d
+        sim.fastLanes = args.value("fast_lanes", sim.fastLanes); // step S17h
         sim.contactRadius = std::clamp(args.value("contact_radius", sim.contactRadius), 0.0f, 10.0f);
         sim.contactCell = std::clamp(args.value("contact_cell", sim.contactCell), 0.002f, 0.1f);
         sim.grid = args.value("grid", sim.grid);
@@ -1539,7 +1583,7 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.tierMinSeconds = args.value("tier_min_seconds", sim.tierMinSeconds);
         sim.tierMidGridResolution = args.value("tier_mid_grid_resolution", sim.tierMidGridResolution);
         sim.pgiTierSeconds = args.value("pgi_tier_seconds", sim.pgiTierSeconds);
-        sim.tierFarCurrent = args.value("tier_far_current", sim.tierFarCurrent);
+        sim.tierFarFast = args.value("tier_far_fast", args.value("tier_far_current", sim.tierFarFast)); // (step S17c: and its name before)
         sim.sleepSpeed = args.value("sleep_speed", sim.sleepSpeed);
         sim.sleepSeconds = args.value("sleep_seconds", sim.sleepSeconds);
         runtime->SetSimSettings(sim);

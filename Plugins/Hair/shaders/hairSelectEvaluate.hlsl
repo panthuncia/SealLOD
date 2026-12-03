@@ -20,6 +20,9 @@
 // Evaluate only. Not 0: the shadow view's evaluation (hairShadow.hlsl). The visible-cluster list and the pool bound are
 // then the shadow list and the shadow pool, counted by the shadow counters.
 #define HAIR_EVALUATE_SHADOW UintRootConstant4
+// Select only (step S17a). Not 0: the counting dispatches, which run first and only add up the pool rows the frame's clusters ask
+// for (HAIR_COUNTER_POOL_DEMAND, HAIR_COUNTER_POOL_SLACK); the selecting dispatches then scale every cluster's detail to fit.
+#define HAIR_SELECT_COUNT UintRootConstant4
 #define HAIR_FRAME_STATE UintRootConstant5      // StructuredBuffer<HairFrameGPU>
 #define HAIR_COUNTERS UintRootConstant6         // RWStructuredBuffer<uint>
 #define HAIR_VISIBLE_CLUSTERS UintRootConstant7 // RWStructuredBuffer<HairVisibleCluster> in select, read in evaluate
@@ -68,7 +71,11 @@ void HairSelectCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const HairClusterHeader cluster = clusters[instance.clusterBase + clusterIndex];
     const HairFrameGPU frame = frameState[0];
     const Camera camera = HairLoadMainCamera();
-    InterlockedAdd(counters[HAIR_COUNTER_CLUSTERS_TESTED], 1u);
+    const bool counting = HAIR_SELECT_COUNT != 0u;
+    if (!counting)
+    {
+        InterlockedAdd(counters[HAIR_COUNTER_CLUSTERS_TESTED], 1u);
+    }
     if (cluster.strandCount == 0u)
     {
         return;
@@ -98,7 +105,7 @@ void HairSelectCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         }
     }
 
-    if (HAIR_INSTANCE_INDEX < HAIR_COUNTER_INSTANCE_MASK_WORDS * 32u)
+    if (!counting && HAIR_INSTANCE_INDEX < HAIR_COUNTER_INSTANCE_MASK_WORDS * 32u)
     {
         InterlockedOr(counters[HAIR_COUNTER_INSTANCE_MASK_FIRST + (HAIR_INSTANCE_INDEX >> 5u)], 1u << (HAIR_INSTANCE_INDEX & 31u));
     }
@@ -118,7 +125,7 @@ void HairSelectCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     // the head, or behind hair that hides it. It stays in the pool, because the density volume is filled from the pool,
     // but with a fraction of its strands. The scale moves a step a frame, so strands come and go by the boundary
     // strand's fade, and a cluster that comes into view has all its strands within a few frames of its first pixel.
-    const float widthDetail = detailLevel;
+    float widthDetail = detailLevel;
     const uint seenSlot = instance.clusterSeenBase != HAIR_INVALID_INDEX && instance.clusterSeenBase + clusterIndex < frame.clusterSeenCapacity
         ? instance.clusterSeenBase + clusterIndex : HAIR_INVALID_INDEX;
     uint clusterFlags = HAIR_VISIBLE_FLAG_SEEN;
@@ -137,21 +144,69 @@ void HairSelectCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         {
             scale = target > scale ? min(target, scale + frame.detailRateUp) : max(target, scale - frame.detailRateDown);
         }
-        clusterState[stateRow + HAIR_CLUSTER_STATE_SCALE] = asuint(scale);
         detailLevel = max(detailLevel * scale, frame.minDetail);
         if (!seen)
         {
             clusterFlags = 0u;
-            InterlockedAdd(counters[HAIR_COUNTER_CLUSTERS_UNSEEN], 1u);
         }
-        if (scale < 1.0f)
+        // The counting dispatches work out the same scale from the same row and leave it (they run before the selecting ones).
+        if (!counting)
         {
-            InterlockedAdd(counters[HAIR_COUNTER_CLUSTERS_REDUCED], 1u);
+            clusterState[stateRow + HAIR_CLUSTER_STATE_SCALE] = asuint(scale);
+            if (!seen)
+            {
+                InterlockedAdd(counters[HAIR_COUNTER_CLUSTERS_UNSEEN], 1u);
+            }
+            if (scale < 1.0f)
+            {
+                InterlockedAdd(counters[HAIR_COUNTER_CLUSTERS_REDUCED], 1u);
+            }
         }
     }
     if (frame.forceDetail > 0.0f)
     {
         detailLevel = min(frame.forceDetail, 1.0f);
+    }
+    // Vertex level from the length of the cluster's centreline on screen.
+    float strandLength = 0.0f;
+    for (uint controlPoint = 1u; controlPoint < HAIR_AGGREGATE_CONTROL_POINT_COUNT; ++controlPoint)
+    {
+        strandLength += distance(aggregate.controlPoints[controlPoint].position,
+            aggregate.controlPoints[controlPoint - 1u].position);
+    }
+    const float fractionalLevel =
+        HairLodVertexLevel(strandLength * scale * pixelsPerMetre, frame.segmentPixels, cluster.vertexLevel);
+    const uint vertexLevel = HairLodDrawnVertexLevel(fractionalLevel);
+    const uint segmentsPerStrand = 1u << vertexLevel;
+
+    // Step S17a: the pool's budget. The counting dispatches add up what the frame's clusters ask for; when that is more than the
+    // pool holds, the selecting ones scale every cluster's detail by one factor that makes it fit (fewer, wider strands, the
+    // coverage kept by the width scale), so no cluster is dropped. Dropping was by whichever cluster's atomic came last, which
+    // changed every frame: whole clusters of the later grooms vanished and came back.
+    if (frame.guideView == 0u)
+    {
+        const uint rowsPerStrand = segmentsPerStrand + 1u;
+        if (counting)
+        {
+            InterlockedAdd(counters[HAIR_COUNTER_POOL_DEMAND],
+                HairLodStrandCountShared(detailLevel, cluster.strandCount, cluster.randomOffset) * rowsPerStrand);
+            InterlockedAdd(counters[HAIR_COUNTER_POOL_SLACK], 2u * rowsPerStrand);
+            return;
+        }
+        // A cluster then takes at most two strands' rows over budget * its demand (ceil(x) <= x + 1, the one-strand floor, and
+        // delta_c < 1 under the N cap): the slack takes those off first, so the frame always fits.
+        const uint demand = counters[HAIR_COUNTER_POOL_DEMAND];
+        if (demand > frame.poolVertexCapacity)
+        {
+            const uint slack = counters[HAIR_COUNTER_POOL_SLACK];
+            const float budget = slack < frame.poolVertexCapacity ? (float)(frame.poolVertexCapacity - slack) / (float)demand : 0.0f;
+            detailLevel *= budget;
+            widthDetail *= budget;
+        }
+    }
+    else if (counting)
+    {
+        return;
     }
     uint strandCount = HairLodStrandCountShared(detailLevel, cluster.strandCount, cluster.randomOffset);
     if (frame.guideView != 0u)
@@ -172,19 +227,8 @@ void HairSelectCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         detailLevel = 1.0f;
     }
 
-    // Vertex level from the length of the cluster's centreline on screen.
-    float strandLength = 0.0f;
-    for (uint controlPoint = 1u; controlPoint < HAIR_AGGREGATE_CONTROL_POINT_COUNT; ++controlPoint)
-    {
-        strandLength += distance(aggregate.controlPoints[controlPoint].position,
-            aggregate.controlPoints[controlPoint - 1u].position);
-    }
-    const float fractionalLevel =
-        HairLodVertexLevel(strandLength * scale * pixelsPerMetre, frame.segmentPixels, cluster.vertexLevel);
-    const uint vertexLevel = HairLodDrawnVertexLevel(fractionalLevel);
-    const uint segmentsPerStrand = 1u << vertexLevel;
-
-    // Neither allocator gives anything back: once one is past its capacity, every later cluster is dropped too.
+    // Neither allocator gives anything back: once one is past its capacity, every later cluster is dropped too. With the budget
+    // above the pool fills only in the guide view; the visible-cluster list can still.
     const uint poolVertexCount = strandCount * (segmentsPerStrand + 1u);
     uint poolVertexBase;
     InterlockedAdd(counters[HAIR_COUNTER_POOL_VERTICES], poolVertexCount, poolVertexBase);

@@ -39,6 +39,7 @@ int RunHairMeshFieldTests();  // HairMeshFieldTests.cpp (step S8a); likewise
 int RunHairInterpTests();     // HairInterpTests.cpp (step S8b); likewise
 int RunHairDragTests();       // HairDragTests.cpp (stage 4 M0); likewise
 int RunHairContactTests();    // HairContactTests.cpp (step S10b); likewise
+int RunHairFastTests();       // HairFastTests.cpp (step S17d); likewise
 
 namespace {
 
@@ -572,6 +573,11 @@ int main()
         std::cout << (failures == 0 ? "rod S4c tests passed\n" : "rod S4c tests failed\n");
         return failures == 0 ? 0 : 1;
     }
+    if (std::getenv("HAIR_FAST_ONLY") != nullptr || std::getenv("HAIR_FAST_STUDY") != nullptr) {
+        const int failures = RunHairFastTests();
+        std::cout << (failures == 0 ? "fast S17d tests passed\n" : "fast S17d tests failed\n");
+        return failures == 0 ? 0 : 1;
+    }
     if (std::getenv("HAIR_CONTACT_ONLY") != nullptr) {
         // Step S10b's guide contacts alone (HairContactTests.cpp).
         const int failures = RunHairContactTests();
@@ -679,6 +685,7 @@ int main()
     g_failures += RunHairRodStretchTests();
     g_failures += RunHairRodFrictionTests();
     g_failures += RunHairRodFramesTests();
+    g_failures += RunHairFastTests();
 
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
