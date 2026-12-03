@@ -95,6 +95,12 @@ float HairRodSolveWeight(RWStructuredBuffer<float4> scratch, uint row)
 // solver", has the measurements these come from).
 #define HAIR_ROD_TWIST_ITERATIONS 4u
 #define HAIR_ROD_TWIST_TOLERANCE 1.0e-4f
+// Step S16b/S16c (hair.sim rod_frames_settle, option): a frames step that turned no frame by more than this ends the update (Newton's next step
+// is then about the square of it: measured at most 2e-4 rad after a 3e-3 rad step, under 2.5e-5 on the curly and combed grooms).
+#define HAIR_ROD_TWIST_SETTLE 3.0e-3f
+// Step S16b/S16c (hair.sim rod_stretch_skip, option): a stretch pass after the first is left out for a guide whose largest |strain| after its
+// last pass was at most this and that no collision pass moved since (float rounding alone leaves 1e-6 to 1e-5 on these segments).
+#define HAIR_ROD_STRETCH_SKIP 2.0e-5f
 
 struct HairRodParameters
 {
@@ -1197,7 +1203,9 @@ float HairRodUpdateFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStru
     float3 restNext = restPoints[restBase + 2u].xyz;
     float3 xNext = guidePoints[base + 2u].position;
     HairQuat carriedAt = HairRodLoadFrame(frames, base + 1u, 0u);
-    float stiffnessAt = HairRodStiffness(rests[restRow + 2u]);
+    // (Step S16b: the rest row's raw stiffness is what is read ahead; HairRodStiffness's 0-means-1 is taken where it is used, so the read is
+    // not waited on as it is made: the root sweep's reads are otherwise all a step ahead.)
+    float stiffnessAt = rests[restRow + 2u].stiffness;
     float2 eliminated = float2(guidePoints[base + 1u].scratch0, guidePoints[base + 1u].scratch1);
     for (k = 1u; k <= last; ++k)
     {
@@ -1205,15 +1213,15 @@ float HairRodUpdateFrames(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStru
         const float3 restAhead = restPoints[restBase + ahead + 1u].xyz;
         const float3 xAhead = guidePoints[base + ahead + 1u].position;
         const HairQuat carriedAhead = HairRodLoadFrame(frames, base + ahead, 0u);
-        const float stiffnessAhead = HairRodStiffness(rests[restRow + ahead + 1u]);
+        const float stiffnessAhead = rests[restRow + ahead + 1u].stiffness;
         const float2 eliminatedAhead = float2(guidePoints[base + ahead].scratch0, guidePoints[base + ahead].scratch1);
         const float3 restDirectionAt = HairSfNormalize(restNext - restAt2, fallback);
         // (The sweep from the tip left the frame carried: its direction is the same but for a segment of no length.)
         const float3 directionAt = HairSfNormalizeOrTurned(xNext - xHere, carriedAt, restDirectionAt);
         const float segmentLength = length(restNext - restAt2) * p.scale;
         const float weight = HairRodFoldWeight(xHere - xPrevious, xNext - xHere, HAIR_ROD_FOLD_GUARD_SMALL);
-        const float coupling = weight / HairRodTwistCompliance(HairRodBendComplianceOf(p.bendCompliance, segmentLength, p.materialLength) / stiffnessAt,
-            p.twistRatio, segmentLength);
+        const float coupling = weight / HairRodTwistCompliance(HairRodBendComplianceOf(p.bendCompliance, segmentLength, p.materialLength) /
+            (stiffnessAt > 0.0f ? stiffnessAt : 1.0f), p.twistRatio, segmentLength);
         turn = (eliminated.y + coupling * turn) / eliminated.x;
         turn = turn == turn ? turn : 0.0f;
         largest = max(largest, abs(turn));

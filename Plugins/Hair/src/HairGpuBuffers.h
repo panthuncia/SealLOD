@@ -91,6 +91,20 @@ struct HairGpuBuffers {
     std::shared_ptr<org::Buffer> contacts;
     std::shared_ptr<org::Buffer> contactLoad;
     std::shared_ptr<org::Buffer> coverPins; // step S11e: Hair.CoverPins
+    // Step S15a, the split kernels' state between them (hairSimulateSplitState.hlsli): a guide's thread state (HAIR_SPLIT_THREAD_WORDS uint
+    // fields and two float3, each field HairCapacities::splitGroups x 64 rows and a trash row) and a group's record (HAIR_SPLIT_GROUP_WORDS
+    // uints a group).
+    std::shared_ptr<org::Buffer> splitThreads;
+    std::shared_ptr<org::Buffer> splitThreads3;
+    std::shared_ptr<org::Buffer> splitGroups;
+    // uint: [0] the most parts a guide took this frame, [1] groups the Finish kernel took parts for (read back for the adaptive rounds).
+    std::shared_ptr<org::Buffer> splitRounds;
+    // uint: the rounds' dispatch arguments (HAIR_SPLIT_ARGS_WORDS, even and odd rounds) and their group lists (3 kinds x 2 parities x
+    // HairCapacities::splitGuides / 64).
+    std::shared_ptr<org::Buffer> splitArgs0;
+    std::shared_ptr<org::Buffer> splitArgs1;
+    std::shared_ptr<org::Buffer> splitLists;
+    std::shared_ptr<org::Buffer> simOrder; // step S16c: uint, the team kernel's guide order (HAIR_ORDER_*)
     std::shared_ptr<org::Buffer> contactHeads;
     std::shared_ptr<org::Buffer> contactNodes;
     std::shared_ptr<org::Buffer> guideContactRadii;

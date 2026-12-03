@@ -43,6 +43,9 @@ struct HairCapacities {
     // HairGuideRodRest (32 B): the rod solver's rest state, one row per guide point of every loaded groom.
     std::uint32_t guideRest = 1048576u;
     std::uint32_t simGroups = 131072u;     // HairSimGroup (16 B): a frame's simulation thread groups, 64 guides each
+    // Step S15a: guides the split kernels can take in a frame (Hair.SplitGroups, HAIR_SPLIT_RECORD_WORDS a group, and Hair.SplitThreads,
+    // HAIR_SPLIT_THREAD_WORDS uints and two float3 a guide: 30 MB at 65,536). A frame with more takes the team kernel.
+    std::uint32_t splitGuides = 65536u;
     std::uint32_t ties = 4096u;            // step S7: HairTie (48 B), every loaded groom's
     // uint (4 B): the voxels of the frame's density volumes, shared out every frame among the instances a view shows
     // (HairVolumeSettings). When they do not go round, every volume is made coarser.
@@ -125,6 +128,9 @@ enum class HairWindSource : std::uint32_t {
     Procedural = HAIR_WIND_SOURCE_PROCEDURAL, // the ProceduralWind plugin's field where it is in the graph and blowing; else as Hair
 };
 
+// Steps S16c/S16d: whether the team kernel's guides are sorted by cost into its groups (hair.sim team_order).
+enum class HairTeamOrder : std::uint32_t { Off, On, Auto };
+
 // Step S11c: how the rod's simulate pass takes its guides (hair.sim dispatch). Both are one dispatch by rank.
 enum class HairSimDispatch : std::uint32_t {
     Inline, // each thread first takes the rest test (HairRestGuide, hairSimulateShared.hlsli): a guide asleep that stays asleep
@@ -132,6 +138,8 @@ enum class HairSimDispatch : std::uint32_t {
     Ranks,  // every guide through the solver's frame (before step S11c; for comparisons)
     Team,   // step S12d: as Inline, with the group's threads working on its guides' points together (HairSimulateRodTeamCS); the
             // frames it does not cover take Inline's kernel (HairRuntime.cpp, the frame plan)
+    Split,  // step S15a: Team's frame as a chain of kernels, one a phase, the state in memory between them (hairSimulateSplit.hlsli);
+            // covers what Team covers
 };
 
 struct HairSimSettings {
@@ -315,6 +323,8 @@ struct HairSimSettings {
     // BR_HAIR_ROD_FRAME_VELOCITY.
     bool rodGoalOutside = false;
     bool rodFrameVelocity = true;
+    bool rodFramesSettle = true;  // steps S16b-S16d (HAIR_SIM_TEST_FRAMES_SETTLE; team and split kernels, frames with sorted guides only)
+    bool rodStretchSkip = true;   // ... (HAIR_SIM_TEST_STRETCH_SKIP)
     // Step S12c (HAIR_SIM_TEST_SEGMENT_CONTACT): segment contact against capsules (thin colliders between two points). Off by default;
     // BR_HAIR_ROD_SEGMENT_CONTACT.
     bool rodSegmentContact = false;
@@ -338,6 +348,18 @@ struct HairSimSettings {
     // Step S13b: the team kernel's stretch passes (bit 0) and frames' update (bit 1) in one wave a guide, their tridiagonals solved by
     // parallel cyclic reduction across its lanes (hairSimulateTeam.hlsli, HairTeamCyclicSolve); off: on each guide's thread (measured faster).
     std::uint32_t teamParallel = 0u;
+    // Step S16c (dispatch "team" and "split"): each instance's guides sorted into its groups by the work they took the frame before, most
+    // first (hairSimulateOrder.hlsli). Exact; faster with more groups than the GPU holds at once, slower with fewer, so (S16d) Auto sorts a
+    // frame whose simulate dispatch has more groups than teamResidentGroups. BR_HAIR_TEAM_ORDER (0, 1, auto).
+    HairTeamOrder teamOrder = HairTeamOrder::Auto;
+    // Step S16d: the team kernel's groups the GPU holds at once; 0 = from the device (DeviceTeamResidentGroups). BR_HAIR_TEAM_RESIDENT_GROUPS.
+    std::uint32_t teamResidentGroups = 0u;
+    // Step S15a (dispatch "split"): the most rounds of part kernels (solves, tail) the CPU records; the parts a guide has left after them
+    // run in one kernel (HairSimulateSplitFinishCS). BR_HAIR_SPLIT_ROUNDS sets it at start.
+    std::uint32_t splitRounds = 32u;
+    // ... at most: with splitAdaptive the CPU records one more than the most parts a guide took in the last 8 frames read back
+    // (Hair.SplitRounds); off: always splitRounds. BR_HAIR_SPLIT_ADAPTIVE sets it at start.
+    bool splitAdaptive = true;
     // Step S10b (docs/hair.md, "Guide contacts"): sparse frictional contacts between the guides of a near-tier instance (rod
     // solver): segments of different guides closer than the sum of their lock radii (GuideContactRadii, times contactRadius)
     // push each other apart (unilateral, equal and opposite, friction with a static anchor), found through a hash of cells of
@@ -638,6 +660,15 @@ struct HairSimStatus {
     std::uint64_t broadMissFrames = 0u;
     float broadClosest = 1.0e6f;
     std::uint32_t guidePoints = 0u;    // rows of guide state lent out
+    // Step S15a (dispatch "split"): the most parts a guide took in the last frame read back, the part kernels' rounds the CPU records,
+    // and the groups whose parts the last read-back frame's Finish kernel took (the rounds were too few).
+    std::uint32_t splitPartsSeen = 0u;
+    std::uint32_t splitRounds = 0u;
+    std::uint32_t splitFinishGroups = 0u;
+    // Step S16d: whether the last frame's guides were sorted (team_order), its simulate dispatch's groups, and the resident groups compared.
+    bool teamOrdered = false;
+    std::uint32_t simulateGroups = 0u;
+    std::uint32_t teamResidentGroups = 0u;
     std::uint32_t gridCells = 0u;      // step S5: grid cells lent out this frame
     std::uint32_t gridStarved = 0u;    // simulated instances with no grid this frame (HairCapacities::gridCells ran out)
     std::uint32_t contactInstances = 0u; // step S10b: instances with guide contacts this frame
@@ -1325,7 +1356,12 @@ struct HairFramePlan {
     std::uint32_t currentTierGroups = 0u;
     bool restInline = false; // step S11c: HairSimDispatch::Inline with the rod solver: the simulate pass's threads take the rest test
     bool team = false;       // step S12d: HairSimDispatch::Team and nothing the team kernel leaves to the other: HairSimulateRodTeamCS
-    std::uint32_t teamCooperative = 0u; // HairSimSettings::teamCooperative, teamCostly in bits 8-15, teamParallel in bits 16-17, teamSort in bit 31
+    std::uint32_t teamCooperative = 0u; // HairSimSettings::teamCooperative, teamCostly in bits 8-15, teamParallel in bits 16-17, teamSort in bit 31,
+                                        // teamOrder in bit 18 (step S16c)
+    bool teamOrder = false;             // step S16c: with team, the guides sorted this frame (HairSimSettings::teamOrder; the sort pass records)
+    bool split = false;                 // step S15a: with team, the split kernels take the frame (HairSimDispatch::Split)
+    std::uint32_t splitRounds = 0u;     // ... and their rounds of part kernels (HairSimSettings::splitRounds)
+    std::uint32_t splitRows = 0u;       // ... and the rows of a thread-state field (HairCapacities::splitGuides + 1)
     std::array<std::uint32_t, HAIR_MAX_GUIDE_LEVELS + 1u> levelGroupFirst{};
     // The collective grid (step S5): whether the grid pass records, and the rows of the HairSimGroup list after the
     // guide levels' that cover the frame's grid cells (an instance and HAIR_GRID_GROUP_CELLS cells from firstRank each).

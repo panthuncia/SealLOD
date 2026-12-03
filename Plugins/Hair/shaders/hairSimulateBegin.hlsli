@@ -18,7 +18,11 @@
     const HairInstanceGPU instance = instances[instanceIndex];
     // Step S11d: the instance's colliders into the group's memory (a barrier: before any thread returns).
     HairLoadGroupColliders(instance, groupIndex);
+#ifdef HAIR_SIM_TEAM_FRAME
+    const uint rank = HairTeamRank(instance, simGroup, groupIndex); // step S16c (team_order)
+#else
     const uint rank = simGroup.firstRank + groupIndex;
+#endif
     if ((instance.simFlags & HAIR_SIM_FLAG_ENABLED) == 0u || instance.guidePointBase == HAIR_INVALID_INDEX ||
         groupIndex >= simGroup.count || rank >= instance.guideCount)
     {
@@ -196,6 +200,26 @@
             StructuredBuffer<uint> grid = ResourceDescriptorHeap[HAIR_SIM_GRID];
             const float3 reference = HairGridReferenceVelocity(object.model, object.prevModel, sim.gridFrameSeconds);
             float unused = 0.0f;
+#ifdef HAIR_SIM_TEAM_FRAME
+            if (t_preGathered)
+            {
+                // Step S16b: worked out by the group's threads before the frame's start (HairTeamPreGather, hairSimulateTeam.hlsli).
+                RWStructuredBuffer<float4> gatherScratch = ResourceDescriptorHeap[HAIR_SIM_SCRATCH];
+                const float gatherSeconds = guidePoints[base + 2u].solverSeconds;
+                for (uint gatherPoint = 2u; gatherPoint < pointCount; ++gatherPoint)
+                {
+                    const uint gatherRow = HairRodScratchSlot(base + gatherPoint);
+                    const float4 gathered = gatherScratch[gatherRow];
+                    gridPicSum += gathered.w;
+                    gridPressureSum += gatherScratch[gatherRow + 1u].x;
+                    if (any(gathered.xyz != 0.0f))
+                    {
+                        guidePoints[base + gatherPoint].solverPrevious -= gathered.xyz * gatherSeconds;
+                    }
+                }
+            }
+            else
+#endif
             HairGridGather(guidePoints, guideRest, grid, instance, gridState, sim, reference, base, restBase, pointCount, true, gridPicSum,
                 gridPressureSum, unused);
             gridPoints = pointCount - 2u;

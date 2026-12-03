@@ -20,7 +20,9 @@
 #ifndef HAIR_TEAM_THREADS
 #define HAIR_TEAM_THREADS 128u
 #endif
+#ifndef HAIR_TEAM_GUIDES // (step S15a: the split kernels' wide groups take 256 guides, 512 threads)
 #define HAIR_TEAM_GUIDES 64u
+#endif
 
 // A guide's part (gsT_Flags).
 #define HAIR_TEAM_RUN 1u       // takes this part
@@ -38,6 +40,7 @@
 #define HAIR_TEAM_SOLVE 4096u  // takes this round's banded solve (HairTeamSolve)
 #define HAIR_TEAM_LAST_SOLVE 8192u // ... its last of the substep (it keeps the contacts it has)
 #define HAIR_TEAM_UNDO 16384u  // its solve's moves are taken back (it let go of contacts)
+#define HAIR_TEAM_COLLIDED 32768u // step S16b (rod_stretch_skip): a collision pass moved one of its points
 // The solve's points go in runs of a wave's lanes (HairTeamSolveTask), so that a point's rows and contact reach its neighbours by
 // WaveReadLaneAt. HAIR_TEAM_WAVE lanes a wave (32: the solve's runs need it).
 #define HAIR_TEAM_WAVE 32u
@@ -112,6 +115,7 @@ groupshared uint gsT_ListCount;
 groupshared uint gsT_Stride;
 groupshared uint gsT_Word[4];
 static uint t_word = 0u;
+static float t_passStrainAfter = 1.0f; // step S16b (rod_stretch_skip): the guide's largest |strain| after its last serial stretch pass
 
 // A float as a uint whose unsigned order is the float's (for InterlockedMin), and back.
 uint HairTeamOrdered(float f)
@@ -228,6 +232,7 @@ void HairTeamColliderShift(uint slot)
 
 // The guide's state between its frame's start and end: hairSimulateBegin.hlsli's names, kept by its thread (only what the parts read:
 // step S13a parks the rest, HairTeamPark). No struct-typed statics: DXC folded some whole-struct static copies to their zero start values.
+#ifndef HAIR_SIM_SPLIT
 static uint t_pointCount;
 static uint t_base;
 static uint t_restBase;
@@ -277,6 +282,10 @@ static uint t_guardCapped;
 static bool t_guardFutile;
 static bool t_guardSqueezed;
 static uint t_substep;
+#else
+// Step S15a: the split kernels (hairSimulateSplit.hlsli) keep these in memory, a row of Hair.SplitThreads a guide (the same names).
+#include "HairShaders/hairSimulateSplitState.hlsli"
+#endif
 
 // The guide's rig: the team kernel takes no instance with ties (HairRuntime.cpp), so only its pins (covered points, a cover's).
 HairRigGuide HairTeamRig(uint slot)
@@ -405,10 +414,186 @@ HairTeamParked HairTeamUnpark(RWStructuredBuffer<float4> scratch, uint base)
 
 // The guide's frame up to its substeps (thread k < 64 for guide k; the others leave at once). False: no substeps here, nothing
 // at its end either (HairSimulate's thread returns there).
+// Step S16b, the grid gather over the group's threads. HairGridGather (the frame start's, on each guide's thread) takes each of a guide's
+// points' own amounts in its cells from every other point of the guide (O(n^2) on one thread; most of the frame start in motion). Before
+// HairTeamBegin, for the guides that were simulated and awake in the frame before (`t_preGathered`), every point first works out its place
+// in the grid, its velocity and its mass units once (its scratch rows 2 to 4, free until the part's first solve), then each point from 2
+// its own amounts, PIC and pressure terms from those (HairGridGather's arithmetic; the amounts are integers, so the order they are summed in
+// changes nothing), its change and the two lengths the metrics sum into its scratch rows 0 and 1. HairTeamBegin applies them on the guide's
+// thread where it would have gathered (hairSimulateBegin.hlsli), summing the lengths in point order. A guide waking, promoted or reset
+// this frame gathers on its thread as before. Every thread calls it.
+static bool t_preGathered = false;
+void HairTeamPreGather(uint3 groupId, uint groupIndex)
+{
+    StructuredBuffer<HairInstanceGPU> instances = ResourceDescriptorHeap[HAIR_INSTANCES];
+    StructuredBuffer<HairSimGroup> simGroups = ResourceDescriptorHeap[HAIR_SIM_GROUPS];
+    StructuredBuffer<HairSimFrameGPU> simFrame = ResourceDescriptorHeap[HAIR_SIM_FRAME];
+    StructuredBuffer<HairGridStateGPU> gridStates = ResourceDescriptorHeap[HAIR_GRID_STATE];
+    const HairSimGroup simGroup = simGroups[HAIR_SIM_GROUP_FIRST + groupId.x];
+    const uint instanceIndex = simGroup.instanceIndex;
+    const HairInstanceGPU instance = instances[instanceIndex];
+    const HairSimFrameGPU sim = simFrame[0];
+    const HairGridStateGPU gridState = gridStates[instanceIndex];
+    t_preGathered = false;
+    // (One instance a group: the same for every thread.)
+    if ((instance.simFlags & HAIR_SIM_FLAG_ENABLED) == 0u || (instance.simFlags & HAIR_SIM_FLAG_RESET) != 0u ||
+        instance.guidePointBase == HAIR_INVALID_INDEX || instance.simScratchBase == HAIR_INVALID_INDEX || instance.gridResolution == 0u ||
+        !(sim.gridPicShare > 0.0f || sim.gridPressureStep > 0.0f) || sim.stepCount == 0u || gridState.frame != sim.frameNumber ||
+        gridState.cellBase != instance.gridCellBase || gridState.resolution != instance.gridResolution)
+    {
+        return;
+    }
+    RWStructuredBuffer<HairGuidePoint> guidePoints = ResourceDescriptorHeap[HAIR_GUIDE_POINTS];
+    RWStructuredBuffer<float4> simScratch = ResourceDescriptorHeap[HAIR_SIM_SCRATCH];
+    StructuredBuffer<float4> guideRest = ResourceDescriptorHeap[HAIR_GUIDE_REST_POINTS];
+    StructuredBuffer<HairGuidePointRange> guidePointRanges = ResourceDescriptorHeap[HAIR_GUIDE_POINT_RANGES];
+    g_HairScratchShift = instance.simScratchBase - instance.guidePointBase;
+    const uint rank = HairTeamRank(instance, simGroup, groupIndex); // step S16c
+    uint count = 0u;
+    if (groupIndex < HAIR_TEAM_GUIDES && groupIndex < simGroup.count && rank < instance.guideCount)
+    {
+        const HairGuidePointRange range = guidePointRanges[instance.guideBase + rank];
+        const uint base = instance.guidePointBase + range.offset;
+        const uint stored = guidePoints[base].guideState;
+        if (range.count >= 3u && range.count <= HAIR_MAX_GUIDE_SEGMENTS + 1u &&
+            (stored & (HAIR_GUIDE_STATE_SIMULATED | HAIR_GUIDE_STATE_ASLEEP)) == HAIR_GUIDE_STATE_SIMULATED)
+        {
+            count = range.count;
+            gsT_Base[groupIndex] = base;
+            gsT_Count[groupIndex] = count;
+            gsT_Rest[groupIndex] = instance.guideRestBase + range.offset;
+            t_preGathered = true;
+        }
+    }
+    HairTeamList(count != 0u, groupIndex, count, groupIndex);
+    if (gsT_ListCount == 0u)
+    {
+        return;
+    }
+    StructuredBuffer<PerObjectBuffer> perObject = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerObjectBuffer)];
+    StructuredBuffer<HairSimPreviousRow> simPrevious = ResourceDescriptorHeap[HAIR_SIM_PREVIOUS];
+    const PerObjectBuffer object = HairSimPreviousModel(perObject[instance.perObjectIndex], simPrevious[instanceIndex]);
+    const float3 reference = HairGridReferenceVelocity(object.model, object.prevModel, sim.gridFrameSeconds);
+    const uint taskRounds = (gsT_ListCount * gsT_Stride + HAIR_TEAM_THREADS - 1u) / HAIR_TEAM_THREADS;
+    uint t0;
+    // Every point's place, velocity and mass units (HairGridGather's per-point values).
+    for (t0 = 0u; t0 < taskRounds; ++t0)
+    {
+        uint slot;
+        uint i;
+        if (!HairTeamTask(t0, groupIndex, false, slot, i))
+        {
+            continue;
+        }
+        const uint base = gsT_Base[slot];
+        const HairGuidePoint state = guidePoints[base + i];
+        const HairGridPlace place = HairGridPlaceOf(state.position, gridState.origin, instance.gridVoxel);
+        const float3 velocity = HairGridPointVelocity(state, guidePoints[base + 2u].solverSeconds, reference);
+        const uint row = HairRodScratchSlot(base + i);
+        simScratch[row + 2u] = float4(place.fraction, asfloat(HairGridPackCell(place.base)));
+        simScratch[row + 3u] = float4(velocity, guideRest[gsT_Rest[slot] + i].w * instance.gridMassScale);
+        simScratch[row + 4u] = float4(asfloat(place.base), 0.0f);
+    }
+    AllMemoryBarrierWithGroupSync();
+    StructuredBuffer<uint> grid = ResourceDescriptorHeap[HAIR_SIM_GRID];
+    const float threshold = sim.gridThreshold * (float)gridState.restMassMax;
+    for (t0 = 0u; t0 < taskRounds; ++t0)
+    {
+        uint slot;
+        uint j;
+        if (!HairTeamTask(t0, groupIndex, false, slot, j) || j < 2u)
+        {
+            continue;
+        }
+        const uint base = gsT_Base[slot];
+        const uint n = gsT_Count[slot];
+        const uint rowAt = HairRodScratchSlot(base + j);
+        const float4 at2 = simScratch[rowAt + 2u];
+        const float4 at3 = simScratch[rowAt + 3u];
+        HairGridPlace place;
+        place.fraction = at2.xyz;
+        place.base = asint(simScratch[rowAt + 4u].xyz);
+        const float3 velocity = at3.xyz;
+        const int3 cellAt = HairGridUnpackCell(asuint(at2.w));
+        // The guide's own amounts in this point's eight cells.
+        int4 own[8];
+        uint corner;
+        for (corner = 0u; corner < 8u; ++corner)
+        {
+            own[corner] = int4(0, 0, 0, 0);
+        }
+        for (uint k = 0u; k < n; ++k)
+        {
+            const uint rowK = HairRodScratchSlot(base + k);
+            const float4 k2 = simScratch[rowK + 2u];
+            if (any(abs(HairGridUnpackCell(asuint(k2.w)) - cellAt) > 1))
+            {
+                continue;
+            }
+            HairGridPlace otherPlace;
+            otherPlace.fraction = k2.xyz;
+            otherPlace.base = asint(simScratch[rowK + 4u].xyz);
+            const int3 offset = otherPlace.base - place.base;
+            if (any(abs(offset) > 1))
+            {
+                continue;
+            }
+            const float4 k3 = simScratch[rowK + 3u];
+            for (uint otherCorner = 0u; otherCorner < 8u; ++otherCorner)
+            {
+                const int3 cornerAt = offset + int3(otherCorner & 1u, (otherCorner >> 1u) & 1u, (otherCorner >> 2u) & 1u);
+                if (any(cornerAt < 0) || any(cornerAt > 1) ||
+                    HairGridCornerCell(otherPlace.base.x, otherPlace.base.y, otherPlace.base.z, otherCorner, instance.gridResolution) == HAIR_INVALID_INDEX)
+                {
+                    continue;
+                }
+                own[(uint)cornerAt.x + 2u * (uint)cornerAt.y + 4u * (uint)cornerAt.z] += HairGridCornerAmounts(otherPlace, otherCorner, k3.w, k3.xyz);
+            }
+        }
+        float3 pic = float3(0.0f, 0.0f, 0.0f);
+        float3 push = float3(0.0f, 0.0f, 0.0f);
+        for (corner = 0u; corner < 8u; ++corner)
+        {
+            const uint cell = HairGridCornerCell(place.base.x, place.base.y, place.base.z, corner, instance.gridResolution);
+            if (cell == HAIR_INVALID_INDEX)
+            {
+                continue;
+            }
+            const uint gridRow = (instance.gridCellBase + cell) * HAIR_GRID_CHANNELS;
+            const int totalMass = asint(grid[gridRow + HAIR_GRID_MASS]);
+            const int4 others = int4(totalMass, asint(grid[gridRow + HAIR_GRID_MOMENTUM]), asint(grid[gridRow + HAIR_GRID_MOMENTUM + 1u]),
+                asint(grid[gridRow + HAIR_GRID_MOMENTUM + 2u])) - own[corner];
+            const float weight = HairVolumeCornerWeight(place.fraction.x, place.fraction.y, place.fraction.z, corner);
+            pic += float3(HairGridPicTerm(weight, others.y, others.x, totalMass, velocity.x),
+                HairGridPicTerm(weight, others.z, others.x, totalMass, velocity.y),
+                HairGridPicTerm(weight, others.w, others.x, totalMass, velocity.z));
+            const float overpressure = HairGridOverpressure(totalMass, threshold);
+            if (overpressure > 0.0f)
+            {
+                push += float3(
+                    HairGridPressureTerm(HairGridCornerGradient(place.fraction.x, place.fraction.y, place.fraction.z, corner, 0u), overpressure, others.x, totalMass),
+                    HairGridPressureTerm(HairGridCornerGradient(place.fraction.x, place.fraction.y, place.fraction.z, corner, 1u), overpressure, others.x, totalMass),
+                    HairGridPressureTerm(HairGridCornerGradient(place.fraction.x, place.fraction.y, place.fraction.z, corner, 2u), overpressure, others.x, totalMass));
+            }
+        }
+        pic *= sim.gridPicShare;
+        if ((sim.gridFlags & HAIR_SIM_GRID_SKIP_HELD) != 0u && guidePoints[base + j].guideBlend > 0.0f)
+        {
+            pic = float3(0.0f, 0.0f, 0.0f);
+        }
+        push *= sim.gridPressureStep;
+        const float3 change = guidePoints[base + 2u].solverSeconds > 0.0f ? pic + push : float3(0.0f, 0.0f, 0.0f);
+        simScratch[rowAt] = float4(change, length(pic));
+        simScratch[rowAt + 1u] = float4(length(push), 0.0f, 0.0f, 0.0f);
+    }
+    AllMemoryBarrierWithGroupSync();
+}
+
 bool HairTeamBegin(uint3 groupId, uint groupIndex)
 {
     const uint solver = HAIR_SOLVER_ROD;
-#define HAIR_SIM_LEAVE return false
+// (Step S16c: a guide that takes no frame did no work.)
+#define HAIR_SIM_LEAVE                                                    {                                                                         if (groupIndex < HAIR_TEAM_GUIDES && groupIndex < simGroup.count)         {                                                                         HairTeamStoreCost(instance, rank, 0u);                            }                                                                     return false;                                                     }
 #define HAIR_SIM_TEAM_FRAME 1
 #include "HairShaders/hairSimulateBegin.hlsli"
 #undef HAIR_SIM_TEAM_FRAME
@@ -512,8 +697,8 @@ void HairTeamEnd(uint3 groupId, uint groupIndex)
     StructuredBuffer<HairSimFrameGPU> simFrame = ResourceDescriptorHeap[HAIR_SIM_FRAME];
     const HairSimGroup simGroup = simGroups[HAIR_SIM_GROUP_FIRST + groupId.x];
     const uint instanceIndex = simGroup.instanceIndex;
-    const uint rank = simGroup.firstRank + groupIndex;
     const HairInstanceGPU instance = instances[instanceIndex];
+    const uint rank = HairTeamRank(instance, simGroup, groupIndex); // step S16c
     const HairSimFrameGPU sim = simFrame[0];
     RWStructuredBuffer<float4> simScratch = ResourceDescriptorHeap[HAIR_SIM_SCRATCH];
     const HairTeamParked parked = HairTeamUnpark(simScratch, t_base);
@@ -605,6 +790,12 @@ void HairTeamEnd(uint3 groupId, uint groupIndex)
     const bool guardSqueezed = t_guardSqueezed;
     g_HairColliderShift = rootShift;
     g_HairColliderShiftLength = length(rootShift);
+    // Step S16c (team_order): the guide's serial work this frame, the next frame's sort key: its points times its sweeps on the guide's
+    // thread, a solve weighted as eight stretch passes or frames steps (S16b's work model), and two a part for the per-point phases.
+    {
+        const uint parts = substepCount == 0u ? 0u : guarded ? guardSubsteps + guardRetries + guardSplits : substepCount;
+        HairTeamStoreCost(instance, rank, parts == 0u ? 0u : pointCount * (8u * workSolves + workPasses + twistIterations + workBound + 2u * parts));
+    }
 #include "HairShaders/hairSimulateEnd.hlsli"
 }
 
@@ -638,6 +829,8 @@ void HairTeamStretchPass(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
     HairRootFollow follow = (HairRootFollow)0;
     follow.basis[2] = gsT_Fallback[slot].xyz; // (only its third axis: the normalizations' fallback)
     const bool frictionSolve = t_frictionSolve;
+    StructuredBuffer<HairSimFrameGPU> stretchFrame = ResourceDescriptorHeap[HAIR_SIM_FRAME];
+    const uint simFrameFlags = stretchFrame[0].testFlags;
     const bool stretchBound = true;
     const bool stretchMeasure = true;
     const float stretchCompliance = t_stretchCompliance;
@@ -722,6 +915,12 @@ void HairTeamStretchPass(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
     // constraint, after it was read as the lower point of the one above.)
     float2 upperScratch = float2(0.0f, 0.0f); // (scratch0, scratch1)
     float2 lowerScratch = float2(0.0f, 0.0f);
+    // Step S16b (rod_stretch_skip): the largest |strain| after the pass, each segment's once both its points are where the pass leaves them
+    // (the measure HairRodGuardStrain takes); the bounded path leaves it unknown.
+    const bool measureAfter = (simFrameFlags & HAIR_SIM_TEST_STRETCH_SKIP) != 0u;
+    float strainAfter = boundedPass || !measureAfter ? 1.0f : 0.0f;
+    float3 movedAbove = float3(0.0f, 0.0f, 0.0f);
+    float3 rigidAbove = float3(0.0f, 0.0f, 0.0f);
     if (!boundedPass)
     {
         upperPosition = guidePoints[base + pointCount - 1u].position;
@@ -752,6 +951,12 @@ void HairTeamStretchPass(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
             upperPosition += normal * multiplier - normalAfter * multiplierAfter;
         }
         guidePoints[base + constraint + 1u].position = upperPosition;
+        if (measureAfter && constraint + 2u < pointCount && !(HairRodBit(rig.pins, constraint + 1u) && HairRodBit(rig.pins, constraint + 2u)))
+        {
+            strainAfter = max(strainAfter, HairRodSegmentStrain(upperPosition, movedAbove, length(rigidAbove - upperRigid)));
+        }
+        movedAbove = upperPosition;
+        rigidAbove = upperRigid;
         normalAfter = normal;
         multiplierAfter = multiplier;
         upperPosition = lowerPosition;
@@ -761,6 +966,12 @@ void HairTeamStretchPass(RWStructuredBuffer<HairGuidePoint> guidePoints, RWStruc
         lowerRigid = nextRigid;
         lowerScratch = nextScratch;
     }
+    if (measureAfter && !boundedPass && pointCount >= 3u && !HairRodBit(rig.pins, 2u))
+    {
+        // (The lowest segment: kinematic point 1, unmoved, to point 2.)
+        strainAfter = max(strainAfter, HairRodSegmentStrain(guidePoints[base + 1u].position, movedAbove, length(rigidAbove - guidePoints[base + 1u].rigid)));
+    }
+    t_passStrainAfter = strainAfter;
     if (boundedPass)
     {
         // Step S4d: the same moves, kept in the first float4 of each point's rod scratch (free after the solve) with
@@ -2092,6 +2303,7 @@ void HairSimulateTeam(uint3 groupId, uint groupIndex)
         gsT_Word[2] = 0u;
         gsT_Word[3] = 0u;
     }
+    HairTeamPreGather(groupId, groupIndex); // step S16b
     const bool live = HairTeamBegin(groupId, groupIndex);
 
     // What every thread works with (its group's instance).
@@ -2116,6 +2328,8 @@ void HairSimulateTeam(uint3 groupId, uint groupIndex)
     const float shapeCompliance = simStart.shapeCompliance;
     const bool goalOutside = (simStart.testFlags & HAIR_SIM_TEST_GOAL_OUTSIDE) != 0u;
     const bool countTunnels = (simStart.testFlags & HAIR_SIM_TEST_COUNT_TUNNELS) != 0u && advance;
+    const bool framesSettle = (simStart.testFlags & HAIR_SIM_TEST_FRAMES_SETTLE) != 0u; // step S16b, rod_frames_settle
+    const bool stretchSkip = (simStart.testFlags & HAIR_SIM_TEST_STRETCH_SKIP) != 0u;  // step S16b, rod_stretch_skip
     const uint slotMine = groupIndex;
     bool running = live && t_substepCount != 0u;
     AllMemoryBarrierWithGroupSync();
@@ -2747,6 +2961,10 @@ void HairSimulateTeam(uint3 groupId, uint groupIndex)
                 if (moved)
                 {
                     guidePoints[base + i] = state;
+                    if (stretchSkip)
+                    {
+                        InterlockedOr(gsT_Flags[slot], HAIR_TEAM_COLLIDED);
+                    }
                 }
                 if (misses != 0u)
                 {
@@ -2786,7 +3004,20 @@ void HairSimulateTeam(uint3 groupId, uint groupIndex)
             {
                 if (stretching)
                 {
-                    HairTeamStretchPass(guidePoints, simScratch, pass, slotMine);
+                    // Step S16b (rod_stretch_skip): a pass after the first is left out while the last left the guide's strain at rounding level
+                    // and no collision pass has moved it since.
+                    const bool skipPass = stretchSkip && pass != 0u && t_passStrainAfter <= HAIR_ROD_STRETCH_SKIP &&
+                        (gsT_Flags[slotMine] & HAIR_TEAM_COLLIDED) == 0u;
+                    gsT_Flags[slotMine] &= ~HAIR_TEAM_COLLIDED;
+                    if (skipPass)
+                    {
+                        --t_workPasses;
+                        t_workSweeps -= 2u;
+                    }
+                    else
+                    {
+                        HairTeamStretchPass(guidePoints, simScratch, pass, slotMine);
+                    }
                     if (t_guarded && !t_guardFutile && pass + 1u >= HAIR_STRETCH_PASSES)
                     {
                         const float next = HairRodGuardStrain(guidePoints, t_base, t_pointCount, gsT_Pins[slotMine]);
@@ -3239,7 +3470,7 @@ void HairSimulateTeam(uint3 groupId, uint groupIndex)
                     HairTeamSolveParameters(slotMine), gsT_Fallback[slotMine].xyz, true, gsT_Pins[slotMine], energy);
                 ++t_twistIterations;
                 t_workSweeps += 2u;
-                if (turned <= HAIR_ROD_TWIST_TOLERANCE)
+                if (turned <= (framesSettle ? HAIR_ROD_TWIST_SETTLE : HAIR_ROD_TWIST_TOLERANCE))
                 {
                     break;
                 }
@@ -3263,7 +3494,7 @@ void HairSimulateTeam(uint3 groupId, uint groupIndex)
                 turned = step;
                 ++t_twistIterations;
                 t_workSweeps += 2u;
-                framing = turned > HAIR_ROD_TWIST_TOLERANCE && iteration + 1u < HAIR_ROD_TWIST_ITERATIONS;
+                framing = turned > (framesSettle ? HAIR_ROD_TWIST_SETTLE : HAIR_ROD_TWIST_TOLERANCE) && iteration + 1u < HAIR_ROD_TWIST_ITERATIONS;
             }
         }
         if (framed)

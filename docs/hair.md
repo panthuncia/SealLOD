@@ -160,6 +160,7 @@ clusters counted), `Hair.GuidePoints` (instance starves, follows rigidly, counte
 | `Hair.GuideFrames` | `float4` x2 per guide row | 2 per row | simulate, guide-level (rod/cosserat) |
 | `Hair.SimScratch` | `float4`; `HAIR_ROD_SCRATCH_STRIDE` (13, 208 B; rows 9-11 the guarded substep's kept state, 12 a field's second face) per lent row | `simScratchRows` 327,680 (65 MB) | **lent per frame** to the guides the simulate pass covers; indexed through `HairRodScratchSlot`, may move every frame |
 | `Hair.SimGroups` | `HairSimGroup` (16 B) | 131,072 | per frame |
+| `Hair.SplitThreads`, `Hair.SplitThreads3`, `Hair.SplitGroups`, `Hair.SplitRounds`, `Hair.SplitArgs0/1`, `Hair.SplitLists` | S15a's split kernels: a guide's thread state (51 `uint` and two `float3`), a group's record (`HAIR_SPLIT_RECORD_WORDS(64)`), parts read back, the rounds' arguments and group lists | `splitGuides` 65,536 (30 MB) | dispatch `split` |
 | `Hair.SceneColliders`, `Hair.ColliderStates`, `Hair.ColliderLists` | `HairSceneColliderGPU` (64 B), `HairColliderStateGPU` (192 B), `uint` | `sceneColliders` 4,096; 32 per instance | CPU when they change; `Hair::Colliders` every frame; CPU per instance ([Colliders](#colliders), S11d) |
 | `Hair.SimMetrics` | `uint` | `HAIR_SIM_METRIC_COUNT` (158) per instance | simulate, guide-level, evaluate, contacts |
 | `Hair.SimPrevious` | `float4x4` | 1 per instance + `colliderEntities` 1,024 (entities colliders follow) | every simulated frame |
@@ -1053,9 +1054,12 @@ slack) skips that collider's gap in the collision passes, contact normals, admis
 | `wind_source`, `procedural_wind_speed` | `procedural`, 10 | `procedural`: ProceduralWind's field where in graph and blowing, else `wind`; `hair`: `wind` always. m/s at field strength 1. |
 | `friction`, `collision_margin` | 0.3, 0.002 | `friction` is `current`'s. |
 | `teleport_distance` | 1 | Metres a root may move in a frame before its guide restarts. |
-| `dispatch` | `team` | S12d: `team` ([The team kernel](#the-team-kernel-s12d)); S11c: `inline` (one thread a guide, rest test first) or `ranks` (every guide through the solver's frame, as before S11c; comparisons). `BR_HAIR_DISPATCH`. |
+| `dispatch` | `team` | S12d: `team` ([The team kernel](#the-team-kernel-s12d)); S15a: `split` ([The split kernels](#the-split-kernels-s15a)); S11c: `inline` (one thread a guide, rest test first) or `ranks` (every guide through the solver's frame, as before S11c; comparisons). `BR_HAIR_DISPATCH`. |
+| `split_rounds`, `split_adaptive` | 32, true | S15a: the most rounds of part kernels the CPU records, and whether it records one more than the most parts a guide took in the last 8 frames read back instead. `BR_HAIR_SPLIT_ROUNDS`, `BR_HAIR_SPLIT_ADAPTIVE`. |
 | `async` | false | S14a: the passes before culling on the plugin's own compute queue ([Passes](#passes)); applied at the next graph build. `BR_HAIR_ASYNC`. |
 | `team_cooperative`, `team_sort`, `team_costly` | 16, false, 0 | S12d, the team kernel's options (its section). |
+| `team_order` | `auto` | S16c: each instance's guides sorted into the team (and split) kernel's groups by last frame's work ([The team kernel](#the-team-kernel-s12d)); `on`/true, `off`/false, or S16d's `auto`: sorted in a frame whose simulate dispatch has more groups than `team_resident_groups`. `BR_HAIR_TEAM_ORDER` (0, 1, auto). |
+| `team_resident_groups` | 0 | S16d: the team kernel's groups the GPU holds at once, for `auto`; 0 = from the device (2 an SM; SMs = D3D12 `TotalLaneCount` / 128; 64 if unknown). `hair.sim` reports `team_ordered`, `simulate_groups`, `team_resident_groups_used`. `BR_HAIR_TEAM_RESIDENT_GROUPS`. |
 | `frame_seconds` | 0 | > 0: every frame simulates this much time (needed for the statistical profiler, whose frames have dt 0). |
 | `follow_publication` | false | Simulate the scene's updates' time, not frames' ([below](#frames-that-do-not-follow-one-another)). |
 | `lod_full_coverage`, `lod_level0_coverage`, `lod_off_coverage` | 1, 0.125, 0.03 | Coverages at which every guide / level 0 alone / nothing is simulated. |
@@ -1130,9 +1134,40 @@ rest test included) and keeps its guide's state between them in thread statics.
   (`HairRodSolve`'s `diagonalRows`), so it writes no point in the forward sweep and never overwrites or puts back the rigid poses. Serial
   sweeps read a step's inputs a step ahead (stretch passes; both of the solve's sweeps with their frames (S13c), the frames' update and
   its energy, shared with `HairSimulateRodCS`), in plain vectors (S13b: a struct-typed carry can be aliased by DXC, [Traps](#traps)); the cooperative block
-  recurrences read a point ahead, the scalar ones `HAIR_TEAM_BATCH` (8) points at a time. The driver allocates 255 registers
-  whatever the DXIL peak: S14b compiled the kernel with its phases cut away one by one and every cut still got ~250, the frame start
-  alone 248, and only the frame start without its grid gather, broad phase, rest test and cover 168 ([S14b results](#s14b-results)).
+  recurrences read a point ahead, the scalar ones `HAIR_TEAM_BATCH` (8) points at a time. The driver allocates 255 registers, the
+  kernel's need (DXIL peak 328-341) being above it; see "Registers and occupancy (S16a)" in [The team kernel](#the-team-kernel-s12d) for how the driver
+  sizes an allocation.
+- **Registers and occupancy (S16a).** The driver picks a kernel's occupancy from its group memory and then fills the register file:
+  with *G* bytes of group memory a group it aims at floor(48 KiB / *G*) groups an SM and gives each thread up to 64 Ki / (groups x
+  threads) registers, using them (loads issued early, loops unrolled) even where the code needs far fewer. Measured (128 threads, the
+  split passes phase, DXIL peak 120): up to 12.0 KiB 126 registers (4 groups), 12.5-16 KiB 160 (3), 17 KiB and more 248 (2); adding 4 KiB
+  of unused group memory moves it from 160 to 248. Code that needs more than the budget gets more and fewer groups (the frame start:
+  240 at 10.9 KiB). The team kernel (31 KiB, need above 255) and every split kernel (15-23 KiB) sit at 2 groups for this reason, not for
+  their code. Lower allocations were measured slower for these kernels ([S16a results](#s16a-results)): the serial sweeps gain more from
+  registers than from resident groups, so group memory is left as it is.
+- **The grid gather over the lanes (S16b).** The frame start's grid gather (`HairGridGather`, O(n^2) a guide: each point's own amounts from
+  every point of its guide) was ~85% of the frame start on the guide threads. `HairTeamPreGather` runs it before `HairTeamBegin` for the guides
+  simulated and awake in the frame before: every point's grid place, velocity and mass units into its scratch rows 2-4 (free until the
+  first solve), a barrier, then each point from 2 its own amounts, PIC and pressure terms from its guide's rows, its change and the two
+  lengths the metrics sum into rows 0-1; `hairSimulateBegin.hlsli` applies them on the guide's thread (`t_preGathered`) where it would have
+  gathered, summing in point order. The amounts are integers, so the order changes nothing (exact: [S16b results](#s16b-results)). A guide
+  waking, promoted or reset that frame gathers on its thread as before; the split kernels' `BeginStart` takes the same pre-gather.
+- **Guide order (S16c; `team_order` `auto` since S16d).** A group runs at its slowest guide, so `team_order` sorts each instance's guides into its groups by
+  expected cost ([`hairSimulateOrder.hlsli`](../Plugins/Hair/shaders/hairSimulateOrder.hlsli)): at its frame's end each guide's thread stores its
+  serial work (points x (8 solves + stretch passes + frames steps + bound trials + 2 a part); 0 for a guide that took no frame) in `Hair.SimOrder`
+  (two words a guide row, 8 MB), and before the next frame's kernel `HairSimulateSortCS` (one 256-thread group an instance, behind a barrier,
+  ~18 us) sorts the instance's guides by it, costliest first, into the slots of its groups: a stable counting sort on quarter-octave
+  buckets (WaveMatch places a guide after the earlier guides of its bucket), so the order is deterministic. Slot k of a group then takes guide
+  `HairTeamRank` instead of `firstRank + k` (frame start, pre-gather and end); one instance a group, and everything by rank (ranges, guide
+  levels, covers, the grid's splat and gather, metrics) is unchanged. Exact (integer metrics identical; only the cooperative-or-serial choice
+  of a guide's part moves, so speeds agree to 1e-5). It pays only when the dispatch has more groups than the GPU holds at once (S16c results):
+  sorted, the groups of cheap guides end early, but the costliest group holds 64 heavy guides, whose parts stay many-guide (serial sweeps,
+  full task lists) to the end, so a single groom's kernel is 2-18% longer; smaller groups for the costliest guides (S16d) cut that to 0-6% but
+  not away. So `auto` (S16d, the default) sorts a frame only when its simulate dispatch has more groups than the GPU holds at once
+  (`DeviceTeamResidentGroups`: 2 an SM, from the kernel's 128 threads at 255 registers against an SM's 64 Ki, times the SMs, D3D12's
+  `TotalLaneCount` / 128; 72 on the 36-SM GB206), decided on the CPU per frame (`HairFramePlan::teamOrder`). Costs are stored only in sorted
+  frames, so the first sorted frame after unsorted ones sorts by older costs (still exact). `rod_frames_settle` and `rod_stretch_skip` (on) apply
+  only in sorted frames. Rigs never take the team kernel; the split kernels take the order too.
 - **Not covered** (the frame takes `HairSimulateRodCS`, the CPU decides per frame, `HairFramePlan::team`): traces, rigs (ties),
   `rod_stick`, `rod_friction_solve`, `rod_segment_contact`, the physical drag, guide contacts; the far tier and the other solvers
   keep their kernels.
@@ -1145,6 +1180,40 @@ rest test included) and keeps its guide's state between them in thread statics.
   (0 = off: a part whose points are at least this % costly is cooperative whatever its guides; mixed), `team_parallel` (S13b, a mask, 0: 1
   the in-wave stretch passes, 2 the in-wave frames step; slower with many guides, [S13b results](#s13b-results)).
   `BR_HAIR_TEAM_COOPERATIVE`, `BR_HAIR_TEAM_SORT`, `BR_HAIR_TEAM_COSTLY`, `BR_HAIR_TEAM_PARALLEL`.
+
+#### The split kernels (S15a)
+
+`hair.sim {dispatch: "split"}` (`BR_HAIR_DISPATCH=split`) runs the team kernel's frame as a chain of kernels, so that each phase has its own
+register allocation and the GPU drains between them. It covers what the team kernel covers (the CPU falls back to it, or to the inline
+kernel, as `team` does), takes the same groups (128 threads, 64 guides) and the same text: the part loop's phases are generated from
+`HairSimulateTeam`'s loop ([`hairSimulateSplit.hlsli`](../Plugins/Hair/shaders/hairSimulateSplit.hlsli), `hair_tools/hairS15a/gen_split.py`;
+change the team loop and regenerate), compiled with `HAIR_SIM_SPLIT`; `team_sort` and `team_costly` do not apply (`team_order` does).
+
+- **Kernels** ([`hairSimulateSplitKernels.hlsli`](../Plugins/Hair/shaders/hairSimulateSplitKernels.hlsli)), each behind a UAV barrier:
+  `Clear` (the rounds' arguments), `BeginStart` (the frame start, `HairTeamBegin`, then every guide's first part's start: kept state,
+  kinematic points and pins, integration, forecast and restore, shape pull and projection, frames carried), then rounds of `Solve` (the
+  cooperative banded solve, for a part of few guides or long ones), `SolveSerial` (the serial solve, 64 threads a group) and `Tail` (the
+  collision and stretch passes, the bound and the guard's extra passes, the substep-end strain, guard retry, frames update, then the
+  next part's start), then `Finish` (the parts left after the rounds, the four phases in a loop) and `End` (`HairTeamEnd`).
+- **State in memory.** The team kernel's thread statics are macros on `Hair.SplitThreads` (field by field, a field's rows together;
+  `hairSimulateSplitState.hlsli`), so the team text reads and writes memory; threads past a group's 64 guides use a trash row. The
+  group's per-guide group memory and its group-wide words (head poses, the part's list) are a record of `Hair.SplitGroups` loaded as each
+  kernel starts and stored as it ends; colliders are loaded again (`HairLoadGroupColliders`). 30 MB at `HairCapacities::splitGuides`
+  (65,536 guides); a frame with more takes the team kernel.
+- **Variable part counts.** A group that starts a part appends itself to the round's lists (`Hair.SplitLists`, its tail and its
+  solve's kind) and to the round's indirect arguments (`Hair.SplitArgs0`/`1` by parity: the CPU turns one to arguments while the other
+  is written), so each round dispatches only the groups with a part. The CPU records `split_rounds` rounds at most, adaptively one more
+  than the most parts a guide took in recent frames (`Hair.SplitRounds`, read back every frame); what is left takes `Finish` (255
+  registers, the team kernel's loop). `hair.sim` reports `split_parts_seen`, `split_rounds_recorded`, `split_finish_groups`.
+- **Registers.** Each part kernel holds 21-23 KiB of group memory (the record's per-guide fields and the colliders), so the driver gives
+  it 2 groups an SM and 232-248 registers ([Registers and occupancy (S16a)](#the-team-kernel-s12d)). S16a moved the frame's fields
+  (and the part's pose, root and drag) into the record in memory to reach 3 and 4 groups an SM (`Tail` 248 -> 160 -> 128 registers):
+  exact, but slower in every state ([S16a results](#s16a-results)), so the kernels keep S15a's layout.
+
+#### Work graphs (S15b, deleted in S16a)
+
+S15b ran the split kernels' frame as a D3D12 work graph: exact, but 1.5-2x slower than `team`, all of it the `globallycoherent` UAVs a part's
+records need (any SM may run the next part). Deleted in S16a with its core extension point; its traps are kept ([Traps](#traps)).
 
 #### Frames that do not follow one another
 
@@ -1254,6 +1323,7 @@ self-supporting upright length `(7.84 EI / q)^(1/3)` = 9.5, 14, 20, 30, 44 cm.
 | `rod_field_faces` | true | S10e: a mesh field valley's second face as a second contact normal ([Mesh collision](#mesh-collision-s8a)). `BR_HAIR_ROD_FIELD_FACES`. |
 | `rod_frame_velocity` | true | S12a: a guide nearly still over the frame (largest point move under 5 sleep speeds) whose last substep is 4x faster and above the sleep speed ends the frame with its motion over the frame as its velocity (`HAIR_ROD_FRAME_VELOCITY_*`, metric `frame_velocity_guides`): substep-scale contact cycles stop keeping guides awake ([S12a results](#s12a-results)). `BR_HAIR_ROD_FRAME_VELOCITY`. |
 | `rod_goal_outside` | false | S12a: the shape pull's goal put out of the guide's colliders it lies in (`HAIR_ROD_GOAL_SWEEPS`; CPU `RodSettings::pullGoalOutside`). Mixed on the GPU, an option. `BR_HAIR_ROD_GOAL_OUTSIDE`. |
+| `rod_frames_settle`, `rod_stretch_skip` | true, true | S16b-S16d, team and split kernels, in frames with sorted guides only (`team_order`; S16d): end the frames' update after a step that turned no frame more than 3e-3 rad (`HAIR_ROD_TWIST_SETTLE`); leave out a stretch pass after the first while the guide's largest strain after its last pass is at most 2e-5 (`HAIR_ROD_STRETCH_SKIP`) and no collision pass moved it since. Result-changing at that level ([S16c results](#s16c-results)). `BR_HAIR_ROD_FRAMES_SETTLE`, `BR_HAIR_ROD_STRETCH_SKIP`. |
 
 `hair.sim` refuses the old `rod_twist_ratio`.
 
@@ -1385,7 +1455,8 @@ one dispatch for all instances.
 On by default (`grid` true, `grid_pic` 0.3, `grid_pressure` 0). Rod solver only. One world-aligned grid per simulated instance:
 guides splat mass and momentum into it, then gather a PIC correction toward the *other* guides' velocity and optionally a
 compression-only pressure. Without it the guides never see each other. Code: `HairGridShared.h` (arithmetic, C++ and HLSL),
-`hairGrid.hlsl` (`HairGridClearCS`, `HairGridSplatCS`, `HairGridMeasureCS`), the gather at the start of `HairSimulate`, pass
+`hairGrid.hlsl` (`HairGridClearCS`, `HairGridSplatCS`, `HairGridMeasureCS`), the gather at the start of `HairSimulate` (S16b: over the team kernel's
+lanes, `HairTeamPreGather`), pass
 `Hair::Grid` (`HairGridPass` in `HairExtension.cpp`), `GuideFibreLengths` in `GroomBuilder.h`.
 
 - **Grid**: cube about the groom's bounds centre, origin on whole voxels (it translates with the character, does not turn with the head). Half side = `Asset::gridRadius` (largest root distance plus strand length, at entity scale) plus one cell. Voxel `grid_voxel`, coarsened to stay within `grid_max_resolution` cells a side.
@@ -1912,6 +1983,14 @@ drape checks are log lines when the pull is off (`BR_HAIR_ROD_SHAPE_COMPLIANCE` 
   (`HairRodRestA`/`B`/`Of` in `hairRod.hlsli`); check a suspect build's DXIL (`-Zi`) for the loop's phi of the carried value.
 - **`[unroll(N)]` caps a loop (S14b).** DXC compiles `[unroll(2)] for (v = 0; v <= n; ++v)` as two iterations, whatever `n`: a "15x faster"
   evaluate loop wrote two vertices a strand. Unroll by hand (or `[unroll]` on a constant trip count).
+- **The driver specializes on root constants (S15b).** A probe or variant gated on a root constant is compiled for that value: a body behind
+  a constant 0 is allocated 16 registers. Gate measurement code on a value read from memory.
+- **`globallycoherent` and functions (S15b).** DXC drops `globallycoherent` from a resource a function returns (`ResourceProperties`
+  without bit 14 in the DXIL); keep coherent handles in statics or locals. Check a work graph library's handles in its DXIL.
+- **Group memory sets the register budget (S16a).** A probe that drops or adds group memory measures another budget (4 KiB of unused group
+  memory took a kernel from 160 to 248 registers): compare allocations at the same group memory ([Registers and occupancy (S16a)](#the-team-kernel-s12d)).
+- **Struct operators (S16a).** `operator[]` on an HLSL struct compiles with `dxc.exe` but fails in the renderer's shader build ("does not
+  provide a subscript operator"); use function-like macros.
 - **Inverse and stability tests.** Minimizing force residual plus regularizer together overshoots the cone (eliminate the balance); a stability check asking for no bursts rejects everything (compare with the groom's own resolution); a 2 s after-window counts slow decay as lingering.
 
 ## Rejected approaches
@@ -2100,15 +2179,8 @@ What still needs the pull: hair standing off the head (the radial stress grooms,
 
 **Guarded substep, ordinary cases** (default configuration: pull on, rate drag). Winds: identical to plain to 0.1 mm (the forecast never splits a steady load). Head motion: deviation peaks within the run-to-run spread (two plain and two guarded suite runs: e.g. `wavy` `drop` 52/27 mm plain, 34/54 guarded; settle times equal). Largest substep strain 0.3-1.7% plain, 0.25% guarded. The shoulder groom lingered in 3 of 16 plain and 7 of 16 guarded `shake_hard`/`turn` runs with no splits or extra passes and 0-7 retries per case (see Open issues). Physical air (M3 configuration): `wcurly` gust 21.9% to 0.08%, suite curly gust 20.07% to 0.22%, everything else unchanged.
 
-**Cost** (`Hair::Simulate` ms, statistical profiler, solo; rest / shake loop / gust loop):
-
-| groom | rate, plain | rate, guarded | physical air + field + exposure, plain | same, guarded |
-|---|---|---|---|---|
-| curly (suite) | 0.64 / 5.82 / 4.96 | 0.64 / 6.07 / 5.30 | 0.86 / 4.07 / 6.83 | 0.86 / 4.52 / 10.66 |
-| `wstraight` | 0.14 / 1.98 / 1.42 | 0.14 / 1.89 / 1.50 | 0.18 / 1.43 / 1.53 | 0.18 / 1.50 / 1.60 |
-| `wcurly` | 0.45 / 3.59 / 2.67 | 0.45 / 4.00 / 2.79 | 0.56 / 3.02 / 3.12 | 0.56 / 3.19 / 4.70 |
-
-`Hair::Grid` with the physical air field 0.51-1.14 ms against the rate's 0.06-0.20. `Hair.SimScratch` 36 to 48 MB (stride 12).
+**Cost** (`Hair::Simulate`, solo): guarded against plain +0-11% with the rate drag; with physical air + field + exposure up to +56% on curly gusts
+(6.83 -> 10.66 ms). `Hair::Grid` with the physical air field 0.51-1.14 ms against the rate's 0.06-0.20. `Hair.SimScratch` 36 to 48 MB (stride 12).
 
 **The capture** (`wcurly` `wind_gust`, physical air + field, guide 2649 traced from the motion's start in both runs, `cap_trace.py`): at the gust's onset frame the guide's points see 12.2 m/s of air relative to them at 32 field cells and 15.6 m/s at 64, drag accelerations up to 85 and 111 g, a frame impulse of 0.63 and 0.71 mN s, and 4 plain substeps end at 15.3% and 17.1% strain; from the next frame (11-12 travel substeps) about 50 g and no strain. Over the 4 s the impulse is 52.3 and 51.9 mN s. The finer field lets more air reach the exposed curl at onset and the steady impulse does not change: the coarse grid does not overestimate the force, the onset air is the free gust on an exposed point, and the failure is the 4-substep solve under a step load of about 100 g. The whole groom reached 39.7% (32 cells) and 94.7% (64).
 
@@ -2314,18 +2386,9 @@ the Script tests pass.
 
 ### Cost overview (S10g)
 
-Solo, statistical profiler, 4,096 guides, every guide simulated, surface path; `Hair::Simulate` ms rest / shake loop / gust
-loop (other hair passes in `hair_tools/hairS10g/s10g_report.md`, which also has the code read and the design analysis).
-
-| Configuration | `curly` | `combed` | `wstraight` | `wcurly` |
-|---|---|---|---|---|
-| Default (head + neck capsules) | 0.65 / 6.15 / 5.56 | 0.13 / 2.14 / 1.89 | 0.14 / 2.19 / 1.54 | 0.45 / 4.05 / 2.82 |
-| Bust mesh collider + PGI (Evaluate x1.9-3.3) | 4.62 / 6.88 / 6.26 | 2.28 / 3.39 / 2.65 | 1.81 / 3.80 / 3.19 | 4.70 / 7.28 / 4.26 |
-| Physical air + airflow (`Hair::Grid` 0.5-1.2) | 0.86 / 4.31 / 10.36 | | 0.18 / 1.49 / 1.65 | 0.55 / 3.21 / 4.81 |
-
-Rigs: ponytail (32 guides) 0.20 / 3.66, braid 2.00 / 5.09 (rest / shake). Crowd of 100 (26 simulated): 1.33 swaying, 0.17 still.
-The collider findings (no broad phase, instance-wide travel, latency of a few awake guides, a sphere pressed into the scalp, the
-helmet) led to S11a-S11d below; the full study is the report.
+`Hair::Simulate` ms rest / shake / gust then (S10g, 4,096 guides; later tables supersede them): `curly` 0.65 / 6.15 / 5.56, bust mesh `curly`
+4.62 / 6.88 / 6.26, physical air `curly` 0.86 / 4.31 / 10.36; rigs ponytail 0.20 / 3.66, braid 2.00 / 5.09; crowd of 100 (26 simulated) 1.33
+swaying. Its collider findings led to S11a-S11d; the study is `hair_tools/hairS10g/s10g_report.md`.
 
 ### S11a results
 
@@ -2541,9 +2604,6 @@ exactness A/B, `cost_queue.sh` with frozen shader snapshots).
 | `combed` helmet tight contact rest; covered shake; loose covered shake | 0.89; 2.60; 2.44 | 0.84; 2.45-2.50; 2.15-2.27 |
 | crowd near swaying | 0.718 | 0.717-0.724 |
 
-Tests: full regression 10/10 with `broad_check` (`hair_sim_lod`'s known dolly flake once, passed on rerun), bust mesh suite run,
-`s11d_scene.cs` 6 checks, `s11e_cover.cs`, demo tour 8 checks, no error lines; HairCoreTests and the Script tests pass.
-
 Motion with contacts gains 5-23%; a guide's latency at rest is unchanged (one awake contact guide ~0.6 ms). From ~1 ms a hero groom
 in motion: 1.5-4x (S12d's team kernel followed).
 
@@ -2591,10 +2651,7 @@ Peaks per phase (parts / fastest m/s / substep strain); before = S12b's shaders 
   `combed` loose / tight covered shake 2.48 / 2.34 before, 2.21-2.33 / 2.36-2.49 after (within the run-to-run spread). Still above the
   bare groom (`curly` 4.09, `combed` 1.82) with equal or less serial work in the slowest guide (parts, sweeps): what remains is per
   sweep, likely the shell's field queries for free points near the rim (not profiled; S12d's lanes would hide it).
-- **Cost** (solo, statistical profiler, `Hair::Simulate` ms): default table rest / shake / gust `curly` 0.120 / 4.09 / 4.00, `combed`
-  0.046 / 1.82 / 1.36, `wstraight` 0.044 / 1.44 / 1.11, `wcurly` 0.070 / 3.01 / 2.15 (S12b 0.120 / 3.98-4.28 / 3.93-3.96, 0.046 /
-  1.70-1.85 / 1.35, 0.044 / 1.47-1.50 / 1.11, 0.070 / 2.89-3.05 / 2.14): flat. Covered rest 0.05 (`combed`) / 0.125 (`curly`), all
-  asleep. Band cover held: loose shake 2.96 -> 2.59, tight shake 29.4 -> 2.84.
+- **Cost** (solo, `Hair::Simulate`): default table flat against S12b; band cover held: loose shake 2.96 -> 2.59 ms, tight 29.4 -> 2.84.
 - **Segment contact (`rod_segment_contact`, option).** `s12c_thin.cs`: `combed` with 17-point (15.6 mm segments) or 33-point guides, a
   horizontal 8 cm capsule swept in 0.6 s through the hanging front of the hair to 7 cm from the head's axis, held 0.5 s, swept back.
   Segment-frames inside the capsule at frame ends / deepest / fastest point / substep strain / `Hair::Simulate` mean (frame timer):
@@ -2612,10 +2669,7 @@ Peaks per phase (parts / fastest m/s / substep strain); before = S12b's shaders 
   launch, solo: shake loops `curly` +0.4%, `combed` -4%, `wstraight` +10%, `wcurly` +11%; gusts within 3% (a segment test per capsule a
   substep; shakes vary 5-15% run to run).
   Not the default: the default suite has no capsule thin enough to need it.
-- **Tests.** Full regression 10/10 with `broad_check` (default suite 0 of 18 lingering), bust mesh suite 0 of 8, `s11d_scene.cs` 6 checks,
-  `s11e_cover.cs`, `hair_ties.cs` `ponytail` / `braid` / `ponytail_free` 10 checks each, demo tour 8 checks, no error lines (the solve's
-  pinned-point skip came after: ties, cover, scene and tour run again, pass). `hair_ties.cs` is not deterministic run to run, so the
-  stretch path's equality was not checked by frames.
+- **Tests.** Full regression, bust mesh suite, scene, cover, ties and tour pass (`hair_ties.cs` is not deterministic run to run).
 
 ### S12d results
 
@@ -2634,11 +2688,8 @@ A/B of `dispatch` and the team options (`make_team_variants.py`), `sumteam.py`, 
   1e-5 relative in speed and deviation over the gust, integer metrics (substeps, guard parts) identical; frame-end strains at the
   1e-5 level differ by up to 3x (rounding of rigid poses the solve puts back). DXC's fast-math contraction differs between kernels, so
   bitwise equality is not reachable by restructuring alone; the inline kernel's DXIL is unchanged by the shared-text split.
-- **Stalls** (NVPerf; registers ~255 in both kernels, spilled): resting sphere / scalp sphere: local-memory sectors 4.4e5 -> 2.4e5;
-  long scoreboard 0.19 / 0.42 -> 0.18 / 0.20 of active warps, no-instruction 0.21 / 0.12 -> 0.06 / 0.08; barrier 0.51 / 0.49 (lanes waiting
-  on the guide's thread through the recurrences: the serial part that is left).
-- **Tried, removed.** Loading each point's solve inputs a point ahead in the recurrences (a struct a point): 30-100x slower (frames of
-  0.1-0.6 s); 256 threads a group: as slow. S13a: neither is register pressure ([S13a results](#s13a-results)).
+- **Stalls, tried** (NVPerf): barrier 0.5 of active warps (lanes waiting on the guide threads' recurrences). Solve inputs a point ahead (a
+  struct a point; S13b: DXC aliasing) and 256 threads a group were 30-100x / as slow, removed.
 
 `Hair::Simulate` ms, solo, statistical profiler, inline / team in the same launch:
 
@@ -2654,14 +2705,6 @@ A/B of `dispatch` and the team options (`make_team_variants.py`), `sumteam.py`, 
 | `combed` helmet: tight contact rest (21 awake); loose contact shake; covered shake loose / tight | 0.85; 3.39; 2.21 / 2.52 | 0.47; 2.67; 2.01 / 2.27 |
 | `curly` loose helmet in the hair (~4,000 contact guides) rest / shake; covered shake | 124 / 90; 5.29 | 40 / 32; 4.64 |
 | crowd near swaying; still | 0.745; 0.042 | 0.764; 0.045 |
-
-Tests (team the default): full regression 10/10 with `broad_check` (0 misses), bust mesh suite, `s11d_scene.cs` 6 checks, `s11e_cover.cs`,
-`hair_ties.cs` `ponytail` / `braid` / `ponytail_free` 10 checks each (rigs take the inline kernel), demo tour 8 checks, no error lines;
-HairCoreTests and the Script tests pass. Rest costs +5-10 us (a 128-thread group whose guides all sleep). Contact-heavy and few-awake cases gain 1.4-3x; all-awake motion 2-25%.
-Hero grooms in motion stay 1.7-6x from ~1 ms: with every guide awake there are only two lanes a guide, and the guide's chain (block
-elimination, multipliers, stretch and frames recurrences, about 15-22 parts a frame in a shake) sets the time. Left: register pressure
-(255, spilled; S13a: not the limiter), fewer serial parts (the 8 mm a part rule, an accuracy call), a parallel scheme for the block
-tridiagonal (cyclic reduction: not exact) and more lanes a guide (needs fewer registers).
 
 ### S13a results
 
@@ -2684,12 +2727,9 @@ Register pressure in the rod kernels. Tools, raw results: `hair_tools/hairS13a` 
   values cheaply, and the kernel is bound by the serial sweeps' read latency, not by registers. The diagonal rows (fewer writes and no
   rigid poses put back) gave 2-3%, the reads a step ahead and the batches most of the rest. Registers stay at the cap: 4 lanes a guide
   needs <= 128 (two 256-thread groups an SM to keep 64 groups resident on 36 SMs), far below even the cooperative-only kernel.
-- **Not kept.** The solve's back-sweep read-ahead and the forward sweep's frames carried broke the solver (DXC aliasing a struct-typed
-  carry, found in S13b); S13c kept both in vector form. 256 threads a group at 255 registers fit one group an SM: at most 2x (64 groups over 36 SMs in two rounds).
-- **Equality.** Near-identical (base against final, team and inline, deterministic cases): integer metrics identical (substeps, guard
-  parts, sleep), the physics suite identical, speeds and deviations in motion 1e-5 to 1e-6 relative, frame-end micro-strains (1e-6) up
-  to tens of percent apart: the rigid poses now stay as the frame start computed them (before, each solve recomputed them), and DXC's
-  contraction moves with the code.
+- **Not kept / equality.** The solve's back-sweep read-ahead and the frames carried in the forward sweep broke the solver (DXC aliasing, S13b;
+  S13c kept both in vector form); 256 threads a group fit one group an SM. Near-identical: integer metrics and physics identical, speeds 1e-5
+  to 1e-6, frame-end micro-strains apart (the rigid poses stay as the frame start computed them; contraction moves with the code).
 
 `Hair::Simulate` ms, team (inline in brackets), solo, statistical profiler; before = S12d (two launches), after = S13a (two):
 
@@ -2706,16 +2746,7 @@ Register pressure in the rod kernels. Tools, raw results: `hair_tools/hairS13a` 
 | `curly` covered shake (loose); helmet in the hair (~4,000 contact guides) rest | 4.26; 29.2 | 4.22; 28.9 |
 | crowd near swaying; still | 0.763; 0.045 | 0.702; 0.043 |
 
-NVPerf (team, `curly`; before / after): registers 256 / 256 (at the cap); all-awake gust: local-memory load sectors 1.49M / 0.41M,
-store sectors 0.61M / 0.10M, instructions 164M / 156M, long scoreboard 0.28 / 0.25 of active warps; resting sphere: local loads
-0.28M / 0.09M, stores 0.21M / 0.04M.
-
-\* That launch's bust `wstraight` gust took 10-12 parts a frame in both kernels (588 sweeps against 124): the publication-driven state
-differed, not the kernel (the same case is near-identical in the equality runs).
-
-Tests (team the default, final shaders staged): full regression 10/10 with `broad_check` (0 misses), bust mesh suite, `s11d_scene.cs` 6
-checks, `s11e_cover.cs`, `hair_ties.cs` `ponytail` / `braid` / `ponytail_free` 10 checks each (inline kernel), demo tour 8 checks, no
-error lines; HairCoreTests and the Script tests pass.
+NVPerf (team, `curly` gust; before / after): registers 256 / 256, local-memory load sectors 1.49M / 0.41M, store 0.61M / 0.10M.
 
 ### S13b results
 
@@ -2723,14 +2754,10 @@ Parallel schemes for the serial sweeps. Tools, raw results: `hair_tools/hairS13b
 / `final_queue.sh` in-launch A/B of `team_parallel` / `team_cooperative`, `sumpar.py`, `sumfinal.py`; `quickcaps.sh`, `bisect.sh` + `mkvar.py`
 (variant kernels from regions), `dx/lines.py` (DXIL instruction counts by source line from `-Zi` dumps); `exact2.sh` + `cmpdrift.py`).
 
-- **What was tried.** (1) *Two ends at once* (twisted factorization) on the guide's thread and a partner thread (`groupIndex + 64`, idle in
-  the sweeps): the banded solve's block Cholesky from the root to point m - 1 and, in reverse order (blocks to the two points after,
-  transposed), from the tip to m + 2, the tip part's Schur complement folded into points m, m + 1, those two factored and solved, then both
-  substitutions; the same for the stretch and frames tridiagonals. (2) *In-wave cyclic reduction* for the two scalar tridiagonals: guides
-  packed whole into waves, each lane one constraint or frame, parallel cyclic reduction in registers (`WaveReadLaneAt`), no recurrence on any
-  guide's thread, the move or turn on the lane ([The team kernel](#the-team-kernel-s12d), `team_parallel`). (3) Exact changes to the
-  cooperative solve: several short guides' points a wave (`HairTeamSolveTask`; S12d gave each guide whole waves) and the multipliers'
-  recurrence reading the grandchild's stored far block instead of a round that worked it out again.
+- **What was tried.** (1) *Two ends at once* (twisted factorization) of the banded solve and both tridiagonals, on the guide's thread and a
+  partner thread; (2) *in-wave cyclic reduction* of the two scalar tridiagonals, guides packed whole into waves (`team_parallel`); (3) exact
+  changes to the cooperative solve (several short guides' points a wave, `HairTeamSolveTask`; the multipliers' recurrence reading the
+  grandchild's stored far block).
 - **Why the parallel schemes do not pay here.** The guides are short (resampled: `combed`/`wstraight` 9 points, `wcurly` 13-14, `curly` 22),
   and each recurrence step waits on a read and a few flops. Two ends halve a 7-20 step chain but add a barrier or two, the separator's two
   block rows and a second set of reads: `team_parallel` all three (cooperative parts) measured gusts 1.00, all-cooperative +4-8% over the same
@@ -2750,41 +2777,16 @@ Parallel schemes for the serial sweeps. Tools, raw results: `hair_tools/hairS13b
   relative, physics suite identical. `team_parallel` 3 (in-wave both): integer metrics identical, speeds 1e-5..1e-6, strains at the 1e-6
   level within 1-2%.
 
-`Hair::Simulate` ms, solo, statistical profiler, S13a's shaders against S13b's in alternate launches (two each for the default set and the
-touching spheres, one for the rest); `team_parallel` 3 in S13b's launches:
-
-| Case | S13a | S13b | `team_parallel` 3 |
-|---|---|---|---|
-| `curly` rest / shake / gust | 0.128-0.131 / 3.42-3.48 / 3.49-3.52 | 0.128 / 3.60-3.65 / 3.46-3.50 | 0.128 / 3.95-4.11 / 3.71-3.72 |
-| `combed` | 0.049-0.052 / 1.67-1.69 / 1.24-1.26 | 0.049-0.050 / 1.57-1.69 / 1.27 | 0.049-0.050 / 1.60-1.67 / 1.31 |
-| `wstraight` | 0.049 / 1.27-1.48 / 1.07 | 0.049 / 1.37-1.46 / 1.08-1.09 | 0.049 / 1.30-1.60 / 1.10-1.12 |
-| `wcurly` | 0.079-0.082 / 2.62-2.69 / 1.96 | 0.079 / 2.72-2.92 / 1.99-2.00 | 0.079 / 3.05-3.09 / 2.26-2.28 |
-| `curly` sphere resting on hair; `combed` scalp sphere (6 awake) | 1.02; 0.419 | 1.00; 0.393 | 0.94; 0.434 |
-| bust `wstraight` rest (one awake guide) | 0.466 | 0.437 | 0.426 (an earlier launch, against 0.440) |
-| `curly` 6 touching spheres shake | 7.63-7.81 | 7.06-7.38 | 7.53-8.91 (`team_cooperative` 64: 5.80-5.88) |
-| bust mesh shake / gust: `curly`, `combed`, `wstraight`, `wcurly` (one launch) | 4.86 / 4.57, 2.41 / 1.73, 2.65 / 1.83, 5.54 / 3.19 | 5.12 / 4.58, 2.49 / 1.86, 2.64 / 2.51*, 5.04 / 3.22 | |
-| `curly` loose helmet in the hair rest / shake (~4,000 contact guides); covered shake | 41.7 / 33.0; 4.29 | 30.7 / 29.7; 4.48 | |
-| crowd near swaying; still | 0.700; 0.043 | 0.711; 0.048 | |
-
-\* That launch's bust `wstraight` gust took 16 parts a frame against 4 (the publication-driven state, as in S13a's footnote); the
-helmet-in-hair rest differs with the contact state from launch to launch (S13a: 28.9).
+Cost (solo, `Hair::Simulate`, S13a's shaders against S13b's in alternate launches): within noise in every state; `team_parallel` 3 slower
+with every guide awake (`curly` gust 3.46-3.50 -> 3.71, `wcurly` 1.99 -> 2.27), faster only with few awake (resting sphere 1.00 -> 0.94).
 
 GPU Trace (`curly` shake, all awake, the default path; `lines_sum2.py`): barrier waits 38.3% -> 38.0% of samples (`HairTeamAny` alone 22-23%),
 long scoreboard 21.7% -> 20.4%: the all-awake path is unchanged. Of the rest: `HairRodSolve` 4.2% (long scoreboard 50%) plus its row and
 quaternion arithmetic (~8%), the serial stretch pass 3.5%, `HairColliderFar` 4.0%, the grid gather 2.2%, the frames' update 1.8% and its
 rest-row stiffness reads 1.1% (95% long scoreboard).
 
-Tests (final shaders staged, default settings): full regression 10/10 with `broad_check` (0 misses), bust mesh suite, `s11d_scene.cs` 6
-checks, `s11e_cover.cs`, `hair_ties.cs` `ponytail` / `braid` / `ponytail_free` 10 checks each, demo tour 8 checks, no error lines; HairCoreTests
-and the Script tests pass. (A `team_parallel` 3 physics run failed one check only because two `hair_physics.cs` runs at once collided on the
-`sim_trace` temp file; its other results matched.)
-
-Toward ~1 ms per hero groom in motion: gusts (every guide awake) `curly` 3.5 ms, `combed` 1.27, `wstraight` 1.09, `wcurly` 2.0, the bust mesh 1.9-4.6: 1.1-4.6x. The
-recurrences are not where the parallelism is: with every guide awake there are two threads a guide, short chains, and the time is the
-serial sweeps' read latency and the group's barriers between per-point phases (38%). Left for S13c, by the profile: the block solve's
-serial chain and its re-solves (warm-started contact sets), fewer barriers between phases (fusing per-point rounds a guide's points fit
-in a wave), the collider tests' latency (`HairColliderFar`, the curly grid gather), and the 8 mm part rule (shakes take 15-22 parts a
-frame; the user's call).
+Toward ~1 ms per hero groom in motion (gusts 1.1-4.6x that): with every guide awake the time is the serial sweeps' read latency and the
+group's barriers between per-point phases (38%), not the recurrences.
 
 ### S13c results
 
@@ -2831,10 +2833,6 @@ GPU Trace (`curly` gust, all awake; S13b's shaders against the final): kernel sa
 (`HairTeamAny` 28.6% -> 5.1%: the lanes now work through the solve), long scoreboard 20.1% -> 29.0% (the cooperative solve's scratch rows);
 the frame start (rest test, grid gather; on the guide threads) is 19% of samples and the largest serial piece left after the solve.
 
-Tests (final shaders staged, default settings, `broad_check` on): full regression 10/10 (`hair_sim_lod`'s known dolly flake failed once and
-passed on its rerun), physics suite, bust mesh suite, `s11d_scene.cs` 6 checks, `s11e_cover.cs`, `hair_ties.cs` `ponytail` / `braid` /
-`ponytail_free` 10 checks each, demo tour 8 checks, no error lines; HairCoreTests and the Script tests pass.
-
 Toward ~1 ms per hero groom in motion (gusts, every guide awake): `curly` 3.3 ms, `combed` 1.25, `wstraight` 1.07, `wcurly` 1.96 (bust
 mesh 1.8-4.3). The serial sweeps' wall time is the kernel; what is left is algorithmic: fewer parts in shakes (the 8 mm part rule, the
 user's call), fewer twist iterations or stretch passes (accuracy), or a different split of the serial chains.
@@ -2859,11 +2857,8 @@ Hair in a raster frame, and the async compute prototype. Tools, raw results: `ha
   Evaluate of simulated grooms 3.2 ms, warps 15%, issue 39%; Grid 0.4 ms, issue 3%. GPU Trace: during Simulate the compute register file is
   100% allocated (65,536 of 65,536 registers a SM: 2 groups of 128 threads at 256 registers) with 39 of 48 warp slots empty; Evaluate
   85-93% (about 4 groups of 64 threads, ~230 registers). Nothing else can be resident while they run, whatever the queue.
-- **Async prototype** (`hair.sim {async}`, [Passes](#passes)): correct placement (the culling starts at 0.2 ms instead of after Evaluate;
-  Classify waits for `Hair.Async`), but the culling then stretches until the hair group ends (`gust`: 0.8 -> 10.0 ms) and the frame gains
-  only the culling it hid. Priority: D3D12 has no queue priority below NORMAL; raising the renderer's queues to HIGH (an experiment, reverted)
-  changed nothing: resident hair groups are not preempted. A deadline rule has nothing to act on: the hair queue starves the frame, not the
-  reverse.
+- **Async prototype** (`hair.sim {async}`, [Passes](#passes)): the culling starts at 0.2 ms instead of after Evaluate but stretches until the
+  hair group ends (`gust` 0.8 -> 10.0 ms). No queue priority below NORMAL in D3D12; HIGH for the renderer's queues changed nothing (no preemption).
 
 Frame span (first to last GPU timestamp, mean of 160-260 frames, +-0.01-0.05 ms; shake +-0.3-0.65), `async` off / on in the same launch,
 and the hair's cost over `nohair`:
@@ -2876,18 +2871,10 @@ and the hair's cost over `nohair`:
 | shake | 30.64 | 32.03 | 11.6 / 13.0 | 24.95 | 25.71 | 5.68 / 6.52 |
 | gust | 29.99 | 29.91 | 11.0 / 10.9 | 24.24 | 23.81 | 4.97 / 4.61 |
 
-A second 3-groom launch (renderer queues HIGH) gave the same: rest -0.26, shake +1.15, gust -0.53. The sim ends 6.7 ms (3 grooms gust) and
-Evaluate 9.8 ms into the frame either way; `Hair::Simulate` itself is 2-5% slower async. Shake is worse async in every launch (Evaluate
-stretched by the culling's groups; not traced further). Evaluate of simulated grooms (1.3 ms a 20k-strand groom, 3.2 for the three) is as
-large as the sim at rest and in shakes.
+A second launch (renderer queues HIGH) gave the same; `Hair::Simulate` is 2-5% slower async and shake worse async in every launch.
 
 **Conclusion** (revised by [S14b](#s14b-results)): the sim's and Evaluate's groups held the register file; the window before Hair::Classify is
 short (~5 ms without hair), so moving Hair::Raster later or evaluating fewer strands is the other lever.
-
-Tests (`async` on, `broad_check` on): full regression 10/10 (`hair_sim_lod`'s dolly flake once, passed on its rerun), physics suite,
-bust mesh suite, `s11d_scene.cs`, `s11e_cover.cs`, `hair_ties.cs` 3 x 10 checks, demo tour 8 checks, no error lines. Physics suite, scene and
-cover results are identical to S13c's; `hair_stress.cs` differs from S13c by as much with `async` off as on (not deterministic across
-launches). HairCore, Script and OpenRenderGraphPersistent tests pass.
 
 ### S14b results
 
@@ -2895,9 +2882,8 @@ Register allocation of the hair kernels, and what crosses an occupancy step. Too
 `gt_regs.py`: registers a thread from a GPU Trace's register-allocation and active-group metrics over a pass's marker; `gt_queues.py`:
 the dispatches on every queue during a pass; `gt_stalls.py`; `cost_zorah.py` with `COST_MODES`, `summodes.py`; `dump_check.py`/`dump_cmp.py`).
 
-- **No per-line register data.** Nsight's MCP server returns per-line samples and DXIL, not SASS or live-register counts, and the Graphics
-  Debugger capture of the demo exits during device setup; the allocation comes from GPU Trace's `tpc__sm_rf_registers_allocated` over
-  `tpc__ctas_active` (it reproduces S14a's 255), the live ranges from DXIL (`live.py`).
+- **No per-line register data** from Nsight's MCP server (samples and DXIL only; the Graphics Debugger capture exits): the allocation is GPU
+  Trace's `tpc__sm_rf_registers_allocated` over `tpc__ctas_active`, the live ranges DXIL's (`live.py`).
 - **Evaluate.** One kernel held both paths at 240 registers (3.4 groups an SM); its peak was guided interpolation's field queries (DXIL 265
   against 191 without). Split by a compile-time flag ([Evaluation and the strand pool](#evaluation-and-the-strand-pool)): `HairEvaluateCS`
   **125 registers** (6.2-7.5 groups an SM), `HairEvaluatePgiCS` 237. Same text, exact. The rigid path (no simulation) ran 0.35 -> 0.46 ms
@@ -2905,13 +2891,11 @@ the dispatches on every queue during a pass; `gt_stalls.py`; `cost_zorah.py` wit
   frame that simulates nothing takes the guided kernel; a frame mixing simulated and rigid instances keeps the rigid ones' cost.
 - **Simulate (team kernel), probed** (kernels with phases compiled out, allocation measured; not kept): 255 as is; without the serial solve
   255; without any solve, serial stretch or frames 254; frame start and end only 249; frame start alone 248; it without the grid gather 256,
-  without the broad phase 240, without the rest test 256, without all three and covers 168. No phase sets the allocation: every phase,
+  without the broad phase 240, without the rest test 256, without all three and covers 168. No phase sets the allocation (S16a: the probes kept the kernel's 31 KiB of group memory, which sets a 2-group budget): every phase,
   the prologue included, sits at the cap, so crossing 168 means splitting the frame into many small kernels with the part loop's state in
-  memory (15-22 parts a frame in shakes); not done. The inline kernel (64 threads per 64 guides) is 244 registers.
-- **Why async still waits.** With three grooms in Zorah the inline kernel's groups (3.8 an SM) hold 85% of the register file and the culling's
-  first indirect dispatch still runs 11.5 ms beside it (`gt_queues.py`): the footprint is groups x threads x registers; the team kernel
-  would need about 128 registers to leave half. Under the plain statistical profiler the inline dispatch is slower and gains less async
-  (gust -0.20 ms against the team kernel's -0.5).
+  memory (15-22 parts a frame in shakes); [S15a](#s15a-results) did it per phase: each kernel is still at 208-256. The inline kernel (64 threads per 64 guides) is 244 registers.
+- **Why async still waits.** With three grooms the inline kernel's groups (3.8 an SM) hold 85% of the register file and the culling's first
+  indirect dispatch runs 11.5 ms beside it: the footprint is groups x threads x registers.
 - **Leads.** The grid gather is 85% of the frame start's time (1.6 -> 0.26 ms traced without it); the rigid evaluate path's strided writes.
 
 `Hair::Evaluate` ms, solo, statistical profiler, the S14a kernel against the split in the same launch (gusts; rest the same):
@@ -2921,23 +2905,205 @@ the dispatches on every queue during a pass; `gt_stalls.py`; `cost_zorah.py` wit
 | `curly`, `combed`, `wstraight`, `wcurly` | 0.935, 0.132, 0.326, 1.838 | 0.903, 0.127, 0.308, 1.794 |
 | bust mesh (guided, `HairEvaluatePgiCS` both): `curly`, `wstraight` | 1.181, 0.691 | 1.181, 0.693 |
 
-Zorah frame span (ms, mean of 160-260 frames), `async` off / on in one launch; first the kernels A/B in one launch (3 grooms), then the
-final build against S14a's table:
+Zorah, final build, 3 grooms (span ms, async off / on): rest 24.23 / 23.66, shake 30.59 / 30.16, gust 29.79 / 29.32 (S14a: 24.43 / 24.10,
+30.64 / 32.03, 29.99 / 29.91). Async now gains in every simulated state, -0.3 to -0.6 ms, shakes included (S14a: +0.8 to +1.4):
+Evaluate in async with the S14a kernel stretched to 4.75 ms in shakes, the split kernel 3.42.
 
-| State | S14a kernel off / on | split off / on | final 3 grooms off / on | S14a 3 grooms | final 1 groom | S14a 1 groom |
+### S15a results
+
+The split kernels ([The split kernels (S15a)](#the-split-kernels-s15a)). Tools, raw results: `hair_tools/hairS15a` (`gen_split.py` makes
+`hairSimulateSplit.hlsli` from the team loop; `gt_actions.py` + `sumact.py` registers a dispatch; `cost_zorah.py` with `COST_MODES`).
+Exact against the team kernel (integer metrics identical, `curly` bitwise, physics identical). Registers (allocated, `curly` gust):
+`BeginStart` 248, `Solve` 232, `Tail` 248, `Finish` ~255, `End` 115, so 1.5-1.7 groups an SM as the team kernel (S16a: set by group
+memory). Dropped: four part kernels a round over every group (+8-20%), 64 threads a group (one a guide), 512 threads. Kept: three fused part
+kernels, GPU-built group lists and indirect arguments, adaptive rounds (rest +0.01-0.02 ms). It does not beat `team` in Zorah: with three
+grooms each kernel runs ~2.7 waves of 72 resident groups and drains (`Hair::Simulate` 7.43 against 6.07 ms, gust, async off); async gains
+more for it (-0.7..-1.1 ms against -0.5), not enough. Default stays `team`.
+
+### S15b results
+
+The work graph (deleted in S16a, [above](#work-graphs-s15b-deleted-in-s16a)): exact, 1.5-2x the team kernel (`curly` gust 3.32 team / 3.60 split /
+6.32 graph ms); the driver specializes on root-constant values ([Traps](#traps)). Tools: `hair_tools/hairS15b`.
+
+### S16a results
+
+The work graph deleted; why the hair kernels are allocated far above their DXIL peak; an attempt to lower the split kernels'
+allocation. Tools, raw results: `hair_tools/hairS16a` (`progress.txt`; `probe/`: probe shaders `src/hairRegProbeReal.hlsl` and
+`src/hairRegProbe.hlsl`, lists `p1.txt`-`p8.txt`, `dxil_peaks2.sh`; `gt_probe.sh` (one GPU Trace of a probe list, allocation per dispatch);
+`lds.py` (a kernel's group memory from its DXIL); `tools/dxil_all.sh`; `gd_sass.py`).
+
+- **Deletion** of the graph path and its core extension point (kernels' DXIL byte-identical). **No SASS** from the elevated Nsight run
+  (Graphics Capture exits during device setup; GPU Trace's MCP data has no SASS): the cause was found by probes gated on memory.
+- **Cause: group memory sets the budget.** With *G* bytes of group memory the driver aims at floor(48 KiB / *G*) groups an SM and fills the
+  register file at that occupancy. The split passes phase (DXIL peak 120) at 128 threads: 9.9-12.0 KiB 126 registers, 12.5-16 KiB 160,
+  17 KiB 248, step for step; 13.6 KiB plus 4 KiB of unused group memory 160 -> 248. Code needing more than the budget gets more (the
+  frame start at 10.9 KiB: 240). Simple kernels need little and stay there (accumulators 76 at 32 KiB). Every hair phase was measured
+  inside its kernel's 15-31 KiB, hence S15b's "40-120 above DXIL".
+- **What fills the budget**: independent straight-line loads are all issued first (40 unrolled record-word copies 48 registers / DXIL 6, in a
+  loop 16); the mesh field's unrolled corner samples and Newton steps (collisions 160, without field code 136); the collider copy (70 / 53).
+- **Lowering the split kernels' allocation** (kept only as a measurement): the frame's fields, then the part's pose, root and drag, read
+  from the group's record in memory through function-like macros (`gsT_Base(slot)`; the team kernel's DXIL unchanged), the solve kernels
+  without the collision counters, in-wave passes compiled out: group memory `Tail` 21.1 -> 10.9 KiB, allocation `Tail` 248 -> 128,
+  `BeginStart` 248 -> 240 (its need), `End` 112 -> 67. Exact (integer metrics identical, speeds 1e-5, physics identical), but slower
+  in Zorah at every budget, with the team kernel in the same launch as the reference (`Hair::Simulate` ms, 3 grooms, async off, gust):
+
+| Split kernels | registers (`Tail`) | split | team | split - team |
+|---|---|---|---|---|
+| S15a layout (kept; final run) | 248 | 7.67 | 6.40 | +1.27 |
+| record for the part's fields only, 16.7 KiB | 248 | 7.29 | 6.16 | +1.13 |
+| hot fields in group memory, 14.7 KiB | 160 | 7.69 | 6.10 | +1.59 |
+| base, count, pins, mask in group memory, 12.1 KiB | 128 | 8.25 | 6.30 | +1.95 |
+| all in the record, 10.9 KiB | 128 | 8.20 | 6.31 | +1.89 |
+
+  The same registers give the same time whether fields are in group memory or the record (rows 1-2, 4-5); fewer registers are slower even
+  with 4 groups an SM resident (192 groups: 1.3 waves instead of 2.7). Shakes and async on the same order. So the driver's choice of
+  registers over residency is the faster one for these kernels (serial sweeps on guide threads), and the rewrite was reverted.
+- **Team and inline kernels.** Nothing to apply: the team kernel needs more than 255 (DXIL 328-341, 31 KiB group memory), so no group
+  memory cut changes its 2 groups; the inline kernel (5.9 KiB, 244) is bound by its code. Unchanged.
+
+Final build (the deletion only; kernels as S15a), Zorah frame span ms (mean of 160-260 frames), `async` off / on, team and split in one
+launch (`cost_zorah.py`, `COST_MODES`); in brackets `Hair::Simulate` with async off:
+
+| State | 3 grooms team | 3 grooms split | 1 groom team | 1 groom split |
+|---|---|---|---|---|
+| rest | 24.53 / 24.03 (0.70) | 24.59 / 24.48 (0.81) | 22.02 / 21.68 (0.70) | 22.14 / 21.57 (0.79) |
+| shake | 30.97 / 30.66 (6.65) | 32.10 / 31.82 (7.69) | 25.37 / 25.23 (3.49) | 25.82 / 26.02 (3.99) |
+| gust | 30.07 / 30.00 (6.40) | 31.22 / 30.36 (7.67) | 24.71 / 24.41 (3.32) | 24.89 / 24.78 (3.70) |
+
+Solo `Hair::Simulate` ms, team / split (gust): `curly` 3.40 / 3.74, `combed` 1.26 / 1.27, `wstraight` 1.07 / 1.17, `wcurly` 1.97 / 2.01;
+rest +0.01-0.02 ms split. Split is slower than team in every simulated state, async off or on; `team` stays the default.
+
+Tests (final build, `broad_check` on; `team` async off, `split` async off, `team` async on): full regression 10/10 each (`hair_sim_lod`'s "dollying away, the level never rises" failed in both two-slot `team` runs and passed on its solo rerun, the known flake), physics, bust mesh suite 35 checks, `s11d_scene.cs` 6, `s11e_cover.cs`, `hair_ties.cs` 3 x 10, demo tour 8; HairCore, Script and OpenRenderGraph persistent tests pass. Exactness of the measured rewrite (against `team`): integer metrics identical, physics identical.
+
+### S16b results
+
+The serial chain of the team kernel: a work model of each guide's parts, then what shortens it. Tools, raw results: `hair_tools/hairS16b`
+(`progress.txt`; `work.py`, `crit.py`, `halves.py`, `turns.py` over per-part records of a measurement build (each guide's thread wrote, per part,
+its solves, re-solves, stretch passes, bound trials, frames steps, line-search sweeps, the frames steps' turns and the passes' strains into
+`Hair.SimTrace`; removed); `subreg.py`, `toplines.py` over GPU Traces; `ab.py` in-launch A/B tables; `q1.sh`-`q4.sh`).
+
+- **Work model.** Per part every guide takes one solve, three serial stretch passes (two sweeps each), two frames steps (two sweeps each) and
+  four collision passes on the lanes; shakes take 7-16 parts a frame, gusts 4. A group runs its parts in step, so its time is the sum over its
+  parts of the slowest guide's chain, and the kernel the slowest group's; but that is within 0-10% of the single slowest guide's chain in
+  every case (groups of 32 would gain nothing). What the slowest guide adds is extra work, not more parts: per part it takes 1.5-2.2 solves
+  (mean 1.00-1.05: contact re-solves), 2-3.9 frames steps (mean 2-2.7) and 0.4-1.3 bound trials (mean 0.01-0.1). GPU Trace (`curly` /
+  `wcurly` gust, `combed` shake): frame start 19 / 22 / 6% (the grid gather most of it), solve 37-45% (`curly`: rows on the lanes 11%,
+  block elimination 10%, back sweep 4%, moves 9%), collision and stretch passes 12-16%, frames 6-9%, the part-end strain measure 5-6%, the
+  per-point phases ~14%. A solve costs about eight stretch passes or frames steps, so the slowest guide's re-solves are the largest term
+  left (6-9% of a gust each).
+- **Kept (exact): the grid gather over the lanes** ([The team kernel](#the-team-kernel-s12d)). Against the team kernel before (deterministic
+  cases): integer metrics identical, `curly` bitwise, speeds 1e-5, physics suite identical. In-launch A/B (`Hair::Simulate`, without / with):
+  `wcurly` gust 2.01 / 1.84 ms, bust `curly` shake 5.77 / 5.23, bust `combed` shake 3.14 / 2.81, bust `wstraight` one awake guide 0.45 / 0.41,
+  others within noise; rest +3-4 us (the eligibility reads and two barriers).
+- **Kept (exact, flat): the frames' root sweep reads each rest row's stiffness a step ahead as the raw value** (`HairRodStiffness`'s
+  0-means-1 where it is used); its load had been the kernel's most stalled line.
+- **Measured, kept off (result-changing; options since S16c, `rod_frames_settle`, `rod_stretch_skip`):** ending the frames' update after a step under 3e-3 rad (Newton's next step was at most 2e-4 rad,
+  under 2.5e-5 on `curly`/`combed`), and leaving out a stretch pass after the first while the guide's strain after its last pass was under
+  2e-5 (rounding level: passes 2 and 3 start at p50 2e-6-7e-6) and no collision moved it. Mean work fell 40-60% (stretch passes 3 -> 1.1, frames
+  steps 2 -> 1-1.7 a part), but the slowest guide's chain only 5-20% and `Hair::Simulate` 3-6% in gusts and touching spheres, within noise in
+  shakes: the slowest guides are the contact and large-turn guides neither rule applies to. The per-guide early-outs this model favours
+  are those on the slowest guide.
+- **Left in the chain:** re-solves (a released or admitted contact re-solves the whole guide; reusing the unchanged prefix of the factor
+  needs the moves applied only after the release decision and two more scratch rows), the solve's rows and contacts worked out again in its
+  back sweep (13 rows a point to keep them), the 8 mm part rule (shakes; the user's call).
+
+`Hair::Simulate` ms, solo, statistical profiler, S16a's shaders against S16b's in alternate launches (two each for the default set, one for the
+rest; split in S16b's launches). Shakes move 5-15% from launch to launch (frames with and without a step); the in-launch A/B above is the
+finer measure:
+
+| Case | S16a | S16b | split (S16b) |
+|---|---|---|---|
+| `curly` rest / shake / gust | 0.129-0.131 / 3.61-3.68 / 3.31 | 0.133 / 3.79-4.07 / 3.31-3.35 | 0.140 / 4.33 / 3.67 |
+| `combed` | 0.049 / 1.43-1.60 / 1.24-1.25 | 0.052-0.053 / 1.40-1.61 / 1.26-1.27 | 0.071 / 1.90 / 1.26 |
+| `wstraight` | 0.048 / 1.24-1.32 / 1.05-1.06 | 0.051-0.052 / 1.45-1.52 / 1.06-1.07 | 0.069 / 1.81 / 1.16 |
+| `wcurly` | 0.079-0.080 / 2.25-2.50 / 1.95 | 0.083 / 2.31-2.70 / 1.79-1.80 | 0.095 / 2.76 / 1.90 |
+| bust mesh shake / gust: `curly`, `combed`, `wstraight`, `wcurly` (one launch) | 5.57 / 4.10, 2.71 / 1.99, 2.52 / 2.05, 4.56 / 2.88 | 5.46 / 4.18, 2.61 / 1.74, 2.56 / 2.09, 4.16 / 2.66 | |
+| `curly` sphere resting on hair; `combed` scalp sphere; bust `wstraight` rest (one awake) | 1.04; 0.386; 0.436 | 0.77; 0.358; 0.413 | |
+| `curly` 6 touching spheres shake | 5.65 | 5.68 | |
+| `combed` helmet: tight contact rest; contact shake loose / tight; covered shake loose / tight | 0.436; 2.87 / 3.13; 1.77 / 2.01 | 0.406; 2.80 / 2.77; 1.87 / 1.90 | |
+| crowd near swaying | 0.705 | 0.699 | |
+
+Zorah (3 grooms, span ms, `async` off / on; `Hair::Simulate` async off in brackets): S16a's shaders / S16b's, team: rest 25.03 / 23.91 (0.72) against 24.34 / 23.99 (0.50), shake 30.80 / 30.71 (6.34)
+against 30.91 / 30.37 (6.33), gust 30.19 / 29.59 (6.35) against 29.92 / 29.22 (6.11); S16b split: rest 24.32 / 24.03 (0.59), shake 31.88 / 31.77
+(7.49), gust 31.29 / 30.27 (7.37). `team` stays the default.
+
+Validation (Tier E, exact changes): the final tree against S16a's (deterministic cases) has integer metrics identical, `curly` bitwise,
+speeds 1e-6 to 1e-5 (largest 1e-4), physics suite identical, team and split. The regression, bust mesh suite, scene, cover, ties and tour
+also ran (team and split, async off) and pass but for `hair_sim_lod`'s known "dollying away" flake under two slots.
+
+### S16c results
+
+Guides sorted into the team kernel's groups by expected cost ([The team kernel](#the-team-kernel-s12d), `team_order`), longest-first group
+order, and S16b's two early-outs as options. Tools, raw results: `hair_tools/hairS16c` (`progress.txt`; `pred.py` + `predsum.py` predictor
+study over per-guide work records of a measurement build, `sched.py` group start/end logs, `gt_occ.py` resident groups over time from a GPU
+Trace, `cost_zorah.py` with `COST_MODES`, `summodes.py`, `s9_crowd.py`, `exact2.sh` + `cmpdrift.py`).
+
+- **Predictor.** Frame N's work against N+1's, per guide (Spearman): gusts 0.88-1.0, shakes 0.33-0.76 (frames alternate part counts; every
+  guide shares the root's motion, max/mean work 1.2-1.4, so there is little to sort). Sorting by a key shrinks the sum over groups of each
+  group's slowest guide (the multi-wave cost) in gusts to 0.87 (`curly`), 0.74 (`combed`), 0.75 (`wcurly`) of rank order with the serial-chain
+  key (8 a solve, 1 a pass, frames step or bound trial, 2 a part, times points; oracle 0.83 / 0.69 / 0.75), against 0.94 / 0.73 / 0.77 with
+  sweeps x points; shakes 0.89-0.97.
+- **How groups are scheduled** (start and end logged): the first 72 to start are ids 0-71, then roughly id order; longest-first group order
+  gained nothing over the sort alone and was deleted.
+- **Occupancy over time** (GPU Trace, `Hair::Simulate` in 16-24 slices, gust, async off). One groom (64 groups, all resident): rank order 8.8
+  ms, 89% of the register file to 62% of the pass, then 78%, the last sixteenth 49%; sorted 9.6-9.9 ms, full to 60%, then 78, 61, 28 and 3% over
+  the last fifth: cheap groups do leave early, but the group of the 64 costliest guides runs longer (its parts stay many-guide: serial sweeps
+  and full task lists to the end, where in rank order a heavy guide finishes its parts alone and cooperatively). Three grooms (2.7 waves):
+  100% to ~80% of the pass in every mode; the pass 16.9-17.1 ms rank order, 15.9-17.0 sorted.
+- **Options** (`rod_frames_settle`, `rod_stretch_skip`, S16b's code): with the sort a further -0.3 ms in the three-groom gust and -7% in the
+  crowd; quality as S16b measured (the step after a settled one at most 2e-4 rad; skipped passes start at strain p50 2e-6-7e-6).
+
+Zorah frame span ms, `async` off / on (`Hair::Simulate` async off / on), in-launch modes (rank order, sorted, sorted with both options):
+
+| State | 3 grooms rank order | sorted | sorted + options | 1 groom (`curly`) rank order | sorted | sorted + options |
 |---|---|---|---|---|---|---|
-| static | 21.12 / 21.05 | 21.39 / 21.46 | 21.36 / 21.39 | 21.26 / 21.41 | 19.79 / 19.83 | 19.90 / 19.94 |
-| rest | 24.32 / 23.82 | 24.07 / 23.43 | 24.23 / 23.66 | 24.43 / 24.10 | 21.55 / 21.08 | 21.72 / 21.22 |
-| shake | 30.75 / 31.35 | 30.66 / 30.23 | 30.59 / 30.16 | 30.64 / 32.03 | 25.03 / 24.72 | 24.95 / 25.71 |
-| gust | 29.67 / 29.46 | 29.66 / 29.12 | 29.79 / 29.32 | 29.99 / 29.91 | 24.15 / 23.82 | 24.24 / 23.81 |
+| rest | 24.09 / 23.94 | 23.90 / 23.94 | 24.34 / 23.89 | 21.67 / 21.22 | 21.69 / 21.20 | 21.64 / 21.22 |
+| shake (+-0.5) | 31.01 / 30.43 (6.39) | 30.73 / 30.36 (6.12) | 30.67 / 30.35 (6.09) | 25.19 / 24.78 (3.28) | 25.29 / 24.83 (3.40) | 25.23 / 24.89 (3.46) |
+| gust | 29.85 / 29.61 (6.09 / 6.22) | 29.49 / 29.14 (5.72 / 5.89) | 29.15 / 28.87 (5.41 / 5.58) | 24.30 / 23.88 (3.19 / 3.33) | 24.58 / 24.01 (3.33 / 3.54) | 24.53 / 23.83 (3.18 / 3.38) |
 
-(The A/B's "split" static row predates the rigid-frame rule.) Async now gains in every simulated state, -0.3 to -0.6 ms, shakes included
-(S14a: +0.8 to +1.4): Evaluate in async with the S14a kernel stretched to 4.75 ms in shakes, the split kernel 3.42.
+Rest `Hair::Simulate` moves 0.25-0.9 ms from mode to mode in every launch (noise), and modes that cannot differ (no hair) differ by up to 0.3 ms
+span. Crowd near (26 instances, 2,006 guides, one wave), `Hair::Simulate`: 0.700 rank order, 0.681 sorted, 0.636 with the options. Solo single
+groom (in-launch, rank order / sorted): rest +18 us (the sort pass), gusts `curly` 3.34 / 3.55, `combed` 1.27 / 1.36, `wstraight` 1.08 / 1.13,
+`wcurly` 1.81 / 2.14 ms. The sort pays only when the groups outnumber what the GPU holds (three grooms -0.4 / -0.5 ms, crowd -3%) and costs a
+single hero groom 0.1-0.3 ms of frame even with async (S16d made it automatic).
 
-Tests (final build, `broad_check` on, async off and again on): full regression 10/10 (physics, stress), bust mesh suite 35 checks,
-`s11d_scene.cs` 6, `s11e_cover.cs`, `hair_ties.cs` 3 x 10, demo tour 8, no error lines; exactness (`exact2.sh`, deterministic gusts and physics)
-against S13c's: integer metrics identical, physics identical, `curly` identical, others within S14a's launch-to-launch drift (the
-simulation's kernels are unchanged).
+Validation. Tier E for the sort (integer metrics identical, speeds and deviations 1e-6..1e-5, physics identical; split with the order bitwise
+to team with it); Tier S for each option (physics 24/24, stress 41/41).
+
+### S16d results
+
+Smaller groups for the sorted costliest guides, then the sort made automatic and S16b's two early-outs on by default. Tools, raw results:
+`hair_tools/hairS16d` (`progress.txt`; `mkheavy.py` variant files, `q1.sh`-`q4.sh`, `regress.ps1` now splits `-Only a,b` given through `-File`).
+
+- **Heavy groups (measured, deleted).** The CPU laid each sorted instance's first slots (its costliest guides) out in groups of 8, 16 or 32
+  (64, 128, 256 or 512 slots) through `HairSimGroup.count`, no shader change. Exact (integer metrics identical, speeds 1e-6..1e-5, team and
+  split). Solo gusts, `Hair::Simulate` ms, rank order / sorted / best heavy layout (in-launch): `curly` 3.33 / 3.77 / 3.41 (32 x 128; 3.44
+  vs 3.46 rank order at 32 x 512 in a second launch), `combed` 1.27 / 1.40 / 1.18, `wstraight` 1.08 / 1.12 / 1.00, `wcurly` 1.80 / 2.12 /
+  1.88 (1.83 / 1.91-1.96 in the second launch): the single-groom loss falls from 4-18% to 0-6% but `wcurly` stays 4-6% slower in every layout.
+  GPU Trace (Zorah `curly` gust, 20 slices): rank order 9.2 ms, sorted 9.6, 16 x 128 9.6: the 70 groups fill the SMs (97%) early, the tail is
+  unchanged. Three grooms (192 groups): no gain over the plain sort (gust 29.26-29.33 against 29.40). Crowd near (52 groups): 0.78-0.79 ms
+  against 0.69 (the extra groups pass the 72 resident). Shakes within their 5-15% noise.
+- **Automatic sort.** `team_order` `auto` (default): sorted in a frame whose simulate dispatch has more groups than the GPU holds at once,
+  2 an SM times the SMs from D3D12's `TotalLaneCount` / 128 (72 here, logged), else rank order (S16c's measurements: sorted wins only
+  past that). `rod_frames_settle` and `rod_stretch_skip` default on and act only in sorted frames (per frame on the CPU; one dispatch),
+  so a single groom's or the crowd's results are those of S16c's defaults.
+
+Old defaults (rank order, no early-outs) against new, in-launch, `Hair::Simulate` ms (Zorah: frame span ms, `Hair::Simulate` in brackets):
+
+| Case | old | new |
+|---|---|---|
+| default table gust `curly`, `combed`, `wstraight`, `wcurly` | 3.37, 1.27, 1.08, 1.82 | 3.39, 1.27, 1.08, 1.82 (same path) |
+| bust mesh gust, same grooms | 4.13, 1.79, 1.93, 2.68 | 4.10, 1.77, 1.94, 2.68 |
+| `curly` resting sphere; `combed` scalp sphere; 6 touching spheres shake | 0.733; 0.413; 5.14 | 0.737; 0.354; 5.51 (shake noise) |
+| crowd near swaying / still (52 groups, unsorted) | 0.709 / 0.050 | 0.707 / 0.050 |
+| Zorah 1 groom gust, async off / on (64 groups) | 24.79 (3.20) / 24.36 | 24.81 (3.20) / 24.41 |
+| Zorah 3 grooms gust, async off / on (192 groups, sorted) | 30.49 (6.36) / 30.12 (6.90) | 30.09 (6.11) / 29.74 (6.30) |
+
+Rests and shakes move within noise; the crowd keeps rank order (S16c's -3% sorted is given up by the rule).
+
+Validation. Tier E for the heavy layouts and for `auto` on one groom (unsorted: integer metrics identical, `curly` bitwise). Tier S for the
+options as they now run (forced sorting, `team_order` 1): physics 24/24, stress 41/41, bust mesh suite 35 checks.
+Tier R on the final defaults (async off): regression 10/10, bust mesh suite, scene, cover, ties 3 x 10, tour 8; no error lines.
 
 ## Units and axes
 

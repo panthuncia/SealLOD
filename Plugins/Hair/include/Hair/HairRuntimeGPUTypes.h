@@ -433,6 +433,26 @@ struct HairMeshTriangleGPU {
 // colliders are HairCapacities::sceneColliders.
 #define HAIR_MAX_COLLIDERS_PER_INSTANCE 32u
 
+// Step S15a, the split kernels (hairSimulateSplitState.hlsli): a guide's thread state (HAIR_SPLIT_THREAD_WORDS uints and two float3) and
+// a simulation group's record of its group memory (uints: HAIR_SPLIT_GUIDE_FIELDS a guide, then the group's own words).
+#define HAIR_SPLIT_THREAD_WORDS 51u
+#define HAIR_SPLIT_GUIDE_FIELDS 56u
+// A group of g guides has HAIR_SPLIT_RECORD_WORDS(g) words (64 guides, the team kernel's groups: D3D12's 32 KB of group memory leaves no room for
+// more); the split kernels hold at most HairCapacities::splitGuides guides a frame. 
+#define HAIR_SPLIT_RECORD_WORDS(guides) (HAIR_SPLIT_GUIDE_FIELDS * (guides) + 32u + (guides))
+// The rounds of part kernels (at most HAIR_SPLIT_MAX_ROUNDS, and the Finish kernel's after them): a block of dispatch arguments each
+// (three D3D12_DISPATCH_ARGUMENTS: tail, cooperative solve, serial solve), in two buffers by the round's parity.
+#define HAIR_SPLIT_MAX_ROUNDS 64u
+#define HAIR_SPLIT_ARGS_BLOCK 12u
+#define HAIR_SPLIT_ARGS_WORDS ((HAIR_SPLIT_MAX_ROUNDS + 1u) * HAIR_SPLIT_ARGS_BLOCK)
+
+// Step S16c, the team kernel's guide order (hairSimulateOrder.hlsli; hair.sim team_order): Hair.SimOrder, two uints a guide row
+// (HairCapacities::guidePoints) from HairInstanceGPU::guidePointBase: the guide's cost in the frame before (by rank) and the rank of the guide a
+// group slot takes (by slot). A cost's bucket: quarter octaves from HAIR_ORDER_COST_FLOOR (bucket 1) up; 0 is a guide that took no frame.
+#define HAIR_ORDER_WORDS(guideRows) (2u * (guideRows))
+#define HAIR_ORDER_BUCKETS 64u
+#define HAIR_ORDER_COST_FLOOR 16u
+
 // One thread group of a simulation dispatch that covers several instances: its 64 threads work on guides
 // [firstRank, firstRank + count) of one instance. The CPU writes the frame's groups (HairFramePlan says which rows each
 // dispatch covers), so a dispatch's size follows the guides that have work and not the instances in the scene.
@@ -440,7 +460,7 @@ struct HairSimGroup {
     uint instanceIndex; // HairInstanceGPU
     uint firstRank;
     uint count; // at most 64
-    uint pad0;
+    uint guides; // step S16c: the simulate dispatch's rows: the guides its groups of the instance cover (the instance's last row's end)
 };
 
 // A guide takes as many substeps in a frame as keep its root's travel per substep, its fastest point's and every
@@ -622,6 +642,11 @@ struct HairGridStateGPU {
 // pass (positions only). Measured: no segment ends a frame inside, but the pushes the stretch passes do not see raise peaks (a 4 mm
 // capsule through hair: 7.3 m/s and 1.1% strain against 1.8 m/s and 0.21% without).
 #define HAIR_SIM_TEST_SEGMENT_CONTACT_POST 65536u
+// Steps S16b-S16d (hair.sim rod_frames_settle, rod_stretch_skip; on, the team and split kernels in a frame with sorted guides): end the frames' update after a step that
+// turned no frame more than HAIR_ROD_TWIST_SETTLE; leave out a stretch pass after the first while the guide's largest |strain| after its
+// last pass is at most HAIR_ROD_STRETCH_SKIP and no collision pass moved it since. Both change results (at the 1e-4 rad and 2e-5 level).
+#define HAIR_SIM_TEST_FRAMES_SETTLE 131072u
+#define HAIR_SIM_TEST_STRETCH_SKIP 262144u
 
 // HairSimFrameGPU::cosseratFlags.
 #define HAIR_COSSERAT_FLAG_SAG_FREE 1u // the sag-free rest state (prestressed directors, turned rest joints)

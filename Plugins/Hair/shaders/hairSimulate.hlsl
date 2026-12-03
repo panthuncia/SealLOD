@@ -86,6 +86,20 @@
 // Step S12d (hair.sim team_cooperative): the team kernel's parts with at most this many guides take the stretch passes, the frames' update
 // and the banded solve cooperatively (hairSimulateTeam.hlsli); parts with more take them on each guide's thread.
 // Its low 8 bits; bit 31 (hair.sim team_sort): the collision work's points are taken sorted by their expected cost (HairTeamSort).
+// Step S15a, the split kernels (hairSimulateSplit.hlsli; compiled with HAIR_SIM_SPLIT): Hair.SplitThreads (uint or float, a guide's
+// thread state field by field), Hair.SplitGroups (uint, the groups' records), the rows a thread-state field has (the last is the trash
+// row of the threads past a group's 64 guides) and Hair.SplitThreads3 (float3, the state's two vectors).
+#define HAIR_SPLIT_THREADS UintRootConstant37
+#define HAIR_SPLIT_GROUPS UintRootConstant38
+#define HAIR_SPLIT_ROWS UintRootConstant39
+#define HAIR_SPLIT_THREADS3 UintRootConstant40
+#define HAIR_SPLIT_TRASH (HAIR_SPLIT_ROWS - 1u)
+#define HAIR_SPLIT_PARTS UintRootConstant41 // RWStructuredBuffer<uint> Hair.SplitRounds: the most parts a guide took, groups the Finish kernel took
+#define HAIR_SPLIT_ARGS0 UintRootConstant42 // RWStructuredBuffer<uint> Hair.SplitArgs0 / 1: the even / odd rounds' dispatch arguments
+#define HAIR_SPLIT_ARGS1 UintRootConstant43
+#define HAIR_SPLIT_LISTS UintRootConstant44 // RWStructuredBuffer<uint> Hair.SplitLists: the rounds' groups by kind and parity
+#define HAIR_SPLIT_ROUND UintRootConstant45 // the dispatch's round
+#define HAIR_SPLIT_LIST_CAPACITY UintRootConstant46 // a list's entries (HairCapacities::splitGuides / 64)
 #define HAIR_TEAM_CONTROL UintRootConstant36
 #define HAIR_TEAM_COOPERATIVE (HAIR_TEAM_CONTROL & 255u)
 // Bits 8-15 (hair.sim team_costly): a part whose sorted points are at least this percentage costly (near a collider) is cooperative too;
@@ -1735,7 +1749,12 @@ void HairSimulateCosseratCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gro
 
 // Step S12d: the rod solver with the group's threads working on its guides' points together (hairSimulateTeam.hlsli; hair.sim
 // dispatch "team").
+#include "HairShaders/hairSimulateOrder.hlsli" // step S16c
 #include "HairShaders/hairSimulateTeam.hlsli"
+
+#ifdef HAIR_SIM_SPLIT
+#include "HairShaders/hairSimulateSplit.hlsli"
+#endif
 
 [shader("compute")]
 [numthreads(HAIR_TEAM_THREADS, 1, 1)]

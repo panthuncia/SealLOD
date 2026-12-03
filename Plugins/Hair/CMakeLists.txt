@@ -140,6 +140,10 @@ set(HAIR_SHADER_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSimulateBegin.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSimulateEnd.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSimulateTeam.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSimulateOrder.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSimulateSplit.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSimulateSplitKernels.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/hairSimulateSplitState.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairStructs.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairVolume.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/hairVolume.hlsli")

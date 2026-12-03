@@ -20,6 +20,7 @@
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 
+#include <array>
 #include <cstring>
 
 namespace br::hair {
@@ -53,6 +54,10 @@ void AppendPlanRevision(std::vector<uint64_t>& out, const HairFramePlan& plan)
     br::render::AppendRevision(out, plan.restInline);
     br::render::AppendRevision(out, plan.team);
     br::render::AppendRevision(out, plan.teamCooperative);
+    br::render::AppendRevision(out, plan.teamOrder); // step S16c
+    br::render::AppendRevision(out, plan.split); // step S15a
+    br::render::AppendRevision(out, plan.splitRounds);
+    br::render::AppendRevision(out, plan.splitRows);
     br::render::AppendRevision(out, plan.rod);
     br::render::AppendRevision(out, plan.cosserat);
     br::render::AppendRevisionRows(out, plan.levelGroupFirst.data(), plan.levelGroupFirst.size());
@@ -207,10 +212,16 @@ struct HairSimulateBindings {
     br::PipelineState pipelineRod; // the simulate pass's rod solver
     br::PipelineState pipelineCosserat; // and its cosserat solver
     br::PipelineState pipelineRodTeam; // step S12d: the rod solver's team kernel (hair.sim dispatch "team")
+    br::PipelineState pipelineSort; // step S16c: its guides' order (hair.sim team_order)
+    // Step S15a: the split kernels (hair.sim dispatch "split"): frame start, the part's four phases, the parts left, frame end.
+    struct SplitPipelines { br::PipelineState clear, beginStart, solve, solveSerial, tail, finish, end; };
+    SplitPipelines split;
+    org::DeclaredViewToken splitThreads, splitThreads3, splitGroups, splitRounds, splitArgs0, splitArgs1, splitLists;
+    br::CommandSignatureState splitSignature;
     org::DeclaredViewToken instances, clusters, strands, rootBindings, points, guideStrandIndices, guidePointRanges,
         guidePoints, colliders, colliderLists, simFrame, simMetrics, guideBindings, simGroups, simPrevious, simScratch, guideFrames, guideRodRest,
         simTrace, guideDebug, guideRestPoints, simGrid, gridState, guideConstraints, ties, meshColliders, meshFields, meshSkinned, meshTriangles,
-        gridAir, contactLoad, coverPins;
+        gridAir, contactLoad, coverPins, simOrder;
     // Stage 4 M0: the ProceduralWind plugin's frame state (Extensions/DynamicWindField.h), when it is in the graph.
     org::DeclaredViewToken windFrame;
     bool hasWind = false;
@@ -248,6 +259,23 @@ public:
             L"HairShaders/hairSimulate.hlsl", L"HairSimulateCosseratCS", "Hair.SimulateCosserat"));
         bindings.pipelineRodTeam = br::render::DeclarePipeline(br::render::ComputePipeline(
             L"HairShaders/hairSimulate.hlsl", L"HairSimulateRodTeamCS", "Hair.SimulateRodTeam"));
+        bindings.pipelineSort = br::render::DeclarePipeline(br::render::ComputePipeline(
+            L"HairShaders/hairSimulate.hlsl", L"HairSimulateSortCS", "Hair.SimulateSort"));
+        // Step S15a: the split kernels (hairSimulateSplitKernels.hlsli), compiled with HAIR_SIM_SPLIT.
+        {
+            const auto split = [](const wchar_t* entry, const char* name) {
+                return br::render::DeclarePipeline(br::render::ComputePipeline(L"HairShaders/hairSimulate.hlsl", entry, name, { { L"HAIR_SIM_SPLIT", L"1" } }));
+            };
+            auto& kernels = bindings.split;
+            kernels.clear = split(L"HairSimulateSplitClearCS", "Hair.SimulateSplitClear");
+            kernels.beginStart = split(L"HairSimulateSplitBeginStartCS", "Hair.SimulateSplitBeginStart");
+            kernels.solve = split(L"HairSimulateSplitSolveCS", "Hair.SimulateSplitSolve");
+            kernels.solveSerial = split(L"HairSimulateSplitSolveSerialCS", "Hair.SimulateSplitSolveSerial");
+            kernels.tail = split(L"HairSimulateSplitTailCS", "Hair.SimulateSplitTail");
+            kernels.finish = split(L"HairSimulateSplitFinishCS", "Hair.SimulateSplitFinish");
+            kernels.end = split(L"HairSimulateSplitEndCS", "Hair.SimulateSplitEnd");
+        }
+        bindings.splitSignature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
         // For the guides' root frames and the colliders: the entities' transforms and the bone palettes.
         builder.ShaderResource(Builtin::PerObjectBuffer, Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo);
@@ -284,6 +312,14 @@ public:
             bindings.meshTriangles = builder.ShaderResource(buffers->meshTriangles).View();
             bindings.contactLoad = builder.ShaderResource(buffers->contactLoad).View(); // step S10b
             bindings.coverPins = builder.UnorderedAccess(buffers->coverPins).View(); // step S11e
+            bindings.splitThreads = builder.UnorderedAccess(buffers->splitThreads).View(); // step S15a
+            bindings.splitGroups = builder.UnorderedAccess(buffers->splitGroups).View();
+            bindings.splitThreads3 = builder.UnorderedAccess(buffers->splitThreads3).View();
+            bindings.splitRounds = builder.UnorderedAccess(buffers->splitRounds).View();
+            bindings.splitArgs0 = builder.UnorderedAccess(buffers->splitArgs0).View();
+            bindings.splitArgs1 = builder.UnorderedAccess(buffers->splitArgs1).View();
+            bindings.splitLists = builder.UnorderedAccess(buffers->splitLists).View();
+            bindings.simOrder = builder.UnorderedAccess(buffers->simOrder).View(); // step S16c
             bindings.hasBuffers = true;
         }
         return bindings;
@@ -330,7 +366,59 @@ public:
         constants[34] = frame.plan.restInline ? 1u : 0u; // step S11c: hair.sim dispatch "inline"
         constants[35] = recording.Index(bindings.coverPins); // step S11e
         constants[36] = frame.plan.teamCooperative; // step S12d
-        if (frame.plan.simulateGroups != 0u) {
+        constants[47] = recording.Index(bindings.simOrder); // step S16c
+        if (frame.plan.simulateGroups != 0u && frame.plan.teamOrder) {
+            // Step S16c: each instance's guides sorted into its groups by last frame's work (the group of each instance's first row sorts).
+            br::render::DispatchCompute(recording, bindings.pipelineSort, constants, frame.plan.simulateGroups);
+            recording.UavBarrier();
+        }
+        if (frame.plan.simulateGroups != 0u && frame.plan.team && frame.plan.split) {
+            // Step S15a: the split kernels, each behind a barrier (the group's state in Hair.SplitThreads and Hair.SplitGroups between them).
+            constants[37] = recording.Index(bindings.splitThreads);
+            constants[38] = recording.Index(bindings.splitGroups);
+            constants[39] = frame.plan.splitRows; // a thread-state field's rows (the last the trash row)
+            constants[40] = recording.Index(bindings.splitThreads3);
+            constants[41] = recording.Index(bindings.splitRounds);
+            constants[42] = recording.Index(bindings.splitArgs0);
+            constants[43] = recording.Index(bindings.splitArgs1);
+            constants[44] = recording.Index(bindings.splitLists);
+            constants[46] = frame.plan.splitRows / 64u; // a list's entries (HairCapacities::splitGuides / 64)
+            const auto& kernels = bindings.split;
+            const std::array<org::ResourceBindingToken, 2> args = { bindings.splitArgs0.Resource(), bindings.splitArgs1.Resource() };
+            // (A round's arguments are written by the round before as unordered access, then read as indirect arguments.)
+            const auto turn = [&](std::uint32_t parity, bool toArguments) {
+                recording.BufferBarriers({ args[parity] },
+                    toArguments ? rhi::ResourceAccessType::UnorderedAccess : rhi::ResourceAccessType::IndirectArgument,
+                    toArguments ? rhi::ResourceAccessType::IndirectArgument : rhi::ResourceAccessType::UnorderedAccess,
+                    toArguments ? rhi::ResourceSyncState::ComputeShading : rhi::ResourceSyncState::ExecuteIndirect,
+                    toArguments ? rhi::ResourceSyncState::ExecuteIndirect : rhi::ResourceSyncState::ComputeShading);
+            };
+            // (Each round's kernels take the groups the round before listed: a kind's arguments are three uints of the round's block.)
+            const auto listed = [&](const br::PipelineState& pipeline, std::uint32_t round, std::uint32_t kind) {
+                constants[45] = round;
+                br::render::DispatchComputeIndirect(recording, pipeline, constants, bindings.splitSignature, args[round & 1u],
+                    (static_cast<std::uint64_t>(round) * HAIR_SPLIT_ARGS_BLOCK + kind * 3u) * sizeof(std::uint32_t));
+                recording.UavBarrier();
+            };
+            constants[45] = 0u;
+            br::render::DispatchCompute(recording, kernels.clear, constants, 1u);
+            recording.UavBarrier();
+            br::render::DispatchCompute(recording, kernels.beginStart, constants, frame.plan.simulateGroups);
+            recording.UavBarrier();
+            turn(0u, true);
+            const std::uint32_t rounds = frame.plan.splitRounds;
+            for (std::uint32_t round = 0u; round < rounds; ++round) {
+                listed(kernels.solve, round, 1u);
+                listed(kernels.solveSerial, round, 2u);
+                listed(kernels.tail, round, 0u);
+                turn((round + 1u) & 1u, true);
+                turn(round & 1u, false);
+            }
+            listed(kernels.finish, rounds, 0u);
+            turn(rounds & 1u, false);
+            constants[45] = 0u;
+            br::render::DispatchCompute(recording, kernels.end, constants, frame.plan.simulateGroups);
+        } else if (frame.plan.simulateGroups != 0u) {
             br::render::DispatchCompute(recording,
                 frame.plan.team ? bindings.pipelineRodTeam : frame.plan.rod ? bindings.pipelineRod : (frame.plan.cosserat ? bindings.pipelineCosserat : bindings.pipeline), constants,
                 frame.plan.simulateGroups);

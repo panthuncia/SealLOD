@@ -743,11 +743,16 @@ Json DescribeSim(const HairSimStatus& status)
         { "rod_guarded", settings.rodGuarded },
         { "rod_field_faces", settings.rodFieldFaces }, // step S10e
         { "rod_goal_outside", settings.rodGoalOutside }, { "rod_frame_velocity", settings.rodFrameVelocity }, // step S12a
+        { "rod_frames_settle", settings.rodFramesSettle }, { "rod_stretch_skip", settings.rodStretchSkip }, // steps S16b/S16c
         { "rod_segment_contact", settings.rodSegmentContact }, { "rod_segment_contact_post", settings.rodSegmentContactPost }, // step S12c
         { "broad_check", settings.broadCheck }, // step S11b
-        { "dispatch", settings.dispatch == HairSimDispatch::Ranks ? "ranks" : settings.dispatch == HairSimDispatch::Team ? "team" : "inline" }, // S11c, S12d
+        { "dispatch", settings.dispatch == HairSimDispatch::Ranks ? "ranks" : settings.dispatch == HairSimDispatch::Team ? "team" :
+            settings.dispatch == HairSimDispatch::Split ? "split" : "inline" }, // S11c, S12d, S15a
+        { "split_rounds", settings.splitRounds }, { "split_adaptive", settings.splitAdaptive }, // step S15a
         { "team_cooperative", settings.teamCooperative }, { "team_sort", settings.teamSort }, { "team_costly", settings.teamCostly }, // step S12d
         { "team_parallel", settings.teamParallel }, // step S13b
+        { "team_order", settings.teamOrder == HairTeamOrder::Auto ? "auto" : settings.teamOrder == HairTeamOrder::On ? "on" : "off" }, // S16c/S16d
+        { "team_resident_groups", settings.teamResidentGroups }, // step S16d
         { "async", settings.asyncQueue }, // step S14a
         { "guide_contacts", settings.guideContacts }, // step S10b
         { "contact_radius", settings.contactRadius },
@@ -800,6 +805,9 @@ Json DescribeSim(const HairSimStatus& status)
         { "broad_miss_frames", status.broadMissFrames },
         { "broad_closest_min", status.broadClosest },
         { "last_frame_steps", status.lastFrameSteps },
+        { "split_parts_seen", status.splitPartsSeen }, { "split_rounds_recorded", status.splitRounds }, // step S15a
+        { "split_finish_groups", status.splitFinishGroups },
+        { "team_ordered", status.teamOrdered }, { "simulate_groups", status.simulateGroups }, { "team_resident_groups_used", status.teamResidentGroups }, // S16d
         { "guide_points", status.guidePoints },
         { "metrics", std::move(metrics) },
     };
@@ -1485,17 +1493,27 @@ void RegisterHairCommands(br::diagnostics::ControlCommandRegistry& commands, std
         sim.rodSegmentContact = args.value("rod_segment_contact", sim.rodSegmentContact); // step S12c
         sim.rodSegmentContactPost = args.value("rod_segment_contact_post", sim.rodSegmentContactPost);
         sim.rodFrameVelocity = args.value("rod_frame_velocity", sim.rodFrameVelocity);
+        sim.rodFramesSettle = args.value("rod_frames_settle", sim.rodFramesSettle); // steps S16b/S16c
+        sim.rodStretchSkip = args.value("rod_stretch_skip", sim.rodStretchSkip);
         sim.broadCheck = args.value("broad_check", sim.broadCheck); // step S11b
         if (args.contains("dispatch")) { // step S11c
             const std::string dispatch = args.value("dispatch", std::string("team"));
-            sim.dispatch = dispatch == "ranks" ? HairSimDispatch::Ranks : dispatch == "team" ? HairSimDispatch::Team : HairSimDispatch::Inline;
+            sim.dispatch = dispatch == "ranks" ? HairSimDispatch::Ranks : dispatch == "team" ? HairSimDispatch::Team :
+                dispatch == "split" ? HairSimDispatch::Split : HairSimDispatch::Inline;
         }
+        sim.splitRounds = (std::min)(args.value("split_rounds", sim.splitRounds), 64u); // step S15a
+        sim.splitAdaptive = args.value("split_adaptive", sim.splitAdaptive);
         sim.guideContacts = args.value("guide_contacts", sim.guideContacts); // step S10b
         sim.asyncQueue = args.value("async", sim.asyncQueue); // step S14a
         sim.teamCooperative = (std::min)(args.value("team_cooperative", sim.teamCooperative), 64u); // step S12d
         sim.teamSort = args.value("team_sort", sim.teamSort);
         sim.teamCostly = (std::min)(args.value("team_costly", sim.teamCostly), 100u);
         sim.teamParallel = (std::min)(args.value("team_parallel", sim.teamParallel), 3u); // step S13b
+        if (const auto order = args.find("team_order"); order != args.end()) { // steps S16c/S16d: true/"on", false/"off", "auto"
+            sim.teamOrder = order->is_string() ? (order->get<std::string>() == "auto" ? HairTeamOrder::Auto : order->get<std::string>() == "on" ? HairTeamOrder::On : HairTeamOrder::Off)
+                : (order->is_boolean() ? order->get<bool>() : order->is_number() && order->get<double>() != 0.0) ? HairTeamOrder::On : HairTeamOrder::Off;
+        }
+        sim.teamResidentGroups = args.value("team_resident_groups", sim.teamResidentGroups); // step S16d
         sim.contactRadius = std::clamp(args.value("contact_radius", sim.contactRadius), 0.0f, 10.0f);
         sim.contactCell = std::clamp(args.value("contact_cell", sim.contactCell), 0.002f, 0.1f);
         sim.grid = args.value("grid", sim.grid);
