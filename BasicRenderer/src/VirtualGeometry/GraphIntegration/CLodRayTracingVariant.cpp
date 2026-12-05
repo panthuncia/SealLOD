@@ -6,29 +6,9 @@
 #include <string>
 #include <utility>
 
-#include "Runtime/Settings/SettingsManager.h"
 #include "VirtualGeometry/GraphIntegration/CLodCoreExports.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "Resources/Buffers/Buffer.h"
-#include "Resources/PixelBuffer.h"
-
-namespace {
-
-// The render size the graph is built for. Passes are gathered inside a frame build, whose input holds the size its settings
-// snapshot also holds as renderResolution (the renderer overrides the snapshot's copy with it), so this is the value the setting
-// read returned. Outside a build, or before the build set its size, the setting as before.
-DirectX::XMUINT2 BuildRenderResolution()
-{
-    if (const auto* build = br::render::CurrentFrameBuild()) {
-        const auto& resolution = build->inputs.renderResolution;
-        if (resolution.x != 0u || resolution.y != 0u) {
-            return resolution;
-        }
-    }
-    return SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-}
-
-} // namespace
 
 void AppendCLodRayTracingPasses(
     const CLodVariantTraits& traits, const CLodRayTracingPassInputs& inputs, std::vector<org::ExternalPassDesc>& outPasses)
@@ -73,26 +53,6 @@ void AppendCLodRayTracingPasses(
         visibilityDesc.At(org::ExternalInsertPoint::Before("MaterialHistogramPass"));
         outPasses.push_back(std::move(visibilityDesc));
     }
-
-    if (inputs.rayTracedShadows) {
-        const auto resolution = BuildRenderResolution();
-        org::TextureDescription workingDesc;
-        workingDesc.channels = 1;
-        workingDesc.format = rhi::Format::R8_UNorm;
-        workingDesc.hasSRV = workingDesc.hasUAV = true;
-        workingDesc.imageDimensions.emplace_back(resolution.x, resolution.y, 0, 0);
-        auto working = org::PixelBuffer::CreateSharedUnmaterialized(workingDesc);
-        working->SetName("CLod RT sun shadow working");
-
-        auto traceDesc = org::ExternalPassDesc::Compute(MakeVariantPassName(traits, "ShadowTracePass"), std::make_shared<RayTracedShadowPass>(
-            inputs.rayTracingSystem, inputs.slabResourceGroup, working, false));
-        traceDesc.At(org::ExternalInsertPoint::Before("DeferredShadingPass"));
-        outPasses.push_back(std::move(traceDesc));
-        auto filterDesc = org::ExternalPassDesc::Compute(MakeVariantPassName(traits, "ShadowFilterPass"), std::make_shared<RayTracedShadowPass>(
-            inputs.rayTracingSystem, inputs.slabResourceGroup, working, true));
-        filterDesc.At(org::ExternalInsertPoint::Before("DeferredShadingPass"));
-        outPasses.push_back(std::move(filterDesc));
-    }
 }
 
 CLodRayTracingVariant::CLodRayTracingVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options)
@@ -122,7 +82,6 @@ CLodRayTracingPassInputs CLodRayTracingVariant::MakePassInputs() const
     inputs.pathTraced = m_options.pathTraced;
     inputs.scheduleRayTracedVisibility = m_options.scheduleRayTracedVisibility;
     inputs.rayTracedVisibilityMode = m_options.rayTracedVisibilityMode;
-    inputs.rayTracedShadows = m_options.rayTracedShadows;
     return inputs;
 }
 

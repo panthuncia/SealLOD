@@ -48,28 +48,28 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
     auto* builder = &declaration;
     const bool shadowsEnabled = m_getShadowsEnabled ? m_getShadowsEnabled() : false;
     builder->ShaderResource(
-            CLodIn::Light::BufferGroup,
-            CLodIn::PerObjectBuffer,
-            CLodIn::NormalMatrixBuffer,
-            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-            CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer,
-            CLodIn::PerInstanceTransformBuffer,
-            CLodIn::PerMaterialDataBuffer,
-            CLodIn::PerMaterialOpenPBRDataBuffer,
-            CLodIn::Material::TextureStreamingMetadataBuffer,
-            CLodIn::Environment::PrefilteredCubemapsGroup,
-            CLodIn::Environment::InfoBuffer,
-            CLodIn::CameraBuffer,
-            CLodIn::Light::ActiveLightIndices,
-            CLodIn::Light::InfoBuffer,
-            CLodIn::Light::DirectionalLightCascadeBuffer,
-            CLodIn::Light::GridCells,
-            CLodIn::Light::GridIndices,
-            CLodIn::OpenPBR::FuzzLTC,
-            CLodIn::OpenPBR::IdealMetalEnergyComplement,
-            CLodIn::OpenPBR::IdealMetalAverageEnergyComplement,
-            CLodIn::OpenPBR::OpaqueDielectricAverageEnergyComplement,
+            CLodIn::TransparentShading::Light::BufferGroup,
+            CLodIn::Scene::ObjectTransforms,
+            CLodIn::Scene::NormalMatrices,
+            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords,
+            CLodIn::Scene::InstanceTransforms,
+            CLodIn::Material::MaterialData,
+            CLodIn::Material::OpenPBRData,
+            CLodIn::Material::TextureStreamingMetadata,
+            CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup,
+            CLodIn::TransparentShading::Environment::InfoBuffer,
+            CLodIn::View::Cameras,
+            CLodIn::TransparentShading::Light::ActiveLightIndices,
+            CLodIn::TransparentShading::Light::InfoBuffer,
+            CLodIn::TransparentShading::Light::DirectionalLightCascadeBuffer,
+            CLodIn::TransparentShading::Light::GridCells,
+            CLodIn::TransparentShading::Light::GridIndices,
+            CLodIn::TransparentShading::OpenPBR::FuzzLTC,
+            CLodIn::TransparentShading::OpenPBR::IdealMetalEnergyComplement,
+            CLodIn::TransparentShading::OpenPBR::IdealMetalAverageEnergyComplement,
+            CLodIn::TransparentShading::OpenPBR::OpaqueDielectricAverageEnergyComplement,
             CLod::Offsets,
             CLod::GroupChunks,
             CLod::Groups,
@@ -77,15 +77,14 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
             CLod::AssemblyTransforms,
             CLod::AssemblyBoneRemaps,
             CLod::AssemblyBoneRemapIndices,
-            CLodIn::SkeletonResources::InverseBindMatrices,
-            CLodIn::SkeletonResources::BoneTransforms,
-            CLodIn::SkeletonResources::SkinningInstanceInfo,
-            CLodIn::Noise::BlueNoise2D);
-    builder->ShaderResource(CLodIn::OpenPBR::OpaqueDielectricEnergyComplement,
+            CLodIn::Deformation::BoneTransforms,
+            CLodIn::Deformation::SkinningInstanceInfo,
+            CLodIn::TransparentShading::Noise::BlueNoise2D);
+    builder->ShaderResource(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement,
         org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
-    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
-    builder->UnorderedAccess(CLodIn::Color::HDRColorTarget);
-    builder->UnorderedAccess(CLodIn::DebugVisualization);
+    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+    builder->UnorderedAccess(CLodIn::Outputs::HDRColor);
+    builder->UnorderedAccess(CLodIn::Outputs::DebugVisualization);
 
     DeepVisibilityResolveBindings bindings;
     bindings.visibleClusters = builder->ShaderResource(m_visibleClustersBuffer);
@@ -122,7 +121,7 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
         bindings.headPointers = builder->ShaderResource(m_primaryHeadPointerTexture);
     }
 
-    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::View::FrameConstants);
     bindings.patchIndexBase = m_patchVisibilityIndexBase;
     bindings.width = m_renderWidth;
     bindings.height = m_renderHeight;
@@ -139,7 +138,7 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
 
 void DeepVisibilityResolvePass::Initialize()
 {
-    m_pHDRTarget = m_resourceRegistryView->RequestPtr<org::PixelBuffer>(CLodIn::Color::HDRColorTarget);
+    m_pHDRTarget = m_resourceRegistryView->RequestPtr<org::PixelBuffer>(CLodIn::Outputs::HDRColor);
 }
 
 void DeepVisibilityResolvePass::Update(const org::UpdateExecutionContext& executionContext)

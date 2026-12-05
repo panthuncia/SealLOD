@@ -49,11 +49,11 @@ VirtualShadowMapInvalidatePagesBindings VirtualShadowMapInvalidatePagesPass::Dec
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
             CLodVsm::CompactShadowCameras,
-            CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer,
-            CLodIn::PerInstanceTransformBuffer,
-            CLodIn::PerObjectBuffer);
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+            CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords,
+            CLodIn::Scene::InstanceTransforms,
+            CLodIn::Scene::ObjectTransforms);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowInvalidatePagesCSMain", "CLod.VirtualShadow.InvalidatePages.PSO")),
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",

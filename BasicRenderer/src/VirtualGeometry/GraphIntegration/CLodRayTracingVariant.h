@@ -27,12 +27,10 @@ struct CLodRayTracingPassInputs {
     // RayTracedVisibilityPass, in rayTracedVisibilityMode, into the opaque variant's cluster list.
     bool scheduleRayTracedVisibility = false;
     uint32_t rayTracedVisibilityMode = 0u;
-    // The sun shadow trace and filter passes.
-    bool rayTracedShadows = false;
 };
 
 // The CLod ray tracing extension (the future clod-rt module, "CLodRayTracing"): the ray tracing scene build (CLAS, BLAS and
-// TLAS, with opacity micromaps), ray traced primary visibility and the ray traced sun shadow. It runs in one of two ways:
+// TLAS, with opacity micromaps) and ray traced primary visibility. It runs in one of two ways:
 // - with its own view: a cull-only CLod pipeline selects the clusters for the BVH, and the scene build follows it;
 // - over the core extension's culling (unified culling): core's phase 1 writes the ray tracing cluster list, and this extension
 //   contributes the scene build to core's pass list right after phase 1 (CLodCoreExports::SetAfterPhase1Compaction), so the
@@ -46,7 +44,7 @@ public:
     static std::unique_ptr<CLodRayTracingVariant> OverCoreCulling(CLodExtensionOptions options);
     ~CLodRayTracingVariant() override;
 
-    // CLod as a module (CLodManifestRole::RayTracing): its optional CLodIn imports.
+    // CLod as a module (CLodManifestRole::RayTracing): its CLodIn imports.
     const org::ModuleManifest* GetManifest() const override
     {
         static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::RayTracing);
@@ -69,6 +67,6 @@ private:
 };
 
 // The ray tracing passes after the culling that selected their clusters: the scene build's stages, chained after that culling's
-// phase-1 pass, then ray traced primary visibility and the sun shadow passes when they are on.
+// phase-1 pass, then ray traced primary visibility when it is on.
 void AppendCLodRayTracingPasses(
     const CLodVariantTraits& traits, const CLodRayTracingPassInputs& inputs, std::vector<org::ExternalPassDesc>& outPasses);

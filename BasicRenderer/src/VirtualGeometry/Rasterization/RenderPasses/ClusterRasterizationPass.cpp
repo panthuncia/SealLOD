@@ -102,20 +102,19 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext()) (void)UpdateViews(*seed);
     builder.ShaderResource(
-            CLodIn::PerObjectBuffer,
-            CLodIn::NormalMatrixBuffer,
-            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-            CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer,
-            CLodIn::PerInstanceTransformBuffer,
-            CLodIn::PerMaterialDataBuffer,
-            CLodIn::PerMaterialOpenPBRDataBuffer,
-            CLodIn::Material::TextureStreamingMetadataBuffer,
-            CLodIn::SkeletonResources::InverseBindMatrices,
-            CLodIn::SkeletonResources::BoneTransforms,
-            CLodIn::SkeletonResources::SkinningInstanceInfo,
-            CLodIn::CameraBuffer,
-            CLodIn::CullingCameraBuffer,
+            CLodIn::Scene::ObjectTransforms,
+            CLodIn::Scene::NormalMatrices,
+            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords,
+            CLodIn::Scene::InstanceTransforms,
+            CLodIn::Material::MaterialData,
+            CLodIn::Material::OpenPBRData,
+            CLodIn::Material::TextureStreamingMetadata,
+            CLodIn::Deformation::BoneTransforms,
+            CLodIn::Deformation::SkinningInstanceInfo,
+            CLodIn::View::Cameras,
+            CLodIn::View::CullingCameras,
             CLod::Offsets,
             CLod::GroupChunks,
             CLod::Groups,
@@ -125,7 +124,7 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
             CLod::AssemblyTransforms,
             CLod::AssemblyBoneRemaps,
             CLod::AssemblyBoneRemapIndices);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
     builder.IsGeometryPass();
     ClusterRasterBindings bindings;
     {
@@ -188,21 +187,21 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
         builder.UnorderedAccess(m_AVBOITOccupancyTexture, m_AVBOITScalarExtinctionTexture, m_AVBOITChromaticExtinctionTexture);
     } else if (m_outputKind == CLodRasterOutputKind::AVBOITShading) {
         builder.ShaderResource(
-                CLodIn::Light::BufferGroup,
-                CLodIn::Environment::PrefilteredCubemapsGroup,
-                CLodIn::Environment::InfoBuffer,
-                CLodIn::Light::ActiveLightIndices,
-                CLodIn::Light::InfoBuffer,
-                CLodIn::Light::DirectionalLightCascadeBuffer,
-                CLodIn::Light::GridCells,
-                CLodIn::Light::GridIndices,
-                CLodIn::OpenPBR::FuzzLTC,
-                CLodIn::OpenPBR::IdealMetalEnergyComplement,
-                CLodIn::OpenPBR::IdealMetalAverageEnergyComplement,
-                CLodIn::OpenPBR::OpaqueDielectricAverageEnergyComplement,
-                CLodIn::Noise::BlueNoise2D,
+                CLodIn::TransparentShading::Light::BufferGroup,
+                CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup,
+                CLodIn::TransparentShading::Environment::InfoBuffer,
+                CLodIn::TransparentShading::Light::ActiveLightIndices,
+                CLodIn::TransparentShading::Light::InfoBuffer,
+                CLodIn::TransparentShading::Light::DirectionalLightCascadeBuffer,
+                CLodIn::TransparentShading::Light::GridCells,
+                CLodIn::TransparentShading::Light::GridIndices,
+                CLodIn::TransparentShading::OpenPBR::FuzzLTC,
+                CLodIn::TransparentShading::OpenPBR::IdealMetalEnergyComplement,
+                CLodIn::TransparentShading::OpenPBR::IdealMetalAverageEnergyComplement,
+                CLodIn::TransparentShading::OpenPBR::OpaqueDielectricAverageEnergyComplement,
+                CLodIn::TransparentShading::Noise::BlueNoise2D,
             m_AVBOITIntegratedTransmittanceTexture, m_AVBOITZeroTransmittanceSliceTexture);
-        builder.ShaderResource(CLodIn::OpenPBR::OpaqueDielectricEnergyComplement,
+        builder.ShaderResource(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement,
             {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
         const auto target = [&](const auto& resource) { return builder.RenderTarget(resource).View(); };
         bindings.colors = {target(m_AVBOITAccumulationTexture), target(m_AVBOITNormalizationTexture), target(m_AVBOITShadingExtinctionTexture)};
@@ -227,7 +226,7 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
         builder.UnorderedAccess(CLodVsm::Stats);
     }
     if (m_slabResourceGroup) builder.ShaderResource(static_cast<const org::IResourceResolver&>(ResourceGroupResolver(m_slabResourceGroup)));
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     bindings.avboitShading = m_outputKind == CLodRasterOutputKind::AVBOITShading;
     bindings.singleViewVisibility = m_outputKind == CLodRasterOutputKind::VisibilityBuffer && m_viewInputs.size() == 1u;
     m_declaredSingleViewVisibility = bindings.singleViewVisibility;

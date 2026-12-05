@@ -94,14 +94,14 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
         builder.ShaderResource(m_visibleClustersCounterBuffer),
         builder.ShaderResource(m_compactedBaseCounterBuffer)};
     builder.ShaderResource(
-            CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer,
-            CLodIn::PerInstanceTransformBuffer,
-            CLodIn::SkeletonResources::SkinningInstanceInfo,
-            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-            CLodIn::PerMaterialDataBuffer,
-            CLodIn::Material::TextureStreamingMetadataBuffer);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
+            CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords,
+            CLodIn::Scene::InstanceTransforms,
+            CLodIn::Deformation::SkinningInstanceInfo,
+            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Material::MaterialData,
+            CLodIn::Material::TextureStreamingMetadata);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
     bindings.indirectCommand = builder.IndirectArguments(m_indirectCommand);
     bindings.histogram = builder.ShaderResource(m_histogramBuffer);
     bindings.offsets = builder.ShaderResource(m_offsetsBuffer);
@@ -120,7 +120,7 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
         bindings.telemetry = builder.UnorderedAccess(m_telemetryBuffer);
     }
 
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     bindings.maxVisibleClusters = static_cast<uint32_t>(m_maxVisibleClusters);
     bindings.appendToExisting = m_appendToExisting;
     bindings.readReverse = m_readReverse;

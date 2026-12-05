@@ -22,7 +22,7 @@ VirtualShadowMapDirtyHierarchyPass::VirtualShadowMapDirtyHierarchyPass(
 VirtualShadowMapDirtyHierarchyBindings VirtualShadowMapDirtyHierarchyPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     std::vector<org::UavView> mipViews;
     for (uint32_t mip = 0; mip < m_dirtyHierarchyTexture->GetMipLevels(); ++mip)
         mipViews.push_back({static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull), mip});

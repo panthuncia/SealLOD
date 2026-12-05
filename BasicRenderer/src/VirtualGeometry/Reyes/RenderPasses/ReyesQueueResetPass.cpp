@@ -86,7 +86,7 @@ ReyesQueueResetBindings ReyesQueueResetPass::Declare(org::PassBuilder& declarati
     bindings.ownershipBitsetWordCount = m_ownershipBitsetWordCount;
     bindings.clearDiceQueueCounter = m_clearDiceQueueCounter;
 
-    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::View::FrameConstants);
     m_pipelines.Clear();
     m_pipelines.Add(bindings.clearCountersPipeline);
     m_pipelines.Add(bindings.clearOwnershipBitsetPipeline);

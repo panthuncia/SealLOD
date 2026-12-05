@@ -24,7 +24,7 @@ public:
     CLodAlphaVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options);
     ~CLodAlphaVariant() override;
 
-    // CLod as a module (CLodManifestRole::Alpha): its optional CLodIn imports.
+    // CLod as a module (CLodManifestRole::Alpha): its CLodIn imports.
     const org::ModuleManifest* GetManifest() const override
     {
         static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::Alpha);

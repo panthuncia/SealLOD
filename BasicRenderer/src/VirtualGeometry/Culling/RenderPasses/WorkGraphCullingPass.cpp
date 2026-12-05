@@ -201,7 +201,6 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
         CLod::StreamingTouchedGroups,
         CLod::StreamingTouchedGroupsBits);
     builder.ShaderResource(
-        CLodIn::IndirectCommandBuffers::Master,
         CLod::Offsets,
         CLod::GroupChunks,
         CLod::Groups,
@@ -217,21 +216,20 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
         CLod::MeshMetadata,
         CLod::LevelInfos,
         CLod::GroupPageMap,
-        CLodIn::CullingCameraBuffer,
-        CLodIn::PerMeshInstanceBuffer,
-        CLodIn::InstanceDrawRecordBuffer,
-        CLodIn::SkinnedAssemblyPlacements,
-        CLodIn::PerInstanceTransformBuffer,
-        CLodIn::PerObjectBuffer,
-        CLodIn::CameraBuffer,
-        CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-        CLodIn::SkeletonResources::InverseBindMatrices,
-        CLodIn::SkeletonResources::InverseSkinMatrices,
-        CLodIn::SkeletonResources::BoneTransforms,
-        CLodIn::SkeletonResources::SkinningInstanceInfo,
-        CLodIn::PerMaterialDataBuffer,
-        CLodIn::Material::TextureStreamingMetadataBuffer);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
+        CLodIn::View::CullingCameras,
+        CLodIn::Scene::MeshTemplates,
+        CLodIn::Scene::DrawRecords,
+        CLodIn::Scene::SkinnedAssemblyPlacements,
+        CLodIn::Scene::InstanceTransforms,
+        CLodIn::Scene::ObjectTransforms,
+        CLodIn::View::Cameras,
+        CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+        CLodIn::Deformation::InverseSkinMatrices,
+        CLodIn::Deformation::BoneTransforms,
+        CLodIn::Deformation::SkinningInstanceInfo,
+        CLodIn::Material::MaterialData,
+        CLodIn::Material::TextureStreamingMetadata);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
     br::render::DeclareCullingWorkloadInputs(builder, m_config);
 
     if (m_voxelQueueTable.Enabled()) {
@@ -255,32 +253,32 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
     }
     if (m_resources.reyes.enabled) {
         builder.ShaderResource(
-            CLodIn::PerMaterialOpenPBRDataBuffer,
-            CLodIn::Terrain::Sets,
-            CLodIn::Terrain::Layers,
-            CLodIn::Terrain::StochasticLayers,
-            CLodIn::Terrain::LayerRefs,
-            CLodIn::Terrain::Regions,
-            CLodIn::Terrain::WeightBlocks,
-            CLodIn::Terrain::RvtInfo,
-            CLodIn::Terrain::RvtClipInfos,
-            CLodIn::Terrain::RvtPageTable,
-            CLodIn::Terrain::RvtPageKeys,
-            CLodIn::Terrain::RvtPhysicalPageOwner,
-            CLodIn::Terrain::RvtPhysicalPageAtlas,
-            CLodIn::Terrain::RvtHeightResidentCache,
-            CLodIn::Terrain::RvtHeightAtlas,
-            CLodIn::Terrain::RvtAlbedoAtlas,
-            CLodIn::Terrain::RvtNormalAtlas,
-            CLodIn::Terrain::RvtMaterialAtlas);
+            CLodIn::Material::OpenPBRData,
+            CLodIn::Material::Terrain::Sets,
+            CLodIn::Material::Terrain::Layers,
+            CLodIn::Material::Terrain::StochasticLayers,
+            CLodIn::Material::Terrain::LayerRefs,
+            CLodIn::Material::Terrain::Regions,
+            CLodIn::Material::Terrain::WeightBlocks,
+            CLodIn::Material::Terrain::RvtInfo,
+            CLodIn::Material::Terrain::RvtClipInfos,
+            CLodIn::Material::Terrain::RvtPageTable,
+            CLodIn::Material::Terrain::RvtPageKeys,
+            CLodIn::Material::Terrain::RvtPhysicalPageOwner,
+            CLodIn::Material::Terrain::RvtPhysicalPageAtlas,
+            CLodIn::Material::Terrain::RvtHeightResidentCache,
+            CLodIn::Material::Terrain::RvtHeightAtlas,
+            CLodIn::Material::Terrain::RvtAlbedoAtlas,
+            CLodIn::Material::Terrain::RvtNormalAtlas,
+            CLodIn::Material::Terrain::RvtMaterialAtlas);
         builder.UnorderedAccess(
-            CLodIn::Terrain::RvtRequestMasks,
-            CLodIn::Terrain::RvtRequestList,
-            CLodIn::Terrain::RvtCounters,
-            CLodIn::Terrain::RvtStats);
+            CLodIn::Material::Terrain::RvtRequestMasks,
+            CLodIn::Material::Terrain::RvtRequestList,
+            CLodIn::Material::Terrain::RvtCounters,
+            CLodIn::Material::Terrain::RvtStats);
     }
 
-    builder.UnorderedAccess(CLodIn::DebugVisualization);
+    builder.UnorderedAccess(CLodIn::Outputs::DebugVisualization);
     // Page pool slabs are a group, so new slabs invalidate the declaration.
     if (m_resources.pagePoolSlabs) {
         builder.ShaderResource(ResourceGroupResolver(m_resources.pagePoolSlabs));
@@ -392,7 +390,7 @@ WorkGraphCullingBindings WorkGraphCullingPass::Declare(org::PassBuilder& builder
     };
     builder.InternalTransition(outputs.visibleClustersCounter, computeReadState)
         .InternalTransition(replay.state, computeReadState);
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     return bindings;
 }
 

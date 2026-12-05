@@ -1,6 +1,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 
-#include <iterator>
+#include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -10,87 +11,174 @@
 namespace clod {
 
 	namespace {
-		// The logical name of a CLodIn constant is its qualified name. Naming the constant makes a misspelt row fail to compile.
-		constexpr std::string_view LogicalName(std::string_view /*constant*/, std::string_view logical) { return logical; }
-#define CLOD_IMPORT(name) LogicalName(name, #name)
-
-		// Every host resource CLod imports (the CLodIn namespace), in header order.
-		constexpr std::string_view kCLodImports[] = {
-			CLOD_IMPORT(CLodIn::CameraBuffer),
-			CLOD_IMPORT(CLodIn::CullingCameraBuffer),
-			CLOD_IMPORT(CLodIn::DebugVisualization),
-			CLOD_IMPORT(CLodIn::InstanceDrawRecordBuffer),
-			CLOD_IMPORT(CLodIn::NormalMatrixBuffer),
-			CLOD_IMPORT(CLodIn::PerFrameBuffer),
-			CLOD_IMPORT(CLodIn::PerInstanceTransformBuffer),
-			CLOD_IMPORT(CLodIn::PerMaterialDataBuffer),
-			CLOD_IMPORT(CLodIn::PerMaterialEvalDataBuffer),
-			CLOD_IMPORT(CLodIn::PerMaterialOpenPBRDataBuffer),
-			CLOD_IMPORT(CLodIn::PerMeshBuffer),
-			CLOD_IMPORT(CLodIn::PerMeshInstanceBuffer),
-			CLOD_IMPORT(CLodIn::PerObjectBuffer),
-			CLOD_IMPORT(CLodIn::SkinnedAssemblyPlacements),
-			CLOD_IMPORT(CLodIn::Color::HDRColorTarget),
-			CLOD_IMPORT(CLodIn::DynamicWind::VisibleSkeletonMembership),
-			CLOD_IMPORT(CLodIn::Environment::InfoBuffer),
-			CLOD_IMPORT(CLodIn::Environment::PrefilteredCubemapsGroup),
-			CLOD_IMPORT(CLodIn::IndirectCommandBuffers::Master),
-			CLOD_IMPORT(CLodIn::Light::ActiveLightIndices),
-			CLOD_IMPORT(CLodIn::Light::BufferGroup),
-			CLOD_IMPORT(CLodIn::Light::DirectionalLightCascadeBuffer),
-			CLOD_IMPORT(CLodIn::Light::GridCells),
-			CLOD_IMPORT(CLodIn::Light::GridIndices),
-			CLOD_IMPORT(CLodIn::Light::InfoBuffer),
-			CLOD_IMPORT(CLodIn::Material::TextureStreamingFeedbackBuffer),
-			CLOD_IMPORT(CLodIn::Material::TextureStreamingMetadataBuffer),
-			CLOD_IMPORT(CLodIn::Noise::BlueNoise2D),
-			CLOD_IMPORT(CLodIn::OpenPBR::FuzzLTC),
-			CLOD_IMPORT(CLodIn::OpenPBR::IdealMetalAverageEnergyComplement),
-			CLOD_IMPORT(CLodIn::OpenPBR::IdealMetalEnergyComplement),
-			CLOD_IMPORT(CLodIn::OpenPBR::OpaqueDielectricAverageEnergyComplement),
-			CLOD_IMPORT(CLodIn::OpenPBR::OpaqueDielectricEnergyComplement),
-			CLOD_IMPORT(CLodIn::PrimaryCamera::DepthTexture),
-			CLOD_IMPORT(CLodIn::PrimaryCamera::LinearDepthMap),
-			CLOD_IMPORT(CLodIn::PrimaryCamera::ProjectedDepthTexture),
-			CLOD_IMPORT(CLodIn::PrimaryCamera::VisibilityTexture),
-			CLOD_IMPORT(CLodIn::RayTracing::SunShadow),
-			CLOD_IMPORT(CLodIn::SkeletonResources::BoneTransforms),
-			CLOD_IMPORT(CLodIn::SkeletonResources::InverseBindMatrices),
-			CLOD_IMPORT(CLodIn::SkeletonResources::InverseSkinMatrices),
-			CLOD_IMPORT(CLodIn::SkeletonResources::SkinningInstanceInfo),
-			CLOD_IMPORT(CLodIn::Surface::BaseColorOpacity),
-			CLOD_IMPORT(CLodIn::Surface::DeviceDepth),
-			CLOD_IMPORT(CLodIn::Surface::Emissive),
-			CLOD_IMPORT(CLodIn::Surface::Identity),
-			CLOD_IMPORT(CLodIn::Surface::Motion),
-			CLOD_IMPORT(CLodIn::Surface::NormalRoughness),
-			CLOD_IMPORT(CLodIn::Surface::Payload0),
-			CLOD_IMPORT(CLodIn::Surface::Payload1),
-			CLOD_IMPORT(CLodIn::Surface::SpecularAo),
-			CLOD_IMPORT(CLodIn::Terrain::LayerRefs),
-			CLOD_IMPORT(CLodIn::Terrain::Layers),
-			CLOD_IMPORT(CLodIn::Terrain::Regions),
-			CLOD_IMPORT(CLodIn::Terrain::RvtAlbedoAtlas),
-			CLOD_IMPORT(CLodIn::Terrain::RvtClipInfos),
-			CLOD_IMPORT(CLodIn::Terrain::RvtCounters),
-			CLOD_IMPORT(CLodIn::Terrain::RvtHeightAtlas),
-			CLOD_IMPORT(CLodIn::Terrain::RvtHeightResidentCache),
-			CLOD_IMPORT(CLodIn::Terrain::RvtInfo),
-			CLOD_IMPORT(CLodIn::Terrain::RvtMaterialAtlas),
-			CLOD_IMPORT(CLodIn::Terrain::RvtNormalAtlas),
-			CLOD_IMPORT(CLodIn::Terrain::RvtPageKeys),
-			CLOD_IMPORT(CLodIn::Terrain::RvtPageTable),
-			CLOD_IMPORT(CLodIn::Terrain::RvtPhysicalPageAtlas),
-			CLOD_IMPORT(CLodIn::Terrain::RvtPhysicalPageOwner),
-			CLOD_IMPORT(CLodIn::Terrain::RvtRequestList),
-			CLOD_IMPORT(CLodIn::Terrain::RvtRequestMasks),
-			CLOD_IMPORT(CLodIn::Terrain::RvtStats),
-			CLOD_IMPORT(CLodIn::Terrain::Sets),
-			CLOD_IMPORT(CLodIn::Terrain::StochasticLayers),
-			CLOD_IMPORT(CLodIn::Terrain::WeightBlocks),
+		struct CLodImport {
+			std::string_view logical;
+			bool required;
 		};
 
-#undef CLOD_IMPORT
+		// The logical name of a CLodIn constant is its qualified name. Naming the constant makes a misspelt row fail to compile.
+		constexpr std::string_view LogicalName(std::string_view /*constant*/, std::string_view logical) { return logical; }
+#define CLOD_REQUIRED(name) CLodImport{ LogicalName(name, #name), true }
+#define CLOD_OPTIONAL(name) CLodImport{ LogicalName(name, #name), false }
+
+		// Each role lists the CLodIn constants the passes it builds declare. A role whose passes depend on options lists the union
+		// over them. Required: a Scene or View import the role's passes use whenever it builds any (its culling, or for the
+		// geometry roles also its fixed-function raster), which the host must register; everything else is optional.
+		//
+		// The pass sets, from CLodRasterPipeline::GatherStructuralPasses and the variants' ICLodPipelineVariant hooks:
+		// - Core (CLodExtension, two-pass visibility): culling (compute or work graph), Reyes, raster bucket compaction, the
+		//   hardware, software and voxel cluster raster, Reyes patch raster (CLodVisibilityVariant), the per-view linear depth
+		//   copy, and with unified culling the ray tracing scene build and ray traced visibility (CLodRayTracingVariant hands
+		//   them to core's pass list, so they run under core's manifest).
+		// - Alpha (CLodAlphaVariant, single-pass deep visibility): culling, Reyes, raster bucket compaction, the hardware cluster
+		//   raster in its occupancy, AVBOIT and shading modes, Reyes deep visibility raster, and the deep visibility resolve.
+		// - Shadow (CLodShadowVariant, two-pass into the virtual shadow map): culling, Reyes (Reyes raster mode), raster bucket
+		//   compaction, the hardware, software and voxel cluster raster, Reyes shadow raster, and the page management passes.
+		// - RayTracing (CLodRayTracingVariant with its own view, cull-only): culling and the ray tracing passes. Over core's
+		//   culling it builds no passes, so its manifest is never checked.
+
+		constexpr CLodImport kCoreImports[] = {
+			CLOD_REQUIRED(CLodIn::Scene::DrawRecords),
+			CLOD_REQUIRED(CLodIn::Scene::MeshTemplates),
+			CLOD_REQUIRED(CLodIn::Scene::MeshRecords),
+			CLOD_REQUIRED(CLodIn::Scene::InstanceTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::ObjectTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::NormalMatrices),
+			CLOD_REQUIRED(CLodIn::Scene::SkinnedAssemblyPlacements),
+			CLOD_REQUIRED(CLodIn::View::Cameras),
+			CLOD_REQUIRED(CLodIn::View::CullingCameras),
+			CLOD_REQUIRED(CLodIn::View::FrameConstants),
+			CLOD_OPTIONAL(CLodIn::View::PrimaryVisibility), // ray traced primary visibility, with unified culling
+			CLOD_OPTIONAL(CLodIn::Deformation::BoneTransforms),
+			CLOD_OPTIONAL(CLodIn::Deformation::InverseSkinMatrices),
+			CLOD_OPTIONAL(CLodIn::Deformation::SkinningInstanceInfo),
+			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
+			CLOD_OPTIONAL(CLodIn::Outputs::ProjectedDepth),
+			CLOD_OPTIONAL(CLodIn::Outputs::DeviceDepth),
+			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
+			// Interface-owned (material).
+			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
+			CLOD_OPTIONAL(CLodIn::Material::EvalData),
+			CLOD_OPTIONAL(CLodIn::Material::OpenPBRData),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
+		};
+
+		constexpr CLodImport kAlphaImports[] = {
+			CLOD_REQUIRED(CLodIn::Scene::DrawRecords),
+			CLOD_REQUIRED(CLodIn::Scene::MeshTemplates),
+			CLOD_REQUIRED(CLodIn::Scene::MeshRecords),
+			CLOD_REQUIRED(CLodIn::Scene::InstanceTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::ObjectTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::NormalMatrices),
+			CLOD_REQUIRED(CLodIn::Scene::SkinnedAssemblyPlacements),
+			CLOD_REQUIRED(CLodIn::View::Cameras),
+			CLOD_REQUIRED(CLodIn::View::CullingCameras),
+			CLOD_REQUIRED(CLodIn::View::FrameConstants),
+			CLOD_OPTIONAL(CLodIn::Deformation::BoneTransforms),
+			CLOD_OPTIONAL(CLodIn::Deformation::InverseSkinMatrices),
+			CLOD_OPTIONAL(CLodIn::Deformation::SkinningInstanceInfo),
+			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
+			CLOD_OPTIONAL(CLodIn::Outputs::HDRColor),
+			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
+			// Interface-owned (material).
+			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
+			CLOD_OPTIONAL(CLodIn::Material::EvalData),
+			CLOD_OPTIONAL(CLodIn::Material::OpenPBRData),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
+			// Interface-owned (transparent shading): the AVBOIT shading raster and the deep visibility resolve.
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::ActiveLightIndices),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::BufferGroup),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::DirectionalLightCascadeBuffer),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::GridCells),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::GridIndices),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::InfoBuffer),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Environment::InfoBuffer),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::FuzzLTC),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::IdealMetalAverageEnergyComplement),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::IdealMetalEnergyComplement),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricAverageEnergyComplement),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement),
+			CLOD_OPTIONAL(CLodIn::TransparentShading::Noise::BlueNoise2D),
+		};
+
+		constexpr CLodImport kShadowImports[] = {
+			CLOD_REQUIRED(CLodIn::Scene::DrawRecords),
+			CLOD_REQUIRED(CLodIn::Scene::MeshTemplates),
+			CLOD_REQUIRED(CLodIn::Scene::MeshRecords),
+			CLOD_REQUIRED(CLodIn::Scene::InstanceTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::ObjectTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::NormalMatrices),
+			CLOD_REQUIRED(CLodIn::Scene::SkinnedAssemblyPlacements),
+			CLOD_REQUIRED(CLodIn::View::Cameras),
+			CLOD_REQUIRED(CLodIn::View::CullingCameras),
+			CLOD_REQUIRED(CLodIn::View::FrameConstants),
+			CLOD_REQUIRED(CLodIn::View::PrimaryLinearDepth), // page marking (VirtualShadowMapBuildMarkTilesPass)
+			CLOD_OPTIONAL(CLodIn::Deformation::BoneTransforms),
+			CLOD_OPTIONAL(CLodIn::Deformation::InverseSkinMatrices),
+			CLOD_OPTIONAL(CLodIn::Deformation::SkinningInstanceInfo),
+			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
+			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
+			// Interface-owned (material).
+			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
+			CLOD_OPTIONAL(CLodIn::Material::OpenPBRData),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
+		};
+
+		constexpr CLodImport kRayTracingImports[] = {
+			CLOD_REQUIRED(CLodIn::Scene::DrawRecords),
+			CLOD_REQUIRED(CLodIn::Scene::MeshTemplates),
+			CLOD_REQUIRED(CLodIn::Scene::MeshRecords),
+			CLOD_REQUIRED(CLodIn::Scene::InstanceTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::ObjectTransforms),
+			CLOD_REQUIRED(CLodIn::Scene::SkinnedAssemblyPlacements),
+			CLOD_REQUIRED(CLodIn::View::Cameras),
+			CLOD_REQUIRED(CLodIn::View::CullingCameras),
+			CLOD_REQUIRED(CLodIn::View::FrameConstants),
+			CLOD_OPTIONAL(CLodIn::View::PrimaryVisibility), // ray traced primary visibility, when it is on
+			CLOD_OPTIONAL(CLodIn::Deformation::BoneTransforms),
+			CLOD_OPTIONAL(CLodIn::Deformation::InverseSkinMatrices),
+			CLOD_OPTIONAL(CLodIn::Deformation::SkinningInstanceInfo),
+			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
+			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
+			// Interface-owned (material).
+			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
+			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
+		};
+
+		// Interface-owned (material): the terrain material and its virtual texture, which Reyes displacement samples. Core
+		// (Reyes patch raster, work graph Reyes culling), Alpha (Reyes deep visibility raster) and Shadow (Reyes shadow raster)
+		// use them; the ray tracing view's culling does not run Reyes.
+		constexpr CLodImport kTerrainImports[] = {
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::LayerRefs),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::Layers),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::Regions),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtAlbedoAtlas),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtClipInfos),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtCounters),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtHeightAtlas),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtHeightResidentCache),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtInfo),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtMaterialAtlas),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtNormalAtlas),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPageKeys),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPageTable),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPhysicalPageAtlas),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPhysicalPageOwner),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtRequestList),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtRequestMasks),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtStats),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::Sets),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::StochasticLayers),
+			CLOD_OPTIONAL(CLodIn::Material::Terrain::WeightBlocks),
+		};
+
+#undef CLOD_OPTIONAL
+#undef CLOD_REQUIRED
 
 		const char* ModuleName(CLodManifestRole role)
 		{
@@ -103,25 +191,30 @@ namespace clod {
 			}
 			return "CLod";
 		}
+
+		void AddImports(org::ModuleManifest& manifest, std::initializer_list<std::span<const CLodImport>> lists)
+		{
+			for (const auto list : lists) {
+				for (const CLodImport& import : list) {
+					manifest.imports.push_back({ .logical = std::string(import.logical), .required = import.required });
+				}
+			}
+		}
 	} // namespace
 
 	org::ModuleManifest MakeCLodManifest(CLodManifestRole role)
 	{
 		org::ModuleManifest manifest;
 		manifest.module = ModuleName(role);
-		if (role == CLodManifestRole::StreamingTail) return manifest;
-
-		manifest.imports.reserve(std::size(kCLodImports) + 1u);
-		if (role == CLodManifestRole::Core) {
-			// A host's own visibility target for CLod to write. Nothing binds it yet: the renderer makes the visibility buffer
-			// and the views carry it (CLodViewInput::visibility).
-			manifest.imports.push_back({ .logical = "CLodIn::VisibilityBuffer", .required = false, .kind = org::ResourceKind::Texture });
-		}
-		for (const std::string_view logical : kCLodImports) {
-			manifest.imports.push_back({ .logical = std::string(logical), .required = false });
-		}
-		if (role == CLodManifestRole::Core) {
+		switch (role) {
+		case CLodManifestRole::Core:
+			AddImports(manifest, { kCoreImports, kTerrainImports });
 			for (const auto anchor : kAnchors) manifest.anchorsExported.emplace_back(anchor);
+			break;
+		case CLodManifestRole::Alpha: AddImports(manifest, { kAlphaImports, kTerrainImports }); break;
+		case CLodManifestRole::Shadow: AddImports(manifest, { kShadowImports, kTerrainImports }); break;
+		case CLodManifestRole::RayTracing: AddImports(manifest, { kRayTracingImports }); break;
+		case CLodManifestRole::StreamingTail: break;
 		}
 		return manifest;
 	}

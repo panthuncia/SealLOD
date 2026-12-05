@@ -35,7 +35,7 @@ RasterBucketCreateCommandBindings RasterBucketCreateCommandPass::Declare(org::Pa
         bindings.replayState = builder.ShaderResource(m_occlusionReplayStateBuffer);
         bindings.nodeInputs = builder.UnorderedAccess(m_occlusionNodeGpuInputsBuffer);
     }
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     bindings.visibleCapacity = m_visibleClustersCapacity;
     bindings.patchReplay = m_patchReplayNodeInputs;
     m_pipelines.Clear();

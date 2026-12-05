@@ -96,13 +96,13 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
     };
 
     builder->ShaderResource(
-            CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer,
-            CLodIn::PerInstanceTransformBuffer,
-            CLodIn::PerObjectBuffer,
-            CLodIn::CullingCameraBuffer,
-            CLodIn::CameraBuffer,
-            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords,
+            CLodIn::Scene::InstanceTransforms,
+            CLodIn::Scene::ObjectTransforms,
+            CLodIn::View::CullingCameras,
+            CLodIn::View::Cameras,
+            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
 			CLod::Offsets,
             CLod::MeshMetadata,
             CLod::Groups,
@@ -110,15 +110,14 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
             CLod::AssemblyTransforms,
             CLod::AssemblyBoneRemaps,
             CLod::AssemblyBoneRemapIndices,
-            CLodIn::SkeletonResources::InverseBindMatrices,
-            CLodIn::SkeletonResources::InverseSkinMatrices,
-            CLodIn::SkeletonResources::BoneTransforms,
-            CLodIn::SkeletonResources::SkinningInstanceInfo);
+            CLodIn::Deformation::InverseSkinMatrices,
+            CLodIn::Deformation::BoneTransforms,
+            CLodIn::Deformation::SkinningInstanceInfo);
     builder->ShaderResource(CLod::AssemblyTransforms);
-    builder->UnorderedAccess(CLodIn::DebugVisualization);
+    builder->UnorderedAccess(CLodIn::Outputs::DebugVisualization);
     builder->InternalTransition(m_voxelIndirectArgsBuffers[0], indirectState)
         .InternalTransition(m_voxelIndirectArgsBuffers[1], indirectState);
-    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::View::FrameConstants);
 
     m_viewRasterInfoTable.Declare(*builder);
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {

@@ -447,9 +447,10 @@ set(SOURCES
     # src/RenderPasses
     "src/Scene/Views/RenderPasses/PrimaryCameraUploadPass.cpp"
     "src/Lighting/Clustered/RenderPasses/LightCullingPass.h"
-    "src/VirtualGeometry/Rasterization/RenderPasses/ClearVisibilityBufferPass.h"
+    "src/Scene/Views/RenderPasses/ClearVisibilityBufferPass.h"
     "src/Diagnostics/RenderPasses/DebugGridPass.h"
     "src/Lighting/Shading/RenderPasses/DeferredShadingPass.h"
+    "src/Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
     "src/Diagnostics/RenderPasses/DebugSpheresPass.h"
     "src/Diagnostics/RenderPasses/DebugSkeletonPass.h"
     "src/Runtime/Frame/RenderPasses/PresentPass.h"

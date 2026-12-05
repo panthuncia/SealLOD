@@ -30,12 +30,12 @@ PerViewLinearDepthCopyBindings PerViewLinearDepthCopyPass::Declare(org::PassBuil
     }
     if (m_writeProjectedDepth) {
         bindings.projectedDepth = builder.UnorderedAccess(
-            CLodIn::PrimaryCamera::ProjectedDepthTexture);
+            CLodIn::Outputs::ProjectedDepth);
         bindings.hasProjectedDepth = true;
-        bindings.canonicalDeviceDepth = builder.UnorderedAccess(CLodIn::Surface::DeviceDepth);
+        bindings.canonicalDeviceDepth = builder.UnorderedAccess(CLodIn::Outputs::DeviceDepth);
         bindings.hasCanonicalDeviceDepth = true;
     }
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     m_pipeline = bindings.pipeline;
     return bindings;
 }

@@ -5,7 +5,7 @@
 #include "Render/RenderGraph/ModuleBindings.h"
 
 // BasicRenderer's bindings for the CLod extensions: each logical name of CLodResourceNames.h ("CLod::Groups",
-// "CLodVsm::PageTable", "CLodRt::Tlas", "CLodIn::Terrain::RvtInfo", ...) to the renderer's graph name for it.
+// "CLodVsm::PageTable", "CLodRt::Tlas", "CLodIn::Material::Terrain::RvtInfo", ...) to the renderer's graph name for it.
 namespace br::render {
 
 	// The bindings the renderer attaches to every CLod extension id (IsBrCLodExtensionId). Not strict: a name they do not map

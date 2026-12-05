@@ -69,17 +69,17 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     builder->ShaderResource(
-            CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer,
-            CLodIn::PerInstanceTransformBuffer,
-            CLodIn::PerObjectBuffer,
-            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-            CLodIn::PerMaterialDataBuffer,
-            CLodIn::PerMaterialOpenPBRDataBuffer,
-            CLodIn::Material::TextureStreamingMetadataBuffer,
-            CLodIn::CullingCameraBuffer,
-            CLodIn::CameraBuffer);
-    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
+            CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords,
+            CLodIn::Scene::InstanceTransforms,
+            CLodIn::Scene::ObjectTransforms,
+            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Material::MaterialData,
+            CLodIn::Material::OpenPBRData,
+            CLodIn::Material::TextureStreamingMetadata,
+            CLodIn::View::CullingCameras,
+            CLodIn::View::Cameras);
+    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
     ReyesSplitBindings bindings;
     bindings.clearCountersPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
         L"ClearReyesSplitOutputCountersCSMain", "CLod.ReyesSplit.ClearCounters.PSO"));
@@ -123,7 +123,7 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
         bindings.shadowDirty = builder->ShaderResource(m_shadowDirtyHierarchyTexture, org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}).View(); bindings.hasShadowDirty = true;
     }
 
-    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::View::FrameConstants);
     bindings.capacity = m_maxSplitQueueEntries;
     bindings.maxPassCount = m_maxSplitPassCount;
     bindings.phase = m_phaseIndex;

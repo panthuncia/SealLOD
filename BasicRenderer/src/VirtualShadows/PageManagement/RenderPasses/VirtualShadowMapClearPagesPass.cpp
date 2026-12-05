@@ -33,8 +33,8 @@ VirtualShadowMapClearPagesPass::VirtualShadowMapClearPagesPass(
 VirtualShadowMapClearPagesBindings VirtualShadowMapClearPagesPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    builder.ShaderResource(CLodIn::CameraBuffer);
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ShaderResource(CLodIn::View::Cameras);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowClearPhysicalPagesCSMain", "CLod.VirtualShadow.ClearPhysicalPages.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_CLEAR_VERSION", L"2"}})),

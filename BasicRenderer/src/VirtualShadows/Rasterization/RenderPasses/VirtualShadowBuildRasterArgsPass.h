@@ -40,7 +40,7 @@ public:
 
     VirtualShadowBuildRasterArgsBindings Declare(org::PassBuilder& declaration) {
         declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-        declaration.ConstantBuffer(CLodIn::PerFrameBuffer);
+        declaration.ConstantBuffer(CLodIn::View::FrameConstants);
         return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
                     L"CLodVirtualShadowBuildRasterArgsCSMain", "CLod_VirtualShadowBuildRasterArgsPSO")),
             declaration.ShaderResource(m_histogramBuffer),

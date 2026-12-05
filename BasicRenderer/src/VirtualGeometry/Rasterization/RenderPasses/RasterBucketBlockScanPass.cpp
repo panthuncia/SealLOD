@@ -38,7 +38,7 @@ RasterBucketBlockScanBindings RasterBucketBlockScanPass::Declare(org::PassBuilde
     if (const auto* seed = br::render::BuildUpdateContext(); seed && (!m_runWhenComputeSWRasterEnabledOnly ||
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->preparedRasterBucketCount);
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     RasterBucketBlockScanBindings bindings{br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"RasterBucketsBlockScanCS", "CLod_RasterBucketsBlockScanPSO")),
         builder.ShaderResource(m_histogramBuffer), builder.UnorderedAccess(m_offsetsBuffer),

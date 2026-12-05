@@ -20,7 +20,7 @@ if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
 endif()
 if(NOT DEFINED CLOD_RUNTIME_BR_INCLUDE_CEILING)
-    set(CLOD_RUNTIME_BR_INCLUDE_CEILING 262)
+    set(CLOD_RUNTIME_BR_INCLUDE_CEILING 259)
 endif()
 get_filename_component(_root "${CLOD_BR_ROOT}" ABSOLUTE)
 

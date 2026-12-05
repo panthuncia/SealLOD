@@ -270,7 +270,6 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
         CLod::StreamingTouchedGroups,
         CLod::StreamingTouchedGroupsBits);
     builder.ShaderResource(
-        CLodIn::IndirectCommandBuffers::Master,
         CLod::Offsets,
         CLod::Groups,
         CLod::Segments,
@@ -286,20 +285,19 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
         CLod::LevelInfos,
         CLod::GroupPageMap,
         CLod::StreamingRuntimeState,
-        CLodIn::CullingCameraBuffer,
-        CLodIn::PerMeshInstanceBuffer,
-        CLodIn::InstanceDrawRecordBuffer,
-        CLodIn::SkinnedAssemblyPlacements,
-        CLodIn::PerInstanceTransformBuffer,
-        CLodIn::PerObjectBuffer,
-        CLodIn::CameraBuffer,
-        CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-        CLodIn::PerMaterialDataBuffer,
-        CLodIn::Material::TextureStreamingMetadataBuffer,
-        CLodIn::SkeletonResources::InverseBindMatrices,
-        CLodIn::SkeletonResources::BoneTransforms,
-        CLodIn::SkeletonResources::SkinningInstanceInfo);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
+        CLodIn::View::CullingCameras,
+        CLodIn::Scene::MeshTemplates,
+        CLodIn::Scene::DrawRecords,
+        CLodIn::Scene::SkinnedAssemblyPlacements,
+        CLodIn::Scene::InstanceTransforms,
+        CLodIn::Scene::ObjectTransforms,
+        CLodIn::View::Cameras,
+        CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+        CLodIn::Material::MaterialData,
+        CLodIn::Material::TextureStreamingMetadata,
+        CLodIn::Deformation::BoneTransforms,
+        CLodIn::Deformation::SkinningInstanceInfo);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
     br::render::DeclareCullingWorkloadInputs(builder, m_config);
     builder.InternalTransition(outputs.visibleClustersCounter, computeReadState);
     builder.InternalTransition(replay.state, computeReadState);
@@ -339,7 +337,7 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
         bindings.windBounds = uav(m_windCache.bounds);
         // This read both enforces SimulateInstancesPhase2 -> shadow traversal
         // ordering and limits caching to placements accepted by DynamicWind.
-        bindings.windMembership = builder.ShaderResource(CLodIn::DynamicWind::VisibleSkeletonMembership).View();
+        bindings.windMembership = builder.ShaderResource(CLodIn::Deformation::WindSkeletonMembership).View();
     }
     if (m_config.UsesVirtualShadowOutput()) {
         bindings.shadow = DeclareVirtualShadow(builder);
@@ -359,7 +357,7 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
                 builder.ShaderResource(m_resources.phase1Counters.swVisibleClustersCounter).View();
     }
 
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
     return bindings;
 }
 

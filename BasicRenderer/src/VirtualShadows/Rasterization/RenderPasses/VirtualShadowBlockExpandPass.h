@@ -92,20 +92,19 @@ public:
         declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
         auto* builder = &declaration;
         builder->ShaderResource(
-                CLodIn::PerMeshInstanceBuffer,
-                CLodIn::InstanceDrawRecordBuffer,
-                CLodIn::PerInstanceTransformBuffer,
-                CLodIn::PerObjectBuffer,
+                CLodIn::Scene::MeshTemplates,
+                CLodIn::Scene::DrawRecords,
+                CLodIn::Scene::InstanceTransforms,
+                CLodIn::Scene::ObjectTransforms,
                 CLod::Offsets,
                 CLod::MeshMetadata,
                 CLod::AssemblyTransforms,
                 CLod::AssemblyBoneRemaps,
                 CLod::AssemblyBoneRemapIndices,
-                CLodIn::CullingCameraBuffer,
-                CLodIn::SkeletonResources::InverseBindMatrices,
-                CLodIn::SkeletonResources::BoneTransforms,
-                CLodIn::SkeletonResources::SkinningInstanceInfo);
-        builder->ConstantBuffer(CLodIn::PerFrameBuffer);
+                CLodIn::View::CullingCameras,
+                CLodIn::Deformation::BoneTransforms,
+                CLodIn::Deformation::SkinningInstanceInfo);
+        builder->ConstantBuffer(CLodIn::View::FrameConstants);
 
         if (m_slabResourceGroup) {
             builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));

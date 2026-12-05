@@ -16,9 +16,11 @@ namespace clod {
 	};
 
 	// CLod's manifest for one of its extensions. Every import is a CLodIn constant (CLodResourceNames.h), logical name
-	// "CLodIn::<path>", and optional: nothing is checked or required of the host yet. The pipeline roles (Core, Alpha, Shadow,
-	// RayTracing) share the raster pipeline and its passes, so they list the same imports. Core also keeps its optional
-	// visibility buffer import and exports CLod's anchors. The streaming tail imports nothing: it uses only CLod's own resources.
+	// "CLodIn::<contract>::<name>". Each pipeline role (Core, Alpha, Shadow, RayTracing) lists the imports of the passes it
+	// builds, the union over its options. The Scene and View imports its passes always use are required, so a host that does
+	// not register them fails the build; the rest (deformation, outputs, per-view targets used only under some options, and the
+	// interface-owned material and transparent shading imports) are optional. Core also exports CLod's anchors. The streaming
+	// tail imports nothing: it uses only CLod's own resources.
 	org::ModuleManifest MakeCLodManifest(CLodManifestRole role);
 
 } // namespace clod

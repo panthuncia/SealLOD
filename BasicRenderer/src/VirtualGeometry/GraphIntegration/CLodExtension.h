@@ -59,8 +59,7 @@ public:
     explicit CLodExtension(uint32_t maxVisibleClusters, CLodExtensionOptions options = {});
     ~CLodExtension() override;
 
-    // CLod as a module (CLodManifestRole::Core): the anchors it exports (clod::kAnchors), its optional visibility buffer import
-    // and its optional CLodIn imports.
+    // CLod as a module (CLodManifestRole::Core): the anchors it exports (clod::kAnchors) and its CLodIn imports.
     const org::ModuleManifest* GetManifest() const override { return &m_manifest; }
     void PrepareForBuild(org::RenderGraph& rg) override;
     void Initialize(org::RenderGraph& rg) override;

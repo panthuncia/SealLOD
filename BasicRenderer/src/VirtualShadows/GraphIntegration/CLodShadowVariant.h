@@ -34,7 +34,7 @@ public:
     CLodShadowVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options);
     ~CLodShadowVariant() override;
 
-    // CLod as a module (CLodManifestRole::Shadow): its optional CLodIn imports.
+    // CLod as a module (CLodManifestRole::Shadow): its CLodIn imports.
     const org::ModuleManifest* GetManifest() const override
     {
         static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::Shadow);

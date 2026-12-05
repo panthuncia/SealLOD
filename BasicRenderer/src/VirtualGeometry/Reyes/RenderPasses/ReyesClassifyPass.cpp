@@ -43,24 +43,23 @@ ReyesClassifyBindings ReyesClassifyPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-            CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer,
-            CLodIn::PerInstanceTransformBuffer,
-            CLodIn::PerMaterialDataBuffer,
+            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords,
+            CLodIn::Scene::InstanceTransforms,
+            CLodIn::Material::MaterialData,
             CLod::Offsets,
             CLod::MeshMetadata,
             CLod::AssemblyTransforms,
             CLod::AssemblyBoneRemaps,
             CLod::AssemblyBoneRemapIndices,
-            CLodIn::Material::TextureStreamingMetadataBuffer,
-            CLodIn::PerObjectBuffer,
-            CLodIn::CullingCameraBuffer,
-            CLodIn::SkeletonResources::InverseBindMatrices,
-            CLodIn::SkeletonResources::BoneTransforms,
-            CLodIn::SkeletonResources::SkinningInstanceInfo);
-    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
+            CLodIn::Material::TextureStreamingMetadata,
+            CLodIn::Scene::ObjectTransforms,
+            CLodIn::View::CullingCameras,
+            CLodIn::Deformation::BoneTransforms,
+            CLodIn::Deformation::SkinningInstanceInfo);
+    builder.ConstantBuffer(CLodIn::View::FrameConstants);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
     ReyesClassifyBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesClassify.hlsl",
             L"ReyesClassifyCS", "CLod.ReyesClassify.PSO")),

@@ -7,7 +7,7 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include "Resources/PixelBuffer.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BuiltinResources.h"
 
 struct ClearVisibilityBindings {
 	struct Clear { org::DeclaredViewToken gpu, cpu; };
@@ -24,21 +24,21 @@ public:
 	ClearVisibilityBindings Declare(org::PassBuilder& builder) {
 		ClearVisibilityBindings bindings{};
 		const std::array resources{
-			CLodIn::PrimaryCamera::VisibilityTexture,
-			CLodIn::Surface::BaseColorOpacity,
-			CLodIn::Surface::NormalRoughness,
-			CLodIn::Surface::SpecularAo,
-			CLodIn::Surface::Emissive,
-			CLodIn::Surface::Motion,
-			CLodIn::Surface::Payload0,
-			CLodIn::Surface::Payload1,
-			CLodIn::Surface::Identity,
-			CLodIn::DebugVisualization };
+			Builtin::PrimaryCamera::VisibilityTexture,
+			Builtin::Surface::BaseColorOpacity,
+			Builtin::Surface::NormalRoughness,
+			Builtin::Surface::SpecularAo,
+			Builtin::Surface::Emissive,
+			Builtin::Surface::Motion,
+			Builtin::Surface::Payload0,
+			Builtin::Surface::Payload1,
+			Builtin::Surface::Identity,
+			Builtin::DebugVisualization };
 		for (size_t i = 0; i < resources.size(); ++i) {
 			auto clear = builder.UnorderedAccessClear(resources[i]);
 			bindings.clears[i] = {clear.View(0), clear.View(1)};
 		}
-		bindings.depth = builder.DepthStencilClear(CLodIn::PrimaryCamera::DepthTexture);
+		bindings.depth = builder.DepthStencilClear(Builtin::PrimaryCamera::DepthTexture);
 		return bindings;
 	}
 

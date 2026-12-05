@@ -62,6 +62,7 @@
 #include "BasicRenderer/Assets/MaterialTextureStreaming.h"
 #include "Lighting/Environment/RenderPasses/SkyboxRenderPass.h"
 #include "Lighting/PathTracing/RenderPasses/PathTracePass.h"
+#include "Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
 #include "Lighting/Stochastic/StochasticLightingExtension.h"
 #include "Camera/Lens/RenderPasses/LensSelfTestPass.h"
 #include "Camera/Lens/RenderPasses/LensFocusPass.h"
@@ -75,7 +76,7 @@
 #include "PostProcessing/Upscaling/RenderPasses/DilateMotionVectorsPass.h"
 #include "PostProcessing/Exposure/RenderPasses/luminanceHistogram.h"
 #include "PostProcessing/Exposure/RenderPasses/luminanceHistogramAverage.h"
-#include "VirtualGeometry/Rasterization/RenderPasses/ClearVisibilityBufferPass.h"
+#include "Scene/Views/RenderPasses/ClearVisibilityBufferPass.h"
 #include "Diagnostics/RenderPasses/DebugResolvePass.h"
 #include "Diagnostics/Menu/RenderPasses/MenuRenderPass.h"
 #include "Runtime/Frame/RenderPasses/PresentPass.h"
@@ -1726,6 +1727,26 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
         BuildLightClusteringPipeline(&graph, recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>());
         break;
     case PrimaryLighting:
+        // The ray traced sun shadow: trace, then filter into the mask DeferredShadingPass reads. Built where the CLod ray tracing
+        // extension used to schedule it: with a ray tracing scene, without path tracing, and not under stochastic lighting (which
+        // traces the sun itself; in.rayTracedSunShadow). Shadow maps keep rendering everything, because leaving out what the BVH
+        // covers stops their pages from settling (20 ms of culling every frame, against 0.7 ms cached).
+        if (in.rayTracingReady && in.rayTracedSunShadow && m_clodRayTracingSystem && !recipe.Contains<br::pipeline::PathTracingTechnique>()) {
+            DirectX::XMUINT2 resolution = in.renderResolution;
+            if (resolution.x == 0u && resolution.y == 0u)
+                resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+            org::TextureDescription workingDesc;
+            workingDesc.channels = 1;
+            workingDesc.format = rhi::Format::R8_UNorm;
+            workingDesc.hasSRV = workingDesc.hasUAV = true;
+            workingDesc.imageDimensions.emplace_back(resolution.x, resolution.y, 0, 0);
+            auto working = org::PixelBuffer::CreateSharedUnmaterialized(workingDesc);
+            working->SetName("RT sun shadow working");
+            graph.BuildPass<RayTracedShadowPass>("RayTracedShadowTracePass", m_clodRayTracingSystem, in.clodSlabs, working, false);
+            graph.SetPassTechnique("RayTracedShadowTracePass", "Lighting::Ray Traced Shadows");
+            graph.BuildPass<RayTracedShadowPass>("RayTracedShadowFilterPass", m_clodRayTracingSystem, in.clodSlabs, working, true);
+            graph.SetPassTechnique("RayTracedShadowFilterPass", "Lighting::Ray Traced Shadows");
+        }
         BuildPrimaryPass(&graph, nullptr,
             in.hasEnvironment || recipe.Bindings().Contains(Builtin::Environment::CurrentCubemap), in.stochasticLightingActive);
         break;
@@ -2264,7 +2285,6 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 .rayTracingSystem = id == br::pipeline::TechniqueId::ClusterLod ? rayTracingSystem : nullptr,
                 .rayTracedPrimaryVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode == 1u,
                 .pathTraced = pathTraced,
-                .rayTracedShadows = unifiedCulling && m_rayTracedShadows && !in.stochasticLightingActive,
                 .unifiedRayTracingCulling = unifiedCulling };
             // Each CLod variant is its own extension over the shared CLod pipeline: the core (CLodOpaque), clod-transparency
             // (CLodAlpha) and clod-vsm (CLodShadow).
@@ -2293,8 +2313,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .rayTracedPrimaryVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode == 1u,
                     .pathTraced = pathTraced,
                     .scheduleRayTracedVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode != 0u,
-                    .rayTracedVisibilityMode = m_rayTracedPrimaryVisibilityMode == 2u ? 1u : 0u,
-                    .rayTracedShadows = !pathTraced && m_rayTracedShadows && !in.stochasticLightingActive };
+                    .rayTracedVisibilityMode = m_rayTracedPrimaryVisibilityMode == 2u ? 1u : 0u };
                 makers["CLodRayTracing"] = [rayTracingClusters, rayTracingOptions]() -> ExtensionPtr {
                     return std::make_unique<CLodRayTracingVariant>(rayTracingClusters, rayTracingOptions);
                 };
@@ -2305,8 +2324,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 const CLodExtensionOptions rayTracingOptions{
                     .slabResourceGroup = slabs,
                     .rayTracingSystem = rayTracingSystem,
-                    .pathTraced = pathTraced,
-                    .rayTracedShadows = variantOptions.rayTracedShadows };
+                    .pathTraced = pathTraced };
                 makers["CLodRayTracing"] = [rayTracingOptions]() -> ExtensionPtr {
                     return CLodRayTracingVariant::OverCoreCulling(rayTracingOptions);
                 };

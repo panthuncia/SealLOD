@@ -131,8 +131,8 @@ MeshManager::MeshManager() {
 	org::memory::SetResourceUsageHint(*m_clusterLODAssemblyBoneRemapIndices, "Cluster LOD data");
 	org::memory::SetResourceUsageHint(*m_clodGroupPageMap, "Cluster LOD streaming");
 
-	m_resources[CLodIn::PerMeshBuffer] = m_perMeshBuffers;
-	m_resources[CLodIn::PerMeshInstanceBuffer] = m_perMeshInstanceBuffers;
+	m_resources[CLodIn::Scene::MeshRecords] = m_perMeshBuffers;
+	m_resources[CLodIn::Scene::MeshTemplates] = m_perMeshInstanceBuffers;
 
 	m_resources[CLod::Offsets] = m_perMeshInstanceClodOffsets;
 	m_resources[CLod::GroupChunks] = m_clodSharedGroupChunks;
@@ -1877,8 +1877,8 @@ void MeshManager::SetRendererStateServices(br::render::RendererStateRequestServi
 	m_geometryFramesInFlight = (std::max)(framesInFlight, 1u);
 	if (!service || !m_geometryUploadService || !m_graphBufferBindings.empty()) return;
 	const std::array definitions{
-		std::tuple{ org::ResourceIdentifier{ CLodIn::PerMeshBuffer }, m_perMeshBuffers, 1ull, uint32_t(sizeof(PerMeshCB)) },
-		std::tuple{ org::ResourceIdentifier{ CLodIn::PerMeshInstanceBuffer }, m_perMeshInstanceBuffers, 2ull, uint32_t(sizeof(PerMeshInstanceCB)) },
+		std::tuple{ org::ResourceIdentifier{ CLodIn::Scene::MeshRecords }, m_perMeshBuffers, 1ull, uint32_t(sizeof(PerMeshCB)) },
+		std::tuple{ org::ResourceIdentifier{ CLodIn::Scene::MeshTemplates }, m_perMeshInstanceBuffers, 2ull, uint32_t(sizeof(PerMeshInstanceCB)) },
 		std::tuple{ org::ResourceIdentifier{ CLod::Offsets }, m_perMeshInstanceClodOffsets, 3ull, uint32_t(sizeof(MeshInstanceClodOffsets)) },
 		std::tuple{ org::ResourceIdentifier{ CLod::MeshMetadata }, m_clodMeshMetadata, 5ull, uint32_t(sizeof(CLodMeshMetadata)) },
 		std::tuple{ org::ResourceIdentifier{ CLod::LevelInfos }, m_clodHierarchyLevelInfos, 6ull, uint32_t(sizeof(CLodHierarchyLevelInfo)) },

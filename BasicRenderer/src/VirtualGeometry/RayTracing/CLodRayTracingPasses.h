@@ -16,7 +16,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/Buffers/Buffer.h"
-#include "Resources/PixelBuffer.h"
+#include "Resources/PixelBuffer.h" // Not CLod's: StochasticSamplePass.h reaches org::PixelBuffer through this header.
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
@@ -153,13 +153,13 @@ public:
         }
         // What each stage reads and writes, and nothing else: the graph orders the stages, and makes the barriers between
         // them, from it. The system's own buffers it declares itself.
-        builder.ConstantBuffer(CLodIn::PerFrameBuffer); // The texture image table's index (materialTextureBinding.hlsli).
+        builder.ConstantBuffer(CLodIn::View::FrameConstants); // The texture image table's index (materialTextureBinding.hlsli).
         switch (m_stage) {
         case Stage::Clas:
             m_system->DeclareSceneClas(builder);
             // Read by the cache's shaders, and by the CLAS build, which builds from the pages' vertices and indices.
             if (m_slabs) builder.AccelerationStructureBuildInput(ResourceGroupResolver(m_slabs));
-            builder.ShaderResource(CLodIn::PerMeshBuffer, CLodIn::PerMeshInstanceBuffer, CLodIn::InstanceDrawRecordBuffer, CLodIn::PerMaterialDataBuffer,
+            builder.ShaderResource(CLodIn::Scene::MeshRecords, CLodIn::Scene::MeshTemplates, CLodIn::Scene::DrawRecords, CLodIn::Material::MaterialData,
                 CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata, CLod::Groups,
                 CLod::Segments, CLod::GroupPageMap, // The cache finds a group's pages, to build it.
                 CLod::StreamingRuntimeState, CLod::StreamingNonResidentBits); // And builds again only resident groups.
@@ -170,11 +170,11 @@ public:
             break;
         case Stage::Tlas:
             bindings.tlasInstances = m_system->DeclareSceneTlas(builder, Kept);
-            builder.ShaderResource(CLodIn::PerMeshBuffer, CLodIn::PerMeshInstanceBuffer, CLodIn::InstanceDrawRecordBuffer, CLodIn::PerInstanceTransformBuffer,
-                CLodIn::PerMaterialDataBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata,
+            builder.ShaderResource(CLodIn::Scene::MeshRecords, CLodIn::Scene::MeshTemplates, CLodIn::Scene::DrawRecords, CLodIn::Scene::InstanceTransforms,
+                CLodIn::Material::MaterialData, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata,
                 CLod::Groups, CLod::AssemblyTransforms,
-                CLodIn::Material::TextureStreamingMetadataBuffer); // The instance check reads alpha textures' residency,
-            builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer); // and keeps them resident at their test mip.
+                CLodIn::Material::TextureStreamingMetadata); // The instance check reads alpha textures' residency,
+            builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback); // and keeps them resident at their test mip.
             break;
         }
         if constexpr (AtExecution) builder.RecordAtExecution();
@@ -283,7 +283,7 @@ public:
         };
         bindings.pipelines.clear = make(L"CLodRtClearCS", "CLod.RayTracing.Clear.PSO");
         bindings.pipelines.cacheEnd = make(L"CLodRtCacheEndCS", "CLod.RayTracing.CacheEnd.PSO");
-        builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+        builder.ConstantBuffer(CLodIn::View::FrameConstants);
         m_system->DeclareSceneEnd(builder);
         builder.RecordAtExecution();
         return bindings;
@@ -333,7 +333,7 @@ public:
         bindings.clearPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
             "CLod.RayTracing.ClearVisibility.PSO"));
         bindings.mode = m_mode;
-        bindings.visibility = builder.UnorderedAccess(CLodIn::PrimaryCamera::VisibilityTexture).View();
+        bindings.visibility = builder.UnorderedAccess(CLodIn::View::PrimaryVisibility).View();
         bindings.visibleClusters = builder.UnorderedAccess(m_visibleClusters).View();
         bindings.transformIndices = builder.UnorderedAccess(m_transformIndices).View();
         bindings.capacity = m_capacity;
@@ -342,12 +342,12 @@ public:
         // Far from where raster's lists grow: hardware from the bottom, Reyes from the top.
         bindings.recordBase = bindings.capacity / 2u;
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-        builder.ShaderResource(CLodIn::CameraBuffer, CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::PerMaterialDataBuffer, CLodIn::PerMeshInstanceBuffer,
-            CLodIn::InstanceDrawRecordBuffer, CLodIn::PerInstanceTransformBuffer, CLodIn::PerObjectBuffer, CLodIn::CullingCameraBuffer,
+        builder.ShaderResource(CLodIn::View::Cameras, CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::Material::MaterialData, CLodIn::Scene::MeshTemplates,
+            CLodIn::Scene::DrawRecords, CLodIn::Scene::InstanceTransforms, CLodIn::Scene::ObjectTransforms, CLodIn::View::CullingCameras,
             CLod::Offsets, CLod::MeshMetadata, CLod::Groups, CLod::AssemblyTransforms,
-            CLod::AssemblyBoneRemaps, CLod::AssemblyBoneRemapIndices, CLodIn::SkeletonResources::SkinningInstanceInfo,
-            CLodIn::Material::TextureStreamingMetadataBuffer);
-        builder.ConstantBuffer(CLodIn::PerFrameBuffer);
+            CLod::AssemblyBoneRemaps, CLod::AssemblyBoneRemapIndices, CLodIn::Deformation::SkinningInstanceInfo,
+            CLodIn::Material::TextureStreamingMetadata);
+        builder.ConstantBuffer(CLodIn::View::FrameConstants);
         return bindings;
     }
 
@@ -396,82 +396,4 @@ private:
     std::shared_ptr<org::Buffer> m_visibleClusters;
     std::shared_ptr<org::Buffer> m_transformIndices;
     uint32_t m_capacity = 0u;
-};
-
-// Sun shadows by ray. Trace writes a working texture, filter writes the mask the deferred pass reads.
-struct RayTracedShadowFrame {
-    std::shared_ptr<br::render::CLodRayTracingSystem> system;
-    uint32_t width = 0u;
-    uint32_t height = 0u;
-    uint32_t frame = 0u;
-};
-
-struct RayTracedShadowBindings {
-    org::modules::ModulePipeline pipeline;
-    org::DeclaredViewToken output, input;
-    bool filter = false;
-};
-
-class RayTracedShadowPass
-    : public org::TypedRenderGraphPass<RayTracedShadowPass, RayTracedShadowFrame, RayTracedShadowBindings> {
-public:
-    RayTracedShadowPass(std::shared_ptr<br::render::CLodRayTracingSystem> system, std::shared_ptr<org::ResourceGroup> slabs,
-        std::shared_ptr<org::PixelBuffer> working, bool filter)
-        : m_system(std::move(system)), m_slabs(std::move(slabs)), m_working(std::move(working)), m_filter(filter) {
-    }
-
-    RayTracedShadowBindings Declare(org::PassBuilder& builder) {
-        RayTracedShadowBindings bindings{};
-        bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(CLodRtModuleComputePipeline(L"Shaders/ClusterLOD/rayTracedShadows.hlsl",
-            m_filter ? L"CLodRtShadowFilterCS" : L"CLodRtShadowTraceCS",
-            m_filter ? "CLod.RayTracing.ShadowFilter.PSO" : "CLod.RayTracing.ShadowTrace.PSO"));
-        bindings.filter = m_filter;
-        builder.ShaderResource(CLodIn::PrimaryCamera::VisibilityTexture, CLodIn::CameraBuffer);
-        builder.ConstantBuffer(CLodIn::PerFrameBuffer);
-        if (m_filter) {
-            bindings.input = builder.ShaderResource(m_working).View();
-            bindings.output = builder.UnorderedAccess(CLodIn::RayTracing::SunShadow).View();
-        }
-        else {
-            bindings.output = builder.UnorderedAccess(m_working).View();
-            br::render::CLodRayTracingSystem::DeclareTracing(builder);
-            if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-            builder.ShaderResource(CLodIn::Surface::NormalRoughness, CLodIn::Light::InfoBuffer, CLodIn::Light::ActiveLightIndices,
-                CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::PerMaterialDataBuffer, CLodIn::PerMeshInstanceBuffer, CLodIn::InstanceDrawRecordBuffer,
-                CLodIn::PerInstanceTransformBuffer, CLodIn::PerObjectBuffer, CLodIn::CullingCameraBuffer, CLod::Offsets,
-                CLod::MeshMetadata, CLod::Groups, CLod::AssemblyTransforms, CLod::AssemblyBoneRemaps,
-                CLod::AssemblyBoneRemapIndices, CLodIn::SkeletonResources::SkinningInstanceInfo, CLodIn::Material::TextureStreamingMetadataBuffer);
-        }
-        return bindings;
-    }
-
-    RayTracedShadowFrame Prepare(const RayTracedShadowBindings&, const org::PassPrepareContext& preparation) const {
-        RayTracedShadowFrame frame{ m_system };
-        if (const auto* update = preparation.preparationData->Get<UpdateContext>()) {
-            frame.width = update->renderResolution.x;
-            frame.height = update->renderResolution.y;
-            frame.frame = static_cast<uint32_t>(update->frameIndex);
-        }
-        return frame;
-    }
-
-    static void Record(const RayTracedShadowBindings& bindings, const RayTracedShadowFrame& frame, org::PassRecordContext& recording) {
-        std::scoped_lock lock(frame.system->FrameOperationMutex());
-        org::modules::record::MiscConstants constants{};
-        constants[CLOD_RT_SEC_TLAS_SRV] = frame.system->GetTlasSrv();
-        constants[CLOD_RT_SEC_CLAS_INFO_SRV] = frame.system->GetClasInfoSrv();
-        constants[CLOD_RT_SEC_INSTANCE_ROWS_SRV] = frame.system->GetInstanceRowsSrv();
-        constants[CLOD_RT_SEC_OUTPUT_UAV] = recording.Index(bindings.output);
-        constants[CLOD_RT_SEC_FRAME] = frame.frame;
-        if (bindings.filter) constants[CLOD_RT_SEC_INPUT_SRV] = recording.Index(bindings.input);
-        recording.BindComputePipeline(bindings.pipeline);
-        org::modules::record::PushMiscConstants(recording, constants);
-        recording.Commands().Dispatch((frame.width + 7u) / 8u, (frame.height + 7u) / 8u, 1u);
-    }
-
-private:
-    std::shared_ptr<br::render::CLodRayTracingSystem> m_system;
-    std::shared_ptr<org::ResourceGroup> m_slabs;
-    std::shared_ptr<org::PixelBuffer> m_working;
-    bool m_filter = false;
 };

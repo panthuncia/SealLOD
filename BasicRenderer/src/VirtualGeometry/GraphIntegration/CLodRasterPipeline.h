@@ -43,9 +43,6 @@ struct CLodExtensionOptions {
     // On the RT view, the mode RayTracedVisibilityPass runs in, or none.
     bool scheduleRayTracedVisibility = false;
     uint32_t rayTracedVisibilityMode = 0u;
-    // On the RT view: schedule the sun shadow passes. Shadow maps keep rendering everything, because leaving out what the
-    // BVH covers stops their pages from settling (20 ms of culling every frame, against 0.7 ms cached).
-    bool rayTracedShadows = false;
     // On the primary raster variant, with rayTracingSystem: its culling is also the ray tracing view's (CLOD_UNIFIED_RT).
     // Phase 1 writes the ray tracing view's cluster list, and the scene build follows it. No RT view variant is registered.
     bool unifiedRayTracingCulling = false;
