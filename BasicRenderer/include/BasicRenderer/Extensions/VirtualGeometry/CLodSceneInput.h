@@ -14,7 +14,7 @@
 namespace org { class PixelBuffer; }
 
 // What CLod reads from its host each frame, in CLod's own terms: the views it renders and the draw lists its culling walks.
-// A host fills these from its scene (BasicRenderer: src/VirtualGeometry/Integration/BrCLodSceneInputs.h), so CLod's passes
+// A host fills these from its scene (BasicRenderer: src/Integrations/CLod/BrCLodSceneInputs.h), so CLod's passes
 // never read the host's view manager or published renderer state. The draw lists index CLod's instance table
 // (CLodInstances.h): each entry is an instance handle (a row of the host's draw-record buffer) and its visibility generation.
 namespace clod {

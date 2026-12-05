@@ -7,7 +7,7 @@
 #include "Resources/PixelBuffer.h"
 #include "Utilities/Utilities.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "VirtualGeometry/GraphIntegration/CLodCamera.h"
 
 #include <algorithm>
 #include <tuple>

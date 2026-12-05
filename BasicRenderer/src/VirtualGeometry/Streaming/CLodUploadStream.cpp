@@ -7,7 +7,7 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 #include <BasicTelemetry/Telemetry.h>
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
 #include "Render/MemoryIntrospectionAPI.h"

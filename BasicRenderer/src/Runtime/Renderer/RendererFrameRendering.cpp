@@ -33,10 +33,10 @@
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
 #include "Scene/ECS/RendererECSManager.h"
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "Materials/MaterialManager.h"
 #include "BasicRenderer/Assets/MaterialTextureStreaming.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 #include "Utilities/Utilities.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
 

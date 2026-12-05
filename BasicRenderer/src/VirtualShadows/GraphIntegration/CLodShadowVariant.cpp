@@ -12,8 +12,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
-#include "VirtualGeometry/Integration/BrCLodInstanceChanges.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
 #include "VirtualGeometry/Rasterization/RenderPasses/RasterBucketBlockOffsetsPass.h"
 #include "VirtualGeometry/Rasterization/RenderPasses/RasterBucketBlockScanPass.h"
@@ -99,7 +98,7 @@ std::shared_ptr<const clod::ICLodInstanceChanges> CLodShadowVariant::MovedShadow
             return moved;
         }
     }
-    return std::make_shared<br::render::BrCLodInstanceChanges>(nullptr);
+    return br::render::CLodDefaultMovedShadowCasters();
 }
 
 void CLodShadowVariant::PrepareForBuild(org::RenderGraph& rg)

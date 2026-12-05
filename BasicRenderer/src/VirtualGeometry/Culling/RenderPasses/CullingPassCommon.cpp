@@ -11,7 +11,7 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"
 #include <BasicRenderer/Streaming/RendererStateArtifacts.h>
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
 
 namespace br::render {

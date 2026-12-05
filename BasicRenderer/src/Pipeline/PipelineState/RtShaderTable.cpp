@@ -1,4 +1,4 @@
-#include "VirtualGeometry/RayTracing/CLodRtShaderTable.h"
+#include "Pipeline/PipelineState/RtShaderTable.h"
 
 #include <algorithm>
 #include <cstring>
@@ -17,7 +17,7 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment) {
 
 } // namespace
 
-std::shared_ptr<const CLodRtShaderTable> CLodRtShaderTable::Create(rhi::Device device, const RayTracingFeatureInfo& features,
+std::shared_ptr<const RtShaderTable> RtShaderTable::Create(rhi::Device device, const RayTracingFeatureInfo& features,
     const br::PipelineState& pipeline, const Layout& layout, const char* debugName) {
     auto payload = pipeline.GetPayload();
     if (!payload || !payload->pso) throw std::invalid_argument("Shader table needs a created pipeline");
@@ -67,7 +67,7 @@ std::shared_ptr<const CLodRtShaderTable> CLodRtShaderTable::Create(rhi::Device d
     const rhi::ResourceHandle handle = buffer->GetHandle();
     const auto addressOf = [&](uint64_t offset) { return device.GetBufferDeviceAddress({ handle, offset }); };
 
-    std::shared_ptr<CLodRtShaderTable> table(new CLodRtShaderTable());
+    std::shared_ptr<RtShaderTable> table(new RtShaderTable());
     table->m_payload = std::move(payload);
     table->m_buffer = std::move(buffer);
     table->m_rayGen = { handle, 0, stride, stride };
@@ -88,7 +88,7 @@ std::shared_ptr<const CLodRtShaderTable> CLodRtShaderTable::Create(rhi::Device d
     return table;
 }
 
-void CLodRtShaderTable::WriteDispatchArguments(rhi::Resource buffer, uint64_t offset, uint32_t width, uint32_t height, uint32_t depth) const {
+void RtShaderTable::WriteDispatchArguments(rhi::Resource buffer, uint64_t offset, uint32_t width, uint32_t height, uint32_t depth) const {
     const rhi::RayTracingDispatchRaysArguments arguments = DispatchArguments(width, height, depth);
     void* mapped = nullptr;
     buffer.Map(&mapped, offset, sizeof(arguments));

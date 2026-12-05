@@ -92,7 +92,7 @@ struct CLodStreamingRequest
 {
     uint32_t groupGlobalIndex = 0;
     uint32_t meshInstanceIndex = 0;
-    uint32_t meshBufferIndex = 0;
+    uint32_t reserved = 0; // zero; keeps the 16-byte request layout
     uint32_t viewId = 0; // low 16 bits: viewId, high 16 bits: quantized priority
 };
 

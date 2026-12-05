@@ -28,7 +28,7 @@
 #include "PostProcessing/ToneMapping/TonemapTypes.h"
 #include "Utilities/Utilities.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
-#include "VirtualGeometry/Integration/CLodSettings.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodSettings.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 #include "../shaders/PerPassRootConstants/materialTextureResolveConstants.h"

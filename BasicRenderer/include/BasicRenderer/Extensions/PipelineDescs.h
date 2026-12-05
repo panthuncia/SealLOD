@@ -30,6 +30,13 @@ inline br::ComputePipelineDesc ComputePipeline(std::wstring path, std::wstring e
 	return desc;
 }
 
+// A compute pipeline with ray queries against clusters (CLod's BVH), which need shader model 6.10.
+inline br::ComputePipelineDesc CLodRtComputePipeline(std::wstring path, std::wstring entry, std::string name) {
+	br::ComputePipelineDesc desc = ComputePipeline(std::move(path), std::move(entry), std::move(name));
+	desc.shader.target = L"cs_6_10";
+	return desc;
+}
+
 inline br::CommandSignatureDesc RawDispatchCommandSignature() {
 	br::CommandSignatureDesc desc;
 	desc.args = {{.kind = rhi::IndirectArgKind::Dispatch}};

@@ -26,7 +26,7 @@
 #include "Runtime/Resources/ResourceManager.h"
 #include "BasicRenderer/Assets/Material.h"
 #include <BasicRenderer/Scene/VertexFlags.h>
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "BasicRenderer/Scene/Animation/Skeleton.h"
 
 #include "../shaders/Common/defines.h"

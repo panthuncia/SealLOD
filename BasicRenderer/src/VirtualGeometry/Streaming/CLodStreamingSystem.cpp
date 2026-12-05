@@ -22,7 +22,7 @@
 #include <nlohmann/json.hpp>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingBeginFramePass.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.h"
 #include "VirtualGeometry/Streaming/CLodStreamingReadbackSources.h"

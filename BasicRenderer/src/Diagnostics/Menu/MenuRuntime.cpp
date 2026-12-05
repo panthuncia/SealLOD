@@ -3,6 +3,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Diagnostics/Menu/Menu.h"
 #include "Camera/Lens/LensManager.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 
 Menu& Menu::GetInstance() {
     static Menu instance;

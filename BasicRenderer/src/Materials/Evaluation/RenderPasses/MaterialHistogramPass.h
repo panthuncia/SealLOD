@@ -7,7 +7,6 @@
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"

@@ -11,7 +11,7 @@
 
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
 #include "Materials/Publication/MaterialStateArtifacts.h"
-#include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
+#include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Render/RenderGraph/ExecutionState.h"
 #include "Resources/Resource.h"

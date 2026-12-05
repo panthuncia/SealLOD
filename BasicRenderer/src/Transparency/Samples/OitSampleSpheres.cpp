@@ -10,7 +10,7 @@
 #include "Render/PassBuilders.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/Transparency/OitAnchors.h"
 #include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"

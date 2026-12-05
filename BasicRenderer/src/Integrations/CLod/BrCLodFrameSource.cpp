@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Integration/BrCLodFrameSource.h"
+#include "Integrations/CLod/BrCLodFrameSource.h"
 
 #include <algorithm>
 #include <cassert>
@@ -12,7 +12,7 @@
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "Integrations/CLod/BrCLodSceneInputs.h"
 #include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
 
 namespace br::render {

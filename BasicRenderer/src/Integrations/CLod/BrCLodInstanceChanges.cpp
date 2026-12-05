@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Integration/BrCLodInstanceChanges.h"
+#include "Integrations/CLod/BrCLodInstanceChanges.h"
 
 #include <span>
 #include <utility>

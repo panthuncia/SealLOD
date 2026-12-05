@@ -51,7 +51,7 @@
 #include "BasicRenderer/Assets/Geometry/VertexLayout.h"
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include <BasicRenderer/Assets/DefaultCLodSettings.h>
-#include "VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/ReyesTessellationTable.h"
 
 using namespace pxr;
 

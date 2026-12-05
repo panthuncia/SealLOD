@@ -7,6 +7,7 @@
 
 #include "Interfaces/IResourceProvider.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
 #include "VirtualGeometry/Streaming/CLodStreamingGraphBinding.h"
@@ -22,36 +23,6 @@ class VirtualShadowCasterRegistry;
 struct ProducerPersistentState;
 struct CLodVariantTraits;
 struct RenderPhase;
-
-struct CLodExtensionOptions {
-    bool enableReyes = true;
-    bool enableVoxelRasterization = false;
-    uint32_t voxelRasterWorkCapacity = 0u;
-    std::shared_ptr<CLodStreamingSystem> streamingSystem;
-    // On the variant that owns streaming: the CLOD_BRANCH_* its graph's views take, applied when the graph is attached.
-    uint32_t streamingActiveBranches = 0u;
-    // The build's caster set (FrameBuildOutputs::virtualShadowCasters): the shadow variant gathers their passes.
-    std::shared_ptr<VirtualShadowCasterRegistry> virtualShadowCasters;
-    std::shared_ptr<ProducerPersistentState> persistentState;
-    // The shadow variant's persistent atlas, as the renderer made it for this build (CLodShadowVariant::EnsureDirectionalVsmAtlas).
-    std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
-    std::shared_ptr<org::ResourceGroup> slabResourceGroup;
-    std::shared_ptr<br::render::CLodRayTracingSystem> rayTracingSystem;
-    // Raster leaves the draws the BVH represents to RayTracedVisibilityPass.
-    bool rayTracedPrimaryVisibility = false;
-    // Path tracing replaces raster: the primary variant schedules streaming only, and the RT view drives it instead.
-    bool pathTraced = false;
-    // On the RT view, the mode RayTracedVisibilityPass runs in, or none.
-    bool scheduleRayTracedVisibility = false;
-    uint32_t rayTracedVisibilityMode = 0u;
-    // On the primary raster variant, with rayTracingSystem: its culling is also the ray tracing view's (CLOD_UNIFIED_RT).
-    // Phase 1 writes the ray tracing view's cluster list, and the scene build follows it. No RT view variant is registered.
-    bool unifiedRayTracingCulling = false;
-    // The build's CLod context (CLodBuildContext.h), shared by every CLod extension of the build: the streaming binding, the core's
-    // exports, the primary buffers the host reads and the diagnostics records. Null: no build (nothing is recorded, publications
-    // are made at once and there is no streaming binding).
-    std::shared_ptr<clod::CLodBuildContext> buildContext;
-};
 
 // The buffers and sizes one CLod culling and raster pipeline makes. The variant extensions that run the pipeline read them
 // through CLodRasterPipeline::Resources(). The member names are the ones the extension used before the split.

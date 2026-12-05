@@ -13,6 +13,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 
 namespace org { struct IHostExecutionData; }
+namespace clod { class ICLodInstanceChanges; }
 namespace org::modules { class IModuleHost; class IDebugPanelService; class IModulePipelineService; class IShaderInterfaceService; struct PipelineShaderDefine; }
 
 // CLod's way to its host's services (ORGModuleServices/Modules/): settings through ISettingsService and gauges and counters
@@ -61,6 +62,11 @@ namespace br::render {
 	using CLodHostShadingDefinesProvider = std::function<std::vector<org::modules::PipelineShaderDefine>(uint32_t hostPipelineFlags)>;
 	// The provider CLodHostShadingDefines asks from now on; empty returns to BasicRenderer's. Set it before the renderer runs.
 	void SetCLodHostShadingDefines(CLodHostShadingDefinesProvider provider);
+
+	// The instance changes the shadow variant reads when its build gave none (CLodBuildContext::Inputs::movedShadowCasters): the
+	// host's own query over this frame's moved shadow casters. BasicRenderer's builds it on the ECS world, so it needs the render
+	// thread.
+	std::shared_ptr<const clod::ICLodInstanceChanges> CLodDefaultMovedShadowCasters();
 
 	// CLodFrameSource().ReadFrame(hostData): the frame of a pass's host data (an update, preparation or execution context's
 	// hostData); null when there is none.

@@ -62,7 +62,7 @@ struct RayTracingPipelineRecipe {
         rhi::RTPipeline_AllowClusteredGeometry | rhi::RTPipeline_SkipProceduralPrimitives);
     std::string debugName;
 
-    // Every group, in the order the state object numbers them. CLodRtShaderTable finds shader identifiers through this.
+    // Every group, in the order the state object numbers them. RtShaderTable finds shader identifiers through this.
     std::vector<std::string> GroupNames() const;
 };
 

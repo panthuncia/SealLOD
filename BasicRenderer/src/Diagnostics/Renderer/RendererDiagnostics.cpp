@@ -2,7 +2,7 @@
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 #include "Runtime/Publication/PersistentRendererPublication.h"
 #include "Materials/MaterialManager.h"
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "Scene/Objects/ObjectManager.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Runtime/Device/DeletionManager.h"

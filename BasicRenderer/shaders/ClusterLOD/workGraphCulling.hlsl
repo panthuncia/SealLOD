@@ -2737,7 +2737,6 @@ float ProjectedGeometricError(
 bool CLodTouchAndRequestGroupResident(
     uint groupGlobalIndex,
     uint instanceIndex,
-    uint meshBufferIndex,
     uint viewId,
     float requestPriorityErrorOverDistance);
 
@@ -2780,7 +2779,6 @@ bool CLodInstanceRootWantsTraversal(
     bool lodCameraIsOrtho,
     bool forceLodDecision,
     uint instanceIndex,
-    uint meshBufferIndex,
     uint viewId)
 {
     StructuredBuffer<ClusterLODGroup> groups =
@@ -2827,7 +2825,6 @@ bool CLodInstanceRootWantsTraversal(
         if (!CLodTouchAndRequestGroupResident(
                 parentGroupGlobalIndex,
                 instanceIndex,
-                meshBufferIndex,
                 viewId,
                 proxyErrorOverDistance))
         {
@@ -2907,7 +2904,6 @@ void CLodMarkGroupTouched(uint groupGlobalIndex)
 void CLodRequestGroupLoad(
     uint groupGlobalIndex,
     uint instanceIndex,
-    uint meshBufferIndex,
     uint viewId,
     float requestPriorityErrorOverDistance)
 {
@@ -2935,7 +2931,6 @@ void CLodRequestGroupLoad(
         CLodStreamingRequest req = (CLodStreamingRequest)0;
         req.groupGlobalIndex = groupGlobalIndex;
         req.meshInstanceIndex = instanceIndex;
-        req.meshBufferIndex = meshBufferIndex;
         req.viewId = CLodPackViewPriority(viewId, requestPriorityErrorOverDistance);
         loadRequests[requestIndex] = req;
 
@@ -2961,7 +2956,6 @@ bool CLodRtGroupUsable(ClusterLODGroup group)
 bool CLodTouchAndRequestGroupResident(
     uint groupGlobalIndex,
     uint instanceIndex,
-    uint meshBufferIndex,
     uint viewId,
     float requestPriorityErrorOverDistance)
 {
@@ -3002,7 +2996,6 @@ bool CLodTouchAndRequestGroupResident(
     CLodRequestGroupLoad(
         groupGlobalIndex,
         instanceIndex,
-        meshBufferIndex,
         viewId,
         requestPriorityErrorOverDistance);
 #endif
@@ -3018,7 +3011,6 @@ bool CLodRefinedChildSuppressesParent(
     ClodCullingCamera lodCam,
     bool lodCameraIsOrtho,
     uint instanceIndex,
-    uint meshBufferIndex,
     uint viewId,
     float requestPriorityErrorOverDistance,
     float3 predictiveCenterWorld,
@@ -3066,7 +3058,6 @@ bool CLodRefinedChildSuppressesParent(
     if (CLodTouchAndRequestGroupResident(
         childGroupGlobalIndex,
         instanceIndex,
-        meshBufferIndex,
         viewId,
         requestPriorityErrorOverDistance))
     {
@@ -3128,7 +3119,6 @@ bool CLodPrepareRenderableLeaf(
     bool nodeTouchesDirtyPages,
     bool forceLodDecision,
     uint instanceIndex,
-    uint meshBufferIndex,
     uint viewId,
     out CLodRenderableLeaf leaf)
 {
@@ -3190,7 +3180,6 @@ bool CLodPrepareRenderableLeaf(
     leaf.canRender = CLodTouchAndRequestGroupResident(
         leaf.groupGlobalIndex,
         instanceIndex,
-        meshBufferIndex,
         viewId,
         leaf.errorOverDistance);
     if (!leaf.canRender)
@@ -3326,7 +3315,6 @@ void CLodHandleRenderableLeaf(
         nodeTouchesDirtyPages,
         forceLodDecision,
         rec.instanceIndex,
-        instanceData.materialSlotBase,
         rec.viewId,
         leaf))
     {
@@ -3351,7 +3339,6 @@ void CLodHandleRenderableLeaf(
         lodCam,
         lodCameraIsOrtho,
         rec.instanceIndex,
-        instanceData.materialSlotBase,
         rec.viewId,
         leaf.errorOverDistance,
         0.0f.xxx,
@@ -3831,7 +3818,6 @@ void WG_TraverseNodes(
                     lodCameraIsOrtho,
                     forceLodDecision,
                     rec.instanceIndex,
-                    instanceData.materialSlotBase,
                     rec.viewId);
                 if (!portalWantsTraversal)
                 {
@@ -4607,7 +4593,6 @@ void ClusterCullBody(
     bool cullCameraIsOrtho = false;
     bool lodCameraIsOrtho = false;
     uint groupsBase = 0;
-    uint meshBufferIndex = 0;
     uint meshVertexFlags = 0u;
     bool templateHasPalette = false;
     bool partHasMaterialSlots = false;
@@ -4688,7 +4673,6 @@ void ClusterCullBody(
         const float objectUniformScale = MaxAxisScale_RowVector(objectModelMatrix);
         cullUniformScale = objectUniformScale;
         lodUniformScale = objectUniformScale;
-        meshBufferIndex = instanceData.materialSlotBase;
         StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
             ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
         const MeshInstanceClodOffsets clodOff = LoadCLodOffsetsForDrawRecord(drawRecord);
@@ -5030,7 +5014,6 @@ void ClusterCullBody(
                         lodCam,
                         lodCameraIsOrtho,
                         b.instanceIndex,
-                        meshBufferIndex,
                         b.viewId,
                         ownGroupErrorOverDistance,
                         meshletCenterWorld,

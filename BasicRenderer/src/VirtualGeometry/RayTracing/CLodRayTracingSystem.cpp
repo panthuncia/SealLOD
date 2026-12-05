@@ -25,7 +25,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Runtime/Device/DescriptorHeapManager.h"
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "../shaders/Include/clod/clodPageFormat.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 #include <rhi_helpers.h>
@@ -721,7 +721,9 @@ void CLodRayTracingSystem::RegisterGraphResources(org::RenderGraph& graph) {
     graph.RegisterResolver(CLodRt::MicromapArrays, std::make_shared<org::modules::ResourceGroupResolver>(m_ommArrays));
 }
 
-void CLodRayTracingSystem::DeclareTracing(org::RenderPassBuilder& builder) {
+std::shared_ptr<ICLodRayTracingSystem> CreateCLodRayTracingSystem() { return std::make_shared<CLodRayTracingSystem>(); }
+
+void DeclareCLodRayTracing(org::RenderPassBuilder& builder) {
     // Rays reach the BLAS batch through the TLAS, the CLAS in the pool through the BLASes, and micromaps through those.
     builder.AccelerationStructureRead(CLodRt::Tlas);
     builder.AccelerationStructureRead(CLodRt::BlasData);

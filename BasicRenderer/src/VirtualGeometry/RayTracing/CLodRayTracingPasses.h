@@ -9,26 +9,17 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Render/PassBuilders.h"
-#include "BasicRenderer/Extensions/PipelineDescs.h" // CLodRtComputePipeline, for BasicRenderer's ray query passes.
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
-#include "BasicRenderer/Extensions/RecordHelpers.h" // Not CLod's: StochasticSamplePass.h reaches br::render::DispatchCompute through this header.
+#include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/Buffers/Buffer.h"
-#include "Resources/PixelBuffer.h" // Not CLod's: StochasticSamplePass.h reaches org::PixelBuffer through this header.
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 
-// A compute pipeline with ray queries against clusters, which need shader model 6.10.
-inline br::ComputePipelineDesc CLodRtComputePipeline(std::wstring path, std::wstring entry, std::string name) {
-    br::ComputePipelineDesc desc = br::render::ComputePipeline(std::move(path), std::move(entry), std::move(name));
-    desc.shader.target = L"cs_6_10";
-    return desc;
-}
-
-// The same, declared through CLod's pipeline service.
+// A compute pipeline with ray queries against clusters, which need shader model 6.10, declared through CLod's pipeline service.
 inline org::modules::ComputePipelineDesc CLodRtModuleComputePipeline(std::wstring path, std::wstring entry, std::string name) {
     org::modules::ComputePipelineDesc desc = org::modules::ComputePipeline(std::move(path), std::move(entry), std::move(name));
     desc.shader.target = L"cs_6_10";

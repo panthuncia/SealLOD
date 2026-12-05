@@ -10,8 +10,8 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
-#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 #include "../shaders/PerPassRootConstants/clodDeepVisibilityResolveRootConstants.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 

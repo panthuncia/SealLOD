@@ -15,7 +15,7 @@ namespace br::render {
 // - rebuilds the table in preparation when IsCurrent turns false,
 // - binds Payload(), never the pipeline's current payload, which a reload can change between preparation and recording,
 // - calls RecordingContext::Retain on the table, because recorded dispatches name its buffer.
-class CLodRtShaderTable {
+class RtShaderTable {
 public:
     struct Layout {
         // All groups of the pipeline in creation order: RayTracingPipelineRecipe::GroupNames().
@@ -26,7 +26,7 @@ public:
     };
 
     // Throws when a group is unknown or the buffer can't be made.
-    static std::shared_ptr<const CLodRtShaderTable> Create(rhi::Device device, const RayTracingFeatureInfo& features,
+    static std::shared_ptr<const RtShaderTable> Create(rhi::Device device, const RayTracingFeatureInfo& features,
         const br::PipelineState& pipeline, const Layout& layout, const char* debugName);
 
     const std::shared_ptr<const org::PipelineStatePayload>& Payload() const noexcept { return m_payload; }
@@ -61,7 +61,7 @@ public:
     void WriteDispatchArguments(rhi::Resource buffer, uint64_t offset, uint32_t width, uint32_t height, uint32_t depth = 1) const;
 
 private:
-    CLodRtShaderTable() = default;
+    RtShaderTable() = default;
 
     std::shared_ptr<const org::PipelineStatePayload> m_payload;
     rhi::ResourcePtr m_buffer;

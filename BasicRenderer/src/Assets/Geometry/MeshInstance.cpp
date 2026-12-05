@@ -1,5 +1,5 @@
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "BasicRenderer/Runtime/Detail/PoseInstanceRegistrationService.h"
 #include "BasicRenderer/Assets/Material.h"
 

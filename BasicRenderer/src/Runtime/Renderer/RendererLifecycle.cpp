@@ -36,7 +36,7 @@
 #include "Lighting/Lights/LightManager.h"
 #include "Materials/MaterialManager.h"
 #include "Materials/TextureStreaming/TextureStreamingManager.h"
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "Diagnostics/Menu/Menu.h"
 #include "PostProcessing/FidelityFX/FFXManager.h"
 #include "PostProcessing/Upscaling/UpscalingManager.h"
@@ -44,7 +44,7 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Views/ViewManager.h"
 #include "Terrain/Residency/TerrainManager.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 #include "Runtime/Device/DeletionManager.h"
 #include "Render/Runtime/OpenRenderGraphSettings.h"
 #include "Render/Runtime/UploadPolicyServiceAccess.h"
@@ -52,12 +52,10 @@
 #include "Runtime/GraphIntegration/StateProducerRegistrations.h"
 #include "Materials/TextureStreaming/TextureBindingArtifacts.h"
 #include "Terrain/Residency/TerrainStateArtifacts.h"
-#include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
-#include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
-#include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
+#include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include "Runtime/Publication/StaticStateArtifacts.h"
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
-#include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
 #include "Resources/Resource.h"
 #include "Runtime/Scheduling/TbbTaskService.h"
@@ -137,7 +135,7 @@ void Renderer::Cleanup() {
 	spdlog::info("Stalling pipeline for cleanup");
 	StallPipeline("shutdown");
     // The streaming service outlives the graphs' extension instances; it stops here, before the graphs and their buffers go.
-    if (m_producerPersistentState && m_producerPersistentState->clodStreaming) m_producerPersistentState->clodStreaming->DetachGraph();
+    if (m_producerPersistentState && m_producerPersistentState->clodStreaming) br::render::DetachCLodStreamingGraph(*m_producerPersistentState->clodStreaming);
     // It holds the path tracer's accumulation buffer and dispatch arguments, which must go before the allocator does.
     m_pathTraceState.reset();
     // The cross-epoch objects go with the graphs that use them.
@@ -915,7 +913,7 @@ void Renderer::Initialize(
     m_textureJobs = std::make_unique<br::render::TextureJobGraph>(m_orgRuntime, *m_pTextureFactory, m_numFramesInFlight);
     m_pTextureFactory->SetJobUploadService(m_textureJobs->Uploads());
     m_textureJobs->StartSelfTestIfRequested();
-    m_clodRayTracingSystem = std::make_shared<br::render::CLodRayTracingSystem>();
+    m_clodRayTracingSystem = br::render::CreateCLodRayTracingSystem();
     m_pEnvironmentManager->SetBc6hCompressor([factory = m_pTextureFactory.get()](std::shared_ptr<TextureSourceData> source,
         std::string name, std::function<void(std::shared_ptr<TextureSourceData>)> done) {
         return factory->SubmitBC6HCompressionJob(std::move(source), std::move(name), std::move(done));

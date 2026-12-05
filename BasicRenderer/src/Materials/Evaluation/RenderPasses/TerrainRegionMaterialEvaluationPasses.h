@@ -12,7 +12,6 @@
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
 #include "Materials/Publication/MaterialStateArtifacts.h"
 #include <BasicRenderer/Extensions/IndirectCommand.h>
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"

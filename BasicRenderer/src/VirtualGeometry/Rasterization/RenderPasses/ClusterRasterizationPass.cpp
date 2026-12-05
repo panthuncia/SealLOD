@@ -11,7 +11,7 @@
 #include <BasicTelemetry/Tracy.h>
 #include <ORGModuleServices/Modules/PassRevision.h>
 
-#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
@@ -22,7 +22,7 @@
 #include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 

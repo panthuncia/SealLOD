@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <BasicTelemetry/Telemetry.h>
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 

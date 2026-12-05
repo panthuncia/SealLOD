@@ -1,5 +1,5 @@
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
-#include "VirtualGeometry/GeometryStorage/MeshManagerCLodGeometryStorage.h"
+#include "Integrations/CLod/MeshManager.h"
+#include "Integrations/CLod/MeshManagerCLodGeometryStorage.h"
 
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
@@ -33,7 +33,7 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
-#include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
+#include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 

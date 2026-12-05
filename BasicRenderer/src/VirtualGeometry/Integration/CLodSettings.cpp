@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Integration/CLodSettings.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodSettings.h"
 
 #include <algorithm>
 #include <cmath>

@@ -20,7 +20,7 @@
 #include "Render/DeclaredTableLayout.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "VirtualGeometry/Culling/PreparedCullingWorkloads.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
 #include "VirtualGeometry/Culling/RenderPasses/CullingPassCommon.h"
 
 inline constexpr uint32_t kComputeCullingMaxTraversalLevels = 64u;
@@ -99,7 +99,7 @@ struct ComputeCullingBindings {
 };
 
 struct ComputeCullingFrame {
-    std::vector<br::render::PreparedCullingWorkload> workloads;
+    std::vector<clod::CLodCullingWorkload> workloads;
     std::shared_ptr<const void> publication;
     br::render::CullingSettings settings;
     uint32_t cullingFlags = 0u;

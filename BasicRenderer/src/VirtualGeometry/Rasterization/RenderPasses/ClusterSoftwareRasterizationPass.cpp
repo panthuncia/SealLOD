@@ -8,8 +8,8 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 
-#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Render/Runtime/UploadTypes.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "Render/MemoryIntrospectionAPI.h"

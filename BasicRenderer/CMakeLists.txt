@@ -378,7 +378,7 @@ set(SOURCES
     "src/Assets/GeometryProcessing/ClusterLOD/ClusterLODMergedMesh.cpp"
     "src/Assets/Geometry/MeshInstance.cpp"
     "src/Assets/Geometry/MeshInstanceFactory.cpp"
-    "src/VirtualGeometry/GeometryStorage/MeshManager.cpp"
+    "src/Integrations/CLod/MeshManager.cpp"
     "src/VirtualGeometry/GeometryStorage/CLodPagePool.cpp"
     "src/VirtualGeometry/GeometryStorage/CLodMeshAsset.cpp"
     "src/VirtualGeometry/GeometryStorage/CLodGeometryStore.cpp"
@@ -395,7 +395,7 @@ set(SOURCES
     "src/VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.cpp"
     "src/Runtime/StateGraph/CapacityProvider.cpp"
     "src/Diagnostics/Scene/DebugSceneSnapshotService.cpp"
-    "src/VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.cpp"
+    "src/Integrations/CLod/GeometryBufferStateArtifacts.cpp"
     "src/VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.cpp"
     "src/Scene/Objects/IndirectStateArtifacts.cpp"
     "src/Lighting/Lights/LightStateArtifacts.cpp"
@@ -419,7 +419,7 @@ set(SOURCES
     "src/Scene/Ingestion/SceneRenderableResidencyService.cpp"
     "src/Scene/Ingestion/SceneSourceStateStore.cpp"
     "src/Pipeline/ShaderCompilation/ShaderVariantRequestService.cpp"
-    "src/VirtualGeometry/GeometryStorage/StaticGeometryRequestService.cpp"
+    "src/Integrations/CLod/StaticGeometryRequestService.cpp"
     "src/Materials/Publication/StaticMaterialRequestService.cpp"
     "src/Scene/Objects/StaticObjectRequestService.cpp"
     "src/Runtime/Publication/StaticStateArtifacts.cpp"
@@ -434,6 +434,7 @@ set(SOURCES
     "src/Transparency/GraphIntegration/CLodAlphaVariant.cpp"
     "src/Transparency/GraphIntegration/OitAvboitExtension.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodExtension.cpp"
+    "src/VirtualGeometry/GraphIntegration/CLodModule.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodManifest.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodShaderInterfaces.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodVisKeySpace.cpp"
@@ -534,12 +535,12 @@ set(SOURCES
     "src/Assets/Textures/Import/StbImage.cpp"
     "src/Utilities/Utilities.cpp"
     # src/VirtualGeometry/Integration
-    "src/VirtualGeometry/Integration/BrCLodSceneInputs.cpp"
-    "src/VirtualGeometry/Integration/BrCLodInstanceChanges.cpp"
-    "src/VirtualGeometry/Integration/BrCLodBindings.cpp"
-    "src/VirtualGeometry/Integration/CLodHost.cpp"
-    "src/VirtualGeometry/Integration/BrCLodFrameSource.cpp"
-    "src/VirtualGeometry/Integration/BrCLodRuntime.cpp"
+    "src/Integrations/CLod/BrCLodSceneInputs.cpp"
+    "src/Integrations/CLod/BrCLodInstanceChanges.cpp"
+    "src/Integrations/CLod/BrCLodBindings.cpp"
+    "src/Integrations/CLod/BrCLodHost.cpp"
+    "src/Integrations/CLod/BrCLodFrameSource.cpp"
+    "src/Integrations/CLod/BrCLodRuntime.cpp"
     "src/VirtualGeometry/Integration/CLodSettings.cpp"
     "src/VirtualGeometry/Integration/CLodDebugPanel.cpp"
     "src/VirtualGeometry/Integration/CLodDiagnostics.cpp"
@@ -552,7 +553,6 @@ set(SOURCES
     # src/VirtualGeometry/GraphIntegration
     "src/VirtualGeometry/GraphIntegration/CLodViewTables.cpp"
     # src/VirtualGeometry/Rasterization
-    "src/VirtualGeometry/Rasterization/CLodRasterPipelines.h"
     "src/VirtualGeometry/Rasterization/CLodRasterPipelines.cpp"
     "src/VirtualGeometry/Rasterization/RenderPasses/ClearDeepVisibilityPass.cpp"
     "src/VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.cpp"
@@ -566,7 +566,7 @@ set(SOURCES
     "src/VirtualGeometry/Rasterization/RenderPasses/RasterBucketHistogramPass.cpp"
     # src/VirtualGeometry/RayTracing
     "src/VirtualGeometry/RayTracing/CLodRayTracingSystem.cpp"
-    "src/VirtualGeometry/RayTracing/CLodRtShaderTable.cpp"
+    "src/Pipeline/PipelineState/RtShaderTable.cpp"
     # src/VirtualGeometry/Reyes
     "src/VirtualGeometry/Reyes/RenderPasses/ReyesBuildRasterWorkPass.cpp"
     "src/VirtualGeometry/Reyes/RenderPasses/ReyesClassifyPass.cpp"
@@ -778,6 +778,11 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodCommon.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodGpuTypes.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodMeshAsset.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodModule.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodRayTracing.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodSettings.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodRasterPipelines.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryReyesTessellationTable.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodPagePool.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodRuntime.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodOptions.cpp"
@@ -2007,6 +2012,12 @@ add_test(NAME CLodRuntimeBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodRuntimeBoundaryAudit.cmake")
+# BasicRenderer reaches CLod only through its public headers (cmake/CLodConsumerBoundaryAudit.cmake): fails on any include of CLod's
+# implementation outside src/Integrations/CLod/, whose own count is a ratchet.
+add_test(NAME CLodConsumerBoundaryAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodConsumerBoundaryAudit.cmake")
 # The same ratchet on CLod's shaders (cmake/CLodShaderBoundaryAudit.cmake): BasicRenderer shader includes and Builtin:: slot reads.
 add_test(NAME CLodShaderBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"

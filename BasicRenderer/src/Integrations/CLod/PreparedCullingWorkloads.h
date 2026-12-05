@@ -16,7 +16,7 @@
 #include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "Integrations/CLod/BrCLodSceneInputs.h"
 
 namespace br::render {
 

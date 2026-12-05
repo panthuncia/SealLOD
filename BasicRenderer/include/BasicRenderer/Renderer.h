@@ -113,7 +113,7 @@ class MaterialManager;
 class TerrainManager;
 class MeshManager;
 namespace br { class ReadbackManager; class FrameReadbackCaptures; }
-namespace br::render { class CLodRayTracingSystem; }
+namespace br::render { class ICLodRayTracingSystem; }
 
 namespace org::runtime {
 class IUploadPolicyService;
@@ -553,7 +553,7 @@ private:
     // Diagnostic and telemetry captures (br::GetReadbackCaptureService). ORG has no capture service any more.
     std::shared_ptr<br::FrameReadbackCaptures> m_readbackCaptures;
     std::unique_ptr<TextureFactory> m_pTextureFactory;
-    std::shared_ptr<br::render::CLodRayTracingSystem> m_clodRayTracingSystem = nullptr;
+    std::shared_ptr<br::render::ICLodRayTracingSystem> m_clodRayTracingSystem = nullptr;
     // 0 raster, 1 raytraced, 2 raster with agreement against rays counted. See "rayTracedPrimaryVisibilityMode".
     uint32_t m_rayTracedPrimaryVisibilityMode = 0u;
     bool m_rayTracedShadows = false;

@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 #include <atomic>
 #include <memory>
@@ -20,8 +20,9 @@
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
-#include "VirtualGeometry/Integration/BrCLodBindings.h"
-#include "VirtualGeometry/Integration/BrCLodFrameSource.h"
+#include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/CLod/BrCLodFrameSource.h"
+#include "Integrations/CLod/BrCLodInstanceChanges.h"
 #include "Transparency/Integration/BrOitShaderInterfaces.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -159,6 +160,10 @@ namespace br::render {
 	org::modules::IShaderInterfaceService& CLodShaderInterfaceService() {
 		if (auto* interfaces = g_shaderInterfaces.load(std::memory_order_acquire)) return *interfaces;
 		return OwnShaderInterfaces();
+	}
+
+	std::shared_ptr<const clod::ICLodInstanceChanges> CLodDefaultMovedShadowCasters() {
+		return std::make_shared<BrCLodInstanceChanges>(nullptr);
 	}
 
 	const clod::ICLodFrameSource& CLodFrameSource() {

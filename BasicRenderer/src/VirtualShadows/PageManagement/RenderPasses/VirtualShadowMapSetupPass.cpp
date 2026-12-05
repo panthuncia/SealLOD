@@ -10,7 +10,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
@@ -20,7 +20,7 @@
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "VirtualGeometry/GraphIntegration/CLodCamera.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowSetupRootConstants.h"
 #include <BasicRenderer/Pipeline/RendererSettings.h>
 

@@ -12,13 +12,13 @@
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 
 // Sun shadows by ray, against CLod's ray tracing scene. Trace writes a working texture, filter writes the mask the deferred
 // pass reads (Builtin::RayTracing::SunShadow).
 struct RayTracedShadowFrame {
-	std::shared_ptr<br::render::CLodRayTracingSystem> system;
+	std::shared_ptr<br::render::ICLodRayTracingScene> system;
 	uint32_t width = 0u;
 	uint32_t height = 0u;
 	uint32_t frame = 0u;
@@ -33,7 +33,7 @@ struct RayTracedShadowBindings {
 class RayTracedShadowPass
 	: public org::TypedRenderGraphPass<RayTracedShadowPass, RayTracedShadowFrame, RayTracedShadowBindings> {
 public:
-	RayTracedShadowPass(std::shared_ptr<br::render::CLodRayTracingSystem> system, std::shared_ptr<org::ResourceGroup> slabs,
+	RayTracedShadowPass(std::shared_ptr<br::render::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
 		std::shared_ptr<org::PixelBuffer> working, bool filter)
 		: m_system(std::move(system)), m_slabs(std::move(slabs)), m_working(std::move(working)), m_filter(filter) {
 	}
@@ -55,7 +55,7 @@ public:
 		}
 		else {
 			bindings.output = builder.UnorderedAccess(m_working).View();
-			br::render::CLodRayTracingSystem::DeclareTracing(builder);
+			br::render::DeclareCLodRayTracing(builder);
 			if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
 			builder.ShaderResource(Builtin::Surface::NormalRoughness, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
 				Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
@@ -92,7 +92,7 @@ public:
 	}
 
 private:
-	std::shared_ptr<br::render::CLodRayTracingSystem> m_system;
+	std::shared_ptr<br::render::ICLodRayTracingScene> m_system;
 	std::shared_ptr<org::ResourceGroup> m_slabs;
 	std::shared_ptr<org::PixelBuffer> m_working;
 	bool m_filter = false;

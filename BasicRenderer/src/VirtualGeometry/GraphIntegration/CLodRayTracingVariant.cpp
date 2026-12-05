@@ -78,7 +78,7 @@ CLodRayTracingVariant::~CLodRayTracingVariant() = default;
 CLodRayTracingPassInputs CLodRayTracingVariant::MakePassInputs() const
 {
     CLodRayTracingPassInputs inputs;
-    inputs.rayTracingSystem = m_options.rayTracingSystem;
+    inputs.rayTracingSystem = AsCLodRayTracingSystem(m_options.rayTracingSystem);
     inputs.slabResourceGroup = m_options.slabResourceGroup;
     inputs.pathTraced = m_options.pathTraced;
     inputs.scheduleRayTracedVisibility = m_options.scheduleRayTracedVisibility;

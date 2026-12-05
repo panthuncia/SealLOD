@@ -3,7 +3,7 @@
 #include <unordered_set>
 
 #include "Pipeline/PipelineState/PSOManager.h"
-#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 
 namespace {
 

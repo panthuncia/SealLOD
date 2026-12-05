@@ -11,7 +11,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "VirtualGeometry/GraphIntegration/CLodVisibilityVariant.h"
-#include "VirtualGeometry/Integration/CLodSettings.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodSettings.h"
 #include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
 #include "Resources/Buffers/Buffer.h"
 

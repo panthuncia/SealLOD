@@ -5,7 +5,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 namespace clod {
 

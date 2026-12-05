@@ -1,0 +1,99 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include <BasicRenderer/Extensions/ProducerPersistentState.h>
+
+// What a host needs to stand CLod up in its frame graphs: the extensions it makes per build, the streaming system it keeps, the
+// renderer state producers CLod publishes through and the build context's diagnostics. CLod's implementation is under
+// src/VirtualGeometry, src/VirtualShadows and the transparency module's alpha variant; a host reaches it only through this header
+// and the other public CLod headers beside it.
+namespace org { class IRenderGraphExtension; class PixelBuffer; class Resource; class ResourceGroup; struct ExternalInsertPoint; }
+namespace br::render { class AsyncStateGraph; class ICLodRayTracingSystem; }
+namespace clod { class CLodBuildContext; }
+class CLodStreamingSystem;
+class CLodStreamingGraphBinding;
+class ICLodGeometryStorage;
+class VirtualShadowCasterRegistry;
+
+// The CLod variants, each its own extension over the shared CLod pipeline.
+enum class CLodExtensionType {
+    VisiblityBuffer, // The core (the host's "CLodOpaque").
+    AlphaBlend,      // clod-transparency.
+    Shadow,          // clod-vsm.
+    RayTracing,      // clod-rt: the ray tracing view and scene build.
+};
+
+struct CLodExtensionOptions {
+    bool enableReyes = true;
+    bool enableVoxelRasterization = false;
+    uint32_t voxelRasterWorkCapacity = 0u;
+    std::shared_ptr<CLodStreamingSystem> streamingSystem;
+    // On the variant that owns streaming: the CLOD_BRANCH_* its graph's views take, applied when the graph is attached.
+    uint32_t streamingActiveBranches = 0u;
+    // The build's caster set (FrameBuildOutputs::virtualShadowCasters): the shadow variant gathers their passes.
+    std::shared_ptr<VirtualShadowCasterRegistry> virtualShadowCasters;
+    std::shared_ptr<ProducerPersistentState> persistentState;
+    // The shadow variant's persistent atlas, as the host made it for this build (CLodEnsureDirectionalVsmAtlas).
+    std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
+    std::shared_ptr<org::ResourceGroup> slabResourceGroup;
+    std::shared_ptr<br::render::ICLodRayTracingSystem> rayTracingSystem;
+    // Raster leaves the draws the BVH represents to RayTracedVisibilityPass.
+    bool rayTracedPrimaryVisibility = false;
+    // Path tracing replaces raster: the primary variant schedules streaming only, and the RT view drives it instead.
+    bool pathTraced = false;
+    // On the RT view, the mode RayTracedVisibilityPass runs in, or none.
+    bool scheduleRayTracedVisibility = false;
+    uint32_t rayTracedVisibilityMode = 0u;
+    // On the primary raster variant, with rayTracingSystem: its culling is also the ray tracing view's (CLOD_UNIFIED_RT).
+    // Phase 1 writes the ray tracing view's cluster list, and the scene build follows it. No RT view variant is registered.
+    bool unifiedRayTracingCulling = false;
+    // The build's CLod context (CLodBuildContext.h), shared by every CLod extension of the build: the streaming binding, the core's
+    // exports, the primary buffers the host reads and the diagnostics records. Null: no build (nothing is recorded, publications
+    // are made at once and there is no streaming binding).
+    std::shared_ptr<clod::CLodBuildContext> buildContext;
+};
+
+// The visibility buffer CLod rasterizes into, at a resolution.
+std::shared_ptr<org::PixelBuffer> CreateCLodVisibilityBuffer(uint32_t width, uint32_t height);
+
+namespace br::render {
+
+    // ---- Extensions, one set per graph build.
+
+    // The variant `type` over a pipeline with room for maxVisibleClusters (the ray tracing view's: CLodRayTracingLimits::maxClustersInBvh).
+    std::unique_ptr<org::IRenderGraphExtension> MakeCLodExtension(CLodExtensionType type, uint32_t maxVisibleClusters, const CLodExtensionOptions& options);
+    // Unified culling: clod-rt building the BVH over the core extension's phase-1 culling, with no view of its own.
+    std::unique_ptr<org::IRenderGraphExtension> MakeCLodRayTracingOverCoreCulling(const CLodExtensionOptions& options);
+    // Streaming's frame tail, in the last graph that writes the feedback, after every CLod variant's passes of its graph.
+    std::unique_ptr<org::IRenderGraphExtension> MakeCLodStreamingTailExtension(std::shared_ptr<CLodStreamingSystem> streaming,
+        std::shared_ptr<clod::CLodBuildContext> buildContext);
+    // Where the alpha variant's transparent raster sits, for a transparency module that places its passes around it.
+    org::ExternalInsertPoint CLodTransparentTailInsertPoint();
+    org::ExternalInsertPoint CLodTransparentCompositeInsertPoint();
+    // Makes the shadow variant's directional VSM atlas in `persistent` if it isn't there: the host's, shared by every graph.
+    void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent);
+    // Lists a resource another module made for a CLod variant in CLod's diagnostics directory, under that variant.
+    void PublishCLodVariantResource(clod::CLodBuildContext* context, CLodExtensionType type, const std::shared_ptr<org::Resource>& resource);
+    // Recompiles every live work graph culling pass's work graph (shader hot reload). Returns how many.
+    std::size_t ReloadCLodWorkGraphs();
+
+    // ---- Streaming: one system per renderer, attached to each build's binding (CLodBuildContext::Streaming).
+
+    std::shared_ptr<CLodStreamingSystem> CreateCLodStreamingSystem(ICLodGeometryStorage* storage);
+    // Streaming runs with the binding's graph from now; a null binding stops it.
+    void AttachCLodStreamingGraph(CLodStreamingSystem& streaming, std::shared_ptr<CLodStreamingGraphBinding> binding);
+    void DetachCLodStreamingGraph(CLodStreamingSystem& streaming);
+    // Whether a binding has the shadow variant's buffers, and whether two bindings use the same buffers (a Visibility rebuild that
+    // shares them leaves Shading's graph working).
+    bool CLodStreamingBindingHasVirtualShadowResources(const CLodStreamingGraphBinding& binding);
+    bool CLodStreamingBindingsShareBuffers(const CLodStreamingGraphBinding& a, const CLodStreamingGraphBinding& b);
+
+    // ---- Renderer state CLod publishes, registered once with the host's state graph: the residency storage, then (after the host's
+    // geometry buffer and static state producers) the geometry residency.
+    void RegisterCLodResidencyStorageProducers(AsyncStateGraph& graph);
+    void RegisterGeometryResidencyStateProducer(AsyncStateGraph& graph);
+
+} // namespace br::render

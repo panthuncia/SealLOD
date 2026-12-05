@@ -20,7 +20,6 @@
 #include "Materials/Publication/MaterialStateArtifacts.h"
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"

@@ -12,7 +12,6 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingPasses.h"
 #include "Lighting/Stochastic/StochasticLightingResources.h"
 #include "../shaders/PerPassRootConstants/stochasticLightingRootConstants.h"
 
@@ -45,7 +44,7 @@ public:
     StochasticGuideBindings Declare(org::PassBuilder& builder) {
         StochasticGuideBindings bindings{};
         // Shader model 6.10 like the reference, whose includes (the shadow ray's) it shares; it traces nothing.
-        bindings.pipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/Stochastic/stochasticGuide.hlsl", L"StochasticGuideCS", "Stochastic.Guide.PSO"));
+        bindings.pipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Stochastic/stochasticGuide.hlsl", L"StochasticGuideCS", "Stochastic.Guide.PSO"));
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
         builder.ShaderResource(Builtin::CameraBuffer, Builtin::Light::InfoBuffer);
         // The primary surface and its shading, and the light grid (as selection declares them).

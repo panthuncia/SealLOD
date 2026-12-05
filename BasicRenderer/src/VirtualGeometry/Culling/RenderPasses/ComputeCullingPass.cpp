@@ -21,8 +21,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 namespace {
 

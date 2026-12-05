@@ -13,6 +13,7 @@
 #include <tuple>
 #include <vector>
 
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "Render/ResourceUseDeclaration.h"
@@ -57,143 +58,10 @@ namespace br::render {
 // passes and makes every barrier between them. Within a pass, the recording functions sync only between their own
 // dispatches and acceleration structure operations, and a buffer the pass leaves in another state than it declared has
 // that state declared as an internal transition.
-class CLodRayTracingSystem {
+class CLodRayTracingSystem final : public ICLodRayTracingSystem {
 public:
-    struct Limits {
-        // The cache, in 8 KiB pages: its one size setting. Zero sizes it from the device's memory budget, a sixth of it
-        // within [768 MiB, 2 GiB]: an r100 flight's working set is about 730 MiB, Zorah's 1.6 GiB. SARP_RT_CLAS_POOL_MB
-        // overrides it.
-        uint64_t clasPoolBytes = 0;
-        uint32_t maxClasSlots = 1u << 21; // Cached CLAS IDs, in chunks of 32.
-        uint32_t maxEntries = 1u << 17; // Cached groups; r100 caches about 46k.
-        // Sized from SaveLab peaks (docs/merge_hierarchies.md, "VRAM"); overflow drops work and the stats log counts it.
-        // What the RT view may select. Far more than the BLASes reference, because instances with the same cut share one.
-        // It also sizes the RT view's traversal frontiers and visible cluster buffers (36 B per cluster in all). Merged
-        // scenes peak at 0.58M (r100), Zorah at 2.8M; an unmerged r100 scene needs 4.3M: SARP_RT_MAX_LIST_CLUSTERS overrides it.
-        uint32_t maxClustersInBvh = 1u << 22;
-        // Clusters across all distinct BLASes: about 160 B each with the BLAS batch and its scratch. Peak 229k (r100),
-        // 770k (Zorah); past it BLASes are truncated. SARP_RT_MAX_CLUSTER_REFERENCES overrides it.
-        uint32_t maxClusterReferences = 1u << 20;
-        uint32_t maxBlases = 1u << 15; // Peak 16k.
-        // TLAS rows: 330 B each with the TLAS and its scratch. Peak 324k merged (r100); an unmerged r100 scene needs 552k:
-        // SARP_RT_MAX_INSTANCES overrides it.
-        uint32_t maxInstances = 1u << 19;
-        uint32_t maxClustersPerInstance = 1u << 16;
-        // Clusters built per frame at most; it sizes the one build arena, at 8.4 KiB each. SARP_RT_BUILD_BUDGET overrides it.
-        uint32_t clusterBuildBudget = 1u << 14;
-        // Sizes each frame in flight's transient arena, which holds this frame's groups that don't fit the cache, by real
-        // size: this many clusters at the largest a cluster can be. SARP_RT_TRANSIENT_BUDGET overrides it.
-        uint32_t transientBuildBudget = 1u << 11;
-        uint32_t maxDrawRecords = 1u << 21; // Draw record indices; the draw buffer holds 512k at r100.
-        // Instance keys for part portal occurrences, one per assembly transform (docs/merge_hierarchies.md).
-        uint32_t maxPortalOccurrences = 1u << 20;
-        uint32_t maxGroups = 1u << 21; // Global group indices the cache can hold; r100 reaches 0.3M.
-        uint32_t requestCapacity = 1u << 16;
-        uint32_t visibilityHashEntries = 1u << 19;
-        uint32_t blasShareEntries = 1u << 17; // A power of two, at least twice the BLASes expected.
-        uint32_t slabAddressEntries = 1u << 20; // Slab descriptor indices the slab address table covers.
-        uint32_t protectedFrames = 2u; // Frames that may still trace what a frame frees; at least the frames in flight.
-        uint32_t maxKeepAge = 600u; // Frames a group the RT view stopped using is kept when space runs short, at most.
-        // SARP_RT_OMM_POOL_MB overrides it; the index pool is scaled with it.
-        uint64_t ommArrayPoolBytes = 128ull * 1024ull * 1024ull; // 27 MiB in use after an r100 flight.
-        uint32_t ommIndexUnits = 1u << 17; // Clusters with micromap indices, at CLOD_RT_OMM_INDEX_UNIT_BYTES each; 26k at r100.
-        uint64_t ommUploadBytesPerFrame = 32ull << 20; // Baked micromaps and indices uploaded per frame.
-        uint64_t ommScratchBytes = 64ull << 20; // For a frame's micromap array builds.
-        uint32_t ommRebuildsPerFrame = 1024u; // Cached groups built again with micromaps per frame.
-        uint32_t ommTableWritesPerFrame = 4096u;
-        uint32_t ommRetryCapacity = 1u << 14; // Loads waiting for micromap pool room.
-        uint32_t ommIdleFiles = 64u; // Opened .clodomm files kept with no loaded group.
-    };
-
-    struct Stats {
-        bool initialized = false;
-        uint64_t clasPoolBytes = 0;
-        uint64_t clasBytesUsed = 0;
-        uint32_t cachedGroups = 0;
-        uint32_t clasBuildsLastFrame = 0;
-        uint32_t rejectedClasArgs = 0; // Cumulative: clusters built empty because their arguments were invalid.
-        uint64_t clasBuildsTotal = 0;
-        uint64_t clasFreedTotal = 0; // Clusters evicted or replaced.
-        // The cache, per frame: groups the list needed without a current CLAS (requests), built, cached, transient (and
-        // their clusters), that went transient for lack of room, and evicted (stale among them). Groups with no CLAS this
-        // frame: over the build budget (not built), or built with no room in the cache or the transient arena (discarded).
-        uint32_t requestsLastFrame = 0;
-        uint32_t admittedLastFrame = 0;
-        uint32_t persistentLastFrame = 0;
-        uint32_t transientLastFrame = 0;
-        uint32_t transientClustersLastFrame = 0;
-        uint32_t refusedLastFrame = 0;
-        uint32_t evictedLastFrame = 0;
-        uint32_t staleLastFrame = 0;
-        uint32_t notBuiltLastFrame = 0;
-        uint32_t discardedLastFrame = 0;
-        uint32_t discardedClustersLastFrame = 0;
-        uint64_t evictedTotal = 0;
-        uint64_t transientClustersTotal = 0;
-        uint64_t notBuiltTotal = 0;
-        uint64_t discardedTotal = 0;
-        // Clusters of the list placed without a CLAS, as null references: missing from the BVH that frame.
-        uint32_t missingClustersLastFrame = 0;
-        uint64_t missingClustersTotal = 0;
-        uint32_t keepAge = 0;
-        uint32_t cachedPages = 0;
-        uint32_t cachedClusters = 0;
-        float packingWaste = 0.0f; // The share of cached pages' space unused.
-        uint32_t oversizeClusters = 0; // Cumulative: CLAS larger than a page, which stay transient.
-        // Free, including what still waits out the frames in flight.
-        uint32_t freePages = 0;
-        uint32_t freeChunks = 0;
-        uint32_t freeEntries = 0;
-        uint32_t instances = 0;
-        uint32_t distinctBlases = 0;
-        uint32_t clustersInBvh = 0;
-        uint32_t droppedInstances = 0;
-        uint32_t tlasBuildRows = 0; // Rows the last TLAS was built over.
-        // Partitioned TLAS, last frame: instance writes, BLAS updates, slots retired, and work dropped for lack of room (slots
-        // or argument capacity; retried next frame). Partitions handed out so far, slots in the global partition, free slots.
-        uint32_t ptlasWrites = 0, ptlasUpdates = 0, ptlasRetired = 0, ptlasDropped = 0, ptlasPartitions = 0, ptlasGlobal = 0, ptlasFreeSlots = 0;
-        // BLAS cache, last frame: BLASes reused, built into blocks, built into the batch because they can't be kept or found
-        // no room, entries evicted, and entries kept.
-        uint32_t bcHits = 0, bcBuilt = 0, bcBatch = 0, bcUncacheable = 0, bcNoRoom = 0, bcEvicted = 0, bcLive = 0;
-        uint64_t clippedInstancesTotal = 0; // Live rows that fell past that bound, summed over frames.
-        uint32_t droppedClusters = 0;
-        uint32_t droppedBlases = 0;
-        uint32_t listClusters = 0;
-        uint32_t coarseConsumers = 0;
-        uint64_t blasResultBytes = 0;
-        uint64_t tlasBytes = 0;
-        uint64_t totalMemoryBytes = 0;
-        // GPU milliseconds per stage of the scene build, from the last slice to come back.
-        float msCount = 0.0f; // Grouping the list by instance, and recording what it needs from the cache.
-        float msClasBuild = 0.0f; // The cache's passes and the CLAS build.
-        float msAllocate = 0.0f;
-        float msPlace = 0.0f;
-        float msBlasBuild = 0.0f;
-        float msWriteInstances = 0.0f;
-        float msTlasBuild = 0.0f;
-        // Opacity micromaps.
-        bool ommEnabled = false;
-        uint64_t ommArrayBytesUsed = 0;
-        uint32_t ommIndexUnitsUsed = 0;
-        uint64_t ommGroupsLoaded = 0; // Loaded with their baked micromaps, since start.
-        uint64_t ommGroupsWithout = 0; // Asked for, but nothing baked for the material, or no room.
-        // Why, by OmmLoad::NoneReason: no pages or container, no file, the group not in it, a cluster count that doesn't
-        // match, too large to load.
-        std::array<uint64_t, 5> ommWithoutReasons{};
-        uint64_t ommMicromapsTotal = 0; // Micromaps uploaded, since start.
-        uint64_t ommUploadBytesTotal = 0;
-        uint32_t ommFilesOpen = 0;
-        uint32_t ommPending = 0; // Opening or waiting for upload room.
-        uint32_t ommRetries = 0; // Waiting for micromap pool room.
-        uint64_t ommReleasedTotal = 0; // Retired under pressure and freed, since start.
-        bool ommPressure = false;
-        uint32_t rebuiltLastFrame = 0; // Cached groups built again with micromaps.
-        uint32_t alphaInstances = 0;
-        uint32_t ommInstances = 0;
-        uint32_t ommDisabledInstances = 0;
-        std::array<uint32_t, 16> comparison{};
-        bool comparisonValid = false;
-    };
+    using Limits = CLodRayTracingLimits;
+    using Stats = CLodRayTracingStats;
 
     struct ScenePipelines {
         org::modules::ModulePipeline clear, resetDraws, count, allocate, addCoarseConsumers, allocateFinish, place, writeInstances;
@@ -218,21 +86,21 @@ public:
     // Use the preprocessor's opacity micromaps for alpha-tested groups, only for BVH users whose alpha test is
     // clodRayTracingAlpha.hlsli's. Resources exist only if this was on before EnsureInitialized, on a device that has
     // micromaps. Turned off later, existing micromaps are disabled on every instance and no new ones load.
-    void RequestOpacityMicromaps(bool enabled) noexcept { m_ommRequested = enabled; }
+    void RequestOpacityMicromaps(bool enabled) noexcept override { m_ommRequested = enabled; }
     bool OpacityMicromapsEnabled() const noexcept { return m_ommEnabled; }
     bool OpacityMicromapsActive() const noexcept { return m_ommEnabled && m_ommRequested; }
 
     // Creates everything at its limits. Safe to call repeatedly; false when the device can't do clusters.
-    bool EnsureInitialized(rhi::Device device, const RayTracingFeatureInfo& features);
-    bool IsInitialized() const noexcept { return m_stats.initialized; }
+    bool EnsureInitialized(rhi::Device device, const RayTracingFeatureInfo& features) override;
+    bool IsInitialized() const noexcept override { return m_stats.initialized; }
     VisibilityDescriptors GetVisibilityDescriptors() const noexcept;
 
     // ---- Render graph declarations, one per kind of pass that uses this system's buffers.
     // What passes that trace the scene read: the TLAS, and through it the BLAS batch, the CLAS pool and micromap arrays,
     // plus the CLAS info and instance rows hits read. By name, for passes made without the system.
-    static void DeclareTracing(org::RenderPassBuilder& builder);
+    static void DeclareTracing(org::RenderPassBuilder& builder) { DeclareCLodRayTracing(builder); }
     // The names DeclareTracing declares. Once the graph exists, before its passes are declared.
-    void RegisterGraphResources(org::RenderGraph& graph);
+    void RegisterGraphResources(org::RenderGraph& graph) override;
     // The scene build's passes, in this order.
     void DeclareSceneClas(org::RenderPassBuilder& builder) const;
     void DeclareSceneBlas(org::RenderPassBuilder& builder) const;
@@ -246,7 +114,7 @@ public:
     // Raytraced visibility, which clears the hash (and the comparison, which it then reads back when readStats).
     void DeclareVisibility(org::RenderPassBuilder& builder, bool readStats) const;
     // The path trace pass's pixel watch, when it's on.
-    void DeclarePixelWatch(org::RenderPassBuilder& builder) const;
+    void DeclarePixelWatch(org::RenderPassBuilder& builder) const override;
     // The RT view's culling writes which coarse clusters stand in for others; the BLAS pass reads it, the TLAS pass clears it.
     // The culling pass declares it as unordered access.
     std::shared_ptr<org::Buffer> GetCoarseCut() const;
@@ -254,10 +122,10 @@ public:
 
     // Once per frame, before recording and after AdvanceFrame: reads back statistics, and records new page slabs in the
     // slab address table. Constant time apart from new slabs.
-    void BeginFrame(clod::CLodGeometryStore& store);
+    void BeginFrame(clod::CLodGeometryStore& store) override;
     // Waits for micromap file opens. Before the mesh manager goes away.
-    void Shutdown();
-    ~CLodRayTracingSystem();
+    void Shutdown() override;
+    ~CLodRayTracingSystem() override;
 
     // The scene build, in three passes ordered by what they write and read. Each stage's scratch is graph memory live only
     // in its pass, so the stages share it. clusters and counter are the RT view's culling output; a stage that doesn't read
@@ -290,26 +158,26 @@ public:
     void RecordVisibilityEnd(org::RecordingContext& recording, bool readStats);
     // Pixel watch (SARP_RT_PIXEL_WATCH=<luminance>): the path trace pass clears it before tracing and reads it back after.
     // GetPixelWatchUav is CLOD_RT_PT_NO_DESCRIPTOR when it's off.
-    uint32_t GetPixelWatchUav() const noexcept;
-    float GetPixelWatchBright() const noexcept { return m_watchBright; }
+    uint32_t GetPixelWatchUav() const noexcept override;
+    float GetPixelWatchBright() const noexcept override { return m_watchBright; }
     // Whether the pixel watch exists (SARP_RT_PIXEL_WATCH): its readback takes a slice per frame, so the path tracer that copies it
     // is recorded at execution.
-    bool HasPixelWatch() const noexcept { return static_cast<bool>(m_pixelWatch); }
-    void RecordPixelWatchBegin(org::RecordingContext& recording, const br::PipelineState& clearPipeline);
-    void RecordPixelWatchEnd(org::RecordingContext& recording);
+    bool HasPixelWatch() const noexcept override { return static_cast<bool>(m_pixelWatch); }
+    void RecordPixelWatchBegin(org::RecordingContext& recording, const br::PipelineState& clearPipeline) override;
+    void RecordPixelWatchEnd(org::RecordingContext& recording) override;
     // At the start of each frame, before BeginFrame.
-    void AdvanceFrame() noexcept;
+    void AdvanceFrame() noexcept override;
 
     // Serializes BeginFrame with recording.
-    std::mutex& FrameOperationMutex() noexcept { return m_frameOperationMutex; }
-    const Stats& GetStats() const noexcept { return m_stats; }
-    const Limits& GetLimits() const noexcept { return m_limits; }
-    bool HasTlas() const noexcept { return m_tlasBuilt; }
-    uint32_t GetTlasSrv() const noexcept { return m_tlasSrv; }
-    uint32_t GetClasInfoSrv() const noexcept { return m_clasInfo.srv; }
+    std::mutex& FrameOperationMutex() noexcept override { return m_frameOperationMutex; }
+    const Stats& GetStats() const noexcept override { return m_stats; }
+    const Limits& GetLimits() const noexcept override { return m_limits; }
+    bool HasTlas() const noexcept override { return m_tlasBuilt; }
+    uint32_t GetTlasSrv() const noexcept override { return m_tlasSrv; }
+    uint32_t GetClasInfoSrv() const noexcept override { return m_clasInfo.srv; }
     // Per TLAS row (InstanceIndex()): uint4(draw, assembly transform, a cluster's group, 0). See CLOD_RT_INSTANCE_ID_PORTAL.
     // What hits read at InstanceIndex(): the rows by slot with a partitioned TLAS, by row with a classic one.
-    uint32_t GetInstanceRowsSrv() const noexcept { return m_partitionedTlas ? m_ptlasSlotRows.srv : m_instanceRows.srv; }
+    uint32_t GetInstanceRowsSrv() const noexcept override { return m_partitionedTlas ? m_ptlasSlotRows.srv : m_instanceRows.srv; }
     bool UsesPartitionedTlas() const noexcept { return m_partitionedTlas; }
 
 private:
@@ -547,5 +415,10 @@ private:
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> m_frameCsv{ nullptr, &std::fclose };
     uint64_t m_frameCsvStartTicks = 0;
 };
+
+// The system behind a host's handle: CreateCLodRayTracingSystem makes only this one.
+inline std::shared_ptr<CLodRayTracingSystem> AsCLodRayTracingSystem(const std::shared_ptr<ICLodRayTracingSystem>& system) {
+    return std::static_pointer_cast<CLodRayTracingSystem>(system);
+}
 
 } // namespace br::render

@@ -11,7 +11,7 @@
 #include <BasicTelemetry/Telemetry.h>
 #include <tracy/Tracy.hpp>
 
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 void CLodStreamingSystem::QueueVirtualShadowReadyDependency(
     const VirtualShadowDependency& dependency) {

@@ -12,8 +12,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingPasses.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 #include "BasicRenderer/Extensions/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -54,7 +53,7 @@ struct LensFlareSourcesBindings {
 
 struct LensFlareSourcesFrame {
     br::lens::GhostFlareFrame config;
-    std::shared_ptr<br::render::CLodRayTracingSystem> system;
+    std::shared_ptr<br::render::ICLodRayTracingScene> system;
     uint32_t targetWidth = 0, targetHeight = 0;
     bool operator==(const LensFlareSourcesFrame&) const = default;
 };
@@ -62,7 +61,7 @@ struct LensFlareSourcesFrame {
 // The sources and sensor frame (lensFlareSources.hlsl). With a ray tracing system (path traced), visibility is by ray query.
 class LensFlareSourcesPass : public org::TypedRenderGraphPass<LensFlareSourcesPass, LensFlareSourcesFrame, LensFlareSourcesBindings> {
 public:
-    LensFlareSourcesPass(std::shared_ptr<br::lens::GhostFlareManager> manager, std::shared_ptr<br::render::CLodRayTracingSystem> system,
+    LensFlareSourcesPass(std::shared_ptr<br::lens::GhostFlareManager> manager, std::shared_ptr<br::render::ICLodRayTracingScene> system,
         std::shared_ptr<org::ResourceGroup> slabs, uint32_t targetWidth, uint32_t targetHeight)
         : m_manager(std::move(manager)), m_system(std::move(system)), m_slabs(std::move(slabs)), m_targetWidth(targetWidth), m_targetHeight(targetHeight) {}
 
@@ -70,10 +69,10 @@ public:
         LensFlareSourcesBindings bindings{};
         bindings.rayQuery = m_system != nullptr;
         if (bindings.rayQuery) {
-            auto desc = CLodRtComputePipeline(L"Shaders/PostProcessing/lensFlareSources.hlsl", L"LensFlareSourcesCS", "LensFlare.Sources.RayQuery.PSO");
+            auto desc = br::render::CLodRtComputePipeline(L"Shaders/PostProcessing/lensFlareSources.hlsl", L"LensFlareSourcesCS", "LensFlare.Sources.RayQuery.PSO");
             desc.defines.push_back({ L"LENS_FLARE_RAY_QUERY", L"1" });
             bindings.pipeline = br::render::DeclarePipeline(desc);
-            br::render::CLodRayTracingSystem::DeclareTracing(builder);
+            br::render::DeclareCLodRayTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
             builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
                 Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
@@ -165,12 +164,12 @@ public:
 
 private:
     std::shared_ptr<br::lens::GhostFlareManager> m_manager;
-    std::shared_ptr<br::render::CLodRayTracingSystem> m_system;
+    std::shared_ptr<br::render::ICLodRayTracingScene> m_system;
     std::shared_ptr<org::ResourceGroup> m_slabs;
     uint32_t m_targetWidth = 0, m_targetHeight = 0;
     br::PipelineState m_pipeline;
     br::lens::GhostFlareFrame m_config;
-    std::shared_ptr<br::render::CLodRayTracingSystem> m_frameSystem;
+    std::shared_ptr<br::render::ICLodRayTracingScene> m_frameSystem;
 };
 
 struct LensFlareTraceBindings {
@@ -420,7 +419,7 @@ private:
 // Builds the four passes after the upscaler: the flare target is `divisor` times smaller than the output (the ghosts are
 // soft), and `system` (path traced, with a BVH) makes the source visibility a ray query instead of a depth test.
 inline void BuildLensFlarePasses(org::RenderGraph* graph, const std::shared_ptr<br::lens::GhostFlareManager>& manager,
-    std::shared_ptr<br::render::CLodRayTracingSystem> system, std::shared_ptr<org::ResourceGroup> slabs, uint32_t outputWidth, uint32_t outputHeight,
+    std::shared_ptr<br::render::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs, uint32_t outputWidth, uint32_t outputHeight,
     uint32_t divisor) {
     const uint32_t width = std::max(1u, outputWidth / std::max(divisor, 1u)), height = std::max(1u, outputHeight / std::max(divisor, 1u));
     org::TextureDescription description;

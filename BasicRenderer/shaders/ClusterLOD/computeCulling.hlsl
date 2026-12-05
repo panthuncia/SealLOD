@@ -768,7 +768,6 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
             lodCameraIsOrtho,
             forceLodDecision,
             rec.instanceIndex,
-            instanceData.materialSlotBase,
             rec.viewId);
         if (!portalWantsTraversal)
         {
@@ -834,7 +833,6 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
             nodeTouchesDirtyPages,
             forceLodDecision,
             rec.instanceIndex,
-            instanceData.materialSlotBase,
             rec.viewId,
             leaf))
         {
@@ -858,7 +856,6 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
             lodCam,
             lodCameraIsOrtho,
             rec.instanceIndex,
-            instanceData.materialSlotBase,
             rec.viewId,
             leaf.errorOverDistance,
             0.0f.xxx,

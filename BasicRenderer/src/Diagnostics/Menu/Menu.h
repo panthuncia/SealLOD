@@ -53,7 +53,6 @@
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
 #include "Scene/ECS/RendererECSManager.h"
 

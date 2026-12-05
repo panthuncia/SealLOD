@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -8,7 +8,7 @@
 #include <utility>
 
 #include "BasicRenderer/Pipeline/CLodRasterBucketTraits.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 namespace br::render {
 

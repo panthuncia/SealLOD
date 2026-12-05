@@ -21,7 +21,6 @@
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"

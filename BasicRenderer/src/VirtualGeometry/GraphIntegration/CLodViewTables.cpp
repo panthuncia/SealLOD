@@ -8,8 +8,8 @@
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include "Resources/PixelBuffer.h"
 #include <ORGModuleServices/Modules/PassRevision.h>
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
-#include "VirtualGeometry/Integration/BrCLodFrameSource.h"
+#include "Integrations/CLod/BrCLodSceneInputs.h"
+#include "Integrations/CLod/BrCLodFrameSource.h"
 
 namespace {
     // A family's conversion is kept while the family lives; an entry whose family is gone is dropped on the next lookup.

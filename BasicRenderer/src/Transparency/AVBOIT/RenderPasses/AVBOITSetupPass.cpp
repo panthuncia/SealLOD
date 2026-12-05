@@ -7,7 +7,6 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "Resources/GloballyIndexedResource.h"
-#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 
 AVBOITSetupPass::AVBOITSetupPass(
     std::shared_ptr<org::Buffer> configBuffer,

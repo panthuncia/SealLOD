@@ -8,7 +8,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 ClearDeepVisibilityPass::ClearDeepVisibilityPass(
     std::shared_ptr<org::Buffer> deepVisibilityCounterBuffer,

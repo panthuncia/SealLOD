@@ -1,5 +1,5 @@
 #pragma once
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStorage.h"
 
 class MeshManagerCLodGeometryStorage final : public ICLodGeometryStorage {

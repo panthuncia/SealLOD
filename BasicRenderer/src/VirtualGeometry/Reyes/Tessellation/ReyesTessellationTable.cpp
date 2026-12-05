@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/ReyesTessellationTable.h"
 
 #include <algorithm>
 #include <stdexcept>

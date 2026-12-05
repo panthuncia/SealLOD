@@ -1,4 +1,4 @@
-#include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
+#include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 
 #include <ranges>
 #include <unordered_set>

@@ -15,8 +15,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
@@ -40,7 +39,7 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesReplayMergePass.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesSeedPatchesPass.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesSplitPass.h"
-#include "VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/ReyesTessellationTable.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesTessellationTableUploadPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.h"
 #include "VirtualShadows/Rasterization/RenderPasses/VirtualShadowBlockExpandPass.h"
@@ -1347,8 +1346,8 @@ void CLodRasterPipeline::GatherStructuralPasses(org::RenderGraph& rg, ICLodPipel
                 config.rayTracingView = true;
                 config.rayTracingViewStreams = m_options.rayTracedPrimaryVisibility || m_options.pathTraced;
                 config.rayTracingViewPathTraced = m_options.pathTraced;
-                config.rtCoarseCut = m_options.rayTracingSystem->GetCoarseCut();
-                config.rtCoarseCutDescriptor = m_options.rayTracingSystem->GetCoarseCutUav();
+                config.rtCoarseCut = AsCLodRayTracingSystem(m_options.rayTracingSystem)->GetCoarseCut();
+                config.rtCoarseCutDescriptor = AsCLodRayTracingSystem(m_options.rayTracingSystem)->GetCoarseCutUav();
             }
             else if (traits.type == CLodExtensionType::VisiblityBuffer && m_options.rayTracedPrimaryVisibility) {
                 config.skipRayTracingCoveredDraws = true;
@@ -1360,8 +1359,8 @@ void CLodRasterPipeline::GatherStructuralPasses(org::RenderGraph& rg, ICLodPipel
                     config.rtVisibleClusterTransformIndices = m_rtVisibleClusterTransformIndicesBuffer;
                     config.rtVisibleClustersCounter = m_rtVisibleClustersCounterBuffer;
                     config.rtVisibleClusterCapacity = m_rtVisibleClusterCapacity;
-                    config.rtCoarseCut = m_options.rayTracingSystem->GetCoarseCut();
-                    config.rtCoarseCutDescriptor = m_options.rayTracingSystem->GetCoarseCutUav();
+                    config.rtCoarseCut = AsCLodRayTracingSystem(m_options.rayTracingSystem)->GetCoarseCut();
+                    config.rtCoarseCutDescriptor = AsCLodRayTracingSystem(m_options.rayTracingSystem)->GetCoarseCutUav();
                 }
             }
         }

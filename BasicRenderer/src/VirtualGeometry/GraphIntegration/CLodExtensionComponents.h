@@ -2,12 +2,7 @@
 
 #include <cstdint>
 
-enum class CLodExtensionType {
-    VisiblityBuffer,
-    AlphaBlend,
-    Shadow,
-    RayTracing,
-};
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h" // CLodExtensionType
 
 struct CLodExtensionVisibilityBufferTag {};
 struct CLodExtensionAlphaBlendTag {};

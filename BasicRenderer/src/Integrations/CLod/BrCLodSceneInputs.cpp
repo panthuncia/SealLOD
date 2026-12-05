@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "Integrations/CLod/BrCLodSceneInputs.h"
 
 #include <cstring>
 #include <utility>

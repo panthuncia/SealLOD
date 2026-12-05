@@ -20,7 +20,7 @@
 
 #include "Scene/ECS/RendererECSManager.h"
 #include "Runtime/Frame/RendererFrameInputs.h"
-#include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
+#include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"

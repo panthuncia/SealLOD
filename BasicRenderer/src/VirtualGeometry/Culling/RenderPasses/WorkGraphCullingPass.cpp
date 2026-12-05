@@ -25,9 +25,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "VirtualGeometry/Culling/PreparedCullingWorkloads.h"
-#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"

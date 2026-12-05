@@ -112,4 +112,4 @@ org::TextureDescription CreateVirtualShadowDirtyHierarchyDescription();
 // channels. It is a transient of the graphs that use it (allowAlias): one object for all of them, placed by each graph's
 // alias plan. The renderer keeps it in its frame interface and makes it again for another size.
 org::TextureDescription CreateCLodVisibilityBufferDescription(uint32_t width, uint32_t height);
-std::shared_ptr<org::PixelBuffer> CreateCLodVisibilityBuffer(uint32_t width, uint32_t height);
+// CreateCLodVisibilityBuffer: CLodModule.h.

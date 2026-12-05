@@ -1,6 +1,6 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesTessellationTableUploadPass.h"
 
-#include "VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/ReyesTessellationTable.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"

@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Integration/BrCLodBindings.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 
 #include <initializer_list>
 #include <string>

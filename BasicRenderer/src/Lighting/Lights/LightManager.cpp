@@ -7,7 +7,7 @@
 #include "Runtime/Device/DeletionManager.h"
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Views/ViewManager.h"
-#include "VirtualShadows/Views/ShadowViewService.h"
+#include "Scene/Views/ShadowViewService.h"
 #include "BasicRenderer/Extensions/Buffers/SortedUnsignedIntBuffer.h"
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"

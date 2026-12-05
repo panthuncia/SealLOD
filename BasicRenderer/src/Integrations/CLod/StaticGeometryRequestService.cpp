@@ -1,5 +1,5 @@
 #include <BasicRenderer/Streaming/StaticGeometryRequestService.h>
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include <stdexcept>
 
 namespace br::render {

@@ -40,9 +40,9 @@
 #include <HairIntegration/BrHairSceneSource.h>
 #include <HairIntegration/BrHairShaderInterfaces.h>
 #include <BasicRenderer/Modules/BrModuleHost.h>
-#include "VirtualGeometry/Integration/BrCLodBindings.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "Transparency/Integration/BrOitShaderInterfaces.h"
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
 #include <ProceduralWindIntegration/BrWindBindings.h>
 #include <ProceduralWindIntegration/BrWindShaderInterfaces.h>

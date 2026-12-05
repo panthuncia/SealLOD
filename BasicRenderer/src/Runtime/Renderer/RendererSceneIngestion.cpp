@@ -8,7 +8,7 @@
 #include <BasicTelemetry/Tracy.h>
 #include "Animation/Skeletons/SkeletonManager.h"
 #include "Materials/MaterialManager.h"
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
 #include "BasicRenderer/Streaming/TaskScheduler.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"

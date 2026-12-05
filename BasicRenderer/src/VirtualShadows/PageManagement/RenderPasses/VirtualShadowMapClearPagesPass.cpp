@@ -1,7 +1,7 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearPagesPass.h"
 #include "Render/PassBuilders.h"
 
-#include "VirtualGeometry/Integration/CLodHost.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"

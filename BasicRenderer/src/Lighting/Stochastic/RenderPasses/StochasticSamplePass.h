@@ -13,7 +13,12 @@
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 
-#include "VirtualGeometry/RayTracing/CLodRayTracingPasses.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
+#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Resources/PixelBuffer.h"
+#include "Render/PassBuilders.h"
+#include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
 #include "Runtime/Settings/SettingsManager.h"
@@ -41,7 +46,7 @@ struct StochasticSampleRun {
 
 // What Record bakes: the run without its frame number and parity, and the ray tracing system's views.
 struct StochasticSampleFrame {
-    std::shared_ptr<CLodRayTracingSystem> system;
+    std::shared_ptr<ICLodRayTracingScene> system;
     StochasticSampleRun run{};
     uint32_t tlasSrv = 0u, clasInfoSrv = 0u, instanceRowsSrv = 0u;
     bool operator==(const StochasticSampleFrame&) const = default;
@@ -105,7 +110,7 @@ struct StochasticSampleBindings {
 class StochasticSamplePass
     : public org::TypedRenderGraphPass<StochasticSamplePass, StochasticSampleFrame, StochasticSampleBindings> {
 public:
-    StochasticSamplePass(std::shared_ptr<CLodRayTracingSystem> system, std::shared_ptr<org::ResourceGroup> slabs,
+    StochasticSamplePass(std::shared_ptr<ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
         std::shared_ptr<StochasticLightingResources> resources, StochasticLightingPassMode mode, bool accumulate,
         StochasticSampleKernel kernel = StochasticSampleKernel::Single, std::shared_ptr<StochasticSampleState> state = nullptr)
         : m_system(std::move(system)), m_slabs(std::move(slabs)), m_resources(std::move(resources))
@@ -129,15 +134,15 @@ public:
         const auto kernel = bindings.kernel;
         switch (kernel) {
         case StochasticSampleKernel::Single:
-            bindings.pipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/Stochastic/stochasticReference.hlsl", L"StochasticReferenceCS", "Stochastic.Reference.PSO"));
+            bindings.pipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Stochastic/stochasticReference.hlsl", L"StochasticReferenceCS", "Stochastic.Reference.PSO"));
             break;
         case StochasticSampleKernel::Select:
-            bindings.pipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/Stochastic/stochasticSelect.hlsl", L"StochasticSelectCS", "Stochastic.Select.PSO"));
+            bindings.pipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Stochastic/stochasticSelect.hlsl", L"StochasticSelectCS", "Stochastic.Select.PSO"));
             break;
         case StochasticSampleKernel::Trace:
-            bindings.argumentsPipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/Stochastic/stochasticTrace.hlsl", L"StochasticTraceArgsCS", "Stochastic.TraceArgs.PSO"));
-            bindings.pipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/Stochastic/stochasticTrace.hlsl", L"StochasticTraceCS", "Stochastic.Trace.PSO"));
-            bindings.gradientPipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/Stochastic/stochasticTrace.hlsl", L"StochasticTraceGradientCS", "Stochastic.TraceGradient.PSO"));
+            bindings.argumentsPipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Stochastic/stochasticTrace.hlsl", L"StochasticTraceArgsCS", "Stochastic.TraceArgs.PSO"));
+            bindings.pipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Stochastic/stochasticTrace.hlsl", L"StochasticTraceCS", "Stochastic.Trace.PSO"));
+            bindings.gradientPipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Stochastic/stochasticTrace.hlsl", L"StochasticTraceGradientCS", "Stochastic.TraceGradient.PSO"));
             bindings.signature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
             break;
         case StochasticSampleKernel::Shade: {
@@ -145,7 +150,7 @@ public:
             // (the accumulation, the undenoised output) the shader names neither, and the pass declares neither: a pipeline
             // whose shader names a Builtin resource needs its pass to declare it in every graph the pipeline runs in, so the
             // define and the declaration go together ("Correctness pass (2026-11-17)", how to declare a resource conditionally).
-            auto desc = CLodRtComputePipeline(L"Shaders/Stochastic/stochasticShade.hlsl", L"StochasticShadeCS", "Stochastic.Shade.PSO");
+            auto desc = br::render::CLodRtComputePipeline(L"Shaders/Stochastic/stochasticShade.hlsl", L"StochasticShadeCS", "Stochastic.Shade.PSO");
             if (m_mode == StochasticLightingPassMode::Estimator && !m_accumulate && m_resources->Denoised()) {
                 desc.defines.push_back({ L"STOCHASTIC_SHADE_PAIRED", L"1" });
             }
@@ -159,7 +164,7 @@ public:
         const bool selects = kernel == StochasticSampleKernel::Single || kernel == StochasticSampleKernel::Select;
         const bool shades = kernel == StochasticSampleKernel::Single || kernel == StochasticSampleKernel::Shade;
         if (traces) {
-            CLodRayTracingSystem::DeclareTracing(builder);
+            DeclareCLodRayTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
             // What the alpha test of a ray's candidate hits reads (as the ray traced sun shadow declares).
             builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
@@ -482,7 +487,7 @@ private:
         return hash;
     }
 
-    std::shared_ptr<CLodRayTracingSystem> m_system;
+    std::shared_ptr<ICLodRayTracingScene> m_system;
     std::shared_ptr<org::ResourceGroup> m_slabs;
     std::shared_ptr<StochasticLightingResources> m_resources;
     std::shared_ptr<StochasticSampleState> m_state;

@@ -11,7 +11,7 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -20,7 +20,7 @@
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 
 struct RayTracedReflectionsFrameData {
-    std::shared_ptr<br::render::CLodRayTracingSystem> service;
+    std::shared_ptr<br::render::ICLodRayTracingScene> service;
     uint32_t width = 0u;
     uint32_t height = 0u;
     float maxDistance = 0.0f;
@@ -100,7 +100,7 @@ public:
         bindings.shadeTerrainPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",
             L"CLodRtReflectionShadeCS", "CLod.RayTracing.ReflectionShadeTerrain.PSO", terrainDefines)));
         bindings.hits = builder.UnorderedAccess(m_hits).View();
-        br::render::CLodRayTracingSystem::DeclareTracing(builder);
+        br::render::DeclareCLodRayTracing(builder);
         const auto output = builder.UnorderedAccessClear(Builtin::PostProcessing::ScreenSpaceReflections);
         bindings.outputShader = output.View(0);
         bindings.outputCpu = output.View(1);

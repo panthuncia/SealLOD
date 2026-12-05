@@ -17,7 +17,7 @@
 #include "Runtime/Publication/PersistentRendererPublication.h"
 #include "VirtualGeometry/Culling/RenderPasses/ComputeCullingPass.h"
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterSoftwareRasterizationPass.h"
-#include "VirtualGeometry/Culling/PreparedCullingWorkloads.h"
+#include "Integrations/CLod/PreparedCullingWorkloads.h"
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/clodPureComputeCullingRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"

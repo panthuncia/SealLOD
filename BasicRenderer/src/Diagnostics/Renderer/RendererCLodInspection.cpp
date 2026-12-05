@@ -19,7 +19,7 @@
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
 #include "Runtime/Frame/RendererFrameInputs.h"
 #include "Scene/Objects/ObjectManager.h"
-#include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
+#include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include "Runtime/IO/ReadbackCaptureService.h"
 

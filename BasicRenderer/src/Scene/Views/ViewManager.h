@@ -15,7 +15,7 @@
 #include "Resources/DynamicResource.h"
 #include "Interfaces/IResourceResolver.h"
 #include "Interfaces/IResourceProvider.h"
-#include "VirtualShadows/Views/ShadowViewService.h"
+#include "Scene/Views/ShadowViewService.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include "BasicRenderer/Extensions/Buffers/LazyDynamicStructuredBuffer.h"
 #include "BasicRenderer/Scene/Components.h"

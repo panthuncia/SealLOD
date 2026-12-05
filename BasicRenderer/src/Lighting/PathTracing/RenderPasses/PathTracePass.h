@@ -18,8 +18,8 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
-#include "VirtualGeometry/RayTracing/CLodRtShaderTable.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
+#include "Pipeline/PipelineState/RtShaderTable.h"
 #include "BasicRenderer/Extensions/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -33,7 +33,7 @@ struct PathTraceState {
     RayTracingPipelineRecipe recipe;
     std::shared_ptr<org::Buffer> arguments;
     std::mutex mutex;
-    std::shared_ptr<const br::render::CLodRtShaderTable> table;
+    std::shared_ptr<const br::render::RtShaderTable> table;
     // What accumulated samples depend on. Averaging across a change would keep what is no longer there. The settings that
     // change the image are in entry 5, the camera's view and unjittered projection in 6, and pathTracingCameraModelHash
     // (whatever else shapes primary rays, such as a lens) mixed with tableCodeHash in 7.
@@ -49,7 +49,7 @@ struct PathTraceState {
     // hash of the lens code the table's pipeline was compiled with (0: none), which accumulation depends on.
     uint64_t tableFrame = ~0ull;
     uint64_t tableCodeHash = 0u;
-    std::shared_ptr<const br::render::CLodRtShaderTable> frameTable;
+    std::shared_ptr<const br::render::RtShaderTable> frameTable;
     // The lens publication and pipeline cache generation the table was last found current for, with the pipeline it wanted:
     // while both are the same, the next frame takes the table without copying the recipe and looking the pipeline up (about
     // 6 us of the path traced Shading update per frame). Shader reloads advance the generation.
@@ -59,7 +59,7 @@ struct PathTraceState {
 
     // The table for this frame. The pipeline the published lens needs compiles on a worker: until it exists the last table
     // stays (its shader traces the surfaces for a polynomial it wasn't compiled with). Null until any has compiled.
-    std::shared_ptr<const br::render::CLodRtShaderTable> CurrentTable(uint64_t frame) {
+    std::shared_ptr<const br::render::RtShaderTable> CurrentTable(uint64_t frame) {
         std::scoped_lock lock(mutex);
         if (frame == tableFrame) return frameTable;
         tableFrame = frame;
@@ -93,7 +93,7 @@ struct PathTraceState {
         }
         if (!table || !table->IsCurrent(*pipeline)) {
             auto& device = DeviceManager::GetInstance();
-            table = br::render::CLodRtShaderTable::Create(device.GetDevice(), device.GetRayTracingFeatures(), *pipeline,
+            table = br::render::RtShaderTable::Create(device.GetDevice(), device.GetRayTracingFeatures(), *pipeline,
                 { recipe.GroupNames(), "PathTraceRayGen", { "PathTraceRadianceMiss", "PathTraceShadowMiss" },
                     { "PathTraceGeneralRadiance", "PathTraceGeneralShadow", "PathTraceTerrainRadiance", "PathTraceTerrainShadow" } },
                 "Path trace shader table");
@@ -127,7 +127,7 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     };
     // pathTrace.lib.hlsl: PathTracePayload, 22 words.
     state->recipe.maxPayloadBytes = 88u;
-    // The BVH's alpha-tested CLAS may carry opacity micromaps (CLodRayTracingSystem::RequestOpacityMicromaps), where the
+    // The BVH's alpha-tested CLAS may carry opacity micromaps (ICLodRayTracingSystem::RequestOpacityMicromaps), where the
     // device has them: a pipeline that allows them can't be created below ray tracing tier 1.2.
     if (DeviceManager::GetInstance().GetRayTracingFeatures().opacityMicromap) {
         state->recipe.flags = static_cast<rhi::RayTracingPipelineFlags>(state->recipe.flags | rhi::RTPipeline_AllowOpacityMicromaps);
@@ -215,15 +215,15 @@ public:
 private:
     std::shared_ptr<PathTraceState> m_state;
     br::PipelineState m_pipeline;
-    std::shared_ptr<const br::render::CLodRtShaderTable> m_table;
+    std::shared_ptr<const br::render::RtShaderTable> m_table;
     PathTraceArgsFrameData m_frame{};
 };
 
 // One run's values. Update makes them each run (the frame number, the accumulation restart, the table).
 struct PathTraceRun {
-    std::shared_ptr<br::render::CLodRayTracingSystem> system;
+    std::shared_ptr<br::render::ICLodRayTracingScene> system;
     std::shared_ptr<const br::lens::LensPublishedState> lens; // The physical lens this frame traces through; inactive is a pinhole.
-    std::shared_ptr<const br::render::CLodRtShaderTable> table;
+    std::shared_ptr<const br::render::RtShaderTable> table;
     uint32_t frame = 0u;
     uint32_t maxBounces = 2u;
     uint32_t flags = 0u;
@@ -233,8 +233,8 @@ struct PathTraceRun {
 // (pathTrace.lib.hlsl), and the accumulation restart is in the flags only when the pass accumulates, so a still camera replays
 // an accumulating trace and any camera replays the default one. The revision names the rest.
 struct PathTraceFrameData {
-    std::shared_ptr<br::render::CLodRayTracingSystem> system;
-    std::shared_ptr<const br::render::CLodRtShaderTable> table;
+    std::shared_ptr<br::render::ICLodRayTracingScene> system;
+    std::shared_ptr<const br::render::RtShaderTable> table;
     uint32_t maxBounces = 0u;
     uint32_t flags = 0u;
     bool hasTlas = false;
@@ -256,7 +256,7 @@ struct PathTraceBindings {
 // Replaces raster, material evaluation and deferred lighting. Everything after it reads HDRColorTarget as usual.
 class PathTracePass : public org::TypedRenderGraphPass<PathTracePass, PathTraceFrameData, PathTraceBindings> {
 public:
-    PathTracePass(std::shared_ptr<PathTraceState> state, std::shared_ptr<br::render::CLodRayTracingSystem> system, std::shared_ptr<org::ResourceGroup> slabs,
+    PathTracePass(std::shared_ptr<PathTraceState> state, std::shared_ptr<br::render::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
         bool terrainRvt, bool rayReconstruction, std::shared_ptr<br::lens::LensManager> lens = {})
         : m_state(std::move(state)), m_system(std::move(system)), m_slabs(std::move(slabs)), m_terrainRvt(terrainRvt), m_rayReconstruction(rayReconstruction),
           m_lens(std::move(lens)) {
@@ -297,7 +297,7 @@ public:
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
         // Primary hits ask for the mips they see. Nothing past them does: see pathTracingHit.hlsli.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
-        br::render::CLodRayTracingSystem::DeclareTracing(builder);
+        br::render::DeclareCLodRayTracing(builder);
         if (m_system) m_system->DeclarePixelWatch(builder);
         bindings.terrainRvt = m_terrainRvt;
         if (m_terrainRvt) {
@@ -460,7 +460,7 @@ public:
 
 private:
     std::shared_ptr<PathTraceState> m_state;
-    std::shared_ptr<br::render::CLodRayTracingSystem> m_system; // For its pixel watch's declaration; recording uses the frame's.
+    std::shared_ptr<br::render::ICLodRayTracingScene> m_system; // For its pixel watch's declaration; recording uses the frame's.
     std::shared_ptr<org::ResourceGroup> m_slabs;
     bool m_terrainRvt = false;
     bool m_rayReconstruction = false;

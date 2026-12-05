@@ -89,7 +89,7 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
 #include "Scene/Objects/ObjectManager.h"
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "Integrations/CLod/MeshManager.h"
 #include "Lighting/Lights/LightManager.h"
 #include "Lighting/Environment/EnvironmentManager.h"
 #include "Animation/Skeletons/SkeletonManager.h"
@@ -114,24 +114,18 @@
 #include "Resources/ResourceIdentifier.h"
 #include "Runtime/GraphIntegration/RenderGraphBuildHelper.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
-#include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
 #include "PostProcessing/Upscaling/UpscalingManager.h"
 #include "PostProcessing/FidelityFX/FFXManager.h"
 #include "Runtime/IO/DirectStorageManager.h"
 #include "Render/Runtime/OpenRenderGraphSettings.h"
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include "Runtime/GraphIntegration/IOExtension.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtension.h"
-#include "VirtualGeometry/Integration/BrCLodBindings.h"
-#include "VirtualGeometry/GraphIntegration/CLodRayTracingVariant.h"
-#include "Transparency/GraphIntegration/CLodAlphaVariant.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "Transparency/GraphIntegration/OitAvboitExtension.h"
 #include "Transparency/Integration/BrOitBindings.h"
-#include "VirtualShadows/GraphIntegration/CLodShadowVariant.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
-#include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
@@ -151,17 +145,14 @@
 #include "Scene/Objects/IndirectStateArtifacts.h"
 #include "Materials/Publication/MaterialStateArtifacts.h"
 #include "Materials/TextureStreaming/TextureBindingArtifacts.h"
-#include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
-#include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
-#include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
-#include "VirtualGeometry/Integration/BrCLodInstanceChanges.h"
+#include "Integrations/CLod/BrCLodInstanceChanges.h"
 
 namespace {
 // "1,3,4": a build's host epochs, for logs.
@@ -241,7 +232,7 @@ std::vector<uint32_t> Renderer::SelectBuildHostEpochs(uint32_t mask, bool shadow
     // Both come from the build's own inputs (the makers MakeFrameExtensions made), so the two graphs go in one set.
     const uint32_t shading = br::render::HostEpochBit(br::render::kShadingEpoch);
     if (wanted & visibility) {
-        const bool attachedShadow = m_frameInterface && m_frameInterface->clodStreaming && m_frameInterface->clodStreaming->HasVirtualShadowResources();
+        const bool attachedShadow = m_frameInterface && m_frameInterface->clodStreaming && br::render::CLodStreamingBindingHasVirtualShadowResources(*m_frameInterface->clodStreaming);
         if (shadowVariant || attachedShadow) wanted |= shading;
     }
     std::vector<uint32_t> selected;
@@ -1256,13 +1247,13 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
         // The binding the build's CLod extensions made (CLodBuildContext::Streaming), or none.
         const auto clodStreaming = build.clod ? build.clod->Streaming() : nullptr;
         // CLod streaming now runs with the new graph's binding; without CLod in the graph it stops.
-        if (const auto& streaming = m_producerPersistentState->clodStreaming) streaming->AttachGraph(clodStreaming);
+        if (const auto& streaming = m_producerPersistentState->clodStreaming) br::render::AttachCLodStreamingGraph(*streaming, clodStreaming);
         // Shading's graph (the alpha variant, the streaming tail) works with the binding's buffers. A Visibility rebuild shares
         // the attached ones (BuildCLodStreamingBinding); when it made new ones (the shadow variant's lists are per
         // build) and Shading's graph was not built with them, Shading is rebuilt: until then its tail submits nothing.
         const auto previous = m_frameInterface ? m_frameInterface->clodStreaming : nullptr;
         // SelectBuildHostEpochs puts Shading in such a build's set, so this is a fallback that should not run.
-        if (clodStreaming && previous && !clodStreaming->SharesBuffersWith(*previous) && !build.Declares(br::render::kShadingEpoch)) {
+        if (clodStreaming && previous && !br::render::CLodStreamingBindingsShareBuffers(*clodStreaming, *previous) && !build.Declares(br::render::kShadingEpoch)) {
             spdlog::warn("Renderer: a Visibility build replaced the CLod streaming buffers without a Shading graph in its set; Shading is "
                 "built again, and its streaming tail submits nothing until then");
             RequestGraphRebuild("CLod streaming buffers replaced by a Visibility build", br::render::HostEpochMaskOf({ br::render::kShadingEpoch }));
@@ -2221,8 +2212,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
 
     auto& persistent = *m_producerPersistentState;
     if (!persistent.clodStreaming) {
-        persistent.clodStreaming = std::make_shared<CLodStreamingSystem>();
-        persistent.clodStreaming->SetGeometryStorage(&m_pMeshManager->GetCLodGeometryStorage());
+        persistent.clodStreaming = br::render::CreateCLodStreamingSystem(&m_pMeshManager->GetCLodGeometryStorage());
     }
     if (!persistent.virtualShadowInvalidations) persistent.virtualShadowInvalidations = std::make_shared<VirtualShadowInvalidationQueue>();
     // The build's CLod context, which every CLod extension of the build gets (CLodExtensionOptions::buildContext).
@@ -2287,7 +2277,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 extensionType = CLodExtensionType::Shadow;
                 extensionId = "CLodShadow";
                 // The atlas is the renderer's, shared by every graph that binds it (R1: the largest VRAM item).
-                CLodShadowVariant::EnsureDirectionalVsmAtlas(persistent);
+                br::render::CLodEnsureDirectionalVsmAtlas(persistent);
                 directionalVsm = std::make_shared<const ProducerPersistentState::DirectionalVsmResources>(persistent.directionalVsm);
                 // The other epochs' graphs register the same objects for their receivers (DeclareFrameProviders).
                 in.directionalVsm = directionalVsm;
@@ -2363,14 +2353,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             // Each CLod variant is its own extension over the shared CLod pipeline: the core (CLodOpaque), clod-transparency
             // (CLodAlpha) and clod-vsm (CLodShadow).
             makers[extensionId] = [extensionType, maxClusters, variantOptions]() -> ExtensionPtr {
-                switch (extensionType) {
-                case CLodExtensionType::AlphaBlend:
-                    return std::make_unique<CLodAlphaVariant>(maxClusters, variantOptions);
-                case CLodExtensionType::Shadow:
-                    return std::make_unique<CLodShadowVariant>(maxClusters, variantOptions);
-                default:
-                    return std::make_unique<CLodExtension>(maxClusters, variantOptions);
-                }
+                return br::render::MakeCLodExtension(extensionType, maxClusters, variantOptions);
             };
 
             if (id == br::pipeline::TechniqueId::ClusterLod && rayTracingSystem && !unifiedCulling) {
@@ -2390,7 +2373,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .rayTracedVisibilityMode = m_rayTracedPrimaryVisibilityMode == 2u ? 1u : 0u,
                     .buildContext = clodContext };
                 makers["CLodRayTracing"] = [rayTracingClusters, rayTracingOptions]() -> ExtensionPtr {
-                    return std::make_unique<CLodRayTracingVariant>(rayTracingClusters, rayTracingOptions);
+                    return br::render::MakeCLodExtension(CLodExtensionType::RayTracing, rayTracingClusters, rayTracingOptions);
                 };
             }
             // Unified culling: clod-rt builds the BVH over the core extension's phase-1 culling, with no view of its own. Its
@@ -2402,7 +2385,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .pathTraced = pathTraced,
                     .buildContext = clodContext };
                 makers["CLodRayTracing"] = [rayTracingOptions]() -> ExtensionPtr {
-                    return CLodRayTracingVariant::OverCoreCulling(rayTracingOptions);
+                    return br::render::MakeCLodRayTracingOverCoreCulling(rayTracingOptions);
                 };
             }
         });
@@ -2422,11 +2405,11 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 return br::render::CLodTryGetEnumSetting<CLodTransparencyMode>(CLodTransparencyModeSettingName).value()
                     == CLodTransparencyMode::AVBOIT;
             };
-            options.tailInsertPoint = CLodAlphaVariant::TransparentTailInsertPoint();
-            options.compositeInsertPoint = CLodAlphaVariant::TransparentCompositeInsertPoint();
+            options.tailInsertPoint = br::render::CLodTransparentTailInsertPoint();
+            options.compositeInsertPoint = br::render::CLodTransparentCompositeInsertPoint();
             // Listed in CLod's diagnostics directory under the alpha variant, as when the variant made them.
             options.publishDiagnostic = [clodContext](const std::shared_ptr<org::Resource>& resource) {
-                PublishCLodResource(clodContext.get(), GetVariantTraits(CLodExtensionType::AlphaBlend), resource);
+                br::render::PublishCLodVariantResource(clodContext.get(), CLodExtensionType::AlphaBlend, resource);
             };
             return std::make_unique<OitAvboitExtension>(std::move(options));
         };
@@ -2437,7 +2420,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     epochs["CLodStreamingTail"] = br::render::kShadingEpoch;
     if (makers.contains("CLodOpaque")) {
         makers["CLodStreamingTail"] = [streaming, clodContext]() -> ExtensionPtr {
-            return std::make_unique<CLodStreamingTailExtension>(streaming, clodContext);
+            return br::render::MakeCLodStreamingTailExtension(streaming, clodContext);
         };
     }
     // Readback captures after a named pass are copy passes this extension places after their anchors. The capture sites
