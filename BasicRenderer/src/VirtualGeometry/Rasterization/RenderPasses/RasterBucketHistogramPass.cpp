@@ -11,6 +11,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodHistogramRootConstants.h"
@@ -75,10 +76,8 @@ RasterBucketHistogramBindings RasterBucketHistogramPass::Declare(org::PassBuilde
             CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
-            CLodIn::Scene::InstanceTransforms,
-            CLodIn::Material::MaterialData,
-            CLodIn::Material::TextureStreamingMetadata);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+            CLodIn::Scene::InstanceTransforms);
+    clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster });
     if (m_reyesOwnershipBitsetBuffer) {
         bindings.reyesOwnership = builder.ShaderResource(m_reyesOwnershipBitsetBuffer);
     }

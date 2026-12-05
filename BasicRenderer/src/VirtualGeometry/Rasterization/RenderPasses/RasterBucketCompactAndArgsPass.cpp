@@ -13,6 +13,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodCompactionRootConstants.h"
@@ -98,10 +99,8 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
             CLodIn::Deformation::SkinningInstanceInfo,
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-            CLodIn::Material::MaterialData,
-            CLodIn::Material::TextureStreamingMetadata);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases);
+    clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster });
     bindings.indirectCommand = builder.IndirectArguments(m_indirectCommand);
     bindings.histogram = builder.ShaderResource(m_histogramBuffer);
     bindings.offsets = builder.ShaderResource(m_offsetsBuffer);

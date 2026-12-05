@@ -18,6 +18,7 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
@@ -108,9 +109,6 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
-            CLodIn::Material::MaterialData,
-            CLodIn::Material::OpenPBRData,
-            CLodIn::Material::TextureStreamingMetadata,
             CLodIn::Deformation::BoneTransforms,
             CLodIn::Deformation::SkinningInstanceInfo,
             CLodIn::View::Cameras,
@@ -124,7 +122,8 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
             CLod::AssemblyTransforms,
             CLod::AssemblyBoneRemaps,
             CLod::AssemblyBoneRemapIndices);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+    // The alpha tests', and the visibility output's material reads (utilities.hlsli).
+    clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster, clod::kShaderInterfaceMaterialResolve });
     builder.IsGeometryPass();
     ClusterRasterBindings bindings;
     {

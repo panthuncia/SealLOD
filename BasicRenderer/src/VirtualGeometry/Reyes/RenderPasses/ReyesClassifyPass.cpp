@@ -5,6 +5,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "../shaders/PerPassRootConstants/clodReyesRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -47,19 +48,17 @@ ReyesClassifyBindings ReyesClassifyPass::Declare(org::PassBuilder& builder)
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
-            CLodIn::Material::MaterialData,
             CLod::Offsets,
             CLod::MeshMetadata,
             CLod::AssemblyTransforms,
             CLod::AssemblyBoneRemaps,
             CLod::AssemblyBoneRemapIndices,
-            CLodIn::Material::TextureStreamingMetadata,
             CLodIn::Scene::ObjectTransforms,
             CLodIn::View::CullingCameras,
             CLodIn::Deformation::BoneTransforms,
             CLodIn::Deformation::SkinningInstanceInfo);
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+    clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster });
     ReyesClassifyBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesClassify.hlsl",
             L"ReyesClassifyCS", "CLod.ReyesClassify.PSO")),

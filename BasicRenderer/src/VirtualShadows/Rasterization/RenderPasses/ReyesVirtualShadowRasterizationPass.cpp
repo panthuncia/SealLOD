@@ -11,6 +11,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
@@ -72,36 +73,13 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
             CLodIn::View::CullingCameras,
             CLodIn::View::Cameras,
             CLodVsm::DirectionalPageViewInfo,
-            CLodIn::Material::MaterialData,
             CLod::Offsets,
             CLod::MeshMetadata,
-            CLodIn::Material::OpenPBRData,
-            CLodIn::Material::Terrain::Sets,
-            CLodIn::Material::Terrain::Layers,
-            CLodIn::Material::Terrain::StochasticLayers,
-            CLodIn::Material::Terrain::LayerRefs,
-            CLodIn::Material::Terrain::Regions,
-            CLodIn::Material::Terrain::WeightBlocks,
-            CLodIn::Material::Terrain::RvtInfo,
-            CLodIn::Material::Terrain::RvtClipInfos,
-            CLodIn::Material::Terrain::RvtPageTable,
-            CLodIn::Material::Terrain::RvtPageKeys,
-            CLodIn::Material::Terrain::RvtPhysicalPageOwner,
-            CLodIn::Material::Terrain::RvtPhysicalPageAtlas,
-            CLodIn::Material::Terrain::RvtHeightResidentCache,
-            CLodIn::Material::Terrain::RvtHeightAtlas,
-            CLodIn::Material::Terrain::RvtAlbedoAtlas,
-            CLodIn::Material::Terrain::RvtNormalAtlas,
-            CLodIn::Material::Terrain::RvtMaterialAtlas,
-            CLodIn::Material::TextureStreamingMetadata,
             CLodIn::Deformation::BoneTransforms,
             CLodIn::Deformation::SkinningInstanceInfo);
-    builder->UnorderedAccess(
-            CLodIn::Material::TextureStreamingFeedback,
-            CLodIn::Material::Terrain::RvtRequestMasks,
-            CLodIn::Material::Terrain::RvtRequestList,
-            CLodIn::Material::Terrain::RvtCounters,
-            CLodIn::Material::Terrain::RvtStats);
+    // The displacement material and the terrain's (with its virtual texture's page requests).
+    clod::DeclareCLodShaderInterfaces(*builder, { clod::kShaderInterfaceMaterialDisplacement,
+        clod::kShaderInterfaceMaterialDisplacementTerrain });
     builder->ConstantBuffer(CLodIn::View::FrameConstants);
 
     if (m_slabResourceGroup) {

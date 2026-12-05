@@ -4,8 +4,11 @@
 
 #include "Render/RenderGraph/ModuleBindings.h"
 
+namespace org::modules { class IShaderInterfaceService; }
+
 // BasicRenderer's bindings for the CLod extensions: each logical name of CLodResourceNames.h ("CLod::Groups",
-// "CLodVsm::PageTable", "CLodRt::Tlas", "CLodIn::Material::Terrain::RvtInfo", ...) to the renderer's graph name for it.
+// "CLodVsm::PageTable", "CLodRt::Tlas", "CLodIn::View::Cameras", ...) to the renderer's graph name for it, and the renderer's
+// implementations of CLod's shader interfaces (CLodShaderInterfaces.h), which own the material data CLod's shaders read.
 namespace br::render {
 
 	// The bindings the renderer attaches to every CLod extension id (IsBrCLodExtensionId). Not strict: a name they do not map
@@ -15,6 +18,12 @@ namespace br::render {
 	// change no lookup: they are identity for everything CLod names. They start translating in stage 3b, when the constants
 	// become logical names.
 	org::ModuleBindings MakeBrCLodBindings();
+
+	// Registers BasicRenderer's implementations of CLod's material shader interfaces (clod::kShaderInterfaces): for each, the
+	// renderer's resources its HLSL reads by name, with the access CLod's passes have always declared them with. Call it on the
+	// service CLod uses (CLodShaderInterfaceService): the module host's before the renderer builds its graph; CLod's own service
+	// registers these itself.
+	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service);
 
 	// Whether an extension id is one of the renderer's CLod extensions: CLodOpaque, CLodAlpha, CLodShadow, CLodRayTracing,
 	// CLodStreamingTail.

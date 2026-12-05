@@ -20,6 +20,7 @@
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "Render/Runtime/UploadTypes.h"
@@ -226,10 +227,14 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
         CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
         CLodIn::Deformation::InverseSkinMatrices,
         CLodIn::Deformation::BoneTransforms,
-        CLodIn::Deformation::SkinningInstanceInfo,
-        CLodIn::Material::MaterialData,
-        CLodIn::Material::TextureStreamingMetadata);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+        CLodIn::Deformation::SkinningInstanceInfo);
+    // The host's material data: the alpha tests', and with Reyes the displacement's, terrain's included.
+    if (m_resources.reyes.enabled) {
+        clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster, clod::kShaderInterfaceMaterialDisplacement,
+            clod::kShaderInterfaceMaterialDisplacementTerrain });
+    } else {
+        clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster });
+    }
     br::render::DeclareCullingWorkloadInputs(builder, m_config);
 
     if (m_voxelQueueTable.Enabled()) {
@@ -251,33 +256,6 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
             builder.ShaderResource(CLodVsm::PageTable,
                 org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
     }
-    if (m_resources.reyes.enabled) {
-        builder.ShaderResource(
-            CLodIn::Material::OpenPBRData,
-            CLodIn::Material::Terrain::Sets,
-            CLodIn::Material::Terrain::Layers,
-            CLodIn::Material::Terrain::StochasticLayers,
-            CLodIn::Material::Terrain::LayerRefs,
-            CLodIn::Material::Terrain::Regions,
-            CLodIn::Material::Terrain::WeightBlocks,
-            CLodIn::Material::Terrain::RvtInfo,
-            CLodIn::Material::Terrain::RvtClipInfos,
-            CLodIn::Material::Terrain::RvtPageTable,
-            CLodIn::Material::Terrain::RvtPageKeys,
-            CLodIn::Material::Terrain::RvtPhysicalPageOwner,
-            CLodIn::Material::Terrain::RvtPhysicalPageAtlas,
-            CLodIn::Material::Terrain::RvtHeightResidentCache,
-            CLodIn::Material::Terrain::RvtHeightAtlas,
-            CLodIn::Material::Terrain::RvtAlbedoAtlas,
-            CLodIn::Material::Terrain::RvtNormalAtlas,
-            CLodIn::Material::Terrain::RvtMaterialAtlas);
-        builder.UnorderedAccess(
-            CLodIn::Material::Terrain::RvtRequestMasks,
-            CLodIn::Material::Terrain::RvtRequestList,
-            CLodIn::Material::Terrain::RvtCounters,
-            CLodIn::Material::Terrain::RvtStats);
-    }
-
     builder.UnorderedAccess(CLodIn::Outputs::DebugVisualization);
     // Page pool slabs are a group, so new slabs invalidate the declaration.
     if (m_resources.pagePoolSlabs) {

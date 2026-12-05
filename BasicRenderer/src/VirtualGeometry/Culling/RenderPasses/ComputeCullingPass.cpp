@@ -16,6 +16,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
@@ -293,11 +294,9 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
         CLodIn::Scene::ObjectTransforms,
         CLodIn::View::Cameras,
         CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-        CLodIn::Material::MaterialData,
-        CLodIn::Material::TextureStreamingMetadata,
         CLodIn::Deformation::BoneTransforms,
         CLodIn::Deformation::SkinningInstanceInfo);
-    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+    clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster });
     br::render::DeclareCullingWorkloadInputs(builder, m_config);
     builder.InternalTransition(outputs.visibleClustersCounter, computeReadState);
     builder.InternalTransition(replay.state, computeReadState);

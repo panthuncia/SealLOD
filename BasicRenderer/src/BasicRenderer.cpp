@@ -40,6 +40,7 @@
 #include <HairIntegration/BrHairSceneSource.h>
 #include <HairIntegration/BrHairShaderInterfaces.h>
 #include <BasicRenderer/Modules/BrModuleHost.h>
+#include "VirtualGeometry/Integration/BrCLodBindings.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
 #include <ProceduralWindIntegration/BrWindBindings.h>
@@ -2005,6 +2006,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
     br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
     if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {
+        // CLod finds its material interfaces in the host's service once the host is set (CLodShaderInterfaceService).
+        br::render::RegisterBrCLodShaderInterfaces(*interfaces);
         br::hair::RegisterBrHairShaderInterfaces(*interfaces, std::filesystem::current_path() / "HairShaders");
         br::wind::RegisterBrWindShaderInterfaces(*interfaces, std::filesystem::current_path() / "WindShaders");
     }

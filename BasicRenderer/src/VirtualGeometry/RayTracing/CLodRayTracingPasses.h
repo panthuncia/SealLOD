@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Render/PassBuilders.h"
 #include "BasicRenderer/Extensions/PipelineDescs.h" // CLodRtComputePipeline, for BasicRenderer's ray query passes.
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -159,10 +160,11 @@ public:
             m_system->DeclareSceneClas(builder);
             // Read by the cache's shaders, and by the CLAS build, which builds from the pages' vertices and indices.
             if (m_slabs) builder.AccelerationStructureBuildInput(ResourceGroupResolver(m_slabs));
-            builder.ShaderResource(CLodIn::Scene::MeshRecords, CLodIn::Scene::MeshTemplates, CLodIn::Scene::DrawRecords, CLodIn::Material::MaterialData,
+            builder.ShaderResource(CLodIn::Scene::MeshRecords, CLodIn::Scene::MeshTemplates, CLodIn::Scene::DrawRecords,
                 CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata, CLod::Groups,
                 CLod::Segments, CLod::GroupPageMap, // The cache finds a group's pages, to build it.
                 CLod::StreamingRuntimeState, CLod::StreamingNonResidentBits); // And builds again only resident groups.
+            clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterial }); // The slots' host material rows.
             break;
         case Stage::Blas:
             m_system->DeclareSceneBlas(builder);
@@ -171,10 +173,10 @@ public:
         case Stage::Tlas:
             bindings.tlasInstances = m_system->DeclareSceneTlas(builder, Kept);
             builder.ShaderResource(CLodIn::Scene::MeshRecords, CLodIn::Scene::MeshTemplates, CLodIn::Scene::DrawRecords, CLodIn::Scene::InstanceTransforms,
-                CLodIn::Material::MaterialData, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata,
-                CLod::Groups, CLod::AssemblyTransforms,
-                CLodIn::Material::TextureStreamingMetadata); // The instance check reads alpha textures' residency,
-            builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedback); // and keeps them resident at their test mip.
+                CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata,
+                CLod::Groups, CLod::AssemblyTransforms);
+            // The instance check reads alpha textures' residency, and keeps them resident at their test mip.
+            clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRay });
             break;
         }
         if constexpr (AtExecution) builder.RecordAtExecution();
@@ -342,11 +344,12 @@ public:
         // Far from where raster's lists grow: hardware from the bottom, Reyes from the top.
         bindings.recordBase = bindings.capacity / 2u;
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-        builder.ShaderResource(CLodIn::View::Cameras, CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::Material::MaterialData, CLodIn::Scene::MeshTemplates,
+        builder.ShaderResource(CLodIn::View::Cameras, CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords, CLodIn::Scene::InstanceTransforms, CLodIn::Scene::ObjectTransforms, CLodIn::View::CullingCameras,
             CLod::Offsets, CLod::MeshMetadata, CLod::Groups, CLod::AssemblyTransforms,
-            CLod::AssemblyBoneRemaps, CLod::AssemblyBoneRemapIndices, CLodIn::Deformation::SkinningInstanceInfo,
-            CLodIn::Material::TextureStreamingMetadata);
+            CLod::AssemblyBoneRemaps, CLod::AssemblyBoneRemapIndices, CLodIn::Deformation::SkinningInstanceInfo);
+        // The alpha coverage test's material reads. Reads only: this pass has never declared the texture streaming feedback.
+        clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster }, clod::CLodShaderInterfaceUse::ReadsOnly);
         builder.ConstantBuffer(CLodIn::View::FrameConstants);
         return bindings;
     }

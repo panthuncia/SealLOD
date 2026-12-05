@@ -13,10 +13,12 @@
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/SettingsService.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include <ORGModuleServices/Modules/TelemetryService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
+#include "VirtualGeometry/Integration/BrCLodBindings.h"
 #include "Runtime/Settings/SettingsManager.h"
 
 namespace br::render {
@@ -31,12 +33,24 @@ namespace br::render {
 		std::atomic<modules::ITelemetryService*> g_telemetry{ nullptr };
 		std::atomic<modules::IDebugPanelService*> g_panels{ nullptr };
 		std::atomic<modules::IModulePipelineService*> g_pipelines{ nullptr };
+		std::atomic<modules::IShaderInterfaceService*> g_shaderInterfaces{ nullptr };
 
 		// CLod's own panel service, for when no host is set or the host offers none. Never destroyed before exit, so a
 		// registration that outlives a host still points somewhere valid.
 		modules::DefaultDebugPanelService& OwnDebugPanels() {
 			static modules::DefaultDebugPanelService panels;
 			return panels;
+		}
+
+		// CLod's own shader interface service, with BasicRenderer's implementations of CLod's interfaces, for when no host is set
+		// or the host offers none (SARP sets no host). Never destroyed before exit, like the panels.
+		modules::DefaultShaderInterfaceService& OwnShaderInterfaces() {
+			static modules::DefaultShaderInterfaceService& service = [] () -> modules::DefaultShaderInterfaceService& {
+				static modules::DefaultShaderInterfaceService own;
+				RegisterBrCLodShaderInterfaces(own);
+				return own;
+			}();
+			return service;
 		}
 
 		modules::ISettingsService* HostSettings() { return g_settings.load(std::memory_order_acquire); }
@@ -112,6 +126,7 @@ namespace br::render {
 		g_telemetry.store(host ? host->GetService<modules::ITelemetryService>() : nullptr, std::memory_order_release);
 		g_panels.store(host ? host->GetService<modules::IDebugPanelService>() : nullptr, std::memory_order_release);
 		g_pipelines.store(host ? host->GetService<modules::IModulePipelineService>() : nullptr, std::memory_order_release);
+		g_shaderInterfaces.store(host ? host->GetService<modules::IShaderInterfaceService>() : nullptr, std::memory_order_release);
 		g_host.store(host, std::memory_order_release);
 	}
 
@@ -127,6 +142,11 @@ namespace br::render {
 	org::modules::IModulePipelineService& CLodPipelineService() {
 		if (auto* pipelines = g_pipelines.load(std::memory_order_acquire)) return *pipelines;
 		return br::GetPipelineService();
+	}
+
+	org::modules::IShaderInterfaceService& CLodShaderInterfaceService() {
+		if (auto* interfaces = g_shaderInterfaces.load(std::memory_order_acquire)) return *interfaces;
+		return OwnShaderInterfaces();
 	}
 
 	void CLodDrawDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel) {

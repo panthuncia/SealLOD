@@ -4,6 +4,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "../shaders/PerPassRootConstants/clodReyesSplitRootConstants.h"
@@ -74,12 +75,10 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
             CLodIn::Scene::InstanceTransforms,
             CLodIn::Scene::ObjectTransforms,
             CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
-            CLodIn::Material::MaterialData,
-            CLodIn::Material::OpenPBRData,
-            CLodIn::Material::TextureStreamingMetadata,
             CLodIn::View::CullingCameras,
             CLodIn::View::Cameras);
-    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+    // The displacement material, and the material reads of clodResolveCommon.hlsli.
+    clod::DeclareCLodShaderInterfaces(*builder, { clod::kShaderInterfaceMaterialDisplacement, clod::kShaderInterfaceMaterialResolve });
     ReyesSplitBindings bindings;
     bindings.clearCountersPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
         L"ClearReyesSplitOutputCountersCSMain", "CLod.ReyesSplit.ClearCounters.PSO"));

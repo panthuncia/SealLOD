@@ -8,6 +8,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
@@ -55,9 +56,6 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
-            CLodIn::Material::MaterialData,
-            CLodIn::Material::OpenPBRData,
-            CLodIn::Material::TextureStreamingMetadata,
             CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup,
             CLodIn::TransparentShading::Environment::InfoBuffer,
             CLodIn::View::Cameras,
@@ -82,7 +80,7 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
             CLodIn::TransparentShading::Noise::BlueNoise2D);
     builder->ShaderResource(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement,
         org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
-    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedback);
+    clod::DeclareCLodShaderInterfaces(*builder, { clod::kShaderInterfaceMaterialResolve });
     builder->UnorderedAccess(CLodIn::Outputs::HDRColor);
     builder->UnorderedAccess(CLodIn::Outputs::DebugVisualization);
 

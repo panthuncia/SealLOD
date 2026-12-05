@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace org::modules { class IModuleHost; class IDebugPanelService; class IModulePipelineService; }
+namespace org::modules { class IModuleHost; class IDebugPanelService; class IModulePipelineService; class IShaderInterfaceService; }
 
 // CLod's way to its host's services (ORGModuleServices/Modules/): settings through ISettingsService and gauges and counters
 // through ITelemetryService. Until a host is set, or for a service the host does not offer, the helpers use BasicRenderer's
@@ -36,6 +36,11 @@ namespace br::render {
 	// The pipeline service CLod declares its pipelines and command signatures with: the host's, or BasicRenderer's own
 	// (br::GetPipelineService) when no host is set or the host offers none. Process-wide, any thread.
 	org::modules::IModulePipelineService& CLodPipelineService();
+	// The shader interface service CLod's passes find the host's implementations of CLod's shader interfaces in
+	// (CLodShaderInterfaces.h): the host's, or CLod's own when no host is set or the host offers none. CLod's own holds
+	// BasicRenderer's implementations (RegisterBrCLodShaderInterfaces), so a renderer without a host declares what it always did.
+	// A host's service holds what the host registered. Process-wide, any thread.
+	org::modules::IShaderInterfaceService& CLodShaderInterfaceService();
 	// Hands each panel registered with CLodDebugPanelService to drawPanel(name, draw), in registration order, for the renderer's
 	// menu: those of CLod's own service, or of a BrModuleHost host (BrModuleHost::DrawDebugPanels, every module's panels). Another
 	// host draws its panels itself, and this hands none. UI thread.

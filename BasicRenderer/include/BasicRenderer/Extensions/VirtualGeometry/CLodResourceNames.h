@@ -6,11 +6,12 @@
 //
 // - CLod, CLodVsm and CLodRt are the resources CLod owns (it makes and registers them): the geometry tables and streaming
 //   state, the directional virtual shadow map's, and the ray tracing scene's.
-// - CLodIn are the host resources CLod imports, in one nested namespace per contract (Scene, View, Deformation, Material,
-//   TransparentShading, Outputs). Their values are the host's names.
+// - CLodIn are the host resources CLod imports, in one nested namespace per contract (Scene, View, Deformation,
+//   TransparentShading, Outputs). Their values are the host's names. Material data is not here: CLod's passes declare it
+//   through the host's implementations of CLod's material shader interfaces (CLodShaderInterfaces.h), never by name.
 //
 // Today (C7 stage 3a) every value is still the host's exact name, so nothing a pass declares, registers or binds changes.
-// Stage 3b flips the values to logical names ("CLod::Groups", "CLodIn::Material::Terrain::RvtInfo") together with the HLSL
+// Stage 3b flips the values to logical names ("CLod::Groups", "CLodIn::View::Cameras") together with the HLSL
 // slot names, and the host's bindings (MakeBrCLodBindings) map them back. The logical name of a constant is its qualified
 // C++ name.
 
@@ -113,42 +114,6 @@ namespace CLodIn {
 		// buffer to this name. Becomes a provider hook in stage 5.
 		inline constexpr std::string_view WindSkeletonMembership = "Builtin::DynamicWind::VisibleSkeletonMembership";
 	} // namespace Deformation
-
-	// Material data CLod's shaders read through the host's material code (clod.material.v1). Interface-owned: in stage 5
-	// the host's material implementation declares these and CLod stops naming them.
-	namespace Material {
-		inline constexpr std::string_view MaterialData = "Builtin::PerMaterialDataBuffer";
-		// Not in the generated Builtin table: the material evaluation buffer was always named by this literal.
-		inline constexpr std::string_view EvalData = "Builtin::PerMaterialEvalDataBuffer";
-		inline constexpr std::string_view OpenPBRData = "Builtin::PerMaterialOpenPBRDataBuffer";
-		inline constexpr std::string_view TextureStreamingFeedback = "Builtin::Material::TextureStreamingFeedbackBuffer";
-		inline constexpr std::string_view TextureStreamingMetadata = "Builtin::Material::TextureStreamingMetadataBuffer";
-
-		// The terrain material and its runtime virtual texture, which Reyes displacement samples.
-		namespace Terrain {
-			inline constexpr std::string_view LayerRefs = "Builtin::Terrain::LayerRefs";
-			inline constexpr std::string_view Layers = "Builtin::Terrain::Layers";
-			inline constexpr std::string_view Regions = "Builtin::Terrain::Regions";
-			inline constexpr std::string_view RvtAlbedoAtlas = "Builtin::Terrain::RvtAlbedoAtlas";
-			inline constexpr std::string_view RvtClipInfos = "Builtin::Terrain::RvtClipInfos";
-			inline constexpr std::string_view RvtCounters = "Builtin::Terrain::RvtCounters";
-			inline constexpr std::string_view RvtHeightAtlas = "Builtin::Terrain::RvtHeightAtlas";
-			inline constexpr std::string_view RvtHeightResidentCache = "Builtin::Terrain::RvtHeightResidentCache";
-			inline constexpr std::string_view RvtInfo = "Builtin::Terrain::RvtInfo";
-			inline constexpr std::string_view RvtMaterialAtlas = "Builtin::Terrain::RvtMaterialAtlas";
-			inline constexpr std::string_view RvtNormalAtlas = "Builtin::Terrain::RvtNormalAtlas";
-			inline constexpr std::string_view RvtPageKeys = "Builtin::Terrain::RvtPageKeys";
-			inline constexpr std::string_view RvtPageTable = "Builtin::Terrain::RvtPageTable";
-			inline constexpr std::string_view RvtPhysicalPageAtlas = "Builtin::Terrain::RvtPhysicalPageAtlas";
-			inline constexpr std::string_view RvtPhysicalPageOwner = "Builtin::Terrain::RvtPhysicalPageOwner";
-			inline constexpr std::string_view RvtRequestList = "Builtin::Terrain::RvtRequestList";
-			inline constexpr std::string_view RvtRequestMasks = "Builtin::Terrain::RvtRequestMasks";
-			inline constexpr std::string_view RvtStats = "Builtin::Terrain::RvtStats";
-			inline constexpr std::string_view Sets = "Builtin::Terrain::Sets";
-			inline constexpr std::string_view StochasticLayers = "Builtin::Terrain::StochasticLayers";
-			inline constexpr std::string_view WeightBlocks = "Builtin::Terrain::WeightBlocks";
-		} // namespace Terrain
-	} // namespace Material
 
 	// What shading transparent samples needs: lights, environment, the OpenPBR tables and blue noise
 	// (clod.transparent-shading.v1). Interface-owned: replaced by the host callback ClodHostShadeTransparent in stage 5,

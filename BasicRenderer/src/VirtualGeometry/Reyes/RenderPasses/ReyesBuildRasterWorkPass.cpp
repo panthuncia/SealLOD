@@ -4,6 +4,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
@@ -64,7 +65,6 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
             CLodIn::Scene::ObjectTransforms,
             CLodIn::View::CullingCameras,
             CLodIn::View::Cameras,
-            CLodIn::Material::MaterialData,
             CLod::Offsets,
             CLod::MeshMetadata,
             CLod::AssemblyTransforms,
@@ -73,6 +73,7 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
             CLodIn::Deformation::BoneTransforms,
             CLodIn::Deformation::SkinningInstanceInfo);
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
+    clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterial });
     ReyesBuildRasterWorkBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesBuildRasterWork.hlsl",
             L"BuildReyesRasterWorkCS", "CLod.ReyesBuildRasterWork.PSO")),

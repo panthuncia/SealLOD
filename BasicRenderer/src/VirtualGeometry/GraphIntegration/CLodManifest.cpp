@@ -7,6 +7,7 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 
 namespace clod {
 
@@ -56,12 +57,6 @@ namespace clod {
 			CLOD_OPTIONAL(CLodIn::Outputs::ProjectedDepth),
 			CLOD_OPTIONAL(CLodIn::Outputs::DeviceDepth),
 			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
-			// Interface-owned (material).
-			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
-			CLOD_OPTIONAL(CLodIn::Material::EvalData),
-			CLOD_OPTIONAL(CLodIn::Material::OpenPBRData),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
 		};
 
 		constexpr CLodImport kAlphaImports[] = {
@@ -81,12 +76,6 @@ namespace clod {
 			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
 			CLOD_OPTIONAL(CLodIn::Outputs::HDRColor),
 			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
-			// Interface-owned (material).
-			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
-			CLOD_OPTIONAL(CLodIn::Material::EvalData),
-			CLOD_OPTIONAL(CLodIn::Material::OpenPBRData),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
 			// Interface-owned (transparent shading): the AVBOIT shading raster and the deep visibility resolve.
 			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::ActiveLightIndices),
 			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::BufferGroup),
@@ -121,11 +110,6 @@ namespace clod {
 			CLOD_OPTIONAL(CLodIn::Deformation::SkinningInstanceInfo),
 			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
 			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
-			// Interface-owned (material).
-			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
-			CLOD_OPTIONAL(CLodIn::Material::OpenPBRData),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
 		};
 
 		constexpr CLodImport kRayTracingImports[] = {
@@ -144,41 +128,32 @@ namespace clod {
 			CLOD_OPTIONAL(CLodIn::Deformation::SkinningInstanceInfo),
 			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
 			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
-			// Interface-owned (material).
-			CLOD_OPTIONAL(CLodIn::Material::MaterialData),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingFeedback),
-			CLOD_OPTIONAL(CLodIn::Material::TextureStreamingMetadata),
-		};
-
-		// Interface-owned (material): the terrain material and its virtual texture, which Reyes displacement samples. Core
-		// (Reyes patch raster, work graph Reyes culling), Alpha (Reyes deep visibility raster) and Shadow (Reyes shadow raster)
-		// use them; the ray tracing view's culling does not run Reyes.
-		constexpr CLodImport kTerrainImports[] = {
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::LayerRefs),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::Layers),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::Regions),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtAlbedoAtlas),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtClipInfos),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtCounters),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtHeightAtlas),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtHeightResidentCache),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtInfo),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtMaterialAtlas),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtNormalAtlas),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPageKeys),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPageTable),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPhysicalPageAtlas),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtPhysicalPageOwner),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtRequestList),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtRequestMasks),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::RvtStats),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::Sets),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::StochasticLayers),
-			CLOD_OPTIONAL(CLodIn::Material::Terrain::WeightBlocks),
 		};
 
 #undef CLOD_OPTIONAL
 #undef CLOD_REQUIRED
+
+		// The material shader interfaces each role's passes declare (the passes in the comment above). Core runs every Reyes
+		// pass (classify, split, raster work build, patch raster, work graph Reyes culling) and, with unified culling, the ray
+		// tracing scene build and visibility. Alpha has no ray tracing passes; its Reyes raster is the deep visibility one, and
+		// its deep visibility resolve reads the resolve interface. Shadow's Reyes raster is the shadow one, which reads no
+		// compact material rows. The ray tracing view's culling does not run Reyes.
+		constexpr std::string_view kCoreInterfaces[] = {
+			kShaderInterfaceMaterial, kShaderInterfaceMaterialRaster, kShaderInterfaceMaterialRay,
+			kShaderInterfaceMaterialDisplacement, kShaderInterfaceMaterialDisplacementTerrain, kShaderInterfaceMaterialResolve,
+			kShaderInterfaceMaterialResolveCompact,
+		};
+		constexpr std::string_view kAlphaInterfaces[] = {
+			kShaderInterfaceMaterial, kShaderInterfaceMaterialRaster, kShaderInterfaceMaterialDisplacement,
+			kShaderInterfaceMaterialDisplacementTerrain, kShaderInterfaceMaterialResolve, kShaderInterfaceMaterialResolveCompact,
+		};
+		constexpr std::string_view kShadowInterfaces[] = {
+			kShaderInterfaceMaterial, kShaderInterfaceMaterialRaster, kShaderInterfaceMaterialDisplacement,
+			kShaderInterfaceMaterialDisplacementTerrain, kShaderInterfaceMaterialResolve,
+		};
+		constexpr std::string_view kRayTracingInterfaces[] = {
+			kShaderInterfaceMaterial, kShaderInterfaceMaterialRaster, kShaderInterfaceMaterialRay,
+		};
 
 		const char* ModuleName(CLodManifestRole role)
 		{
@@ -208,15 +183,27 @@ namespace clod {
 		manifest.module = ModuleName(role);
 		switch (role) {
 		case CLodManifestRole::Core:
-			AddImports(manifest, { kCoreImports, kTerrainImports });
+			AddImports(manifest, { kCoreImports });
 			for (const auto anchor : kAnchors) manifest.anchorsExported.emplace_back(anchor);
 			break;
-		case CLodManifestRole::Alpha: AddImports(manifest, { kAlphaImports, kTerrainImports }); break;
-		case CLodManifestRole::Shadow: AddImports(manifest, { kShadowImports, kTerrainImports }); break;
+		case CLodManifestRole::Alpha: AddImports(manifest, { kAlphaImports }); break;
+		case CLodManifestRole::Shadow: AddImports(manifest, { kShadowImports }); break;
 		case CLodManifestRole::RayTracing: AddImports(manifest, { kRayTracingImports }); break;
 		case CLodManifestRole::StreamingTail: break;
 		}
 		return manifest;
+	}
+
+	std::span<const std::string_view> CLodShaderInterfacesUsed(CLodManifestRole role)
+	{
+		switch (role) {
+		case CLodManifestRole::Core: return kCoreInterfaces;
+		case CLodManifestRole::Alpha: return kAlphaInterfaces;
+		case CLodManifestRole::Shadow: return kShadowInterfaces;
+		case CLodManifestRole::RayTracing: return kRayTracingInterfaces;
+		case CLodManifestRole::StreamingTail: break;
+		}
+		return {};
 	}
 
 } // namespace clod
