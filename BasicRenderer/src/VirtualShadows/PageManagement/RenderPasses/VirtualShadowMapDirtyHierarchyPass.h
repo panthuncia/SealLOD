@@ -1,5 +1,6 @@
 #pragma once
 
+#include <VSM/VsmServices.h>
 #include <memory>
 #include <vector>
 
@@ -25,6 +26,7 @@ class VirtualShadowMapDirtyHierarchyPass final : public org::TypedRenderGraphPas
     VirtualShadowMapDirtyHierarchyFrame, VirtualShadowMapDirtyHierarchyBindings> {
 public:
     VirtualShadowMapDirtyHierarchyPass(
+        vsm::Services services,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::PixelBuffer> dirtyHierarchyTexture,
         std::shared_ptr<org::Buffer> clipmapInfoBuffer);
@@ -36,6 +38,7 @@ public:
         const VirtualShadowMapDirtyHierarchyFrame&, org::PassRecordContext&);
 
 private:
+    vsm::Services m_services;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::PixelBuffer> m_dirtyHierarchyTexture;
     std::shared_ptr<org::Buffer> m_clipmapInfoBuffer;

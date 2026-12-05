@@ -11,6 +11,7 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowGatherStatsRootConstants.h"
 
 VirtualShadowMapGatherStatsPass::VirtualShadowMapGatherStatsPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> allocationCountBuffer,
     std::shared_ptr<org::Buffer> allocationIndirectArgsBuffer,
@@ -19,7 +20,8 @@ VirtualShadowMapGatherStatsPass::VirtualShadowMapGatherStatsPass(
     std::shared_ptr<org::Buffer> clipmapInfoBuffer,
     std::shared_ptr<org::Buffer> statsBuffer,
     bool capturePreAllocateState)
-    : m_pageTableTexture(std::move(pageTableTexture))
+    : m_services(services)
+    , m_pageTableTexture(std::move(pageTableTexture))
     , m_allocationCountBuffer(std::move(allocationCountBuffer))
     , m_allocationIndirectArgsBuffer(std::move(allocationIndirectArgsBuffer))
     , m_pageListHeaderBuffer(std::move(pageListHeaderBuffer))
@@ -34,7 +36,7 @@ VirtualShadowMapGatherStatsBindings VirtualShadowMapGatherStatsPass::Declare(org
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowGatherStatsCSMain", "CLod.VirtualShadow.GatherStats.PSO")),
         builder.ShaderResource(m_pageTableTexture, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}), builder.ShaderResource(m_allocationCountBuffer),
         builder.ShaderResource(m_allocationIndirectArgsBuffer), builder.ShaderResource(m_pageListHeaderBuffer),
@@ -46,7 +48,7 @@ void VirtualShadowMapGatherStatsPass::Initialize() {}
 
 VirtualShadowMapGatherStatsFrame VirtualShadowMapGatherStatsPass::Prepare(
     const VirtualShadowMapGatherStatsBindings&, const org::PassPrepareContext&) const {
-    return {CLodVirtualShadowBuildRuntimeResolutionConfig().pageTableResolution};
+    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution};
 }
 
 void VirtualShadowMapGatherStatsPass::ShutdownPass() {}

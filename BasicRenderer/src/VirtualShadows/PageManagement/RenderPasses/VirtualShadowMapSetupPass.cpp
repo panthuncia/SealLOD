@@ -26,14 +26,9 @@
 
 namespace {
 
-uint32_t GetVirtualShadowVirtualResolution()
+CLodVirtualShadowResolutionConfig GetVirtualShadowResolutionConfig(const vsm::Services& services)
 {
-    return CLodVirtualShadowBuildRuntimeResolutionConfig().virtualResolution;
-}
-
-CLodVirtualShadowResolutionConfig GetVirtualShadowResolutionConfig()
-{
-    return CLodVirtualShadowBuildRuntimeResolutionConfig();
+    return vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(services));
 }
 
 uint32_t WrapPageOffset(int64_t pageCoord, uint32_t pageTableResolution)
@@ -115,6 +110,7 @@ int32_t ClampClearOffset(int64_t delta, uint32_t pageTableResolution)
 } // namespace
 
 VirtualShadowMapSetupPass::VirtualShadowMapSetupPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> pageMetadataBuffer,
     std::shared_ptr<org::Buffer> allocationCountBuffer,
@@ -130,7 +126,8 @@ VirtualShadowMapSetupPass::VirtualShadowMapSetupPass(
     std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters,
     std::shared_ptr<const vsm::IFrameSource> frameSource,
     bool forceResetResources)
-    : m_pageTableTexture(std::move(pageTableTexture))
+    : m_services(services)
+    , m_pageTableTexture(std::move(pageTableTexture))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
     , m_allocationCountBuffer(std::move(allocationCountBuffer))
     , m_dirtyPageFlagsBuffer(std::move(dirtyPageFlagsBuffer))
@@ -157,7 +154,7 @@ VirtualShadowMapSetupBindings VirtualShadowMapSetupPass::Declare(org::PassBuilde
         m_writersIncompleteBuffer);
 
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowSetupCSMain", "CLod.VirtualShadow.Setup.PSO")),
         builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}), builder.UnorderedAccess(m_pageMetadataBuffer),
         builder.UnorderedAccess(m_allocationCountBuffer), builder.UnorderedAccess(m_dirtyPageFlagsBuffer),
@@ -171,7 +168,7 @@ void VirtualShadowMapSetupPass::Initialize() {}
 void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& executionContext)
 {
     const bool disableVirtualShadowPageCaching =
-        br::render::CLodTryGetBoolSetting(CLodDisableVirtualShadowPageCachingSettingName).value();
+        m_services.TryGetBool(CLodDisableVirtualShadowPageCachingSettingName).value();
     const auto frame = m_frameSource ? m_frameSource->ReadFrame(executionContext.hostData) : nullptr;
     const bool renderResolutionChanged =
         frame != nullptr &&
@@ -194,7 +191,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     if (renderResolutionResetPending) {
         --m_pendingRenderResolutionResetFrames;
     }
-    const CLodVirtualShadowResolutionConfig virtualShadowConfig = GetVirtualShadowResolutionConfig();
+    const CLodVirtualShadowResolutionConfig virtualShadowConfig = GetVirtualShadowResolutionConfig(m_services);
     const uint32_t virtualShadowResolution = virtualShadowConfig.virtualResolution;
     const uint32_t virtualShadowPageTableResolution = virtualShadowConfig.pageTableResolution;
     const uint32_t virtualShadowPhysicalPageCount = virtualShadowConfig.maxPhysicalPages;
@@ -274,7 +271,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 			const float skinnedShadowRadius = (std::max)(
 				configuredSkinnedShadowRadius, casterDynamicShadowRadius);
 			const int32_t dynamicClipmapOverride =
-				static_cast<int32_t>(br::render::CLodTryGetIntSetting(CLodSkinnedShadowDynamicClipmapCountOverrideSettingName).value());
+				static_cast<int32_t>(m_services.TryGetInt(CLodSkinnedShadowDynamicClipmapCountOverrideSettingName).value());
 			const uint32_t clampedOverride = dynamicClipmapOverride < 0
 				? 0u
 				: (std::min)(static_cast<uint32_t>(dynamicClipmapOverride), clipmapCount);
@@ -455,11 +452,11 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     }
     uint32_t activeLocalFaceCount = 0u;
     std::array<bool, CLodVirtualShadowMaxLocalFaceCount> localFaceSeen{};
-    const float localLodBias = static_cast<float>(br::render::CLodTryGetFloatSetting(CLodLocalVirtualShadowLodBiasSettingName).value());
+    const float localLodBias = static_cast<float>(m_services.TryGetFloat(CLodLocalVirtualShadowLodBiasSettingName).value());
     const float localMovingLodBias =
-        static_cast<float>(br::render::CLodTryGetFloatSetting(CLodLocalVirtualShadowMovingLodBiasSettingName).value());
+        static_cast<float>(m_services.TryGetFloat(CLodLocalVirtualShadowMovingLodBiasSettingName).value());
     const bool forceLocalInvalidation =
-        br::render::CLodTryGetBoolSetting(CLodLocalVirtualShadowForceInvalidateSettingName).value();
+        m_services.TryGetBool(CLodLocalVirtualShadowForceInvalidateSettingName).value();
     const auto& publishedLocalLights = frame ? frame->lights : nullptr;
     if (publishedLocalLights) {
         // As for the sun's clips: skinned and wind-deformed casters render into a face's dynamic layer every frame only
@@ -574,7 +571,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 VirtualShadowMapSetupFrame VirtualShadowMapSetupPass::Prepare(
     const VirtualShadowMapSetupBindings&, const org::PassPrepareContext&) const
 {
-    const auto config = GetVirtualShadowResolutionConfig();
+    const auto config = GetVirtualShadowResolutionConfig(m_services);
     VirtualShadowMapSetupFrame frame{};
     frame.pageTableResolution = config.pageTableResolution;
     frame.sliceCount = CLodVirtualShadowActiveSliceCount();
@@ -590,9 +587,9 @@ VirtualShadowMapSetupFrame VirtualShadowMapSetupPass::Prepare(
         ((m_resetReasonNoPreviousState ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_RESET_REASON_NO_PREVIOUS_STATE_BIT) |
         ((m_resetReasonStructureMismatch ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_RESET_REASON_STRUCTURE_MISMATCH_BIT) |
         ((m_resetReasonLightDirectionChanged ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_RESET_REASON_LIGHT_DIRECTION_CHANGED_BIT) |
-        ((br::render::CLodTryGetBoolSetting(CLodDirectionalVirtualShadowAutoLodBiasSettingName).value() ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_AUTO_BIAS_ENABLED_BIT) |
+        ((m_services.TryGetBool(CLodDirectionalVirtualShadowAutoLodBiasSettingName).value() ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_AUTO_BIAS_ENABLED_BIT) |
         ((m_feedbackRecoveryRefresh ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_FEEDBACK_RECOVERY_REFRESH_BIT);
-    frame.autoBiasScale = static_cast<float>(br::render::CLodTryGetFloatSetting(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName).value());
+    frame.autoBiasScale = static_cast<float>(m_services.TryGetFloat(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName).value());
     return frame;
 }
 

@@ -25,6 +25,8 @@ namespace vsm { class WriterRegistry; struct Anchors; }
 class VirtualShadowMapBuild;
 
 // What one frame build's virtual shadow map is made from.
+namespace org::modules { class IModuleHost; }
+
 struct VirtualShadowMapBuildOptions {
     // The build's writers (FrameBuildOutputs::virtualShadowCasters), besides CLod's shadow variant.
     std::shared_ptr<vsm::WriterRegistry> writers;
@@ -37,6 +39,9 @@ struct VirtualShadowMapBuildOptions {
     vsm::UpgradeQueue upgrades;
     // The host passes that read the shadow map this frame: the VSM's last pass runs before them.
     std::vector<std::string> receiverPasses;
+    // The host whose services the VSM uses (VSM/VsmServices.h): its pipelines (required) and settings. BasicRenderer's
+    // CLod module host, or its own BrModuleHost when none is set (BrVsmModuleHost).
+    org::modules::IModuleHost* host = nullptr;
     // The build's CLod context: the diagnostics directory the VSM lists its resources in.
     std::shared_ptr<clod::CLodBuildContext> buildContext;
 };

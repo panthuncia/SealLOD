@@ -293,7 +293,12 @@ the host-bound anchor `vsm.frame-begin` and its last before the host's receiver 
 resources receivers read, by the logical names `Vsm::*` (`VSM/VsmNames.h`, bound to `Builtin::Shadows::CLod*` by
 `BrCLodBindings`); its passes are `Vsm::*` too, and `vsm::AnchorPassName` gives the pass behind each anchor for a module that
 orders a pass of its own against the VSM (SARP grass binds `vsm.prepare`). Its passes still read CLod's view constants by
-CLod's logical names until the VSM moves into `Plugins/VirtualShadows`.
+CLod's logical names until the VSM moves into `Plugins/VirtualShadows`. Its fixed layout (limits, page bit layouts, size helpers and the GPU structs its buffers
+hold) is `VSM/VsmLayout.h`, its settings' ids `VSM/VsmSettingNames.h`. Its passes declare pipelines and read settings
+through their host's services (`vsm::Services`, `VSM/VsmServices.h`, from `VirtualShadowMapBuildOptions::host`; BasicRenderer
+passes `BrVsmModuleHost()`), and `vsm::ResolveResolutionConfig` turns the resolution settings into the page table and atlas
+sizes for the VSM and for CLod's `CLodVirtualShadowBuildRuntimeResolutionConfig` alike. The persistent atlas and the
+process-wide VSM state are still the renderer's (`CLodCommon.h`).
 
 ### Testing
 

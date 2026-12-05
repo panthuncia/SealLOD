@@ -11,13 +11,15 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBuildPageListsRootConstants.h"
 
 VirtualShadowMapBuildPageListsPass::VirtualShadowMapBuildPageListsPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> pageMetadataBuffer,
     std::shared_ptr<org::Buffer> allocationCountBuffer,
     std::shared_ptr<org::Buffer> freePhysicalPagesBuffer,
     std::shared_ptr<org::Buffer> reusablePhysicalPagesBuffer,
     std::shared_ptr<org::Buffer> pageListHeaderBuffer)
-    : m_pageTableTexture(std::move(pageTableTexture))
+    : m_services(services)
+    , m_pageTableTexture(std::move(pageTableTexture))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
     , m_allocationCountBuffer(std::move(allocationCountBuffer))
     , m_freePhysicalPagesBuffer(std::move(freePhysicalPagesBuffer))
@@ -30,7 +32,7 @@ VirtualShadowMapBuildPageListsBindings VirtualShadowMapBuildPageListsPass::Decla
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowBuildPageListsCSMain", "CLod.VirtualShadow.BuildPageLists.PSO")),
         builder.ShaderResource(m_pageTableTexture, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}), builder.ShaderResource(m_pageMetadataBuffer),
         builder.ShaderResource(m_allocationCountBuffer), builder.UnorderedAccess(m_freePhysicalPagesBuffer),
@@ -41,7 +43,7 @@ void VirtualShadowMapBuildPageListsPass::Initialize() {}
 
 VirtualShadowMapBuildPageListsFrame VirtualShadowMapBuildPageListsPass::Prepare(
     const VirtualShadowMapBuildPageListsBindings&, const org::PassPrepareContext&) const {
-    const auto config = CLodVirtualShadowBuildRuntimeResolutionConfig();
+    const auto config = vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services));
     return {config.maxPhysicalPages, config.pageTableResolution};
 }
 

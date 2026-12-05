@@ -10,10 +10,12 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h"
 
 VirtualShadowMapBuildMarkTilesPass::VirtualShadowMapBuildMarkTilesPass(
+    vsm::Services services,
     std::shared_ptr<org::Buffer> tileWorkBuffer,
     std::shared_ptr<org::Buffer> tileCountBuffer,
     std::shared_ptr<const vsm::IFrameSource> frameSource)
-    : m_tileWorkBuffer(std::move(tileWorkBuffer))
+    : m_services(services)
+    , m_tileWorkBuffer(std::move(tileWorkBuffer))
     , m_tileCountBuffer(std::move(tileCountBuffer))
     , m_frameSource(std::move(frameSource))
 {
@@ -23,7 +25,7 @@ VirtualShadowMapBuildMarkTilesBindings VirtualShadowMapBuildMarkTilesPass::Decla
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(Subresources(CLodIn::View::PrimaryLinearDepth, org::Mip{ 0, 1 }));
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowBuildMarkTilesCSMain", "CLod.VirtualShadow.BuildMarkTiles.PSO")),
         builder.UnorderedAccess(m_tileWorkBuffer), builder.UnorderedAccess(m_tileCountBuffer)};
 }

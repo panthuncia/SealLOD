@@ -15,6 +15,7 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h"
 
 VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
+    vsm::Services services,
     std::shared_ptr<org::Buffer> clipmapInfoBuffer,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
@@ -22,7 +23,8 @@ VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     std::shared_ptr<org::Buffer> directionalPageViewInfoBuffer,
     std::shared_ptr<org::Buffer> statsBuffer,
     std::shared_ptr<VirtualShadowInvalidationQueue> extensionInvalidations)
-    : m_clipmapInfoBuffer(std::move(clipmapInfoBuffer))
+    : m_services(services)
+    , m_clipmapInfoBuffer(std::move(clipmapInfoBuffer))
     , m_pageTableTexture(std::move(pageTableTexture))
     , m_dirtyPageFlagsBuffer(std::move(dirtyPageFlagsBuffer))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
@@ -41,7 +43,7 @@ VirtualShadowMapInvalidatePagesBindings VirtualShadowMapInvalidatePagesPass::Dec
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(Vsm::CompactShadowCameras);
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowInvalidateBoundsCSMain", "CLod.VirtualShadow.InvalidateBounds.PSO")),
         builder.ShaderResource(m_clipmapInfoBuffer), builder.ShaderResource(m_boundsInvalidationBuffer),
         builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}), builder.UnorderedAccess(m_dirtyPageFlagsBuffer),
@@ -87,7 +89,7 @@ void VirtualShadowMapInvalidatePagesPass::Update(const org::UpdateExecutionConte
 VirtualShadowMapInvalidatePagesFrame VirtualShadowMapInvalidatePagesPass::Prepare(
     const VirtualShadowMapInvalidatePagesBindings&, const org::PassPrepareContext&) const
 {
-    return {CLodVirtualShadowBuildRuntimeResolutionConfig().pageTableResolution, m_pendingBoundsCount, m_invalidateAllActiveClipmaps};
+    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution, m_pendingBoundsCount, m_invalidateAllActiveClipmaps};
 }
 
 void VirtualShadowMapInvalidatePagesPass::Record(const VirtualShadowMapInvalidatePagesBindings& bindings,

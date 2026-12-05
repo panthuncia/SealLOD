@@ -14,6 +14,7 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
 
 VirtualShadowMapMarkPagesPass::VirtualShadowMapMarkPagesPass(
+    vsm::Services services,
     std::shared_ptr<org::Buffer> tileWorkBuffer,
     std::shared_ptr<org::Buffer> tileCountBuffer,
     std::shared_ptr<org::Buffer> indirectArgsBuffer,
@@ -23,7 +24,8 @@ VirtualShadowMapMarkPagesPass::VirtualShadowMapMarkPagesPass(
     std::shared_ptr<org::Buffer> markedBlocksCountBuffer,
     std::shared_ptr<org::Buffer> receiverSubpageMaskBuffer,
     std::shared_ptr<const vsm::IFrameSource> frameSource)
-    : m_frameSource(std::move(frameSource))
+    : m_services(services)
+    , m_frameSource(std::move(frameSource))
     , m_tileWorkBuffer(std::move(tileWorkBuffer))
     , m_tileCountBuffer(std::move(tileCountBuffer))
     , m_indirectArgsBuffer(std::move(indirectArgsBuffer))
@@ -47,13 +49,13 @@ VirtualShadowMapMarkPagesBindings VirtualShadowMapMarkPagesPass::Declare(org::Pa
     signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.MarkPages.Signature";
     VirtualShadowMapMarkPagesBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"CLodVirtualShadowMarkBlocksCSMain", "CLod.VirtualShadow.MarkPages.PSO")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "CLod.VirtualShadow.MarkBlocks.Clear.PSO")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUint2StructuredBufferCSMain", "CLod.VirtualShadow.ReceiverMask.ClearUint2.PSO")),
-        br::render::CLodPipelineService().DeclareCommandSignature(signature),
+        m_services.Pipelines().DeclareCommandSignature(signature),
         builder->ShaderResource(m_tileWorkBuffer), builder->ShaderResource(m_tileCountBuffer),
         builder->IndirectArguments(m_indirectArgsBuffer), builder->ShaderResource(m_markClipmapDataBuffer),
         builder->UnorderedAccess(m_markedBlocksMaskBuffer), builder->UnorderedAccess(m_markedBlocksListBuffer),
@@ -70,10 +72,10 @@ void VirtualShadowMapMarkPagesPass::Update(const org::UpdateExecutionContext& ex
 {
     (void)executionContext;
     m_activeClipmapCount = (std::min)(
-        static_cast<uint32_t>(static_cast<uint8_t>(br::render::CLodTryGetIntSetting("numDirectionalLightCascades").value())),
+        static_cast<uint32_t>(static_cast<uint8_t>(m_services.TryGetInt("numDirectionalLightCascades").value())),
     CLodVirtualShadowMaxSupportedClipmapCount);
     m_receiverSubpageMode = m_receiverSubpageMaskBuffer
-        ? static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowReceiverSubpageModeSettingName).value())
+        ? static_cast<uint32_t>(m_services.TryGetInt(CLodDirectionalVirtualShadowReceiverSubpageModeSettingName).value())
         : CLodVirtualShadowReceiverSubpageModeOff;
 }
 

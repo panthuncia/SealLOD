@@ -5,6 +5,8 @@
 
 #include <DirectXMath.h>
 
+#include <VSM/VsmSettingNames.h>
+
 inline constexpr const char* WindowResolutionPresetSettingName = "windowResolutionPreset";
 inline constexpr const char* ProceduralWindDisplacementScaleSettingName = "proceduralWindDisplacementScale";
 inline constexpr const char* ProceduralWindGrassDisplacementScaleSettingName = "proceduralWindGrassDisplacementScale";
@@ -14,7 +16,6 @@ inline constexpr const char* ProceduralWindSkeletonLodQualityCurveSettingName = 
 inline constexpr const char* ProceduralWindSkeletonLodStaticCutoffSettingName = "proceduralWindSkeletonLodStaticCutoff";
 inline constexpr const char* ProceduralWindInnerRadiusSettingName = "proceduralWindInnerRadius";
 inline constexpr const char* ProceduralWindOuterRadiusSettingName = "proceduralWindOuterRadius";
-inline constexpr const char* CLodSkinnedShadowDynamicClipmapCountOverrideSettingName = "clodSkinnedShadowDynamicClipmapCountOverride";
 inline constexpr const char* ProceduralWindSkeletonLodCapacityTargetSettingName = "proceduralWindSkeletonLodCapacityTarget";
 inline constexpr const char* ProceduralWindSkeletonLodLateReserveSettingName = "proceduralWindSkeletonLodLateReserve";
 inline constexpr const char* ProceduralWindSkeletonLodHysteresisSettingName = "proceduralWindSkeletonLodHysteresis";

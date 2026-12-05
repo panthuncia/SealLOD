@@ -10,11 +10,13 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBuildActiveBlocksRootConstants.h"
 
 VirtualShadowMapBuildActiveBlocksPass::VirtualShadowMapBuildActiveBlocksPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> clipmapInfoBuffer,
     std::shared_ptr<org::Buffer> activeBlockMetadataBuffer,
     bool dynamicPages)
-    : m_pageTableTexture(std::move(pageTableTexture))
+    : m_services(services)
+    , m_pageTableTexture(std::move(pageTableTexture))
     , m_clipmapInfoBuffer(std::move(clipmapInfoBuffer))
     , m_activeBlockMetadataBuffer(std::move(activeBlockMetadataBuffer))
     , m_dynamicPages(dynamicPages)
@@ -25,7 +27,7 @@ VirtualShadowMapBuildActiveBlocksBindings VirtualShadowMapBuildActiveBlocksPass:
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowBuildActiveBlocksCSMain", "CLod.VirtualShadow.BuildActiveBlocks.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_ACTIVE_BLOCKS_VERSION", L"2"}})),
         builder.ShaderResource(m_pageTableTexture, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}),

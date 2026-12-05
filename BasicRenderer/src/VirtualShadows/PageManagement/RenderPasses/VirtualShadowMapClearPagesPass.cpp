@@ -11,6 +11,7 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowClearRootConstants.h"
 
 VirtualShadowMapClearPagesPass::VirtualShadowMapClearPagesPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> staticPagesTexture,
     std::shared_ptr<org::PixelBuffer> dynamicPagesTexture,
     std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
@@ -19,7 +20,8 @@ VirtualShadowMapClearPagesPass::VirtualShadowMapClearPagesPass(
     std::shared_ptr<org::Buffer> clipmapInfoBuffer,
     std::shared_ptr<org::Buffer> pageViewInfoBuffer,
     std::shared_ptr<org::Buffer> statsBuffer)
-    : m_staticPagesTexture(std::move(staticPagesTexture))
+    : m_services(services)
+    , m_staticPagesTexture(std::move(staticPagesTexture))
     , m_dynamicPagesTexture(std::move(dynamicPagesTexture))
     , m_dirtyPageFlagsBuffer(std::move(dirtyPageFlagsBuffer))
     , m_pageTableTexture(std::move(pageTableTexture))
@@ -35,14 +37,14 @@ VirtualShadowMapClearPagesBindings VirtualShadowMapClearPagesPass::Declare(org::
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(CLodIn::View::Cameras);
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowClearPhysicalPagesCSMain", "CLod.VirtualShadow.ClearPhysicalPages.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_CLEAR_VERSION", L"2"}})),
         builder.UnorderedAccess(m_staticPagesTexture), builder.UnorderedAccess(m_dynamicPagesTexture),
         builder.UnorderedAccess(m_dirtyPageFlagsBuffer), builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}),
         builder.UnorderedAccess(m_pageMetadataBuffer), builder.ShaderResource(m_clipmapInfoBuffer),
         builder.UnorderedAccess(m_pageViewInfoBuffer), builder.UnorderedAccess(m_statsBuffer),
-        br::render::CLodTryGetBoolSetting(CLodDirectionalVirtualShadowDynamicContentFilterSettingName).value()};
+        m_services.TryGetBool(CLodDirectionalVirtualShadowDynamicContentFilterSettingName).value()};
 }
 
 void VirtualShadowMapClearPagesPass::Initialize()
@@ -52,7 +54,7 @@ void VirtualShadowMapClearPagesPass::Initialize()
 VirtualShadowMapClearPagesFrame VirtualShadowMapClearPagesPass::Prepare(
     const VirtualShadowMapClearPagesBindings&, const org::PassPrepareContext&) const
 {
-    const auto config = CLodVirtualShadowBuildRuntimeResolutionConfig();
+    const auto config = vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services));
     return {config.pageTableResolution, config.maxPhysicalPages, config.physicalAtlasPagesWide};
 }
 

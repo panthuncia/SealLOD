@@ -1,5 +1,6 @@
 #pragma once
 
+#include <VSM/VsmServices.h>
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -23,6 +24,7 @@ class VirtualShadowMapResolveMarkedBlocksPass final : public org::TypedRenderGra
     VirtualShadowMapResolveMarkedBlocksFrame, VirtualShadowMapResolveMarkedBlocksBindings> {
 public:
     VirtualShadowMapResolveMarkedBlocksPass(
+        vsm::Services services,
         std::shared_ptr<org::Buffer> markedBlocksMaskBuffer,
         std::shared_ptr<org::Buffer> markedBlocksListBuffer,
         std::shared_ptr<org::Buffer> markedBlocksCountBuffer,
@@ -44,6 +46,7 @@ public:
     void ShutdownPass();
 
 private:
+    vsm::Services m_services;
     std::shared_ptr<org::Buffer> m_markedBlocksMaskBuffer;
     std::shared_ptr<org::Buffer> m_markedBlocksListBuffer;
     std::shared_ptr<org::Buffer> m_markedBlocksCountBuffer;

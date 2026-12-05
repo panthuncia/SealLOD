@@ -1,5 +1,6 @@
 #pragma once
 
+#include <VSM/VsmServices.h>
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -23,6 +24,7 @@ class VirtualShadowMapFreeWrappedPagesPass final : public org::TypedRenderGraphP
     VirtualShadowMapFreeWrappedPagesFrame, VirtualShadowMapFreeWrappedPagesBindings> {
 public:
     VirtualShadowMapFreeWrappedPagesPass(
+        vsm::Services services,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> pageMetadataBuffer,
         std::shared_ptr<org::Buffer> clipmapInfoBuffer,
@@ -37,6 +39,7 @@ public:
     void ShutdownPass();
 
 private:
+    vsm::Services m_services;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_pageMetadataBuffer;
     std::shared_ptr<org::Buffer> m_clipmapInfoBuffer;

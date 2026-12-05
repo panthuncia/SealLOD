@@ -1,5 +1,6 @@
 #pragma once
 
+#include <VSM/VsmServices.h>
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -21,6 +22,7 @@ class VirtualShadowMapBuildActiveBlocksPass final : public org::TypedRenderGraph
     org::EmptyPassFrameData, VirtualShadowMapBuildActiveBlocksBindings> {
 public:
     VirtualShadowMapBuildActiveBlocksPass(
+        vsm::Services services,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> clipmapInfoBuffer,
         std::shared_ptr<org::Buffer> activeBlockMetadataBuffer,
@@ -32,6 +34,7 @@ public:
     void ShutdownPass() {}
 
 private:
+    vsm::Services m_services;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_clipmapInfoBuffer;
     std::shared_ptr<org::Buffer> m_activeBlockMetadataBuffer;

@@ -5,6 +5,8 @@
 
 #include "Render/RenderGraph/ModuleBindings.h"
 
+namespace org::modules { class IModuleHost; }
+
 namespace br::render {
 
 // The bindings the renderer attaches to the VSM extension ("VirtualShadows"): CLod's (its passes still read CLod's view inputs
@@ -13,5 +15,10 @@ org::ModuleBindings MakeBrVsmBindings();
 
 // The renderer's passes that read the shadow map: the VSM finishes before them (VirtualShadowMapBuildOptions::receiverPasses).
 std::vector<std::string> BrVsmReceiverPasses();
+
+// The host whose services the VSM uses (VirtualShadowMapBuildOptions::host): CLod's module host when one is set
+// (SetCLodModuleHost), else a process-wide BrModuleHost over the renderer's own pipeline service and settings, as CLod uses
+// without a host.
+org::modules::IModuleHost& BrVsmModuleHost();
 
 } // namespace br::render

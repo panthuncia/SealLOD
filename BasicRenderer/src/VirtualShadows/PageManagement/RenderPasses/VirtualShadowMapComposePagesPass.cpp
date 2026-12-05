@@ -9,12 +9,14 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowComposeRootConstants.h"
 
 VirtualShadowMapComposePagesPass::VirtualShadowMapComposePagesPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> staticPagesTexture,
     std::shared_ptr<org::PixelBuffer> dynamicPagesTexture,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> pageMetadataBuffer,
     std::shared_ptr<org::Buffer> statsBuffer)
-    : m_staticPagesTexture(std::move(staticPagesTexture))
+    : m_services(services)
+    , m_staticPagesTexture(std::move(staticPagesTexture))
     , m_dynamicPagesTexture(std::move(dynamicPagesTexture))
     , m_pageTableTexture(std::move(pageTableTexture))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
@@ -25,7 +27,7 @@ VirtualShadowMapComposePagesPass::VirtualShadowMapComposePagesPass(
 VirtualShadowMapComposePagesBindings VirtualShadowMapComposePagesPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowComposePhysicalPagesCSMain", "CLod.VirtualShadow.ComposePhysicalPages.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_COMPOSE_VERSION", L"2"}})),
         builder.ShaderResource(m_staticPagesTexture), builder.UnorderedAccess(m_dynamicPagesTexture),
@@ -35,7 +37,7 @@ VirtualShadowMapComposePagesBindings VirtualShadowMapComposePagesPass::Declare(o
 
 VirtualShadowMapComposePagesFrame VirtualShadowMapComposePagesPass::Prepare(
     const VirtualShadowMapComposePagesBindings&, const org::PassPrepareContext&) const {
-    const auto config = CLodVirtualShadowBuildRuntimeResolutionConfig();
+    const auto config = vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services));
     return {config.pageTableResolution, config.maxPhysicalPages, config.physicalAtlasPagesWide};
 }
 

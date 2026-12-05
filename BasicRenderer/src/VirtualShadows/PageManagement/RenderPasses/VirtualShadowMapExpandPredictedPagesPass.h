@@ -1,5 +1,6 @@
 #pragma once
 
+#include <VSM/VsmServices.h>
 #include <array>
 #include <memory>
 
@@ -21,6 +22,7 @@ class VirtualShadowMapExpandPredictedPagesPass final : public org::TypedRenderGr
     org::EmptyPassFrameData, VirtualShadowMapExpandPredictedPagesBindings> {
 public:
     VirtualShadowMapExpandPredictedPagesPass(
+        vsm::Services services,
         std::shared_ptr<org::Buffer> predictiveCandidatesBuffer,
         std::shared_ptr<org::Buffer> predictiveCandidateCountBuffer,
         std::shared_ptr<org::Buffer> predictiveRawPagesBuffer,
@@ -39,6 +41,7 @@ public:
     static void Record(const VirtualShadowMapExpandPredictedPagesBindings&, org::PassRecordContext&);
 
 private:
+    vsm::Services m_services;
     std::shared_ptr<org::Buffer> m_predictiveCandidatesBuffer;
     std::shared_ptr<org::Buffer> m_predictiveCandidateCountBuffer;
     std::shared_ptr<org::Buffer> m_predictiveRawPagesBuffer;

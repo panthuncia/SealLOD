@@ -1,5 +1,6 @@
 #pragma once
 
+#include <VSM/VsmServices.h>
 #include <memory>
 
 #include <rhi.h>
@@ -26,6 +27,7 @@ class VirtualShadowMapClearDirtyBitsPass final : public org::TypedRenderGraphPas
     VirtualShadowMapClearDirtyBitsFrame, VirtualShadowMapClearDirtyBitsBindings> {
 public:
     VirtualShadowMapClearDirtyBitsPass(
+        vsm::Services services,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> allocationRequestsBuffer,
         std::shared_ptr<org::Buffer> allocationCountBuffer,
@@ -42,6 +44,7 @@ public:
     void ShutdownPass();
 
 private:
+    vsm::Services m_services;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_dirtyFlagsBuffer;
     std::shared_ptr<org::Buffer> m_statsBuffer;

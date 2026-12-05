@@ -11,13 +11,15 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h"
 
 VirtualShadowMapClearDirtyBitsPass::VirtualShadowMapClearDirtyBitsPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> allocationRequestsBuffer,
     std::shared_ptr<org::Buffer> allocationCountBuffer,
     std::shared_ptr<org::Buffer> indirectArgsBuffer,
     std::shared_ptr<org::Buffer> dirtyFlagsBuffer,
     std::shared_ptr<org::Buffer> statsBuffer)
-    : m_pageTableTexture(std::move(pageTableTexture))
+    : m_services(services)
+    , m_pageTableTexture(std::move(pageTableTexture))
     , m_dirtyFlagsBuffer(std::move(dirtyFlagsBuffer))
     , m_statsBuffer(std::move(statsBuffer))
 {
@@ -31,7 +33,7 @@ VirtualShadowMapClearDirtyBitsBindings VirtualShadowMapClearDirtyBitsPass::Decla
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     return {
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"CLodVirtualShadowClearDirtyBitsCSMain", "CLod.VirtualShadow.ClearDirtyBits.PSO")),
         builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}),
         builder.UnorderedAccess(m_dirtyFlagsBuffer),
@@ -44,7 +46,7 @@ void VirtualShadowMapClearDirtyBitsPass::Initialize()
 
 VirtualShadowMapClearDirtyBitsFrame VirtualShadowMapClearDirtyBitsPass::Prepare(
     const VirtualShadowMapClearDirtyBitsBindings&, const org::PassPrepareContext&) const {
-    return {CLodVirtualShadowBuildRuntimeResolutionConfig().pageTableResolution};
+    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution};
 }
 
 void VirtualShadowMapClearDirtyBitsPass::ShutdownPass()

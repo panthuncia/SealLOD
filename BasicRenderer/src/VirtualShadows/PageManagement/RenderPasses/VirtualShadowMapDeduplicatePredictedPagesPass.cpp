@@ -12,6 +12,7 @@
 #include "Render/ShaderAPI.h"
 
 VirtualShadowMapDeduplicatePredictedPagesPass::VirtualShadowMapDeduplicatePredictedPagesPass(
+    vsm::Services services,
     std::shared_ptr<org::Buffer> predictiveRawPagesBuffer,
     std::shared_ptr<org::Buffer> predictiveRawPageCountBuffer,
     std::shared_ptr<org::Buffer> predictedScratchBitsetBuffer,
@@ -22,7 +23,8 @@ VirtualShadowMapDeduplicatePredictedPagesPass::VirtualShadowMapDeduplicatePredic
     std::shared_ptr<org::Buffer> pageMetadataBuffer,
     std::shared_ptr<org::Buffer> dirtyFlagsBuffer,
     uint32_t physicalPageCount)
-    : m_predictiveRawPagesBuffer(std::move(predictiveRawPagesBuffer))
+    : m_services(services)
+    , m_predictiveRawPagesBuffer(std::move(predictiveRawPagesBuffer))
     , m_predictiveRawPageCountBuffer(std::move(predictiveRawPageCountBuffer))
     , m_predictedScratchBitsetBuffer(std::move(predictedScratchBitsetBuffer))
     , m_predictedPagesBuffer(std::move(predictedPagesBuffer))
@@ -39,9 +41,9 @@ VirtualShadowMapDeduplicatePredictedPagesBindings VirtualShadowMapDeduplicatePre
 {
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     declaration.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowClearPredictedPageDedupStateCSMain", "CLod.VirtualShadow.ClearPredictedPageDedupState.PSO")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowDeduplicatePredictedPagesCSMain", "CLod.VirtualShadow.DeduplicatePredictedPages.PSO")),
         declaration.ShaderResource(m_predictiveRawPagesBuffer),
         declaration.ShaderResource(m_predictiveRawPageCountBuffer),

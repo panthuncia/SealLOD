@@ -67,8 +67,19 @@ org::ExternalInsertPoint MakeShadowTailInsertPoint(const std::string& afterPassN
 
 // ---- VirtualShadowMapBuild
 
+namespace {
+
+vsm::Services ServicesOf(const VirtualShadowMapBuildOptions& options)
+{
+    if (!options.host) throw std::invalid_argument("VirtualShadowMapBuildOptions::host is required");
+    return vsm::Services::FromHost(*options.host);
+}
+
+} // namespace
+
 VirtualShadowMapBuild::VirtualShadowMapBuild(VirtualShadowMapBuildOptions options)
     : m_options(std::move(options))
+    , m_services(ServicesOf(m_options))
 {}
 
 const VsmResources& VirtualShadowMapBuild::Resources()
@@ -123,9 +134,10 @@ void VirtualShadowMapBuild::MakeResources()
     const auto& traits = Traits();
     clod::CLodBuildContext* const diagnostics = m_options.buildContext.get();
     auto& r = m_resources;
-    r.providerEnabled = br::render::CLodTryGetBoolSetting("enableShadows").value();
-    r.backingResolution = CLodVirtualShadowGetConfiguredMaxBackingResolution();
-    r.maxPhysicalPageCount = CLodVirtualShadowGetConfiguredMaxPhysicalPageCapacity();
+    r.providerEnabled = m_services.TryGetBool("enableShadows").value();
+    const vsm::ResolutionSettings resolutionSettings = vsm::ReadResolutionSettings(m_services);
+    r.backingResolution = vsm::ConfiguredBackingResolution(resolutionSettings);
+    r.maxPhysicalPageCount = vsm::ConfiguredMaxPhysicalPageCapacity(resolutionSettings);
 
     const uint32_t maxShadowPhysicalPageCount = r.maxPhysicalPageCount;
     const uint32_t shadowAtlasPagesWide = CLodVirtualShadowPhysicalAtlasPagesWideFromPhysicalPageCount(
@@ -287,7 +299,7 @@ void VirtualShadowMapBuild::MakeResources()
     r.markedBlocksCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.markedBlocksCount->SetName(ResourceName("Marked Blocks Count Buffer"));
 
-    const uint32_t receiverSubpageMode = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(
+    const uint32_t receiverSubpageMode = static_cast<uint32_t>(m_services.TryGetInt(
         CLodDirectionalVirtualShadowReceiverSubpageModeSettingName).value());
     if (receiverSubpageMode == CLodVirtualShadowReceiverSubpageMode4x4 ||
         receiverSubpageMode == CLodVirtualShadowReceiverSubpageMode8x8) {
@@ -518,6 +530,7 @@ void VsmExtension::GatherStructuralPasses(org::RenderGraph&, std::vector<org::Ex
 
 void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
 {
+    const vsm::Services& services = m_build->HostServices();
     const auto& r = m_build->Resources();
     const auto& writers = m_build->Options().writers;
 
@@ -525,6 +538,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowSetupPassDesc = org::ExternalPassDesc::Compute(
         shadowSetupPassName,
         std::make_shared<VirtualShadowMapSetupPass>(
+            services,
             r.pageTable,
             r.pageMetadata,
             r.allocationCount,
@@ -547,7 +561,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const std::string shadowFreeWrappedPagesPassName = PassName("FreeWrappedPagesPass");
     auto shadowFreeWrappedPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowFreeWrappedPagesPassName,
-        std::make_shared<VirtualShadowMapFreeWrappedPagesPass>(r.pageTable, r.pageMetadata, r.clipmapInfo, r.stats));
+        std::make_shared<VirtualShadowMapFreeWrappedPagesPass>(services, r.pageTable, r.pageMetadata, r.clipmapInfo, r.stats));
     shadowFreeWrappedPagesPassDesc.At(org::ExternalInsertPoint::After(shadowSetupPassName));
     outPasses.push_back(std::move(shadowFreeWrappedPagesPassDesc));
 
@@ -561,6 +575,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowInvalidatePagesPassDesc = org::ExternalPassDesc::Compute(
         shadowInvalidatePagesPassName,
         std::make_shared<VirtualShadowMapInvalidatePagesPass>(
+            services,
             r.clipmapInfo,
             r.pageTable,
             r.dirtyPageFlags,
@@ -575,7 +590,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const std::string shadowBuildMarkTilesPassName = PassName("BuildMarkTilesPass");
     auto shadowBuildMarkTilesPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildMarkTilesPassName,
-        std::make_shared<VirtualShadowMapBuildMarkTilesPass>(r.markTileWork, r.markTileCount, m_build->Options().frameSource));
+        std::make_shared<VirtualShadowMapBuildMarkTilesPass>(services, r.markTileWork, r.markTileCount, m_build->Options().frameSource));
     shadowBuildMarkTilesPassDesc.At(org::ExternalInsertPoint::After(shadowInvalidatePagesPassName));
     outPasses.push_back(std::move(shadowBuildMarkTilesPassDesc));
 
@@ -594,6 +609,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowMarkPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowMarkPagesPassName,
         std::make_shared<VirtualShadowMapMarkPagesPass>(
+            services,
             r.markTileWork,
             r.markTileCount,
             r.markTileIndirectArgs,
@@ -611,6 +627,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowResolveMarkedBlocksPassDesc = org::ExternalPassDesc::Compute(
         shadowResolveMarkedBlocksPassName,
         std::make_shared<VirtualShadowMapResolveMarkedBlocksPass>(
+            services,
             r.markedBlocksMask,
             r.markedBlocksList,
             r.markedBlocksCount,
@@ -629,6 +646,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowBuildPageListsPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildPageListsPassName,
         std::make_shared<VirtualShadowMapBuildPageListsPass>(
+            services,
             r.pageTable,
             r.pageMetadata,
             r.allocationCount,
@@ -654,6 +672,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowPreAllocateStatsPassDesc = org::ExternalPassDesc::Compute(
         shadowPreAllocateStatsPassName,
         std::make_shared<VirtualShadowMapGatherStatsPass>(
+            services,
             r.pageTable,
             r.allocationCount,
             r.allocationIndirectArgs,
@@ -669,6 +688,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowAllocationPassDesc = org::ExternalPassDesc::Compute(
         shadowAllocationPassName,
         std::make_shared<VirtualShadowMapAllocatePagesPass>(
+            services,
             r.allocationRequests,
             r.allocationCount,
             r.allocationIndirectArgs,
@@ -687,6 +707,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowGatherStatsPassDesc = org::ExternalPassDesc::Compute(
         shadowGatherStatsPassName,
         std::make_shared<VirtualShadowMapGatherStatsPass>(
+            services,
             r.pageTable,
             r.allocationCount,
             r.allocationIndirectArgs,
@@ -702,6 +723,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowAdmitPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowAdmitPagesPassName,
         std::make_shared<VirtualShadowMapAdmitPagesPass>(
+            services,
             r.pageTable,
             r.dirtyPageFlags,
             r.upgradeUploadBuffers,
@@ -717,6 +739,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowClearPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowClearPagesPassName,
         std::make_shared<VirtualShadowMapClearPagesPass>(
+            services,
             r.staticPhysicalPages,
             r.physicalPages,
             r.dirtyPageFlags,
@@ -731,21 +754,21 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const std::string shadowBuildActiveBlocksPassName = PassName("BuildActiveBlocksPass");
     auto shadowBuildActiveBlocksPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildActiveBlocksPassName,
-        std::make_shared<VirtualShadowMapBuildActiveBlocksPass>(r.pageTable, r.clipmapInfo, r.activeBlockMetadata));
+        std::make_shared<VirtualShadowMapBuildActiveBlocksPass>(services, r.pageTable, r.clipmapInfo, r.activeBlockMetadata));
     shadowBuildActiveBlocksPassDesc.At(org::ExternalInsertPoint::After(shadowClearPagesPassName));
     outPasses.push_back(std::move(shadowBuildActiveBlocksPassDesc));
 
     const std::string shadowBuildDynamicActiveBlocksPassName = PassName("BuildDynamicActiveBlocksPass");
     auto shadowBuildDynamicActiveBlocksPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildDynamicActiveBlocksPassName,
-        std::make_shared<VirtualShadowMapBuildActiveBlocksPass>(r.pageTable, r.clipmapInfo, r.dynamicActiveBlockMetadata, true));
+        std::make_shared<VirtualShadowMapBuildActiveBlocksPass>(services, r.pageTable, r.clipmapInfo, r.dynamicActiveBlockMetadata, true));
     shadowBuildDynamicActiveBlocksPassDesc.At(org::ExternalInsertPoint::After(shadowBuildActiveBlocksPassName));
     outPasses.push_back(std::move(shadowBuildDynamicActiveBlocksPassDesc));
 
     const std::string shadowDirtyHierarchyPassName = PassName("DirtyHierarchyPass");
     auto shadowDirtyHierarchyPassDesc = org::ExternalPassDesc::Compute(
         shadowDirtyHierarchyPassName,
-        std::make_shared<VirtualShadowMapDirtyHierarchyPass>(r.pageTable, r.dirtyPageHierarchy, r.clipmapInfo));
+        std::make_shared<VirtualShadowMapDirtyHierarchyPass>(services, r.pageTable, r.dirtyPageHierarchy, r.clipmapInfo));
     shadowDirtyHierarchyPassDesc.At(org::ExternalInsertPoint::After(shadowBuildDynamicActiveBlocksPassName));
     outPasses.push_back(std::move(shadowDirtyHierarchyPassDesc));
 }
@@ -763,11 +786,13 @@ std::string VsmExtension::AppendWriterRasterPasses(std::vector<org::ExternalPass
 
 void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
 {
+    const vsm::Services& services = m_build->HostServices();
     const auto& r = m_build->Resources();
     const std::string shadowExpandPredictedPagesPassName = PassName("FinalizeFallbackPagesPass");
     auto shadowExpandPredictedPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowExpandPredictedPagesPassName,
         std::make_shared<VirtualShadowMapExpandPredictedPagesPass>(
+            services,
             r.predictiveCandidates,
             r.predictiveCandidateCount,
             r.predictiveRawPages,
@@ -787,6 +812,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     auto shadowDeduplicatePredictedPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowDeduplicatePredictedPagesPassName,
         std::make_shared<VirtualShadowMapDeduplicatePredictedPagesPass>(
+            services,
             r.predictiveRawPages,
             r.predictiveRawPageCount,
             r.predictedScratchBitset,
@@ -804,6 +830,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     auto shadowClearDirtyBitsPassDesc = org::ExternalPassDesc::Compute(
         shadowClearDirtyBitsPassName,
         std::make_shared<VirtualShadowMapClearDirtyBitsPass>(
+            services,
             r.pageTable,
             r.allocationRequests,
             r.allocationCount,
@@ -817,6 +844,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     auto shadowComposePagesPassDesc = org::ExternalPassDesc::Compute(
         shadowComposePagesPassName,
         std::make_shared<VirtualShadowMapComposePagesPass>(
+            services,
             r.staticPhysicalPages,
             r.physicalPages,
             r.pageTable,

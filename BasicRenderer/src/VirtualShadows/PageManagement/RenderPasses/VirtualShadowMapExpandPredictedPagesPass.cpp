@@ -13,6 +13,7 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h"
 
 VirtualShadowMapExpandPredictedPagesPass::VirtualShadowMapExpandPredictedPagesPass(
+    vsm::Services services,
     std::shared_ptr<org::Buffer> predictiveCandidatesBuffer,
     std::shared_ptr<org::Buffer> predictiveCandidateCountBuffer,
     std::shared_ptr<org::Buffer> predictiveRawPagesBuffer,
@@ -25,7 +26,8 @@ VirtualShadowMapExpandPredictedPagesPass::VirtualShadowMapExpandPredictedPagesPa
     std::shared_ptr<org::Buffer> pageViewInfoBuffer,
     uint32_t physicalPageCount,
     std::shared_ptr<org::Buffer> writersIncompleteBuffer)
-    : m_predictiveCandidatesBuffer(std::move(predictiveCandidatesBuffer))
+    : m_services(services)
+    , m_predictiveCandidatesBuffer(std::move(predictiveCandidatesBuffer))
     , m_predictiveCandidateCountBuffer(std::move(predictiveCandidateCountBuffer))
     , m_predictiveRawPagesBuffer(std::move(predictiveRawPagesBuffer))
     , m_predictiveRawPageCountBuffer(std::move(predictiveRawPageCountBuffer))
@@ -48,11 +50,11 @@ VirtualShadowMapExpandPredictedPagesBindings VirtualShadowMapExpandPredictedPage
             CLodIn::View::Cameras);
 
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    VirtualShadowMapExpandPredictedPagesBindings bindings{br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    VirtualShadowMapExpandPredictedPagesBindings bindings{m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowStampRenderedPageGenerationsCSMain", "CLod.VirtualShadow.StampRenderedPageGenerations.PSO")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowExpandPredictedPagesCSMain", "CLod.VirtualShadow.ExpandPredictedPages.PSO")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowResetFallbackCandidateCountCSMain", "CLod.VirtualShadow.ResetFallbackCandidateCount.PSO")),
         builder.UnorderedAccess(m_predictiveCandidatesBuffer),
         builder.UnorderedAccess(m_predictiveCandidateCountBuffer), builder.UnorderedAccess(m_predictiveRawPagesBuffer),

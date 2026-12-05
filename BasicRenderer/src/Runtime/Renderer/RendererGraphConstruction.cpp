@@ -2295,6 +2295,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .frameSource = br::render::MakeBrVsmFrameSource(),
                     .upgrades = br::render::CLodVirtualShadowUpgrades(streaming),
                     .receiverPasses = br::render::BrVsmReceiverPasses(),
+                    .host = &br::render::BrVsmModuleHost(),
                     .buildContext = clodContext });
                 makers["VirtualShadows"] = [virtualShadowMap]() -> ExtensionPtr {
                     return br::render::MakeVirtualShadowMapExtension(virtualShadowMap);

@@ -14,6 +14,7 @@
 #include "../shaders/PerPassRootConstants/clodVirtualShadowApplyUpgradesRootConstants.h"
 
 VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
+    vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
     std::vector<std::shared_ptr<org::Buffer>> upgradeInputBuffers,
@@ -22,7 +23,8 @@ VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
     std::shared_ptr<org::Buffer> compactShadowCamerasBuffer,
     std::shared_ptr<org::Buffer> statsBuffer,
     VirtualShadowUpgradeQueue upgradeQueue)
-    : m_pageTableTexture(std::move(pageTableTexture))
+    : m_services(services)
+    , m_pageTableTexture(std::move(pageTableTexture))
     , m_dirtyPageFlagsBuffer(std::move(dirtyPageFlagsBuffer))
     , m_upgradeInputBuffers(std::move(upgradeInputBuffers))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
@@ -38,9 +40,9 @@ VirtualShadowMapAdmitPagesBindings VirtualShadowMapAdmitPagesPass::Declare(org::
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     declaration.ConstantBuffer(CLodIn::View::FrameConstants);
     VirtualShadowMapAdmitPagesBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"CLodVirtualShadowAdmitPagesCSMain", "CLod.VirtualShadow.AdmitPages.PSO")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"CLodVirtualShadowApplyExactUpgradesCSMain", "CLod.VirtualShadow.ApplyUpgrades.PSO")),
         declaration.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}),
         declaration.UnorderedAccess(m_dirtyPageFlagsBuffer),
@@ -60,10 +62,10 @@ VirtualShadowMapAdmitPagesFrame VirtualShadowMapAdmitPagesPass::Prepare(
 {
     VirtualShadowMapAdmitPagesFrame frame{};
     const auto upgrades = m_upgradeQueue.Pending();
-    frame.pageTableResolution = CLodVirtualShadowBuildRuntimeResolutionConfig().pageTableResolution;
-    frame.normalBudget = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowPageRenderBudgetSettingName).value());
-    frame.upgradeBudget = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName).value());
-    frame.upgradeCooldownFrames = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodVirtualShadowUpgradeCooldownFramesSettingName).value());
+    frame.pageTableResolution = vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution;
+    frame.normalBudget = static_cast<uint32_t>(m_services.TryGetInt(CLodDirectionalVirtualShadowPageRenderBudgetSettingName).value());
+    frame.upgradeBudget = static_cast<uint32_t>(m_services.TryGetInt(CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName).value());
+    frame.upgradeCooldownFrames = static_cast<uint32_t>(m_services.TryGetInt(CLodVirtualShadowUpgradeCooldownFramesSettingName).value());
     frame.upgrades.reserve(upgrades.size());
     for (const auto& entry : upgrades) {
         const auto& work = entry->work;

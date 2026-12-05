@@ -1,5 +1,6 @@
 #pragma once
 
+#include <VSM/VsmServices.h>
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -24,6 +25,7 @@ class VirtualShadowMapBuildPageListsPass final : public org::TypedRenderGraphPas
     VirtualShadowMapBuildPageListsFrame, VirtualShadowMapBuildPageListsBindings> {
 public:
     VirtualShadowMapBuildPageListsPass(
+        vsm::Services services,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> pageMetadataBuffer,
         std::shared_ptr<org::Buffer> allocationCountBuffer,
@@ -40,6 +42,7 @@ public:
     void ShutdownPass();
 
 private:
+    vsm::Services m_services;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_pageMetadataBuffer;
     std::shared_ptr<org::Buffer> m_allocationCountBuffer;
