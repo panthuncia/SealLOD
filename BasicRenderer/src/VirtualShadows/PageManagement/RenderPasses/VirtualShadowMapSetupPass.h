@@ -7,16 +7,16 @@
 #include <DirectXMath.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 class VirtualShadowCasterRegistry;
 
 struct VirtualShadowMapSetupBindings {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken pageTable, pageMetadata, allocationCount, dirtyFlags;
     org::DeclaredViewToken clipmapInfo, markClipmapData, stats, runtimeState, fallbackCandidateCount;
 };

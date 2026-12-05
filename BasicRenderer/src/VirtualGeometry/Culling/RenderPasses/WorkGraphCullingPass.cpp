@@ -1,5 +1,4 @@
 #include "VirtualGeometry/Culling/RenderPasses/WorkGraphCullingPass.h"
-#include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include "Render/PassBuilders.h"
 #include "Render/ShaderAPI.h"
 
@@ -17,7 +16,7 @@
 #include <rhi_interop_dx12.h>
 #include <tracy/Tracy.hpp>
 
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"

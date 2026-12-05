@@ -1,4 +1,4 @@
-#include <BasicRenderer/Assets/VoxelSurfaceTrace.h>
+#include <CLod/VoxelSurfaceTrace.h>
 
 #include <algorithm>
 #include <bit>

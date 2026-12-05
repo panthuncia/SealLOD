@@ -18,7 +18,7 @@
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Render/RenderGraph/RenderGraphExtension.h"
 namespace org { class RenderGraph; class ExternalClient; }
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/Streaming/CLodPageLRU.h"
 #include "VirtualGeometry/Streaming/CLodStreamingGraphBinding.h"

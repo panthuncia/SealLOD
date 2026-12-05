@@ -5,14 +5,14 @@
 #include <rhi.h>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class Buffer; }
 
 struct RasterBucketCompactAndArgsBindings {
-    br::PipelineState clearPipeline, compactPipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline clearPipeline, compactPipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken visibleClusters, visibleTransforms, visibleCount, compactedBaseCount, readBaseCount;
     org::ResourceBindingToken indirectCommand;
     org::DeclaredViewToken histogram, offsets, writeCursor, compactedClusters;
@@ -72,7 +72,7 @@ public:
 
 private:
     RasterBucketCompactAndArgsFrame m_taken{};
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     std::shared_ptr<org::Buffer> m_visibleClustersBuffer;
     std::shared_ptr<org::Buffer> m_visibleClusterTransformIndicesBuffer;
     std::shared_ptr<org::Buffer> m_visibleClustersCounterBuffer;

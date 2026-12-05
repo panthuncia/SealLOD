@@ -2,7 +2,7 @@
 
 #include <optional>
 
-#include <BasicRenderer/Assets/CLodCacheIdentity.h>
+#include <CLod/CLodCacheIdentity.h>
 #include <CLod/ClusterLODBuildTypes.h>
 
 namespace CLodCacheLoader {

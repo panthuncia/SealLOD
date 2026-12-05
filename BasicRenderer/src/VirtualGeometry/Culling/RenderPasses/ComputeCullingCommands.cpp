@@ -8,14 +8,14 @@
 
 #include <Render/Runtime/IStatisticsService.h>
 
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include <rhi_debug.h>
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodPureComputeCullingRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 
 namespace {
 
@@ -60,7 +60,7 @@ constexpr uint32_t kReplayClusterThreadsPerGroup = 32u;
 constexpr uint32_t kReplaySourceNodes = 0u;
 constexpr uint32_t kReplaySourceClusters = 1u;
 
-using RootConstants = br::render::MiscConstants;
+using RootConstants = org::modules::record::MiscConstants;
 using Token = org::DeclaredViewToken;
 using TokenList = std::initializer_list<Token>;
 
@@ -106,7 +106,7 @@ private:
     uint32_t UavOrZero(const Token& token, uint32_t variant) { return Declared(token) ? Uav(token, variant) : 0u; }
 
     void Bind(const br::PipelineState& pipeline) { m_context.BindComputePipeline(pipeline); }
-    void Push(const RootConstants& constants) { br::render::PushMiscConstants(m_context, constants); }
+    void Push(const RootConstants& constants) { org::modules::record::PushMiscConstants(m_context, constants); }
     void Dispatch() { m_context.Commands().Dispatch(1u, 1u, 1u); }
     void ExecuteIndirect(const Token& arguments)
     {

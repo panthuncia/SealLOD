@@ -1,14 +1,12 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapDirtyHierarchyPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Runtime/Settings/SettingsManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Assets/Texture.h"
+#include "Resources/PixelBuffer.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h"
 
 VirtualShadowMapDirtyHierarchyPass::VirtualShadowMapDirtyHierarchyPass(
@@ -30,7 +28,7 @@ VirtualShadowMapDirtyHierarchyBindings VirtualShadowMapDirtyHierarchyPass::Decla
         mipViews.push_back({static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull), mip});
     auto hierarchy = builder.UnorderedAccess(Subresources(m_dirtyHierarchyTexture, org::FromMip{0}), std::span<const org::UavView>{mipViews});
     return {
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"CLodVirtualShadowBuildDirtyHierarchyCSMain", "CLod.VirtualShadow.DirtyHierarchy.PSO")),
         builder.ShaderResource(Subresources(m_pageTableTexture, org::Mip{0, 1}), {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}),
         std::move(hierarchy.views),
@@ -52,7 +50,7 @@ void VirtualShadowMapDirtyHierarchyPass::Record(const VirtualShadowMapDirtyHiera
         const bool pageTable = mip == 0; const uint32_t src = pageTable ? frame.pageTableResolution : (std::max)(frame.pageTableResolution >> (mip - 1u), 1u);
         const uint32_t dst = pageTable ? src : (src > 1u ? src >> 1u : 1u);
         if (!pageTable) recording.UavBarrier();
-        br::render::MiscConstants constants{};
+        org::modules::record::MiscConstants constants{};
         constants[CLOD_VIRTUAL_SHADOW_DIRTY_HIERARCHY_SOURCE_DESCRIPTOR_INDEX] = pageTable
             ? recording.Index(bindings.pageTable)
             : recording.Index(bindings.hierarchy[mip - 1u]);
@@ -61,7 +59,7 @@ void VirtualShadowMapDirtyHierarchyPass::Record(const VirtualShadowMapDirtyHiera
         constants[CLOD_VIRTUAL_SHADOW_DIRTY_HIERARCHY_SOURCE_RESOLUTION] = src;
         constants[CLOD_VIRTUAL_SHADOW_DIRTY_HIERARCHY_CLIPMAP_COUNT] = sliceCount;
         constants[CLOD_VIRTUAL_SHADOW_DIRTY_HIERARCHY_CLIPMAP_INFO_DESCRIPTOR_INDEX] = recording.Index(bindings.clipmapInfo);
-        br::render::PushMiscConstants(recording, constants);
+        org::modules::record::PushMiscConstants(recording, constants);
         const uint32_t groups = (dst + 7u) / 8u;
         recording.Commands().Dispatch(groups, groups, sliceCount);
     }

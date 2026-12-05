@@ -7,18 +7,17 @@
 
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "Resources/PixelBuffer.h"
 
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }
 
 struct ReyesVirtualShadowRasterBindings {
-    br::PipelineState pipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline pipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken visible, transforms, diceQueue, diceCounter, work, workCounter;
     org::DeclaredViewToken tessConfigs, tessVertices, tessTriangles;
     org::ResourceBindingToken indirectArgs;

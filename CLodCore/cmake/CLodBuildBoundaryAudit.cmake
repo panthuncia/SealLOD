@@ -11,7 +11,7 @@
 #   src/Assets/Cache/ClusterLOD/                    the cache format, page decoder and cache store
 #   include/ThirdParty/                             vendored code (meshoptimizer's clusterlod.h), not BasicRenderer's
 #
-# plus the CLod files that still sit at BasicRenderer paths until the extraction (C7) moves them (_clodAtBrPaths below). Headers
+# plus the shared cache-path utilities CLod and BasicRenderer both use (_sharedBrUtilities below). Headers
 # outside the tree (the standard library, DirectXMath, meshoptimizer, oneTBB, spdlog, Tracy, BasicTelemetry, ...) are not
 # checked. Any other BasicRenderer file is a violation unless it is in _allowedBrFiles, which is empty: CLod needs nothing of
 # BasicRenderer's. What it used to take now comes from the host (CLod/CLodBuildHost.h: the task runner and the skeleton
@@ -33,20 +33,11 @@ set(_ownedPrefixes
     "src/Assets/Cache/ClusterLOD/"
     "include/ThirdParty/"
 )
-# CLod's own code at BasicRenderer paths, moved with CLod at C7. They are checked like the rest.
-set(_clodAtBrPaths
-    "include/BasicRenderer/Assets/CachePack.h"
+# Shared utilities CLod compiles from BasicRenderer's tree: the cache root and string helpers, used as much by
+# BasicRenderer's texture, shader and environment caches as by CLod. They belong in a small library both depend on rather
+# than in either one; until that exists they are checked like CLod's own code.
+set(_sharedBrUtilities
     "include/BasicRenderer/Assets/CachePaths.h"
-    "include/BasicRenderer/Assets/CLodCacheIdentity.h"
-    "include/BasicRenderer/Assets/ClusterLODNormalSpread.h"
-    "include/BasicRenderer/Assets/ClusterLODShaderTypes.h"
-    "include/BasicRenderer/Assets/ClusterLODTextureColor.h"
-    "include/BasicRenderer/Assets/ClusterLODTextureDecode.h"
-    "include/BasicRenderer/Assets/ClusterLODUvRemap.h"
-    "include/BasicRenderer/Assets/SGGX.h"
-    "include/BasicRenderer/Assets/VoxelSurfaceTrace.h"
-    "include/BasicRenderer/Assets/Import/CLodOpacityMicromapCache.h"
-    "src/Assets/Cache/CachePack.cpp"
     "src/Assets/Cache/CachePathUtilities.cpp"
 )
 set(_allowedBrFiles "")
@@ -72,7 +63,7 @@ function(_clod_is_clod out rel)
             set(_result TRUE)
         endif()
     endforeach()
-    if(rel IN_LIST _clodAtBrPaths OR rel IN_LIST _allowedBrFiles)
+    if(rel IN_LIST _sharedBrUtilities OR rel IN_LIST _allowedBrFiles)
         set(_result TRUE)
     endif()
     set(${out} ${_result} PARENT_SCOPE)

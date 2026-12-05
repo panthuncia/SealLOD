@@ -2,12 +2,11 @@
 #include "Render/PassBuilders.h"
 
 #include "BuiltinResources.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Assets/Texture.h"
+#include "Resources/PixelBuffer.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBuildActiveBlocksRootConstants.h"
 
 VirtualShadowMapBuildActiveBlocksPass::VirtualShadowMapBuildActiveBlocksPass(
@@ -26,7 +25,7 @@ VirtualShadowMapBuildActiveBlocksBindings VirtualShadowMapBuildActiveBlocksPass:
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowBuildActiveBlocksCSMain", "CLod.VirtualShadow.BuildActiveBlocks.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_ACTIVE_BLOCKS_VERSION", L"2"}})),
         builder.ShaderResource(m_pageTableTexture, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}),
@@ -36,11 +35,11 @@ VirtualShadowMapBuildActiveBlocksBindings VirtualShadowMapBuildActiveBlocksPass:
 
 void VirtualShadowMapBuildActiveBlocksPass::Record(const VirtualShadowMapBuildActiveBlocksBindings& bindings,
     org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_VSM_BUILD_ACTIVE_BLOCKS_PAGE_TABLE_DESCRIPTOR_INDEX] = recording.Index(bindings.pageTable);
     constants[CLOD_VSM_BUILD_ACTIVE_BLOCKS_CLIPMAP_INFO_DESCRIPTOR_INDEX] = recording.Index(bindings.clipmapInfo);
     constants[CLOD_VSM_BUILD_ACTIVE_BLOCKS_OUTPUT_DESCRIPTOR_INDEX] = recording.Index(bindings.output);
     constants[CLOD_VSM_BUILD_ACTIVE_BLOCKS_COUNT] = CLodVirtualShadowMaxMarkedBlockCount;
     constants[CLOD_VSM_BUILD_ACTIVE_BLOCKS_DYNAMIC] = bindings.dynamicPages ? 1u : 0u;
-    br::render::DispatchCompute(recording, bindings.pipeline, constants, (CLodVirtualShadowMaxMarkedBlockCount + 63u) / 64u);
+    org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, (CLodVirtualShadowMaxMarkedBlockCount + 63u) / 64u);
 }

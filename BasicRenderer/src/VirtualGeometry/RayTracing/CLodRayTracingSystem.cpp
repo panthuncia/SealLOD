@@ -11,12 +11,12 @@
 #include <spdlog/spdlog.h>
 #include <BasicTelemetry/Tracy.h>
 
-#include "BasicRenderer/Assets/Import/CLodOpacityMicromapCache.h"
+#include "CLod/CLodOpacityMicromapCache.h"
 #include "BasicRenderer/Extensions/Buffers/PagePool.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include <BasicRenderer/Pipeline/PipelineDesc.h> // RecordPixelWatchBegin: the path tracer's pipeline.
 #include "Render/MemoryIntrospectionAPI.h"
-#include "Pipeline/PipelineState/PSOManager.h"
 #include "Render/PassBuilders.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Resources/Buffers/Buffer.h"
@@ -26,7 +26,7 @@
 #include "Runtime/Device/DescriptorHeapManager.h"
 #include "VirtualGeometry/GeometryStorage/MeshManager.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "../shaders/Common/defines.h"
+#include "../shaders/Include/clod/clodPageFormat.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 #include <rhi_helpers.h>
 
@@ -1477,10 +1477,10 @@ void CLodRayTracingSystem::LogStats() {
 void CLodRayTracingSystem::RecordCache(org::RecordingContext& recording, const ScenePipelines& pipelines) {
     auto& commands = recording.Commands();
     const uint32_t budget = m_limits.clusterBuildBudget;
-    MiscConstants cache = CacheConstants();
-    const auto dispatch = [&](const br::PipelineState& pipeline, uint32_t threads, uint32_t groupWidth) {
+    org::modules::record::MiscConstants cache = CacheConstants();
+    const auto dispatch = [&](const org::modules::ModulePipeline& pipeline, uint32_t threads, uint32_t groupWidth) {
         recording.BindComputePipeline(pipeline);
-        PushMiscConstants(recording, cache);
+        org::modules::record::PushMiscConstants(recording, cache);
         commands.Dispatch((threads + groupWidth - 1u) / groupWidth, 1u, 1u);
     };
 
@@ -1555,8 +1555,8 @@ void CLodRayTracingSystem::RecordCache(org::RecordingContext& recording, const S
     // Left as build inputs (DeclareSceneClas): the arguments, destinations, arena addresses and sizes, control words.
 }
 
-MiscConstants CLodRayTracingSystem::CacheConstants() const {
-    MiscConstants cache{};
+org::modules::record::MiscConstants CLodRayTracingSystem::CacheConstants() const {
+    org::modules::record::MiscConstants cache{};
     cache[CLOD_RT_CACHE_STATE_UAV] = m_groupState.uav;
     cache[CLOD_RT_CACHE_CTRL_UAV] = m_cacheCtrl.uav;
     cache[CLOD_RT_CACHE_ENTRIES_UAV] = m_cacheEntries.uav;
@@ -1611,8 +1611,8 @@ MiscConstants CLodRayTracingSystem::CacheConstants() const {
     return cache;
 }
 
-MiscConstants CLodRayTracingSystem::SceneConstants(const SceneInputs& inputs) const {
-    MiscConstants scene{};
+org::modules::record::MiscConstants CLodRayTracingSystem::SceneConstants(const SceneInputs& inputs) const {
+    org::modules::record::MiscConstants scene{};
     scene[CLOD_RT_SCENE_CLUSTERS_SRV] = inputs.clustersSrv;
     scene[CLOD_RT_SCENE_CLUSTER_COUNTER_SRV] = inputs.counterSrv;
     scene[CLOD_RT_SCENE_CLUSTER_CAPACITY] = std::min(inputs.clusterCapacity, m_limits.maxClustersInBvh);
@@ -1665,11 +1665,11 @@ MiscConstants CLodRayTracingSystem::SceneConstants(const SceneInputs& inputs) co
 
 void CLodRayTracingSystem::RecordSceneClear(org::RecordingContext& recording, const ScenePipelines& pipelines, const GraphBuffer& buffer, uint64_t bytes) {
     const uint32_t words = static_cast<uint32_t>(bytes / 4u);
-    MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_RT_CLEAR_UAV] = buffer.uav;
     constants[CLOD_RT_CLEAR_WORD_COUNT] = words;
     recording.BindComputePipeline(pipelines.clear);
-    PushMiscConstants(recording, constants);
+    org::modules::record::PushMiscConstants(recording, constants);
     recording.Commands().Dispatch((words + kUavClearDispatchWidth - 1u) / kUavClearDispatchWidth, 1u, 1u);
 }
 
@@ -1686,7 +1686,7 @@ void CLodRayTracingSystem::RecordSceneClas(org::RecordingContext& recording, con
     auto& commands = recording.Commands();
     SceneStamp(commands, 0u);
     const auto clear = [&](const GraphBuffer& buffer, uint64_t bytes) { RecordSceneClear(recording, pipelines, buffer, bytes); };
-    const MiscConstants scene = SceneConstants(inputs);
+    const org::modules::record::MiscConstants scene = SceneConstants(inputs);
 
     if (!m_tablesCleared) {
         // The first frame: everything starts empty, and the cache's queues full.
@@ -1703,9 +1703,9 @@ void CLodRayTracingSystem::RecordSceneClas(org::RecordingContext& recording, con
         clear(m_ommTable, m_ommTable.bytes);
         clear(m_ommRebuild, m_ommRebuild.bytes);
         GlobalUavBarrier(commands);
-        const MiscConstants init = CacheConstants();
+        const org::modules::record::MiscConstants init = CacheConstants();
         recording.BindComputePipeline(pipelines.cacheInit);
-        PushMiscConstants(recording, init);
+        org::modules::record::PushMiscConstants(recording, init);
         commands.Dispatch((std::max({ m_pageCount, m_chunkCount, m_limits.maxEntries }) + 255u) / 256u, 1u, 1u);
         GlobalUavBarrier(commands);
         if (!inputs.kept) m_tablesCleared = true; // Kept: RecordSceneEnd, once the frame is submitted.
@@ -1713,7 +1713,7 @@ void CLodRayTracingSystem::RecordSceneClas(org::RecordingContext& recording, con
     else {
         // Clean up after last frame while the counters still say how much it touched.
         recording.BindComputePipeline(pipelines.resetDraws);
-        PushMiscConstants(recording, scene);
+        org::modules::record::PushMiscConstants(recording, scene);
         commands.Dispatch((m_limits.maxInstances + 63u) / 64u, 1u, 1u);
         GlobalUavBarrier(commands);
         // A dropped instance is touched but not listed, so the reset above can't find it.
@@ -1735,7 +1735,7 @@ void CLodRayTracingSystem::RecordSceneClas(org::RecordingContext& recording, con
     // records what the list needs from the CLAS cache, which then builds it.
     const uint32_t clusterGroups = (scene[CLOD_RT_SCENE_CLUSTER_CAPACITY] + 255u) / 256u;
     recording.BindComputePipeline(pipelines.count);
-    PushMiscConstants(recording, scene);
+    org::modules::record::PushMiscConstants(recording, scene);
     commands.Dispatch(clusterGroups, 1u, 1u);
     SceneStamp(commands, 1u);
     RecordCache(recording, pipelines); // Starts by waiting for count.
@@ -1744,28 +1744,28 @@ void CLodRayTracingSystem::RecordSceneClas(org::RecordingContext& recording, con
 
 void CLodRayTracingSystem::RecordSceneBlas(org::RecordingContext& recording, const ScenePipelines& pipelines, const SceneInputs& inputs) {
     auto& commands = recording.Commands();
-    MiscConstants scene = SceneConstants(inputs);
+    org::modules::record::MiscConstants scene = SceneConstants(inputs);
     scene[CLOD_RT_SCENE_BC_KEYS_UAV] = m_bcKeys.uav;
     const uint32_t clusterGroups = (scene[CLOD_RT_SCENE_CLUSTER_CAPACITY] + 255u) / 256u;
 
     recording.BindComputePipeline(pipelines.allocate);
-    PushMiscConstants(recording, scene);
+    org::modules::record::PushMiscConstants(recording, scene);
     commands.Dispatch((m_limits.maxInstances + 63u) / 64u, 1u, 1u);
     GlobalUavBarrier(commands);
 
     recording.BindComputePipeline(pipelines.addCoarseConsumers);
-    PushMiscConstants(recording, scene);
+    org::modules::record::PushMiscConstants(recording, scene);
     commands.Dispatch((m_limits.maxInstances + 63u) / 64u, 1u, 1u);
     GlobalUavBarrier(commands);
 
     recording.BindComputePipeline(pipelines.allocateFinish);
-    PushMiscConstants(recording, scene);
+    org::modules::record::PushMiscConstants(recording, scene);
     commands.Dispatch(1u, 1u, 1u);
     GlobalUavBarrier(commands);
     SceneStamp(commands, 3u);
 
     recording.BindComputePipeline(pipelines.place);
-    PushMiscConstants(recording, scene);
+    org::modules::record::PushMiscConstants(recording, scene);
     commands.Dispatch(clusterGroups, 1u, 1u);
     if (m_bcEnabled) {
         GlobalUavBarrier(commands);
@@ -1800,7 +1800,7 @@ void CLodRayTracingSystem::RecordSceneBlas(org::RecordingContext& recording, con
 
 void CLodRayTracingSystem::RecordBlasCache(org::RecordingContext& recording, const ScenePipelines& pipelines) {
     auto& commands = recording.Commands();
-    MiscConstants bc{};
+    org::modules::record::MiscConstants bc{};
     bc[CLOD_RT_BC_COUNTERS_UAV] = m_counters.uav;
     bc[CLOD_RT_BC_BLAS_ARGS_UAV] = m_blasArgs.uav;
     bc[CLOD_RT_BC_BLAS_ADDRESSES_UAV] = m_blasAddresses.uav;
@@ -1822,9 +1822,9 @@ void CLodRayTracingSystem::RecordBlasCache(org::RecordingContext& recording, con
     bc[CLOD_RT_BC_POOL_HIGH] = High(m_bcPool.address);
     bc[CLOD_RT_BC_CLASSES_SRV] = m_bcClasses.srv;
     bc[CLOD_RT_BC_ENTRY_RING_OFFSET] = m_bcRingItems;
-    const auto run = [&](const br::PipelineState& pipeline, uint32_t threads, uint32_t width) {
+    const auto run = [&](const org::modules::ModulePipeline& pipeline, uint32_t threads, uint32_t width) {
         recording.BindComputePipeline(pipeline);
-        PushMiscConstants(recording, bc);
+        org::modules::record::PushMiscConstants(recording, bc);
         commands.Dispatch((threads + width - 1u) / width, 1u, 1u);
         GlobalUavBarrier(commands);
     };
@@ -1880,21 +1880,21 @@ void CLodRayTracingSystem::RecordBlasCache(org::RecordingContext& recording, con
 
 void CLodRayTracingSystem::RecordSceneTlas(org::RecordingContext& recording, const ScenePipelines& pipelines, const SceneInputs& inputs) {
     auto& commands = recording.Commands();
-    const MiscConstants scene = SceneConstants(inputs);
+    const org::modules::record::MiscConstants scene = SceneConstants(inputs);
 
     // ---- TLAS: the rows are written, then the build's input, and stay that way (DeclareSceneTlas).
     if (m_partitionedTlas) {
         // The rows go where the graph placed them this frame; the operation the instance pass writes points there. The pass
         // covers the capacity, since only the GPU knows the count; threads past it leave at once.
-        MiscConstants tlasScene = scene;
+        org::modules::record::MiscConstants tlasScene = scene;
         const uint64_t rowsAddress = m_device.GetBufferDeviceAddress({ m_tlasInstances->GetAPIResource().GetHandle(), 0u });
         tlasScene[CLOD_RT_SCENE_TLAS_ROWS_LOW] = Low(rowsAddress);
         tlasScene[CLOD_RT_SCENE_TLAS_ROWS_HIGH] = High(rowsAddress);
         tlasScene[CLOD_RT_SCENE_TLAS_INSTANCE_COUNT] = m_tlasInstanceCount;
         const uint32_t slotGroups = (m_limits.maxInstances + 63u) / 64u;
-        const auto run = [&](const br::PipelineState& pipeline, uint32_t groups) {
+        const auto run = [&](const org::modules::ModulePipeline& pipeline, uint32_t groups) {
             recording.BindComputePipeline(pipeline);
-            PushMiscConstants(recording, tlasScene);
+            org::modules::record::PushMiscConstants(recording, tlasScene);
             commands.Dispatch(groups, 1u, 1u);
             GlobalUavBarrier(commands);
         };
@@ -1930,7 +1930,7 @@ void CLodRayTracingSystem::RecordSceneTlas(org::RecordingContext& recording, con
     }
     else {
         recording.BindComputePipeline(pipelines.writeInstances);
-        PushMiscConstants(recording, scene);
+        org::modules::record::PushMiscConstants(recording, scene);
         const uint32_t buildRows = m_tlasBuildCount; // In the kept stages' revision.
         commands.Dispatch((buildRows + 63u) / 64u, 1u, 1u);
         Transition(commands, { m_tlasInstances->GetAPIResource().GetHandle() }, kUav, kBuildInput);
@@ -2003,21 +2003,21 @@ void CLodRayTracingSystem::RecordSceneEnd(org::RecordingContext& recording, cons
 
     RecordSceneClear(recording, pipelines, m_coarseCut, m_coarseCut.bytes); // Culling starts with it empty next frame.
     // The next frame: the tails, its frame number, an empty request list.
-    const MiscConstants end = CacheConstants();
+    const org::modules::record::MiscConstants end = CacheConstants();
     recording.BindComputePipeline(pipelines.cacheEnd);
-    PushMiscConstants(recording, end);
+    org::modules::record::PushMiscConstants(recording, end);
     commands.Dispatch(1u, 1u, 1u);
 }
 
-void CLodRayTracingSystem::RecordVisibilityBegin(org::RecordingContext& recording, const br::PipelineState& clearPipeline, bool clearStats) {
+void CLodRayTracingSystem::RecordVisibilityBegin(org::RecordingContext& recording, const org::modules::ModulePipeline& clearPipeline, bool clearStats) {
     auto& commands = recording.Commands();
     const auto clear = [&](const GraphBuffer& buffer) {
         const uint32_t words = static_cast<uint32_t>(buffer.bytes / 4u);
-        MiscConstants constants{};
+        org::modules::record::MiscConstants constants{};
         constants[CLOD_RT_CLEAR_UAV] = buffer.uav;
         constants[CLOD_RT_CLEAR_WORD_COUNT] = words;
         recording.BindComputePipeline(clearPipeline);
-        PushMiscConstants(recording, constants);
+        org::modules::record::PushMiscConstants(recording, constants);
         commands.Dispatch((words + kUavClearDispatchWidth - 1u) / kUavClearDispatchWidth, 1u, 1u);
     };
     clear(m_visibilityHash);
@@ -2043,11 +2043,11 @@ uint32_t CLodRayTracingSystem::GetPixelWatchUav() const noexcept {
 void CLodRayTracingSystem::RecordPixelWatchBegin(org::RecordingContext& recording, const br::PipelineState& clearPipeline) {
     if (GetPixelWatchUav() == CLOD_RT_PT_NO_DESCRIPTOR) return;
     auto& commands = recording.Commands();
-    MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_RT_CLEAR_UAV] = m_pixelWatch.uav;
     constants[CLOD_RT_CLEAR_WORD_COUNT] = CLOD_RT_WATCH_WORDS;
     recording.BindComputePipeline(clearPipeline);
-    PushMiscConstants(recording, constants);
+    org::modules::record::PushMiscConstants(recording, constants);
     commands.Dispatch((CLOD_RT_WATCH_WORDS + kUavClearDispatchWidth - 1u) / kUavClearDispatchWidth, 1u, 1u);
     GlobalUavBarrier(commands);
 }

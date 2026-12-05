@@ -3,14 +3,14 @@
 #include <memory>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class Buffer; }
 
 struct RasterBucketBlockScanBindings {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken histogram, offsets, blockSums;
 };
 struct RasterBucketBlockScanFrame {
@@ -41,7 +41,7 @@ public:
 
 private:
     RasterBucketBlockScanFrame m_taken{};
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     uint32_t m_blockSize = 1024;
     std::shared_ptr<org::Buffer> m_histogramBuffer;
     std::shared_ptr<org::Buffer> m_offsetsBuffer;

@@ -3,10 +3,8 @@
 
 #include <string_view>
 
-#include "Scene/Views/ViewManager.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -16,7 +14,6 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
 
@@ -112,16 +109,16 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
         builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
     }
     auto defines = IsTerrainRvtTelemetryDebugEnabled()
-        ? std::vector<br::PipelineShaderDefine>{ br::PipelineShaderDefine{ L"TERRAIN_RVT_TELEMETRY", L"1" } }
-        : std::vector<br::PipelineShaderDefine>{};
+        ? std::vector<org::modules::PipelineShaderDefine>{ org::modules::PipelineShaderDefine{ L"TERRAIN_RVT_TELEMETRY", L"1" } }
+        : std::vector<org::modules::PipelineShaderDefine>{};
     defines.push_back({ L"CLOD_VSM_TWO_LAYER_REYES_VERSION", L"2" });
-    br::CommandSignatureDesc signature;
+    org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
     signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);
     signature.name = "CLod.ReyesPatchVirtualShadowRaster.Signature";
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchVirtualShadowRaster.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchVirtualShadowRaster.hlsl",
                 L"ReyesPatchVirtualShadowRasterCS", "CLod.ReyesPatchVirtualShadowRaster.PSO", std::move(defines))),
-        br::render::DeclareCommandSignature(std::move(signature)), builder->ShaderResource(m_visibleClustersBuffer).View(), builder->ShaderResource(m_visibleClusterTransformIndicesBuffer).View(),
+        br::render::CLodPipelineService().DeclareCommandSignature(signature), builder->ShaderResource(m_visibleClustersBuffer).View(), builder->ShaderResource(m_visibleClusterTransformIndicesBuffer).View(),
         builder->ShaderResource(m_diceQueueBuffer).View(), builder->ShaderResource(m_diceQueueCounterBuffer).View(),
         builder->ShaderResource(m_rasterWorkBuffer).View(), builder->ShaderResource(m_rasterWorkCounterBuffer).View(),
         builder->ShaderResource(m_tessTableConfigsBuffer).View(), builder->ShaderResource(m_tessTableVerticesBuffer).View(),
@@ -185,7 +182,7 @@ ReyesVirtualShadowRasterFrame ReyesVirtualShadowRasterizationPass::Prepare(
 void ReyesVirtualShadowRasterizationPass::Record(const ReyesVirtualShadowRasterBindings& bindings,
     const ReyesVirtualShadowRasterFrame& frame, org::PassRecordContext& recording) {
     const auto index = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = index(bindings.visible);
     constants[CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX] = index(bindings.transforms);
     constants[CLOD_REYES_PATCH_RASTER_DICE_QUEUE_COUNTER_DESCRIPTOR_INDEX] = index(bindings.diceCounter);
@@ -207,5 +204,5 @@ void ReyesVirtualShadowRasterizationPass::Record(const ReyesVirtualShadowRasterB
     constants[CLOD_RASTER_VIRTUAL_SHADOW_PAGE_TABLE_RESOLUTION] = frame.pageTableResolution;
     constants[CLOD_RASTER_VIRTUAL_SHADOW_CLIPMAP_COUNT] = CLodVirtualShadowMaxSupportedClipmapCount;
     constants[CLOD_RASTER_VIRTUAL_SHADOW_VIRTUAL_RESOLUTION] = frame.virtualResolution;
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature, bindings.indirectArgs);
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature, bindings.indirectArgs);
 }

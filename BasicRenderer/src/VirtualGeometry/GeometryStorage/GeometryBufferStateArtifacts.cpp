@@ -3,7 +3,7 @@
 #include <ranges>
 #include <unordered_set>
 
-#include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include <ORGModuleServices/VersionedBufferBuild.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/GloballyIndexedResource.h"
 

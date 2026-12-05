@@ -5,7 +5,7 @@
 
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }

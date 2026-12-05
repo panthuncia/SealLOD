@@ -3,14 +3,14 @@
 #include <memory>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
 struct AVBOITResolveBindings {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken config, accumulation, normalization, extinction;
 };
 struct AVBOITResolveFrame {

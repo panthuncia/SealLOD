@@ -4,9 +4,7 @@
 #include <functional>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "Pipeline/PipelineState/PSOManager.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include "Resources/PixelBuffer.h"
 

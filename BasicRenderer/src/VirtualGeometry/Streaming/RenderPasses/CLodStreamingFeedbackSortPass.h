@@ -6,16 +6,16 @@
 
 #include <rhi.h>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 
 struct StreamingFeedbackSortBindings {
     // Setup, count, reduce, scan, scan-add, scatter.
-    std::array<br::PipelineState, 6> pipelines;
-    br::CommandSignatureState signature;
+    std::array<org::modules::ModulePipeline, 6> pipelines;
+    org::modules::ModuleCommandSignature signature;
     org::DeclaredViewToken requestCounter;
     std::array<org::DeclaredViewToken, 7> uavs;
     org::DeclaredViewToken countScatterUav, reduceScanUav;
@@ -53,5 +53,5 @@ private:
     std::shared_ptr<org::Buffer> m_constants;
     std::shared_ptr<org::Buffer> m_countScatterArgs;
     std::shared_ptr<org::Buffer> m_reduceScanArgs;
-    std::array<br::PipelineState, 6> m_pipelines;
+    std::array<org::modules::ModulePipeline, 6> m_pipelines;
 };

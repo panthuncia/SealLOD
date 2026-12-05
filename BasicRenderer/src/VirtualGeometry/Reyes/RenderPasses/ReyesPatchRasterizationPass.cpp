@@ -5,9 +5,7 @@
 #include <bit>
 
 #include "Scene/Views/ViewManager.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -15,7 +13,6 @@
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BuiltinResources.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -101,11 +98,11 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
             Builtin::Terrain::RvtStats);
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
     ReyesPatchRasterBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchRaster.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchRaster.hlsl",
             L"ReyesPatchRasterCS", "CLod.ReyesPatchRaster.PSO", [] {
                 // reyesPatchRaster.hlsl carries both telemetry blocks behind defines
                 // that default to 0, so neither costs anything in a normal run.
-                std::vector<br::PipelineShaderDefine> defines;
+                std::vector<org::modules::PipelineShaderDefine> defines;
                 if (IsTerrainRvtTelemetryDebugEnabled()) {
                     defines.push_back({L"TERRAIN_RVT_TELEMETRY", L"1"});
                 }
@@ -114,7 +111,7 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
                 }
                 return defines;
             }())),
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_visibleClustersBuffer).View(), builder.ShaderResource(m_visibleClusterTransformIndicesBuffer).View(),
         builder.ShaderResource(m_diceQueueBuffer).View(), builder.ShaderResource(m_diceQueueCounterBuffer).View(),
         builder.ShaderResource(m_rasterWorkBuffer).View(), builder.ShaderResource(m_rasterWorkCounterBuffer).View(),
@@ -178,7 +175,7 @@ std::vector<uint32_t> ReyesPatchRasterizationPass::ViewInputCameras() const {
 void ReyesPatchRasterizationPass::Revision(std::vector<uint64_t>& out) const
 {
     m_pipelines.Append(out);
-    br::render::AppendRevisionRows(out, m_viewRasterInfos.data(), m_viewRasterInfos.size());
+    org::modules::AppendRevisionRows(out, m_viewRasterInfos.data(), m_viewRasterInfos.size());
     for (const auto& input : m_viewInputs) {
         out.push_back(input.cameraIndex);
         out.push_back(reinterpret_cast<uintptr_t>(input.visibility.get()));
@@ -212,7 +209,7 @@ ReyesPatchRasterFrame ReyesPatchRasterizationPass::Prepare(
 void ReyesPatchRasterizationPass::Record(const ReyesPatchRasterBindings& bindings,
     const ReyesPatchRasterFrame& frame, org::PassRecordContext& recording) {
     if (!bindings.enabled) return;
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     const auto srv = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     constants[CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = srv(bindings.visible);
     constants[CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX] = srv(bindings.transforms);
@@ -227,6 +224,6 @@ void ReyesPatchRasterizationPass::Record(const ReyesPatchRasterBindings& binding
     constants[CLOD_REYES_PATCH_RASTER_TESS_TABLE_CONFIGS_DESCRIPTOR_INDEX] = srv(bindings.tessConfigs);
     constants[CLOD_REYES_PATCH_RASTER_TESS_TABLE_VERTICES_DESCRIPTOR_INDEX] = srv(bindings.tessVertices);
     constants[CLOD_REYES_PATCH_RASTER_TESS_TABLE_TRIANGLES_DESCRIPTOR_INDEX] = srv(bindings.tessTriangles);
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }

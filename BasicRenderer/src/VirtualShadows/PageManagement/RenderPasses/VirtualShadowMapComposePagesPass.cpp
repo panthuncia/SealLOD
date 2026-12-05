@@ -1,12 +1,11 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapComposePagesPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Assets/Texture.h"
+#include "Resources/PixelBuffer.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowComposeRootConstants.h"
 
 VirtualShadowMapComposePagesPass::VirtualShadowMapComposePagesPass(
@@ -26,7 +25,7 @@ VirtualShadowMapComposePagesPass::VirtualShadowMapComposePagesPass(
 VirtualShadowMapComposePagesBindings VirtualShadowMapComposePagesPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowComposePhysicalPagesCSMain", "CLod.VirtualShadow.ComposePhysicalPages.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_COMPOSE_VERSION", L"2"}})),
         builder.ShaderResource(m_staticPagesTexture), builder.UnorderedAccess(m_dynamicPagesTexture),
@@ -42,7 +41,7 @@ VirtualShadowMapComposePagesFrame VirtualShadowMapComposePagesPass::Prepare(
 
 void VirtualShadowMapComposePagesPass::Record(const VirtualShadowMapComposePagesBindings& bindings,
     const VirtualShadowMapComposePagesFrame& frame, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_VIRTUAL_SHADOW_COMPOSE_STATIC_PAGES_DESCRIPTOR_INDEX] = recording.Index(bindings.staticPages);
     constants[CLOD_VIRTUAL_SHADOW_COMPOSE_DYNAMIC_PAGES_DESCRIPTOR_INDEX] = recording.Index(bindings.dynamicPages);
     constants[CLOD_VIRTUAL_SHADOW_COMPOSE_PAGE_TABLE_DESCRIPTOR_INDEX] = recording.Index(bindings.pageTable);
@@ -51,5 +50,5 @@ void VirtualShadowMapComposePagesPass::Record(const VirtualShadowMapComposePages
     constants[CLOD_VIRTUAL_SHADOW_COMPOSE_PHYSICAL_PAGE_COUNT] = frame.maxPhysicalPages;
     constants[CLOD_VIRTUAL_SHADOW_COMPOSE_PHYSICAL_ATLAS_PAGES_WIDE] = frame.physicalAtlasPagesWide;
     constants[CLOD_VIRTUAL_SHADOW_COMPOSE_STATS_DESCRIPTOR_INDEX] = recording.Index(bindings.stats);
-    br::render::DispatchCompute(recording, bindings.pipeline, constants, frame.maxPhysicalPages);
+    org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, frame.maxPhysicalPages);
 }

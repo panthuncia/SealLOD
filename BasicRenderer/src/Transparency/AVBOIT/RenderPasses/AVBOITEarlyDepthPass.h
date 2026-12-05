@@ -2,9 +2,9 @@
 
 #include <memory>
 
-#include "Pipeline/PipelineState/PSOManager.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
@@ -15,8 +15,8 @@ struct AVBOITEarlyDepthFrameData {
 };
 
 struct AVBOITEarlyDepthBindings {
-    br::PipelineState pipeline;
-    br::CommandSignatureState signature;
+    org::modules::ModulePipeline pipeline;
+    org::modules::ModuleCommandSignature signature;
     org::DeclaredViewToken config;
     org::ResourceBindingToken arguments, count;
     org::DeclaredViewToken depth;

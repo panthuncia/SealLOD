@@ -8,11 +8,12 @@
 
 #include "BuiltinResources.h"
 #include "Render/PassBuilders.h"
-#include "BasicRenderer/Extensions/PipelineDescs.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "BasicRenderer/Extensions/PipelineDescs.h" // CLodRtComputePipeline, for BasicRenderer's ray query passes.
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include "BasicRenderer/Extensions/RecordHelpers.h" // Not CLod's: StochasticSamplePass.h reaches br::render::DispatchCompute through this header.
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
@@ -23,6 +24,13 @@
 // A compute pipeline with ray queries against clusters, which need shader model 6.10.
 inline br::ComputePipelineDesc CLodRtComputePipeline(std::wstring path, std::wstring entry, std::string name) {
     br::ComputePipelineDesc desc = br::render::ComputePipeline(std::move(path), std::move(entry), std::move(name));
+    desc.shader.target = L"cs_6_10";
+    return desc;
+}
+
+// The same, declared through CLod's pipeline service.
+inline org::modules::ComputePipelineDesc CLodRtModuleComputePipeline(std::wstring path, std::wstring entry, std::string name) {
+    org::modules::ComputePipelineDesc desc = org::modules::ComputePipeline(std::move(path), std::move(entry), std::move(name));
     desc.shader.target = L"cs_6_10";
     return desc;
 }
@@ -57,11 +65,11 @@ inline CLodRayTracingSceneRecording CLodRayTracingSceneRecordingMode() {
 
 // Every pipeline of the scene build's set, for a kept stage's revision.
 inline void AppendScenePipelinesRevision(std::vector<uint64_t>& out, const br::render::CLodRayTracingSystem::ScenePipelines& p) {
-    for (const br::PipelineState* pipeline : { &p.clear, &p.resetDraws, &p.count, &p.allocate, &p.addCoarseConsumers, &p.allocateFinish,
+    for (const org::modules::ModulePipeline* pipeline : { &p.clear, &p.resetDraws, &p.count, &p.allocate, &p.addCoarseConsumers, &p.allocateFinish,
              &p.place, &p.writeInstances, &p.cacheInit, &p.cacheCollect, &p.cacheOmmRetire, &p.cacheEvict, &p.cacheAdmit, &p.cacheAssign,
              &p.cacheArgs, &p.cachePack, &p.cacheEnd, &p.ptlasInit, &p.ptlasClaimCells, &p.ptlasAssignCells, &p.ptlasRetire, &p.ptlasFinish,
              &p.bcInit, &p.bcBegin, &p.bcIndex, &p.bcLookup, &p.bcFinish, &p.bcScatter }) {
-        br::render::AppendPipelineRevision(out, *pipeline);
+        org::modules::AppendPipelineRevision(out, *pipeline);
     }
 }
 
@@ -97,7 +105,7 @@ public:
         CLodRayTracingSceneBindings bindings{};
         bindings.stage = m_stage;
         const auto make = [&](const wchar_t* entry, const char* name) {
-            return br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", entry, name));
+            return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", entry, name));
         };
         auto& pipelines = bindings.pipelines;
         if (m_stage != Stage::Blas) pipelines.clear = make(L"CLodRtClearCS", "CLod.RayTracing.Clear.PSO");
@@ -271,7 +279,7 @@ public:
     CLodRayTracingSceneEndBindings Declare(org::PassBuilder& builder) {
         CLodRayTracingSceneEndBindings bindings{};
         const auto make = [&](const wchar_t* entry, const char* name) {
-            return br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", entry, name));
+            return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", entry, name));
         };
         bindings.pipelines.clear = make(L"CLodRtClearCS", "CLod.RayTracing.Clear.PSO");
         bindings.pipelines.cacheEnd = make(L"CLodRtCacheEndCS", "CLod.RayTracing.CacheEnd.PSO");
@@ -300,7 +308,7 @@ struct RayTracedVisibilityFrame {
 };
 
 struct RayTracedVisibilityBindings {
-    br::PipelineState pipeline, clearPipeline;
+    org::modules::ModulePipeline pipeline, clearPipeline;
     org::DeclaredViewToken visibility, visibleClusters, transformIndices;
     uint32_t mode = CLOD_RT_VIS_MODE_WRITE;
     uint32_t recordBase = 0u;
@@ -320,9 +328,9 @@ public:
 
     RayTracedVisibilityBindings Declare(org::PassBuilder& builder) {
         RayTracedVisibilityBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/ClusterLOD/rayTracedVisibility.hlsl", L"CLodRtVisibilityCS",
+        bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(CLodRtModuleComputePipeline(L"Shaders/ClusterLOD/rayTracedVisibility.hlsl", L"CLodRtVisibilityCS",
             "CLod.RayTracing.Visibility.PSO"));
-        bindings.clearPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
+        bindings.clearPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
             "CLod.RayTracing.ClearVisibility.PSO"));
         bindings.mode = m_mode;
         bindings.visibility = builder.UnorderedAccess(Builtin::PrimaryCamera::VisibilityTexture).View();
@@ -360,7 +368,7 @@ public:
         frame.system->RecordVisibilityBegin(recording, bindings.clearPipeline, compare);
 
         const auto descriptors = frame.system->GetVisibilityDescriptors();
-        br::render::MiscConstants constants{};
+        org::modules::record::MiscConstants constants{};
         constants[CLOD_RT_VIS_TLAS_SRV] = descriptors.tlas;
         constants[CLOD_RT_VIS_CLAS_INFO_SRV] = descriptors.clasInfo;
         constants[CLOD_RT_VIS_INSTANCE_ROWS_SRV] = descriptors.instanceRows;
@@ -375,7 +383,7 @@ public:
         constants[CLOD_RT_VIS_VIEW_ID] = 0u;
         constants[CLOD_RT_VIS_CAPACITY] = bindings.capacity;
         recording.BindComputePipeline(bindings.pipeline);
-        br::render::PushMiscConstants(recording, constants);
+        org::modules::record::PushMiscConstants(recording, constants);
         recording.Commands().Dispatch((frame.width + 7u) / 8u, (frame.height + 7u) / 8u, 1u);
 
         frame.system->RecordVisibilityEnd(recording, compare);
@@ -399,7 +407,7 @@ struct RayTracedShadowFrame {
 };
 
 struct RayTracedShadowBindings {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken output, input;
     bool filter = false;
 };
@@ -414,7 +422,7 @@ public:
 
     RayTracedShadowBindings Declare(org::PassBuilder& builder) {
         RayTracedShadowBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(CLodRtComputePipeline(L"Shaders/ClusterLOD/rayTracedShadows.hlsl",
+        bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(CLodRtModuleComputePipeline(L"Shaders/ClusterLOD/rayTracedShadows.hlsl",
             m_filter ? L"CLodRtShadowFilterCS" : L"CLodRtShadowTraceCS",
             m_filter ? "CLod.RayTracing.ShadowFilter.PSO" : "CLod.RayTracing.ShadowTrace.PSO"));
         bindings.filter = m_filter;
@@ -449,7 +457,7 @@ public:
 
     static void Record(const RayTracedShadowBindings& bindings, const RayTracedShadowFrame& frame, org::PassRecordContext& recording) {
         std::scoped_lock lock(frame.system->FrameOperationMutex());
-        br::render::MiscConstants constants{};
+        org::modules::record::MiscConstants constants{};
         constants[CLOD_RT_SEC_TLAS_SRV] = frame.system->GetTlasSrv();
         constants[CLOD_RT_SEC_CLAS_INFO_SRV] = frame.system->GetClasInfoSrv();
         constants[CLOD_RT_SEC_INSTANCE_ROWS_SRV] = frame.system->GetInstanceRowsSrv();
@@ -457,7 +465,7 @@ public:
         constants[CLOD_RT_SEC_FRAME] = frame.frame;
         if (bindings.filter) constants[CLOD_RT_SEC_INPUT_SRV] = recording.Index(bindings.input);
         recording.BindComputePipeline(bindings.pipeline);
-        br::render::PushMiscConstants(recording, constants);
+        org::modules::record::PushMiscConstants(recording, constants);
         recording.Commands().Dispatch((frame.width + 7u) / 8u, (frame.height + 7u) / 8u, 1u);
     }
 

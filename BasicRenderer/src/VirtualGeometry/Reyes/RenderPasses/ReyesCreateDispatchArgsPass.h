@@ -2,15 +2,15 @@
 
 #include <memory>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 
 namespace org { class Buffer; }
 
 struct ReyesCreateDispatchArgsBindings {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken sourceCounter, indirectArgs, sourceBaseCounter;
     uint32_t threadsPerGroup = 0;
     uint32_t maxWorkItemCount = 0;
@@ -36,7 +36,7 @@ public:
     void Revision(std::vector<uint64_t>& out) const { m_pipelines.Append(out); }
 
 private:
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     std::shared_ptr<org::Buffer> m_sourceCounterBuffer;
     std::shared_ptr<org::Buffer> m_indirectArgsBuffer;
     std::shared_ptr<org::Buffer> m_sourceBaseCounterBuffer;

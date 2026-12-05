@@ -2,15 +2,11 @@
 #include "Render/PassBuilders.h"
 
 #include "BuiltinResources.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowAllocateRootConstants.h"
 
 VirtualShadowMapAllocatePagesPass::VirtualShadowMapAllocatePagesPass(
@@ -43,13 +39,13 @@ VirtualShadowMapAllocatePagesBindings VirtualShadowMapAllocatePagesPass::Declare
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
-    br::CommandSignatureDesc signature;
+    org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
     signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.AllocatePages.Signature";
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowAllocatePagesCSMain", "CLod.VirtualShadow.AllocatePages.PSO")),
-        br::render::DeclareCommandSignature(std::move(signature)), builder.ShaderResource(m_allocationRequestsBuffer), builder.ShaderResource(m_allocationCountBuffer),
+        br::render::CLodPipelineService().DeclareCommandSignature(signature), builder.ShaderResource(m_allocationRequestsBuffer), builder.ShaderResource(m_allocationCountBuffer),
         builder.IndirectArguments(m_indirectArgsBuffer), builder.ShaderResource(m_clipmapInfoBuffer),
         builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}), builder.UnorderedAccess(m_pageMetadataBuffer),
         builder.UnorderedAccess(m_dirtyPageFlagsBuffer), builder.ShaderResource(m_freePhysicalPagesBuffer),
@@ -66,7 +62,7 @@ VirtualShadowMapAllocatePagesFrame VirtualShadowMapAllocatePagesPass::Prepare(
 
 void VirtualShadowMapAllocatePagesPass::Record(const VirtualShadowMapAllocatePagesBindings& bindings,
     const VirtualShadowMapAllocatePagesFrame& frame, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_VIRTUAL_SHADOW_ALLOCATE_REQUESTS_DESCRIPTOR_INDEX] = recording.Index(bindings.requests);
     constants[CLOD_VIRTUAL_SHADOW_ALLOCATE_REQUEST_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.requestCount);
     constants[CLOD_VIRTUAL_SHADOW_ALLOCATE_PAGE_TABLE_DESCRIPTOR_INDEX] = recording.Index(bindings.pageTable);
@@ -81,6 +77,6 @@ void VirtualShadowMapAllocatePagesPass::Record(const VirtualShadowMapAllocatePag
     constants[CLOD_VIRTUAL_SHADOW_ALLOCATE_PHYSICAL_PAGE_COUNT] = frame.maxPhysicalPages;
     constants[CLOD_VIRTUAL_SHADOW_ALLOCATE_PAGE_RENDER_BUDGET] = frame.pageRenderBudget;
     constants[CLOD_VIRTUAL_SHADOW_ALLOCATE_STATS_DESCRIPTOR_INDEX] = recording.Index(bindings.stats);
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }

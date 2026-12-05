@@ -1,5 +1,4 @@
 #include "VirtualGeometry/Culling/RenderPasses/ComputeCullingPass.h"
-#include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include "Render/PassBuilders.h"
 
 #include <algorithm>
@@ -11,23 +10,20 @@
 
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
+#include <ORGModuleServices/Modules/PassRevision.h>
 
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"
-#include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "Runtime/Device/DeviceManager.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
 #include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "../shaders/PerPassRootConstants/clodPureComputeCullingRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
 
 namespace {
 
@@ -452,7 +448,7 @@ void ComputeCullingPass::TakeFrameValues(const org::UpdateExecutionContext& exec
             | (uint64_t{view.IsCascade()} << 34) | (uint64_t{view.hostLightType} << 40));
     }
     std::vector<uint64_t> hashed;
-    br::render::AppendRevisionRows(hashed, views.data(), views.size());
+    org::modules::AppendRevisionRows(hashed, views.data(), views.size());
     m_taken.viewsHash = hashed[0] ^ (hashed[1] << 48);
 }
 

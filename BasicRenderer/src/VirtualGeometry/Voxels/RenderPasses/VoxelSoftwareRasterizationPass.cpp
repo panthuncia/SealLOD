@@ -3,23 +3,20 @@
 
 #include <algorithm>
 
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Resources/Buffers/Buffer.h"
-#include <BasicRenderer/Extensions/ResourceComponent.h>
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 
 void VoxelSoftwareRasterizationPass::Record(const VoxelRasterBindings& bindings, const VoxelRasterFrame& frame,
     org::PassRecordContext& context) {
-    br::render::MiscConstants misc{};
+    org::modules::record::MiscConstants misc{};
     misc[CLOD_RASTER_VOXEL_WORK_CAPACITY] = bindings.voxelWorkCapacity;
     misc[CLOD_RASTER_VOXEL_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = context.Index(bindings.visible);
     misc[CLOD_RASTER_VOXEL_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX] = context.Index(bindings.transforms);
@@ -39,7 +36,7 @@ void VoxelSoftwareRasterizationPass::Record(const VoxelRasterBindings& bindings,
         constants[CLOD_RASTER_VOXEL_WORK_RECORDS_DESCRIPTOR_INDEX] = context.Index(bindings.workRecords[i]);
         constants[CLOD_RASTER_VOXEL_WORK_COUNTER_DESCRIPTOR_INDEX] = context.Index(bindings.workCounters[i]);
         constants[CLOD_RASTER_VOXEL_INDIRECT_ARGS_DESCRIPTOR_INDEX] = context.Index(bindings.indirectArgs[i]);
-        br::render::DispatchCompute(context, bindings.buildArgs, constants, 1u);
+        org::modules::record::DispatchCompute(context, bindings.buildArgs, constants, 1u);
         const auto arguments = bindings.indirectArgs[i].Resource();
         context.BufferBarriers({arguments},
             rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceAccessType::IndirectArgument,
@@ -136,7 +133,7 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
     const auto pipelineId = [&pipelineSuffix](std::string_view base) {
         return std::string(base) + pipelineSuffix;
     };
-    std::vector<br::PipelineShaderDefine> defines = {
+    std::vector<org::modules::PipelineShaderDefine> defines = {
         { L"CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW", m_outputKind == CLodRasterOutputKind::VirtualShadow ? L"1" : L"0" },
         { L"CLOD_VSM_TWO_LAYER_VOXEL_VERSION", m_outputKind == CLodRasterOutputKind::VirtualShadow ? L"2" : L"0" },
         { L"CLOD_VOXEL_RASTER_FAST_SPHERE_PROJECT", L"1" },
@@ -148,19 +145,19 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
     telemetryDefines.push_back({ L"CLOD_VOXEL_RASTER_TELEMETRY", L"1" });
     auto skinnedTelemetryDefines = skinnedDefines;
     skinnedTelemetryDefines.push_back({ L"CLOD_VOXEL_RASTER_TELEMETRY", L"1" });
-    const auto rasterPipeline = [&](std::string_view base, std::vector<br::PipelineShaderDefine> rasterDefines) {
-        return br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/voxelSoftwareRaster.hlsl",
+    const auto rasterPipeline = [&](std::string_view base, std::vector<org::modules::PipelineShaderDefine> rasterDefines) {
+        return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/voxelSoftwareRaster.hlsl",
             L"VoxelRasterCS", pipelineId(base), std::move(rasterDefines)));
     };
 
     VoxelRasterBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/voxelSoftwareRaster.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/voxelSoftwareRaster.hlsl",
             L"VoxelRasterBuildDispatchArgsCS", pipelineId("CLod.VoxelRaster.BuildDispatchArgs"), defines)),
         {rasterPipeline("CLod.VoxelRaster.Rasterize.Rigid", defines),
             rasterPipeline("CLod.VoxelRaster.Rasterize.Skinned", skinnedDefines)},
         {rasterPipeline("CLod.VoxelRaster.Rasterize.Rigid.Telemetry", telemetryDefines),
             rasterPipeline("CLod.VoxelRaster.Rasterize.Skinned.Telemetry", skinnedTelemetryDefines)},
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder->ShaderResource(m_visibleClustersBuffer).View(),
         builder->ShaderResource(m_visibleClusterTransformIndicesBuffer).View(),
         {}};

@@ -13,9 +13,9 @@
 #include <tuple>
 #include <vector>
 
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "Render/ResourceUseDeclaration.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <rhi.h>
 
@@ -23,6 +23,7 @@ class MeshManager;
 class PagePool;
 namespace CLodCache { class OpacityMicromapFile; }
 namespace org { class Buffer; class RecordingContext; class RenderGraph; class RenderPassBuilder; class ResourceGroup; }
+namespace br { class PipelineState; }
 
 namespace br::render {
 
@@ -194,10 +195,10 @@ public:
     };
 
     struct ScenePipelines {
-        br::PipelineState clear, resetDraws, count, allocate, addCoarseConsumers, allocateFinish, place, writeInstances;
-        br::PipelineState cacheInit, cacheCollect, cacheOmmRetire, cacheEvict, cacheAdmit, cacheAssign, cacheArgs, cachePack, cacheEnd;
-        br::PipelineState ptlasInit, ptlasClaimCells, ptlasAssignCells, ptlasRetire, ptlasFinish; // Partitioned TLAS only.
-        br::PipelineState bcInit, bcBegin, bcIndex, bcLookup, bcFinish, bcScatter; // The BLAS cache.
+        org::modules::ModulePipeline clear, resetDraws, count, allocate, addCoarseConsumers, allocateFinish, place, writeInstances;
+        org::modules::ModulePipeline cacheInit, cacheCollect, cacheOmmRetire, cacheEvict, cacheAdmit, cacheAssign, cacheArgs, cachePack, cacheEnd;
+        org::modules::ModulePipeline ptlasInit, ptlasClaimCells, ptlasAssignCells, ptlasRetire, ptlasFinish; // Partitioned TLAS only.
+        org::modules::ModulePipeline bcInit, bcBegin, bcIndex, bcLookup, bcFinish, bcScatter; // The BLAS cache.
     };
 
     struct VisibilityDescriptors {
@@ -284,7 +285,7 @@ public:
     void RecordSceneBlas(org::RecordingContext& recording, const ScenePipelines& pipelines, const SceneInputs& inputs);
     // Writes the instance rows, builds the TLAS, and copies out what the CPU reads back.
     void RecordSceneTlas(org::RecordingContext& recording, const ScenePipelines& pipelines, const SceneInputs& inputs);
-    void RecordVisibilityBegin(org::RecordingContext& recording, const br::PipelineState& clearPipeline, bool clearStats);
+    void RecordVisibilityBegin(org::RecordingContext& recording, const org::modules::ModulePipeline& clearPipeline, bool clearStats);
     void RecordVisibilityEnd(org::RecordingContext& recording, bool readStats);
     // Pixel watch (SARP_RT_PIXEL_WATCH=<luminance>): the path trace pass clears it before tracing and reads it back after.
     // GetPixelWatchUav is CLOD_RT_PT_NO_DESCRIPTOR when it's off.
@@ -330,8 +331,8 @@ private:
     bool CreateBuffer(GraphBuffer& out, uint64_t bytes, rhi::HeapType heap, rhi::ResourceFlags flags, const char* name, View view = View::None, uint32_t stride = 0,
         bool highPriority = false);
     void RecordCache(org::RecordingContext& recording, const ScenePipelines& pipelines);
-    MiscConstants CacheConstants() const;
-    MiscConstants SceneConstants(const SceneInputs& inputs) const;
+    org::modules::record::MiscConstants CacheConstants() const;
+    org::modules::record::MiscConstants SceneConstants(const SceneInputs& inputs) const;
     void RecordBlasCache(org::RecordingContext& recording, const ScenePipelines& pipelines);
     void RecordSceneClear(org::RecordingContext& recording, const ScenePipelines& pipelines, const GraphBuffer& buffer, uint64_t bytes);
     void SceneStamp(rhi::CommandList& commands, uint32_t index);

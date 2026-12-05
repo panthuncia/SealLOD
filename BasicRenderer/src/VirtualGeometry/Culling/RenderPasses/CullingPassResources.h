@@ -4,7 +4,7 @@
 #include <memory>
 #include <string>
 
-#include "BasicRenderer/Pipeline/CLodOptions.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
 #include "BasicRenderer/Pipeline/RenderPhase.h"
 
 namespace org { class Buffer; }

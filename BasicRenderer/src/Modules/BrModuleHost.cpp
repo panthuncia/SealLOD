@@ -315,6 +315,7 @@ public:
 	explicit BrPipelineSource(br::PipelineState state) : m_state(std::move(state)) {}
 	std::shared_ptr<const org::PipelineStatePayload> Bound() const override { return m_state.Bound(); }
 	const org::PipelineStatePayload* Peek() const noexcept override { return m_state.PeekPayload(); }
+	std::shared_ptr<const org::PipelineStatePayload> PayloadFor(org::BackendInstanceId device) const override { return m_state.GetPayload(device); }
 
 private:
 	br::PipelineState m_state;
@@ -556,6 +557,11 @@ org::modules::IFileReadService& GetDirectStorageFileReadService() {
 	return service;
 }
 
+org::modules::IModulePipelineService& GetPipelineService() {
+	static BrPipelineService service;
+	return service;
+}
+
 struct BrModuleHost::Impl {
 	explicit Impl(BrModuleHostDesc desc) : readback(std::move(desc.resolveGraphResource)) {
 		if (desc.commands) commands = std::make_unique<BrCommandService>(*desc.commands);
@@ -575,7 +581,7 @@ struct BrModuleHost::Impl {
 	std::unique_ptr<BrCommandService> commands;
 	BrReadbackService readback;
 	modules::DefaultDebugPanelService panels;
-	BrPipelineService pipelines;
+	// The process-wide service (GetPipelineService), so CLod with and without a host shares one pipeline cache.
 	BrUpscalerHintsService upscaler;
 	modules::DefaultShaderInterfaceService shaderInterfaces;
 	BrTelemetryService telemetry;
@@ -594,7 +600,7 @@ void* BrModuleHost::QueryService(std::string_view id, uint32_t version) {
 	if (IsService<IReadbackService>(id, version)) return static_cast<IReadbackService*>(&m_impl->readback);
 	if (IsService<IDebugPanelService>(id, version)) return static_cast<IDebugPanelService*>(&m_impl->panels);
 	if (IsService<IDeviceInfoService>(id, version)) return m_impl->DeviceInfo();
-	if (IsService<IModulePipelineService>(id, version)) return static_cast<IModulePipelineService*>(&m_impl->pipelines);
+	if (IsService<IModulePipelineService>(id, version)) return &GetPipelineService();
 	if (IsService<IUpscalerHintsService>(id, version)) return static_cast<IUpscalerHintsService*>(&m_impl->upscaler);
 	if (IsService<IShaderInterfaceService>(id, version)) return static_cast<IShaderInterfaceService*>(&m_impl->shaderInterfaces);
 	if (IsService<ITelemetryService>(id, version)) return static_cast<ITelemetryService*>(&m_impl->telemetry);

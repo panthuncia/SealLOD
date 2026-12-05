@@ -3,15 +3,15 @@
 #include <array>
 #include <memory>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
 struct VirtualShadowMapExpandPredictedPagesBindings {
-    br::PipelineState stampContentGenerationPipeline, expandPipeline, resetCandidateCountPipeline;
+    org::modules::ModulePipeline stampContentGenerationPipeline, expandPipeline, resetCandidateCountPipeline;
     org::DeclaredViewToken candidates, candidateCount, rawPages, rawCount, clipmapInfo;
     org::DeclaredViewToken scratch, stats, pageTable, pageMetadata, pageViewInfo, replayState;
     std::array<org::DeclaredViewToken, 3> reyesOverflows{};

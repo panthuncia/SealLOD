@@ -2,8 +2,8 @@
 #include "Render/PassBuilders.h"
 
 #include "BuiltinResources.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
@@ -22,7 +22,7 @@ VirtualShadowMapBuildMarkTilesBindings VirtualShadowMapBuildMarkTilesPass::Decla
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(Subresources(Builtin::PrimaryCamera::LinearDepthMap, org::Mip{ 0, 1 }));
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowBuildMarkTilesCSMain", "CLod.VirtualShadow.BuildMarkTiles.PSO")),
         builder.UnorderedAccess(m_tileWorkBuffer), builder.UnorderedAccess(m_tileCountBuffer)};
 }
@@ -46,13 +46,13 @@ void VirtualShadowMapBuildMarkTilesPass::ShutdownPass() {}
 
 void VirtualShadowMapBuildMarkTilesPass::Record(const VirtualShadowMapBuildMarkTilesBindings& bindings,
     const VirtualShadowMapBuildMarkTilesFrame& frame, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_TILE_WORK_DESCRIPTOR_INDEX] = recording.Index(bindings.tileWork);
     constants[CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_TILE_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.tileCount);
     constants[CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_SCREEN_WIDTH] = frame.screenWidth;
     constants[CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_SCREEN_HEIGHT] = frame.screenHeight;
     constants[CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_MAX_TILE_COUNT] = CLodVirtualShadowMaxMarkTileCount;
-    br::render::DispatchCompute(recording, bindings.pipeline, constants,
+    org::modules::record::DispatchCompute(recording, bindings.pipeline, constants,
         (frame.screenWidth + CLodVirtualShadowMarkTileSize - 1u) / CLodVirtualShadowMarkTileSize,
         (frame.screenHeight + CLodVirtualShadowMarkTileSize - 1u) / CLodVirtualShadowMarkTileSize);
 }

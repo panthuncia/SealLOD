@@ -1,8 +1,9 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesCreateDispatchArgsPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/clodReyesCreateDispatchArgsRootConstants.h"
@@ -25,7 +26,7 @@ ReyesCreateDispatchArgsBindings ReyesCreateDispatchArgsPass::Declare(org::PassBu
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     ReyesCreateDispatchArgsBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"BuildReyesDispatchArgsCSMain", "CLod.ReyesCreateDispatchArgs.PSO")),
         builder.ShaderResource(m_sourceCounterBuffer),
         builder.UnorderedAccess(m_indirectArgsBuffer)};
@@ -59,12 +60,12 @@ void ReyesCreateDispatchArgsPass::ShutdownPass()
 
 void ReyesCreateDispatchArgsPass::Record(const ReyesCreateDispatchArgsBindings& bindings,
     org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_REYES_CREATE_DISPATCH_ARGS_SOURCE_COUNTER_DESCRIPTOR_INDEX] = recording.Index(bindings.sourceCounter);
     constants[CLOD_REYES_CREATE_DISPATCH_ARGS_OUTPUT_DESCRIPTOR_INDEX] = recording.Index(bindings.indirectArgs);
     constants[CLOD_REYES_CREATE_DISPATCH_ARGS_THREADS_PER_GROUP] = bindings.threadsPerGroup;
     constants[CLOD_REYES_CREATE_DISPATCH_ARGS_SOURCE_BASE_COUNTER_DESCRIPTOR_INDEX] = bindings.hasSourceBaseCounter
         ? recording.Index(bindings.sourceBaseCounter) : 0xFFFFFFFFu;
     constants[CLOD_REYES_CREATE_DISPATCH_ARGS_MAX_WORK_ITEM_COUNT] = bindings.maxWorkItemCount;
-    br::render::DispatchCompute(recording, bindings.pipeline, constants, 1);
+    org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, 1);
 }

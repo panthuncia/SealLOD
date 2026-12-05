@@ -1,8 +1,8 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesQueueResetPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BuiltinResources.h"
@@ -49,12 +49,12 @@ ReyesQueueResetBindings ReyesQueueResetPass::Declare(org::PassBuilder& declarati
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     ReyesQueueResetBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearReyesQueueCountersCSMain", "CLod.ReyesQueueReset.ClearCounters.PSO")),
         m_ownershipBitsetBuffer
-            ? br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"ClearReyesOwnershipBitsetCSMain", "CLod.ReyesQueueReset.ClearOwnershipBitset.PSO"))
-            : br::PipelineState{},
+            : org::modules::ModulePipeline{},
         builder->UnorderedAccess(m_fullClusterCounter),
         builder->UnorderedAccess(m_ownedClusterCounter),
         {}, {},
@@ -98,7 +98,7 @@ void ReyesQueueResetPass::Initialize() {}
 void ReyesQueueResetPass::Record(const ReyesQueueResetBindings& bindings, org::PassRecordContext& recording)
 {
     // Both dispatches share one constant block; the counter clear sees the bitset fields too.
-    br::render::MiscConstants c{};
+    org::modules::record::MiscConstants c{};
     const auto uavIndex = [&](const org::DeclaredViewToken& token) {
         return recording.Index(token);
     };
@@ -120,9 +120,9 @@ void ReyesQueueResetPass::Record(const ReyesQueueResetBindings& bindings, org::P
         c[CLOD_REYES_RESET_OWNERSHIP_BITSET_DESCRIPTOR_INDEX] = uavIndex(*bindings.ownershipBitset);
         c[CLOD_REYES_RESET_OWNERSHIP_BITSET_WORD_COUNT] = bindings.ownershipBitsetWordCount;
     }
-    br::render::DispatchCompute(recording, bindings.clearCountersPipeline, c, 1);
+    org::modules::record::DispatchCompute(recording, bindings.clearCountersPipeline, c, 1);
     if (clearBitset) {
-        br::render::DispatchCompute(recording, bindings.clearOwnershipBitsetPipeline, c,
+        org::modules::record::DispatchCompute(recording, bindings.clearOwnershipBitsetPipeline, c,
             (bindings.ownershipBitsetWordCount + 63u) / 64u);
     }
 }

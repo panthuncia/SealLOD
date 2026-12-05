@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include <BasicRenderer/Assets/ClusterLODTextureColor.h>
+#include <CLod/ClusterLODTextureColor.h>
 
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODSimplifyValidation.h"

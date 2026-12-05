@@ -1,4 +1,4 @@
-#include <BasicRenderer/Assets/ClusterLODTextureDecode.h>
+#include <CLod/ClusterLODTextureDecode.h>
 
 #include <algorithm>
 #include <array>

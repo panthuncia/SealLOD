@@ -1,8 +1,8 @@
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -19,7 +19,7 @@ AVBOITAdaptiveFitPass::AVBOITAdaptiveFitPass(
 AVBOITAdaptiveFitBindings AVBOITAdaptiveFitPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/AVBOITAdaptiveFit.hlsl", L"CLodAVBOITAdaptiveFitCS", "CLod.AVBOITAdaptiveFit.PSO")), builder.UnorderedAccess(m_configBuffer), builder.ShaderResource(m_fitStateBuffer)};
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITAdaptiveFit.hlsl", L"CLodAVBOITAdaptiveFitCS", "CLod.AVBOITAdaptiveFit.PSO")), builder.UnorderedAccess(m_configBuffer), builder.ShaderResource(m_fitStateBuffer)};
 }
 
 AVBOITAdaptiveFitFrame AVBOITAdaptiveFitPass::Prepare(
@@ -33,8 +33,8 @@ AVBOITAdaptiveFitFrame AVBOITAdaptiveFitPass::Prepare(
 
 void AVBOITAdaptiveFitPass::Record(const AVBOITAdaptiveFitBindings& bindings, const AVBOITAdaptiveFitFrame& frame, org::PassRecordContext& context) {
     if (!frame.groupsX || !frame.groupsY) return;
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_AVBOIT_VBOIT_ADAPTIVE_FIT_CONFIG_DESCRIPTOR_INDEX] = context.Index(bindings.config);
     constants[CLOD_AVBOIT_VBOIT_ADAPTIVE_FIT_STATE_DESCRIPTOR_INDEX] = context.Index(bindings.state);
-    br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
 }

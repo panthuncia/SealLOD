@@ -41,7 +41,7 @@
 #include <exception>
 #include <memory>
 #include <CLod/CLodVertexFormat.h>
-#include <BasicRenderer/Assets/SGGX.h>
+#include <CLod/SGGX.h>
 #include <CLod/VoxelGroupBuilder.h>
 #include <meshoptimizer.h>
 

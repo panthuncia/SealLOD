@@ -6,17 +6,14 @@
 #include <BasicTelemetry/Telemetry.h>
 #include <BasicTelemetry/Tracy.h>
 
-#include "Materials/MaterialManager.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodCompactionRootConstants.h"
 
@@ -86,11 +83,11 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->preparedRasterBucketCount);
     RasterBucketCompactAndArgsBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "CLod_RasterBucketsClearUintPSO")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
             L"CompactClustersAndBuildIndirectArgsCS", "CLod_RasterBucketsCompactAndArgsPSO")),
-        br::render::DeclareCommandSignature(br::render::ConstantsDispatchCommandSignature(2,
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(2,
             sizeof(RasterBucketsHistogramIndirectCommand), "CLod_RasterBucketsCompactAndArgs.Signature")),
         builder.ShaderResource(m_visibleClustersBuffer),
         builder.ShaderResource(m_visibleClusterTransformIndicesBuffer),
@@ -178,14 +175,14 @@ void RasterBucketCompactAndArgsPass::Revision(std::vector<uint64_t>& out) const 
 void RasterBucketCompactAndArgsPass::Record(const RasterBucketCompactAndArgsBindings& bindings,
     const RasterBucketCompactAndArgsFrame& frame, org::PassRecordContext& context) {
     if (!frame.enabled) return;
-    br::render::MiscConstants clear{};
+    org::modules::record::MiscConstants clear{};
     clear[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.writeCursor);
     clear[CLOD_CLEAR_UINT_BUFFER_COUNT] = frame.numBuckets;
-    br::render::DispatchCompute(context, bindings.clearPipeline, clear, (frame.numBuckets + 63u) / 64u);
+    org::modules::record::DispatchCompute(context, bindings.clearPipeline, clear, (frame.numBuckets + 63u) / 64u);
     context.BufferBarriers({bindings.writeCursor.Resource()},
         rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccess);
 
-    br::render::MiscConstants c{};
+    org::modules::record::MiscConstants c{};
     c[CLOD_COMPACTION_READ_BASE_COUNTER_DESCRIPTOR_INDEX] =
         bindings.appendToExisting && bindings.hasReadBaseCount ? context.Index(bindings.readBaseCount) : 0xFFFFFFFFu;
     c[CLOD_COMPACTION_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.visibleClusters);
@@ -210,7 +207,7 @@ void RasterBucketCompactAndArgsPass::Record(const RasterBucketCompactAndArgsBind
                 CLOD_COMPACTION_READ_SW_CLUSTERS_PER_GROUP_SHIFT) : 0u)
         | (bindings.hasReyesOwnership ? CLOD_COMPACTION_READ_FLAG_SKIP_REYES_OWNED : 0u);
     c[CLOD_COMPACTION_READ_CAPACITY] = bindings.maxVisibleClusters;
-    br::render::DispatchComputeIndirect(context, bindings.compactPipeline, c, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(context, bindings.compactPipeline, c, bindings.commandSignature,
         bindings.indirectCommand);
 }
 

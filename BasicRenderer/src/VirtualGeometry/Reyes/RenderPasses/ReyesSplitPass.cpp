@@ -1,18 +1,14 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesSplitPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodReyesSplitRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "Utilities/Utilities.h"
 
 ReyesSplitPass::ReyesSplitPass(
     std::shared_ptr<org::Buffer> visibleClustersBuffer,
@@ -85,11 +81,11 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
             Builtin::CameraBuffer);
     builder->UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
     ReyesSplitBindings bindings;
-    bindings.clearCountersPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    bindings.clearCountersPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
         L"ClearReyesSplitOutputCountersCSMain", "CLod.ReyesSplit.ClearCounters.PSO"));
-    bindings.pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/reyesSplit.hlsl",
+    bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesSplit.hlsl",
         L"ReyesSplitCS", "CLod.ReyesSplit.PSO"));
-    bindings.commandSignature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
+    bindings.commandSignature = br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature());
     bindings.visible = builder->ShaderResource(m_visibleClustersBuffer).View();
     bindings.inputQueue = builder->ShaderResource(m_inputSplitQueueBuffer).View();
     bindings.inputCounter = builder->ShaderResource(m_inputSplitQueueCounterBuffer).View();
@@ -164,7 +160,7 @@ ReyesSplitFrameData ReyesSplitPass::Prepare(const ReyesSplitBindings& bindings,
 
 void ReyesSplitPass::Record(const ReyesSplitBindings& bindings, const ReyesSplitFrameData& data,
     org::PassRecordContext& recording) {
-    br::render::MiscConstants c{};
+    org::modules::record::MiscConstants c{};
     const auto srv = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     const auto uav = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     c[CLOD_REYES_SPLIT_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] = srv(bindings.visible);
@@ -192,10 +188,10 @@ void ReyesSplitPass::Record(const ReyesSplitBindings& bindings, const ReyesSplit
     c[CLOD_REYES_SPLIT_PHASE_INDEX] = bindings.phase;
     c[CLOD_REYES_SPLIT_USE_AABB_OCCLUSION] = bindings.useAabbOcclusion ? 1u : 0u;
 
-    br::render::DispatchCompute(recording, bindings.clearCountersPipeline, c, 1);
+    org::modules::record::DispatchCompute(recording, bindings.clearCountersPipeline, c, 1);
     // Split atomics must observe the preceding counter reset.
     recording.BufferBarriers({bindings.outputCounter.Resource(), bindings.outputOverflow.Resource()},
         rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccess);
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, c, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, c, bindings.commandSignature,
         bindings.indirectArgs);
 }

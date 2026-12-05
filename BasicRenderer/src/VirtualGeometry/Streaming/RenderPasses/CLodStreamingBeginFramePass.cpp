@@ -4,14 +4,12 @@
 #include <tracy/Tracy.hpp>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Render/PassBuilders.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Managers/UploadInstance.h"
-#include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 
 CLodStreamingBeginFramePass::CLodStreamingBeginFramePass(
@@ -43,7 +41,7 @@ CLodStreamingBeginFramePass::CLodStreamingBeginFramePass(
 CLodStreamingBeginFrameBindings CLodStreamingBeginFramePass::Declare(org::PassBuilder& builder) {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     CLodStreamingBeginFrameBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "CLodStreamingBeginFrameClearUint")),
         builder.UnorderedAccess(m_loadCounter),
         builder.UnorderedAccess(m_loadRequestKeys), builder.UnorderedAccess(m_usedGroupsCounter),
@@ -124,11 +122,11 @@ void CLodStreamingBeginFramePass::Record(const CLodStreamingBeginFrameBindings& 
     org::PassRecordContext& context) {
     context.BindComputePipeline(bindings.clearUint);
     const auto clear = [&](const org::DeclaredViewToken& token, uint32_t value, uint32_t count) {
-        br::render::MiscConstants constants{};
+        org::modules::record::MiscConstants constants{};
         constants[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = context.Index(token);
         constants[CLOD_CLEAR_UINT_BUFFER_VALUE] = value;
         constants[CLOD_CLEAR_UINT_BUFFER_COUNT] = count;
-        br::render::PushMiscConstants(context, constants);
+        org::modules::record::PushMiscConstants(context, constants);
         context.Commands().Dispatch((count + 63u) / 64u, 1, 1);
     };
     clear(bindings.loadCounter, 0u, 1u);

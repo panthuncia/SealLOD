@@ -2,11 +2,11 @@
 
 #include <memory>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Scene/RendererComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodInstances.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
@@ -14,7 +14,7 @@ namespace org { class DynamicBuffer; }
 class VirtualShadowInvalidationQueue;
 
 struct VirtualShadowMapInvalidatePagesBindings {
-    br::PipelineState pipeline, boundsPipeline;
+    org::modules::ModulePipeline pipeline, boundsPipeline;
     org::DeclaredViewToken inputs, inputCount, clipmapInfo, bounds;
     org::DeclaredViewToken pageTable, dirtyFlags, pageMetadata, pageViewInfo, stats;
 };

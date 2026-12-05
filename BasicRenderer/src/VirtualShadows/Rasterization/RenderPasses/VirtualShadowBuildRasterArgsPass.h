@@ -7,17 +7,16 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBuildArgsRootConstants.h"
 
 namespace org { class Buffer; }
 
 struct VirtualShadowBuildRasterArgsBindings {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken histogram, offsets, arguments;
 };
 struct VirtualShadowBuildRasterArgsFrame {
@@ -42,7 +41,7 @@ public:
     VirtualShadowBuildRasterArgsBindings Declare(org::PassBuilder& declaration) {
         declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
         declaration.ConstantBuffer(Builtin::PerFrameBuffer);
-        return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
+        return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
                     L"CLodVirtualShadowBuildRasterArgsCSMain", "CLod_VirtualShadowBuildRasterArgsPSO")),
             declaration.ShaderResource(m_histogramBuffer),
             declaration.ShaderResource(m_offsetsBuffer),
@@ -78,12 +77,12 @@ public:
     // Zero buckets (or a skipped frame) dispatches nothing.
     static void Record(const VirtualShadowBuildRasterArgsBindings& bindings,
         const VirtualShadowBuildRasterArgsFrame& frame, org::PassRecordContext& recording) {
-        br::render::MiscConstants constants{};
+        org::modules::record::MiscConstants constants{};
         constants[CLOD_VSM_BUILD_ARGS_HISTOGRAM_DESCRIPTOR_INDEX] = recording.Index(bindings.histogram);
         constants[CLOD_VSM_BUILD_ARGS_OFFSETS_DESCRIPTOR_INDEX] = recording.Index(bindings.offsets);
         constants[CLOD_VSM_BUILD_ARGS_INDIRECT_ARGS_DESCRIPTOR_INDEX] = recording.Index(bindings.arguments);
         constants[CLOD_VSM_BUILD_ARGS_NUM_BUCKETS] = frame.numBuckets;
-        br::render::DispatchCompute(recording, bindings.pipeline, constants, (frame.numBuckets + 63u) / 64u);
+        org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, (frame.numBuckets + 63u) / 64u);
     }
 
 private:

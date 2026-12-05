@@ -4,10 +4,10 @@
 
 #include <rhi.h>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 
 namespace org { class Buffer; }
 
@@ -18,8 +18,8 @@ enum class ReyesReplayMergeKind
 };
 
 struct ReyesReplayMergeBindings {
-    br::PipelineState pipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline pipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken source;
     org::DeclaredViewToken sourceCounter;
     org::DeclaredViewToken dest;
@@ -51,7 +51,7 @@ public:
     void Revision(std::vector<uint64_t>& out) const { m_pipelines.Append(out); }
 
 private:
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     ReyesReplayMergeKind m_kind = ReyesReplayMergeKind::Split;
     std::shared_ptr<org::Buffer> m_sourceQueueBuffer;
     std::shared_ptr<org::Buffer> m_sourceQueueCounterBuffer;

@@ -1,8 +1,8 @@
 #include "Transparency/AVBOIT/RenderPasses/AVBOITIntegratePass.h"
 #include "Render/PassBuilders.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
@@ -35,7 +35,7 @@ AVBOITIntegrateBindings AVBOITIntegratePass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     AVBOITIntegrateBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/AVBOITIntegrate.hlsl", L"CLodAVBOITIntegrateCS", "CLod.AVBOITIntegrate.PSO")),
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITIntegrate.hlsl", L"CLodAVBOITIntegrateCS", "CLod.AVBOITIntegrate.PSO")),
         builder.ShaderResource(m_configBuffer),
         builder.ShaderResource(m_fitStateBuffer),
         builder.UnorderedAccess(m_occupancyTexture) };
@@ -74,8 +74,8 @@ AVBOITIntegrateFrame AVBOITIntegratePass::Prepare(
 
 void AVBOITIntegratePass::Record(const AVBOITIntegrateBindings& bindings, const AVBOITIntegrateFrame& frame, org::PassRecordContext& context) {
     if (!frame.groupsX || !frame.groupsY) return;
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_AVBOIT_VBOIT_INTEGRATE_CONFIG_DESCRIPTOR_INDEX] = context.Index(bindings.config);
     constants[CLOD_AVBOIT_VBOIT_INTEGRATE_FIT_STATE_DESCRIPTOR_INDEX] = context.Index(bindings.state);
-    br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
 }

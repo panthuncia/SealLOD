@@ -1,8 +1,8 @@
 #include "Transparency/AVBOIT/RenderPasses/AVBOITOccupancyRemapPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
@@ -25,7 +25,7 @@ AVBOITOccupancyRemapBindings AVBOITOccupancyRemapPass::Declare(org::PassBuilder&
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.UnorderedAccess(m_occupancySliceMaskTexture);
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/AVBOITOccupancyRemap.hlsl", L"CLodAVBOITOccupancyRemapCS", "CLod.AVBOITOccupancyRemap.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_depthWarpLUTBuffer), builder.UnorderedAccess(m_occupancyTexture)};
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITOccupancyRemap.hlsl", L"CLodAVBOITOccupancyRemapCS", "CLod.AVBOITOccupancyRemap.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_depthWarpLUTBuffer), builder.UnorderedAccess(m_occupancyTexture)};
 }
 
 AVBOITOccupancyRemapFrame AVBOITOccupancyRemapPass::Prepare(const AVBOITOccupancyRemapBindings& bindings, const org::PassPrepareContext& preparation) const {
@@ -45,8 +45,8 @@ AVBOITOccupancyRemapFrame AVBOITOccupancyRemapPass::Prepare(const AVBOITOccupanc
 
 void AVBOITOccupancyRemapPass::Record(const AVBOITOccupancyRemapBindings& bindings, const AVBOITOccupancyRemapFrame& frame, org::PassRecordContext& context) {
     if (!frame.groupsX || !frame.groupsY) return;
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_AVBOIT_VBOIT_DEPTH_WARP_CONFIG_DESCRIPTOR_INDEX] = context.Index(bindings.config);
     constants[CLOD_AVBOIT_VBOIT_DEPTH_WARP_LUT_DESCRIPTOR_INDEX] = context.Index(bindings.lut);
-    br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
 }

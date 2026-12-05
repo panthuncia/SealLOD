@@ -36,6 +36,7 @@
 #include <source_location>
 #include <thread>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include "ModuleHandleTestSupport.h"
 
 using namespace br::render;
 
@@ -186,7 +187,7 @@ int main() {
         signature.vt = &signatureTable;
 
         ClusterRasterBindings raster{};
-        raster.commandSignature = br::CommandSignatureState(std::make_shared<const rhi::CommandSignaturePtr>(rhi::Device{}, signature, nullptr));
+        raster.commandSignature = br::tests::ModuleSignatureOf(std::make_shared<const rhi::CommandSignaturePtr>(rhi::Device{}, signature, nullptr));
         raster.histogram = {layout, 0, 0};
         raster.visible = {layout, 1, 0};
         raster.transforms = {layout, 2, 0};

@@ -2,10 +2,9 @@
 #include "Render/PassBuilders.h"
 
 #include "BuiltinResources.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 
@@ -51,11 +50,11 @@ VirtualShadowMapExpandPredictedPagesBindings VirtualShadowMapExpandPredictedPage
             Builtin::CameraBuffer);
 
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
-    VirtualShadowMapExpandPredictedPagesBindings bindings{br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    VirtualShadowMapExpandPredictedPagesBindings bindings{br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowStampRenderedPageGenerationsCSMain", "CLod.VirtualShadow.StampRenderedPageGenerations.PSO")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowExpandPredictedPagesCSMain", "CLod.VirtualShadow.ExpandPredictedPages.PSO")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowResetFallbackCandidateCountCSMain", "CLod.VirtualShadow.ResetFallbackCandidateCount.PSO")),
         builder.UnorderedAccess(m_predictiveCandidatesBuffer),
         builder.UnorderedAccess(m_predictiveCandidateCountBuffer), builder.UnorderedAccess(m_predictiveRawPagesBuffer),
@@ -76,7 +75,7 @@ VirtualShadowMapExpandPredictedPagesBindings VirtualShadowMapExpandPredictedPage
 
 void VirtualShadowMapExpandPredictedPagesPass::Record(const VirtualShadowMapExpandPredictedPagesBindings& bindings,
     org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CANDIDATES_DESCRIPTOR_INDEX] = recording.Index(bindings.candidates);
     constants[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CANDIDATE_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.candidateCount);
     constants[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_RAW_PAGES_DESCRIPTOR_INDEX] = recording.Index(bindings.rawPages);
@@ -97,9 +96,9 @@ void VirtualShadowMapExpandPredictedPagesPass::Record(const VirtualShadowMapExpa
     for (size_t i = 0; i < 3; ++i) {
         constants[reyesOverflowSlots[i]] = bindings.hasReyesOverflows ? recording.Index(bindings.reyesOverflows[i]) : 0xFFFFFFFFu;
     }
-    br::render::DispatchCompute(recording, bindings.stampContentGenerationPipeline, constants, (bindings.physicalPageCount + 63u) / 64u);
+    org::modules::record::DispatchCompute(recording, bindings.stampContentGenerationPipeline, constants, (bindings.physicalPageCount + 63u) / 64u);
     recording.UavBarrier();
-    br::render::DispatchCompute(recording, bindings.expandPipeline, constants, (CLodVirtualShadowPredictiveCandidateCapacity + 63u) / 64u);
+    org::modules::record::DispatchCompute(recording, bindings.expandPipeline, constants, (CLodVirtualShadowPredictiveCandidateCapacity + 63u) / 64u);
     recording.UavBarrier();
-    br::render::DispatchCompute(recording, bindings.resetCandidateCountPipeline, constants, 1u);
+    org::modules::record::DispatchCompute(recording, bindings.resetCandidateCountPipeline, constants, 1u);
 }

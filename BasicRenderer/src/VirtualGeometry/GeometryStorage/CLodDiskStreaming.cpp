@@ -11,8 +11,7 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
-#include <BasicRenderer/Assets/CachePack.h>
-#include <BasicRenderer/Assets/Import/CLodCache.h>
+#include <CLod/CachePack.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicTelemetry/Telemetry.h>
 

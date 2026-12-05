@@ -4,9 +4,7 @@
 
 #include <algorithm>
 
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -42,18 +40,18 @@ VirtualShadowMapMarkPagesBindings VirtualShadowMapMarkPagesPass::Declare(org::Pa
     builder->ShaderResource(Builtin::Shadows::CLodCompactMainCamera);
     // Local light faces' slice rows and cameras.
     builder->ShaderResource(Builtin::Shadows::CLodCompactShadowCameras, Builtin::Shadows::CLodClipmapInfo);
-    br::CommandSignatureDesc signature;
+    org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
     signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.MarkPages.Signature";
     VirtualShadowMapMarkPagesBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"CLodVirtualShadowMarkBlocksCSMain", "CLod.VirtualShadow.MarkPages.PSO")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "CLod.VirtualShadow.MarkBlocks.Clear.PSO")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUint2StructuredBufferCSMain", "CLod.VirtualShadow.ReceiverMask.ClearUint2.PSO")),
-        br::render::DeclareCommandSignature(std::move(signature)),
+        br::render::CLodPipelineService().DeclareCommandSignature(signature),
         builder->ShaderResource(m_tileWorkBuffer), builder->ShaderResource(m_tileCountBuffer),
         builder->IndirectArguments(m_indirectArgsBuffer), builder->ShaderResource(m_markClipmapDataBuffer),
         builder->UnorderedAccess(m_markedBlocksMaskBuffer), builder->UnorderedAccess(m_markedBlocksListBuffer),
@@ -92,7 +90,7 @@ void VirtualShadowMapMarkPagesPass::Record(const VirtualShadowMapMarkPagesBindin
     const VirtualShadowMarkFrameData& frame, org::PassRecordContext& recording)
 {
     auto& commands = recording.Commands();
-    br::render::MiscConstants clearMask{};
+    org::modules::record::MiscConstants clearMask{};
     clearMask[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(bindings.mask);
     // Only active slices are ever marked.
     const uint32_t markedBlockCount = frame.sliceCount * CLodVirtualShadowMaxBlocksPerClipmap;
@@ -100,31 +98,31 @@ void VirtualShadowMapMarkPagesPass::Record(const VirtualShadowMapMarkPagesBindin
     const bool receiver = frame.receiverSubpageMode != CLodVirtualShadowReceiverSubpageModeOff;
 
     recording.BindComputePipeline(bindings.clearPipeline);
-    br::render::PushMiscConstants(recording, clearMask);
+    org::modules::record::PushMiscConstants(recording, clearMask);
     commands.Dispatch((markedBlockCount + 63u) / 64u, 1u, 1u);
     if (receiver) {
-        br::render::MiscConstants clearReceiver = clearMask;
+        org::modules::record::MiscConstants clearReceiver = clearMask;
         clearReceiver[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(*bindings.receiverMask);
         const uint32_t receiverPageCount = frame.sliceCount *
             CLodVirtualShadowMaxPageTableResolution * CLodVirtualShadowMaxPageTableResolution;
         clearReceiver[CLOD_CLEAR_UINT_BUFFER_COUNT] = receiverPageCount;
         recording.BindComputePipeline(frame.receiverSubpageMode == CLodVirtualShadowReceiverSubpageMode8x8
             ? bindings.clearUint2Pipeline : bindings.clearPipeline);
-        br::render::PushMiscConstants(recording, clearReceiver);
+        org::modules::record::PushMiscConstants(recording, clearReceiver);
         commands.Dispatch((receiverPageCount + 63u) / 64u, 1u, 1u);
         recording.BindComputePipeline(bindings.clearPipeline);
     }
-    br::render::MiscConstants clearCount = clearMask;
+    org::modules::record::MiscConstants clearCount = clearMask;
     clearCount[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(bindings.count);
     clearCount[CLOD_CLEAR_UINT_BUFFER_COUNT] = 1u;
-    br::render::PushMiscConstants(recording, clearCount);
+    org::modules::record::PushMiscConstants(recording, clearCount);
     commands.Dispatch(1u, 1u, 1u);
 
     constexpr auto uav = rhi::ResourceAccessType::UnorderedAccess;
     if (receiver) recording.BufferBarriers({bindings.mask.Resource(), bindings.count.Resource(), bindings.receiverMask->Resource()}, uav, uav);
     else recording.BufferBarriers({bindings.mask.Resource(), bindings.count.Resource()}, uav, uav);
 
-    br::render::MiscConstants mark{};
+    org::modules::record::MiscConstants mark{};
     mark[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_TILE_WORK_DESCRIPTOR_INDEX] = recording.Index(bindings.tileWork);
     mark[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_TILE_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.tileCount);
     mark[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_SCREEN_WIDTH] = frame.screenWidth;
@@ -137,5 +135,5 @@ void VirtualShadowMapMarkPagesPass::Record(const VirtualShadowMapMarkPagesBindin
     mark[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_RECEIVER_MASK_DESCRIPTOR_INDEX] = bindings.receiverMask ? recording.Index(*bindings.receiverMask) : 0u;
     mark[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_RECEIVER_MASK_ENABLED] = frame.receiverSubpageMode;
     mark[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_LOCAL_FACE_COUNT] = frame.localFaceCount;
-    br::render::DispatchComputeIndirect(recording, bindings.markPipeline, mark, bindings.commandSignature, bindings.indirectArgs);
+    org::modules::record::DispatchComputeIndirect(recording, bindings.markPipeline, mark, bindings.commandSignature, bindings.indirectArgs);
 }

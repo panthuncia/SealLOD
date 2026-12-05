@@ -1,5 +1,5 @@
 #include <CLod/CLodCacheStore.h>
-#include <BasicRenderer/Assets/CachePack.h>
+#include <CLod/CachePack.h>
 
 #include <CLod/CLodCache.h>
 #include <CLod/CLodBuildHost.h>

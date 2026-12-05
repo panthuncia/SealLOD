@@ -1,13 +1,11 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesReplayMergePass.h"
 #include "Render/PassBuilders.h"
 
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodReyesReplayMergeRootConstants.h"
 
 ReyesReplayMergePass::ReyesReplayMergePass(
@@ -37,10 +35,10 @@ ReyesReplayMergeBindings ReyesReplayMergePass::Declare(org::PassBuilder& builder
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
     ReyesReplayMergeBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             m_kind == ReyesReplayMergeKind::Split ? L"MergeReyesReplaySplitQueueCSMain" : L"MergeReyesReplayDiceQueueCSMain",
             m_kind == ReyesReplayMergeKind::Split ? "CLod.ReyesReplayMergeSplit.PSO" : "CLod.ReyesReplayMergeDice.PSO")),
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_sourceQueueBuffer), builder.ShaderResource(m_sourceQueueCounterBuffer),
         builder.UnorderedAccess(m_destQueueBuffer), builder.UnorderedAccess(m_destQueueCounterBuffer),
         builder.UnorderedAccess(m_destQueueOverflowBuffer), builder.IndirectArguments(m_indirectArgsBuffer),
@@ -56,7 +54,7 @@ void ReyesReplayMergePass::Update(const org::UpdateExecutionContext& executionCo
 }
 
 void ReyesReplayMergePass::Record(const ReyesReplayMergeBindings& bindings, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     const auto srv = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     const auto uav = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     constants[CLOD_REYES_REPLAY_MERGE_SOURCE_DESCRIPTOR_INDEX] = srv(bindings.source);
@@ -66,6 +64,6 @@ void ReyesReplayMergePass::Record(const ReyesReplayMergeBindings& bindings, org:
     constants[CLOD_REYES_REPLAY_MERGE_DEST_OVERFLOW_DESCRIPTOR_INDEX] = uav(bindings.destOverflow);
     constants[CLOD_REYES_REPLAY_MERGE_CAPACITY] = bindings.capacity;
     constants[CLOD_REYES_REPLAY_MERGE_TELEMETRY_DESCRIPTOR_INDEX] = uav(bindings.telemetry);
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }

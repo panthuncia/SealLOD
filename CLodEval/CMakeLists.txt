@@ -80,7 +80,7 @@ set_target_properties(CLodEval PROPERTIES
 )
 
 add_executable(CLodEvalTests "tests/CLodEvalTests.cpp")
-target_link_libraries(CLodEvalTests PRIVATE CLodEvalCore CLodBuildCore KTX::ktx)
+target_link_libraries(CLodEvalTests PRIVATE CLodEvalCore CLodBuildCore CLodBrSupport KTX::ktx)
 
 foreach(_clod_eval_target CLodEvalCore CLodEval CLodEvalTests)
     set_target_properties(${_clod_eval_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)

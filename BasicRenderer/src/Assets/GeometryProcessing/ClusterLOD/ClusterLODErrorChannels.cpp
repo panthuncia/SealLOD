@@ -22,8 +22,8 @@
 #include <condition_variable>
 #include <exception>
 #include <mutex>
-#include <BasicRenderer/Assets/ClusterLODTextureColor.h>
-#include <BasicRenderer/Assets/ClusterLODNormalSpread.h>
+#include <CLod/ClusterLODTextureColor.h>
+#include <CLod/ClusterLODNormalSpread.h>
 #include <CLod/CLodVertexFormat.h>
 
 namespace clod_detail {

@@ -1,12 +1,10 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesClassifyPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodReyesRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -64,9 +62,9 @@ ReyesClassifyBindings ReyesClassifyPass::Declare(org::PassBuilder& builder)
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
     builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
     ReyesClassifyBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/reyesClassify.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesClassify.hlsl",
             L"ReyesClassifyCS", "CLod.ReyesClassify.PSO")),
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_visibleClustersBuffer).View(),
         builder.ShaderResource(m_visibleClustersCounterBuffer).View()};
     bindings.fullClusters = builder.UnorderedAccess(m_fullClusterOutputsBuffer).View();
@@ -93,7 +91,7 @@ ReyesClassifyBindings ReyesClassifyPass::Declare(org::PassBuilder& builder)
 }
 
 void ReyesClassifyPass::Record(const ReyesClassifyBindings& bindings, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     const auto srv = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     const auto uav = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     constants[CLOD_REYES_CLASSIFY_VISIBLE_CLUSTERS_READ_BASE_COUNTER_DESCRIPTOR_INDEX] = bindings.hasReadBaseCounter ? srv(bindings.readBaseCounter) : 0xFFFFFFFFu;
@@ -109,6 +107,6 @@ void ReyesClassifyPass::Record(const ReyesClassifyBindings& bindings, org::PassR
     constants[CLOD_REYES_CLASSIFY_PHASE_INDEX] = bindings.phase;
     constants[CLOD_REYES_CLASSIFY_OWNERSHIP_BITSET_DESCRIPTOR_INDEX] = bindings.hasOwnershipBitset ? uav(bindings.ownershipBitset) : 0xFFFFFFFFu;
     constants[CLOD_REYES_CLASSIFY_MODE] = bindings.mode;
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }

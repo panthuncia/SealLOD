@@ -2,12 +2,12 @@
 
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 #include <array>
 #include <memory>
 #include <vector>
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class PixelBuffer; }
 struct UpdateContext;
@@ -19,7 +19,7 @@ struct PerViewLinearDepthCopyBindingView {
 };
 
 struct PerViewLinearDepthCopyBindings {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     std::vector<PerViewLinearDepthCopyBindingView> views;
     org::DeclaredViewToken projectedDepth, canonicalDeviceDepth;
     bool hasProjectedDepth = false, hasCanonicalDeviceDepth = false;
@@ -66,5 +66,5 @@ private:
     std::vector<ViewSnapshot> m_views;
     bool m_declaredResourcesChanged = true;
     bool m_writeProjectedDepth = true;
-    br::PipelineState m_pipeline;
+    org::modules::ModulePipeline m_pipeline;
 };

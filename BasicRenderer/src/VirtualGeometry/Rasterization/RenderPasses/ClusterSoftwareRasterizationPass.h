@@ -10,7 +10,8 @@
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "Render/PreparedTablePublisher.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "Resources/PixelBuffer.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
@@ -19,8 +20,8 @@ namespace org { class Buffer; }
 namespace org { class ResourceGroup; }
 
 struct ClusterSoftwareRasterBindings {
-    br::CommandSignatureState rasterSignature, cacheDispatchSignature;
-    br::PipelineState cacheClear, cacheBuild, cacheFinalize, cacheSkin, cacheResolve;
+    org::modules::ModuleCommandSignature rasterSignature, cacheDispatchSignature;
+    org::modules::ModulePipeline cacheClear, cacheBuild, cacheFinalize, cacheSkin, cacheResolve;
     org::DeclaredViewToken histogram, visible, transforms, mapping;
     org::ResourceBindingToken indirectArgs;
     org::DeclaredViewToken pageTable, clipmapInfo, physicalPages, dynamicPages, telemetry;

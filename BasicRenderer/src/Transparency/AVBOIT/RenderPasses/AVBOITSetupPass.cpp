@@ -146,8 +146,8 @@ void AVBOITSetupPass::Record(const AVBOITSetupBindings& bindings,
         const auto& binding = bindings.clears[group];
         const auto& value = clearValues[group];
         for (size_t slice = 0; slice < binding.shaderViews.size(); ++slice) {
-            if (value.isFloat) br::render::ClearUavFloat(recording, binding.shaderViews[slice], binding.cpuViews[slice], value.floatValue);
-            else br::render::ClearUavUint(recording, binding.shaderViews[slice], binding.cpuViews[slice], value.uintValue);
+            if (value.isFloat) org::modules::record::ClearUavFloat(recording, binding.shaderViews[slice], binding.cpuViews[slice], value.floatValue);
+            else org::modules::record::ClearUavUint(recording, binding.shaderViews[slice], binding.cpuViews[slice], value.uintValue);
         }
     }
     for (size_t target = 0; target < bindings.targets.size(); ++target)

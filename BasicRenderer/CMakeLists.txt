@@ -757,6 +757,9 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_IndirectCommand.cpp"
     "tests/PublicHeaders/Extensions_VirtualShadowCasterProvider.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodCommon.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodGpuTypes.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodOptions.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodGeometryTypes.cpp"
     "tests/PublicHeaders/Extensions_ProducerPersistentState.cpp"
     "tests/PublicHeaders/Pipeline_PipelineRecipe.cpp"
     "tests/PublicHeaders/Modules_BrModuleHost.cpp"
@@ -882,12 +885,12 @@ target_link_libraries(CachePackTests PRIVATE ${PROJECT_NAME})
 target_compile_features(CachePackTests PRIVATE cxx_std_23)
 
 add_executable(MergeHierarchyTests "tests/MergeHierarchyTests.cpp")
-target_link_libraries(MergeHierarchyTests PRIVATE CLodBuildCore)
+target_link_libraries(MergeHierarchyTests PRIVATE CLodBuildCore CLodBrSupport)
 target_compile_features(MergeHierarchyTests PRIVATE cxx_std_23)
 target_compile_definitions(MergeHierarchyTests PRIVATE NOMINMAX)
 
 add_executable(CLodCacheFormatTests "tests/CLodCacheFormatTests.cpp")
-target_link_libraries(CLodCacheFormatTests PRIVATE CLodBuildCore KTX::ktx)  # libktx writes the KTX2 decoder test's files
+target_link_libraries(CLodCacheFormatTests PRIVATE CLodBuildCore CLodBrSupport KTX::ktx)  # libktx writes the KTX2 decoder test's files
 target_compile_features(CLodCacheFormatTests PRIVATE cxx_std_23)
 target_compile_definitions(CLodCacheFormatTests PRIVATE NOMINMAX)
 
@@ -1729,6 +1732,7 @@ PRIVATE
     usdSkel
     implot::implot
     CLodBuildCore
+    CLodBrSupport
     OpenRenderGraph::OpenRenderGraph
     BasicScene::BasicScene
     BasicRHI::BasicRHI
@@ -1969,6 +1973,12 @@ add_test(NAME RendererBoundaryAuditTests
     COMMAND "${Python3_EXECUTABLE}" "${BASICRENDERER_REPO_ROOT}/scripts/TestRendererBoundaries.py")
 add_test(NAME RendererBuildInputAudit
     COMMAND "${Python3_EXECUTABLE}" "${BASICRENDERER_REPO_ROOT}/scripts/Audit-RendererBuildInputs.py")
+# Report-only ratchet on how often the CLod runtime includes BasicRenderer (cmake/CLodRuntimeBoundaryAudit.cmake): fails only
+# when the count rises above the ceiling set in the script.
+add_test(NAME CLodRuntimeBoundaryAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodRuntimeBoundaryAudit.cmake")
 add_test(NAME ShaderPreprocessTests COMMAND ShaderPreprocessTests)
 add_test(NAME SkeletonArtifactCacheTests COMMAND SkeletonArtifactCacheTests)
 add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)

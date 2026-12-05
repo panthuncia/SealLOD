@@ -11,19 +11,19 @@
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "Render/PreparedTablePublisher.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 #include "Resources/PixelBuffer.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }
 
 struct VoxelRasterBindings {
-    br::PipelineState buildArgs;
+    org::modules::ModulePipeline buildArgs;
     // Rigid then skinned, without and with telemetry.
-    std::array<br::PipelineState, 2> raster, telemetryRaster;
-    br::CommandSignatureState commandSignature;
+    std::array<org::modules::ModulePipeline, 2> raster, telemetryRaster;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken visible, transforms, telemetry;
     std::array<org::DeclaredViewToken, 2> workRecords, workCounters, indirectArgs;
     org::DeclaredViewToken pageTable, clipmapInfo, physicalPages, dynamicPages;
@@ -92,6 +92,6 @@ private:
     CLodRasterOutputKind m_outputKind = CLodRasterOutputKind::VisibilityBuffer;
     uint32_t m_voxelWorkCapacity = 0u;
     bool m_declaredResourcesChanged = true;
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     VoxelRasterFrame m_taken{};
 };

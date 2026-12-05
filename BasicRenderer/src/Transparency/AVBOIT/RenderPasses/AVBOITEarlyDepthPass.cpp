@@ -3,7 +3,8 @@
 
 #include "BuiltinResources.h"
 #include "Runtime/Device/DeviceManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
@@ -27,10 +28,10 @@ AVBOITEarlyDepthBindings AVBOITEarlyDepthPass::Declare(org::PassBuilder& builder
 {
     builder.ShaderResource(Builtin::CameraBuffer);
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
-    br::GraphicsPipelineDesc pipeline;
+    org::modules::GraphicsPipelineDesc pipeline;
     pipeline.name = "CLod.AVBOITEarlyDepth.PSO";
-    pipeline.vertex = br::PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthTileVSMain", L"vs_6_6" };
-    pipeline.pixel = br::PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthPSMain", L"ps_6_6" };
+    pipeline.vertex = org::modules::PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthTileVSMain", L"vs_6_6" };
+    pipeline.pixel = org::modules::PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthPSMain", L"ps_6_6" };
 
     rhi::RasterState rasterState{};
     rasterState.fill = rhi::FillMode::Solid;
@@ -57,18 +58,18 @@ AVBOITEarlyDepthBindings AVBOITEarlyDepthPass::Declare(org::PassBuilder& builder
     pipeline.sample = rhi::SampleDesc{ 1, 0 };
     pipeline.topology = rhi::PrimitiveTopology::TriangleStrip;
 
-    br::CommandSignatureDesc signature;
+    org::modules::CommandSignatureDesc signature;
     signature.args = {
-        {.kind = rhi::IndirectArgKind::Constant, .u = {.rootConstants = { IndirectCommandSignatureRootSignatureIndex, 0, 3 } } },
+        {.kind = rhi::IndirectArgKind::Constant, .u = {.rootConstants = { org::modules::abi::IndirectCommandSignatureRootSignatureIndex, 0, 3 } } },
         {.kind = rhi::IndirectArgKind::Draw }
     };
     signature.byteStride = sizeof(CLodAVBOITEarlyDepthTileIndirectCommand);
-    signature.layout = br::PipelineLayoutRef::StandardGraphics();
+    signature.layout = org::modules::abi::ModuleLayoutKind::Graphics;
     signature.name = "CLod.AVBOITEarlyDepth.Signature";
 
     return {
-        br::render::DeclarePipeline(std::move(pipeline)),
-        br::render::DeclareCommandSignature(std::move(signature)),
+        br::render::CLodPipelineService().DeclarePipeline(pipeline),
+        br::render::CLodPipelineService().DeclareCommandSignature(signature),
         builder.ShaderResource(m_configBuffer),
         builder.IndirectArguments(m_tileCommandsBuffer),
         builder.IndirectArguments(m_tileCountBuffer),
@@ -101,9 +102,9 @@ void AVBOITEarlyDepthPass::Record(const AVBOITEarlyDepthBindings& bindings,
     commands.BeginPass(pass);
     commands.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleStrip);
     recording.BindGraphicsPipeline(bindings.pipeline);
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_AVBOIT_VBOIT_EARLY_DEPTH_CONFIG_DESCRIPTOR_INDEX] = recording.Index(bindings.config);
-    br::render::PushMiscConstants(recording, constants);
+    org::modules::record::PushMiscConstants(recording, constants);
     recording.ExecuteIndirect(bindings.signature, bindings.arguments, 0, data.maximumCount, bindings.count, 0);
     commands.EndPass();
 }

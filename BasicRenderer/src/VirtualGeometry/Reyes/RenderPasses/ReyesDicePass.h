@@ -4,16 +4,16 @@
 
 #include <rhi.h>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 
 namespace org { class Buffer; }
 
 struct ReyesDiceBindings {
-    br::PipelineState pipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline pipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken queue;
     org::DeclaredViewToken counter;
     org::DeclaredViewToken readOffset;
@@ -43,7 +43,7 @@ public:
     void Revision(std::vector<uint64_t>& out) const { m_pipelines.Append(out); }
 
 private:
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     std::shared_ptr<org::Buffer> m_diceQueueBuffer;
     std::shared_ptr<org::Buffer> m_diceQueueCounterBuffer;
     std::shared_ptr<org::Buffer> m_diceQueueReadOffsetBuffer;

@@ -1,11 +1,9 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesDicePass.h"
 #include "Render/PassBuilders.h"
 
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodReyesDiceRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -32,9 +30,9 @@ ReyesDiceBindings ReyesDicePass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     ReyesDiceBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/reyesDice.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesDice.hlsl",
             L"ReyesDiceCS", "CLod.ReyesDice.PSO")),
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_diceQueueBuffer),
         builder.ShaderResource(m_diceQueueCounterBuffer)};
     if (m_diceQueueReadOffsetBuffer) {
@@ -52,7 +50,7 @@ ReyesDiceBindings ReyesDicePass::Declare(org::PassBuilder& builder)
 }
 
 void ReyesDicePass::Record(const ReyesDiceBindings& bindings, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     const auto srv = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     constants[CLOD_REYES_DICE_QUEUE_READ_OFFSET_DESCRIPTOR_INDEX] = bindings.hasReadOffset ? srv(bindings.readOffset) : 0xFFFFFFFFu;
     constants[CLOD_REYES_DICE_QUEUE_DESCRIPTOR_INDEX] = srv(bindings.queue);
@@ -61,6 +59,6 @@ void ReyesDicePass::Record(const ReyesDiceBindings& bindings, org::PassRecordCon
     constants[CLOD_REYES_DICE_PHASE_INDEX] = bindings.phase;
     constants[CLOD_REYES_DICE_QUEUE_CAPACITY] = bindings.capacity;
     constants[CLOD_REYES_DICE_TESS_TABLE_CONFIGS_DESCRIPTOR_INDEX] = srv(bindings.tessConfigs);
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }

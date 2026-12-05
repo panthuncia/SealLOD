@@ -7,7 +7,7 @@
 #include <memory>
 
 #include <rhi.h>
-#include <BasicRenderer/Pipeline/CLodOptions.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h>
 
 #include <BasicRenderer/Extensions/SettingAccess.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>

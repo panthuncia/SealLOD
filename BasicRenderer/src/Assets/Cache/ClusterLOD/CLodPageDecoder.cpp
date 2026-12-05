@@ -1,6 +1,6 @@
 #include <CLod/CLodPageDecoder.h>
-#include <BasicRenderer/Assets/ClusterLODUvRemap.h>
-#include <BasicRenderer/Assets/ClusterLODNormalSpread.h>
+#include <CLod/ClusterLODUvRemap.h>
+#include <CLod/ClusterLODNormalSpread.h>
 
 #include <algorithm>
 #include <bit>

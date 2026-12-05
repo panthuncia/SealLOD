@@ -5,16 +5,16 @@
 #include <vector>
 #include <mutex>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "VirtualShadows/StreamingIntegration/VirtualShadowUpgradeService.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
 struct VirtualShadowMapAdmitPagesBindings {
-    br::PipelineState admitPipeline, applyUpgradesPipeline;
+    org::modules::ModulePipeline admitPipeline, applyUpgradesPipeline;
     org::DeclaredViewToken pageTable, dirtyPageFlags, pageMetadata, clipmapInfo, compactShadowCameras, stats;
     std::vector<org::DeclaredViewToken> upgradeInputs;
 };

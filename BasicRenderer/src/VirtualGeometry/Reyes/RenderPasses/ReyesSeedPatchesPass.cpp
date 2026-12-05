@@ -1,12 +1,10 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesSeedPatchesPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodReyesSeedRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -40,9 +38,9 @@ ReyesSeedPatchesBindings ReyesSeedPatchesPass::Declare(org::PassBuilder& builder
         builder.ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
     }
     ReyesSeedPatchesBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/reyesSeedPatches.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesSeedPatches.hlsl",
             L"ReyesSeedPatchesCS", "CLod.ReyesSeedPatches.PSO")),
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_visibleClustersBuffer), builder.ShaderResource(m_ownedClustersBuffer),
         builder.ShaderResource(m_ownedClustersCounterBuffer), builder.UnorderedAccess(m_splitQueueBuffer),
         builder.UnorderedAccess(m_splitQueueCounterBuffer), builder.UnorderedAccess(m_splitQueueOverflowBuffer),
@@ -58,7 +56,7 @@ void ReyesSeedPatchesPass::Update(const org::UpdateExecutionContext& executionCo
 }
 
 void ReyesSeedPatchesPass::Record(const ReyesSeedPatchesBindings& bindings, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     const auto srv = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     const auto uav = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     constants[CLOD_REYES_SEED_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = srv(bindings.visible);
@@ -69,6 +67,6 @@ void ReyesSeedPatchesPass::Record(const ReyesSeedPatchesBindings& bindings, org:
     constants[CLOD_REYES_SEED_OUTPUT_SPLIT_QUEUE_OVERFLOW_DESCRIPTOR_INDEX] = uav(bindings.splitOverflow);
     constants[CLOD_REYES_SEED_QUEUE_CAPACITY] = bindings.capacity;
     constants[CLOD_REYES_SEED_PHASE_INDEX] = bindings.phase;
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }

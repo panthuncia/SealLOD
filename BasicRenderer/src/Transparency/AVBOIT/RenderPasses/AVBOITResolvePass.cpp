@@ -1,8 +1,8 @@
 #include "Transparency/AVBOIT/RenderPasses/AVBOITResolvePass.h"
 #include "Render/PassBuilders.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
@@ -25,7 +25,7 @@ AVBOITResolveBindings AVBOITResolvePass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.UnorderedAccess(Builtin::Color::HDRColorTarget);
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/AVBOITResolve.hlsl", L"CLodAVBOITResolveCS", "CLod.AVBOITResolve.PSO")), 
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITResolve.hlsl", L"CLodAVBOITResolveCS", "CLod.AVBOITResolve.PSO")), 
         builder.ShaderResource(m_configBuffer),
         builder.ShaderResource(m_accumulationTexture),
         builder.ShaderResource(m_normalizationTexture),
@@ -46,10 +46,10 @@ AVBOITResolveFrame AVBOITResolvePass::Prepare(
 
 void AVBOITResolvePass::Record(const AVBOITResolveBindings& bindings, const AVBOITResolveFrame& frame, org::PassRecordContext& context) {
     if (!frame.groupsX || !frame.groupsY) return;
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_AVBOIT_VBOIT_RESOLVE_CONFIG_DESCRIPTOR_INDEX] = context.Index(bindings.config);
     constants[CLOD_AVBOIT_VBOIT_RESOLVE_ACCUMULATION_DESCRIPTOR_INDEX] = context.Index(bindings.accumulation);
     constants[CLOD_AVBOIT_VBOIT_RESOLVE_NORMALIZATION_DESCRIPTOR_INDEX] = context.Index(bindings.normalization);
     constants[CLOD_AVBOIT_VBOIT_RESOLVE_SHADING_EXTINCTION_DESCRIPTOR_INDEX] = context.Index(bindings.extinction);
-    br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
 }

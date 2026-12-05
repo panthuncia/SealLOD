@@ -29,7 +29,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <exception>
-#include <BasicRenderer/Assets/SGGX.h>
+#include <CLod/SGGX.h>
 #include <CLod/CLodVertexFormat.h>
 
 uint32_t ComputeVoxelClusterCullMetadata(

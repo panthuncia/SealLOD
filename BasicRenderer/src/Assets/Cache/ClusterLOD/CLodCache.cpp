@@ -1,5 +1,5 @@
 #include <CLod/CLodCache.h>
-#include <BasicRenderer/Assets/CachePack.h>
+#include <CLod/CachePack.h>
 #include <CLod/DefaultCLodSettings.h>
 
 #include <algorithm>

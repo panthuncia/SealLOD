@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include <BasicRenderer/Streaming/CLodGeometryTypes.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
 
 // Narrow renderer-scoped storage and residency service used by CLOD streaming.

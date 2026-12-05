@@ -2,10 +2,9 @@
 #include "Render/PassBuilders.h"
 
 #include "BuiltinResources.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 
@@ -40,9 +39,9 @@ VirtualShadowMapDeduplicatePredictedPagesBindings VirtualShadowMapDeduplicatePre
 {
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     declaration.ConstantBuffer(Builtin::PerFrameBuffer);
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowClearPredictedPageDedupStateCSMain", "CLod.VirtualShadow.ClearPredictedPageDedupState.PSO")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowDeduplicatePredictedPagesCSMain", "CLod.VirtualShadow.DeduplicatePredictedPages.PSO")),
         declaration.ShaderResource(m_predictiveRawPagesBuffer),
         declaration.ShaderResource(m_predictiveRawPageCountBuffer),
@@ -56,7 +55,7 @@ VirtualShadowMapDeduplicatePredictedPagesBindings VirtualShadowMapDeduplicatePre
 
 void VirtualShadowMapDeduplicatePredictedPagesPass::Record(const VirtualShadowMapDeduplicatePredictedPagesBindings& bindings,
     org::PassRecordContext& recording) {
-    br::render::MiscConstants c{};
+    org::modules::record::MiscConstants c{};
     c[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_RAW_PAGES_DESCRIPTOR_INDEX] = recording.Index(bindings.rawPages);
     c[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_RAW_PAGE_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.rawCount);
     c[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_SCRATCH_BITSET_DESCRIPTOR_INDEX] = recording.Index(bindings.scratch);
@@ -67,8 +66,8 @@ void VirtualShadowMapDeduplicatePredictedPagesPass::Record(const VirtualShadowMa
     c[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_PAGE_METADATA_DESCRIPTOR_INDEX] = recording.Index(bindings.pageMetadata);
     c[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_DIRTY_FLAGS_DESCRIPTOR_INDEX] = recording.Index(bindings.dirtyFlags);
     c[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_PHYSICAL_PAGE_COUNT] = bindings.physicalPageCount;
-    br::render::DispatchCompute(recording, bindings.clearStatePipeline, c, (CLodVirtualShadowFallbackDependencyHashCapacity + 63u) / 64u);
+    org::modules::record::DispatchCompute(recording, bindings.clearStatePipeline, c, (CLodVirtualShadowFallbackDependencyHashCapacity + 63u) / 64u);
     recording.UavBarrier();
-    br::render::DispatchCompute(recording, bindings.deduplicatePipeline, c, (CLodVirtualShadowPredictiveRawPageCapacity + 63u) / 64u);
+    org::modules::record::DispatchCompute(recording, bindings.deduplicatePipeline, c, (CLodVirtualShadowPredictiveRawPageCapacity + 63u) / 64u);
     recording.UavBarrier();
 }

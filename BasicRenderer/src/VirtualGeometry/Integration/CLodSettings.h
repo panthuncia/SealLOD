@@ -9,7 +9,7 @@
 
 #include <ORGModuleServices/Modules/SettingsService.h>
 
-#include "BasicRenderer/Pipeline/CLodOptions.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
 
 // CLod's settings, declared by CLod: name, the type the renderer stores it as, default, range, category and the names of an
 // enum's values. Two ways in:

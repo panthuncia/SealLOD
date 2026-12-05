@@ -24,7 +24,7 @@
 
 #include <meshoptimizer.h>
 
-#include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
+#include "CLod/ClusterLODShaderTypes.h"
 #include <CLod/CLodSourceTypes.h>
 #include <CLod/CLodVertexFormat.h>
 

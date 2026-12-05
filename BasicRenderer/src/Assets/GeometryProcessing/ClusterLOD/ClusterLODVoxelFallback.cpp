@@ -40,9 +40,9 @@
 #include <exception>
 #include <memory>
 #include <CLod/CLodVertexFormat.h>
-#include <BasicRenderer/Assets/SGGX.h>
+#include <CLod/SGGX.h>
 #include <CLod/VoxelGroupBuilder.h>
-#include <BasicRenderer/Assets/VoxelSurfaceTrace.h>
+#include <CLod/VoxelSurfaceTrace.h>
 #include <meshoptimizer.h>
 
 #include "../shaders/Include/clod/clodPageFormat.h"

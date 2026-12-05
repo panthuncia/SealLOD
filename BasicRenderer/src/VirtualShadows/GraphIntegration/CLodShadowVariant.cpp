@@ -10,7 +10,6 @@
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
 #include "Render/RenderGraph/RenderGraph.h"
-#include "Scene/ECS/RendererECSManager.h"
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualGeometry/Integration/BrCLodInstanceChanges.h"
@@ -50,7 +49,6 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include <BasicRenderer/Extensions/ResourceComponent.h>
 
 namespace {
 

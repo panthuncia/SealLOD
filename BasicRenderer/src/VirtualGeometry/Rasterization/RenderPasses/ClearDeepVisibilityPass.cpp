@@ -3,7 +3,6 @@
 
 #include <vector>
 
-#include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
@@ -71,6 +70,6 @@ bool ClearDeepVisibilityPass::DeclaredResourcesChanged() const
 
 void ClearDeepVisibilityPass::Record(const ClearDeepVisibilityBindings& bindings, org::PassRecordContext& context) {
     for (const auto& clear : bindings.headPointers) {
-        br::render::ClearUavUint(context, clear.gpu, clear.cpu, 0xFFFFFFFFu);
+        org::modules::record::ClearUavUint(context, clear.gpu, clear.cpu, 0xFFFFFFFFu);
     }
 }

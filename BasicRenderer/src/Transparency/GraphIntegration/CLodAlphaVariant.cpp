@@ -4,7 +4,6 @@
 #include <string_view>
 #include <unordered_set>
 
-#include "Scene/ECS/RendererECSManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitPass.h"
@@ -25,7 +24,6 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "Resources/PixelBuffer.h"
-#include <BasicRenderer/Extensions/ResourceComponent.h>
 
 namespace {
 

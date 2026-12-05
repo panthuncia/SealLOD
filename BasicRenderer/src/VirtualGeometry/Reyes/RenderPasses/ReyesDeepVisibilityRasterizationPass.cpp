@@ -7,9 +7,8 @@
 #include <string_view>
 
 #include "Scene/Views/ViewManager.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -18,7 +17,6 @@
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodReyesDeepVisibilityRasterRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
 
@@ -112,12 +110,12 @@ ReyesDeepVisibilityRasterBindings ReyesDeepVisibilityRasterizationPass::Declare(
     builder->ConstantBuffer(Builtin::PerFrameBuffer);
 
     ReyesDeepVisibilityRasterBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchDeepVisibilityRaster.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchDeepVisibilityRaster.hlsl",
             L"ReyesPatchDeepVisibilityRasterCS", "CLod.ReyesPatchDeepVisibilityRaster.PSO",
             IsTerrainRvtTelemetryDebugEnabled()
-                ? std::vector<br::PipelineShaderDefine>{{L"TERRAIN_RVT_TELEMETRY", L"1"}}
-                : std::vector<br::PipelineShaderDefine>{})),
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+                ? std::vector<org::modules::PipelineShaderDefine>{{L"TERRAIN_RVT_TELEMETRY", L"1"}}
+                : std::vector<org::modules::PipelineShaderDefine>{})),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder->ShaderResource(m_visibleClustersBuffer).View(), builder->ShaderResource(m_visibleClusterTransformIndicesBuffer).View(),
         builder->ShaderResource(m_diceQueueBuffer).View(), builder->ShaderResource(m_diceQueueCounterBuffer).View(),
         builder->ShaderResource(m_rasterWorkBuffer).View(), builder->ShaderResource(m_rasterWorkCounterBuffer).View(),
@@ -243,7 +241,7 @@ ReyesDeepVisibilityRasterFrame ReyesDeepVisibilityRasterizationPass::Prepare(
 
 void ReyesDeepVisibilityRasterizationPass::Record(const ReyesDeepVisibilityRasterBindings& bindings,
     const ReyesDeepVisibilityRasterFrame& frame, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     const auto srv = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     const auto uav = [&](const org::DeclaredViewToken& token) { return recording.Index(token); };
     constants[CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = srv(bindings.visible);
@@ -263,6 +261,6 @@ void ReyesDeepVisibilityRasterizationPass::Record(const ReyesDeepVisibilityRaste
     constants[CLOD_REYES_DEEP_VISIBILITY_RASTER_NODE_COUNTER_DESCRIPTOR_INDEX] = uav(bindings.nodeCounter);
     constants[CLOD_REYES_DEEP_VISIBILITY_RASTER_OVERFLOW_COUNTER_DESCRIPTOR_INDEX] = uav(bindings.overflowCounter);
     constants[CLOD_REYES_DEEP_VISIBILITY_RASTER_NODE_CAPACITY] = frame.nodeCapacity;
-    br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }

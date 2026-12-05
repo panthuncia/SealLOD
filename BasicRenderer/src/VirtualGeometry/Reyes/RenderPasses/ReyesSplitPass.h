@@ -8,11 +8,11 @@
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "Render/PreparedTablePublisher.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Render/ShaderAPI.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
@@ -23,9 +23,9 @@ struct ReyesSplitFrameData {
 };
 
 struct ReyesSplitBindings {
-    br::PipelineState clearCountersPipeline;
-    br::PipelineState pipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline clearCountersPipeline;
+    org::modules::ModulePipeline pipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken visible, inputQueue, inputCounter, outputQueue, outputCounter, outputOverflow;
     org::DeclaredViewToken diceQueue, diceCounter, diceOverflow, tessConfigs, tessVertices, tessTriangles;
     org::DeclaredViewToken shadowClipmap, shadowDirty, telemetry;
@@ -82,7 +82,7 @@ public:
     static void Record(const ReyesSplitBindings&, const ReyesSplitFrameData&, org::PassRecordContext&);
 
 private:
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     std::shared_ptr<org::Buffer> m_visibleClustersBuffer;
     std::shared_ptr<org::Buffer> m_inputSplitQueueBuffer;
     std::shared_ptr<org::Buffer> m_inputSplitQueueCounterBuffer;

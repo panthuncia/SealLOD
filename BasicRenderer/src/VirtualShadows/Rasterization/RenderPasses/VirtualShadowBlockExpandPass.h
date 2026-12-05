@@ -8,16 +8,14 @@
 
 #include "BuiltinResources.h"
 #include "Materials/MaterialManager.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBlockExpandRootConstants.h"
@@ -36,8 +34,8 @@ struct VirtualShadowBlockFrameData {
 };
 
 struct VirtualShadowBlockBindings {
-    br::PipelineState rigidPipeline, skinnedPipeline, clearPipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline rigidPipeline, skinnedPipeline, clearPipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     VirtualShadowBlockExpandMode mode = VirtualShadowBlockExpandMode::Histogram;
     uint32_t expandedRecordCapacity = 0;
     org::DeclaredViewToken sourceVisible, sourceTransforms, sourceHistogram;
@@ -122,13 +120,13 @@ public:
             ? "CLod_VirtualShadowBlockHistogramSkinnedPSO"
             : "CLod_VirtualShadowBlockEmitSkinnedPSO";
         VirtualShadowBlockBindings bindings{
-            br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
+            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
                 entryPoint, rigidName)),
-            br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
+            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
                 entryPoint, skinnedName, {{L"PSO_SKINNED", L"1"}})),
-            br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"ClearUintStructuredBufferCSMain", "CLod_VirtualShadowBlockExpandClearUintPSO")),
-            br::render::DeclareCommandSignature(br::render::ConstantsDispatchCommandSignature(
+            br::render::CLodPipelineService().DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(
                 3, sizeof(RasterizeClustersCommand), "CLod.VirtualShadowBlockExpand.Signature")),
             m_mode, m_expandedRecordCapacity,
             builder->ShaderResource(m_sourceVisibleClustersBuffer),
@@ -199,15 +197,15 @@ public:
         if (numBuckets == 0u) return;
         const bool histogram = bindings.mode == VirtualShadowBlockExpandMode::Histogram;
         const auto clearToken = histogram ? bindings.expandedHistogram : bindings.expandedCursor;
-        br::render::MiscConstants clear{};
+        org::modules::record::MiscConstants clear{};
         clear[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(clearToken);
         clear[CLOD_CLEAR_UINT_BUFFER_VALUE] = 0u;
         clear[CLOD_CLEAR_UINT_BUFFER_COUNT] = numBuckets;
-        br::render::DispatchCompute(recording, bindings.clearPipeline, clear, (numBuckets + 63u) / 64u);
+        org::modules::record::DispatchCompute(recording, bindings.clearPipeline, clear, (numBuckets + 63u) / 64u);
         recording.BufferBarriers({clearToken.Resource()},
             rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccess);
 
-        br::render::MiscConstants misc{};
+        org::modules::record::MiscConstants misc{};
         misc[CLOD_VSM_BLOCK_EXPAND_SOURCE_HISTOGRAM_DESCRIPTOR_INDEX] = recording.Index(bindings.sourceHistogram);
         misc[CLOD_VSM_BLOCK_EXPAND_SOURCE_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = recording.Index(bindings.sourceVisible);
         misc[CLOD_VSM_BLOCK_EXPAND_SOURCE_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX] = recording.Index(bindings.sourceTransforms);
@@ -227,7 +225,7 @@ public:
         for (uint32_t bucketIndex = 0; bucketIndex < numBuckets; ++bucketIndex) {
             const bool skinned = data.bucketSkinned[bucketIndex] != 0;
             misc[CLOD_VSM_BLOCK_EXPAND_ACTIVE_BLOCK_METADATA_DESCRIPTOR_INDEX] = skinned ? skinnedMetadata : rigidMetadata;
-            br::render::DispatchComputeIndirect(recording, skinned ? bindings.skinnedPipeline : bindings.rigidPipeline, misc,
+            org::modules::record::DispatchComputeIndirect(recording, skinned ? bindings.skinnedPipeline : bindings.rigidPipeline, misc,
                 bindings.commandSignature, bindings.sourceArgs,
                 static_cast<uint64_t>(bucketIndex) * sizeof(RasterizeClustersCommand));
         }

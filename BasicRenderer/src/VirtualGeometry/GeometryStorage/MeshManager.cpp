@@ -13,13 +13,10 @@
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
 #include "BasicRenderer/Extensions/Buffers/PagePool.h"
 #include "Scene/Views/ViewManager.h"
-#include <BasicRenderer/Assets/CachePack.h>
-#include <BasicRenderer/Assets/Import/CLodCache.h>
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
 #include <BasicTelemetry/Telemetry.h>
-#include <BasicRenderer/Assets/CachePaths.h>
 #include <algorithm>
 #include <array>
 #include <bit>

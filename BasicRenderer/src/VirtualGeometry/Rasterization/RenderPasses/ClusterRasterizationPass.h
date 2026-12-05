@@ -12,7 +12,8 @@
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 namespace org { class RenderGraph; }
@@ -37,7 +38,7 @@ struct ClusterRasterizationPassInputs {
 };
 
 struct ClusterRasterBindings {
-    br::CommandSignatureState commandSignature;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken histogram, visible, transforms, mapping;
     org::ResourceBindingToken indirectArgs;
     org::DeclaredViewToken telemetry, mismatchCounter, mismatchDetails;

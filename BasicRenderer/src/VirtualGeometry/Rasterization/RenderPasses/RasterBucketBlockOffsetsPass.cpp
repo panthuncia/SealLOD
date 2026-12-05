@@ -1,9 +1,7 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/RasterBucketBlockOffsetsPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Materials/MaterialManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -43,7 +41,7 @@ RasterBucketBlockOffsetsBindings RasterBucketBlockOffsetsPass::Declare(org::Pass
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->preparedRasterBucketCount);
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
-    RasterBucketBlockOffsetsBindings bindings{br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    RasterBucketBlockOffsetsBindings bindings{br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"RasterBucketsBlockOffsetsCS", "CLod_RasterBucketsBlockOffsetsPSO")),
         builder.UnorderedAccess(m_offsetsBuffer), builder.ShaderResource(m_blockSumsBuffer),
         builder.UnorderedAccess(m_scannedBlockSumsBuffer), builder.UnorderedAccess(m_totalCountBuffer)};
@@ -72,14 +70,14 @@ void RasterBucketBlockOffsetsPass::Revision(std::vector<uint64_t>& out) const {
 
 void RasterBucketBlockOffsetsPass::Record(const RasterBucketBlockOffsetsBindings& bindings,
     const RasterBucketBlockOffsetsFrame& frame, org::PassRecordContext& context) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_PREFIX_OFFSETS_NUM_BUCKETS] = frame.numBuckets;
     constants[CLOD_PREFIX_OFFSETS_NUM_BLOCKS] = frame.numBlocks;
     constants[CLOD_PREFIX_OFFSETS_RASTER_BUCKETS_OFFSETS_DESCRIPTOR_INDEX] = context.Index(bindings.offsets);
     constants[CLOD_PREFIX_OFFSETS_RASTER_BUCKETS_BLOCK_SUMS_DESCRIPTOR_INDEX] = context.Index(bindings.blockSums);
     constants[CLOD_PREFIX_OFFSETS_RASTER_BUCKETS_SCANNED_BLOCK_SUMS_DESCRIPTOR_INDEX] = context.Index(bindings.scannedBlockSums);
     constants[CLOD_PREFIX_OFFSETS_RASTER_BUCKETS_TOTAL_COUNT_DESCRIPTOR_INDEX] = context.Index(bindings.totalCount);
-    br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groups);
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants, frame.groups);
 }
 
 void RasterBucketBlockOffsetsPass::Update(const org::UpdateExecutionContext& executionContext) {

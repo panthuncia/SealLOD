@@ -7,11 +7,10 @@
 
 #include <rhi.h>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
@@ -25,8 +24,8 @@ struct VirtualShadowMarkFrameData {
 };
 
 struct VirtualShadowMapMarkPagesBindings {
-    br::PipelineState markPipeline, clearPipeline, clearUint2Pipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline markPipeline, clearPipeline, clearUint2Pipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken tileWork, tileCount;
     org::ResourceBindingToken indirectArgs;
     org::DeclaredViewToken clipmapData;

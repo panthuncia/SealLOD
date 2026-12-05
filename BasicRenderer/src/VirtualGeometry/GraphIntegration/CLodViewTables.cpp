@@ -7,7 +7,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include "Resources/PixelBuffer.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/PassRevision.h>
 #include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 
 namespace {
@@ -108,11 +108,11 @@ void CLodDeclaredViewDepthTable::AppendRevision(std::vector<uint64_t>& out) cons
         out.push_back((uint64_t{input.camera} << 32) | input.slice);
         out.push_back(reinterpret_cast<uintptr_t>(input.depth.get()));
     }
-    br::render::AppendRevisionRows(out, m_withoutHistory.data(), m_withoutHistory.size());
+    org::modules::AppendRevisionRows(out, m_withoutHistory.data(), m_withoutHistory.size());
 }
 
 void CLodDeclaredViewRasterTable::AppendRevision(std::vector<uint64_t>& out) const {
-    br::render::AppendRevisionRows(out, m_rows.data(), m_rows.size());
+    org::modules::AppendRevisionRows(out, m_rows.data(), m_rows.size());
     out.push_back(m_inputs.size() | (m_bindVisibility ? 1ull << 63 : 0ull));
     for (const auto& input : m_inputs) {
         out.push_back(input.camera);

@@ -10,8 +10,8 @@
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODReplacementVertices.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODOptimalSimplify.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODErrorChannels.h"
-#include <BasicRenderer/Assets/ClusterLODUvRemap.h>
-#include <BasicRenderer/Assets/ClusterLODNormalSpread.h>
+#include <CLod/ClusterLODUvRemap.h>
+#include <CLod/ClusterLODNormalSpread.h>
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODTopology.h"
 
 #include <limits>
@@ -51,7 +51,7 @@
 #include <condition_variable>
 #include <exception>
 #include <CLod/CLodVertexFormat.h>
-#include <BasicRenderer/Assets/SGGX.h>
+#include <CLod/SGGX.h>
 #include <CLod/VoxelGroupBuilder.h>
 #include <meshoptimizer.h>
 

@@ -14,7 +14,7 @@
 
 #include <rhi.h>
 
-#include <BasicRenderer/Streaming/CLodGeometryTypes.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
 
 // CLod's disk streaming: the queue of group reads, the I/O tasks that read a group's pages from its cache file, and the reads

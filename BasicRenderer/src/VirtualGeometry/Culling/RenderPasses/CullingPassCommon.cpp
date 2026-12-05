@@ -6,12 +6,11 @@
 
 #include <tracy/Tracy.hpp>
 
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include "Render/MemoryIntrospectionAPI.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "Resources/Buffers/Buffer.h"
-#include "Scene/Objects/IndirectStateArtifacts.h"
+#include <BasicRenderer/Streaming/RendererStateArtifacts.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
 

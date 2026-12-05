@@ -7,10 +7,8 @@
 
 #include <flecs.h>
 
-#include <BasicRenderer/Assets/ClusterLODShaderTypes.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/ResourceComponent.h>
-#include <BasicRenderer/Extensions/ShaderBuffers.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
 
 #include "Scene/ECS/RendererECSManager.h"

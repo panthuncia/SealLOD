@@ -6,21 +6,16 @@
 
 #include <BasicTelemetry/Tracy.h>
 
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 
-#include "Materials/MaterialManager.h"
-#include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include <BasicRenderer/Extensions/ResourceComponent.h>
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
@@ -28,9 +23,9 @@
 namespace {
 
 // Constants shared by the software raster steps and the skin-cache dispatches.
-br::render::MiscConstants BuildRasterConstants(const ClusterSoftwareRasterBindings& bindings,
+org::modules::record::MiscConstants BuildRasterConstants(const ClusterSoftwareRasterBindings& bindings,
     const ClusterSoftwareRasterFrame& frame, org::PassRecordContext& context) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     for (const auto index : {CLOD_RASTER_TELEMETRY_DESCRIPTOR_INDEX,CLOD_RASTER_DYNAMIC_WIND_SKIN_CACHE_MAPPING_DESCRIPTOR_INDEX,
         CLOD_RASTER_DYNAMIC_WIND_SKIN_CACHE_HASH_DESCRIPTOR_INDEX,CLOD_RASTER_DYNAMIC_WIND_SKIN_CACHE_POSITIONS_DESCRIPTOR_INDEX,
         CLOD_RASTER_DYNAMIC_WIND_SKIN_CACHE_ALLOCATOR_DESCRIPTOR_INDEX,CLOD_RASTER_DYNAMIC_WIND_SKIN_CACHE_WORK_RECORDS_DESCRIPTOR_INDEX,
@@ -67,7 +62,7 @@ br::render::MiscConstants BuildRasterConstants(const ClusterSoftwareRasterBindin
 // Clear the allocator, build the cache over every bucket, finalize, skin the
 // cached vertices and resolve them back over every bucket.
 void RecordSkinCache(const ClusterSoftwareRasterBindings& bindings, const ClusterSoftwareRasterFrame& frame,
-    br::render::MiscConstants constants, org::PassRecordContext& context) {
+    org::modules::record::MiscConstants constants, org::PassRecordContext& context) {
     const auto generation = frame.skinCacheGeneration;
     if (!generation || generation >= 0x7FFFFFFFu)
         throw std::invalid_argument("Software skin-cache invocation has a reserved generation");
@@ -76,20 +71,20 @@ void RecordSkinCache(const ClusterSoftwareRasterBindings& bindings, const Cluste
         context.BufferBarriers({token.Resource()},
             rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccess);
     };
-    const auto buckets = [&](const br::PipelineState& pipeline) {
+    const auto buckets = [&](const org::modules::ModulePipeline& pipeline) {
         context.BindComputePipeline(pipeline);
         for (uint32_t bucket = 0; bucket < frame.bucketCount; ++bucket)
             context.ExecuteIndirect(bindings.rasterSignature, bindings.indirectArgs,
                 uint64_t{bucket} * sizeof(RasterizeClustersCommand));
     };
 
-    br::render::MiscConstants clear{};
+    org::modules::record::MiscConstants clear{};
     clear[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.skinAllocator);
     clear[CLOD_CLEAR_UINT_BUFFER_COUNT] = 2u;
     context.BindComputePipeline(bindings.cacheClear);
-    br::render::PushMiscConstants(context, clear);
+    org::modules::record::PushMiscConstants(context, clear);
     context.Commands().Dispatch(1, 1, 1);
-    br::render::PushMiscConstants(context, constants);
+    org::modules::record::PushMiscConstants(context, constants);
     uavBarrier(bindings.skinAllocator);
     buckets(bindings.cacheBuild);
     uavBarrier(bindings.skinHash); uavBarrier(bindings.skinAllocator); uavBarrier(bindings.skinWork);
@@ -117,7 +112,7 @@ void ClusterSoftwareRasterizationPass::Record(const ClusterSoftwareRasterBinding
     constants[CLOD_RASTER_DYNAMIC_WIND_SKIN_CACHE_GENERATION] = frame.skinCacheGeneration;
     for (const auto& step : frame.steps) {
         context.BindComputePipeline(step.pipeline);
-        br::render::PushMiscConstants(context, constants);
+        org::modules::record::PushMiscConstants(context, constants);
         context.ExecuteIndirect(bindings.rasterSignature, bindings.indirectArgs, step.argumentsOffset);
     }
 }
@@ -248,24 +243,24 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
     builder->UnorderedAccess(Builtin::DebugVisualization);
     // The skin cache pipelines exist only with the cache's buffers.
     const bool skinCache = static_cast<bool>(m_dynamicWindSkinCacheHashBuffer);
-    const std::vector<br::PipelineShaderDefine> skinCacheDefines = {
+    const std::vector<org::modules::PipelineShaderDefine> skinCacheDefines = {
         { L"CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW", L"1" },
         { L"CLOD_VSM_TWO_LAYER_RASTER_VERSION", L"2" }
     };
     const auto skinCachePipeline = [&](const wchar_t* entry, const char* name) {
         return skinCache
-            ? br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/dynamicWindSkinCache.hlsl",
+            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/dynamicWindSkinCache.hlsl",
                 entry, name, skinCacheDefines))
-            : br::PipelineState{};
+            : org::modules::ModulePipeline{};
     };
     ClusterSoftwareRasterBindings bindings{
-        br::render::DeclareCommandSignature(br::render::ConstantsDispatchCommandSignature(3, sizeof(RasterizeClustersCommand),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(3, sizeof(RasterizeClustersCommand),
             "CLod_ClusterSoftwareRaster.Signature")),
-        br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature()),
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         skinCache
-            ? br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"ClearUintStructuredBufferCSMain", "CLod_DynamicWindSkinCacheClear"))
-            : br::PipelineState{},
+            : org::modules::ModulePipeline{},
         skinCachePipeline(L"DynamicWindSkinCacheBuildCS", "CLod_DynamicWindSkinCacheBuild"),
         skinCachePipeline(L"DynamicWindSkinCacheFinalizeCS", "CLod_DynamicWindSkinCacheFinalize"),
         skinCachePipeline(L"DynamicWindSkinCacheSkinWorkCS", "CLod_DynamicWindSkinCacheSkinWork"),

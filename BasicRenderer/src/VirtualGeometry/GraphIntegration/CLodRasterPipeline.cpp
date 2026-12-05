@@ -16,10 +16,8 @@
 #include <spdlog/spdlog.h>
 
 #include "VirtualGeometry/GeometryStorage/MeshManager.h"
-#include "Scene/ECS/RendererECSManager.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.h"
@@ -66,12 +64,8 @@
 #include "PostProcessing/Downsampling/RenderPasses/Downsample.h"
 #include "Resources/PixelBuffer.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Extensions/Buffers/PagePool.h"
-#include <BasicRenderer/Extensions/ResourceComponent.h>
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "Utilities/ProportionalBudgetAllocator.h"
 #include "BuiltinResources.h"
-#include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 
 namespace {
     template <typename... Args>

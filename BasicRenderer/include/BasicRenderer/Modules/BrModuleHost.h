@@ -10,7 +10,7 @@
 #include <ORGModuleServices/Modules/ModuleHost.h>
 
 namespace org { class Resource; }
-namespace org::modules { class IFileReadService; }
+namespace org::modules { class IFileReadService; class IModulePipelineService; }
 namespace br::diagnostics { class ControlCommandRegistry; }
 
 // BasicRenderer as a host of render graph modules (hair, CLod): every ORGModuleServices module service
@@ -31,6 +31,10 @@ namespace br {
 // The renderer's file-read service: reads into GPU buffers and into memory through the DirectStorageManager. Process-wide, any thread. Every
 // BrModuleHost offers this one, and the renderer's own CLod geometry storage (MeshManager) uses it with or without a host.
 org::modules::IFileReadService& GetDirectStorageFileReadService();
+
+// The renderer's pipeline service: pipelines and command signatures through br::render::DeclarePipeline with the standard
+// layouts. Process-wide, any thread. Every BrModuleHost offers this one.
+org::modules::IModulePipelineService& GetPipelineService();
 
 struct BrModuleHostDesc {
 	// Where module commands go. None: modules get no command service.

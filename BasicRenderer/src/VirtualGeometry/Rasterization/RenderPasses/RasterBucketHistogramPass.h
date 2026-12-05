@@ -5,14 +5,14 @@
 #include <rhi.h>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class Buffer; }
 
 struct RasterBucketHistogramBindings {
-    br::PipelineState clearPipeline, histogramPipeline;
-    br::CommandSignatureState commandSignature;
+    org::modules::ModulePipeline clearPipeline, histogramPipeline;
+    org::modules::ModuleCommandSignature commandSignature;
     org::DeclaredViewToken visibleClusters, visibleCount;
     org::ResourceBindingToken indirectArguments;
     org::DeclaredViewToken histogram, reyesOwnership, telemetry, readBaseCounter, sideBand;
@@ -61,7 +61,7 @@ public:
 
 private:
     RasterBucketHistogramFrame m_taken{};
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     std::shared_ptr<org::Buffer> m_sideBandBuffer;
     std::shared_ptr<org::Buffer> m_visibleClustersBuffer;
     std::shared_ptr<org::Buffer> m_visibleClustersCounterBuffer;

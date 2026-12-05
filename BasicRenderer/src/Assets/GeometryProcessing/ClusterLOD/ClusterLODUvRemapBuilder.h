@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-#include <BasicRenderer/Assets/ClusterLODUvRemap.h>
+#include <CLod/ClusterLODUvRemap.h>
 
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODSimplifyValidation.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODTopology.h"

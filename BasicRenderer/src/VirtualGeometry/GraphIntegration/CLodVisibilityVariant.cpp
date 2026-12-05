@@ -10,7 +10,7 @@
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesBuildRasterWorkPass.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesCreateDispatchArgsPass.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesPatchRasterizationPass.h"
-#include "Terrain/RenderPasses/TerrainRvtPasses.h"
+#include "Resources/ResourceGroup.h"
 
 void CLodVisibilityVariant::AppendPhase1ReyesRasterPasses(
     const CLodRasterPipeline& pipeline,

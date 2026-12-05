@@ -38,15 +38,15 @@
 #include <exception>
 #include <memory>
 #include <CLod/CLodVertexFormat.h>
-#include <BasicRenderer/Assets/SGGX.h>
+#include <CLod/SGGX.h>
 #include <CLod/VoxelGroupBuilder.h>
 #include <meshoptimizer.h>
 
 #include "../shaders/Include/clod/clodPageFormat.h"
 
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
-#include <BasicRenderer/Assets/ClusterLODUvRemap.h>
-#include <BasicRenderer/Assets/ClusterLODNormalSpread.h>
+#include <CLod/ClusterLODUvRemap.h>
+#include <CLod/ClusterLODNormalSpread.h>
 
 namespace clod_detail
 {

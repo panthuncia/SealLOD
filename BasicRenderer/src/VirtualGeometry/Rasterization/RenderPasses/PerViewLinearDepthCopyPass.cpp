@@ -1,9 +1,8 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/PerViewLinearDepthCopyPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Scene/Views/ViewManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"
 #include "Resources/PixelBuffer.h"
@@ -22,7 +21,7 @@ PerViewLinearDepthCopyBindings PerViewLinearDepthCopyPass::Declare(org::PassBuil
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext()) (void)UpdateViews(*seed);
     PerViewLinearDepthCopyBindings bindings{};
-    bindings.pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(
+    bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(
         L"shaders/canonicalSurface.hlsl", L"PerViewPrimaryDepthCopyCS", "PerViewPrimaryDepthCopyPSO"));
     bindings.views.reserve(m_views.size());
     for (const auto& view : m_views) {
@@ -86,7 +85,7 @@ PerViewLinearDepthCopyFrame PerViewLinearDepthCopyPass::Prepare(const PerViewLin
 }
 
 void PerViewLinearDepthCopyPass::Revision(std::vector<uint64_t>& out) const {
-    br::render::AppendPipelineRevision(out, m_pipeline);
+    org::modules::AppendPipelineRevision(out, m_pipeline);
     for (const auto& view : m_views) {
         out.push_back(reinterpret_cast<uintptr_t>(view.visibility.get()));
         out.push_back(view.width | (uint64_t{view.height} << 32));
@@ -105,7 +104,7 @@ void PerViewLinearDepthCopyPass::Record(const PerViewLinearDepthCopyBindings& bi
         const auto& view = bindings.views[i];
         const auto& now = frame.views[i];
         if (!now.width || !now.height) continue;
-        br::render::MiscConstants c{};
+        org::modules::record::MiscConstants c{};
         c[UintRootConstant0] = context.Index(view.visibility);
         c[UintRootConstant1] = context.Index(view.linearDepth);
         c[UintRootConstant2] = now.width;
@@ -117,7 +116,7 @@ void PerViewLinearDepthCopyPass::Record(const PerViewLinearDepthCopyBindings& bi
             c[UintRootConstant5] = now.projection[0];
             c[UintRootConstant6] = now.projection[1];
         } else c[UintRootConstant4] = c[UintRootConstant7] = 0xFFFFFFFFu;
-        br::render::PushMiscConstants(context, c);
+        org::modules::record::PushMiscConstants(context, c);
         context.Commands().Dispatch((now.width + 7u) / 8u, (now.height + 7u) / 8u, 1);
     }
 }

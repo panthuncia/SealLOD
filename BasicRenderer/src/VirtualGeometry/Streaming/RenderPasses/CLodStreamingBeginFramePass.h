@@ -5,16 +5,16 @@
 #include <vector>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class Buffer; }
 namespace org { class UploadInstance; }
 struct UpdateContext;
 
 struct CLodStreamingBeginFrameBindings {
-    br::PipelineState clearUint;
+    org::modules::ModulePipeline clearUint;
     org::DeclaredViewToken loadCounter, loadRequestKeys, usedGroupsCounter, usedGroupsBits, sourceMismatchCounter;
     bool hasSourceMismatchCounter = false;
 };
@@ -39,7 +39,7 @@ public:
     static void Record(const CLodStreamingBeginFrameBindings& bindings, org::PassRecordContext& context);
     void Update(const org::UpdateExecutionContext& executionContext) override;
     // Kept recordings (M6 step 8): the clears are the same every run (Update does the frame's streaming work and uploads).
-    void Revision(std::vector<uint64_t>& out) const { br::render::AppendPipelineRevision(out, m_clearUint); }
+    void Revision(std::vector<uint64_t>& out) const { org::modules::AppendPipelineRevision(out, m_clearUint); }
 
 private:
     std::shared_ptr<org::Buffer> m_loadCounter;
@@ -54,5 +54,5 @@ private:
     std::function<void()> m_processStreamingRequests;
     std::function<org::UploadInstance*()> m_getUploadInstance;
     std::vector<uint32_t> m_nonResidentBitsUploadScratch;
-    br::PipelineState m_clearUint;
+    org::modules::ModulePipeline m_clearUint;
 };

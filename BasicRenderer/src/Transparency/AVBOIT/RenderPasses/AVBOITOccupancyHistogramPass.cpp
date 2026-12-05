@@ -3,8 +3,8 @@
 
 #include <array>
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
@@ -28,7 +28,7 @@ AVBOITOccupancyHistogramPass::AVBOITOccupancyHistogramPass(
 AVBOITOccupancyHistogramBindings AVBOITOccupancyHistogramPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/AVBOITOccupancyHistogram.hlsl", L"CLodAVBOITOccupancyHistogramCS", "CLod.AVBOITOccupancyHistogram.PSO")), 
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITOccupancyHistogram.hlsl", L"CLodAVBOITOccupancyHistogramCS", "CLod.AVBOITOccupancyHistogram.PSO")), 
         builder.ShaderResource(m_configBuffer),
         builder.UnorderedAccess(m_occupancyTexture),
         builder.UnorderedAccess(m_occupancySliceMaskTexture),
@@ -70,8 +70,8 @@ AVBOITOccupancyHistogramFrame AVBOITOccupancyHistogramPass::Prepare(
 
 void AVBOITOccupancyHistogramPass::Record(const AVBOITOccupancyHistogramBindings& bindings, const AVBOITOccupancyHistogramFrame& frame, org::PassRecordContext& context) {
     if (!frame.groupsX || !frame.groupsY) return;
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_AVBOIT_VBOIT_OCCUPANCY_HISTOGRAM_CONFIG_DESCRIPTOR_INDEX] = context.Index(bindings.config);
     constants[CLOD_AVBOIT_VBOIT_OCCUPANCY_HISTOGRAM_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.histogram);
-    br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
 }

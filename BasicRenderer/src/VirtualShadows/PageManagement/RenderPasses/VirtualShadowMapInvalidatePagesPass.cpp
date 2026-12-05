@@ -3,13 +3,10 @@
 
 #include <vector>
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Scene/RendererComponents.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
@@ -57,9 +54,9 @@ VirtualShadowMapInvalidatePagesBindings VirtualShadowMapInvalidatePagesPass::Dec
             Builtin::PerInstanceTransformBuffer,
             Builtin::PerObjectBuffer);
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowInvalidatePagesCSMain", "CLod.VirtualShadow.InvalidatePages.PSO")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowInvalidateBoundsCSMain", "CLod.VirtualShadow.InvalidateBounds.PSO")),
         builder.ShaderResource(m_invalidationInputsBuffer), builder.ShaderResource(m_invalidationCountBuffer),
         builder.ShaderResource(m_clipmapInfoBuffer), builder.ShaderResource(m_boundsInvalidationBuffer),
@@ -178,7 +175,7 @@ VirtualShadowMapInvalidatePagesFrame VirtualShadowMapInvalidatePagesPass::Prepar
 
 void VirtualShadowMapInvalidatePagesPass::Record(const VirtualShadowMapInvalidatePagesBindings& bindings,
     const VirtualShadowMapInvalidatePagesFrame& frame, org::PassRecordContext& recording) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_INPUTS_DESCRIPTOR_INDEX] = recording.Index(bindings.inputs);
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_INPUT_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.inputCount);
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_INFO_DESCRIPTOR_INDEX] = recording.Index(bindings.clipmapInfo);
@@ -195,11 +192,11 @@ void VirtualShadowMapInvalidatePagesPass::Record(const VirtualShadowMapInvalidat
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_BOUNDS_COUNT] = frame.pendingBoundsCount;
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_ALL_ACTIVE_CLIPMAPS] = frame.invalidateAllActiveClipmaps ? 1u : 0u;
     if (frame.pendingInputCount != 0u)
-        br::render::DispatchCompute(recording, bindings.pipeline, constants, (frame.pendingInputCount + 63u) / 64u);
+        org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, (frame.pendingInputCount + 63u) / 64u);
     if (frame.pendingBoundsCount != 0u || frame.invalidateAllActiveClipmaps) {
         const uint32_t workCount = frame.invalidateAllActiveClipmaps
             ? frame.pageTableResolution * frame.pageTableResolution * CLodVirtualShadowMaxSupportedClipmapCount
             : frame.pendingBoundsCount;
-        br::render::DispatchCompute(recording, bindings.boundsPipeline, constants, (workCount + 63u) / 64u);
+        org::modules::record::DispatchCompute(recording, bindings.boundsPipeline, constants, (workCount + 63u) / 64u);
     }
 }

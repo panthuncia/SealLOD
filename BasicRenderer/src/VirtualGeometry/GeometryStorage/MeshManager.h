@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include <BasicRenderer/Streaming/CLodGeometryTypes.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
 #include <BasicRenderer/Streaming/GeometryRequests.h>
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include <BasicRenderer/Assets/Import/CLodCache.h>

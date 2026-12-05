@@ -4,13 +4,12 @@
 
 #include <tracy/Tracy.hpp>
 
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/PassBuilders.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/PassRevision.h>
 #include "../shaders/PerPassRootConstants/clodStreamingFeedbackSortRootConstants.h"
 
 CLodStreamingFeedbackSortPass::CLodStreamingFeedbackSortPass(
@@ -41,7 +40,7 @@ StreamingFeedbackSortBindings CLodStreamingFeedbackSortPass::Declare(org::PassBu
     StreamingFeedbackSortBindings bindings;
     constexpr const wchar_t* shaderPath = L"Shaders/FidelityFX/ParallelSort/clodStreamingFeedbackSort.hlsl";
     const auto pipeline = [&](const wchar_t* entry, const char* name) {
-        return br::render::DeclarePipeline(br::render::ComputePipeline(shaderPath, entry, name));
+        return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(shaderPath, entry, name));
     };
     bindings.pipelines = {
         pipeline(L"CLodStreamingFeedbackSortSetupCS", "CLod.StreamingFeedbackSort.Setup.PSO"),
@@ -50,7 +49,7 @@ StreamingFeedbackSortBindings CLodStreamingFeedbackSortPass::Declare(org::PassBu
         pipeline(L"CLodStreamingFeedbackSortScanCS", "CLod.StreamingFeedbackSort.Scan.PSO"),
         pipeline(L"CLodStreamingFeedbackSortScanAddCS", "CLod.StreamingFeedbackSort.ScanAdd.PSO"),
         pipeline(L"CLodStreamingFeedbackSortScatterCS", "CLod.StreamingFeedbackSort.Scatter.PSO")};
-    bindings.signature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
+    bindings.signature = br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature());
     bindings.requestCounter = declaration.ShaderResource(m_requestCounter);
     const std::shared_ptr<org::Buffer> uavs[] = {m_requestKeys, m_requests, m_keyScratch, m_payloadScratch,
         m_sumTable, m_reduceTable, m_constants};
@@ -64,7 +63,7 @@ StreamingFeedbackSortBindings CLodStreamingFeedbackSortPass::Declare(org::PassBu
 }
 
 void CLodStreamingFeedbackSortPass::Revision(std::vector<uint64_t>& out) const {
-    for (const auto& pipeline : m_pipelines) br::render::AppendPipelineRevision(out, pipeline);
+    for (const auto& pipeline : m_pipelines) org::modules::AppendPipelineRevision(out, pipeline);
 }
 
 void CLodStreamingFeedbackSortPass::Record(const StreamingFeedbackSortBindings& bindings,
@@ -72,7 +71,7 @@ void CLodStreamingFeedbackSortPass::Record(const StreamingFeedbackSortBindings& 
     const auto& uavs = bindings.uavs;
     const auto constants = [&](const org::DeclaredViewToken& sourceKeys, const org::DeclaredViewToken& destKeys,
         const org::DeclaredViewToken& sourcePayloads, const org::DeclaredViewToken& destPayloads) {
-        br::render::MiscConstants c{};
+        org::modules::record::MiscConstants c{};
         c[CLOD_STREAMING_SORT_REQUEST_COUNTER_DESCRIPTOR_INDEX] = context.Index(bindings.requestCounter);
         c[CLOD_STREAMING_SORT_CONSTANTS_DESCRIPTOR_INDEX] = context.Index(uavs[6]);
         c[CLOD_STREAMING_SORT_COUNT_SCATTER_ARGS_DESCRIPTOR_INDEX] = context.Index(bindings.countScatterUav);
@@ -88,7 +87,7 @@ void CLodStreamingFeedbackSortPass::Record(const StreamingFeedbackSortBindings& 
         return c;
     };
     // Even iterations sort from the request buffers into scratch, odd ones back.
-    const std::array<br::render::MiscConstants, 2> pingPong{
+    const std::array<org::modules::record::MiscConstants, 2> pingPong{
         constants(uavs[0], uavs[2], uavs[1], uavs[3]),
         constants(uavs[2], uavs[0], uavs[3], uavs[1])};
     const auto uavBarrier = [&] {
@@ -97,9 +96,9 @@ void CLodStreamingFeedbackSortPass::Record(const StreamingFeedbackSortBindings& 
             rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccess);
     };
     const std::array<org::ResourceBindingToken, 2> indirect{bindings.countScatterIndirect, bindings.reduceScanIndirect};
-    const auto dispatch = [&](size_t pipelineIndex, const br::render::MiscConstants& c, int argumentIndex) {
+    const auto dispatch = [&](size_t pipelineIndex, const org::modules::record::MiscConstants& c, int argumentIndex) {
         context.BindComputePipeline(bindings.pipelines[pipelineIndex]);
-        br::render::PushMiscConstants(context, c);
+        org::modules::record::PushMiscConstants(context, c);
         if (argumentIndex < 0) context.Commands().Dispatch(1, 1, 1);
         else context.ExecuteIndirect(bindings.signature, indirect[argumentIndex]);
         uavBarrier();

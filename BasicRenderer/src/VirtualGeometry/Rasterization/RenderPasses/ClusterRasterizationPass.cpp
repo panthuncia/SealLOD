@@ -8,12 +8,11 @@
 
 #include <BasicTelemetry/Telemetry.h>
 #include <BasicTelemetry/Tracy.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 
-#include "Materials/MaterialManager.h"
-#include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Scene/Views/ViewManager.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/MemoryIntrospectionAPI.h"
@@ -24,7 +23,6 @@
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
 
 namespace {
 constexpr uint32_t kDeepVisibilityAverageFragmentsPerPixel = 5u;
@@ -131,15 +129,15 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
     builder.IsGeometryPass();
     ClusterRasterBindings bindings;
     {
-        br::CommandSignatureDesc signature;
+        org::modules::CommandSignatureDesc signature;
         signature.args = {
             {.kind = rhi::IndirectArgKind::Constant, .u = {.rootConstants = { IndirectCommandSignatureRootSignatureIndex, 0, 3 } } },
             {.kind = rhi::IndirectArgKind::DispatchMesh }
         };
         signature.byteStride = sizeof(RasterizeClustersCommand);
-        signature.layout = br::PipelineLayoutRef::StandardGraphics();
+        signature.layout = org::modules::abi::ModuleLayoutKind::Graphics;
         signature.name = "CLod.ClusterRasterization.Signature";
-        bindings.commandSignature = br::render::DeclareCommandSignature(std::move(signature));
+        bindings.commandSignature = br::render::CLodPipelineService().DeclareCommandSignature(signature);
     }
     bindings.histogram = builder.ShaderResource(m_rasterBucketsHistogramBuffer);
     bindings.visible = builder.ShaderResource(m_compactedVisibleClustersBuffer);
@@ -453,7 +451,7 @@ void ClusterRasterizationPass::Revision(std::vector<uint64_t>& out) const {
     // Taken by Update: the pass size, the deep visibility capacity and the view rows Prepare publishes.
     out.push_back(m_passWidth | (uint64_t{m_passHeight} << 32));
     out.push_back(m_deepVisibilityNodeCapacity);
-    br::render::AppendRevisionRows(out, m_viewRasterInfos.data(), m_viewRasterInfos.size());
+    org::modules::AppendRevisionRows(out, m_viewRasterInfos.data(), m_viewRasterInfos.size());
     for (const auto& view : m_viewInputs) {
         out.push_back(view.camera);
         out.push_back(reinterpret_cast<uintptr_t>(view.visibility.get()));
@@ -588,7 +586,7 @@ void ClusterRasterizationPass::Record(const ClusterRasterBindings& bindings, con
         }
     }
 
-    br::render::MiscConstants misc{};
+    org::modules::record::MiscConstants misc{};
     if (bindings.avboitShading) {
         misc[MiscShadowingMode] = static_cast<uint32_t>(frame.shadows ? ShadowingMode::VirtualShadowMaps : ShadowingMode::None);
         misc[MiscEnablePunctualLights] = frame.punctualLights;
@@ -659,7 +657,7 @@ void ClusterRasterizationPass::Record(const ClusterRasterBindings& bindings, con
     for (const auto& step : frame.steps) {
         // Root arguments belong to the bound layout: push them after every bind.
         context.BindGraphicsPipeline(step.pipeline);
-        br::render::PushMiscConstants(context, misc);
+        org::modules::record::PushMiscConstants(context, misc);
         context.ExecuteIndirect(bindings.commandSignature, bindings.indirectArgs, step.argumentsOffset);
     }
     commands.EndPass();

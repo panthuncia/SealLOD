@@ -4,17 +4,14 @@
 #include <stdexcept>
 #include <vector>
 
-#include "Materials/MaterialManager.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodHistogramRootConstants.h"
 
@@ -66,11 +63,11 @@ RasterBucketHistogramBindings RasterBucketHistogramPass::Declare(org::PassBuilde
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->preparedRasterBucketCount);
     RasterBucketHistogramBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "ClearUintStructuredBufferCSMain")),
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"ClusterRasterBucketsHistogramCSMain", "ClusterRasterBucketsHistogramCSMain")),
-        br::render::DeclareCommandSignature(br::render::ConstantsDispatchCommandSignature(2,
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(2,
             sizeof(RasterBucketsHistogramIndirectCommand), "CLod_RasterBucketsHistogram.Signature")),
         builder.ShaderResource(m_visibleClustersBuffer), builder.ShaderResource(m_visibleClustersCounterBuffer),
         builder.IndirectArguments(m_histogramIndirectCommand), builder.UnorderedAccess(m_histogramBuffer)};
@@ -128,14 +125,14 @@ void RasterBucketHistogramPass::Revision(std::vector<uint64_t>& out) const {
 void RasterBucketHistogramPass::Record(const RasterBucketHistogramBindings& bindings,
     const RasterBucketHistogramFrame& frame, org::PassRecordContext& context) {
     if (!frame.enabled) return;
-    br::render::MiscConstants clear{};
+    org::modules::record::MiscConstants clear{};
     clear[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.histogram);
     clear[CLOD_CLEAR_UINT_BUFFER_COUNT] = frame.numBuckets;
-    br::render::DispatchCompute(context, bindings.clearPipeline, clear, (frame.numBuckets + 63u) / 64u);
+    org::modules::record::DispatchCompute(context, bindings.clearPipeline, clear, (frame.numBuckets + 63u) / 64u);
     context.BufferBarriers({bindings.histogram.Resource()},
         rhi::ResourceAccessType::UnorderedAccess, rhi::ResourceAccessType::UnorderedAccess);
 
-    br::render::MiscConstants c{};
+    org::modules::record::MiscConstants c{};
     c[CLOD_HISTOGRAM_READ_BASE_COUNTER_DESCRIPTOR_INDEX] =
         bindings.hasReadBaseCounter ? context.Index(bindings.readBaseCounter) : 0xFFFFFFFFu;
     c[CLOD_HISTOGRAM_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.visibleClusters);
@@ -151,7 +148,7 @@ void RasterBucketHistogramPass::Record(const RasterBucketHistogramBindings& bind
     c[CLOD_HISTOGRAM_READ_MODE_FLAGS] = (bindings.readReverse ? CLOD_HISTOGRAM_READ_FLAG_REVERSED : 0u)
         | (bindings.hasReyesOwnership ? CLOD_HISTOGRAM_READ_FLAG_SKIP_REYES_OWNED : 0u);
     c[CLOD_HISTOGRAM_READ_CAPACITY] = bindings.visibleCapacity;
-    br::render::DispatchComputeIndirect(context, bindings.histogramPipeline, c, bindings.commandSignature,
+    org::modules::record::DispatchComputeIndirect(context, bindings.histogramPipeline, c, bindings.commandSignature,
         bindings.indirectArguments);
 }
 

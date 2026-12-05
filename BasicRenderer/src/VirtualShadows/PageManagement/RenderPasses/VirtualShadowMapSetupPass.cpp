@@ -1,6 +1,5 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapSetupPass.h"
 #include "Render/PassBuilders.h"
-#include "BasicRenderer/Streaming/LightStateArtifacts.h"
 
 #include <algorithm>
 #include <array>
@@ -11,16 +10,11 @@
 
 #include <spdlog/spdlog.h>
 
-#include "Scene/ECS/RendererECSManager.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Scene/Views/ViewManager.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Scene/RendererComponents.h"
-#include <BasicRenderer/Pipeline/RendererSettings.h>
 #include "Render/Runtime/UploadTypes.h"
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
@@ -29,6 +23,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowSetupRootConstants.h"
+#include <BasicRenderer/Pipeline/RendererSettings.h>
 
 namespace {
 
@@ -158,7 +153,7 @@ VirtualShadowMapSetupBindings VirtualShadowMapSetupPass::Declare(org::PassBuilde
         m_compactShadowCameraBuffer);
 
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
-    return {br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowSetupCSMain", "CLod.VirtualShadow.Setup.PSO")),
         builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}), builder.UnorderedAccess(m_pageMetadataBuffer),
         builder.UnorderedAccess(m_allocationCountBuffer), builder.UnorderedAccess(m_dirtyPageFlagsBuffer),
@@ -598,7 +593,7 @@ void VirtualShadowMapSetupPass::ShutdownPass() {}
 
 void VirtualShadowMapSetupPass::Record(const VirtualShadowMapSetupBindings& bindings,
     const VirtualShadowMapSetupFrame& frame, org::PassRecordContext& recording) {
-    br::render::MiscConstants c{};
+    org::modules::record::MiscConstants c{};
     c[CLOD_VIRTUAL_SHADOW_SETUP_PAGE_TABLE_DESCRIPTOR_INDEX] = recording.Index(bindings.pageTable);
     c[CLOD_VIRTUAL_SHADOW_SETUP_PAGE_METADATA_DESCRIPTOR_INDEX] = recording.Index(bindings.pageMetadata);
     c[CLOD_VIRTUAL_SHADOW_SETUP_ALLOCATION_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.allocationCount);
@@ -613,5 +608,5 @@ void VirtualShadowMapSetupPass::Record(const VirtualShadowMapSetupBindings& bind
     c[CLOD_VIRTUAL_SHADOW_SETUP_AUTO_BIAS_SCALE_AS_UINT] = std::bit_cast<uint32_t>(frame.autoBiasScale);
     c[CLOD_VIRTUAL_SHADOW_SETUP_FALLBACK_CANDIDATE_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.fallbackCandidateCount);
     const uint32_t groups = (frame.pageTableResolution + 7u) / 8u;
-    br::render::DispatchCompute(recording, bindings.pipeline, c, groups, groups, frame.sliceCount);
+    org::modules::record::DispatchCompute(recording, bindings.pipeline, c, groups, groups, frame.sliceCount);
 }

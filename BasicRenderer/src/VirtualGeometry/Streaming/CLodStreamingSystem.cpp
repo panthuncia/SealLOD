@@ -23,13 +23,11 @@
 
 #include "Runtime/Device/DeviceManager.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "Scene/Views/ViewManager.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingBeginFramePass.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.h"
 #include "VirtualGeometry/Streaming/CLodStreamingReadbackSources.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodDirectStorageLaunchPass.h"
 #include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
-#include "BasicRenderer/Extensions/FrameEpochs.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/ExternalSignalReservation.h"
 #include "Render/Runtime/UploadTypes.h"
@@ -46,7 +44,6 @@
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
 #include <BasicTelemetry/Telemetry.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
-#include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
 #include "BuiltinResources.h"
 
 namespace {

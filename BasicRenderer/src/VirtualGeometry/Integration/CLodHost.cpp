@@ -11,11 +11,12 @@
 #include <ORGModuleServices/Modules/DebugPanelService.h>
 #include <ORGModuleServices/Modules/DefaultModuleHost.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/SettingsService.h>
 #include <ORGModuleServices/Modules/TelemetryService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
-#include "BasicRenderer/Pipeline/CLodOptions.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
 #include "Runtime/Settings/SettingsManager.h"
 
 namespace br::render {
@@ -29,6 +30,7 @@ namespace br::render {
 		std::atomic<modules::ISettingsService*> g_settings{ nullptr };
 		std::atomic<modules::ITelemetryService*> g_telemetry{ nullptr };
 		std::atomic<modules::IDebugPanelService*> g_panels{ nullptr };
+		std::atomic<modules::IModulePipelineService*> g_pipelines{ nullptr };
 
 		// CLod's own panel service, for when no host is set or the host offers none. Never destroyed before exit, so a
 		// registration that outlives a host still points somewhere valid.
@@ -109,6 +111,7 @@ namespace br::render {
 		g_settings.store(host ? host->GetService<modules::ISettingsService>() : nullptr, std::memory_order_release);
 		g_telemetry.store(host ? host->GetService<modules::ITelemetryService>() : nullptr, std::memory_order_release);
 		g_panels.store(host ? host->GetService<modules::IDebugPanelService>() : nullptr, std::memory_order_release);
+		g_pipelines.store(host ? host->GetService<modules::IModulePipelineService>() : nullptr, std::memory_order_release);
 		g_host.store(host, std::memory_order_release);
 	}
 
@@ -119,6 +122,11 @@ namespace br::render {
 	org::modules::IDebugPanelService& CLodDebugPanelService() {
 		if (auto* panels = g_panels.load(std::memory_order_acquire)) return *panels;
 		return OwnDebugPanels();
+	}
+
+	org::modules::IModulePipelineService& CLodPipelineService() {
+		if (auto* pipelines = g_pipelines.load(std::memory_order_acquire)) return *pipelines;
+		return br::GetPipelineService();
 	}
 
 	void CLodDrawDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel) {

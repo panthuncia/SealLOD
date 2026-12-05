@@ -4,16 +4,16 @@
 #include <optional>
 #include <vector>
 
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
 
 namespace org { class Buffer; }
 
 struct ReyesQueueResetBindings {
-    br::PipelineState clearCountersPipeline;
-    br::PipelineState clearOwnershipBitsetPipeline;
+    org::modules::ModulePipeline clearCountersPipeline;
+    org::modules::ModulePipeline clearOwnershipBitsetPipeline;
     org::DeclaredViewToken fullClusterCounter;
     org::DeclaredViewToken ownedClusterCounter;
     std::vector<org::DeclaredViewToken> splitQueueCounters;
@@ -57,7 +57,7 @@ public:
     void Revision(std::vector<uint64_t>& out) const { m_pipelines.Append(out); }
 
 private:
-    br::render::DeclaredPipelines m_pipelines;
+    org::modules::PipelineRevisionSet m_pipelines;
     std::shared_ptr<org::Buffer> m_fullClusterCounter;
     std::shared_ptr<org::Buffer> m_ownedClusterCounter;
     std::vector<std::shared_ptr<org::Buffer>> m_splitQueueCounters;

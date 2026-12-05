@@ -1,6 +1,6 @@
-#include "BasicRenderer/Assets/Import/CLodOpacityMicromapCache.h"
+#include "CLod/CLodOpacityMicromapCache.h"
 
-#include "BasicRenderer/Assets/CachePack.h"
+#include "CLod/CachePack.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX

@@ -25,6 +25,7 @@
 #include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
+#include "ModuleHandleTestSupport.h"
 
 namespace {
 
@@ -860,8 +861,8 @@ void TestSoftwareRasterRecording()
     using Kind = DeclaredFrame::Kind;
     constexpr uint64_t stride = sizeof(RasterizeClustersCommand);
     const auto declareCommon = [](DeclaredFrame& declared, ClusterSoftwareRasterBindings& bindings) {
-        bindings.rasterSignature = br::CommandSignatureState(Signature(20));
-        bindings.cacheDispatchSignature = br::CommandSignatureState(Signature(21));
+        bindings.rasterSignature = br::tests::ModuleSignatureOf(Signature(20));
+        bindings.cacheDispatchSignature = br::tests::ModuleSignatureOf(Signature(21));
         bindings.histogram = declared.Declare(Kind::ShaderResource);
         bindings.visible = declared.Declare(Kind::ShaderResource);
         bindings.transforms = declared.Declare(Kind::ShaderResource);
@@ -916,11 +917,11 @@ void TestSoftwareRasterRecording()
         DeclaredFrame declared;
         ClusterSoftwareRasterBindings bindings{};
         declareCommon(declared, bindings);
-        bindings.cacheClear = Pipeline(11);
-        bindings.cacheBuild = Pipeline(12);
-        bindings.cacheFinalize = Pipeline(13);
-        bindings.cacheSkin = Pipeline(14);
-        bindings.cacheResolve = Pipeline(15);
+        bindings.cacheClear = br::tests::ModulePipelineOf(Pipeline(11));
+        bindings.cacheBuild = br::tests::ModulePipelineOf(Pipeline(12));
+        bindings.cacheFinalize = br::tests::ModulePipelineOf(Pipeline(13));
+        bindings.cacheSkin = br::tests::ModulePipelineOf(Pipeline(14));
+        bindings.cacheResolve = br::tests::ModulePipelineOf(Pipeline(15));
         bindings.pageTable = declared.Declare();
         bindings.clipmapInfo = declared.Declare(Kind::ShaderResource);
         bindings.physicalPages = declared.Declare();

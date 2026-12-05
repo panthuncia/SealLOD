@@ -1,9 +1,7 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/RasterBucketCreateCommandPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Materials/MaterialManager.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -29,7 +27,7 @@ RasterBucketCreateCommandPass::RasterBucketCreateCommandPass(
 
 RasterBucketCreateCommandBindings RasterBucketCreateCommandPass::Declare(org::PassBuilder& builder) {
     RasterBucketCreateCommandBindings bindings{
-        br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
             L"CreateRasterBucketsHistogramCommandCSMain", "CLod_RasterBucketsCreateCommandPSO")),
         builder.ShaderResource(m_visibleClustersCounterBuffer),
         builder.UnorderedAccess(m_histogramIndirectCommand)};
@@ -59,7 +57,7 @@ void RasterBucketCreateCommandPass::TakeFrameValues(const org::UpdateExecutionCo
 
 void RasterBucketCreateCommandPass::Record(const RasterBucketCreateCommandBindings& bindings,
     const RasterBucketCreateCommandFrame& frame, org::PassRecordContext& context) {
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[CLOD_CREATE_VISIBLE_CLUSTERS_COUNTER_DESCRIPTOR_INDEX] = context.Index(bindings.visibleCount);
     constants[CLOD_CREATE_RASTER_BUCKET_HISTOGRAM_COMMAND_DESCRIPTOR_INDEX] = context.Index(bindings.indirectCommand);
     constants[CLOD_CREATE_OCCLUSION_REPLAY_STATE_DESCRIPTOR_INDEX] =
@@ -68,5 +66,5 @@ void RasterBucketCreateCommandPass::Record(const RasterBucketCreateCommandBindin
         bindings.patchReplay ? context.Index(bindings.nodeInputs) : 0xFFFFFFFFu;
     constants[CLOD_CREATE_NUM_RASTER_BUCKETS] = frame.numBuckets;
     constants[CLOD_CREATE_VISIBLE_CLUSTERS_CAPACITY] = bindings.visibleCapacity;
-    br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groups);
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants, frame.groups);
 }
