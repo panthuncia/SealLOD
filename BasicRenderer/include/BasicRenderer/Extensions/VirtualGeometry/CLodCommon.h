@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include <rhi.h>
+#include <VSM/VsmTypes.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h>
 
@@ -378,7 +379,7 @@ struct CLodAVBOITEarlyDepthTileIndirectCommand
 
 static_assert(sizeof(CLodAVBOITEarlyDepthTileIndirectCommand) == 28u, "CLodAVBOITEarlyDepthTileIndirectCommand size must match HLSL");
 
-inline constexpr uint32_t CLodVirtualShadowMaxSupportedClipmapCount = 22u;
+inline constexpr uint32_t CLodVirtualShadowMaxSupportedClipmapCount = vsm::kMaxDirectionalClipmapCount;
 inline constexpr uint32_t CLodVirtualShadowDefaultClipmapCount = 22u;
 // Page-table slices; mirrors clodVirtualShadowClipmap.hlsli. The sun's clip i is slice i. Each spot or point light face
 // owns two more after them: mip 0 fills the first, mips 1-7 are packed into the second.
@@ -471,11 +472,6 @@ inline constexpr uint32_t CLodVirtualShadowFallbackDependencyHashCapacity = 1u <
 // subsequently became available. The VSM setup pass consumes this as a
 // one-shot conservative recovery.
 inline std::atomic<bool> g_clodVirtualShadowFeedbackRecoveryRequested{false};
-inline std::atomic<uint32_t> g_clodSkinnedShadowEffectiveDynamicClipmapCount{0u};
-inline std::atomic<uint32_t> g_clodSkinnedShadowActiveClipmapCount{0u};
-inline std::atomic<uint32_t> g_clodSkinnedShadowDynamicClipmapMask{0u};
-inline std::atomic<uint64_t> g_clodSkinnedShadowClassificationGeneration{0u};
-inline std::atomic<uint64_t> g_clodSkinnedShadowOneShotInvalidationCount{0u};
 // Local light faces holding slices this frame, published by the VSM setup pass. Slice passes dispatch over
 // CLodVirtualShadowActiveSliceCount() rather than every slice the page table has room for.
 inline std::atomic<uint32_t> g_clodVirtualShadowActiveLocalFaceCount{0u};
@@ -764,6 +760,32 @@ inline CLodVirtualShadowResolutionConfig CLodVirtualShadowBuildRuntimeResolution
         effectiveDirectionalLodBias,
         configuredBackingResolution);
 }
+
+// The VSM's state (VSM/VsmTypes.h) writers read: its resolution configuration from the settings above, and the sun's clipmap
+// classification the setup pass publishes. One per process until the VSM owns its own.
+inline const std::shared_ptr<vsm::State>& CLodVirtualShadowDefaultState()
+{
+    static const std::shared_ptr<vsm::State> state = std::make_shared<vsm::State>([] {
+        const CLodVirtualShadowResolutionConfig config = CLodVirtualShadowBuildRuntimeResolutionConfig();
+        return vsm::ResolutionConfig{
+            .virtualResolution = config.virtualResolution,
+            .pageTableResolution = config.pageTableResolution,
+            .physicalAtlasPagesWide = config.physicalAtlasPagesWide,
+            .physicalAtlasPagesHigh = config.physicalAtlasPagesHigh,
+            .maxPhysicalPages = config.maxPhysicalPages,
+            .maxAllocationRequests = config.maxAllocationRequests,
+            .directionalLodBias = config.directionalLodBias,
+        };
+    });
+    return state;
+}
+
+// The old names of the state's frame counters, for readers that have not moved to vsm::State::Frame().
+inline std::atomic<uint32_t>& g_clodSkinnedShadowEffectiveDynamicClipmapCount = CLodVirtualShadowDefaultState()->Counters().effectiveDynamicClipmapCount;
+inline std::atomic<uint32_t>& g_clodSkinnedShadowActiveClipmapCount = CLodVirtualShadowDefaultState()->Counters().activeClipmapCount;
+inline std::atomic<uint32_t>& g_clodSkinnedShadowDynamicClipmapMask = CLodVirtualShadowDefaultState()->Counters().dynamicClipmapMask;
+inline std::atomic<uint64_t>& g_clodSkinnedShadowClassificationGeneration = CLodVirtualShadowDefaultState()->Counters().classificationGeneration;
+inline std::atomic<uint64_t>& g_clodSkinnedShadowOneShotInvalidationCount = CLodVirtualShadowDefaultState()->Counters().oneShotInvalidationCount;
 
 static_assert(
     (CLodVirtualShadowDefaultVirtualResolution % CLodVirtualShadowPhysicalPageSize) == 0u,

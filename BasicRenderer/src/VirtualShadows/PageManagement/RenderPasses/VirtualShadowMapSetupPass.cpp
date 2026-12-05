@@ -126,7 +126,7 @@ VirtualShadowMapSetupPass::VirtualShadowMapSetupPass(
     std::shared_ptr<org::Buffer> statsBuffer,
     std::shared_ptr<org::Buffer> runtimeStateBuffer,
     std::shared_ptr<org::Buffer> fallbackCandidateCountBuffer,
-    std::shared_ptr<VirtualShadowCasterRegistry> virtualShadowCasters,
+    std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters,
     bool forceResetResources)
     : m_pageTableTexture(std::move(pageTableTexture))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
@@ -264,7 +264,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 			const float configuredSkinnedShadowRadius = (std::max)(0.0f,
 				frame->deformationShadowRadius);
 			const float casterDynamicShadowRadius = m_virtualShadowCasters
-				? m_virtualShadowCasters->GetRequestedDynamicShadowRadius()
+				? m_virtualShadowCasters->RequestedDynamicRadius()
 				: 0.0f;
 			const float skinnedShadowRadius = (std::max)(
 				configuredSkinnedShadowRadius, casterDynamicShadowRadius);
@@ -460,7 +460,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
         // As for the sun's clips: skinned and wind-deformed casters render into a face's dynamic layer every frame only
         // where they animate, within the wind's reach of the camera. Elsewhere they are cached like rigid casters.
         const float localSkinnedShadowRadius = (std::max)((std::max)(0.0f, frame->deformationShadowRadius),
-            m_virtualShadowCasters ? m_virtualShadowCasters->GetRequestedDynamicShadowRadius() : 0.0f);
+            m_virtualShadowCasters ? m_virtualShadowCasters->RequestedDynamicRadius() : 0.0f);
         const DirectX::XMVECTOR cameraPosition = DirectX::XMLoadFloat4(&compactMainCamera.positionWorldSpace);
         for (const auto& local : publishedLocalLights->local) {
             for (size_t i = 0; i < local.viewIds.size(); ++i) {

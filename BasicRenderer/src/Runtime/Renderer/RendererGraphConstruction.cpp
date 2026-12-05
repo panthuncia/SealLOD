@@ -2220,7 +2220,8 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     const auto clodContext = build.clod;
     // This build's casters, over the persistent queue: a caster extension joins it when it is made.
     auto& visibilityOutputs = build.Outputs(br::render::kVisibilityEpoch);
-    visibilityOutputs.virtualShadowCasters = std::make_shared<VirtualShadowCasterRegistry>(persistent.virtualShadowInvalidations);
+    visibilityOutputs.virtualShadowCasters = std::make_shared<vsm::WriterRegistry>(
+        persistent.virtualShadowInvalidations, CLodVirtualShadowDefaultState(), br::render::CLodVirtualShadowAnchors());
 
     // Recipe extensions may register resources consumed by technique extensions (ProceduralWind visibility is consumed by CLod
     // shadow traversal). Register producers first; structural insertion constraints are resolved only after every extension
@@ -2236,7 +2237,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             auto made = factory();
             if (!made) throw std::runtime_error("Pipeline extension factory returned null: " + id);
             // A virtual shadow caster (SARP grass) joins this build's caster set, which only this graph uses.
-            if (auto* caster = dynamic_cast<IVirtualShadowCasterProvider*>(made.get())) {
+            if (auto* caster = dynamic_cast<vsm::IWriter*>(made.get())) {
                 auto* current = br::render::CurrentFrameBuild();
                 if (!current || !current->Outputs(br::render::kVisibilityEpoch).virtualShadowCasters) {
                     throw std::logic_error("Pipeline extension " + id + " is a shadow caster made outside a frame build");

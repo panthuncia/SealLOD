@@ -140,9 +140,9 @@ CLodVirtualShadowTargets CLodShadowVariant::MakeVirtualShadowTargets() const
     return targets;
 }
 
-VirtualShadowCasterBuildContext CLodShadowVariant::MakeCasterContext() const
+vsm::WriterContext CLodShadowVariant::MakeCasterContext() const
 {
-    VirtualShadowCasterBuildContext context{};
+    vsm::WriterContext context{};
     context.pageTable = m_shadowPageTableTexture;
     context.staticPhysicalPages = m_shadowStaticPhysicalPagesTexture;
     context.dynamicPhysicalPages = m_shadowPhysicalPagesTexture;
@@ -152,10 +152,27 @@ VirtualShadowCasterBuildContext CLodShadowVariant::MakeCasterContext() const
     context.dynamicActiveBlockMetadata = m_shadowDynamicActiveBlockMetadataBuffer;
     context.directionalPageViews = m_shadowDirectionalPageViewInfoBuffer;
     context.statistics = m_shadowStatsBuffer;
-    if (m_pipeline.Options().virtualShadowCasters) {
-        context.invalidationQueue = m_pipeline.Options().virtualShadowCasters->GetInvalidationQueue();
+    if (const auto& writers = m_pipeline.Options().virtualShadowCasters) {
+        context.invalidationQueue = writers->GetInvalidationQueue();
+        context.state = writers->GetState();
     }
+    else {
+        context.state = CLodVirtualShadowDefaultState();
+    }
+    context.anchors = VsmAnchors(GetVariantTraits(CLodExtensionType::Shadow));
     return context;
+}
+
+vsm::Anchors CLodShadowVariant::VsmAnchors(const CLodVariantTraits& traits)
+{
+    // Writers prepare after the wrapped pages are freed, draw once the pages are allocated, cleared and their active blocks
+    // built (the prelude's last pass), and are done before the fallback pages are finalized; the compose ends the VSM's frame.
+    return vsm::Anchors{
+        .prepare = MakeVariantPassName(traits, "VirtualShadowFreeWrappedPagesPass"),
+        .rasterBegin = MakeVariantPassName(traits, "VirtualShadowDirtyHierarchyPass"),
+        .rasterEnd = MakeVariantPassName(traits, "VirtualShadowFinalizeFallbackPagesPass"),
+        .finalize = MakeVariantPassName(traits, "VirtualShadowComposePagesPass"),
+    };
 }
 
 std::string CLodShadowVariant::AppendFineRasterPassForPhase(
@@ -268,11 +285,11 @@ std::string CLodShadowVariant::AppendPrelude(
     const std::string shadowInvalidatePagesPassName = MakeVariantPassName(traits, "VirtualShadowInvalidatePagesPass");
     std::string invalidateAfterPassName = shadowFreeWrappedPagesPassName;
     if (m_pipeline.Options().virtualShadowCasters && !m_pipeline.Options().virtualShadowCasters->Empty()) {
-        VirtualShadowPassBuilder preparationBuilder(
+        vsm::PassBuilder preparationBuilder(
             outPasses,
             shadowFreeWrappedPagesPassName,
             shadowInvalidatePagesPassName);
-        m_pipeline.Options().virtualShadowCasters->GatherPreparationPasses(
+        m_pipeline.Options().virtualShadowCasters->GatherPreparation(
             MakeCasterContext(),
             preparationBuilder);
         invalidateAfterPassName = preparationBuilder.LastPassName();
@@ -506,11 +523,11 @@ std::string CLodShadowVariant::AppendCasterRasterPasses(
         return afterPassName;
     }
 
-    VirtualShadowPassBuilder builder(
+    vsm::PassBuilder builder(
         outPasses,
         afterPassName,
         MakeVariantPassName(traits, "VirtualShadowFinalizeFallbackPagesPass"));
-    m_pipeline.Options().virtualShadowCasters->GatherRasterPasses(MakeCasterContext(), builder);
+    m_pipeline.Options().virtualShadowCasters->GatherRaster(MakeCasterContext(), builder);
     return builder.LastPassName();
 }
 

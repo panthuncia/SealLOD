@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include <VSM/VsmWriter.h>
+
 #include "Interfaces/IResourceProvider.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
@@ -18,7 +20,6 @@ namespace org { class ResourceGroup; }
 namespace clod { class ICLodInstanceChanges; }
 struct CLodVariantTraits;
 struct ProducerPersistentState;
-struct VirtualShadowCasterBuildContext;
 
 // The CLod virtual shadow map extension (the future clod-vsm module, "CLodShadow"): the directional virtual shadow map's page
 // management, its own CLod culling and raster pipeline into the shadow pages, the shadow casters' passes, and the resources
@@ -31,6 +32,8 @@ public:
     // pages, upgrade upload slots) for the build's settings. Made once, and made again only when the backing resolution or
     // the page count changes (ProducerPersistentState::DirectionalVsmResources).
     static void EnsureDirectionalVsmAtlas(ProducerPersistentState& persistent);
+    // The variant's passes the VSM's anchors stand for.
+    static vsm::Anchors VsmAnchors(const CLodVariantTraits& traits);
 
     CLodShadowVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options);
     ~CLodShadowVariant() override;
@@ -73,7 +76,7 @@ private:
     void TagResourceUsages();
     CLodVirtualShadowTargets MakeVirtualShadowTargets() const;
     static uint32_t UpgradeUploadSlotCount();
-    VirtualShadowCasterBuildContext MakeCasterContext() const;
+    vsm::WriterContext MakeCasterContext() const;
     // The instances that moved this frame, for page invalidation (CLodBuildContext::Inputs::movedShadowCasters).
     std::shared_ptr<const clod::ICLodInstanceChanges> MovedShadowCasters() const;
     std::string AppendFineRasterPassForPhase(

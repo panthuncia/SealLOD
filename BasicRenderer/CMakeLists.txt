@@ -445,7 +445,6 @@ set(SOURCES
     "src/VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.cpp"
     "src/VirtualShadows/GraphIntegration/CLodShadowVariant.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodVisibilityVariant.cpp"
-    "src/VirtualShadows/Casters/VirtualShadowCasterProvider.cpp"
     # src/Render/Pipeline
     "src/Pipeline/Recipes/PipelineRecipe.cpp"
     # BasicRenderer as an ORGModuleServices module host (include/BasicRenderer/Modules/BrModuleHost.h)
@@ -644,9 +643,13 @@ add_library(BasicRenderer::Headers ALIAS BasicRendererHeaders)
 target_include_directories(BasicRendererHeaders INTERFACE
     "${BASICRENDERER_SOURCE_ROOT}/include"
     # CLod's public headers (CLod/..., ThirdParty/meshoptimizer/clusterlod.h), which BasicRenderer's public headers include.
-    "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include")
+    "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include"
+    # The VSM's public headers (VSM/...): the writer contract BasicRenderer's caster header aliases.
+    "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
+# The VSM library: its writer contract and invalidation queue.
+target_link_libraries(${PROJECT_NAME} PUBLIC ORGVirtualShadows::Core)
 # The module host's public header (Modules/BrModuleHost.h) names ORGModuleServices' module services.
 target_link_libraries(${PROJECT_NAME} PUBLIC ORGModuleServices::ORGModuleServices)
 # TBB::tbb is USD's bundled legacy TBB; BasicRenderer uses the oneTBB headers, whose import library (tbb12) comes from vcpkg.

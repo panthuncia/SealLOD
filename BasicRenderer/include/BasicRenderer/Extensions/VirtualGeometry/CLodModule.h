@@ -16,7 +16,7 @@ namespace clod { class CLodBuildContext; }
 class CLodStreamingSystem;
 class CLodStreamingGraphBinding;
 class ICLodGeometryStorage;
-class VirtualShadowCasterRegistry;
+namespace vsm { class WriterRegistry; struct Anchors; }
 
 // The CLod variants, each its own extension over the shared CLod pipeline.
 enum class CLodExtensionType {
@@ -34,7 +34,7 @@ struct CLodExtensionOptions {
     // On the variant that owns streaming: the CLOD_BRANCH_* its graph's views take, applied when the graph is attached.
     uint32_t streamingActiveBranches = 0u;
     // The build's caster set (FrameBuildOutputs::virtualShadowCasters): the shadow variant gathers their passes.
-    std::shared_ptr<VirtualShadowCasterRegistry> virtualShadowCasters;
+    std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters;
     std::shared_ptr<ProducerPersistentState> persistentState;
     // The shadow variant's persistent atlas, as the host made it for this build (CLodEnsureDirectionalVsmAtlas).
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
@@ -75,6 +75,8 @@ namespace br::render {
     org::ExternalInsertPoint CLodTransparentCompositeInsertPoint();
     // Makes the shadow variant's directional VSM atlas in `persistent` if it isn't there: the host's, shared by every graph.
     void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent);
+    // The passes of the shadow variant's VSM that the VSM's anchors stand for (vsm::Anchors), for its writers.
+    vsm::Anchors CLodVirtualShadowAnchors();
     // Lists a resource another module made for a CLod variant in CLod's diagnostics directory, under that variant.
     void PublishCLodVariantResource(clod::CLodBuildContext* context, CLodExtensionType type, const std::shared_ptr<org::Resource>& resource);
     // Recompiles every live work graph culling pass's work graph (shader hot reload). Returns how many.

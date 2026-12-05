@@ -13,7 +13,7 @@
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
-class VirtualShadowCasterRegistry;
+namespace vsm { class WriterRegistry; }
 
 struct VirtualShadowMapSetupBindings {
     org::modules::ModulePipeline pipeline;
@@ -43,7 +43,7 @@ public:
         std::shared_ptr<org::Buffer> statsBuffer,
         std::shared_ptr<org::Buffer> runtimeStateBuffer,
         std::shared_ptr<org::Buffer> fallbackCandidateCountBuffer,
-        std::shared_ptr<VirtualShadowCasterRegistry> virtualShadowCasters,
+        std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters,
         bool forceResetResources);
 
     VirtualShadowMapSetupBindings Declare(org::PassBuilder& builder);
@@ -67,7 +67,7 @@ private:
     std::shared_ptr<org::Buffer> m_statsBuffer;
     std::shared_ptr<org::Buffer> m_runtimeStateBuffer;
     std::shared_ptr<org::Buffer> m_fallbackCandidateCountBuffer;
-    std::shared_ptr<VirtualShadowCasterRegistry> m_virtualShadowCasters;
+    std::shared_ptr<vsm::WriterRegistry> m_virtualShadowCasters;
     bool m_forceResetResources = false;
     bool m_resetResources = false;
     bool m_resetReasonForced = false;

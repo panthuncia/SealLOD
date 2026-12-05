@@ -11,7 +11,7 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 namespace org { class DynamicBuffer; }
-class VirtualShadowInvalidationQueue;
+namespace vsm { class InvalidationQueue; }
 
 struct VirtualShadowMapInvalidatePagesBindings {
     org::modules::ModulePipeline pipeline, boundsPipeline;
@@ -39,7 +39,7 @@ public:
         std::shared_ptr<org::Buffer> statsBuffer,
         // The host's moved shadow casters this frame (BasicRenderer: br::render::BrCLodInstanceChanges). Null: none.
         std::shared_ptr<const clod::ICLodInstanceChanges> instanceChanges,
-        std::shared_ptr<VirtualShadowInvalidationQueue> extensionInvalidations = nullptr);
+        std::shared_ptr<vsm::InvalidationQueue> extensionInvalidations = nullptr);
 
     VirtualShadowMapInvalidatePagesBindings Declare(org::PassBuilder& builder);
     void Update(const org::UpdateExecutionContext& executionContext) override;
@@ -59,7 +59,7 @@ private:
     std::shared_ptr<org::Buffer> m_directionalPageViewInfoBuffer;
     std::shared_ptr<org::Buffer> m_statsBuffer;
     std::shared_ptr<org::DynamicBuffer> m_boundsInvalidationBuffer;
-    std::shared_ptr<VirtualShadowInvalidationQueue> m_extensionInvalidations;
+    std::shared_ptr<vsm::InvalidationQueue> m_extensionInvalidations;
     uint32_t m_pendingInputCount = 0u;
     uint32_t m_pendingBoundsCount = 0u;
     bool m_invalidateAllActiveClipmaps = false;

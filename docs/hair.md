@@ -241,7 +241,7 @@ Ordering rationale (load-bearing):
 - The rasterizer depth-tests against the opaque visibility buffer: it is placed after `MaterialHistogramPass` (the first pass that reads the finished buffer), which is after every pass that writes it whatever the CLod configuration. It runs before `EvaluateMaterialGroupsPass` because the resolve follows that and reads the target.
 - The resolve overwrites what material evaluation and `CLodOpaque::LinearDepthCopyPass2` wrote at hair pixels, so it follows both and runs before `LinearDepthDownsamplePass2` builds the depth mips, therefore before everything that reads depth (VSM page marking, AO, light culling, deferred shading, upscaler). A CLod configuration without the second depth copy has no such anchor.
 - The layered passes need the lit frame (deferred pass also draws the sky) with reflections, the light buffers and VSM pages, and must run before the Post epoch's motion-vector dilation and upscaler. Their order against the renderer's other transparents is not pinned.
-- The three shadow passes are placed by the shadow map (`IVirtualShadowCasterProvider::GatherVirtualShadowRasterPasses`); their order against Simulate/GuideLevels is not pinned (`shadow_stale_guides_drawn` counts violations).
+- The three shadow passes are placed by the shadow map (`vsm::IWriter::GatherRaster`, `GatherVirtualShadowRasterPasses` under the older names); their order against Simulate/GuideLevels is not pinned (`shadow_stale_guides_drawn` counts violations).
 - Both paths' passes exist in every graph; which record is decided per frame (`HairFramePlan::renderPath`), so `hair.render` switches path without a graph rebuild. Each pass declares the plugin's buffers when they appear (first groom) and again when the visibility target is replaced; until then it records nothing.
 
 ### Root frames
@@ -740,9 +740,9 @@ from opaque surfaces (hair's shadow on the head), the volume as simulation input
 ### Shadow casting
 
 On the layered path hair is drawn into the sun's [virtual shadow map](lighting.md) (`hair.shadows`, on by default); it shadows
-ground, head and everything taking the sun's shadow through the deferred path. `HairExtension` is a caster provider
-([`Extensions/VirtualShadowCasterProvider.h`](../BasicRenderer/include/BasicRenderer/Extensions/VirtualShadowCasterProvider.h),
-as SARP grass is) and gathers three passes that run after the shadow map decides which pages take depth and before any
+ground, head and everything taking the sun's shadow through the deferred path. `HairExtension` is a writer of the virtual shadow map
+([`VSM/VsmWriter.h`](../Plugins/VirtualShadows/include/VSM/VsmWriter.h), through BasicRenderer's
+`IVirtualShadowCasterProvider` names, as SARP grass is) and gathers three passes that run after the shadow map decides which pages take depth and before any
 lookup. All in [`hairShadow.hlsl`](../Plugins/Hair/shaders/hairShadow.hlsl); no core file was changed. On the surface path
 hair casts no shadow. The provider reaches the sun's 22 orthographic clipmaps only (pages of 128 texels, existing where a
 main-view pixel asked); spot/point faces are not offered.

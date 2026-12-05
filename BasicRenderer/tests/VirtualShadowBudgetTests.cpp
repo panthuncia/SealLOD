@@ -61,12 +61,27 @@ void RunCasterExtensionCases()
     std::vector<org::ExternalPassDesc> passes;
     VirtualShadowCasterBuildContext context{};
     VirtualShadowPassBuilder builder(passes, "CoreRaster", "FinalizeFallback");
-    empty.GatherRasterPasses(context, builder);
+    empty.GatherRaster(context, builder);
     if (passes.size() != 2u || builder.LastPassName() != "Rocks::Raster" ||
         !passes[0].where || passes[0].where->after != std::vector<std::string>{ "CoreRaster" } ||
         passes[1].where->after != std::vector<std::string>{ "Grass::Raster" } ||
         passes[1].where->before != std::vector<std::string>{ "FinalizeFallback" }) {
         throw std::runtime_error("virtual-shadow provider raster ordering was not stable");
+    }
+
+    // The writer contract under the old names: registration hands over the registry's queue, the anchors resolve.
+    const vsm::Anchors anchors{ .prepare = "Prepare", .rasterBegin = "RasterBegin", .rasterEnd = "RasterEnd", .finalize = "Finalize" };
+    if (anchors.Resolve(vsm::kAnchorPrepare) != "Prepare" || anchors.Resolve(vsm::kAnchorRasterEnd) != "RasterEnd" ||
+        anchors.Resolve(vsm::kAnchorFinalize) != "Finalize" || anchors.Resolve("SomePass") != "SomePass") {
+        throw std::runtime_error("virtual-shadow anchors did not resolve");
+    }
+    org::ModuleBindings bindings;
+    anchors.AddTo(bindings);
+    if (bindings.anchors.at(std::string(vsm::kAnchorRasterBegin)) != "RasterBegin") {
+        throw std::runtime_error("virtual-shadow anchors were not bound");
+    }
+    if (!empty.GetInvalidationQueue() || !empty.GetState() || empty.GetState()->Frame().activeClipmapCount != 0u) {
+        throw std::runtime_error("virtual-shadow registry made no queue or state");
     }
 
     VirtualShadowInvalidationQueue queue(2u);

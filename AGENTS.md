@@ -47,7 +47,11 @@ See [renderer boundaries](docs/renderer-architecture.md) for the ownership contr
 Beside `BasicRenderer/`, `Plugins/ClusterLOD/` (the ORG-ClusterLOD submodule) holds CLod's GPU-free code: the
 generator and cache format (`CLodBuildCore`, `CLodCacheFormat`, public headers `CLod/`) and `CLodEval`. `CLodCore/`
 builds BasicRenderer's side of them (`CLodBrSupport`: CLod host services, the cache source identity) and `CLodEvalTests`.
-BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
+BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `Plugins/VirtualShadows/` (the
+future ORG-VirtualShadowMaps repository) holds the virtual shadow map library; so far its writer contract (`VsmCore`,
+`VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through. Its shader side is still in
+`shaders/Include/vsm/`; the old header names there (`clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth.hlsli`,
+`virtualShadowCaster.hlsli`) are `#define` shims. `VsmModuleBoundaryAudit` keeps host and writer headers out of it. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 
 Pass code lives in each owning subfeature's `RenderPasses/` directory, alongside CPU

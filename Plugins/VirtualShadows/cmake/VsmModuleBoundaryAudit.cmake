@@ -1,0 +1,50 @@
+# Fails if the VSM module reaches into a host or a writer. Run as: cmake -DVSM_MODULE_ROOT=<Plugins/VirtualShadows> -P <this file>.
+#
+# The module (include/, src/, shaders/, tests/) may include OpenRenderGraph, ORGModuleServices, BasicRHI and its own headers.
+# It may not include a host's headers (BasicRenderer/...), a writer's (CLod/..., Hair/..., HairIntegration/...), or reach
+# out of its tree with "../", or name a BasicRenderer resource (a Builtin:: token outside a comment).
+if(NOT VSM_MODULE_ROOT)
+    message(FATAL_ERROR "VSM_MODULE_ROOT is not set")
+endif()
+
+set(_violations "")
+set(_globs)
+foreach(_dir include src shaders tests)
+    list(APPEND _globs "${VSM_MODULE_ROOT}/${_dir}/*.h" "${VSM_MODULE_ROOT}/${_dir}/*.hpp" "${VSM_MODULE_ROOT}/${_dir}/*.cpp"
+        "${VSM_MODULE_ROOT}/${_dir}/*.hlsl" "${VSM_MODULE_ROOT}/${_dir}/*.hlsli")
+endforeach()
+file(GLOB_RECURSE _files ${_globs})
+
+foreach(_file IN LISTS _files)
+    file(READ "${_file}" _content)
+    string(REPLACE ";" "," _content "${_content}")
+    string(REPLACE "[" "(" _content "${_content}")
+    string(REPLACE "]" ")" _content "${_content}")
+    string(REPLACE "\\" "/" _content "${_content}")
+    string(REPLACE "\n" ";" _lines "${_content}")
+    set(_lineNumber 0)
+    foreach(_line IN LISTS _lines)
+        math(EXPR _lineNumber "${_lineNumber} + 1")
+        string(REGEX REPLACE "//.*$" "" _code "${_line}")
+        string(REGEX MATCH "^[ \t]*\\*" _blockProse "${_code}")
+        if(_blockProse)
+            continue()
+        endif()
+        file(RELATIVE_PATH _rel "${VSM_MODULE_ROOT}" "${_file}")
+        if(_code MATCHES "#[ \t]*include[ \t]*[<\"](BasicRenderer/|basicrenderer/|CLod/|Hair/|HairIntegration/)")
+            string(APPEND _violations "  ${_rel}:${_lineNumber}: includes a host or writer header: ${_line}\n")
+        endif()
+        if(_code MATCHES "#[ \t]*include[ \t]*[<\"]\.\./")
+            string(APPEND _violations "  ${_rel}:${_lineNumber}: includes out of its directory: ${_line}\n")
+        endif()
+        if(_code MATCHES "Builtin::")
+            string(APPEND _violations "  ${_rel}:${_lineNumber}: names a host resource: ${_line}\n")
+        endif()
+    endforeach()
+endforeach()
+
+list(LENGTH _files _count)
+if(_violations)
+    message(FATAL_ERROR "The VSM module reaches into a host or a writer:\n${_violations}")
+endif()
+message(STATUS "VSM module boundary: ${_count} files checked, no host or writer includes, no host resources")

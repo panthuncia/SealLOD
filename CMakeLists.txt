@@ -406,6 +406,8 @@ set(CLOD_TBB_LINK_LIBRARY "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
 set(CLOD_EVAL_PROVENANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(CLOD_EVAL_RUNTIME_DIR "${CMAKE_BINARY_DIR}/BasicRenderer")
 add_subdirectory("Plugins/ClusterLOD")
+# The virtual shadow map library (the ORG-VirtualShadowMaps repository): so far the writer contract CLod, grass and hair draw through.
+add_subdirectory("Plugins/VirtualShadows")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

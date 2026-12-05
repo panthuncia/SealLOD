@@ -26,7 +26,7 @@
 class SettingsSnapshot;
 struct CLodStreamingGraphBinding;
 struct PathTraceState;
-class VirtualShadowCasterRegistry;
+namespace vsm { class WriterRegistry; }
 struct UpdateContext;
 
 namespace org {
@@ -254,7 +254,7 @@ struct FrameBuildOutputs {
     // Visibility: the virtual shadow casters of this build's graph (SARP grass), registered as their extensions are made. The shadow
     // CLod variant and its setup pass read it. It points at extension instances of this build's graph, so only that graph
     // may use it. Made by MakeFrameBuild, over the renderer's persistent invalidation queue.
-    std::shared_ptr<VirtualShadowCasterRegistry> virtualShadowCasters;
+    std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters;
     // Every epoch: the ECS writes of the epoch's declarations and extensions (WriteResourceEntity), in the order they were
     // made. PublishFrameBuild makes them and clears the lists; a failed build's are dropped.
     std::vector<ResourceEntityWrite> resourceEntityWrites;

@@ -54,6 +54,8 @@ target_include_directories(CLodBrSupport PRIVATE
     "${BR_ROOT}"
     "${BR_ROOT}/shaders"
     "${BR_ROOT}/generated"
+    # CLodCommon.h takes the VSM's limits and state from the VSM library's plain types (VSM/VsmTypes.h).
+    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/VirtualShadows/include"
 )
 # Headers reached through the Reyes tables' includes. Include paths only: nothing here links the RHI or graph.
 foreach(_clod_core_headers BasicRHI::BasicRHI OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)

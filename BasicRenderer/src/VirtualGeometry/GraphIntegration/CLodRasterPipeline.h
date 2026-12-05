@@ -19,7 +19,7 @@ namespace org { class ResourceGroup; }
 namespace br::render { class CLodRayTracingSystem; }
 namespace clod { class CLodBuildContext; }
 class CLodStreamingSystem;
-class VirtualShadowCasterRegistry;
+namespace vsm { class WriterRegistry; }
 struct ProducerPersistentState;
 struct CLodVariantTraits;
 struct RenderPhase;

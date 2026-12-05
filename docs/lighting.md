@@ -270,8 +270,13 @@ one-texel depth bias. This is a hard shadow softened over one texel; `sourceRadi
 | SARP grass (caster provider) | None. |
 | Strand hair (caster provider) | None. |
 
-A caster provider (`IVirtualShadowCasterProvider`, `Extensions/VirtualShadowCasterProvider.h`) is offered the sun's
-clipmaps and a depth write for them, not the faces. There are two: SARP's grass, a mesh-shader pass, and strand hair
+A caster provider is a writer of the virtual shadow map library (`vsm::IWriter`,
+[`Plugins/VirtualShadows/include/VSM/VsmWriter.h`](../Plugins/VirtualShadows/include/VSM/VsmWriter.h); the older names are
+`IVirtualShadowCasterProvider` in `Extensions/VirtualShadowCasterProvider.h`). It is offered the sun's clipmaps and a depth
+write for them (`vsm.writer.v1`: `shaders/Include/vsm/vsmWriter.v1.hlsli`), not the faces. Writers add preparation passes
+after the VSM frees wrapped pages and raster passes after CLod's, before fallback pages are finalized; the anchors
+`vsm.prepare`, `vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize` name those points (`vsm::Anchors`, given to a writer
+when it registers), and `vsm::State` carries the resolution configuration and the sun's clipmap classification. There are two: SARP's grass, a mesh-shader pass, and strand hair
 (`Plugins/Hair`, [hair.md](hair.md#shadow-casting)), which rasterizes strands from compute with their coverage dithered
 and tells in that section what a provider would need to draw into faces.
 

@@ -37,6 +37,7 @@ namespace br::render {
     org::ExternalInsertPoint CLodTransparentCompositeInsertPoint() { return CLodAlphaVariant::TransparentCompositeInsertPoint(); }
 
     void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent) { CLodShadowVariant::EnsureDirectionalVsmAtlas(persistent); }
+    vsm::Anchors CLodVirtualShadowAnchors() { return CLodShadowVariant::VsmAnchors(GetVariantTraits(CLodExtensionType::Shadow)); }
 
     void PublishCLodVariantResource(clod::CLodBuildContext* context, CLodExtensionType type, const std::shared_ptr<org::Resource>& resource) {
         PublishCLodResource(context, GetVariantTraits(type), resource);
