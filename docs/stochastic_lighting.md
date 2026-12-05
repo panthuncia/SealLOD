@@ -21,7 +21,7 @@ experiments behind the current design are in
 ## What changes in the mode
 
 - No virtual shadow map is built. `ClusterLodShadowTechnique` stays in the recipe as the "shadows on" switch, but its
-  graph extension (`CLodShadow`) is not registered, so no shadow culling, raster or page pass runs. `LightManager::
+  graph extensions (`CLodShadow`, `VirtualShadows`) are not registered, so no shadow culling, raster or page pass runs. `LightManager::
   UpdateLocalShadows(false)` gives no spot or point light faces. The ray traced sun mask (`enableRayTracedShadows`) is
   not built either. `Renderer::VirtualShadowMapsActive`, published as the `virtualShadowMapsActive` setting, tells
   passes whether the shadow map's resources exist.

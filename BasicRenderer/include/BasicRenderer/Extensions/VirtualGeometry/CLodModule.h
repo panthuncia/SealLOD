@@ -17,6 +17,20 @@ class CLodStreamingSystem;
 class CLodStreamingGraphBinding;
 class ICLodGeometryStorage;
 namespace vsm { class WriterRegistry; struct Anchors; }
+class VirtualShadowMapBuild;
+
+// What one frame build's virtual shadow map is made from.
+struct VirtualShadowMapBuildOptions {
+    // The build's writers (FrameBuildOutputs::virtualShadowCasters), besides CLod's shadow variant.
+    std::shared_ptr<vsm::WriterRegistry> writers;
+    // The host's persistent atlas for this build (CLodEnsureDirectionalVsmAtlas). Without one that matches the build's settings,
+    // the build makes its own.
+    std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
+    // CLod streaming, whose residency upgrades the VSM admits.
+    std::shared_ptr<CLodStreamingSystem> streamingSystem;
+    // The build's CLod context: moved instances to invalidate and the diagnostics directory.
+    std::shared_ptr<clod::CLodBuildContext> buildContext;
+};
 
 // The CLod variants, each its own extension over the shared CLod pipeline.
 enum class CLodExtensionType {
@@ -38,6 +52,9 @@ struct CLodExtensionOptions {
     std::shared_ptr<ProducerPersistentState> persistentState;
     // The shadow variant's persistent atlas, as the host made it for this build (CLodEnsureDirectionalVsmAtlas).
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
+    // On the shadow variant: the build's virtual shadow map (MakeVirtualShadowMapBuild), whose resources it draws into. The VSM
+    // extension over the same build (MakeVirtualShadowMapExtension) runs the page management.
+    std::shared_ptr<VirtualShadowMapBuild> virtualShadowMap;
     std::shared_ptr<org::ResourceGroup> slabResourceGroup;
     std::shared_ptr<br::render::ICLodRayTracingSystem> rayTracingSystem;
     // Raster leaves the draws the BVH represents to RayTracedVisibilityPass.
@@ -75,8 +92,12 @@ namespace br::render {
     org::ExternalInsertPoint CLodTransparentCompositeInsertPoint();
     // Makes the shadow variant's directional VSM atlas in `persistent` if it isn't there: the host's, shared by every graph.
     void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent);
-    // The passes of the shadow variant's VSM that the VSM's anchors stand for (vsm::Anchors), for its writers.
+    // The passes of the VSM that the VSM's anchors stand for (vsm::Anchors), for its writers.
     vsm::Anchors CLodVirtualShadowAnchors();
+    // One frame build's virtual shadow map, shared by the shadow variant (CLodExtensionOptions::virtualShadowMap) and the VSM
+    // extension over it. Register the VSM extension after the shadow variant, in the same epoch.
+    std::shared_ptr<VirtualShadowMapBuild> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options);
+    std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<VirtualShadowMapBuild> build);
     // Lists a resource another module made for a CLod variant in CLod's diagnostics directory, under that variant.
     void PublishCLodVariantResource(clod::CLodBuildContext* context, CLodExtensionType type, const std::shared_ptr<org::Resource>& resource);
     // Recompiles every live work graph culling pass's work graph (shader hot reload). Returns how many.

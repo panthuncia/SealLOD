@@ -2249,8 +2249,11 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     }
 
     // The technique extensions, in a fixed order: a technique the recipe lacks has no maker.
-    for (const char* id : { "CLodOpaque", "CLodRayTracing", "CLodAlpha", "OitAvboit", "CLodShadow", "StochasticLighting" }) ids.push_back(id);
-    epochs["CLodOpaque"] = epochs["CLodRayTracing"] = epochs["CLodShadow"] = br::render::kVisibilityEpoch;
+    // VirtualShadows (the VSM's page management and its other writers) gathers after CLodShadow, its first writer.
+    for (const char* id : { "CLodOpaque", "CLodRayTracing", "CLodAlpha", "OitAvboit", "CLodShadow", "VirtualShadows", "StochasticLighting" }) {
+        ids.push_back(id);
+    }
+    epochs["CLodOpaque"] = epochs["CLodRayTracing"] = epochs["CLodShadow"] = epochs["VirtualShadows"] = br::render::kVisibilityEpoch;
     epochs["CLodAlpha"] = epochs["OitAvboit"] = epochs["StochasticLighting"] = br::render::kShadingEpoch;
     const auto streaming = persistent.clodStreaming;
     const auto slabs = m_pMeshManager ? m_pMeshManager->GetCLodSlabResourceGroup() : nullptr;
@@ -2261,6 +2264,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             CLodExtensionType extensionType{};
             const char* extensionId = nullptr;
             std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
+            std::shared_ptr<VirtualShadowMapBuild> virtualShadowMap;
             switch (id) {
             case br::pipeline::TechniqueId::ClusterLod:
                 extensionType = CLodExtensionType::VisiblityBuffer;
@@ -2282,6 +2286,15 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 directionalVsm = std::make_shared<const ProducerPersistentState::DirectionalVsmResources>(persistent.directionalVsm);
                 // The other epochs' graphs register the same objects for their receivers (DeclareFrameProviders).
                 in.directionalVsm = directionalVsm;
+                // The build's VSM, shared by the shadow variant (its first writer) and the VSM extension.
+                virtualShadowMap = br::render::MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions{
+                    .writers = visibilityOutputs.virtualShadowCasters,
+                    .directionalVsm = directionalVsm,
+                    .streamingSystem = streaming,
+                    .buildContext = clodContext });
+                makers["VirtualShadows"] = [virtualShadowMap]() -> ExtensionPtr {
+                    return br::render::MakeVirtualShadowMapExtension(virtualShadowMap);
+                };
                 break;
             case br::pipeline::TechniqueId::StochasticDirectLighting:
                 if (in.stochasticLightingActive) {
@@ -2345,6 +2358,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 .virtualShadowCasters = visibilityOutputs.virtualShadowCasters,
                 .persistentState = m_producerPersistentState,
                 .directionalVsm = directionalVsm,
+                .virtualShadowMap = virtualShadowMap,
                 .slabResourceGroup = slabs,
                 .rayTracingSystem = id == br::pipeline::TechniqueId::ClusterLod ? rayTracingSystem : nullptr,
                 .rayTracedPrimaryVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode == 1u,

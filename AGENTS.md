@@ -51,7 +51,9 @@ BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `S
 future ORG-VirtualShadowMaps repository) holds the virtual shadow map library; so far its writer contract (`VsmCore`,
 `VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through. Its shader side is still in
 `shaders/Include/vsm/`; the old header names there (`clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth.hlsli`,
-`virtualShadowCaster.hlsli`) are `#define` shims. `VsmModuleBoundaryAudit` keeps host and writer headers out of it. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
+`virtualShadowCaster.hlsli`) are `#define` shims. The VSM's page management and resources are still in BasicRenderer, as
+the `VirtualShadows` graph extension (`src/VirtualShadows/GraphIntegration/VsmExtension.h`), registered after `CLodShadow`.
+`VsmModuleBoundaryAudit` keeps host and writer headers out of it. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 
 Pass code lives in each owning subfeature's `RenderPasses/` directory, alongside CPU

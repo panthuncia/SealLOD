@@ -280,6 +280,14 @@ when it registers), and `vsm::State` carries the resolution configuration and th
 (`Plugins/Hair`, [hair.md](hair.md#shadow-casting)), which rasterizes strands from compute with their coverage dithered
 and tells in that section what a provider would need to draw into faces.
 
+The VSM's page management is its own graph extension, `VirtualShadows`
+([`VsmExtension`](../BasicRenderer/src/VirtualShadows/GraphIntegration/VsmExtension.h)), registered in the visibility epoch
+right after `CLodShadow`. Both run over one per-build `VirtualShadowMapBuild`, which owns the VSM's resources. The CLod
+shadow variant is the first writer: its culling follows the VSM's prelude, and its last raster pass is where the other
+writers' raster passes and the VSM's tail (fallback pages, dirty bits, compose) begin. The VSM extension provides the
+resources receivers read. Its passes still read CLod's view inputs, moved instances and streaming upgrades, and keep the
+`CLodShadow::` pass and resource names until the VSM moves into `Plugins/VirtualShadows`.
+
 ### Testing
 
 `VirtualShadowBudgetTests` checks selection, face allocation, face counts, cone coverage, and that every direction
@@ -312,7 +320,7 @@ shadowed. It follows the pipeline recipe and reaches shaders as `MiscShadowingMo
 The `enableShadows` setting (the menu's Shadows checkbox) adds or removes `ClusterLodShadowTechnique`, and
 `enableStochasticLighting` (Stochastic Lighting) adds or removes `StochasticDirectLightingTechnique`. In
 `StochasticRayTraced`, `ClusterLodShadowTechnique` stays in the recipe as the "shadows on" switch, but its graph
-extension (`CLodShadow`) is not registered. `Renderer::VirtualShadowMapsActive` says whether the shadow map is built, and
+extensions (`CLodShadow`, `VirtualShadows`) are not registered. `Renderer::VirtualShadowMapsActive` says whether the shadow map is built, and
 the renderer publishes it at graph build as the `virtualShadowMapsActive` setting, which the passes that declare its
 resources read. `LightingFrameSettings::shadowingMode` carries the mode to passes. `DeferredShadingPass` declares the
 shadow map's resources only in `VirtualShadowMaps`.

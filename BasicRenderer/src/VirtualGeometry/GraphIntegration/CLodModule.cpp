@@ -8,6 +8,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodRayTracingVariant.h"
 #include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
 #include "VirtualShadows/GraphIntegration/CLodShadowVariant.h"
+#include "VirtualShadows/GraphIntegration/VsmExtension.h"
 
 namespace br::render {
 
@@ -36,8 +37,16 @@ namespace br::render {
     org::ExternalInsertPoint CLodTransparentTailInsertPoint() { return CLodAlphaVariant::TransparentTailInsertPoint(); }
     org::ExternalInsertPoint CLodTransparentCompositeInsertPoint() { return CLodAlphaVariant::TransparentCompositeInsertPoint(); }
 
-    void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent) { CLodShadowVariant::EnsureDirectionalVsmAtlas(persistent); }
-    vsm::Anchors CLodVirtualShadowAnchors() { return CLodShadowVariant::VsmAnchors(GetVariantTraits(CLodExtensionType::Shadow)); }
+    void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent) { VsmExtension::EnsureDirectionalAtlas(persistent); }
+    vsm::Anchors CLodVirtualShadowAnchors() { return VirtualShadowMapBuild::Anchors(); }
+    std::shared_ptr<VirtualShadowMapBuild> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options)
+    {
+        return std::make_shared<VirtualShadowMapBuild>(std::move(options));
+    }
+    std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<VirtualShadowMapBuild> build)
+    {
+        return std::make_unique<VsmExtension>(std::move(build));
+    }
 
     void PublishCLodVariantResource(clod::CLodBuildContext* context, CLodExtensionType type, const std::shared_ptr<org::Resource>& resource) {
         PublishCLodResource(context, GetVariantTraits(type), resource);

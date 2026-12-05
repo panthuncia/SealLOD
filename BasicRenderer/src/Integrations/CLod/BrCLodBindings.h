@@ -29,7 +29,9 @@ namespace br::render {
 	// CLodStreamingTail.
 	inline bool IsBrCLodExtensionId(std::string_view id) noexcept
 	{
-		return id == "CLodOpaque" || id == "CLodAlpha" || id == "CLodShadow" || id == "CLodRayTracing" || id == "CLodStreamingTail";
+		return id == "CLodOpaque" || id == "CLodAlpha" || id == "CLodShadow" || id == "CLodRayTracing" || id == "CLodStreamingTail"
+			// The VSM extension still reads CLod's inputs (stage A2a of the CLod library plan).
+			|| id == "VirtualShadows";
 	}
 
 } // namespace br::render

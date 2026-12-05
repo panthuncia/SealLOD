@@ -444,6 +444,7 @@ set(SOURCES
     "src/VirtualGeometry/GraphIntegration/CLodBuildContext.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.cpp"
     "src/VirtualShadows/GraphIntegration/CLodShadowVariant.cpp"
+    "src/VirtualShadows/GraphIntegration/VsmExtension.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodVisibilityVariant.cpp"
     # src/Render/Pipeline
     "src/Pipeline/Recipes/PipelineRecipe.cpp"
