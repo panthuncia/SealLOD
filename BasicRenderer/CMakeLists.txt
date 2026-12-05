@@ -445,6 +445,8 @@ set(SOURCES
     "src/VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.cpp"
     "src/VirtualShadows/GraphIntegration/CLodShadowVariant.cpp"
     "src/VirtualShadows/GraphIntegration/VsmExtension.cpp"
+    "src/VirtualShadows/CLodWriter/CLodVirtualShadowInvalidateMovedInstancesPass.cpp"
+    "src/VirtualShadows/CLodWriter/CLodVirtualShadowReportCompletionPass.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodVisibilityVariant.cpp"
     # src/Render/Pipeline
     "src/Pipeline/Recipes/PipelineRecipe.cpp"
@@ -537,6 +539,8 @@ set(SOURCES
     "src/Integrations/CLod/BrCLodSceneInputs.cpp"
     "src/Integrations/CLod/BrCLodInstanceChanges.cpp"
     "src/Integrations/CLod/BrCLodBindings.cpp"
+    "src/Integrations/VirtualShadows/BrVsmBindings.cpp"
+    "src/Integrations/VirtualShadows/BrVsmFrameSource.cpp"
     "src/Integrations/CLod/BrCLodHost.cpp"
     "src/Integrations/CLod/BrCLodFrameSource.cpp"
     "src/Integrations/CLod/BrCLodRuntime.cpp"

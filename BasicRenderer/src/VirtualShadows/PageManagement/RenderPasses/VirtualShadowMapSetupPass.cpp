@@ -126,7 +126,9 @@ VirtualShadowMapSetupPass::VirtualShadowMapSetupPass(
     std::shared_ptr<org::Buffer> statsBuffer,
     std::shared_ptr<org::Buffer> runtimeStateBuffer,
     std::shared_ptr<org::Buffer> fallbackCandidateCountBuffer,
+    std::shared_ptr<org::Buffer> writersIncompleteBuffer,
     std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters,
+    std::shared_ptr<const vsm::IFrameSource> frameSource,
     bool forceResetResources)
     : m_pageTableTexture(std::move(pageTableTexture))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
@@ -139,6 +141,8 @@ VirtualShadowMapSetupPass::VirtualShadowMapSetupPass(
     , m_statsBuffer(std::move(statsBuffer))
     , m_runtimeStateBuffer(std::move(runtimeStateBuffer))
     , m_fallbackCandidateCountBuffer(std::move(fallbackCandidateCountBuffer))
+    , m_writersIncompleteBuffer(std::move(writersIncompleteBuffer))
+    , m_frameSource(std::move(frameSource))
     , m_virtualShadowCasters(std::move(virtualShadowCasters))
     , m_forceResetResources(forceResetResources)
 {
@@ -149,7 +153,8 @@ VirtualShadowMapSetupBindings VirtualShadowMapSetupPass::Declare(org::PassBuilde
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.UnorderedAccess(
         m_compactMainCameraBuffer,
-        m_compactShadowCameraBuffer);
+        m_compactShadowCameraBuffer,
+        m_writersIncompleteBuffer);
 
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
@@ -167,12 +172,12 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 {
     const bool disableVirtualShadowPageCaching =
         br::render::CLodTryGetBoolSetting(CLodDisableVirtualShadowPageCachingSettingName).value();
-    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    const auto frame = m_frameSource ? m_frameSource->ReadFrame(executionContext.hostData) : nullptr;
     const bool renderResolutionChanged =
         frame != nullptr &&
         m_previousRenderResolutionValid &&
-        (m_previousRenderResolution.x != frame->scalars.renderSize.width ||
-            m_previousRenderResolution.y != frame->scalars.renderSize.height);
+        (m_previousRenderResolution.x != frame->renderWidth ||
+            m_previousRenderResolution.y != frame->renderHeight);
     if (renderResolutionChanged) {
         // Virtual shadow page marking samples the primary linear-depth texture
         // before the current frame repopulates it, so a resolution change needs
@@ -225,11 +230,11 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     DirectX::XMFLOAT3 currentDirectionalLightDirection{};
     bool currentDirectionalLightDirectionValid = false;
     uint32_t activeClipmapCount = 0u;
-    const CLodFrameViews views = frame ? frame->views : CLodFrameViews{};
+    const std::span<const vsm::FrameView> views = frame ? std::span<const vsm::FrameView>(frame->views) : std::span<const vsm::FrameView>{};
 
     if (frame) {
         for (const auto& view : views) {
-            if (!view.IsPrimary()) continue;
+            if (!view.primary) continue;
             const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
             compactMainCamera.positionWorldSpace = viewCamera.positionWorldSpace;
             compactMainCamera.viewInverse = viewCamera.viewInverse;
@@ -249,7 +254,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
             break;
         }
 
-        const auto& publishedLights = frame->shadowLights;
+        const auto& publishedLights = frame->lights;
         if (publishedLights && !publishedLights->directional.empty()) {
             const auto& lightViewInfo = publishedLights->directional.front();
             currentDirectionalLightDirection = DirectX::XMFLOAT3(lightViewInfo.direction);
@@ -279,7 +284,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 
             for (uint32_t clipmapIndex = 0; clipmapIndex < clipmapCount; ++clipmapIndex) {
                 const auto viewIt = std::ranges::find(views,
-                    lightViewInfo.viewIds[clipmapIndex], &clod::CLodViewInput::id);
+                    lightViewInfo.viewIds[clipmapIndex], &vsm::FrameView::id);
                 if (viewIt == views.end()) {
                     continue;
                 }
@@ -304,8 +309,8 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                 // table publishes asynchronously; pairing its offsets with this
                 // frame's matrices addressed neighbouring pages for a frame or two
                 // whenever a clip scrolled, flashing the whole clip.
-                const int64_t pageOffsetX = view.vsmPageOffsetX;
-                const int64_t pageOffsetY = view.vsmPageOffsetY;
+                const int64_t pageOffsetX = view.pageOffsetX;
+                const int64_t pageOffsetY = view.pageOffsetY;
                 clipmapInfo.worldOriginX = viewCamera.positionWorldSpace.x;
                 clipmapInfo.worldOriginY = viewCamera.positionWorldSpace.y;
                 clipmapInfo.worldOriginZ = viewCamera.positionWorldSpace.z;
@@ -434,7 +439,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     m_previousDirectionalLightDirection = currentDirectionalLightDirection;
     m_previousDirectionalLightDirectionValid = currentDirectionalLightDirectionValid;
     if (frame) {
-        m_previousRenderResolution = DirectX::XMUINT2(frame->scalars.renderSize.width, frame->scalars.renderSize.height);
+        m_previousRenderResolution = DirectX::XMUINT2(frame->renderWidth, frame->renderHeight);
         m_previousRenderResolutionValid = true;
     }
 
@@ -455,7 +460,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
         static_cast<float>(br::render::CLodTryGetFloatSetting(CLodLocalVirtualShadowMovingLodBiasSettingName).value());
     const bool forceLocalInvalidation =
         br::render::CLodTryGetBoolSetting(CLodLocalVirtualShadowForceInvalidateSettingName).value();
-    const auto& publishedLocalLights = frame ? frame->shadowLights : nullptr;
+    const auto& publishedLocalLights = frame ? frame->lights : nullptr;
     if (publishedLocalLights) {
         // As for the sun's clips: skinned and wind-deformed casters render into a face's dynamic layer every frame only
         // where they animate, within the wind's reach of the camera. Elsewhere they are cached like rigid casters.
@@ -466,7 +471,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
             for (size_t i = 0; i < local.viewIds.size(); ++i) {
                 const uint32_t face = local.firstFace + static_cast<uint32_t>(i);
                 if (face >= CLodVirtualShadowMaxLocalFaceCount) continue;
-                const auto viewIt = std::ranges::find(views, local.viewIds[i], &clod::CLodViewInput::id);
+                const auto viewIt = std::ranges::find(views, local.viewIds[i], &vsm::FrameView::id);
                 if (viewIt == views.end()) continue;
                 const auto& view = *viewIt;
                 const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
@@ -561,6 +566,9 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
         static_cast<uint32_t>(compactShadowCameras.size() * sizeof(CLodVirtualShadowCompactShadowCameraInfo)),
         org::runtime::UploadTarget::FromShared(m_compactShadowCameraBuffer),
         0);
+
+    const uint32_t writersIncomplete = 0u;
+    UploadBufferData(&writersIncomplete, sizeof(writersIncomplete), org::runtime::UploadTarget::FromShared(m_writersIncompleteBuffer), 0);
 }
 
 VirtualShadowMapSetupFrame VirtualShadowMapSetupPass::Prepare(

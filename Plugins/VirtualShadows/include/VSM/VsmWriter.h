@@ -38,6 +38,10 @@ inline constexpr std::string_view kAnchorRasterBegin = "vsm.raster.begin"; // pa
 inline constexpr std::string_view kAnchorRasterEnd = "vsm.raster.end";     // writers are done; fallback pages are finalized
 inline constexpr std::string_view kAnchorFinalize = "vsm.finalize";        // the VSM is complete for receivers this frame
 
+// The anchor the VSM orders its own frame against, which the host binds (ModuleBindings::anchors) to the pass its first pass
+// follows: the frame's view data is current, and whatever streams geometry has begun its frame.
+inline constexpr std::string_view kHostAnchorFrameBegin = "vsm.frame-begin";
+
 // The host passes the anchors stand for.
 struct Anchors {
     std::string prepare;

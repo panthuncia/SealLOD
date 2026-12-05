@@ -1,5 +1,7 @@
 #pragma once
 
+#include <VSM/VsmFrame.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -43,7 +45,11 @@ public:
         std::shared_ptr<org::Buffer> statsBuffer,
         std::shared_ptr<org::Buffer> runtimeStateBuffer,
         std::shared_ptr<org::Buffer> fallbackCandidateCountBuffer,
+        // Cleared here each frame; writers set it when they could not draw everything.
+        std::shared_ptr<org::Buffer> writersIncompleteBuffer,
         std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters,
+        // The host's frame: the primary camera, the shadow lights and their views.
+        std::shared_ptr<const vsm::IFrameSource> frameSource,
         bool forceResetResources);
 
     VirtualShadowMapSetupBindings Declare(org::PassBuilder& builder);
@@ -67,6 +73,8 @@ private:
     std::shared_ptr<org::Buffer> m_statsBuffer;
     std::shared_ptr<org::Buffer> m_runtimeStateBuffer;
     std::shared_ptr<org::Buffer> m_fallbackCandidateCountBuffer;
+    std::shared_ptr<org::Buffer> m_writersIncompleteBuffer;
+    std::shared_ptr<const vsm::IFrameSource> m_frameSource;
     std::shared_ptr<vsm::WriterRegistry> m_virtualShadowCasters;
     bool m_forceResetResources = false;
     bool m_resetResources = false;

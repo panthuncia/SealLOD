@@ -3,6 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
+
+#include <VSM/VsmFrame.h>
+#include <VSM/VsmUpgrades.h>
 
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
 
@@ -26,9 +31,13 @@ struct VirtualShadowMapBuildOptions {
     // The host's persistent atlas for this build (CLodEnsureDirectionalVsmAtlas). Without one that matches the build's settings,
     // the build makes its own.
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
-    // CLod streaming, whose residency upgrades the VSM admits.
-    std::shared_ptr<CLodStreamingSystem> streamingSystem;
-    // The build's CLod context: moved instances to invalidate and the diagnostics directory.
+    // The host's frame: the primary camera, the shadow lights and their views (BasicRenderer: MakeBrVsmFrameSource).
+    std::shared_ptr<const vsm::IFrameSource> frameSource;
+    // The page upgrade requests the VSM admits (CLod streaming's: CLodVirtualShadowUpgrades). Empty: none.
+    vsm::UpgradeQueue upgrades;
+    // The host passes that read the shadow map this frame: the VSM's last pass runs before them.
+    std::vector<std::string> receiverPasses;
+    // The build's CLod context: the diagnostics directory the VSM lists its resources in.
     std::shared_ptr<clod::CLodBuildContext> buildContext;
 };
 
@@ -98,6 +107,8 @@ namespace br::render {
     // extension over it. Register the VSM extension after the shadow variant, in the same epoch.
     std::shared_ptr<VirtualShadowMapBuild> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options);
     std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<VirtualShadowMapBuild> build);
+    // CLod streaming's page upgrade requests, for the VSM (VirtualShadowMapBuildOptions::upgrades). Empty without a system.
+    vsm::UpgradeQueue CLodVirtualShadowUpgrades(const std::shared_ptr<CLodStreamingSystem>& streamingSystem);
     // Lists a resource another module made for a CLod variant in CLod's diagnostics directory, under that variant.
     void PublishCLodVariantResource(clod::CLodBuildContext* context, CLodExtensionType type, const std::shared_ptr<org::Resource>& resource);
     // Recompiles every live work graph culling pass's work graph (shader hot reload). Returns how many.

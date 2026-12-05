@@ -3,8 +3,6 @@
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Scene/RendererComponents.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodInstances.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 
@@ -14,13 +12,13 @@ namespace org { class DynamicBuffer; }
 namespace vsm { class InvalidationQueue; }
 
 struct VirtualShadowMapInvalidatePagesBindings {
-    org::modules::ModulePipeline pipeline, boundsPipeline;
-    org::DeclaredViewToken inputs, inputCount, clipmapInfo, bounds;
+    org::modules::ModulePipeline boundsPipeline;
+    org::DeclaredViewToken clipmapInfo, bounds;
     org::DeclaredViewToken pageTable, dirtyFlags, pageMetadata, pageViewInfo, stats;
 };
 struct VirtualShadowMapInvalidatePagesFrame {
     uint32_t pageTableResolution = 0;
-    uint32_t pendingInputCount = 0, pendingBoundsCount = 0;
+    uint32_t pendingBoundsCount = 0;
     bool invalidateAllActiveClipmaps = false;
 };
 
@@ -28,17 +26,13 @@ class VirtualShadowMapInvalidatePagesPass final : public org::TypedRenderGraphPa
     VirtualShadowMapInvalidatePagesFrame, VirtualShadowMapInvalidatePagesBindings> {
 public:
     VirtualShadowMapInvalidatePagesPass(
-        std::shared_ptr<org::Buffer> invalidationInputsBuffer,
-        std::shared_ptr<org::Buffer> invalidationCountBuffer,
-        std::shared_ptr<org::Buffer> invalidatedInstancesBitsetBuffer,
         std::shared_ptr<org::Buffer> clipmapInfoBuffer,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
         std::shared_ptr<org::Buffer> pageMetadataBuffer,
         std::shared_ptr<org::Buffer> directionalPageViewInfoBuffer,
         std::shared_ptr<org::Buffer> statsBuffer,
-        // The host's moved shadow casters this frame (BasicRenderer: br::render::BrCLodInstanceChanges). Null: none.
-        std::shared_ptr<const clod::ICLodInstanceChanges> instanceChanges,
+        // The writers' invalidations (bounds a writer's casters moved within, or "everything"). Null: none.
         std::shared_ptr<vsm::InvalidationQueue> extensionInvalidations = nullptr);
 
     VirtualShadowMapInvalidatePagesBindings Declare(org::PassBuilder& builder);
@@ -49,9 +43,6 @@ public:
         const VirtualShadowMapInvalidatePagesFrame&, org::PassRecordContext&);
 
 private:
-    std::shared_ptr<org::Buffer> m_invalidationInputsBuffer;
-    std::shared_ptr<org::Buffer> m_invalidationCountBuffer;
-    std::shared_ptr<org::Buffer> m_invalidatedInstancesBitsetBuffer;
     std::shared_ptr<org::Buffer> m_clipmapInfoBuffer;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_dirtyPageFlagsBuffer;
@@ -60,8 +51,6 @@ private:
     std::shared_ptr<org::Buffer> m_statsBuffer;
     std::shared_ptr<org::DynamicBuffer> m_boundsInvalidationBuffer;
     std::shared_ptr<vsm::InvalidationQueue> m_extensionInvalidations;
-    uint32_t m_pendingInputCount = 0u;
     uint32_t m_pendingBoundsCount = 0u;
     bool m_invalidateAllActiveClipmaps = false;
-    std::shared_ptr<const clod::ICLodInstanceChanges> m_instanceChanges;
 };

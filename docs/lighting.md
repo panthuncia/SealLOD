@@ -283,10 +283,15 @@ and tells in that section what a provider would need to draw into faces.
 The VSM's page management is its own graph extension, `VirtualShadows`
 ([`VsmExtension`](../BasicRenderer/src/VirtualShadows/GraphIntegration/VsmExtension.h)), registered in the visibility epoch
 right after `CLodShadow`. Both run over one per-build `VirtualShadowMapBuild`, which owns the VSM's resources. The CLod
-shadow variant is the first writer: its culling follows the VSM's prelude, and its last raster pass is where the other
-writers' raster passes and the VSM's tail (fallback pages, dirty bits, compose) begin. The VSM extension provides the
-resources receivers read. Its passes still read CLod's view inputs, moved instances and streaming upgrades, and keep the
-`CLodShadow::` pass and resource names until the VSM moves into `Plugins/VirtualShadows`.
+shadow variant is the first writer, registered with the build's writers like grass and hair. Its preparation pass
+invalidates the pages under moved casters; its culling follows the VSM's prelude; after its last raster pass it reports
+whether all its shadow work ran into the VSM's writers-incomplete flag, which keeps unfilled pages dirty, and the other
+writers' raster passes and the VSM's tail (fallback pages, dirty bits, compose) follow. The VSM reads the host's frame
+through `vsm::IFrameSource` (`VSM/VsmFrame.h`; BasicRenderer's adapter is `Integrations/VirtualShadows/BrVsmFrameSource`),
+admits page upgrades from a `vsm::UpgradeQueue` (`VSM/VsmUpgrades.h`; CLod streaming's), and orders its first pass after
+the host-bound anchor `vsm.frame-begin` and its last before the host's receiver passes (`BrVsmBindings`). It provides the
+resources receivers read. Its passes still read CLod's view constants by CLod's logical names and keep the `CLodShadow::`
+pass and resource names until the VSM moves into `Plugins/VirtualShadows`.
 
 ### Testing
 

@@ -11,9 +11,11 @@
 
 VirtualShadowMapBuildMarkTilesPass::VirtualShadowMapBuildMarkTilesPass(
     std::shared_ptr<org::Buffer> tileWorkBuffer,
-    std::shared_ptr<org::Buffer> tileCountBuffer)
+    std::shared_ptr<org::Buffer> tileCountBuffer,
+    std::shared_ptr<const vsm::IFrameSource> frameSource)
     : m_tileWorkBuffer(std::move(tileWorkBuffer))
     , m_tileCountBuffer(std::move(tileCountBuffer))
+    , m_frameSource(std::move(frameSource))
 {
 }
 
@@ -37,8 +39,8 @@ void VirtualShadowMapBuildMarkTilesPass::Update(const org::UpdateExecutionContex
 
 VirtualShadowMapBuildMarkTilesFrame VirtualShadowMapBuildMarkTilesPass::Prepare(
     const VirtualShadowMapBuildMarkTilesBindings&, const org::PassPrepareContext& preparation) const {
-    const auto frame = br::render::ReadCLodFrame(preparation.preparationData);
-    return {frame->scalars.renderSize.width, frame->scalars.renderSize.height};
+    const vsm::RenderSize size = m_frameSource->ReadRenderSize(preparation.preparationData);
+    return {size.width, size.height};
 }
 
 void VirtualShadowMapBuildMarkTilesPass::ShutdownPass() {}

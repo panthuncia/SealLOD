@@ -16,7 +16,6 @@
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
-namespace clod { class ICLodInstanceChanges; }
 
 // The directional virtual shadow map's resources for one frame build: the page table and physical atlases, page management's
 // working buffers, and what receivers read. The VSM extension runs page management over them; writers draw into them.
@@ -25,9 +24,6 @@ struct VsmResources {
     std::shared_ptr<org::PixelBuffer> physicalPages;       // the dynamic layer
     std::shared_ptr<org::PixelBuffer> staticPhysicalPages;
     std::shared_ptr<org::Buffer> pageMetadata;
-    std::shared_ptr<org::Buffer> invalidationInputs;
-    std::shared_ptr<org::Buffer> invalidationCount;
-    std::shared_ptr<org::Buffer> invalidatedInstancesBitset;
     std::vector<std::shared_ptr<org::Buffer>> upgradeUploadBuffers;
     // Fallback candidates writers append (pages drawn without their final geometry), and their expansion into page lists.
     std::shared_ptr<org::Buffer> predictiveCandidates;
@@ -61,6 +57,9 @@ struct VsmResources {
     std::shared_ptr<org::Buffer> directionalPageViewInfo;
     std::shared_ptr<org::Buffer> runtimeState;
     std::shared_ptr<org::Buffer> stats;
+    // Nonzero when a writer could not draw everything this frame (a dropped record or an overflowed queue): then pages that
+    // received no depth are not known to be empty, and stay dirty. Cleared at setup; writers set it.
+    std::shared_ptr<org::Buffer> writersIncomplete;
 
     // The sizes, from the build's settings.
     uint32_t backingResolution = 0u;
@@ -69,17 +68,13 @@ struct VsmResources {
     bool providerEnabled = false;
 };
 
-// What the CLod shadow variant, the VSM's first writer, gives the VSM for one build. It is filled while the variant gathers,
-// which it does before the VSM extension (the host registers CLodShadow first).
-struct VsmCLodWriterLink {
+// The lead writer: the one that schedules its own raster passes in its own extension (CLod's shadow variant), from the
+// rasterBegin anchor. It fills this while it gathers, which it does before the VSM extension (the host registers it first).
+struct VsmLeadWriterLink {
     bool gathered = false;
-    // The variant's last raster pass: the other writers' raster passes and the tail follow it. Empty: the variant drew nothing,
-    // and the VSM gathers no raster passes and no tail.
+    // Its last raster pass: the other writers' raster passes and the tail follow it. Empty: it drew nothing, and the VSM
+    // gathers no raster passes and no tail.
     std::string lastRasterPass;
-    // What finalizing the fallback pages reads of CLod: the occlusion replay state and, when the Reyes queues are reset each
-    // frame, their overflow counters.
-    std::shared_ptr<org::Buffer> occlusionReplayState;
-    std::array<std::shared_ptr<org::Buffer>, 3> reyesOverflow{};
 };
 
 // One frame build's virtual shadow map: its resources and its writers, shared by the VSM extension and the CLod shadow
@@ -91,7 +86,7 @@ public:
     const VirtualShadowMapBuildOptions& Options() const noexcept { return m_options; }
     // Made on the first call, from the build's settings and the host's persistent atlas.
     const VsmResources& Resources();
-    VsmCLodWriterLink& CLodLink() noexcept { return m_clodLink; }
+    VsmLeadWriterLink& LeadWriter() noexcept { return m_leadWriter; }
 
     // The passes the VSM's anchors stand for.
     static vsm::Anchors Anchors();
@@ -106,15 +101,16 @@ private:
     VirtualShadowMapBuildOptions m_options;
     std::once_flag m_resourcesMade;
     VsmResources m_resources;
-    VsmCLodWriterLink m_clodLink;
+    VsmLeadWriterLink m_leadWriter;
     bool m_resetRequested = true;
 };
 
 // The virtual shadow map's page management as its own extension ("VirtualShadows", after CLodShadow in the visibility epoch):
 // setup, invalidation, marking, allocation, admission, clearing and active blocks before the writers draw; the writers'
 // preparation and raster passes; fallback pages, dirty bits and composition after. It provides the resources receivers read.
-// Still in BasicRenderer (stage A2a of the CLod library plan): its passes read CLod's view inputs, moved instances and streaming
-// upgrades, and keep the CLodShadow pass and resource names.
+// Still in BasicRenderer (stage A2 of the CLod library plan): its passes read CLod's view inputs and frame, and keep the
+// CLodShadow pass and resource names. Page upgrades come from VirtualShadowMapBuildOptions::upgrades; moved instances are the
+// CLod writer's preparation pass.
 class VsmExtension final : public org::IRenderGraphExtension, public org::IResourceProvider {
 public:
     // Render thread, before a build that makes the VSM: the renderer's directional atlas (page table, physical pages, upgrade
@@ -139,7 +135,6 @@ private:
     // The writers' raster passes after the CLod variant's; returns the last.
     std::string AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName);
     void AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName);
-    std::shared_ptr<const clod::ICLodInstanceChanges> MovedShadowCasters() const;
 
     std::shared_ptr<VirtualShadowMapBuild> m_build;
 };

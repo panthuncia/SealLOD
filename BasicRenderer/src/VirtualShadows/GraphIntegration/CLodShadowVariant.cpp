@@ -8,6 +8,8 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include "VirtualShadows/CLodWriter/CLodVirtualShadowInvalidateMovedInstancesPass.h"
+#include "VirtualShadows/CLodWriter/CLodVirtualShadowReportCompletionPass.h"
 #include "VirtualShadows/Rasterization/RenderPasses/ReyesVirtualShadowRasterizationPass.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"
@@ -30,6 +32,18 @@ std::shared_ptr<VirtualShadowMapBuild> RequireVirtualShadowMap(const CLodExtensi
 
 } // namespace
 
+class CLodShadowVariant::VsmWriter final : public vsm::IWriter {
+public:
+    explicit VsmWriter(CLodShadowVariant& variant) : m_variant(variant) {}
+    std::string_view Id() const noexcept override { return "CLodShadow"; }
+    void GatherPreparation(const vsm::WriterContext&, vsm::PassBuilder& builder) override { m_variant.AppendMovedInstanceInvalidation(builder); }
+    // Its raster passes are gathered by its own extension (CLodRasterPipeline), ahead of the other writers'.
+    void GatherRaster(const vsm::WriterContext&, vsm::PassBuilder&) override {}
+
+private:
+    CLodShadowVariant& m_variant;
+};
+
 CLodShadowVariant::CLodShadowVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options)
     : m_pipeline(CLodExtensionType::Shadow, maxVisibleClusters, options)
     , m_streamingEvents(options.streamingSystem, options.buildContext)
@@ -41,6 +55,41 @@ CLodShadowVariant::CLodShadowVariant(uint32_t maxVisibleClusters, CLodExtensionO
     m_pipeline.SetVirtualShadowTargets(MakeVirtualShadowTargets());
     m_pipeline.TagResourceUsages();
     TagResourceUsages();
+    // The first writer of the build, ahead of those the host's recipe extensions add when they are made.
+    if (const auto& writers = m_vsm->Options().writers) {
+        m_vsmWriter = std::make_unique<VsmWriter>(*this);
+        writers->Register(*m_vsmWriter);
+    }
+}
+
+std::shared_ptr<const clod::ICLodInstanceChanges> CLodShadowVariant::MovedShadowCasters() const
+{
+    // The build's (made once on the host's render thread). Without one in the build's context, the host's default, which builds
+    // its query here and so needs the render thread.
+    if (const auto& context = m_pipeline.Options().buildContext; context && context->InBuild()) {
+        if (const auto& moved = context->GetInputs().movedShadowCasters) {
+            return moved;
+        }
+    }
+    return br::render::CLodDefaultMovedShadowCasters();
+}
+
+void CLodShadowVariant::AppendMovedInstanceInvalidation(vsm::PassBuilder& builder)
+{
+    const VsmResources& vsm = m_vsm->Resources();
+    builder.Add(org::ExternalPassDesc::Compute(
+        MakeVariantPassName(GetVariantTraits(CLodExtensionType::Shadow), "VirtualShadowInvalidateMovedInstancesPass"),
+        std::make_shared<CLodVirtualShadowInvalidateMovedInstancesPass>(
+            m_invalidationInputsBuffer,
+            m_invalidationCountBuffer,
+            m_invalidatedInstancesBitsetBuffer,
+            vsm.clipmapInfo,
+            vsm.pageTable,
+            vsm.dirtyPageFlags,
+            vsm.pageMetadata,
+            vsm.directionalPageViewInfo,
+            vsm.stats,
+            MovedShadowCasters())));
 }
 
 CLodShadowVariant::~CLodShadowVariant() = default;
@@ -59,8 +108,8 @@ void CLodShadowVariant::PrepareForBuild(org::RenderGraph&)
 void CLodShadowVariant::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses)
 {
     // The VSM extension gathers after this one and reads what the tail records.
-    VsmCLodWriterLink& link = m_vsm->CLodLink();
-    link = VsmCLodWriterLink{};
+    VsmLeadWriterLink& link = m_vsm->LeadWriter();
+    link = VsmLeadWriterLink{};
     link.gathered = true;
     m_pipeline.GatherStructuralPasses(rg, *this, outPasses);
 }
@@ -81,8 +130,8 @@ CLodVirtualShadowTargets CLodShadowVariant::MakeVirtualShadowTargets() const
     targets.receiverSubpageMask = vsm.receiverSubpageMask;
     targets.predictiveInvalidationCandidates = vsm.predictiveCandidates;
     targets.predictiveInvalidationCandidateCount = vsm.predictiveCandidateCount;
-    targets.invalidationCount = vsm.invalidationCount;
-    targets.invalidatedInstancesBitset = vsm.invalidatedInstancesBitset;
+    targets.invalidationCount = m_invalidationCountBuffer;
+    targets.invalidatedInstancesBitset = m_invalidatedInstancesBitsetBuffer;
     targets.expandedVisibleClustersSw = m_vsmExpandedVisibleClustersBufferSw;
     targets.expandedVisibleClusterTransformIndicesSw = m_vsmExpandedVisibleClusterTransformIndicesBufferSw;
     targets.expandedRecordCapacity = m_shadowExpandedRecordCapacity;
@@ -159,7 +208,7 @@ std::string CLodShadowVariant::AppendPrelude(const CLodVariantTraits&, std::vect
 
 void CLodShadowVariant::AppendStructuralTail(
     const CLodVariantTraits& traits,
-    std::vector<org::ExternalPassDesc>&,
+    std::vector<org::ExternalPassDesc>& outPasses,
     const std::string& shadowClearDirtyBitsAfterPassName,
     bool reyesQueuesResetEachFrame)
 {
@@ -167,15 +216,21 @@ void CLodShadowVariant::AppendStructuralTail(
         return;
     }
 
-    // The VSM extension's writer raster passes and tail follow the variant's last raster pass; finalizing the fallback pages
-    // reads whether CLod's shadow work completed this frame.
-    VsmCLodWriterLink& link = m_vsm->CLodLink();
-    link.lastRasterPass = shadowClearDirtyBitsAfterPassName;
-    link.occlusionReplayState = m_pipeline.Resources().m_occlusionReplayStateBuffer;
-    link.reyesOverflow = reyesQueuesResetEachFrame
-        ? std::array<std::shared_ptr<org::Buffer>, 3>{m_pipeline.Resources().m_reyesSplitQueueOverflowBufferA,
-              m_pipeline.Resources().m_reyesSplitQueueOverflowBufferB, m_pipeline.Resources().m_reyesDiceQueueOverflowBuffer}
-        : std::array<std::shared_ptr<org::Buffer>, 3>{};
+    // Whether CLod's shadow work all ran this frame, into the VSM's writers-incomplete flag. The VSM extension's writer raster
+    // passes and tail follow it.
+    const std::string reportPassName = MakeVariantPassName(traits, "VirtualShadowReportCompletionPass");
+    auto reportPass = org::ExternalPassDesc::Compute(
+        reportPassName,
+        std::make_shared<CLodVirtualShadowReportCompletionPass>(
+            m_pipeline.Resources().m_occlusionReplayStateBuffer,
+            reyesQueuesResetEachFrame
+                ? std::array<std::shared_ptr<org::Buffer>, 3>{m_pipeline.Resources().m_reyesSplitQueueOverflowBufferA,
+                      m_pipeline.Resources().m_reyesSplitQueueOverflowBufferB, m_pipeline.Resources().m_reyesDiceQueueOverflowBuffer}
+                : std::array<std::shared_ptr<org::Buffer>, 3>{},
+            m_vsm->Resources().writersIncomplete));
+    reportPass.At(org::ExternalInsertPoint::After(shadowClearDirtyBitsAfterPassName));
+    outPasses.push_back(std::move(reportPass));
+    m_vsm->LeadWriter().lastRasterPass = reportPassName;
 }
 
 std::string CLodShadowVariant::AppendReyesRasterPasses(
@@ -191,6 +246,20 @@ void CLodShadowVariant::InitializeResources()
 {
     const auto& traits = GetVariantTraits(m_pipeline.Type());
     const uint32_t vsmExpandedRecordCapacity = m_shadowExpandedRecordCapacity;
+    clod::CLodBuildContext* const diagnostics = m_pipeline.Options().buildContext.get();
+
+    m_invalidationInputsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+        CLodVirtualShadowMaxInvalidationInputs, sizeof(CLodVirtualShadowInvalidationInput), false, false, false);
+    m_invalidationInputsBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Invalidation Inputs Buffer"));
+    PublishCLodResource<CLodVirtualShadowInvalidationInputsTag>(diagnostics, traits, m_invalidationInputsBuffer);
+
+    m_invalidationCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), false, false, false);
+    m_invalidationCountBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Invalidation Count Buffer"));
+    PublishCLodResource<CLodVirtualShadowInvalidationCountTag>(diagnostics, traits, m_invalidationCountBuffer);
+
+    m_invalidatedInstancesBitsetBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+        CLodVirtualShadowMovedInstanceBitWordCount(), sizeof(uint32_t), false, false, false);
+    m_invalidatedInstancesBitsetBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Invalidated Instances Bitset Buffer"));
 
     m_shadowBlockClusterCoverageBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         m_shadowComputeClusterCapacity,
@@ -221,7 +290,8 @@ void CLodShadowVariant::InitializeResources()
 
 void CLodShadowVariant::TagResourceUsages()
 {
-    for (const auto* buffer : {&m_shadowBlockClusterCoverageBuffer, &m_vsmExpandedVisibleClustersBuffer,
+    for (const auto* buffer : {&m_invalidationInputsBuffer, &m_invalidationCountBuffer, &m_invalidatedInstancesBitsetBuffer,
+             &m_shadowBlockClusterCoverageBuffer, &m_vsmExpandedVisibleClustersBuffer,
              &m_vsmExpandedVisibleClustersBufferSw, &m_vsmExpandedVisibleClusterTransformIndicesBufferSw}) {
         if (*buffer) {
             org::memory::SetResourceUsageHint(**buffer, "Cluster LOD virtual shadow maps");

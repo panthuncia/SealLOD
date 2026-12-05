@@ -47,6 +47,10 @@ namespace br::render {
     {
         return std::make_unique<VsmExtension>(std::move(build));
     }
+    vsm::UpgradeQueue CLodVirtualShadowUpgrades(const std::shared_ptr<CLodStreamingSystem>& streamingSystem)
+    {
+        return streamingSystem ? streamingSystem->GetVirtualShadowUpgradeQueue() : vsm::UpgradeQueue{};
+    }
 
     void PublishCLodVariantResource(clod::CLodBuildContext* context, CLodExtensionType type, const std::shared_ptr<org::Resource>& resource) {
         PublishCLodResource(context, GetVariantTraits(type), resource);

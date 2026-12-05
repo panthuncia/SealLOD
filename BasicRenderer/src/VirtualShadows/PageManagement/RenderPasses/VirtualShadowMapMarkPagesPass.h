@@ -1,5 +1,7 @@
 #pragma once
 
+#include <VSM/VsmFrame.h>
+
 #include <memory>
 #include <optional>
 #include <array>
@@ -44,7 +46,8 @@ public:
         std::shared_ptr<org::Buffer> markedBlocksMaskBuffer,
         std::shared_ptr<org::Buffer> markedBlocksListBuffer,
         std::shared_ptr<org::Buffer> markedBlocksCountBuffer,
-        std::shared_ptr<org::Buffer> receiverSubpageMaskBuffer);
+        std::shared_ptr<org::Buffer> receiverSubpageMaskBuffer,
+        std::shared_ptr<const vsm::IFrameSource> frameSource);
 
     VirtualShadowMapMarkPagesBindings Declare(org::PassBuilder& builder);
     void Update(const org::UpdateExecutionContext& executionContext) override;
@@ -55,6 +58,7 @@ public:
 
 private:
 
+    std::shared_ptr<const vsm::IFrameSource> m_frameSource;
     std::shared_ptr<org::Buffer> m_tileWorkBuffer;
     std::shared_ptr<org::Buffer> m_tileCountBuffer;
     std::shared_ptr<org::Buffer> m_indirectArgsBuffer;

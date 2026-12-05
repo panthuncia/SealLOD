@@ -13,9 +13,7 @@ namespace org { class PixelBuffer; }
 struct VirtualShadowMapExpandPredictedPagesBindings {
     org::modules::ModulePipeline stampContentGenerationPipeline, expandPipeline, resetCandidateCountPipeline;
     org::DeclaredViewToken candidates, candidateCount, rawPages, rawCount, clipmapInfo;
-    org::DeclaredViewToken scratch, stats, pageTable, pageMetadata, pageViewInfo, replayState;
-    std::array<org::DeclaredViewToken, 3> reyesOverflows{};
-    bool hasReyesOverflows = false;
+    org::DeclaredViewToken scratch, stats, pageTable, pageMetadata, pageViewInfo, writersIncomplete;
     uint32_t physicalPageCount = 0;
 };
 
@@ -34,10 +32,8 @@ public:
         std::shared_ptr<org::Buffer> pageMetadataBuffer,
         std::shared_ptr<org::Buffer> pageViewInfoBuffer,
         uint32_t physicalPageCount,
-        // Which tell whether this frame's shadow work all ran (CLodVirtualShadowFrameShadowWorkComplete). The Reyes
-        // split A, split B and dice queue overflow counters are null where the variant does not reset them each frame.
-        std::shared_ptr<org::Buffer> replayStateBuffer,
-        std::array<std::shared_ptr<org::Buffer>, 3> reyesOverflowBuffers);
+        // Nonzero when a writer could not draw everything this frame (VsmResources::writersIncomplete).
+        std::shared_ptr<org::Buffer> writersIncompleteBuffer);
 
     VirtualShadowMapExpandPredictedPagesBindings Declare(org::PassBuilder& builder);
     static void Record(const VirtualShadowMapExpandPredictedPagesBindings&, org::PassRecordContext&);
@@ -54,6 +50,5 @@ private:
     std::shared_ptr<org::Buffer> m_pageMetadataBuffer;
     std::shared_ptr<org::Buffer> m_pageViewInfoBuffer;
     uint32_t m_physicalPageCount = 0u;
-    std::shared_ptr<org::Buffer> m_replayStateBuffer;
-    std::array<std::shared_ptr<org::Buffer>, 3> m_reyesOverflowBuffers;
+    std::shared_ptr<org::Buffer> m_writersIncompleteBuffer;
 };

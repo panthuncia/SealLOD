@@ -17,17 +17,24 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     if(NOT TARGET OpenRenderGraph::OpenRenderGraph)
         add_subdirectory("${ORGVSM_OPENRENDERGRAPH_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/OpenRenderGraph")
     endif()
+    set(ORGVSM_MODULE_SERVICES_DIR "${CMAKE_CURRENT_LIST_DIR}/external/ORGModuleServices" CACHE PATH "ORGModuleServices source tree")
+    if(NOT TARGET ORGModuleServices::ORGModuleServices)
+        add_subdirectory("${ORGVSM_MODULE_SERVICES_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/ORGModuleServices")
+    endif()
 endif()
 
 add_library(VsmCore STATIC
     include/VSM/VsmTypes.h
+    include/VSM/VsmUpgrades.h
+    include/VSM/VsmFrame.h
     include/VSM/VsmWriter.h
     src/VsmWriter.cpp
 )
 add_library(ORGVirtualShadows::Core ALIAS VsmCore)
 set_target_properties(VsmCore PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 target_include_directories(VsmCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(VsmCore PUBLIC OpenRenderGraph::OpenRenderGraph)
+# ORGModuleServices for the scene contracts the VSM's frame reads (VSM/VsmFrame.h: org::modules::scene::Camera).
+target_link_libraries(VsmCore PUBLIC OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)
 if(MSVC)
     target_compile_options(VsmCore PRIVATE /Zc:preprocessor /EHsc)
 endif()

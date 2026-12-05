@@ -1,5 +1,7 @@
 #pragma once
 
+#include <VSM/VsmFrame.h>
+
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -23,7 +25,8 @@ class VirtualShadowMapBuildMarkTilesPass final : public org::TypedRenderGraphPas
 public:
     VirtualShadowMapBuildMarkTilesPass(
         std::shared_ptr<org::Buffer> tileWorkBuffer,
-        std::shared_ptr<org::Buffer> tileCountBuffer);
+        std::shared_ptr<org::Buffer> tileCountBuffer,
+        std::shared_ptr<const vsm::IFrameSource> frameSource);
 
     VirtualShadowMapBuildMarkTilesBindings Declare(org::PassBuilder& builder);
     void Initialize();
@@ -37,4 +40,5 @@ public:
 private:
     std::shared_ptr<org::Buffer> m_tileWorkBuffer;
     std::shared_ptr<org::Buffer> m_tileCountBuffer;
+    std::shared_ptr<const vsm::IFrameSource> m_frameSource;
 };

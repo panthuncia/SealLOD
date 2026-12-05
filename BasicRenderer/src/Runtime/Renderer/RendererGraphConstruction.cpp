@@ -123,6 +123,8 @@
 #include "Runtime/GraphIntegration/IOExtension.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/VirtualShadows/BrVsmBindings.h"
+#include "Integrations/VirtualShadows/BrVsmFrameSource.h"
 #include "Transparency/GraphIntegration/OitAvboitExtension.h"
 #include "Transparency/Integration/BrOitBindings.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
@@ -2290,7 +2292,9 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 virtualShadowMap = br::render::MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions{
                     .writers = visibilityOutputs.virtualShadowCasters,
                     .directionalVsm = directionalVsm,
-                    .streamingSystem = streaming,
+                    .frameSource = br::render::MakeBrVsmFrameSource(),
+                    .upgrades = br::render::CLodVirtualShadowUpgrades(streaming),
+                    .receiverPasses = br::render::BrVsmReceiverPasses(),
                     .buildContext = clodContext });
                 makers["VirtualShadows"] = [virtualShadowMap]() -> ExtensionPtr {
                     return br::render::MakeVirtualShadowMapExtension(virtualShadowMap);
@@ -2488,6 +2492,7 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
         org::ModuleBindings bindings = m_pipelineRecipe.ExtensionBindings(id);
         if (kAttachCLodBindings && bindings.Empty() && br::render::IsBrCLodExtensionId(id)) return br::render::MakeBrCLodBindings();
         if (bindings.Empty() && id == "OitAvboit") return br::render::MakeBrOitBindings();
+        if (bindings.Empty() && id == "VirtualShadows") return br::render::MakeBrVsmBindings();
         return bindings;
     };
     const auto add = [&, this](std::string id, org::GraphHost::ExtensionFactory factory) {

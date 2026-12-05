@@ -26,6 +26,7 @@
 #include "PerPassRootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h"
 #include "PerPassRootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h"
 #include "PerPassRootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h"
+#include "PerPassRootConstants/clodVirtualShadowReportCompletionRootConstants.h"
 #include "PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h"
 #include "PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
 #include "PerPassRootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h"
@@ -2005,19 +2006,35 @@ uint CLodVirtualShadowLoadOptionalCounter(uint descriptorIndex)
 // range there, and is complete as it is: cleared. Otherwise it stays dirty and is admitted again.
 bool CLodVirtualShadowFrameShadowWorkComplete(CLodVirtualShadowStats stats)
 {
+    StructuredBuffer<uint> writersIncomplete =
+        ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_WRITERS_INCOMPLETE_DESCRIPTOR_INDEX];
+    return writersIncomplete[0] == 0u &&
+        stats.rasterWorkDroppedCount == 0u &&
+        stats.blockExpandedDroppedRecordCount == 0u;
+}
+
+// The CLod writer's part of the above: no culling queue or buffer dropped a record and no Reyes queue overflowed. Runs once,
+// after CLod's last shadow raster pass; sets the VSM's writers-incomplete flag when CLod's shadow work did not all run.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void CLodVirtualShadowReportWriterCompletionCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
     StructuredBuffer<CLodReplayBufferState> replayState =
-        ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_REPLAY_STATE_DESCRIPTOR_INDEX];
+        ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_REPORT_COMPLETION_REPLAY_STATE_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<uint> writersIncomplete =
+        ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_REPORT_COMPLETION_WRITERS_INCOMPLETE_DESCRIPTOR_INDEX];
     const CLodReplayBufferState replay = replayState[0];
-    return replay.nodeDropped == 0u &&
+    const bool complete = replay.nodeDropped == 0u &&
         replay.meshletDropped == 0u &&
         replay.reyesSplitDropped == 0u &&
         replay.reyesDiceDropped == 0u &&
         replay.shadowWorkDropped == 0u &&
-        stats.rasterWorkDroppedCount == 0u &&
-        stats.blockExpandedDroppedRecordCount == 0u &&
-        CLodVirtualShadowLoadOptionalCounter(CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_REYES_SPLIT_OVERFLOW_A_DESCRIPTOR_INDEX) == 0u &&
-        CLodVirtualShadowLoadOptionalCounter(CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_REYES_SPLIT_OVERFLOW_B_DESCRIPTOR_INDEX) == 0u &&
-        CLodVirtualShadowLoadOptionalCounter(CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_REYES_DICE_OVERFLOW_DESCRIPTOR_INDEX) == 0u;
+        CLodVirtualShadowLoadOptionalCounter(CLOD_VIRTUAL_SHADOW_REPORT_COMPLETION_REYES_SPLIT_OVERFLOW_A_DESCRIPTOR_INDEX) == 0u &&
+        CLodVirtualShadowLoadOptionalCounter(CLOD_VIRTUAL_SHADOW_REPORT_COMPLETION_REYES_SPLIT_OVERFLOW_B_DESCRIPTOR_INDEX) == 0u &&
+        CLodVirtualShadowLoadOptionalCounter(CLOD_VIRTUAL_SHADOW_REPORT_COMPLETION_REYES_DICE_OVERFLOW_DESCRIPTOR_INDEX) == 0u;
+    if (!complete) {
+        writersIncomplete[0] = 1u;
+    }
 }
 
 [shader("compute")]

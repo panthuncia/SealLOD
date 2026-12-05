@@ -6,7 +6,6 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Render/MemoryIntrospectionAPI.h"
@@ -15,7 +14,6 @@
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
-#include "VirtualGeometry/GraphIntegration/CLodStreamingShadowEvents.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesCreateDispatchArgsPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.h"
@@ -54,15 +52,12 @@ std::string ResourceName(std::string_view suffix)
     return MakeVariantResourceName(Traits(), suffix);
 }
 
-org::ExternalInsertPoint MakeShadowTailInsertPoint(const std::string& afterPassName)
+org::ExternalInsertPoint MakeShadowTailInsertPoint(const std::string& afterPassName, const std::vector<std::string>& receiverPasses)
 {
     auto insertPoint = org::ExternalInsertPoint::After(afterPassName);
-    // The dynamic atlas contains current-pose skinned depth. Keep the complete
-    // shadow producer chain ahead of every lighting consumer instead of
-    // allowing deferred shading to sample the previous frame.
-    insertPoint.before.push_back("DeferredShadingPass");
-    insertPoint.before.push_back("Screen-Space Reflections Pass");
-    insertPoint.before.push_back("luminanceHistogramPass");
+    // The dynamic atlas contains current-pose skinned depth. Keep the complete shadow producer chain ahead of every receiver
+    // instead of allowing one to sample the previous frame.
+    insertPoint.before.insert(insertPoint.before.end(), receiverPasses.begin(), receiverPasses.end());
     return insertPoint;
 }
 
@@ -196,18 +191,9 @@ void VirtualShadowMapBuild::MakeResources()
     }
     PublishCLodResource<CLodVirtualShadowPageMetadataTag>(diagnostics, traits, r.pageMetadata);
 
-    r.invalidationInputs = CreateAliasedUnmaterializedStructuredBuffer(
-        CLodVirtualShadowMaxInvalidationInputs, sizeof(CLodVirtualShadowInvalidationInput), false, false, false);
-    r.invalidationInputs->SetName(ResourceName("Virtual Shadow Invalidation Inputs Buffer"));
-    PublishCLodResource<CLodVirtualShadowInvalidationInputsTag>(diagnostics, traits, r.invalidationInputs);
-
-    r.invalidationCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), false, false, false);
-    r.invalidationCount->SetName(ResourceName("Virtual Shadow Invalidation Count Buffer"));
-    PublishCLodResource<CLodVirtualShadowInvalidationCountTag>(diagnostics, traits, r.invalidationCount);
-
-    r.invalidatedInstancesBitset = CreateAliasedUnmaterializedStructuredBuffer(
-        CLodVirtualShadowMovedInstanceBitWordCount(), sizeof(uint32_t), false, false, false);
-    r.invalidatedInstancesBitset->SetName(ResourceName("Virtual Shadow Invalidated Instances Bitset Buffer"));
+    r.writersIncomplete = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
+    r.writersIncomplete->SetName(ResourceName("Virtual Shadow Writers Incomplete Buffer"));
+    PublishCLodResource(diagnostics, traits, r.writersIncomplete);
 
     // The upgrade upload slots are the atlas's too: CLod streaming maps them from its worker, and the same slots carry over
     // from one graph to the next. Streaming takes them through the build's binding at the attach
@@ -401,8 +387,7 @@ void VirtualShadowMapBuild::MakeResources()
         tag(texture);
     }
     for (const auto& buffer : {
-             r.pageMetadata, r.invalidationInputs,
-             r.invalidationCount, r.invalidatedInstancesBitset, r.predictiveCandidates, r.predictiveCandidateCount,
+             r.pageMetadata, r.writersIncomplete, r.predictiveCandidates, r.predictiveCandidateCount,
              r.predictiveRawPages, r.predictiveRawPageCount, r.predictedScratchBitset, r.predictedPages, r.predictedPageCount,
              r.allocationRequests, r.allocationCount, r.allocationIndirectArgs, r.markTileWork, r.markTileCount,
              r.markTileIndirectArgs, r.markedBlocksMask, r.markedBlocksList, r.markedBlocksCount, r.receiverSubpageMask,
@@ -511,18 +496,6 @@ const org::ModuleManifest* VsmExtension::GetManifest() const
     return &manifest;
 }
 
-std::shared_ptr<const clod::ICLodInstanceChanges> VsmExtension::MovedShadowCasters() const
-{
-    // The build's (made once on the host's render thread). Without one in the build's context, the host's default, which builds
-    // its query here and so needs the render thread.
-    if (const auto& context = m_build->Options().buildContext; context && context->InBuild()) {
-        if (const auto& moved = context->GetInputs().movedShadowCasters) {
-            return moved;
-        }
-    }
-    return br::render::CLodDefaultMovedShadowCasters();
-}
-
 void VsmExtension::PrepareForBuild(org::RenderGraph& rg)
 {
     rg.RegisterProvider(this);
@@ -530,7 +503,7 @@ void VsmExtension::PrepareForBuild(org::RenderGraph& rg)
 
 void VsmExtension::GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>& outPasses)
 {
-    const auto& link = m_build->CLodLink();
+    const auto& link = m_build->LeadWriter();
     if (!link.gathered) {
         throw std::logic_error("VsmExtension gathered before the CLod shadow variant: register VirtualShadows after CLodShadow");
     }
@@ -562,9 +535,12 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
             r.stats,
             r.runtimeState,
             r.predictiveCandidateCount,
+            r.writersIncomplete,
             writers,
+            m_build->Options().frameSource,
             m_build->TakeResetRequest()));
-    shadowSetupPassDesc.At(org::ExternalInsertPoint::After(std::string(clod::CLodAnchorPassName(clod::kAnchorStreamingBegin))));
+    // The host binds the frame-begin anchor (BasicRenderer: after CLod streaming begins its frame).
+    shadowSetupPassDesc.At(org::ExternalInsertPoint::After(std::string(vsm::kHostAnchorFrameBegin)));
     outPasses.push_back(std::move(shadowSetupPassDesc));
 
     const std::string shadowFreeWrappedPagesPassName = PassName("VirtualShadowFreeWrappedPagesPass");
@@ -584,16 +560,12 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowInvalidatePagesPassDesc = org::ExternalPassDesc::Compute(
         shadowInvalidatePagesPassName,
         std::make_shared<VirtualShadowMapInvalidatePagesPass>(
-            r.invalidationInputs,
-            r.invalidationCount,
-            r.invalidatedInstancesBitset,
             r.clipmapInfo,
             r.pageTable,
             r.dirtyPageFlags,
             r.pageMetadata,
             r.directionalPageViewInfo,
             r.stats,
-            MovedShadowCasters(),
             writers ? writers->GetInvalidationQueue() : nullptr));
     shadowInvalidatePagesPassDesc.At(org::ExternalInsertPoint::After(invalidateAfterPassName));
     outPasses.push_back(std::move(shadowInvalidatePagesPassDesc));
@@ -602,7 +574,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const std::string shadowBuildMarkTilesPassName = PassName("VirtualShadowBuildMarkTilesPass");
     auto shadowBuildMarkTilesPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildMarkTilesPassName,
-        std::make_shared<VirtualShadowMapBuildMarkTilesPass>(r.markTileWork, r.markTileCount));
+        std::make_shared<VirtualShadowMapBuildMarkTilesPass>(r.markTileWork, r.markTileCount, m_build->Options().frameSource));
     shadowBuildMarkTilesPassDesc.At(org::ExternalInsertPoint::After(shadowInvalidatePagesPassName));
     outPasses.push_back(std::move(shadowBuildMarkTilesPassDesc));
 
@@ -628,7 +600,8 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
             r.markedBlocksMask,
             r.markedBlocksList,
             r.markedBlocksCount,
-            r.receiverSubpageMask));
+            r.receiverSubpageMask,
+            m_build->Options().frameSource));
     shadowMarkPagesPassDesc.At(org::ExternalInsertPoint::After(shadowBuildMarkTileDispatchArgsPassName));
     shadowMarkPagesPassDesc.preferredQueueKind = org::QueueKind::Graphics;
     outPasses.push_back(std::move(shadowMarkPagesPassDesc));
@@ -725,7 +698,6 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     outPasses.push_back(std::move(shadowGatherStatsPassDesc));
 
     const std::string shadowAdmitPagesPassName = PassName("VirtualShadowAdmitPagesPass");
-    const CLodStreamingShadowEvents streamingEvents(m_build->Options().streamingSystem, m_build->Options().buildContext);
     auto shadowAdmitPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowAdmitPagesPassName,
         std::make_shared<VirtualShadowMapAdmitPagesPass>(
@@ -736,7 +708,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
             r.clipmapInfo,
             r.compactShadowCameras,
             r.stats,
-            streamingEvents.ResidencyUpgrades()));
+            m_build->Options().upgrades));
     shadowAdmitPagesPassDesc.At(org::ExternalInsertPoint::After(shadowGatherStatsPassName));
     outPasses.push_back(std::move(shadowAdmitPagesPassDesc));
 
@@ -791,8 +763,6 @@ std::string VsmExtension::AppendWriterRasterPasses(std::vector<org::ExternalPass
 void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
 {
     const auto& r = m_build->Resources();
-    const auto& link = m_build->CLodLink();
-
     const std::string shadowExpandPredictedPagesPassName = PassName("VirtualShadowFinalizeFallbackPagesPass");
     auto shadowExpandPredictedPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowExpandPredictedPagesPassName,
@@ -808,8 +778,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
             r.pageMetadata,
             r.directionalPageViewInfo,
             r.maxPhysicalPageCount,
-            link.occlusionReplayState,
-            link.reyesOverflow));
+            r.writersIncomplete));
     shadowExpandPredictedPagesPassDesc.At(org::ExternalInsertPoint::After(afterPassName));
     outPasses.push_back(std::move(shadowExpandPredictedPagesPassDesc));
 
@@ -852,7 +821,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
             r.pageTable,
             r.pageMetadata,
             r.stats));
-    shadowComposePagesPassDesc.At(MakeShadowTailInsertPoint(shadowClearDirtyBitsPassName));
+    shadowComposePagesPassDesc.At(MakeShadowTailInsertPoint(shadowClearDirtyBitsPassName, m_build->Options().receiverPasses));
     outPasses.push_back(std::move(shadowComposePagesPassDesc));
 }
 

@@ -10,6 +10,8 @@
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
 #include "VirtualGeometry/GraphIntegration/CLodStreamingShadowEvents.h"
 #include "VirtualShadows/GraphIntegration/VsmExtension.h"
+
+namespace clod { class ICLodInstanceChanges; }
 namespace org { class RenderGraph; }
 
 namespace org { class Buffer; }
@@ -53,6 +55,12 @@ private:
         // The variant's Reyes queue reset runs each frame, so its overflow counters are this frame's.
         bool reyesQueuesResetEachFrame) override;
 
+    // The variant as a writer of the VSM (registered with the build's writers when made): its preparation pass invalidates the
+    // pages under moved casters. Its raster passes are its own extension's, from the rasterBegin anchor (VsmLeadWriterLink).
+    class VsmWriter;
+    void AppendMovedInstanceInvalidation(vsm::PassBuilder& builder);
+    std::shared_ptr<const clod::ICLodInstanceChanges> MovedShadowCasters() const;
+
     // The variant's sizes, from the build's settings. Once, when the instance is made.
     void ConfigureSettings();
     void InitializeResources();
@@ -67,10 +75,16 @@ private:
     CLodRasterPipeline m_pipeline;
     CLodStreamingShadowEvents m_streamingEvents;
     std::shared_ptr<VirtualShadowMapBuild> m_vsm;
+    std::unique_ptr<VsmWriter> m_vsmWriter;
 
     // The variant's own buffers, sized from CLod's capacity: which shadow blocks each visible cluster covers, and the cluster
     // records expanded per block.
     std::shared_ptr<org::Buffer> m_shadowBlockClusterCoverageBuffer;
+    // The casters that moved this frame (uploaded by the moved-instance pass), and their bitset, which shadow culling reads to
+    // draw them again.
+    std::shared_ptr<org::Buffer> m_invalidationInputsBuffer;
+    std::shared_ptr<org::Buffer> m_invalidationCountBuffer;
+    std::shared_ptr<org::Buffer> m_invalidatedInstancesBitsetBuffer;
     std::shared_ptr<org::Buffer> m_vsmExpandedVisibleClustersBuffer;
     std::shared_ptr<org::Buffer> m_vsmExpandedVisibleClustersBufferSw;
     std::shared_ptr<org::Buffer> m_vsmExpandedVisibleClusterTransformIndicesBufferSw;
