@@ -1057,7 +1057,7 @@ CLodVirtualShadowLookupResult CLodVirtualShadowLookupDirectionalOcclusion(
         const uint physicalPageIndex = pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
         StructuredBuffer<uint4> pageMetadata =
             ResourceDescriptorHeap[ResourceDescriptorIndex(
-                CLodVsm::PageMetadata)];
+                Vsm::PageMetadata)];
         const uint4 physicalMeta = pageMetadata[physicalPageIndex];
         const uint expectedVirtualAddress =
             wrappedPageCoords.y * clipmapInfo.pageTableResolution +
@@ -1179,12 +1179,12 @@ float calculateDirectionalVSMShadowDetailed(float2 pixelCoords, float3 fragPosWo
     (void)cascadeSplits;
 
     ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::ClipmapInfo)];
-    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactMainCamera)];
-    StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> compactShadowCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
-    StructuredBuffer<float4> directionalPageViewInfo = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::DirectionalPageViewInfo)];
-    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::PageTable)];
-    Texture2D<uint> physicalPages = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::PhysicalPages)];
+    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::ClipmapInfo)];
+    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactMainCamera)];
+    StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> compactShadowCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
+    StructuredBuffer<float4> directionalPageViewInfo = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::DirectionalPageViewInfo)];
+    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PageTable)];
+    Texture2D<uint> physicalPages = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PhysicalPages)];
 
     const uint activeClipmapCount = min(numDirectionalClipmaps, kCLodVirtualShadowClipmapCount);
     const float3 lightToFrag = -light.dirWorldSpace.xyz;
@@ -1719,11 +1719,11 @@ float CLodVirtualShadowLookupLocalOcclusion(
         return 0.0f;
     }
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::ClipmapInfo)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::ClipmapInfo)];
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
-    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::PageTable)];
-    Texture2D<uint> physicalPages = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::PhysicalPages)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
+    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PageTable)];
+    Texture2D<uint> physicalPages = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PhysicalPages)];
 
     const CLodVirtualShadowClipmapInfo firstInfo = clipmapInfos[firstSlice];
     if (!CLodVirtualShadowClipmapIsValid(firstInfo) || !CLodVirtualShadowClipmapIsLocal(firstInfo))
@@ -1858,7 +1858,7 @@ float CLodVirtualShadowLookupLocalOcclusion(
                 debugInfo.flags |= kCLodVirtualShadowDebugFlagSampledRerenderedThisFrame;
             }
             StructuredBuffer<uint4> pageMetadata =
-                ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::PageMetadata)];
+                ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PageMetadata)];
             if ((pageMetadata[physicalPageIndex].y & kCLodVirtualShadowClearEpochPendingMask) != 0u)
             {
                 debugInfo.flags |= kCLodVirtualShadowDebugFlagSyntheticEmptyCompletion;

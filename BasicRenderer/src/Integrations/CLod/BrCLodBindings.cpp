@@ -41,14 +41,14 @@ namespace br::render {
 	X(CLod::StreamingTouchedGroupsCounter, Builtin::CLod::StreamingTouchedGroupsCounter) \
 	X(CLod::StreamingNonResidentBits, Builtin::CLod::StreamingNonResidentBits) \
 	X(CLod::StreamingRuntimeState, Builtin::CLod::StreamingRuntimeState) \
-	X(CLodVsm::ClipmapInfo, Builtin::Shadows::CLodClipmapInfo) \
-	X(CLodVsm::PhysicalPages, Builtin::Shadows::CLodPhysicalPages) \
-	X(CLodVsm::PageTable, Builtin::Shadows::CLodPageTable) \
-	X(CLodVsm::PageMetadata, Builtin::Shadows::CLodPageMetadata) \
-	X(CLodVsm::Stats, Builtin::Shadows::CLodStats) \
-	X(CLodVsm::DirectionalPageViewInfo, Builtin::Shadows::CLodDirectionalPageViewInfo) \
-	X(CLodVsm::CompactMainCamera, Builtin::Shadows::CLodCompactMainCamera) \
-	X(CLodVsm::CompactShadowCameras, Builtin::Shadows::CLodCompactShadowCameras) \
+	X(Vsm::ClipmapInfo, Builtin::Shadows::CLodClipmapInfo) \
+	X(Vsm::PhysicalPages, Builtin::Shadows::CLodPhysicalPages) \
+	X(Vsm::PageTable, Builtin::Shadows::CLodPageTable) \
+	X(Vsm::PageMetadata, Builtin::Shadows::CLodPageMetadata) \
+	X(Vsm::Stats, Builtin::Shadows::CLodStats) \
+	X(Vsm::DirectionalPageViewInfo, Builtin::Shadows::CLodDirectionalPageViewInfo) \
+	X(Vsm::CompactMainCamera, Builtin::Shadows::CLodCompactMainCamera) \
+	X(Vsm::CompactShadowCameras, Builtin::Shadows::CLodCompactShadowCameras) \
 	X(CLodRt::BlasCache, Builtin::RayTracing::BlasCache) \
 	X(CLodRt::BlasData, Builtin::RayTracing::BlasData) \
 	X(CLodRt::ClasInfo, Builtin::RayTracing::ClasInfo) \

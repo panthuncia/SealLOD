@@ -5,6 +5,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include <VSM/VsmNames.h>
+
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
@@ -44,12 +46,12 @@ const CLodVariantTraits& Traits()
 
 std::string PassName(std::string_view suffix)
 {
-    return MakeVariantPassName(Traits(), suffix);
+    return std::string(vsm::kPassPrefix) + std::string(suffix);
 }
 
 std::string ResourceName(std::string_view suffix)
 {
-    return MakeVariantResourceName(Traits(), suffix);
+    return "VSM " + std::string(suffix);
 }
 
 org::ExternalInsertPoint MakeShadowTailInsertPoint(const std::string& afterPassName, const std::vector<std::string>& receiverPasses)
@@ -80,10 +82,10 @@ vsm::Anchors VirtualShadowMapBuild::Anchors()
     // Writers prepare after the wrapped pages are freed, draw once the pages are allocated, cleared and their active blocks
     // built (the prelude's last pass), and are done before the fallback pages are finalized; the compose ends the VSM's frame.
     return vsm::Anchors{
-        .prepare = PassName("VirtualShadowFreeWrappedPagesPass"),
-        .rasterBegin = PassName("VirtualShadowDirtyHierarchyPass"),
-        .rasterEnd = PassName("VirtualShadowFinalizeFallbackPagesPass"),
-        .finalize = PassName("VirtualShadowComposePagesPass"),
+        .prepare = std::string(vsm::AnchorPassName(vsm::kAnchorPrepare)),
+        .rasterBegin = std::string(vsm::AnchorPassName(vsm::kAnchorRasterBegin)),
+        .rasterEnd = std::string(vsm::AnchorPassName(vsm::kAnchorRasterEnd)),
+        .finalize = std::string(vsm::AnchorPassName(vsm::kAnchorFinalize)),
     };
 }
 
@@ -136,8 +138,7 @@ void VirtualShadowMapBuild::MakeResources()
     const uint64_t shadowAtlasHeight = static_cast<uint64_t>(shadowAtlasPagesHigh) * CLodVirtualShadowPhysicalPageSize;
     const uint64_t combinedAtlasBytes = shadowAtlasWidth * shadowAtlasHeight * sizeof(uint32_t) * 2u;
     spdlog::info(
-        "{}Shadow sizing: backingResolution={} physicalAtlas={}x{} pages={} texture={}x{} atlasLayers=2 combinedAtlasMiB={:.2f}",
-        traits.resourcePrefix,
+        "VSM sizing: backingResolution={} physicalAtlas={}x{} pages={} texture={}x{} atlasLayers=2 combinedAtlasMiB={:.2f}",
         r.backingResolution,
         shadowAtlasPagesWide,
         shadowAtlasPagesHigh,
@@ -152,7 +153,7 @@ void VirtualShadowMapBuild::MakeResources()
     const bool atlasMatches = atlas && atlas->backingResolution == r.backingResolution &&
         atlas->physicalPageCount == maxShadowPhysicalPageCount;
     if (!atlasMatches) {
-        spdlog::warn("{}Shadow: no persistent atlas for this build's settings; the graph makes its own", traits.resourcePrefix);
+        spdlog::warn("VSM: no persistent atlas for this build's settings; the graph makes its own");
     }
     if (atlasMatches) {
         r.pageTable = std::dynamic_pointer_cast<org::PixelBuffer>(atlas->pageTable);
@@ -161,21 +162,21 @@ void VirtualShadowMapBuild::MakeResources()
     }
     if (!r.pageTable) {
         r.pageTable = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowPageTableDescription());
-        r.pageTable->SetName(ResourceName("Virtual Shadow Page Table"));
+        r.pageTable->SetName(ResourceName("Page Table"));
     }
     PublishCLodResource<CLodVirtualShadowPageTableTag>(diagnostics, traits, r.pageTable);
 
     if (!r.physicalPages) {
         r.physicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
             CreateVirtualShadowPhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
-        r.physicalPages->SetName(ResourceName("Virtual Shadow Physical Pages"));
+        r.physicalPages->SetName(ResourceName("Physical Pages"));
     }
     PublishCLodResource<CLodVirtualShadowPhysicalPagesTag>(diagnostics, traits, r.physicalPages);
 
     if (!r.staticPhysicalPages) {
         r.staticPhysicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
             CreateVirtualShadowPhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
-        r.staticPhysicalPages->SetName(ResourceName("Virtual Shadow Static Physical Pages"));
+        r.staticPhysicalPages->SetName(ResourceName("Static Physical Pages"));
     }
     PublishCLodResource(diagnostics, traits, r.staticPhysicalPages);
 
@@ -187,12 +188,12 @@ void VirtualShadowMapBuild::MakeResources()
     if (!r.pageMetadata) {
         r.pageMetadata = CreateAliasedUnmaterializedStructuredBuffer(
             maxShadowPhysicalPageCount, sizeof(CLodVirtualShadowPhysicalPageMeta), true, false, false, false);
-        r.pageMetadata->SetName(ResourceName("Virtual Shadow Page Metadata Buffer"));
+        r.pageMetadata->SetName(ResourceName("Page Metadata Buffer"));
     }
     PublishCLodResource<CLodVirtualShadowPageMetadataTag>(diagnostics, traits, r.pageMetadata);
 
     r.writersIncomplete = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
-    r.writersIncomplete->SetName(ResourceName("Virtual Shadow Writers Incomplete Buffer"));
+    r.writersIncomplete->SetName(ResourceName("Writers Incomplete Buffer"));
     PublishCLodResource(diagnostics, traits, r.writersIncomplete);
 
     // The upgrade upload slots are the atlas's too: CLod streaming maps them from its worker, and the same slots carry over
@@ -213,7 +214,7 @@ void VirtualShadowMapBuild::MakeResources()
                 false,
                 false,
                 rhi::HeapType::Upload);
-            buffer->SetName(ResourceName("Virtual Shadow Upgrade Upload Slot " + std::to_string(slotIndex)));
+            buffer->SetName(ResourceName("Upgrade Upload Slot " + std::to_string(slotIndex)));
             r.upgradeUploadBuffers.push_back(std::move(buffer));
         }
     }
@@ -223,68 +224,68 @@ void VirtualShadowMapBuild::MakeResources()
 
     r.predictiveCandidates = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictiveCandidateCapacity, sizeof(CLodVirtualShadowPredictiveInvalidationCandidate), true, false, false);
-    r.predictiveCandidates->SetName(ResourceName("Virtual Shadow Predictive Invalidation Candidates Buffer"));
+    r.predictiveCandidates->SetName(ResourceName("Predictive Invalidation Candidates Buffer"));
     PublishCLodResource(diagnostics, traits, r.predictiveCandidates);
 
     r.predictiveCandidateCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
-    r.predictiveCandidateCount->SetName(ResourceName("Virtual Shadow Predictive Invalidation Candidate Count Buffer"));
+    r.predictiveCandidateCount->SetName(ResourceName("Predictive Invalidation Candidate Count Buffer"));
     PublishCLodResource(diagnostics, traits, r.predictiveCandidateCount);
 
     r.predictiveRawPages = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictiveRawPageCapacity, sizeof(CLodVirtualShadowPredictedRawPage), true, false, false);
-    r.predictiveRawPages->SetName(ResourceName("Virtual Shadow Predictive Raw Pages Buffer"));
+    r.predictiveRawPages->SetName(ResourceName("Predictive Raw Pages Buffer"));
     PublishCLodResource(diagnostics, traits, r.predictiveRawPages);
 
     r.predictiveRawPageCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
-    r.predictiveRawPageCount->SetName(ResourceName("Virtual Shadow Predictive Raw Page Count Buffer"));
+    r.predictiveRawPageCount->SetName(ResourceName("Predictive Raw Page Count Buffer"));
     PublishCLodResource(diagnostics, traits, r.predictiveRawPageCount);
 
     r.predictedScratchBitset = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowFallbackDependencyHashCapacity, sizeof(uint64_t), true, false, false, true);
-    r.predictedScratchBitset->SetName(ResourceName("Virtual Shadow Predicted Invalidation Scratch Bitset Buffer"));
+    r.predictedScratchBitset->SetName(ResourceName("Predicted Invalidation Scratch Bitset Buffer"));
     PublishCLodResource(diagnostics, traits, r.predictedScratchBitset);
 
     r.predictedPages = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictedPageListCapacity(), sizeof(CLodVirtualShadowPredictedPage), true, false, false, false);
-    r.predictedPages->SetName(ResourceName("Virtual Shadow Predicted Invalidation Pages Buffer"));
+    r.predictedPages->SetName(ResourceName("Predicted Invalidation Pages Buffer"));
     PublishCLodResource(diagnostics, traits, r.predictedPages);
 
     r.predictedPageCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, false);
-    r.predictedPageCount->SetName(ResourceName("Virtual Shadow Predicted Invalidation Page Count Buffer"));
+    r.predictedPageCount->SetName(ResourceName("Predicted Invalidation Page Count Buffer"));
     PublishCLodResource(diagnostics, traits, r.predictedPageCount);
 
     r.allocationRequests = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxAllocationRequests, sizeof(CLodVirtualShadowPageAllocationRequest), true, false, false, true);
-    r.allocationRequests->SetName(ResourceName("Virtual Shadow Allocation Requests Buffer"));
+    r.allocationRequests->SetName(ResourceName("Allocation Requests Buffer"));
     PublishCLodResource<CLodVirtualShadowAllocationRequestsTag>(diagnostics, traits, r.allocationRequests);
 
     r.allocationCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
-    r.allocationCount->SetName(ResourceName("Virtual Shadow Allocation Count Buffer"));
+    r.allocationCount->SetName(ResourceName("Allocation Count Buffer"));
     PublishCLodResource<CLodVirtualShadowAllocationCountTag>(diagnostics, traits, r.allocationCount);
 
     r.allocationIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReyesDispatchIndirectCommand), true, false, false);
-    r.allocationIndirectArgs->SetName(ResourceName("Virtual Shadow Allocation Indirect Args Buffer"));
+    r.allocationIndirectArgs->SetName(ResourceName("Allocation Indirect Args Buffer"));
 
     r.markTileWork = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxMarkTileCount, sizeof(CLodVirtualShadowMarkTileWorkItem), true, false, false, true);
-    r.markTileWork->SetName(ResourceName("Virtual Shadow Mark Tile Work Buffer"));
+    r.markTileWork->SetName(ResourceName("Mark Tile Work Buffer"));
 
     r.markTileCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
-    r.markTileCount->SetName(ResourceName("Virtual Shadow Mark Tile Count Buffer"));
+    r.markTileCount->SetName(ResourceName("Mark Tile Count Buffer"));
 
     r.markTileIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReyesDispatchIndirectCommand), true, false, false);
-    r.markTileIndirectArgs->SetName(ResourceName("Virtual Shadow Mark Tile Indirect Args Buffer"));
+    r.markTileIndirectArgs->SetName(ResourceName("Mark Tile Indirect Args Buffer"));
 
     r.markedBlocksMask = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
-    r.markedBlocksMask->SetName(ResourceName("Virtual Shadow Marked Blocks Mask Buffer"));
+    r.markedBlocksMask->SetName(ResourceName("Marked Blocks Mask Buffer"));
 
     r.markedBlocksList = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
-    r.markedBlocksList->SetName(ResourceName("Virtual Shadow Marked Blocks List Buffer"));
+    r.markedBlocksList->SetName(ResourceName("Marked Blocks List Buffer"));
 
     r.markedBlocksCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
-    r.markedBlocksCount->SetName(ResourceName("Virtual Shadow Marked Blocks Count Buffer"));
+    r.markedBlocksCount->SetName(ResourceName("Marked Blocks Count Buffer"));
 
     const uint32_t receiverSubpageMode = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(
         CLodDirectionalVirtualShadowReceiverSubpageModeSettingName).value());
@@ -297,38 +298,38 @@ void VirtualShadowMapBuild::MakeResources()
             false,
             false,
             false);
-        r.receiverSubpageMask->SetName(ResourceName("Virtual Shadow Receiver Subpage Mask Buffer"));
+        r.receiverSubpageMask->SetName(ResourceName("Receiver Subpage Mask Buffer"));
     }
 
     r.activeBlockMetadata = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
-    r.activeBlockMetadata->SetName(ResourceName("Virtual Shadow Active Block Metadata Buffer"));
+    r.activeBlockMetadata->SetName(ResourceName("Active Block Metadata Buffer"));
 
     r.dynamicActiveBlockMetadata = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
-    r.dynamicActiveBlockMetadata->SetName(ResourceName("Virtual Shadow Dynamic Active Block Metadata Buffer"));
+    r.dynamicActiveBlockMetadata->SetName(ResourceName("Dynamic Active Block Metadata Buffer"));
 
     r.freePhysicalPages = CreateAliasedUnmaterializedStructuredBuffer(
         maxShadowPhysicalPageCount, sizeof(uint32_t), true, false, false, false);
-    r.freePhysicalPages->SetName(ResourceName("Virtual Shadow Free Physical Pages Buffer"));
+    r.freePhysicalPages->SetName(ResourceName("Free Physical Pages Buffer"));
     PublishCLodResource<CLodVirtualShadowFreePhysicalPagesTag>(diagnostics, traits, r.freePhysicalPages);
 
     r.reusablePhysicalPages = CreateAliasedUnmaterializedStructuredBuffer(
         maxShadowPhysicalPageCount, sizeof(uint32_t), true, false, false, false);
-    r.reusablePhysicalPages->SetName(ResourceName("Virtual Shadow Reusable Physical Pages Buffer"));
+    r.reusablePhysicalPages->SetName(ResourceName("Reusable Physical Pages Buffer"));
     PublishCLodResource<CLodVirtualShadowReusablePhysicalPagesTag>(diagnostics, traits, r.reusablePhysicalPages);
 
     r.pageListHeader = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowPageListHeader), true, false, false, false);
-    r.pageListHeader->SetName(ResourceName("Virtual Shadow Page List Header Buffer"));
+    r.pageListHeader->SetName(ResourceName("Page List Header Buffer"));
     PublishCLodResource<CLodVirtualShadowPageListHeaderTag>(diagnostics, traits, r.pageListHeader);
 
     r.dirtyPageFlags = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowDirtyWordCount(maxShadowPhysicalPageCount), sizeof(uint32_t), true, false, false, false);
-    r.dirtyPageFlags->SetName(ResourceName("Virtual Shadow Dirty Page Flags Buffer"));
+    r.dirtyPageFlags->SetName(ResourceName("Dirty Page Flags Buffer"));
     PublishCLodResource<CLodVirtualShadowDirtyPageFlagsTag>(diagnostics, traits, r.dirtyPageFlags);
 
     r.dirtyPageHierarchy = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowDirtyHierarchyDescription());
-    r.dirtyPageHierarchy->SetName(ResourceName("Virtual Shadow Dirty Hierarchy"));
+    r.dirtyPageHierarchy->SetName(ResourceName("Dirty Hierarchy"));
     PublishCLodResource<CLodVirtualShadowDirtyHierarchyTag>(diagnostics, traits, r.dirtyPageHierarchy);
 
     // Slice rows, then view rows (CLodVirtualShadowClipInfoRowCount).
@@ -336,20 +337,20 @@ void VirtualShadowMapBuild::MakeResources()
     if (!r.clipmapInfo) {
         r.clipmapInfo = CreateAliasedUnmaterializedStructuredBuffer(
             CLodVirtualShadowClipInfoRowCount, sizeof(CLodVirtualShadowClipmapInfo), true, false, false, false);
-        r.clipmapInfo->SetName(ResourceName("Virtual Shadow Clipmap Info Buffer"));
+        r.clipmapInfo->SetName(ResourceName("Clipmap Info Buffer"));
     }
     PublishCLodResource<CLodVirtualShadowClipmapInfoTag>(diagnostics, traits, r.clipmapInfo);
 
     r.markClipmapData = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxSupportedClipmapCount, sizeof(CLodVirtualShadowMarkClipmapData), true, false, false, false);
-    r.markClipmapData->SetName(ResourceName("Virtual Shadow Mark Clipmap Data Buffer"));
+    r.markClipmapData->SetName(ResourceName("Mark Clipmap Data Buffer"));
     PublishCLodResource(diagnostics, traits, r.markClipmapData);
 
     r.compactMainCamera = atlas ? atlasBuffer(atlas->mainCamera) : nullptr;
     if (!r.compactMainCamera) {
         r.compactMainCamera = CreateAliasedUnmaterializedStructuredBuffer(
             1, sizeof(CLodVirtualShadowMainCameraInfo), true, false, false, false);
-        r.compactMainCamera->SetName(ResourceName("Virtual Shadow Compact Main Camera Buffer"));
+        r.compactMainCamera->SetName(ResourceName("Compact Main Camera Buffer"));
     }
 
     // One per slice; both slices of a local face hold that face's camera.
@@ -357,25 +358,25 @@ void VirtualShadowMapBuild::MakeResources()
     if (!r.compactShadowCameras) {
         r.compactShadowCameras = CreateAliasedUnmaterializedStructuredBuffer(
             CLodVirtualShadowMaxSliceCount, sizeof(CLodVirtualShadowCompactShadowCameraInfo), true, false, false, false);
-        r.compactShadowCameras->SetName(ResourceName("Virtual Shadow Compact Shadow Camera Buffer"));
+        r.compactShadowCameras->SetName(ResourceName("Compact Shadow Camera Buffer"));
     }
 
     r.directionalPageViewInfo = atlas ? atlasBuffer(atlas->pageViewInfo) : nullptr;
     if (!r.directionalPageViewInfo) {
         r.directionalPageViewInfo = CreateAliasedUnmaterializedStructuredBuffer(
             CLodVirtualShadowMaxDirectionalPageViewInfoEntryCount(), sizeof(float) * 4u, true, false, false, false);
-        r.directionalPageViewInfo->SetName(ResourceName("Virtual Shadow Directional Page View Info Buffer"));
+        r.directionalPageViewInfo->SetName(ResourceName("Directional Page View Info Buffer"));
     }
     PublishCLodResource<CLodVirtualShadowDirectionalPageViewInfoTag>(diagnostics, traits, r.directionalPageViewInfo);
 
     r.runtimeState = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowRuntimeState), true, false, false);
-    r.runtimeState->SetName(ResourceName("Virtual Shadow Runtime State Buffer"));
+    r.runtimeState->SetName(ResourceName("Runtime State Buffer"));
     PublishCLodResource<CLodVirtualShadowRuntimeStateTag>(diagnostics, traits, r.runtimeState);
 
     r.stats = atlas ? atlasBuffer(atlas->stats) : nullptr;
     if (!r.stats) {
         r.stats = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowStats), true, false, false, true);
-        r.stats->SetName(ResourceName("Virtual Shadow Stats Buffer"));
+        r.stats->SetName(ResourceName("Stats Buffer"));
     }
     PublishCLodResource<CLodVirtualShadowStatsTag>(diagnostics, traits, r.stats);
 
@@ -415,31 +416,31 @@ void VsmExtension::EnsureDirectionalAtlas(ProducerPersistentState& persistent)
 
     if (!atlas.pageTable) {
         auto pageTable = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowPageTableDescription());
-        pageTable->SetName(ResourceName("Virtual Shadow Page Table"));
+        pageTable->SetName(ResourceName("Page Table"));
         org::memory::SetResourceUsageHint(*pageTable, "Cluster LOD virtual shadow maps");
         atlas.pageTable = std::move(pageTable);
     }
     if (!atlas.physicalPages || !atlas.staticPhysicalPages || atlas.backingResolution != backingResolution ||
         atlas.physicalPageCount != physicalPageCount) {
         if (atlas.physicalPages) {
-            spdlog::info("CLodShadow: new physical page atlas ({} -> {} backing resolution, {} -> {} pages)", atlas.backingResolution,
+            spdlog::info("VSM: new physical page atlas ({} -> {} backing resolution, {} -> {} pages)", atlas.backingResolution,
                 backingResolution, atlas.physicalPageCount, physicalPageCount);
         }
         // New objects, never a resize: a graph still running holds the old ones until it retires.
         auto physicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
             CreateVirtualShadowPhysicalPagesDescription(backingResolution, physicalPageCount));
-        physicalPages->SetName(ResourceName("Virtual Shadow Physical Pages"));
+        physicalPages->SetName(ResourceName("Physical Pages"));
         org::memory::SetResourceUsageHint(*physicalPages, "Cluster LOD virtual shadow maps");
         auto staticPhysicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
             CreateVirtualShadowPhysicalPagesDescription(backingResolution, physicalPageCount));
-        staticPhysicalPages->SetName(ResourceName("Virtual Shadow Static Physical Pages"));
+        staticPhysicalPages->SetName(ResourceName("Static Physical Pages"));
         org::memory::SetResourceUsageHint(*staticPhysicalPages, "Cluster LOD virtual shadow maps");
         atlas.physicalPages = std::move(physicalPages);
         atlas.staticPhysicalPages = std::move(staticPhysicalPages);
         // The page metadata describes the physical pages: made again with them.
         auto pageMetadata = CreateAliasedUnmaterializedStructuredBuffer(
             physicalPageCount, sizeof(CLodVirtualShadowPhysicalPageMeta), true, false, false, false);
-        pageMetadata->SetName(ResourceName("Virtual Shadow Page Metadata Buffer"));
+        pageMetadata->SetName(ResourceName("Page Metadata Buffer"));
         org::memory::SetResourceUsageHint(*pageMetadata, "Cluster LOD virtual shadow maps");
         atlas.pageMetadata = std::move(pageMetadata);
         atlas.backingResolution = backingResolution;
@@ -456,14 +457,14 @@ void VsmExtension::EnsureDirectionalAtlas(ProducerPersistentState& persistent)
         slot = std::move(buffer);
     };
     // Slice rows, then view rows (CLodVirtualShadowClipInfoRowCount).
-    makeBuffer(atlas.clipmapInfo, CLodVirtualShadowClipInfoRowCount, sizeof(CLodVirtualShadowClipmapInfo), "Virtual Shadow Clipmap Info Buffer");
-    makeBuffer(atlas.mainCamera, 1, sizeof(CLodVirtualShadowMainCameraInfo), "Virtual Shadow Compact Main Camera Buffer");
+    makeBuffer(atlas.clipmapInfo, CLodVirtualShadowClipInfoRowCount, sizeof(CLodVirtualShadowClipmapInfo), "Clipmap Info Buffer");
+    makeBuffer(atlas.mainCamera, 1, sizeof(CLodVirtualShadowMainCameraInfo), "Compact Main Camera Buffer");
     // One per slice; both slices of a local face hold that face's camera.
     makeBuffer(atlas.shadowCameras, CLodVirtualShadowMaxSliceCount, sizeof(CLodVirtualShadowCompactShadowCameraInfo),
-        "Virtual Shadow Compact Shadow Camera Buffer");
+        "Compact Shadow Camera Buffer");
     makeBuffer(atlas.pageViewInfo, CLodVirtualShadowMaxDirectionalPageViewInfoEntryCount(), sizeof(float) * 4u,
-        "Virtual Shadow Directional Page View Info Buffer");
-    makeBuffer(atlas.stats, 1, sizeof(CLodVirtualShadowStats), "Virtual Shadow Stats Buffer");
+        "Directional Page View Info Buffer");
+    makeBuffer(atlas.stats, 1, sizeof(CLodVirtualShadowStats), "Stats Buffer");
     if (atlas.upgradeUploadSlots.size() != UpgradeUploadSlotCount()) {
         atlas.upgradeUploadSlots.clear();
         for (uint32_t slotIndex = 0u; slotIndex < UpgradeUploadSlotCount(); ++slotIndex) {
@@ -474,7 +475,7 @@ void VsmExtension::EnsureDirectionalAtlas(ProducerPersistentState& persistent)
                 false,
                 false,
                 rhi::HeapType::Upload);
-            buffer->SetName(ResourceName("Virtual Shadow Upgrade Upload Slot " + std::to_string(slotIndex)));
+            buffer->SetName(ResourceName("Upgrade Upload Slot " + std::to_string(slotIndex)));
             org::memory::SetResourceUsageHint(*buffer, "Cluster LOD virtual shadow maps");
             atlas.upgradeUploadSlots.push_back(std::move(buffer));
         }
@@ -520,7 +521,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const auto& r = m_build->Resources();
     const auto& writers = m_build->Options().writers;
 
-    const std::string shadowSetupPassName = PassName("VirtualShadowSetupPass");
+    const std::string shadowSetupPassName = PassName("SetupPass");
     auto shadowSetupPassDesc = org::ExternalPassDesc::Compute(
         shadowSetupPassName,
         std::make_shared<VirtualShadowMapSetupPass>(
@@ -543,14 +544,14 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowSetupPassDesc.At(org::ExternalInsertPoint::After(std::string(vsm::kHostAnchorFrameBegin)));
     outPasses.push_back(std::move(shadowSetupPassDesc));
 
-    const std::string shadowFreeWrappedPagesPassName = PassName("VirtualShadowFreeWrappedPagesPass");
+    const std::string shadowFreeWrappedPagesPassName = PassName("FreeWrappedPagesPass");
     auto shadowFreeWrappedPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowFreeWrappedPagesPassName,
         std::make_shared<VirtualShadowMapFreeWrappedPagesPass>(r.pageTable, r.pageMetadata, r.clipmapInfo, r.stats));
     shadowFreeWrappedPagesPassDesc.At(org::ExternalInsertPoint::After(shadowSetupPassName));
     outPasses.push_back(std::move(shadowFreeWrappedPagesPassDesc));
 
-    const std::string shadowInvalidatePagesPassName = PassName("VirtualShadowInvalidatePagesPass");
+    const std::string shadowInvalidatePagesPassName = PassName("InvalidatePagesPass");
     std::string invalidateAfterPassName = shadowFreeWrappedPagesPassName;
     if (writers && !writers->Empty()) {
         vsm::PassBuilder preparationBuilder(outPasses, shadowFreeWrappedPagesPassName, shadowInvalidatePagesPassName);
@@ -570,15 +571,15 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowInvalidatePagesPassDesc.At(org::ExternalInsertPoint::After(invalidateAfterPassName));
     outPasses.push_back(std::move(shadowInvalidatePagesPassDesc));
 
-    const std::string shadowMarkPagesPassName = PassName("VirtualShadowMarkPagesPass");
-    const std::string shadowBuildMarkTilesPassName = PassName("VirtualShadowBuildMarkTilesPass");
+    const std::string shadowMarkPagesPassName = PassName("MarkPagesPass");
+    const std::string shadowBuildMarkTilesPassName = PassName("BuildMarkTilesPass");
     auto shadowBuildMarkTilesPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildMarkTilesPassName,
         std::make_shared<VirtualShadowMapBuildMarkTilesPass>(r.markTileWork, r.markTileCount, m_build->Options().frameSource));
     shadowBuildMarkTilesPassDesc.At(org::ExternalInsertPoint::After(shadowInvalidatePagesPassName));
     outPasses.push_back(std::move(shadowBuildMarkTilesPassDesc));
 
-    const std::string shadowBuildMarkTileDispatchArgsPassName = PassName("VirtualShadowBuildMarkTileDispatchArgsPass");
+    const std::string shadowBuildMarkTileDispatchArgsPassName = PassName("BuildMarkTileDispatchArgsPass");
     auto shadowBuildMarkTileDispatchArgsPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildMarkTileDispatchArgsPassName,
         std::make_shared<ReyesCreateDispatchArgsPass>(
@@ -606,7 +607,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowMarkPagesPassDesc.preferredQueueKind = org::QueueKind::Graphics;
     outPasses.push_back(std::move(shadowMarkPagesPassDesc));
 
-    const std::string shadowResolveMarkedBlocksPassName = PassName("VirtualShadowResolveMarkedBlocksPass");
+    const std::string shadowResolveMarkedBlocksPassName = PassName("ResolveMarkedBlocksPass");
     auto shadowResolveMarkedBlocksPassDesc = org::ExternalPassDesc::Compute(
         shadowResolveMarkedBlocksPassName,
         std::make_shared<VirtualShadowMapResolveMarkedBlocksPass>(
@@ -624,7 +625,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowResolveMarkedBlocksPassDesc.preferredQueueKind = org::QueueKind::Graphics;
     outPasses.push_back(std::move(shadowResolveMarkedBlocksPassDesc));
 
-    const std::string shadowBuildPageListsPassName = PassName("VirtualShadowBuildPageListsPass");
+    const std::string shadowBuildPageListsPassName = PassName("BuildPageListsPass");
     auto shadowBuildPageListsPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildPageListsPassName,
         std::make_shared<VirtualShadowMapBuildPageListsPass>(
@@ -637,7 +638,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowBuildPageListsPassDesc.At(org::ExternalInsertPoint::After(shadowResolveMarkedBlocksPassName));
     outPasses.push_back(std::move(shadowBuildPageListsPassDesc));
 
-    const std::string shadowBuildDispatchArgsPassName = PassName("VirtualShadowBuildAllocationDispatchArgsPass");
+    const std::string shadowBuildDispatchArgsPassName = PassName("BuildAllocationDispatchArgsPass");
     auto shadowBuildDispatchArgsPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildDispatchArgsPassName,
         std::make_shared<ReyesCreateDispatchArgsPass>(
@@ -649,7 +650,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowBuildDispatchArgsPassDesc.At(org::ExternalInsertPoint::After(shadowBuildPageListsPassName));
     outPasses.push_back(std::move(shadowBuildDispatchArgsPassDesc));
 
-    const std::string shadowPreAllocateStatsPassName = PassName("VirtualShadowPreAllocateStatsPass");
+    const std::string shadowPreAllocateStatsPassName = PassName("PreAllocateStatsPass");
     auto shadowPreAllocateStatsPassDesc = org::ExternalPassDesc::Compute(
         shadowPreAllocateStatsPassName,
         std::make_shared<VirtualShadowMapGatherStatsPass>(
@@ -664,7 +665,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowPreAllocateStatsPassDesc.At(org::ExternalInsertPoint::After(shadowBuildDispatchArgsPassName));
     outPasses.push_back(std::move(shadowPreAllocateStatsPassDesc));
 
-    const std::string shadowAllocationPassName = PassName("VirtualShadowAllocatePagesPass");
+    const std::string shadowAllocationPassName = PassName("AllocatePagesPass");
     auto shadowAllocationPassDesc = org::ExternalPassDesc::Compute(
         shadowAllocationPassName,
         std::make_shared<VirtualShadowMapAllocatePagesPass>(
@@ -682,7 +683,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowAllocationPassDesc.At(org::ExternalInsertPoint::After(shadowPreAllocateStatsPassName));
     outPasses.push_back(std::move(shadowAllocationPassDesc));
 
-    const std::string shadowGatherStatsPassName = PassName("VirtualShadowGatherStatsPass");
+    const std::string shadowGatherStatsPassName = PassName("GatherStatsPass");
     auto shadowGatherStatsPassDesc = org::ExternalPassDesc::Compute(
         shadowGatherStatsPassName,
         std::make_shared<VirtualShadowMapGatherStatsPass>(
@@ -697,7 +698,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowGatherStatsPassDesc.At(org::ExternalInsertPoint::After(shadowAllocationPassName));
     outPasses.push_back(std::move(shadowGatherStatsPassDesc));
 
-    const std::string shadowAdmitPagesPassName = PassName("VirtualShadowAdmitPagesPass");
+    const std::string shadowAdmitPagesPassName = PassName("AdmitPagesPass");
     auto shadowAdmitPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowAdmitPagesPassName,
         std::make_shared<VirtualShadowMapAdmitPagesPass>(
@@ -712,7 +713,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowAdmitPagesPassDesc.At(org::ExternalInsertPoint::After(shadowGatherStatsPassName));
     outPasses.push_back(std::move(shadowAdmitPagesPassDesc));
 
-    const std::string shadowClearPagesPassName = PassName("VirtualShadowClearPagesPass");
+    const std::string shadowClearPagesPassName = PassName("ClearPagesPass");
     auto shadowClearPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowClearPagesPassName,
         std::make_shared<VirtualShadowMapClearPagesPass>(
@@ -727,21 +728,21 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     shadowClearPagesPassDesc.At(org::ExternalInsertPoint::After(shadowAdmitPagesPassName));
     outPasses.push_back(std::move(shadowClearPagesPassDesc));
 
-    const std::string shadowBuildActiveBlocksPassName = PassName("VirtualShadowBuildActiveBlocksPass");
+    const std::string shadowBuildActiveBlocksPassName = PassName("BuildActiveBlocksPass");
     auto shadowBuildActiveBlocksPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildActiveBlocksPassName,
         std::make_shared<VirtualShadowMapBuildActiveBlocksPass>(r.pageTable, r.clipmapInfo, r.activeBlockMetadata));
     shadowBuildActiveBlocksPassDesc.At(org::ExternalInsertPoint::After(shadowClearPagesPassName));
     outPasses.push_back(std::move(shadowBuildActiveBlocksPassDesc));
 
-    const std::string shadowBuildDynamicActiveBlocksPassName = PassName("VirtualShadowBuildDynamicActiveBlocksPass");
+    const std::string shadowBuildDynamicActiveBlocksPassName = PassName("BuildDynamicActiveBlocksPass");
     auto shadowBuildDynamicActiveBlocksPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildDynamicActiveBlocksPassName,
         std::make_shared<VirtualShadowMapBuildActiveBlocksPass>(r.pageTable, r.clipmapInfo, r.dynamicActiveBlockMetadata, true));
     shadowBuildDynamicActiveBlocksPassDesc.At(org::ExternalInsertPoint::After(shadowBuildActiveBlocksPassName));
     outPasses.push_back(std::move(shadowBuildDynamicActiveBlocksPassDesc));
 
-    const std::string shadowDirtyHierarchyPassName = PassName("VirtualShadowDirtyHierarchyPass");
+    const std::string shadowDirtyHierarchyPassName = PassName("DirtyHierarchyPass");
     auto shadowDirtyHierarchyPassDesc = org::ExternalPassDesc::Compute(
         shadowDirtyHierarchyPassName,
         std::make_shared<VirtualShadowMapDirtyHierarchyPass>(r.pageTable, r.dirtyPageHierarchy, r.clipmapInfo));
@@ -755,7 +756,7 @@ std::string VsmExtension::AppendWriterRasterPasses(std::vector<org::ExternalPass
     if (!writers || writers->Empty()) {
         return afterPassName;
     }
-    vsm::PassBuilder builder(outPasses, afterPassName, PassName("VirtualShadowFinalizeFallbackPagesPass"));
+    vsm::PassBuilder builder(outPasses, afterPassName, PassName("FinalizeFallbackPagesPass"));
     writers->GatherRaster(m_build->MakeWriterContext(), builder);
     return builder.LastPassName();
 }
@@ -763,7 +764,7 @@ std::string VsmExtension::AppendWriterRasterPasses(std::vector<org::ExternalPass
 void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
 {
     const auto& r = m_build->Resources();
-    const std::string shadowExpandPredictedPagesPassName = PassName("VirtualShadowFinalizeFallbackPagesPass");
+    const std::string shadowExpandPredictedPagesPassName = PassName("FinalizeFallbackPagesPass");
     auto shadowExpandPredictedPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowExpandPredictedPagesPassName,
         std::make_shared<VirtualShadowMapExpandPredictedPagesPass>(
@@ -782,7 +783,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     shadowExpandPredictedPagesPassDesc.At(org::ExternalInsertPoint::After(afterPassName));
     outPasses.push_back(std::move(shadowExpandPredictedPagesPassDesc));
 
-    const std::string shadowDeduplicatePredictedPagesPassName = PassName("VirtualShadowDeduplicateFallbackPagesPass");
+    const std::string shadowDeduplicatePredictedPagesPassName = PassName("DeduplicateFallbackPagesPass");
     auto shadowDeduplicatePredictedPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowDeduplicatePredictedPagesPassName,
         std::make_shared<VirtualShadowMapDeduplicatePredictedPagesPass>(
@@ -799,7 +800,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     shadowDeduplicatePredictedPagesPassDesc.At(org::ExternalInsertPoint::After(shadowExpandPredictedPagesPassName));
     outPasses.push_back(std::move(shadowDeduplicatePredictedPagesPassDesc));
 
-    const std::string shadowClearDirtyBitsPassName = PassName("VirtualShadowClearDirtyBitsPass");
+    const std::string shadowClearDirtyBitsPassName = PassName("ClearDirtyBitsPass");
     auto shadowClearDirtyBitsPassDesc = org::ExternalPassDesc::Compute(
         shadowClearDirtyBitsPassName,
         std::make_shared<VirtualShadowMapClearDirtyBitsPass>(
@@ -812,7 +813,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     shadowClearDirtyBitsPassDesc.At(org::ExternalInsertPoint::After(shadowDeduplicatePredictedPagesPassName));
     outPasses.push_back(std::move(shadowClearDirtyBitsPassDesc));
 
-    const std::string shadowComposePagesPassName = PassName("VirtualShadowComposePagesPass");
+    const std::string shadowComposePagesPassName = PassName("ComposePagesPass");
     auto shadowComposePagesPassDesc = org::ExternalPassDesc::Compute(
         shadowComposePagesPassName,
         std::make_shared<VirtualShadowMapComposePagesPass>(
@@ -832,14 +833,14 @@ std::shared_ptr<org::Resource> VsmExtension::ProvideResource(org::ResourceIdenti
     if (!r.providerEnabled) {
         return nullptr;
     }
-    if (key == CLodVsm::PageTable) return r.pageTable;
-    if (key == CLodVsm::PhysicalPages) return r.physicalPages;
-    if (key == CLodVsm::ClipmapInfo) return r.clipmapInfo;
-    if (key == CLodVsm::CompactMainCamera) return r.compactMainCamera;
-    if (key == CLodVsm::CompactShadowCameras) return r.compactShadowCameras;
-    if (key == CLodVsm::DirectionalPageViewInfo) return r.directionalPageViewInfo;
-    if (key == CLodVsm::PageMetadata) return r.pageMetadata;
-    if (key == CLodVsm::Stats) return r.stats;
+    if (key == Vsm::PageTable) return r.pageTable;
+    if (key == Vsm::PhysicalPages) return r.physicalPages;
+    if (key == Vsm::ClipmapInfo) return r.clipmapInfo;
+    if (key == Vsm::CompactMainCamera) return r.compactMainCamera;
+    if (key == Vsm::CompactShadowCameras) return r.compactShadowCameras;
+    if (key == Vsm::DirectionalPageViewInfo) return r.directionalPageViewInfo;
+    if (key == Vsm::PageMetadata) return r.pageMetadata;
+    if (key == Vsm::Stats) return r.stats;
     // SARP's names for the same resources.
     const std::string name = key.ToString();
     if (name == "sarp.vsm.directional.page-table") return r.pageTable;
@@ -858,14 +859,14 @@ std::vector<org::ResourceIdentifier> VsmExtension::GetSupportedKeys()
         return {};
     }
     return {
-        CLodVsm::PageTable,
-        CLodVsm::PhysicalPages,
-        CLodVsm::ClipmapInfo,
-        CLodVsm::CompactMainCamera,
-        CLodVsm::CompactShadowCameras,
-        CLodVsm::DirectionalPageViewInfo,
-        CLodVsm::PageMetadata,
-        CLodVsm::Stats,
+        Vsm::PageTable,
+        Vsm::PhysicalPages,
+        Vsm::ClipmapInfo,
+        Vsm::CompactMainCamera,
+        Vsm::CompactShadowCameras,
+        Vsm::DirectionalPageViewInfo,
+        Vsm::PageMetadata,
+        Vsm::Stats,
         org::ResourceIdentifier{ "sarp.vsm.directional.page-table" },
         org::ResourceIdentifier{ "sarp.vsm.directional.physical-pages" },
         org::ResourceIdentifier{ "sarp.vsm.directional.clipmap-info" },

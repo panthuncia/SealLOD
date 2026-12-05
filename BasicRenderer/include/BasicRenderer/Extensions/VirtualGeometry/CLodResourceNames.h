@@ -2,17 +2,19 @@
 
 #include <string_view>
 
+#include <VSM/VsmNames.h>
+
 // The graph resource names the CLod runtime uses, in one place. CLod's C++ names resources only through these constants.
 //
-// - CLod, CLodVsm and CLodRt are the resources CLod owns (it makes and registers them): the geometry tables and streaming
-//   state, the directional virtual shadow map's, and the ray tracing scene's.
+// - CLod and CLodRt are the resources CLod owns (it makes and registers them): the geometry tables and streaming state, and
+//   the ray tracing scene's.
 // - CLodIn are the host resources CLod imports, in one nested namespace per contract (Scene, View, Deformation, Outputs).
 //   Their values are the host's names. Material data is not here: CLod's passes declare it through the host's implementations
 //   of CLod's material shader interfaces (CLodShaderInterfaces.h), never by name. Neither is what shading transparent
 //   samples reads: CLod's transparent passes declare it through the host's implementation of the transparency module's
 //   oit.shading.v1 (BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h).
 //
-// CLod, CLodVsm and CLodRt hold logical names ("CLod::Groups"), the same names CLod's shaders use for their slots; the host's
+// CLod and CLodRt hold logical names ("CLod::Groups"), the same names CLod's shaders use for their slots; the host's
 // bindings (MakeBrCLodBindings) map them to its own, and ORG lets a declared slot answer to either name of a binding
 // (RenderGraph::ShaderSlotAliases), so host shaders that include CLod headers and CLod passes that run host shader text both
 // bind. CLodIn values are still the host's names: the host data they name is read only inside the host's implementations of
@@ -45,17 +47,8 @@ namespace CLod {
 	inline constexpr std::string_view StreamingRuntimeState = "CLod::StreamingRuntimeState";
 } // namespace CLod
 
-// The directional virtual shadow map's resources (the host names them Builtin::Shadows::CLod*).
-namespace CLodVsm {
-	inline constexpr std::string_view ClipmapInfo = "CLodVsm::ClipmapInfo";
-	inline constexpr std::string_view PhysicalPages = "CLodVsm::PhysicalPages";
-	inline constexpr std::string_view PageTable = "CLodVsm::PageTable";
-	inline constexpr std::string_view PageMetadata = "CLodVsm::PageMetadata";
-	inline constexpr std::string_view Stats = "CLodVsm::Stats";
-	inline constexpr std::string_view DirectionalPageViewInfo = "CLodVsm::DirectionalPageViewInfo";
-	inline constexpr std::string_view CompactMainCamera = "CLodVsm::CompactMainCamera";
-	inline constexpr std::string_view CompactShadowCameras = "CLodVsm::CompactShadowCameras";
-} // namespace CLodVsm
+// The virtual shadow map's resources go by its own logical names (Vsm::*, VSM/VsmNames.h): the VSM owns them, CLod's shadow
+// writer and the receivers read them.
 
 // The ray tracing scene's resources.
 namespace CLodRt {

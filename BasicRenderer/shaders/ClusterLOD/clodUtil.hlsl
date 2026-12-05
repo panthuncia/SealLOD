@@ -2258,7 +2258,7 @@ void CLodVirtualShadowExpandPredictedPagesCSMain(
     RWStructuredBuffer<uint4> pageMetadata =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_METADATA_DESCRIPTOR_INDEX];
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     (void)scratchBitset;
 
     const uint candidateCount = min(
@@ -2651,9 +2651,9 @@ void CLodVirtualShadowMarkLocalFaceBlocks(
         return;
     }
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::ClipmapInfo)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::ClipmapInfo)];
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     // A screen pixel's world width per unit of view depth.
     const float pixelWorldSizePerDepth = 2.0f * abs(mainCamera.projectionInverse[1][1]) / max(screenHeight, 1.0f);
 
@@ -2741,7 +2741,7 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
     }
 
     StructuredBuffer<CLodVirtualShadowMarkTileWorkItem> tileWorkBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_TILE_WORK_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactMainCamera)];
+    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactMainCamera)];
     StructuredBuffer<CLodVirtualShadowMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_CLIPMAP_DATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> markedBlockMasks = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_MASK_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> markedBlockList = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_LIST_DESCRIPTOR_INDEX];
@@ -3132,7 +3132,7 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
     }
 
     StructuredBuffer<CLodVirtualShadowMarkTileWorkItem> tileWorkBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_TILE_WORK_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactMainCamera)];
+    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactMainCamera)];
     StructuredBuffer<CLodVirtualShadowMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_CLIPMAP_DATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> allocationRequests = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_REQUESTS_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> allocationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_REQUEST_COUNT_DESCRIPTOR_INDEX];
@@ -3337,7 +3337,7 @@ void CLodVirtualShadowInvalidatePagesCSMain(uint3 dispatchThreadId : SV_Dispatch
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo>
         compactShadowCameraBuffer =
             ResourceDescriptorHeap[ResourceDescriptorIndex(
-                CLodVsm::CompactShadowCameras)];
+                Vsm::CompactShadowCameras)];
     StructuredBuffer<CLodVirtualShadowInvalidationInput> invalidationInputs = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_INPUTS_DESCRIPTOR_INDEX];
     StructuredBuffer<uint> invalidationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_INPUT_COUNT_DESCRIPTOR_INDEX];
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_INFO_DESCRIPTOR_INDEX];
@@ -3407,7 +3407,7 @@ void CLodVirtualShadowInvalidateBoundsCSMain(uint3 dispatchThreadId : SV_Dispatc
 {
     ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_INFO_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_DESCRIPTOR_INDEX];

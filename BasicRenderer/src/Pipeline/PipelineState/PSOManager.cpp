@@ -64,7 +64,7 @@ namespace {
     // keep after the rewrite, and the ResourceDescriptorIndexN tokens cbuffers.hlsli declares.
     const org::services::slots::ScanOptions& BrslScanOptions()
     {
-        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "CLodVsm::", "CLodRt::", "CLodIn::", "Oit::", "OitIn::" } };
+        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "Oit::", "OitIn::" } };
         return options;
     }
 

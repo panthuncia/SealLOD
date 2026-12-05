@@ -1289,7 +1289,7 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
             // Compose consumes the completed static and dynamic shadow layers,
             // so it is the first stable cross-queue attribution point. Reading
             // at either raster pass can observe only graphics or only compute.
-            "CLodShadow::VirtualShadowComposePagesPass",
+            "Vsm::ComposePagesPass",
             workTelemetryResource.get(),
             org::RangeSpec{},
             [this, requestedFrame](br::ReadbackCaptureResult&& result) {

@@ -119,7 +119,7 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
 
     m_viewRasterInfoTable.Declare(*builder);
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
-        builder->ShaderResource(CLodVsm::DirectionalPageViewInfo);
+        builder->ShaderResource(Vsm::DirectionalPageViewInfo);
     }
 
     if (m_slabResourceGroup) {

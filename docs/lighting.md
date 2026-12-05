@@ -290,8 +290,10 @@ writers' raster passes and the VSM's tail (fallback pages, dirty bits, compose) 
 through `vsm::IFrameSource` (`VSM/VsmFrame.h`; BasicRenderer's adapter is `Integrations/VirtualShadows/BrVsmFrameSource`),
 admits page upgrades from a `vsm::UpgradeQueue` (`VSM/VsmUpgrades.h`; CLod streaming's), and orders its first pass after
 the host-bound anchor `vsm.frame-begin` and its last before the host's receiver passes (`BrVsmBindings`). It provides the
-resources receivers read. Its passes still read CLod's view constants by CLod's logical names and keep the `CLodShadow::`
-pass and resource names until the VSM moves into `Plugins/VirtualShadows`.
+resources receivers read, by the logical names `Vsm::*` (`VSM/VsmNames.h`, bound to `Builtin::Shadows::CLod*` by
+`BrCLodBindings`); its passes are `Vsm::*` too, and `vsm::AnchorPassName` gives the pass behind each anchor for a module that
+orders a pass of its own against the VSM (SARP grass binds `vsm.prepare`). Its passes still read CLod's view constants by
+CLod's logical names until the VSM moves into `Plugins/VirtualShadows`.
 
 ### Testing
 

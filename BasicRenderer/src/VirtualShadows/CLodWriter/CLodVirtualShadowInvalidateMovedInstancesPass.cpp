@@ -40,7 +40,7 @@ CLodVirtualShadowInvalidateMovedInstancesBindings CLodVirtualShadowInvalidateMov
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            CLodVsm::CompactShadowCameras,
+            Vsm::CompactShadowCameras,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,

@@ -29,7 +29,7 @@ constexpr std::string_view kTransparentVBOITShadePassName = "TransparentVBOITSha
 org::ExternalInsertPoint CLodAlphaVariant::TransparentTailInsertPoint()
 {
     auto insertPoint = org::ExternalInsertPoint::After("LightCullingPass");
-    insertPoint.after.push_back("CLodShadow::VirtualShadowClearDirtyBitsPass");
+    insertPoint.after.push_back("Vsm::ClearDirtyBitsPass");
     insertPoint.before.push_back("Screen-Space Reflections Pass");
     insertPoint.before.push_back("UpscalingPass");
     insertPoint.before.push_back("luminanceHistogramPass");

@@ -271,9 +271,9 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
     bindings.viewRasterInfoLayout = m_viewRasterInfoTable.Declaration();
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
         bindings.virtualShadow = true;
-        builder->ShaderResource(CLodVsm::DirectionalPageViewInfo);
+        builder->ShaderResource(Vsm::DirectionalPageViewInfo);
         // A cluster that fails to load is counted there (rasterWorkDroppedCount).
-        builder->UnorderedAccess(CLodVsm::Stats);
+        builder->UnorderedAccess(Vsm::Stats);
         if (m_telemetryBuffer) {
             bindings.telemetry = builder->UnorderedAccess(m_telemetryBuffer).View();
             bindings.hasTelemetry = true;

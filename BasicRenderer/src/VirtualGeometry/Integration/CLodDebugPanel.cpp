@@ -1321,7 +1321,7 @@ void CLodDebugPanel::DrawTelemetry() {
         const uint64_t captureId = m_shadowVirtualShadowTelemetry.captureId;
 
         readbackService->RequestReadbackCapture(
-            "CLodShadow::VirtualShadowClearDirtyBitsPass",
+            "Vsm::ClearDirtyBitsPass",
             shadowVirtualShadowStatsResource,
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
@@ -1341,7 +1341,7 @@ void CLodDebugPanel::DrawTelemetry() {
             });
 
         readbackService->RequestReadbackCapture(
-            "CLodShadow::VirtualShadowSetupPass",
+            "Vsm::SetupPass",
             shadowVirtualShadowRuntimeStateResource,
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
@@ -1446,7 +1446,7 @@ void CLodDebugPanel::DrawTelemetry() {
 
         const uint64_t captureId = m_shadowClodReyesTelemetryCaptureId;
         readbackService->RequestReadbackCapture(
-            "CLodShadow::VirtualShadowClearDirtyBitsPass",
+            "Vsm::ClearDirtyBitsPass",
             shadowReyesTelemetryPhase1Resource,
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {

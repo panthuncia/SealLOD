@@ -210,12 +210,12 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
     }
     if (m_config.UsesVirtualShadowOutput()) {
         builder.ShaderResource(
-            CLodVsm::ClipmapInfo,
-            CLodVsm::DirectionalPageViewInfo,
-            CLodVsm::CompactShadowCameras);
-        builder.UnorderedAccess(CLodVsm::PageTable);
+            Vsm::ClipmapInfo,
+            Vsm::DirectionalPageViewInfo,
+            Vsm::CompactShadowCameras);
+        builder.UnorderedAccess(Vsm::PageTable);
         if (m_config.softwareRaster == CLodSoftwareRasterMode::WorkGraph)
-            builder.ShaderResource(CLodVsm::PageTable,
+            builder.ShaderResource(Vsm::PageTable,
                 org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
     }
     builder.UnorderedAccess(CLodIn::Outputs::DebugVisualization);

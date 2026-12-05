@@ -25,7 +25,7 @@ namespace br::render {
 	// order CLod's passes declared these by name before the interface existed, with the same access: whole resources, the
 	// default view, except the OpenPBR dielectric energy table, a texture array the lighting samples through a full array view.
 	// Not listed, because the passes already declare them under their own contracts: the frame constants and cameras (the
-	// context and camera CLod passes in), the virtual shadow map (CLodVsm, when shadows are on) and the debug target.
+	// context and camera CLod passes in), the virtual shadow map (Vsm, when shadows are on) and the debug target.
 	void RegisterBrOitShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
 		ShaderInterface shading;

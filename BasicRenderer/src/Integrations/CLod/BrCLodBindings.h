@@ -7,7 +7,7 @@
 namespace org::modules { class IShaderInterfaceService; }
 
 // BasicRenderer's bindings for the CLod extensions: each logical name of CLodResourceNames.h ("CLod::Groups",
-// "CLodVsm::PageTable", "CLodRt::Tlas", "CLodIn::View::Cameras", ...) to the renderer's graph name for it, and the renderer's
+// "Vsm::PageTable", "CLodRt::Tlas", "CLodIn::View::Cameras", ...) to the renderer's graph name for it, and the renderer's
 // implementations of CLod's shader interfaces (CLodShaderInterfaces.h), which own the material data CLod's shaders read.
 namespace br::render {
 

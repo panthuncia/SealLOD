@@ -71,7 +71,7 @@ void MSRecordClusterTelemetry(uint loadResult)
 #if CLOD_RASTER_OUTPUT_VIRTUAL_SHADOW
     // The cluster's pages are not complete this frame: none may be taken as empty.
     RWStructuredBuffer<CLodVirtualShadowStats> vsmStats =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::Stats)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::Stats)];
     InterlockedAdd(vsmStats[0].rasterWorkDroppedCount, 1u);
 #endif
     if (loadResult == CLOD_RASTER_CLUSTER_ZERO_PAGE_SLAB)

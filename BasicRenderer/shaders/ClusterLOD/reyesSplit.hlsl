@@ -385,7 +385,7 @@ bool ReyesPatchBuildShadowHierarchyQuery(
     }
 
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
 
     bool queryClipped = false;
     const bool queryValid = CLodVirtualShadowComputeSphereAabbUvBounds(

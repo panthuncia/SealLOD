@@ -180,9 +180,9 @@ ComputeCullingShadowViews ComputeCullingPass::DeclareVirtualShadow(org::PassBuil
 {
     const auto& shadow = m_resources.virtualShadow;
     builder.ShaderResource(
-        CLodVsm::ClipmapInfo,
-        CLodVsm::DirectionalPageViewInfo,
-        CLodVsm::CompactShadowCameras);
+        Vsm::ClipmapInfo,
+        Vsm::DirectionalPageViewInfo,
+        Vsm::CompactShadowCameras);
     ComputeCullingShadowViews views;
     const auto srv = [&](const auto& resource, org::DeclaredViewToken& token) {
         if (resource) token = builder.ShaderResource(resource).View();

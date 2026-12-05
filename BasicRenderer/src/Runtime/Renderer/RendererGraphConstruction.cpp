@@ -2069,7 +2069,7 @@ void Renderer::DeclareFramePasses(org::RenderGraph& graph) {
 #endif
 
     graph.SetStructuralMaterializeCheckpointCallback([](std::string_view passName) {
-        if (!passName.starts_with("CLodShadow::")) {
+        if (!passName.starts_with("CLodShadow::") && !passName.starts_with("Vsm::")) {
             return;
         }
 
@@ -2079,7 +2079,7 @@ void Renderer::DeclareFramePasses(org::RenderGraph& graph) {
     });
 
     graph.SetStructuralMaterializeResourceCheckpointCallback([](std::string_view passName, std::string_view resourceName) {
-        if (passName != "CLodShadow::VirtualShadowSetupPass") {
+        if (passName != "Vsm::SetupPass") {
             return;
         }
 

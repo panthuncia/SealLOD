@@ -114,7 +114,7 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
     }
     if (m_shadowClipmapInfoBuffer) {
         bindings.shadowClipmap = builder->ShaderResource(m_shadowClipmapInfoBuffer).View();
-        builder->ShaderResource(CLodVsm::CompactShadowCameras);
+        builder->ShaderResource(Vsm::CompactShadowCameras);
         bindings.hasShadowClipmap = true;
     }
     if (m_shadowDirtyHierarchyTexture) {

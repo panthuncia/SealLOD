@@ -28,6 +28,7 @@ add_library(VsmCore STATIC
     include/VSM/VsmUpgrades.h
     include/VSM/VsmFrame.h
     include/VSM/VsmWriter.h
+    include/VSM/VsmNames.h
     src/VsmWriter.cpp
 )
 add_library(ORGVirtualShadows::Core ALIAS VsmCore)

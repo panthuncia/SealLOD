@@ -72,7 +72,7 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
             CLodIn::Scene::ObjectTransforms,
             CLodIn::View::CullingCameras,
             CLodIn::View::Cameras,
-            CLodVsm::DirectionalPageViewInfo,
+            Vsm::DirectionalPageViewInfo,
             CLod::Offsets,
             CLod::MeshMetadata,
             CLodIn::Deformation::BoneTransforms,

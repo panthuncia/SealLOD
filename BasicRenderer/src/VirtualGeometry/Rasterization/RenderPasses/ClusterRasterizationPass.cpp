@@ -171,10 +171,10 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
         bindings.colors = {target(oit::res::Accumulation), target(oit::res::Normalization), target(oit::res::ShadingExtinction)};
         bindings.hasColors = true;
         if (m_declaredShadowsEnabled) {
-            builder.ShaderResource(CLodVsm::ClipmapInfo, CLodVsm::DirectionalPageViewInfo,
-                CLodVsm::PageMetadata, CLodVsm::PhysicalPages,
-                CLodVsm::CompactMainCamera, CLodVsm::CompactShadowCameras);
-            builder.ShaderResource(CLodVsm::PageTable, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
+            builder.ShaderResource(Vsm::ClipmapInfo, Vsm::DirectionalPageViewInfo,
+                Vsm::PageMetadata, Vsm::PhysicalPages,
+                Vsm::CompactMainCamera, Vsm::CompactShadowCameras);
+            builder.ShaderResource(Vsm::PageTable, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
         }
         bindings.depth = builder.DepthRead(oit::res::EarlyDepth).View();
         bindings.hasDepth = true;
@@ -184,8 +184,8 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
         bindings.clipmapInfo = builder.ShaderResource(m_virtualShadowClipmapInfoBuffer);
         bindings.physicalPages = builder.UnorderedAccess(m_virtualShadowPhysicalPagesTexture);
         bindings.dynamicPages = builder.UnorderedAccess(m_virtualShadowDynamicPagesTexture);
-        builder.ShaderResource(CLodVsm::DirectionalPageViewInfo);
-        builder.UnorderedAccess(CLodVsm::Stats);
+        builder.ShaderResource(Vsm::DirectionalPageViewInfo);
+        builder.UnorderedAccess(Vsm::Stats);
     }
     if (m_slabResourceGroup) builder.ShaderResource(static_cast<const org::IResourceResolver&>(org::modules::ResourceGroupResolver(m_slabResourceGroup)));
     builder.ConstantBuffer(CLodIn::View::FrameConstants);

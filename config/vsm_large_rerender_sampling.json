@@ -26,15 +26,15 @@
     }
   ],
   "passes": [
-    { "id": "setup", "name": "CLodShadow::VirtualShadowSetupPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "mark", "name": "CLodShadow::VirtualShadowMarkPagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "mark_tiles", "name": "CLodShadow::VirtualShadowBuildMarkTilesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "page_lists", "name": "CLodShadow::VirtualShadowBuildPageListsPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "allocate", "name": "CLodShadow::VirtualShadowAllocatePagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "admit", "name": "CLodShadow::VirtualShadowAdmitPagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "clear_pages", "name": "CLodShadow::VirtualShadowClearPagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "build_active_blocks", "name": "CLodShadow::VirtualShadowBuildActiveBlocksPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "dirty_hierarchy", "name": "CLodShadow::VirtualShadowDirtyHierarchyPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "setup", "name": "Vsm::SetupPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "mark", "name": "Vsm::MarkPagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "mark_tiles", "name": "Vsm::BuildMarkTilesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "page_lists", "name": "Vsm::BuildPageListsPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "allocate", "name": "Vsm::AllocatePagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "admit", "name": "Vsm::AdmitPagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "clear_pages", "name": "Vsm::ClearPagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "build_active_blocks", "name": "Vsm::BuildActiveBlocksPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "dirty_hierarchy", "name": "Vsm::DirtyHierarchyPass", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "cull1", "name": "CLodShadow::HierarchicalCullingPass1", "queue": "", "metrics": ["gpu_time"] },
     { "id": "hw_hist1", "name": "CLodShadow::RasterBucketsHistogramPass1", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "hw_scan1", "name": "CLodShadow::RasterBucketsPrefixScanPass1", "queue": "", "metrics": ["gpu_time"], "required": false },
@@ -58,8 +58,8 @@
     { "id": "page_job_expand2", "name": "CLodShadow::SoftwareRasterPageJobExpandPass2", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "page_job_raster2", "name": "CLodShadow::SoftwareRasterPageJobRasterPass2", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "finalize", "name": "CLodShadow::VirtualShadowFinalizeRenderedPagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "clear_dirty", "name": "CLodShadow::VirtualShadowClearDirtyBitsPass", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "compose", "name": "CLodShadow::VirtualShadowComposePagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "clear_dirty", "name": "Vsm::ClearDirtyBitsPass", "queue": "", "metrics": ["gpu_time"], "required": false },
+    { "id": "compose", "name": "Vsm::ComposePagesPass", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "clock_reference", "name": "EvaluateMaterialGroupsPass", "queue": "", "metrics": ["gpu_time"], "required": false }
   ]
 }

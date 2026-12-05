@@ -28,14 +28,14 @@
   "passes": [
     {
       "id": "finalize_fallback_pages",
-      "name": "CLodShadow::VirtualShadowFinalizeFallbackPagesPass",
+      "name": "Vsm::FinalizeFallbackPagesPass",
       "queue": "Compute",
       "occurrence": 0,
       "metrics": ["gpu_time"]
     },
     {
       "id": "deduplicate_fallback_pages",
-      "name": "CLodShadow::VirtualShadowDeduplicateFallbackPagesPass",
+      "name": "Vsm::DeduplicateFallbackPagesPass",
       "queue": "Compute",
       "occurrence": 0,
       "metrics": ["gpu_time"]

@@ -44,7 +44,7 @@ VirtualShadowMapExpandPredictedPagesBindings VirtualShadowMapExpandPredictedPage
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            CLodVsm::CompactShadowCameras,
+            Vsm::CompactShadowCameras,
             CLodIn::View::Cameras);
 
     builder.ConstantBuffer(CLodIn::View::FrameConstants);

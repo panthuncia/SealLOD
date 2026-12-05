@@ -39,9 +39,9 @@ VirtualShadowMapMarkPagesBindings VirtualShadowMapMarkPagesPass::Declare(org::Pa
 {
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
-    builder->ShaderResource(CLodVsm::CompactMainCamera);
+    builder->ShaderResource(Vsm::CompactMainCamera);
     // Local light faces' slice rows and cameras.
-    builder->ShaderResource(CLodVsm::CompactShadowCameras, CLodVsm::ClipmapInfo);
+    builder->ShaderResource(Vsm::CompactShadowCameras, Vsm::ClipmapInfo);
     org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
     signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);

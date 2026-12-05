@@ -144,7 +144,7 @@ void SWLoadClusterSetup(SWClusterWork work, uint slot)
     {
         // Its pages are not complete this frame: none may be taken as empty.
         RWStructuredBuffer<CLodVirtualShadowStats> vsmStats =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::Stats)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::Stats)];
         InterlockedAdd(vsmStats[0].rasterWorkDroppedCount, 1u);
     }
 #else

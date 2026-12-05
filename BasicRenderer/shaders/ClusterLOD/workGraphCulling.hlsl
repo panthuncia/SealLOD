@@ -660,7 +660,7 @@ bool CLodReadBit(ByteAddressBuffer bits, uint key)
 uint CLodVirtualShadowClipmapIndexForView(uint viewId)
 {
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::ClipmapInfo)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::ClipmapInfo)];
     return CLodVirtualShadowFindClipmapIndexForView(viewId, clipmapInfos);
 }
 
@@ -672,7 +672,7 @@ bool CLodVirtualShadowLoadClipmap(uint clipmapIndex, out CLodVirtualShadowClipma
         return false;
     }
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::ClipmapInfo)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::ClipmapInfo)];
     clipmapInfo = clipmapInfos[clipmapIndex];
     return true;
 }
@@ -875,7 +875,7 @@ uint CLodVirtualShadowFinestActiveLocalFaceMip(
     }
 
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     float2 uvMin = 0.0f.xx;
     float2 uvMax = 0.0f.xx;
     bool queryClipped = false;
@@ -980,7 +980,7 @@ bool CLodVirtualShadowBoundsTouchActivePagesInClip(
     }
 
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     const CLodVirtualShadowCompactShadowCameraInfo shadowCamera = shadowCameras[clipmapIndex];
 
     uint sampledMipLevel = 0u;
@@ -1170,7 +1170,7 @@ bool CLodVirtualShadowComputeMeshletBlockCoverage(
     }
 
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     const CLodVirtualShadowCompactShadowCameraInfo shadowCamera = shadowCameras[shadowClipmapIndex];
 
     if (shadowClipmapIndex >= kCLodVirtualShadowFirstLocalSlice)

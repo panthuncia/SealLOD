@@ -80,13 +80,13 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
 
     if (shadowsEnabled) {
         builder->ShaderResource(
-            CLodVsm::ClipmapInfo,
-            CLodVsm::DirectionalPageViewInfo,
-            CLodVsm::PageMetadata,
-            CLodVsm::PhysicalPages,
-		    CLodVsm::CompactMainCamera,
-            CLodVsm::CompactShadowCameras);
-        builder->ShaderResource(CLodVsm::PageTable,
+            Vsm::ClipmapInfo,
+            Vsm::DirectionalPageViewInfo,
+            Vsm::PageMetadata,
+            Vsm::PhysicalPages,
+		    Vsm::CompactMainCamera,
+            Vsm::CompactShadowCameras);
+        builder->ShaderResource(Vsm::PageTable,
             org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
     }
 

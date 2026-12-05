@@ -16,7 +16,7 @@
 #   headers outside BasicRenderer's shader tree (ORGModuleServices, virtual prefixes). CLod's passes' root-constant layouts
 #   (shaders/PerPassRootConstants/clod*) are CLod's own and do not count either.
 # - Host slot reads: ResourceDescriptorIndex / OptionalResourceDescriptorIndex of a Builtin:: name in a CLod shader, a slot CLod
-#   reads by BasicRenderer's own name instead of a logical CLod:: / CLodVsm:: / CLodRt:: / CLodIn:: one.
+#   reads by BasicRenderer's own name instead of a logical CLod:: / Vsm:: / CLodRt:: / CLodIn:: one.
 #
 # This is a ratchet for the CLod extraction: it prints both counts and the BasicRenderer headers included most, and fails only when
 # a count rises above its ceiling. When a change lowers a count, lower the ceiling to match so the gain is kept.
