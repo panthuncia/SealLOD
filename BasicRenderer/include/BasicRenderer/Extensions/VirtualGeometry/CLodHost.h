@@ -1,0 +1,86 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+namespace org::modules { class IModuleHost; class IDebugPanelService; }
+
+// CLod's way to its host's services (ORGModuleServices/Modules/): settings through ISettingsService and gauges and counters
+// through ITelemetryService. Until a host is set, or for a service the host does not offer, the helpers use BasicRenderer's
+// SettingsManager and basic_telemetry directly. BrModuleHost forwards to those same two, so the values never depend on whether
+// or when a host was set. Every function here is safe to call from any thread.
+namespace br::render {
+
+	// The host CLod uses from now on; null returns to BasicRenderer's own. The host must outlive its use: clear it (or let a
+	// CLodModuleHostScope go) after the renderer stopped, before the host is destroyed.
+	void SetCLodModuleHost(org::modules::IModuleHost* host);
+	org::modules::IModuleHost* CLodModuleHost();
+
+	// Sets a host for its lifetime.
+	class CLodModuleHostScope {
+	public:
+		explicit CLodModuleHostScope(org::modules::IModuleHost* host) { SetCLodModuleHost(host); }
+		~CLodModuleHostScope() { SetCLodModuleHost(nullptr); }
+		CLodModuleHostScope(const CLodModuleHostScope&) = delete;
+		CLodModuleHostScope& operator=(const CLodModuleHostScope&) = delete;
+	};
+
+	// The debug panel service CLod registers its panels with: the host's, or CLod's own when no host is set or the host offers
+	// none. The reference stays valid while the host does.
+	org::modules::IDebugPanelService& CLodDebugPanelService();
+	// Hands each panel registered with CLodDebugPanelService to drawPanel(name, draw), in registration order, for the renderer's
+	// menu: those of CLod's own service, or of a BrModuleHost host (BrModuleHost::DrawDebugPanels, every module's panels). Another
+	// host draws its panels itself, and this hands none. UI thread.
+	void CLodDrawDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel);
+
+	// basic_telemetry::SetGauge / AddCounter / MaxGauge / Record / Enabled, by the same names. Profiling scopes and zones
+	// (BASIC_TELEMETRY_SCOPE, BT_ZONE_SCOPE) stay on BasicTelemetry, a standalone library CLod may depend on.
+	void CLodSetGauge(std::string_view name, int64_t value);
+	void CLodAddCounter(std::string_view name, int64_t delta = 1);
+	void CLodMaxGauge(std::string_view name, int64_t value);
+	void CLodRecord(std::string_view name, uint64_t value);
+	bool CLodTelemetryEnabled();
+
+	// A setting's current value, read as SettingsManager's getter reads it (inside a settings snapshot scope, the snapshot's
+	// copy). None when there is no such setting or it is of another kind. Integers of any width come back as int64_t.
+	std::optional<bool> CLodTryGetBoolSetting(std::string_view name);
+	std::optional<int64_t> CLodTryGetIntSetting(std::string_view name);
+	// A float setting, as a double (exact for every float).
+	std::optional<double> CLodTryGetFloatSetting(std::string_view name);
+
+	// For a setting read again and again (each frame): looked up once, then each call reads the current value, through the
+	// host's ISettingsService::MakeSettingReader when a host is set, SettingsManager's getter otherwise (which one is fixed
+	// when the getter is made). Empty when there is no such setting or it is of another kind.
+	std::function<bool()> CLodBoolSettingGetter(std::string_view name);
+	std::function<int64_t()> CLodIntSettingGetter(std::string_view name);
+	std::function<double()> CLodFloatSettingGetter(std::string_view name);
+
+	// An enum setting as its underlying integer value, read as the getters above read theirs (snapshot-aware). Without a host,
+	// the renderer's setting must be one of the CLod enum kinds (CLodOptions.h: CLodSoftwareRasterMode, CLodCullingBackend,
+	// CLodVSMRasterMode, CLodTransparencyMode); a host reports enum settings as integers. None / empty as above.
+	std::optional<int64_t> CLodTryGetEnumSettingValue(std::string_view name);
+	std::function<int64_t()> CLodEnumSettingValueGetter(std::string_view name);
+
+	// Typed forms of the two above. E must be the setting's own enum type: the integer is cast to it unchecked.
+	template<class E>
+	std::optional<E> CLodTryGetEnumSetting(std::string_view name) {
+		static_assert(std::is_enum_v<E>, "CLodTryGetEnumSetting reads enum settings");
+		const auto value = CLodTryGetEnumSettingValue(name);
+		if (!value) return std::nullopt;
+		return static_cast<E>(*value);
+	}
+
+	template<class E>
+	std::function<E()> CLodEnumSettingGetter(std::string_view name) {
+		static_assert(std::is_enum_v<E>, "CLodEnumSettingGetter reads enum settings");
+		auto getter = CLodEnumSettingValueGetter(name);
+		if (!getter) return {};
+		return [getter = std::move(getter)]() -> E { return static_cast<E>(getter()); };
+	}
+
+} // namespace br::render

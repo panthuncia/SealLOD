@@ -1,16 +1,7 @@
 #pragma once
 
-#include <optional>
+// CLod/CLodCacheStore.h holds CLod's cache store (load and save a mesh's prebuilt data by identity). This path also brings BasicRenderer's build types
+// (ClusterLODTypes.h: MeshIngestBuilder, VertexFlags, MeshData, the skeleton and wind types), as it always did.
 
-#include <BasicRenderer/Assets/CLodCacheIdentity.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
-
-namespace CLodCacheLoader {
-
-std::optional<ClusterLODPrebuiltData> TryLoadPrebuilt(const MeshCacheIdentity& identity);
-bool SavePrebuilt(const MeshCacheIdentity& identity, const ClusterLODPrebuiltData& prebuiltData, const ClusterLODCacheBuildPayload& payload);
-bool SavePrebuiltLocked(const MeshCacheIdentity& identity, const ClusterLODPrebuiltData& prebuiltData, const ClusterLODCacheBuildPayload& payload);
-bool SavePrebuilt(const MeshCacheIdentity& identity, const ClusterLODPrebuiltData& prebuiltData, const ClusterLODCacheBuildPayload& payload, ClusterLODPrebuiltData* outSavedPrebuiltData);
-bool SavePrebuiltLocked(const MeshCacheIdentity& identity, const ClusterLODPrebuiltData& prebuiltData, const ClusterLODCacheBuildPayload& payload, ClusterLODPrebuiltData* outSavedPrebuiltData);
-
-}
+#include <CLod/CLodCacheStore.h>

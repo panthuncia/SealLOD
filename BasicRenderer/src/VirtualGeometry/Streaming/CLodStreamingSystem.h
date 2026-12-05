@@ -600,7 +600,8 @@ private:
     uint64_t m_streamingNonResidentBitsUploadFenceEpoch = 0u;
     uint64_t m_streamingNonResidentBitsUploadFenceValue = 0u;
     ICLodGeometryStorage* m_geometryStorage = nullptr;
-    std::function<uint32_t()> m_getStreamingCpuUploadBudgetRequests;
+    // The uint32_t setting, widened (br::render::CLodIntSettingGetter).
+    std::function<int64_t()> m_getStreamingCpuUploadBudgetRequests;
 
     std::vector<PendingStreamingRequest> m_pendingStreamingRequests;
     std::vector<uint32_t> m_pendingStreamingRequestHeapIndexByGroup;

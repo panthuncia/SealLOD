@@ -2,7 +2,7 @@
 // tell the difference and anything outside the BVH keeps rasterizing into the same buffer.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
@@ -12,6 +12,7 @@
 #define CLOD_RT_INSTANCE_ROWS_SRV CLOD_RT_VIS_INSTANCE_ROWS_SRV
 #include "include/clodRayTracingHits.hlsli"
 #include "include/clodRayTracingCoverage.hlsli"
+#include "host/clod_material_raster.hlsli"
 #include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 
 // A key needs a visible cluster index, but a hit only knows (draw, CLAS). Each pair gets a record the first time a ray
@@ -32,7 +33,7 @@ uint CLodRtHash(uint drawRecord, uint slot, uint transformIndex)
 // The palette index culling would have put in the side band for this cluster.
 uint CLodRtHitPaletteIndex(uint drawRecord, uint transformIndex, CLodRtClasInfo info)
 {
-    const PerMeshInstanceBuffer meshTemplate = LoadMeshTemplateForDrawRecord(LoadInstanceDrawRecord(drawRecord));
+    const ClodMeshTemplate meshTemplate = ClodHostLoadMeshTemplate(ClodHostLoadDrawRecord(drawRecord));
     if (!CLodTemplateHasPalette(meshTemplate)) {
         return 0u;
     }
@@ -97,9 +98,9 @@ void CLodRtCompare(uint2 pixel, CLodRtHit hit, float hitDepth, CLodRtClasInfo in
         return;
     }
     const uint rasterDraw = CLodVisibleClusterInstanceID(rasterRecord);
-    const InstanceDrawRecordBuffer drawRecord = LoadInstanceDrawRecord(rasterDraw);
-    StructuredBuffer<PerMeshBuffer> perMeshBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    const PerMeshBuffer perMesh = perMeshBuffer[LoadMeshTemplateForDrawRecord(drawRecord).perMeshBufferIndex];
+    const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(rasterDraw);
+    StructuredBuffer<ClodMeshRecord> perMeshBuffer = ClodHostMeshRecords();
+    const ClodMeshRecord perMesh = perMeshBuffer[ClodHostLoadMeshTemplate(drawRecord).perMeshBufferIndex];
     StructuredBuffer<CLodMeshMetadata> metadata = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
     if (!CLodDrawIsRayTracingCovered(perMesh, metadata[LoadCLodOffsetsForDrawRecord(drawRecord).clodMeshMetadataIndex])) {
         CLodRtAddStat(CLOD_RT_STAT_RASTER_NOT_COVERED);
@@ -120,12 +121,11 @@ void CLodRtCompare(uint2 pixel, CLodRtHit hit, float hitDepth, CLodRtClasInfo in
 
     if (rasterDraw != hit.drawRecord) {
         CLodRtAddStat(CLOD_RT_STAT_DIFFERENT_INSTANCE);
-        StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-        const uint rasterMaterialFlags = materials[perMesh.materialDataIndex].materialFlags;
-        if ((rasterMaterialFlags & MATERIAL_ALPHA_TEST) != 0u) {
+        const uint rasterFlags = ClodHostRasterFlags(ClodHostRasterMaterialFromMesh(perMesh));
+        if ((rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u) {
             CLodRtAddStat(CLOD_RT_STAT_DIFFERENT_INSTANCE_RASTER_ALPHA);
         }
-        if ((rasterMaterialFlags & MATERIAL_DOUBLE_SIDED) != 0u) {
+        if ((rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) != 0u) {
             CLodRtAddStat(CLOD_RT_STAT_DIFFERENT_INSTANCE_RASTER_DOUBLE_SIDED);
         }
     }
@@ -145,13 +145,13 @@ void CLodRtCompare(uint2 pixel, CLodRtHit hit, float hitDepth, CLodRtClasInfo in
 [numthreads(8, 8, 1)]
 void CLodRtVisibilityCS(uint3 id : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
     const float2 resolution = float2(perFrame.screenResX, perFrame.screenResY);
     if (id.x >= perFrame.screenResX || id.y >= perFrame.screenResY) {
         return;
     }
-    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-    const Camera camera = cameras[perFrame.mainCameraIndex];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+    const ClodCamera camera = cameras[perFrame.mainCameraIndex];
 
     RaytracingAccelerationStructure scene = ResourceDescriptorHeap[CLOD_RT_VIS_TLAS_SRV];
     StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_VIS_CLAS_INFO_SRV];

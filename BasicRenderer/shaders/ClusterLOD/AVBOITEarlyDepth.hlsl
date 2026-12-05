@@ -2,6 +2,7 @@
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
 #include "include/AVBOITCommon.hlsli"
+#include "host/clod_scene.hlsli"
 #include "PerPassRootConstants/clodAVBOITEarlyDepthRootConstants.h"
 
 struct AVBOITEarlyDepthVSOutput
@@ -12,7 +13,7 @@ struct AVBOITEarlyDepthVSOutput
 [shader("vertex")]
 AVBOITEarlyDepthVSOutput AVBOITEarlyDepthTileVSMain(uint vertexID : SV_VertexID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
 
     const uint2 lowPixel = uint2(
         CLOD_AVBOIT_VBOIT_EARLY_DEPTH_TILE_LOW_PIXEL_X,
@@ -51,7 +52,7 @@ float ComputeDepthFromBaseSliceCoordinate(CLodAVBOITConfig config, float baseSli
     return lerp(config.viewNearDepth, config.viewFarDepth, normalizedDepth);
 }
 
-float ComputeHardwareDepthFromLinearDepth(float linearDepth, Camera camera)
+float ComputeHardwareDepthFromLinearDepth(float linearDepth, ClodCamera camera)
 {
     const float nearPlane = max(camera.zNear, 1.0e-5f);
     const float farPlane = max(camera.zFar, nearPlane + 1.0e-5f);
@@ -133,8 +134,8 @@ float ComputeConservativeEarlyDepthWarpedSliceCoordinate(
 [shader("pixel")]
 float AVBOITEarlyDepthPSMain(AVBOITEarlyDepthVSOutput input) : SV_Depth
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    StructuredBuffer<Camera> cameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
+    StructuredBuffer<ClodCamera> cameraBuffer = ClodHostCameras();
     StructuredBuffer<CLodAVBOITConfig> configBuffer =
         ResourceDescriptorHeap[CLOD_AVBOIT_VBOIT_EARLY_DEPTH_CONFIG_DESCRIPTOR_INDEX];
 
@@ -170,6 +171,6 @@ float AVBOITEarlyDepthPSMain(AVBOITEarlyDepthVSOutput input) : SV_Depth
 
     const float baseSliceCoordinate = InvertWarpedSliceCoordinate(config, conservativeWarpedSliceCoordinate);
     const float linearDepth = max(ComputeDepthFromBaseSliceCoordinate(config, baseSliceCoordinate), config.viewNearDepth);
-    const Camera mainCamera = cameraBuffer[perFrameBuffer.mainCameraIndex];
+    const ClodCamera mainCamera = cameraBuffer[perFrameBuffer.mainCameraIndex];
     return ComputeHardwareDepthFromLinearDepth(linearDepth, mainCamera);
 }

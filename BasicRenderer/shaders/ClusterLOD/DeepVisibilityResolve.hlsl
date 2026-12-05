@@ -6,6 +6,7 @@
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
 #include "include/clodResolveCommon.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 #include "PerPassRootConstants/visUtilRootConstants.h"
 #include "PerPassRootConstants/clodDeepVisibilityResolveRootConstants.h"
@@ -113,7 +114,7 @@ void CommitDeepVisibilityStatsWave(
 [numthreads(8, 8, 1)]
 void CLodDeepVisibilityResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
 
     Texture2D<uint> headPointers = ResourceDescriptorHeap[CLOD_DEEP_VISIBILITY_RESOLVE_HEAD_POINTER_DESCRIPTOR_INDEX];
     RWTexture2D<float4> hdrTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
@@ -176,8 +177,8 @@ void CLodDeepVisibilityResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     if (gatheredCount > 0u)
     {
-        StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-        Camera mainCamera = cameras[perFrameBuffer.mainCameraIndex];
+        StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+        ClodCamera mainCamera = cameras[perFrameBuffer.mainCameraIndex];
 
         SortDeepVisibilitySamples(gathered, gatheredCount);
 

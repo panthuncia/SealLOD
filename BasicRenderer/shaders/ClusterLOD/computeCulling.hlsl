@@ -162,7 +162,7 @@ void SeedPureComputeReplayNodesCS(const uint3 dispatchThreadID : SV_DispatchThre
     record.viewId = header.z;
     record.assemblyTransformIndex = header.w;
 
-    const InstanceDrawRecordBuffer drawRecord = LoadInstanceDrawRecord(record.instanceIndex);
+    const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(record.instanceIndex);
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
     const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
@@ -170,15 +170,15 @@ void SeedPureComputeReplayNodesCS(const uint3 dispatchThreadID : SV_DispatchThre
         clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
     if (CLodReplayRootOcclusionCandidate(record, clodMeshMetadata))
     {
-        const PerMeshInstanceBuffer instanceData =
-            LoadMeshTemplateForDrawRecord(drawRecord);
-        const PerObjectBuffer instanceTransform =
-            LoadInstanceTransformForDrawRecordWithAssemblyTransform(
+        const ClodMeshTemplate instanceData =
+            ClodHostLoadMeshTemplate(drawRecord);
+        const ClodInstanceTransform instanceTransform =
+            ClodHostLoadAssemblyInstanceTransform(
                 drawRecord,
                 record.assemblyTransformIndex);
-        StructuredBuffer<Camera> cameras =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-        const Camera cullCamera = cameras[record.viewId];
+        StructuredBuffer<ClodCamera> cameras =
+            ClodHostCameras();
+        const ClodCamera cullCamera = cameras[record.viewId];
         if (CLodReplayRootOccluded(
             record,
             clodMeshMetadata,
@@ -244,8 +244,8 @@ bool CLodRtTakeCoarseCutWithoutTraversal(CLodMeshMetadata metadata, uint meshInd
     if (CLodForcedTraversalDepthRootEnabled(metadata) || meshIndex >= CLOD_RT_COARSE_MESH_ENTRIES) {
         return false;
     }
-    StructuredBuffer<CullingCameraInfo> cameraInfos = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
-    const CullingCameraInfo lodCam = cameraInfos[CLodResolveLodViewId(viewId)];
+    StructuredBuffer<ClodCullingCamera> cameraInfos = ClodHostCullingCameras();
+    const ClodCullingCamera lodCam = cameraInfos[CLodResolveLodViewId(viewId)];
     // The per-mesh bounds below are quadric errors; a view selecting with error channels traverses.
     if (lodCam.isOrtho != 0u || CLodSelectsWithErrorChannels(lodCam)) {
         return false;
@@ -260,8 +260,8 @@ bool CLodRtTakeCoarseCutWithoutTraversal(CLodMeshMetadata metadata, uint meshInd
         }
     }
     // The largest denominator any group can have: off screen, at the far side of the sphere.
-    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
     const float farDistance = (length(center - cameras[perFrame.mainCameraIndex].positionWorldSpace.xyz) + radius) * CLOD_RT_OFFSCREEN_LOD_SCALE;
     if (metadata.coarseCutMinError * scale / max(farDistance, lodCam.zNear) <= lodCam.errorOverDistanceThreshold) {
         return false;
@@ -357,18 +357,18 @@ void PureComputeObjectCullCS(const uint3 vDispatchThreadID : SV_DispatchThreadID
         WGTelemetryAdd(WG_COUNTER_OBJECT_CULL_REJECTED_STALE_GENERATION, 1);
         return;
     }
-    const InstanceDrawRecordBuffer drawRecord = LoadInstanceDrawRecord(drawRecordIndex);
-    const PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDrawRecord(drawRecord);
-    const PerObjectBuffer instanceTransform =
-        LoadInstanceTransformForDrawRecordWithAssemblyTransform(drawRecord, CLOD_ASSEMBLY_TRANSFORM_SENTINEL);
+    const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(drawRecordIndex);
+    const ClodMeshTemplate instanceData = ClodHostLoadMeshTemplate(drawRecord);
+    const ClodInstanceTransform instanceTransform =
+        ClodHostLoadAssemblyInstanceTransform(drawRecord, CLOD_ASSEMBLY_TRANSFORM_SENTINEL);
     const row_major matrix objectModelMatrix = instanceTransform.model;
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
     const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
     const CLodMeshMetadata clodMeshMetadata = clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
-    StructuredBuffer<PerMeshBuffer> perMeshBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    const PerMeshBuffer perMesh =
+    StructuredBuffer<ClodMeshRecord> perMeshBuffer =
+        ClodHostMeshRecords();
+    const ClodMeshRecord perMesh =
         perMeshBuffer[instanceData.perMeshBufferIndex];
     const bool objectIsSkinned =
         (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
@@ -420,13 +420,13 @@ void PureComputeObjectCullCS(const uint3 vDispatchThreadID : SV_DispatchThreadID
         WGTelemetryAdd(WG_COUNTER_VOXEL_OBJECT_CANDIDATES, 1);
     }
 
-    StructuredBuffer<Camera> cameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-    const Camera camera = cameras[CLOD_PC_OBJECT_CULL_VIEW_DATA_INDEX];
+    StructuredBuffer<ClodCamera> cameras =
+        ClodHostCameras();
+    const ClodCamera camera = cameras[CLOD_PC_OBJECT_CULL_VIEW_DATA_INDEX];
 
     float coarseBoundsScale = 1.0f;
     const BoundingSphere coarseBounds =
-        LoadCoarseCullBoundsForDrawRecord(drawRecord, instanceData, coarseBoundsScale);
+        ClodHostLoadCoarseCullBounds(drawRecord, instanceData, coarseBoundsScale);
     const float3 objectSpaceCenter = coarseBounds.sphere.xyz;
     const float3 viewSpaceCenter = ToViewSpace(objectSpaceCenter, objectModelMatrix, camera.view);
     // Assembly material/subset draws share one fitted conservative sphere. This
@@ -610,12 +610,12 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
 
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
-    const InstanceDrawRecordBuffer drawRecord = LoadInstanceDrawRecord(rec.instanceIndex);
+    const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(rec.instanceIndex);
     const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
     const CLodMeshMetadata clodMeshMetadata = clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
     const bool forceLodDecision = CLodForcedTraversalDepthRootEnabled(clodMeshMetadata);
-    const PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDrawRecord(drawRecord);
-    // The previous model is composed where the occlusion tests use it (ComposeAssemblyPrevModel): composed here with
+    const ClodMeshTemplate instanceData = ClodHostLoadMeshTemplate(drawRecord);
+    // The previous model is composed where the occlusion tests use it (ClodHostComposeAssemblyPrevModel): composed here with
     // the model, it was held across the node's traversal (docs/culling-optimization-experiments.md).
     const uint instanceTransformIndex = drawRecord.instanceTransformIndex;
     // Mesh upload creates one node-skinning sidecar entry per CLOD node for
@@ -624,9 +624,9 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
     bool isSkinned = clodMeshMetadata.nodeSkinningInfoCount != 0u;
     if (CLodWorkGraphTelemetryEnabled())
     {
-        StructuredBuffer<PerMeshBuffer> perMeshBuffer =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-        const PerMeshBuffer perMesh = perMeshBuffer[instanceData.perMeshBufferIndex];
+        StructuredBuffer<ClodMeshRecord> perMeshBuffer =
+            ClodHostMeshRecords();
+        const ClodMeshRecord perMesh = perMeshBuffer[instanceData.perMeshBufferIndex];
         isSkinned = (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
     }
 	bool deformForTraversal = isSkinned;
@@ -636,15 +636,15 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
 	deformForTraversal = isSkinned &&
 		CLodVirtualShadowClipUsesDynamicSkinnedCasters(shadowClipmapIndex);
 #endif
-    const row_major matrix objectModelMatrix = ComposeAssemblyModel(instanceTransformIndex, rec.assemblyTransformIndex);
-    StructuredBuffer<Camera> cameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    const row_major matrix objectModelMatrix = ClodHostComposeAssemblyModel(instanceTransformIndex, rec.assemblyTransformIndex);
+    StructuredBuffer<ClodCamera> cameras =
+        ClodHostCameras();
     const uint cullViewId = rec.viewId;
     const uint lodViewId = CLodResolveLodViewId(cullViewId);
-    const Camera cullCamera = cameras[cullViewId];
-    StructuredBuffer<CullingCameraInfo> cameraInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
-    const CullingCameraInfo lodCam = cameraInfos[lodViewId];
+    const ClodCamera cullCamera = cameras[cullViewId];
+    StructuredBuffer<ClodCullingCamera> cameraInfos =
+        ClodHostCullingCameras();
+    const ClodCullingCamera lodCam = cameraInfos[lodViewId];
     const bool lodCameraIsOrtho = lodCam.isOrtho != 0u;
     StructuredBuffer<ClusterLODNode> lodNodes =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Nodes)];
@@ -728,7 +728,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
             StructuredBuffer<CLodViewDepthSRVIndex> streamDepthIndices = ResourceDescriptorHeap[CLOD_WG_VIEW_DEPTH_SRV_INDICES_DESCRIPTOR_INDEX];
             const uint streamDepthMap = streamDepthIndices[cullViewId].linearDepthSRVIndex;
             if (streamDepthMap != 0u) {
-                const row_major matrix streamPrevModel = ComposeAssemblyPrevModel(instanceTransformIndex, rec.assemblyTransformIndex);
+                const row_major matrix streamPrevModel = ClodHostComposeAssemblyPrevModel(instanceTransformIndex, rec.assemblyTransformIndex);
                 const float3 streamPrevCenter = ToViewSpace(nodeCullCenterObjectSpace, streamPrevModel, cullCamera.prevView);
                 OcclusionCullingPerspectiveTexture2D(
                     streamOccluded, cullCamera, streamPrevCenter, -streamPrevCenter.z,
@@ -1020,7 +1020,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
                     nodeRadiusWorld,
                     depthMapDescriptorIndex);
             } else {
-                const row_major matrix prevModelMatrix = ComposeAssemblyPrevModel(instanceTransformIndex, rec.assemblyTransformIndex);
+                const row_major matrix prevModelMatrix = ClodHostComposeAssemblyPrevModel(instanceTransformIndex, rec.assemblyTransformIndex);
                 const float prevNodeCullScale = MaxAxisScale_RowVector(prevModelMatrix);
                 const float3 prevNodeCenterViewSpace = ToViewSpace(nodeCullCenterObjectSpace, prevModelMatrix, cullCamera.prevView);
                 const float prevNodeRadiusWorld = nodeCullRadiusObjectSpace * prevNodeCullScale;

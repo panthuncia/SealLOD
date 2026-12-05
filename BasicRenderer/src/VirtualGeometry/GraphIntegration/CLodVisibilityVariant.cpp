@@ -3,8 +3,8 @@
 #include <memory>
 #include <stdexcept>
 
-#include "Runtime/Settings/SettingsManager.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtension.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
+#include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesBuildRasterWorkPass.h"
@@ -13,43 +13,43 @@
 #include "Terrain/RenderPasses/TerrainRvtPasses.h"
 
 void CLodVisibilityVariant::AppendPhase1ReyesRasterPasses(
-    CLodExtension& extension,
+    const CLodRasterPipeline& pipeline,
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     std::vector<org::ExternalPassDesc>& outPasses)
 {
-    AppendReyesRasterPassesForPhase(extension, traits, slabGroup, outPasses, 1u);
+    AppendReyesRasterPassesForPhase(pipeline, traits, slabGroup, outPasses, 1u);
 }
 
 void CLodVisibilityVariant::AppendPhase2ReyesRasterPasses(
-    CLodExtension& extension,
+    const CLodRasterPipeline& pipeline,
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     std::vector<org::ExternalPassDesc>& outPasses)
 {
-    AppendReyesRasterPassesForPhase(extension, traits, slabGroup, outPasses, 2u);
+    AppendReyesRasterPassesForPhase(pipeline, traits, slabGroup, outPasses, 2u);
 }
 
 std::string CLodVisibilityVariant::AppendPhase1FineRasterPass(
-    CLodExtension& extension,
+    const CLodRasterPipeline& pipeline,
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     std::vector<org::ExternalPassDesc>& outPasses)
 {
-    return AppendFineRasterPassForPhase(extension, traits, slabGroup, outPasses, 1u);
+    return AppendFineRasterPassForPhase(pipeline, traits, slabGroup, outPasses, 1u);
 }
 
 std::string CLodVisibilityVariant::AppendPhase2FineRasterPass(
-    CLodExtension& extension,
+    const CLodRasterPipeline& pipeline,
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     std::vector<org::ExternalPassDesc>& outPasses)
 {
-    return AppendFineRasterPassForPhase(extension, traits, slabGroup, outPasses, 2u);
+    return AppendFineRasterPassForPhase(pipeline, traits, slabGroup, outPasses, 2u);
 }
 
 void CLodVisibilityVariant::AppendReyesRasterPassesForPhase(
-    CLodExtension& extension,
+    const CLodRasterPipeline& pipeline,
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     std::vector<org::ExternalPassDesc>& outPasses,
@@ -58,22 +58,23 @@ void CLodVisibilityVariant::AppendReyesRasterPassesForPhase(
     if (traits.type != CLodExtensionType::VisiblityBuffer) {
         return;
     }
+    const CLodPipelineResources& resources = pipeline.Resources();
 
     const auto phaseSuffix = std::to_string(phaseIndex);
     auto diceQueuePhase1CountBuffer = std::shared_ptr<org::Buffer>{};
-    auto diceIndirectArgsBuffer = extension.m_reyesDiceIndirectArgsBuffer;
-    auto rasterWorkBuffer = extension.m_reyesRasterWorkBuffer;
-    auto rasterWorkCounterBuffer = extension.m_reyesRasterWorkCounterBuffer;
-    auto rasterWorkIndirectArgsBuffer = extension.m_reyesRasterWorkIndirectArgsBuffer;
-    auto telemetryBuffer = extension.m_reyesTelemetryBufferPhase1;
+    auto diceIndirectArgsBuffer = resources.m_reyesDiceIndirectArgsBuffer;
+    auto rasterWorkBuffer = resources.m_reyesRasterWorkBuffer;
+    auto rasterWorkCounterBuffer = resources.m_reyesRasterWorkCounterBuffer;
+    auto rasterWorkIndirectArgsBuffer = resources.m_reyesRasterWorkIndirectArgsBuffer;
+    auto telemetryBuffer = resources.m_reyesTelemetryBufferPhase1;
 
     if (phaseIndex == 2u) {
-        diceQueuePhase1CountBuffer = extension.m_reyesDiceQueuePhase1CountBuffer;
-        diceIndirectArgsBuffer = extension.m_reyesDiceIndirectArgsBufferPhase2;
-        rasterWorkBuffer = extension.m_reyesRasterWorkBufferPhase2;
-        rasterWorkCounterBuffer = extension.m_reyesRasterWorkCounterBufferPhase2;
-        rasterWorkIndirectArgsBuffer = extension.m_reyesRasterWorkIndirectArgsBufferPhase2;
-        telemetryBuffer = extension.m_reyesTelemetryBufferPhase2;
+        diceQueuePhase1CountBuffer = resources.m_reyesDiceQueuePhase1CountBuffer;
+        diceIndirectArgsBuffer = resources.m_reyesDiceIndirectArgsBufferPhase2;
+        rasterWorkBuffer = resources.m_reyesRasterWorkBufferPhase2;
+        rasterWorkCounterBuffer = resources.m_reyesRasterWorkCounterBufferPhase2;
+        rasterWorkIndirectArgsBuffer = resources.m_reyesRasterWorkIndirectArgsBufferPhase2;
+        telemetryBuffer = resources.m_reyesTelemetryBufferPhase2;
     }
     else if (phaseIndex != 1u) {
         throw std::runtime_error("Unsupported CLod visibility Reyes raster phase.");
@@ -81,29 +82,29 @@ void CLodVisibilityVariant::AppendReyesRasterPassesForPhase(
 
     const bool enablePatchOcclusion =
         traits.usesPhase2OcclusionReplay &&
-        SettingsManager::GetInstance().getSettingGetter<bool>("enableOcclusionCulling")() &&
+        br::render::CLodTryGetBoolSetting("enableOcclusionCulling").value() &&
         (phaseIndex == 1u || phaseIndex == 2u);
     outPasses.push_back(
         org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, std::string("ReyesBuildRasterWorkPass") + phaseSuffix),
             std::make_shared<ReyesBuildRasterWorkPass>(
-                extension.m_reyesDiceQueueBuffer,
-                extension.m_reyesDiceQueueCounterBuffer,
+                resources.m_reyesDiceQueueBuffer,
+                resources.m_reyesDiceQueueCounterBuffer,
                 diceQueuePhase1CountBuffer,
-                extension.m_reyesTessTableConfigsBuffer,
+                resources.m_reyesTessTableConfigsBuffer,
                 rasterWorkBuffer,
                 rasterWorkCounterBuffer,
                 diceIndirectArgsBuffer,
                 telemetryBuffer,
-                extension.m_reyesRasterWorkCapacity,
+                resources.m_reyesRasterWorkCapacity,
                 phaseIndex,
-                enablePatchOcclusion ? extension.m_visibleClustersBuffer : nullptr,
-                enablePatchOcclusion ? extension.m_visibleClusterTransformIndicesBuffer : nullptr,
+                enablePatchOcclusion ? resources.m_visibleClustersBuffer : nullptr,
+                enablePatchOcclusion ? resources.m_visibleClusterTransformIndicesBuffer : nullptr,
                 enablePatchOcclusion,
-                enablePatchOcclusion ? extension.m_reyesReplayDiceQueueBuffer : nullptr,
-                enablePatchOcclusion ? extension.m_reyesReplayDiceQueueCounterBuffer : nullptr,
-                enablePatchOcclusion ? extension.m_reyesReplayDiceQueueOverflowBuffer : nullptr,
-                extension.m_reyesDiceQueueCapacity,
+                enablePatchOcclusion ? resources.m_reyesReplayDiceQueueBuffer : nullptr,
+                enablePatchOcclusion ? resources.m_reyesReplayDiceQueueCounterBuffer : nullptr,
+                enablePatchOcclusion ? resources.m_reyesReplayDiceQueueOverflowBuffer : nullptr,
+                resources.m_reyesDiceQueueCapacity,
                 slabGroup)));
 
     outPasses.push_back(
@@ -113,11 +114,11 @@ void CLodVisibilityVariant::AppendReyesRasterPassesForPhase(
                 rasterWorkCounterBuffer,
                 rasterWorkIndirectArgsBuffer)));
 
-    AppendFineRasterPassForPhase(extension, traits, slabGroup, outPasses, phaseIndex);
+    AppendFineRasterPassForPhase(pipeline, traits, slabGroup, outPasses, phaseIndex);
 }
 
 std::string CLodVisibilityVariant::AppendFineRasterPassForPhase(
-    CLodExtension& extension,
+    const CLodRasterPipeline& pipeline,
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     std::vector<org::ExternalPassDesc>& outPasses,
@@ -126,20 +127,21 @@ std::string CLodVisibilityVariant::AppendFineRasterPassForPhase(
     if (traits.type != CLodExtensionType::VisiblityBuffer) {
         return {};
     }
+    const CLodPipelineResources& resources = pipeline.Resources();
 
     const auto phaseSuffix = std::to_string(phaseIndex);
     const auto passName = MakeVariantPassName(traits, std::string("ReyesPatchRasterPass") + phaseSuffix);
 
-    auto rasterWorkBuffer = extension.m_reyesRasterWorkBuffer;
-    auto rasterWorkCounterBuffer = extension.m_reyesRasterWorkCounterBuffer;
-    auto rasterWorkIndirectArgsBuffer = extension.m_reyesRasterWorkIndirectArgsBuffer;
-    auto telemetryBuffer = extension.m_reyesTelemetryBufferPhase1;
+    auto rasterWorkBuffer = resources.m_reyesRasterWorkBuffer;
+    auto rasterWorkCounterBuffer = resources.m_reyesRasterWorkCounterBuffer;
+    auto rasterWorkIndirectArgsBuffer = resources.m_reyesRasterWorkIndirectArgsBuffer;
+    auto telemetryBuffer = resources.m_reyesTelemetryBufferPhase1;
 
     if (phaseIndex == 2u) {
-        rasterWorkBuffer = extension.m_reyesRasterWorkBufferPhase2;
-        rasterWorkCounterBuffer = extension.m_reyesRasterWorkCounterBufferPhase2;
-        rasterWorkIndirectArgsBuffer = extension.m_reyesRasterWorkIndirectArgsBufferPhase2;
-        telemetryBuffer = extension.m_reyesTelemetryBufferPhase2;
+        rasterWorkBuffer = resources.m_reyesRasterWorkBufferPhase2;
+        rasterWorkCounterBuffer = resources.m_reyesRasterWorkCounterBufferPhase2;
+        rasterWorkIndirectArgsBuffer = resources.m_reyesRasterWorkIndirectArgsBufferPhase2;
+        telemetryBuffer = resources.m_reyesTelemetryBufferPhase2;
     }
     else if (phaseIndex != 1u) {
         throw std::runtime_error("Unsupported CLod visibility fine raster phase.");
@@ -148,21 +150,21 @@ std::string CLodVisibilityVariant::AppendFineRasterPassForPhase(
     auto rasterPassDesc = org::ExternalPassDesc::Compute(
         passName,
         std::make_shared<ReyesPatchRasterizationPass>(
-                extension.m_visibleClustersBuffer,
-                extension.m_visibleClusterTransformIndicesBuffer,
-                extension.m_reyesDiceQueueBuffer,
-                extension.m_reyesDiceQueueCounterBuffer,
+                resources.m_visibleClustersBuffer,
+                resources.m_visibleClusterTransformIndicesBuffer,
+                resources.m_reyesDiceQueueBuffer,
+                resources.m_reyesDiceQueueCounterBuffer,
                 rasterWorkBuffer,
                 rasterWorkCounterBuffer,
-                extension.m_reyesTessTableConfigsBuffer,
-                extension.m_reyesTessTableVerticesBuffer,
-                extension.m_reyesTessTableTrianglesBuffer,
+                resources.m_reyesTessTableConfigsBuffer,
+                resources.m_reyesTessTableVerticesBuffer,
+                resources.m_reyesTessTableTrianglesBuffer,
                 rasterWorkIndirectArgsBuffer,
                 telemetryBuffer,
                 slabGroup,
-                extension.m_visibleClusterCapacity,
+                resources.m_visibleClusterCapacity,
                 phaseIndex,
-                CLodReyesPatchVisibilityIndexBase(extension.m_visibleClusterCapacity)));
+                CLodReyesPatchVisibilityIndexBase(resources.m_visibleClusterCapacity)));
     rasterPassDesc.At(org::ExternalInsertPoint::Before("MaterialHistogramPass"));
     outPasses.push_back(std::move(rasterPassDesc));
 

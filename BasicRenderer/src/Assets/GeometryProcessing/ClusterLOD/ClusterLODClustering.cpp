@@ -1,5 +1,5 @@
-#include <BasicRenderer/Assets/Import/CLodCache.h>
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <CLod/CLodCache.h>
+#include <CLod/ClusterLODUtilities.h>
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelPacking.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODPagePackingTelemetry.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
@@ -47,14 +47,15 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
-#include <BasicRenderer/Streaming/TaskScheduler.h>
-#include "BasicRenderer/Assets/Geometry/VertexLayout.h"
-#include <BasicRenderer/Scene/VertexFlags.h>
+#include <CLod/CLodBuildHost.h>
+#include <condition_variable>
+#include <exception>
+#include <CLod/CLodVertexFormat.h>
 #include <BasicRenderer/Assets/SGGX.h>
-#include "BasicRenderer/Assets/Import/VoxelGroupBuilder.h"
+#include <CLod/VoxelGroupBuilder.h>
 #include <meshoptimizer.h>
 
-#include "../shaders/Common/defines.h"
+#include "../shaders/Include/clod/clodPageFormat.h"
 
 namespace
 {
@@ -358,9 +359,9 @@ namespace
 		const std::vector<uint32_t>& indices,
 		std::vector<DirectX::XMFLOAT4>& outTangents)
 	{
-		constexpr size_t PositionByteOffset = MeshVertexLayout::PositionOffset;
-		constexpr size_t NormalByteOffset = MeshVertexLayout::NormalOffset;
-		constexpr size_t TexcoordByteOffset = MeshVertexLayout::TexcoordOffset(VertexFlags::VERTEX_TEXCOORDS);
+		constexpr size_t PositionByteOffset = clod::VertexLayout::PositionOffset;
+		constexpr size_t NormalByteOffset = clod::VertexLayout::NormalOffset;
+		constexpr size_t TexcoordByteOffset = clod::VertexLayout::TexcoordOffset(clod::kVertexTexcoords);
 
 		if (vertexStrideBytes < (TexcoordByteOffset + sizeof(float) * 2) || indices.empty() || (indices.size() % 3ull) != 0ull)
 		{
@@ -569,8 +570,8 @@ namespace
 		const std::vector<std::byte>& vertices,
 		size_t vertexStrideBytes)
 	{
-		constexpr size_t PositionByteOffset = MeshVertexLayout::PositionOffset;
-		constexpr size_t NormalByteOffset = MeshVertexLayout::NormalOffset;
+		constexpr size_t PositionByteOffset = clod::VertexLayout::PositionOffset;
+		constexpr size_t NormalByteOffset = clod::VertexLayout::NormalOffset;
 
 		std::vector<DirectX::XMFLOAT3> accumulatedNormals(groupLocalToGlobal.size(), DirectX::XMFLOAT3(0.0f, 0.0f, 0.0f));
 
@@ -688,8 +689,7 @@ namespace
 		clodBounds simplified{};
 		std::vector<unsigned int> flattenedIndices;
 		std::vector<CapturedClusterLODCluster> clusters;
-		// Multi-material meshes (merge hierarchies): each cluster's slot goes in descriptor word 15 instead of the
-		// terrain RVT radius, which only terrain reads.
+		// Multi-material meshes (merge hierarchies): each cluster's slot goes in descriptor word 15. Other meshes store 0 there.
 		bool writeMaterialSlots = false;
 	};
 
@@ -715,7 +715,7 @@ namespace
 		const CapturedClusterLODGroup& capturedGroup,
 		uint32_t sourceGroupLocalIndex,
 		const std::vector<std::byte>& vertices,
-		const std::vector<MeshUvSetData>& uvSets,
+		const std::vector<clod::UvSetData>& uvSets,
 		unsigned int vertexFlags,
 		size_t vertexStrideBytes,
 		const std::vector<std::byte>* skinningVertices,
@@ -725,7 +725,8 @@ namespace
 		uint32_t nodeBoneLimit,
 		bool recomputeNormals,
 		bool reserveNormalSpread = false,
-		uint32_t remapReservePerTriangle = 0u)
+		uint32_t remapReservePerTriangle = 0u,
+		const std::function<std::optional<uint32_t>(const ClusterLODClusterHostWordInput&)>* clusterHostWord = nullptr)
 	{
 		ZoneScopedN("ClusterLODUtilities::Build::BuildClusterLODGroupOutput");
 		TracyPlot("CLOD.Build.GroupOutput.InputClusters", static_cast<int64_t>(capturedGroup.clusters.size()));
@@ -928,14 +929,14 @@ namespace
 			}
 		}
 
-		const bool hasNormalStream = (vertexFlags & VertexFlags::VERTEX_NORMALS) != 0u &&
-			vertexStrideBytes >= MeshVertexLayout::NormalOffset + sizeof(float) * 3;
-		const bool hasTexcoordStream = (vertexFlags & VertexFlags::VERTEX_TEXCOORDS) != 0u &&
-			vertexStrideBytes >= MeshVertexLayout::TexcoordOffset(vertexFlags) + sizeof(float) * 2;
-		const bool hasColorStream = (vertexFlags & VertexFlags::VERTEX_COLORS) != 0u &&
-			vertexStrideBytes >= MeshVertexLayout::ColorOffset(vertexFlags) + sizeof(float) * 3;
-		const bool hasTangentStream = (vertexFlags & VertexFlags::VERTEX_TANGENTS) != 0u &&
-			vertexStrideBytes >= MeshVertexLayout::TangentOffset(vertexFlags) + sizeof(float) * 4;
+		const bool hasNormalStream = (vertexFlags & clod::kVertexNormals) != 0u &&
+			vertexStrideBytes >= clod::VertexLayout::NormalOffset + sizeof(float) * 3;
+		const bool hasTexcoordStream = (vertexFlags & clod::kVertexTexcoords) != 0u &&
+			vertexStrideBytes >= clod::VertexLayout::TexcoordOffset(vertexFlags) + sizeof(float) * 2;
+		const bool hasColorStream = (vertexFlags & clod::kVertexColors) != 0u &&
+			vertexStrideBytes >= clod::VertexLayout::ColorOffset(vertexFlags) + sizeof(float) * 3;
+		const bool hasTangentStream = (vertexFlags & clod::kVertexTangents) != 0u &&
+			vertexStrideBytes >= clod::VertexLayout::TangentOffset(vertexFlags) + sizeof(float) * 4;
 		std::vector<DirectX::XMFLOAT3> groupNormals;
 		if (hasNormalStream)
 		{
@@ -955,7 +956,7 @@ namespace
 
 				for (size_t groupVertexIndex = 0; groupVertexIndex < groupNormals.size(); ++groupVertexIndex)
 				{
-					const size_t destinationByteOffset = groupVertexIndex * vertexStrideBytes + MeshVertexLayout::NormalOffset;
+					const size_t destinationByteOffset = groupVertexIndex * vertexStrideBytes + clod::VertexLayout::NormalOffset;
 					std::memcpy(output.vertexChunk.data() + destinationByteOffset, &groupNormals[groupVertexIndex].x, sizeof(float));
 					std::memcpy(output.vertexChunk.data() + destinationByteOffset + sizeof(float), &groupNormals[groupVertexIndex].y, sizeof(float));
 					std::memcpy(output.vertexChunk.data() + destinationByteOffset + sizeof(float) * 2, &groupNormals[groupVertexIndex].z, sizeof(float));
@@ -965,7 +966,7 @@ namespace
 			{
 				for (size_t groupVertexIndex = 0; groupVertexIndex < groupLocalToGlobal.size(); ++groupVertexIndex)
 				{
-					const size_t offset = groupVertexIndex * vertexStrideBytes + MeshVertexLayout::NormalOffset;
+					const size_t offset = groupVertexIndex * vertexStrideBytes + clod::VertexLayout::NormalOffset;
 					std::memcpy(&groupNormals[groupVertexIndex], output.vertexChunk.data() + offset, sizeof(DirectX::XMFLOAT3));
 				}
 			}
@@ -979,20 +980,20 @@ namespace
 			for (size_t groupVertexIndex = 0; groupVertexIndex < groupLocalToGlobal.size(); ++groupVertexIndex)
 			{
 				DirectX::XMFLOAT4 tangent{};
-				const size_t offset = groupVertexIndex * vertexStrideBytes + MeshVertexLayout::TangentOffset(vertexFlags);
+				const size_t offset = groupVertexIndex * vertexStrideBytes + clod::VertexLayout::TangentOffset(vertexFlags);
 				std::memcpy(&tangent, output.vertexChunk.data() + offset, sizeof(tangent));
 				groupTangents[groupVertexIndex] = tangent;
 			}
 		}
 
-		std::vector<MeshUvSetData> groupUvSets;
+		std::vector<clod::UvSetData> groupUvSets;
 		groupUvSets.reserve(uvSets.size());
 		const size_t sourceVertexCount = vertexStrideBytes > 0 ? (vertices.size() / vertexStrideBytes) : 0u;
 		{
 			ZoneScopedN("ClusterLODUtilities::Build::GroupOutput::BuildUvSets");
-			for (const MeshUvSetData& sourceUvSet : uvSets)
+			for (const clod::UvSetData& sourceUvSet : uvSets)
 			{
-				MeshUvSetData groupUvSet;
+				clod::UvSetData groupUvSet;
 				groupUvSet.name = sourceUvSet.name;
 				groupUvSet.values.resize(groupLocalToGlobal.size(), DirectX::XMFLOAT2(0.0f, 0.0f));
 
@@ -1011,12 +1012,12 @@ namespace
 		if (groupUvSets.empty() && hasTexcoordStream)
 		{
 			ZoneScopedN("ClusterLODUtilities::Build::GroupOutput::BuildLegacyUvSet");
-			MeshUvSetData legacyUvSet;
+			clod::UvSetData legacyUvSet;
 			legacyUvSet.name = "UV0";
 			legacyUvSet.values.resize(groupLocalToGlobal.size());
 			for (size_t groupVertexIndex = 0; groupVertexIndex < groupLocalToGlobal.size(); ++groupVertexIndex)
 			{
-				const size_t offset = groupVertexIndex * vertexStrideBytes + MeshVertexLayout::TexcoordOffset(vertexFlags);
+				const size_t offset = groupVertexIndex * vertexStrideBytes + clod::VertexLayout::TexcoordOffset(vertexFlags);
 				std::memcpy(&legacyUvSet.values[groupVertexIndex], output.vertexChunk.data() + offset, sizeof(DirectX::XMFLOAT2));
 			}
 			groupUvSets.push_back(std::move(legacyUvSet));
@@ -1030,7 +1031,7 @@ namespace
 			for (size_t groupVertexIndex = 0; groupVertexIndex < groupLocalToGlobal.size(); ++groupVertexIndex)
 			{
 				DirectX::XMFLOAT3 color{};
-				const size_t offset = groupVertexIndex * vertexStrideBytes + MeshVertexLayout::ColorOffset(vertexFlags);
+				const size_t offset = groupVertexIndex * vertexStrideBytes + clod::VertexLayout::ColorOffset(vertexFlags);
 				std::memcpy(&color, output.vertexChunk.data() + offset, sizeof(DirectX::XMFLOAT3));
 				compressedColorWords.push_back(PackColorUnorm8(color));
 			}
@@ -1155,6 +1156,9 @@ namespace
 				uint32_t attributeMask = 0;
 				std::vector<uint32_t> boneList;
 				std::vector<PerUvSetCompression> uvSets;
+				// What ClusterLODBuilderSettings::clusterHostWord returned for the cluster. A value sets CLOD_PAGE_ATTRIBUTE_HOST_WORDS,
+				// so its page carries the host-word array.
+				std::optional<uint32_t> hostWord;
 			};
 
 			auto GetMeshletPositionBytes = [](const meshopt_Meshlet& meshlet) -> uint32_t
@@ -1197,6 +1201,19 @@ namespace
 					comp.bitsX = BitsNeededForRange(static_cast<uint32_t>(meshletMaxQ[0] - meshletMinQ[0]));
 					comp.bitsY = BitsNeededForRange(static_cast<uint32_t>(meshletMaxQ[1] - meshletMinQ[1]));
 					comp.bitsZ = BitsNeededForRange(static_cast<uint32_t>(meshletMaxQ[2] - meshletMinQ[2]));
+					if (clusterHostWord != nullptr && *clusterHostWord)
+					{
+						ClusterLODClusterHostWordInput hostWordInput{};
+						hostWordInput.positions = groupPositions.data();
+						hostWordInput.vertexIndices = output.meshletVertices.data() + meshlet.vertex_offset;
+						hostWordInput.vertexCount = meshlet.vertex_count;
+						hostWordInput.boundingSphere = output.meshletBounds[mi].sphere;
+						comp.hostWord = (*clusterHostWord)(hostWordInput);
+						if (comp.hostWord.has_value())
+						{
+							comp.attributeMask |= CLOD_PAGE_ATTRIBUTE_HOST_WORDS;
+						}
+					}
 					if (hasNormals)
 					{
 						comp.attributeMask |= CLOD_PAGE_ATTRIBUTE_NORMAL;
@@ -1544,7 +1561,7 @@ namespace
 			}
 
 			// === Build page blobs: new SoA format ===
-				// Layout: Header | CoreDescriptors | UvDescriptors | PositionStream | Optional normal stream |
+			// Layout: Header | CoreDescriptors | Optional host words | UvDescriptors | PositionStream | Optional normal stream |
 			//         UV bitstream directory | UV bitstreams | TriangleStream
 			output.pageBlobs.resize(pageBins.size());
 			TracyPlot("CLOD.Build.GroupOutput.Pages", static_cast<int64_t>(pageBins.size()));
@@ -1563,17 +1580,23 @@ namespace
 				const bool pageHasJoints = (page.attributeMask & CLOD_PAGE_ATTRIBUTE_JOINTS) != 0u;
 				const bool pageHasWeights = (page.attributeMask & CLOD_PAGE_ATTRIBUTE_WEIGHTS) != 0u;
 				const bool pageHasUvSets = page.uvSetCount > 0u;
+				const bool pageHasHostWords = (page.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) != 0u;
 
 				// Compute stream offsets
 				const uint32_t descriptorOffset = static_cast<uint32_t>(align4(CLOD_PAGE_HEADER_SIZE));
 				const size_t descriptorBytes = static_cast<size_t>(pageMeshletCount) * sizeof(CLodMeshletDescriptor);
+				// The host words follow the core descriptors (CLodPageHostWordOffset), and shift everything after them.
+				const uint32_t hostWordOffset = static_cast<uint32_t>(align4(descriptorOffset + descriptorBytes));
+				const size_t afterDescriptorBytes = pageHasHostWords
+					? align4(static_cast<size_t>(hostWordOffset) + static_cast<size_t>(pageMeshletCount) * sizeof(uint32_t))
+					: static_cast<size_t>(descriptorOffset) + descriptorBytes;
 				const uint32_t uvDescriptorOffset = pageHasUvSets
-					? static_cast<uint32_t>(align4(descriptorOffset + descriptorBytes))
+					? static_cast<uint32_t>(align4(afterDescriptorBytes))
 					: 0u;
 				const size_t uvDescriptorBytes = pageHasUvSets
 					? static_cast<size_t>(pageMeshletCount) * static_cast<size_t>(page.uvSetCount) * sizeof(CLodMeshletUvDescriptor)
 					: 0u;
-				const uint32_t positionBitstreamOffset = static_cast<uint32_t>(align4(pageHasUvSets ? (uvDescriptorOffset + uvDescriptorBytes) : (descriptorOffset + descriptorBytes)));
+				const uint32_t positionBitstreamOffset = static_cast<uint32_t>(align4(pageHasUvSets ? (uvDescriptorOffset + uvDescriptorBytes) : afterDescriptorBytes));
 				const size_t positionBytes = static_cast<size_t>(pageTotals.totalPositionBytes);
 				const uint32_t normalArrayOffset = pageHasNormals
 					? static_cast<uint32_t>(align4(positionBitstreamOffset + positionBytes))
@@ -1676,26 +1699,15 @@ namespace
 
 					const BoundingSphere& bounds = output.meshletBounds[mi];
 					desc.bounds = bounds.sphere;
-					float minTerrainX = (std::numeric_limits<float>::max)();
-					float minTerrainY = (std::numeric_limits<float>::max)();
-					float maxTerrainX = -(std::numeric_limits<float>::max)();
-					float maxTerrainY = -(std::numeric_limits<float>::max)();
-					for (uint32_t vi = 0; vi < meshlet.vertex_count; ++vi)
-					{
-						const uint32_t gv = output.meshletVertices[meshlet.vertex_offset + vi];
-						const DirectX::XMFLOAT3& position = groupPositions[gv];
-						minTerrainX = std::min(minTerrainX, position.x);
-						minTerrainY = std::min(minTerrainY, -position.z);
-						maxTerrainX = std::max(maxTerrainX, position.x);
-						maxTerrainY = std::max(maxTerrainY, -position.z);
-					}
-					desc.terrainRvtLocalSkyrimXYRadius = meshlet.vertex_count > 0u
-						? 0.5f * std::max(maxTerrainX - minTerrainX, maxTerrainY - minTerrainY)
-						: bounds.sphere.w;
+					// Word 15: the material slot (0 for meshes without slots). The host word goes in the page's host-word array.
 					if (capturedGroup.writeMaterialSlots)
 					{
-						desc.terrainRvtLocalSkyrimXYRadius = std::bit_cast<float>(
-							mi < output.meshletMaterialSlots.size() ? output.meshletMaterialSlots[mi] : 0u);
+						desc.materialSlot = mi < output.meshletMaterialSlots.size() ? output.meshletMaterialSlots[mi] : 0u;
+					}
+					if (pageHasHostWords)
+					{
+						const uint32_t hostWord = comp.hostWord.value_or(0u);
+						std::memcpy(blob.data() + hostWordOffset + static_cast<size_t>(li) * sizeof(uint32_t), &hostWord, sizeof(uint32_t));
 					}
 					if (pageHasUvSets)
 					{
@@ -1915,7 +1927,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 	const std::vector<std::byte>* skinningVertices,
 	unsigned int skinningVertexSize,
 	const std::vector<uint32_t>& indices,
-	const std::vector<MeshUvSetData>& uvSets,
+	const std::vector<clod::UvSetData>& uvSets,
 	unsigned int flags,
 	const ClusterLODBuilderSettings& settings,
 	const VoxelCoverageMaterialSampler* coverageMaterialSampler,
@@ -1938,10 +1950,10 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 	const float normalAttributeWeight = std::max(0.0f, settings.normalAttributeWeight);
 	const float tangentAttributeWeight = std::max(0.0f, settings.simplifyTangentWeight);
 	const float tangentSignAttributeWeight = std::max(0.0f, settings.simplifyTangentSignWeight);
-	const bool hasNormalStreamInSource = (flags & VertexFlags::VERTEX_NORMALS) != 0u &&
-		vertexStrideBytes >= MeshVertexLayout::NormalOffset + sizeof(float) * 3;
-	const bool hasTexcoordStreamInSource = (flags & VertexFlags::VERTEX_TEXCOORDS) != 0u &&
-		vertexStrideBytes >= MeshVertexLayout::TexcoordOffset(flags) + sizeof(float) * 2;
+	const bool hasNormalStreamInSource = (flags & clod::kVertexNormals) != 0u &&
+		vertexStrideBytes >= clod::VertexLayout::NormalOffset + sizeof(float) * 3;
+	const bool hasTexcoordStreamInSource = (flags & clod::kVertexTexcoords) != 0u &&
+		vertexStrideBytes >= clod::VertexLayout::TexcoordOffset(flags) + sizeof(float) * 2;
 	const bool recomputeGroupNormals = hasNormalStreamInSource && !settings.preserveImportedNormals;
 	std::vector<float> simplifyAttributeStream;
 	std::vector<float> simplifyAttributeWeights;
@@ -2033,7 +2045,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 
 			if (enableNormalAttributeSimplification && hasNormalStreamInSource)
 			{
-				const size_t normalSourceByteOffset = vertexIndex * vertexStrideBytes + MeshVertexLayout::NormalOffset;
+				const size_t normalSourceByteOffset = vertexIndex * vertexStrideBytes + clod::VertexLayout::NormalOffset;
 				std::memcpy(&simplifyAttributeStream[destinationFloatOffset], vertices.data() + normalSourceByteOffset, sizeof(float) * 3);
 				destinationFloatOffset += 3ull;
 			}
@@ -2050,7 +2062,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 
 			if (updateTexcoordSolved)
 			{
-				const size_t texcoordSourceByteOffset = vertexIndex * vertexStrideBytes + MeshVertexLayout::TexcoordOffset(flags);
+				const size_t texcoordSourceByteOffset = vertexIndex * vertexStrideBytes + clod::VertexLayout::TexcoordOffset(flags);
 				std::memcpy(&simplifyAttributeStream[destinationFloatOffset], vertices.data() + texcoordSourceByteOffset, sizeof(float) * 2);
 				destinationFloatOffset += 2ull;
 			}
@@ -2108,7 +2120,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 		}
 	}
 	const std::vector<std::byte>& buildVertices = replacementsActive ? replacementStore.vertices : vertices;
-	const std::vector<MeshUvSetData>& buildUvSets = replacementsActive ? replacementStore.uvSets : uvSets;
+	const std::vector<clod::UvSetData>& buildUvSets = replacementsActive ? replacementStore.uvSets : uvSets;
 	const std::vector<std::byte>* buildSkinning = replacementStore.skinning != nullptr ? replacementStore.skinning : skinningVertices;
 
 	clodConfig config = clodDefaultConfig(/*max_triangles=*/MS_MESHLET_SIZE);
@@ -2181,7 +2193,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 			clod_detail::SimplifySurfaceView view = source;
 			const std::byte* base = buildVertices->data();
 			view.positions = reinterpret_cast<const float*>(base);
-			view.normals = source.normals ? reinterpret_cast<const float*>(base + MeshVertexLayout::NormalOffset) : nullptr;
+			view.normals = source.normals ? reinterpret_cast<const float*>(base + clod::VertexLayout::NormalOffset) : nullptr;
 			view.indices = indices;
 			view.indexCount = indexCount;
 			return view;
@@ -2336,7 +2348,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 		clod_detail::SimplifySurfaceView& source = simplifyValidation.source;
 		source.positions = reinterpret_cast<const float*>(vertices.data());
 		source.positionStride = vertexStrideBytes;
-		source.normals = hasNormalStreamInSource ? reinterpret_cast<const float*>(vertices.data() + MeshVertexLayout::NormalOffset) : nullptr;
+		source.normals = hasNormalStreamInSource ? reinterpret_cast<const float*>(vertices.data() + clod::VertexLayout::NormalOffset) : nullptr;
 		source.normalStride = vertexStrideBytes;
 		source.indices = idx;
 		source.indexCount = indices.size();
@@ -2403,11 +2415,11 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 	{
 		clod_detail::ReplacementVertexLayout layout{};
 		layout.vertexStride = vertexStrideBytes;
-		layout.normalOffset = MeshVertexLayout::NormalOffset;
-		const bool hasTangentStreamInSource = (flags & VertexFlags::VERTEX_TANGENTS) != 0u &&
-			vertexStrideBytes >= MeshVertexLayout::TangentOffset(flags) + sizeof(float) * 4;
-		layout.tangentOffset = hasTangentStreamInSource ? MeshVertexLayout::TangentOffset(flags) : SIZE_MAX;
-		layout.texcoordOffset = hasTexcoordStreamInSource ? MeshVertexLayout::TexcoordOffset(flags) : SIZE_MAX;
+		layout.normalOffset = clod::VertexLayout::NormalOffset;
+		const bool hasTangentStreamInSource = (flags & clod::kVertexTangents) != 0u &&
+			vertexStrideBytes >= clod::VertexLayout::TangentOffset(flags) + sizeof(float) * 4;
+		layout.tangentOffset = hasTangentStreamInSource ? clod::VertexLayout::TangentOffset(flags) : SIZE_MAX;
+		layout.texcoordOffset = hasTexcoordStreamInSource ? clod::VertexLayout::TexcoordOffset(flags) : SIZE_MAX;
 		layout.attributeStride = simplifyAttributeStream.empty() ? 0u : simplifyAttributeStride;
 		layout.normalAttribute = enableNormalAttributeSimplification && hasNormalStreamInSource ? 0 : -1;
 		layout.tangentAttribute = enableNormalAttributeSimplification && !tangentAttributeStream.empty() ? (layout.normalAttribute >= 0 ? 3 : 0) : -1;
@@ -2502,7 +2514,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 		{
 			simplifyValidation.textureSource.positions = reinterpret_cast<const float*>(vertices.data());
 			simplifyValidation.textureSource.positionStride = vertexStrideBytes;
-			simplifyValidation.textureSource.uvs = reinterpret_cast<const float*>(vertices.data() + MeshVertexLayout::TexcoordOffset(flags));
+			simplifyValidation.textureSource.uvs = reinterpret_cast<const float*>(vertices.data() + clod::VertexLayout::TexcoordOffset(flags));
 			simplifyValidation.textureSource.uvStride = vertexStrideBytes;
 			simplifyValidation.textureSource.indices = idx;
 			simplifyValidation.textureSource.indexCount = indices.size();
@@ -2575,7 +2587,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 	if (textureChannel)
 	{
 		textureChannelSourceUvs = textureChannelUsesSets ? reinterpret_cast<const float*>(uvSets[0].values.data())
-			: reinterpret_cast<const float*>(vertices.data() + MeshVertexLayout::TexcoordOffset(flags));
+			: reinterpret_cast<const float*>(vertices.data() + clod::VertexLayout::TexcoordOffset(flags));
 		textureChannelSourceUvStride = textureChannelUsesSets ? sizeof(DirectX::XMFLOAT2) : vertexStrideBytes;
 		if (textureCharts.empty())
 		{
@@ -2602,7 +2614,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 		struct CaptureOutputContext
 		{
 			const std::vector<std::byte>* vertices = nullptr;
-			const std::vector<MeshUvSetData>* uvSets = nullptr;
+			const std::vector<clod::UvSetData>* uvSets = nullptr;
 			unsigned int vertexFlags = 0;
 			size_t vertexStrideBytes = 0;
 			const std::vector<std::byte>* skinningVertices = nullptr;
@@ -2626,6 +2638,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 			bool recomputeGroupNormals = false;
 			bool reserveNormalSpread = false; // stage 6 step 3: lodNormalSpread
 			uint32_t remapReservePerTriangle = 0u; // stage 6 step 2 refinement: lodErrorChannelsTextureRemapReserve
+			const std::function<std::optional<uint32_t>(const ClusterLODClusterHostWordInput&)>* clusterHostWord = nullptr; // the settings' hook
 			std::atomic<uint32_t> nextGroupId = 0;
 			std::mutex finalizeMutex;
 			// Groups output but not yet built (FlushOutputs): their build is a function of the group and its id, so the builds run
@@ -2717,11 +2730,12 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 							context->nodeBoneLimit,
 							context->recomputeGroupNormals,
 							context->reserveNormalSpread,
-							context->remapReservePerTriangle);
+							context->remapReservePerTriangle,
+							context->clusterHostWord);
 					}
 				};
 				oneapi::tbb::this_task_arena::isolate([&] {
-					TaskSchedulerManager::GetInstance().ParallelFor("ClusterLODUtilities::BuildGroupOutputs", context->pending.size(), build);
+					clod::ParallelFor("ClusterLODUtilities::BuildGroupOutputs", context->pending.size(), build);
 				});
 				for (size_t index = 0; index < context->pending.size(); ++index)
 				{
@@ -2795,7 +2809,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 			{
 				ZoneScopedN("ClusterLODUtilities::Build::Iterate");
 				TracyPlot("CLOD.Build.IterationTasks", static_cast<int64_t>(taskCount));
-				TaskSchedulerManager::GetInstance().ParallelFor("ClusterLODUtilities::BuildIteration", taskCount, [&](size_t taskIndex)
+				clod::ParallelFor("ClusterLODUtilities::BuildIteration", taskCount, [&](size_t taskIndex)
 					{
 						clodBuild_iterationTask(iterationContext, taskIndex, 0);
 					});
@@ -2805,7 +2819,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 			static void ParallelFor(void*, size_t count, void (*body)(void*, size_t), void* bodyContext)
 			{
 				oneapi::tbb::this_task_arena::isolate([&] {
-					TaskSchedulerManager::GetInstance().ParallelFor("ClusterLODUtilities::BuildSplit", count, [&](size_t index) { body(bodyContext, index); });
+					clod::ParallelFor("ClusterLODUtilities::BuildSplit", count, [&](size_t index) { body(bodyContext, index); });
 				});
 			}
 		};
@@ -2838,6 +2852,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 		captureContext.remapReservePerTriangle = textureChannel && ClusterLODUvRemapActive(settings) && materialAppearance != nullptr &&
 				!materialAppearance->alphaMasked && materialAppearance->hasBaseColorTexture
 			? settings.lodErrorChannelsTextureRemapReserve : 0u;
+		captureContext.clusterHostWord = &settings.clusterHostWord;
 		{
 			ZoneScopedN("ClusterLODUtilities::Build::clodBuildEx");
 			// Each depth's simplifications run in parallel; groups are still output and split in order, so the result is
@@ -3053,7 +3068,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 			clod_detail::SimplifySurfaceView source{};
 			source.positions = reinterpret_cast<const float*>(vertices.data());
 			source.positionStride = vertexStrideBytes;
-			source.normals = hasNormalStreamInSource ? reinterpret_cast<const float*>(vertices.data() + MeshVertexLayout::NormalOffset) : nullptr;
+			source.normals = hasNormalStreamInSource ? reinterpret_cast<const float*>(vertices.data() + clod::VertexLayout::NormalOffset) : nullptr;
 			source.normalStride = vertexStrideBytes;
 			source.indices = idx;
 			source.indexCount = indices.size();
@@ -3082,7 +3097,7 @@ ClusterLODPrebuildArtifacts BuildClusterLODArtifactsFromGeometry(
 			}
 			else
 			{
-				textureInputs.buildUvs = reinterpret_cast<const float*>(buildVertices.data() + MeshVertexLayout::TexcoordOffset(flags));
+				textureInputs.buildUvs = reinterpret_cast<const float*>(buildVertices.data() + clod::VertexLayout::TexcoordOffset(flags));
 				textureInputs.buildUvStride = vertexStrideBytes;
 				textureInputs.buildVertexCount = buildVertices.size() / vertexStrideBytes;
 			}

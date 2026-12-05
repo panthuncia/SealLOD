@@ -1,5 +1,15 @@
 #pragma once
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <BasicRenderer/Streaming/CLodGeometryTypes.h>
+#include <ORGModuleServices/Modules/FileReadService.h>
 
 // Narrow renderer-scoped storage and residency service used by CLOD streaming.
 // It deliberately excludes mesh authoring, scene objects, views and resource
@@ -30,9 +40,14 @@ public:
 		const CLodCache::GroupPayloadLayoutMetadata* = nullptr) = 0;
 	virtual bool TryGetCLodGroupPayloadLayout(uint32_t,
 		CLodCache::GroupPayloadLayoutMetadata&, std::string* = nullptr) = 0;
-	virtual bool IsCLodStreamingDirectStorageEnabled() const = 0;
-	virtual std::pair<std::size_t, std::size_t> GetPendingCLodDirectStorageCounts() const = 0;
-	virtual bool LaunchPendingCLodDirectStorageUploads(rhi::Timeline, uint64_t) = 0;
+	// Whether groups whose pages are pre-allocated read straight into the page pool (the storage's GPU reads), so their
+	// children's layouts are worth prefetching with them.
+	virtual bool IsCLodGpuDirectReadEnabled() const = 0;
+	// GPU reads prepared but not launched, and launched but not finished.
+	virtual std::pair<std::size_t, std::size_t> GetPendingCLodGpuReadCounts() const = 0;
+	// Launches every prepared GPU read as one batch that waits for after (the point past the last GPU use of the target
+	// pages). False when nothing was launched.
+	virtual bool LaunchPendingCLodGpuReads(org::modules::FileReadFencePoint after) = 0;
 	virtual void InvalidateCLodDiskStreamingPipeline() = 0;
 	virtual br::render::CLodGroupStreamingInfo GetCLodGroupStreamingInfo(uint32_t) const = 0;
 	virtual PagePool* GetCLodPagePool() const = 0;

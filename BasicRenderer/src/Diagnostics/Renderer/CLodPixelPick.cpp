@@ -6,22 +6,20 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <span>
 #include <sstream>
+#include <vector>
 
-#include <BasicRenderer/Assets/ClusterLODShaderTypes.h>
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
 #include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Assets/MaterialDescription.h>
-#include <BasicRenderer/Diagnostics/CLodTelemetry.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h>
 
 namespace br::diagnostics {
 	namespace {
-		// visibilityPacking.hlsli: 31 depth bits, 26 cluster bits, 7 triangle bits.
-		constexpr std::uint32_t kTriangleBits = 7u, kClusterBits = 26u;
 		constexpr std::size_t kSurfaceRecordBytes = 32u;
-		constexpr std::uint32_t kVoxelFlag = 0x80000000u;
 
 		template<class T>
 		bool Row(const std::vector<std::byte>* table, std::size_t index, T& out)
@@ -51,6 +49,30 @@ namespace br::diagnostics {
 			prim = known->second.cachePrimPath;
 			subset = known->second.cacheSubsetName;
 			mesh = known->second.mesh.lock();
+		}
+
+		std::span<const std::byte> Bytes(const std::vector<std::byte>& table)
+		{
+			return { table.data(), table.size() };
+		}
+
+		std::span<const std::byte> Bytes(const std::shared_ptr<const std::vector<std::byte>>& table)
+		{
+			return table ? Bytes(*table) : std::span<const std::byte>{};
+		}
+
+		clod::CLodVisKeyTables CLodTables(const Renderer::CLodInspectionFrame& frame)
+		{
+			clod::CLodVisKeyTables tables;
+			tables.visibleClusters = Bytes(frame.visibleClusters);
+			tables.visibleClusterSideBand = Bytes(frame.visibleClusterSideBand);
+			tables.reyesDiceQueue = Bytes(frame.reyesDiceQueue);
+			tables.reyesPatchIndexBase = frame.reyesPatchIndexBase;
+			tables.groups = Bytes(frame.groups);
+			tables.meshMetadata = Bytes(frame.meshMetadata);
+			tables.clodOffsets = Bytes(frame.clodOffsets);
+			tables.materialPalettes = Bytes(frame.materialPalettes);
+			return tables;
 		}
 
 		std::string Index(std::uint32_t value)
@@ -91,48 +113,29 @@ namespace br::diagnostics {
 			                              : "the frame has no visibility keys";
 			return pick;
 		}
-		const std::uint64_t key = frame.visibility[pixelIndex];
-		if (key == ~std::uint64_t{ 0 }) {
-			pick.error = "no geometry (cleared visibility key)";
+		// CLod decodes the key, its cluster, the cluster's meshes and the palette; the draw record and its template are ours.
+		const clod::CLodVisKeyTables tables = CLodTables(frame);
+		const clod::CLodVisKeyDescription key = clod::DescribeCLodVisKey(frame.visibility[pixelIndex], tables);
+		pick.hit = key.hit;
+		pick.depth = key.depth;
+		pick.keyCluster = key.keyCluster;
+		pick.keyTriangle = key.keyTriangle;
+		pick.reyesPatch = key.reyesPatch;
+		pick.reyesPatchIndex = key.reyesPatchIndex;
+		pick.reyesDiceMaterialIndex = key.reyesDiceMaterialIndex;
+		pick.reyesDiceFlags = key.reyesDiceFlags;
+		pick.visibleCluster = key.visibleCluster;
+		pick.triangle = key.triangle;
+		pick.voxel = key.voxel;
+		pick.drawRecord = key.drawRecord;
+		pick.localMeshlet = key.localMeshlet;
+		pick.globalGroup = key.globalGroup;
+		pick.hasSideBand = key.hasSideBand;
+		pick.assemblyTransform = key.assemblyTransform;
+		pick.sideBandPaletteIndex = key.sideBandPaletteIndex;
+		if (!key.error.empty()) {
+			pick.error = key.error;
 			return pick;
-		}
-		pick.hit = true;
-		pick.keyTriangle = static_cast<std::uint32_t>(key & ((1u << kTriangleBits) - 1u));
-		pick.keyCluster = static_cast<std::uint32_t>((key >> kTriangleBits) & ((1u << kClusterBits) - 1u));
-		const std::uint32_t depthBits = static_cast<std::uint32_t>(key >> (kTriangleBits + kClusterBits)) << 1u;
-		std::memcpy(&pick.depth, &depthBits, sizeof(pick.depth));
-
-		pick.visibleCluster = pick.keyCluster;
-		pick.triangle = pick.keyTriangle;
-		if (pick.keyCluster >= frame.reyesPatchIndexBase) {
-			pick.reyesPatch = true;
-			pick.reyesPatchIndex = pick.keyCluster - frame.reyesPatchIndexBase;
-			CLodReyesDiceQueueEntry dice{};
-			if (!Row(&frame.reyesDiceQueue, pick.reyesPatchIndex, dice)) {
-				pick.error = "Reyes patch key outside the read dice queue";
-				return pick;
-			}
-			pick.visibleCluster = dice.visibleClusterIndex;
-			pick.triangle = dice.sourcePrimitiveAndSplitConfig & 0xFFFFu;
-			pick.reyesDiceMaterialIndex = dice.materialIndex;
-			pick.reyesDiceFlags = dice.flags;
-		}
-
-		std::array<std::uint32_t, 4> cluster{};
-		if (!Row(&frame.visibleClusters, pick.visibleCluster, cluster)) {
-			pick.error = "visible cluster outside the read buffer";
-			return pick;
-		}
-		pick.drawRecord = cluster[0] >> PackedVisibleClusterViewBits;
-		pick.localMeshlet = cluster[1] & 0x3FFFu;
-		pick.globalGroup = ((cluster[1] >> 14u) & 0x3FFFFu) | ((cluster[2] & 0x3u) << 18u) | (((cluster[3] >> 30u) & 0x1u) << 20u);
-		pick.voxel = (cluster[3] & kVoxelFlag) != 0u;
-
-		std::array<std::uint32_t, 2> sideBand{};
-		if (Row(&frame.visibleClusterSideBand, pick.visibleCluster, sideBand)) {
-			pick.hasSideBand = true;
-			pick.assemblyTransform = sideBand[0];
-			pick.sideBandPaletteIndex = sideBand[1];
 		}
 
 		InstanceDrawRecordCB draw{};
@@ -156,38 +159,21 @@ namespace br::diagnostics {
 			pick.perMeshReyesEvalCompileFlagsID = perMesh.materialReyesEvalCompileFlagsID;
 		}
 
-		MeshInstanceClodOffsets offsets{};
-		CLodMeshMetadata metadata{};
-		if (Row(frame.clodOffsets, draw.clodOffsetIndex, offsets) && Row(frame.meshMetadata, offsets.clodMeshMetadataIndex, metadata)) {
-			pick.drawMetadata = offsets.clodMeshMetadataIndex;
-			pick.drawMeshIdentity = (static_cast<std::uint64_t>(metadata.meshIdentityHi) << 32u) | metadata.meshIdentityLo;
-			pick.drawMaterialSlotCount = metadata.materialSlotCount;
-		}
-		// GPU copy of the group: the CPU's firstGroupVertex field carries partIndex, the metadata row of the owning part.
-		ClusterLODGroup group{};
-		CLodMeshMetadata partMetadata{};
-		if (Row(frame.groups, pick.globalGroup, group) && Row(frame.meshMetadata, group.firstGroupVertex, partMetadata)) {
-			pick.partMetadata = group.firstGroupVertex;
-			pick.partMeshIdentity = (static_cast<std::uint64_t>(partMetadata.meshIdentityHi) << 32u) | partMetadata.meshIdentityLo;
-			pick.partMaterialSlotCount = partMetadata.materialSlotCount;
-			pick.partPerMesh = partMetadata.perMeshBufferIndex;
-		}
+		const clod::CLodClusterMeshDescription meshes = clod::DescribeCLodClusterMeshes(draw.clodOffsetIndex, pick.globalGroup, tables);
+		pick.drawMetadata = meshes.drawMetadata;
+		pick.drawMeshIdentity = meshes.drawMeshIdentity;
+		pick.drawMaterialSlotCount = meshes.drawMaterialSlotCount;
+		pick.partMetadata = meshes.partMetadata;
+		pick.partMeshIdentity = meshes.partMeshIdentity;
+		pick.partMaterialSlotCount = meshes.partMaterialSlotCount;
+		pick.partPerMesh = meshes.partPerMesh;
 
-		// CLodResolveMaterial: a palette only when it has more than one row; the side band's index, clamped.
-		pick.resolvedMaterialDataIndex = pick.perMeshMaterialDataIndex;
-		if (pick.paletteCount > 1u) {
-			for (std::uint32_t slot = 0; slot < pick.paletteCount; ++slot) {
-				CLodMaterialPaletteEntry entry{};
-				if (!Row(frame.materialPalettes, pick.paletteBase + slot, entry)) {
-					break;
-				}
-				pick.palette.push_back({ entry.materialDataIndex, entry.materialEvalCompileFlagsID, entry.materialReyesEvalCompileFlagsID, entry.rasterBucketIndex });
-			}
-			const std::uint32_t requested = pick.hasSideBand ? pick.sideBandPaletteIndex : 0u;
-			pick.paletteIndexUsed = (std::min)(requested, pick.paletteCount - 1u);
-			if (pick.paletteIndexUsed < pick.palette.size()) {
-				pick.resolvedMaterialDataIndex = pick.palette[pick.paletteIndexUsed].materialDataIndex;
-			}
+		const clod::CLodMaterialResolveDescription resolve =
+			clod::DescribeCLodMaterialResolve(pick.paletteBase, pick.paletteCount, pick.perMeshMaterialDataIndex, key, tables);
+		pick.paletteIndexUsed = resolve.paletteIndexUsed;
+		pick.resolvedMaterialDataIndex = resolve.resolvedMaterialDataIndex;
+		for (const auto& entry : resolve.palette) {
+			pick.palette.push_back({ entry.materialDataIndex, entry.materialEvalCompileFlagsID, entry.materialReyesEvalCompileFlagsID, entry.rasterBucketIndex });
 		}
 
 		FillSource(pick.drawMeshIdentity, pick.drawMeshName, pick.drawCacheSource, pick.drawCachePrimPath, pick.drawCacheSubset, pick.drawMesh);

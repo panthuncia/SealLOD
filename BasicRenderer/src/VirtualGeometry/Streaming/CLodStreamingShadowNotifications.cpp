@@ -11,7 +11,7 @@
 #include <BasicTelemetry/Telemetry.h>
 #include <tracy/Tracy.hpp>
 
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 
 void CLodStreamingSystem::QueueVirtualShadowReadyDependency(
     const VirtualShadowDependency& dependency) {
@@ -46,7 +46,7 @@ void CLodStreamingSystem::RehashVirtualShadowDependencyBucket(
     bucket.dependencies.assign(capacity, VirtualShadowDependency{});
     m_virtualShadowActiveDependencySlotCount += capacity;
     m_virtualShadowActiveDependencySlotCount -= previousCapacity;
-    basic_telemetry::AddCounter(
+    br::render::CLodAddCounter(
         "CLod.VSM.DependencyBucketRehashes");
     bucket.dependencyCount = 0u;
     const size_t mask = capacity - 1u;
@@ -178,9 +178,9 @@ void CLodStreamingSystem::RecordVirtualShadowUpgradeDependencies(
     if (requests.empty()) {
         return;
     }
-    if (!SettingsManager::GetInstance()
-             .getSettingGetter<bool>(
-                 CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName)()) {
+    // Read by name at each batch, as before; a missing setting throws, as the renderer's getter did.
+    if (!br::render::CLodTryGetBoolSetting(
+             CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName).value()) {
         return;
     }
     ZoneScopedN("CLodStreamingSystem::RecordVirtualShadowUpgradeDependencies");
@@ -347,10 +347,10 @@ void CLodStreamingSystem::RecordVirtualShadowUpgradeDependencies(
         "CLodStreaming.VSMUpgrade.ActiveDependencySlots",
         static_cast<int64_t>(
             m_virtualShadowActiveDependencySlotCount));
-    basic_telemetry::AddCounter(
+    br::render::CLodAddCounter(
         "CLod.VSM.InputRecords",
         requests.size());
-    basic_telemetry::AddCounter(
+    br::render::CLodAddCounter(
         "CLod.VSM.ExpandedDependencyPairs",
         expandedPairCount);
     basic_telemetry::MaxGauge(

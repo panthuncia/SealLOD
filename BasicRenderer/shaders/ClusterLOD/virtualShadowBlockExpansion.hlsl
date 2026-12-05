@@ -1,7 +1,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/clodVirtualShadowClipmap.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
@@ -114,13 +114,13 @@ void VsmLoadClusterScreenCoverage(
     const uint pageSlabByteOffset = CLodVisibleClusterPageSlabByteOffset(packedCluster);
     const uint shadowClipmapIndex = CLodVisibleClusterShadowClipmapIndex(packedCluster);
 
-    const PerObjectBuffer objData =
-        LoadInstanceTransformForDrawWithAssemblyTransform(instanceID, assemblyTransformIndex);
+    const ClodInstanceTransform objData =
+        ClodHostLoadAssemblyInstanceTransformForDraw(instanceID, assemblyTransformIndex);
 #if defined(PSO_SKINNED)
-    PerMeshInstanceBuffer meshInst = LoadMeshTemplateForDraw(instanceID);
+    ClodMeshTemplate meshInst = ClodHostLoadMeshTemplateForDraw(instanceID);
     // Keep virtual-shadow deformation on the same transient wind palette as visibility rasterization.
     meshInst.skinningInstanceSlot = CLodVisibleClusterUsesDynamicShadowLayer(packedCluster)
-        ? ResolveProceduralWindSkinningSlot(instanceID, meshInst.skinningInstanceSlot)
+        ? ClodHostResolveSkinningSlot(instanceID, meshInst.skinningInstanceSlot)
         : 0xFFFFFFFFu;
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceID);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
@@ -155,9 +155,9 @@ void VsmLoadClusterScreenCoverage(
         localMeshletIndex);
     const uint vertCount = CLodDescVertexCount(desc);
 
-    StructuredBuffer<CullingCameraInfo> cullingCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
-    const CullingCameraInfo cam = cullingCameras[viewID];
+    StructuredBuffer<ClodCullingCamera> cullingCameras =
+        ClodHostCullingCameras();
+    const ClodCullingCamera cam = cullingCameras[viewID];
     const row_major matrix modelViewProjection = mul(objData.model, cam.viewProjection);
 #if !defined(PSO_SKINNED)
     if (GI == 0u)

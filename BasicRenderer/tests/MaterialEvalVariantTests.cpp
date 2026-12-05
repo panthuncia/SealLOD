@@ -3,6 +3,8 @@
 
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include "BasicRenderer/Pipeline/MeshDrawWorkload.h"
+#include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
+#include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include "Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
 
 namespace {
@@ -94,6 +96,31 @@ void TestVariantComposition()
     Require(variants.hasDistinctReyes, "displaced terrain must create a Reyes variant");
 }
 
+void TestGeometryMaterialSplit()
+{
+    // Every flag value splits into a geometry variant and material features that compose back to it, so PSO keys and
+    // compile-flag slots built from the combined value are unchanged by the split.
+    for (unsigned bit = 0; bit < 30u; ++bit) {
+        const auto flag = static_cast<MaterialCompileFlags>(1ull << bit);
+        const auto geometry = GetMaterialCompileGeometryVariant(flag);
+        const auto material = GetMaterialCompileMaterialFeatures(flag);
+        Require((geometry == MaterialCompileNone) != (material == MaterialCompileNone),
+            "every compile flag must belong to exactly one of geometry variant and material features");
+        Require(ComposeMaterialCompileFlags(material, geometry) == flag, "the split must compose back to the flag");
+    }
+    const auto combined = static_cast<MaterialCompileFlags>(
+        MaterialCompileAlphaTest | MaterialCompileTerrain | MaterialCompileClodSkinning | MaterialCompileClodReyesPatch);
+    Require(GetMaterialCompileGeometryVariant(combined) ==
+            static_cast<MaterialCompileFlags>(MaterialCompileClodSkinning | MaterialCompileClodReyesPatch),
+        "skinning and Reyes patches are geometry variant bits");
+    Require(GetMaterialCompileMaterialFeatures(combined) ==
+            static_cast<MaterialCompileFlags>(MaterialCompileAlphaTest | MaterialCompileTerrain),
+        "alpha test and terrain are material features");
+    Require(GetMaterialGeometryVariantFromVertexFlags(VertexFlags::VERTEX_SKINNED) == MaterialCompileClodSkinning &&
+            GetMaterialGeometryVariantFromVertexFlags(0u) == MaterialCompileNone,
+        "skinned vertices select the skinning geometry variant");
+}
+
 void TestSlotLifecycle()
 {
     MaterialCompileFlagsSlotRegistry registry;
@@ -132,13 +159,32 @@ void TestSlotLifecycle()
     Require(registry.GetUsageCount(MaterialCompileVoxel) == 1u,
         "new variants must not disturb the pinned voxel variant");
 }
+
+// CLod reads raster buckets only through the host's traits; BR's must name the same PSO state its raster flags did.
+void TestRasterBucketTraits()
+{
+    Require(CLodHostRasterBucketTraits(MaterialRasterFlagsNone) == CLodRasterBucketTraitNone,
+        "an opaque single-sided bucket has no traits");
+    const MaterialRasterFlags all = MaterialRasterFlagsAlphaTest | MaterialRasterFlagsDoubleSided |
+        MaterialRasterFlagsGeometricDisplacement | MaterialRasterFlagsSkinned;
+    Require(CLodHostRasterBucketTraits(all) == (CLodRasterBucketTraitAlphaTest | CLodRasterBucketTraitDoubleSided |
+        CLodRasterBucketTraitDisplaced | CLodRasterBucketTraitSkinned), "each raster flag maps to its trait");
+    Require(CLodRasterBucketHasTrait(MaterialRasterFlagsDoubleSided, CLodRasterBucketTraitDoubleSided) &&
+        !CLodRasterBucketHasTrait(MaterialRasterFlagsDoubleSided, CLodRasterBucketTraitAlphaTest),
+        "double-sided buckets disable culling and nothing else");
+    const MaterialRasterFlags forwardOnly = WithForwardGlint(WithForwardUvSetCount(MaterialRasterFlagsNone, 2u), true);
+    Require(CLodHostRasterBucketTraits(forwardOnly) == CLodRasterBucketTraitNone,
+        "forward shading bits choose defines only, not traits");
+}
 }
 
 int main()
 {
     try {
         TestVariantComposition();
+        TestGeometryMaterialSplit();
         TestSlotLifecycle();
+        TestRasterBucketTraits();
         std::cout << "MaterialEvalVariantTests passed\n";
         return 0;
     }

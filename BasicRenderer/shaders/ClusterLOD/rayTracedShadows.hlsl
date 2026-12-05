@@ -2,7 +2,7 @@
 // still cover whatever the BVH leaves out.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
@@ -24,7 +24,7 @@ uint CLodRtPcgHash(uint value)
 [numthreads(8, 8, 1)]
 void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
     if (id.x >= perFrame.screenResX || id.y >= perFrame.screenResY) {
         return;
     }
@@ -40,8 +40,8 @@ void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-    const Camera camera = cameras[perFrame.mainCameraIndex];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+    const ClodCamera camera = cameras[perFrame.mainCameraIndex];
     const RayDesc primary = CLodRtCameraRay(camera, id.xy, float2(perFrame.screenResX, perFrame.screenResY));
     const float3 forward = -camera.viewInverse[2].xyz;
     const float distance = UnpackVisKeyDepth(key) / max(dot(primary.Direction, forward), 1e-3f);
@@ -80,7 +80,7 @@ void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void CLodRtShadowFilterCS(uint3 id : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
     if (id.x >= perFrame.screenResX || id.y >= perFrame.screenResY) {
         return;
     }

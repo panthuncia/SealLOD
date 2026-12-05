@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <BasicTelemetry/Telemetry.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
@@ -73,7 +74,7 @@ void CLodResidencyStorageDirectory::PublishStorage(
             ArtifactPayload::Make<CLodResidencyStorageInput>(std::move(input)), revision ^ capacity);
     }
     if (!result) {
-        basic_telemetry::AddCounter("SARP.CLodResidencyStorage.RequestRejected");
+        br::render::CLodAddCounter("SARP.CLodResidencyStorage.RequestRejected");
         return;
     }
     // Gates are handed only storages that have already built.
@@ -91,12 +92,12 @@ void CLodResidencyStorageDirectory::PublishStorage(
                 for (auto it = m_waiting.begin(); it != end; ++it) satisfied.push_back(it->second);
                 m_waiting.erase(m_waiting.begin(), end);
             }
-            basic_telemetry::SetGauge("SARP.CLodResidencyStorage.PublishedCapacity",
+            br::render::CLodSetGauge("SARP.CLodResidencyStorage.PublishedCapacity",
                 static_cast<std::int64_t>(capacity));
             for (const auto identity : satisfied) m_notify(identity);
         },
         [](const ArtifactTermination& termination) {
-            basic_telemetry::AddCounter("SARP.CLodResidencyStorage.Terminated");
+            br::render::CLodAddCounter("SARP.CLodResidencyStorage.Terminated");
             spdlog::error("CLod residency storage revision {} terminated: {}",
                 termination.version.revision, termination.error);
         });

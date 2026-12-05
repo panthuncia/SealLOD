@@ -1,4 +1,4 @@
-#include <BasicRenderer/Assets/CLodPageDecoder.h>
+#include <CLod/CLodPageDecoder.h>
 #include <BasicRenderer/Assets/ClusterLODUvRemap.h>
 #include <BasicRenderer/Assets/ClusterLODNormalSpread.h>
 
@@ -85,6 +85,18 @@ bool TrianglePage::Parse(std::span<const std::byte> page, TrianglePage& out, std
 	if (!RangeFits(out.m_header.descriptorOffset, descriptorBytes, page.size())) {
 		return Fail(outError, std::format("{} meshlet descriptors do not fit in the page", out.m_header.meshletCount));
 	}
+	if (out.HasHostWords()) {
+		// The array sits between the core descriptors and the first stream after them.
+		const uint64_t hostWordOffset = static_cast<uint64_t>(out.m_header.descriptorOffset) + descriptorBytes;
+		const uint64_t hostWordBytes = static_cast<uint64_t>(out.m_header.meshletCount) * sizeof(uint32_t);
+		if (!RangeFits(hostWordOffset, hostWordBytes, page.size())) {
+			return Fail(outError, std::format("{} host words do not fit in the page", out.m_header.meshletCount));
+		}
+		const uint64_t nextOffset = out.m_header.uvDescriptorOffset != 0u ? out.m_header.uvDescriptorOffset : out.m_header.positionBitstreamOffset;
+		if (nextOffset < hostWordOffset + hostWordBytes) {
+			return Fail(outError, std::format("host words [{}, +{}) overlap the stream at {}", hostWordOffset, hostWordBytes, nextOffset));
+		}
+	}
 	for (uint32_t meshletIndex = 0; meshletIndex < out.m_header.meshletCount; ++meshletIndex) {
 		const TriangleMeshlet meshlet = out.Meshlet(meshletIndex);
 		const uint64_t positionOffset = static_cast<uint64_t>(out.m_header.positionBitstreamOffset) + meshlet.descriptor.positionBitOffset;
@@ -167,6 +179,14 @@ float TrianglePage::NormalSpread(uint32_t meshletIndex, uint32_t vertexIndex) co
 {
 	const std::span<const std::byte> block = NormalSpreadBlock(meshletIndex);
 	return block.empty() ? 0.0f : clod_normal_spread::Decode(clod_normal_spread::VertexByte(block, vertexIndex));
+}
+
+uint32_t TrianglePage::HostWord(uint32_t meshletIndex, uint32_t fallback) const
+{
+	if (!HasHostWords() || meshletIndex >= m_header.meshletCount) {
+		return fallback;
+	}
+	return Load<uint32_t>(m_page, CLodPageHostWordOffset(m_header.descriptorOffset, m_header.meshletCount, meshletIndex));
 }
 
 TriangleMeshlet TrianglePage::Meshlet(uint32_t meshletIndex) const
@@ -265,10 +285,15 @@ std::vector<PageStream> TrianglePage::Streams() const
 			}
 		}
 	}
+	// The host words follow the core descriptors.
+	const uint32_t hostWordOffset = HasHostWords()
+		? m_header.descriptorOffset + m_header.meshletCount * static_cast<uint32_t>(sizeof(CLodMeshletDescriptor))
+		: 0u;
 	// In the order the encoder lays them out. An offset of 0 means the stream is absent.
 	const struct { const char* name; uint32_t offset; } layout[] = {
 		{ "header", 0u },
 		{ "meshlet_descriptors", m_header.descriptorOffset },
+		{ "host_words", hostWordOffset },
 		{ "uv_descriptors", m_header.uvDescriptorOffset },
 		{ "positions", m_header.positionBitstreamOffset },
 		{ "normals", m_header.normalArrayOffset },

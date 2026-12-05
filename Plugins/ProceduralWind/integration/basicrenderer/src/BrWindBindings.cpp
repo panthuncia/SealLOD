@@ -1,0 +1,50 @@
+#include "ProceduralWindIntegration/BrWindBindings.h"
+
+#include "ProceduralWind/ProceduralWindExtension.h"
+
+#include <BasicRenderer/Extensions/BuiltinResources.h>
+#include <BasicRenderer/Extensions/FrameEpochs.h>
+
+#include <string>
+
+namespace br::wind {
+
+org::ModuleBindings MakeBrWindBindings()
+{
+    org::ModuleBindings bindings;
+    bindings.resources = {
+        // Imports.
+        { kWindInSkinningInstances, std::string(Builtin::SkeletonResources::SkinningInstanceInfo) },
+        { kWindInBonePalette, std::string(Builtin::SkeletonResources::BoneTransforms) },
+        { kWindInInverseSkinPalette, std::string(Builtin::SkeletonResources::InverseSkinMatrices) },
+        { kWindInInverseBindMatrices, std::string(Builtin::SkeletonResources::InverseBindMatrices) },
+        { kWindInSkinnedPlacements, std::string(Builtin::SkinnedAssemblyPlacements) },
+        { kWindInActiveSkinnedPlacements, std::string(Builtin::ActiveSkinnedAssemblyPlacements) },
+        { kWindInLinearDepth, std::string(Builtin::PrimaryCamera::LinearDepthMap) },
+        { kWindInInstanceDrawRecords, std::string(Builtin::InstanceDrawRecordBuffer) },
+        { kWindInPerMeshInstances, std::string(Builtin::PerMeshInstanceBuffer) },
+        { kWindInPresentation, std::string(Builtin::PresentationColor) },
+        // Exports: the names the renderer's readers used before wind was a module.
+        { kWindFieldSlice0, DynamicWindFieldSlice0ResourceName },
+        { kWindFieldSlice1, DynamicWindFieldSlice1ResourceName },
+        { kWindFrameState, DynamicWindFrameStateResourceName },
+        { kWindVisibleSkeletons, DynamicWindVisibleSkeletonsResourceName },
+        { kWindVisibleSkeletonCounter, DynamicWindVisibleSkeletonCounterResourceName },
+        { kWindVisibleSkeletonMembership, DynamicWindVisibleSkeletonMembershipResourceName },
+    };
+    // The passes wind placed itself against before it was a module.
+    bindings.anchors = {
+        { "vis.before-culling", "CLodOpaque::HierarchicalCullingPass1" },
+        { "vis.after-early-depth-downsample", "CLodOpaque::LinearDepthDownsamplePass1" },
+        { "vis.before-late-culling", "CLodOpaque::HierarchicalCullingPass2" },
+        { "vis.before-shadow-culling", "CLodShadow::HierarchicalCullingPass1" },
+        { "post.after-tonemap", "TonemappingPass" },
+    };
+    bindings.epochs = {
+        { "visibility", br::render::kVisibilityEpoch },
+        { "overlay", br::render::kOverlayEpoch },
+    };
+    return bindings;
+}
+
+} // namespace br::wind

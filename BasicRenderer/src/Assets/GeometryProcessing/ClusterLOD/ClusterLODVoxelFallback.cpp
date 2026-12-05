@@ -1,4 +1,4 @@
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <CLod/ClusterLODUtilities.h>
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelPacking.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODPagePackingTelemetry.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
@@ -35,15 +35,17 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
-#include <BasicRenderer/Streaming/TaskScheduler.h>
-#include "BasicRenderer/Assets/Geometry/VertexLayout.h"
-#include <BasicRenderer/Scene/VertexFlags.h>
+#include <CLod/CLodBuildHost.h>
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <CLod/CLodVertexFormat.h>
 #include <BasicRenderer/Assets/SGGX.h>
-#include "BasicRenderer/Assets/Import/VoxelGroupBuilder.h"
+#include <CLod/VoxelGroupBuilder.h>
 #include <BasicRenderer/Assets/VoxelSurfaceTrace.h>
 #include <meshoptimizer.h>
 
-#include "../shaders/Common/defines.h"
+#include "../shaders/Include/clod/clodPageFormat.h"
 
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelFallback.h"
@@ -228,9 +230,9 @@ namespace clod_detail
 	{
 		DirectX::XMFLOAT3 position{};
 		const size_t offset = static_cast<size_t>(vertexIndex) * vertexStrideBytes;
-		std::memcpy(&position.x, vertices.data() + offset + MeshVertexLayout::PositionOffset, sizeof(float));
-		std::memcpy(&position.y, vertices.data() + offset + MeshVertexLayout::PositionOffset + sizeof(float), sizeof(float));
-		std::memcpy(&position.z, vertices.data() + offset + MeshVertexLayout::PositionOffset + sizeof(float) * 2, sizeof(float));
+		std::memcpy(&position.x, vertices.data() + offset + clod::VertexLayout::PositionOffset, sizeof(float));
+		std::memcpy(&position.y, vertices.data() + offset + clod::VertexLayout::PositionOffset + sizeof(float), sizeof(float));
+		std::memcpy(&position.z, vertices.data() + offset + clod::VertexLayout::PositionOffset + sizeof(float) * 2, sizeof(float));
 		return position;
 	}
 
@@ -2406,7 +2408,7 @@ namespace clod_detail
 				std::vector<uint8_t> results(pending.size(), 0u);
 				std::atomic<size_t> next = 0u;
 				oneapi::tbb::this_task_arena::isolate([&] {
-					TaskSchedulerManager::GetInstance().ParallelFor("ClusterLODVoxelFallback::SeedVerdicts", std::min(kParallelVerdicts, pending.size()), [&](size_t) {
+					clod::ParallelFor("ClusterLODVoxelFallback::SeedVerdicts", std::min(kParallelVerdicts, pending.size()), [&](size_t) {
 						for (size_t k = next.fetch_add(1u); k < pending.size(); k = next.fetch_add(1u)) {
 							results[k] = evaluate(pending[k].first, pending[k].second) ? 1u : 0u;
 						}
@@ -2735,7 +2737,7 @@ namespace clod_detail
 				}
 			}
 			oneapi::tbb::this_task_arena::isolate([&] {
-				TaskSchedulerManager::GetInstance().ParallelFor("ClusterLODVoxelFallback::AnalyzeGroups", pending.size(),
+				clod::ParallelFor("ClusterLODVoxelFallback::AnalyzeGroups", pending.size(),
 					[&](size_t k) { analyzeGroup(pending[k]); });
 			});
 			for (const uint32_t groupIndex : pending)

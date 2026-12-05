@@ -1,4 +1,4 @@
-#include "BasicRenderer/Assets/Import/VoxelGroupBuilder.h"
+#include <CLod/VoxelGroupBuilder.h>
 
 #include <algorithm>
 #include <array>
@@ -25,9 +25,12 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
-#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include <CLod/CLodBuildHost.h>
+#include <atomic>
+#include <condition_variable>
+#include <exception>
 #include <BasicRenderer/Assets/SGGX.h>
-#include "BasicRenderer/Assets/Geometry/VertexLayout.h"
+#include <CLod/CLodVertexFormat.h>
 
 uint32_t ComputeVoxelClusterCullMetadata(
 	std::span<const CLodVoxelCubeRecord> cubeRecords,
@@ -192,13 +195,13 @@ namespace
 
 	Float3 ReadNormal(const std::vector<std::byte>& vertices, size_t stride, uint32_t index)
 	{
-		if (stride < MeshVertexLayout::NormalOffset + sizeof(float) * 3u)
+		if (stride < clod::VertexLayout::NormalOffset + sizeof(float) * 3u)
 		{
 			return Float3(0.0f, 0.0f, 0.0f);
 		}
 
 		Float3 n;
-		const size_t offset = static_cast<size_t>(index) * stride + MeshVertexLayout::NormalOffset;
+		const size_t offset = static_cast<size_t>(index) * stride + clod::VertexLayout::NormalOffset;
 		std::memcpy(&n.x, vertices.data() + offset, sizeof(float));
 		std::memcpy(&n.y, vertices.data() + offset + sizeof(float), sizeof(float));
 		std::memcpy(&n.z, vertices.data() + offset + sizeof(float) * 2, sizeof(float));
@@ -207,7 +210,7 @@ namespace
 
 	DirectX::XMFLOAT2 ReadTexcoord(const std::vector<std::byte>& vertices, size_t stride, uint32_t index)
 	{
-		const size_t texcoordOffset = MeshVertexLayout::TexcoordOffset(VertexFlags::VERTEX_TEXCOORDS);
+		const size_t texcoordOffset = clod::VertexLayout::TexcoordOffset(clod::kVertexTexcoords);
 		if (stride < texcoordOffset + sizeof(float) * 2u || stride == 0u || index >= vertices.size() / stride)
 		{
 			return DirectX::XMFLOAT2(0.0f, 0.0f);
@@ -1235,7 +1238,7 @@ namespace
 			scratch.voxelRasterBrickOutputs[brickIndex]->Begin();
 		}
 
-		TaskSchedulerManager::GetInstance().ParallelFor("VoxelRaster::RasterizeBricks", scratch.voxelRasterActiveBrickIndices.size(),
+		clod::ParallelFor("VoxelRaster::RasterizeBricks", scratch.voxelRasterActiveBrickIndices.size(),
 			[&](size_t activeBrickWorkIndex)
 		{
 			const uint32_t brickIndex = scratch.voxelRasterActiveBrickIndices[activeBrickWorkIndex];
@@ -1501,7 +1504,7 @@ namespace
 			perTriangleCells[triIdx].clear();
 		}
 
-		TaskSchedulerManager::GetInstance().ParallelFor("VoxelGroupBuilder::RasterizeTriangles", triangleCount,
+		clod::ParallelFor("VoxelGroupBuilder::RasterizeTriangles", triangleCount,
 			[&](size_t triangleWorkIndex)
 		{
 			const uint32_t triIdx = static_cast<uint32_t>(triangleWorkIndex);
@@ -3328,7 +3331,7 @@ VoxelizeTrianglesResult VoxelizeTrianglesDetailed(const VoxelizeTrianglesInput& 
 		}
 		{
 			ZoneNamedN(voxelTraceCoverageZone, "VoxelGroupBuilder::VoxelizeTrianglesDetailed::TraceCoverage", true);
-			TaskSchedulerManager::GetInstance().ParallelFor("VoxelGroupBuilder::TraceCoverage", coverageWorkRangeCount,
+			clod::ParallelFor("VoxelGroupBuilder::TraceCoverage", coverageWorkRangeCount,
 				[&](size_t coverageWorkRangeIndex)
 			{
 				VoxelCoverageWorkResult& workResult = coverageWorkResults[coverageWorkRangeIndex];

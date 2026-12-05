@@ -1,69 +1,10 @@
 #ifndef CLOD_MATERIAL_UVS_HLSLI
 #define CLOD_MATERIAL_UVS_HLSLI
 
-// Decodes each UV set a material samples, with derivatives from the pixel's barycentrics.
-// Requires clodResolveMeshlet.hlsli.
+// Builds the material's UV cache from the UV sets its texture slots read. The decode and interpolation of each set,
+// UV remap included, is the geometry fetch's (ClodInterpolateUvSet, clod/clodFetch.hlsli).
 
-#include "include/clodUvRemap.hlsli"
-
-struct MeshletUvDecodeInfo
-{
-    CLodMeshletUvDescriptor uvDesc;
-    uint uvBitstreamBase;
-    bool isValid;
-};
-
-MeshletUvDecodeInfo LoadMeshletUvDecodeInfo(uint uvSetIndex, MeshletResolveData d)
-{
-    MeshletUvDecodeInfo uvInfo = (MeshletUvDecodeInfo)0;
-    if (uvSetIndex >= d.uvSetCount)
-    {
-        return uvInfo;
-    }
-
-    uvInfo.uvDesc = LoadMeshletUvDescriptor(
-        d.pagePoolSlabDescriptorIndex,
-        d.pageByteOffset,
-        d.uvDescriptorBase - d.pageByteOffset,
-        d.uvSetCount,
-        d.drawcallAndMeshlet.y,
-        uvSetIndex);
-    uvInfo.uvBitstreamBase = d.pageByteOffset + LoadPageUvBitstreamOffset(
-        d.pagePoolSlabDescriptorIndex,
-        d.pageByteOffset,
-        d.uvBitstreamDirectoryBase - d.pageByteOffset,
-        uvSetIndex);
-    uvInfo.isValid = true;
-    return uvInfo;
-}
-
-float2 DecodeCompressedUV(uint meshletLocalVertex, MeshletUvDecodeInfo uvInfo, MeshletResolveData d)
-{
-    if (!uvInfo.isValid)
-    {
-        return float2(0.0f, 0.0f);
-    }
-
-    const uint uvBitsU = CLodUvDescBitsU(uvInfo.uvDesc);
-    const uint uvBitsV = CLodUvDescBitsV(uvInfo.uvDesc);
-
-    uint bitsPerVertex = uvBitsU + uvBitsV;
-    uint bitCursor = uvInfo.uvBitstreamBase * 8u + uvInfo.uvDesc.uvBitOffset + meshletLocalVertex * bitsPerVertex;
-
-    ByteAddressBuffer slab = ResourceDescriptorHeap[NonUniformResourceIndex(d.pagePoolSlabDescriptorIndex)];
-    const uint2 encoded = ReadPackedBitPair32_BA(slab, bitCursor, uvBitsU, uvBitsV);
-    const uint encodedU = encoded.x;
-    const uint encodedV = encoded.y;
-
-    return float2(
-        uvInfo.uvDesc.uvMinU + float(encodedU) * uvInfo.uvDesc.uvScaleU,
-        uvInfo.uvDesc.uvMinV + float(encodedV) * uvInfo.uvDesc.uvScaleV);
-}
-
-float2 DecodeCompressedUV(uint meshletLocalVertex, uint uvSetIndex, MeshletResolveData d)
-{
-    return DecodeCompressedUV(meshletLocalVertex, LoadMeshletUvDecodeInfo(uvSetIndex, d), d);
-}
+#include "include/clod/clodFetch.hlsli"
 
 void AppendClodMaterialUvSample(
     inout MaterialUvCache cache,
@@ -78,37 +19,13 @@ void AppendClodMaterialUvSample(
         return;
     }
 
-    float2 uv0 = DecodeCompressedUV(triIdx.x, uvInfo, md);
-    float2 uv1 = DecodeCompressedUV(triIdx.y, uvInfo, md);
-    float2 uv2 = DecodeCompressedUV(triIdx.z, uvInfo, md);
-
-    float3 interpU = InterpolateWithDeriv(bary, uv0.x, uv1.x, uv2.x);
-    float3 interpV = InterpolateWithDeriv(bary, uv0.y, uv1.y, uv2.y);
+    const ClodUvSample uvSample = ClodInterpolateUvSet(md, triIdx, bary, uvSetIndex, uvInfo);
 
     MaterialUvSample sample = (MaterialUvSample)0;
     sample.uvSetIndex = uvSetIndex;
-    sample.uv = float2(interpU.x, interpV.x);
-    sample.dUVdx = float2(interpU.y, interpV.y);
-    sample.dUVdy = float2(interpU.z, interpV.z);
-#if CLOD_UV_REMAP
-    // Stage 6 step 2: a remapped cluster's UV set 0 comes from its remap block (clodUvRemap.hlsli), derivatives through the remap.
-    if (uvSetIndex == 0u && uvInfo.uvDesc.reserved0 != 0u && g_clodUvRemapTriangle != CLOD_UV_REMAP_UNKNOWN_TRIANGLE)
-    {
-        const bool swapped = (g_clodUvRemapTriangle & CLOD_UV_REMAP_SWAPPED_CORNERS) != 0u;
-        const float3 lambda = swapped ? bary.m_lambda.xzy : bary.m_lambda;
-        const float3 lambdaDdx = swapped ? bary.m_ddx.xzy : bary.m_ddx;
-        const float3 lambdaDdy = swapped ? bary.m_ddy.xzy : bary.m_ddy;
-        ByteAddressBuffer remapSlab = ResourceDescriptorHeap[NonUniformResourceIndex(md.pagePoolSlabDescriptorIndex)];
-        const CLodUvRemapSample remap = CLodEvaluateUvRemap(
-            remapSlab, md.pageByteOffset + uvInfo.uvDesc.reserved0, g_clodUvRemapTriangle & ~CLOD_UV_REMAP_SWAPPED_CORNERS, lambda.y, lambda.z);
-        if (remap.remapped)
-        {
-            sample.uv = remap.uv;
-            sample.dUVdx = remap.dUvDb1 * lambdaDdx.y + remap.dUvDb2 * lambdaDdx.z;
-            sample.dUVdy = remap.dUvDb1 * lambdaDdy.y + remap.dUvDb2 * lambdaDdy.z;
-        }
-    }
-#endif
+    sample.uv = uvSample.uv;
+    sample.dUVdx = uvSample.dUVdx;
+    sample.dUVdy = uvSample.dUVdy;
 
 #if defined(MATERIAL_EVAL_SINGLE_UV_SET)
     if (cache.count == 0u) // One UV set: only the first append holds a set the slots can bind (MaterialUvCacheAt).

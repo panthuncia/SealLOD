@@ -9,38 +9,14 @@
 
 #include <DirectXMath.h>
 
+#include <CLod/CLodSourceTypes.h>
+
 #include "BasicRenderer/Scene/Animation/DynamicWindMetadata.h"
 
-struct SkeletonArtifactId
-{
-	std::array<std::uint8_t, 32> digest{};
-
-	bool Empty() const noexcept
-	{
-		for (std::uint8_t byte : digest) if (byte != 0u) return false;
-		return true;
-	}
-	std::string ToString() const
-	{
-		static constexpr char hex[] = "0123456789abcdef";
-		std::string result(digest.size() * 2u, '0');
-		for (std::size_t i = 0; i < digest.size(); ++i) {
-			result[i * 2u] = hex[digest[i] >> 4u];
-			result[i * 2u + 1u] = hex[digest[i] & 15u];
-		}
-		return result;
-	}
-	friend bool operator==(const SkeletonArtifactId&, const SkeletonArtifactId&) = default;
-};
-
-struct SkeletonArtifactReference
-{
-	SkeletonArtifactId id{};
-	std::uint32_t schemaVersion = 0;
-	std::uint32_t jointCount = 0;
-
-	bool Empty() const noexcept { return id.Empty() || jointCount == 0; }
-};
+// A skeleton artifact's identity and the reference a cached CLod assembly keeps to it are CLod's types
+// (CLod/CLodSourceTypes.h), which the CLod cache stores as they are.
+using SkeletonArtifactId = clod::SkeletonReferenceId;
+using SkeletonArtifactReference = clod::SkeletonReference;
 
 struct PackedSkeletonTransform
 {
@@ -109,15 +85,3 @@ inline constexpr std::array<char, 8> SKELETON_ARTIFACT_MAGIC{
 inline constexpr std::uint32_t SKELETON_ARTIFACT_VALID_FINITE = 1u << 0u;
 inline constexpr std::uint32_t SKELETON_ARTIFACT_VALID_HIERARCHY = 1u << 1u;
 inline constexpr std::uint32_t SKELETON_ARTIFACT_VALID_WIND = 1u << 2u;
-
-namespace std {
-template<> struct hash<SkeletonArtifactId>
-{
-	size_t operator()(const SkeletonArtifactId& id) const noexcept
-	{
-		size_t result = 0;
-		for (std::uint8_t byte : id.digest) result = (result * 131u) ^ byte;
-		return result;
-	}
-};
-}

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <CLod/ClusterLODUtilities.h>
 #include <string_view>
 
 void EmitClusterLODPagePackingTelemetry(

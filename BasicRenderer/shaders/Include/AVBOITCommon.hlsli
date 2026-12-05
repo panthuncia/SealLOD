@@ -1,6 +1,8 @@
 #ifndef CLOD_AVBOIT_VBOIT_COMMON_HLSLI
 #define CLOD_AVBOIT_VBOIT_COMMON_HLSLI
 
+#include "host/clod_scene.hlsli"
+
 float GetAVBOITLuma(float3 value)
 {
     return dot(value, float3(0.2126f, 0.7152f, 0.0722f));
@@ -108,7 +110,7 @@ float ComputeLookupSliceCoordinate(CLodAVBOITConfig config, float sliceCoordinat
 float3 SampleIntegratedTransmittanceAtSliceCoordinate(
     Texture2DArray<float4> integratedTransmittanceTexture,
     CLodAVBOITConfig config,
-    PerFrameBuffer perFrameBuffer,
+    ClodFrameConstants perFrameBuffer,
     uint2 pixel,
     float sliceCoordinate)
 {
@@ -139,12 +141,13 @@ float3 SampleIntegratedTransmittanceAtSliceCoordinate(
 #if defined(CLOD_AVBOIT_FORWARD_TRANSPARENT)
 bool LoadAVBOITShadingSample(VisBufferPSInput input, uint2 pixel, bool isBackface, out ClodShadingSample sample)
 {
-    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
     StructuredBuffer<MaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
 
     sample = (ClodShadingSample)0;
 
-    const MaterialInfo materialInfo = materialDataBuffer[input.materialDataIndex];
+    // BR's raster material is its material table row (clodHostMaterial.hlsli): this is BR's own shading, not CLod's.
+    const MaterialInfo materialInfo = materialDataBuffer[input.rasterMaterial];
     const uint materialFlags = materialInfo.materialFlags;
 #if CLOD_FORWARD_UV_SET_COUNT == 0
     // The raster variant is derived from all bound legacy and OpenPBR texture
@@ -191,7 +194,7 @@ bool LoadAVBOITShadingSample(VisBufferPSInput input, uint2 pixel, bool isBackfac
         dpdy,
         materialInputs);
 
-    const Camera mainCamera = cameras[input.viewID];
+    const ClodCamera mainCamera = cameras[input.viewID];
     sample.linearDepth = input.linearDepth;
     sample.positionWS = worldPosition;
     sample.positionVS = mul(float4(worldPosition, 1.0f), mainCamera.view).xyz;

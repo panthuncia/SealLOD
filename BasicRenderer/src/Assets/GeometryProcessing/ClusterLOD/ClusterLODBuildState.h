@@ -1,9 +1,9 @@
 #pragma once
 
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <CLod/ClusterLODUtilities.h>
 #include <meshoptimizer.h>
 #include <vector>
-#include "../../../../shaders/Common/defines.h"
+#include "../../../../shaders/Include/clod/clodPageFormat.h"
 
 namespace clod_detail {
 	constexpr uint32_t CLOD_STREAMING_PAGE_SIZE_BYTES = 256u * 1024u;
@@ -61,6 +61,10 @@ namespace clod_detail {
 
 		size_t size = CLOD_PAGE_HEADER_SIZE; // 64
 		size = align4(size) + align4(static_cast<size_t>(meshletCount) * sizeof(CLodMeshletDescriptor));
+		if ((attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) != 0u)
+		{
+			size = align4(size) + align4(static_cast<size_t>(meshletCount) * sizeof(uint32_t));
+		}
 		if (pageUvSetCount > 0u)
 		{
 			size = align4(size) + align4(static_cast<size_t>(meshletCount) * static_cast<size_t>(pageUvSetCount) * sizeof(CLodMeshletUvDescriptor));
@@ -197,7 +201,7 @@ namespace clod_detail {
 		VoxelGroupPayload payload;
 		uint32_t cubes = 0;
 	};
-	// Voxelizes triangles (MeshVertexLayout: position, normal, then UV set 0) at voxelWidth. False when nothing is
+	// Voxelizes triangles (clod::VertexLayout: position, normal, then UV set 0) at voxelWidth. False when nothing is
 	// covered or the grid would be too large.
 	bool VoxelizeMergeTriangles(
 		const std::vector<std::byte>& vertices,

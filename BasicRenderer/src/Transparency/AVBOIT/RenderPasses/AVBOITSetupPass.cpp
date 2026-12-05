@@ -8,6 +8,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "Resources/GloballyIndexedResource.h"
+#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 
 AVBOITSetupPass::AVBOITSetupPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -97,9 +98,9 @@ void AVBOITSetupPass::Update(const org::UpdateExecutionContext& executionContext
     auto* updateContext = executionContext.hostData->Get<UpdateContext>();
     auto& context = *updateContext;
 
-    for (const auto& view : context.Views()) if (view.primary) {
-        m_config.viewNearDepth = view.cameraInfo.zNear;
-        m_config.viewFarDepth = view.cameraInfo.zFar;
+    for (const auto& view : CLodViews(context)) if (view.IsPrimary()) {
+        m_config.viewNearDepth = view.camera.zNear;
+        m_config.viewFarDepth = view.camera.zFar;
         break;
     }
 

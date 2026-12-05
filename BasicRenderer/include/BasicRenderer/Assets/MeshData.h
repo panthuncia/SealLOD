@@ -8,12 +8,12 @@
 #include <string>
 #include <vector>
 
+#include <CLod/CLodSourceTypes.h>
+
 class Material;
 
-struct MeshUvSetData {
-    std::string name;
-    std::vector<DirectX::XMFLOAT2> values;
-};
+// CLod's UV set type (CLod/CLodSourceTypes.h): the builder takes a mesh's UV sets as they are.
+using MeshUvSetData = clod::UvSetData;
 
 struct MeshData {
     std::vector<float> positions;

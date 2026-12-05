@@ -12,7 +12,7 @@
 #include <spdlog/spdlog.h>
 
 #include "Scene/ECS/RendererECSManager.h"
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "Scene/Views/ViewManager.h"
@@ -26,6 +26,8 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
+#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowSetupRootConstants.h"
 
 namespace {
@@ -170,7 +172,7 @@ void VirtualShadowMapSetupPass::Initialize() {}
 void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& executionContext)
 {
     const bool disableVirtualShadowPageCaching =
-        SettingsManager::GetInstance().getSettingGetter<bool>(CLodDisableVirtualShadowPageCachingSettingName)();
+        br::render::CLodTryGetBoolSetting(CLodDisableVirtualShadowPageCachingSettingName).value();
     auto* updateContext = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
     const bool renderResolutionChanged =
         updateContext != nullptr &&
@@ -229,24 +231,26 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     DirectX::XMFLOAT3 currentDirectionalLightDirection{};
     bool currentDirectionalLightDirectionValid = false;
     uint32_t activeClipmapCount = 0u;
+    const CLodFrameViews views = updateContext ? CLodViews(*updateContext) : CLodFrameViews{};
 
     if (updateContext) {
-        for (const auto& view : updateContext->Views()) {
-            if (!view.primary) continue;
-            compactMainCamera.positionWorldSpace = view.cameraInfo.positionWorldSpace;
-            compactMainCamera.viewInverse = view.cameraInfo.viewInverse;
-            compactMainCamera.projectionInverse = view.cameraInfo.projectionInverse;
+        for (const auto& view : views) {
+            if (!view.IsPrimary()) continue;
+            const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
+            compactMainCamera.positionWorldSpace = viewCamera.positionWorldSpace;
+            compactMainCamera.viewInverse = viewCamera.viewInverse;
+            compactMainCamera.projectionInverse = viewCamera.projectionInverse;
             // Page marking reads the linear depth before this frame writes it, so
             // its receivers come from the previous frame's camera. Without a
             // previous frame (this pass's first) the current camera is all there is.
             const bool markWithCurrentCamera = !m_previousMarkCameraValid;
             compactMainCamera.markDepthViewInverse = markWithCurrentCamera
-                ? view.cameraInfo.viewInverse
-                : DirectX::XMMatrixInverse(nullptr, view.cameraInfo.prevView);
+                ? viewCamera.viewInverse
+                : DirectX::XMMatrixInverse(nullptr, viewCamera.prevView);
             compactMainCamera.markDepthProjectionInverse = markWithCurrentCamera
-                ? view.cameraInfo.projectionInverse
+                ? viewCamera.projectionInverse
                 // Matches projectionInverse, which inverts the jittered projection.
-                : DirectX::XMMatrixInverse(nullptr, view.cameraInfo.prevJitteredProjection);
+                : DirectX::XMMatrixInverse(nullptr, viewCamera.prevJitteredProjection);
             m_previousMarkCameraValid = true;
             break;
         }
@@ -271,8 +275,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 			const float skinnedShadowRadius = (std::max)(
 				configuredSkinnedShadowRadius, casterDynamicShadowRadius);
 			const int32_t dynamicClipmapOverride =
-				SettingsManager::GetInstance().getSettingGetter<int32_t>(
-					CLodSkinnedShadowDynamicClipmapCountOverrideSettingName)();
+				static_cast<int32_t>(br::render::CLodTryGetIntSetting(CLodSkinnedShadowDynamicClipmapCountOverrideSettingName).value());
 			const uint32_t clampedOverride = dynamicClipmapOverride < 0
 				? 0u
 				: (std::min)(static_cast<uint32_t>(dynamicClipmapOverride), clipmapCount);
@@ -281,15 +284,16 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 			uint32_t reclassifiedClipmapCount = 0u;
 
             for (uint32_t clipmapIndex = 0; clipmapIndex < clipmapCount; ++clipmapIndex) {
-                const auto viewIt = std::ranges::find(updateContext->Views(),
-                    lightViewInfo.viewIDs[clipmapIndex], &PreparedViewFrameData::id);
-                if (viewIt == updateContext->Views().end()) {
+                const auto viewIt = std::ranges::find(views,
+                    lightViewInfo.viewIDs[clipmapIndex], &clod::CLodViewInput::id);
+                if (viewIt == views.end()) {
                     continue;
                 }
                 const auto& view = *viewIt;
+                const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
 
-                const float orthoWidth = ExtractOrthographicWidth(view.cameraInfo.unjitteredProjection);
-                const float orthoHeight = ExtractOrthographicHeight(view.cameraInfo.unjitteredProjection);
+                const float orthoWidth = ExtractOrthographicWidth(viewCamera.unjitteredProjection);
+                const float orthoHeight = ExtractOrthographicHeight(viewCamera.unjitteredProjection);
                 const float virtualShadowResolutionFloat = static_cast<float>(virtualShadowResolution);
 				const bool dynamicSkinnedClipmap = dynamicClipmapOverride >= 0
 					? clipmapIndex < clampedOverride
@@ -306,11 +310,11 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                 // table publishes asynchronously; pairing its offsets with this
                 // frame's matrices addressed neighbouring pages for a frame or two
                 // whenever a clip scrolled, flashing the whole clip.
-                const int64_t pageOffsetX = view.virtualShadowPageOffsetX;
-                const int64_t pageOffsetY = view.virtualShadowPageOffsetY;
-                clipmapInfo.worldOriginX = view.cameraInfo.positionWorldSpace.x;
-                clipmapInfo.worldOriginY = view.cameraInfo.positionWorldSpace.y;
-                clipmapInfo.worldOriginZ = view.cameraInfo.positionWorldSpace.z;
+                const int64_t pageOffsetX = view.vsmPageOffsetX;
+                const int64_t pageOffsetY = view.vsmPageOffsetY;
+                clipmapInfo.worldOriginX = viewCamera.positionWorldSpace.x;
+                clipmapInfo.worldOriginY = viewCamera.positionWorldSpace.y;
+                clipmapInfo.worldOriginZ = viewCamera.positionWorldSpace.z;
                 clipmapInfo.texelWorldSize = std::max(orthoWidth, orthoHeight) / std::max(virtualShadowResolutionFloat, 1.0f);
                 clipmapInfo.pageOffsetX = WrapPageOffset(pageOffsetX, virtualShadowPageTableResolution);
                 clipmapInfo.pageOffsetY = WrapPageOffset(pageOffsetY, virtualShadowPageTableResolution);
@@ -337,9 +341,9 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                     static_cast<int32_t>(pageOffsetX);
                 clipmapInfo.unwrappedPageOffsetY =
                     static_cast<int32_t>(pageOffsetY);
-                clipmapInfo.depthNear = view.cameraInfo.zNear;
+                clipmapInfo.depthNear = viewCamera.zNear;
                 clipmapInfo.depthRange = std::max(
-                    view.cameraInfo.zFar - view.cameraInfo.zNear,
+                    viewCamera.zFar - viewCamera.zNear,
                     1.0e-6f);
 
                 auto& markData = markClipmapData[clipmapIndex];
@@ -357,12 +361,12 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                     clipmapInfo.unwrappedPageOffsetX;
                 markData.unwrappedPageOffsetY =
                     clipmapInfo.unwrappedPageOffsetY;
-                markData.shadowViewProjection = view.cameraInfo.viewProjection;
+                markData.shadowViewProjection = viewCamera.viewProjection;
 
-                compactShadowCameras[clipmapIndex].view = view.cameraInfo.view;
-                compactShadowCameras[clipmapIndex].projection = view.cameraInfo.jitteredProjection;
-                compactShadowCameras[clipmapIndex].viewProjection = view.cameraInfo.viewProjection;
-                compactShadowCameras[clipmapIndex].isOrtho = view.cameraInfo.isOrtho;
+                compactShadowCameras[clipmapIndex].view = viewCamera.view;
+                compactShadowCameras[clipmapIndex].projection = viewCamera.jitteredProjection;
+                compactShadowCameras[clipmapIndex].viewProjection = viewCamera.viewProjection;
+                compactShadowCameras[clipmapIndex].isOrtho = viewCamera.isOrtho;
                 setViewRow(view.cameraBufferIndex, clipmapIndex);
                 if (m_previousClipmapInfosValid && IsClipmapValid(m_previousClipmapInfos[clipmapIndex])) {
                     clipmapInfo.clearOffsetX = ClampClearOffset(
@@ -452,11 +456,11 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     }
     uint32_t activeLocalFaceCount = 0u;
     std::array<bool, CLodVirtualShadowMaxLocalFaceCount> localFaceSeen{};
-    const float localLodBias = SettingsManager::GetInstance().getSettingGetter<float>(CLodLocalVirtualShadowLodBiasSettingName)();
+    const float localLodBias = static_cast<float>(br::render::CLodTryGetFloatSetting(CLodLocalVirtualShadowLodBiasSettingName).value());
     const float localMovingLodBias =
-        SettingsManager::GetInstance().getSettingGetter<float>(CLodLocalVirtualShadowMovingLodBiasSettingName)();
+        static_cast<float>(br::render::CLodTryGetFloatSetting(CLodLocalVirtualShadowMovingLodBiasSettingName).value());
     const bool forceLocalInvalidation =
-        SettingsManager::GetInstance().getSettingGetter<bool>(CLodLocalVirtualShadowForceInvalidateSettingName)();
+        br::render::CLodTryGetBoolSetting(CLodLocalVirtualShadowForceInvalidateSettingName).value();
     const auto& publishedLocalLights = updateContext ? updateContext->lightTables : nullptr;
     if (publishedLocalLights) {
         // As for the sun's clips: skinned and wind-deformed casters render into a face's dynamic layer every frame only
@@ -468,16 +472,17 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
             for (size_t i = 0; i < local.viewIDs.size(); ++i) {
                 const uint32_t face = local.firstFace + static_cast<uint32_t>(i);
                 if (face >= CLodVirtualShadowMaxLocalFaceCount) continue;
-                const auto viewIt = std::ranges::find(updateContext->Views(), local.viewIDs[i], &PreparedViewFrameData::id);
-                if (viewIt == updateContext->Views().end()) continue;
+                const auto viewIt = std::ranges::find(views, local.viewIDs[i], &clod::CLodViewInput::id);
+                if (viewIt == views.end()) continue;
                 const auto& view = *viewIt;
+                const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
                 const float lightDistance = DirectX::XMVectorGetX(DirectX::XMVector3Length(DirectX::XMVectorSubtract(
-                    DirectX::XMVectorSetW(DirectX::XMLoadFloat4(&view.cameraInfo.positionWorldSpace), 0.0f),
+                    DirectX::XMVectorSetW(DirectX::XMLoadFloat4(&viewCamera.positionWorldSpace), 0.0f),
                     DirectX::XMVectorSetW(cameraPosition, 0.0f))));
                 const bool dynamicSkinned = localSkinnedShadowRadius > 0.0f &&
-                    lightDistance - view.cameraInfo.zFar < localSkinnedShadowRadius;
+                    lightDistance - viewCamera.zFar < localSkinnedShadowRadius;
                 DirectX::XMFLOAT4X4 viewProjection;
-                DirectX::XMStoreFloat4x4(&viewProjection, view.cameraInfo.viewProjection);
+                DirectX::XMStoreFloat4x4(&viewProjection, viewCamera.viewProjection);
                 auto& previous = m_previousLocalFaces[face];
                 const bool sameLight = previous.valid && previous.lightIndex == local.lightIndex;
                 const bool viewChanged = std::memcmp(&previous.viewProjection, &viewProjection, sizeof(viewProjection)) != 0;
@@ -492,16 +497,16 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                 localFaceSeen[face] = true;
                 const uint32_t firstSlice = CLodVirtualShadowFirstLocalSlice + face * CLodVirtualShadowLocalSlicesPerFace;
                 // A face's texels widen with depth: texelWorldSize is mip 0's at unit view depth.
-                const float projectionScale = DirectX::XMVectorGetY(view.cameraInfo.unjitteredProjection.r[1]);
+                const float projectionScale = DirectX::XMVectorGetY(viewCamera.unjitteredProjection.r[1]);
                 const float texelPerDepth = projectionScale > 0.0f
                     ? 2.0f / (projectionScale * static_cast<float>(std::max(virtualShadowResolution, 1u)))
                     : 0.0f;
                 for (uint32_t s = 0; s < CLodVirtualShadowLocalSlicesPerFace; ++s) {
                     const uint32_t slice = firstSlice + s;
                     auto& info = clipmapInfos[slice];
-                    info.worldOriginX = view.cameraInfo.positionWorldSpace.x;
-                    info.worldOriginY = view.cameraInfo.positionWorldSpace.y;
-                    info.worldOriginZ = view.cameraInfo.positionWorldSpace.z;
+                    info.worldOriginX = viewCamera.positionWorldSpace.x;
+                    info.worldOriginY = viewCamera.positionWorldSpace.y;
+                    info.worldOriginZ = viewCamera.positionWorldSpace.z;
                     info.texelWorldSize = texelPerDepth;
                     info.shadowCameraBufferIndex = view.cameraBufferIndex;
                     info.clipLevel = s; // 0: mip 0's slice; 1: the slice of mips 1-7
@@ -511,11 +516,11 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                         (local.viewIDs.size() > 1u ? CLodVirtualShadowClipmapCubeFlag : 0u);
                     // Receivers mark this face's pages, and the lookup picks its mip, with this bias.
                     info.directionalLodBias = localLodBias + (moving ? localMovingLodBias : 0.0f);
-                    info.depthNear = view.cameraInfo.zNear;
-                    info.depthRange = std::max(view.cameraInfo.zFar - view.cameraInfo.zNear, 1.0e-6f);
-                    compactShadowCameras[slice].view = view.cameraInfo.view;
-                    compactShadowCameras[slice].projection = view.cameraInfo.unjitteredProjection;
-                    compactShadowCameras[slice].viewProjection = view.cameraInfo.viewProjection;
+                    info.depthNear = viewCamera.zNear;
+                    info.depthRange = std::max(viewCamera.zFar - viewCamera.zNear, 1.0e-6f);
+                    compactShadowCameras[slice].view = viewCamera.view;
+                    compactShadowCameras[slice].projection = viewCamera.unjitteredProjection;
+                    compactShadowCameras[slice].viewProjection = viewCamera.viewProjection;
                     compactShadowCameras[slice].isOrtho = 0u;
                 }
                 setViewRow(view.cameraBufferIndex, firstSlice);
@@ -583,9 +588,9 @@ VirtualShadowMapSetupFrame VirtualShadowMapSetupPass::Prepare(
         ((m_resetReasonNoPreviousState ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_RESET_REASON_NO_PREVIOUS_STATE_BIT) |
         ((m_resetReasonStructureMismatch ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_RESET_REASON_STRUCTURE_MISMATCH_BIT) |
         ((m_resetReasonLightDirectionChanged ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_RESET_REASON_LIGHT_DIRECTION_CHANGED_BIT) |
-        ((SettingsManager::GetInstance().getSettingGetter<bool>(CLodDirectionalVirtualShadowAutoLodBiasSettingName)() ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_AUTO_BIAS_ENABLED_BIT) |
+        ((br::render::CLodTryGetBoolSetting(CLodDirectionalVirtualShadowAutoLodBiasSettingName).value() ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_AUTO_BIAS_ENABLED_BIT) |
         ((m_feedbackRecoveryRefresh ? 1u : 0u) << CLOD_VIRTUAL_SHADOW_SETUP_FEEDBACK_RECOVERY_REFRESH_BIT);
-    frame.autoBiasScale = SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName)();
+    frame.autoBiasScale = static_cast<float>(br::render::CLodTryGetFloatSetting(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName).value());
     return frame;
 }
 

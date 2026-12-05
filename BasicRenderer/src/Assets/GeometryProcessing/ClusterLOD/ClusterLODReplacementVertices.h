@@ -10,7 +10,8 @@
 #include <cstdint>
 #include <vector>
 
-#include <BasicRenderer/Assets/MeshData.h>
+#include <CLod/CLodSourceTypes.h>
+#include <memory>
 
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODSimplifyValidation.h"
 
@@ -54,7 +55,7 @@ namespace clod_detail {
 	struct ReplacementVertexStore
 	{
 		std::vector<std::byte> vertices;
-		std::vector<MeshUvSetData> uvSets;
+		std::vector<clod::UvSetData> uvSets;
 		std::vector<float>* attributes = nullptr;          // the builder's simplification attribute stream, or null
 		std::vector<unsigned char>* vertexLock = nullptr;  // the builder's per-vertex lock flags, or null
 		std::vector<uint32_t>* charts = nullptr;           // follow-up: per-vertex UV chart (inherited from the replaced vertex), or null

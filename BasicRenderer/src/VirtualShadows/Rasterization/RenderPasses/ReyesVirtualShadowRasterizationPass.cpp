@@ -15,6 +15,7 @@
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
@@ -141,11 +142,11 @@ void ReyesVirtualShadowRasterizationPass::Update(const org::UpdateExecutionConte
     const auto numViews = context.ViewCameraBufferSize();
     std::vector<CLodViewRasterInfo> nextViewRasterInfos(numViews);
 
-    for (const auto& viewInfo : context.Views()) {
+    for (const auto& viewInfo : CLodViews(context)) {
         const auto cameraIndex = viewInfo.cameraBufferIndex;
         if (cameraIndex >= nextViewRasterInfos.size()) continue;
         CLodViewRasterInfo info{};
-        if (viewInfo.shadow && viewInfo.lightType == Components::LightType::Directional) {
+        if (viewInfo.IsShadow() && viewInfo.hostLightType == static_cast<uint32_t>(Components::LightType::Directional)) {
             info.scissorMinX = 0u;
             info.scissorMinY = 0u;
             info.scissorMaxX = virtualShadowConfig.virtualResolution;

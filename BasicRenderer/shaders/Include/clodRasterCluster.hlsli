@@ -13,12 +13,13 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/vertex.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodClusterFormat.hlsli"
 #include "include/visibleClusterPacking.hlsli"
+#include "host/clod_material.hlsli"
 
 // Virtual shadows only deform clusters in the dynamic layer.
 #ifndef CLOD_RASTER_CLUSTER_VIRTUAL_SHADOW
@@ -76,7 +77,7 @@ struct CLodRasterCluster
     uint uvDescriptorOffset;
     uint uvBitstreamDirectoryOffset;
 
-    uint materialDataIndex;
+    uint rasterMaterial; // The host's raster material for the slot (host/clod_material_raster.hlsli), opaque to CLod.
     uint vertexFlags;
     uint reverseWinding;
     uint dynamicShadowLayer;
@@ -187,18 +188,17 @@ uint CLodLoadRasterCluster(CLodRasterClusterSource source, out CLodRasterCluster
     cluster.uvBitstreamDirectoryOffset = pageHeader.uvBitstreamDirectoryOffset;
 
     // Mesh and skinning.
-    const InstanceDrawRecordBuffer drawRecord = LoadInstanceDrawRecord(cluster.drawRecordIndex);
-    const PerMeshInstanceBuffer meshInstance = LoadMeshTemplateForDrawRecord(drawRecord);
-    StructuredBuffer<PerMeshBuffer> perMeshBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    const PerMeshBuffer meshData = perMeshBuffer[meshInstance.perMeshBufferIndex];
-    const PerMeshBuffer geometryData = perMeshBuffer[CLodClusterGeometryPerMeshIndex(
+    const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(cluster.drawRecordIndex);
+    const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplate(drawRecord);
+    StructuredBuffer<ClodMeshRecord> perMeshBuffer =
+        ClodHostMeshRecords();
+    const ClodMeshRecord geometryData = perMeshBuffer[CLodClusterGeometryPerMeshIndex(
         meshInstance.perMeshBufferIndex, CLodVisibleClusterGroupID(packedCluster), source.assemblyTransformIndex)];
     const uint paletteIndex = source.paletteIndex != CLOD_PALETTE_INDEX_FROM_PAGE
         ? source.paletteIndex
         : CLodPaletteIndexFromDescriptor(meshInstance, CLodVisibleClusterGroupID(packedCluster), source.assemblyTransformIndex,
-            asuint(descriptor.terrainRvtLocalSkyrimXYRadius));
-    cluster.materialDataIndex = CLodResolveMaterial(meshInstance, meshData, paletteIndex).materialDataIndex;
+            CLodDescriptorMaterialSlot(descriptor));
+    cluster.rasterMaterial = ClodHostRasterMaterial(CLodResolveMaterialSlot(meshInstance, paletteIndex));
     cluster.vertexFlags = geometryData.vertexFlags;
 
 #if CLOD_RASTER_CLUSTER_RIGID_ONLY
@@ -212,7 +212,7 @@ uint CLodLoadRasterCluster(CLodRasterClusterSource source, out CLodRasterCluster
     cluster.skinningInstanceSlot = allowDeformation && (geometryData.vertexFlags & VERTEX_SKINNED) != 0u
         ? (source.hasResolvedSkinningSlot
             ? source.resolvedSkinningSlot
-            : ResolveProceduralWindSkinningSlot(cluster.drawRecordIndex, meshInstance.skinningInstanceSlot))
+            : ClodHostResolveSkinningSlot(cluster.drawRecordIndex, meshInstance.skinningInstanceSlot))
         : 0xFFFFFFFFu;
 #endif
     CLodRasterLoadAssemblyBoneRemap(cluster.drawRecordIndex, cluster);
@@ -220,10 +220,10 @@ uint CLodLoadRasterCluster(CLodRasterClusterSource source, out CLodRasterCluster
     // Transform.
     row_major float4x4 model;
     uint objectFlags;
-    LoadClodRasterTransformForDrawRecord(drawRecord, source.assemblyTransformIndex, model, objectFlags);
-    StructuredBuffer<CullingCameraInfo> cameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
-    const CullingCameraInfo camera = cameras[cluster.viewID];
+    ClodHostLoadRasterTransform(drawRecord, source.assemblyTransformIndex, model, objectFlags);
+    StructuredBuffer<ClodCullingCamera> cameras =
+        ClodHostCullingCameras();
+    const ClodCullingCamera camera = cameras[cluster.viewID];
     const row_major float4x4 modelViewProjection = mul(model, camera.viewProjection);
     cluster.modelViewProjectionX = float4(
         modelViewProjection[0][0], modelViewProjection[1][0], modelViewProjection[2][0], modelViewProjection[3][0]);

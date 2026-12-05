@@ -19,8 +19,7 @@
 #include <BasicRenderer/Streaming/GeometryRequests.h>
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include <BasicRenderer/Assets/Import/CLodCache.h>
-#include "Runtime/IO/DirectStorageTypes.h"
-#include <BasicRenderer/Streaming/DirectStorageRequest.h>
+#include "VirtualGeometry/GeometryStorage/CLodDiskStreaming.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "RenderPasses/Base/PassReturn.h"
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
@@ -50,7 +49,7 @@ using PublishedGpuBufferVersion = org::services::PublishedBufferVersion;
 namespace org::runtime { class IUploadService; }
 class PublishedStateResourceResolver;
 
-class MeshManager : public org::IResourceProvider {
+class MeshManager : public org::IResourceProvider, private br::render::ICLodDiskStreamingStorage {
 public:
 
 
@@ -145,7 +144,7 @@ public:
 	uint32_t QueueCLodGroupDiskIOBatch(const std::vector<br::render::CLodGroupDiskIOBatchRequest>& requests, std::vector<bool>* outQueuedByRequest = nullptr);
 	bool QueueCLodGroupDiskIO(uint32_t groupGlobalIndex, const std::vector<bool>& segmentNeedsFetch = {}, const std::vector<uint32_t>& preAllocatedPages = {}, uint32_t priority = 0u, const CLodCache::GroupPayloadLayoutMetadata* prefetchedLayout = nullptr);
 	bool TryGetCLodGroupPayloadLayout(uint32_t groupGlobalIndex, CLodCache::GroupPayloadLayoutMetadata& outLayout, std::string* outMessage = nullptr);
-	bool IsCLodStreamingDirectStorageEnabled() const { return m_clodStreamingDirectStorageEnabled.load(std::memory_order_acquire); }
+	bool IsCLodStreamingDirectStorageEnabled() const { return m_clodDiskStreaming->IsDirectStorageEnabled(); }
 	bool HasPendingCLodDirectStorageLaunches() const;
 	bool HasPendingCLodDirectStorageUploads() const;
 	std::pair<std::size_t, std::size_t> GetPendingCLodDirectStorageCounts() const;
@@ -170,7 +169,7 @@ public:
 	void SetViewManager(ViewManager* viewManager) { m_pViewManager = viewManager; }
 
 	// Access the CLod page pool (may be null if no CLod meshes loaded).
-	PagePool* GetCLodPagePool() const { return m_clodPagePool.get(); }
+	PagePool* GetCLodPagePool() const override { return m_clodPagePool.get(); }
 	std::shared_ptr<org::ResourceGroup> GetCLodSlabResourceGroup() const {
 		return m_clodPagePool ? m_clodPagePool->GetSlabResourceGroup() : nullptr;
 	}
@@ -234,7 +233,8 @@ private:
 	std::mutex m_preparedCLodContainersMutex;
 	std::unordered_map<Mesh*, PreparedCLodContainer> m_preparedCLodContainers;
 
-	struct CLodSharedStreamingState {
+	// The disk source (br::render::CLodMeshDiskSource) is the part CLod disk streaming reads.
+	struct CLodSharedStreamingState : br::render::CLodMeshDiskSource {
 		struct ResidentGroupAllocations {
 			// Per-child page allocations (one page per child)
 			std::vector<PagePool::PageAllocation> pageAllocations;
@@ -247,13 +247,6 @@ private:
 		Mesh* mesh = nullptr;
 		uint32_t maxTraversalDepth = 0;
 		uint32_t vertexByteSize = 0;
-		ClusterLODCacheSource cacheSource{};
-		std::wstring resolvedContainerPath;
-		std::vector<ClusterLODGroupDiskLocator> pageDiskLocators;
-		std::shared_ptr<const CLodCache::MappedContainerLease>
-			mappedContainerLease;
-		std::unique_ptr<std::atomic<uint8_t>[]> mappedPageWarmStates;
-		uint32_t mappedPageWarmStateCount = 0u;
 		std::vector<ClusterLODRuntimeSummary::GroupChunkHint> groupChunkHints;
 		std::unique_ptr<org::BufferView> ownedMeshMetadataView;
 		uint32_t clodMeshMetadataIndex = 0;
@@ -384,7 +377,8 @@ private:
 	mutable std::mutex m_geometryResidencyPublicationMutex;
 	br::render::RendererStateRequestService* m_rendererStateRequests = nullptr;
 	std::shared_ptr<br::render::GeometryResidencyPublication> m_geometryResidencyPublication;
-	std::atomic<bool> m_clodStreamingDirectStorageEnabled{true};
+	// CLod disk streaming over this storage. Declared before the setting subscription that feeds it, so it outlives it.
+	std::unique_ptr<br::render::CLodDiskStreamingPipeline> m_clodDiskStreaming;
 	SettingsManager::Subscription m_clodStreamingDirectStorageSubscription;
 
 	// Incremental debug-stats counters — updated in place by residency mutations.
@@ -394,128 +388,18 @@ private:
 	std::atomic<uint64_t> m_debugTotalStreamedBytes{0};
 	std::atomic<uint32_t> m_clodActiveMaxTraversalDepth{0};
 
-	struct CLodDiskStreamingRequest {
-		uint32_t groupGlobalIndex = 0;
-		ClusterLODCacheSource cacheSource{};
-		uint32_t groupsBase = 0;
-		uint32_t groupLocalIndex = 0;
-		std::optional<CLodCache::GroupPayloadLayoutMetadata> prefetchedLayout;
-		std::shared_ptr<CLodSharedStreamingState> sharedState;
-		uint32_t pageMapBase = 0;
-		uint32_t pageCount = 0;
-		std::vector<uint32_t> meshPageIndices;
-		std::vector<bool> segmentNeedsFetch; // true = fetch from disk; false = reuse existing slab data
-		std::vector<uint32_t> preAllocatedPages; // page IDs pre-allocated by the LRU
-		std::vector<uint32_t> childLayoutPrefetchGroups;
-		bool deferCpuPayloadCopy = false;
-		uint64_t generation = 0; // generation at time of request
-		uint32_t priority = 0; // streaming priority for I/O dispatch ordering
-		uint64_t ioTaskQueuedNs = 0;
-	};
-
-	struct CLodDiskStreamingResult {
-		uint32_t groupGlobalIndex = 0;
-		bool success = false;
-		ClusterLODCacheSource cacheSource{};
-		std::string uploadPathLabel = "CpuReadThenCpuUpload";
-		std::optional<ClusterLODGroupChunk> groupChunkMetadata;
-		std::vector<bool> segmentNeedsFetch;
-		std::vector<uint32_t> meshPageIndices;
-		std::vector<uint32_t> directStoragePageBlobSizes;
-		std::vector<uint64_t> directStoragePageBlobOffsets;
-		bool directStorageGpuUploadPending = false;
-		std::vector<std::vector<std::byte>> pageBlobs;
-		std::shared_ptr<const CLodCache::MappedContainerLease> mappedContainer;
-		std::vector<uint32_t> mappedPageBlobSizes;
-		std::vector<uint64_t> mappedPageBlobOffsets;
-		std::vector<uint32_t> preAllocatedPages; // forwarded from request
-		std::vector<br::render::CLodPrefetchedChildLayout> prefetchedChildLayouts;
-		uint64_t generation = 0; // generation at time of request
-		uint64_t ioTaskQueuedNs = 0;
-		uint64_t ioTaskStartedNs = 0;
-		uint64_t ioTaskCompletedNs = 0;
-	};
-
-	struct CLodPendingDirectStorageUpload {
-		uint32_t groupGlobalIndex = 0;
-		uint64_t generation = 0;
-		std::shared_ptr<CLodSharedStreamingState> sharedState;
-		uint32_t groupLocalIndex = 0;
-		ClusterLODGroupChunk chunk{};
-		std::vector<PagePool::PageAllocation> pageAllocations;
-		std::vector<GroupPageMapEntry> pageMapEntries;
-		std::vector<uint32_t> meshPageIndices;
-		std::vector<bool> segmentNeedsFetch;
-		uint32_t fetchedPageCount = 0;
-		uint64_t totalBlobBytes = 0;
-		std::string uploadPathLabel = "DirectStorageGpuDirect";
-		DirectStorageAsyncRequestHandle uploadHandle;
-		std::vector<uint32_t> pageIds;
-		std::vector<br::render::CLodPrefetchedChildLayout> prefetchedChildLayouts;
-	};
-
-	struct CLodPendingDirectStorageLaunch {
-		uint32_t groupGlobalIndex = 0;
-		uint64_t generation = 0;
-		ClusterLODCacheSource cacheSource{};
-		std::shared_ptr<CLodSharedStreamingState> sharedState;
-		uint32_t groupLocalIndex = 0;
-		ClusterLODGroupChunk chunk{};
-		std::vector<PagePool::PageAllocation> pageAllocations;
-		std::vector<GroupPageMapEntry> pageMapEntries;
-		std::vector<uint32_t> meshPageIndices;
-		std::vector<bool> segmentNeedsFetch;
-		std::vector<br::DirectStorageBufferRegionCopy> copies;
-		std::vector<uint32_t> pageIds;
-		std::vector<br::render::CLodPrefetchedChildLayout> prefetchedChildLayouts;
-		uint32_t fetchedPageCount = 0;
-		uint64_t totalBlobBytes = 0;
-		std::string uploadPathLabel = "DirectStorageGpuDirect";
-	};
-
-	// Pending requests waiting to be dispatched (guarded by m_clodDiskStreamingMutex).
-	mutable std::mutex m_clodDiskStreamingMutex;
-	std::vector<CLodDiskStreamingRequest> m_clodDiskStreamingRequests;
-	std::unordered_set<uint32_t> m_clodDiskStreamingQueuedGroups;
-
-	// Generation counter for invalidating in-flight disk IO across rebuilds.
-	std::atomic<uint64_t> m_clodDiskStreamingGeneration{0};
-
-	// Guards m_clodDiskStreamingResults and m_clodDiskStreamingCompletions.
-	mutable std::mutex m_clodDiskStreamingResultsMutex;
-
-	// Completed results waiting to be applied on the main thread.
-	std::vector<CLodDiskStreamingResult> m_clodDiskStreamingResults;
-	std::vector<br::render::CLodDiskStreamingCompletion> m_clodDiskStreamingCompletions;
-	std::vector<CLodPendingDirectStorageLaunch> m_clodPendingDirectStorageLaunches;
-	std::vector<CLodPendingDirectStorageUpload> m_clodPendingDirectStorageUploads;
 	PagePool::UploadFn m_clodStreamingUploadFn;
-	// Guarded by m_clodDiskStreamingResultsMutex. I/O workers copy the
-	// callback while publishing, then invoke it after releasing the lock.
-	std::function<void()> m_clodStreamingWakeFn;
-
-	rhi::TimelinePtr m_clodDirectStorageCompletionFencePtr;
-	rhi::Timeline m_clodDirectStorageCompletionFenceHandle;
-	std::atomic<uint64_t> m_clodDirectStorageCompletionFenceCounter{0};
 
 	// Guards CLodSharedStreamingState interiors (groupResidentFlags,
 	// baselineGroupChunks, residentGroupAllocations),
 	// m_clodPagePool, and m_clodSharedGroupChunks UpdateView calls.
 	mutable std::mutex m_clodResidencyMutex;
 
-	// Keep only a small amount of work beyond the active I/O workers. Priority
-	// remains mutable in m_clodDiskStreamingRequests until a task is admitted.
+	// br::render::ICLodDiskStreamingStorage (GetCLodPagePool is the public one above).
+	bool ResolveCLodDiskReadGroup(uint32_t groupGlobalIndex, br::render::CLodDiskReadGroup& out) override;
+	std::unique_lock<std::mutex> LockCLodResidency() override { return std::unique_lock<std::mutex>(m_clodResidencyMutex); }
+	bool GetCLodCompletionTarget(uint32_t groupGlobalIndex, br::render::CLodDiskCompletionTarget& out) override;
 
-	void DispatchCLodDiskStreamingBatch();
-	bool QueueCLodDiskStreamingRequest(uint32_t groupGlobalIndex, const std::shared_ptr<CLodSharedStreamingState>& state, uint32_t groupLocalIndex, bool& outQueued, const std::vector<bool>& segmentNeedsFetch = {}, const std::vector<uint32_t>& preAllocatedPages = {}, uint32_t priority = 0u, const CLodCache::GroupPayloadLayoutMetadata* prefetchedLayout = nullptr);
-
-	enum class DiskStreamingApplyResult {
-		Prepared,
-		DeferredPendingUpload,
-		FailedPermanent,
-	};
-	DiskStreamingApplyResult PrepareCompletedCLodDiskStreamingResult(CLodDiskStreamingResult& result, const std::vector<uint32_t>& preAllocatedPages, br::render::CLodDiskStreamingCompletion& outCompletion);
-	void FinalizePendingCLodDirectStorageUploads(uint64_t currentGeneration, std::vector<br::render::CLodDiskStreamingCompletion>& outCompletions, std::vector<uint32_t>& outFinishedGroups);
 	void UploadCLodGroupChunkTable(const CLodSharedStreamingState& state);
 	void UploadCLodGroupChunk(const CLodSharedStreamingState& state, uint32_t groupLocalIndex);
 	void UploadCLodGroupPageMapRange(

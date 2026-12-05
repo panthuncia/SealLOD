@@ -5,7 +5,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
@@ -61,7 +61,7 @@ VirtualShadowMapAllocatePagesFrame VirtualShadowMapAllocatePagesPass::Prepare(
     const VirtualShadowMapAllocatePagesBindings&, const org::PassPrepareContext&) const {
     const auto config = CLodVirtualShadowBuildRuntimeResolutionConfig();
     return {config.pageTableResolution, config.maxPhysicalPages,
-        SettingsManager::GetInstance().getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowPageRenderBudgetSettingName)()};
+        static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowPageRenderBudgetSettingName).value())};
 }
 
 void VirtualShadowMapAllocatePagesPass::Record(const VirtualShadowMapAllocatePagesBindings& bindings,

@@ -5,6 +5,7 @@
 #include "include/clodVirtualShadowDepth.hlsli"
 #include "include/virtualShadowCaster.hlsli"
 #include "include/utilities.hlsli"
+#include "host/clod_material_raster.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
 
@@ -116,7 +117,7 @@ void VirtualShadowBufferPSMain(VisBufferPSInput input, bool isFrontFace : SV_IsF
     }
 
 #if defined(PSO_ALPHA_TEST)
-    TestAlpha(input.texcoord, input.materialDataIndex);
+    ClodHostAlphaTest(input.rasterMaterial, input.texcoord);
 #endif
 
     const uint shadowVsmPayload = input.shadowClipmapIndex;

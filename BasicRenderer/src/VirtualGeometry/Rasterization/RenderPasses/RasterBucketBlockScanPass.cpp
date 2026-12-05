@@ -4,7 +4,7 @@
 #include "Materials/MaterialManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"
@@ -17,7 +17,7 @@ uint32_t TakeRasterBucketCount(const org::UpdateExecutionContext& execution, boo
     const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
     const uint32_t numBuckets = context ? context->preparedRasterBucketCount : 0u;
     enabled = numBuckets != 0u && (!computeSoftwareRasterOnly || CLodSoftwareRasterUsesCompute(
-        SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)()));
+        br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value()));
     return numBuckets;
 }
 }
@@ -38,7 +38,7 @@ RasterBucketBlockScanBindings RasterBucketBlockScanPass::Declare(org::PassBuilde
     // places them at that size, so a recording of the new graph made ahead (staged, M6 step 9) still binds them at its first
     // run.
     if (const auto* seed = br::render::BuildUpdateContext(); seed && (!m_runWhenComputeSWRasterEnabledOnly ||
-        CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)())))
+        CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->preparedRasterBucketCount);
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
     RasterBucketBlockScanBindings bindings{br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
@@ -80,7 +80,7 @@ void RasterBucketBlockScanPass::Record(const RasterBucketBlockScanBindings& bind
 
 void RasterBucketBlockScanPass::Update(const org::UpdateExecutionContext& executionContext) {
     m_enabled = !m_runWhenComputeSWRasterEnabledOnly ||
-        CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)());
+        CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value());
     if (!m_enabled) {
         return;
     }

@@ -35,7 +35,15 @@
 #include <BasicRenderer/Diagnostics/SettingsCommands.h>
 #include <Hair/HairCommands.h>
 #include <Hair/HairExtension.h>
-#include <ProceduralWind/ProceduralWindExtension.h>
+#include <HairIntegration/BrHairBindings.h>
+#include <HairIntegration/BrHairExtension.h>
+#include <HairIntegration/BrHairSceneSource.h>
+#include <HairIntegration/BrHairShaderInterfaces.h>
+#include <BasicRenderer/Modules/BrModuleHost.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
+#include <ProceduralWindIntegration/BrProceduralWindExtension.h>
+#include <ProceduralWindIntegration/BrWindBindings.h>
+#include <ProceduralWindIntegration/BrWindShaderInterfaces.h>
 
 #include <cstdio>
 
@@ -948,6 +956,9 @@ public:
         // pass reads it, at render resolution. stochastic_guide: the denoiser's guide (docs/stochastic_lighting.md "Guide-normalized accumulation"; r the demodulated unshadowed diffuse luminance, g the specular; written only while stochasticLightingNormalize
         // is on).
         const auto checkTarget = [](const std::string& name) {
+            // raw:<resource>[@<pass>]: any graph texture's bytes as they are (tight rows, no conversion) plus a .json sidecar
+            // with width, height, format and bytes per pixel, read after <pass> (default DeferredShadingPass). For exact A/B checks.
+            if (name.rfind("raw:", 0) == 0 && name.size() > 4u) return;
             if (name != "accumulation" && name != "hdr" && name != "stochastic_diffuse" && name != "stochastic_specular" && name != "stochastic_guide") {
                 throw std::runtime_error("capture.hdr 'target' must be 'accumulation', 'hdr', 'stochastic_diffuse', 'stochastic_specular' or 'stochastic_guide'");
             }
@@ -1110,9 +1121,21 @@ private:
             return;
         }
         // Resolve every target before requesting any, so a frame is read whole or not at all.
-        struct Read { std::shared_ptr<org::Resource> resource; const char* anchor; std::string target; };
+        struct Read { std::shared_ptr<org::Resource> resource; std::string anchor; std::string target; bool raw = false; };
         std::vector<Read> reads;
         for (const auto& target : job->targets) {
+            if (target.rfind("raw:", 0) == 0) {
+                std::string name = target.substr(4);
+                std::string anchor = "DeferredShadingPass";
+                if (const auto at = name.find('@'); at != std::string::npos) {
+                    anchor = name.substr(at + 1);
+                    name.resize(at);
+                }
+                auto texture = graph->RequestResourcePtr(org::ResourceIdentifier{ name }, true);
+                if (!texture) throw std::runtime_error("the render graph has no resource " + name);
+                reads.push_back({ std::move(texture), std::move(anchor), target, true });
+                continue;
+            }
             if (target == "stochastic_diffuse" || target == "stochastic_specular") {
                 const org::ResourceIdentifier id{ target == "stochastic_diffuse"
                     ? Builtin::StochasticLighting::Diffuse : Builtin::StochasticLighting::Specular };
@@ -1145,9 +1168,14 @@ private:
         const std::uint32_t frame = ++job->issuedFrames;
         for (auto& read : reads) {
             ++job->outstanding;
-            auto path = FilePath(*job, read.target, frame);
+            std::string fileTarget = read.target;
+            if (read.raw) std::ranges::replace_if(fileTarget, [](char c) { return c == ':' || c == '@' || c == '/' || c == '\\'; }, '_');
+            auto path = FilePath(*job, fileTarget, frame);
             readbacks->RequestReadbackCapture(read.anchor, read.resource.get(), org::RangeSpec{},
-                [job, path = std::move(path)](br::ReadbackCaptureResult&& result) { OnFrameRead(job, path, std::move(result)); });
+                [job, path = std::move(path), raw = read.raw](br::ReadbackCaptureResult&& result) {
+                    if (raw) OnRawRead(job, path, std::move(result));
+                    else OnFrameRead(job, path, std::move(result));
+                });
         }
         // Waiting until the last frame's readbacks are requested, so Pump calls this again next frame.
         if (job->issuedFrames == job->frames) job->state = State::Reading;
@@ -1189,6 +1217,44 @@ private:
                 spdlog::info("capture.hdr {}: wrote {} files of {}x{} over {} frames to '{}'", job->id, job->written, result.width,
                     result.height, job->frames, job->path.string());
             }
+        } catch (const std::exception& exception) {
+            Fail(*job, exception.what());
+        }
+    }
+
+    // The raw target: the first subresource's rows without their pitch padding, and a sidecar describing them.
+    static void OnRawRead(const std::shared_ptr<Job>& job, const std::filesystem::path& path, br::ReadbackCaptureResult&& result)
+    {
+        std::scoped_lock lock(job->mutex);
+        if (job->state == State::Failed || job->state == State::Published) return;
+        try {
+            if (result.layouts.empty() || result.height == 0u) throw std::runtime_error("raw readback has no footprint");
+            const auto& layout = result.layouts.front();
+            const std::size_t rows = result.height;
+            const std::size_t pitch = static_cast<std::size_t>(layout.rowPitch);
+            // The footprint has no row size: take the texel size whose 256-byte-aligned row is the pitch.
+            std::size_t rowBytes = 0;
+            for (std::size_t texel : { std::size_t{ 16 }, std::size_t{ 8 }, std::size_t{ 4 }, std::size_t{ 2 }, std::size_t{ 1 } }) {
+                const std::size_t bytes = static_cast<std::size_t>(result.width) * texel;
+                if (((bytes + 255u) & ~std::size_t{ 255 }) == pitch || bytes == pitch) { rowBytes = bytes; break; }
+            }
+            if (rowBytes == 0) throw std::runtime_error("raw readback: cannot infer the texel size");
+            const std::size_t offset = static_cast<std::size_t>(layout.offset);
+            if (offset + pitch * (rows - 1u) + rowBytes > result.data.size()) throw std::runtime_error("raw readback footprint does not match its data");
+            const auto partial = std::filesystem::path(path.string() + ".partial");
+            {
+                std::ofstream out(partial, std::ios::binary);
+                for (std::size_t row = 0; row < rows; ++row) out.write(reinterpret_cast<const char*>(result.data.data() + offset + pitch * row), static_cast<std::streamsize>(rowBytes));
+                if (!out) throw std::runtime_error("cannot write " + partial.string());
+            }
+            std::filesystem::rename(partial, path);
+            std::ofstream(path.string() + ".json") << "{\"width\":" << result.width << ",\"height\":" << result.height << ",\"format\":"
+                << static_cast<int>(result.format) << ",\"row_bytes\":" << rowBytes << ",\"rows\":" << rows << "}";
+            job->width = result.width;
+            job->height = result.height;
+            --job->outstanding;
+            ++job->written;
+            if (job->issuedFrames == job->frames && job->outstanding == 0u) job->state = State::Published;
         } catch (const std::exception& exception) {
             Fail(*job, exception.what());
         }
@@ -1934,11 +2000,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         _putenv_s("BASICRENDERER_DISABLE_STREAMLINE", "1");
     }
     // Strand hair (Plugins/Hair, docs/hair.md). Its passes feed visibility work, so they are Visibility's.
+    // Hair is an ORG module: it reaches the renderer through the module host's services, its shader interfaces (the
+    // renderer's HLSL for lighting, surfaces, shadows) and its bindings (logical names and symbolic anchors to the renderer's).
+    br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
+    br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
+    if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {
+        br::hair::RegisterBrHairShaderInterfaces(*interfaces, std::filesystem::current_path() / "HairShaders");
+        br::wind::RegisterBrWindShaderInterfaces(*interfaces, std::filesystem::current_path() / "WindShaders");
+    }
     const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
     auto pipelineRecipe = br::pipeline::MakeBasicRendererDemoPipeline();
-    pipelineRecipe.AddExtension("Hair", [hairRuntime] {
-        return std::make_unique<br::hair::HairExtension>(hairRuntime);
-    }, br::render::kVisibilityEpoch);
+    pipelineRecipe.AddExtension("Hair", [hairRuntime, &moduleHost] {
+        return std::make_unique<br::hair::BrHairExtension>(hairRuntime, &moduleHost, br::hair::HairExtensionDesc{});
+    }, br::render::kVisibilityEpoch, br::hair::MakeBrHairBindings());
     // Opt-in (stage 4 M0 of the hair plugin): BR_DEMO_PROCEDURAL_WIND="strength,gust[,x,y]" adds the ProceduralWind plugin
     // with that wind state (Skyrim-space direction; with no world cache its field is that direction everywhere), so that a
     // scenario can check that hair reads the wind foliage does (docs/hair.md, "Physical drag and media (M0)").
@@ -1947,13 +2021,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         std::sscanf(wind, "%f,%f,%f,%f", &strength, &gust, &x, &y);
         const auto windRuntime = br::wind::GetProceduralWindRuntime();
         windRuntime->SetWindState({ x, y, 0.0f }, strength, gust);
-        pipelineRecipe.AddExtension("ProceduralWind", [windRuntime] {
-            return std::make_unique<br::wind::ProceduralWindExtension>(windRuntime);
-        }, br::render::kVisibilityEpoch);
+        pipelineRecipe.AddExtension("ProceduralWind", [windRuntime, &moduleHost] {
+            return br::wind::MakeBrProceduralWindExtension(windRuntime, &moduleHost);
+        }, br::render::kVisibilityEpoch, br::wind::MakeBrWindBindings());
         spdlog::info("Demo: ProceduralWind added (strength {}, gust {}, direction {} {}).", strength, gust, x, y);
     }
     renderer.Initialize(hwnd, x_res, y_res, std::move(pipelineRecipe));
-    hairRuntime->Initialize(renderer);
+    hairRuntime->Initialize(std::make_shared<br::hair::BrHairSceneSource>(renderer), &moduleHost);
     spdlog::info("Renderer initialized.");
     br::extensions::MakeSettingSetter<CLodTransparencyMode>(
         CLodTransparencyModeSettingName)(CLodTransparencyMode::AVBOIT);
@@ -2106,7 +2180,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     // The control commands, for the pipe and for scripts. The pipe also runs without a sampling configuration.
     statisticalSampling.RegisterControlCommands(renderer, hwnd);
-    br::hair::RegisterHairCommands(statisticalSampling.Commands(), hairRuntime);
+    auto hairCommandRegistrations = br::hair::RegisterHairCommands(moduleHost, hairRuntime);
     const auto controlPipe = FindCommandLineValue(commandLine, "--sampling-control-pipe");
     if (controlPipe && !statisticalSampling.Enabled()) statisticalSampling.StartControlServer(*controlPipe);
 
@@ -2420,6 +2494,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 #if BASICRENDERER_HAS_SCRIPTING
     scriptRun.Shutdown();
 #endif
+    hairCommandRegistrations.clear();
     hairRuntime->Shutdown();
     renderer.Cleanup();
 
@@ -2538,6 +2613,11 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             // The shader store's batch summary and sizes.
             response["shader_store"] = nlohmann::json::parse(br::diagnostics::DescribeShaderStore());
             return response;
+        });
+        // Recompiles every pipeline from the shaders on disk (as the Reset input does); scripts use it for same-session shader A/Bs.
+        m_commands.Register("shaders.reload", [&renderer](const br::diagnostics::ControlRequest&) {
+            renderer.RequestShaderReload();
+            return nlohmann::json{{"requested", true}};
         });
         m_commands.Register("pso.list", [this, &renderer, hwnd](const br::diagnostics::ControlRequest& request) {
             nlohmann::json response = nlohmann::json::object();

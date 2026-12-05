@@ -1,13 +1,13 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/vertexFlags.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodClusterFormat.hlsli"
 #include "include/clodStructs.hlsli"
-#include "include/reyesPatchCommon.hlsli"
+#include "host/clod_material_displacement.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
 
@@ -585,10 +585,9 @@ void ReyesPatchRasterCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     RWStructuredBuffer<CLodReyesTelemetry> telemetryBuffer = ResourceDescriptorHeap[CLOD_REYES_PATCH_RASTER_TELEMETRY_DESCRIPTOR_INDEX];
     StructuredBuffer<ClodViewRasterInfo> viewRasterInfoBuffer = ResourceDescriptorHeap[CLOD_REYES_PATCH_RASTER_VIEW_RASTER_INFO_DESCRIPTOR_INDEX];
     ByteAddressBuffer visibleClusters = ResourceDescriptorHeap[CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX];
-    StructuredBuffer<PerMeshBuffer> perMeshes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    StructuredBuffer<CullingCameraInfo> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<ClodMeshRecord> perMeshes = ClodHostMeshRecords();
+    StructuredBuffer<ClodCullingCamera> cameras = ClodHostCullingCameras();
+    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
 
     const uint rasterWorkCount = rasterWorkCounter[0];
     if (rasterWorkIndex >= rasterWorkCount)
@@ -626,8 +625,8 @@ void ReyesPatchRasterCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const CLodPageHeader hdr = LoadPageHeader(pageSlabDescriptorIndex, pageSlabByteOffset);
     const CLodMeshletDescriptor meshletDesc = LoadMeshletDescriptor(pageSlabDescriptorIndex, pageSlabByteOffset, hdr.descriptorOffset, localMeshletIndex);
 
-    const PerMeshInstanceBuffer meshInstance = LoadMeshTemplateForDraw(diceEntry.instanceID);
-    const PerMeshBuffer perMesh = perMeshes[meshInstance.perMeshBufferIndex];
+    const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplateForDraw(diceEntry.instanceID);
+    const ClodMeshRecord perMesh = perMeshes[meshInstance.perMeshBufferIndex];
     StructuredBuffer<uint2> visibleClusterTransformIndices = ResourceDescriptorHeap[
         CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX];
     const uint assemblyTransformIndex = visibleClusterTransformIndices[diceEntry.visibleClusterIndex].x;
@@ -635,11 +634,14 @@ void ReyesPatchRasterCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     StructuredBuffer<CLodMeshMetadata> clodMetadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
     const CLodMeshMetadata clodMetadata = clodMetadataBuffer[clodOffsets.clodMeshMetadataIndex];
-    const PerObjectBuffer objectData = LoadInstanceTransformForDrawWithAssemblyTransform(
+    const ClodInstanceTransform objectData = ClodHostLoadAssemblyInstanceTransformForDraw(
         diceEntry.instanceID, assemblyTransformIndex);
-    const CullingCameraInfo camera = cameras[diceEntry.viewID];
-    const MaterialInfo materialInfo = materials[perMesh.materialDataIndex];
+    const ClodCullingCamera camera = cameras[diceEntry.viewID];
+    const ClodHostDisplacementMaterial displacementMaterial = ClodHostLoadDisplacementMaterial(ClodHostRasterMaterialFromMesh(perMesh));
+    const uint displacementUvSet = ClodHostDisplacementUvSet(displacementMaterial);
 #if CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY
+    // BR-only diagnostics of baked object height atlases (off by default): they read BR's material row directly.
+    const MaterialInfo materialInfo = displacementMaterial.info;
     const bool objectReyesAtlasDebugMaterial =
         materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT;
     if (objectReyesAtlasDebugMaterial)
@@ -682,8 +684,8 @@ void ReyesPatchRasterCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float3 sourcePosition1 = DecodeSkinnedPosition(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot, clodMetadata, assemblyTransformIndex);
     const float3 sourcePosition2 = DecodeSkinnedPosition(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot, clodMetadata, assemblyTransformIndex);
     const bool displacementEnabled =
-        ReyesGeometricDisplacementEnabled(materialInfo) &&
-        materialInfo.heightUvSetIndex < hdr.uvSetCount;
+        ClodHostDisplacementEnabled(displacementMaterial) &&
+        displacementUvSet < hdr.uvSetCount;
     float3 sourceNormal0 = float3(0.0f, 0.0f, 1.0f);
     float3 sourceNormal1 = float3(0.0f, 0.0f, 1.0f);
     float3 sourceNormal2 = float3(0.0f, 0.0f, 1.0f);
@@ -695,11 +697,11 @@ void ReyesPatchRasterCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         sourceNormal0 = DecodeSkinnedNormal(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot, clodMetadata, assemblyTransformIndex);
         sourceNormal1 = DecodeSkinnedNormal(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot, clodMetadata, assemblyTransformIndex);
         sourceNormal2 = DecodeSkinnedNormal(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot, clodMetadata, assemblyTransformIndex);
-        if (materialInfo.heightUvSetIndex < hdr.uvSetCount)
+        if (displacementUvSet < hdr.uvSetCount)
         {
-            sourceUv0 = DecodeCompressedUV(sourceTriangle.x, materialInfo.heightUvSetIndex, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
-            sourceUv1 = DecodeCompressedUV(sourceTriangle.y, materialInfo.heightUvSetIndex, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
-            sourceUv2 = DecodeCompressedUV(sourceTriangle.z, materialInfo.heightUvSetIndex, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
+            sourceUv0 = DecodeCompressedUV(sourceTriangle.x, displacementUvSet, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
+            sourceUv1 = DecodeCompressedUV(sourceTriangle.y, displacementUvSet, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
+            sourceUv2 = DecodeCompressedUV(sourceTriangle.z, displacementUvSet, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
         }
 #if CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY
         if (objectReyesAtlasDebugMaterial && materialInfo.heightMapIndex != 0u && materialInfo.heightSamplerIndex != 0u)
@@ -793,8 +795,8 @@ void ReyesPatchRasterCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         float3 patchPosition0;
         float3 patchPosition1;
         float3 patchPosition2;
-        ReyesEvaluateDisplacedPatchTriangle(
-            materialInfo,
+        ClodHostDisplacePatchTriangle(
+            displacementMaterial,
             displacementEnabled,
             camera,
             perFrame.heightFadeStartDistance,

@@ -1,9 +1,11 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapResolveMarkedBlocksPass.h"
 #include "Render/PassBuilders.h"
 
+#include <algorithm>
+
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
@@ -52,7 +54,7 @@ void VirtualShadowMapResolveMarkedBlocksPass::Update(const org::UpdateExecutionC
 {
     (void)executionContext;
     m_activeClipmapCount = (std::min)(
-        static_cast<uint32_t>(SettingsManager::GetInstance().getSettingGetter<uint8_t>("numDirectionalLightCascades")()),
+        static_cast<uint32_t>(static_cast<uint8_t>(br::render::CLodTryGetIntSetting("numDirectionalLightCascades").value())),
         CLodVirtualShadowMaxSupportedClipmapCount);
 }
 

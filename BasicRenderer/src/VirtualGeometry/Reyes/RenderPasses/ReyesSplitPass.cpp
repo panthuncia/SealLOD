@@ -4,7 +4,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -69,7 +69,7 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext(); seed && m_enableViewDepthOcclusion)
-        (void)m_viewDepthTable.Update(seed->Views(), m_phaseIndex == 1u);
+        (void)m_viewDepthTable.Update(CLodViews(*seed), m_phaseIndex == 1u);
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     builder->ShaderResource(
@@ -131,7 +131,7 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
     bindings.capacity = m_maxSplitQueueEntries;
     bindings.maxPassCount = m_maxSplitPassCount;
     bindings.phase = m_phaseIndex;
-    bindings.useAabbOcclusion = SettingsManager::GetInstance().getSettingGetter<bool>(CLodReyesUseAabbOcclusionSettingName)();
+    bindings.useAabbOcclusion = br::render::CLodTryGetBoolSetting(CLodReyesUseAabbOcclusionSettingName).value();
     m_pipelines.Clear();
     m_pipelines.Add(bindings.clearCountersPipeline);
     m_pipelines.Add(bindings.pipeline);
@@ -143,13 +143,13 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
 void ReyesSplitPass::TakeFrameValues(const org::UpdateExecutionContext& executionContext) {
     const auto* context = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
     if (!context || context->stagedRun == UINT32_MAX) return;
-    m_declaredResourcesChanged = m_enableViewDepthOcclusion && m_viewDepthTable.Update(context->Views(), m_phaseIndex == 1u);
+    m_declaredResourcesChanged = m_enableViewDepthOcclusion && m_viewDepthTable.Update(CLodViews(*context), m_phaseIndex == 1u);
 }
 
 void ReyesSplitPass::Update(const org::UpdateExecutionContext& executionContext) {
     const auto* context = executionContext.hostData->Get<UpdateContext>();
     m_declaredResourcesChanged = m_enableViewDepthOcclusion
-        && m_viewDepthTable.Update(context->Views(), m_phaseIndex == 1u);
+        && m_viewDepthTable.Update(CLodViews(*context), m_phaseIndex == 1u);
 }
 
 ReyesSplitFrameData ReyesSplitPass::Prepare(const ReyesSplitBindings& bindings,

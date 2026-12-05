@@ -2,10 +2,12 @@
 
 #include "Render/PassBuilders.h"
 
+#include <algorithm>
+
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -68,11 +70,10 @@ void VirtualShadowMapMarkPagesPass::Update(const org::UpdateExecutionContext& ex
 {
     (void)executionContext;
     m_activeClipmapCount = (std::min)(
-        static_cast<uint32_t>(SettingsManager::GetInstance().getSettingGetter<uint8_t>("numDirectionalLightCascades")()),
+        static_cast<uint32_t>(static_cast<uint8_t>(br::render::CLodTryGetIntSetting("numDirectionalLightCascades").value())),
     CLodVirtualShadowMaxSupportedClipmapCount);
     m_receiverSubpageMode = m_receiverSubpageMaskBuffer
-        ? SettingsManager::GetInstance().getSettingGetter<uint32_t>(
-            CLodDirectionalVirtualShadowReceiverSubpageModeSettingName)()
+        ? static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowReceiverSubpageModeSettingName).value())
         : CLodVirtualShadowReceiverSubpageModeOff;
 }
 

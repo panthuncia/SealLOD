@@ -19,6 +19,7 @@
 #define CLOD_RASTER_CLUSTER_VIRTUAL_SHADOW CLOD_RASTER_OUTPUT_VIRTUAL_SHADOW
 
 #include "include/clodRasterCluster.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/clodClusterFormat.hlsli"
 
 #ifndef CLOD_ENABLE_SOURCE_GROUP_VALIDATION
@@ -116,7 +117,7 @@ struct MSVertexContext
     CLodUvStream uvStream0;
 #endif
 #if defined(CLOD_AVBOIT_FORWARD_TRANSPARENT)
-    PerObjectBuffer objectBuffer;
+    ClodInstanceTransform objectBuffer;
 #endif
 };
 
@@ -149,8 +150,8 @@ VisBufferPSInput MSBuildVertex(CLodRasterCluster cluster, MSVertexContext contex
         vertex);
 #endif
 
-    StructuredBuffer<SingleMatrix> normalMatrixBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::NormalMatrixBuffer)];
+    StructuredBuffer<ClodNormalMatrix> normalMatrixBuffer =
+        ClodHostNormalMatrices();
     const float3x3 normalMatrix = (float3x3)normalMatrixBuffer[context.objectBuffer.normalMatrixBufferIndex].value;
 
     VisBufferPSInput result = (VisBufferPSInput)0;
@@ -161,7 +162,7 @@ VisBufferPSInput MSBuildVertex(CLodRasterCluster cluster, MSVertexContext contex
 #if !defined(CLOD_FORWARD_VERTEX_COLOR) || CLOD_FORWARD_VERTEX_COLOR
     result.color = vertex.color;
 #endif
-    result.materialDataIndex = cluster.materialDataIndex;
+    result.rasterMaterial = cluster.rasterMaterial;
 #if !defined(CLOD_RASTER_SINGLE_VIEW)
     result.viewID = cluster.viewID;
 #endif
@@ -207,7 +208,7 @@ VisBufferPSInput MSBuildVertex(CLodRasterCluster cluster, MSVertexContext contex
 #endif
 #if defined(PSO_ALPHA_TEST)
     result.texcoord = CLodDecodeUv(slab, context.uvStream0, vertexIndex);
-    result.materialDataIndex = cluster.materialDataIndex;
+    result.rasterMaterial = cluster.rasterMaterial;
 #endif
 #if !defined(CLOD_RASTER_SINGLE_VIEW)
     result.viewID = cluster.viewID;
@@ -239,8 +240,8 @@ MSVertexContext MSLoadVertexContext(
     context.uvStream0 = CLodRasterLoadUvStream(cluster, 0u);
 #endif
 #if defined(CLOD_AVBOIT_FORWARD_TRANSPARENT)
-    context.objectBuffer = LoadInstanceTransformForDrawRecordWithAssemblyTransform(
-        LoadInstanceDrawRecord(cluster.drawRecordIndex),
+    context.objectBuffer = ClodHostLoadAssemblyInstanceTransform(
+        ClodHostLoadDrawRecord(cluster.drawRecordIndex),
         cluster.assemblyTransformIndex);
 #endif
     return context;
@@ -274,7 +275,7 @@ VisBufferPSInput MSVirtualShadowOutputVertex(CLodRasterCluster cluster, MSVertex
     result.shadowClipmapIndex = context.shadowVsmPayload;
 #if defined(PSO_ALPHA_TEST)
     result.texcoord = gs_texcoords[vertexIndex];
-    result.materialDataIndex = cluster.materialDataIndex;
+    result.rasterMaterial = cluster.rasterMaterial;
 #endif
 #if !defined(CLOD_RASTER_SINGLE_VIEW)
     result.viewID = cluster.viewID;

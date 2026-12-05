@@ -149,18 +149,19 @@ void ReyesDeepVisibilityRasterizationPass::Update(const org::UpdateExecutionCont
     auto& context = *updateContext;
 
     const auto numViews = context.ViewCameraBufferSize();
+    const auto views = CLodViews(context);
     std::vector<ViewInput> viewInputs;
 
     uint32_t maxViewWidth = 1u;
     uint32_t maxViewHeight = 1u;
     uint64_t totalViewPixels = 0u;
 
-    for (const auto& viewInfo : context.Views()) {
-        if (!viewInfo.visibilityBuffer) {
+    for (const auto& viewInfo : views) {
+        if (!viewInfo.visibility) {
             continue;
         }
 
-        auto headPointers = viewInfo.deepVisibilityHeadPointers;
+        auto headPointers = viewInfo.deepVisibilityHeads;
         if (!headPointers) {
             continue;
         }
@@ -172,8 +173,8 @@ void ReyesDeepVisibilityRasterizationPass::Update(const org::UpdateExecutionCont
     }
 
     std::vector<CLodViewRasterInfo> rows(numViews);
-    for (const auto& viewInfo : context.Views()) {
-        if (!viewInfo.visibilityBuffer) {
+    for (const auto& viewInfo : views) {
+        if (!viewInfo.visibility) {
             continue;
         }
 
@@ -185,7 +186,7 @@ void ReyesDeepVisibilityRasterizationPass::Update(const org::UpdateExecutionCont
         info.scissorMinX = 0u;
         info.scissorMinY = 0u;
 
-        auto headPointers = viewInfo.deepVisibilityHeadPointers;
+        auto headPointers = viewInfo.deepVisibilityHeads;
         if (!headPointers) {
             rows[cameraIndex] = info;
             continue;
@@ -196,7 +197,7 @@ void ReyesDeepVisibilityRasterizationPass::Update(const org::UpdateExecutionCont
         info.viewportScaleX = static_cast<float>(info.scissorMaxX) / static_cast<float>(maxViewWidth);
         info.viewportScaleY = static_cast<float>(info.scissorMaxY) / static_cast<float>(maxViewHeight);
 
-        viewInputs.push_back({cameraIndex, viewInfo.visibilityBuffer, std::move(headPointers)});
+        viewInputs.push_back({cameraIndex, viewInfo.visibility, std::move(headPointers)});
         rows[cameraIndex] = info;
     }
 

@@ -15,8 +15,8 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Terrain/RenderPasses/TerrainRvtPasses.h"
@@ -168,30 +168,10 @@ void Renderer::MaybeRequestObjectReyesAtlasTelemetry() {
         return;
     }
 
-    auto& world = RendererECSManager::GetInstance().GetWorld();
-    const auto visibilityTag = world.component<CLodExtensionVisibilityBufferTag>();
-
-    std::shared_ptr<org::Resource> phase1Resource;
-    world.query_builder<const Components::Resource>()
-        .with<CLodReyesTelemetryBufferPhase1Tag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!phase1Resource) {
-                phase1Resource = component.resource.lock();
-            }
-        });
-
-    std::shared_ptr<org::Resource> phase2Resource;
-    world.query_builder<const Components::Resource>()
-        .with<CLodReyesTelemetryBufferPhase2Tag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!phase2Resource) {
-                phase2Resource = component.resource.lock();
-            }
-        });
+    const std::shared_ptr<org::Resource> phase1Resource =
+        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::VisibilityBuffer, clod::CLodDiagnosticBuffer::ReyesTelemetryPhase1);
+    const std::shared_ptr<org::Resource> phase2Resource =
+        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::VisibilityBuffer, clod::CLodDiagnosticBuffer::ReyesTelemetryPhase2);
 
     if (!phase1Resource && !phase2Resource) {
         return;

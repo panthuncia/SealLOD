@@ -1,6 +1,8 @@
 #ifndef CLOD_NORMAL_SPREAD_HLSLI
 #define CLOD_NORMAL_SPREAD_HLSLI
 
+#include "host/clod_scene.hlsli"
+
 // Normal spread blocks (stage 6 step 3, docs/clod-appearance-stage6.md): a coarse cluster carries, after its page's triangle stream
 // and any UV remap blocks, one byte per vertex holding sqrt(v), v the second moment of the original surface's normals about the
 // cluster's interpolated normal over the area that vertex stands for; its UV set 0 descriptor's reserved1 is the block's
@@ -64,7 +66,7 @@ float CLodWidenPerceptualRoughness(float perceptualRoughness, float v, float cap
 void CLodApplyNormalSpread(MeshletResolveData md, uint3 triIdx, float3 lambda, inout MaterialInputs materialInputs)
 {
 #if CLOD_NORMAL_SPREAD
-    ConstantBuffer<PerFrameBuffer> spreadFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> spreadFrame = ClodHostFrameConstants();
     // Diagnostics (clodDebugMaterialRoughness / clodDebugMaterialMetallic): a uniform material, to judge specular appearance.
     // Stored plus one, 0 off.
     if (spreadFrame.clodDebugMaterialRoughnessPlusOne > 0.5f)

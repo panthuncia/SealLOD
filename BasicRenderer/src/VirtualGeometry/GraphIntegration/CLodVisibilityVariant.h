@@ -7,42 +7,44 @@
 #include "Render/RenderGraph/RenderGraphExtension.h"
 namespace org { class RenderGraph; }
 
-class CLodExtension;
+class CLodRasterPipeline;
 struct CLodVariantTraits;
 namespace org { class ResourceGroup; }
 
+// The visibility buffer variant's own passes in the CLod core extension: the raster of diced Reyes patches. It reads the core
+// pipeline's buffers through CLodRasterPipeline::Resources().
 class CLodVisibilityVariant {
 public:
     static void AppendPhase1ReyesRasterPasses(
-        CLodExtension& extension,
+        const CLodRasterPipeline& pipeline,
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,
         std::vector<org::ExternalPassDesc>& outPasses);
     static void AppendPhase2ReyesRasterPasses(
-        CLodExtension& extension,
+        const CLodRasterPipeline& pipeline,
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,
         std::vector<org::ExternalPassDesc>& outPasses);
     static std::string AppendPhase1FineRasterPass(
-        CLodExtension& extension,
+        const CLodRasterPipeline& pipeline,
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,
         std::vector<org::ExternalPassDesc>& outPasses);
     static std::string AppendPhase2FineRasterPass(
-        CLodExtension& extension,
+        const CLodRasterPipeline& pipeline,
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,
         std::vector<org::ExternalPassDesc>& outPasses);
 
 private:
     static void AppendReyesRasterPassesForPhase(
-        CLodExtension& extension,
+        const CLodRasterPipeline& pipeline,
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,
         std::vector<org::ExternalPassDesc>& outPasses,
         uint32_t phaseIndex);
     static std::string AppendFineRasterPassForPhase(
-        CLodExtension& extension,
+        const CLodRasterPipeline& pipeline,
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,
         std::vector<org::ExternalPassDesc>& outPasses,

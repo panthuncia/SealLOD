@@ -4,7 +4,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
@@ -57,7 +57,7 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext(); seed && m_enableViewDepthOcclusion)
-        (void)m_viewDepthTable.Update(seed->Views(), m_phaseIndex == 1u);
+        (void)m_viewDepthTable.Update(CLodViews(*seed), m_phaseIndex == 1u);
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
             Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
@@ -123,7 +123,7 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
     bindings.capacity = m_rasterWorkCapacity;
     bindings.phase = m_phaseIndex;
     bindings.replayCapacity = m_replayDiceQueueCapacity;
-    bindings.useAabbOcclusion = SettingsManager::GetInstance().getSettingGetter<bool>(CLodReyesUseAabbOcclusionSettingName)();
+    bindings.useAabbOcclusion = br::render::CLodTryGetBoolSetting(CLodReyesUseAabbOcclusionSettingName).value();
     m_pipelines.Clear();
     m_pipelines.Add(bindings.pipeline);
     return bindings;
@@ -132,14 +132,14 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
 void ReyesBuildRasterWorkPass::TakeFrameValues(const org::UpdateExecutionContext& executionContext) {
     const auto* context = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
     if (!context || context->stagedRun == UINT32_MAX) return;
-    m_declaredResourcesChanged = m_enableViewDepthOcclusion && m_viewDepthTable.Update(context->Views(), m_phaseIndex == 1u);
+    m_declaredResourcesChanged = m_enableViewDepthOcclusion && m_viewDepthTable.Update(CLodViews(*context), m_phaseIndex == 1u);
 }
 
 void ReyesBuildRasterWorkPass::Update(const org::UpdateExecutionContext& executionContext)
 {
     const auto* context = executionContext.hostData->Get<UpdateContext>();
     m_declaredResourcesChanged = m_enableViewDepthOcclusion
-        && m_viewDepthTable.Update(context->Views(), m_phaseIndex == 1u);
+        && m_viewDepthTable.Update(CLodViews(*context), m_phaseIndex == 1u);
     const uint32_t zero = 0u;
     UploadBufferData(&zero, sizeof(uint32_t), org::runtime::UploadTarget::FromShared(m_rasterWorkCounterBuffer), 0);
 }

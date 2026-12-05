@@ -15,7 +15,8 @@
 #include <iomanip>
 #include <sstream>
 #include <spdlog/spdlog.h>
-#include <tree_sitter/api.h>
+#include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
+#include <ORGModuleServices/ShaderSlots/ShaderSlots.h>
 
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Utilities/Utilities.h"
@@ -23,9 +24,9 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "Pipeline/ShaderCompilation/brslHelpers.h"
 #include "Render/ShaderAPI.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
+#include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
 
 #pragma comment(lib, "dxcompiler.lib")
 
@@ -58,6 +59,26 @@ namespace {
             return std::filesystem::path(value);
         }();
         return directory ? &*directory : nullptr;
+    }
+
+    // BRSL's scan options: the slot scanner (ORGModuleServices::ShaderSlots) with Builtin:: as the prefix no symbolic name may
+    // keep after the rewrite, and the ResourceDescriptorIndexN tokens cbuffers.hlsli declares.
+    const org::services::slots::ScanOptions& BrslScanOptions()
+    {
+        static const org::services::slots::ScanOptions options{ { "Builtin::" } };
+        return options;
+    }
+
+    // The include folders DXC joins an include's text to, plus the source root relative includes resolve against: an include
+    // below one of them that starts with a virtual prefix (br::RegisterShaderIncludePrefix) reads the prefix's folder.
+    std::optional<std::filesystem::path> RedirectThroughIncludePrefixes(
+        const std::filesystem::path& path,
+        const std::vector<org::services::ShaderIncludePrefix>& prefixes)
+    {
+        if (prefixes.empty()) return std::nullopt;
+        const std::filesystem::path& root = br::shaderstore::SourceRoot();
+        const std::filesystem::path bases[] = { root, root / L"shaders", root / L"shaders" / L"include" };
+        return org::services::RedirectShaderInclude(path, bases, prefixes);
     }
 
     // BRSL resource arguments must be valid HLSL-like identifiers, but some
@@ -320,7 +341,7 @@ ShaderBundle MakeShaderBundle(const br::shaderstore::BundleArtifact& artifact, I
 class StoreIncludeHandler final : public IDxcIncludeHandler {
 public:
     StoreIncludeHandler(IDxcUtils& utils, org::services::ShaderIncludeTracker& includes)
-        : m_utils(utils), m_includes(includes) {}
+        : m_utils(utils), m_includes(includes), m_prefixes(org::services::ShaderIncludePrefixes()) {}
     virtual ~StoreIncludeHandler() = default;
     // Lives on the stack for one DXC call.
     ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
@@ -350,6 +371,8 @@ public:
         }
         // Relative to the folder the shader paths are relative to, not to whatever the working directory is.
         if (path.is_relative()) path = br::shaderstore::SourceRoot() / path;
+        // A virtual prefix reads its folder instead; the store records the file actually read, so editing it invalidates.
+        if (auto redirected = RedirectThroughIncludePrefixes(path, m_prefixes)) path = std::move(*redirected);
         const std::string* bytes = m_includes.Open(path);
         if (!bytes) return E_FAIL;
         std::string_view text(*bytes);
@@ -364,6 +387,7 @@ public:
 private:
     IDxcUtils& m_utils;
     org::services::ShaderIncludeTracker& m_includes;
+    std::vector<org::services::ShaderIncludePrefix> m_prefixes; // the table when the DXC call started
     std::vector<std::shared_ptr<const std::string>> m_generated; // kept alive for the DXC call
 };
 
@@ -447,14 +471,14 @@ public:
 private:
     void PreprocessBundle(org::services::ShaderIncludeTracker& includes) {
         std::vector<Microsoft::WRL::ComPtr<ID3DBlob>> preprocessed;
-        std::vector<PreparedShaderSource> prepared;
+        std::vector<org::services::slots::PreparedShaderSource> prepared;
         std::unordered_set<std::string> usedMandatoryIDs;
         std::unordered_set<std::string> usedOptionalIDs;
         for (const Slot& slot : m_slots) {
             auto& blob = preprocessed.emplace_back(m_manager.PreprocessShaderSource(
                 slot.info.filename, slot.info.entryPoint, slot.info.target, m_defines, m_emitSpirv, includes));
-            const DxcBuffer buffer{ blob->GetBufferPointer(), blob->GetBufferSize(), 0 };
-            auto& source = prepared.emplace_back(PrepareShaderSourceForEntryPoint(buffer, ws2s(slot.info.entryPoint)));
+            const std::string_view text(static_cast<const char*>(blob->GetBufferPointer()), blob->GetBufferSize());
+            auto& source = prepared.emplace_back(org::services::slots::PrepareShaderSourceForEntryPoint(text, ws2s(slot.info.entryPoint)));
             usedMandatoryIDs.insert(source.mandatoryIDs.begin(), source.mandatoryIDs.end());
             usedOptionalIDs.insert(source.optionalIDs.begin(), source.optionalIDs.end());
         }
@@ -480,23 +504,18 @@ private:
                 " are available.");
         }
 
-        std::unordered_map<std::string, std::string> replacementMap;
-        uint32_t nextIndex = 0;
-        for (const auto* ids : { &m_artifact.mandatoryIds, &m_artifact.optionalIds }) {
-            for (const std::string& entry : *ids) {
-                replacementMap[entry] = "ResourceDescriptorIndex" + std::to_string(nextIndex++);
-            }
-        }
+        const std::unordered_map<std::string, std::string> replacementMap =
+            org::services::slots::BuildReplacementMap(m_artifact.mandatoryIds, m_artifact.optionalIds, BrslScanOptions());
 
         for (size_t index = 0; index < m_slots.size(); ++index) {
             Slot& slot = m_slots[index];
-            slot.finalSource = FinalizePreparedShaderSource(prepared[index], replacementMap);
+            slot.finalSource = org::services::slots::FinalizePreparedShaderSource(prepared[index], replacementMap, BrslScanOptions());
             if (prepared[index].diagnostics.usedFallbackRewrite) {
                 spdlog::warn(
                     "Shader preprocess fallback used for {} ({}): {}",
                     ws2s(slot.info.entryPoint),
                     ws2s(slot.info.filename),
-                    FormatShaderPreprocessDiagnostics(prepared[index].diagnostics));
+                    org::services::slots::FormatShaderPreprocessDiagnostics(prepared[index].diagnostics));
             }
             if (slot.finalSource.empty()) {
                 slot.finalSource.assign(static_cast<const char*>(preprocessed[index]->GetBufferPointer()), preprocessed[index]->GetBufferSize());
@@ -505,19 +524,19 @@ private:
 
         std::vector<std::string> combinedIds = m_artifact.mandatoryIds;
         combinedIds.insert(combinedIds.end(), m_artifact.optionalIds.begin(), m_artifact.optionalIds.end());
-        m_artifact.resourceIdsHash = hash_list(combinedIds);
+        m_artifact.resourceIdsHash = org::services::slots::HashSlotList(combinedIds);
     }
 
     void PreprocessLibrary(org::services::ShaderIncludeTracker& includes) {
         Slot& slot = m_slots.front();
         const auto blob = m_manager.PreprocessShaderSource(slot.info.filename, L"", slot.info.target, m_defines, m_emitSpirv, includes);
-        const DxcBuffer buffer{ blob->GetBufferPointer(), blob->GetBufferSize(), 0 };
-        PreprocessedLibraryResult libPP = PreprocessShaderLibrary(buffer);
+        const std::string_view text(static_cast<const char*>(blob->GetBufferPointer()), blob->GetBufferSize());
+        org::services::slots::PreprocessedLibraryResult libPP = org::services::slots::PreprocessShaderLibrary(text, BrslScanOptions());
         if (libPP.diagnostics.usedFallbackRewrite) {
             spdlog::warn(
                 "Shader preprocess fallback used for library {}: {}",
                 ws2s(slot.info.filename),
-                FormatShaderPreprocessDiagnostics(libPP.diagnostics));
+                org::services::slots::FormatShaderPreprocessDiagnostics(libPP.diagnostics));
         }
         const size_t descriptorSlotCount = libPP.mandatoryIDs.size() + libPP.optionalIDs.size();
         if (descriptorSlotCount > org::shaderapi::kNumResourceDescriptorIndicesRootConstants) {
@@ -609,10 +628,18 @@ ShaderStoreKeys MakeShaderStoreKeys(
     }
     org::services::ShaderKeyBuilder variant;
     variant.Add(keys.config)
-        .Add(static_cast<uint64_t>(kBRSLPreprocessVersion))
+        .Add(static_cast<uint64_t>(org::services::slots::kSlotScanVersion))
         .Add(static_cast<uint64_t>(requestDebugInfo))
         .Add(static_cast<uint64_t>(requestWarningsAsErrors))
         .Add(std::string_view(recipe));
+    // Which folder a virtual prefix reads decides the text. Without prefixes the key is what it always was.
+    if (const auto prefixes = org::services::ShaderIncludePrefixes(); !prefixes.empty()) {
+        std::string prefixText;
+        for (const auto& entry : prefixes) {
+            prefixText += entry.prefix + "\x1f" + ws2s(entry.directory.lexically_normal().generic_wstring()) + "\n";
+        }
+        variant.Add(std::string_view(prefixText));
+    }
     keys.variant = variant.Finish();
 
     const auto& first = slots.front().info;
@@ -683,6 +710,17 @@ br::shaderstore::BundleArtifact DecodeStoredShaders(const StoredShaders& stored,
 
 } // namespace
 
+// One table for the renderer's shaders and ORGModuleServices programs, so a module registers its folder once.
+void br::RegisterShaderIncludePrefix(std::string_view prefix, const std::filesystem::path& directory)
+{
+    org::services::RegisterShaderIncludePrefix(std::string(prefix), directory);
+}
+
+void br::UnregisterShaderIncludePrefix(std::string_view prefix)
+{
+    org::services::UnregisterShaderIncludePrefix(prefix);
+}
+
 // A device rejected bytecode the store returned: drop that artifact, so the next request builds it from source.
 bool PSOManager::DiscardStoredShaders(uint64_t storeKeyHigh, uint64_t storeKeyLow)
 {
@@ -702,7 +740,10 @@ Microsoft::WRL::ComPtr<ID3DBlob> PSOManager::PreprocessShaderSource(
     org::services::ShaderIncludeTracker& includes)
 {
     const std::filesystem::path& root = br::shaderstore::SourceRoot();
-    const std::filesystem::path fullPath = root / filename;
+    // A shader named under a virtual prefix (br::RegisterShaderIncludePrefix, e.g. "Hair/...") lives in that prefix's folder.
+    const auto prefixes = org::services::ShaderIncludePrefixes();
+    const auto prefixed = org::services::ResolveShaderIncludePrefix(std::filesystem::path(filename), prefixes);
+    const std::filesystem::path fullPath = prefixed ? *prefixed : root / filename;
     // Read through the store, so the root file is a dependency like any include. Copied into a blob, not
     // IDxcUtils::LoadFile: for a file that starts with a UTF-8 byte order mark (an editor's or PowerShell's), releasing
     // the blob LoadFile returned corrupted the heap. The mark is dropped.
@@ -712,7 +753,7 @@ Microsoft::WRL::ComPtr<ID3DBlob> PSOManager::PreprocessShaderSource(
     }
     std::string_view text(*bytes);
     if (text.size() >= 3 && std::memcmp(text.data(), "\xEF\xBB\xBF", 3) == 0) text.remove_prefix(3);
-    ValidateUtf8OrThrow(text, "Shader source file");
+    org::services::slots::ValidateUtf8OrThrow(text, "Shader source file");
     ComPtr<IDxcBlobEncoding> sourceBlob;
     ThrowIfFailed(pUtils->CreateBlob(text.data(), static_cast<UINT32>(text.size()), CP_UTF8, &sourceBlob));
     const DxcBuffer source{ sourceBlob->GetBufferPointer(), sourceBlob->GetBufferSize(), 0 };
@@ -1049,7 +1090,7 @@ br::PipelineState PSOManager::CreateClusterLODRasterPSO(
 
     rhi::RasterState rs{};
     rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = (materialRasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
+    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
     rs.frontCCW = true;
     rhi::SubobjRaster soRaster{ rs };
 
@@ -1096,7 +1137,7 @@ br::PipelineState PSOManager::CreateClusterLODVirtualShadowRasterPSO(
 
     rhi::RasterState rs{};
     rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = (materialRasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
+    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
     rs.frontCCW = true;
     rhi::SubobjRaster soRaster{ rs };
 
@@ -1141,7 +1182,7 @@ br::PipelineState PSOManager::CreateClusterLODDeepVisibilityRasterPSO(
 
     rhi::RasterState rs{};
     rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = (materialRasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
+    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
     rs.frontCCW = true;
     rhi::SubobjRaster soRaster{ rs };
 
@@ -1196,7 +1237,7 @@ br::PipelineState PSOManager::CreateClusterLODAVBOITRasterPSO(
 
     rhi::RasterState rs{};
     rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = (materialRasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
+    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
     rs.frontCCW = true;
     rhi::SubobjRaster soRaster{ rs };
 
@@ -1253,7 +1294,7 @@ br::PipelineState PSOManager::CreateClusterLODAVBOITOccupancyPSO(
 
     rhi::RasterState rs{};
     rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = (materialRasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
+    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
     rs.frontCCW = true;
     rhi::SubobjRaster soRaster{ rs };
 
@@ -1309,7 +1350,7 @@ br::PipelineState PSOManager::CreateClusterLODAVBOITShadePSO(
 
     rhi::RasterState rs{};
     rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = (materialRasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
+    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
     rs.frontCCW = true;
     rhi::SubobjRaster soRaster{ rs };
 
@@ -2159,52 +2200,6 @@ std::vector<DxcDefine> PSOManager::GetShaderDefines(UINT psoFlags, MaterialCompi
 	}
 
     return defines;
-}
-
-void pruneUnusedCodeForSlot(
-	std::string& inOutSource,
-    const std::optional<ShaderInfo>& slot)
-{
-    if (!slot)
-        return;
-    // Prune unused code
-    std::string prunedSource = pruneUnusedCode(
-        inOutSource.c_str(),
-        inOutSource.length(),
-        ws2s(slot->entryPoint),
-        {}
-    );
-	inOutSource = std::move(prunedSource);
-}
-
-void parseBRSLResourceIdentifiersForSlot(
-    const std::optional<ShaderInfo>& slot,
-    const std::vector<DxcDefine>& defines,
-	const DxcBuffer* preprocessedBuffer,
-    std::unordered_set<std::string>& outMandatoryIDs,
-    std::unordered_set<std::string>& outOptionalIDs)
-{
-    if (!slot)
-        return;
-    
-    ParseBRSLResourceIdentifiers(outMandatoryIDs, outOptionalIDs, preprocessedBuffer, ws2s(slot->entryPoint));
-}
-
-std::string rewriteResourceDescriptorIndexCallsForSlot(
-    const std::optional<ShaderInfo>& slot,
-    const std::vector<DxcDefine>& defines,
-    Microsoft::WRL::ComPtr<ID3DBlob>& outBlob,
-    DxcBuffer& outBuf,
-    const std::unordered_map<std::string, std::string>& replacementMap)
-{
-    if (!slot)
-        return "";
-    return rewriteResourceDescriptorCalls(
-        static_cast<const char*>(outBuf.Ptr),
-        outBuf.Size,
-        ws2s(slot->entryPoint),
-        replacementMap
-	);
 }
 
 namespace {

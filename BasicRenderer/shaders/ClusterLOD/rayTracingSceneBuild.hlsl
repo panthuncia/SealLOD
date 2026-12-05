@@ -5,7 +5,8 @@
 #include "Common/defines.h"
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
+#include "host/clod_material.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/vertex.hlsli"
 #include "include/clodStructs.hlsli"
@@ -14,7 +15,8 @@
 #include "include/rhiRtasArgs.hlsli"
 #include "include/clodRayTracingScene.hlsli"
 #include "include/clodRayTracingCache.hlsli"
-#include "include/clodRayTracingAlpha.hlsli"
+#include "host/clod_material_raster.hlsli"
+#include "host/clod_material_ray.hlsli"
 #include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 
 // The frame's transient arena slice and CLAS IDs, and the BLAS cache's frame number, from the per-frame buffer's frame number
@@ -22,7 +24,7 @@
 // 0's arena unit and ID base; a frame takes slice frame % (CLOD_RT_CACHE_PROTECTED_FRAMES + 1), the system's transient slices.
 uint CLodRtSceneFrameNumber()
 {
-    ConstantBuffer<PerFrameBuffer> scenePerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> scenePerFrame = ClodHostFrameConstants();
     return scenePerFrame.frameIndex;
 }
 uint CLodRtSceneArenaSlot()
@@ -1185,9 +1187,7 @@ void CLodRtRecordDemandIdentity(uint4 packed, uint groupGlobal, uint draw, uint 
     // The cluster's own material, through its palette index, as its hits and alpha tests take it. A hierarchy root's draw
     // has one PerMeshBuffer material of the many in its palette: asked for with that one, a part's group named micromaps
     // of a material it doesn't draw with, which were baked for another model's container if at all.
-    StructuredBuffer<PerMeshBuffer> perMeshBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const PerMeshInstanceBuffer meshTemplate = LoadMeshTemplateForDrawRecord(LoadInstanceDrawRecord(draw));
+    const ClodMeshTemplate meshTemplate = ClodHostLoadMeshTemplate(ClodHostLoadDrawRecord(draw));
     uint paletteIndex = 0u;
     if (CLodTemplateHasPalette(meshTemplate)) {
         // The meshlet's material slot from its page, as CLodLoadRasterCluster finds it for hits.
@@ -1197,12 +1197,12 @@ void CLodRtRecordDemandIdentity(uint4 packed, uint groupGlobal, uint draw, uint 
         const CLodPageHeader header = LoadPageHeader(slab, pageOffset);
         if (slab == 0u || header.formatAndKind != CLOD_TRIANGLE_PAGE_MAGIC || header.descriptorOffset == 0u || localMeshlet >= header.meshletCount) return;
         const CLodMeshletDescriptor descriptor = LoadMeshletDescriptor(slab, pageOffset, header.descriptorOffset, localMeshlet);
-        paletteIndex = CLodPaletteIndexFromDescriptor(meshTemplate, groupGlobal, transformIndex, asuint(descriptor.terrainRvtLocalSkyrimXYRadius));
+        paletteIndex = CLodPaletteIndexFromDescriptor(meshTemplate, groupGlobal, transformIndex, CLodDescriptorMaterialSlot(descriptor));
     }
-    const uint materialIndex = CLodResolveMaterial(meshTemplate, perMeshBuffer[meshTemplate.perMeshBufferIndex], paletteIndex).materialDataIndex;
-    const MaterialInfo material = materials[materialIndex];
-    if ((material.materialFlags & MATERIAL_ALPHA_TEST) != 0u && material.ommIdentity != 0u) {
-        demand.InterlockedMax(CLOD_RT_DEMAND_IDENTITY_OFFSET + groupGlobal * 4u, material.ommIdentity);
+    const uint rasterMaterial = ClodHostRasterMaterial(CLodResolveMaterialSlot(meshTemplate, paletteIndex));
+    const uint ommIdentity = ClodHostOmmIdentity(rasterMaterial);
+    if ((ClodHostRasterFlags(rasterMaterial) & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u && ommIdentity != 0u) {
+        demand.InterlockedMax(CLOD_RT_DEMAND_IDENTITY_OFFSET + groupGlobal * 4u, ommIdentity);
     }
 }
 
@@ -1894,7 +1894,7 @@ void CLodRtPtlasInitCS(uint3 id : SV_DispatchThreadID)
 
 RtasInstanceDesc CLodRtPtlasRowTransform(uint4 rowInfo)
 {
-    const PerObjectBuffer transform = LoadInstanceTransformForDrawRecordWithAssemblyTransform(LoadInstanceDrawRecord(rowInfo.x), rowInfo.y);
+    const ClodInstanceTransform transform = ClodHostLoadAssemblyInstanceTransform(ClodHostLoadDrawRecord(rowInfo.x), rowInfo.y);
     RtasInstanceDesc desc = (RtasInstanceDesc)0;
     for (uint row = 0u; row < 3u; ++row) {
         desc.transformRows[row] = float4(transform.model[0][row], transform.model[1][row], transform.model[2][row], transform.model[3][row]);
@@ -2149,8 +2149,8 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
         const uint4 rowInfo = instanceRows[id.x];
         const uint draw = rowInfo.x;
         const uint transformIndex = rowInfo.y;
-        const InstanceDrawRecordBuffer record = LoadInstanceDrawRecord(draw);
-        const PerObjectBuffer transform = LoadInstanceTransformForDrawRecordWithAssemblyTransform(record, transformIndex);
+        const ClodDrawRecord record = ClodHostLoadDrawRecord(draw);
+        const ClodInstanceTransform transform = ClodHostLoadAssemblyInstanceTransform(record, transformIndex);
         const row_major matrix model = transform.model;
 
         // Row-vector model matrix to a 3x4 of column-vector rows.
@@ -2158,15 +2158,12 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
             desc.transformRows[row] = float4(model[0][row], model[1][row], model[2][row], model[3][row]);
         }
 
-        StructuredBuffer<PerMeshBuffer> perMeshBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-        const PerMeshInstanceBuffer meshTemplate = LoadMeshTemplateForDrawRecord(record);
-        const PerMeshBuffer perMesh = perMeshBuffer[meshTemplate.perMeshBufferIndex];
-        StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+        const ClodMeshTemplate meshTemplate = ClodHostLoadMeshTemplate(record);
 
         // The materials this row's clusters can take: its draw's, or for a hierarchy root the palette range of the part
         // the row's clusters belong to (the root's own geometry spans its whole palette). Instance flags hold for the
         // whole range: culling off if any material is double-sided, forced opaque only if none tests alpha.
-        uint rowMaterial = perMesh.materialDataIndex;
+        uint rowMaterial = ClodHostRasterMaterial(CLodMeshMaterialSlot(meshTemplate.perMeshBufferIndex));
         uint rowMaterialCount = 1u;
         uint paletteFirst = 0u;
         if (CLodTemplateHasPalette(meshTemplate)) {
@@ -2179,18 +2176,16 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
             const uint offset = min(CLodAssemblyMaterialBase(transformIndex), meshTemplate.materialPaletteCount - 1u);
             paletteFirst = meshTemplate.materialPaletteBase + offset;
             rowMaterialCount = min(slotCount, meshTemplate.materialPaletteCount - offset);
-            StructuredBuffer<CLodMaterialPaletteEntry> palettes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MaterialPalettes)];
-            rowMaterial = palettes[paletteFirst].materialDataIndex;
+            rowMaterial = ClodHostRasterMaterial(CLodPaletteMaterialSlot(paletteFirst));
         }
-        uint materialFlags = materials[rowMaterial].materialFlags;
-        bool anyDoubleSided = (materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
-        bool anyAlpha = (materialFlags & MATERIAL_ALPHA_TEST) != 0u;
+        const uint rasterFlags = ClodHostRasterFlags(rowMaterial);
+        bool anyDoubleSided = (rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) != 0u;
+        bool anyAlpha = (rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u;
         if (rowMaterialCount > 1u) {
-            StructuredBuffer<CLodMaterialPaletteEntry> palettes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MaterialPalettes)];
             for (uint k = 1u; k < min(rowMaterialCount, 64u); ++k) {
-                const uint other = materials[palettes[paletteFirst + k].materialDataIndex].materialFlags;
-                anyDoubleSided = anyDoubleSided || (other & MATERIAL_DOUBLE_SIDED) != 0u;
-                anyAlpha = anyAlpha || (other & MATERIAL_ALPHA_TEST) != 0u;
+                const uint other = ClodHostRasterFlags(ClodHostRasterMaterial(CLodPaletteMaterialSlot(paletteFirst + k)));
+                anyDoubleSided = anyDoubleSided || (other & CLOD_RASTER_FLAG_DOUBLE_SIDED) != 0u;
+                anyAlpha = anyAlpha || (other & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u;
             }
         }
 
@@ -2208,7 +2203,7 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
         const uint portalBit = transformIndex != CLOD_ASSEMBLY_TRANSFORM_SENTINEL ? CLOD_RT_INSTANCE_ID_PORTAL : 0u;
         desc.instanceIDAndMask = (draw & CLOD_RT_INSTANCE_ID_DRAW_MASK) | portalBit | (0xFFu << 24u);
         // Selects the hit groups of pipelines that trace this BVH. See pathTrace.lib.hlsl. Ray queries ignore it.
-        const uint hitGroupContribution = (materialFlags & MATERIAL_TERRAIN) != 0u ? 2u : 0u;
+        const uint hitGroupContribution = (rasterFlags & CLOD_RASTER_FLAG_TERRAIN) != 0u ? 2u : 0u;
         desc.contributionAndFlags = (flags << 24u) | hitGroupContribution;
         uint blas = instanceBlas[id.x];
         if (blas != CLOD_RT_INSTANCE_BLAS_NONE && (blas & CLOD_RT_INSTANCE_BLAS_VIA_ROW) != 0u) {
@@ -2223,17 +2218,9 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
 
         // Every alpha-tested instance in the BVH asks for its test mip. Without that, foliage only secondary rays reach would
         // never get there, and baked foliage would drift back down, since rays that micromaps answer run no any-hit to ask.
-        if (CLOD_RT_SCENE_OMM_ACTIVE != 0u && blas != 0xFFFFFFFFu && (materialFlags & MATERIAL_ALPHA_TEST) != 0u) {
+        if (CLOD_RT_SCENE_OMM_ACTIVE != 0u && blas != 0xFFFFFFFFu && (rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u) {
             counters.InterlockedAdd(CLOD_RT_COUNTER_ALPHA_INSTANCES * 4u, 1u);
-            const MaterialInfo alphaMaterial = materials[rowMaterial];
-            if ((materialFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u && alphaMaterial.baseColorStreamingTextureID != 0u) {
-                const CLodRtAlphaImage image = CLodRtResolveAlphaImage(alphaMaterial.baseColorTextureIndex, alphaMaterial.baseColorStreamingTextureID);
-                RecordTextureStreamingFeedbackRequestedTopMip(LoadTextureStreamingInfo(alphaMaterial.baseColorStreamingTextureID), alphaMaterial.baseColorStreamingTextureID, image.absoluteMip);
-            }
-            if ((materialFlags & MATERIAL_OPACITY_TEXTURE) != 0u && alphaMaterial.opacityStreamingTextureID != 0u) {
-                const CLodRtAlphaImage image = CLodRtResolveAlphaImage(alphaMaterial.opacityTextureIndex, alphaMaterial.opacityStreamingTextureID);
-                RecordTextureStreamingFeedbackRequestedTopMip(LoadTextureStreamingInfo(alphaMaterial.opacityStreamingTextureID), alphaMaterial.opacityStreamingTextureID, image.absoluteMip);
-            }
+            ClodHostRequestRayAlphaTestMips(rowMaterial);
         }
 
         // Micromaps were baked offline against one material's alpha test at its test mip (the material's identity). An
@@ -2245,8 +2232,8 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
             const uint ommKey = blasOmmKeys[blas];
             if (ommKey != 0u) {
                 // A row whose clusters take several materials can't name the one its micromaps were baked for.
-                const bool usable = CLOD_RT_SCENE_OMM_ACTIVE != 0u && (materialFlags & MATERIAL_ALPHA_TEST) != 0u
-                    && rowMaterialCount == 1u && ommKey == materials[rowMaterial].ommIdentity;
+                const bool usable = CLOD_RT_SCENE_OMM_ACTIVE != 0u && (rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u
+                    && rowMaterialCount == 1u && ommKey == ClodHostOmmIdentity(rowMaterial);
                 if (!usable) {
                     desc.contributionAndFlags |= RTAS_INSTANCE_FLAG_DISABLE_OMMS << 24u;
                     counters.InterlockedAdd(CLOD_RT_COUNTER_OMM_DISABLED_INSTANCES * 4u, 1u);

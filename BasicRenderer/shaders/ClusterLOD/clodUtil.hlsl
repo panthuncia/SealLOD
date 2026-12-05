@@ -2,7 +2,7 @@
 #include "include/clodVirtualShadowClipmap.hlsli"
 #include "include/clodVirtualShadowDepth.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 #include "PerPassRootConstants/clodCreateCommandRootConstants.h"
@@ -37,6 +37,7 @@
 #include "include/indirectCommands.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/visibleClusterPacking.hlsli"
+#include "host/clod_material.hlsli"
 
 struct RasterBucketsHistogramIndirectCommand
 {
@@ -1261,8 +1262,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
     RWStructuredBuffer<uint4> pageMetadata = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_METADATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_STATS_DESCRIPTOR_INDEX];
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer =
+        ClodHostFrameConstants();
 
     if (groupThreadId.x == 0u && groupThreadId.y == 0u)
     {
@@ -1313,9 +1314,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
                         ResourceDescriptorHeap[
                             CLOD_VIRTUAL_SHADOW_CLEAR_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-                    StructuredBuffer<Camera> shadowCameras =
-                        ResourceDescriptorHeap[
-                            ResourceDescriptorIndex(Builtin::CameraBuffer)];
+                    StructuredBuffer<ClodCamera> shadowCameras =
+                        ClodHostCameras();
                     RWStructuredBuffer<float4> pageViewInfo =
                         ResourceDescriptorHeap[
                             CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
@@ -1367,9 +1367,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                         logicalPageCoords,
                         clipmapInfo.unwrappedPageOffsetX,
                         clipmapInfo.unwrappedPageOffsetY);
-                StructuredBuffer<Camera> shadowCameras =
-                    ResourceDescriptorHeap[
-                        ResourceDescriptorIndex(Builtin::CameraBuffer)];
+                StructuredBuffer<ClodCamera> shadowCameras =
+                    ClodHostCameras();
                 RWStructuredBuffer<float4> pageViewInfo =
                     ResourceDescriptorHeap[
                         CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
@@ -2029,8 +2028,8 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> pageMetadata =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_METADATA_DESCRIPTOR_INDEX];
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer =
+        ClodHostFrameConstants();
 
     const uint physicalPageIndex = dispatchThreadId.x;
     if (physicalPageIndex == 0u)
@@ -2113,9 +2112,8 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
             CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CLIPMAP_INFO_DESCRIPTOR_INDEX];
     const CLodVirtualShadowClipmapInfo clipmapInfo =
         clipmapInfos[meta.w];
-    StructuredBuffer<Camera> shadowCameras =
-        ResourceDescriptorHeap[
-            ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    StructuredBuffer<ClodCamera> shadowCameras =
+        ClodHostCameras();
     const uint2 logicalPageCoords =
         CLodVirtualShadowUnwrappedPageCoords(
             wrappedPageCoords,
@@ -2128,7 +2126,7 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
     RWStructuredBuffer<float4> pageViewInfo =
         ResourceDescriptorHeap[
             CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
-    const Camera shadowCamera =
+    const ClodCamera shadowCamera =
         shadowCameras[clipmapInfo.shadowCameraBufferIndex];
     pageViewInfo[physicalPageIndex] =
         float4(shadowCamera.view[3].xyz, asfloat(pageTag));
@@ -3318,7 +3316,7 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
 [numthreads(64, 1, 1)]
 void CLodVirtualShadowInvalidatePagesCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo>
         compactShadowCameraBuffer =
             ResourceDescriptorHeap[ResourceDescriptorIndex(
@@ -3340,8 +3338,8 @@ void CLodVirtualShadowInvalidatePagesCSMain(uint3 dispatchThreadId : SV_Dispatch
     }
 
     const CLodVirtualShadowInvalidationInput input = invalidationInputs[inputIndex];
-    const PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDraw(input.perMeshInstanceBufferIndex);
-    const PerObjectBuffer objectData = LoadInstanceTransformForDraw(input.perMeshInstanceBufferIndex);
+    const ClodMeshTemplate instanceData = ClodHostLoadMeshTemplateForDraw(input.perMeshInstanceBufferIndex);
+    const ClodInstanceTransform objectData = ClodHostLoadInstanceTransformForDraw(input.perMeshInstanceBufferIndex);
     const float baseRadius = instanceData.boundingSphere.sphere.w;
     const uint clipmapCount = min(CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_COUNT, kCLodVirtualShadowClipmapCount);
 
@@ -3390,7 +3388,7 @@ void CLodVirtualShadowInvalidatePagesCSMain(uint3 dispatchThreadId : SV_Dispatch
 [numthreads(64, 1, 1)]
 void CLodVirtualShadowInvalidateBoundsCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodCompactShadowCameras)];
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
@@ -3541,7 +3539,7 @@ void CLodVirtualShadowBuildPageListsCSMain(uint3 dispatchThreadId : SV_DispatchT
 [numthreads(64, 1, 1)]
 void CLodVirtualShadowAllocatePagesCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     StructuredBuffer<uint4> allocationRequests = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_REQUESTS_DESCRIPTOR_INDEX];
     StructuredBuffer<uint> allocationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_REQUEST_COUNT_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_PAGE_TABLE_DESCRIPTOR_INDEX];
@@ -3807,8 +3805,8 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
         {
             RWStructuredBuffer<uint4> pageMetadata =
                 ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ADMIT_PAGE_METADATA_DESCRIPTOR_INDEX];
-            ConstantBuffer<PerFrameBuffer> perFrameBuffer =
-                ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+            ConstantBuffer<ClodFrameConstants> perFrameBuffer =
+                ClodHostFrameConstants();
             const uint physicalPageIndex = pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
             // The frame the page was last cleared or rendered (CLodVirtualShadowClearPhysicalPagesCSMain, the stamp).
             const uint lastRenderFrame = pageMetadata[physicalPageIndex].y & ~kCLodVirtualShadowClearEpochPendingMask;
@@ -4241,16 +4239,14 @@ void ClusterRasterBucketsHistogramCSMain(uint3 DTid : SV_DispatchThreadID)
 
     // TODO: Remove load chain
     uint instanceIndex = CLodVisibleClusterInstanceID(packedCluster);
-    const PerMeshInstanceBuffer meshTemplate = LoadMeshTemplateForDraw(instanceIndex);
-    StructuredBuffer<PerMeshBuffer> perMeshBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    const PerMeshBuffer meshData = perMeshBuffer[meshTemplate.perMeshBufferIndex];
+    const ClodMeshTemplate meshTemplate = ClodHostLoadMeshTemplateForDraw(instanceIndex);
     uint paletteIndex = 0u;
     if (CLodTemplateHasPalette(meshTemplate) && CLOD_HISTOGRAM_VISIBLE_CLUSTER_SIDE_BAND_DESCRIPTOR_INDEX != 0xFFFFFFFFu)
     {
         StructuredBuffer<uint2> sideBand = ResourceDescriptorHeap[CLOD_HISTOGRAM_VISIBLE_CLUSTER_SIDE_BAND_DESCRIPTOR_INDEX];
         paletteIndex = sideBand[visibleClusterReadIndex].y;
     }
-    uint rasterBucketIndex = CLodResolveMaterial(meshTemplate, meshData, paletteIndex).rasterBucketIndex;
+    uint rasterBucketIndex = ClodHostRasterBucket(CLodResolveMaterialSlot(meshTemplate, paletteIndex), 0u);
     if (rasterBucketIndex >= CLOD_HISTOGRAM_NUM_RASTER_BUCKETS)
     {
         return;
@@ -4439,13 +4435,10 @@ void RasterBucketsBlockOffsetsCS(uint3 groupThreadId : SV_GroupThreadID,
 uint GetRasterBucketIndexFromInstance(
     uint instanceID,
     uint paletteIndex,
-    out PerMeshInstanceBuffer instanceData)
+    out ClodMeshTemplate instanceData)
 {
-    StructuredBuffer<PerMeshBuffer> perMeshBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-
-    instanceData = LoadMeshTemplateForDraw(instanceID);
-    const PerMeshBuffer meshData = perMeshBuffer[instanceData.perMeshBufferIndex];
-    return CLodResolveMaterial(instanceData, meshData, paletteIndex).rasterBucketIndex;
+    instanceData = ClodHostLoadMeshTemplateForDraw(instanceID);
+    return ClodHostRasterBucket(CLodResolveMaterialSlot(instanceData, paletteIndex), 0u);
 }
 
 static const uint CLOD_COMPACTION_GROUP_SIZE = CLUSTER_HISTOGRAM_GROUP_SIZE;
@@ -4512,7 +4505,7 @@ void CompactClustersAndBuildIndirectArgsCS(uint3 dtid : SV_DispatchThreadID)
         if (shouldCompactCluster)
         {
             const uint instanceID = CLodVisibleClusterInstanceID(packedCluster);
-            PerMeshInstanceBuffer meshInstance;
+            ClodMeshTemplate meshInstance;
             uint bucketIndex = GetRasterBucketIndexFromInstance(
                 instanceID, visibleClusterTransformIndices[sourceClusterIndex].y, meshInstance);
             shouldCompactCluster = bucketIndex < numBuckets;
@@ -4530,17 +4523,17 @@ void CompactClustersAndBuildIndirectArgsCS(uint3 dtid : SV_DispatchThreadID)
                 {
                     CLodStoreVisibleClusterPackedWordsRW(compactedClusters, dst, packedCluster);
                     compactedClusterTransformIndices[dst] = visibleClusterTransformIndices[sourceClusterIndex];
-                    StructuredBuffer<PerMeshBuffer> perMeshBuffer =
-                        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
+                    StructuredBuffer<ClodMeshRecord> perMeshBuffer =
+                        ClodHostMeshRecords();
                     const uint perMeshIndex =
-                        LoadMeshTemplateForDraw(instanceID).perMeshBufferIndex;
+                        ClodHostLoadMeshTemplateForDraw(instanceID).perMeshBufferIndex;
                     if ((CLOD_COMPACTION_READ_MODE_FLAGS & CLOD_COMPACTION_READ_FLAG_BUILD_SW_DISPATCH) != 0u)
                     {
                         RWStructuredBuffer<CLodSoftwareRasterMapping> softwareRasterMapping =
                             ResourceDescriptorHeap[CLOD_COMPACTION_SORTED_TO_UNSORTED_MAPPING_DESCRIPTOR_INDEX];
                         CLodSoftwareRasterMapping mapping;
                         mapping.unsortedClusterIndex = sourceClusterIndex;
-                        mapping.skinningInstanceSlot = ResolveProceduralWindSkinningSlot(
+                        mapping.skinningInstanceSlot = ClodHostResolveSkinningSlot(
                             instanceID,
                             meshInstance.skinningInstanceSlot);
                         softwareRasterMapping[dst] = mapping;
@@ -4614,7 +4607,7 @@ void CompactClustersAndBuildIndirectArgsCS(uint3 dtid : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void CLodVirtualShadowGatherStatsCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     Texture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_PAGE_TABLE_DESCRIPTOR_INDEX];
     StructuredBuffer<uint> allocationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_ALLOCATION_COUNT_DESCRIPTOR_INDEX];
     StructuredBuffer<CLodReyesDispatchIndirectCommand> allocationIndirectArgsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_ALLOCATION_INDIRECT_ARGS_DESCRIPTOR_INDEX];

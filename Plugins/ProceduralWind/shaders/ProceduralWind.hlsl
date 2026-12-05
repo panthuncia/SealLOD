@@ -1,8 +1,34 @@
-#include "include/cbuffers.hlsli"
-#include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
-#include "include/occlusionCulling.hlsli"
-#include "include/dynamicWindShared.hlsli"
+// The procedural wind module's compute passes (src/ProceduralWindExtension.cpp). Everything the passes bind arrives as
+// root-constant descriptors, except what the host gives through the shader interfaces: the per-instance transforms
+// (wind.scene.v1, WindLoadInstanceTransform) and the cameras (wind.view.v1, WindLoadCamera). The skinning instance rows are
+// the host's, in the layout orgSceneContracts.hlsli names (OrgSkinningInstanceInfo).
+#include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
+#include "ORGModuleServices/Modules/orgSceneContracts.hlsli"
+#include "WindShaders/interfaces/dynamicWindShared.hlsli"
+#include "WindShaders/interfaces/windScene.v1.hlsli"
+#include "WindShaders/interfaces/windView.v1.hlsli"
+
+// The exact screen extents of a view-space sphere (BasicRenderer's sphere_screen_extents, misc/sphereScreenExtents.hlsli):
+// xyzw = [left, bottom, right, top] in normalized screen coordinates [-1, 1]. The projection is assumed to have z.w = 1 and
+// w.w = 0, and the sphere to be in front of the camera. "2D Polyhedral Bounds of a Clipped Perspective-Projected 3D Sphere":
+// http://jcgt.org/published/0002/02/05/paper.pdf
+float4 WindSphereScreenExtents(const float3 boundingSpherePos, float radius, const float4x4 proj)
+{
+  // calculate horizontal extents
+    float4 res;
+    float rad2 = radius * radius, d = boundingSpherePos.z * radius;
+    float hv = sqrt(boundingSpherePos.x * boundingSpherePos.x + boundingSpherePos.z * boundingSpherePos.z - rad2);
+    float ha = boundingSpherePos.x * hv, hb = boundingSpherePos.x * radius, hc = boundingSpherePos.z * hv;
+    res.x = (ha - d) * proj[0].x / (hc + hb); // left
+    res.z = (ha + d) * proj[0].x / (hc - hb); // right
+
+  // calculate vertical extents
+    float vv = sqrt(boundingSpherePos.y * boundingSpherePos.y + boundingSpherePos.z * boundingSpherePos.z - rad2);
+    float va = boundingSpherePos.y * vv, vb = boundingSpherePos.y * radius, vc = boundingSpherePos.z * vv;
+    res.y = (va - d) * proj[1].y / (vc + vb); // bottom
+    res.w = (va + d) * proj[1].y / (vc - vb); // top
+    return res;
+}
 
 #define WIND_BONE_ENTRIES UintRootConstant0
 #define WIND_SCRATCH_FORWARD UintRootConstant1
@@ -152,13 +178,13 @@ void CaptureWindBasePoseCS(uint3 dispatchThreadID : SV_DispatchThreadID)
     const uint entryIndex = dispatchThreadID.x;
     if (entryIndex >= WIND_BONE_COUNT) return;
     StructuredBuffer<WindBoneGPU> entries = ResourceDescriptorHeap[WIND_BONE_ENTRIES];
-    StructuredBuffer<SkinningInstanceGPUInfo> instanceInfo = ResourceDescriptorHeap[WIND_SKINNING_INFO];
+    StructuredBuffer<OrgSkinningInstanceInfo> instanceInfo = ResourceDescriptorHeap[WIND_SKINNING_INFO];
     StructuredBuffer<WindMatrix> forwardSkin = ResourceDescriptorHeap[WIND_FORWARD_SKIN];
     StructuredBuffer<WindMatrix> inverseSkin = ResourceDescriptorHeap[WIND_INVERSE_SKIN];
     RWStructuredBuffer<WindMatrix> scratchForward = ResourceDescriptorHeap[WIND_SCRATCH_FORWARD];
     RWStructuredBuffer<WindMatrix> scratchInverse = ResourceDescriptorHeap[WIND_SCRATCH_INVERSE];
     WindBoneGPU bone = entries[entryIndex];
-    SkinningInstanceGPUInfo info = instanceInfo[bone.skinningSlot];
+    OrgSkinningInstanceInfo info = instanceInfo[bone.skinningSlot];
     WindMatrix rawForward = forwardSkin[info.transformOffsetMatrices + bone.jointIndex];
     WindMatrix rawInverse = inverseSkin[info.inverseSkinOffsetMatrices + bone.jointIndex];
     scratchForward[entryIndex] = rawForward;
@@ -173,13 +199,13 @@ void SimulateWindBonesCS(uint3 dispatchThreadID : SV_DispatchThreadID)
     StructuredBuffer<WindBoneGPU> entries = ResourceDescriptorHeap[WIND_BONE_ENTRIES];
     StructuredBuffer<WindMatrix> scratchForward = ResourceDescriptorHeap[WIND_SCRATCH_FORWARD];
     StructuredBuffer<WindMatrix> scratchInverse = ResourceDescriptorHeap[WIND_SCRATCH_INVERSE];
-    StructuredBuffer<SkinningInstanceGPUInfo> instanceInfo = ResourceDescriptorHeap[WIND_SKINNING_INFO];
+    StructuredBuffer<OrgSkinningInstanceInfo> instanceInfo = ResourceDescriptorHeap[WIND_SKINNING_INFO];
     StructuredBuffer<WindMatrix> inverseBind = ResourceDescriptorHeap[WIND_INVERSE_BIND];
     RWStructuredBuffer<WindMatrix> forwardSkin = ResourceDescriptorHeap[WIND_FORWARD_SKIN];
     RWStructuredBuffer<WindMatrix> inverseSkin = ResourceDescriptorHeap[WIND_INVERSE_SKIN];
 
     WindBoneGPU target = entries[entryIndex];
-    SkinningInstanceGPUInfo targetInfo = instanceInfo[target.skinningSlot];
+    OrgSkinningInstanceInfo targetInfo = instanceInfo[target.skinningSlot];
     const uint forwardIndex = targetInfo.transformOffsetMatrices + target.jointIndex;
     const uint inverseIndex = targetInfo.inverseSkinOffsetMatrices + target.jointIndex;
     WindMatrix baseSkin = scratchForward[entryIndex];
@@ -201,7 +227,7 @@ void SimulateWindBonesCS(uint3 dispatchThreadID : SV_DispatchThreadID)
     uint ancestor = entryIndex;
     [loop] for (uint depth = 0u; depth < 128u && ancestor != WindInvalidIndex; ++depth) {
         WindBoneGPU driver = entries[ancestor];
-        SkinningInstanceGPUInfo driverInfo = instanceInfo[driver.skinningSlot];
+        OrgSkinningInstanceInfo driverInfo = instanceInfo[driver.skinningSlot];
         WindMatrix driverInverseBind = inverseBind[driverInfo.invBindOffsetMatrices + driver.jointIndex];
         WindMatrix driverBind = WindInverse(driverInverseBind);
         WindMatrix driverPose = mul(driverBind, scratchForward[ancestor]);
@@ -282,7 +308,11 @@ DynamicWindFrameGPU WindTransientFrame()
 #define WT_TRANSFORM_BASE (WindTransientFrame().transformBaseMatrices)
 #define WT_TIME (WindTransientFrame().currentTime)
 
-static const uint WindTransientSlotBase = 65536u;
+// The host's transient skinning slot base (the module passes IWindSceneSource::TransientSkinSlotBase).
+#ifndef WIND_TRANSIENT_SKIN_SLOT_BASE
+#define WIND_TRANSIENT_SKIN_SLOT_BASE 65536u
+#endif
+static const uint WindTransientSlotBase = WIND_TRANSIENT_SKIN_SLOT_BASE;
 static const uint WindTypeFlag = 2u;
 static const uint WindHistoryValidFlag = 4u;
 
@@ -330,12 +360,12 @@ bool WindCandidateHigherPriority(WindActiveInstanceGPU left, WindActiveInstanceG
 void ResetWindTransientCS(uint3 tid : SV_DispatchThreadID)
 {
     if (WT_TYPE_COUNT == 0u) return;
-    RWStructuredBuffer<SkinningInstanceGPUInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
+    RWStructuredBuffer<OrgSkinningInstanceInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
     RWStructuredBuffer<uint> typeCounters = ResourceDescriptorHeap[WT_TYPE_COUNTERS];
     RWStructuredBuffer<uint> counters = ResourceDescriptorHeap[WT_COUNTERS];
     if (tid.x < WT_PLACEMENT_COUNT) {
         const uint slot = WindTransientSlotBase + tid.x;
-        SkinningInstanceGPUInfo info = infos[slot];
+        OrgSkinningInstanceInfo info = infos[slot];
         // Invalidate the current-frame lookup without discarding the palette
         // address and placement identity needed as history by the build pass.
         if (info.boneCount != 0u) info.flags |= WindHistoryValidFlag;
@@ -366,7 +396,7 @@ float WindMaxAxisScale(row_major float4x4 m)
 }
 
 bool WindHZBOccluded(
-    Camera camera,
+    OrgCamera camera,
     row_major matrix projection,
     float3 viewSpaceCenter,
     float scaledRadius,
@@ -374,7 +404,7 @@ bool WindHZBOccluded(
 {
     const float2 viewRes = float2(camera.depthResX, camera.depthResY);
     viewSpaceCenter.y = -viewSpaceCenter.y;
-    float4 lbtr = sphere_screen_extents(viewSpaceCenter, scaledRadius, projection);
+    float4 lbtr = WindSphereScreenExtents(viewSpaceCenter, scaledRadius, projection);
     lbtr.x = -lbtr.x;
     lbtr.z = -lbtr.z;
     const float4 uvTransform = float4(0.5f, -0.5f, 0.5f, -0.5f);
@@ -442,13 +472,11 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
     if (placement.generation != activeEntry.y) { InterlockedAdd(counters[6], 1u); return; }
     if (!latePhase) InterlockedAdd(counters[5], 1u);
 
-	RWStructuredBuffer<SkinningInstanceGPUInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
-	SkinningInstanceGPUInfo source = infos[placement.skinningTypeSlot];
+	RWStructuredBuffer<OrgSkinningInstanceInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
+	OrgSkinningInstanceInfo source = infos[placement.skinningTypeSlot];
 	if ((source.flags & WindTypeFlag) == 0u) return;
-	StructuredBuffer<PerObjectBuffer> transforms = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerInstanceTransformBuffer)];
-	PerObjectBuffer objectData = transforms[placement.instanceTransformIndex];
-	StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-	Camera camera = cameras[WT_CAMERA_INDEX];
+	OrgInstanceTransform objectData = WindLoadInstanceTransform(placement.instanceTransformIndex);
+	OrgCamera camera = WindLoadCamera(WT_CAMERA_INDEX);
 	float3 centerWS = mul(float4(placement.localBoundingSphere.xyz, 1.0f), objectData.model).xyz;
 	float radiusWS = placement.localBoundingSphere.w * placement.boundsScale * WindMaxAxisScale(objectData.model);
 	const float3 cameraWorldPosition = camera.positionWorldSpace.xyz;
@@ -486,7 +514,7 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
 	}
 	if (WT_FORCE_LOD >= 0) lodLevel = min((uint)WT_FORCE_LOD, variantCount - 1u);
 	const uint historySlot = WindTransientSlotBase + placement.instanceTransformIndex;
-	SkinningInstanceGPUInfo oldLod = infos[historySlot];
+	OrgSkinningInstanceInfo oldLod = infos[historySlot];
 	if (WT_FORCE_LOD < 0 && oldLod.stableSceneId == placement.stableSceneId && oldLod.pad0 == firstVariant && oldLod.skeletonLodVariant < variantCount) {
 		const uint previousLod = oldLod.skeletonLodVariant;
 		if (lodLevel > previousLod) {
@@ -602,7 +630,7 @@ void BuildWindCommandsCS(uint3 tid : SV_DispatchThreadID)
     RWStructuredBuffer<uint> counters = ResourceDescriptorHeap[WT_COUNTERS];
     RWStructuredBuffer<WindIndirectCommandGPU> commands = ResourceDescriptorHeap[WT_COMMANDS];
     RWStructuredBuffer<WindActiveInstanceGPU> activeInstances = ResourceDescriptorHeap[WT_ACTIVE];
-    RWStructuredBuffer<SkinningInstanceGPUInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
+    RWStructuredBuffer<OrgSkinningInstanceInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
     RWStructuredBuffer<WindAllocationRecordGPU> allocationRecords = ResourceDescriptorHeap[WT_ALLOCATION_RECORDS];
     RWStructuredBuffer<uint> processedTypeCounts = ResourceDescriptorHeap[WT_FIELD0];
     const bool latePhase = (WT_PHASE_DEPTH & WindLatePhaseBit) != 0u;
@@ -724,7 +752,7 @@ void BuildWindCommandsCS(uint3 tid : SV_DispatchThreadID)
 			for (uint i = 0u; i < demotedCount; ++i) {
 				const WindActiveInstanceGPU rejected = activeInstances[type.bucketBase + processedCount + acceptedCount + i];
 				const uint transientSlot = WindTransientSlotBase + rejected.instanceTransformIndex;
-				SkinningInstanceGPUInfo staticInfo = infos[transientSlot];
+				OrgSkinningInstanceInfo staticInfo = infos[transientSlot];
 				staticInfo.boneCount = 0u;
 				staticInfo.stableSceneId = rejected.stableSceneId;
 				staticInfo.skeletonLodVariant = 16u;
@@ -776,7 +804,7 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	StructuredBuffer<WindTypeGPU> types = ResourceDescriptorHeap[WT_TYPES];
 	RWStructuredBuffer<WindAllocationRecordGPU> allocationRecords = ResourceDescriptorHeap[WT_ALLOCATION_RECORDS];
 	RWStructuredBuffer<WindActiveInstanceGPU> activeInstances = ResourceDescriptorHeap[WT_ACTIVE];
-	RWStructuredBuffer<SkinningInstanceGPUInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
+	RWStructuredBuffer<OrgSkinningInstanceInfo> infos = ResourceDescriptorHeap[WT_SKIN_INFO];
 	const uint newInstanceIndex = dispatchThreadId.x;
 	[loop] for (uint typeId = 0u; typeId < WT_TYPE_COUNT; ++typeId) {
 	const WindTypeGPU type = types[typeId];
@@ -791,9 +819,9 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	active.inverseSkinOffsetMatrices = WT_INVERSE_BASE + matrixOffset;
 	activeInstances[destinationBucketIndex] = active;
 
-	const SkinningInstanceGPUInfo source = infos[type.sourceSkinningSlot];
+	const OrgSkinningInstanceInfo source = infos[type.sourceSkinningSlot];
 	const uint transientSlot = WindTransientSlotBase + active.instanceTransformIndex;
-	const SkinningInstanceGPUInfo oldInfo = infos[transientSlot];
+	const OrgSkinningInstanceInfo oldInfo = infos[transientSlot];
 	if (oldInfo.boneCount != 0u && oldInfo.stableSceneId == active.stableSceneId) {
 		RWStructuredBuffer<uint> lodDiagnostics = ResourceDescriptorHeap[WT_BONES];
 		InterlockedAdd(lodDiagnostics[59], 1u);
@@ -812,7 +840,7 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 		InterlockedAdd(lodDiagnostics[57], 1u);
 	}
 
-	SkinningInstanceGPUInfo transientInfo = source;
+	OrgSkinningInstanceInfo transientInfo = source;
 	transientInfo.transformOffsetMatrices = active.transformOffsetMatrices;
 	transientInfo.inverseSkinOffsetMatrices = active.inverseSkinOffsetMatrices;
 	transientInfo.boneCount = type.boneCount;
@@ -932,7 +960,7 @@ void SimulateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
     if(tid.x>=type.boneCount) return;
     RWStructuredBuffer<WindActiveInstanceGPU> instances=ResourceDescriptorHeap[WT_ACTIVE]; WindActiveInstanceGPU inst=instances[type.bucketBase+tid.y];
     StructuredBuffer<WindBoneGPU> bones=ResourceDescriptorHeap[WT_BONES]; WindBoneGPU target=bones[type.firstBone+tid.x];
-    StructuredBuffer<SkinningInstanceGPUInfo> infos=ResourceDescriptorHeap[WT_SKIN_INFO]; SkinningInstanceGPUInfo source=infos[type.sourceSkinningSlot];
+    StructuredBuffer<OrgSkinningInstanceInfo> infos=ResourceDescriptorHeap[WT_SKIN_INFO]; OrgSkinningInstanceInfo source=infos[type.sourceSkinningSlot];
     WindMatrix targetInv=target.inverseBind;
     WindMatrix bindPose=target.bindGlobal;
     const WindMatrix bindIdentity=mul(targetInv,bindPose);
@@ -941,8 +969,7 @@ void SimulateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
         max(WindMaxAbs4(bindIdentity[0]-identityMatrix[0]),WindMaxAbs4(bindIdentity[1]-identityMatrix[1])),
         max(WindMaxAbs4(bindIdentity[2]-identityMatrix[2]),WindMaxAbs4(bindIdentity[3]-identityMatrix[3])));
     WindMatrix pose=bindPose;
-    StructuredBuffer<PerObjectBuffer> transforms=ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerInstanceTransformBuffer)];
-    PerObjectBuffer objectData=transforms[inst.instanceTransformIndex]; float3 rootWS=objectData.model[3].xyz;
+    OrgInstanceTransform objectData=WindLoadInstanceTransform(inst.instanceTransformIndex); float3 rootWS=objectData.model[3].xyz;
     float3 sampled=SampleTransientLevel0(rootWS);
     float2 rawWind = length(sampled.xz) > 1e-5 ? sampled.xz : float2(WT_WIND_X, -WT_WIND_Y);
     float rawWindLength = length(rawWind);

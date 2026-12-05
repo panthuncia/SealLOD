@@ -27,7 +27,13 @@ if(NOT TARGET BasicTelemetry::Core)
     set(BASICTELEMETRY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(BASICTELEMETRY_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 endif()
+# The named-slot scanner (ORGModuleServices::ShaderSlots) compiles the HLSL grammar from this repository's submodule.
+set(ORG_MODULE_SERVICES_TREE_SITTER_HLSL_DIR "${BASICRENDERER_REPO_ROOT}/tree-sitter-hlsl" CACHE PATH
+    "A tree-sitter-hlsl checkout: the folder holding src/parser.c and src/scanner.c")
 basicrenderer_resolve_dependencies("${BASICRENDERER_REPO_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/_deps")
+if(NOT TARGET ORGModuleServices::ShaderSlots)
+    message(FATAL_ERROR "BasicRenderer requires ORGModuleServices::ShaderSlots (ORG_MODULE_SERVICES_SHADER_SLOTS=ON).")
+endif()
 
 if(BASICRENDERER_MSVC_ABI AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     get_filename_component(_basicrenderer_clang_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
@@ -289,7 +295,6 @@ set(SOURCES
     "src/PostProcessing/FidelityFX/Backend/FfxBackendVulkan.cpp"
     # src/Import
     "src/Assets/Import/NIF/BRNiflyClient.cpp"
-    "src/Assets/Cache/ClusterLOD/CLodCacheDirectStorage.cpp"
     "src/Assets/Cache/ClusterLOD/CLodCacheIdentityUsd.cpp"
     "src/Assets/Import/GlTF/GlTFGeometryExtractor.cpp"
     "src/Assets/Import/GlTF/GlTFLoader.cpp"
@@ -327,11 +332,11 @@ set(SOURCES
     # src/Materials
     "src/Materials/Material.cpp"
     "src/Materials/MaterialManager.cpp"
+    "src/Materials/CLodHostRasterBucketTraits.cpp"
     "src/Materials/TextureStreaming/MaterialTextureStreaming.cpp"
     "src/Materials/TextureStreaming/MaterialTextureTransferService.cpp"
     "src/Materials/TextureStreaming/TextureStreamingManager.cpp"
     # src/Menu
-    "src/Diagnostics/Menu/Panels/VirtualGeometryPanel.cpp"
     "src/Diagnostics/Menu/Panels/FrameTaskGraphPanel.cpp"
     "src/Diagnostics/Menu/Panels/PassTimingPanel.cpp"
     "src/Diagnostics/Menu/Panels/AutoAliasPanel.cpp"
@@ -374,6 +379,7 @@ set(SOURCES
     "src/Assets/Geometry/MeshInstance.cpp"
     "src/Assets/Geometry/MeshInstanceFactory.cpp"
     "src/VirtualGeometry/GeometryStorage/MeshManager.cpp"
+    "src/VirtualGeometry/GeometryStorage/CLodDiskStreaming.cpp"
     # src/Render
     "src/Runtime/StateGraph/AsyncStateGraph.cpp"
     "src/Runtime/StateGraph/RendererGraphAdapters.h"
@@ -424,12 +430,19 @@ set(SOURCES
     # src/Render/GraphExtensions
     "src/Transparency/GraphIntegration/CLodAlphaVariant.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodExtension.cpp"
+    "src/VirtualGeometry/GraphIntegration/CLodVisKeySpace.cpp"
+    "src/VirtualGeometry/GraphIntegration/CLodRasterPipeline.cpp"
+    "src/VirtualGeometry/GraphIntegration/CLodRayTracingVariant.cpp"
+    "src/VirtualGeometry/GraphIntegration/CLodStreamingShadowEvents.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodExtensionShared.cpp"
     "src/VirtualShadows/GraphIntegration/CLodShadowVariant.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodVisibilityVariant.cpp"
     "src/VirtualShadows/Casters/VirtualShadowCasterProvider.cpp"
     # src/Render/Pipeline
     "src/Pipeline/Recipes/PipelineRecipe.cpp"
+    # BasicRenderer as an ORGModuleServices module host (include/BasicRenderer/Modules/BrModuleHost.h)
+    "src/Modules/BrModuleHost.cpp"
+    "include/BasicRenderer/Modules/BrModuleHost.h"
     # src/RenderPasses
     "src/Scene/Views/RenderPasses/PrimaryCameraUploadPass.cpp"
     "src/Lighting/Clustered/RenderPasses/LightCullingPass.h"
@@ -506,7 +519,15 @@ set(SOURCES
     "src/Utilities/MathUtils.cpp"
     "src/Assets/Textures/Import/StbImage.cpp"
     "src/Utilities/Utilities.cpp"
+    # src/VirtualGeometry/Integration
+    "src/VirtualGeometry/Integration/BrCLodSceneInputs.cpp"
+    "src/VirtualGeometry/Integration/BrCLodInstanceChanges.cpp"
+    "src/VirtualGeometry/Integration/CLodHost.cpp"
+    "src/VirtualGeometry/Integration/CLodSettings.cpp"
+    "src/VirtualGeometry/Integration/CLodDebugPanel.cpp"
+    "src/VirtualGeometry/Integration/CLodDiagnostics.cpp"
     # src/VirtualGeometry/Culling
+    "src/VirtualGeometry/Culling/CLodCullingWorkloads.cpp"
     "src/VirtualGeometry/Culling/RenderPasses/ComputeCullingCommands.cpp"
     "src/VirtualGeometry/Culling/RenderPasses/ComputeCullingPass.cpp"
     "src/VirtualGeometry/Culling/RenderPasses/CullingPassCommon.cpp"
@@ -606,6 +627,8 @@ target_include_directories(BasicRendererHeaders INTERFACE
     "${BASICRENDERER_SOURCE_ROOT}/include")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
+# The module host's public header (Modules/BrModuleHost.h) names ORGModuleServices' module services.
+target_link_libraries(${PROJECT_NAME} PUBLIC ORGModuleServices::ORGModuleServices)
 # TBB::tbb is USD's bundled legacy TBB; BasicRenderer uses the oneTBB headers, whose import library (tbb12) comes from vcpkg.
 set(_br_vcpkg_installed_dir "${VCPKG_INSTALLED_DIR}")
 if(NOT _br_vcpkg_installed_dir)
@@ -736,6 +759,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodCommon.cpp"
     "tests/PublicHeaders/Extensions_ProducerPersistentState.cpp"
     "tests/PublicHeaders/Pipeline_PipelineRecipe.cpp"
+    "tests/PublicHeaders/Modules_BrModuleHost.cpp"
     "tests/PublicHeaders/Pipeline_PSOFlags.cpp"
     "tests/PublicHeaders/Pipeline_RenderPhase.cpp"
     "tests/PublicHeaders/Pipeline_DrawWorkload.cpp"
@@ -743,6 +767,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Pipeline_MeshDrawWorkload.cpp"
     "tests/PublicHeaders/Pipeline_RendererSettings.cpp"
     "tests/PublicHeaders/Pipeline_CLodOptions.cpp"
+    "tests/PublicHeaders/Pipeline_CLodRasterBucketTraits.cpp"
     "tests/PublicHeaders/Pipeline_UpscalingTypes.cpp"
     "tests/PublicHeaders/Renderer.cpp"
     "tests/PublicHeaders/Scene_Components.cpp"
@@ -1690,7 +1715,7 @@ PRIVATE
     embree
     flecs::flecs 
     flecs::flecs_static 
-    unofficial::tree-sitter::tree-sitter
+    ORGModuleServices::ShaderSlots
     Streamline::headers
     Pix::headers
     usd
@@ -1717,7 +1742,6 @@ PRIVATE
     "${BASICRENDERER_SOURCE_ROOT}/WinPixEventRuntime.lib" 
     "${BASICRENDERER_SOURCE_ROOT}/sl.interposer.lib" 
     "${BASICRENDERER_SOURCE_ROOT}/ffx_sssr_x64drel.lib"
-    "${BASICRENDERER_SOURCE_ROOT}/hlsl_parser.lib"
 )
 
 target_link_libraries(${PROJECT_NAME}
@@ -1909,9 +1933,8 @@ endif()
 
 target_link_libraries(ShaderPreprocessTests
 PRIVATE
-    unofficial::tree-sitter::tree-sitter
+    ORGModuleServices::ShaderSlots
     BasicRHI::BasicRHI
-    "${BASICRENDERER_SOURCE_ROOT}/hlsl_parser.lib"
 )
 
 target_link_libraries(SkeletonArtifactCacheTests PRIVATE ${PROJECT_NAME})

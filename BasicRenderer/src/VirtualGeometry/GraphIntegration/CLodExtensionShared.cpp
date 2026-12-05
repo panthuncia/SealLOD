@@ -1,4 +1,5 @@
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
+#include "Render/MemoryIntrospectionAPI.h"
 
 #include <algorithm>
 #include <array>
@@ -150,6 +151,25 @@ std::string GetVariantTechniquePath(const CLodVariantTraits& traits, std::string
     default:
         return {};
     }
+}
+
+org::TextureDescription CreateCLodVisibilityBufferDescription(uint32_t width, uint32_t height)
+{
+    org::TextureDescription desc;
+    desc.channels = 2;
+    desc.format = rhi::Format::R32G32_UInt;
+    desc.hasRTV = desc.hasSRV = desc.hasUAV = desc.hasNonShaderVisibleUAV = true;
+    desc.allowAlias = true;
+    desc.imageDimensions.emplace_back(width, height, 0, 0);
+    return desc;
+}
+
+std::shared_ptr<org::PixelBuffer> CreateCLodVisibilityBuffer(uint32_t width, uint32_t height)
+{
+    auto visibilityBuffer = org::PixelBuffer::CreateSharedUnmaterialized(CreateCLodVisibilityBufferDescription(width, height));
+    visibilityBuffer->SetName("Visibility Buffer");
+    org::memory::SetResourceUsageHint(*visibilityBuffer, "Canonical surface visibility");
+    return visibilityBuffer;
 }
 
 org::TextureDescription CreateVirtualShadowPageTableDescription()

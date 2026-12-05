@@ -1,14 +1,8 @@
 #ifndef CLOD_RESOLVE_TYPES_HLSLI
 #define CLOD_RESOLVE_TYPES_HLSLI
 
-// The samples the CLod resolve paths produce, from full debug detail down to colour only.
-
-struct BarycentricDeriv
-{
-    float3 m_lambda;
-    float3 m_ddx;
-    float3 m_ddy;
-};
+// The samples the CLod resolve paths produce, from full debug detail down to colour only. Material evaluation fills them
+// from a ClodGeometrySample (clod/clodFetch.hlsli).
 
 struct ClodResolvedSample
 {
@@ -25,7 +19,6 @@ struct ClodResolvedSample
     float3 dpdxWS;
     float3 dpdyWS;
     float2 motionVector;
-    MaterialInfo materialInfo;
     uint materialFlags;
     MaterialInputs materialInputs;
 };
@@ -98,7 +91,6 @@ struct ClodResolvedCommonSample
     float3 dpdxWS;
     float3 dpdyWS;
     float2 motionVector;
-    MaterialInfo materialInfo;
     uint materialFlags;
     MaterialInputs materialInputs;
 };

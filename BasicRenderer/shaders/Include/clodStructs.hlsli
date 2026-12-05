@@ -87,6 +87,9 @@ static const uint CLOD_PAGE_ATTRIBUTE_COLOR = 1u << 3;
 static const uint CLOD_PAGE_ATTRIBUTE_TANGENT_FRAME = 1u << 4;
 static const uint CLOD_PAGE_ATTRIBUTE_UV_REMAP = 1u << 5; // stage 6 step 2: UV remap blocks (clodUvRemap.hlsli)
 static const uint CLOD_PAGE_ATTRIBUTE_NORMAL_SPREAD = 1u << 6; // stage 6 step 3: normal spread blocks (clodNormalSpread.hlsli)
+// Host words (ClusterLODBuilderSettings::clusterHostWord): uint[meshletCount] right after the core descriptors, which shifts every
+// later stream. Read them with CLodLoadMeshletHostWord (clodPageAccess.hlsli).
+static const uint CLOD_PAGE_ATTRIBUTE_HOST_WORDS = 1u << 7;
 
 static const uint CLOD_POSITION_FORMAT_FLOAT3 = 1u;
 static const uint CLOD_POSITION_FORMAT_FLOAT3_STRIDE_BYTES = 12u;
@@ -189,8 +192,16 @@ struct CLodMeshletDescriptor
     int  minQz;                       // [12]
     uint bitsAndVertexCount;          // [13]
     uint sourceGroupLocalIndex;       // [14]
-    float terrainRvtLocalSkyrimXYRadius; // [15]
+    // [15] The part-local material slot: a palette index for meshes built with material slots, 0 for every other mesh.
+    // Host words are in the page's host-word array (CLOD_PAGE_ATTRIBUTE_HOST_WORDS), not here.
+    uint materialSlot;
 };
+
+// Word 15: the cluster's part-local material slot (0 for a mesh without material slots).
+uint CLodDescriptorMaterialSlot(CLodMeshletDescriptor d)
+{
+    return d.materialSlot;
+}
 
 // Per-(meshlet, uv-set) descriptor. 8 x uint32 = 32 bytes = 2 x Load4.
 struct CLodMeshletUvDescriptor

@@ -29,9 +29,9 @@ public:
 		CLodCache::GroupPayloadLayoutMetadata& layout, std::string* message) override {
 		return m_owner.TryGetCLodGroupPayloadLayout(group, layout, message);
 	}
-	bool IsCLodStreamingDirectStorageEnabled() const override { return m_owner.IsCLodStreamingDirectStorageEnabled(); }
-	std::pair<std::size_t, std::size_t> GetPendingCLodDirectStorageCounts() const override { return m_owner.GetPendingCLodDirectStorageCounts(); }
-	bool LaunchPendingCLodDirectStorageUploads(rhi::Timeline timeline, uint64_t value) override { return m_owner.LaunchPendingCLodDirectStorageUploads(timeline, value); }
+	bool IsCLodGpuDirectReadEnabled() const override { return m_owner.IsCLodStreamingDirectStorageEnabled(); }
+	std::pair<std::size_t, std::size_t> GetPendingCLodGpuReadCounts() const override { return m_owner.GetPendingCLodDirectStorageCounts(); }
+	bool LaunchPendingCLodGpuReads(org::modules::FileReadFencePoint after) override { return m_owner.LaunchPendingCLodDirectStorageUploads(after.timeline, after.value); }
 	void InvalidateCLodDiskStreamingPipeline() override { m_owner.InvalidateCLodDiskStreamingPipeline(); }
 	br::render::CLodGroupStreamingInfo GetCLodGroupStreamingInfo(uint32_t group) const override { return m_owner.GetCLodGroupStreamingInfo(group); }
 	PagePool* GetCLodPagePool() const override { return m_owner.GetCLodPagePool(); }

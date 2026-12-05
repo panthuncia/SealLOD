@@ -401,6 +401,7 @@ add_subdirectory ("BasicRenderer")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")
+add_subdirectory("Integrations/Hair")
 
 add_subdirectory("CLodCacheTool")
 add_subdirectory("CLodEval")

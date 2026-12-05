@@ -24,8 +24,8 @@
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "BuiltinResources.h"
 #include "Runtime/Device/DescriptorHeapManager.h"
-#include "Runtime/Settings/SettingsManager.h"
 #include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/Common/defines.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 #include <rhi_helpers.h>
@@ -307,7 +307,8 @@ bool CLodRayTracingSystem::EnsureInitialized(rhi::Device device, const RayTracin
     if (m_stats.initialized) return true;
     if (!device || !features.clusterAccelerationStructure || !features.rayQuery) return false;
     m_device = device;
-    m_framesInFlight = std::max<uint32_t>(1u, SettingsManager::GetInstance().getSettingGetter<uint8_t>("numFramesInFlight")());
+    // Throws, as the renderer's getter did, when the setting is missing.
+    m_framesInFlight = std::max<uint32_t>(1u, static_cast<uint8_t>(CLodTryGetIntSetting("numFramesInFlight").value()));
     m_sliceHasReadback.assign(m_framesInFlight, 0u);
     m_sliceHasStats.assign(m_framesInFlight, 0u);
     m_sliceHasWatch.assign(m_framesInFlight, 0u);

@@ -1,6 +1,7 @@
 #ifndef CLOD_REYES_TRANSITION_HLSLI
 #define CLOD_REYES_TRANSITION_HLSLI
 
+#include "host/clod_scene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/vertexFlags.hlsli"
@@ -20,7 +21,7 @@ bool CLodReyesDisplacementFadeEnabled(float fadeStartDistance, float fadeEndDist
     return CLodReyesFadeEndDistance(fadeEndDistance) > CLodReyesFadeStartDistance(fadeStartDistance);
 }
 
-float CLodReyesDisplacementFade(float fadeStartDistance, float fadeEndDistance, CullingCameraInfo camera, float3 positionWorld)
+float CLodReyesDisplacementFade(float fadeStartDistance, float fadeEndDistance, ClodCullingCamera camera, float3 positionWorld)
 {
     const float fadeStart = CLodReyesFadeStartDistance(fadeStartDistance);
     const float fadeEnd = CLodReyesFadeEndDistance(fadeEndDistance);
@@ -37,7 +38,7 @@ float CLodReyesDisplacementFade(float fadeStartDistance, float fadeEndDistance, 
 bool CLodReyesSphereFullyBeyondCutoff(
     float fadeStartDistance,
     float fadeEndDistance,
-    CullingCameraInfo camera,
+    ClodCullingCamera camera,
     float3 centerWorld,
     float radiusWorld)
 {

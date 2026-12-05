@@ -56,7 +56,7 @@ struct VisBufferPSInput
 #if CLOD_FORWARD_UV_SET_COUNT > 6
     float4 uvSet67 : TEXCOORD7;
 #endif
-    nointerpolation uint materialDataIndex : TEXCOORD8;
+    nointerpolation uint rasterMaterial : TEXCOORD8;
 #if defined (PSO_ALPHA_TEST)
     float2 texcoord : TEXCOORD9;
 #endif
@@ -66,7 +66,7 @@ struct VisBufferPSInput
 #else
 #if defined (PSO_ALPHA_TEST)
     float2 texcoord : TEXCOORD1;
-    nointerpolation uint materialDataIndex : TEXCOORD2;
+    nointerpolation uint rasterMaterial : TEXCOORD2;
 #if !CLOD_VSM_RASTER_OUTPUT
     nointerpolation uint visibleClusterIndex : TEXCOORD3;
 #endif

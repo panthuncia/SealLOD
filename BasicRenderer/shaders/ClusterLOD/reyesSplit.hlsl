@@ -1,11 +1,11 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodResolveCommon.hlsli"
-#include "include/reyesPatchCommon.hlsli"
+#include "host/clod_material_displacement.hlsli"
 #include "include/occlusionCulling.hlsli"
 #include "PerPassRootConstants/clodReyesSplitRootConstants.h"
 
@@ -13,7 +13,7 @@ static const uint REYES_SPLIT_GROUP_SIZE = 64u;
 static const uint REYES_SPLIT_TELEMETRY_PASS_COUNT = 5u;
 static const float REYES_SHADOW_FINE_TARGET_TEXELS_PER_MICRO_TRIANGLE = 1.0f;
 
-bool SphereOutsideFrustumViewSpace(float3 viewSpaceCenter, float radius, Camera camera)
+bool SphereOutsideFrustumViewSpace(float3 viewSpaceCenter, float radius, ClodCamera camera)
 {
     [unroll]
     for (uint i = 0u; i < 6u; ++i)
@@ -37,9 +37,9 @@ float ReyesMaxAxisScale_RowVector(row_major matrix m)
     return sqrt(max(dot(row0, row0), max(dot(row1, row1), dot(row2, row2))));
 }
 
-float ReyesPatchMaxDisplacementMagnitude(MaterialInfo materialInfo)
+float ReyesPatchMaxDisplacementMagnitude(ClodHostDisplacementMaterial displacementMaterial)
 {
-    return ReyesGeometricDisplacementMagnitude(materialInfo);
+    return ClodHostDisplacementMagnitude(displacementMaterial);
 }
 
 void ReyesPatchBuildConservativeSphere(
@@ -109,8 +109,8 @@ bool ReyesPatchHZBOccluded(
     float3 objectPosition1,
     float3 objectPosition2,
     float displacementMagnitude,
-    PerObjectBuffer objectData,
-    Camera camera,
+    ClodInstanceTransform objectData,
+    ClodCamera camera,
     uint viewID,
     uint phaseIndex,
     RWStructuredBuffer<CLodReyesTelemetry> telemetryBuffer)
@@ -440,7 +440,7 @@ bool ReyesPatchShouldCull(
     float3 worldPosition1,
     float3 worldPosition2,
     float displacementMagnitude,
-    Camera sceneCamera,
+    ClodCamera sceneCamera,
     uint routeKind,
     uint clipmapIndex,
     uint viewID,
@@ -530,10 +530,9 @@ void ReyesSplitCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint maxSplitPassCount = CLOD_REYES_SPLIT_MAX_PASS_COUNT;
     ByteAddressBuffer visibleClusters = ResourceDescriptorHeap[CLOD_REYES_SPLIT_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
     StructuredBuffer<CLodReyesSplitQueueEntry> splitQueue = ResourceDescriptorHeap[CLOD_REYES_SPLIT_INPUT_QUEUE_DESCRIPTOR_INDEX];
-    StructuredBuffer<PerMeshBuffer> perMeshes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    StructuredBuffer<CullingCameraInfo> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
-    StructuredBuffer<Camera> sceneCameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    StructuredBuffer<ClodMeshRecord> perMeshes = ClodHostMeshRecords();
+    StructuredBuffer<ClodCullingCamera> cameras = ClodHostCullingCameras();
+    StructuredBuffer<ClodCamera> sceneCameras = ClodHostCameras();
     RWStructuredBuffer<uint> outputSplitQueueCounter = ResourceDescriptorHeap[CLOD_REYES_SPLIT_OUTPUT_SPLIT_QUEUE_COUNTER_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> outputSplitQueueOverflowCounter = ResourceDescriptorHeap[CLOD_REYES_SPLIT_OUTPUT_SPLIT_QUEUE_OVERFLOW_DESCRIPTOR_INDEX];
     RWStructuredBuffer<CLodReyesSplitQueueEntry> outputSplitQueue = ResourceDescriptorHeap[CLOD_REYES_SPLIT_OUTPUT_SPLIT_QUEUE_DESCRIPTOR_INDEX];
@@ -582,13 +581,13 @@ void ReyesSplitCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     md.compressedPositionQuantExp = hdr.compressedPositionQuantExp;
     md.pagePoolSlabDescriptorIndex = pageSlabDescriptorIndex;
 
-    const PerMeshInstanceBuffer meshInstance = LoadMeshTemplateForDraw(splitEntry.instanceID);
-    const PerMeshBuffer perMesh = perMeshes[meshInstance.perMeshBufferIndex];
-    const PerObjectBuffer objectData = LoadInstanceTransformForDraw(splitEntry.instanceID);
-    const CullingCameraInfo camera = cameras[splitEntry.viewID];
-    const Camera sceneCamera = sceneCameras[splitEntry.viewID];
-    const MaterialInfo materialInfo = materials[perMesh.materialDataIndex];
-    const float displacementMagnitudeOS = ReyesPatchMaxDisplacementMagnitude(materialInfo);
+    const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplateForDraw(splitEntry.instanceID);
+    const ClodMeshRecord perMesh = perMeshes[meshInstance.perMeshBufferIndex];
+    const ClodInstanceTransform objectData = ClodHostLoadInstanceTransformForDraw(splitEntry.instanceID);
+    const ClodCullingCamera camera = cameras[splitEntry.viewID];
+    const ClodCamera sceneCamera = sceneCameras[splitEntry.viewID];
+    const ClodHostDisplacementMaterial displacementMaterial = ClodHostLoadDisplacementMaterial(ClodHostRasterMaterialFromMesh(perMesh));
+    const float displacementMagnitudeOS = ReyesPatchMaxDisplacementMagnitude(displacementMaterial);
     const float displacementMagnitudeWS = displacementMagnitudeOS * ReyesMaxAxisScale_RowVector(objectData.model);
     const uint clipmapIndex = CLodVisibleClusterShadowClipmapIndex(packedCluster);
 

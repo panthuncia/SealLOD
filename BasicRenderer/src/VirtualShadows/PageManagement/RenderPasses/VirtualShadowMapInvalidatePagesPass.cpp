@@ -5,7 +5,6 @@
 
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Scene/ECS/RendererECSManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "BuiltinResources.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -28,7 +27,7 @@ VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     std::shared_ptr<org::Buffer> pageMetadataBuffer,
     std::shared_ptr<org::Buffer> directionalPageViewInfoBuffer,
     std::shared_ptr<org::Buffer> statsBuffer,
-    std::shared_ptr<flecs::query<const Components::ObjectDrawInfo>> transformChangedQuery,
+    std::shared_ptr<const clod::ICLodInstanceChanges> instanceChanges,
     std::shared_ptr<VirtualShadowInvalidationQueue> extensionInvalidations)
     : m_invalidationInputsBuffer(std::move(invalidationInputsBuffer))
     , m_invalidationCountBuffer(std::move(invalidationCountBuffer))
@@ -40,20 +39,12 @@ VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     , m_directionalPageViewInfoBuffer(std::move(directionalPageViewInfoBuffer))
     , m_statsBuffer(std::move(statsBuffer))
     , m_extensionInvalidations(std::move(extensionInvalidations))
-    , m_transformChangedQuery(std::move(transformChangedQuery))
+    , m_instanceChanges(std::move(instanceChanges))
 {
     m_boundsInvalidationBuffer = org::DynamicBuffer::CreateShared(
         sizeof(float) * 4u + sizeof(uint32_t) * 4u,
         CLodVirtualShadowMaxInvalidationInputs,
         "CLod.VirtualShadow.ExtensionInvalidationBounds");
-    if (!m_transformChangedQuery) {
-        m_transformChangedQuery = std::make_shared<flecs::query<const Components::ObjectDrawInfo>>(
-            RendererECSManager::GetInstance().GetWorld().query_builder<const Components::ObjectDrawInfo>()
-                .with<Components::Active>()
-                .with<Components::RenderTransformUpdated>()
-                .without<Components::SkipShadowPass>()
-                .build());
-    }
 }
 
 VirtualShadowMapInvalidatePagesBindings VirtualShadowMapInvalidatePagesPass::Declare(org::PassBuilder& builder)
@@ -123,8 +114,8 @@ void VirtualShadowMapInvalidatePagesPass::Update(const org::UpdateExecutionConte
         invalidatedInstancesBitset[drawRecordIndex >> 5u] |= 1u << (drawRecordIndex & 31u);
     };
 
-    m_transformChangedQuery->each([&](flecs::entity entity, const Components::ObjectDrawInfo& drawInfo) {
-        const bool skinned = entity.has<Components::Skinned>();
+    auto invalidateMovedCaster = [&](const clod::CLodInstanceChange& change) {
+        const bool skinned = (change.flags & clod::CLodInstanceSkinned) != 0u;
         const uint32_t dynamicSkinnedClipmapCount =
             g_clodSkinnedShadowEffectiveDynamicClipmapCount.load(std::memory_order_relaxed);
         const uint32_t clipmapMask = skinned
@@ -139,7 +130,7 @@ void VirtualShadowMapInvalidatePagesPass::Update(const org::UpdateExecutionConte
         flags |= CLodVirtualShadowInvalidationFlagUsePreviousBounds;
         flags |= CLodVirtualShadowInvalidationFlagUseCurrentBounds;
 
-        for (uint32_t drawRecordIndex : drawInfo.instanceDrawRecordIndices) {
+        for (uint32_t drawRecordIndex : change.instances) {
             if (inputs.size() >= CLodVirtualShadowMaxInvalidationInputs) {
                 break;
             }
@@ -151,7 +142,10 @@ void VirtualShadowMapInvalidatePagesPass::Update(const org::UpdateExecutionConte
             inputs.push_back(input);
             markInvalidatedInstance(drawRecordIndex);
         }
-    });
+    };
+    if (m_instanceChanges) {
+        m_instanceChanges->ForEachMovedShadowCaster(invalidateMovedCaster);
+    }
 
     m_pendingInputCount = static_cast<uint32_t>(inputs.size());
     if (!inputs.empty()) {

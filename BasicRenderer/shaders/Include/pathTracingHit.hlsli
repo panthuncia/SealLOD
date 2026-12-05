@@ -47,6 +47,8 @@ static uint g_clodPathHitFailureDetail = 0u;
 #define CLOD_PATH_HIT_CLAS_INFO_SRV CLOD_RT_SEC_CLAS_INFO_SRV
 #endif
 
+#include "include/clod/clodFetchPathHit.hlsli"
+
 struct CLodPathHitSurface
 {
     MaterialInputs materialInputs;
@@ -56,35 +58,6 @@ struct CLodPathHitSurface
     bool frontFace;
     float2 motionVector; // Primary hits only: NDC, current minus previous. Zero past that.
 };
-
-// Barycentric derivatives for a footprint on the triangle's plane: coneWidth across the ray and stretched along it where the
-// ray comes in at a grazing angle. Raster's screen derivatives have this shape, so a pixel-sized cone picks the mips it would.
-BarycentricDeriv CLodPathHitBarycentrics(float2 barycentrics, float3 edge1WS, float3 edge2WS, float3 rayDirection, float coneWidth, out float3 windingNormalWS)
-{
-    const float3 areaVector = cross(edge1WS, edge2WS);
-    const float areaLengthSq = max(dot(areaVector, areaVector), 1e-20f);
-    windingNormalWS = areaVector * rsqrt(areaLengthSq);
-
-    float3 acrossRay = cross(windingNormalWS, rayDirection);
-    const float sinIncidenceSq = dot(acrossRay, acrossRay);
-    // Head on, every direction on the plane is across the ray, and the cross product above has no length to normalize.
-    acrossRay = sinIncidenceSq > 1e-6f ? acrossRay * rsqrt(sinIncidenceSq) : normalize(edge1WS);
-    const float incidence = dot(windingNormalWS, rayDirection);
-    // Raster's x and y derivatives cross to point away from the viewer, and cotangent_frame_from_derivs takes its sign from that.
-    const float3 alongRay = cross(incidence < 0.0f ? -windingNormalWS : windingNormalWS, acrossRay);
-    const float3 footprintX = acrossRay * coneWidth;
-    const float3 footprintY = alongRay * coneWidth / max(abs(incidence), 0.05f);
-
-    BarycentricDeriv bary;
-    bary.m_lambda = float3(1.0f - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
-    const float x1 = dot(cross(footprintX, edge2WS), areaVector) / areaLengthSq;
-    const float x2 = dot(cross(edge1WS, footprintX), areaVector) / areaLengthSq;
-    const float y1 = dot(cross(footprintY, edge2WS), areaVector) / areaLengthSq;
-    const float y2 = dot(cross(edge1WS, footprintY), areaVector) / areaLengthSq;
-    bary.m_ddx = float3(-x1 - x2, x1, x2);
-    bary.m_ddy = float3(-y1 - y2, y1, y2);
-    return bary;
-}
 
 // instanceID and instanceIndex are InstanceID() and InstanceIndex(), and clasSlot is ClusterID(). coneWidth is the footprint's width at this hit, in world units.
 // isPrimaryHit decides whether the hit may feed streaming and use parallax. isTerrain must be a literal at each closest-hit
@@ -107,27 +80,21 @@ bool CLodResolvePathHit(
     hit.frontFace = frontFace;
     g_clodPathHitIsPrimary = isPrimaryHit;
 
-    const uint drawRecord = CLodRtInstanceDraw(instanceID);
-    g_clodRtHitTransformIndex = CLodRtInstanceTransform(instanceID, instanceIndex);
-    StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_PATH_HIT_CLAS_INFO_SRV];
-    const CLodRtClasInfo info = clasInfo[clasSlot];
-    g_clodRtPackedCluster = CLodPackVisibleCluster(0u, drawRecord, info.localMeshlet, CLodRtClasGroup(info), info.slabDescriptor,
-        info.pageOffsetUnits << CLOD_PACKED_VISIBLE_CLUSTER_PAGE_OFFSET_SHIFT, CLOD_PACKED_VISIBLE_CLUSTER_INVALID_SHADOW_CLIPMAP_INDEX);
-
-    const MeshletResolveData md = LoadMeshletResolveData(0u);
-    if (primitive >= md.triangleCount)
+    ClodGeometrySample geo;
+    if (!ClodFetchPathHitCluster(instanceID, instanceIndex, clasSlot, primitive, frontFace, CLOD_PATH_HIT_CLAS_INFO_SRV, geo))
     {
         g_clodPathHitFailure = 1u;
-        g_clodPathHitFailureDetail = md.triangleCount | (md.materialDataIndex << 8u);
+        g_clodPathHitFailureDetail = geo.md.triangleCount | (ClodHostMaterialDataIndex(geo.md.materialSlot) << 8u);
         return false;
     }
 
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    MaterialInfo materialInfo = materials[md.materialDataIndex];
+    const uint hitMaterialDataIndex = ClodHostMaterialDataIndex(geo.materialSlot);
+    MaterialInfo materialInfo = materials[hitMaterialDataIndex];
     if (isTerrain != ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u))
     {
         g_clodPathHitFailure = 2u;
-        g_clodPathHitFailureDetail = md.materialDataIndex;
+        g_clodPathHitFailureDetail = hitMaterialDataIndex;
         return false;
     }
     if (!isPrimaryHit)
@@ -136,49 +103,16 @@ bool CLodResolvePathHit(
     }
     const uint materialFlags = materialInfo.materialFlags;
 
-    const uint3 triIdx = DecodeTriangleCompact(primitive, md);
-    g_clodUvRemapTriangle = primitive; // stage 6 step 2: the triangle a UV remap is read for (clodUvRemap.hlsli)
-    const ClodResolvedTriangle tri = CLodResolveLoadTriangle(triIdx, md, g_clodRtHitTransformIndex);
-    const PerObjectBuffer obj = LoadInstanceTransformForDrawWithAssemblyTransform(md.objAndMesh.x, g_clodRtHitTransformIndex);
-    const float3 edge1WS = mul(float4(tri.p1 - tri.p0, 0.0f), obj.model).xyz;
-    const float3 edge2WS = mul(float4(tri.p2 - tri.p0, 0.0f), obj.model).xyz;
-    float3 windingNormalWS;
-    const BarycentricDeriv bary = CLodPathHitBarycentrics(barycentrics, edge1WS, edge2WS, rayDirection, coneWidth, windingNormalWS);
-
-    ClodResolvedSurface surface = CLodResolveInterpolateSurface(
-        tri,
-        tri.p0,
-        tri.p1,
-        tri.p2,
-        bary,
-        bary,
-        (BarycentricDeriv)0,
-        false,
-        obj,
-        md,
-        materialFlags,
-        false,
-        false);
-    hit.interpolatedNormalWS = surface.worldNormal;
-    // Winding alone says nothing on mirrored instances, whose normal matrix keeps normals outward while their edges flip.
-    hit.geometricNormalWS = dot(windingNormalWS, surface.worldNormal) < 0.0f ? -windingNormalWS : windingNormalWS;
+    ClodFetchPathHitSurface(geo, barycentrics, rayDirection, coneWidth, CLodResolveNeedsWorldDerivatives(materialFlags));
+    hit.interpolatedNormalWS = geo.normalWS;
+    hit.geometricNormalWS = geo.geometricNormalWS;
 
     if (isPrimaryHit)
     {
-        ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-        StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-        const Camera camera = cameras[perFrame.mainCameraIndex];
-        // From the interpolated position, not the ray's: this and last frame's position then differ by object motion alone, where
-        // the ray's position would add its own rounding at distance.
-        hit.motionVector = ComputeClodMotionVector(
-            surface.previousPosOS,
-            surface.worldPosition,
-            obj.prevModel,
-            mul(camera.view, camera.unjitteredProjection),
-            mul(camera.prevView, camera.prevUnjitteredProjection));
+        hit.motionVector = ClodFetchPathHitMotionVector(geo);
     }
 
-    surface.worldPosition = worldPosition;
+    geo.positionWS = worldPosition;
 
     float2 unusedDebugUv;
     float unusedDebugUvValid;
@@ -186,26 +120,21 @@ bool CLodResolvePathHit(
 #if PATH_TRACE_EXPERIMENT == 1 // Cost breakdown only: a constant material instead of evaluating it.
     hit.materialInputs = (MaterialInputs)0;
     hit.materialInputs.albedo = 0.5f.xxx;
-    hit.materialInputs.normalWS = surface.worldNormal;
+    hit.materialInputs.normalWS = geo.normalWS;
     hit.materialInputs.roughness = 0.8f;
     hit.materialInputs.opacity = 1.0f;
     hit.materialInputs.ambientOcclusion = 1.0f;
     if (false)
 #endif
-    hit.materialInputs = CLodResolveEvaluateMaterial(
+    hit.materialInputs = ClodEvaluateMaterial(
+        geo,
         materialInfo,
         materialFlags,
-        md,
-        triIdx,
-        bary,
         (Camera)0,
-        0u.xx,
-        0.0f.xx,
         false,
         false,
         1.0f,
         isTerrain,
-        surface,
         unusedDebugUv,
         unusedDebugUvValid,
         unusedDebugUvDerivative);

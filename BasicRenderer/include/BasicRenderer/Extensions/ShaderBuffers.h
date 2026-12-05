@@ -760,7 +760,10 @@ static_assert(sizeof(SkinningInstanceGPUInfo) == 48u);
 // shader-native row-vector layout regardless of this value.
 constexpr uint32_t kSkinningInstanceFlagRowVectorSkinMatrix = 1u << 0;
 constexpr uint32_t kSkinningInstanceFlagProceduralWindType = 1u << 1;
-constexpr uint32_t kProceduralWindTransientSlotBase = 65536u;
+// Skinning-instance slots at and above this base are transient: a deformation producer (procedural wind) writes an instance's
+// transient skeleton at this base plus its transform index. Shaders see it as SKINNING_TRANSIENT_SLOT_BASE (clodHostDeformation.hlsli).
+constexpr uint32_t kSkinningTransientSlotBase = 65536u;
+constexpr uint32_t kProceduralWindTransientSlotBase = kSkinningTransientSlotBase;
 
 struct SkinnedAssemblyPlacementGPU {
     uint32_t instanceTransformIndex = 0;

@@ -4,7 +4,7 @@
 #include "Materials/MaterialManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"
@@ -53,7 +53,7 @@ RasterBucketCreateCommandFrame RasterBucketCreateCommandPass::Prepare(
 void RasterBucketCreateCommandPass::TakeFrameValues(const org::UpdateExecutionContext& execution) {
     const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
     const bool enabled = !m_runWhenComputeSWRasterEnabledOnly ||
-        CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)());
+        CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value());
     m_taken = {context ? context->preparedRasterBucketCount : 0u, enabled ? 1u : 0u};
 }
 

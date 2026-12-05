@@ -11,6 +11,15 @@ struct MaterialEvalVariantSet {
 	bool hasDistinctReyes = false;
 };
 
+// The geometry variant a mesh's vertex layout gives its material evaluation. Only skinning is derived from the mesh today;
+// Reyes patches and voxels are added per evaluation variant, and MaterialCompileClodVertexColor is never set.
+inline MaterialCompileFlags GetMaterialGeometryVariantFromVertexFlags(uint32_t vertexFlags)
+{
+	return (vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u
+		? MaterialCompileFlags::MaterialCompileClodSkinning
+		: MaterialCompileFlags::MaterialCompileNone;
+}
+
 inline MaterialCompileFlags GetMaterialEvaluationShaderKey(MaterialCompileFlags flags)
 {
 	constexpr std::uint64_t shaderAffectingFlags =
@@ -55,10 +64,9 @@ inline MaterialEvalVariantSet ComposeMaterialEvalVariantSet(
 	float geometricDisplacementMax,
 	bool terrainTelemetryDebug = false)
 {
-	MaterialCompileFlags regular = materialFlags;
-	if ((vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u) {
-		regular |= MaterialCompileFlags::MaterialCompileClodSkinning;
-	}
+	// The mesh's geometry variant, composed with the material's flags. materialFlags is the technique's combined value and
+	// may carry geometry bits of its own (a voxel material's MaterialCompileVoxel), so it is or-ed in whole.
+	MaterialCompileFlags regular = ComposeMaterialCompileFlags(materialFlags, GetMaterialGeometryVariantFromVertexFlags(vertexFlags));
 	if (terrainTelemetryDebug) {
 		regular |= MaterialCompileFlags::MaterialCompileTerrainRvtTelemetry;
 	}

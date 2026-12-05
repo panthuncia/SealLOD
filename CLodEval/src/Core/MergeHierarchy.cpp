@@ -8,7 +8,7 @@
 #include <numeric>
 #include <unordered_map>
 
-#include <BasicRenderer/Assets/Import/CLodCache.h>
+#include <CLod/CLodCache.h>
 
 namespace clodeval {
 

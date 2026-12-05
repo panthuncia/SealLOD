@@ -1,6 +1,8 @@
 #ifndef VISIBILITY_PACKING_HLSL
 #define VISIBILITY_PACKING_HLSL
 
+#include "include/clod/clodVisKeySpace.hlsli"
+
 // 31 (depth) | 26 (cluster) | 7 (tri)
 // Depth keeps float ordering for positive values by dropping the least-significant bit
 // of the IEEE-754 payload, which frees one bit for the Reyes synthetic patch index range.

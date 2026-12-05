@@ -1,6 +1,8 @@
 #ifndef CLOD_RESOLVE_MESHLET_HLSLI
 #define CLOD_RESOLVE_MESHLET_HLSLI
 
+#include "host/clod_scene.hlsli"
+
 // Everything a resolve reads from a visible cluster's page: stream addresses, vertices, skinning
 // and triangles.
 
@@ -8,7 +10,7 @@ struct MeshletResolveData {
     uint2 drawcallAndMeshlet;
     uint2 objAndMesh;
     uint4 meshInfo;
-    uint materialDataIndex;
+    uint materialSlot;            // The host material slot (clod/clodMaterialSlot.hlsli); CLod does not read it.
     uint vertexCount;
     uint triangleCount;
     uint bitsX;
@@ -231,8 +233,8 @@ MeshletResolveData LoadMeshletResolveData(uint clusterIndex)
 {
     MeshletResolveData d = (MeshletResolveData)0;
     ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
-    StructuredBuffer<PerMeshBuffer> perMeshBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
+    StructuredBuffer<ClodMeshRecord> perMeshBuffer =
+        ClodHostMeshRecords();
 
 #if defined(CLOD_RESOLVE_RAY_HIT)
     // A ray hit has no visible cluster record: the caller builds it from the CLAS.
@@ -243,13 +245,12 @@ MeshletResolveData LoadMeshletResolveData(uint clusterIndex)
     d.drawcallAndMeshlet.x = CLodVisibleClusterInstanceID(packedCluster);
     d.drawcallAndMeshlet.y = CLodVisibleClusterLocalMeshletIndex(packedCluster);
 
-    PerMeshInstanceBuffer inst = LoadMeshTemplateForDraw(d.drawcallAndMeshlet.x);
-    inst.skinningInstanceSlot = ResolveProceduralWindSkinningSlot(
+    ClodMeshTemplate inst = ClodHostLoadMeshTemplateForDraw(d.drawcallAndMeshlet.x);
+    inst.skinningInstanceSlot = ClodHostResolveSkinningSlot(
         d.drawcallAndMeshlet.x, inst.skinningInstanceSlot);
     d.objAndMesh = uint2(d.drawcallAndMeshlet.x, inst.perMeshBufferIndex);
     d.skinningInstanceSlot = inst.skinningInstanceSlot;
 
-    PerMeshBuffer mesh = perMeshBuffer[d.objAndMesh.y];
     uint resolveTransformIndex = CLOD_ASSEMBLY_TRANSFORM_SENTINEL;
 #if !defined(CLOD_RESOLVE_RAY_HIT)
     if (VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX != 0xFFFFFFFFu)
@@ -260,7 +261,7 @@ MeshletResolveData LoadMeshletResolveData(uint clusterIndex)
 #else
     resolveTransformIndex = g_clodRtHitTransformIndex;
 #endif
-    const PerMeshBuffer geometryMesh = perMeshBuffer[CLodClusterGeometryPerMeshIndex(
+    const ClodMeshRecord geometryMesh = perMeshBuffer[CLodClusterGeometryPerMeshIndex(
         d.objAndMesh.y, CLodVisibleClusterGroupID(packedCluster), resolveTransformIndex)];
 
     const uint pageSlabDesc = CLodVisibleClusterPageSlabDescriptorIndex(packedCluster);
@@ -286,10 +287,10 @@ MeshletResolveData LoadMeshletResolveData(uint clusterIndex)
         if (!fromSideBand)
         {
             paletteIndex = CLodPaletteIndexFromDescriptor(inst, CLodVisibleClusterGroupID(packedCluster), resolveTransformIndex,
-                asuint(desc.terrainRvtLocalSkyrimXYRadius));
+                CLodDescriptorMaterialSlot(desc));
         }
     }
-    d.materialDataIndex = CLodResolveMaterial(inst, mesh, paletteIndex).materialDataIndex;
+    d.materialSlot = CLodResolveMaterialSlot(inst, paletteIndex);
 
     d.vertexCount = CLodDescVertexCount(desc);
     d.triangleCount = CLodDescTriangleCount(desc);

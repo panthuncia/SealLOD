@@ -2,10 +2,19 @@
 #
 #   CLodCacheFormat  reads and writes .clodmeta/.clodbin and decodes their pages.
 #                    No USD, no D3D12, no generator. CLodEval links this alone.
-#   CLodBuildCore    the hierarchy generator and voxelizer, plus the cache store.
-#                    Used by CLodCacheTool and by the renderer's runtime fallback.
+#   CLodBuildCore    the hierarchy generator and voxelizer, the mesh-ingest input (clod::MeshIngest),
+#                    plus the cache store. Used by CLodCacheTool and by the renderer's runtime fallback.
 #
-# Both are compiled once here and linked by the renderer rather than being compiled again in each
+# Neither includes a BasicRenderer header (CLodBuildBoundaryAudit, below): their public headers are include/CLod/,
+# what they ask of a host is CLod/CLodBuildHost.h (task runner, skeleton reference check).
+#
+#   CLodBrSupport    BasicRenderer's side, here until BasicRenderer/CMakeLists.txt compiles it itself: the CLod host services
+#                    (MeshIngestBuilder.cpp: task runner over TaskSchedulerManager, skeleton artifact check), and the sources
+#                    the renderer has always taken from CLodBuildCore (TaskSchedulerManager, its telemetry, the skeleton
+#                    artifact check, the Reyes tessellation tables). CLodBuildCore links it as an interface dependency so
+#                    every existing consumer of CLodBuildCore still gets them; CLodBuildCore's own sources use none of it.
+#
+# All are compiled once here and linked by the renderer rather than being compiled again in each
 # executable. The source files stay under BasicRenderer/src, beside the code that uses them.
 
 cmake_minimum_required(VERSION 3.16)
@@ -50,7 +59,16 @@ function(clod_core_configure target)
     endif()
 endfunction()
 
+set(BR_CLOD_INCLUDE "${BR_ROOT}/include/CLod")
+
 add_library(CLodCacheFormat STATIC
+    "${BR_CLOD_INCLUDE}/CLodCache.h"
+    "${BR_CLOD_INCLUDE}/CLodPageDecoder.h"
+    "${BR_CLOD_INCLUDE}/CLodSourceTypes.h"
+    "${BR_CLOD_INCLUDE}/CLodVertexFormat.h"
+    "${BR_CLOD_INCLUDE}/ClusterLODBuildTypes.h"
+    "${BR_CLOD_INCLUDE}/DefaultCLodSettings.h"
+    "${BR_ROOT}/shaders/Include/clod/clodPageFormat.h"
     "${BR_SRC}/Assets/Cache/CachePack.cpp"
     "${BR_SRC}/Assets/Cache/CachePathUtilities.cpp"
     "${BR_SRC}/Assets/Cache/ClusterLOD/CLodCache.cpp"
@@ -68,7 +86,7 @@ target_include_directories(CLodCacheFormat
         "${BR_ROOT}/include"
     PRIVATE
         "${BR_SRC}"
-        "${BR_ROOT}"  # CLodCache.cpp includes "../shaders/Common/defines.h"
+        "${BR_ROOT}"  # CLodCache.cpp includes "../shaders/Include/clod/clodPageFormat.h"
 )
 target_link_libraries(CLodCacheFormat
     PUBLIC
@@ -86,9 +104,15 @@ target_link_libraries(CLodCacheFormat
 )
 
 add_library(CLodBuildCore STATIC
+    "${BR_CLOD_INCLUDE}/CLodBuildHost.h"
+    "${BR_CLOD_INCLUDE}/CLodCacheStore.h"
+    "${BR_CLOD_INCLUDE}/CLodMeshIngest.h"
+    "${BR_CLOD_INCLUDE}/ClusterLODMergeHierarchy.h"
+    "${BR_CLOD_INCLUDE}/ClusterLODUtilities.h"
+    "${BR_CLOD_INCLUDE}/VoxelGroupBuilder.h"
     "${BR_SRC}/Assets/Cache/ClusterLOD/CLodCacheLoader.cpp"
-    "${BR_SRC}/Assets/Cache/Skeleton/SkeletonArtifactValidation.cpp"
-    "${BR_SRC}/Assets/Geometry/MeshIngestBuilder.cpp"
+    "${BR_SRC}/Assets/GeometryProcessing/ClusterLOD/CLodBuildHost.cpp"
+    "${BR_SRC}/Assets/GeometryProcessing/ClusterLOD/CLodMeshIngest.cpp"
     "${BR_SRC}/Assets/GeometryProcessing/ClusterLOD/ClusterLOD.cpp"
     "${BR_SRC}/Assets/GeometryProcessing/ClusterLOD/ClusterLODAssembly.cpp"
     "${BR_SRC}/Assets/GeometryProcessing/ClusterLOD/ClusterLODMergeHierarchy.cpp"
@@ -108,23 +132,13 @@ add_library(CLodBuildCore STATIC
     "${BR_SRC}/Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelOnly.cpp"
     "${BR_SRC}/Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelPacking.cpp"
     "${BR_SRC}/Assets/GeometryProcessing/Voxels/VoxelGroupBuilder.cpp"
-    "${BR_SRC}/Diagnostics/Telemetry/FrameTaskGraphTelemetry.cpp"
-    "${BR_SRC}/Runtime/Scheduling/TaskSchedulerManager.cpp"
-    "${BR_SRC}/VirtualGeometry/Reyes/Tessellation/ReyesTessellationGeneratedReferenceSource.cpp"
-    "${BR_SRC}/VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.cpp"
 )
 clod_core_configure(CLodBuildCore)
 target_include_directories(CLodBuildCore PRIVATE
     "${BR_SRC}"
     "${BR_ROOT}"
     "${BR_ROOT}/shaders"
-    "${BR_ROOT}/generated"
 )
-# Headers reached through the generator's includes. Include paths only: nothing here links the RHI or graph.
-foreach(_clod_core_headers BasicRHI::BasicRHI OpenRenderGraph::OpenRenderGraph)
-    target_include_directories(CLodBuildCore PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_INCLUDE_DIRECTORIES>)
-    target_compile_definitions(CLodBuildCore PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_COMPILE_DEFINITIONS>)
-endforeach()
 target_link_libraries(CLodBuildCore
     PUBLIC
         CLodCacheFormat
@@ -132,13 +146,58 @@ target_link_libraries(CLodBuildCore
         Boost::container_hash
         Tracy::TracyClient
         embree
+)
+
+# BasicRenderer's side (see the top of this file). It needs CLod's headers but no link to CLodBuildCore: CLodBuildCore links it.
+add_library(CLodBrSupport STATIC
+    "${BR_SRC}/Assets/Geometry/MeshIngestBuilder.cpp"
+    "${BR_SRC}/Assets/Cache/Skeleton/SkeletonArtifactValidation.cpp"
+    "${BR_SRC}/Diagnostics/Telemetry/FrameTaskGraphTelemetry.cpp"
+    "${BR_SRC}/Runtime/Scheduling/TaskSchedulerManager.cpp"
+    "${BR_SRC}/VirtualGeometry/Reyes/Tessellation/ReyesTessellationGeneratedReferenceSource.cpp"
+    "${BR_SRC}/VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.cpp"
+)
+clod_core_configure(CLodBrSupport)
+target_include_directories(CLodBrSupport PRIVATE
+    "${BR_ROOT}/include"
+    "${BR_SRC}"
+    "${BR_ROOT}"
+    "${BR_ROOT}/shaders"
+    "${BR_ROOT}/generated"
+)
+# Headers reached through the Reyes tables' includes. Include paths only: nothing here links the RHI or graph.
+foreach(_clod_core_headers BasicRHI::BasicRHI OpenRenderGraph::OpenRenderGraph)
+    target_include_directories(CLodBrSupport PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(CLodBrSupport PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_COMPILE_DEFINITIONS>)
+endforeach()
+target_link_libraries(CLodBrSupport
+    PRIVATE
+        Boost::container_hash
+        Tracy::TracyClient
         flecs::flecs_static
         lz4::lz4
+        meshoptimizer
+        Microsoft::DirectX-Headers
+        nlohmann_json::nlohmann_json
+        ${BASICRENDERER_SPDLOG_TARGET}
+        BasicTelemetry::Core
+        TBB::tbb
         bcrypt.lib
 )
+target_link_libraries(CLodBuildCore INTERFACE CLodBrSupport)
+
 # oneTBB headers with vcpkg's import library: see the note at the top of CLodCacheTool/CMakeLists.txt. CLodCacheFormat needs it
-# too (VoxelSurfaceTrace).
+# too (VoxelSurfaceTrace), and CLodBrSupport (TaskSchedulerManager).
 if(BASICRENDERER_VCPKG_TBB12_LIBRARY)
     target_link_libraries(CLodCacheFormat PUBLIC "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
     target_link_libraries(CLodBuildCore PUBLIC "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
+    target_link_libraries(CLodBrSupport PUBLIC "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
 endif()
+
+# The boundary: CLodCacheFormat and CLodBuildCore compile only CLod's code and include no BasicRenderer header outside the
+# audit's documented list (cmake/CLodBuildBoundaryAudit.cmake).
+add_test(NAME CLodBuildBoundaryAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCLOD_BR_ROOT=${BR_ROOT}"
+        "-DCLOD_SOURCES=$<JOIN:$<TARGET_PROPERTY:CLodCacheFormat,SOURCES>;$<TARGET_PROPERTY:CLodBuildCore,SOURCES>,|>"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodBuildBoundaryAudit.cmake")

@@ -1,9 +1,9 @@
-#include <BasicRenderer/Assets/CLodCacheStore.h>
+#include <CLod/CLodCacheStore.h>
 #include <BasicRenderer/Assets/CachePack.h>
 
-#include <BasicRenderer/Assets/Import/CLodCache.h>
-#include "Assets/Cache/Skeleton/SkeletonArtifactValidation.h"
-#include <BasicRenderer/Assets/DefaultCLodSettings.h>
+#include <CLod/CLodCache.h>
+#include <CLod/CLodBuildHost.h>
+#include <CLod/DefaultCLodSettings.h>
 
 #include <atomic>
 #include <cstdio>
@@ -134,8 +134,10 @@ std::optional<ClusterLODPrebuiltData> TryLoadPrebuilt(const MeshCacheIdentity& i
 		ws2s(lookup.containerPath));
 	auto cached = CLodCache::TryLoad(cacheKey, buildHash);
 	std::string skeletonArtifactError;
-	if (cached && cached->prebuiltData.assemblySkeletonArtifact.jointCount != 0u &&
-		!SkeletonArtifactValidation::Validate(cached->prebuiltData.assemblySkeletonArtifact, &skeletonArtifactError)) {
+	// The host checks the skeleton a cached assembly references (BasicRenderer: its skeleton artifact on disk).
+	const clod::SkeletonReferenceValidator validateSkeleton = clod::GetSkeletonReferenceValidator();
+	if (cached && cached->prebuiltData.assemblySkeletonArtifact.jointCount != 0u && validateSkeleton != nullptr &&
+		!validateSkeleton(cached->prebuiltData.assemblySkeletonArtifact, &skeletonArtifactError)) {
 		spdlog::info(
 			"CLod cache STALE src='{}' prim='{}' subset='{}': skeleton artifact {} is unavailable or invalid ({})",
 			identity.sourceIdentifier,

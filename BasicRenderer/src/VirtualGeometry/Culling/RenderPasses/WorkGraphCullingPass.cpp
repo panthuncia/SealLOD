@@ -16,7 +16,6 @@
 #include <rhi_interop.h>
 #include <rhi_interop_dx12.h>
 #include <tracy/Tracy.hpp>
-#include <BasicTelemetry/Telemetry.h>
 
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
@@ -29,8 +28,9 @@
 #include "Resources/PixelBuffer.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "Runtime/Settings/SettingsManager.h"
 #include "VirtualGeometry/Culling/PreparedCullingWorkloads.h"
+#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
@@ -62,6 +62,7 @@ WorkGraphCullingPass::WorkGraphCullingPass(CullingPassConfig config, CullingPass
     , m_resources(std::move(resources))
     , m_voxelQueueTable(m_config.stablePassIdentifier, "CLod Work Graph Voxel Raster Queue Descriptors",
         m_resources.voxelQueues.Enabled())
+    , m_settingReaders(m_config)
 {
     InstallWorkGraph(CompileWorkGraph());
     std::lock_guard lock(g_liveWorkGraphCullingPassesMutex);
@@ -110,7 +111,7 @@ WorkGraphCullingPass::CompiledWorkGraph WorkGraphCullingPass::CompileWorkGraph()
     const bool virtualShadow = m_config.UsesVirtualShadowOutput();
     const bool reyes = m_resources.reyes.enabled;
     const bool voxels = m_voxelQueueTable.Enabled();
-    const bool rigidOnly = SettingsManager::GetInstance().getSettingGetter<bool>(CLodWorkGraphRigidOnlySettingName)();
+    const bool rigidOnly = br::render::CLodTryGetBoolSetting(CLodWorkGraphRigidOnlySettingName).value();
     const std::wstring voxelTableDefine = m_voxelQueueTable.ShaderDefine();
     const std::vector<DxcDefine> defines = {
         { L"CLOD_WG_ENABLE_SW_CLASSIFICATION", swClassification ? L"1" : L"0" },
@@ -334,9 +335,10 @@ WorkGraphCullingBindings WorkGraphCullingPass::Declare(org::PassBuilder& builder
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext()) {
+        const auto views = CLodViews(*seed);
         if (m_config.UsesSWClassification())
-            (void)m_viewRasterInfoLayout.Update(seed->Views(), seed->ViewCameraBufferSize(), m_config.rasterOutputKind);
-        if (m_config.UsesPerViewDepthOcclusion()) (void)m_viewDepthLayout.Update(seed->Views(), m_config.isFirstPass);
+            (void)m_viewRasterInfoLayout.Update(views, seed->ViewCameraBufferSize(), m_config.rasterOutputKind);
+        if (m_config.UsesPerViewDepthOcclusion()) (void)m_viewDepthLayout.Update(views, m_config.isFirstPass);
     }
     m_scratchChanged = false;
     const auto scratch = DeclareSceneInputs(builder);
@@ -480,7 +482,7 @@ WorkGraphCullingFrame WorkGraphCullingPass::Prepare(
     frame.workGraphSlots = m_workGraphSlots;
     // The work graph never implemented the frustum-culling toggle or the
     // receiver subpage mask, so both stay at their defaults.
-    frame.settings = br::render::ReadCullingSettings(m_config, false);
+    frame.settings = br::render::ReadCullingSettings(m_settingReaders, false);
     frame.settings.frustumCulling = true;
     frame.cullingFlags = br::render::BuildCullingFlags(m_config, frame.settings);
     if (m_config.UsesSWClassification())
@@ -497,13 +499,14 @@ WorkGraphCullingFrame WorkGraphCullingPass::Prepare(
         });
     if (m_config.isFirstPass) {
         // With SW classification, only the views these bindings' declaration routes: a newer one may still be building.
-        std::vector<PreparedViewFrameData> admitted;
-        for (const auto& view : render->Views())
+        std::vector<clod::CLodViewInput> admitted;
+        for (const auto& view : CLodViews(*render))
             if (!m_config.UsesSWClassification()
                 || m_viewRasterInfoLayout.Admits(bindings.viewRasterInfoLayout, view.cameraBufferIndex))
                 admitted.push_back(view);
-        const auto workloads = br::render::PrepareCullingWorkloads(
-            std::span<const PreparedViewFrameData>{admitted}, render->publishedRendererState, m_config.renderPhase,
+        const br::render::BrCLodSceneSource scene(render->publishedRendererState);
+        const auto workloads = clod::PrepareCLodCullingWorkloads(
+            admitted, &scene, m_config.renderPhase,
             m_config.clodOnlyWorkloads, m_config.useShadowCascadeViews, m_config.rasterOutputKind, 64u,
             "WorkGraphCullingPass");
         std::vector<ObjectCullRecord> records;
@@ -512,7 +515,7 @@ WorkGraphCullingFrame WorkGraphCullingPass::Prepare(
             workload.viewDataIndex, workload.activeDrawSetIndicesSRVIndex,
             workload.activeDrawCount, workload.drawRecordVisibilityGenerationSRVIndex,
             workload.drawRecordVisibilityGenerationCount, workload.dispatchGridX, workload.dispatchGridY, workload.dispatchGridZ});
-        basic_telemetry::SetGauge("SARP.Culling.GraphWorkloadRecords.WorkGraph",
+        br::render::CLodSetGauge("SARP.Culling.GraphWorkloadRecords.WorkGraph",
             static_cast<std::int64_t>(records.size()));
         frame.cpuRecordStride = static_cast<uint32_t>(sizeof(ObjectCullRecord));
         frame.cpuRecords.resize(records.size() * sizeof(ObjectCullRecord));
@@ -643,11 +646,12 @@ void WorkGraphCullingPass::Update(const org::UpdateExecutionContext& executionCo
     const auto upload = Uploader();
 
     m_declaredResourcesChanged = false;
+    const auto views = CLodViews(context);
     if (m_config.UsesSWClassification())
         m_declaredResourcesChanged |= m_viewRasterInfoLayout.Update(
-            context.Views(), context.ViewCameraBufferSize(), m_config.rasterOutputKind);
+            views, context.ViewCameraBufferSize(), m_config.rasterOutputKind);
     if (m_config.UsesPerViewDepthOcclusion())
-        m_declaredResourcesChanged |= m_viewDepthLayout.Update(context.Views(), m_config.isFirstPass);
+        m_declaredResourcesChanged |= m_viewDepthLayout.Update(views, m_config.isFirstPass);
 
     br::render::ResetCullingCounter(m_resources.outputs.visibleClustersCounter, upload);
     if (m_config.UsesSWClassification()) {

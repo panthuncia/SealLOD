@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <functional>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <memory>
 #include <utility>
 #include <vector>
 
 #include "Render/RenderGraph/RenderGraph.h"
+#include "Render/RenderGraph/ModuleBindings.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
 
@@ -81,8 +84,19 @@ inline void DropCrossEpochAnchors(org::ExternalPassDesc& pass, uint32_t passHost
 // kNoFrameEpoch: the extension's passes take the epoch of the pass each follows (readback captures).
 class EpochTaggedExtension final : public org::IRenderGraphExtension {
 public:
-	EpochTaggedExtension(std::unique_ptr<org::IRenderGraphExtension> inner, uint32_t epoch, std::shared_ptr<FramePassEpochs> passEpochs)
-		: m_inner(std::move(inner)), m_epoch(epoch), m_passEpochs(std::move(passEpochs)) {}
+	// A module's bindings (PipelineRecipe::AddExtension) make a scope its passes carry (ExternalPassDesc::bindingScope): the
+	// graph translates them through it even when they are forwarded to a later epoch's graph, gathered by another extension.
+	EpochTaggedExtension(std::unique_ptr<org::IRenderGraphExtension> inner, uint32_t epoch, std::shared_ptr<FramePassEpochs> passEpochs,
+		std::string id = {}, org::ModuleBindings bindings = {})
+		: m_inner(std::move(inner)), m_epoch(epoch), m_passEpochs(std::move(passEpochs)) {
+		if (!bindings.Empty()) {
+			const auto* manifest = m_inner->GetManifest();
+			m_scope = std::make_shared<const org::ModuleBindingScope>(std::move(id), std::move(bindings),
+				manifest ? std::optional<org::ModuleManifest>(*manifest) : std::nullopt);
+		}
+	}
+
+	const org::ModuleManifest* GetManifest() const override { return m_inner->GetManifest(); }
 
 	void PrepareForBuild(org::RenderGraph& graph) override { ScopedDeclarationEpoch scope(m_epoch); m_inner->PrepareForBuild(graph); }
 	void FinishBuild(org::RenderGraph& graph) override { ScopedDeclarationEpoch scope(m_epoch); m_inner->FinishBuild(graph); }
@@ -99,6 +113,9 @@ public:
 			ScopedDeclarationEpoch scope(m_epoch);
 			m_inner->GatherStructuralPasses(graph, out);
 		}
+		// A module's symbolic epochs and anchors become frame epochs and pass names here, before the tagging below reads them.
+		if (m_scope)
+			for (size_t index = first; index < out.size(); ++index) ResolveModulePlacement(out[index]);
 		const uint32_t graphHost = graph.PassEpochFilter();
 		const auto& hosts = FrameHostEpochs();
 		const auto order = [&](uint32_t host) { return std::find(hosts.begin(), hosts.end(), host) - hosts.begin(); };
@@ -140,9 +157,32 @@ public:
 	uint32_t Epoch() const noexcept { return m_epoch; }
 
 private:
+	void ResolveModulePlacement(org::ExternalPassDesc& pass) const {
+		pass.bindingScope = m_scope;
+		if (!pass.symbolicEpoch.empty()) {
+			if (const auto epoch = m_scope->ResolveEpoch(pass.symbolicEpoch)) {
+				pass.epoch = *epoch;
+				pass.symbolicEpoch.clear();
+			}
+		}
+		if (!pass.where) return;
+		const auto resolve = [&](std::vector<std::string>& anchors) {
+			std::vector<std::string> resolved;
+			resolved.reserve(anchors.size());
+			for (auto& anchor : anchors) {
+				if (anchor.starts_with("__rg_")) resolved.push_back(std::move(anchor));
+				else if (auto host = m_scope->ResolveAnchor(anchor)) resolved.push_back(std::move(*host));
+			}
+			anchors = std::move(resolved);
+		};
+		resolve(pass.where->after);
+		resolve(pass.where->before);
+	}
+
 	std::unique_ptr<org::IRenderGraphExtension> m_inner;
 	uint32_t m_epoch = kNoFrameEpoch;
 	std::shared_ptr<FramePassEpochs> m_passEpochs;
+	std::shared_ptr<const org::ModuleBindingScope> m_scope;
 };
 
 } // namespace br::render

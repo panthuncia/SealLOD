@@ -12,7 +12,6 @@
 #include "Materials/MaterialManager.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include "Runtime/Settings/SettingsManager.h"
 #include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -21,6 +20,8 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "BuiltinResources.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
@@ -92,10 +93,9 @@ ClusterRasterizationPass::ClusterRasterizationPass(
     m_renderPhase = std::move(inputs.renderPhase);
     m_outputKind = inputs.outputKind;
 
-    auto& settingsManager = SettingsManager::GetInstance();
-    m_getPunctualLightingEnabled = settingsManager.getSettingGetter<bool>("enablePunctualLighting");
+    m_getPunctualLightingEnabled = br::render::CLodBoolSettingGetter("enablePunctualLighting");
     // Whether the virtual shadow map is built, not just shadows on: stochastic lighting replaces it (Renderer::VirtualShadowMapsActive).
-    m_getShadowsEnabled = settingsManager.getSettingGetter<bool>("virtualShadowMapsActive");
+    m_getShadowsEnabled = br::render::CLodBoolSettingGetter("virtualShadowMapsActive");
 }
 
 ClusterRasterizationPass::~ClusterRasterizationPass() = default;
@@ -246,6 +246,7 @@ bool ClusterRasterizationPass::UpdateViews(const UpdateContext& context) {
     const CLodVirtualShadowResolutionConfig virtualShadowConfig = CLodVirtualShadowBuildRuntimeResolutionConfig();
 
     auto numViews = context.ViewCameraBufferSize();
+    const auto views = CLodViews(context);
 
     uint32_t maxViewWidth = 1;
     uint32_t maxViewHeight = 1;
@@ -264,23 +265,23 @@ bool ClusterRasterizationPass::UpdateViews(const UpdateContext& context) {
         maxViewHeight = maxViewWidth;
     }
 
-    for (const auto& viewInfo : context.Views()) {
+    for (const auto& viewInfo : views) {
 
         if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
-            if (viewInfo.shadow) {
+            if (viewInfo.IsShadow()) {
                 totalViewPixels += static_cast<uint64_t>(maxViewWidth) * static_cast<uint64_t>(maxViewHeight);
             }
             continue;
         }
 
-        if (!viewInfo.visibilityBuffer) continue;
+        if (!viewInfo.visibility) continue;
 
         if (m_outputKind == CLodRasterOutputKind::VisibilityBuffer) {
-            maxViewWidth = std::max(maxViewWidth, viewInfo.visibilityBuffer->GetWidth());
-            maxViewHeight = std::max(maxViewHeight, viewInfo.visibilityBuffer->GetHeight());
+            maxViewWidth = std::max(maxViewWidth, viewInfo.visibility->GetWidth());
+            maxViewHeight = std::max(maxViewHeight, viewInfo.visibility->GetHeight());
         }
         else if (m_outputKind == CLodRasterOutputKind::DeepVisibility) {
-            auto headPointers = viewInfo.deepVisibilityHeadPointers;
+            auto headPointers = viewInfo.deepVisibilityHeads;
             if (!headPointers) {
                 continue;
             }
@@ -291,14 +292,14 @@ bool ClusterRasterizationPass::UpdateViews(const UpdateContext& context) {
                 static_cast<uint64_t>(headPointers->GetHeight());
         }
         else {
-            maxViewWidth = std::max(maxViewWidth, rasterDimension(viewInfo.visibilityBuffer->GetWidth()));
-            maxViewHeight = std::max(maxViewHeight, rasterDimension(viewInfo.visibilityBuffer->GetHeight()));
+            maxViewWidth = std::max(maxViewWidth, rasterDimension(viewInfo.visibility->GetWidth()));
+            maxViewHeight = std::max(maxViewHeight, rasterDimension(viewInfo.visibility->GetHeight()));
         }
     }
 
     std::vector<CLodViewRasterInfo> table(numViews);
     std::vector<ViewInput> viewInputs;
-    for (const auto& viewInfo : context.Views()) {
+    for (const auto& viewInfo : views) {
         auto cameraIndex = viewInfo.cameraBufferIndex;
         if (cameraIndex >= table.size()) continue;
         CLodViewRasterInfo info{};
@@ -306,7 +307,7 @@ bool ClusterRasterizationPass::UpdateViews(const UpdateContext& context) {
         info.scissorMinY = 0;
 
         if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
-            if (viewInfo.shadow) {
+            if (viewInfo.IsShadow()) {
                 info.scissorMaxX = maxViewWidth;
                 info.scissorMaxY = maxViewHeight;
                 info.viewportScaleX = 1.0f;
@@ -316,14 +317,14 @@ bool ClusterRasterizationPass::UpdateViews(const UpdateContext& context) {
             continue;
         }
 
-        if (!viewInfo.visibilityBuffer) continue;
+        if (!viewInfo.visibility) continue;
 
         if (m_outputKind == CLodRasterOutputKind::VisibilityBuffer) {
-            info.scissorMaxX = viewInfo.visibilityBuffer->GetWidth();
-            info.scissorMaxY = viewInfo.visibilityBuffer->GetHeight();
+            info.scissorMaxX = viewInfo.visibility->GetWidth();
+            info.scissorMaxY = viewInfo.visibility->GetHeight();
         }
         else if (m_outputKind == CLodRasterOutputKind::DeepVisibility) {
-            auto headPointers = viewInfo.deepVisibilityHeadPointers;
+            auto headPointers = viewInfo.deepVisibilityHeads;
             if (!headPointers) {
                 table[cameraIndex] = info;
                 continue;
@@ -333,12 +334,12 @@ bool ClusterRasterizationPass::UpdateViews(const UpdateContext& context) {
             info.scissorMaxY = headPointers->GetHeight();
         }
         else {
-            info.scissorMaxX = rasterDimension(viewInfo.visibilityBuffer->GetWidth());
-            info.scissorMaxY = rasterDimension(viewInfo.visibilityBuffer->GetHeight());
+            info.scissorMaxX = rasterDimension(viewInfo.visibility->GetWidth());
+            info.scissorMaxY = rasterDimension(viewInfo.visibility->GetHeight());
         }
 
-        viewInputs.push_back({cameraIndex, viewInfo.visibilityBuffer,
-            m_outputKind == CLodRasterOutputKind::DeepVisibility ? viewInfo.deepVisibilityHeadPointers : nullptr});
+        viewInputs.push_back({cameraIndex, viewInfo.visibility,
+            m_outputKind == CLodRasterOutputKind::DeepVisibility ? viewInfo.deepVisibilityHeads : nullptr});
         info.viewportScaleX = static_cast<float>(info.scissorMaxX) / static_cast<float>(maxViewWidth);
         info.viewportScaleY = static_cast<float>(info.scissorMaxY) / static_cast<float>(maxViewHeight);
         table[cameraIndex] = info;
@@ -402,7 +403,7 @@ void ClusterRasterizationPass::TakeFrameValues(const org::UpdateExecutionContext
     const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
     if (!context) return;
     m_taken.disabled = m_outputKind == CLodRasterOutputKind::VisibilityBuffer &&
-        SettingsManager::GetInstance().getSettingGetter<bool>(CLodDisableNonVoxelVisibilitySettingName)();
+        br::render::CLodTryGetBoolSetting(CLodDisableNonVoxelVisibilitySettingName).value();
     if (m_taken.disabled) return;
     m_taken.telemetryEnabled = IsCLodWorkGraphTelemetryEnabled();
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
@@ -474,9 +475,9 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
     BT_PLOT("CLod.RasterArgs.ConsumerResourceIndex", static_cast<int64_t>(argumentHandle.index));
     BT_PLOT("CLod.RasterArgs.ConsumerResourceGeneration", static_cast<int64_t>(argumentHandle.generation));
     if (phase1) {
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.ConsumerResourceIndex",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.ConsumerResourceIndex",
             static_cast<int64_t>(argumentHandle.index));
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.ConsumerResourceGeneration",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.ConsumerResourceGeneration",
             static_cast<int64_t>(argumentHandle.generation));
         BT_PLOT("CLod.RasterArgs.PrimaryConsumerResourceIndex", static_cast<int64_t>(argumentHandle.index));
         BT_PLOT("CLod.RasterArgs.PrimaryConsumerResourceGeneration", static_cast<int64_t>(argumentHandle.generation));
@@ -502,22 +503,22 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
             [](const CLodViewRasterInfo& info) { return info.scissorMaxX != 0u; });
         if (validView != m_viewRasterInfos.end()) {
             if (!bindings.visibilityBuffers.empty())
-                basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.PrimaryVisibilityDescriptorIndex",
+                br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.PrimaryVisibilityDescriptorIndex",
                     static_cast<int64_t>(preparation.Resolve(bindings.visibilityBuffers.front()).index));
-            basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.PrimaryVisibilityWidth",
+            br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.PrimaryVisibilityWidth",
                 static_cast<int64_t>(validView->scissorMaxX));
-            basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.PrimaryVisibilityHeight",
+            br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.PrimaryVisibilityHeight",
                 static_cast<int64_t>(validView->scissorMaxY));
         }
         if (bindings.visibilityBuffers.size() == 1u) {
             const auto frozenVisibility = bindings.singleViewVisibility
                 ? preparation.Resolve(bindings.visibilityBuffers.front()).index : 0xFFFFFFFFu;
             const auto resourceHeap = context->textureDescriptorHeap.GetHandle();
-            basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.View.Visibility.Frozen",
+            br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.View.Visibility.Frozen",
                 static_cast<int64_t>(frozenVisibility));
-            basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.PreparedResourceHeapIndex",
+            br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.PreparedResourceHeapIndex",
                 static_cast<int64_t>(resourceHeap.index));
-            basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.PreparedResourceHeapGeneration",
+            br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.PreparedResourceHeapGeneration",
                 static_cast<int64_t>(resourceHeap.generation));
         }
     }
@@ -542,13 +543,13 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
                 ++commandLayoutMismatches;
             }
             if (phase1) {
-                basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.CommandLayoutIndex",
+                br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.CommandLayoutIndex",
                     static_cast<int64_t>(commandLayout.index));
-                basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.CommandLayoutGeneration",
+                br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.CommandLayoutGeneration",
                     static_cast<int64_t>(commandLayout.generation));
-                basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.PipelineLayoutIndex",
+                br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.PipelineLayoutIndex",
                     static_cast<int64_t>(payload->layout.index));
-                basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.PipelineLayoutGeneration",
+                br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.PipelineLayoutGeneration",
                     static_cast<int64_t>(payload->layout.generation));
             }
         }
@@ -558,7 +559,7 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
     BT_PLOT("CLod.RasterArgs.MissingHardwarePrograms",
         static_cast<int64_t>(missingPrograms));
     if (phase1) {
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.CommandLayoutMismatches",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.CommandLayoutMismatches",
             static_cast<int64_t>(commandLayoutMismatches));
     }
     return frame;
@@ -572,17 +573,17 @@ void ClusterRasterizationPass::Record(const ClusterRasterBindings& bindings, con
     if (frame.steps.empty()) return;
     if (frame.phase1VisibilityDiagnostics) {
         const auto arguments = context.Resolve(bindings.indirectArgs).GetHandle();
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.RecordedSteps",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.RecordedSteps",
             static_cast<int64_t>(frame.steps.size()));
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.RecordedArgumentResourceIndex",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.RecordedArgumentResourceIndex",
             static_cast<int64_t>(arguments.index));
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.RecordedArgumentResourceGeneration",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.RecordedArgumentResourceGeneration",
             static_cast<int64_t>(arguments.generation));
         if (const auto* payload = frame.steps.front().pipeline.PeekPayload()) {
             const auto firstPipeline = payload->pso->GetHandle();
-            basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.RecordedFirstPipelineIndex",
+            br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.RecordedFirstPipelineIndex",
                 static_cast<int64_t>(firstPipeline.index));
-            basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1.RecordedFirstPipelineGeneration",
+            br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.RecordedFirstPipelineGeneration",
                 static_cast<int64_t>(firstPipeline.generation));
         }
     }

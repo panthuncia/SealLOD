@@ -1,10 +1,12 @@
 #ifndef CLOD_RESOLVE_TERRAIN_DERIVATIVES_HLSLI
 #define CLOD_RESOLVE_TERRAIN_DERIVATIVES_HLSLI
 
+#include "host/clod_scene.hlsli"
+
 // World-space derivatives from the terrain tangent plane, which stay stable across CLod triangles.
 
 #if defined(PSO_TERRAIN)
-void CLodResolveCameraRayWS(Camera cam, float2 pixelCenter, float2 winSize, out float3 rayOriginWS, out float3 rayDirectionWS)
+void CLodResolveCameraRayWS(ClodCamera cam, float2 pixelCenter, float2 winSize, out float3 rayOriginWS, out float3 rayDirectionWS)
 {
     const float2 pixelUv = pixelCenter / winSize;
     const float2 ndc = float2(pixelUv.x * 2.0f - 1.0f, 1.0f - pixelUv.y * 2.0f);
@@ -45,7 +47,7 @@ bool CLodResolveIntersectRayWithPlane(
 }
 
 bool CLodResolveEstimateTerrainTangentPlaneDerivatives(
-    Camera cam,
+    ClodCamera cam,
     uint2 pixel,
     float2 winSize,
     float3 positionWS,

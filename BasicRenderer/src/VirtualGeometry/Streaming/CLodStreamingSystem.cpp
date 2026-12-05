@@ -22,7 +22,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Runtime/Device/DeviceManager.h"
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "Scene/Views/ViewManager.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingBeginFramePass.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.h"
@@ -45,6 +45,7 @@
 #include "Utilities/Utilities.h"
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
 #include <BasicTelemetry/Telemetry.h>
+#include <ORGModuleServices/Modules/FileReadService.h>
 #include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
 #include "BuiltinResources.h"
 
@@ -904,26 +905,23 @@ CLodStreamingSystem::CLodStreamingSystem() {
     MarkStreamingNonResidentBitsDirtyAll();
     MarkStreamingActiveGroupsBitsDirty();
 
-    try {
-        auto getFramesInFlight = SettingsManager::GetInstance().getSettingGetter<uint8_t>("numFramesInFlight");
-        // Shadow-page dependencies are transient: unlike load requests, a
-        // dropped frame may never be regenerated after its page becomes
-        // cache-valid. Three slots saturated during normal scene loading and
-        // caused permanently stale VSM pages, while eight kept every tested
-        // feedback frame lossless.
-        m_streamingReadbackRingSize = std::max<uint32_t>(getFramesInFlight(), 8u);
+    // Shadow-page dependencies are transient: unlike load requests, a
+    // dropped frame may never be regenerated after its page becomes
+    // cache-valid. Three slots saturated during normal scene loading and
+    // caused permanently stale VSM pages, while eight kept every tested
+    // feedback frame lossless. Without the setting, eight.
+    if (const auto framesInFlight = br::render::CLodTryGetIntSetting("numFramesInFlight")) {
+        m_streamingReadbackRingSize = std::max<uint32_t>(static_cast<uint8_t>(*framesInFlight), 8u);
     }
-    catch (...) {
+    else {
         m_streamingReadbackRingSize = 8u;
     }
 
-    try {
-        m_getStreamingCpuUploadBudgetRequests =
-            SettingsManager::GetInstance().getSettingGetter<uint32_t>(CLodStreamingCpuUploadBudgetSettingName);
-        m_streamingCpuUploadBudgetRequests = std::max(m_getStreamingCpuUploadBudgetRequests(), 1u);
+    m_getStreamingCpuUploadBudgetRequests = br::render::CLodIntSettingGetter(CLodStreamingCpuUploadBudgetSettingName);
+    if (m_getStreamingCpuUploadBudgetRequests) {
+        m_streamingCpuUploadBudgetRequests = std::max(static_cast<uint32_t>(m_getStreamingCpuUploadBudgetRequests()), 1u);
     }
-    catch (...) {
-        m_getStreamingCpuUploadBudgetRequests = {};
+    else {
         m_streamingCpuUploadBudgetRequests = 10000u;
     }
 
@@ -1041,7 +1039,7 @@ void CLodStreamingSystem::Shutdown() {
     const bool wasAlreadyQuitting = m_streamingServiceStop.load(std::memory_order_acquire);
     if (!wasAlreadyQuitting && m_geometryStorage) {
         if (ICLodGeometryStorage* meshManager = m_geometryStorage) {
-            const auto [pendingLaunches, pendingUploads] = meshManager->GetPendingCLodDirectStorageCounts();
+            const auto [pendingLaunches, pendingUploads] = meshManager->GetPendingCLodGpuReadCounts();
             if (pendingLaunches != 0u || pendingUploads != 0u) {
                 spdlog::warn(
                     "CLod streaming shutdown with pending DirectStorage work: launches={} uploads={}",
@@ -3271,7 +3269,7 @@ void CLodStreamingSystem::ProcessStreamingRequestsBudgeted() {
     {
         ZoneScopedN("CLodStreamingSystem::ProcessStreamingRequestsBudgeted::RefreshBudget");
         if (m_getStreamingCpuUploadBudgetRequests) {
-            m_streamingCpuUploadBudgetRequests = std::max(m_getStreamingCpuUploadBudgetRequests(), 1u);
+            m_streamingCpuUploadBudgetRequests = std::max(static_cast<uint32_t>(m_getStreamingCpuUploadBudgetRequests()), 1u);
         }
         m_streamingCpuUploadBudgetRequests = std::max(m_streamingCpuUploadBudgetRequests, 1u);
     }
@@ -3321,9 +3319,8 @@ void CLodStreamingSystem::ProcessStreamingRequestsBudgeted() {
         }
         else {
             ZoneScopedN("CLodStreamingSystem::ProcessStreamingRequestsBudgeted::LaunchArmedDirectStorageBatch");
-            meshManager->LaunchPendingCLodDirectStorageUploads(
-                m_directStorageLaunchFenceHandle,
-                armedFenceValue);
+            meshManager->LaunchPendingCLodGpuReads(
+                org::modules::FileReadFencePoint{ m_directStorageLaunchFenceHandle, armedFenceValue });
             m_directStorageArmedLaunchFenceValue.store(0u, std::memory_order_release);
         }
     }
@@ -3633,7 +3630,7 @@ void CLodStreamingSystem::ProcessStreamingRequestsBudgeted() {
                     candidate.request.prefetchedLayout = *prefetchedLayout;
                 }
                 if (!allocatePagesAfterCpuRead &&
-                    meshManager->IsCLodStreamingDirectStorageEnabled()) {
+                    meshManager->IsCLodGpuDirectReadEnabled()) {
                     meshManager->GetCLodChildGroups(groupIndex, candidate.request.childLayoutPrefetchGroups);
                 }
                 diskIoBatch.push_back(std::move(candidate));

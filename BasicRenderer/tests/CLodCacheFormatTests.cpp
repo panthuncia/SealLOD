@@ -18,6 +18,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -233,6 +234,7 @@ void TestPrioritizeEdgesRoundTrip(const fs::path& root, const SourceMesh& source
 		CHECK(CLodCache::GetPageKind(blob) == CLodCache::PageKind::Triangle);
 		CLodCache::TrianglePage page;
 		CHECK(CLodCache::TrianglePage::Parse(blob, page));
+		CHECK(page.HasHostWords()); // the default settings' hook gives every cluster a host word
 		uint64_t streamBytes = 0;
 		for (const CLodCache::PageStream& stream : page.Streams()) {
 			streamBytes += stream.sizeBytes;
@@ -572,7 +574,7 @@ std::vector<MeshUvSetData> SheetUvSet(const SourceMesh& mesh)
 	return { std::move(set) };
 }
 
-// The one metadata layout (schema 84) carries the appearance block counts for every mesh: zero for a mesh without blocks, the stored
+// The one metadata layout (schema 84 onward) carries the appearance block counts for every mesh: zero for a mesh without blocks, the stored
 // counts for a mesh with them, which match the blocks its pages hold. Both kinds of mesh read back under the same schema, through
 // the loader's TryLoad as well as by file, and a body whose counts disagree with themselves is corrupt.
 void TestAppearanceBlocksRoundTrip(const fs::path& root, const SourceMesh& source)
@@ -746,6 +748,188 @@ void TestDefaultsAndCacheKey()
 	CHECK(cap != exactMatch && cap != unset && ClusterLODMatchFacingGrid(capSettings) == 0u);
 	const auto [fitMask, fitMaskSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_UPDATE_FIT_SAMPLES", "17" } });
 	CHECK(fitMask != unset && fitMaskSettings.simplifyUpdateFitSamples == 17u);
+}
+
+// Descriptor word 15 before the host hook: the cluster's Skyrim XY radius, computed by the builder itself. Kept here
+// verbatim so the default hook is held to it.
+uint32_t ReferenceSkyrimXYRadiusWord(const DirectX::XMFLOAT3* positions, const uint32_t* indices, uint32_t count, float sphereRadius)
+{
+	float minTerrainX = (std::numeric_limits<float>::max)();
+	float minTerrainY = (std::numeric_limits<float>::max)();
+	float maxTerrainX = -(std::numeric_limits<float>::max)();
+	float maxTerrainY = -(std::numeric_limits<float>::max)();
+	for (uint32_t vi = 0; vi < count; ++vi) {
+		const DirectX::XMFLOAT3& position = positions[indices[vi]];
+		minTerrainX = (std::min)(minTerrainX, position.x);
+		minTerrainY = (std::min)(minTerrainY, -position.z);
+		maxTerrainX = (std::max)(maxTerrainX, position.x);
+		maxTerrainY = (std::max)(maxTerrainY, -position.z);
+	}
+	return std::bit_cast<uint32_t>(count > 0u ? 0.5f * (std::max)(maxTerrainX - minTerrainX, maxTerrainY - minTerrainY) : sphereRadius);
+}
+
+// A host-word page with the array taken out and every later offset moved back: the page the same clusters make without a hook.
+// Only for pages without UV sets (whose directory and appearance blocks hold page offsets too).
+std::vector<std::byte> StripHostWords(const std::vector<std::byte>& page)
+{
+	CLodPageHeader header{};
+	std::memcpy(&header, page.data(), sizeof(header));
+	if ((header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u) return page;
+	CHECK(header.uvSetCount == 0u);
+	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(CLodMeshletDescriptor));
+	const uint32_t shift = (header.meshletCount * 4u + 3u) & ~3u;
+	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionBitstreamOffset, &header.normalArrayOffset, &header.colorArrayOffset,
+			 &header.jointArrayOffset, &header.weightArrayOffset, &header.uvBitstreamDirectoryOffset, &header.triangleStreamOffset,
+			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
+		if (*offset != 0u) *offset -= shift;
+	}
+	header.attributeMask &= ~CLOD_PAGE_ATTRIBUTE_HOST_WORDS;
+	std::vector<std::byte> stripped = page;
+	stripped.erase(stripped.begin() + static_cast<std::ptrdiff_t>(at), stripped.begin() + static_cast<std::ptrdiff_t>(at + shift));
+	std::memcpy(stripped.data(), &header, sizeof(header));
+	return stripped;
+}
+
+// The default settings' cluster host word is the old in-builder radius, bit for bit. A build stores it in each page's host-word
+// array (word 15 stays the material slot, 0 here), and a build without a hook, or with one that returns nothing, has no array
+// and is otherwise the same pages. Both round-trip through the cache, and their streams account for every byte.
+void TestClusterHostWord(const fs::path& root)
+{
+	const ClusterLODBuilderSettings defaults = GetDefaultBuilderSettings();
+	CHECK(static_cast<bool>(defaults.clusterHostWord));
+	CHECK(!ClusterLODBuilderSettings{}.clusterHostWord);
+	if (!defaults.clusterHostWord) return;
+
+	const std::vector<DirectX::XMFLOAT3> positions = {
+		{ 0.0f, 5.0f, 0.0f }, { 4.0f, 0.0f, -1.0f }, { -3.25f, 1.0f, 7.5f }, { 1.0e4f, -2.0f, -1.0e4f }, { 0.1f, 0.2f, 0.3f },
+	};
+	struct Case {
+		std::vector<uint32_t> indices;
+		float sphereRadius;
+	};
+	const Case cases[] = {
+		{ {}, 2.5f },             // no vertices: the sphere's radius
+		{ { 4u }, 9.0f },         // one vertex: 0
+		{ { 0u, 1u }, 1.0f },     // x spans 4, -z spans 1: 2
+		{ { 1u, 2u, 4u }, 1.0f }, // -z spans more than x
+		{ { 4u, 3u, 0u, 2u, 1u }, 1.0f },
+	};
+	for (const Case& test : cases) {
+		ClusterLODClusterHostWordInput input{};
+		input.positions = positions.data();
+		input.vertexIndices = test.indices.data();
+		input.vertexCount = static_cast<uint32_t>(test.indices.size());
+		input.boundingSphere = { 0.0f, 0.0f, 0.0f, test.sphereRadius };
+		const std::optional<uint32_t> word = defaults.clusterHostWord(input);
+		CHECK(word.has_value() &&
+			*word == ReferenceSkyrimXYRadiusWord(positions.data(), test.indices.data(), input.vertexCount, test.sphereRadius));
+	}
+	{
+		const uint32_t indices[] = { 0u, 1u };
+		ClusterLODClusterHostWordInput input{ positions.data(), indices, 2u, { 0.0f, 0.0f, 0.0f, 1.0f } };
+		CHECK(std::bit_cast<float>(defaults.clusterHostWord(input).value_or(0u)) == 2.0f);
+	}
+
+	// Built pages: every triangle cluster's host word is the reference over the positions the page stores (the build's own,
+	// unquantized, in cluster order).
+	const SourceMesh source = MakeBumpySheet(48u);
+	const auto build = [&](const ClusterLODBuilderSettings& settings) {
+		return BuildClusterLODArtifactsFromGeometry(
+			source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, {}, VertexFlags::VERTEX_NORMALS, settings);
+	};
+	const ClusterLODPrebuildArtifacts withHook = build(defaults);
+	ClusterLODBuilderSettings noHookSettings = defaults;
+	noHookSettings.clusterHostWord = nullptr;
+	const ClusterLODPrebuildArtifacts withoutHook = build(noHookSettings);
+	ClusterLODBuilderSettings nothingSettings = defaults;
+	nothingSettings.clusterHostWord = [](const ClusterLODClusterHostWordInput&) -> std::optional<uint32_t> { return std::nullopt; };
+	const ClusterLODPrebuildArtifacts returnsNothing = build(nothingSettings);
+	const auto& hookPages = withHook.cacheBuildData.meshPageBlobs;
+	const auto& plainPages = withoutHook.cacheBuildData.meshPageBlobs;
+	CHECK(!hookPages.empty() && hookPages.size() == plainPages.size());
+	CHECK(returnsNothing.cacheBuildData.meshPageBlobs == plainPages);
+	uint32_t clustersChecked = 0;
+	for (size_t pageIndex = 0; pageIndex < hookPages.size() && pageIndex < plainPages.size(); ++pageIndex) {
+		if (CLodCache::GetPageKind(hookPages[pageIndex]) != CLodCache::PageKind::Triangle) continue;
+		CLodCache::TrianglePage page;
+		CLodCache::TrianglePage plainPage;
+		if (!CLodCache::TrianglePage::Parse(hookPages[pageIndex], page) || !CLodCache::TrianglePage::Parse(plainPages[pageIndex], plainPage)) {
+			CHECK(false);
+			continue;
+		}
+		CHECK(page.HasHostWords() && !plainPage.HasHostWords());
+		CHECK(page.Header().uvDescriptorOffset == 0u &&
+			page.Header().positionBitstreamOffset == plainPage.Header().positionBitstreamOffset + ((page.MeshletCount() * 4u + 3u) & ~3u));
+		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
+			const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+			std::vector<DirectX::XMFLOAT3> clusterPositions(meshlet.vertexCount);
+			std::vector<uint32_t> order(meshlet.vertexCount);
+			for (uint32_t v = 0; v < meshlet.vertexCount; ++v) {
+				clusterPositions[v] = page.Position(meshlet, v);
+				order[v] = v;
+			}
+			const uint32_t expected =
+				ReferenceSkyrimXYRadiusWord(clusterPositions.data(), order.data(), meshlet.vertexCount, meshlet.descriptor.bounds.w);
+			CHECK(page.HostWord(meshletIndex) == expected);
+			uint32_t stored = 0u;
+			std::memcpy(&stored, hookPages[pageIndex].data() + CLodPageHostWordOffset(page.Header().descriptorOffset, page.MeshletCount(), meshletIndex),
+				sizeof(stored));
+			CHECK(stored == expected);
+			CHECK(CLodDescriptorMaterialSlot(meshlet.descriptor) == 0u);
+			CHECK(CLodDescriptorMaterialSlot(plainPage.Meshlet(meshletIndex).descriptor) == 0u);
+			CHECK(plainPage.HostWord(meshletIndex, 0xDEADBEEFu) == 0xDEADBEEFu); // no array: the fallback
+			++clustersChecked;
+		}
+		CHECK(page.HostWord(page.MeshletCount(), 7u) == 7u);
+		CHECK(StripHostWords(hookPages[pageIndex]) == plainPages[pageIndex]);
+	}
+	CHECK(clustersChecked > 0u);
+
+	// Both kinds of page round-trip, and their named streams cover them: the host words as their own stream.
+	struct Saved {
+		const char* primPath;
+		const ClusterLODPrebuildArtifacts* artifacts;
+		bool hostWords;
+	};
+	for (const Saved& saved : { Saved{ "/host-words", &withHook, true }, Saved{ "/no-host-words", &withoutHook, false } }) {
+		CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", saved.primPath, "", false };
+		CHECK(CLodCacheLoader::SavePrebuilt(identity, saved.artifacts->prebuiltData, saved.artifacts->cacheBuildData.AsPayload()));
+		const fs::path metadataPath = FindMetadataFile(root, saved.primPath);
+		CHECK(!metadataPath.empty());
+		if (metadataPath.empty()) continue;
+		const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(metadataPath);
+		CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok && opened.foundSchemaVersion == CLodCache::kSchemaVersion);
+		const auto pages = ReadAllPages(opened);
+		CHECK(pages == saved.artifacts->cacheBuildData.meshPageBlobs);
+		for (const auto& blob : pages) {
+			CLodCache::TrianglePage page;
+			if (!CLodCache::TrianglePage::Parse(blob, page)) {
+				CHECK(false);
+				continue;
+			}
+			CHECK(page.HasHostWords() == saved.hostWords);
+			uint64_t streamBytes = 0;
+			uint64_t hostWordBytes = 0;
+			for (const CLodCache::PageStream& stream : page.Streams()) {
+				streamBytes += stream.sizeBytes;
+				if (std::strcmp(stream.name, "host_words") == 0) hostWordBytes += stream.sizeBytes;
+			}
+			CHECK(streamBytes == blob.size());
+			CHECK(hostWordBytes == (saved.hostWords ? static_cast<uint64_t>(page.MeshletCount()) * 4u : 0u));
+		}
+		CheckTerminalGeometryMatchesSource(opened.data.prebuiltData, pages, source);
+	}
+
+	// A page claiming host words it has no room for is refused.
+	if (!hookPages.empty() && CLodCache::GetPageKind(hookPages.front()) == CLodCache::PageKind::Triangle) {
+		CLodPageHeader header{};
+		std::memcpy(&header, hookPages.front().data(), sizeof(header));
+		const size_t descriptorEnd = static_cast<size_t>(header.descriptorOffset) + static_cast<size_t>(header.meshletCount) * sizeof(CLodMeshletDescriptor);
+		CHECK(descriptorEnd < hookPages.front().size());
+		const std::vector<std::byte> truncated(hookPages.front().begin(), hookPages.front().begin() + static_cast<std::ptrdiff_t>(descriptorEnd));
+		CLodCache::TrianglePage page;
+		CHECK(!CLodCache::TrianglePage::Parse(truncated, page));
+	}
 }
 
 // Opacity micromap sidecars: what's written reads back, and a file for another material, another container, or with an
@@ -1019,6 +1203,7 @@ int main()
 		TestOpenFailures(root);
 		TestAppearanceBlocksRoundTrip(root, source);
 		TestDefaultsAndCacheKey();
+		TestClusterHostWord(root);
 		TestOpacityMicromapRoundTrip(root);
 		TestCacheOnlyMode(source);
 		TestProcessedTextureLayoutMatchesDevice();

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
-#include <BasicRenderer/Assets/Import/VoxelGroupBuilder.h>
+#include <CLod/ClusterLODUtilities.h>
+#include <CLod/VoxelGroupBuilder.h>
 #include <algorithm>
 #include <bit>
 #include <cstdint>

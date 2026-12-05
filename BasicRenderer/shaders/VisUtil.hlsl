@@ -7,10 +7,13 @@
 #include "include/visibilityPacking.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/materialFlags.hlsli"
+#include "host/clod_material.hlsli"
 
 static const uint TERRAIN_REGION_BIN_COUNT = 65536u;
 static const uint TERRAIN_INVALID_REGION_BIN = 0xffffffffu;
 
+// The material evaluation bin of a visibility pixel's cluster. CLod resolves the cluster's material slot and geometry
+// features (Reyes patch, voxel); the host's ClodHostMaterialBin (host/clod_material.hlsli) turns them into a bin.
 uint GetMaterialIdFromCluster(uint clusterIndex,
                               ByteAddressBuffer visibleClusterBuffer,
                               StructuredBuffer<CLodReyesDiceQueueEntry> diceQueue,
@@ -27,26 +30,24 @@ uint GetMaterialIdFromCluster(uint clusterIndex,
     const uint4 packedCluster = CLodLoadVisibleClusterPacked(visibleClusterBuffer, clusterIndex);
     if (CLodVisibleClusterIsVoxel(packedCluster))
     {
-        return VISBUF_VOXEL_MATERIAL_BIN_INDEX;
+        return ClodHostMaterialBin(CLOD_MATERIAL_SLOT_INVALID, CLOD_GEOMETRY_FEATURE_VOXEL);
     }
 
     uint drawRecordIndex = CLodVisibleClusterInstanceID(packedCluster);
     PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDraw(drawRecordIndex);
-    PerMeshBuffer meshBuffer = perMeshBuffer[instanceData.perMeshBufferIndex];
     uint paletteIndex = 0u;
     if (CLodTemplateHasPalette(instanceData) && VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX != 0xFFFFFFFFu)
     {
         StructuredBuffer<uint2> sideBand = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX];
         paletteIndex = sideBand[clusterIndex].y;
     }
-    const CLodMaterialPaletteEntry material = CLodResolveMaterial(instanceData, meshBuffer, paletteIndex);
-
-    return isReyesPatch ? material.materialReyesEvalCompileFlagsID : material.materialEvalCompileFlagsID;
+    const uint materialSlot = CLodResolveMaterialSlot(instanceData, paletteIndex);
+    return ClodHostMaterialBin(materialSlot, isReyesPatch ? CLOD_GEOMETRY_FEATURE_REYES_PATCH : 0u);
 }
 
 bool IsSARPGrassVisibilityCluster(uint clusterIndex)
 {
-    return clusterIndex >= VISBUF_SARP_GRASS_INDEX_BASE;
+    return ClodVisKeyIsExternal(clusterIndex);
 }
 
 bool TryGetMaterialEvalDataIndexFromCluster(

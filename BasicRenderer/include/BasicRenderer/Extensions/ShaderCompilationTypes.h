@@ -2,9 +2,11 @@
 
 #include <directx/d3d12.h>
 #include <wrl.h>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 
@@ -66,3 +68,14 @@ struct ShaderLibraryBundle {
     uint64_t storeKeyLow = 0;
 };
 
+namespace br {
+
+// Virtual shader include prefixes, for plugins and modules that ship their own shaders and for HLSL a host supplies to a
+// module. A shader a pipeline names, or an #include below the renderer's shader folders, whose path starts with prefix
+// ("Hair/", "host/") is read from directory instead. Process-wide, and shared with ORGModuleServices programs
+// (org::services::RegisterShaderIncludePrefix). Register before the pipelines that use it are requested. The shader store
+// records the files actually read, so an edit under directory rebuilds what used it.
+void RegisterShaderIncludePrefix(std::string_view prefix, const std::filesystem::path& directory);
+void UnregisterShaderIncludePrefix(std::string_view prefix);
+
+} // namespace br

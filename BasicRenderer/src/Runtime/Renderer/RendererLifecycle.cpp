@@ -5,6 +5,7 @@
 #include "Assets/Textures/Pipeline/TexturePipelineArtifacts.h"
 #include "Runtime/GraphIntegration/TextureJobGraph.h"
 #include "OpenRenderGraph/GraphHost.h"
+#include "Render/FeatureDomainRegistry.h"
 #include "Runtime/Renderer/FrameBuildWorker.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "Runtime/GraphIntegration/EnvironmentJobGraph.h"
@@ -408,6 +409,12 @@ void Renderer::Initialize(
         m_orgRuntime = org::Runtime::Create({.device = DeviceManager::GetInstance().GetDevice(),
             .backend = DeviceManager::GetInstance().GetBackend(), .slots = m_numFramesInFlight,
             .tasks = tasks});
+        // BasicRenderer's optional-resource domains: a pipeline's optional slots under these prefixes bind as absent while the
+        // domain's feature is inactive. ORG no longer knows BasicRenderer's names, so the host registers them.
+        org::FeatureDomainRegistry::Get().RegisterResourceDomain(org::ResourceIdentifier{ "Builtin::Shadows" },
+            org::FeatureDomainIdentifier{ "Builtin::FeatureDomains::Shadows" });
+        org::FeatureDomainRegistry::Get().RegisterResourceDomain(org::ResourceIdentifier{ "Builtin::GTAO" },
+            org::FeatureDomainIdentifier{ "Builtin::FeatureDomains::GTAO" });
         // ORG builds no pipelines: BasicRenderer's library builds the ones passes declare by description.
         auto pipelineLibrary = std::make_shared<br::PipelineLibrary>(tasks, CreateOrgPipelineCompiler());
         pipelineLibrary->RegisterDevice(org::DeviceInstanceId::Primary, DeviceManager::GetInstance().GetBackend(),

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "Runtime/Device/DeviceManager.h"
@@ -27,6 +28,7 @@
 #include "PostProcessing/ToneMapping/TonemapTypes.h"
 #include "Utilities/Utilities.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
+#include "VirtualGeometry/Integration/CLodSettings.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 #include "../shaders/PerPassRootConstants/materialTextureResolveConstants.h"
@@ -34,8 +36,6 @@
 #include <nlohmann/json.hpp>
 
 namespace {
-constexpr const char* CLodVisibilityTelemetryDebugSettingName = "clodVisibilityTelemetryDebug";
-constexpr const char* CLodVirtualShadowTelemetryDebugSettingName = "clodVirtualShadowTelemetryDebug";
 constexpr const char* ObjectReyesAtlasTelemetryDebugSettingName = "objectReyesAtlasTelemetryDebug";
 
 bool ReadTruthyEnvironmentFlag(const char* name)
@@ -334,7 +334,6 @@ void Renderer::SetSettings() {
 	settingsManager.registerSetting<float>(ProceduralWindSkeletonLodStaticCutoffSettingName, 0.0f);
 	settingsManager.registerSetting<float>(ProceduralWindInnerRadiusSettingName, 8000.0f);
 	settingsManager.registerSetting<float>(ProceduralWindOuterRadiusSettingName, 10000.0f);
-	settingsManager.registerSetting<int32_t>(CLodSkinnedShadowDynamicClipmapCountOverrideSettingName, -1);
 	settingsManager.registerSetting<float>(ProceduralWindSkeletonLodCapacityTargetSettingName, 0.95f);
 	settingsManager.registerSetting<float>(ProceduralWindSkeletonLodLateReserveSettingName, 0.10f);
 	settingsManager.registerSetting<float>(ProceduralWindSkeletonLodHysteresisSettingName, 0.15f);
@@ -484,63 +483,7 @@ void Renderer::SetSettings() {
 		settingsManager.registerSetting<float>(ao::CortaoFilterNormalSensitivitySettingName, ao::CortaoFilterNormalSensitivityDefault);
 	}
 	settingsManager.registerSetting<bool>("enableOcclusionCulling", m_occlusionCulling);
-    settingsManager.registerSetting<CLodCullingBackend>(CLodCullingBackendSettingName, CLodCullingBackend::PureCompute);
-    settingsManager.registerSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName, CLodSoftwareRasterMode::Compute);
-    settingsManager.registerSetting<CLodVSMRasterMode>(CLodVSMRasterModeSettingName, CLodVSMRasterMode::Standard);
-    settingsManager.registerSetting<CLodTransparencyMode>(CLodTransparencyModeSettingName, CLodTransparencyMode::Disabled);
-    settingsManager.registerSetting<CLodLodHeightMode>(CLodLodHeightModeSettingName, CLodLodHeightMode::RenderHeight);
-    settingsManager.registerSetting<bool>(
-        CLodDisableNonVoxelVisibilitySettingName,
-        ReadTruthyEnvironmentFlag("SARP_CLOD_DISABLE_NON_VOXEL_VISIBILITY"));
-    settingsManager.registerSetting<bool>(CLodReyesGeometricNormalSettingName, true);
-    settingsManager.registerSetting<float>(CLodReyesObjectNormalMapBlendSettingName, CLodReyesObjectNormalMapBlendDefault);
-    settingsManager.registerSetting<float>(CLodReyesTerrainNormalBlendSettingName, CLodReyesTerrainNormalBlendDefault);
-    settingsManager.registerSetting<uint32_t>(CLodReyesTerrainNormalMipBiasSettingName, CLodReyesTerrainNormalMipBiasDefault);
-    settingsManager.registerSetting<float>(CLodReyesDiceRatePixelsSettingName, CLodReyesDiceRatePixelsDefault);
-    settingsManager.registerSetting<bool>(CLodReyesUseAabbOcclusionSettingName, false);
-    settingsManager.registerSetting<bool>(CLodWorkGraphReyesVisibilitySettingName, false);
-    settingsManager.registerSetting<bool>(CLodWorkGraphRigidOnlySettingName, false);
-    settingsManager.registerSetting<uint32_t>(CLodSoftwareRasterDiameterThresholdSettingName, 16u);
-    settingsManager.registerSetting<uint32_t>(CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName, 32u);
-    settingsManager.registerSetting<uint32_t>(CLodForceTraversalDepthRootSettingName, CLodForceTraversalDepthRootDisabled);
-    settingsManager.registerSetting<uint32_t>(CLodVisibleClusterCapacitySettingName, CLodDefaultVisibleClusterCapacity);
-    settingsManager.registerSetting<bool>(CLodFrustumCullingSettingName, true);
-    settingsManager.registerSetting<float>(CLodLodErrorPixelsSettingName, 1.0f);
-    // Error-channel LOD selection (CLodCommon.h). SARP_CLOD_LOD_APPEARANCE_WEIGHT and SARP_CLOD_LOD_GEOMETRIC_CHANNEL
-    // (0 quadric, 1 measured, 2 max) set the starting values for headless runs.
-    settingsManager.registerSetting<float>(CLodLodAppearanceWeightSettingName, [] {
-        const char* value = std::getenv("SARP_CLOD_LOD_APPEARANCE_WEIGHT");
-        const float weight = value ? static_cast<float>(std::atof(value)) : 0.0f;
-        return std::isfinite(weight) && weight > 0.0f ? weight : 0.0f;
-    }());
-    settingsManager.registerSetting<uint32_t>(CLodLodGeometricChannelSettingName, [] {
-        const char* value = std::getenv("SARP_CLOD_LOD_GEOMETRIC_CHANNEL");
-        const int channel = value ? std::atoi(value) : 0;
-        return channel >= 0 && channel <= static_cast<int>(CLodLodGeometricChannelMax) ? static_cast<uint32_t>(channel) : 0u;
-    }());
-    settingsManager.registerSetting<float>(CLodNormalSpreadRoughnessScaleSettingName, [] {
-        const char* value = std::getenv("SARP_CLOD_NORMAL_SPREAD_ROUGHNESS");
-        const float scale = value ? static_cast<float>(std::atof(value)) : 1.0f;
-        return std::isfinite(scale) && scale > 0.0f ? scale : 0.0f;
-    }());
-    settingsManager.registerSetting<float>(CLodNormalSpreadRoughnessCapSettingName, [] {
-        const char* value = std::getenv("SARP_CLOD_NORMAL_SPREAD_ROUGHNESS_CAP");
-        const float cap = value ? static_cast<float>(std::atof(value)) : 1.0f;
-        return std::isfinite(cap) && cap > 0.0f ? cap : 0.0f;
-    }());
-    for (const auto& [name, variable] : { std::pair{ CLodDebugMaterialRoughnessSettingName, "SARP_CLOD_DEBUG_MATERIAL_ROUGHNESS" },
-             std::pair{ CLodDebugMaterialMetallicSettingName, "SARP_CLOD_DEBUG_MATERIAL_METALLIC" } }) {
-        const char* value = std::getenv(variable);
-        const float parsed = value ? static_cast<float>(std::atof(value)) : -1.0f;
-        settingsManager.registerSetting<float>(name, std::isfinite(parsed) && parsed >= 0.0f ? std::min(parsed, 1.0f) : -1.0f);
-    }
     settingsManager.registerSetting<uint32_t>(MaterialResolvedTextureCapacitySettingName, MATERIAL_RESOLVED_TEXTURE_MIN_CAPACITY);
-    settingsManager.registerSetting<uint32_t>(
-        CLodPureComputePhase2ExpansionFactorSettingName,
-        CLodPureComputePhase2ExpansionFactorDefault);
-    settingsManager.registerSetting<uint32_t>(
-        CLodPureComputeReplayExpansionFactorSettingName,
-        CLodPureComputeReplayExpansionFactorDefault);
     settingsManager.registerSetting<bool>("enableBloom", m_bloom);
     settingsManager.registerSetting<bool>("enableJitter", m_jitter);
     settingsManager.registerSetting<bool>("rayReconstructionGuidesAvailable", false);
@@ -711,68 +654,16 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<bool>("autoAliasEnableLogging", ReadTruthyEnvironmentFlag("BASICRENDERER_AUTO_ALIAS_LOG"));
 	settingsManager.registerSetting<uint32_t>("autoAliasPoolRetireIdleFrames", 120u);
 	settingsManager.registerSetting<float>("autoAliasPoolGrowthHeadroom", 1.5f);
-    settingsManager.registerSetting<bool>(CLodVisibilityTelemetryDebugSettingName, false);
-    settingsManager.registerSetting<bool>(CLodVirtualShadowTelemetryDebugSettingName, false);
     settingsManager.registerSetting<bool>(ObjectReyesAtlasTelemetryDebugSettingName, false);
-    settingsManager.registerSetting<uint32_t>(CLodStreamingCpuUploadBudgetSettingName, 500u);
-    settingsManager.registerSetting<bool>(CLodStreamingEnableDirectStorageSettingName, true);
-    settingsManager.registerSetting<bool>(
-        CLodDisableReyesRasterizationSettingName,
-        m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled);
-	settingsManager.registerSetting<bool>(CLodDisableVirtualShadowPageCachingSettingName, false);
-    settingsManager.registerSetting<uint32_t>(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName, CLodVirtualShadowDefaultBackingResolution);
-    settingsManager.registerSetting<uint32_t>(
-        CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName,
-        ReadUintEnvironmentValue(
-            "SARP_CLOD_VSM_MAX_PHYSICAL_PAGES",
-            4096u));
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowLodBiasSettingName, CLodVirtualShadowDefaultDirectionalLodBias);
-    settingsManager.registerSetting<bool>(
-        CLodDirectionalVirtualShadowAutoLodBiasSettingName,
-        !ReadTruthyEnvironmentFlag(
-            "SARP_CLOD_VSM_DISABLE_AUTO_LOD_BIAS"));
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName, 1.0f);
-    settingsManager.registerSetting<bool>(CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName, true);
-    settingsManager.registerSetting<uint32_t>(
-        CLodDirectionalVirtualShadowPageRenderBudgetSettingName,
-        ReadUintEnvironmentValue("SARP_CLOD_VSM_PAGE_BUDGET", 500u));
-    settingsManager.registerSetting<uint32_t>(
-        CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName,
-        ReadUintEnvironmentValue("SARP_CLOD_VSM_UPGRADE_PAGE_BUDGET", 500u));
-    settingsManager.registerSetting<uint32_t>(
-        CLodVirtualShadowUpgradeCooldownFramesSettingName,
-        ReadUintEnvironmentValue("SARP_CLOD_VSM_UPGRADE_COOLDOWN_FRAMES", 8u));
-    settingsManager.registerSetting<uint32_t>(
-        CLodVirtualShadowDebugLightSettingName, ReadUintEnvironmentValue("SARP_CLOD_VSM_DEBUG_LIGHT", 0xFFFFFFFFu));
-    settingsManager.registerSetting<std::vector<uint32_t>>(CLodVirtualShadowDebugLightIndicesSettingName, {});
-    settingsManager.registerSetting<std::vector<std::string>>(CLodVirtualShadowDebugLightLabelsSettingName, {});
-    settingsManager.registerSetting<uint32_t>(
-        CLodDirectionalVirtualShadowReceiverSubpageModeSettingName,
-        CLodVirtualShadowReceiverSubpageModeOff);
-    settingsManager.registerSetting<bool>(CLodDynamicWindBoundsCacheEnabledSettingName, false);
-    settingsManager.registerSetting<uint32_t>(CLodDynamicWindBoundsCacheMiBSettingName, 16u);
-    settingsManager.registerSetting<bool>(CLodDynamicWindVertexCacheEnabledSettingName, false);
-    settingsManager.registerSetting<uint32_t>(CLodDynamicWindVertexCacheMiBSettingName, 64u);
-    settingsManager.registerSetting<bool>(
-        CLodDirectionalVirtualShadowDynamicContentFilterSettingName,
-        false);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowSourceAngleDegreesSettingName, CLodVirtualShadowDefaultDirectionalSourceAngleDegrees);
-    settingsManager.registerSetting<uint32_t>(CLodLocalVirtualShadowMaxFacesSettingName, CLodVirtualShadowDefaultLocalMaxFaces);
-    settingsManager.registerSetting<float>(CLodLocalVirtualShadowLodBiasSettingName, CLodVirtualShadowDefaultLocalLodBias);
-    settingsManager.registerSetting<float>(CLodLocalVirtualShadowMovingLodBiasSettingName, CLodVirtualShadowDefaultLocalMovingLodBias);
-    settingsManager.registerSetting<bool>(CLodLocalVirtualShadowForceInvalidateSettingName, false);
-    settingsManager.registerSetting<uint32_t>(CLodDirectionalVirtualShadowSmrtRayCountDirectionalSettingName, CLodVirtualShadowDefaultSmrtRayCountDirectional);
-    settingsManager.registerSetting<uint32_t>(CLodDirectionalVirtualShadowSmrtSamplesPerRayDirectionalSettingName, CLodVirtualShadowDefaultSmrtSamplesPerRayDirectional);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegreesSettingName, CLodVirtualShadowDefaultSmrtMaxRayAngleFromLightDegrees);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowSmrtRayLengthScaleDirectionalSettingName, CLodVirtualShadowDefaultSmrtRayLengthScaleDirectional);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorldSettingName, CLodVirtualShadowDefaultSmrtMaxTraceDistanceWorld);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowSmrtMaxLateralTexelsSettingName, CLodVirtualShadowDefaultSmrtMaxLateralTexels);
-    settingsManager.registerSetting<bool>(CLodDirectionalVirtualShadowReceiverTraceEnabledSettingName, CLodVirtualShadowDefaultReceiverTraceEnabled);
-    settingsManager.registerSetting<uint32_t>(CLodDirectionalVirtualShadowReceiverTraceSampleCountSettingName, CLodVirtualShadowDefaultReceiverTraceSampleCount);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorldSettingName, CLodVirtualShadowDefaultReceiverTraceMaxDistanceWorld);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowReceiverTraceUncertaintyScaleSettingName, CLodVirtualShadowDefaultReceiverTraceUncertaintyScale);
-    settingsManager.registerSetting<float>(CLodDirectionalVirtualShadowReceiverTraceDepthSafetyScaleSettingName, CLodVirtualShadowDefaultReceiverTraceDepthSafetyScale);
-	settingsManager.registerSetting<uint32_t>(CLodReyesResourceBudgetBytesSettingName, 512u*1024u*1024u*1u); // 1GB for reyes
+    // CLod's settings, as CLod declares them (CLodSettings.h). Here, after path tracing may have replaced the recipe, whose
+    // Reyes mode is clodDisableReyesRasterization's default; nothing above reads a CLod setting.
+    br::render::CLodSettingHostDefaults clodHostDefaults;
+    clodHostDefaults.reyesRasterizationDisabled =
+        m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled;
+    br::render::ForEachCLodSettingDefault(br::render::MakeCLodSettingDeclarations(clodHostDefaults),
+        [&settingsManager](const std::string& name, const auto& value) {
+            settingsManager.registerSetting<std::decay_t<decltype(value)>>(name, value);
+        });
     getShadowResolution = settingsManager.getSettingGetter<uint16_t>("shadowResolution");
     setCameraSpeed = settingsManager.getSettingSetter<float>("cameraSpeed");
 	getCameraSpeed = settingsManager.getSettingGetter<float>("cameraSpeed");

@@ -9,6 +9,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
+#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 
 ClearDeepVisibilityPass::ClearDeepVisibilityPass(
     std::shared_ptr<org::Buffer> deepVisibilityCounterBuffer,
@@ -55,9 +56,9 @@ void ClearDeepVisibilityPass::Update(const org::UpdateExecutionContext& executio
     }
 
     std::vector<std::shared_ptr<org::PixelBuffer>> headPointerTextures;
-    for (const auto& view : context.Views())
-        if (view.visibilityBuffer && view.deepVisibilityHeadPointers)
-            headPointerTextures.push_back(view.deepVisibilityHeadPointers);
+    for (const auto& view : CLodViews(context))
+        if (view.visibility && view.deepVisibilityHeads)
+            headPointerTextures.push_back(view.deepVisibilityHeads);
 
     m_declaredResourcesChanged = m_headPointerTextures != headPointerTextures;
     m_headPointerTextures = std::move(headPointerTextures);

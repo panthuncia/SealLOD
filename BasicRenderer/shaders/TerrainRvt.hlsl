@@ -405,7 +405,7 @@ void TerrainRvtMarkVisibilityMaterialPagesCS(uint3 dtid : SV_DispatchThreadID)
     uint clusterIndex;
     uint primID;
     UnpackVisKey(vis, depth, clusterIndex, primID);
-    if (clusterIndex >= VISBUF_SARP_GRASS_INDEX_BASE)
+    if (ClodVisKeyIsExternal(clusterIndex))
     {
         return;
     }
@@ -498,7 +498,11 @@ void TerrainRvtMarkVisibleClusterPagesCS(uint3 dtid : SV_DispatchThreadID)
 
     const float3 clusterCenterWS = mul(float4(meshletDesc.bounds.xyz, 1.0f), objectData.model).xyz;
     const float2 clusterCenterXY = TerrainRvtSkyrimXYFromRendererPosition(clusterCenterWS);
-    const float clusterTerrainRadius = max(meshletDesc.terrainRvtLocalSkyrimXYRadius * scale, 1.0e-3f) + displacementMagnitude;
+    // BR's host word is the cluster's Skyrim XY radius (GetDefaultBuilderSettings); a page without host words falls back to the
+    // cluster's bounding radius.
+    const uint clusterRadiusWord = CLodLoadMeshletHostWord(pageSlabDescriptorIndex, pageSlabByteOffset, pageHeader.descriptorOffset,
+        pageHeader.meshletCount, pageHeader.attributeMask, localMeshletIndex, asuint(meshletDesc.bounds.w));
+    const float clusterTerrainRadius = max(asfloat(clusterRadiusWord) * scale, 1.0e-3f) + displacementMagnitude;
     const float2 rvtMinXY = clusterCenterXY - clusterTerrainRadius.xx;
     const float2 rvtMaxXY = clusterCenterXY + clusterTerrainRadius.xx;
 

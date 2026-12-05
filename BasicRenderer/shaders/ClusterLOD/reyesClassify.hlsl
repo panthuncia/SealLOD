@@ -1,12 +1,12 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/vertexFlags.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodReyesTransition.hlsli"
 #include "include/clodStructs.hlsli"
-#include "include/materialFlags.hlsli"
+#include "host/clod_material_raster.hlsli"
 #include "PerPassRootConstants/clodReyesRootConstants.h"
 
 static const uint REYES_CLASSIFY_GROUP_SIZE = 64u;
@@ -75,26 +75,18 @@ void ReyesClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     const uint instanceID = CLodVisibleClusterInstanceID(packedCluster);
 
-    StructuredBuffer<PerMeshBuffer> perMeshes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    StructuredBuffer<MaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+    StructuredBuffer<ClodMeshRecord> perMeshes = ClodHostMeshRecords();
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
 
-    const PerMeshInstanceBuffer meshInstance = LoadMeshTemplateForDraw(instanceID);
-    const PerMeshBuffer perMesh = perMeshes[meshInstance.perMeshBufferIndex];
+    const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplateForDraw(instanceID);
+    const ClodMeshRecord perMesh = perMeshes[meshInstance.perMeshBufferIndex];
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceID);
     const CLodMeshMetadata metadata = clodMeshMetadataBuffer[offsets.clodMeshMetadataIndex];
-    const uint materialIndex = perMesh.materialDataIndex;
-    const MaterialInfo materialInfo = materialDataBuffer[materialIndex];
-
-    const bool displacementEnabled =
-        materialInfo.geometricDisplacementEnabled != 0u &&
-        (((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u) ||
-         (((materialInfo.materialFlags & MATERIAL_GEOMETRIC_DISPLACEMENT) != 0u) &&
-          ((materialInfo.materialFlags & MATERIAL_HEIGHT_FROM_BASE_ALPHA) == 0u)));
-    const float displacementSpan = max(0.0f, materialInfo.geometricDisplacementMax - materialInfo.geometricDisplacementMin);
+    // The raster material travels with the patch (materialIndex in the Reyes queues) to split, dice and raster.
+    const uint materialIndex = ClodHostRasterMaterialFromMesh(perMesh);
     const bool skinned = (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
-    const bool hasMeaningfulDisplacement = displacementEnabled && displacementSpan > 1e-5f;
+    const bool hasMeaningfulDisplacement = ClodHostHasMeaningfulDisplacement(materialIndex);
     bool fullyBeyondReyesCutoff = false;
     if (hasMeaningfulDisplacement)
     {
@@ -113,12 +105,12 @@ void ReyesClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
             meshInstance.skinningInstanceSlot,
             metadata,
             CLOD_ASSEMBLY_TRANSFORM_SENTINEL);
-        const PerObjectBuffer objectData = LoadInstanceTransformForDraw(instanceID);
+        const ClodInstanceTransform objectData = ClodHostLoadInstanceTransformForDraw(instanceID);
         const float uniformScale = CLodMaxAxisScale_RowVector(objectData.model);
         const float3 centerWorld = mul(float4(meshletBounds.sphere.xyz, 1.0f), objectData.model).xyz;
         const float radiusWorld = meshletBounds.sphere.w * uniformScale;
-        StructuredBuffer<CullingCameraInfo> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
-        ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+        StructuredBuffer<ClodCullingCamera> cameras = ClodHostCullingCameras();
+        ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
         fullyBeyondReyesCutoff = CLodReyesSphereFullyBeyondCutoff(
             perFrame.heightFadeStartDistance,
             perFrame.heightFadeEndDistance,

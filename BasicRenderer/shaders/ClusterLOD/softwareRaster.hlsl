@@ -12,7 +12,7 @@
 #include "include/clodVirtualShadowClipmap.hlsli"
 #include "include/structs.hlsli"
 #include "include/clodVirtualShadowDepth.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/vertex.hlsli"
 #include "include/materialFlags.hlsli"
@@ -42,6 +42,7 @@
 #define CLOD_RASTER_CLUSTER_VIRTUAL_SHADOW CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
 #define CLOD_RASTER_CLUSTER_RIGID_ONLY CLOD_WG_RIGID_SW_RASTER
 #include "include/clodRasterCluster.hlsli"
+#include "host/clod_material_raster.hlsli"
 
 #if defined(PSO_ALPHA_TEST) || defined(CLOD_SW_RASTER_DYNAMIC_ALPHA_TEST)
 #define CLOD_SW_RASTER_MAY_ALPHA_TEST 1
@@ -154,8 +155,8 @@ void SWLoadClusterSetup(SWClusterWork work, uint slot)
     gs_clusterWork[slot] = work;
 
     SWClusterFlags flags;
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer =
+        ClodHostFrameConstants();
     flags.debugOutputType = perFrameBuffer.outputType;
 
     flags.groupFlags = 0u;
@@ -172,12 +173,10 @@ void SWLoadClusterSetup(SWClusterWork work, uint slot)
     }
 
 #if defined(CLOD_SW_RASTER_DYNAMIC_ALPHA_TEST)
-    // The work graph runs one pipeline for every material, so these come from the material.
-    StructuredBuffer<MaterialInfo> materialDataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const uint materialFlags = materialDataBuffer[cluster.materialDataIndex].materialFlags;
-    flags.alphaTestEnabled = (materialFlags & MATERIAL_ALPHA_TEST) != 0u ? 1u : 0u;
-    flags.doubleSided = (materialFlags & MATERIAL_DOUBLE_SIDED) != 0u ? 1u : 0u;
+    // The work graph runs one pipeline for every material, so these come from the host's raster flags.
+    const uint rasterFlags = ClodHostRasterFlags(cluster.rasterMaterial);
+    flags.alphaTestEnabled = (rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u ? 1u : 0u;
+    flags.doubleSided = (rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) != 0u ? 1u : 0u;
 #else
 #if defined(PSO_ALPHA_TEST)
     flags.alphaTestEnabled = 1u;
@@ -350,71 +349,6 @@ SWRasterDebug SWBuildRasterDebug(SWClusterWork work, SWClusterFlags flags)
     return debug;
 }
 
-#if CLOD_SW_RASTER_MAY_ALPHA_TEST
-// Loaded once per lane. A thread group is one cluster, so its material and therefore these
-// descriptor indices are uniform across the wave.
-struct SWAlphaMaterial
-{
-    uint materialFlags;
-    float baseAlpha;
-    float alphaCutoff;
-    uint baseColorTextureIndex;
-    uint baseColorSamplerIndex;
-    uint opacityTextureIndex;
-    uint opacitySamplerIndex;
-    float4 uvTransformLinearDelta; // The material's KHR_texture_transform (materialUvTransform.hlsli).
-    float2 uvTransformOffset;
-};
-
-SWAlphaMaterial SWLoadAlphaMaterial(uint materialDataIndex)
-{
-    StructuredBuffer<MaterialInfo> materialDataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const MaterialInfo materialInfo = materialDataBuffer[materialDataIndex];
-
-    SWAlphaMaterial material;
-    material.materialFlags = materialInfo.materialFlags;
-    material.baseAlpha = materialInfo.baseColorFactor.a;
-    material.alphaCutoff = materialInfo.alphaCutoff;
-    // The images the textures' streaming rows publish, as the hardware rasterizer's alpha test samples.
-    material.baseColorTextureIndex = ResolveMaterialTextureDescriptor(
-        materialInfo.baseColorTextureIndex, materialInfo.baseColorStreamingTextureID);
-    material.baseColorSamplerIndex = materialInfo.baseColorSamplerIndex;
-    material.opacityTextureIndex = ResolveMaterialTextureDescriptor(
-        materialInfo.opacityTextureIndex, materialInfo.opacityStreamingTextureID);
-    material.opacitySamplerIndex = materialInfo.opacitySamplerIndex;
-    material.uvTransformLinearDelta = materialInfo.uvTransformLinearDelta;
-    material.uvTransformOffset = materialInfo.uvTransformOffset;
-    return material;
-}
-
-// Sampled with the texel's UV gradients, as the hardware raster's alpha test samples with its
-// derivatives. Mip 0 cost a shadow texel covering many texture texels scattered, uncached samples.
-bool SWAlphaTestFailed(SWAlphaMaterial material, float2 texcoords, float2 texcoordsDx, float2 texcoordsDy)
-{
-    float alpha = material.baseAlpha;
-    texcoords = ApplyMaterialUvTransformToUv(material.uvTransformLinearDelta, material.uvTransformOffset, texcoords);
-    texcoordsDx = ApplyMaterialUvTransformToGradient(material.uvTransformLinearDelta, texcoordsDx);
-    texcoordsDy = ApplyMaterialUvTransformToGradient(material.uvTransformLinearDelta, texcoordsDy);
-
-    if ((material.materialFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u)
-    {
-        Texture2D<float4> baseColorTexture = ResourceDescriptorHeap[material.baseColorTextureIndex];
-        SamplerState baseColorSamplerState = SamplerDescriptorHeap[material.baseColorSamplerIndex];
-        alpha *= baseColorTexture.SampleGrad(baseColorSamplerState, texcoords, texcoordsDx, texcoordsDy).a;
-    }
-
-    if ((material.materialFlags & MATERIAL_OPACITY_TEXTURE) != 0u)
-    {
-        Texture2D<float4> opacityTexture = ResourceDescriptorHeap[material.opacityTextureIndex];
-        SamplerState opacitySamplerState = SamplerDescriptorHeap[material.opacitySamplerIndex];
-        alpha *= opacityTexture.SampleGrad(opacitySamplerState, texcoords, texcoordsDx, texcoordsDy).a;
-    }
-
-    return alpha < material.alphaCutoff;
-}
-#endif
-
 // Everything a covered pixel writes to, resolved once per lane.
 struct SWRasterOutput
 {
@@ -430,7 +364,7 @@ struct SWRasterOutput
     SWRasterDebug debug;
 #if CLOD_SW_RASTER_MAY_ALPHA_TEST
     bool alphaTestEnabled;
-    SWAlphaMaterial alphaMaterial;
+    ClodHostAlphaMaterial alphaMaterial; // Loaded once per cluster (host/clod_material_raster.hlsli).
     CLodUvStream uvStream;
 #endif
 };
@@ -495,7 +429,7 @@ void SWRasterPixel(
             uv0 * tri.barycentricsDx.x + uv1 * tri.barycentricsDx.y + uv2 * tri.barycentricsDx.z;
         const float2 texcoordDy =
             uv0 * tri.barycentricsDy.x + uv1 * tri.barycentricsDy.y + uv2 * tri.barycentricsDy.z;
-        if (SWAlphaTestFailed(output.alphaMaterial, texcoord, texcoordDx, texcoordDy))
+        if (ClodHostAlphaTestFailed(output.alphaMaterial, texcoord, texcoordDx, texcoordDy))
         {
             SWTelemetryAdd(SW_COUNTER_ALPHA_REJECTED_PIXELS, 1u);
             return;
@@ -565,11 +499,11 @@ void SWRasterTriangles(SWClusterWork work, CLodRasterCluster cluster, SWClusterF
     const bool drawBackFaces = output.debug.enabled || flags.doubleSided != 0u;
 #if CLOD_SW_RASTER_MAY_ALPHA_TEST
     output.alphaTestEnabled = flags.alphaTestEnabled != 0u;
-    output.alphaMaterial = (SWAlphaMaterial)0;
+    output.alphaMaterial = (ClodHostAlphaMaterial)0;
     output.uvStream = (CLodUvStream)0;
     if (output.alphaTestEnabled)
     {
-        output.alphaMaterial = SWLoadAlphaMaterial(cluster.materialDataIndex);
+        output.alphaMaterial = ClodHostLoadAlphaMaterial(cluster.rasterMaterial);
         output.uvStream = CLodRasterLoadUvStream(cluster, 0u);
     }
 #endif

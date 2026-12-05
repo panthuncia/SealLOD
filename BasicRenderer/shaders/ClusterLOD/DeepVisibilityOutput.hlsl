@@ -1,6 +1,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
+#include "host/clod_material_raster.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "include/visibilityPacking.hlsli"
 
@@ -45,7 +46,7 @@ void DeepVisibilityBufferPSMain(VisBufferPSInput input, bool isFrontFace : SV_Is
     }
 
 #if defined(PSO_ALPHA_TEST)
-    TestAlpha(input.texcoord, input.materialDataIndex);
+    ClodHostAlphaTest(input.rasterMaterial, input.texcoord);
 #endif
 
     uint64_t opaqueVisKey = opaqueVisibility[pixel];

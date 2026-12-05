@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <BasicTelemetry/Telemetry.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
@@ -569,7 +570,7 @@ void CLodStreamingSystem::ApplyDiskStreamingCompletions(ICLodGeometryStorage* me
                     "CLod.ApplyCompletions.StagePayloads",
                     stagePayloadsNs);
             }
-            basic_telemetry::AddCounter(
+            br::render::CLodAddCounter(
                 "CLod.ApplyCompletions.Processed",
                 completions.size());
         }

@@ -1,6 +1,6 @@
-#include <BasicRenderer/Assets/Import/CLodCache.h>
+#include <CLod/CLodCache.h>
 #include <BasicRenderer/Assets/CachePack.h>
-#include <BasicRenderer/Assets/DefaultCLodSettings.h>
+#include <CLod/DefaultCLodSettings.h>
 
 #include <algorithm>
 #include <array>
@@ -40,7 +40,7 @@
 
 #include <BasicRenderer/Assets/CachePaths.h>
 
-#include "../shaders/Common/defines.h"
+#include "../shaders/Include/clod/clodPageFormat.h"
 
 namespace CLodCache {
 

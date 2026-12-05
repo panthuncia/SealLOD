@@ -13,6 +13,7 @@
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include "Resources/Buffers/Buffer.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 inline constexpr const char* CLodStreamingCpuUploadBudgetSettingName = "clodStreamingCpuUploadBudgetRequests";
 inline constexpr const char* CLodStreamingEnableDirectStorageSettingName = "clodStreamingEnableDirectStorage";
@@ -82,16 +83,16 @@ inline constexpr float CLodReyesDiceRatePixelsMax = 8.0f;
 
 inline bool CLodReyesUseNormalMaps()
 {
-    return !br::extensions::MakeSettingGetter<bool>(CLodReyesGeometricNormalSettingName)();
+    return !br::render::CLodTryGetBoolSetting(CLodReyesGeometricNormalSettingName).value();
 }
 
 inline float CLodReyesObjectNormalMapBlend()
 {
-    if (!br::extensions::MakeSettingGetter<bool>(CLodReyesGeometricNormalSettingName)()) {
+    if (!br::render::CLodTryGetBoolSetting(CLodReyesGeometricNormalSettingName).value()) {
         return 1.0f;
     }
     return std::clamp(
-        br::extensions::MakeSettingGetter<float>(CLodReyesObjectNormalMapBlendSettingName)(),
+        static_cast<float>(br::render::CLodTryGetFloatSetting(CLodReyesObjectNormalMapBlendSettingName).value()),
         0.0f,
         1.0f);
 }
@@ -99,7 +100,7 @@ inline float CLodReyesObjectNormalMapBlend()
 inline float CLodReyesTerrainNormalBlend()
 {
     return std::clamp(
-        br::extensions::MakeSettingGetter<float>(CLodReyesTerrainNormalBlendSettingName)(),
+        static_cast<float>(br::render::CLodTryGetFloatSetting(CLodReyesTerrainNormalBlendSettingName).value()),
         0.0f,
         1.0f);
 }
@@ -107,14 +108,14 @@ inline float CLodReyesTerrainNormalBlend()
 inline uint32_t CLodReyesTerrainNormalMipBias()
 {
     return std::min(
-        br::extensions::MakeSettingGetter<uint32_t>(CLodReyesTerrainNormalMipBiasSettingName)(),
+        static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodReyesTerrainNormalMipBiasSettingName).value()),
         CLodReyesTerrainNormalMipBiasMax);
 }
 
 inline float CLodReyesDiceRatePixels()
 {
     return std::clamp(
-        br::extensions::MakeSettingGetter<float>(CLodReyesDiceRatePixelsSettingName)(),
+        static_cast<float>(br::render::CLodTryGetFloatSetting(CLodReyesDiceRatePixelsSettingName).value()),
         CLodReyesDiceRatePixelsMin,
         CLodReyesDiceRatePixelsMax);
 }
@@ -701,15 +702,15 @@ constexpr CLodVirtualShadowResolutionConfig CLodVirtualShadowBuildResolutionConf
 inline uint32_t CLodVirtualShadowGetConfiguredMaxBackingResolution()
 {
     return CLodVirtualShadowSanitizeBackingResolution(
-        br::extensions::MakeSettingGetter<uint32_t>(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName)());
+        static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName).value()));
 }
 
 inline uint32_t CLodVirtualShadowGetConfiguredMaxPhysicalPageCapacity()
 {
     const uint32_t configuredBackingResolution = CLodVirtualShadowSanitizeBackingResolution(
-        br::extensions::MakeSettingGetter<uint32_t>(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName)());
+        static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName).value()));
     const uint32_t configuredMaxPhysicalPages =
-        br::extensions::MakeSettingGetter<uint32_t>(CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName)();
+        static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName).value());
     return CLodVirtualShadowSanitizePhysicalPageCount(
         configuredMaxPhysicalPages,
         CLodVirtualShadowMaxPhysicalPageCountFromBackingResolution(configuredBackingResolution));
@@ -738,15 +739,15 @@ inline CLodVirtualShadowResolutionConfig CLodVirtualShadowBuildRuntimeResolution
 {
     const uint32_t configuredBackingResolution =
         CLodVirtualShadowSanitizeBackingResolution(
-            br::extensions::MakeSettingGetter<uint32_t>(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName)());
+            static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName).value()));
     const uint32_t configuredMaxPhysicalPages =
-        br::extensions::MakeSettingGetter<uint32_t>(CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName)();
+        static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName).value());
     const float manualDirectionalLodBias =
-        br::extensions::MakeSettingGetter<float>(CLodDirectionalVirtualShadowLodBiasSettingName)();
+        static_cast<float>(br::render::CLodTryGetFloatSetting(CLodDirectionalVirtualShadowLodBiasSettingName).value());
     const bool autoDirectionalLodBias =
-        br::extensions::MakeSettingGetter<bool>(CLodDirectionalVirtualShadowAutoLodBiasSettingName)();
+        br::render::CLodTryGetBoolSetting(CLodDirectionalVirtualShadowAutoLodBiasSettingName).value();
     const float autoDirectionalLodBiasScale =
-        br::extensions::MakeSettingGetter<float>(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName)();
+        static_cast<float>(br::render::CLodTryGetFloatSetting(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName).value());
 
     float effectiveDirectionalLodBias = manualDirectionalLodBias;
     if (autoDirectionalLodBias) {

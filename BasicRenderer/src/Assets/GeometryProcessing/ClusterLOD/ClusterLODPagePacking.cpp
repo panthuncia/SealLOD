@@ -1,4 +1,4 @@
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <CLod/ClusterLODUtilities.h>
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelPacking.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODPagePackingTelemetry.h"
 
@@ -33,14 +33,16 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
-#include <BasicRenderer/Streaming/TaskScheduler.h>
-#include "BasicRenderer/Assets/Geometry/VertexLayout.h"
-#include <BasicRenderer/Scene/VertexFlags.h>
+#include <CLod/CLodBuildHost.h>
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <CLod/CLodVertexFormat.h>
 #include <BasicRenderer/Assets/SGGX.h>
-#include "BasicRenderer/Assets/Import/VoxelGroupBuilder.h"
+#include <CLod/VoxelGroupBuilder.h>
 #include <meshoptimizer.h>
 
-#include "../shaders/Common/defines.h"
+#include "../shaders/Include/clod/clodPageFormat.h"
 
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
 #include <BasicRenderer/Assets/ClusterLODUvRemap.h>
@@ -209,6 +211,19 @@ namespace clod_detail
 			blob,
 			static_cast<size_t>(header.descriptorOffset) + static_cast<size_t>(meshletIndex) * sizeof(CLodMeshletDescriptor),
 			outDescriptor);
+	}
+
+	// A cluster's host word (CLOD_PAGE_ATTRIBUTE_HOST_WORDS); 0 when the page has no host-word array.
+	uint32_t ReadTriangleHostWord(
+		const std::vector<std::byte>& blob,
+		const CLodPageHeader& header,
+		uint32_t meshletIndex)
+	{
+		if ((header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u || meshletIndex >= header.meshletCount)
+		{
+			return 0u;
+		}
+		return ReadUint32At(blob, CLodPageHostWordOffset(header.descriptorOffset, header.meshletCount, meshletIndex));
 	}
 
 	bool ReadTriangleUvDescriptor(
@@ -397,16 +412,24 @@ namespace clod_detail
 		const bool pageHasJoints = (attributeMask & CLOD_PAGE_ATTRIBUTE_JOINTS) != 0u;
 		const bool pageHasWeights = (attributeMask & CLOD_PAGE_ATTRIBUTE_WEIGHTS) != 0u;
 		const bool pageHasUvSets = uvSetCount > 0u;
+		// Some source page had host words (the traits' mask is the union of the source pages'): the repacked page carries the
+		// array for all its clusters, 0 for those whose source page had none.
+		const bool pageHasHostWords = (attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) != 0u;
 
 		const uint32_t descriptorOffset = static_cast<uint32_t>(align4(CLOD_PAGE_HEADER_SIZE));
 		const size_t descriptorBytes = static_cast<size_t>(totals.meshletCount) * sizeof(CLodMeshletDescriptor);
+		const uint32_t hostWordOffset = static_cast<uint32_t>(align4(descriptorOffset + descriptorBytes));
+		const size_t hostWordBytes = pageHasHostWords ? static_cast<size_t>(totals.meshletCount) * sizeof(uint32_t) : 0u;
+		const size_t afterDescriptorBytes = pageHasHostWords
+			? align4(static_cast<size_t>(hostWordOffset) + hostWordBytes)
+			: static_cast<size_t>(descriptorOffset) + descriptorBytes;
 		const uint32_t uvDescriptorOffset = pageHasUvSets
-			? static_cast<uint32_t>(align4(descriptorOffset + descriptorBytes))
+			? static_cast<uint32_t>(align4(afterDescriptorBytes))
 			: 0u;
 		const size_t uvDescriptorBytes = pageHasUvSets
 			? static_cast<size_t>(totals.meshletCount) * static_cast<size_t>(uvSetCount) * sizeof(CLodMeshletUvDescriptor)
 			: 0u;
-		const uint32_t positionBitstreamOffset = static_cast<uint32_t>(align4(pageHasUvSets ? (uvDescriptorOffset + uvDescriptorBytes) : (descriptorOffset + descriptorBytes)));
+		const uint32_t positionBitstreamOffset = static_cast<uint32_t>(align4(pageHasUvSets ? (uvDescriptorOffset + uvDescriptorBytes) : afterDescriptorBytes));
 		const size_t positionBytes = static_cast<size_t>(totals.totalPositionBytes);
 		const uint32_t normalArrayOffset = pageHasNormals ? static_cast<uint32_t>(align4(positionBitstreamOffset + positionBytes)) : 0u;
 		const size_t normalBytes = pageHasNormals ? static_cast<size_t>(totals.totalNormalWords) * sizeof(uint32_t) : 0u;
@@ -478,6 +501,7 @@ namespace clod_detail
 
 		std::vector<std::byte> blob(totalBlobSize, std::byte{ 0 });
 		std::vector<CLodMeshletDescriptor> descriptors(totals.meshletCount);
+		std::vector<uint32_t> hostWords(pageHasHostWords ? totals.meshletCount : 0u, 0u);
 		std::vector<CLodMeshletUvDescriptor> uvDescriptors(static_cast<size_t>(totals.meshletCount) * static_cast<size_t>(uvSetCount));
 		std::vector<std::vector<uint32_t>> uvWordsPerSet(uvSetCount);
 		std::vector<uint64_t> uvBitCursors(uvSetCount, 0ull);
@@ -522,6 +546,10 @@ namespace clod_detail
 				destDesc.triangleByteOffset = triangleByteCursor;
 				destDesc.boneListOffset = boneIndexCursor;
 				destDesc.sourceGroupLocalIndex = segment.groupIndex;
+				if (pageHasHostWords)
+				{
+					hostWords[outputMeshletIndex] = ReadTriangleHostWord(sourceBlob, sourceHeader, sourceMeshletIndex);
+				}
 
 				auto copyBytes = [&](uint32_t destOffset, uint32_t sourceOffset, uint32_t byteCount)
 				{
@@ -649,6 +677,10 @@ namespace clod_detail
 		}
 
 		std::memcpy(blob.data() + descriptorOffset, descriptors.data(), descriptorBytes);
+		if (pageHasHostWords)
+		{
+			std::memcpy(blob.data() + hostWordOffset, hostWords.data(), hostWordBytes);
+		}
 		if (pageHasUvSets)
 		{
 			std::memcpy(blob.data() + uvDescriptorOffset, uvDescriptors.data(), uvDescriptorBytes);

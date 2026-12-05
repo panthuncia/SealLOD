@@ -3,6 +3,9 @@
 
 #include "structs.hlsli"
 
+// A shader that included ORGModuleServices' orgModuleAbi.hlsli first already has these declarations (the same ones).
+#if !defined(ORG_MODULE_ABI_ROOT_DECLARED)
+
 // point-clamp at s0
 SamplerState g_pointClamp : register(s0);
 
@@ -173,5 +176,7 @@ bool GetRootEnableRayTracedSunShadow() { return UintRootConstant28 != 0u; }
 bool GetRootEnableVirtualShadowReceiverTelemetry() { return UintRootConstant29 != 0u; }
 // Full frame number for the receiver history ping-pong (frameIndex wraps at 64).
 uint GetRootVirtualShadowReceiverTelemetryFrame() { return UintRootConstant30; }
+
+#endif // !ORG_MODULE_ABI_ROOT_DECLARED
 
 #endif // __CBUFFERS_HLSL__

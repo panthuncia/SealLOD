@@ -4,13 +4,14 @@
 #include <bit>
 
 #include "Pipeline/PipelineState/PSOManager.h"
-#include "Runtime/Settings/SettingsManager.h"
 #include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
+#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodDeepVisibilityResolveRootConstants.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 
@@ -36,10 +37,9 @@ DeepVisibilityResolvePass::DeepVisibilityResolvePass(
     , m_deepVisibilityStatsBuffer(std::move(deepVisibilityStatsBuffer))
     , m_patchVisibilityIndexBase(patchVisibilityIndexBase)
 {
-    auto& settingsManager = SettingsManager::GetInstance();
-    m_getPunctualLightingEnabled = settingsManager.getSettingGetter<bool>("enablePunctualLighting");
+    m_getPunctualLightingEnabled = br::render::CLodBoolSettingGetter("enablePunctualLighting");
     // Whether the virtual shadow map is built, not just shadows on: stochastic lighting replaces it (Renderer::VirtualShadowMapsActive).
-    m_getShadowsEnabled = settingsManager.getSettingGetter<bool>("virtualShadowMapsActive");
+    m_getShadowsEnabled = br::render::CLodBoolSettingGetter("virtualShadowMapsActive");
 }
 
 DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilder& declaration)
@@ -151,8 +151,8 @@ void DeepVisibilityResolvePass::Update(const org::UpdateExecutionContext& execut
     m_globalPsoFlags = context.globalPSOFlags;
 
     std::shared_ptr<org::PixelBuffer> primaryHeadPointers;
-    for (const auto& view : context.Views()) if (view.primary) {
-        primaryHeadPointers = view.deepVisibilityHeadPointers;
+    for (const auto& view : CLodViews(context)) if (view.IsPrimary()) {
+        primaryHeadPointers = view.deepVisibilityHeads;
         break;
     }
 

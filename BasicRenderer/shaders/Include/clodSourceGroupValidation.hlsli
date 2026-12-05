@@ -8,7 +8,7 @@
 
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 
 static const uint CLOD_SOURCE_GROUP_MISMATCH_DETAIL_CAPACITY = 1024u;
@@ -63,9 +63,9 @@ bool CLodValidateSourceGroup(
         pageSlabDescriptorIndex, pageSlabByteOffset, pageHeader.descriptorOffset, pageLocalMeshletIndex);
     const uint foundGroupLocalIndex = descriptor.sourceGroupLocalIndex;
 
-    const InstanceDrawRecordBuffer drawRecord = LoadInstanceDrawRecord(instanceId);
+    const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(instanceId);
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceId);
-    const PerMeshInstanceBuffer meshTemplate = LoadMeshTemplateForDrawRecord(drawRecord);
+    const ClodMeshTemplate meshTemplate = ClodHostLoadMeshTemplate(drawRecord);
     const uint expectedTemplateMeshMetadataIndex = meshTemplate.expectedClodMeshMetadataIndex;
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];

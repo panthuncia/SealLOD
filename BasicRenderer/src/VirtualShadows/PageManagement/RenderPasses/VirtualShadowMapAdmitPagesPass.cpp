@@ -3,7 +3,7 @@
 
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BuiltinResources.h"
@@ -63,10 +63,9 @@ VirtualShadowMapAdmitPagesFrame VirtualShadowMapAdmitPagesPass::Prepare(
     VirtualShadowMapAdmitPagesFrame frame{};
     const auto upgrades = m_upgradeQueue.Pending();
     frame.pageTableResolution = CLodVirtualShadowBuildRuntimeResolutionConfig().pageTableResolution;
-    auto& settings = SettingsManager::GetInstance();
-    frame.normalBudget = settings.getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowPageRenderBudgetSettingName)();
-    frame.upgradeBudget = settings.getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName)();
-    frame.upgradeCooldownFrames = settings.getSettingGetter<uint32_t>(CLodVirtualShadowUpgradeCooldownFramesSettingName)();
+    frame.normalBudget = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowPageRenderBudgetSettingName).value());
+    frame.upgradeBudget = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName).value());
+    frame.upgradeCooldownFrames = static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodVirtualShadowUpgradeCooldownFramesSettingName).value());
     frame.upgrades.reserve(upgrades.size());
     for (const auto& entry : upgrades) {
         const auto& work = entry->work;

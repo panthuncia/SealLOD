@@ -11,8 +11,8 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "Resources/Buffers/Buffer.h"
-#include "Runtime/Settings/SettingsManager.h"
 #include "Scene/Objects/IndirectStateArtifacts.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
 
 namespace br::render {
@@ -36,22 +36,30 @@ PublishedResourceQuery ActiveDrawListQuery(const CullingPassConfig& config)
 
 }
 
-CullingSettings ReadCullingSettings(const CullingPassConfig& config, bool hasReceiverSubpageMask)
+CullingSettingReaders::CullingSettingReaders(const CullingPassConfig& config)
+    : occlusion(CLodBoolSettingGetter("enableOcclusionCulling"))
+    , predictiveInvalidation(CLodBoolSettingGetter(CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName))
+    , frustumCulling(CLodBoolSettingGetter(CLodFrustumCullingSettingName))
+    , softwareRasterThreshold(CLodIntSettingGetter(config.UsesVirtualShadowOutput()
+        ? CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName
+        : CLodSoftwareRasterDiameterThresholdSettingName))
+    , forcedTraversalDepth(CLodIntSettingGetter(CLodForceTraversalDepthRootSettingName))
+    , receiverSubpageMode(CLodIntSettingGetter(CLodDirectionalVirtualShadowReceiverSubpageModeSettingName))
 {
-    auto& settings = SettingsManager::GetInstance();
+}
+
+CullingSettings ReadCullingSettings(const CullingSettingReaders& readers, bool hasReceiverSubpageMask)
+{
     CullingSettings result;
     result.telemetry = IsCLodWorkGraphTelemetryEnabled();
-    // Every culling pass reads these every frame: by the cached getters.
-    result.occlusion = settings.cachedSettingValue<bool>("enableOcclusionCulling");
-    result.predictiveInvalidation =
-        settings.cachedSettingValue<bool>(CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName);
-    result.frustumCulling = settings.cachedSettingValue<bool>(CLodFrustumCullingSettingName);
-    result.softwareRasterThreshold = std::min(settings.cachedSettingValue<uint32_t>(config.UsesVirtualShadowOutput()
-        ? CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName
-        : CLodSoftwareRasterDiameterThresholdSettingName), 0xFFFFu);
-    result.forcedTraversalDepth = settings.cachedSettingValue<uint32_t>(CLodForceTraversalDepthRootSettingName);
+    // Every culling pass reads these every frame: by getters made with the pass.
+    result.occlusion = readers.occlusion();
+    result.predictiveInvalidation = readers.predictiveInvalidation();
+    result.frustumCulling = readers.frustumCulling();
+    result.softwareRasterThreshold = std::min(static_cast<uint32_t>(readers.softwareRasterThreshold()), 0xFFFFu);
+    result.forcedTraversalDepth = static_cast<uint32_t>(readers.forcedTraversalDepth());
     result.receiverSubpageMode = hasReceiverSubpageMask
-        ? settings.cachedSettingValue<uint32_t>(CLodDirectionalVirtualShadowReceiverSubpageModeSettingName)
+        ? static_cast<uint32_t>(readers.receiverSubpageMode())
         : CLodVirtualShadowReceiverSubpageModeOff;
     return result;
 }

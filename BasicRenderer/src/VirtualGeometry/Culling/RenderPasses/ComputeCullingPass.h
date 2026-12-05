@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -56,6 +57,9 @@ private:
     CullingPassConfig m_config;
     CullingPassResources m_resources;
     br::render::CullingVoxelQueueTable m_voxelQueueTable;
+    br::render::CullingSettingReaders m_settingReaders;
+    // The phase 2 (first pass) or replay (second pass) expansion factor setting, read each frame.
+    std::function<int64_t()> m_getExpansionFactor;
     mutable std::atomic<const org::PipelineStatePayload*> m_validatedPrograms{nullptr};
     ComputeCullingFrontiers m_frontiers;
     ComputeCullingWindCache m_windCache;

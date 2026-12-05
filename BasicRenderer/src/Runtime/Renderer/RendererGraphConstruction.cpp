@@ -121,9 +121,12 @@
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include "Runtime/GraphIntegration/IOExtension.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtension.h"
+#include "VirtualGeometry/GraphIntegration/CLodRayTracingVariant.h"
+#include "Transparency/GraphIntegration/CLodAlphaVariant.h"
 #include "VirtualShadows/GraphIntegration/CLodShadowVariant.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
+#include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -153,6 +156,7 @@
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
+#include "VirtualGeometry/Integration/BrCLodInstanceChanges.h"
 
 namespace {
 // "1,3,4": a build's host epochs, for logs.
@@ -190,7 +194,7 @@ std::vector<uint32_t> Renderer::SelectBuildHostEpochs(uint32_t mask, bool shadow
     if (wanted & visibility) wanted |= m_frameForwardMask;
     if (wanted & m_frameForwardMask) wanted |= visibility;
     // A Visibility build with the CLod shadow variant, or replacing a binding that had it, makes new CLod streaming buffers
-    // (CLodExtension::BuildStreamingBinding), which Shading's graph (the streaming tail, the alpha variant) must be built with.
+    // (BuildCLodStreamingBinding), which Shading's graph (the streaming tail, the alpha variant) must be built with.
     // Both come from the build's own inputs (the makers MakeFrameExtensions made), so the two graphs go in one set.
     const uint32_t shading = br::render::HostEpochBit(br::render::kShadingEpoch);
     if (wanted & visibility) {
@@ -1055,12 +1059,7 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
 
     if (m_pipelineRecipe.Contains<ClusterLodShadowTechnique>()) {
         if (!m_vsmTransformChangedQuery) {
-            m_vsmTransformChangedQuery = std::make_shared<flecs::query<const Components::ObjectDrawInfo>>(
-                RendererECSManager::GetInstance().GetWorld().query_builder<const Components::ObjectDrawInfo>()
-                    .with<Components::Active>()
-                    .with<Components::RenderTransformUpdated>()
-                    .without<Components::SkipShadowPass>()
-                    .build());
+            m_vsmTransformChangedQuery = br::render::BrCLodInstanceChanges::MakeMovedShadowCasterQuery();
         }
         in.vsmTransformChangedQuery = m_vsmTransformChangedQuery;
     }
@@ -1187,7 +1186,7 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
         // CLod streaming now runs with the new graph's binding; without CLod in the graph it stops.
         if (const auto& streaming = m_producerPersistentState->clodStreaming) streaming->AttachGraph(out.clodStreaming);
         // Shading's graph (the alpha variant, the streaming tail) works with the binding's buffers. A Visibility rebuild shares
-        // the attached ones (CLodExtension::BuildStreamingBinding); when it made new ones (the shadow variant's lists are per
+        // the attached ones (BuildCLodStreamingBinding); when it made new ones (the shadow variant's lists are per
         // build) and Shading's graph was not built with them, Shading is rebuilt: until then its tail submits nothing.
         const auto previous = m_frameInterface ? m_frameInterface->clodStreaming : nullptr;
         // SelectBuildHostEpochs puts Shading in such a build's set, so this is a fallback that should not run.
@@ -1196,7 +1195,7 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
                 "built again, and its streaming tail submits nothing until then");
             RequestGraphRebuild("CLod streaming buffers replaced by a Visibility build", br::render::HostEpochMaskOf({ br::render::kShadingEpoch }));
         }
-        // The CLod variants of later epochs' builds write their feedback into it (CLodExtension::BuildStreamingBinding).
+        // The CLod variants of later epochs' builds write their feedback into it (BuildCLodStreamingBinding).
         if (m_frameInterface) m_frameInterface->clodStreaming = out.clodStreaming;
         m_materialEvaluationInputs = out.materialEvaluationInputs;
         if (out.visibilityBuffer)
@@ -1297,16 +1296,8 @@ void Renderer::UpdateFrameInterface(uint64_t primaryViewID) {
     if (const auto& current = frameInterface.visibilityBuffer; current && frameInterface.primaryViewID == primaryViewID
         && current->GetWidth() == resolution.x && current->GetHeight() == resolution.y)
         return;
-    // A transient of the graphs that use it (allowAlias): one object for all of them, placed by each graph's alias plan.
-    org::TextureDescription desc;
-    desc.channels = 2;
-    desc.format = rhi::Format::R32G32_UInt;
-    desc.hasRTV = desc.hasSRV = desc.hasUAV = desc.hasNonShaderVisibleUAV = true;
-    desc.allowAlias = true;
-    desc.imageDimensions.emplace_back(resolution.x, resolution.y, 0, 0);
-    frameInterface.visibilityBuffer = org::PixelBuffer::CreateSharedUnmaterialized(desc);
-    frameInterface.visibilityBuffer->SetName("Visibility Buffer");
-    org::memory::SetResourceUsageHint(*frameInterface.visibilityBuffer, "Canonical surface visibility");
+    // CLod's visibility buffer (a transient of the graphs that use it, one object for all of them).
+    frameInterface.visibilityBuffer = CreateCLodVisibilityBuffer(resolution.x, resolution.y);
     frameInterface.visibilityHeadPointers = m_pViewManager->MakeCLodDeepVisibilityHeadPointers(primaryViewID, *frameInterface.visibilityBuffer);
     frameInterface.primaryViewID = primaryViewID;
     spdlog::info("Renderer: frame interface: visibility buffer {}x{} for view {}", resolution.x, resolution.y, primaryViewID);
@@ -2274,8 +2265,17 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 .pathTraced = pathTraced,
                 .rayTracedShadows = unifiedCulling && m_rayTracedShadows && !in.stochasticLightingActive,
                 .unifiedRayTracingCulling = unifiedCulling };
+            // Each CLod variant is its own extension over the shared CLod pipeline: the core (CLodOpaque), clod-transparency
+            // (CLodAlpha) and clod-vsm (CLodShadow).
             makers[extensionId] = [extensionType, maxClusters, variantOptions]() -> ExtensionPtr {
-                return std::make_unique<CLodExtension>(extensionType, maxClusters, variantOptions);
+                switch (extensionType) {
+                case CLodExtensionType::AlphaBlend:
+                    return std::make_unique<CLodAlphaVariant>(maxClusters, variantOptions);
+                case CLodExtensionType::Shadow:
+                    return std::make_unique<CLodShadowVariant>(maxClusters, variantOptions);
+                default:
+                    return std::make_unique<CLodExtension>(maxClusters, variantOptions);
+                }
             };
 
             if (id == br::pipeline::TechniqueId::ClusterLod && rayTracingSystem && !unifiedCulling) {
@@ -2295,7 +2295,19 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .rayTracedVisibilityMode = m_rayTracedPrimaryVisibilityMode == 2u ? 1u : 0u,
                     .rayTracedShadows = !pathTraced && m_rayTracedShadows && !in.stochasticLightingActive };
                 makers["CLodRayTracing"] = [rayTracingClusters, rayTracingOptions]() -> ExtensionPtr {
-                    return std::make_unique<CLodExtension>(CLodExtensionType::RayTracing, rayTracingClusters, rayTracingOptions);
+                    return std::make_unique<CLodRayTracingVariant>(rayTracingClusters, rayTracingOptions);
+                };
+            }
+            // Unified culling: clod-rt builds the BVH over the core extension's phase-1 culling, with no view of its own. Its
+            // passes go into the core's pass list (CLodCoreExports), where the core emitted them before the split.
+            if (id == br::pipeline::TechniqueId::ClusterLod && rayTracingSystem && unifiedCulling) {
+                const CLodExtensionOptions rayTracingOptions{
+                    .slabResourceGroup = slabs,
+                    .rayTracingSystem = rayTracingSystem,
+                    .pathTraced = pathTraced,
+                    .rayTracedShadows = variantOptions.rayTracedShadows };
+                makers["CLodRayTracing"] = [rayTracingOptions]() -> ExtensionPtr {
+                    return CLodRayTracingVariant::OverCoreCulling(rayTracingOptions);
                 };
             }
         });
@@ -2348,7 +2360,8 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
     const auto add = [&, this](std::string id, org::GraphHost::ExtensionFactory factory) {
         // Frame epochs only: the upload epoch's graph is the host's upload pass alone.
         auto epochs = hostEpochsOf(id);
-        m_frameHost->AddExtension(id, std::move(factory), epochs);
+        // A module's bindings from the recipe (PipelineRecipe::AddExtension); empty for the renderer's own and older extensions.
+        m_frameHost->AddExtension(id, std::move(factory), epochs, m_pipelineRecipe.ExtensionBindings(id));
         m_frameHostExtensionIds.push_back(std::move(id));
         m_frameHostExtensionEpochs.push_back(std::move(epochs));
     };
@@ -2363,7 +2376,7 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
     });
     for (const auto& id : extensionIds) {
         // Each graph build calls this on the build's thread: it makes what the build's maker for the id makes, or nothing.
-        add(id, [id]() -> std::unique_ptr<org::IRenderGraphExtension> {
+        add(id, [id, bindings = m_pipelineRecipe.ExtensionBindings(id)]() -> std::unique_ptr<org::IRenderGraphExtension> {
             auto* build = br::render::CurrentFrameBuild();
             if (!build) throw std::logic_error("Frame graph extension " + id + ": made outside a frame build");
             const auto maker = build->inputs.extensionMakers.find(id);
@@ -2371,7 +2384,9 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
             auto made = maker->second();
             if (!made) return nullptr;
             // Its passes are tagged with its frame epoch as it gathers them.
-            return std::make_unique<br::render::EpochTaggedExtension>(std::move(made), build->inputs.ExtensionEpoch(id), build->passEpochs);
+            // A module's passes keep its bindings when they are tagged or forwarded to another epoch's graph.
+            return std::make_unique<br::render::EpochTaggedExtension>(std::move(made), build->inputs.ExtensionEpoch(id), build->passEpochs,
+                id, bindings);
         });
     }
     // It also gathers the passes an earlier host epoch's graph of the build forwarded to its graph.

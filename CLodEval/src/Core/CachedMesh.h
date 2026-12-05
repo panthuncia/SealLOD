@@ -9,8 +9,8 @@
 #include <string>
 #include <vector>
 
-#include <BasicRenderer/Assets/CLodPageDecoder.h>
-#include <BasicRenderer/Assets/Import/CLodCache.h>
+#include <CLod/CLodPageDecoder.h>
+#include <CLod/CLodCache.h>
 
 namespace clodeval {
 

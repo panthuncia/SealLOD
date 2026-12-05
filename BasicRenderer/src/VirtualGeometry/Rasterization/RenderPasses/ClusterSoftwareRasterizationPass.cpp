@@ -12,7 +12,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
@@ -150,14 +150,14 @@ ClusterSoftwareRasterizationPass::ClusterSoftwareRasterizationPass(
     , m_outputKind(outputKind)
     , m_runWhenComputeSWRasterEnabledOnly(runWhenComputeSWRasterEnabledOnly) {
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow &&
-        SettingsManager::GetInstance().getSettingGetter<bool>(
-            CLodDynamicWindVertexCacheEnabledSettingName)()) {
+        br::render::CLodTryGetBoolSetting(
+            CLodDynamicWindVertexCacheEnabledSettingName).value()) {
         constexpr uint64_t hashEntryStride = 36u;
         constexpr uint64_t workRecordStride = sizeof(uint32_t);
         constexpr uint64_t positionStride = sizeof(float) * 3u;
         const uint64_t budgetMiB = std::min<uint32_t>(
-            SettingsManager::GetInstance().getSettingGetter<uint32_t>(
-                CLodDynamicWindVertexCacheMiBSettingName)(),
+            static_cast<uint32_t>(br::render::CLodTryGetIntSetting(
+                CLodDynamicWindVertexCacheMiBSettingName).value()),
             512u);
         const uint64_t budgetBytes = budgetMiB * 1024u * 1024u;
         const uint64_t metadataBytes = budgetBytes / 4u;
@@ -222,7 +222,7 @@ ClusterSoftwareRasterizationPass::~ClusterSoftwareRasterizationPass() = default;
 ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::PassBuilder& declaration) {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext())
-        (void)m_viewRasterInfoTable.Update(seed->Views(), seed->ViewCameraBufferSize(), m_outputKind);
+        (void)m_viewRasterInfoTable.Update(CLodViews(*seed), seed->ViewCameraBufferSize(), m_outputKind);
     auto* builder = &declaration;
     builder->PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder->ShaderResource(
@@ -322,7 +322,7 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
 void ClusterSoftwareRasterizationPass::Update(const org::UpdateExecutionContext& executionContext) {
     auto* updateContext = executionContext.hostData->Get<UpdateContext>();
     auto& context = *updateContext;
-    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(context.Views(), context.ViewCameraBufferSize(), m_outputKind);
+    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(CLodViews(context), context.ViewCameraBufferSize(), m_outputKind);
     // The skin cache's generation for this run (it runs with virtual shadow output and buckets).
     if (m_taken.active && m_dynamicWindSkinCacheHashBuffer && m_outputKind == CLodRasterOutputKind::VirtualShadow
         && m_taken.bucketCount != 0u) {
@@ -344,10 +344,10 @@ bool ClusterSoftwareRasterizationPass::DeclaredResourcesChanged() const {
 void ClusterSoftwareRasterizationPass::TakeFrameValues(const org::UpdateExecutionContext& execution) {
     m_taken = {};
     if (m_runWhenComputeSWRasterEnabledOnly && !CLodSoftwareRasterUsesCompute(
-        SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)()))
+        br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value()))
         return;
     if (m_outputKind == CLodRasterOutputKind::VisibilityBuffer &&
-        SettingsManager::GetInstance().getSettingGetter<bool>(CLodDisableNonVoxelVisibilitySettingName)())
+        br::render::CLodTryGetBoolSetting(CLodDisableNonVoxelVisibilitySettingName).value())
         return;
     const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
     if (!context) return;

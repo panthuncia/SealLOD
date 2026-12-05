@@ -23,6 +23,12 @@ static constexpr uint32_t CLOD_PAGE_ATTRIBUTE_UV_REMAP = 1u << 5;
 // Stage 6 step 3: some cluster of the page has a normal spread block (ClusterLODNormalSpread.h), whose page-relative byte offset is its
 // UV set 0 descriptor's reserved1. Only builds with lodNormalSpread write it.
 static constexpr uint32_t CLOD_PAGE_ATTRIBUTE_NORMAL_SPREAD = 1u << 6;
+// Some cluster of the page has a host word (ClusterLODBuilderSettings::clusterHostWord returned one). The page then holds a
+// uint32_t[meshletCount] array right after the core descriptor table, at descriptorOffset + meshletCount * 64 (4-aligned, as
+// the descriptors are 64 bytes), and every stream after it (uvDescriptorOffset onward) starts align4(4 * meshletCount) later.
+// A cluster of such a page whose hook returned nothing stores 0. Read it with CLodPageHostWordOffset / TrianglePage::HostWord
+// (C++) or CLodLoadMeshletHostWord (HLSL).
+static constexpr uint32_t CLOD_PAGE_ATTRIBUTE_HOST_WORDS = 1u << 7;
 
 static constexpr uint32_t CLOD_POSITION_FORMAT_FLOAT3 = 1u;
 static constexpr uint32_t CLOD_POSITION_FORMAT_FLOAT3_STRIDE_BYTES = sizeof(float) * 3u;
@@ -132,9 +138,25 @@ struct CLodMeshletDescriptor
 	int32_t  minQz = 0;                   // [12]
 	uint32_t bitsAndVertexCount = 0;      // [13]
 	uint32_t sourceGroupLocalIndex = 0xFFFFFFFFu; // [14]
-	float terrainRvtLocalSkyrimXYRadius = 0.0f; // [15]
+	// [15] The cluster's part-local material slot: a palette index for meshes built with material slots (merge hierarchies:
+	// ClusterLODPrebuiltData::materialSlotCount > 1), 0 for every other mesh. Host words live in the page's host-word array
+	// (CLOD_PAGE_ATTRIBUTE_HOST_WORDS), not here.
+	uint32_t materialSlot = 0u;
 };
 static_assert(sizeof(CLodMeshletDescriptor) == 64, "CLodMeshletDescriptor must be 64 bytes");
+
+// Word 15: the cluster's part-local material slot (0 for a mesh without material slots).
+inline uint32_t CLodDescriptorMaterialSlot(const CLodMeshletDescriptor& descriptor)
+{
+	return descriptor.materialSlot;
+}
+
+// The page-relative byte offset of a cluster's host word in a triangle page whose attributeMask has CLOD_PAGE_ATTRIBUTE_HOST_WORDS,
+// from the header fields every reader loads.
+inline constexpr uint32_t CLodPageHostWordOffset(uint32_t descriptorOffset, uint32_t meshletCount, uint32_t meshletIndex)
+{
+	return descriptorOffset + meshletCount * static_cast<uint32_t>(sizeof(CLodMeshletDescriptor)) + meshletIndex * 4u;
+}
 
 // Per-(meshlet, uv-set) descriptor in an SoA page format.
 // 8 x uint32 = 32 bytes = 2 x Load4 on GPU.

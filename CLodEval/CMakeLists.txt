@@ -55,7 +55,7 @@ target_include_directories(CLodEvalCore
     PUBLIC
         "${CMAKE_CURRENT_LIST_DIR}/src"
     PRIVATE
-        "${CLOD_EVAL_BR_ROOT}"  # "../shaders/Common/defines.h"
+        "${CLOD_EVAL_BR_ROOT}"  # "../shaders/Include/clod/clodPageFormat.h"
 )
 target_link_libraries(CLodEvalCore
     PUBLIC

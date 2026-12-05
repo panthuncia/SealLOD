@@ -1,0 +1,41 @@
+#ifndef HOST_CLOD_MATERIAL_HLSLI
+#define HOST_CLOD_MATERIAL_HLSLI
+
+// The CLod host material interface: CLod includes these paths, and the host supplies what is behind them. CLod hands the host
+// an opaque material slot and a geometry feature mask (clod/clodMaterialSlot.hlsli) and never reads what a slot names.
+// BasicRenderer's implementations live with its materials code (include/materials/clodHost*.hlsli).
+//
+// This file, for binning and cluster setup:
+//   uint ClodHostMaterialBin(uint materialSlot, uint featureMask)    the material evaluation bin a visibility pixel lists under
+//   uint ClodHostRasterBucket(uint materialSlot, uint featureMask)   the raster bucket a cluster sorts into (its PSO)
+//   uint ClodHostRasterMaterial(uint materialSlot)                   the opaque raster material CLod carries to raster time
+// plus the host's own accessors (BR: ClodHostMaterialDataIndex, for its material evaluation).
+//
+// The raster-time interface takes the raster material, in three files so a shader pulls in only the dependencies it uses:
+//
+// host/clod_material_raster.hlsli: hardware and software raster, culling.
+//   uint ClodHostRasterFlags(uint rasterMaterial)                     CLOD_RASTER_FLAG_* (the per-slot raster flag table)
+//   uint ClodHostRasterMaterialFromMesh(PerMeshBuffer perMesh)        a mesh record's raster material, for passes holding the row
+//   bool ClodHostHasMeaningfulDisplacement(uint rasterMaterial)       Reyes candidates; ray tracing leaves these to raster
+//   void ClodHostAlphaTest(uint rasterMaterial, float2 uv)            pixel shaders: discards below the cutoff (pixel derivatives)
+//   ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)                       software raster, once per cluster
+//   bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial m, float2 uv, float2 uvDx, float2 uvDy) software raster, per sample
+//
+// host/clod_material_ray.hlsli: ray tracing any-hit, BVH build and micromap demand.
+//   bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)
+//   uint ClodHostOmmIdentity(uint rasterMaterial)                     the micromaps baked for the material (0: none)
+//   void ClodHostRequestRayAlphaTestMips(uint rasterMaterial)         asks streaming for the mips ray alpha tests sample
+//
+// host/clod_material_displacement.hlsli: Reyes geometric displacement.
+//   ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMaterial)
+//   bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial m)
+//   float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial m)   bound on the object-space offset
+//   uint ClodHostDisplacementUvSet(ClodHostDisplacementMaterial m)        the UV set the displacement samples
+//   void ClodHostDisplacePatchTriangle(m, ...)                            a patch micro-triangle's displaced corners
+//
+// The host also supplies the raster PSO defines: CLod keys its raster PSOs by the host's raster bucket flags, which the host
+// turns into defines and into CLod's bucket traits (BasicRenderer/Pipeline/CLodRasterBucketTraits.h).
+
+#include "include/materials/clodHostMaterial.hlsli"
+
+#endif // HOST_CLOD_MATERIAL_HLSLI

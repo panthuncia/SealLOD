@@ -2,7 +2,7 @@
 #include "include/clodVirtualShadowClipmap.hlsli"
 #include "include/structs.hlsli"
 #include "include/clodVirtualShadowDepth.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "include/visibleClusterPacking.hlsli"
@@ -730,7 +730,7 @@ float VoxelRasterComputeSkinnedBoxSphereRadius(
 uint VoxelRasterProjectWorldSphereToPixels(
     float3 cubeCenterWorld,
     float radius,
-    in const CullingCameraInfo camera,
+    in const ClodCullingCamera camera,
     in const ClodViewRasterInfo rasterInfo,
     uint2 targetDims,
     out VoxelRasterProjectedCube projected)
@@ -785,7 +785,7 @@ uint VoxelRasterProjectCubeToPixels(
     float3 cubeCenterObject,
     row_major matrix localToWorld,
     float sphereRadius,
-    in const CullingCameraInfo camera,
+    in const ClodCullingCamera camera,
 #else
     float3 cubeMinObject,
     float3 cubeMaxObject,
@@ -902,12 +902,12 @@ uint VoxelRasterPrepareCube(
     in const CLodVoxelClusterRecord voxelCluster,
     in const VoxelRasterVoxelSetup voxelSetup,
 #if PSO_SKINNED
-    in const PerMeshInstanceBuffer meshInstance,
-    in const PerObjectBuffer objectData,
+    in const ClodMeshTemplate meshInstance,
+    in const ClodInstanceTransform objectData,
     in const CLodMeshMetadata metadata,
     uint assemblyTransformIndex,
 #endif
-    in const CullingCameraInfo camera,
+    in const ClodCullingCamera camera,
     in const ClodViewRasterInfo rasterInfo,
     uint2 targetDims,
 #if !PSO_SKINNED
@@ -1268,11 +1268,11 @@ bool VoxelRasterTryLoadWorkInputs(
 #endif
     }
 
-    StructuredBuffer<CullingCameraInfo> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CullingCameraBuffer)];
+    StructuredBuffer<ClodCullingCamera> cameras = ClodHostCullingCameras();
     StructuredBuffer<ClodViewRasterInfo> viewRasterInfoBuffer = ResourceDescriptorHeap[CLOD_RASTER_VIEW_RASTER_INFO_BUFFER_DESCRIPTOR_INDEX];
-    const CullingCameraInfo camera = cameras[work.viewId];
+    const ClodCullingCamera camera = cameras[work.viewId];
     const ClodViewRasterInfo rasterInfo = viewRasterInfoBuffer[work.viewId];
-    const PerObjectBuffer objectData = LoadInstanceTransformForDrawWithAssemblyTransform(
+    const ClodInstanceTransform objectData = ClodHostLoadAssemblyInstanceTransformForDraw(
         work.instanceIndex,
         work.assemblyTransformIndex);
     objectInputs.model = objectData.model;
@@ -1311,8 +1311,8 @@ VoxelRasterVoxelSetup VoxelRasterBuildVoxelSetup(CLodVoxelClusterRecord voxelClu
 #if !PSO_SKINNED
 VoxelRasterRigidSetup VoxelRasterBuildRigidSetup(
     float voxelWidth,
-    PerObjectBuffer objectData,
-    CullingCameraInfo camera)
+    ClodInstanceTransform objectData,
+    ClodCullingCamera camera)
 {
     VoxelRasterRigidSetup rigidSetup;
     rigidSetup.sphereRadius = 0.0f;
@@ -1342,12 +1342,12 @@ void VoxelRasterRasterizeClusterDirect(
     CLodVoxelClusterRecord voxelCluster,
     VoxelRasterVoxelSetup voxelSetup,
 #if PSO_SKINNED
-    PerMeshInstanceBuffer meshInstance,
-    PerObjectBuffer objectData,
+    ClodMeshTemplate meshInstance,
+    ClodInstanceTransform objectData,
     CLodMeshMetadata metadata,
     uint assemblyTransformIndex,
 #endif
-    CullingCameraInfo camera,
+    ClodCullingCamera camera,
     ClodViewRasterInfo rasterInfo,
     uint2 targetDims,
     float2 targetDimsInv,
@@ -1495,12 +1495,12 @@ uint VoxelRasterPrepareQueuedCubeCandidate(
     CLodVoxelClusterRecord voxelCluster,
     VoxelRasterVoxelSetup voxelSetup,
 #if PSO_SKINNED
-    PerMeshInstanceBuffer meshInstance,
-    PerObjectBuffer objectData,
+    ClodMeshTemplate meshInstance,
+    ClodInstanceTransform objectData,
     CLodMeshMetadata metadata,
     uint assemblyTransformIndex,
 #endif
-    CullingCameraInfo camera,
+    ClodCullingCamera camera,
     ClodViewRasterInfo rasterInfo,
     uint2 targetDims,
 #if !PSO_SKINNED
@@ -1622,12 +1622,12 @@ void VoxelRasterPrepareQueuedCubeBatch(
     CLodVoxelClusterRecord voxelCluster,
     VoxelRasterVoxelSetup voxelSetup,
 #if PSO_SKINNED
-    PerMeshInstanceBuffer meshInstance,
-    PerObjectBuffer objectData,
+    ClodMeshTemplate meshInstance,
+    ClodInstanceTransform objectData,
     CLodMeshMetadata metadata,
     uint assemblyTransformIndex,
 #endif
-    CullingCameraInfo camera,
+    ClodCullingCamera camera,
     ClodViewRasterInfo rasterInfo,
     uint2 targetDims,
 #if !PSO_SKINNED
@@ -1917,14 +1917,14 @@ void VoxelRasterBuildDeferredTraceBases(
     uint cubeMask,
     bool loadDeferredObjectInputs,
     uint instanceIndex,
-    PerMeshInstanceBuffer meshInstance,
+    ClodMeshTemplate meshInstance,
     uint assemblyTransformIndex,
-    CullingCameraInfo camera)
+    ClodCullingCamera camera)
 {
     if (loadDeferredObjectInputs && GI == 0u)
     {
         gs_voxelRasterDeferredModelInverse =
-            LoadInstanceTransformForDrawWithAssemblyTransform(
+            ClodHostLoadAssemblyInstanceTransformForDraw(
                 instanceIndex,
                 assemblyTransformIndex).modelInverse;
     }
@@ -2058,12 +2058,12 @@ void VoxelRasterRasterizeClusterQueued(
     VoxelRasterVoxelSetup voxelSetup,
 #if PSO_SKINNED
     uint instanceIndex,
-    PerMeshInstanceBuffer meshInstance,
-    PerObjectBuffer objectData,
+    ClodMeshTemplate meshInstance,
+    ClodInstanceTransform objectData,
     CLodMeshMetadata metadata,
     uint assemblyTransformIndex,
 #endif
-    CullingCameraInfo camera,
+    ClodCullingCamera camera,
     ClodViewRasterInfo rasterInfo,
     uint2 targetDims,
     float2 targetDimsInv,
@@ -2233,10 +2233,10 @@ void VoxelRasterCS(uint3 groupId : SV_GroupID, uint3 groupThreadID : SV_GroupThr
 
     const CLodVoxelRasterWorkRecord work = gs_voxelRasterWork;
 #if PSO_SKINNED
-    PerMeshInstanceBuffer meshInstance = (PerMeshInstanceBuffer)0;
+    ClodMeshTemplate meshInstance = (ClodMeshTemplate)0;
     meshInstance.skinningInstanceSlot = work.skinningInstanceSlot;
 #endif
-    PerObjectBuffer objectData = (PerObjectBuffer)0;
+    ClodInstanceTransform objectData = (ClodInstanceTransform)0;
     objectData.model = gs_voxelRasterObjectData.model;
 #if !PSO_SKINNED || !CLOD_VOXEL_RASTER_DEFER_TRACE_BASIS_ACTIVE
     objectData.modelInverse = gs_voxelRasterObjectData.modelInverse;
@@ -2246,7 +2246,7 @@ void VoxelRasterCS(uint3 groupId : SV_GroupID, uint3 groupThreadID : SV_GroupThr
     metadata.assemblyBoneRemapBase = work.assemblyBoneRemapBase;
     metadata.assemblyBoneRemapCount = work.assemblyBoneRemapCount;
     const uint visibleClusterAssemblyTransformIndex = work.assemblyTransformIndex;
-    CullingCameraInfo camera = (CullingCameraInfo)0;
+    ClodCullingCamera camera = (ClodCullingCamera)0;
     camera.positionWorldSpace = gs_voxelRasterCamera.positionWorldSpace;
     camera.projX = gs_voxelRasterCamera.projX;
     camera.projY = gs_voxelRasterCamera.projY;
@@ -2301,7 +2301,7 @@ void VoxelRasterCS(uint3 groupId : SV_GroupID, uint3 groupThreadID : SV_GroupThr
 
 #if CLOD_VOXEL_RASTER_DEBUG_VIS
     RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     const bool debugMode = perFrameBuffer.outputType == OUTPUT_SW_RASTER;
 #endif
 #if !CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW

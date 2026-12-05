@@ -23,6 +23,7 @@
 
 class SettingsSnapshot;
 struct CLodStreamingGraphBinding;
+class CLodCoreExports;
 struct PathTraceState;
 class VirtualShadowCasterRegistry;
 struct UpdateContext;
@@ -96,7 +97,7 @@ struct FrameInterface {
     bool rayReconstructionGuides = false;  // whether the guides are among the registrations
     // The attached graph's CLod streaming binding, which its Visibility epoch made (the opaque variant owns streaming). The
     // CLod variants of other epochs write their streaming feedback into it, so a build that does not declare Visibility
-    // takes this one (CLodExtension::BuildStreamingBinding). Set when a build is published.
+    // takes this one (BuildCLodStreamingBinding). Set when a build is published.
     std::shared_ptr<CLodStreamingGraphBinding> clodStreaming;
 
     // The resource objects above, for the epoch interface check.
@@ -265,6 +266,9 @@ struct FrameBuildOutputs {
     // Visibility: what CLod streaming uses of the graph (made by the first CLod variant that needs it). The renderer attaches
     // it to the streaming service after the build; the build itself leaves the running service alone.
     std::shared_ptr<CLodStreamingGraphBinding> clodStreaming;
+    // Visibility: what the CLod core extension exports to the CLod extensions that consume it (clod-rt, clod-vsm,
+    // clod-transparency). Core makes it in its PrepareForBuild, which runs before theirs.
+    std::shared_ptr<CLodCoreExports> clodCore;
     // Visibility: the virtual shadow casters of this build's graph (SARP grass), registered as their extensions are made. The shadow
     // CLod variant and its setup pass read it. It points at extension instances of this build's graph, so only that graph
     // may use it. Made by MakeFrameBuild, over the renderer's persistent invalidation queue.

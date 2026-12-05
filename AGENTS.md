@@ -173,7 +173,7 @@ loop and its visibility options, and the shadowing modes a new technique slots i
 lighting.
 
 [docs/hair.md](docs/hair.md) is the reference for the strand-hair proof of concept in `Plugins/Hair/`. Its sections: "Architecture and pipeline" (importers, the builder,
-the runtime plugin `HairPlugin` registered by the demo, attachment modes, GPU buffers, the pass list and its ordering rationale, guide-row lending),
+the runtime module `HairModule` (BasicRenderer's binding: `Integrations/Hair/`) registered by the demo, attachment modes, GPU buffers, the pass list and its ordering rationale, guide-row lending),
 "Data model and the `.groom` file" (schema 6, LOD invariants), "Commands and settings reference" (every `hair.*` command, statistics, debug views),
 "Rendering" (selection, the strand pool, the compute rasterizers, the surface path's resolve, "The layered path" with its density volume, "Shadow casting" into the sun's
 virtual shadow map, the Marschner-style shading model, costs and known limits), and "Simulation" (the default Kirchhoff `rod` solver with its contact, friction, rest-state inverse
@@ -191,7 +191,7 @@ the later opt-in stages: replacement vertices, optimal placement, controlled top
 [docs/clod-appearance-stage6.md](docs/clod-appearance-stage6.md) is stage 6's design (independent appearance: remap and baked
 atlases, filtered normals) and its increments: the texture term of the appearance channel, CLodEval's `quality.texture`, its colour
 weighting, opt-in UV remap blocks in triangle pages (a material-evaluation lookup, `clodUvRemap.hlsli`), the builder defaults (the
-recommended build) and the single CLod cache format (schema 84).
+recommended build) and the single CLod cache format (schema 85).
 
 [docs/renderer-architecture.md](docs/renderer-architecture.md) covers renderer boundaries: ownership contracts,
 cross-subsystem dependencies and placement rules. [docs/unified-binding-ownership.md](docs/unified-binding-ownership.md)

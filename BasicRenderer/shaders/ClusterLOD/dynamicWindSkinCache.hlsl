@@ -1,6 +1,6 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "include/vertex.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
@@ -93,11 +93,11 @@ bool DWLoadCluster(uint sortedClusterIndex, out uint4 packedCluster,
     slabDescriptor = CLodVisibleClusterPageSlabDescriptorIndex(packedCluster);
     slabOffset = CLodVisibleClusterPageSlabByteOffset(packedCluster);
 
-    const InstanceDrawRecordBuffer instanceDrawRecord = LoadInstanceDrawRecord(drawRecordIndex);
-    const PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDrawRecord(instanceDrawRecord);
-    StructuredBuffer<PerMeshBuffer> meshes =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    const PerMeshBuffer mesh = meshes[instanceData.perMeshBufferIndex];
+    const ClodDrawRecord instanceDrawRecord = ClodHostLoadDrawRecord(drawRecordIndex);
+    const ClodMeshTemplate instanceData = ClodHostLoadMeshTemplate(instanceDrawRecord);
+    StructuredBuffer<ClodMeshRecord> meshes =
+        ClodHostMeshRecords();
+    const ClodMeshRecord mesh = meshes[instanceData.perMeshBufferIndex];
     if ((mesh.vertexFlags & VERTEX_SKINNED) == 0u ||
         !IsValidSkinningInstanceSlot(instanceData.skinningInstanceSlot)) return false;
     const SkinningInstanceGPUInfo sourceInfo = LoadSkinningInstanceInfo(instanceData.skinningInstanceSlot);
@@ -105,7 +105,7 @@ bool DWLoadCluster(uint sortedClusterIndex, out uint4 packedCluster,
     StructuredBuffer<uint> dynamicWindVisibleMembership =
         ResourceDescriptorHeap[CLOD_RASTER_DYNAMIC_WIND_VISIBLE_MEMBERSHIP_DESCRIPTOR_INDEX];
     if (dynamicWindVisibleMembership[instanceDrawRecord.instanceTransformIndex] == 0u) return false;
-    skinningSlot = ResolveAssemblyProceduralWindSkinningSlot(
+    skinningSlot = ClodHostResolveAssemblySkinningSlot(
         drawRecordIndex, instanceData.skinningInstanceSlot, assemblyTransformIndex);
     if (!IsValidSkinningInstanceSlot(skinningSlot) ||
         LoadSkinningInstanceInfo(skinningSlot).boneCount == 0u) return false;

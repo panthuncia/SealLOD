@@ -19,7 +19,7 @@ bool CLodAssemblyPartDebugColorFromVisKey(uint64_t vis, out float3 debugColor)
     uint visPrimitiveIndex;
     UnpackVisKey(vis, visDepth, visClusterIndex, visPrimitiveIndex);
 
-    if (visClusterIndex >= VISBUF_SARP_GRASS_INDEX_BASE)
+    if (ClodVisKeyIsExternal(visClusterIndex))
     {
         return false;
     }
@@ -92,7 +92,7 @@ bool CLodAssemblyDirectPartIdFromVisKey(uint64_t vis, out uint directPartId)
     uint visPrimitiveIndex;
     UnpackVisKey(vis, visDepth, visClusterIndex, visPrimitiveIndex);
 
-    if (visClusterIndex >= VISBUF_SARP_GRASS_INDEX_BASE)
+    if (ClodVisKeyIsExternal(visClusterIndex))
     {
         return false;
     }

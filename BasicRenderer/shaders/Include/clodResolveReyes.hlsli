@@ -2,7 +2,7 @@
 #define CLOD_RESOLVE_REYES_HLSLI
 
 // Maps a Reyes micro-triangle's barycentrics back to its source triangle.
-// Requires clodResolveTypes.hlsli.
+// Requires clodBarycentrics.hlsli and reyesPatchDomain.hlsli.
 
 float3 ReyesDecodeBarycentrics(float2 barycentricsUV)
 {

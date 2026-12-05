@@ -51,10 +51,9 @@
 #include <BasicRenderer/Extensions/ResourceComponent.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
 #include "Scene/ECS/RendererECSManager.h"
 
@@ -83,7 +82,10 @@ public:
         rhi::CommandList commandList, rhi::DescriptorSlot rtv,
         DirectX::XMUINT2 outputResolution);
     bool HandleInput(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-	void SetRenderGraph(org::RenderGraph* renderGraph) { m_renderGraph = renderGraph; }
+	void SetRenderGraph(org::RenderGraph* renderGraph) {
+		m_renderGraph = renderGraph;
+		clod::SetCLodDebugPanelGraphAvailable(renderGraph != nullptr);
+	}
     // Every frame host epoch's graph, in execution order (M4 step 5): the schedule inspector shows the one picked. Statistics and
     // pass timings are the runtime's, shared by every graph, and the memory snapshot is the ECS world's.
     void SetEpochGraphs(std::vector<std::pair<uint32_t, org::RenderGraph*>> graphs) { m_epochGraphs = std::move(graphs); }
@@ -166,83 +168,6 @@ private:
     std::vector<std::pair<uint32_t, org::RenderGraph*>> m_epochGraphs;
     size_t m_inspectedEpochGraph = 0;
 
-    struct CLodCaptureStats {
-        uint32_t visibleClusterCount = 0;
-        uint32_t uniqueViews = 0;
-        uint32_t uniqueInstances = 0;
-        uint32_t uniqueMeshlets = 0;
-        uint32_t maxClustersPerView = 0;
-        uint32_t maxClustersPerInstance = 0;
-        float avgClustersPerView = 0.0f;
-        float avgClustersPerInstance = 0.0f;
-        float dominantViewPercent = 0.0f;
-        float dominantInstancePercent = 0.0f;
-    };
-
-    struct CLodWorkGraphCaptureState {
-        CLodWorkGraphTelemetryCounters counters{};
-        bool hasData = false;
-        bool capturePending = false;
-        uint64_t captureCount = 0;
-        std::string status = "No captures yet.";
-
-        bool captureStatsPending = false;
-        uint64_t captureStatsId = 0;
-        bool captureHasPendingCounter = false;
-        bool captureHasPendingClusters = false;
-        uint32_t capturePendingVisibleCount = 0;
-        std::vector<VisibleCluster> capturePendingClusters;
-        bool captureStatsAvailable = false;
-        CLodCaptureStats captureStats{};
-    };
-
-    CLodWorkGraphCaptureState m_clodTelemetry;
-    CLodWorkGraphCaptureState m_shadowClodTelemetry;
-    uint64_t m_directionalShadowDebugLastSequence = 0;
-    CLodDirectionalShadowDebugSnapshot m_directionalShadowDebugLatest{};
-
-    struct CLodVirtualShadowCaptureState {
-        CLodVirtualShadowStats stats{};
-        CLodVirtualShadowRuntimeState runtimeState{};
-        bool hasData = false;
-        bool capturePending = false;
-        bool captureHasPendingStats = false;
-        bool captureHasPendingRuntimeState = false;
-        uint64_t captureId = 0;
-        uint64_t captureCount = 0;
-        std::string status = "No VSM captures yet.";
-    };
-
-    CLodVirtualShadowCaptureState m_shadowVirtualShadowTelemetry;
-
-    bool m_clodReyesTelemetryHasData = false;
-    bool m_clodReyesTelemetryCapturePending = false;
-    uint64_t m_clodReyesTelemetryCaptureId = 0;
-    uint64_t m_clodReyesTelemetryCaptureCount = 0;
-    bool m_clodReyesTelemetryHasPendingPhase1 = false;
-    bool m_clodReyesTelemetryHasPendingPhase2 = false;
-    CLodReyesTelemetry m_clodReyesTelemetryPendingPhase1{};
-    CLodReyesTelemetry m_clodReyesTelemetryPendingPhase2{};
-    CLodReyesTelemetry m_clodReyesTelemetryPhase1{};
-    CLodReyesTelemetry m_clodReyesTelemetryPhase2{};
-    std::string m_clodReyesTelemetryStatus = "No Reyes captures yet.";
-
-    bool m_shadowClodReyesTelemetryHasData = false;
-    bool m_shadowClodReyesTelemetryCapturePending = false;
-    uint64_t m_shadowClodReyesTelemetryCaptureId = 0;
-    uint64_t m_shadowClodReyesTelemetryCaptureCount = 0;
-    CLodReyesTelemetry m_shadowClodReyesTelemetryPhase1{};
-    std::string m_shadowClodReyesTelemetryStatus = "No shadow Reyes captures yet.";
-
-    struct CLodStreamingOpsHistorySample {
-        std::chrono::steady_clock::time_point timestamp;
-        CLodStreamingOperationStats stats{};
-    };
-
-    uint64_t m_clodStreamingOpsLastSequence = 0;
-    CLodStreamingOperationStats m_clodStreamingOpsLatest{};
-    std::vector<CLodStreamingOpsHistorySample> m_clodStreamingOpsHistory;
-
     uint64_t m_frameTaskGraphLastSequence = 0;
     br::telemetry::FrameTaskGraphSnapshot m_frameTaskGraphLatest{};
     bool m_frameTaskGraphHasData = false;
@@ -251,48 +176,13 @@ private:
     bool m_frameTaskGraphPaused = false;
     br::render::SceneOverlapStatus m_sceneOverlapStatus{};
 
-    bool m_clodAlphaTelemetryHasData = false;
-    bool m_clodAlphaTelemetryCapturePending = false;
-    uint64_t m_clodAlphaTelemetryCaptureId = 0;
-    bool m_clodAlphaTelemetryHasPendingNodeCount = false;
-    bool m_clodAlphaTelemetryHasPendingOverflow = false;
-    bool m_clodAlphaTelemetryHasPendingStats = false;
-    uint32_t m_clodAlphaTelemetryPendingNodeCount = 0;
-    uint32_t m_clodAlphaTelemetryPendingOverflow = 0;
-    uint32_t m_clodAlphaNodeCount = 0;
-    uint32_t m_clodAlphaOverflowCount = 0;
-    CLodDeepVisibilityStats m_clodAlphaTelemetryPendingStats{};
-    CLodDeepVisibilityStats m_clodAlphaStats{};
-    std::string m_clodAlphaTelemetryStatus = "No alpha captures yet.";
-
-    flecs::query<const Components::Resource> m_telemetryQuery;
-    flecs::query<const Components::Resource> m_shadowTelemetryQuery;
-    flecs::query<const Components::Resource> m_reyesTelemetryPhase1Query;
-    flecs::query<const Components::Resource> m_reyesTelemetryPhase2Query;
-    flecs::query<const Components::Resource> m_shadowReyesTelemetryPhase1Query;
-    flecs::query<const Components::Resource> m_visibleClustersQuery;
-    flecs::query<const Components::Resource> m_visibleCounterQuery;
-    flecs::query<const Components::Resource> m_shadowVisibleClustersQuery;
-    flecs::query<const Components::Resource> m_shadowVisibleCounterQuery;
-    flecs::query<const Components::Resource> m_shadowVirtualShadowStatsQuery;
-    flecs::query<const Components::Resource> m_shadowVirtualShadowRuntimeStateQuery;
-    flecs::query<const Components::Resource> m_alphaDeepVisibilityCounterQuery;
-    flecs::query<const Components::Resource> m_alphaDeepVisibilityOverflowQuery;
-    flecs::query<const Components::Resource> m_alphaDeepVisibilityStatsQuery;
-
     int FindFileIndex(const std::vector<std::string>& hdrFiles, const std::string& existingFile);
-    void DrawCLodTelemetryWindow();
     void DrawFrameTaskGraphWindow();
     void DrawAutoAliasPlannerWindow();
-    void TryFinalizeCLodCaptureStats(CLodWorkGraphCaptureState& captureState, uint64_t captureId, const char* captureLabel);
-    void TryFinalizeCLodVirtualShadowCapture(uint64_t captureId);
-    void TryFinalizeCLodReyesTelemetryCapture(uint64_t captureId);
-    void TryFinalizeCLodAlphaTelemetryCapture(uint64_t captureId);
 
     void DrawEnvironmentsDropdown();
 	void DrawOutputTypeDropdown();
     void DrawWindowResolutionCombo();
-    void DrawCLodLodHeightModeCombo();
     void DrawUpscalingCombo();
     void DrawUpscalingQualityCombo();
     void DrawAmbientOcclusionSettings();
@@ -348,154 +238,6 @@ private:
 	bool occlusionCulling = true;
 	std::function<bool()> getOcclusionCullingEnabled;
 	std::function<void(bool)> setOcclusionCullingEnabled;
-
-    bool m_clodFrustumCulling = true;
-    std::function<bool()> getCLodFrustumCulling;
-    std::function<void(bool)> setCLodFrustumCulling;
-
-    CLodCullingBackend m_clodCullingBackend = CLodCullingBackend::WorkGraph;
-    std::function<CLodCullingBackend()> getCLodCullingBackend;
-    std::function<void(CLodCullingBackend)> setCLodCullingBackend;
-
-    uint32_t m_clodPureComputePhase2ExpansionFactor = CLodPureComputePhase2ExpansionFactorDefault;
-    std::function<uint32_t()> getCLodPureComputePhase2ExpansionFactor;
-    std::function<void(uint32_t)> setCLodPureComputePhase2ExpansionFactor;
-
-    CLodSoftwareRasterMode m_clodSoftwareRasterMode = CLodSoftwareRasterMode::Disabled;
-    std::function<CLodSoftwareRasterMode()> getCLodSoftwareRasterMode;
-    std::function<void(CLodSoftwareRasterMode)> setCLodSoftwareRasterMode;
-
-    CLodVSMRasterMode m_clodVSMRasterMode = CLodVSMRasterMode::Standard;
-    std::function<CLodVSMRasterMode()> getCLodVSMRasterMode;
-    std::function<void(CLodVSMRasterMode)> setCLodVSMRasterMode;
-
-    CLodTransparencyMode m_clodTransparencyMode = CLodTransparencyMode::LinkedListDeepVisibility;
-    std::function<CLodTransparencyMode()> getCLodTransparencyMode;
-    std::function<void(CLodTransparencyMode)> setCLodTransparencyMode;
-
-    bool m_clodDisableReyesRasterization = false;
-    std::function<bool()> getCLodDisableReyesRasterization;
-    std::function<void(bool)> setCLodDisableReyesRasterization;
-
-    bool m_clodReyesGeometricNormal = true;
-    std::function<bool()> getCLodReyesGeometricNormal;
-    std::function<void(bool)> setCLodReyesGeometricNormal;
-
-    float m_clodReyesObjectNormalMapBlend = CLodReyesObjectNormalMapBlendDefault;
-    std::function<float()> getCLodReyesObjectNormalMapBlend;
-    std::function<void(float)> setCLodReyesObjectNormalMapBlend;
-
-    float m_clodReyesTerrainNormalBlend = CLodReyesTerrainNormalBlendDefault;
-    std::function<float()> getCLodReyesTerrainNormalBlend;
-    std::function<void(float)> setCLodReyesTerrainNormalBlend;
-
-    int m_clodReyesTerrainNormalMipBias = static_cast<int>(CLodReyesTerrainNormalMipBiasDefault);
-    std::function<uint32_t()> getCLodReyesTerrainNormalMipBias;
-    std::function<void(uint32_t)> setCLodReyesTerrainNormalMipBias;
-
-    float m_clodReyesDiceRatePixels = CLodReyesDiceRatePixelsDefault;
-    std::function<float()> getCLodReyesDiceRatePixels;
-    std::function<void(float)> setCLodReyesDiceRatePixels;
-
-    bool m_clodReyesUseAabbOcclusion = false;
-    std::function<bool()> getCLodReyesUseAabbOcclusion;
-    std::function<void(bool)> setCLodReyesUseAabbOcclusion;
-
-    bool m_clodDisableVirtualShadowPageCaching = false;
-    std::function<bool()> getCLodDisableVirtualShadowPageCaching;
-    std::function<void(bool)> setCLodDisableVirtualShadowPageCaching;
-
-    uint32_t m_clodForceTraversalDepthRoot = CLodForceTraversalDepthRootDisabled;
-    std::function<uint32_t()> getCLodForceTraversalDepthRoot;
-    std::function<void(uint32_t)> setCLodForceTraversalDepthRoot;
-
-    uint32_t m_clodVisibleClusterCapacity = CLodDefaultVisibleClusterCapacity;
-    std::function<uint32_t()> getCLodVisibleClusterCapacity;
-    std::function<void(uint32_t)> setCLodVisibleClusterCapacity;
-
-    uint32_t m_clodDirectionalVirtualShadowMaxBackingResolution = CLodVirtualShadowDefaultBackingResolution;
-    std::function<uint32_t()> getCLodDirectionalVirtualShadowMaxBackingResolution;
-    std::function<void(uint32_t)> setCLodDirectionalVirtualShadowMaxBackingResolution;
-
-    uint32_t m_clodDirectionalVirtualShadowMaxPhysicalPages = CLodVirtualShadowDefaultPhysicalPageCount;
-    std::function<uint32_t()> getCLodDirectionalVirtualShadowMaxPhysicalPages;
-    std::function<void(uint32_t)> setCLodDirectionalVirtualShadowMaxPhysicalPages;
-
-    float m_clodDirectionalVirtualShadowLodBias = CLodVirtualShadowDefaultDirectionalLodBias;
-    std::function<float()> getCLodDirectionalVirtualShadowLodBias;
-    std::function<void(float)> setCLodDirectionalVirtualShadowLodBias;
-
-    float m_clodLocalVirtualShadowLodBias = CLodVirtualShadowDefaultLocalLodBias;
-    std::function<float()> getCLodLocalVirtualShadowLodBias;
-    std::function<void(float)> setCLodLocalVirtualShadowLodBias;
-
-    float m_clodLocalVirtualShadowMovingLodBias = CLodVirtualShadowDefaultLocalMovingLodBias;
-    std::function<float()> getCLodLocalVirtualShadowMovingLodBias;
-    std::function<void(float)> setCLodLocalVirtualShadowMovingLodBias;
-
-    bool m_clodDirectionalVirtualShadowAutoLodBias = true;
-    std::function<bool()> getCLodDirectionalVirtualShadowAutoLodBias;
-    std::function<void(bool)> setCLodDirectionalVirtualShadowAutoLodBias;
-
-    float m_clodDirectionalVirtualShadowAutoLodBiasScale = 1.0f;
-    std::function<float()> getCLodDirectionalVirtualShadowAutoLodBiasScale;
-    std::function<void(float)> setCLodDirectionalVirtualShadowAutoLodBiasScale;
-
-    bool m_clodDirectionalVirtualShadowPredictiveLodInvalidation = false;
-    std::function<bool()> getCLodDirectionalVirtualShadowPredictiveLodInvalidation;
-    std::function<void(bool)> setCLodDirectionalVirtualShadowPredictiveLodInvalidation;
-
-    float m_clodDirectionalVirtualShadowSourceAngleDegrees = CLodVirtualShadowDefaultDirectionalSourceAngleDegrees;
-    std::function<float()> getCLodDirectionalVirtualShadowSourceAngleDegrees;
-    std::function<void(float)> setCLodDirectionalVirtualShadowSourceAngleDegrees;
-
-    uint32_t m_clodDirectionalVirtualShadowSmrtRayCountDirectional = CLodVirtualShadowDefaultSmrtRayCountDirectional;
-    std::function<uint32_t()> getCLodDirectionalVirtualShadowSmrtRayCountDirectional;
-    std::function<void(uint32_t)> setCLodDirectionalVirtualShadowSmrtRayCountDirectional;
-
-    uint32_t m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = CLodVirtualShadowDefaultSmrtSamplesPerRayDirectional;
-    std::function<uint32_t()> getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional;
-    std::function<void(uint32_t)> setCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional;
-
-    float m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = CLodVirtualShadowDefaultSmrtMaxRayAngleFromLightDegrees;
-    std::function<float()> getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees;
-    std::function<void(float)> setCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees;
-
-    float m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = CLodVirtualShadowDefaultSmrtRayLengthScaleDirectional;
-    std::function<float()> getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional;
-    std::function<void(float)> setCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional;
-
-    float m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = CLodVirtualShadowDefaultSmrtMaxTraceDistanceWorld;
-    std::function<float()> getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld;
-    std::function<void(float)> setCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld;
-
-    float m_clodDirectionalVirtualShadowSmrtMaxLateralTexels = CLodVirtualShadowDefaultSmrtMaxLateralTexels;
-    std::function<float()> getCLodDirectionalVirtualShadowSmrtMaxLateralTexels;
-    std::function<void(float)> setCLodDirectionalVirtualShadowSmrtMaxLateralTexels;
-
-    bool m_clodDirectionalVirtualShadowReceiverTraceEnabled = CLodVirtualShadowDefaultReceiverTraceEnabled;
-    std::function<bool()> getCLodDirectionalVirtualShadowReceiverTraceEnabled;
-    std::function<void(bool)> setCLodDirectionalVirtualShadowReceiverTraceEnabled;
-
-    uint32_t m_clodDirectionalVirtualShadowReceiverTraceSampleCount = CLodVirtualShadowDefaultReceiverTraceSampleCount;
-    std::function<uint32_t()> getCLodDirectionalVirtualShadowReceiverTraceSampleCount;
-    std::function<void(uint32_t)> setCLodDirectionalVirtualShadowReceiverTraceSampleCount;
-
-    float m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = CLodVirtualShadowDefaultReceiverTraceMaxDistanceWorld;
-    std::function<float()> getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld;
-    std::function<void(float)> setCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld;
-
-    float m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale = CLodVirtualShadowDefaultReceiverTraceUncertaintyScale;
-    std::function<float()> getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale;
-    std::function<void(float)> setCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale;
-
-    float m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = CLodVirtualShadowDefaultReceiverTraceDepthSafetyScale;
-    std::function<float()> getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale;
-    std::function<void(float)> setCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale;
-
-    uint8_t m_numDirectionalLightCascades = 0u;
-    std::function<uint8_t()> getNumDirectionalLightCascades;
-    std::function<void(uint8_t)> setNumDirectionalLightCascades;
 
     float m_directionalShadowDistanceLowerBound = 0.0f;
     std::function<float()> getDirectionalShadowDistanceLowerBound;
@@ -747,10 +489,6 @@ private:
     std::function<WindowResolutionPreset()> getWindowResolutionPreset;
     std::function<void(WindowResolutionPreset)> setWindowResolutionPreset;
 
-    CLodLodHeightMode m_currentCLodLodHeightMode = CLodLodHeightMode::OutputHeight;
-    std::function<CLodLodHeightMode()> getCLodLodHeightMode;
-    std::function<void(CLodLodHeightMode)> setCLodLodHeightMode;
-
 
 
     bool m_renderGraphBatchTraceEnabled = false;
@@ -774,14 +512,6 @@ private:
     uint32_t m_autoAliasPoolRetireIdleFrames = 120;
     std::function<uint32_t()> getAutoAliasPoolRetireIdleFrames;
     std::function<void(uint32_t)> setAutoAliasPoolRetireIdleFrames;
-
-    uint32_t m_clodStreamingCpuUploadBudgetRequests = 64;
-    std::function<uint32_t()> getCLodStreamingCpuUploadBudgetRequests;
-    std::function<void(uint32_t)> setCLodStreamingCpuUploadBudgetRequests;
-
-    bool m_clodStreamingEnableDirectStorage = true;
-    std::function<bool()> getCLodStreamingEnableDirectStorage;
-    std::function<void(bool)> setCLodStreamingEnableDirectStorage;
 
     float m_autoAliasPoolGrowthHeadroom = 1.5f;
     std::function<float()> getAutoAliasPoolGrowthHeadroom;

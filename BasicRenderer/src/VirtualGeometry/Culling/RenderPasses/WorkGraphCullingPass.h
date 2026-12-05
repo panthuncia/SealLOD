@@ -124,6 +124,7 @@ private:
     CullingPassConfig m_config;
     CullingPassResources m_resources;
     br::render::CullingVoxelQueueTable m_voxelQueueTable;
+    br::render::CullingSettingReaders m_settingReaders;
 
     // Work-graph generations are immutable shared owners so prepared packets
     // may safely outlive a live-reload replacement on the pass object.

@@ -7,6 +7,7 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 #include <BasicTelemetry/Telemetry.h>
+#include "VirtualGeometry/Integration/CLodHost.h"
 
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Render/MemoryIntrospectionAPI.h"
@@ -22,7 +23,7 @@ bool UploadRangeFits(const std::shared_ptr<org::Resource>& resource,
     size_t offset, size_t size, const char* phase) {
 	auto destination = std::dynamic_pointer_cast<org::BufferBase>(resource);
     if (!destination) {
-		basic_telemetry::AddCounter("CLodStreaming.InvalidUploadDestinations");
+		br::render::CLodAddCounter("CLodStreaming.InvalidUploadDestinations");
 		spdlog::error("CLOD upload destination rejected: phase={} resource={} name='{}' is not a buffer wrapper",
 			phase, resource ? resource->GetGlobalResourceID() : 0u,
 			resource ? resource->GetName() : std::string{});
@@ -30,10 +31,10 @@ bool UploadRangeFits(const std::shared_ptr<org::Resource>& resource,
 	}
     const auto capacity = destination->GetBufferSize();
     if (offset <= capacity && size <= capacity - offset) return true;
-    basic_telemetry::AddCounter("CLodStreaming.InvalidUploadRanges");
-    basic_telemetry::SetGauge("CLodStreaming.InvalidUploadDestinationBytes",
+    br::render::CLodAddCounter("CLodStreaming.InvalidUploadRanges");
+    br::render::CLodSetGauge("CLodStreaming.InvalidUploadDestinationBytes",
         static_cast<std::int64_t>(capacity));
-    basic_telemetry::SetGauge("CLodStreaming.InvalidUploadEndBytes",
+    br::render::CLodSetGauge("CLodStreaming.InvalidUploadEndBytes",
         static_cast<std::int64_t>(offset + size));
     spdlog::error(
         "CLOD upload range rejected: phase={} resource={} name='{}' capacity={} offset={} size={} end={}",
@@ -213,7 +214,7 @@ void CLodUploadStream::UploadPageData(
         };
         std::memcpy(upload.data.data(), data, size);
         m_deferredUploads.push_back(std::move(upload));
-        basic_telemetry::AddCounter("CLodStreaming.BulkJournalBytes",
+        br::render::CLodAddCounter("CLodStreaming.BulkJournalBytes",
             static_cast<std::int64_t>(size));
         return;
     }

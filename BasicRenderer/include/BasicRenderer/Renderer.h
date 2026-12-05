@@ -186,6 +186,8 @@ public:
     // Any thread (a window procedure's WM_SIZE): records the window's client size. The swapchain, the textures and the graphs
     // follow at the next frame's consolidation point, once for however many sizes arrived (M5 step 4).
     void RequestOutputSize(UINT newWidth, UINT newHeight);
+    // Rebuilds every pipeline from the shader sources on disk at the next update, then the frame graph (the Reset input does the same).
+    void RequestShaderReload() { m_shaderReloadRequested = true; }
     // The same as RequestOutputSize (kept for hosts that call it from WM_SIZE).
     void OnResize(UINT newWidth, UINT newHeight) { RequestOutputSize(newWidth, newHeight); }
     void Update(float elapsedSeconds);

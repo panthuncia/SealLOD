@@ -12,8 +12,10 @@
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "Runtime/Settings/SettingsManager.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
+#include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
@@ -154,7 +156,7 @@ public:
     void Update(const org::UpdateExecutionContext& executionContext) override
     {
         if (m_runWhenComputeSWRasterEnabledOnly &&
-            !CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)())) {
+            !CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())) {
             return;
         }
 
@@ -179,13 +181,13 @@ public:
         const org::PassPrepareContext& preparation) const {
         VirtualShadowBlockFrameData data{};
         if (m_runWhenComputeSWRasterEnabledOnly &&
-            !CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)())) return data;
+            !CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())) return data;
         const auto& context = *preparation.preparationData->Get<UpdateContext>();
         const auto numBuckets = context.preparedRasterBucketCount;
         data.bucketSkinned.reserve(numBuckets);
         for (uint32_t bucketIndex = 0; bucketIndex < numBuckets; ++bucketIndex) {
-            const MaterialRasterFlags flags = context.preparedRasterBucketFlags.at(bucketIndex);
-            data.bucketSkinned.push_back((flags & MaterialRasterFlagsSkinned) != 0 ? 1u : 0u);
+            const uint32_t flags = context.preparedRasterBucketFlags.at(bucketIndex);
+            data.bucketSkinned.push_back(CLodRasterBucketHasTrait(flags, CLodRasterBucketTraitSkinned) ? 1u : 0u);
         }
         return data;
     }

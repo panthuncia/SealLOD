@@ -60,7 +60,7 @@ CLodMeshletDescriptor LoadMeshletDescriptor(uint slabDescriptorIndex, uint pageB
     desc.minQz                        = asint(d3.x);
     desc.bitsAndVertexCount           = d3.y;
     desc.sourceGroupLocalIndex        = d3.z;
-    desc.terrainRvtLocalSkyrimXYRadius = asfloat(d3.w);
+    desc.materialSlot                 = d3.w;
 
     return desc;
 }
@@ -84,6 +84,25 @@ CLodClusterCullHeader LoadMeshletCullHeader(
     header.boneListOffset = 0u;
     header.kindFlagsAndBoneCount = 0u;
     return header;
+}
+
+// A cluster's host word (ClusterLODBuilderSettings::clusterHostWord), CLod-opaque: from the page's host-word array, which follows
+// the core descriptors when the page's attributeMask has CLOD_PAGE_ATTRIBUTE_HOST_WORDS; `fallback` when it does not.
+uint CLodLoadMeshletHostWord(
+    uint slabDescriptorIndex,
+    uint pageByteOffset,
+    uint descriptorOffset,
+    uint meshletCount,
+    uint attributeMask,
+    uint meshletIndex,
+    uint fallback)
+{
+    if ((attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u)
+    {
+        return fallback;
+    }
+    ByteAddressBuffer slab = ResourceDescriptorHeap[NonUniformResourceIndex(slabDescriptorIndex)];
+    return slab.Load(pageByteOffset + descriptorOffset + meshletCount * CLOD_MESHLET_DESCRIPTOR_STRIDE + meshletIndex * 4u);
 }
 
 CLodMeshletUvDescriptor LoadMeshletUvDescriptor(

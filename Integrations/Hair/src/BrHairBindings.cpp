@@ -1,0 +1,52 @@
+#include "HairIntegration/BrHairBindings.h"
+
+#include "Hair/HairExtension.h"
+
+#include <BasicRenderer/Extensions/BuiltinResources.h>
+#include <BasicRenderer/Extensions/DynamicWindField.h>
+#include <BasicRenderer/Extensions/FrameEpochs.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h>
+
+#include <string>
+
+namespace br::hair {
+
+org::ModuleBindings MakeBrHairBindings()
+{
+    org::ModuleBindings bindings;
+    bindings.resources = {
+        { kHairOpaqueVisibility, std::string(Builtin::PrimaryCamera::VisibilityTexture) },
+        { kHairSceneColor, std::string(Builtin::Color::HDRColorTarget) },
+        { kHairSceneMotion, std::string(Builtin::Surface::Motion) },
+        { kHairProjectedDepth, std::string(Builtin::PrimaryCamera::ProjectedDepthTexture) },
+        { kHairPresentation, std::string(Builtin::PresentationColor) },
+        // The ProceduralWind plugin's field, when it is in the graph.
+        { kHairWindFrameState, br::extensions::DynamicWindFrameStateResourceName },
+        { kHairWindFieldSlice0, br::extensions::DynamicWindFieldSlice0ResourceName },
+        { kHairWindFieldSlice1, br::extensions::DynamicWindFieldSlice1ResourceName },
+    };
+    // The passes hair placed itself against before it was a module. The CLod ones are CLod's exported anchors' passes.
+    bindings.anchors = {
+        { "vis.before-culling", std::string(clod::CLodAnchorPassName(clod::kAnchorBeforeCulling)) },
+        { "vis.streaming-begin", std::string(clod::CLodAnchorPassName(clod::kAnchorStreamingBegin)) },
+        { "vis.after-material-histogram", "MaterialHistogramPass" },
+        { "vis.before-material-evaluation", "EvaluateMaterialGroupsPass" },
+        { "vis.after-material-evaluation", "EvaluateMaterialGroupsPass" },
+        { "vis.after-depth-copy", std::string(clod::CLodAnchorPassName(clod::kAnchorAfterDepthCopy)) },
+        { "vis.before-depth-downsample", std::string(clod::CLodAnchorPassName(clod::kAnchorAfterDepthDownsample)) },
+        { "shading.after-lighting", "DeferredShadingPass" },
+        { "shading.after-ssr", "Screen-Space Reflections Pass" },
+        { "shading.after-ssr-composite", "Specular IBL & SSR Composite Pass" },
+        { "shading.after-rtr", "Ray Traced Reflections Pass" },
+        { "shading.after-rtr-composite", "Specular IBL & RT Reflections Composite Pass" },
+        { "post.after-tonemap", "TonemappingPass" },
+    };
+    bindings.epochs = {
+        { "visibility", br::render::kVisibilityEpoch },
+        { "shading", br::render::kShadingEpoch },
+        { "overlay", br::render::kOverlayEpoch },
+    };
+    return bindings;
+}
+
+} // namespace br::hair

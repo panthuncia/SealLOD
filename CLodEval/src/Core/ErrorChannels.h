@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include <BasicRenderer/Assets/ClusterLODTypes.h>
+#include <CLod/ClusterLODBuildTypes.h>
 
 // Error channels and the runtime's LOD selection rule (docs/clod-simplification-validation.md, "Stage 3"). The builder stores
 // each group's measured geometric and appearance errors in the traversal nodes (ClusterLODTraversalMetric); the runtime

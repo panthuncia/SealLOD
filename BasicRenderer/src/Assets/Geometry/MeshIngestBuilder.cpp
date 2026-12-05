@@ -1,94 +1,60 @@
-// MeshIngestBuilder out-of-line methods that have no GPU dependencies.
-// The GPU-dependent Build() method is in Mesh.cpp.
+// MeshIngestBuilder's CLod side. The ingest and its builds are clod::MeshIngest's (CLod/CLodMeshIngest.h); Build() is in
+// Mesh.cpp. What is left here is what BasicRenderer gives CLod: its task runner and its skeleton artifact check
+// (CLod/CLodBuildHost.h), installed by br::InstallCLodHostServices from every translation unit that includes ClusterLODTypes.h.
 
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <BasicRenderer/Assets/Geometry/VertexLayout.h>
+#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include <CLod/CLodBuildHost.h>
 
-#include <tracy/Tracy.hpp>
+#include "Assets/Cache/Skeleton/SkeletonArtifactValidation.h"
 
-ClusterLODPrebuildArtifacts MeshIngestBuilder::BuildClusterLODArtifacts(
-	const VoxelCoverageMaterialSampler* coverageMaterialSampler) const {
-	ZoneScopedN("MeshIngestBuilder::BuildClusterLODArtifacts");
-	TracyPlot("CLOD.Ingest.Vertices", static_cast<int64_t>(m_vertexSize != 0u ? m_vertices.size() / m_vertexSize : 0u));
-	TracyPlot("CLOD.Ingest.Triangles", static_cast<int64_t>(m_indices.size() / 3u));
-	const std::vector<std::byte>* skinningVertices = m_skinningVertices.empty() ? nullptr : &m_skinningVertices;
-	return BuildClusterLODArtifactsFromGeometry(
-		m_vertices,
-		m_vertexSize,
-		skinningVertices,
-		m_skinningVertexSize,
-		m_indices,
-		m_uvSets,
-		m_flags,
-		m_clusterLODBuilderSettings,
-		coverageMaterialSampler,
-		m_materialAppearance.get());
-}
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
 
-ClusterLODPrebuildArtifacts MeshIngestBuilder::BuildVoxelOnlyClusterLODArtifacts(uint32_t maxCubesPerCluster) const {
-	ZoneScopedN("MeshIngestBuilder::BuildVoxelOnlyClusterLODArtifacts");
-	return BuildVoxelOnlyClusterLODArtifactsFromGeometry(
-		m_vertices,
-		m_vertexSize,
-		m_indices,
-		m_clusterLODBuilderSettings,
-		maxCubesPerCluster);
-}
+namespace {
 
-ClusterLODPrebuildArtifacts MeshIngestBuilder::BuildVoxelOnlyClusterLODArtifacts(
-	const ClusterLODVoxelGridOverride& grid,
-	uint32_t maxCubesPerCluster) const {
-	ZoneScopedN("MeshIngestBuilder::BuildVoxelOnlyClusterLODArtifacts::Grid");
-	return BuildVoxelOnlyClusterLODArtifactsFromGeometry(
-		m_vertices,
-		m_vertexSize,
-		m_indices,
-		m_clusterLODBuilderSettings,
-		grid,
-		maxCubesPerCluster);
-}
-
-VoxelGroupPayload MeshIngestBuilder::BuildVoxelOnlyPayload(const ClusterLODVoxelGridOverride& grid) const {
-	return BuildVoxelOnlyPayload(grid, nullptr);
-}
-
-VoxelGroupPayload MeshIngestBuilder::BuildVoxelOnlyPayload(
-	const ClusterLODVoxelGridOverride& grid,
-	const VoxelCoverageMaterialSampler* coverageMaterialSampler) const {
-	ZoneScopedN("MeshIngestBuilder::BuildVoxelOnlyPayload");
-	VoxelSourceTriangleBVH coverageSourceTriangles;
-	{
-		ZoneScopedN("MeshIngestBuilder::BuildVoxelOnlyPayload::BuildCoverageBVH");
-		coverageSourceTriangles.Build(
-			&m_vertices,
-			m_vertexSize,
-			&m_indices,
-			nullptr,
-			0u,
-			nullptr,
-			m_clusterLODBuilderSettings.doubleSidedVoxelSourceNormals);
+// BasicRenderer's vertex layout and CLod's build-input layout are one layout.
+constexpr bool VertexLayoutsMatch() {
+	for (uint32_t flags = 0u; flags < 32u; ++flags) {
+		if (MeshVertexLayout::VertexSize(flags) != clod::VertexLayout::VertexSize(flags) ||
+			MeshVertexLayout::TangentOffset(flags) != clod::VertexLayout::TangentOffset(flags) ||
+			MeshVertexLayout::TexcoordOffset(flags) != clod::VertexLayout::TexcoordOffset(flags) ||
+			MeshVertexLayout::ColorOffset(flags) != clod::VertexLayout::ColorOffset(flags)) {
+			return false;
+		}
 	}
+	return MeshVertexLayout::PositionOffset == clod::VertexLayout::PositionOffset &&
+		MeshVertexLayout::NormalOffset == clod::VertexLayout::NormalOffset &&
+		MeshVertexLayout::MaxVertexSize == clod::VertexLayout::MaxVertexSize;
+}
+static_assert(VertexLayoutsMatch(), "MeshVertexLayout and clod::VertexLayout must describe the same vertex");
 
-	VoxelizeTrianglesInput voxelInput{};
-	voxelInput.vertices = &m_vertices;
-	voxelInput.vertexStrideBytes = m_vertexSize;
-	voxelInput.triangleIndices = &m_indices;
-	voxelInput.doubleSidedTriangles = m_clusterLODBuilderSettings.doubleSidedVoxelSourceNormals;
-	voxelInput.coverageSourceTriangles = coverageSourceTriangles.IsValid() ? &coverageSourceTriangles : nullptr;
-	voxelInput.coverageMaterialSampler = coverageMaterialSampler;
-	voxelInput.aabbMin = grid.aabbMin;
-	voxelInput.aabbMax = grid.aabbMax;
-	voxelInput.voxelWidth = grid.voxelWidth;
-	voxelInput.resolution = grid.resolution;
-	voxelInput.raysPerCell = m_clusterLODBuilderSettings.voxelRaysPerCell;
-	voxelInput.emitSourcePayload = false;
-	return VoxelizeTrianglesDetailed(voxelInput).renderPayload;
+// CLod's loops run on TaskSchedulerManager exactly as when CLod called TaskSchedulerManager::ParallelFor itself: in the frame
+// arena, nested inside scheduler tasks, and on the calling thread while the scheduler is not initialized.
+class BrCLodTaskRunner final : public clod::ITaskRunner {
+public:
+	void ParallelFor(std::string_view name, std::size_t count, const std::function<void(std::size_t)>& body) override {
+		TaskSchedulerManager::GetInstance().ParallelFor(name, count, [&body](std::size_t index) { body(index); });
+	}
+};
+
+bool ValidateSkeletonReference(const clod::SkeletonReference& reference, std::string* error) {
+	return SkeletonArtifactValidation::Validate(reference, error);
 }
 
-ClusterLODPrebuildArtifacts MeshIngestBuilder::BuildVoxelOnlyClusterLODArtifactsFromPayload(
-	const VoxelGroupPayload& payload,
-	const ClusterLODBuilderSettings& settings,
-	uint32_t maxCubesPerCluster) {
-	ZoneScopedN("MeshIngestBuilder::BuildVoxelOnlyClusterLODArtifactsFromPayload");
-	return ::BuildVoxelOnlyClusterLODArtifactsFromPayload(payload, settings, maxCubesPerCluster);
+} // namespace
+
+namespace br {
+
+bool InstallCLodHostServices() noexcept {
+	static BrCLodTaskRunner runner;
+	clod::SetTaskRunner(&runner);
+	clod::SetSkeletonReferenceValidator(&ValidateSkeletonReference);
+	return true;
 }
+
+} // namespace br

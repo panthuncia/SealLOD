@@ -11,7 +11,6 @@
 
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
-#include <BasicTelemetry/Telemetry.h>
 
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -24,8 +23,9 @@
 #include "Resources/PixelBuffer.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "Runtime/Settings/SettingsManager.h"
 #include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
+#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodPureComputeCullingRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
 
@@ -51,6 +51,10 @@ ComputeCullingPass::ComputeCullingPass(CullingPassConfig config, CullingPassReso
     , m_resources(std::move(resources))
     , m_voxelQueueTable(m_config.stablePassIdentifier, "CLod Pure Compute Voxel Raster Queue Descriptors",
         m_resources.voxelQueues.Enabled())
+    , m_settingReaders(m_config)
+    , m_getExpansionFactor(br::render::CLodIntSettingGetter(m_config.isFirstPass
+        ? CLodPureComputePhase2ExpansionFactorSettingName
+        : CLodPureComputeReplayExpansionFactorSettingName))
 {
     CreateWindCache();
     CreateFrontiers();
@@ -60,14 +64,13 @@ ComputeCullingPass::~ComputeCullingPass() = default;
 
 void ComputeCullingPass::CreateWindCache()
 {
-    auto& settings = SettingsManager::GetInstance();
     if (!m_config.isFirstPass || !m_config.UsesVirtualShadowOutput()
-        || !settings.getSettingGetter<bool>(CLodDynamicWindBoundsCacheEnabledSettingName)()) {
+        || !br::render::CLodTryGetBoolSetting(CLodDynamicWindBoundsCacheEnabledSettingName).value()) {
         return;
     }
     constexpr uint64_t entryStride = 48u;
     const uint64_t budgetMiB = std::min<uint32_t>(
-        settings.getSettingGetter<uint32_t>(CLodDynamicWindBoundsCacheMiBSettingName)(), 256u);
+        static_cast<uint32_t>(br::render::CLodTryGetIntSetting(CLodDynamicWindBoundsCacheMiBSettingName).value()), 256u);
     m_windCache.entryCount = static_cast<uint32_t>(budgetMiB * 1024u * 1024u / entryStride);
     if (m_windCache.entryCount == 0u) return;
     m_windCache.bounds = CreateAliasedUnmaterializedRawBuffer(
@@ -405,14 +408,14 @@ ComputeCullingFrame ComputeCullingPass::Prepare(
     frame.publication = renderContext->publishedRendererState;
     if (m_config.isFirstPass) {
         // Only the views these bindings' declaration can serve: a newer one may still be building on a worker.
-        std::vector<PreparedViewFrameData> admitted;
-        for (const auto& view : renderContext->Views())
+        std::vector<clod::CLodViewInput> admitted;
+        for (const auto& view : CLodViews(*renderContext))
             if (m_viewRasterInfoLayout.Admits(declared.viewRasterInfoLayout, view.cameraBufferIndex)) admitted.push_back(view);
-        const auto views = std::span<const PreparedViewFrameData>{admitted};
-        frame.workloads = br::render::PrepareCullingWorkloads(views, frame.publication,
+        const br::render::BrCLodSceneSource scene(frame.publication);
+        frame.workloads = clod::PrepareCLodCullingWorkloads(admitted, &scene,
             m_config.renderPhase, m_config.clodOnlyWorkloads, m_config.useShadowCascadeViews,
             m_config.rasterOutputKind, kComputeCullingObjectThreadsPerGroup, "ComputeCullingPass");
-        basic_telemetry::SetGauge("SARP.Culling.GraphWorkloadRecords.Dispatch",
+        br::render::CLodSetGauge("SARP.Culling.GraphWorkloadRecords.Dispatch",
             static_cast<std::int64_t>(frame.workloads.size()));
     }
     return frame;
@@ -433,22 +436,20 @@ void ComputeCullingPass::TakeFrameValues(const org::UpdateExecutionContext& exec
     const auto* renderContext = execution.hostData ? execution.hostData->Get<RenderContext>() : nullptr;
     if (!renderContext) return;
     m_taken.hasContext = true;
-    m_taken.settings = br::render::ReadCullingSettings(m_config, m_resources.virtualShadow.receiverSubpageMask != nullptr);
+    m_taken.settings = br::render::ReadCullingSettings(m_settingReaders, m_resources.virtualShadow.receiverSubpageMask != nullptr);
     m_taken.cullingFlags = br::render::BuildCullingFlags(m_config, m_taken.settings);
-    m_taken.expansionFactor = CLodNormalizePureComputePhase2ExpansionFactor(SettingsManager::GetInstance().getSettingGetter<uint32_t>(
-        m_config.isFirstPass ? CLodPureComputePhase2ExpansionFactorSettingName
-                             : CLodPureComputeReplayExpansionFactorSettingName)());
+    m_taken.expansionFactor = CLodNormalizePureComputePhase2ExpansionFactor(static_cast<uint32_t>(m_getExpansionFactor()));
     m_taken.rasterBucketCount = renderContext->preparedRasterBucketCount;
     if (!m_config.isFirstPass) return;
-    // PrepareCullingWorkloads reads the published indirect workloads for the views it admits (each view's id, slot and kind).
+    // PrepareCLodCullingWorkloads reads the published indirect workloads for the views it admits (each view's id, slot and kind).
     const auto& published = renderContext->publishedRendererState;
     m_taken.indirectWorkloads = published
         ? static_cast<const void*>(published->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>().get()) : nullptr;
     std::vector<uint64_t> views;
-    for (const auto& view : renderContext->Views()) {
+    for (const auto& view : CLodViews(*renderContext)) {
         views.push_back(view.id);
-        views.push_back(view.cameraBufferIndex | (uint64_t{view.primary} << 32) | (uint64_t{view.shadow} << 33)
-            | (uint64_t{view.cascade} << 34) | (uint64_t{static_cast<uint32_t>(view.lightType)} << 40));
+        views.push_back(view.cameraBufferIndex | (uint64_t{view.IsPrimary()} << 32) | (uint64_t{view.IsShadow()} << 33)
+            | (uint64_t{view.IsCascade()} << 34) | (uint64_t{view.hostLightType} << 40));
     }
     std::vector<uint64_t> hashed;
     br::render::AppendRevisionRows(hashed, views.data(), views.size());
@@ -483,19 +484,20 @@ void ComputeCullingPass::UpdateTraversalDepth(const UpdateContext& context)
     const auto residency = context.publishedRendererState
         ? context.publishedRendererState->geometryResidency.payload.Get<br::render::PublishedGeometryResidencyState>()
         : nullptr;
-    if (!residency) basic_telemetry::AddCounter("BasicRenderer.GeometryResidency.MissingAcceptedPublication");
+    if (!residency) br::render::CLodAddCounter("BasicRenderer.GeometryResidency.MissingAcceptedPublication");
     const uint32_t depth = residency ? residency->maxTraversalDepth : 0u;
-    basic_telemetry::SetGauge("BasicRenderer.GeometryResidency.PublishedDepth", static_cast<std::int64_t>(depth));
-    basic_telemetry::SetGauge("BasicRenderer.GeometryResidency.SelectedDepth", static_cast<std::int64_t>(depth));
+    br::render::CLodSetGauge("BasicRenderer.GeometryResidency.PublishedDepth", static_cast<std::int64_t>(depth));
+    br::render::CLodSetGauge("BasicRenderer.GeometryResidency.SelectedDepth", static_cast<std::int64_t>(depth));
     m_traversalDepth = depth;
 }
 
 bool ComputeCullingPass::UpdateViewTables(const UpdateContext& context)
 {
+    const auto views = CLodViews(context);
     bool changed = m_viewRasterInfoLayout.Update(
-        context.Views(), context.ViewCameraBufferSize(), m_config.rasterOutputKind, false);
+        views, context.ViewCameraBufferSize(), m_config.rasterOutputKind, false);
     if (m_config.UsesPerViewDepthOcclusion())
-        changed |= m_viewDepthLayout.Update(context.Views(), m_config.isFirstPass);
+        changed |= m_viewDepthLayout.Update(views, m_config.isFirstPass);
     return changed;
 }
 

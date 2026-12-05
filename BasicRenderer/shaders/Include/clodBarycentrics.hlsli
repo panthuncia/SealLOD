@@ -2,7 +2,13 @@
 #define CLOD_BARYCENTRICS_HLSLI
 
 // Screen-space barycentrics and their derivatives, for a visibility buffer pixel.
-// Requires clodResolveTypes.hlsli.
+
+struct BarycentricDeriv
+{
+    float3 m_lambda;
+    float3 m_ddx;
+    float3 m_ddy;
+};
 
 BarycentricDeriv CalcFullBary(float4 pt0, float4 pt1, float4 pt2, float2 pixelNdc, float2 winSize)
 {
@@ -45,13 +51,11 @@ BarycentricDeriv CalcFullBary(float4 pt0, float4 pt1, float4 pt2, float2 pixelNd
     return ret;
 }
 
-#if defined(VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE)
 bool ClodBarycentricDerivativesAreBackFacing(BarycentricDeriv bary)
 {
     const float detBarycentricDxDy = bary.m_ddx.y * bary.m_ddy.z - bary.m_ddy.y * bary.m_ddx.z;
     return detBarycentricDxDy > 0.0f;
 }
-#endif
 
 float3 InterpolateWithDeriv(BarycentricDeriv deriv, float v0, float v1, float v2)
 {

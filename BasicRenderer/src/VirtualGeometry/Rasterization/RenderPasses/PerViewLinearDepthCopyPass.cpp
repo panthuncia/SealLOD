@@ -8,6 +8,8 @@
 #include "BuiltinResources.h"
 #include "Resources/PixelBuffer.h"
 #include "Utilities/Utilities.h"
+#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
+#include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 
 #include <algorithm>
 #include <tuple>
@@ -48,12 +50,13 @@ void PerViewLinearDepthCopyPass::Update(const org::UpdateExecutionContext& execu
 
 bool PerViewLinearDepthCopyPass::UpdateViews(const UpdateContext& context) {
     std::vector<ViewSnapshot> views;
-    for (const auto& view : context.Views()) {
-        if (!view.visibilityBuffer || !view.linearDepthMap) continue;
-        const auto& projection = view.cameraInfo.unjitteredProjection;
-        views.push_back({view.visibilityBuffer, view.linearDepthMap,
-            view.visibilityBuffer->GetWidth(), view.visibilityBuffer->GetHeight(),
-            view.primary,
+    for (const auto& view : CLodViews(context)) {
+        if (!view.visibility || !view.linearDepth) continue;
+        const CameraInfo camera = br::render::AsCameraInfo(view.camera);
+        const auto& projection = camera.unjitteredProjection;
+        views.push_back({view.visibility, view.linearDepth,
+            view.visibility->GetWidth(), view.visibility->GetHeight(),
+            view.IsPrimary(),
             {as_uint(DirectX::XMVectorGetZ(projection.r[2])),
                 as_uint(DirectX::XMVectorGetZ(projection.r[3]))}});
     }

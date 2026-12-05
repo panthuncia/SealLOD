@@ -10,9 +10,39 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
 
 namespace org { class PixelBuffer; }
-namespace br::render { struct PreparedViewFrameData; }
+namespace br::render { struct PreparedViewFamilyState; }
+struct UpdateContext;
+struct RenderContext;
+
+// The frame's views in CLod's terms (clod::CLodViewInput). CLod's passes read their views through this, never the host's
+// prepared view data. A frame's views are converted once, the first time a pass asks for them, and shared by every pass of
+// that frame: a view family is immutable, so the conversion is cached by its identity.
+class CLodFrameViews {
+public:
+    CLodFrameViews() = default;
+    explicit CLodFrameViews(std::shared_ptr<const std::vector<clod::CLodViewInput>> views) : m_views(std::move(views)) {}
+
+    const clod::CLodViewInput* begin() const { return m_views ? m_views->data() : nullptr; }
+    const clod::CLodViewInput* end() const { return m_views ? m_views->data() + m_views->size() : nullptr; }
+    size_t size() const { return m_views ? m_views->size() : 0u; }
+    bool empty() const { return size() == 0u; }
+    // It is a contiguous range too, so it passes to a std::span<const clod::CLodViewInput> parameter as it is.
+    std::span<const clod::CLodViewInput> Span() const { return {begin(), size()}; }
+
+private:
+    std::shared_ptr<const std::vector<clod::CLodViewInput>> m_views;
+};
+
+// The converted views of a view family (empty for none). Thread-safe.
+CLodFrameViews CLodViewsOf(const std::shared_ptr<const br::render::PreparedViewFamilyState>& family);
+CLodFrameViews CLodViews(const UpdateContext& context);
+CLodFrameViews CLodViews(const RenderContext& context);
+// Drops the cached conversions. The cache holds the views' resources until their family is gone and another frame asks; a
+// graph's CLod extension calls this when it shuts down, so none outlive the renderer. A later call converts again.
+void ReleaseCLodFrameViews();
 
 // Per-camera inputs are copied during Update. Declare binds the table fields,
 // and Publish resolves those tokens against the frame's frozen backing.
@@ -22,7 +52,7 @@ namespace br::render { struct PreparedViewFrameData; }
 class CLodDeclaredViewDepthTable {
 public:
     CLodDeclaredViewDepthTable();
-    bool Update(std::span<const br::render::PreparedViewFrameData> views, bool useHistoryDepth);
+    bool Update(std::span<const clod::CLodViewInput> views, bool useHistoryDepth);
     void Declare(org::PassBuilder& builder);
     // Publishes the rows through `layout`, the one the pass's bindings carry. Cameras without depth history get index 0.
     uint32_t Publish(const org::PassPrepareContext& preparation, const org::PreparedTablePublisher& publisher,
@@ -66,7 +96,7 @@ struct CLodViewRasterDeclaration {
 
 class CLodDeclaredViewRasterTable {
 public:
-    bool Update(std::span<const br::render::PreparedViewFrameData> views, uint32_t viewCount,
+    bool Update(std::span<const clod::CLodViewInput> views, uint32_t viewCount,
         CLodRasterOutputKind outputKind, bool bindVisibility = true);
     void Declare(org::PassBuilder& builder);
     // What the last Declare declared; the pass keeps it in its bindings.
@@ -93,5 +123,5 @@ private:
 
 // Descriptor-free rows also feed the shared culling/page-job buffers.
 std::vector<CLodViewRasterInfo> BuildCLodVisibilityViewRasterInfoRows(
-    std::span<const br::render::PreparedViewFrameData> views,
+    std::span<const clod::CLodViewInput> views,
     uint32_t viewCount, CLodRasterOutputKind outputKind);

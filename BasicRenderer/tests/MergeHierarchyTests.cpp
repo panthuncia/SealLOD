@@ -3,7 +3,7 @@
 // - errors grow toward the root, which never refines away; with a cap, no node is over it and the top is a forest,
 // - items whose triangles are exact fold into nodes that keep them, with no portal,
 // - at any camera distance every item is drawn exactly once: by its open portal or by one drawn ancestor node,
-// - node clusters name material slots inside the palette,
+// - node clusters name material slots inside the palette, and host words an embedded mesh's pages carry survive the merge,
 // - with voxel items (forked parts), each branch on its own holds all of the above, and voxel-branch nodes voxelize them.
 
 #include <BasicRenderer/Assets/Import/ClusterLODMergeHierarchy.h>
@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -269,10 +271,11 @@ void TestHierarchy(const Case& test)
 		if (blob.size() < sizeof(header)) continue;
 		std::memcpy(&header, blob.data(), sizeof(header));
 		if (header.formatAndKind != CLOD_TRIANGLE_PAGE_MAGIC) continue;
+		CHECK((header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u); // merge builds take no host hook
 		for (uint32_t m = 0; m < header.meshletCount; ++m) {
 			CLodMeshletDescriptor desc{};
 			std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
-			const uint32_t slot = std::bit_cast<uint32_t>(desc.terrainRvtLocalSkyrimXYRadius);
+			const uint32_t slot = CLodDescriptorMaterialSlot(desc);
 			CHECK(slot < 3u);
 			slotsSeen |= 1u << slot;
 		}
@@ -424,6 +427,94 @@ void CheckPagesRefineInside(const ClusterLODPrebuildArtifacts& built)
 	}
 }
 
+// The host word AddHostWords gives a cluster: a function of its descriptor, which embedding and repacking keep apart from
+// its offsets and refined group.
+uint32_t TestHostWord(const CLodMeshletDescriptor& desc)
+{
+	return std::bit_cast<uint32_t>(desc.bounds.w) ^ 0xA5A5A5A5u;
+}
+
+// A triangle page as a build with a host hook would have made it (CLOD_PAGE_ATTRIBUTE_HOST_WORDS): the host-word array after the
+// core descriptors, and every later page offset moved past it.
+std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
+{
+	uint32_t magic = 0;
+	std::memcpy(&magic, page.data(), sizeof(magic));
+	if (magic != CLOD_TRIANGLE_PAGE_MAGIC) return page;
+	CLodPageHeader header{};
+	std::memcpy(&header, page.data(), sizeof(header));
+	CHECK((header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u);
+	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(CLodMeshletDescriptor));
+	const uint32_t shift = (header.meshletCount * 4u + 3u) & ~3u;
+	std::vector<uint32_t> words(header.meshletCount);
+	for (uint32_t m = 0; m < header.meshletCount; ++m) {
+		CLodMeshletDescriptor desc{};
+		std::memcpy(&desc, page.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
+		words[m] = TestHostWord(desc);
+	}
+	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionBitstreamOffset, &header.normalArrayOffset, &header.colorArrayOffset,
+			 &header.jointArrayOffset, &header.weightArrayOffset, &header.uvBitstreamDirectoryOffset, &header.triangleStreamOffset,
+			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
+		if (*offset != 0u) *offset += shift;
+	}
+	header.attributeMask |= CLOD_PAGE_ATTRIBUTE_HOST_WORDS;
+	std::vector<std::byte> out = page;
+	out.insert(out.begin() + static_cast<std::ptrdiff_t>(at), shift, std::byte{ 0 });
+	std::memcpy(out.data(), &header, sizeof(header));
+	std::memcpy(out.data() + at, words.data(), words.size() * sizeof(uint32_t));
+	// The UV bitstream directory and the UV descriptors' appearance block offsets are page offsets too.
+	for (uint32_t set = 0; header.uvBitstreamDirectoryOffset != 0u && set < header.uvSetCount; ++set) {
+		uint32_t entry = 0;
+		std::memcpy(&entry, out.data() + header.uvBitstreamDirectoryOffset + set * 4u, sizeof(entry));
+		entry += shift;
+		std::memcpy(out.data() + header.uvBitstreamDirectoryOffset + set * 4u, &entry, sizeof(entry));
+	}
+	for (uint32_t d = 0; header.uvDescriptorOffset != 0u && d < header.meshletCount * header.uvSetCount; ++d) {
+		CLodMeshletUvDescriptor uv{};
+		std::memcpy(&uv, out.data() + header.uvDescriptorOffset + d * sizeof(uv), sizeof(uv));
+		if (uv.reserved0 != 0u) uv.reserved0 += shift;
+		if (uv.reserved1 != 0u) uv.reserved1 += shift;
+		std::memcpy(out.data() + header.uvDescriptorOffset + d * sizeof(uv), &uv, sizeof(uv));
+	}
+	return out;
+}
+
+struct PageWordCounts {
+	uint32_t clusters = 0;
+	uint64_t slotSum = 0;
+	uint32_t pagesWithHostWords = 0;
+	uint32_t clustersInHostWordPages = 0;
+	uint32_t matchingHostWords = 0; // clusters whose host word is TestHostWord of their descriptor
+	uint32_t zeroHostWords = 0;
+};
+
+PageWordCounts CountPageWords(const std::vector<std::vector<std::byte>>& pages)
+{
+	PageWordCounts counts;
+	for (const auto& blob : pages) {
+		uint32_t magic = 0;
+		std::memcpy(&magic, blob.data(), sizeof(magic));
+		if (magic != CLOD_TRIANGLE_PAGE_MAGIC) continue;
+		CLodPageHeader header{};
+		std::memcpy(&header, blob.data(), sizeof(header));
+		const bool hostWords = (header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) != 0u;
+		counts.pagesWithHostWords += hostWords ? 1u : 0u;
+		for (uint32_t m = 0; m < header.meshletCount; ++m) {
+			CLodMeshletDescriptor desc{};
+			std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
+			++counts.clusters;
+			counts.slotSum += CLodDescriptorMaterialSlot(desc);
+			if (!hostWords) continue;
+			++counts.clustersInHostWordPages;
+			uint32_t word = 0;
+			std::memcpy(&word, blob.data() + CLodPageHostWordOffset(header.descriptorOffset, header.meshletCount, m), sizeof(word));
+			counts.matchingHostWords += word == TestHostWord(desc) ? 1u : 0u;
+			counts.zeroHostWords += word == 0u ? 1u : 0u;
+		}
+	}
+	return counts;
+}
+
 // Nesting: merged meshes embedded in a bigger one keep their groups (both branches), and their portals open the leaf
 // parts, renamed into the root's table, under transforms composed with the item's and material bases past the
 // palette block their palette landed in. A root that embeds them can itself be embedded.
@@ -537,6 +628,27 @@ void TestEmbedding()
 		}
 	}
 	CheckPagesRefineInside(built);
+
+	// Material slots with and without host words. Without a hook anywhere, no page has the array. With one embedded mesh's
+	// pages carrying host words (as a hooked build makes them), the root's pages carry each of its clusters' word through
+	// the copy and the repacking, every other cluster of such a page stores 0, and the slots are what they were.
+	{
+		const PageWordCounts plain = CountPageWords(built.cacheBuildData.meshPageBlobs);
+		CHECK(plain.pagesWithHostWords == 0u && plain.clusters != 0u);
+		std::vector<ClusterLODMergeEmbeddedMesh> hooked = embedded;
+		for (auto& page : hooked[0].meshPageBlobs) page = AddHostWords(page);
+		const PageWordCounts source = CountPageWords(hooked[0].meshPageBlobs);
+		CHECK(source.clusters != 0u && source.matchingHostWords == source.clusters);
+		ClusterLODMergeSettings hookedSettings = settings;
+		hookedSettings.embeddedMeshes = hooked;
+		const ClusterLODPrebuildArtifacts withWords = BuildClusterLODMergeHierarchy(geometries, items, hookedSettings);
+		const PageWordCounts words = CountPageWords(withWords.cacheBuildData.meshPageBlobs);
+		CHECK(words.clusters == plain.clusters && words.slotSum == plain.slotSum);
+		CHECK(words.pagesWithHostWords != 0u);
+		CHECK(words.matchingHostWords == source.clusters);
+		CHECK(words.matchingHostWords + words.zeroHostWords == words.clustersInHostWordPages);
+		CheckPagesRefineInside(withWords);
+	}
 
 	// The root's cache round-trips with the merged tables.
 	const std::string key = "test-merged:world_nested";

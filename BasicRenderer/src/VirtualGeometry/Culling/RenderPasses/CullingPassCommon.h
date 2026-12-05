@@ -36,7 +36,18 @@ struct CullingSettings {
     bool operator==(const CullingSettings&) const = default;
 };
 
-CullingSettings ReadCullingSettings(const CullingPassConfig& config, bool hasReceiverSubpageMask);
+// The settings ReadCullingSettings reads each frame: looked up once, when the pass is made, then read through these getters.
+struct CullingSettingReaders {
+    explicit CullingSettingReaders(const CullingPassConfig& config);
+    std::function<bool()> occlusion;
+    std::function<bool()> predictiveInvalidation;
+    std::function<bool()> frustumCulling;
+    std::function<int64_t()> softwareRasterThreshold;
+    std::function<int64_t()> forcedTraversalDepth;
+    std::function<int64_t()> receiverSubpageMode;
+};
+
+CullingSettings ReadCullingSettings(const CullingSettingReaders& readers, bool hasReceiverSubpageMask);
 // The CLOD_WG_FLAGS word: feature toggles, the software raster threshold and the phase.
 uint32_t BuildCullingFlags(const CullingPassConfig& config, const CullingSettings& settings);
 

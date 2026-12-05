@@ -10,7 +10,12 @@ Two libraries:
 
 - `HairCore`: offline half, static, no device or renderer dependency. Imports a groom, builds the GPU arrays, reads and
   writes `.groom`. `HairCoreTests` checks it (one executable, no framework).
-- `HairPlugin`: renderer half ([Runtime](#runtime)). Loads grooms, attaches them to scene entities, uploads them, and every
+- `HairModule`: renderer half ([Runtime](#runtime)), an ORG module: it reaches its host only through OpenRenderGraph and
+  ORGModuleServices (`org::modules` services, shader interfaces, `ModuleBindings`) and the scene through `IHairSceneSource`.
+  `Plugins/Hair/` is self-contained (the future ORGHair repository); BasicRenderer's binding of it (scene source, binding
+  table, shadow caster adapter, interface HLSL) is `BrHairIntegration` in [`Integrations/Hair/`](../Integrations/Hair), which
+  the demo links as `BasicRenderer::HairPlugin`. `HairModuleBoundaryAudit` fails if the module includes a host header, names
+  a `Builtin::` resource or links a host library. Loads grooms, attaches them to scene entities, uploads them, and every
   frame: selects LOD per cluster for the main view, simulates guides (when `hair.sim` is on) for grooms the view shows,
   evaluates the selected strands into a pool, rasterizes them into a hair visibility target and brings that into the
   frame by one of two paths. `BasicRendererDemo` registers it; SARP's renderer host does not.
@@ -857,8 +862,8 @@ inputs; absorption monotonic in melanin; mappings are pbrt's.
 
 ### Shaders
 
-In [`Plugins/Hair/shaders/`](../Plugins/Hair/shaders); the build stages them into `HairShaders/` in the renderer's runtime
-root, with `HairGPUTypes.h`, `HairRuntimeGPUTypes.h`, `HairLodShared.h`, `HairBsdfShared.h`, `HairScatterShared.h`,
+In [`Plugins/Hair/shaders/`](../Plugins/Hair/shaders); BasicRenderer's build stages them (`hair_stage_module_shaders`) into `HairShaders/` in the renderer's runtime
+root, its interface implementations into `HairShaders/HairHost/`, with `HairGPUTypes.h`, `HairRuntimeGPUTypes.h`, `HairLodShared.h`, `HairBsdfShared.h`, `HairScatterShared.h`,
 `HairVolumeShared.h` (and the later `*Shared.h`) in `HairShaders/Hair/`; compiled at run time. Include by path from the
 runtime root (`"HairShaders/hairStructs.hlsli"`); the main file is compiled from memory so has no folder. `hairStructs.hlsli`
 includes the type headers; `hairCommon.hlsli` has shared helpers (main camera, root following, point decoding, visibility key,
@@ -3423,10 +3428,10 @@ S17f's). Tools: `hair_tools/hairS17i`.
 
 ## Build and test
 
-`HairCore`, `HairCoreTests` and `HairPlugin` are in [`Plugins/Hair/CMakeLists.txt`](../Plugins/Hair/CMakeLists.txt) with explicit source lists: add new files there by hand, and new shaders or shared headers to the staging lists below them. `HairPlugin` links the renderer and uses its public headers only. From a SARP checkout, in a Visual Studio developer environment (the Ninja presets need it):
+`HairCore`, `HairCoreTests` and `HairModule` are in [`Plugins/Hair/CMakeLists.txt`](../Plugins/Hair/CMakeLists.txt) with explicit source lists: add new files there by hand, and new shaders or shared headers to the staging lists below them. That file also builds the module on its own (as the root of the ORGHair repository, with OpenRenderGraph and ORGModuleServices from `external/` or `ORGHAIR_*_DIR`) and defines `hair_stage_module_shaders(<target> <dir>)`, which hosts call to stage the shaders. `HairModule` links ORG and OMS only; BasicRenderer's `BrHairIntegration` ([`Integrations/Hair/CMakeLists.txt`](../Integrations/Hair/CMakeLists.txt)) links the renderer. From a SARP checkout, in a Visual Studio developer environment (the Ninja presets need it):
 
 ```powershell
-cmake --build build\ninja-renderer-host --config RelWithDebInfo --target HairCoreTests HairPlugin BasicRendererDemo
+cmake --build build\ninja-renderer-host --config RelWithDebInfo --target HairCoreTests HairModule BasicRendererDemo
 ctest -C RelWithDebInfo --test-dir build\ninja-renderer-host -R HairCore --output-on-failure
 ```
 

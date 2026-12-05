@@ -37,3 +37,7 @@
 [submodule "ORGModuleServices"]
 	path = ORGModuleServices
 	url = git@github.com:panthuncia/ORGModuleServices.git
+[submodule "Plugins/Hair"]
+	path = Plugins/Hair
+	url = git@github.com:panthuncia/ORG-Hair.git
+	branch = main

@@ -1,5 +1,5 @@
-#include <BasicRenderer/Assets/Import/CLodCache.h>
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <CLod/CLodCache.h>
+#include <CLod/ClusterLODUtilities.h>
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelPacking.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODPagePackingTelemetry.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
@@ -38,14 +38,16 @@
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
-#include <BasicRenderer/Streaming/TaskScheduler.h>
-#include "BasicRenderer/Assets/Geometry/VertexLayout.h"
-#include <BasicRenderer/Scene/VertexFlags.h>
+#include <CLod/CLodBuildHost.h>
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <CLod/CLodVertexFormat.h>
 #include <BasicRenderer/Assets/SGGX.h>
-#include "BasicRenderer/Assets/Import/VoxelGroupBuilder.h"
+#include <CLod/VoxelGroupBuilder.h>
 #include <meshoptimizer.h>
 
-#include "../shaders/Common/defines.h"
+#include "../shaders/Include/clod/clodPageFormat.h"
 
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODBuildState.h"
 #include "Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelFallback.h"

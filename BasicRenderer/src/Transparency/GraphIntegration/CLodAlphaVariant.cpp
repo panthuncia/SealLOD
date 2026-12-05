@@ -6,7 +6,6 @@
 
 #include "Scene/ECS/RendererECSManager.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtension.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitPass.h"
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitUpdatePass.h"
@@ -45,6 +44,20 @@ constexpr std::string_view kTransparentTransmittanceIntegratePassName = "Transpa
 constexpr std::string_view kTransparentVBOITShadePassName = "TransparentVBOITShadePass";
 constexpr std::string_view kTransparentVBOITResolvePassName = "TransparentVBOITResolvePass";
 
+// The render size the graph is built for. CLod variants are made and gathered inside a frame build, whose input holds the size
+// its settings snapshot also holds as renderResolution (the renderer overrides the snapshot's copy with it), so this is the value
+// the setting read returned. Outside a build, or before the build set its size, the setting as before.
+DirectX::XMUINT2 BuildRenderResolution()
+{
+    if (const auto* build = br::render::CurrentFrameBuild()) {
+        const auto& resolution = build->inputs.renderResolution;
+        if (resolution.x != 0u || resolution.y != 0u) {
+            return resolution;
+        }
+    }
+    return SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+}
+
 DirectX::XMUINT2 GetAVBOITLowResolution(const DirectX::XMUINT2& renderResolution)
 {
     const uint32_t downsampleFactor = (std::max)(1u, CLodAVBOITDefaultDownsampleFactor);
@@ -57,7 +70,7 @@ DirectX::XMUINT2 GetAVBOITLowResolution(const DirectX::XMUINT2& renderResolution
 org::TextureDescription CreateAVBOITOccupancyDescription()
 {
     org::TextureDescription desc;
-    const auto renderResolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+    const auto renderResolution = BuildRenderResolution();
     const auto lowResolution = GetAVBOITLowResolution(renderResolution);
 
     desc.channels = 1;
@@ -127,7 +140,7 @@ org::TextureDescription CreateAVBOITOccupancySliceMaskDescription()
 org::TextureDescription CreateAVBOITAccumulationDescription()
 {
     org::TextureDescription desc;
-    const auto renderResolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+    const auto renderResolution = BuildRenderResolution();
 
     desc.channels = 4;
     desc.format = rhi::Format::R16G16B16A16_Float;
@@ -157,7 +170,7 @@ org::TextureDescription CreateAVBOITShadingExtinctionDescription()
 org::TextureDescription CreateAVBOITEarlyDepthDescription()
 {
     org::TextureDescription desc;
-    const auto renderResolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+    const auto renderResolution = BuildRenderResolution();
 
     desc.channels = 1;
     desc.format = rhi::Format::R32_Typeless;
@@ -198,156 +211,173 @@ org::ExternalInsertPoint MakeTransparentCompositeInsertPoint()
 
 } // namespace
 
-void CLodAlphaVariant::InitializeDeepVisibilityResources(CLodExtension& extension)
+CLodAlphaVariant::CLodAlphaVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options)
+    : m_pipeline(CLodExtensionType::AlphaBlend, maxVisibleClusters, std::move(options))
 {
-    const auto& traits = GetVariantTraits(extension.m_type);
+    // The same order as before the split: the pipeline's buffers, then the transparency buffers, then the usage hints.
+    InitializeDeepVisibilityResources();
+    InitializeAVBOITResources();
+    m_pipeline.TagResourceUsages();
+    TagResourceUsages();
+}
+
+CLodAlphaVariant::~CLodAlphaVariant() = default;
+
+void CLodAlphaVariant::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses)
+{
+    m_pipeline.GatherStructuralPasses(rg, *this, outPasses);
+}
+
+void CLodAlphaVariant::InitializeDeepVisibilityResources()
+{
+    const auto& traits = GetVariantTraits(m_pipeline.Type());
     if (traits.rasterOutputKind != CLodRasterOutputKind::DeepVisibility) {
         return;
     }
 
 
-    extension.m_deepVisibilityNodesBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_deepVisibilityNodesBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
         sizeof(CLodDeepVisibilityNode),
         true,
         false,
         false,
         true);
-    extension.m_deepVisibilityNodesBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Nodes Buffer"));
+    m_deepVisibilityNodesBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Nodes Buffer"));
 
-    extension.m_deepVisibilityCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, true);
-    extension.m_deepVisibilityCounterBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Counter Buffer"));
-    PublishCLodResource<CLodDeepVisibilityCounterTag>(traits, extension.m_deepVisibilityCounterBuffer);
+    m_deepVisibilityCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, true);
+    m_deepVisibilityCounterBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Counter Buffer"));
+    PublishCLodResource<CLodDeepVisibilityCounterTag>(traits, m_deepVisibilityCounterBuffer);
 
-    extension.m_deepVisibilityOverflowCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, true);
-    extension.m_deepVisibilityOverflowCounterBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Overflow Counter Buffer"));
-    PublishCLodResource<CLodDeepVisibilityOverflowCounterTag>(traits, extension.m_deepVisibilityOverflowCounterBuffer);
+    m_deepVisibilityOverflowCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, true);
+    m_deepVisibilityOverflowCounterBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Overflow Counter Buffer"));
+    PublishCLodResource<CLodDeepVisibilityOverflowCounterTag>(traits, m_deepVisibilityOverflowCounterBuffer);
 
-    extension.m_deepVisibilityStatsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_deepVisibilityStatsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
         sizeof(CLodDeepVisibilityStats),
         true,
         false,
         true,
         true);
-    extension.m_deepVisibilityStatsBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Stats Buffer"));
-    PublishCLodResource<CLodDeepVisibilityStatsTag>(traits, extension.m_deepVisibilityStatsBuffer);
+    m_deepVisibilityStatsBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Stats Buffer"));
+    PublishCLodResource<CLodDeepVisibilityStatsTag>(traits, m_deepVisibilityStatsBuffer);
 }
 
-void CLodAlphaVariant::InitializeAVBOITResources(CLodExtension& extension)
+void CLodAlphaVariant::InitializeAVBOITResources()
 {
-    if (extension.m_type != CLodExtensionType::AlphaBlend) {
+    if (m_pipeline.Type() != CLodExtensionType::AlphaBlend) {
         return;
     }
 
-    const auto& traits = GetVariantTraits(extension.m_type);
+    const auto& traits = GetVariantTraits(m_pipeline.Type());
 
-    extension.m_AVBOITConfigBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_AVBOITConfigBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
         sizeof(CLodAVBOITConfig),
         true,
         false,
         false,
         false);
-    extension.m_AVBOITConfigBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Config Buffer"));
-    PublishCLodResource(traits, extension.m_AVBOITConfigBuffer);
+    m_AVBOITConfigBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Config Buffer"));
+    PublishCLodResource(traits, m_AVBOITConfigBuffer);
 
-    extension.m_AVBOITOccupancyHistogramBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_AVBOITOccupancyHistogramBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodAVBOITDefaultVirtualSliceCount,
         sizeof(uint32_t),
         true,
         false,
         false,
         false);
-    extension.m_AVBOITOccupancyHistogramBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy Histogram"));
-    PublishCLodResource(traits, extension.m_AVBOITOccupancyHistogramBuffer);
+    m_AVBOITOccupancyHistogramBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy Histogram"));
+    PublishCLodResource(traits, m_AVBOITOccupancyHistogramBuffer);
 
-    extension.m_AVBOITDepthWarpLUTBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_AVBOITDepthWarpLUTBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodAVBOITDepthWarpLUTResolution,
         sizeof(CLodAVBOITDepthWarpLUTEntry),
         true,
         false,
         false,
         false);
-    extension.m_AVBOITDepthWarpLUTBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Depth Warp LUT"));
-    PublishCLodResource(traits, extension.m_AVBOITDepthWarpLUTBuffer);
+    m_AVBOITDepthWarpLUTBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Depth Warp LUT"));
+    PublishCLodResource(traits, m_AVBOITDepthWarpLUTBuffer);
 
-    extension.m_AVBOITFitStateBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_AVBOITFitStateBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
         sizeof(CLodAVBOITFitState),
         true,
         false,
         false,
         false);
-    extension.m_AVBOITFitStateBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Adaptive Fit State"));
-    PublishCLodResource(traits, extension.m_AVBOITFitStateBuffer);
+    m_AVBOITFitStateBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Adaptive Fit State"));
+    PublishCLodResource(traits, m_AVBOITFitStateBuffer);
 
-    extension.m_AVBOITEarlyDepthTileCommandsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_AVBOITEarlyDepthTileCommandsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
         sizeof(CLodAVBOITEarlyDepthTileIndirectCommand),
         true,
         false,
         false,
         true);
-    extension.m_AVBOITEarlyDepthTileCommandsBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth Tile Commands"));
-    PublishCLodResource(traits, extension.m_AVBOITEarlyDepthTileCommandsBuffer);
+    m_AVBOITEarlyDepthTileCommandsBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth Tile Commands"));
+    PublishCLodResource(traits, m_AVBOITEarlyDepthTileCommandsBuffer);
 
-    extension.m_AVBOITEarlyDepthTileCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(
+    m_AVBOITEarlyDepthTileCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
         sizeof(uint32_t),
         true,
         false,
         false,
         true);
-    extension.m_AVBOITEarlyDepthTileCountBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth Tile Count"));
-    PublishCLodResource(traits, extension.m_AVBOITEarlyDepthTileCountBuffer);
+    m_AVBOITEarlyDepthTileCountBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth Tile Count"));
+    PublishCLodResource(traits, m_AVBOITEarlyDepthTileCountBuffer);
 
-    extension.m_AVBOITOccupancyTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancyDescription());
-    extension.m_AVBOITOccupancyTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy"));
-    PublishCLodResource(traits, extension.m_AVBOITOccupancyTexture);
+    m_AVBOITOccupancyTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancyDescription());
+    m_AVBOITOccupancyTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy"));
+    PublishCLodResource(traits, m_AVBOITOccupancyTexture);
 
-    extension.m_AVBOITCoverageTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancyDescription());
-    extension.m_AVBOITCoverageTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Coverage"));
-    PublishCLodResource(traits, extension.m_AVBOITCoverageTexture);
+    m_AVBOITCoverageTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancyDescription());
+    m_AVBOITCoverageTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Coverage"));
+    PublishCLodResource(traits, m_AVBOITCoverageTexture);
 
-    extension.m_AVBOITOccupancySliceMaskTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancySliceMaskDescription());
-    extension.m_AVBOITOccupancySliceMaskTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy Slice Mask"));
-    PublishCLodResource(traits, extension.m_AVBOITOccupancySliceMaskTexture);
+    m_AVBOITOccupancySliceMaskTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancySliceMaskDescription());
+    m_AVBOITOccupancySliceMaskTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy Slice Mask"));
+    PublishCLodResource(traits, m_AVBOITOccupancySliceMaskTexture);
 
-    extension.m_AVBOITExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITExtinctionDescription());
-    extension.m_AVBOITExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Extinction"));
-    PublishCLodResource(traits, extension.m_AVBOITExtinctionTexture);
+    m_AVBOITExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITExtinctionDescription());
+    m_AVBOITExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Extinction"));
+    PublishCLodResource(traits, m_AVBOITExtinctionTexture);
 
-    extension.m_AVBOITChromaticExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITChromaticExtinctionDescription());
-    extension.m_AVBOITChromaticExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Chromatic Extinction"));
-    PublishCLodResource(traits, extension.m_AVBOITChromaticExtinctionTexture);
+    m_AVBOITChromaticExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITChromaticExtinctionDescription());
+    m_AVBOITChromaticExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Chromatic Extinction"));
+    PublishCLodResource(traits, m_AVBOITChromaticExtinctionTexture);
 
-    extension.m_AVBOITIntegratedTransmittanceTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITIntegratedTransmittanceDescription());
-    extension.m_AVBOITIntegratedTransmittanceTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Integrated Transmittance"));
-    PublishCLodResource(traits, extension.m_AVBOITIntegratedTransmittanceTexture);
+    m_AVBOITIntegratedTransmittanceTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITIntegratedTransmittanceDescription());
+    m_AVBOITIntegratedTransmittanceTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Integrated Transmittance"));
+    PublishCLodResource(traits, m_AVBOITIntegratedTransmittanceTexture);
 
-    extension.m_AVBOITZeroTransmittanceSliceTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITZeroTransmittanceSliceDescription());
-    extension.m_AVBOITZeroTransmittanceSliceTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Zero Transmittance Slice"));
-    PublishCLodResource(traits, extension.m_AVBOITZeroTransmittanceSliceTexture);
+    m_AVBOITZeroTransmittanceSliceTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITZeroTransmittanceSliceDescription());
+    m_AVBOITZeroTransmittanceSliceTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Zero Transmittance Slice"));
+    PublishCLodResource(traits, m_AVBOITZeroTransmittanceSliceTexture);
 
-    extension.m_AVBOITAccumulationTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITAccumulationDescription());
-    extension.m_AVBOITAccumulationTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Accumulation"));
-    PublishCLodResource(traits, extension.m_AVBOITAccumulationTexture);
+    m_AVBOITAccumulationTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITAccumulationDescription());
+    m_AVBOITAccumulationTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Accumulation"));
+    PublishCLodResource(traits, m_AVBOITAccumulationTexture);
 
-    extension.m_AVBOITNormalizationTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITNormalizationDescription());
-    extension.m_AVBOITNormalizationTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Normalization"));
-    PublishCLodResource(traits, extension.m_AVBOITNormalizationTexture);
+    m_AVBOITNormalizationTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITNormalizationDescription());
+    m_AVBOITNormalizationTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Normalization"));
+    PublishCLodResource(traits, m_AVBOITNormalizationTexture);
 
-    extension.m_AVBOITShadingExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITShadingExtinctionDescription());
-    extension.m_AVBOITShadingExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Shading Extinction"));
-    PublishCLodResource(traits, extension.m_AVBOITShadingExtinctionTexture);
+    m_AVBOITShadingExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITShadingExtinctionDescription());
+    m_AVBOITShadingExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Shading Extinction"));
+    PublishCLodResource(traits, m_AVBOITShadingExtinctionTexture);
 
-    extension.m_AVBOITEarlyDepthTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITEarlyDepthDescription());
-    extension.m_AVBOITEarlyDepthTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth"));
-    PublishCLodResource(traits, extension.m_AVBOITEarlyDepthTexture);
+    m_AVBOITEarlyDepthTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITEarlyDepthDescription());
+    m_AVBOITEarlyDepthTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth"));
+    PublishCLodResource(traits, m_AVBOITEarlyDepthTexture);
 }
 
-void CLodAlphaVariant::TagResourceUsages(CLodExtension& extension)
+void CLodAlphaVariant::TagResourceUsages()
 {
     auto tagBufferUsage = [](const std::shared_ptr<org::Buffer>& buffer, std::string_view usage) {
         if (buffer) {
@@ -360,31 +390,30 @@ void CLodAlphaVariant::TagResourceUsages(CLodExtension& extension)
         }
     };
 
-    tagBufferUsage(extension.m_deepVisibilityNodesBuffer, "Cluster LOD deep visibility");
-    tagBufferUsage(extension.m_deepVisibilityCounterBuffer, "Cluster LOD deep visibility");
-    tagBufferUsage(extension.m_deepVisibilityOverflowCounterBuffer, "Cluster LOD deep visibility");
-    tagBufferUsage(extension.m_deepVisibilityStatsBuffer, "Cluster LOD deep visibility");
-    tagBufferUsage(extension.m_AVBOITConfigBuffer, "Cluster LOD AVBOIT");
-    tagBufferUsage(extension.m_AVBOITOccupancyHistogramBuffer, "Cluster LOD AVBOIT adaptive histogram");
-    tagBufferUsage(extension.m_AVBOITDepthWarpLUTBuffer, "Cluster LOD AVBOIT depth warp LUT");
-    tagBufferUsage(extension.m_AVBOITFitStateBuffer, "Cluster LOD AVBOIT adaptive fit state");
-    tagBufferUsage(extension.m_AVBOITEarlyDepthTileCommandsBuffer, "Cluster LOD AVBOIT early depth");
-    tagBufferUsage(extension.m_AVBOITEarlyDepthTileCountBuffer, "Cluster LOD AVBOIT early depth");
-    tagTextureUsage(extension.m_AVBOITOccupancyTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITCoverageTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITOccupancySliceMaskTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITExtinctionTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITChromaticExtinctionTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITIntegratedTransmittanceTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITZeroTransmittanceSliceTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITAccumulationTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITNormalizationTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITShadingExtinctionTexture, "Cluster LOD AVBOIT");
-    tagTextureUsage(extension.m_AVBOITEarlyDepthTexture, "Cluster LOD AVBOIT early depth");
+    tagBufferUsage(m_deepVisibilityNodesBuffer, "Cluster LOD deep visibility");
+    tagBufferUsage(m_deepVisibilityCounterBuffer, "Cluster LOD deep visibility");
+    tagBufferUsage(m_deepVisibilityOverflowCounterBuffer, "Cluster LOD deep visibility");
+    tagBufferUsage(m_deepVisibilityStatsBuffer, "Cluster LOD deep visibility");
+    tagBufferUsage(m_AVBOITConfigBuffer, "Cluster LOD AVBOIT");
+    tagBufferUsage(m_AVBOITOccupancyHistogramBuffer, "Cluster LOD AVBOIT adaptive histogram");
+    tagBufferUsage(m_AVBOITDepthWarpLUTBuffer, "Cluster LOD AVBOIT depth warp LUT");
+    tagBufferUsage(m_AVBOITFitStateBuffer, "Cluster LOD AVBOIT adaptive fit state");
+    tagBufferUsage(m_AVBOITEarlyDepthTileCommandsBuffer, "Cluster LOD AVBOIT early depth");
+    tagBufferUsage(m_AVBOITEarlyDepthTileCountBuffer, "Cluster LOD AVBOIT early depth");
+    tagTextureUsage(m_AVBOITOccupancyTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITCoverageTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITOccupancySliceMaskTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITExtinctionTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITChromaticExtinctionTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITIntegratedTransmittanceTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITZeroTransmittanceSliceTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITAccumulationTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITNormalizationTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITShadingExtinctionTexture, "Cluster LOD AVBOIT");
+    tagTextureUsage(m_AVBOITEarlyDepthTexture, "Cluster LOD AVBOIT early depth");
 }
 
-void CLodAlphaVariant::AppendSinglePassStructuralPasses(
-    CLodExtension& extension,
+void CLodAlphaVariant::AppendSinglePassPasses(
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     const RenderPhase& renderPhase,
@@ -402,25 +431,25 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
             org::ExternalPassDesc::Render(
                 MakeVariantPassName(traits, kTransparentExtinctionSetupPassName),
                 std::make_shared<AVBOITSetupPass>(
-                    extension.m_AVBOITConfigBuffer,
-                    extension.m_AVBOITFitStateBuffer,
-                    extension.m_AVBOITDepthWarpLUTBuffer,
-                    extension.m_AVBOITOccupancyTexture,
-                    extension.m_AVBOITCoverageTexture,
-                    extension.m_AVBOITOccupancySliceMaskTexture,
-                    extension.m_AVBOITExtinctionTexture,
-                    extension.m_AVBOITChromaticExtinctionTexture,
-                    extension.m_AVBOITIntegratedTransmittanceTexture,
-                    extension.m_AVBOITZeroTransmittanceSliceTexture,
-                    extension.m_AVBOITAccumulationTexture,
-                    extension.m_AVBOITNormalizationTexture,
-                    extension.m_AVBOITShadingExtinctionTexture)));
+                    m_AVBOITConfigBuffer,
+                    m_AVBOITFitStateBuffer,
+                    m_AVBOITDepthWarpLUTBuffer,
+                    m_AVBOITOccupancyTexture,
+                    m_AVBOITCoverageTexture,
+                    m_AVBOITOccupancySliceMaskTexture,
+                    m_AVBOITExtinctionTexture,
+                    m_AVBOITChromaticExtinctionTexture,
+                    m_AVBOITIntegratedTransmittanceTexture,
+                    m_AVBOITZeroTransmittanceSliceTexture,
+                    m_AVBOITAccumulationTexture,
+                    m_AVBOITNormalizationTexture,
+                    m_AVBOITShadingExtinctionTexture)));
 
         auto adaptiveFitPassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentExtinctionAdaptiveFitPassName),
             std::make_shared<AVBOITAdaptiveFitPass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITFitStateBuffer));
+                m_AVBOITConfigBuffer,
+                m_AVBOITFitStateBuffer));
         adaptiveFitPassDesc.At(org::ExternalInsertPoint::After(
             MakeVariantPassName(traits, kTransparentExtinctionSetupPassName)));
         outPasses.push_back(std::move(adaptiveFitPassDesc));
@@ -430,32 +459,32 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
             org::ExternalPassDesc::Render(
                 MakeVariantPassName(traits, "ClearDeepVisibilityPass"),
                 std::make_shared<ClearDeepVisibilityPass>(
-                    extension.m_deepVisibilityCounterBuffer,
-                    extension.m_deepVisibilityOverflowCounterBuffer,
-                    extension.m_deepVisibilityStatsBuffer)));
+                    m_deepVisibilityCounterBuffer,
+                    m_deepVisibilityOverflowCounterBuffer,
+                    m_deepVisibilityStatsBuffer)));
 
         if (useReyesForThisVariant) {
             outPasses.push_back(
                 org::ExternalPassDesc::Compute(
                     MakeVariantPassName(traits, "ReyesPatchRasterPass1"),
                     std::make_shared<ReyesDeepVisibilityRasterizationPass>(
-                        extension.m_visibleClustersBuffer,
-                        extension.m_visibleClusterTransformIndicesBuffer,
-                        extension.m_reyesDiceQueueBuffer,
-                        extension.m_reyesDiceQueueCounterBuffer,
-                        extension.m_reyesRasterWorkBuffer,
-                        extension.m_reyesRasterWorkCounterBuffer,
-                        extension.m_reyesTessTableConfigsBuffer,
-                        extension.m_reyesTessTableVerticesBuffer,
-                        extension.m_reyesTessTableTrianglesBuffer,
-                        extension.m_reyesRasterWorkIndirectArgsBuffer,
-                        extension.m_reyesTelemetryBufferPhase1,
-                        extension.m_deepVisibilityNodesBuffer,
-                        extension.m_deepVisibilityCounterBuffer,
-                        extension.m_deepVisibilityOverflowCounterBuffer,
+                        m_pipeline.Resources().m_visibleClustersBuffer,
+                        m_pipeline.Resources().m_visibleClusterTransformIndicesBuffer,
+                        m_pipeline.Resources().m_reyesDiceQueueBuffer,
+                        m_pipeline.Resources().m_reyesDiceQueueCounterBuffer,
+                        m_pipeline.Resources().m_reyesRasterWorkBuffer,
+                        m_pipeline.Resources().m_reyesRasterWorkCounterBuffer,
+                        m_pipeline.Resources().m_reyesTessTableConfigsBuffer,
+                        m_pipeline.Resources().m_reyesTessTableVerticesBuffer,
+                        m_pipeline.Resources().m_reyesTessTableTrianglesBuffer,
+                        m_pipeline.Resources().m_reyesRasterWorkIndirectArgsBuffer,
+                        m_pipeline.Resources().m_reyesTelemetryBufferPhase1,
+                        m_deepVisibilityNodesBuffer,
+                        m_deepVisibilityCounterBuffer,
+                        m_deepVisibilityOverflowCounterBuffer,
                         slabGroup,
                         MakeVariantResourceName(traits, "Reyes Deep Visibility View Raster Info Buffer"),
-                        CLodReyesPatchVisibilityIndexBase(extension.m_visibleClusterCapacity))));
+                        CLodReyesPatchVisibilityIndexBase(m_pipeline.Resources().m_visibleClusterCapacity))));
         }
     }
 
@@ -469,16 +498,16 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
             MakeVariantPassName(traits, kTransparentExtinctionOccupancyPassName),
             std::make_shared<ClusterRasterizationPass>(
                 occupancyPassInputs,
-                extension.m_compactedVisibleClustersBuffer,
-                extension.m_compactedVisibleClusterTransformIndicesBuffer,
-                extension.m_rasterBucketsHistogramBuffer,
-                extension.m_rasterBucketsIndirectArgsBuffer,
-                extension.m_sortedToUnsortedMappingBuffer,
+                m_pipeline.Resources().m_compactedVisibleClustersBuffer,
+                m_pipeline.Resources().m_compactedVisibleClusterTransformIndicesBuffer,
+                m_pipeline.Resources().m_rasterBucketsHistogramBuffer,
+                m_pipeline.Resources().m_rasterBucketsIndirectArgsBuffer,
+                m_pipeline.Resources().m_sortedToUnsortedMappingBuffer,
                 nullptr,
                 nullptr,
                 nullptr,
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITOccupancyTexture,
+                m_AVBOITConfigBuffer,
+                m_AVBOITOccupancyTexture,
                 nullptr,
                 nullptr,
                 nullptr,
@@ -486,12 +515,12 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
                 nullptr,
                 nullptr,
                 nullptr,
-                extension.m_visibleClustersBuffer,
+                m_pipeline.Resources().m_visibleClustersBuffer,
                 slabGroup,
                 nullptr,
                 nullptr,
                 nullptr,
-                extension.m_AVBOITOccupancySliceMaskTexture));
+                m_AVBOITOccupancySliceMaskTexture));
         occupancyPassDesc.GeometryPass();
         occupancyPassDesc.At(org::ExternalInsertPoint::After(
             MakeVariantPassName(traits, kTransparentExtinctionAdaptiveFitPassName)));
@@ -500,10 +529,10 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
         auto occupancyHistogramPassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentExtinctionOccupancyHistogramPassName),
             std::make_shared<AVBOITOccupancyHistogramPass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITOccupancyTexture,
-                extension.m_AVBOITOccupancySliceMaskTexture,
-                extension.m_AVBOITOccupancyHistogramBuffer));
+                m_AVBOITConfigBuffer,
+                m_AVBOITOccupancyTexture,
+                m_AVBOITOccupancySliceMaskTexture,
+                m_AVBOITOccupancyHistogramBuffer));
         occupancyHistogramPassDesc.At(org::ExternalInsertPoint::After(
             MakeVariantPassName(traits, kTransparentExtinctionOccupancyPassName)));
         outPasses.push_back(std::move(occupancyHistogramPassDesc));
@@ -511,9 +540,9 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
         auto adaptiveFitUpdatePassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentExtinctionAdaptiveFitUpdatePassName),
             std::make_shared<AVBOITAdaptiveFitUpdatePass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITOccupancyHistogramBuffer,
-                extension.m_AVBOITFitStateBuffer));
+                m_AVBOITConfigBuffer,
+                m_AVBOITOccupancyHistogramBuffer,
+                m_AVBOITFitStateBuffer));
         adaptiveFitUpdatePassDesc.At(org::ExternalInsertPoint::After(
             MakeVariantPassName(traits, kTransparentExtinctionOccupancyHistogramPassName)));
         outPasses.push_back(std::move(adaptiveFitUpdatePassDesc));
@@ -521,9 +550,9 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
         auto depthWarpPassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentExtinctionDepthWarpPassName),
             std::make_shared<AVBOITDepthWarpPass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITOccupancyHistogramBuffer,
-                extension.m_AVBOITDepthWarpLUTBuffer));
+                m_AVBOITConfigBuffer,
+                m_AVBOITOccupancyHistogramBuffer,
+                m_AVBOITDepthWarpLUTBuffer));
         depthWarpPassDesc.At(org::ExternalInsertPoint::After(
             MakeVariantPassName(traits, kTransparentExtinctionAdaptiveFitUpdatePassName)));
         outPasses.push_back(std::move(depthWarpPassDesc));
@@ -531,10 +560,10 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
         auto occupancyRemapPassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentExtinctionOccupancyRemapPassName),
             std::make_shared<AVBOITOccupancyRemapPass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITOccupancyTexture,
-                extension.m_AVBOITOccupancySliceMaskTexture,
-                extension.m_AVBOITDepthWarpLUTBuffer));
+                m_AVBOITConfigBuffer,
+                m_AVBOITOccupancyTexture,
+                m_AVBOITOccupancySliceMaskTexture,
+                m_AVBOITDepthWarpLUTBuffer));
         occupancyRemapPassDesc.At(org::ExternalInsertPoint::After(
             MakeVariantPassName(traits, kTransparentExtinctionDepthWarpPassName)));
         outPasses.push_back(std::move(occupancyRemapPassDesc));
@@ -542,12 +571,12 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
         auto sparseClearPassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentExtinctionSparseClearPassName),
             std::make_shared<AVBOITSparseClearPass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITOccupancyTexture,
-                extension.m_AVBOITOccupancySliceMaskTexture,
-                extension.m_AVBOITExtinctionTexture,
-                extension.m_AVBOITChromaticExtinctionTexture,
-                extension.m_AVBOITZeroTransmittanceSliceTexture));
+                m_AVBOITConfigBuffer,
+                m_AVBOITOccupancyTexture,
+                m_AVBOITOccupancySliceMaskTexture,
+                m_AVBOITExtinctionTexture,
+                m_AVBOITChromaticExtinctionTexture,
+                m_AVBOITZeroTransmittanceSliceTexture));
         sparseClearPassDesc.At(org::ExternalInsertPoint::After(
             MakeVariantPassName(traits, kTransparentExtinctionOccupancyRemapPassName)));
         outPasses.push_back(std::move(sparseClearPassDesc));
@@ -568,30 +597,29 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
                 : std::string_view("RasterizeClustersPass1")),
         std::make_shared<ClusterRasterizationPass>(
             rasterizePassInputs,
-            extension.m_compactedVisibleClustersBuffer,
-            extension.m_compactedVisibleClusterTransformIndicesBuffer,
-            extension.m_rasterBucketsHistogramBuffer,
-            extension.m_rasterBucketsIndirectArgsBuffer,
-            extension.m_sortedToUnsortedMappingBuffer,
-            useAVBOIT ? nullptr : extension.m_deepVisibilityNodesBuffer,
-            useAVBOIT ? nullptr : extension.m_deepVisibilityCounterBuffer,
-            useAVBOIT ? nullptr : extension.m_deepVisibilityOverflowCounterBuffer,
-            useAVBOIT ? extension.m_AVBOITConfigBuffer : nullptr,
-            useAVBOIT ? extension.m_AVBOITOccupancyTexture : nullptr,
-            useAVBOIT ? extension.m_AVBOITExtinctionTexture : nullptr,
-            useAVBOIT ? extension.m_AVBOITChromaticExtinctionTexture : nullptr,
+            m_pipeline.Resources().m_compactedVisibleClustersBuffer,
+            m_pipeline.Resources().m_compactedVisibleClusterTransformIndicesBuffer,
+            m_pipeline.Resources().m_rasterBucketsHistogramBuffer,
+            m_pipeline.Resources().m_rasterBucketsIndirectArgsBuffer,
+            m_pipeline.Resources().m_sortedToUnsortedMappingBuffer,
+            useAVBOIT ? nullptr : m_deepVisibilityNodesBuffer,
+            useAVBOIT ? nullptr : m_deepVisibilityCounterBuffer,
+            useAVBOIT ? nullptr : m_deepVisibilityOverflowCounterBuffer,
+            useAVBOIT ? m_AVBOITConfigBuffer : nullptr,
+            useAVBOIT ? m_AVBOITOccupancyTexture : nullptr,
+            useAVBOIT ? m_AVBOITExtinctionTexture : nullptr,
+            useAVBOIT ? m_AVBOITChromaticExtinctionTexture : nullptr,
             nullptr,
             nullptr,
             nullptr,
             nullptr,
             nullptr,
-            useAVBOIT ? extension.m_visibleClustersBuffer : nullptr,
+            useAVBOIT ? m_pipeline.Resources().m_visibleClustersBuffer : nullptr,
             slabGroup));
     rasterizeDeepVisibilityPassDesc.GeometryPass();
     outPasses.push_back(std::move(rasterizeDeepVisibilityPassDesc));
 
     AppendSinglePassResolveTail(
-        extension,
         traits,
         slabGroup,
         renderPhase,
@@ -601,7 +629,6 @@ void CLodAlphaVariant::AppendSinglePassStructuralPasses(
 }
 
 void CLodAlphaVariant::AppendSinglePassResolveTail(
-    CLodExtension& extension,
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
     const RenderPhase& renderPhase,
@@ -617,25 +644,25 @@ void CLodAlphaVariant::AppendSinglePassResolveTail(
         auto integratePassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentTransmittanceIntegratePassName),
             std::make_shared<AVBOITIntegratePass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITFitStateBuffer,
-                extension.m_AVBOITOccupancyTexture,
-                extension.m_AVBOITCoverageTexture,
-                extension.m_AVBOITOccupancySliceMaskTexture,
-                extension.m_AVBOITExtinctionTexture,
-                extension.m_AVBOITChromaticExtinctionTexture,
-                extension.m_AVBOITIntegratedTransmittanceTexture,
-                extension.m_AVBOITZeroTransmittanceSliceTexture));
+                m_AVBOITConfigBuffer,
+                m_AVBOITFitStateBuffer,
+                m_AVBOITOccupancyTexture,
+                m_AVBOITCoverageTexture,
+                m_AVBOITOccupancySliceMaskTexture,
+                m_AVBOITExtinctionTexture,
+                m_AVBOITChromaticExtinctionTexture,
+                m_AVBOITIntegratedTransmittanceTexture,
+                m_AVBOITZeroTransmittanceSliceTexture));
         integratePassDesc.At(MakeTransparentTailInsertPoint());
         outPasses.push_back(std::move(integratePassDesc));
 
         auto earlyDepthBuildPassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentVBOITEarlyDepthBuildPassName),
             std::make_shared<AVBOITEarlyDepthBuildPass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITZeroTransmittanceSliceTexture,
-                extension.m_AVBOITEarlyDepthTileCommandsBuffer,
-                extension.m_AVBOITEarlyDepthTileCountBuffer));
+                m_AVBOITConfigBuffer,
+                m_AVBOITZeroTransmittanceSliceTexture,
+                m_AVBOITEarlyDepthTileCommandsBuffer,
+                m_AVBOITEarlyDepthTileCountBuffer));
         {
             auto insertPoint = MakeTransparentTailInsertPoint();
             insertPoint.after.push_back(MakeVariantPassName(traits, kTransparentTransmittanceIntegratePassName));
@@ -646,10 +673,10 @@ void CLodAlphaVariant::AppendSinglePassResolveTail(
         auto earlyDepthPassDesc = org::ExternalPassDesc::Render(
             MakeVariantPassName(traits, kTransparentVBOITEarlyDepthPassName),
             std::make_shared<AVBOITEarlyDepthPass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITEarlyDepthTileCommandsBuffer,
-                extension.m_AVBOITEarlyDepthTileCountBuffer,
-                extension.m_AVBOITEarlyDepthTexture));
+                m_AVBOITConfigBuffer,
+                m_AVBOITEarlyDepthTileCommandsBuffer,
+                m_AVBOITEarlyDepthTileCountBuffer,
+                m_AVBOITEarlyDepthTexture));
         {
             auto insertPoint = MakeTransparentTailInsertPoint();
             insertPoint.after.push_back(MakeVariantPassName(traits, kTransparentVBOITEarlyDepthBuildPassName));
@@ -666,30 +693,30 @@ void CLodAlphaVariant::AppendSinglePassResolveTail(
             MakeVariantPassName(traits, kTransparentVBOITShadePassName),
             std::make_shared<ClusterRasterizationPass>(
                 shadePassInputs,
-                extension.m_compactedVisibleClustersBuffer,
-                extension.m_compactedVisibleClusterTransformIndicesBuffer,
-                extension.m_rasterBucketsHistogramBuffer,
-                extension.m_rasterBucketsIndirectArgsBuffer,
-                extension.m_sortedToUnsortedMappingBuffer,
+                m_pipeline.Resources().m_compactedVisibleClustersBuffer,
+                m_pipeline.Resources().m_compactedVisibleClusterTransformIndicesBuffer,
+                m_pipeline.Resources().m_rasterBucketsHistogramBuffer,
+                m_pipeline.Resources().m_rasterBucketsIndirectArgsBuffer,
+                m_pipeline.Resources().m_sortedToUnsortedMappingBuffer,
                 nullptr,
                 nullptr,
                 nullptr,
-                extension.m_AVBOITConfigBuffer,
+                m_AVBOITConfigBuffer,
                 nullptr,
                 nullptr,
                 nullptr,
-                extension.m_AVBOITIntegratedTransmittanceTexture,
-                extension.m_AVBOITZeroTransmittanceSliceTexture,
-                extension.m_AVBOITAccumulationTexture,
-                extension.m_AVBOITNormalizationTexture,
-                extension.m_AVBOITShadingExtinctionTexture,
-                extension.m_visibleClustersBuffer,
+                m_AVBOITIntegratedTransmittanceTexture,
+                m_AVBOITZeroTransmittanceSliceTexture,
+                m_AVBOITAccumulationTexture,
+                m_AVBOITNormalizationTexture,
+                m_AVBOITShadingExtinctionTexture,
+                m_pipeline.Resources().m_visibleClustersBuffer,
                 slabGroup,
                 nullptr,
                 nullptr,
                 nullptr,
                 nullptr,
-                extension.m_AVBOITEarlyDepthTexture));
+                m_AVBOITEarlyDepthTexture));
         shadePassDesc.GeometryPass();
         {
             auto insertPoint = MakeTransparentTailInsertPoint();
@@ -701,10 +728,10 @@ void CLodAlphaVariant::AppendSinglePassResolveTail(
         auto resolvePassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, kTransparentVBOITResolvePassName),
             std::make_shared<AVBOITResolvePass>(
-                extension.m_AVBOITConfigBuffer,
-                extension.m_AVBOITAccumulationTexture,
-                extension.m_AVBOITNormalizationTexture,
-                extension.m_AVBOITShadingExtinctionTexture));
+                m_AVBOITConfigBuffer,
+                m_AVBOITAccumulationTexture,
+                m_AVBOITNormalizationTexture,
+                m_AVBOITShadingExtinctionTexture));
         {
             auto insertPoint = MakeTransparentCompositeInsertPoint();
             insertPoint.after.push_back(MakeVariantPassName(traits, kTransparentVBOITShadePassName));
@@ -717,16 +744,16 @@ void CLodAlphaVariant::AppendSinglePassResolveTail(
     auto resolveDeepVisibilityPassDesc = org::ExternalPassDesc::Compute(
         MakeVariantPassName(traits, "DeepVisibilityResolvePass"),
         std::make_shared<DeepVisibilityResolvePass>(
-            extension.m_visibleClustersBuffer,
-            disableReyesTessellation ? nullptr : extension.m_reyesDiceQueueBuffer,
-            disableReyesTessellation ? nullptr : extension.m_reyesTessTableConfigsBuffer,
-            disableReyesTessellation ? nullptr : extension.m_reyesTessTableVerticesBuffer,
-            disableReyesTessellation ? nullptr : extension.m_reyesTessTableTrianglesBuffer,
-            extension.m_deepVisibilityNodesBuffer,
-            extension.m_deepVisibilityCounterBuffer,
-            extension.m_deepVisibilityOverflowCounterBuffer,
-            extension.m_deepVisibilityStatsBuffer,
-            CLodReyesPatchVisibilityIndexBase(extension.m_visibleClusterCapacity)));
+            m_pipeline.Resources().m_visibleClustersBuffer,
+            disableReyesTessellation ? nullptr : m_pipeline.Resources().m_reyesDiceQueueBuffer,
+            disableReyesTessellation ? nullptr : m_pipeline.Resources().m_reyesTessTableConfigsBuffer,
+            disableReyesTessellation ? nullptr : m_pipeline.Resources().m_reyesTessTableVerticesBuffer,
+            disableReyesTessellation ? nullptr : m_pipeline.Resources().m_reyesTessTableTrianglesBuffer,
+            m_deepVisibilityNodesBuffer,
+            m_deepVisibilityCounterBuffer,
+            m_deepVisibilityOverflowCounterBuffer,
+            m_deepVisibilityStatsBuffer,
+            CLodReyesPatchVisibilityIndexBase(m_pipeline.Resources().m_visibleClusterCapacity)));
     resolveDeepVisibilityPassDesc.At(MakeTransparentCompositeInsertPoint());
     outPasses.push_back(std::move(resolveDeepVisibilityPassDesc));
 }

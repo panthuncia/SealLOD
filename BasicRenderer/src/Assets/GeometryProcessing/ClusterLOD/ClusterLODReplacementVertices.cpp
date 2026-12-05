@@ -14,7 +14,12 @@
 #include <ThirdParty/meshoptimizer/clusterlod.h>
 #include <tracy/Tracy.hpp>
 
-#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include <CLod/CLodBuildHost.h>
+#include <atomic>
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <mutex>
 
 namespace clod_detail {
 
@@ -590,7 +595,7 @@ namespace clod_detail {
 			// Isolated: this thread, waiting for the ranges, must not take another group's task, which would reuse its per-thread
 			// state (the validation baseline a group's candidates share).
 			oneapi::tbb::this_task_arena::isolate([&] {
-				TaskSchedulerManager::GetInstance().ParallelFor("ClusterLODReplacementVertices::Fit", chunks, [&](size_t chunk) {
+				clod::ParallelFor("ClusterLODReplacementVertices::Fit", chunks, [&](size_t chunk) {
 					const uint32_t first = static_cast<uint32_t>(chunk) * kFitChunkVertices;
 					fitRange(first, std::min(first + kFitChunkVertices, static_cast<uint32_t>(vertexCount)));
 				});

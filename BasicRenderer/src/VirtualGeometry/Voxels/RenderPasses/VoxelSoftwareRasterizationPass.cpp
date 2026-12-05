@@ -89,7 +89,7 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext())
-        (void)m_viewRasterInfoTable.Update(seed->Views(), seed->ViewCameraBufferSize(), m_outputKind);
+        (void)m_viewRasterInfoTable.Update(CLodViews(*seed), seed->ViewCameraBufferSize(), m_outputKind);
     auto* builder = &declaration;
     builder->PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     const org::ResourceState indirectState{
@@ -192,7 +192,7 @@ void VoxelSoftwareRasterizationPass::Update(const org::UpdateExecutionContext& e
 {
     auto* updateContext = executionContext.hostData->Get<UpdateContext>();
     auto& context = *updateContext;
-    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(context.Views(), context.ViewCameraBufferSize(), m_outputKind);
+    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(CLodViews(context), context.ViewCameraBufferSize(), m_outputKind);
 }
 
 bool VoxelSoftwareRasterizationPass::DeclaredResourcesChanged() const

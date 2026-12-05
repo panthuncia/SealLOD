@@ -4,6 +4,7 @@
 
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "BasicRenderer/Scene/RendererComponents.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodInstances.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 
@@ -36,9 +37,8 @@ public:
         std::shared_ptr<org::Buffer> pageMetadataBuffer,
         std::shared_ptr<org::Buffer> directionalPageViewInfoBuffer,
         std::shared_ptr<org::Buffer> statsBuffer,
-        // Made once on the render thread (FrameBuildInputs::vsmTransformChangedQuery). Null makes one here, which needs the
-        // render thread.
-        std::shared_ptr<flecs::query<const Components::ObjectDrawInfo>> transformChangedQuery,
+        // The host's moved shadow casters this frame (BasicRenderer: br::render::BrCLodInstanceChanges). Null: none.
+        std::shared_ptr<const clod::ICLodInstanceChanges> instanceChanges,
         std::shared_ptr<VirtualShadowInvalidationQueue> extensionInvalidations = nullptr);
 
     VirtualShadowMapInvalidatePagesBindings Declare(org::PassBuilder& builder);
@@ -63,5 +63,5 @@ private:
     uint32_t m_pendingInputCount = 0u;
     uint32_t m_pendingBoundsCount = 0u;
     bool m_invalidateAllActiveClipmaps = false;
-    std::shared_ptr<flecs::query<const Components::ObjectDrawInfo>> m_transformChangedQuery;
+    std::shared_ptr<const clod::ICLodInstanceChanges> m_instanceChanges;
 };

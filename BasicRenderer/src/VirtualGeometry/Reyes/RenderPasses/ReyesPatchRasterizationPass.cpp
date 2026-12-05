@@ -8,7 +8,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
@@ -135,7 +135,7 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
     }
     bindings.phase = m_phaseIndex;
     bindings.patchIndexBase = m_patchVisibilityIndexBase;
-    bindings.enabled = !SettingsManager::GetInstance().getSettingGetter<bool>(CLodDisableNonVoxelVisibilitySettingName)();
+    bindings.enabled = !br::render::CLodTryGetBoolSetting(CLodDisableNonVoxelVisibilitySettingName).value();
     m_pipelines.Clear();
     m_pipelines.Add(bindings.pipeline);
     return bindings;
@@ -150,15 +150,15 @@ bool ReyesPatchRasterizationPass::UpdateViews(const UpdateContext& context)
 {
     std::vector<ViewInput> viewInputs;
     std::vector<CLodViewRasterInfo> rows(context.ViewCameraBufferSize());
-    for (const auto& view : context.Views()) {
+    for (const auto& view : CLodViews(context)) {
         const auto camera = view.cameraBufferIndex;
-        if (camera >= rows.size() || !view.visibilityBuffer) continue;
+        if (camera >= rows.size() || !view.visibility) continue;
         auto& info = rows[camera];
-        info.scissorMaxX = view.visibilityBuffer->GetWidth();
-        info.scissorMaxY = view.visibilityBuffer->GetHeight();
+        info.scissorMaxX = view.visibility->GetWidth();
+        info.scissorMaxY = view.visibility->GetHeight();
         info.viewportScaleX = 1.0f;
         info.viewportScaleY = 1.0f;
-        viewInputs.push_back({camera, view.visibilityBuffer});
+        viewInputs.push_back({camera, view.visibility});
     }
     // The row count is part of the declaration. It grows in powers of two, so a new camera only rarely redeclares.
     rows.resize((std::max<size_t>)(16u, std::bit_ceil(rows.size())));

@@ -45,6 +45,37 @@ inline MaterialCompileFlags operator|=(MaterialCompileFlags& a, MaterialCompileF
 	return a;
 }
 
+// A compile-flag value is a geometry variant combined with material features. The two halves partition the bits, so the
+// combined value (what PSO keys, permutation tables and compile-flag slots use) is their bitwise or, unchanged by the split.
+//
+// The geometry variant is what the CLod geometry says about a surface: voxel clusters, Reyes patches, decoded vertex colours
+// and skinning (CLod's geometry feature mask, clod/clodMaterialSlot.hlsli). Material features are everything else: what the
+// material's technique asks for, plus the evaluation dimensions the renderer adds per pass (MaterialEvalColorOnly,
+// TerrainRvtTelemetry). A technique may itself carry a geometry bit (a voxel material's technique carries
+// MaterialCompileVoxel), so the halves are split from a combined value rather than assumed to come from separate sources.
+inline constexpr uint64_t kMaterialCompileGeometryVariantMask =
+	MaterialCompileVoxel |
+	MaterialCompileClodReyesPatch |
+	MaterialCompileClodVertexColor |
+	MaterialCompileClodSkinning;
+// Every bit not in the geometry variant is a material feature, so a new MaterialCompileFlags bit is a material feature unless
+// it is added to kMaterialCompileGeometryVariantMask.
+inline constexpr uint64_t kMaterialCompileMaterialFeaturesMask = ~kMaterialCompileGeometryVariantMask;
+
+inline constexpr MaterialCompileFlags GetMaterialCompileGeometryVariant(MaterialCompileFlags flags) {
+	return static_cast<MaterialCompileFlags>(static_cast<uint64_t>(flags) & kMaterialCompileGeometryVariantMask);
+}
+
+inline constexpr MaterialCompileFlags GetMaterialCompileMaterialFeatures(MaterialCompileFlags flags) {
+	return static_cast<MaterialCompileFlags>(static_cast<uint64_t>(flags) & kMaterialCompileMaterialFeaturesMask);
+}
+
+// The combined compile-flag value: GetMaterialCompileMaterialFeatures(f) and GetMaterialCompileGeometryVariant(f) compose
+// back to f for every f.
+inline constexpr MaterialCompileFlags ComposeMaterialCompileFlags(MaterialCompileFlags materialFeatures, MaterialCompileFlags geometryVariant) {
+	return static_cast<MaterialCompileFlags>(static_cast<uint64_t>(materialFeatures) | static_cast<uint64_t>(geometryVariant));
+}
+
 struct DrawWorkloadKey {
     MaterialCompileFlags compileFlags = MaterialCompileFlags::MaterialCompileNone;
     RenderPhase renderPhase;

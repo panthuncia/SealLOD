@@ -99,7 +99,7 @@ SkeletonManager::SkeletonManager(std::shared_ptr<org::runtime::IUploadService> u
         static_cast<size_t>(paletteCapacity) + staticPaletteHeadroom,
         "InverseSkinMatricesPacked", false, true);
 
-    const auto instanceCapacity = static_cast<uint64_t>(kProceduralWindTransientSlotBase) + paletteCapacity;
+    const auto instanceCapacity = static_cast<uint64_t>(kSkinningTransientSlotBase) + paletteCapacity;
     m_instanceInfo = DynamicStructuredBuffer<SkinningInstanceGPUInfo>::CreateShared(
         static_cast<uint32_t>((std::min)(instanceCapacity,
             static_cast<uint64_t>((std::numeric_limits<uint32_t>::max)()))),
@@ -269,7 +269,7 @@ void SkeletonManager::BeginFrame(uint64_t frameNumber) {
 }
 
 void SkeletonManager::EnsureTransientWindInstanceSlots(uint32_t drawRecordCapacity) {
-	const uint64_t required = static_cast<uint64_t>(kProceduralWindTransientSlotBase) + drawRecordCapacity;
+	const uint64_t required = static_cast<uint64_t>(kSkinningTransientSlotBase) + drawRecordCapacity;
 	if (required <= std::numeric_limits<uint32_t>::max()) {
 		m_instanceInfo->EnsureSize(static_cast<uint32_t>(required));
 	}

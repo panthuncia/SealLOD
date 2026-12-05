@@ -4,7 +4,9 @@
 #include "include/structs.hlsli"
 #include "include/lighting.hlsli"
 #include "include/clodResolveCommon.hlsli"
+#include "host/clod_scene.hlsli"
 #include "include/utilities.hlsli"
+#include "host/clod_material_raster.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "include/AVBOITCommon.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
@@ -32,7 +34,7 @@ AVBOITShadeOutput AVBOITShadePSMain(VisBufferPSInput input, bool isFrontFace : S
 AVBOITShadeOutput AVBOITShadePSMain(VisBufferPSInput input, bool isFrontFace : SV_IsFrontFace, uint primID : SV_PrimitiveID)
 #endif
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     StructuredBuffer<ClodViewRasterInfo> viewRasterInfoBuffer = ResourceDescriptorHeap[CLOD_RASTER_VIEW_RASTER_INFO_BUFFER_DESCRIPTOR_INDEX];
     StructuredBuffer<CLodAVBOITConfig> configBuffer = ResourceDescriptorHeap[CLOD_RASTER_AVBOIT_VBOIT_CONFIG_DESCRIPTOR_INDEX];
 
@@ -60,9 +62,9 @@ AVBOITShadeOutput AVBOITShadePSMain(VisBufferPSInput input, bool isFrontFace : S
 
 #if defined(PSO_ALPHA_TEST)
 #if defined(CLOD_AVBOIT_FORWARD_TRANSPARENT)
-    TestAlpha(input.texcoord, input.materialDataIndex);
+    ClodHostAlphaTest(input.rasterMaterial, input.texcoord);
 #else
-    TestAlpha(input.texcoord, input.materialDataIndex);
+    ClodHostAlphaTest(input.rasterMaterial, input.texcoord);
 #endif
 #endif
 
@@ -81,8 +83,8 @@ AVBOITShadeOutput AVBOITShadePSMain(VisBufferPSInput input, bool isFrontFace : S
         }
     }
 
-    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-    const Camera mainCamera = cameras[perFrameBuffer.mainCameraIndex];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+    const ClodCamera mainCamera = cameras[perFrameBuffer.mainCameraIndex];
 
     FragmentInfo fragmentInfo = (FragmentInfo)0;
     float linearDepth;

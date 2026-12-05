@@ -10,7 +10,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -27,7 +27,7 @@ uint32_t TakeRasterBucketCount(const org::UpdateExecutionContext& execution, boo
     const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
     const uint32_t numBuckets = context ? context->preparedRasterBucketCount : 0u;
     enabled = numBuckets != 0u && (!computeSoftwareRasterOnly || CLodSoftwareRasterUsesCompute(
-        SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)()));
+        br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value()));
     return numBuckets;
 }
 }
@@ -83,7 +83,7 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
     // places them at that size, so a recording of the new graph made ahead (staged, M6 step 9) still binds them at its first
     // run.
     if (const auto* seed = br::render::BuildUpdateContext(); seed && (!m_runWhenComputeSWRasterEnabledOnly ||
-        CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)())))
+        CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->preparedRasterBucketCount);
     RasterBucketCompactAndArgsBindings bindings{
         br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
@@ -152,11 +152,11 @@ RasterBucketCompactAndArgsFrame RasterBucketCompactAndArgsPass::Prepare(
     BT_PLOT("CLod.RasterArgs.WriterResourceGeneration", static_cast<int64_t>(indirectArgsHandle.generation));
     BT_PLOT("CLod.RasterArgs.WriterDescriptorIndex", indirectArgsDescriptor);
     if (m_indirectArgsBuffer->GetName().find("HW phase1") != std::string::npos) {
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.WriterResourceIndex",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.WriterResourceIndex",
             static_cast<int64_t>(indirectArgsHandle.index));
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.WriterResourceGeneration",
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.WriterResourceGeneration",
             static_cast<int64_t>(indirectArgsHandle.generation));
-        basic_telemetry::SetGauge("BasicRenderer.CLod.Phase1Args.WriterDescriptorIndex", indirectArgsDescriptor);
+        br::render::CLodSetGauge("BasicRenderer.CLod.Phase1Args.WriterDescriptorIndex", indirectArgsDescriptor);
         BT_PLOT("CLod.RasterArgs.PrimaryWriterResourceIndex", static_cast<int64_t>(indirectArgsHandle.index));
         BT_PLOT("CLod.RasterArgs.PrimaryWriterResourceGeneration", static_cast<int64_t>(indirectArgsHandle.generation));
         BT_PLOT("CLod.RasterArgs.PrimaryWriterDescriptorIndex", indirectArgsDescriptor);
@@ -226,7 +226,7 @@ void RasterBucketCompactAndArgsPass::SizeBuffers(uint32_t numBuckets) {
 
 void RasterBucketCompactAndArgsPass::Update(const org::UpdateExecutionContext& executionContext) {
     const bool nextEnabled = !m_runWhenComputeSWRasterEnabledOnly ||
-        CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)());
+        CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value());
     m_enabled = nextEnabled;
     if (!m_enabled) {
         return;

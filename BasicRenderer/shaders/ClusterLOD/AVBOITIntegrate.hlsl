@@ -3,6 +3,7 @@
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
 #include "include/AVBOITCommon.hlsli"
+#include "host/clod_scene.hlsli"
 #include "PerPassRootConstants/clodAVBOITIntegrateRootConstants.h"
 
 bool IsAVBOITDebugOutput(uint outputType)
@@ -73,7 +74,7 @@ uint2 GetAVBOITDebugPayload(
 [numthreads(8, 8, 1)]
 void CLodAVBOITIntegrateCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
     StructuredBuffer<CLodAVBOITConfig> configBuffer =
         ResourceDescriptorHeap[CLOD_AVBOIT_VBOIT_INTEGRATE_CONFIG_DESCRIPTOR_INDEX];
     StructuredBuffer<CLodAVBOITFitState> fitStateBuffer =

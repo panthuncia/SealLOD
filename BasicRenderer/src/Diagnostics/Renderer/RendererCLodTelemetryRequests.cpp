@@ -23,8 +23,8 @@
 #include "VirtualGeometry/GeometryStorage/GeometryBufferStateArtifacts.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/CLodOptions.h"
@@ -311,14 +311,14 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 
     if (!IsCLodVisibilityTelemetryDebugEnabled()) {
         if (m_clodVisibilityTelemetryDebugEnabledByRenderer) {
-            SetCLodWorkGraphTelemetryRequested(CLodWorkGraphTelemetryRequester::VisibilityDebug, false);
+            clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VisibilityDebug, false);
             m_clodVisibilityTelemetryDebugEnabledByRenderer = false;
             m_loggedCLodVisibilityTelemetryEnabled = false;
         }
         return;
     }
 
-    SetCLodWorkGraphTelemetryRequested(CLodWorkGraphTelemetryRequester::VisibilityDebug, true);
+    clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VisibilityDebug, true);
     m_clodVisibilityTelemetryDebugEnabledByRenderer = true;
 
     if (!m_loggedCLodVisibilityTelemetryEnabled) {
@@ -346,99 +346,27 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         return;
     }
 
-    auto& world = RendererECSManager::GetInstance().GetWorld();
-    const auto visibilityTag = world.component<CLodExtensionVisibilityBufferTag>();
-
-    std::shared_ptr<org::Resource> telemetryResource;
-    world.query_builder<const Components::Resource>()
-        .with<CLodWorkGraphTelemetryBufferTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!telemetryResource) {
-                telemetryResource = component.resource.lock();
-            }
-        });
-
-    std::shared_ptr<org::Resource> visibleCounterResource;
-    world.query_builder<const Components::Resource>()
-        .with<VisibleClustersCounterTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!visibleCounterResource) {
-                visibleCounterResource = component.resource.lock();
-            }
-        });
-
-    std::shared_ptr<org::Resource> visibleRecordsResource;
-    world.query_builder<const Components::Resource>()
-        .with<VisibleClustersBufferTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!visibleRecordsResource) visibleRecordsResource = component.resource.lock();
-        });
-
-    std::shared_ptr<org::Resource> rasterArgsResource;
-    world.query_builder<const Components::Resource>()
-        .with<CLodPrimaryPhase1RasterIndirectArgsTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!rasterArgsResource) {
-                rasterArgsResource = component.resource.lock();
-            }
-        });
-
-    std::shared_ptr<org::Resource> replayStateResource;
-    world.query_builder<const Components::Resource>()
-        .with<CLodOcclusionReplayStateBufferTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!replayStateResource) {
-                replayStateResource = component.resource.lock();
-            }
-        });
+    using clod::CLodDiagnosticBuffer;
+    constexpr auto kVisibility = clod::CLodDiagnosticVariant::VisibilityBuffer;
+    const std::shared_ptr<org::Resource> telemetryResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::WorkGraphTelemetry);
+    const std::shared_ptr<org::Resource> visibleCounterResource =
+        clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::VisibleClustersCounter);
+    const std::shared_ptr<org::Resource> visibleRecordsResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::VisibleClusters);
+    const std::shared_ptr<org::Resource> rasterArgsResource =
+        clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1RasterIndirectArgs);
+    const std::shared_ptr<org::Resource> replayStateResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::OcclusionReplayState);
 
     if (!telemetryResource || !rasterArgsResource || !visibleCounterResource ||
         !visibleRecordsResource || !replayStateResource) {
         return;
     }
 
-    const auto firstResource = [](auto query) {
-        std::shared_ptr<org::Resource> found;
-        query.each([&](const Components::Resource& component) {
-            if (!found) found = component.resource.lock();
-        });
-        return found;
-    };
-    const auto hwHistogramResource = firstResource(world.query_builder<const Components::Resource>()
-        .with<CLodPrimaryPhase1RasterHistogramTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build());
-    const auto swHistogramResource = firstResource(world.query_builder<const Components::Resource>()
-        .with<CLodPrimaryPhase1SwRasterHistogramTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build());
-    const auto swArgsResource = firstResource(world.query_builder<const Components::Resource>()
-        .with<CLodPrimaryPhase1SwRasterIndirectArgsTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build());
+    const auto hwHistogramResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1RasterHistogram);
+    const auto swHistogramResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwRasterHistogram);
+    const auto swArgsResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwRasterIndirectArgs);
 
-    const auto swVisibleCounterResource = firstResource(world.query_builder<const Components::Resource>()
-        .with<CLodPrimaryPhase1SwVisibleClustersCounterTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build());
-    std::uint32_t visibleClusterCapacity = 0u;
-    world.query_builder<const CLodVisibleClusterCapacity>()
-        .with<VisibleClustersBufferTag>()
-        .with<CLodExtensionTypeTag>(visibilityTag)
-        .build()
-        .each([&](const CLodVisibleClusterCapacity& capacity) {
-            visibleClusterCapacity = capacity.maxVisibleClusters;
-        });
+    const auto swVisibleCounterResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwVisibleClustersCounter);
+    const std::uint32_t visibleClusterCapacity = clod::FindCLodVisibleClusterCapacity(kVisibility);
 
     const uint64_t requestedFrame = m_totalFramesRendered;
     m_lastCLodVisibilityTelemetryRequestFrame = requestedFrame;
@@ -1129,7 +1057,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
 {
     if (!currentRenderGraph || !IsCLodVirtualShadowTelemetryDebugEnabled()) {
-        SetCLodWorkGraphTelemetryRequested(CLodWorkGraphTelemetryRequester::VirtualShadowDebug, false);
+        clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VirtualShadowDebug, false);
         m_loggedCLodVirtualShadowTelemetryEnabled = false;
         return;
     }
@@ -1140,7 +1068,7 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
             CLodVirtualShadowTelemetryDebugSettingName);
         m_loggedCLodVirtualShadowTelemetryEnabled = true;
     }
-    SetCLodWorkGraphTelemetryRequested(CLodWorkGraphTelemetryRequester::VirtualShadowDebug, true);
+    clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VirtualShadowDebug, true);
 
     constexpr uint64_t kCaptureIntervalFrames = 30u;
     // Startup and resize can replace the aliased shadow resources after the
@@ -1165,30 +1093,13 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
         return;
     }
     auto& world = RendererECSManager::GetInstance().GetWorld();
-    const auto shadowTag = world.component<CLodExtensionShadowTag>();
-    std::shared_ptr<org::Resource> statsResource;
-    std::shared_ptr<org::Resource> workTelemetryResource;
-    world.query_builder<const Components::Resource>()
-        .with<CLodVirtualShadowStatsTag>()
-        .with<CLodExtensionTypeTag>(shadowTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!statsResource) {
-                statsResource = component.resource.lock();
-            }
-        });
+    const std::shared_ptr<org::Resource> statsResource =
+        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::Shadow, clod::CLodDiagnosticBuffer::VirtualShadowStats);
     if (!statsResource) {
         return;
     }
-    world.query_builder<const Components::Resource>()
-        .with<CLodWorkGraphTelemetryBufferTag>()
-        .with<CLodExtensionTypeTag>(shadowTag)
-        .build()
-        .each([&](const Components::Resource& component) {
-            if (!workTelemetryResource) {
-                workTelemetryResource = component.resource.lock();
-            }
-        });
+    const std::shared_ptr<org::Resource> workTelemetryResource =
+        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::Shadow, clod::CLodDiagnosticBuffer::WorkGraphTelemetry);
 
     const uint64_t requestedFrame = m_totalFramesRendered;
     m_lastCLodVirtualShadowTelemetryRequestFrame = requestedFrame;
@@ -1578,17 +1489,7 @@ void Renderer::MaybeRequestCLodVirtualShadowFrameTelemetry()
     }
     auto statsResource = state->statsResource.lock();
     if (!statsResource) {
-        auto& world = RendererECSManager::GetInstance().GetWorld();
-        const auto shadowTag = world.component<CLodExtensionShadowTag>();
-        world.query_builder<const Components::Resource>()
-            .with<CLodVirtualShadowStatsTag>()
-            .with<CLodExtensionTypeTag>(shadowTag)
-            .build()
-            .each([&](const Components::Resource& component) {
-                if (!statsResource) {
-                    statsResource = component.resource.lock();
-                }
-            });
+        statsResource = clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::Shadow, clod::CLodDiagnosticBuffer::VirtualShadowStats);
         if (!statsResource) {
             return;
         }

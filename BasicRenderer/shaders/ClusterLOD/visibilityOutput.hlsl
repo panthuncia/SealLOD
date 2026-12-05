@@ -1,6 +1,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
+#include "host/clod_material_raster.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "include/visibilityPacking.hlsli"
 
@@ -57,7 +58,7 @@ void VisibilityBufferPSMain(VisBufferPSInput input, bool isFrontFace : SV_IsFron
 
     // Need to check alpha for alpha-tested materials
 #if defined(PSO_ALPHA_TEST)
-    TestAlpha(input.texcoord, input.materialDataIndex);
+    ClodHostAlphaTest(input.rasterMaterial, input.texcoord);
 #endif
 
     // Perspective clip W is linear depth, and reading it costs less than interpolating an attribute.

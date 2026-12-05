@@ -21,7 +21,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Runtime/Device/DeviceManager.h"
-#include "Runtime/Settings/SettingsManager.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 #include "Scene/Views/ViewManager.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingBeginFramePass.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.h"
@@ -1255,7 +1255,7 @@ void CLodStreamingSystem::RequestSlabRebalance(uint32_t targetClassIndex, ICLodG
         if (best == slabs.size() || hotPerSlab[s] < hotPerSlab[best]) best = s;
     }
     if (best == slabs.size()) {
-        basic_telemetry::AddCounter("CLod.Streaming.PagePool.RebalanceUnavailable");
+        br::render::CLodAddCounter("CLod.Streaming.PagePool.RebalanceUnavailable");
         return;
     }
     const auto& donor = slabs[best];
@@ -1311,7 +1311,7 @@ void CLodStreamingSystem::AdvanceSlabRebalance(ICLodGeometryStorage* meshManager
         if (page < m_pageLastUseTick.size()) m_pageLastUseTick[page] = 0u;
         lru.Insert(page);
     }
-    basic_telemetry::AddCounter("CLod.Streaming.PagePool.Rebalanced");
+    br::render::CLodAddCounter("CLod.Streaming.PagePool.Rebalanced");
     WakeReadyPageCreditWaiters(static_cast<uint32_t>(newPages.size()));
 }
 

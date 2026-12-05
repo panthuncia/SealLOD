@@ -33,7 +33,7 @@ triplanar planes) to the slot its row names (`MaterialInfo::streamingFeedbackSlo
 (`SetMaterialFeedbackTextures`), so the worker can turn a slot's footprint into each texture's mip.
 
 **Samplers outside a material evaluation** keep writing their texture's word: terrain layers and RVT page generation,
-Reyes displacement, ray tracing's alpha (`CLodRtSampleAlpha`) and the OMM bake's test mip. Their requested mips join the
+Reyes displacement, ray tracing's alpha (`ClodHostRtSampleAlpha`, `Include/materials/clodHostRayMaterial.hlsli`) and the OMM bake's test mip. Their requested mips join the
 same demand, converted to a footprint (`FootprintForTop`).
 
 **Alpha tests write nothing.** Depth, shadow and visibility raster include overdraw and shadow texels; what is seen asks

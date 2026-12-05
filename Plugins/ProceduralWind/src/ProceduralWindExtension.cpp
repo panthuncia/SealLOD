@@ -1,36 +1,32 @@
 #include "ProceduralWind/ProceduralWindExtension.h"
-#include "Render/RenderGraph/RenderGraph.h"
-#include "Resources/Buffers/Buffer.h"
-#include "ProceduralWind/DynamicWindGPU.h"
 
-#include "BasicRenderer/Scene/Animation/Skeleton.h"
-#include <BasicRenderer/Extensions/RenderDeviceAccess.h>
-#include <BasicRenderer/Extensions/SettingAccess.h>
-#include <BasicRenderer/Extensions/BuiltinResources.h>
-#include <BasicRenderer/Extensions/IndirectCommand.h>
-#include "Render/PassBuilders.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
-#include "BasicRenderer/Extensions/FrameEpochs.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
-#include <BasicRenderer/Diagnostics/OutputTypes.h>
-#include <BasicRenderer/Pipeline/RendererSettings.h>
+#include "WindStructuredBuffer.h"
+
+#include "Interfaces/IDynamicDeclaredResources.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
-#include <BasicRenderer/Streaming/PoseState.h>
-#include "BasicRenderer/Diagnostics/CLodTelemetry.h"
+#include "Render/PassBuilders.h"
+#include "Render/PassExecutionContext.h"
+#include "Render/RenderGraph/RenderGraph.h"
 #include "RenderPasses/Base/RenderPass.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "Interfaces/IDynamicDeclaredResources.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
-#include "Resources/PixelBuffer.h"
-#include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include <BasicRenderer/Extensions/PassRevision.h>
+#include "Resources/Buffers/Buffer.h"
+#include "Resources/GloballyIndexedResource.h"
 
-#include <fmt/format.h>
+#include <ORGModuleServices/Modules/ModuleHost.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/ModuleRootAbi.h>
+#include <ORGModuleServices/Modules/PassRevision.h>
+#include <ORGModuleServices/Modules/ReadbackService.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <ORGModuleServices/Modules/SettingsService.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceService.h>
+
+#include <BasicTelemetry/Tracy.h>
+#include <spdlog/fmt/fmt.h>
+#include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
-#include <BasicTelemetry/Telemetry.h>
+
+#include <DirectXMath.h>
 
 #include <algorithm>
 #include <unordered_set>
@@ -42,14 +38,31 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
-#include <BasicRenderer/Extensions/PipelineDescs.h>
 
 namespace br::wind {
+
+// What wind's passes take from the host, shared by every pass of the extension instance. The services are the host's, null
+// for one it does not offer.
+struct ProceduralWindExtension::PassHost {
+    org::modules::IModulePipelineService* pipelines = nullptr;
+    org::modules::IShaderInterfaceService* interfaces = nullptr;
+    org::modules::ISettingsService* settings = nullptr;
+    org::modules::IReadbackService* readback = nullptr;
+    std::shared_ptr<const IWindSceneSource> scene;
+};
+
 namespace {
 
 constexpr std::uint32_t kThreadsPerGroup = 64u;
@@ -58,13 +71,25 @@ constexpr std::uint32_t kLatePhaseBit = 0x80000000u;
 constexpr std::uint32_t kDepthDescriptorMask = 0x7fffffffu;
 constexpr std::uint32_t kWindBoneFlagTrunk = 1u << 0u;
 
-std::uint32_t TransientBoneCapacity()
+// The staged shaders, under the "WindShaders/" root (ProceduralWindExtensionDesc::shaderDirectory).
+constexpr const wchar_t* kWindShaderPath = L"WindShaders/ProceduralWind.hlsl";
+constexpr const wchar_t* kWindDebugShaderPath = L"WindShaders/ProceduralWindDebug.hlsl";
+
+// The symbolic anchors and epoch wind places its passes against; the host binds them (ModuleBindings).
+constexpr const char* kAnchorBeforeCulling = "vis.before-culling";                           // the opaque view's first culling pass
+constexpr const char* kAnchorAfterEarlyDepthDownsample = "vis.after-early-depth-downsample"; // the early linear depth pyramid is built
+constexpr const char* kAnchorBeforeLateCulling = "vis.before-late-culling";                  // the opaque view's second culling pass
+constexpr const char* kAnchorBeforeShadowCulling = "vis.before-shadow-culling";              // the shadow views' first culling pass
+constexpr const char* kAnchorAfterTonemap = "post.after-tonemap";
+constexpr const char* kEpochOverlay = "overlay";
+
+// One warning per key for the life of the process: a missing service or interface is reported once, not every rebuild.
+void WarnOnce(const std::string& key, const std::string& message)
 {
-	return std::clamp(
-		br::extensions::ReadUnsignedSetting(
-			ProceduralWindTransientBoneCapacitySettingName),
-		1024u,
-		1048576u);
+    static std::mutex mutex;
+    static std::set<std::string> warned;
+    std::scoped_lock lock(mutex);
+    if (warned.insert(key).second) spdlog::warn("ProceduralWind: {}", message);
 }
 
 std::filesystem::path WindTelemetryPath()
@@ -168,7 +193,7 @@ struct WindIndirectCommand {
     std::uint32_t typeId = 0u;
     std::uint32_t pad0 = 0u;
     std::uint32_t pad1 = 0u;
-    D3D12_DISPATCH_ARGUMENTS dispatch{};
+    std::array<std::uint32_t, 3> dispatch{}; // D3D12_DISPATCH_ARGUMENTS: thread groups x, y, z
 };
 
 struct WindAllocationRecordGPU {
@@ -204,6 +229,7 @@ struct WindTransientConstants {
 static_assert(sizeof(WindBoneGPU) == 256u);
 static_assert(sizeof(WindTypeGPU) == 80u);
 static_assert(sizeof(WindActiveInstanceGPU) == 32u);
+static_assert(sizeof(WindIndirectCommand) == 24u);
 
 // The packed size of each slice of the runtime's resident field pair (UpdateFieldPair), at least one element.
 std::array<std::uint32_t, 2> ResidentFieldSliceCapacities(const ProceduralWindRuntime& runtime)
@@ -231,12 +257,12 @@ struct WindTypeBlock {
 // frame after an attach). An entry whose skeleton is gone is built again: a new skeleton can take its address.
 struct WindTypeBlockCache {
     struct Entry {
-        std::weak_ptr<const Skeleton> skeleton;
+        std::weak_ptr<const void> skeleton;
         std::shared_ptr<const WindTypeBlock> block;
     };
     std::mutex mutex;
     std::uint64_t profileRevision = ~0ull;
-    std::unordered_map<const Skeleton*, Entry> blocks;
+    std::unordered_map<const void*, Entry> blocks;
     // What the wind telemetry last logged, for all graphs: a new graph with the same layout logs nothing. Each graph logged its
     // layout (several KB through spdlog and an appended file) at its first Update, most of the 3 ms that pass took at an attach.
     std::string loggedLayoutSummary;
@@ -263,23 +289,18 @@ struct WindSharedResources {
     }
     // Inside a frame-graph build, at the passes' first declaration: what the first frame's Updates will find (the
     // inverse-bind table from the registry, the placement buffers from the frame the build started after,
-    // br::render::BuildUpdateContext), so the new graph's first frame does not declare the passes again. Once per graph.
+    // IWindSceneSource::ReadBuildScene), so the new graph's first frame does not declare the passes again. Once per graph.
     void SeedDeclarations(const org::ResourceRegistryView* registry)
     {
-        const auto* update = br::render::BuildUpdateContext();
-        if (seeded || !update) return;
+        if (seeded || !scene || !scene->HasBuildFrame()) return;
         seeded = true;
         if (registry)
-            inverseBindResource = registry->RequestSharedAs<org::GloballyIndexedResource>(Builtin::SkeletonResources::InverseBindMatrices);
+            inverseBindResource = registry->RequestSharedAs<org::GloballyIndexedResource>(kWindInInverseBindMatrices);
         // As UpdateTypes finds them.
-        if (!update->windPaletteService || !update->poses || !update->publishedRendererState) return;
-        const auto publishedObjects = update->publishedRendererState->drawRecords.payload.Get<br::render::PublishedObjectBufferState>();
-        if (!publishedObjects) return;
-        const auto placementVersion = publishedObjects->FindVersion(br::render::kObjectSkinnedPlacementVariant);
-        const auto activePlacementVersion = publishedObjects->FindVersion(br::render::kObjectActiveSkinnedPlacementVariant);
-        if (!placementVersion || !activePlacementVersion) return;
-        skinnedPlacements = placementVersion->resource;
-        activeSkinnedPlacements = activePlacementVersion->resource;
+        WindSceneFrame frame;
+        if (!scene->ReadBuildScene(frame)) return;
+        skinnedPlacements = frame.skinnedPlacements;
+        activeSkinnedPlacements = frame.activeSkinnedPlacements;
         {
             std::vector<std::uint32_t> capacities;
             {
@@ -294,7 +315,7 @@ struct WindSharedResources {
         }
         // The membership table follows the resident transforms whether or not any wind type is registered: sized here as the
         // first UpdateTypes would, so a recording of the new graph made ahead (staged, M6 step 9) still binds its backing.
-        visibleSkeletonMembership->EnsureSize((std::max)(1u, static_cast<std::uint32_t>(publishedObjects->residentTransformCount)));
+        visibleSkeletonMembership->EnsureSize((std::max)(1u, frame.residentTransformCount));
     }
     bool seeded = false;
     // The buffers UpdateTypes grows to the scene's wind types and placements.
@@ -304,35 +325,38 @@ struct WindSharedResources {
         f(boneEntries); f(boneRemaps); f(baseTypeLookup); f(windTypes); f(activeInstances); f(typeCounters);
         f(processedTypeCounts); f(deferredEntries); f(indirectCommands); f(allocationRecords); f(visibleSkeletons);
     }
-    WindSharedResources(std::shared_ptr<ProceduralWindRuntime> runtimeIn, br::ReadbackCaptureService* readbackServiceIn,
+    WindSharedResources(std::shared_ptr<ProceduralWindRuntime> runtimeIn, std::shared_ptr<const ProceduralWindExtension::PassHost> hostIn,
         std::shared_ptr<WindTypeBlockCache> blockCacheIn)
-        : WindSharedResources(runtimeIn, readbackServiceIn, ResidentFieldSliceCapacities(*runtimeIn)) {
+        : WindSharedResources(runtimeIn, std::move(hostIn), ResidentFieldSliceCapacities(*runtimeIn)) {
         if (blockCacheIn) typeBlocks = std::move(blockCacheIn);
     }
     // The field slices are made at the resident pair's size: the first UpdateFieldPair of a new graph then fills them in place,
     // so a recording of the graph made ahead (staged, M6 step 9) still binds their backings at its first run.
-    WindSharedResources(std::shared_ptr<ProceduralWindRuntime> runtimeIn, br::ReadbackCaptureService* readbackServiceIn,
+    WindSharedResources(std::shared_ptr<ProceduralWindRuntime> runtimeIn, std::shared_ptr<const ProceduralWindExtension::PassHost> hostIn,
         std::array<std::uint32_t, 2> fieldSliceCapacities)
         : runtime(std::move(runtimeIn))
-		, readbackService(readbackServiceIn)
-        , fieldSlices{ DynamicStructuredBuffer<std::uint32_t>::CreateShared(fieldSliceCapacities[0], "ProceduralWind.FieldSlice0"),
-                       DynamicStructuredBuffer<std::uint32_t>::CreateShared(fieldSliceCapacities[1], "ProceduralWind.FieldSlice1") }
-		, frameState(DynamicStructuredBuffer<DynamicWindFrameGPU>::CreateShared(1u, "ProceduralWind.FrameState"))
-        , boneEntries(DynamicStructuredBuffer<WindBoneGPU>::CreateShared(1u, "ProceduralWind.BoneEntries"))
-		, boneRemaps(DynamicStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.BoneRemaps"))
-		, baseTypeLookup(DynamicStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.BaseTypeBySkeletonSlot"))
-        , windTypes(DynamicStructuredBuffer<WindTypeGPU>::CreateShared(1u, "ProceduralWind.Types"))
-        , activeInstances(DynamicStructuredBuffer<WindActiveInstanceGPU>::CreateShared(1u, "ProceduralWind.ActiveInstances", true))
-        , typeCounters(DynamicStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.TypeCounters", true))
-        , processedTypeCounts(DynamicStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.ProcessedTypeCounts", true))
-        , deferredEntries(DynamicStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.DeferredEntries", true))
-        , allocationCounters(DynamicStructuredBuffer<std::uint32_t>::CreateShared(15u, "ProceduralWind.AllocationCounters", true))
-		, diagnostics(DynamicStructuredBuffer<std::uint32_t>::CreateShared(112u, "ProceduralWind.Diagnostics", true))
-		, indirectCommands(DynamicStructuredBuffer<WindIndirectCommand>::CreateShared(1u, "ProceduralWind.IndirectCommands", true))
-		, allocationRecords(DynamicStructuredBuffer<WindAllocationRecordGPU>::CreateShared(1u, "ProceduralWind.AllocationRecords", true))
-		, visibleSkeletons(DynamicStructuredBuffer<DynamicWindVisibleSkeletonGPU>::CreateShared(1u, "ProceduralWind.VisibleSkeletons", true))
-		, visibleSkeletonCounter(DynamicStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.VisibleSkeletonCounter", true))
-		, visibleSkeletonMembership(DynamicStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.VisibleSkeletonMembership", true))
+		, host(std::move(hostIn))
+		, scene(host->scene)
+		, settingsService(host->settings)
+		, readbackService(host->readback)
+        , fieldSlices{ WindStructuredBuffer<std::uint32_t>::CreateShared(fieldSliceCapacities[0], "ProceduralWind.FieldSlice0"),
+                       WindStructuredBuffer<std::uint32_t>::CreateShared(fieldSliceCapacities[1], "ProceduralWind.FieldSlice1") }
+		, frameState(WindStructuredBuffer<DynamicWindFrameGPU>::CreateShared(1u, "ProceduralWind.FrameState"))
+        , boneEntries(WindStructuredBuffer<WindBoneGPU>::CreateShared(1u, "ProceduralWind.BoneEntries"))
+		, boneRemaps(WindStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.BoneRemaps"))
+		, baseTypeLookup(WindStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.BaseTypeBySkeletonSlot"))
+        , windTypes(WindStructuredBuffer<WindTypeGPU>::CreateShared(1u, "ProceduralWind.Types"))
+        , activeInstances(WindStructuredBuffer<WindActiveInstanceGPU>::CreateShared(1u, "ProceduralWind.ActiveInstances", true))
+        , typeCounters(WindStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.TypeCounters", true))
+        , processedTypeCounts(WindStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.ProcessedTypeCounts", true))
+        , deferredEntries(WindStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.DeferredEntries", true))
+        , allocationCounters(WindStructuredBuffer<std::uint32_t>::CreateShared(15u, "ProceduralWind.AllocationCounters", true))
+		, diagnostics(WindStructuredBuffer<std::uint32_t>::CreateShared(112u, "ProceduralWind.Diagnostics", true))
+		, indirectCommands(WindStructuredBuffer<WindIndirectCommand>::CreateShared(1u, "ProceduralWind.IndirectCommands", true))
+		, allocationRecords(WindStructuredBuffer<WindAllocationRecordGPU>::CreateShared(1u, "ProceduralWind.AllocationRecords", true))
+		, visibleSkeletons(WindStructuredBuffer<DynamicWindVisibleSkeletonGPU>::CreateShared(1u, "ProceduralWind.VisibleSkeletons", true))
+		, visibleSkeletonCounter(WindStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.VisibleSkeletonCounter", true))
+		, visibleSkeletonMembership(WindStructuredBuffer<std::uint32_t>::CreateShared(1u, "ProceduralWind.VisibleSkeletonMembership", true))
     {
 		const auto tagResource = [](const auto& resource) {
 			org::memory::SetResourceUsageHint(*resource, "Procedural wind");
@@ -362,16 +386,23 @@ struct WindSharedResources {
 		});
 	}
 
+    // The transient palette's capacity in matrices: the host setting, clamped.
+    std::uint32_t TransientBoneCapacity() const
+    {
+        const std::int64_t requested = settingsService ? settingsService->GetInt(kWindTransientBoneCapacitySetting, 0) : 0;
+        return static_cast<std::uint32_t>(std::clamp<std::int64_t>(requested, 1024, 1048576));
+    }
+
     void RequestTelemetryReadback()
     {
         if (!readbackService || registeredTypeCount == 0u || residentPlacementCount == 0u || elapsedSeconds < nextTelemetrySeconds) return;
         nextTelemetrySeconds = elapsedSeconds + 2.0f;
-        readbackService->RequestReadbackCaptureAfterGraph(allocationCounters.get(), {},
-            [](br::ReadbackCaptureResult&& result) {
+        readbackService->RequestAfterGraph(allocationCounters.get(), {},
+            [telemetrySink = scene](org::modules::ReadbackResult&& result) {
                 if (result.data.size() < 15u * sizeof(std::uint32_t)) return;
                 std::array<std::uint32_t, 15> c{};
                 std::memcpy(c.data(), result.data.data(), (std::min)(result.data.size(), sizeof(c)));
-				PublishCLodTelemetrySnapshot(g_dynamicWindVisibility, DynamicWindVisibilitySnapshot{
+				if (telemetrySink) telemetrySink->PublishVisibilityTelemetry(WindVisibilityTelemetry{
 					.phase1Accepted = c[9],
 					.phase2Accepted = c[13],
 					.deferred = c[10],
@@ -382,11 +413,11 @@ struct WindSharedResources {
 				EmitWindTelemetry(fmt::format(
 					"ProceduralWind GPU telemetry: allocatedBones={} commands={} capacityRejects={} bucketOverflow={} allocatedAssemblies={} livePlacements={} stalePlacements={} frustumRejected={} distanceRejected={} visibleBucketed={} deferred={} deferredWritten={} lateOccluded={} lateAccepted={} deferredOverflow={}.",
 					c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13], c[14]));
-            }, org::QueueKind::Copy);
+            });
         const float currentScale = displacementScale;
         const float currentStrength = state.strength;
-        readbackService->RequestReadbackCaptureAfterGraph(diagnostics.get(), {},
-            [currentScale, currentStrength](br::ReadbackCaptureResult&& result) {
+        readbackService->RequestAfterGraph(diagnostics.get(), {},
+            [currentScale, currentStrength](org::modules::ReadbackResult&& result) {
 				if (result.data.size() < 112u * sizeof(std::uint32_t)) return;
 				std::array<std::uint32_t, 112> d{};
                 std::memcpy(d.data(), result.data.data(), (std::min)(result.data.size(), sizeof(d)));
@@ -422,7 +453,7 @@ struct WindSharedResources {
 				EmitWindTelemetry(fmt::format(
 					"ProceduralWind radius telemetry: fullStrengthPlacements={} fadingPlacements={}.",
 					d[90], d[91]));
-            }, org::QueueKind::Copy);
+            });
     }
 
     void UpdateFieldPair()
@@ -446,7 +477,7 @@ struct WindSharedResources {
         TracyPlot("ProceduralWind.ResidentDirectionUpper", static_cast<std::int64_t>(pair.bracket.upper));
     }
 
-	void AdvanceAndPublishFrame(float deltaTime, const ProceduralWindFrameSettings& settings)
+	void AdvanceAndPublishFrame(float deltaTime, const WindFrameSettings& settings)
 	{
 		previousElapsedSeconds = elapsedSeconds;
 		elapsedSeconds += (std::max)(0.0f, deltaTime);
@@ -484,20 +515,20 @@ struct WindSharedResources {
     // entries with block-relative offsets and no instance slot. Blocks depend only
     // on the skeleton and the profile revision, so streaming instances in and out
     // concatenates cached blocks instead of re-deriving every bone.
-    std::shared_ptr<const WindTypeBlock> BuildTypeBlock(const Skeleton& typeSkeleton) const
+    std::shared_ptr<const WindTypeBlock> BuildTypeBlock(const WindSkeletonDescription& typeSkeleton) const
     {
         auto block = std::make_shared<WindTypeBlock>();
-        const auto& authoredWind = typeSkeleton.GetDynamicWindMetadata();
-        const auto profile = runtime->ResolveProfile(typeSkeleton.GetWindProfileIdentity());
-        const auto lodVariants = typeSkeleton.GetSkeletonLodVariants();
-        const std::uint32_t sourceBoneCount = typeSkeleton.GetBoneCount();
+        const auto& authoredWind = typeSkeleton.authored;
+        const auto profile = runtime->ResolveProfile(typeSkeleton.profileIdentity);
+        const auto& lodVariants = typeSkeleton.lodVariants;
+        const std::uint32_t sourceBoneCount = typeSkeleton.boneCount;
         const std::uint32_t availableVariants = lodVariants.empty() ? 1u : (std::min)(kMaximumWindLodVariants, static_cast<std::uint32_t>(lodVariants.size()));
-        const auto baseGroups = typeSkeleton.GetWindSimulationGroupIndices();
-        const auto baseParents = typeSkeleton.GetParentIndices();
-        const auto baseInvariants = typeSkeleton.GetWindBoneInvariants();
-        const auto baseBindGlobals = typeSkeleton.GetBindGlobalMatrices();
-        const auto baseInverseBinds = typeSkeleton.GetInverseBindMatrices();
-        const auto boneNames = typeSkeleton.GetBoneNames();
+        const auto baseGroups = typeSkeleton.windSimulationGroupIndices;
+        const auto baseParents = typeSkeleton.parentIndices;
+        const auto baseInvariants = std::span<const WindBoneInvariant>(typeSkeleton.windBoneInvariants);
+        const auto baseBindGlobals = typeSkeleton.bindGlobalMatrices;
+        const auto baseInverseBinds = typeSkeleton.inverseBindMatrices;
+        const auto boneNames = typeSkeleton.boneNames;
         // Phase seeds depend on (profile identity, chain-origin bone name) only.
         std::vector<std::uint32_t> phaseSeedByJoint(sourceBoneCount, 0u);
         for (std::uint32_t sourceJoint = 0u; sourceJoint < sourceBoneCount; ++sourceJoint) {
@@ -517,7 +548,7 @@ struct WindSharedResources {
                     stablePhase *= 16777619u;
                 }
             };
-            hashPhaseText(typeSkeleton.GetWindProfileIdentity());
+            hashPhaseText(typeSkeleton.profileIdentity);
             if (phaseJoint < boneNames.size()) hashPhaseText(boneNames[phaseJoint]);
             else stablePhase ^= phaseJoint * 2891336453u + 277803737u;
             phaseSeedByJoint[sourceJoint] = stablePhase;
@@ -525,7 +556,7 @@ struct WindSharedResources {
         std::ostringstream layoutSummary;
         layoutSummary << " source=" << sourceBoneCount << " lods=[";
         for (std::uint32_t lod = 0u; lod < availableVariants; ++lod) {
-            const SkeletonLodVariant* variant = lodVariants.empty() ? nullptr : &lodVariants[lod];
+            const WindSkeletonLodVariant* variant = lodVariants.empty() ? nullptr : &lodVariants[lod];
             const std::uint32_t boneCount = variant ? static_cast<std::uint32_t>(variant->lodToBaseBone.size()) : sourceBoneCount;
             if (lod != 0u) layoutSummary << ',';
             layoutSummary << boneCount;
@@ -560,9 +591,9 @@ struct WindSharedResources {
             type.qualityBias = authoredWind.skeletonLodQualityBias;
             if (variant) block->remaps.insert(block->remaps.end(), variant->baseToLodBone.begin(), variant->baseToLodBone.end());
             else for (std::uint32_t bone = 0; bone < sourceBoneCount; ++bone) block->remaps.push_back(bone);
-            const auto groups = variant ? std::span<const std::uint32_t>(variant->windSimulationGroupIndices) : baseGroups;
-            const auto parents = variant ? std::span<const std::int32_t>(variant->parentIndices) : baseParents;
-            const auto invariants = variant ? std::span<const SkeletonWindBoneInvariant>(variant->windBoneInvariants) : baseInvariants;
+            const auto groups = variant ? variant->windSimulationGroupIndices : baseGroups;
+            const auto parents = variant ? variant->parentIndices : baseParents;
+            const auto invariants = variant ? std::span<const WindBoneInvariant>(variant->windBoneInvariants) : baseInvariants;
             for (std::uint32_t joint = 0u; joint < boneCount; ++joint) {
                 WindBoneGPU entry{};
                 const std::uint32_t sourceJoint = variant ? variant->lodToBaseBone[joint] : joint;
@@ -587,10 +618,10 @@ struct WindSharedResources {
                 }
                 if (authoredWind.enabled && entry.simulationGroup < authoredWind.groups.size()) {
                     const auto& authoredGroup = authoredWind.groups[entry.simulationGroup];
-                    if ((authoredGroup.flags & DynamicWindMetadata::GroupFlagTrunk) != 0u)
+                    if ((authoredGroup.flags & WindAuthoredMetadata::GroupFlagTrunk) != 0u)
                         entry.flags |= kWindBoneFlagTrunk;
                     entry.influence = authoredGroup.influence;
-                    if ((authoredGroup.flags & DynamicWindMetadata::GroupFlagDualInfluence) != 0u &&
+                    if ((authoredGroup.flags & WindAuthoredMetadata::GroupFlagDualInfluence) != 0u &&
                         sourceJoint < authoredWind.bones.size()) {
                         const auto& bone = authoredWind.bones[sourceJoint];
                         const float denominator = static_cast<float>(bone.chainBoneCount > 1u ? bone.chainBoneCount - 1u : 1u);
@@ -607,8 +638,8 @@ struct WindSharedResources {
                 if (joint < invariants.size()) {
                     const auto& invariant = invariants[joint];
                     entry.flags |= invariant.flags;
-                    entry.branchAxis = { invariant.branchAxis.x, invariant.branchAxis.y, invariant.branchAxis.z };
-                    entry.branchTangent = { invariant.branchTangent.x, invariant.branchTangent.y, invariant.branchTangent.z };
+                    entry.branchAxis = invariant.branchAxis;
+                    entry.branchTangent = invariant.branchTangent;
                 }
                 const DirectX::XMMATRIX inverseBind = variant
                     ? DirectX::XMLoadFloat4x4(&variant->inverseBindMatrices[joint])
@@ -641,7 +672,7 @@ struct WindSharedResources {
     // Concatenates cached blocks for the current instance set and uploads the
     // bone/remap/lookup tables. Type rows are kept in lastTypes for bucket
     // assignment, which runs independently whenever placement counts move.
-    void RebuildLayout(const br::render::PublishedPoseState& publishedPoses, std::uint64_t profileRevision)
+    void RebuildLayout(const org::IHostExecutionData* hostData, std::uint64_t profileRevision)
     {
         BT_ZONE_SCOPE("ProceduralWind::UpdateTypes::Layout");
         std::scoped_lock blockLock(typeBlocks->mutex);
@@ -654,26 +685,35 @@ struct WindSharedResources {
         std::vector<WindTypeGPU> types;
         std::string layoutSummary;
         std::uint32_t registeredTypes = 0u;
-        const auto& activeInstancesView = publishedPoses.activeInstances;
+        // The live instances whose skeletons have wind simulation groups, in the host's instance order.
+        std::vector<WindSkeletonInstance> activeInstancesView;
+        scene->ForEachWindSkeleton(hostData, [&](const WindSkeletonInstance& instance) {
+            if (instance.skeleton) activeInstancesView.push_back(instance);
+        });
         std::uint32_t lookupCount = 0u;
-        for (const auto& instance : activeInstancesView) if (instance.baseSkeleton && instance.baseSkeleton->HasWindSimulationGroups()) {
+        for (const auto& instance : activeInstancesView) {
             lookupCount = (std::max)(lookupCount, instance.instanceSlot + 1u);
         }
         std::vector<std::uint32_t> sourceSlotToBaseType((std::max)(1u, lookupCount), 0xFFFFFFFFu);
-        std::unordered_map<const Skeleton*, std::uint32_t> firstVariantByBaseSkeleton;
-        std::unordered_set<const Skeleton*> liveSkeletons;
+        std::unordered_map<const void*, std::uint32_t> firstVariantByBaseSkeleton;
+        std::unordered_set<const void*> liveSkeletons;
         for (const auto& instance : activeInstancesView) {
-            if (!instance.baseSkeleton || !instance.baseSkeleton->HasWindSimulationGroups()) continue;
-            const Skeleton* typeSkeleton = instance.baseSkeleton.get();
-            if (!typeSkeleton) continue;
+            const void* typeSkeleton = instance.skeleton.get();
             if (const auto existing = firstVariantByBaseSkeleton.find(typeSkeleton);
                 existing != firstVariantByBaseSkeleton.end()) {
                 sourceSlotToBaseType[instance.instanceSlot] = existing->second;
                 continue;
             }
-            liveSkeletons.insert(typeSkeleton);
             auto& cached = typeBlocks->blocks[typeSkeleton];
-            if (!cached.block || cached.skeleton.expired()) cached = { instance.baseSkeleton, BuildTypeBlock(*typeSkeleton) };
+            if (!cached.block || cached.skeleton.expired()) {
+                WindSkeletonDescription description;
+                if (!scene->DescribeSkeleton(typeSkeleton, description)) {
+                    typeBlocks->blocks.erase(typeSkeleton);
+                    continue;
+                }
+                cached = { instance.skeleton, BuildTypeBlock(description) };
+            }
+            liveSkeletons.insert(typeSkeleton);
             const auto& block = *cached.block;
             const std::uint32_t firstVariant = static_cast<std::uint32_t>(types.size());
             firstVariantByBaseSkeleton.emplace(typeSkeleton, firstVariant);
@@ -718,44 +758,24 @@ struct WindSharedResources {
 
     void UpdateTypes(const org::UpdateExecutionContext& context)
     {
-        const auto* update = context.hostData ? context.hostData->Get<UpdateContext>() : nullptr;
-        if (!update || !update->windPaletteService) {
+        WindSceneFrame sceneFrame;
+        if (!scene || !scene->ReadScene(context.hostData, sceneFrame)) {
             activeBoneCount = 0u;
             return;
         }
-        const auto& publishedPoses = update->poses;
-        if (!publishedPoses) {
-            activeBoneCount = 0u;
-            return;
-        }
-        const auto publishedObjects = update->publishedRendererState
-            ? update->publishedRendererState->drawRecords.payload
-                .Get<br::render::PublishedObjectBufferState>()
-            : nullptr;
-        if (!publishedObjects) {
-            activeBoneCount = 0u;
-            return;
-        }
-        const auto placementVersion = publishedObjects->FindVersion(
-            br::render::kObjectSkinnedPlacementVariant);
-        const auto activePlacementVersion = publishedObjects->FindVersion(
-            br::render::kObjectActiveSkinnedPlacementVariant);
-        if (!placementVersion || !activePlacementVersion) {
-            activeBoneCount = 0u;
-            return;
-        }
-        const auto transformCount = publishedObjects->residentTransformCount;
+        WindHostFrame hostFrame;
+        scene->ReadFrame(context.hostData, hostFrame);
+        const WindFrameSettings& frameSettings = hostFrame.settings;
+        const auto transformCount = sceneFrame.residentTransformCount;
         residentTransformCount = transformCount;
-        skinnedPlacements = placementVersion->resource;
-        activeSkinnedPlacements = activePlacementVersion->resource;
+        skinnedPlacements = sceneFrame.skinnedPlacements;
+        activeSkinnedPlacements = sceneFrame.activeSkinnedPlacements;
         activeSkinnedPlacementResidentSize = static_cast<std::uint32_t>(
-            activePlacementVersion->elementCount);
-        const auto& activePlacementEntries = publishedObjects->activePlacementEntries;
-        const std::uint32_t placementCount = activePlacementEntries
-            ? static_cast<std::uint32_t>(activePlacementEntries->size()) : 0u;
+            sceneFrame.activeSkinnedPlacementElementCount);
+        const std::uint32_t placementCount = sceneFrame.activePlacementEntryCount;
         const std::uint32_t placementCapacity = (std::max)(
             1u, activeSkinnedPlacementResidentSize);
-        const std::uint64_t instanceRevision = publishedPoses->activeInstanceRevision;
+        const std::uint64_t instanceRevision = sceneFrame.activeInstanceRevision;
         const std::uint64_t profileRevision = runtime->ProfileRevision();
         // The bone layout depends on the set of wind skeletons and the profiles;
         // placement counts only move bucket capacities. The two are updated
@@ -770,15 +790,15 @@ struct WindSharedResources {
             activeSkinnedPlacements.get() != lastActivePlacementsBuffer;
         TracyPlot("ProceduralWind.StructuralRebuild", static_cast<std::int64_t>(layoutChanged ? 1 : 0));
         if (registeredTypeCount != 0u) {
-            // SkeletonManager flips the current/previous transient palette halves in
-            // BeginFrame. Keep this value copy current even when the expensive type
+            // The host flips the current/previous transient palette halves when
+            // its frame begins. Keep this value copy current even when the expensive type
             // layout is unchanged, or compact LODs address the wrong half every other
             // frame and visibly alternate between current and stale animation poses.
-            transientRegion = update->windPaletteService->ReserveTransientWindRegion(TransientBoneCapacity());
-            update->windPaletteService->EnsureTransientWindInstanceSlots(transformCount);
+            transientRegion = scene->ReserveTransientRegion(context.hostData, TransientBoneCapacity());
+            scene->EnsureTransientInstanceSlots(context.hostData, transformCount);
         }
         if (!bucketsChanged) {
-            AdvanceAndPublishFrame(context.deltaTime, update->proceduralWind);
+            AdvanceAndPublishFrame(context.deltaTime, frameSettings);
             RequestTelemetryReadback();
             TracyPlot("ProceduralWind.SimulatedBones", static_cast<std::int64_t>(activeBoneCount));
             return;
@@ -789,29 +809,22 @@ struct WindSharedResources {
         lastStructuralPlacementCapacity = placementCapacity;
         lastStructuralPlacementCount = placementCount;
         lastActivePlacementsBuffer = activeSkinnedPlacements.get();
-        if (layoutChanged) RebuildLayout(*publishedPoses, profileRevision);
+        if (layoutChanged) RebuildLayout(context.hostData, profileRevision);
 
         BT_ZONE_SCOPE("ProceduralWind::UpdateTypes::Buckets");
         std::vector<WindTypeGPU> types = lastTypes;
         const auto& sourceSlotToBaseType = lastSourceSlotToBaseType;
         std::vector<std::uint32_t> placementCountByFirstVariant(types.size(), 0u);
         if (activeSkinnedPlacements) {
-            const auto& placementRecords = publishedObjects->placementRecords;
-            const auto& activeEntries = publishedObjects->activePlacementEntries;
-            if (placementRecords && activeEntries) for (const auto& activeEntry : *activeEntries) {
-                if (activeEntry.drawRecordIndex >= placementRecords->size()) {
-                    continue;
+            scene->ForEachActivePlacement(context.hostData, [&](std::uint32_t skinningTypeSlot) {
+                if (skinningTypeSlot >= sourceSlotToBaseType.size()) {
+                    return;
                 }
-                const auto& placement = (*placementRecords)[activeEntry.drawRecordIndex];
-                if (placement.generation != activeEntry.generation ||
-                    placement.skinningTypeSlot >= sourceSlotToBaseType.size()) {
-                    continue;
-                }
-                const auto firstVariant = sourceSlotToBaseType[placement.skinningTypeSlot];
+                const auto firstVariant = sourceSlotToBaseType[skinningTypeSlot];
                 if (firstVariant < placementCountByFirstVariant.size()) {
                     ++placementCountByFirstVariant[firstVariant];
                 }
-            }
+            });
         }
         std::uint64_t totalBucketCapacity = 0u;
         const std::uint32_t remapDescriptor = boneRemaps->GetSRVInfo(0).slot.index;
@@ -843,8 +856,8 @@ struct WindSharedResources {
         typeCount = windTypes->Size();
         registeredTypeCount = registeredTypes;
         if (registeredTypes != 0u) {
-            transientRegion = update->windPaletteService->ReserveTransientWindRegion(TransientBoneCapacity());
-            update->windPaletteService->EnsureTransientWindInstanceSlots(transformCount);
+            transientRegion = scene->ReserveTransientRegion(context.hostData, TransientBoneCapacity());
+            scene->EnsureTransientInstanceSlots(context.hostData, transformCount);
             residentPlacementCount = activeSkinnedPlacementResidentSize;
         }
         else {
@@ -880,10 +893,10 @@ struct WindSharedResources {
                 registeredTypes, typeCount, activeBoneCount, residentPlacementCount,
                 transientRegion.capacityMatrices, boundedBucketCapacity,
                 static_cast<std::uint64_t>(typeCount) * placementCapacity,
-                update->proceduralWind.innerRadius,
-                update->proceduralWind.outerRadius));
+                frameSettings.innerRadius,
+                frameSettings.outerRadius));
         }
-        AdvanceAndPublishFrame(context.deltaTime, update->proceduralWind);
+        AdvanceAndPublishFrame(context.deltaTime, frameSettings);
         RequestTelemetryReadback();
         TracyPlot("ProceduralWind.SimulatedBones", static_cast<std::int64_t>(activeBoneCount));
     }
@@ -895,28 +908,38 @@ struct WindSharedResources {
     std::uint32_t lastRegisteredTypes = 0u;
     std::uint32_t lastRequestedBoneCount = 0u;
     std::shared_ptr<ProceduralWindRuntime> runtime;
-	br::ReadbackCaptureService* readbackService = nullptr;
-    std::array<std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>>, 2> fieldSlices;
-	std::shared_ptr<DynamicStructuredBuffer<DynamicWindFrameGPU>> frameState;
-    std::shared_ptr<DynamicStructuredBuffer<WindBoneGPU>> boneEntries;
-	std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> boneRemaps;
-	std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> baseTypeLookup;
+    std::shared_ptr<const ProceduralWindExtension::PassHost> host;
+    std::shared_ptr<const IWindSceneSource> scene;
+	org::modules::ISettingsService* settingsService = nullptr;
+	org::modules::IReadbackService* readbackService = nullptr;
+    // The shader interfaces the passes include (both found when the passes are made), and whether the optional ordering
+    // imports are bound in this graph.
+    const org::modules::ShaderInterface* sceneInterface = nullptr;
+    const org::modules::ShaderInterface* viewInterface = nullptr;
+    bool instanceDrawRecordsBound = false;
+    bool perMeshInstancesBound = false;
+    org::RenderGraph* graph = nullptr;
+    std::array<std::shared_ptr<WindStructuredBuffer<std::uint32_t>>, 2> fieldSlices;
+	std::shared_ptr<WindStructuredBuffer<DynamicWindFrameGPU>> frameState;
+    std::shared_ptr<WindStructuredBuffer<WindBoneGPU>> boneEntries;
+	std::shared_ptr<WindStructuredBuffer<std::uint32_t>> boneRemaps;
+	std::shared_ptr<WindStructuredBuffer<std::uint32_t>> baseTypeLookup;
     std::vector<std::uint32_t> firstBoneByTypeSlot;
     std::uint64_t lastBoneLayoutRevision = 0u;
-    std::shared_ptr<DynamicStructuredBuffer<WindTypeGPU>> windTypes;
-    std::shared_ptr<DynamicStructuredBuffer<WindActiveInstanceGPU>> activeInstances;
-    std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> typeCounters;
-    std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> processedTypeCounts;
-    std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> deferredEntries;
-    std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> allocationCounters;
-	std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> diagnostics;
+    std::shared_ptr<WindStructuredBuffer<WindTypeGPU>> windTypes;
+    std::shared_ptr<WindStructuredBuffer<WindActiveInstanceGPU>> activeInstances;
+    std::shared_ptr<WindStructuredBuffer<std::uint32_t>> typeCounters;
+    std::shared_ptr<WindStructuredBuffer<std::uint32_t>> processedTypeCounts;
+    std::shared_ptr<WindStructuredBuffer<std::uint32_t>> deferredEntries;
+    std::shared_ptr<WindStructuredBuffer<std::uint32_t>> allocationCounters;
+	std::shared_ptr<WindStructuredBuffer<std::uint32_t>> diagnostics;
     std::shared_ptr<org::GloballyIndexedResource> skinnedPlacements;
     std::shared_ptr<org::GloballyIndexedResource> activeSkinnedPlacements;
-    std::shared_ptr<DynamicStructuredBuffer<WindIndirectCommand>> indirectCommands;
-	std::shared_ptr<DynamicStructuredBuffer<WindAllocationRecordGPU>> allocationRecords;
-	std::shared_ptr<DynamicStructuredBuffer<DynamicWindVisibleSkeletonGPU>> visibleSkeletons;
-	std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> visibleSkeletonCounter;
-	std::shared_ptr<DynamicStructuredBuffer<std::uint32_t>> visibleSkeletonMembership;
+    std::shared_ptr<WindStructuredBuffer<WindIndirectCommand>> indirectCommands;
+	std::shared_ptr<WindStructuredBuffer<WindAllocationRecordGPU>> allocationRecords;
+	std::shared_ptr<WindStructuredBuffer<DynamicWindVisibleSkeletonGPU>> visibleSkeletons;
+	std::shared_ptr<WindStructuredBuffer<std::uint32_t>> visibleSkeletonCounter;
+	std::shared_ptr<WindStructuredBuffer<std::uint32_t>> visibleSkeletonMembership;
     std::uint64_t fieldRevision = 0u;
     bool fieldReady = false;
     std::uint32_t activeBoneCount = 0u;
@@ -937,22 +960,82 @@ struct WindSharedResources {
     WindState state{};
     float displacementScale = 1.0f;
     ResidentWindPair residentPair{};
-    br::render::TransientWindRegion transientRegion{};
+    WindTransientRegion transientRegion{};
 };
+
+// The interface defines every wind pipeline compiles with (ProceduralWind.hlsl includes both interfaces).
+std::vector<org::modules::PipelineShaderDefine> WindInterfaceDefines(const WindSharedResources& resources)
+{
+    std::vector<org::modules::PipelineShaderDefine> defines;
+    for (const org::modules::ShaderInterface* shaderInterface : { resources.sceneInterface, resources.viewInterface }) {
+        if (!shaderInterface) continue;
+        for (const auto& [name, value] : shaderInterface->defines) {
+            const std::wstring wideName(name.begin(), name.end());
+            const bool known = std::ranges::any_of(defines, [&](const auto& define) { return define.name == wideName; });
+            if (!known) defines.push_back({ wideName, std::wstring(value.begin(), value.end()) });
+        }
+    }
+    return defines;
+}
+
+org::modules::ModulePipeline DeclareWindCompute(const WindSharedResources& resources, const wchar_t* entry, const char* name)
+{
+    if (!resources.host || !resources.host->pipelines) return {};
+    // ProceduralWind.hlsl writes transient skeletons at the host's transient skinning slot base plus the transform index.
+    auto defines = WindInterfaceDefines(resources);
+    const std::uint32_t transientSlotBase = resources.scene ? resources.scene->TransientSkinSlotBase() : 65536u;
+    defines.push_back({ L"WIND_TRANSIENT_SKIN_SLOT_BASE", std::to_wstring(transientSlotBase) + L"u" });
+    return resources.host->pipelines->DeclarePipeline(
+        org::modules::ComputePipeline(kWindShaderPath, entry, name, std::move(defines)));
+}
+
+// Declares the resources the host lists for the interfaces a pass's shaders read (scene: wind.scene.v1, view: wind.view.v1),
+// each once, with its access and mips. An optional one is declared only when the graph has it. Nothing takes a view of them:
+// the host's HLSL names them.
+void DeclareWindInterfaces(org::PassBuilder& builder, const WindSharedResources& resources, bool scene, bool view)
+{
+    std::vector<std::string> declaredNames;
+    const auto declare = [&](const org::modules::ShaderInterface* shaderInterface) {
+        if (!shaderInterface) return;
+        for (const auto& resource : shaderInterface->resources) {
+            const org::ResourceIdentifier identifier{ resource.name };
+            if (resource.optional && (!resources.graph || !resources.graph->RequestResourcePtr(identifier, true))) continue;
+            if (std::ranges::find(declaredNames, resource.name) != declaredNames.end()) continue;
+            declaredNames.push_back(resource.name);
+            switch (resource.access) {
+            case org::modules::ShaderInterfaceAccess::ShaderResource:
+                if (resource.mips) builder.ShaderResource(org::Subresources(identifier, org::Mip{ resource.mips->first, resource.mips->second }));
+                else if (resource.viewType) builder.ShaderResource(identifier, org::SrvView{ *resource.viewType });
+                else builder.ShaderResource(identifier);
+                break;
+            case org::modules::ShaderInterfaceAccess::UnorderedAccess:
+                if (resource.mips) builder.UnorderedAccess(org::Subresources(identifier, org::Mip{ resource.mips->first, resource.mips->second }));
+                else if (resource.viewType) builder.UnorderedAccess(identifier, org::UavView{ *resource.viewType });
+                else builder.UnorderedAccess(identifier);
+                break;
+            case org::modules::ShaderInterfaceAccess::ConstantBuffer:
+                builder.ConstantBuffer(identifier);
+                break;
+            }
+        }
+    };
+    if (scene) declare(resources.sceneInterface);
+    if (view) declare(resources.viewInterface);
+}
 
 class WindResidencyPass final : public org::TypedRenderGraphPass<WindResidencyPass> {
 public:
     explicit WindResidencyPass(std::shared_ptr<WindSharedResources> resources) : m_resources(std::move(resources)) {}
     void Declare(org::PassBuilder& builder) {
         builder.ShaderResource(m_resources->fieldSlices[0], m_resources->fieldSlices[1]);
-        builder.ShaderResource(Builtin::SkeletonResources::InverseBindMatrices);
+        builder.ShaderResource(org::ResourceIdentifier{ kWindInInverseBindMatrices });
         builder.PreferQueue(org::QueueKind::Compute);
     }
     void Initialize() {}
     void Update(const org::UpdateExecutionContext&) override {
         m_resources->UpdateFieldPair();
         m_resources->inverseBindResource = m_resourceRegistryView->RequestSharedAs<org::GloballyIndexedResource>(
-            Builtin::SkeletonResources::InverseBindMatrices);
+            kWindInInverseBindMatrices);
     }
     // Records nothing; its Update uploads the field pair.
     void Revision(std::vector<uint64_t>&) const {}
@@ -978,7 +1061,7 @@ org::DeclaredViewToken WindScalarView(org::DeclaredResourceUse use, const char* 
 // The inverse-bind table's view, declared by name: the skeleton resolver's table rotates in place as poses publish, which
 // is a binding edit. Before the resolver has a table, there is no view; the passes redeclare once it has one.
 org::DeclaredViewToken WindInverseBindView(org::PassBuilder& builder) {
-    const auto use = builder.ShaderResource(Builtin::SkeletonResources::InverseBindMatrices);
+    const auto use = builder.ShaderResource(org::ResourceIdentifier{ kWindInInverseBindMatrices });
     return use.views.size() == 1 ? use.views.front() : org::DeclaredViewToken{};
 }
 
@@ -994,9 +1077,9 @@ WindTransientViews DeclareWindTransientViews(org::PassBuilder& builder, const Wi
         views.hasPlacements = true;
     }
     views.indirectCommands = builder.UnorderedAccess(resources.indirectCommands).View();
-    views.skinningInfo = WindScalarView(builder.UnorderedAccess(Builtin::SkeletonResources::SkinningInstanceInfo), "SkinningInstanceInfo");
-    views.forwardSkin = WindScalarView(builder.UnorderedAccess(Builtin::SkeletonResources::BoneTransforms), "BoneTransforms");
-    views.inverseSkin = WindScalarView(builder.UnorderedAccess(Builtin::SkeletonResources::InverseSkinMatrices), "InverseSkinMatrices");
+    views.skinningInfo = WindScalarView(builder.UnorderedAccess(org::ResourceIdentifier{ kWindInSkinningInstances }), "SkinningInstanceInfo");
+    views.forwardSkin = WindScalarView(builder.UnorderedAccess(org::ResourceIdentifier{ kWindInBonePalette }), "BoneTransforms");
+    views.inverseSkin = WindScalarView(builder.UnorderedAccess(org::ResourceIdentifier{ kWindInInverseSkinPalette }), "InverseSkinMatrices");
     views.inverseBind = WindInverseBindView(builder);
     views.allocationRecords = builder.UnorderedAccess(resources.allocationRecords).View();
     views.fieldSlice0 = builder.ShaderResource(resources.fieldSlices[0]).View();
@@ -1008,7 +1091,7 @@ WindTransientViews DeclareWindTransientViews(org::PassBuilder& builder, const Wi
 // The frame values of the transient constant block; its descriptor fields are filled at record time by
 // ResolveTransientViews.
 WindTransientConstants MakeTransientConstants(const WindSharedResources& resources,
-    const ProceduralWindFrameSettings& settings)
+    const WindFrameSettings& settings)
 {
     WindTransientConstants c{};
     c.placementCount = resources.residentPlacementCount;
@@ -1068,10 +1151,10 @@ void ResolveTransientViews(WindTransientConstants& c, const org::PassRecordConte
     c.frameState = recording.Index(views.frameState);
 }
 
-br::render::MiscConstants PackTransientConstants(const WindTransientConstants& constants)
+org::modules::record::MiscConstants PackTransientConstants(const WindTransientConstants& constants)
 {
-    static_assert(sizeof(constants) <= sizeof(br::render::MiscConstants));
-    br::render::MiscConstants packed{};
+    static_assert(sizeof(constants) <= sizeof(org::modules::record::MiscConstants));
+    org::modules::record::MiscConstants packed{};
     std::memcpy(packed.data(), &constants, sizeof(constants));
     return packed;
 }
@@ -1102,8 +1185,8 @@ void ResolveVisibleSkeletonViews(WindTransientConstants& constants, const org::P
 }
 
 struct WindPassBindings {
-    br::PipelineState pipeline;
-    br::CommandSignatureState signature;
+    org::modules::ModulePipeline pipeline;
+    org::modules::ModuleCommandSignature signature;
     WindTransientViews views;
     WindVisibleSkeletonViews visibleViews;
     org::DeclaredViewToken diagnostics, processedCounts, deferredEntries, baseTypeLookup;
@@ -1132,38 +1215,29 @@ struct WindIndirectFrame {
 // palette half are not in it (the shaders read them from the frame state), so it changes only with the wind's events,
 // settings and residency.
 struct WindPassInputs {
-    ProceduralWindFrameSettings settings{};
+    WindFrameSettings settings{};
     std::uint32_t cameraIndex = 0u;
     bool depthHistory = false;
     bool hasContext = false;
 
-    void Take(const org::UpdateExecutionContext& execution) {
-        const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
-        hasContext = context != nullptr;
-        cameraIndex = 0u;
-        depthHistory = false;
-        if (!context) {
-            settings = ProceduralWindFrameSettings{};
-            return;
-        }
-        settings = context->proceduralWind;
-        const auto view = std::ranges::find(context->Views(), context->primaryViewID, &PreparedViewFrameData::id);
-        if (view != context->Views().end()) {
-            cameraIndex = view->cameraBufferIndex;
-            depthHistory = static_cast<bool>(view->depthHistory);
-        }
+    void Take(const org::UpdateExecutionContext& execution, const IWindSceneSource& scene) {
+        WindHostFrame frame;
+        hasContext = scene.ReadFrame(execution.hostData, frame);
+        settings = hasContext ? std::move(frame.settings) : WindFrameSettings{};
+        cameraIndex = hasContext ? frame.cameraIndex : 0u;
+        depthHistory = hasContext && frame.depthHistory;
     }
 };
 
-void AppendWindRevision(std::vector<uint64_t>& out, const br::PipelineState& pipeline, const WindDispatchFrame& frame) {
-    br::render::AppendPipelineRevision(out, pipeline);
-    br::render::AppendRevisionRows(out, &frame.constants, 1);
+void AppendWindRevision(std::vector<uint64_t>& out, const org::modules::ModulePipeline& pipeline, const WindDispatchFrame& frame) {
+    org::modules::AppendPipelineRevision(out, pipeline);
+    org::modules::AppendRevisionRows(out, &frame.constants, 1);
     out.push_back(frame.groups | (uint64_t{frame.useDepth} << 32));
 }
 
-void AppendWindRevision(std::vector<uint64_t>& out, const br::PipelineState& pipeline, const WindIndirectFrame& frame) {
-    br::render::AppendPipelineRevision(out, pipeline);
-    br::render::AppendRevisionRows(out, &frame.constants, 1);
+void AppendWindRevision(std::vector<uint64_t>& out, const org::modules::ModulePipeline& pipeline, const WindIndirectFrame& frame) {
+    org::modules::AppendPipelineRevision(out, pipeline);
+    org::modules::AppendRevisionRows(out, &frame.constants, 1);
     out.push_back(frame.maximumCount | (uint64_t{frame.enabled} << 32));
 }
 
@@ -1175,23 +1249,21 @@ public:
     {
         m_resources->SeedDeclarations(m_resourceRegistryView.get());
         WindPassBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(br::ComputePipelineDesc{
-            .shader = {L"SARPShaders/ProceduralWind.hlsl", L"ResetWindTransientCS"},
-            .name = "ProceduralWind.ResetTransient"});
+        bindings.pipeline = DeclareWindCompute(*m_resources, L"ResetWindTransientCS", "ProceduralWind.ResetTransient");
         bindings.views = DeclareWindTransientViews(builder, *m_resources);
         m_declared = m_resources->Declared();
         bindings.visibleViews = DeclareVisibleSkeletonViews(builder, *m_resources);
         bindings.diagnostics = builder.UnorderedAccess(m_resources->diagnostics).View();
         bindings.processedCounts = builder.UnorderedAccess(m_resources->processedTypeCounts).View();
         builder.ShaderResource(m_resources->baseTypeLookup,
-            Builtin::SkinnedAssemblyPlacements, Builtin::ActiveSkinnedAssemblyPlacements);
+            org::ResourceIdentifier{ kWindInSkinnedPlacements }, org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
         builder.UnorderedAccess(m_resources->deferredEntries);
         m_pipeline = bindings.pipeline;
         m_inverseBind = static_cast<bool>(bindings.views.inverseBind.layout);
         return bindings;
     }
     void Initialize() {}
-    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution); }
+    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution, *m_resources->scene); }
     void Update(const org::UpdateExecutionContext& context) override { m_resources->UpdateTypes(context); }
     bool DeclaredResourcesChanged() const override {
         return m_declared != m_resources->Declared();
@@ -1205,13 +1277,13 @@ public:
         constants.bones = recording.Index(bindings.diagnostics);
         constants.allocationRecords = recording.Index(bindings.processedCounts);
         ResolveVisibleSkeletonViews(constants, recording, bindings.visibleViews);
-        br::render::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
+        org::modules::record::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
     }
 private:
     WindDispatchFrame Make() const
     {
         WindDispatchFrame frame{};
-        if (!m_resources->transientRegion.valid || !m_inverseBind) return frame;
+        if (!m_resources->transientRegion.valid || !m_inverseBind || !m_pipeline) return frame;
         frame.constants = MakeTransientConstants(*m_resources, m_inputs.settings);
         frame.constants.placementCount = m_resources->residentTransformCount;
         SetVisibleSkeletonCount(frame.constants, m_resources->residentPlacementCount);
@@ -1220,7 +1292,7 @@ private:
     }
     std::shared_ptr<WindSharedResources> m_resources;
     WindSharedResources::DeclaredState m_declared{};
-    br::PipelineState m_pipeline;
+    org::modules::ModulePipeline m_pipeline;
     WindPassInputs m_inputs;
     bool m_inverseBind = false;
 };
@@ -1234,9 +1306,7 @@ public:
     {
         m_resources->SeedDeclarations(m_resourceRegistryView.get());
         WindPassBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(br::ComputePipelineDesc{
-            .shader = {L"SARPShaders/ProceduralWind.hlsl", L"ActivateWindInstancesCS"},
-            .name = "ProceduralWind.ActivateInstances"});
+        bindings.pipeline = DeclareWindCompute(*m_resources, L"ActivateWindInstancesCS", "ProceduralWind.ActivateInstances");
         bindings.views = DeclareWindTransientViews(builder, *m_resources);
         m_declared = m_resources->Declared();
         bindings.diagnostics = builder.UnorderedAccess(m_resources->diagnostics).View();
@@ -1249,18 +1319,18 @@ public:
         // Both phases declare the primary view's linear depth, so the declaration never changes. The early phase
         // reads it as last frame's depth (depth history is this same resource), and only once that history is
         // valid (Prepare).
-        bindings.depth = builder.ShaderResource(Builtin::PrimaryCamera::LinearDepthMap, org::SrvView{UINT32_MAX, 0, 0}).View();
+        bindings.depth = builder.ShaderResource(org::ResourceIdentifier{ kWindInLinearDepth }, org::SrvView{UINT32_MAX, 0, 0}).View();
         bindings.hasDepth = true;
-        builder.ShaderResource(Builtin::SkinnedAssemblyPlacements, Builtin::ActiveSkinnedAssemblyPlacements,
-            Builtin::PerInstanceTransformBuffer, Builtin::CameraBuffer);
-        builder.ConstantBuffer(Builtin::PerFrameBuffer);
+        builder.ShaderResource(org::ResourceIdentifier{ kWindInSkinnedPlacements }, org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
+        // The transforms (wind.scene.v1), the cameras and the frame constants (wind.view.v1).
+        DeclareWindInterfaces(builder, *m_resources, true, true);
         m_pipeline = bindings.pipeline;
         m_inverseBind = static_cast<bool>(bindings.views.inverseBind.layout);
         m_hasDepth = bindings.hasDepth;
         return bindings;
     }
     void Initialize() {}
-    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution); }
+    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution, *m_resources->scene); }
     bool DeclaredResourcesChanged() const override {
         return m_declared != m_resources->Declared();
     }
@@ -1277,13 +1347,13 @@ public:
             ? recording.Index(bindings.activeSkinnedPlacements) : 0u;
         constants.fieldSlice1 = recording.Index(bindings.deferredEntries);
         constants.fieldDimensions = recording.Index(bindings.baseTypeLookup);
-        br::render::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
+        org::modules::record::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
     }
 private:
     WindDispatchFrame Make() const
     {
         WindDispatchFrame frame{};
-        if (!m_resources->residentPlacementCount || !m_inverseBind) return frame;
+        if (!m_resources->residentPlacementCount || !m_inverseBind || !m_pipeline) return frame;
         auto& constants = frame.constants;
         constants = MakeTransientConstants(*m_resources, m_inputs.settings);
         constants.cameraIndex = m_inputs.cameraIndex;
@@ -1298,7 +1368,7 @@ private:
     }
     std::shared_ptr<WindSharedResources> m_resources;
     WindSharedResources::DeclaredState m_declared{};
-    br::PipelineState m_pipeline;
+    org::modules::ModulePipeline m_pipeline;
     WindPassInputs m_inputs;
     bool m_latePhase = false;
     bool m_inverseBind = false;
@@ -1313,9 +1383,7 @@ public:
     WindPassBindings Declare(org::PassBuilder& b) {
         m_resources->SeedDeclarations(m_resourceRegistryView.get());
         WindPassBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(br::ComputePipelineDesc{
-            .shader = {L"SARPShaders/ProceduralWind.hlsl", L"BuildWindCommandsCS"},
-            .name = "ProceduralWind.BuildCommands"});
+        bindings.pipeline = DeclareWindCompute(*m_resources, L"BuildWindCommandsCS", "ProceduralWind.BuildCommands");
         bindings.views = DeclareWindTransientViews(b, *m_resources);
         m_declared = m_resources->Declared();
         bindings.diagnostics = b.UnorderedAccess(m_resources->diagnostics).View();
@@ -1326,7 +1394,7 @@ public:
         return bindings;
     }
     void Initialize() {}
-    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution); }
+    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution, *m_resources->scene); }
     void Update(const org::UpdateExecutionContext&) override {}
     bool DeclaredResourcesChanged() const override {
         return m_declared != m_resources->Declared();
@@ -1339,19 +1407,19 @@ public:
         ResolveTransientViews(constants, recording, bindings.views);
         constants.bones = recording.Index(bindings.diagnostics);
         constants.fieldSlice0 = recording.Index(bindings.processedCounts);
-        br::render::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
+        org::modules::record::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
     }
 private:
     WindDispatchFrame Make() const {
         WindDispatchFrame frame{};
-        if (!m_resources->typeCount || !m_inverseBind) return frame;
+        if (!m_resources->typeCount || !m_inverseBind || !m_pipeline) return frame;
         frame.constants = MakeTransientConstants(*m_resources, m_inputs.settings);
         frame.constants.phaseAndDepthDescriptor = m_latePhase ? kLatePhaseBit : 0u;
         frame.groups = 1u;
         return frame;
     }
     std::shared_ptr<WindSharedResources> m_resources; WindSharedResources::DeclaredState m_declared{}; bool m_latePhase = false;
-    br::PipelineState m_pipeline;
+    org::modules::ModulePipeline m_pipeline;
     WindPassInputs m_inputs;
     bool m_inverseBind = false;
 };
@@ -1364,9 +1432,7 @@ public:
 	WindPassBindings Declare(org::PassBuilder& builder) {
         m_resources->SeedDeclarations(m_resourceRegistryView.get());
         WindPassBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(br::ComputePipelineDesc{
-            .shader = {L"SARPShaders/ProceduralWind.hlsl", L"FinalizeWindAllocationsCS"},
-            .name = "ProceduralWind.FinalizeAllocations"});
+        bindings.pipeline = DeclareWindCompute(*m_resources, L"FinalizeWindAllocationsCS", "ProceduralWind.FinalizeAllocations");
         bindings.views = DeclareWindTransientViews(builder, *m_resources);
         m_declared = m_resources->Declared();
         bindings.visibleViews = DeclareVisibleSkeletonViews(builder, *m_resources);
@@ -1378,7 +1444,7 @@ public:
 		return bindings;
 	}
 	void Initialize() {}
-	void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution); }
+	void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution, *m_resources->scene); }
 	void Update(const org::UpdateExecutionContext&) override {}
 	bool DeclaredResourcesChanged() const override {
         return m_declared != m_resources->Declared();
@@ -1392,12 +1458,12 @@ public:
 		constants.bones = recording.Index(bindings.diagnostics);
 		constants.fieldSlice0 = recording.Index(bindings.boneRemaps);
 		ResolveVisibleSkeletonViews(constants, recording, bindings.visibleViews);
-		br::render::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
+		org::modules::record::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
 	}
 private:
 	WindDispatchFrame Make() const {
 		WindDispatchFrame frame{};
-		if (!m_resources->typeCount || !m_resources->residentPlacementCount || !m_inverseBind) return frame;
+		if (!m_resources->typeCount || !m_resources->residentPlacementCount || !m_inverseBind || !m_pipeline) return frame;
 		frame.constants = MakeTransientConstants(*m_resources, m_inputs.settings);
 		SetVisibleSkeletonCount(frame.constants, m_resources->residentPlacementCount);
 		frame.groups = (m_resources->residentPlacementCount + kThreadsPerGroup - 1u) / kThreadsPerGroup;
@@ -1405,7 +1471,7 @@ private:
 	}
 	std::shared_ptr<WindSharedResources> m_resources;
     WindSharedResources::DeclaredState m_declared{};
-    br::PipelineState m_pipeline;
+    org::modules::ModulePipeline m_pipeline;
     WindPassInputs m_inputs;
     bool m_inverseBind = false;
 };
@@ -1418,18 +1484,14 @@ public:
     WindPassBindings Declare(org::PassBuilder& b) {
         m_resources->SeedDeclarations(m_resourceRegistryView.get());
         WindPassBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(br::ComputePipelineDesc{
-            .shader = {L"SARPShaders/ProceduralWind.hlsl", L"SimulateWindInstancesCS"},
-            .name = "ProceduralWind.SimulateIndirect"});
-        br::CommandSignatureDesc signature;
-        signature.args = {{.kind=rhi::IndirectArgKind::Constant,.u={.rootConstants={IndirectCommandSignatureRootSignatureIndex,0,3}}},{.kind=rhi::IndirectArgKind::Dispatch}};
-        signature.byteStride = sizeof(WindIndirectCommand);
-        signature.name = "ProceduralWind.SimulateIndirect.Signature";
-        bindings.signature = br::render::DeclareCommandSignature(std::move(signature));
+        bindings.pipeline = DeclareWindCompute(*m_resources, L"SimulateWindInstancesCS", "ProceduralWind.SimulateIndirect");
+        bindings.signature = m_resources->host->pipelines->DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(
+            3u, sizeof(WindIndirectCommand), "ProceduralWind.SimulateIndirect.Signature"));
         bindings.views = DeclareWindTransientViews(b, *m_resources);
         m_declared = m_resources->Declared();
         bindings.diagnostics = b.UnorderedAccess(m_resources->diagnostics).View();
-        b.ShaderResource(Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer);
+        if (m_resources->instanceDrawRecordsBound) b.ShaderResource(org::ResourceIdentifier{ kWindInInstanceDrawRecords });
+        DeclareWindInterfaces(b, *m_resources, true, false); // the transforms (wind.scene.v1)
         bindings.argumentsBinding = b.IndirectArguments(m_resources->indirectCommands);
         bindings.countBinding = b.IndirectArguments(m_resources->allocationCounters);
         b.PreferQueue(org::QueueKind::Compute);
@@ -1438,7 +1500,7 @@ public:
         return bindings;
     }
     void Initialize() {}
-    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution); }
+    void TakeFrameValues(const org::UpdateExecutionContext& execution) override { m_inputs.Take(execution, *m_resources->scene); }
     void Update(const org::UpdateExecutionContext&) override {}
     bool DeclaredResourcesChanged() const override {
         return m_declared != m_resources->Declared();
@@ -1446,17 +1508,17 @@ public:
     void Revision(std::vector<uint64_t>& out) const { AppendWindRevision(out, m_pipeline, Make()); }
     WindIndirectFrame Prepare(const WindPassBindings&, const org::PassPrepareContext&) const { return Make(); }
     static void Record(const WindPassBindings& bindings, const WindIndirectFrame& frame, org::PassRecordContext& recording) {
-        if (!frame.enabled) return;
+        if (!frame.enabled || !bindings.signature) return;
         auto constants = frame.constants;
         ResolveTransientViews(constants, recording, bindings.views);
         constants.allocationRecords = recording.Index(bindings.diagnostics);
-        br::render::DispatchComputeIndirect(recording, bindings.pipeline, PackTransientConstants(constants),
+        org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, PackTransientConstants(constants),
             bindings.signature, bindings.argumentsBinding, 0, frame.maximumCount, bindings.countBinding, sizeof(uint32_t));
     }
 private:
     WindIndirectFrame Make() const {
         WindIndirectFrame frame{};
-        if (!m_resources->typeCount || !m_inverseBind) return frame;
+        if (!m_resources->typeCount || !m_inverseBind || !m_pipeline) return frame;
         frame.constants = MakeTransientConstants(*m_resources, m_inputs.settings);
         frame.constants.phaseAndDepthDescriptor = m_latePhase ? kLatePhaseBit : 0u;
         frame.maximumCount = m_resources->typeCount;
@@ -1464,7 +1526,7 @@ private:
         return frame;
     }
     std::shared_ptr<WindSharedResources> m_resources; WindSharedResources::DeclaredState m_declared{}; bool m_latePhase = false;
-    br::PipelineState m_pipeline;
+    org::modules::ModulePipeline m_pipeline;
     WindPassInputs m_inputs;
     bool m_inverseBind = false;
 };
@@ -1478,12 +1540,12 @@ struct WindSkeletonDebugFrameData {
 };
 
 struct WindSkeletonDebugBindings {
-    br::PipelineState skeletonPipeline, spherePipeline;
-    br::CommandSignatureState signature;
+    org::modules::ModulePipeline skeletonPipeline, spherePipeline;
+    org::modules::ModuleCommandSignature signature;
     org::ResourceBindingToken indirectCommands{}, allocationCounters{};
     org::DeclaredViewToken target{};
     org::DeclaredViewToken types, bones, activeInstances, forwardSkin, inverseBind, skinningInfo;
-    org::DeclaredViewToken perFrame, camera, placements, activePlacements;
+    org::DeclaredViewToken placements, activePlacements;
     bool hasPlacements = false, hasActivePlacements = false;
 };
 
@@ -1497,10 +1559,11 @@ public:
         m_resources->SeedDeclarations(m_resourceRegistryView.get());
         WindSkeletonDebugBindings bindings{};
         // Both overlays share every state but the shaders, the fill mode and the topology.
-        br::GraphicsPipelineDesc skeleton;
+        org::modules::GraphicsPipelineDesc skeleton;
         skeleton.name = "ProceduralWind.SkeletonDebug.PSO";
-        skeleton.mesh = { L"shaders/debugSkeleton.hlsl", L"MSWindMain", L"ms_6_6" };
-        skeleton.pixel = { L"shaders/debugSkeleton.hlsl", L"PSWindMain", L"ps_6_6" };
+        skeleton.mesh = org::modules::PipelineShaderSource{ kWindDebugShaderPath, L"MSWindMain", L"ms_6_6" };
+        skeleton.pixel = org::modules::PipelineShaderSource{ kWindDebugShaderPath, L"PSWindMain", L"ps_6_6" };
+        skeleton.defines = WindInterfaceDefines(*m_resources);
         rhi::RasterState raster{}; raster.fill = rhi::FillMode::Solid; raster.cull = rhi::CullMode::None;
         skeleton.raster = raster;
         rhi::BlendState blend{}; blend.numAttachments = 1; blend.attachments[0].writeMask = rhi::ColorWriteEnable::All;
@@ -1514,46 +1577,49 @@ public:
 
         auto sphere = skeleton;
         sphere.name = "ProceduralWind.AssemblySphereDebug.PSO";
-        sphere.mesh = { L"shaders/debugSkeleton.hlsl", L"MSWindAssemblySphereMain", L"ms_6_6" };
-        sphere.pixel = { L"shaders/debugSkeleton.hlsl", L"PSWindAssemblySphereMain", L"ps_6_6" };
+        sphere.mesh = org::modules::PipelineShaderSource{ kWindDebugShaderPath, L"MSWindAssemblySphereMain", L"ms_6_6" };
+        sphere.pixel = org::modules::PipelineShaderSource{ kWindDebugShaderPath, L"PSWindAssemblySphereMain", L"ps_6_6" };
         rhi::RasterState sphereRaster{}; sphereRaster.fill = rhi::FillMode::Wireframe; sphereRaster.cull = rhi::CullMode::None;
         sphere.raster = sphereRaster;
         sphere.topology = rhi::PrimitiveTopology::TriangleList;
 
-        bindings.skeletonPipeline = br::render::DeclarePipeline(std::move(skeleton));
-        bindings.spherePipeline = br::render::DeclarePipeline(std::move(sphere));
+        auto* pipelines = m_resources->host->pipelines;
+        bindings.skeletonPipeline = pipelines->DeclarePipeline(skeleton);
+        bindings.spherePipeline = pipelines->DeclarePipeline(sphere);
 
-        br::CommandSignatureDesc signature;
-        signature.args = {
-            {.kind=rhi::IndirectArgKind::Constant,.u={.rootConstants={IndirectCommandSignatureRootSignatureIndex,0,3}}},
-            {.kind=rhi::IndirectArgKind::DispatchMesh}
-        };
+        org::modules::CommandSignatureDesc signature;
+        rhi::IndirectArg typeConstants{};
+        typeConstants.kind = rhi::IndirectArgKind::Constant;
+        typeConstants.u.rootConstants = { org::modules::abi::IndirectCommandSignatureRootSignatureIndex, 0, 3 };
+        rhi::IndirectArg dispatchMesh{};
+        dispatchMesh.kind = rhi::IndirectArgKind::DispatchMesh;
+        signature.args = { typeConstants, dispatchMesh };
         signature.byteStride = sizeof(WindIndirectCommand);
-        signature.layout = br::PipelineLayoutRef::StandardGraphics();
+        signature.layout = org::modules::abi::ModuleLayoutKind::Graphics;
         signature.name = "ProceduralWind.SkeletonDebug.Signature";
-        bindings.signature = br::render::DeclareCommandSignature(std::move(signature));
+        bindings.signature = pipelines->DeclareCommandSignature(signature);
         m_declared = m_resources->Declared();
         bindings.types = declaration.ShaderResource(m_resources->windTypes).View();
         bindings.bones = declaration.ShaderResource(m_resources->boneEntries).View();
         bindings.activeInstances = declaration.ShaderResource(m_resources->activeInstances).View();
-        bindings.forwardSkin = WindScalarView(declaration.ShaderResource(Builtin::SkeletonResources::BoneTransforms), "Debug.BoneTransforms");
+        bindings.forwardSkin = WindScalarView(declaration.ShaderResource(org::ResourceIdentifier{ kWindInBonePalette }), "Debug.BoneTransforms");
         bindings.inverseBind = WindInverseBindView(declaration);
-        bindings.skinningInfo = WindScalarView(declaration.ShaderResource(Builtin::SkeletonResources::SkinningInstanceInfo), "Debug.SkinningInstanceInfo");
-        bindings.perFrame = WindScalarView(declaration.ConstantBuffer(Builtin::PerFrameBuffer), "Debug.PerFrameBuffer");
-        bindings.camera = WindScalarView(declaration.ShaderResource(Builtin::CameraBuffer), "Debug.CameraBuffer");
+        bindings.skinningInfo = WindScalarView(declaration.ShaderResource(org::ResourceIdentifier{ kWindInSkinningInstances }), "Debug.SkinningInstanceInfo");
         if (m_resources->skinnedPlacements) {
             bindings.placements = declaration.ShaderResource(m_resources->skinnedPlacements).View();
             bindings.hasPlacements = true;
-        } else declaration.ShaderResource(Builtin::SkinnedAssemblyPlacements);
+        } else declaration.ShaderResource(org::ResourceIdentifier{ kWindInSkinnedPlacements });
         if (m_resources->activeSkinnedPlacements) {
             bindings.activePlacements = declaration.ShaderResource(m_resources->activeSkinnedPlacements).View();
             bindings.hasActivePlacements = true;
-        } else declaration.ShaderResource(Builtin::ActiveSkinnedAssemblyPlacements);
-        declaration.ShaderResource(Builtin::InstanceDrawRecordBuffer, Builtin::PerMeshInstanceBuffer,
-            Builtin::PerInstanceTransformBuffer);
+        } else declaration.ShaderResource(org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
+        if (m_resources->instanceDrawRecordsBound) declaration.ShaderResource(org::ResourceIdentifier{ kWindInInstanceDrawRecords });
+        if (m_resources->perMeshInstancesBound) declaration.ShaderResource(org::ResourceIdentifier{ kWindInPerMeshInstances });
+        // The transforms (wind.scene.v1), the cameras and the frame constants (wind.view.v1).
+        DeclareWindInterfaces(declaration, *m_resources, true, true);
         bindings.indirectCommands = declaration.IndirectArguments(m_resources->indirectCommands);
         bindings.allocationCounters = declaration.IndirectArguments(m_resources->allocationCounters);
-        bindings.target = declaration.RenderTarget(org::ResourceIdentifier{Builtin::PresentationColor}).View();
+        bindings.target = declaration.RenderTarget(org::ResourceIdentifier{ kWindInPresentation }).View();
         return bindings;
     }
     bool DeclaredResourcesChanged() const override {
@@ -1562,15 +1628,16 @@ public:
     WindSkeletonDebugFrameData Prepare(const WindSkeletonDebugBindings& bindings,
         const org::PassPrepareContext& preparation) const
     {
-        const auto* rc = preparation.preparationData->Get<UpdateContext>();
-        const auto outputType = rc ? rc->outputType : static_cast<unsigned int>(OutputType::COLOR);
-        const bool drawSkeletons = outputType == static_cast<unsigned int>(OutputType::SKELETONS);
-        const bool drawBoundingSpheres = outputType == static_cast<unsigned int>(OutputType::SKELETON_BOUNDING_SPHERES);
+        WindHostFrame host;
+        const bool hasFrame = m_resources->scene->ReadFrame(preparation.preparationData, host);
+        const bool drawSkeletons = hasFrame && host.debugView == WindDebugView::Skeletons;
+        const bool drawBoundingSpheres = hasFrame && host.debugView == WindDebugView::BoundingSpheres;
         WindSkeletonDebugFrameData data{};
         if ((!drawSkeletons && !drawBoundingSpheres) || !m_resources->typeCount || !bindings.inverseBind.layout) return data;
+        if (!bindings.skeletonPipeline || !bindings.spherePipeline || !bindings.signature) return data;
         data.drawSkeletons = drawSkeletons;
         data.drawBoundingSpheres = drawBoundingSpheres;
-        data.outputResolution = rc->outputResolution;
+        data.outputResolution = DirectX::XMUINT2{ host.outputWidth, host.outputHeight };
         data.typeCount = m_resources->typeCount;
         data.residentPlacementCount = m_resources->residentPlacementCount;
         preparation.Retain(m_resources);
@@ -1586,28 +1653,28 @@ public:
             recording.Index(bindings.forwardSkin),
             recording.Index(bindings.inverseBind),
             recording.Index(bindings.skinningInfo),
-            recording.Index(bindings.perFrame),
-            recording.Index(bindings.camera),
+            0u, // was the frame constants' descriptor; the debug shaders read the main camera through wind.view.v1
+            0u, // was the camera buffer's descriptor
             0u,
             bindings.hasPlacements ? recording.Index(bindings.placements) : 0u,
             bindings.hasActivePlacements ? recording.Index(bindings.activePlacements) : 0u,
             data.residentPlacementCount };
         auto& cmd = recording.Commands();
-        const auto color = br::render::ColorTarget(recording, bindings.target);
+        const auto color = org::modules::record::ColorTarget(recording, bindings.target);
         rhi::PassBeginInfo pass{};
         pass.colors = { &color }; pass.width = data.outputResolution.x; pass.height = data.outputResolution.y; pass.debugName = "Wind Skeleton Debug Overlay";
         cmd.BeginPass(pass);
         if (data.drawSkeletons) {
             cmd.SetPrimitiveTopology(rhi::PrimitiveTopology::LineList);
-            recording.BindGraphicsPipeline(bindings.skeletonPipeline);
-            recording.PushConstants(MiscUintRootSignatureIndex, constants);
-            recording.ExecuteIndirect(bindings.signature, bindings.indirectCommands, 0, data.typeCount,
+            recording.BindGraphicsPipeline(bindings.skeletonPipeline.Bound());
+            recording.PushConstants(org::modules::abi::MiscUintRootSignatureIndex, constants);
+            recording.ExecuteIndirect(bindings.signature.Primary(), bindings.indirectCommands, 0, data.typeCount,
                 bindings.allocationCounters, sizeof(uint32_t));
         }
         if (data.drawBoundingSpheres && data.residentPlacementCount != 0u) {
             cmd.SetPrimitiveTopology(rhi::PrimitiveTopology::TriangleList);
-            recording.BindGraphicsPipeline(bindings.spherePipeline);
-            recording.PushConstants(MiscUintRootSignatureIndex, constants);
+            recording.BindGraphicsPipeline(bindings.spherePipeline.Bound());
+            recording.PushConstants(org::modules::abi::MiscUintRootSignatureIndex, constants);
             cmd.DispatchMesh(data.residentPlacementCount, 1u, 1u);
         }
         cmd.EndPass();
@@ -1617,21 +1684,81 @@ private:
     WindSharedResources::DeclaredState m_declared{};
 };
 
+
 } // namespace
 
-ProceduralWindExtension::ProceduralWindExtension(std::shared_ptr<ProceduralWindRuntime> runtime)
-    : m_runtime(std::move(runtime)), m_typeBlocks(std::make_shared<WindTypeBlockCache>()) {}
+ProceduralWindExtension::ProceduralWindExtension(std::shared_ptr<ProceduralWindRuntime> runtime, org::modules::IModuleHost* host,
+    ProceduralWindExtensionDesc desc)
+    : m_runtime(std::move(runtime)), m_typeBlocks(std::make_shared<WindTypeBlockCache>())
+{
+    auto passHost = std::make_shared<PassHost>();
+    if (host) {
+        passHost->pipelines = host->GetService<org::modules::IModulePipelineService>();
+        passHost->interfaces = host->GetService<org::modules::IShaderInterfaceService>();
+        passHost->settings = host->GetService<org::modules::ISettingsService>();
+        passHost->readback = host->GetService<org::modules::IReadbackService>();
+    }
+    passHost->scene = std::move(desc.scene);
+    if (!passHost->pipelines) WarnOnce("pipelines", "the host has no module pipeline service: wind adds no passes");
+    if (!passHost->scene) WarnOnce("scene", "the host gave no scene source: wind adds no passes");
+    if (!passHost->interfaces) WarnOnce("interfaces", "the host has no shader interface service: wind adds no passes");
+    if (!passHost->settings) WarnOnce("settings", "the host has no settings service: the transient palette keeps its minimum capacity");
+    if (!passHost->readback) WarnOnce("readback", "the host has no readback service: wind logs no GPU telemetry");
+    // The staged shaders, under "WindShaders/". The named slots its shaders read are its own logical names.
+    if (passHost->pipelines && !desc.shaderDirectory.empty()) {
+        org::modules::ShaderRootDesc root;
+        root.virtualPrefix = "WindShaders/";
+        root.directory = desc.shaderDirectory;
+        root.slotPrefixes = { "WindIn::", "Wind::" };
+        if (!passHost->pipelines->RegisterShaderRoot(root)) {
+            WarnOnce("shader root", "the host refused the WindShaders/ shader root at '" + desc.shaderDirectory.string() + "'");
+        }
+    }
+    m_host = std::move(passHost);
+
+    m_manifest.module = "ProceduralWind";
+    m_manifest.imports = {
+        { kWindInSkinningInstances, true, std::nullopt, std::nullopt },
+        { kWindInBonePalette, true, std::nullopt, std::nullopt },
+        { kWindInInverseSkinPalette, true, std::nullopt, std::nullopt },
+        { kWindInInverseBindMatrices, false, std::nullopt, std::nullopt },
+        { kWindInSkinnedPlacements, true, std::nullopt, std::nullopt },
+        { kWindInActiveSkinnedPlacements, true, std::nullopt, std::nullopt },
+        { kWindInLinearDepth, true, std::nullopt, std::nullopt },
+        { kWindInInstanceDrawRecords, false, std::nullopt, std::nullopt },
+        { kWindInPerMeshInstances, false, std::nullopt, std::nullopt },
+        { kWindInPresentation, true, std::nullopt, std::nullopt },
+    };
+    m_manifest.anchorsUsed = { kAnchorBeforeCulling, kAnchorAfterEarlyDepthDownsample, kAnchorBeforeLateCulling,
+        kAnchorBeforeShadowCulling, kAnchorAfterTonemap };
+    // The simulated palettes are complete after these: a consumer of the wind-skinned poses places itself after them.
+    m_manifest.anchorsExported = { "ProceduralWind::SimulateInstancesPhase1", "ProceduralWind::SimulateInstancesPhase2" };
+    m_manifest.epochsUsed = { kEpochOverlay };
+}
 
 void ProceduralWindExtension::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& out)
 {
-    auto resources = std::make_shared<WindSharedResources>(m_runtime, br::GetReadbackCaptureService(), m_typeBlocks);
-	rg.RegisterResource("Builtin::DynamicWind::VisibleSkeletons", resources->visibleSkeletons);
-	rg.RegisterResource("Builtin::DynamicWind::VisibleSkeletonCounter", resources->visibleSkeletonCounter);
-	rg.RegisterResource("Builtin::DynamicWind::VisibleSkeletonMembership", resources->visibleSkeletonMembership);
-	rg.RegisterResource(DynamicWindFieldSlice0ResourceName, resources->fieldSlices[0]);
-	rg.RegisterResource(DynamicWindFieldSlice1ResourceName, resources->fieldSlices[1]);
-	rg.RegisterResource(DynamicWindFrameStateResourceName, resources->frameState);
-    auto earlyInsertion = org::ExternalInsertPoint::Before("CLodOpaque::HierarchicalCullingPass1");
+    if (!m_host->pipelines || !m_host->scene || !m_host->interfaces) return;
+    const org::modules::ShaderInterface* sceneInterface = m_host->interfaces->FindInterface(kWindSceneInterface);
+    const org::modules::ShaderInterface* viewInterface = m_host->interfaces->FindInterface(kWindViewInterface);
+    if (!sceneInterface) WarnOnce("interface scene", std::string("the host has no shader interface ") + std::string(kWindSceneInterface) + ": wind adds no passes");
+    if (!viewInterface) WarnOnce("interface view", std::string("the host has no shader interface ") + std::string(kWindViewInterface) + ": wind adds no passes");
+    if (!sceneInterface || !viewInterface) return;
+
+    auto resources = std::make_shared<WindSharedResources>(m_runtime, m_host, m_typeBlocks);
+    resources->sceneInterface = sceneInterface;
+    resources->viewInterface = viewInterface;
+    resources->instanceDrawRecordsBound = rg.IsModuleImportBound(*this, kWindInInstanceDrawRecords);
+    resources->perMeshInstancesBound = rg.IsModuleImportBound(*this, kWindInPerMeshInstances);
+    resources->graph = &rg;
+    // The exports (kWindExports). The host's bindings give them its own names.
+	rg.RegisterResource(kWindVisibleSkeletons, resources->visibleSkeletons);
+	rg.RegisterResource(kWindVisibleSkeletonCounter, resources->visibleSkeletonCounter);
+	rg.RegisterResource(kWindVisibleSkeletonMembership, resources->visibleSkeletonMembership);
+	rg.RegisterResource(kWindFieldSlice0, resources->fieldSlices[0]);
+	rg.RegisterResource(kWindFieldSlice1, resources->fieldSlices[1]);
+	rg.RegisterResource(kWindFrameState, resources->frameState);
+    auto earlyInsertion = org::ExternalInsertPoint::Before(kAnchorBeforeCulling);
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::UploadFieldPair", std::make_shared<WindResidencyPass>(resources)).At(earlyInsertion));
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::ResetTransient", std::make_shared<WindResetPass>(resources)).At(earlyInsertion));
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::ActivateInstancesPhase1", std::make_shared<WindActivatePass>(resources, false)).At(earlyInsertion));
@@ -1639,23 +1766,23 @@ void ProceduralWindExtension::GatherStructuralPasses(org::RenderGraph& rg, std::
 	out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::FinalizeSimulationAllocationsPhase1", std::make_shared<WindFinalizeAllocationsPass>(resources)).At(earlyInsertion));
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::SimulateInstancesPhase1", std::make_shared<WindIndirectSimulatePass>(resources)).At(earlyInsertion));
 
-    auto lateInsertion = org::ExternalInsertPoint::After("CLodOpaque::LinearDepthDownsamplePass1");
-    lateInsertion.AlsoBefore("CLodOpaque::HierarchicalCullingPass2");
-    lateInsertion.AlsoBefore("CLodShadow::HierarchicalCullingPass1");
+    auto lateInsertion = org::ExternalInsertPoint::After(kAnchorAfterEarlyDepthDownsample);
+    lateInsertion.AlsoBefore(kAnchorBeforeLateCulling);
+    lateInsertion.AlsoBefore(kAnchorBeforeShadowCulling);
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::ActivateInstancesPhase2", std::make_shared<WindActivatePass>(resources, true)).At(lateInsertion));
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::BuildSimulationCommandsPhase2", std::make_shared<WindBuildCommandsPass>(resources, true)).At(lateInsertion));
 	out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::FinalizeSimulationAllocationsPhase2", std::make_shared<WindFinalizeAllocationsPass>(resources)).At(lateInsertion));
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::SimulateInstancesPhase2", std::make_shared<WindIndirectSimulatePass>(resources, true)).At(lateInsertion));
-    auto debugInsertion = org::ExternalInsertPoint::After("TonemappingPass");
+    auto debugInsertion = org::ExternalInsertPoint::After(kAnchorAfterTonemap);
     // Draw the debug view before the present pass. That pass makes the last backbuffer access,
     // so its transition to PRESENT is not undone before IDXGISwapChain::Present.
     if (!rg.GetPresentPass().empty()) debugInsertion.AlsoBefore(rg.GetPresentPass());
-    // A debug view: the Overlay epoch's, not the extension's (Visibility).
+    // A debug view: the overlay epoch's, not the extension's (visibility).
     out.push_back(org::ExternalPassDesc::Render(
         "ProceduralWind::DebugActiveSkeletons",
         std::make_shared<WindSkeletonDebugPass>(resources))
         .At(debugInsertion)
-        .Epoch(br::render::kOverlayEpoch));
+        .SymbolicEpoch(kEpochOverlay));
 }
 
 } // namespace br::wind

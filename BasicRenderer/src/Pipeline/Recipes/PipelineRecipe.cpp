@@ -93,6 +93,21 @@ PipelineRecipe& PipelineRecipe::AddExtension(std::string id, RenderGraphExtensio
     return *this;
 }
 
+PipelineRecipe& PipelineRecipe::AddExtension(std::string id, RenderGraphExtensionFactory factory, uint32_t epoch, org::ModuleBindings bindings)
+{
+    if (!br::render::IsFrameEpoch(epoch)) throw std::invalid_argument("PipelineRecipe::AddExtension: " + id + " has no frame epoch");
+    m_extensionBindings.emplace_back(id, std::move(bindings));
+    return AddExtension(std::move(id), std::move(factory), epoch);
+}
+
+org::ModuleBindings PipelineRecipe::ExtensionBindings(const std::string& id) const
+{
+    for (const auto& [extension, bindings] : m_extensionBindings) {
+        if (extension == id) return bindings;
+    }
+    return {};
+}
+
 uint32_t PipelineRecipe::ExtensionEpoch(const std::string& id) const
 {
     for (const auto& [extension, epoch] : m_extensionEpochs) {
@@ -105,6 +120,7 @@ PipelineRecipe& PipelineRecipe::ClearExtensions()
 {
     m_extensions.clear();
     m_extensionEpochs.clear();
+    m_extensionBindings.clear();
     return *this;
 }
 
