@@ -11,6 +11,7 @@
 #include <spdlog/spdlog.h>
 
 #include "BasicRenderer/Extensions/PassRevision.h"
+#include "BasicRenderer/Extensions/RenderContext.h"
 
 #include "VirtualGeometry/RayTracing/CLodRayTracingPasses.h"
 #include "Render/Runtime/UploadTypes.h"

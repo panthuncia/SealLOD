@@ -36,8 +36,8 @@ namespace CLodCoreAnchors {
 }
 
 // What the CLod core extension of one build exports to the CLod extensions that consume it (clod-rt, clod-vsm,
-// clod-transparency). Core makes it in its PrepareForBuild and records it in the build's Visibility outputs
-// (FrameBuildOutputs::clodCore). The other extensions' PrepareForBuild runs after core's, so they find it there.
+// clod-transparency). Core makes it in its PrepareForBuild and records it in the build's context (CLodBuildContext::core). The
+// other extensions' PrepareForBuild runs after core's, so they find it there.
 class CLodCoreExports {
 public:
     // Passes another extension contributes to core's own pass list, at a fixed point of core's schedule. Its passes keep the

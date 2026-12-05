@@ -12,6 +12,7 @@ namespace org { class RenderGraph; }
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }
 namespace br::render { class CLodRayTracingSystem; }
+namespace clod { class CLodBuildContext; }
 struct CLodVariantTraits;
 
 // The cluster list the ray tracing scene build reads, and what the ray tracing passes need besides.
@@ -27,6 +28,9 @@ struct CLodRayTracingPassInputs {
     // RayTracedVisibilityPass, in rayTracedVisibilityMode, into the opaque variant's cluster list.
     bool scheduleRayTracedVisibility = false;
     uint32_t rayTracedVisibilityMode = 0u;
+    // The build's CLod context: ray traced primary visibility reads the opaque variant's buffers from it (CLodBuildContext::primary).
+    // Null over the core's culling, whose inputs the core's exports hold (a context there would hold itself).
+    std::shared_ptr<clod::CLodBuildContext> buildContext;
 };
 
 // The CLod ray tracing extension (the future clod-rt module, "CLodRayTracing"): the ray tracing scene build (CLAS, BLAS and

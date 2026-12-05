@@ -6,7 +6,6 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "../shaders/PerPassRootConstants/clodReyesSplitRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
@@ -65,8 +64,8 @@ ReyesSplitPass::ReyesSplitPass(
 ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext(); seed && m_enableViewDepthOcclusion)
-        (void)m_viewDepthTable.Update(CLodViews(*seed), m_phaseIndex == 1u);
+    if (const auto seed = br::render::ReadCLodBuildSeed(); seed && m_enableViewDepthOcclusion)
+        (void)m_viewDepthTable.Update(seed->views.Span(), m_phaseIndex == 1u);
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     builder->ShaderResource(
@@ -136,15 +135,15 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
 
 
 void ReyesSplitPass::TakeFrameValues(const org::UpdateExecutionContext& executionContext) {
-    const auto* context = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
-    if (!context || context->stagedRun == UINT32_MAX) return;
-    m_declaredResourcesChanged = m_enableViewDepthOcclusion && m_viewDepthTable.Update(CLodViews(*context), m_phaseIndex == 1u);
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    if (!frame || frame->stagedRun == clod::kCLodNotStaged) return;
+    m_declaredResourcesChanged = m_enableViewDepthOcclusion && m_viewDepthTable.Update(frame->views.Span(), m_phaseIndex == 1u);
 }
 
 void ReyesSplitPass::Update(const org::UpdateExecutionContext& executionContext) {
-    const auto* context = executionContext.hostData->Get<UpdateContext>();
-    m_declaredResourcesChanged = m_enableViewDepthOcclusion
-        && m_viewDepthTable.Update(CLodViews(*context), m_phaseIndex == 1u);
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    m_declaredResourcesChanged = m_enableViewDepthOcclusion && frame
+        && m_viewDepthTable.Update(frame->views.Span(), m_phaseIndex == 1u);
 }
 
 ReyesSplitFrameData ReyesSplitPass::Prepare(const ReyesSplitBindings& bindings,

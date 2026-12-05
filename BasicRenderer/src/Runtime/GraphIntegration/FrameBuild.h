@@ -14,6 +14,7 @@
 #include <flecs.h>
 
 #include "BasicRenderer/Extensions/FrameEpochs.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
 #include "BasicRenderer/Extensions/ProducerPersistentState.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
@@ -23,7 +24,6 @@
 
 class SettingsSnapshot;
 struct CLodStreamingGraphBinding;
-class CLodCoreExports;
 struct PathTraceState;
 class VirtualShadowCasterRegistry;
 struct UpdateContext;
@@ -219,8 +219,8 @@ struct FrameBuildInputs {
     std::shared_ptr<const std::unordered_map<std::string, uint32_t>> knownPassEpochs;
 };
 
-// A write to a resource's ECS entity that the build makes, such as the tags of the CLod resource directory that
-// diagnostics query. The build records it (WriteResourceEntity) and the renderer makes it on the render thread when the
+// A write to a resource's ECS entity that the build makes. (CLod's diagnostics directory, the writer this was made for, is
+// CLod's own now: CLodBuildContext's records, committed in PublishFrameBuild.) The build records it (WriteResourceEntity) and the renderer makes it on the render thread when the
 // build is published: the ECS world is render-thread only, and a resource made on another thread has no entity until
 // RendererECSManager::FlushDeferredWorldOperations.
 struct ResourceEntityWrite {
@@ -231,25 +231,14 @@ struct ResourceEntityWrite {
     std::string directoryKey;
 };
 
-// The opaque (visibility buffer) CLod variant's buffers that material evaluation reads. The variant fills these in its
-// PrepareForBuild, which runs before the renderer's pass declarations (DeclareFramePasses).
-struct CLodPrimaryBuffers {
-    std::shared_ptr<org::Buffer> visibleClusters;
-    std::shared_ptr<org::Buffer> visibleClusterCounter;
-    std::shared_ptr<org::Buffer> visibleClusterTransformIndices;
-    uint32_t visibleClusterCapacity = 0;
-    // Null unless Reyes tessellation is on for the variant.
-    std::shared_ptr<org::Buffer> reyesDiceQueue;
-    std::shared_ptr<org::Buffer> reyesTessTableConfigs;
-    std::shared_ptr<org::Buffer> reyesTessTableVertices;
-    std::shared_ptr<org::Buffer> reyesTessTableTriangles;
-};
+// The opaque (visibility buffer) CLod variant's buffers that material evaluation reads (FrameBuild::clod, CLodBuildContext::primary).
+using CLodPrimaryBuffers = clod::CLodPrimaryBuffers;
 
 // What one frame epoch's declarations produced for the renderer, published on the render thread after the build
 // (Renderer::PublishFrameBuild). A build keeps one per frame epoch (FrameBuild::outputs). Each field belongs to the epoch
 // named on it and is set only in that epoch's outputs, so an epoch that is not rebuilt can keep what it published before.
 struct FrameBuildOutputs {
-    // Visibility: material binning and evaluation's inputs (they read the opaque CLod variant's buffers, clodPrimary).
+    // Visibility: material binning and evaluation's inputs (they read the opaque CLod variant's buffers, FrameBuild::clod).
     MaterialEvaluationBuildInputs materialEvaluationInputs;
     // Shading: the path tracer's state, which only its own passes and the renderer read.
     std::shared_ptr<PathTraceState> pathTraceState;
@@ -261,14 +250,6 @@ struct FrameBuildOutputs {
     // ProducerPersistentState::terrainRvtGeneration when the copy was taken. An invalidation since then (a terrain RVT
     // setting changed while the build ran) keeps the copy from being published.
     uint64_t terrainRvtGeneration = 0;
-    // Visibility: the opaque CLod variant's buffers.
-    CLodPrimaryBuffers clodPrimary;
-    // Visibility: what CLod streaming uses of the graph (made by the first CLod variant that needs it). The renderer attaches
-    // it to the streaming service after the build; the build itself leaves the running service alone.
-    std::shared_ptr<CLodStreamingGraphBinding> clodStreaming;
-    // Visibility: what the CLod core extension exports to the CLod extensions that consume it (clod-rt, clod-vsm,
-    // clod-transparency). Core makes it in its PrepareForBuild, which runs before theirs.
-    std::shared_ptr<CLodCoreExports> clodCore;
     // Visibility: the virtual shadow casters of this build's graph (SARP grass), registered as their extensions are made. The shadow
     // CLod variant and its setup pass read it. It points at extension instances of this build's graph, so only that graph
     // may use it. Made by MakeFrameBuild, over the renderer's persistent invalidation queue.
@@ -323,6 +304,11 @@ struct FrameBuild {
     std::vector<uint32_t> hostEpochs;
     std::shared_ptr<FramePassEpochs> passEpochs = std::make_shared<FramePassEpochs>();
     std::shared_ptr<ForwardedPasses> forwarded = std::make_shared<ForwardedPasses>();
+    // What the build's CLod extensions share with each other and with the renderer (CLodBuildContext.h): the opaque variant's
+    // buffers material evaluation reads, the core's exports, the streaming binding the renderer attaches after the build and
+    // the diagnostics records it commits. Made with the build's makers (Renderer::MakeFrameExtensions), which hand it to every
+    // CLod extension; its inputs are set when the build runs (Renderer::RunFrameBuild).
+    std::shared_ptr<clod::CLodBuildContext> clod;
 
     FrameBuildOutputs& Outputs(uint32_t epoch) { return outputs.at(FrameEpochIndex(epoch)); }
     const FrameBuildOutputs& Outputs(uint32_t epoch) const { return outputs.at(FrameEpochIndex(epoch)); }

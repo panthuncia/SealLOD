@@ -5,48 +5,12 @@
 #include <array>
 #include <stdexcept>
 
-flecs::entity EnsureVisibilityBufferTag(flecs::world& ecsWorld)
-{
-    if (!ecsWorld.component<CLodExtensionVisibilityBufferTag>().has(flecs::Exclusive)) {
-        ecsWorld.component<CLodExtensionVisibilityBufferTag>().add(flecs::Exclusive);
-        ecsWorld.add<CLodExtensionVisibilityBufferTag>();
-    }
-    return ecsWorld.entity<CLodExtensionVisibilityBufferTag>();
-}
-
-flecs::entity EnsureAlphaBlendTag(flecs::world& ecsWorld)
-{
-    if (!ecsWorld.component<CLodExtensionAlphaBlendTag>().has(flecs::Exclusive)) {
-        ecsWorld.component<CLodExtensionAlphaBlendTag>().add(flecs::Exclusive);
-        ecsWorld.add<CLodExtensionAlphaBlendTag>();
-    }
-    return ecsWorld.entity<CLodExtensionAlphaBlendTag>();
-}
-
-flecs::entity EnsureRayTracingTag(flecs::world& ecsWorld)
-{
-    if (!ecsWorld.component<CLodExtensionRayTracingTag>().has(flecs::Exclusive)) {
-        ecsWorld.component<CLodExtensionRayTracingTag>().add(flecs::Exclusive);
-        ecsWorld.add<CLodExtensionRayTracingTag>();
-    }
-    return ecsWorld.entity<CLodExtensionRayTracingTag>();
-}
-
-flecs::entity EnsureShadowTag(flecs::world& ecsWorld)
-{
-    if (!ecsWorld.component<CLodExtensionShadowTag>().has(flecs::Exclusive)) {
-        ecsWorld.component<CLodExtensionShadowTag>().add(flecs::Exclusive);
-        ecsWorld.add<CLodExtensionShadowTag>();
-    }
-    return ecsWorld.entity<CLodExtensionShadowTag>();
-}
-
 const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
 {
     static const std::array<CLodVariantTraits, 4> kTraits = {{
         {
             CLodExtensionType::VisiblityBuffer,
-            &EnsureVisibilityBufferTag,
+            clod::CLodDiagnosticVariant::VisibilityBuffer,
             "CLodOpaque::",
             "CLod[Opaque] ",
             Engine::Primary::GBufferPass,
@@ -59,7 +23,7 @@ const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
         },
         {
             CLodExtensionType::AlphaBlend,
-            &EnsureAlphaBlendTag,
+            clod::CLodDiagnosticVariant::AlphaBlend,
             "CLodAlpha::",
             "CLod[Alpha] ",
             Engine::Primary::CLodTransparentPass,
@@ -72,7 +36,7 @@ const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
         },
         {
             CLodExtensionType::Shadow,
-            &EnsureShadowTag,
+            clod::CLodDiagnosticVariant::Shadow,
             "CLodShadow::",
             "CLod[Shadow] ",
             Engine::Primary::ShadowMapsPass,
@@ -86,7 +50,7 @@ const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
         {
             // Selects clusters for the BVH. Nothing is rasterized from this list.
             CLodExtensionType::RayTracing,
-            &EnsureRayTracingTag,
+            clod::CLodDiagnosticVariant::RayTracing,
             "CLodRayTracing::",
             "CLod[RayTracing] ",
             Engine::Primary::GBufferPass,

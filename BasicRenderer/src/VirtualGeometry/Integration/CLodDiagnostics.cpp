@@ -5,76 +5,16 @@
 #include <cstring>
 #include <utility>
 
-#include <flecs.h>
-
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h>
-#include <BasicRenderer/Extensions/ResourceComponent.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
 
-#include "Scene/ECS/RendererECSManager.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
+#include "VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.h"
 
-// CLod publishes its diagnostic buffers in the renderer's ECS directory (PublishCLodResource: Components::Resource, the
-// buffer's tag and the variant's type tag). The lookups here are the queries the renderer's diagnostics made themselves.
+// CLod publishes its diagnostic buffers in its diagnostics directory (PublishCLodResource, CLodDiagnosticsRegistry): each under
+// its variant and buffer names. The lookups here ask that directory.
 namespace clod {
 
 	namespace {
-
-		using ResourceQuery = flecs::query<const Components::Resource>;
-
-		flecs::entity VariantEntity(flecs::world& world, CLodDiagnosticVariant variant) {
-			switch (variant) {
-			case CLodDiagnosticVariant::VisibilityBuffer: return world.component<CLodExtensionVisibilityBufferTag>();
-			case CLodDiagnosticVariant::AlphaBlend: return world.component<CLodExtensionAlphaBlendTag>();
-			case CLodDiagnosticVariant::Shadow: return world.component<CLodExtensionShadowTag>();
-			case CLodDiagnosticVariant::RayTracing: return world.component<CLodExtensionRayTracingTag>();
-			}
-			return world.component<CLodExtensionVisibilityBufferTag>();
-		}
-
-		template<class Tag>
-		ResourceQuery BuildQuery(flecs::world& world, flecs::entity variantEntity) {
-			return world.query_builder<const Components::Resource>()
-				.template with<Tag>()
-				.template with<CLodExtensionTypeTag>(variantEntity)
-				.build();
-		}
-
-		ResourceQuery BuildResourceQuery(CLodDiagnosticVariant variant, CLodDiagnosticBuffer buffer) {
-			auto& world = RendererECSManager::GetInstance().GetWorld();
-			const auto variantEntity = VariantEntity(world, variant);
-			switch (buffer) {
-			case CLodDiagnosticBuffer::WorkGraphTelemetry: return BuildQuery<CLodWorkGraphTelemetryBufferTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::VisibleClusters: return BuildQuery<VisibleClustersBufferTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::VisibleClustersCounter: return BuildQuery<VisibleClustersCounterTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::Phase1RasterIndirectArgs: return BuildQuery<CLodPrimaryPhase1RasterIndirectArgsTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::Phase1RasterHistogram: return BuildQuery<CLodPrimaryPhase1RasterHistogramTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::Phase1SwRasterHistogram: return BuildQuery<CLodPrimaryPhase1SwRasterHistogramTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::Phase1SwRasterIndirectArgs: return BuildQuery<CLodPrimaryPhase1SwRasterIndirectArgsTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::Phase1SwVisibleClustersCounter:
-				return BuildQuery<CLodPrimaryPhase1SwVisibleClustersCounterTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::OcclusionReplayState: return BuildQuery<CLodOcclusionReplayStateBufferTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::ReyesTelemetryPhase1: return BuildQuery<CLodReyesTelemetryBufferPhase1Tag>(world, variantEntity);
-			case CLodDiagnosticBuffer::ReyesTelemetryPhase2: return BuildQuery<CLodReyesTelemetryBufferPhase2Tag>(world, variantEntity);
-			case CLodDiagnosticBuffer::DeepVisibilityCounter: return BuildQuery<CLodDeepVisibilityCounterTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::DeepVisibilityOverflowCounter: return BuildQuery<CLodDeepVisibilityOverflowCounterTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::DeepVisibilityStats: return BuildQuery<CLodDeepVisibilityStatsTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::VirtualShadowStats: return BuildQuery<CLodVirtualShadowStatsTag>(world, variantEntity);
-			case CLodDiagnosticBuffer::VirtualShadowRuntimeState: return BuildQuery<CLodVirtualShadowRuntimeStateTag>(world, variantEntity);
-			}
-			return BuildQuery<CLodWorkGraphTelemetryBufferTag>(world, variantEntity);
-		}
-
-		// The first matching entity whose resource is still alive.
-		std::shared_ptr<org::Resource> FirstAlive(ResourceQuery& query) {
-			std::shared_ptr<org::Resource> found;
-			query.each([&](const Components::Resource& component) {
-				if (!found) {
-					found = component.resource.lock();
-				}
-			});
-			return found;
-		}
 
 		template<class T>
 		bool Row(std::span<const std::byte> table, std::size_t index, T& out) {
@@ -92,31 +32,22 @@ namespace clod {
 	} // namespace
 
 	std::shared_ptr<org::Resource> FindCLodDiagnosticBuffer(CLodDiagnosticVariant variant, CLodDiagnosticBuffer buffer) {
-		auto query = BuildResourceQuery(variant, buffer);
-		return FirstAlive(query);
+		return CLodDiagnosticsRegistry::Instance().Find(variant, buffer);
 	}
 
 	std::uint32_t FindCLodVisibleClusterCapacity(CLodDiagnosticVariant variant) {
-		auto& world = RendererECSManager::GetInstance().GetWorld();
-		std::uint32_t visibleClusterCapacity = 0u;
-		world.query_builder<const CLodVisibleClusterCapacity>()
-			.with<VisibleClustersBufferTag>()
-			.with<CLodExtensionTypeTag>(VariantEntity(world, variant))
-			.build()
-			.each([&](const CLodVisibleClusterCapacity& capacity) {
-				visibleClusterCapacity = capacity.maxVisibleClusters;
-			});
-		return visibleClusterCapacity;
+		return CLodDiagnosticsRegistry::Instance().FindVisibleClusterCapacity(variant);
 	}
 
 	struct CLodDiagnosticBufferLookup::Query {
-		ResourceQuery query;
+		CLodDiagnosticVariant variant;
+		CLodDiagnosticBuffer buffer;
 	};
 
 	CLodDiagnosticBufferLookup::CLodDiagnosticBufferLookup() = default;
 
 	CLodDiagnosticBufferLookup::CLodDiagnosticBufferLookup(CLodDiagnosticVariant variant, CLodDiagnosticBuffer buffer)
-		: m_query(std::make_unique<Query>(Query{ BuildResourceQuery(variant, buffer) })) {
+		: m_query(std::make_unique<Query>(Query{ variant, buffer })) {
 	}
 
 	CLodDiagnosticBufferLookup::~CLodDiagnosticBufferLookup() = default;
@@ -125,7 +56,7 @@ namespace clod {
 
 	std::shared_ptr<org::Resource> CLodDiagnosticBufferLookup::Find() const {
 		if (!m_query) return {};
-		return FirstAlive(m_query->query);
+		return CLodDiagnosticsRegistry::Instance().Find(m_query->variant, m_query->buffer);
 	}
 
 	static_assert(static_cast<std::uint32_t>(CLodTelemetryRequester::Menu) == static_cast<std::uint32_t>(CLodWorkGraphTelemetryRequester::Menu));

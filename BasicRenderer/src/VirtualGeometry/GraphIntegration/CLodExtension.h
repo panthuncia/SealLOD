@@ -16,6 +16,7 @@ namespace org { class RenderGraph; }
 
 class CLodStreamingSystem;
 struct CLodStreamingGraphBinding;
+namespace clod { class CLodBuildContext; }
 class CLodCoreExports;
 struct CLodVariantTraits;
 
@@ -23,10 +24,11 @@ struct CLodVariantTraits;
 // the async uploads (on a copy queue of this graph's) and the feedback readback, submitted after the graph's execution. It runs
 // in the last graph that writes the feedback (Shading's: the opaque variant that owns streaming is Visibility's, the alpha
 // variant Shading's), after every other extension's passes (it is the last CLod extension), over the build's streaming binding
-// or, in a build without Visibility, the attached one. It keeps its after-execution work itself (CLodStreamingTailWork).
+// or, in a build without Visibility, the attached one (both from the build's CLodBuildContext). It keeps its after-execution
+// work itself (CLodStreamingTailWork).
 class CLodStreamingTailExtension final : public org::IRenderGraphExtension {
 public:
-    explicit CLodStreamingTailExtension(std::shared_ptr<CLodStreamingSystem> streamingSystem);
+    CLodStreamingTailExtension(std::shared_ptr<CLodStreamingSystem> streamingSystem, std::shared_ptr<clod::CLodBuildContext> buildContext);
     // CLod as a module (CLodManifestRole::StreamingTail): no imports, it uses only CLod's own resources.
     const org::ModuleManifest* GetManifest() const override
     {
@@ -42,6 +44,7 @@ private:
     std::shared_ptr<CLodStreamingGraphBinding> BuildBinding();
 
     std::shared_ptr<CLodStreamingSystem> m_streamingSystem;
+    std::shared_ptr<clod::CLodBuildContext> m_buildContext;
     std::shared_ptr<CLodStreamingGraphBinding> m_binding;
     CLodStreamingTailWork m_work;
     org::QueueSlotIndex m_uploadQueueSlot{};
@@ -53,7 +56,7 @@ private:
 // (CLodRayTracingVariant). The renderer makes a new instance for every graph build (Renderer::MakeFrameExtensions decides the
 // options, the host's factory constructs it on the build's thread); it lives and dies with that graph. It makes all its resources
 // when it is constructed, sized from the build's settings, and changes no shared state during the build: what the renderer must
-// see goes into the build's outputs (br::render::CurrentFrameBuild()).
+// see goes into the build's context (CLodExtensionOptions::buildContext).
 class CLodExtension final : public org::IRenderGraphExtension, private ICLodPipelineVariant {
 public:
     explicit CLodExtension(uint32_t maxVisibleClusters, CLodExtensionOptions options = {});
@@ -82,9 +85,9 @@ private:
         std::vector<org::ExternalPassDesc>& outPasses) override;
     void AppendAfterPhase1Compaction(const CLodVariantTraits& traits, std::vector<org::ExternalPassDesc>& outPasses) override;
 
-    // Material evaluation reads the opaque variant's buffers through the current frame build.
-    void PublishPrimaryBuffersToFrameBuild() const;
-    // The exports the other CLod extensions consume, in the current frame build.
+    // Material evaluation reads the opaque variant's buffers through the build's context (CLodBuildContext::primary).
+    void PublishPrimaryBuffersToBuild() const;
+    // The exports the other CLod extensions consume, in the build's context (CLodBuildContext::core).
     void PublishExports();
 
     CLodRasterPipeline m_pipeline;

@@ -175,7 +175,7 @@ target_include_directories(CLodBrSupport PRIVATE
     "${BR_ROOT}/generated"
 )
 # Headers reached through the Reyes tables' includes. Include paths only: nothing here links the RHI or graph.
-foreach(_clod_core_headers BasicRHI::BasicRHI OpenRenderGraph::OpenRenderGraph)
+foreach(_clod_core_headers BasicRHI::BasicRHI OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)
     target_include_directories(CLodBrSupport PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_INCLUDE_DIRECTORIES>)
     target_compile_definitions(CLodBrSupport PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_COMPILE_DEFINITIONS>)
 endforeach()

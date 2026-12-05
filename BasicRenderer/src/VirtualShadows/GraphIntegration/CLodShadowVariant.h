@@ -15,6 +15,7 @@ namespace org { class RenderGraph; }
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 namespace org { class ResourceGroup; }
+namespace clod { class ICLodInstanceChanges; }
 struct CLodVariantTraits;
 struct ProducerPersistentState;
 struct VirtualShadowCasterBuildContext;
@@ -73,6 +74,8 @@ private:
     CLodVirtualShadowTargets MakeVirtualShadowTargets() const;
     static uint32_t UpgradeUploadSlotCount();
     VirtualShadowCasterBuildContext MakeCasterContext() const;
+    // The instances that moved this frame, for page invalidation (CLodBuildContext::Inputs::movedShadowCasters).
+    std::shared_ptr<const clod::ICLodInstanceChanges> MovedShadowCasters() const;
     std::string AppendFineRasterPassForPhase(
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,

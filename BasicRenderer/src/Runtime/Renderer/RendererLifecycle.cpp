@@ -8,6 +8,7 @@
 #include "Render/FeatureDomainRegistry.h"
 #include "Runtime/Renderer/FrameBuildWorker.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
 #include "Runtime/GraphIntegration/EnvironmentJobGraph.h"
 #include "../../../generated/BuiltinResources.h"
 #include <BasicRenderer/Renderer.h>
@@ -249,6 +250,8 @@ void Renderer::Cleanup() {
     m_vsmTransformChangedQuery.reset();
     m_debugSceneSnapshots.reset();
     m_publishedResourceEntities.clear();
+    // CLod's diagnostics directory lists this renderer's resources; it empties with the ECS world they were published in before.
+    clod::ResetCLodDiagnostics();
     // Cleanup tears down the device. Preserve the state container so a module
     // owner can replay CPU scene metadata, but discard all device-bound state.
     m_producerPersistentState->InvalidateTerrainRvt();

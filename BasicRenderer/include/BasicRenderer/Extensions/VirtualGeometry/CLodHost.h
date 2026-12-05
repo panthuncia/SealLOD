@@ -2,12 +2,16 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
+
+namespace org { struct IHostExecutionData; }
 namespace org::modules { class IModuleHost; class IDebugPanelService; class IModulePipelineService; class IShaderInterfaceService; }
 
 // CLod's way to its host's services (ORGModuleServices/Modules/): settings through ISettingsService and gauges and counters
@@ -41,6 +45,23 @@ namespace br::render {
 	// BasicRenderer's implementations (RegisterBrCLodShaderInterfaces), so a renderer without a host declares what it always did.
 	// A host's service holds what the host registered. Process-wide, any thread.
 	org::modules::IShaderInterfaceService& CLodShaderInterfaceService();
+	// The frame source CLod's passes read their frames from (CLodFrame.h): the one SetCLodFrameSource set, or BasicRenderer's own
+	// (BrCLodFrameSource, over the renderer's UpdateContext) when none is set. Process-wide, any thread.
+	const clod::ICLodFrameSource& CLodFrameSource();
+	// The frame source CLod uses from now on; null returns to BasicRenderer's own. Set it before the renderer runs, and replace or
+	// clear it only after it stopped: a reference CLodFrameSource returned is not kept alive by it.
+	void SetCLodFrameSource(std::shared_ptr<const clod::ICLodFrameSource> source);
+
+	// CLodFrameSource().ReadFrame(hostData): the frame of a pass's host data (an update, preparation or execution context's
+	// hostData); null when there is none.
+	inline std::shared_ptr<const clod::CLodFrame> ReadCLodFrame(const org::IHostExecutionData* hostData) {
+		return CLodFrameSource().ReadFrame(hostData);
+	}
+	// CLodFrameSource().ReadBuildSeed(): inside a frame-graph build, the frame a pass declares from at Setup; null otherwise.
+	inline std::shared_ptr<const clod::CLodFrame> ReadCLodBuildSeed() {
+		return CLodFrameSource().ReadBuildSeed();
+	}
+
 	// Hands each panel registered with CLodDebugPanelService to drawPanel(name, draw), in registration order, for the renderer's
 	// menu: those of CLod's own service, or of a BrModuleHost host (BrModuleHost::DrawDebugPanels, every module's panels). Another
 	// host draws its panels itself, and this hands none. UI thread.

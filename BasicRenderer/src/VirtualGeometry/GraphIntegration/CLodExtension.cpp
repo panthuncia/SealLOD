@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
 #include "VirtualGeometry/GraphIntegration/CLodCoreExports.h"
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
@@ -47,16 +48,16 @@ CLodExtension::CLodExtension(uint32_t maxVisibleClusters, CLodExtensionOptions o
 
 CLodExtension::~CLodExtension() = default;
 
-void CLodExtension::PublishPrimaryBuffersToFrameBuild() const
+void CLodExtension::PublishPrimaryBuffersToBuild() const
 {
-    auto* build = br::render::CurrentFrameBuild();
-    if (!build) {
+    const auto& context = m_pipeline.Options().buildContext;
+    if (!context || !context->InBuild()) {
         return;
     }
     // The same buffers the directory lists under the visibility buffer type, which the renderer's pass declarations
     // used to query: the Reyes ones only while they are listed.
     const auto& resources = m_pipeline.Resources();
-    auto& primary = build->Outputs(br::render::kVisibilityEpoch).clodPrimary;
+    auto& primary = context->primary;
     primary = {};
     primary.visibleClusters = resources.m_visibleClustersBuffer;
     primary.visibleClusterCounter = resources.m_visibleClustersCounterBuffer;
@@ -72,8 +73,8 @@ void CLodExtension::PublishPrimaryBuffersToFrameBuild() const
 
 void CLodExtension::PublishExports()
 {
-    auto* build = br::render::CurrentFrameBuild();
-    if (!build) {
+    const auto& context = m_pipeline.Options().buildContext;
+    if (!context || !context->InBuild()) {
         return;
     }
     const auto& resources = m_pipeline.Resources();
@@ -88,7 +89,7 @@ void CLodExtension::PublishExports()
         m_exports->Export(CLodCoreExportNames::RayTracingVisibleClustersCounter, resources.m_rtVisibleClustersCounterBuffer);
         m_exports->rayTracingVisibleClusterCapacity = resources.m_rtVisibleClusterCapacity;
     }
-    build->Outputs(br::render::kVisibilityEpoch).clodCore = m_exports;
+    context->core = m_exports;
 }
 
 void CLodExtension::PrepareForBuild(org::RenderGraph& rg)
@@ -96,7 +97,7 @@ void CLodExtension::PrepareForBuild(org::RenderGraph& rg)
     (void)rg;
     // Runs once: the instance belongs to this graph alone. Before the other CLod extensions' PrepareForBuild, which read the
     // exports.
-    PublishPrimaryBuffersToFrameBuild();
+    PublishPrimaryBuffersToBuild();
     PublishExports();
 }
 
@@ -106,9 +107,10 @@ void CLodExtension::Initialize(org::RenderGraph& rg)
     const auto& streamingSystem = m_pipeline.StreamingSystem();
     if (GetVariantTraits(m_pipeline.Type()).ownsStreaming && streamingSystem) {
         // The binding is attached after the build. Its async upload queue is the streaming tail's graph's.
-        if (auto* binding = BuildCLodStreamingBinding()) {
+        const auto& context = m_pipeline.Options().buildContext;
+        if (auto* binding = BuildCLodStreamingBinding(context.get())) {
             binding->activeBranches = m_pipeline.Options().streamingActiveBranches;
-            m_streamingBinding = br::render::CurrentFrameBuild()->Outputs(br::render::kVisibilityEpoch).clodStreaming;
+            m_streamingBinding = context->Streaming();
         }
     }
 }
@@ -159,8 +161,10 @@ void CLodExtension::AppendAfterPhase1Compaction(const CLodVariantTraits& traits,
     }
 }
 
-CLodStreamingTailExtension::CLodStreamingTailExtension(std::shared_ptr<CLodStreamingSystem> streamingSystem)
+CLodStreamingTailExtension::CLodStreamingTailExtension(
+    std::shared_ptr<CLodStreamingSystem> streamingSystem, std::shared_ptr<clod::CLodBuildContext> buildContext)
     : m_streamingSystem(std::move(streamingSystem))
+    , m_buildContext(std::move(buildContext))
 {
 }
 
@@ -168,21 +172,21 @@ std::shared_ptr<CLodStreamingGraphBinding> CLodStreamingTailExtension::BuildBind
 {
     // The build's binding when it declares Visibility (the opaque variant made it; Visibility's graph is built first), else the
     // attached one.
-    auto* build = br::render::CurrentFrameBuild();
-    if (!build) return nullptr;
-    if (build->Declares(br::render::kVisibilityEpoch))
-        if (const auto& made = build->Outputs(br::render::kVisibilityEpoch).clodStreaming) return made;
-    return build->inputs.frameInterface.clodStreaming;
+    if (!m_buildContext || !m_buildContext->InBuild()) return nullptr;
+    const auto& inputs = m_buildContext->GetInputs();
+    if (inputs.declaresCore)
+        if (auto made = m_buildContext->Streaming()) return made;
+    return inputs.attachedStreaming;
 }
 
 void CLodStreamingTailExtension::PrepareForBuild(org::RenderGraph& rg)
 {
     // A graph without Visibility's opaque variant (Shading's) registers the binding's buffers itself: its CLod alpha variant
     // writes the feedback by id.
-    auto* build = br::render::CurrentFrameBuild();
-    if (!build || !m_streamingSystem) return;
+    if (!m_buildContext || !m_buildContext->InBuild() || !m_streamingSystem) return;
+    const auto& inputs = m_buildContext->GetInputs();
     const uint32_t host = rg.PassEpochFilter();
-    if (host == br::render::kNoFrameEpoch || build->DeclaresIn(br::render::kVisibilityEpoch, host)) return;
+    if (host == inputs.untaggedGraphEpoch || (inputs.declaresCore && inputs.coreGraphEpoch == host)) return;
     m_binding = BuildBinding();
     if (m_binding) m_streamingSystem->RegisterGraphResources(rg, *m_binding);
 }

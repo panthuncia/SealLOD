@@ -4,11 +4,9 @@
 #include <vector>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBuildArgsRootConstants.h"
@@ -55,9 +53,8 @@ public:
             return;
         }
 
-        auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-        auto& context = *updateContext;
-        const uint32_t numBuckets = context.preparedRasterBucketCount;
+        const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+        const uint32_t numBuckets = frame->rasterBucketCount;
         if (m_indirectArgsBuffer->GetSize() < static_cast<size_t>(numBuckets) * sizeof(RasterizeClustersCommand)) {
             m_indirectArgsBuffer->ResizeStructured(numBuckets);
         }
@@ -71,7 +68,7 @@ public:
             return {};
         }
 
-        return {preparation.preparationData->Get<UpdateContext>()->preparedRasterBucketCount};
+        return {br::render::ReadCLodFrame(preparation.preparationData)->rasterBucketCount};
     }
 
     // Zero buckets (or a skipped frame) dispatches nothing.

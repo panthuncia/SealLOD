@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
 #include "VirtualGeometry/GraphIntegration/CLodCoreExports.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "Resources/Buffers/Buffer.h"
@@ -42,11 +43,11 @@ void AppendCLodRayTracingPasses(
     }
     if (mode == CLodRayTracingSceneRecording::Kept) append("SceneEndPass", std::make_shared<CLodRayTracingSceneEndPass>(inputs.rayTracingSystem));
 
-    // Ray traced primary visibility writes into the opaque variant's list, which that variant put in the build's Visibility
-    // outputs in its PrepareForBuild (it runs before any gather). Both variants are Visibility's.
-    const auto* build = br::render::CurrentFrameBuild();
-    if (inputs.scheduleRayTracedVisibility && build && build->Outputs(br::render::kVisibilityEpoch).clodPrimary.visibleClusters) {
-        const auto& primary = build->Outputs(br::render::kVisibilityEpoch).clodPrimary;
+    // Ray traced primary visibility writes into the opaque variant's list, which that variant put in the build's context in its
+    // PrepareForBuild (it runs before any gather). Both variants are Visibility's.
+    const auto* context = inputs.buildContext.get();
+    if (inputs.scheduleRayTracedVisibility && context && context->InBuild() && context->primary.visibleClusters) {
+        const auto& primary = context->primary;
         auto visibilityDesc = org::ExternalPassDesc::Compute(MakeVariantPassName(traits, "VisibilityPass"), std::make_shared<RayTracedVisibilityPass>(
             inputs.rayTracingSystem, inputs.slabResourceGroup, inputs.rayTracedVisibilityMode, primary.visibleClusters,
             primary.visibleClusterTransformIndices, primary.visibleClusterCapacity));
@@ -93,11 +94,11 @@ void CLodRayTracingVariant::PrepareForBuild(org::RenderGraph& rg)
     }
     // Over the core extension's culling: core's PrepareForBuild ran first and exported its ray tracing cluster list. The
     // scene build goes into core's pass list right after phase 1, where core emitted it before the split.
-    auto* build = br::render::CurrentFrameBuild();
-    if (!build) {
+    const auto& context = m_options.buildContext;
+    if (!context || !context->InBuild()) {
         return;
     }
-    const auto& exports = build->Outputs(br::render::kVisibilityEpoch).clodCore;
+    const auto& exports = context->core;
     if (!exports) {
         return;
     }
@@ -106,7 +107,8 @@ void CLodRayTracingVariant::PrepareForBuild(org::RenderGraph& rg)
     inputs.visibleClusterTransformIndices = exports->FindBuffer(CLodCoreExportNames::RayTracingVisibleClusterTransformIndices);
     inputs.visibleClustersCounter = exports->FindBuffer(CLodCoreExportNames::RayTracingVisibleClustersCounter);
     inputs.visibleClusterCapacity = exports->rayTracingVisibleClusterCapacity;
-    // The contributor holds values only: the exports outlive this instance in the published build outputs.
+    // The contributor holds values only, never the build's context (which holds the exports, and so the contributor): the exports
+    // outlive this instance in the published build's context. Unified culling has no ray traced visibility pass to give it to.
     exports->SetAfterPhase1Compaction([inputs = std::move(inputs)](const CLodVariantTraits& traits, std::vector<org::ExternalPassDesc>& outPasses) {
         AppendCLodRayTracingPasses(traits, inputs, outPasses);
     });
@@ -129,5 +131,6 @@ void CLodRayTracingVariant::AppendCullOnlyTail(const CLodVariantTraits& traits, 
     inputs.visibleClusterTransformIndices = resources.m_visibleClusterTransformIndicesBuffer;
     inputs.visibleClustersCounter = resources.m_visibleClustersCounterBuffer;
     inputs.visibleClusterCapacity = resources.m_visibleClusterCapacity;
+    inputs.buildContext = m_options.buildContext;
     AppendCLodRayTracingPasses(traits, inputs, outPasses);
 }

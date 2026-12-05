@@ -100,7 +100,7 @@ struct ComputeCullingBindings {
 
 struct ComputeCullingFrame {
     std::vector<br::render::PreparedCullingWorkload> workloads;
-    std::shared_ptr<const br::render::PublishedRendererState> publication;
+    std::shared_ptr<const void> publication;
     br::render::CullingSettings settings;
     uint32_t cullingFlags = 0u;
     uint32_t traversalDepth = 0u;

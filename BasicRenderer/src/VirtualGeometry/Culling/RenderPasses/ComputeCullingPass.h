@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "Render/PreparedTablePublisher.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
@@ -48,9 +49,9 @@ private:
     ComputeCullingPrograms DeclarePrograms(org::PassBuilder& builder) const;
     void ValidatePrograms(const ComputeCullingPrograms& programs, org::BackendInstanceId device) const;
     ComputeCullingShadowViews DeclareVirtualShadow(org::PassBuilder& builder) const;
-    void UpdateTraversalDepth(const UpdateContext& context);
+    void UpdateTraversalDepth(const clod::CLodFrame& frame);
     // Takes this frame's views into the view tables; returns whether what the pass declares changed.
-    bool UpdateViewTables(const UpdateContext& context);
+    bool UpdateViewTables(const clod::CLodFrame& frame);
     br::render::CullingUploader Uploader() const;
 
     CullingPassConfig m_config;

@@ -5,8 +5,6 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "Scene/Views/ViewManager.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Resources/Buffers/Buffer.h"
@@ -85,8 +83,8 @@ VoxelSoftwareRasterizationPass::~VoxelSoftwareRasterizationPass() = default;
 VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& declaration)
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext())
-        (void)m_viewRasterInfoTable.Update(CLodViews(*seed), seed->ViewCameraBufferSize(), m_outputKind);
+    if (const auto seed = br::render::ReadCLodBuildSeed())
+        (void)m_viewRasterInfoTable.Update(seed->views, seed->viewCameraBufferSize, m_outputKind);
     auto* builder = &declaration;
     builder->PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     const org::ResourceState indirectState{
@@ -186,9 +184,9 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
 
 void VoxelSoftwareRasterizationPass::Update(const org::UpdateExecutionContext& executionContext)
 {
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
-    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(CLodViews(context), context.ViewCameraBufferSize(), m_outputKind);
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    const auto& context = *frame;
+    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(context.views, context.viewCameraBufferSize, m_outputKind);
 }
 
 bool VoxelSoftwareRasterizationPass::DeclaredResourcesChanged() const

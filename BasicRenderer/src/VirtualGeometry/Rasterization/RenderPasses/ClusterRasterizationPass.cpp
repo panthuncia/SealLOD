@@ -5,16 +5,15 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 
 #include <BasicTelemetry/Telemetry.h>
 #include <BasicTelemetry/Tracy.h>
 #include <ORGModuleServices/Modules/PassRevision.h>
 
 #include "Pipeline/PipelineState/PSOManager.h"
-#include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
@@ -101,7 +100,7 @@ ClusterRasterizationPass::~ClusterRasterizationPass() = default;
 
 ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builder) {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext()) (void)UpdateViews(*seed);
+    if (const auto seed = br::render::ReadCLodBuildSeed()) (void)UpdateViews(*seed);
     builder.ShaderResource(
             CLodIn::Scene::ObjectTransforms,
             CLodIn::Scene::NormalMatrices,
@@ -235,14 +234,14 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
 void ClusterRasterizationPass::Initialize() {}
 
 void ClusterRasterizationPass::Update(const org::UpdateExecutionContext& executionContext) {
-    m_declaredResourcesChanged = UpdateViews(*executionContext.hostData->Get<UpdateContext>());
+    m_declaredResourcesChanged = UpdateViews(*br::render::ReadCLodFrame(executionContext.hostData));
 }
 
-bool ClusterRasterizationPass::UpdateViews(const UpdateContext& context) {
+bool ClusterRasterizationPass::UpdateViews(const clod::CLodFrame& frame) {
     const CLodVirtualShadowResolutionConfig virtualShadowConfig = CLodVirtualShadowBuildRuntimeResolutionConfig();
 
-    auto numViews = context.ViewCameraBufferSize();
-    const auto views = CLodViews(context);
+    auto numViews = frame.viewCameraBufferSize;
+    const auto& views = frame.views;
 
     uint32_t maxViewWidth = 1;
     uint32_t maxViewHeight = 1;
@@ -396,8 +395,8 @@ bool ClusterRasterFrame::operator==(const ClusterRasterFrame& other) const {
 
 void ClusterRasterizationPass::TakeFrameValues(const org::UpdateExecutionContext& execution) {
     m_taken = {};
-    const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
-    if (!context) return;
+    const auto frame = br::render::ReadCLodFrame(execution.hostData);
+    if (!frame) return;
     m_taken.disabled = m_outputKind == CLodRasterOutputKind::VisibilityBuffer &&
         br::render::CLodTryGetBoolSetting(CLodDisableNonVoxelVisibilitySettingName).value();
     if (m_taken.disabled) return;
@@ -407,15 +406,17 @@ void ClusterRasterizationPass::TakeFrameValues(const org::UpdateExecutionContext
         m_taken.virtualShadowPageTableResolution = config.pageTableResolution;
         m_taken.virtualShadowVirtualResolution = config.virtualResolution;
     }
-    m_taken.shadowingMode = context->lighting.shadowingMode;
-    m_taken.punctualLights = context->lighting.punctualLightingEnabled;
-    m_taken.globalPSOFlags = context->globalPSOFlags;
+    m_taken.shadowingMode = frame->shadowingMode;
+    m_taken.punctualLights = frame->punctualLights;
+    m_taken.globalPSOFlags = frame->hostPipelineFlags;
     // One step per bucket whose pipeline exists: an asynchronous build landing adds a step (a new revision).
-    const auto numBuckets = context->preparedRasterBucketCount;
+    const auto numBuckets = frame->rasterBucketCount;
     m_taken.bucketCount = numBuckets;
     m_taken.steps.reserve(numBuckets);
     for (uint32_t i = 0; i < numBuckets; ++i) {
-        const auto flags = context->preparedRasterBucketFlags.at(i);
+        // The host's flag list may be shorter than its bucket count: indexing past it throws, as a checked read always has.
+        if (i >= frame->rasterBucketFlags.size()) throw std::out_of_range("CLod raster bucket has no flags");
+        const auto flags = frame->rasterBucketFlags[i];
         const br::PipelineState* pso = m_outputKind == CLodRasterOutputKind::VisibilityBuffer
             ? PSOManager::GetInstance().TryGetClusterLODRasterPSO(flags, m_wireframe, m_declaredSingleViewVisibility)
             : m_outputKind == CLodRasterOutputKind::VirtualShadow
@@ -425,7 +426,7 @@ void ClusterRasterizationPass::TakeFrameValues(const org::UpdateExecutionContext
             : m_outputKind == CLodRasterOutputKind::AVBOIT
                 ? PSOManager::GetInstance().TryGetClusterLODAVBOITRasterPSO(flags, m_wireframe)
             : m_outputKind == CLodRasterOutputKind::AVBOITShading
-                ? PSOManager::GetInstance().TryGetClusterLODAVBOITShadePSO(flags, m_wireframe, context->globalPSOFlags)
+                ? PSOManager::GetInstance().TryGetClusterLODAVBOITShadePSO(flags, m_wireframe, static_cast<UINT>(frame->hostPipelineFlags))
             : PSOManager::GetInstance().TryGetClusterLODDeepVisibilityRasterPSO(flags, m_wireframe);
         if (!pso) {
             ++m_taken.missingPrograms;
@@ -460,9 +461,8 @@ void ClusterRasterizationPass::Revision(std::vector<uint64_t>& out) const {
 ClusterRasterFrame ClusterRasterizationPass::Prepare(
     const ClusterRasterBindings& bindings, const org::PassPrepareContext& preparation) const {
     if (m_taken.disabled) return {};
-    const auto* context = preparation.preparationData
-        ? preparation.preparationData->Get<UpdateContext>() : nullptr;
-    if (!context) throw std::logic_error("CLod raster preparation requires the owned render snapshot");
+    const auto hostFrame = br::render::ReadCLodFrame(preparation.preparationData);
+    if (!hostFrame) throw std::logic_error("CLod raster preparation requires the owned render snapshot");
     ClusterRasterFrame frame{};
     const bool phase1 = m_rasterBucketsIndirectArgsBuffer->GetName().find("HW phase1") != std::string::npos;
     frame.phase1VisibilityDiagnostics = phase1;
@@ -486,7 +486,7 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
     }
     if (bindings.avboitShading) {
         // Only with the shadow map's resources declared: in stochastic mode it doesn't exist, and lights are unshadowed here.
-        frame.shadows = m_declaredShadowsEnabled && m_taken.shadowingMode == ShadowingMode::VirtualShadowMaps;
+        frame.shadows = m_declaredShadowsEnabled && m_taken.shadowingMode == clod::CLodShadowingMode::VirtualShadowMaps;
         frame.punctualLights = m_taken.punctualLights;
     }
     // The view table and the single-view visibility UAV are resolved against
@@ -509,7 +509,7 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
         if (bindings.visibilityBuffers.size() == 1u) {
             const auto frozenVisibility = bindings.singleViewVisibility
                 ? preparation.Resolve(bindings.visibilityBuffers.front()).index : 0xFFFFFFFFu;
-            const auto resourceHeap = context->textureDescriptorHeap.GetHandle();
+            const auto& resourceHeap = hostFrame->hostResourceHeap;
             br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.View.Visibility.Frozen",
                 static_cast<int64_t>(frozenVisibility));
             br::render::CLodSetGauge("BasicRenderer.CLod.Phase1.PreparedResourceHeapIndex",
@@ -586,9 +586,9 @@ void ClusterRasterizationPass::Record(const ClusterRasterBindings& bindings, con
 
     org::modules::record::MiscConstants misc{};
     if (bindings.avboitShading) {
-        misc[MiscShadowingMode] = static_cast<uint32_t>(frame.shadows ? ShadowingMode::VirtualShadowMaps : ShadowingMode::None);
+        misc[MiscShadowingMode] = static_cast<uint32_t>(frame.shadows ? clod::CLodShadowingMode::VirtualShadowMaps : clod::CLodShadowingMode::None);
         misc[MiscEnablePunctualLights] = frame.punctualLights;
-        misc[MiscScreenSpaceAOMode] = static_cast<uint32_t>(ScreenSpaceAOMode::Off); // Transparent shading never reads screen-space AO.
+        misc[MiscScreenSpaceAOMode] = 0u; // ScreenSpaceAOMode::Off (SCREEN_SPACE_AO_MODE_*): transparent shading never reads screen-space AO.
     }
     misc[CLOD_RASTER_RASTER_BUCKETS_HISTOGRAM_DESCRIPTOR_INDEX] = context.Index(bindings.histogram);
     misc[CLOD_RASTER_COMPACTED_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = context.Index(bindings.visible);

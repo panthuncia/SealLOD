@@ -1,9 +1,8 @@
 #include "Transparency/AVBOIT/RenderPasses/AVBOITSetupPass.h"
 #include "Render/PassBuilders.h"
 
-#include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
@@ -95,10 +94,9 @@ void AVBOITSetupPass::Update(const org::UpdateExecutionContext& executionContext
         return;
     }
 
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
 
-    for (const auto& view : CLodViews(context)) if (view.IsPrimary()) {
+    for (const auto& view : frame->views) if (view.IsPrimary()) {
         m_config.viewNearDepth = view.camera.zNear;
         m_config.viewFarDepth = view.camera.zFar;
         break;

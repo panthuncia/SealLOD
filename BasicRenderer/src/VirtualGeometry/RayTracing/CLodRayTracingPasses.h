@@ -14,7 +14,6 @@
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/RecordHelpers.h" // Not CLod's: StochasticSamplePass.h reaches br::render::DispatchCompute through this header.
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h" // Not CLod's: StochasticSamplePass.h reaches org::PixelBuffer through this header.
@@ -356,10 +355,9 @@ public:
 
     RayTracedVisibilityFrame Prepare(const RayTracedVisibilityBindings&, const org::PassPrepareContext& preparation) const {
         RayTracedVisibilityFrame frame{ m_system };
-        const auto* update = preparation.preparationData->Get<UpdateContext>();
-        if (update) {
-            frame.width = update->renderResolution.x;
-            frame.height = update->renderResolution.y;
+        if (const auto hostFrame = br::render::ReadCLodFrame(preparation.preparationData)) {
+            frame.width = hostFrame->scalars.renderSize.width;
+            frame.height = hostFrame->scalars.renderSize.height;
         }
         return frame;
     }

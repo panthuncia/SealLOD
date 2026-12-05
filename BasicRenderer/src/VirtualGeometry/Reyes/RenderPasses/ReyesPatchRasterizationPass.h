@@ -19,7 +19,6 @@
 
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }
-struct UpdateContext;
 
 struct ReyesPatchRasterBindings {
     org::modules::ModulePipeline pipeline;
@@ -95,7 +94,7 @@ private:
     std::vector<CLodViewRasterInfo> m_viewRasterInfos;
     std::vector<uint32_t> ViewInputCameras() const;
     // Takes this frame's views; returns whether what the pass declares changed.
-    bool UpdateViews(const UpdateContext& context);
+    bool UpdateViews(const clod::CLodFrame& frame);
     bool m_declaredResourcesChanged = true;
     org::modules::PipelineRevisionSet m_pipelines;
 };

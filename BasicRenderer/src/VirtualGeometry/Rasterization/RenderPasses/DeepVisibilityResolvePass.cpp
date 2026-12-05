@@ -4,9 +4,7 @@
 #include <bit>
 
 #include "Pipeline/PipelineState/PSOManager.h"
-#include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
@@ -141,14 +139,14 @@ void DeepVisibilityResolvePass::Initialize()
 
 void DeepVisibilityResolvePass::Update(const org::UpdateExecutionContext& executionContext)
 {
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
-    m_renderWidth = context.renderResolution.x;
-    m_renderHeight = context.renderResolution.y;
-    m_globalPsoFlags = context.globalPSOFlags;
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    const auto& context = *frame;
+    m_renderWidth = context.scalars.renderSize.width;
+    m_renderHeight = context.scalars.renderSize.height;
+    m_globalPsoFlags = context.hostPipelineFlags;
 
     std::shared_ptr<org::PixelBuffer> primaryHeadPointers;
-    for (const auto& view : CLodViews(context)) if (view.IsPrimary()) {
+    for (const auto& view : context.views) if (view.IsPrimary()) {
         primaryHeadPointers = view.deepVisibilityHeads;
         break;
     }
@@ -173,9 +171,9 @@ void DeepVisibilityResolvePass::Record(const DeepVisibilityResolveBindings& bind
     const DeepVisibilityResolveFrame& frame, org::PassRecordContext& context) {
     if (!frame.ready) return;
     br::render::MiscConstants constants{};
-    constants[MiscShadowingMode] = static_cast<uint32_t>(bindings.shadows ? ShadowingMode::VirtualShadowMaps : ShadowingMode::None);
+    constants[MiscShadowingMode] = static_cast<uint32_t>(bindings.shadows ? clod::CLodShadowingMode::VirtualShadowMaps : clod::CLodShadowingMode::None);
     constants[MiscEnablePunctualLights] = bindings.punctualLights;
-    constants[MiscScreenSpaceAOMode] = static_cast<uint32_t>(ScreenSpaceAOMode::Off); // Transparent shading never reads screen-space AO.
+    constants[MiscScreenSpaceAOMode] = 0u; // ScreenSpaceAOMode::Off (SCREEN_SPACE_AO_MODE_*): transparent shading never reads screen-space AO.
     constants[CLOD_DEEP_VISIBILITY_RESOLVE_HEAD_POINTER_DESCRIPTOR_INDEX] = context.Index(bindings.headPointers);
     constants[CLOD_DEEP_VISIBILITY_RESOLVE_NODE_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.nodes);
     constants[CLOD_DEEP_VISIBILITY_RESOLVE_COUNTER_DESCRIPTOR_INDEX] = context.Index(bindings.counter);

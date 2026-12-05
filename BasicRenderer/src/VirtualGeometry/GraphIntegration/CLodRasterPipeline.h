@@ -16,6 +16,7 @@ namespace org { class PixelBuffer; }
 namespace org { class RenderGraph; }
 namespace org { class ResourceGroup; }
 namespace br::render { class CLodRayTracingSystem; }
+namespace clod { class CLodBuildContext; }
 class CLodStreamingSystem;
 class VirtualShadowCasterRegistry;
 struct ProducerPersistentState;
@@ -46,6 +47,10 @@ struct CLodExtensionOptions {
     // On the primary raster variant, with rayTracingSystem: its culling is also the ray tracing view's (CLOD_UNIFIED_RT).
     // Phase 1 writes the ray tracing view's cluster list, and the scene build follows it. No RT view variant is registered.
     bool unifiedRayTracingCulling = false;
+    // The build's CLod context (CLodBuildContext.h), shared by every CLod extension of the build: the streaming binding, the core's
+    // exports, the primary buffers the host reads and the diagnostics records. Null: no build (nothing is recorded, publications
+    // are made at once and there is no streaming binding).
+    std::shared_ptr<clod::CLodBuildContext> buildContext;
 };
 
 // The buffers and sizes one CLod culling and raster pipeline makes. The variant extensions that run the pipeline read them
@@ -296,5 +301,6 @@ private:
     CLodVirtualShadowTargets m_vsm;
 };
 
-// The streaming binding of the build in progress, made by the first CLod extension that asks. Null outside a frame build.
-CLodStreamingGraphBinding* BuildCLodStreamingBinding();
+// The streaming binding of the build `context` belongs to, made by the first CLod extension that asks
+// (CLodBuildContext::StreamingBinding). Null without a context or outside its build.
+CLodStreamingGraphBinding* BuildCLodStreamingBinding(clod::CLodBuildContext* context);

@@ -13,7 +13,6 @@
 #include "Scene/Views/ViewManager.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include "Scene/Objects/IndirectStateArtifacts.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"

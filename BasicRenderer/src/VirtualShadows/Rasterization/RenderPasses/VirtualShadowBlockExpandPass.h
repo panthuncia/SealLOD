@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include <rhi.h>
@@ -9,10 +10,8 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Materials/MaterialManager.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
@@ -157,9 +156,8 @@ public:
             return;
         }
 
-        auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-        auto& context = *updateContext;
-        const uint32_t numBuckets = context.preparedRasterBucketCount;
+        const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+        const uint32_t numBuckets = frame->rasterBucketCount;
 
         if (m_mode == VirtualShadowBlockExpandMode::Histogram) {
             if (m_expandedHistogramBuffer->GetSize() < static_cast<size_t>(numBuckets) * sizeof(uint32_t)) {
@@ -179,11 +177,14 @@ public:
         VirtualShadowBlockFrameData data{};
         if (m_runWhenComputeSWRasterEnabledOnly &&
             !CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())) return data;
-        const auto& context = *preparation.preparationData->Get<UpdateContext>();
-        const auto numBuckets = context.preparedRasterBucketCount;
+        const auto frame = br::render::ReadCLodFrame(preparation.preparationData);
+        const auto numBuckets = frame->rasterBucketCount;
         data.bucketSkinned.reserve(numBuckets);
         for (uint32_t bucketIndex = 0; bucketIndex < numBuckets; ++bucketIndex) {
-            const uint32_t flags = context.preparedRasterBucketFlags.at(bucketIndex);
+            // The host's flag list may be shorter than its bucket count; indexing past it throws, as the list's at() did.
+            if (bucketIndex >= frame->rasterBucketFlags.size())
+                throw std::out_of_range("VirtualShadowBlockExpandPass: raster bucket without flags");
+            const uint32_t flags = frame->rasterBucketFlags[bucketIndex];
             data.bucketSkinned.push_back(CLodRasterBucketHasTrait(flags, CLodRasterBucketTraitSkinned) ? 1u : 0u);
         }
         return data;

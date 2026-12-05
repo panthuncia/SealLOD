@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <typeinfo>
 #include <utility>
@@ -19,6 +20,7 @@
 #include "BasicRenderer/Modules/BrModuleHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
 #include "VirtualGeometry/Integration/BrCLodBindings.h"
+#include "VirtualGeometry/Integration/BrCLodFrameSource.h"
 #include "Runtime/Settings/SettingsManager.h"
 
 namespace br::render {
@@ -34,6 +36,11 @@ namespace br::render {
 		std::atomic<modules::IDebugPanelService*> g_panels{ nullptr };
 		std::atomic<modules::IModulePipelineService*> g_pipelines{ nullptr };
 		std::atomic<modules::IShaderInterfaceService*> g_shaderInterfaces{ nullptr };
+		// The frame source a host set (null: BasicRenderer's own). The atomic is what readers load; the owner, under its mutex,
+		// keeps it alive until it is replaced.
+		std::atomic<const clod::ICLodFrameSource*> g_frameSource{ nullptr };
+		std::mutex g_frameSourceMutex;
+		std::shared_ptr<const clod::ICLodFrameSource> g_frameSourceOwner;
 
 		// CLod's own panel service, for when no host is set or the host offers none. Never destroyed before exit, so a
 		// registration that outlives a host still points somewhere valid.
@@ -147,6 +154,18 @@ namespace br::render {
 	org::modules::IShaderInterfaceService& CLodShaderInterfaceService() {
 		if (auto* interfaces = g_shaderInterfaces.load(std::memory_order_acquire)) return *interfaces;
 		return OwnShaderInterfaces();
+	}
+
+	const clod::ICLodFrameSource& CLodFrameSource() {
+		if (const auto* source = g_frameSource.load(std::memory_order_acquire)) return *source;
+		return DefaultBrCLodFrameSource();
+	}
+
+	void SetCLodFrameSource(std::shared_ptr<const clod::ICLodFrameSource> source) {
+		std::shared_ptr<const clod::ICLodFrameSource> previous;
+		std::lock_guard lock(g_frameSourceMutex);
+		g_frameSource.store(source.get(), std::memory_order_release);
+		previous = std::exchange(g_frameSourceOwner, std::move(source));
 	}
 
 	void CLodDrawDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel) {

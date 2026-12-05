@@ -6,12 +6,10 @@
 #include <limits>
 #include <string_view>
 
-#include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
@@ -119,11 +117,10 @@ ReyesDeepVisibilityRasterBindings ReyesDeepVisibilityRasterizationPass::Declare(
 
 void ReyesDeepVisibilityRasterizationPass::Update(const org::UpdateExecutionContext& executionContext)
 {
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
 
-    const auto numViews = context.ViewCameraBufferSize();
-    const auto views = CLodViews(context);
+    const auto numViews = frame->viewCameraBufferSize;
+    const auto& views = frame->views;
     std::vector<ViewInput> viewInputs;
 
     uint32_t maxViewWidth = 1u;

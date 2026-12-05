@@ -4,11 +4,9 @@
 #include <algorithm>
 #include <bit>
 
-#include "Scene/Views/ViewManager.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
@@ -53,7 +51,7 @@ ReyesPatchRasterizationPass::ReyesPatchRasterizationPass(
 ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& builder)
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext()) (void)UpdateViews(*seed);
+    if (const auto seed = br::render::ReadCLodBuildSeed()) (void)UpdateViews(*seed);
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
             CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
@@ -116,14 +114,14 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
 
 void ReyesPatchRasterizationPass::Update(const org::UpdateExecutionContext& executionContext)
 {
-    m_declaredResourcesChanged = UpdateViews(*executionContext.hostData->Get<UpdateContext>());
+    m_declaredResourcesChanged = UpdateViews(*br::render::ReadCLodFrame(executionContext.hostData));
 }
 
-bool ReyesPatchRasterizationPass::UpdateViews(const UpdateContext& context)
+bool ReyesPatchRasterizationPass::UpdateViews(const clod::CLodFrame& frame)
 {
     std::vector<ViewInput> viewInputs;
-    std::vector<CLodViewRasterInfo> rows(context.ViewCameraBufferSize());
-    for (const auto& view : CLodViews(context)) {
+    std::vector<CLodViewRasterInfo> rows(frame.viewCameraBufferSize);
+    for (const auto& view : frame.views) {
         const auto camera = view.cameraBufferIndex;
         if (camera >= rows.size() || !view.visibility) continue;
         auto& info = rows[camera];

@@ -3,9 +3,9 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
 
+#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodAVBOITAdaptiveFitRootConstants.h"
 
 AVBOITAdaptiveFitUpdatePass::AVBOITAdaptiveFitUpdatePass(

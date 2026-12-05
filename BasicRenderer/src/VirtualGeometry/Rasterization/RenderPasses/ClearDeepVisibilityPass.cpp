@@ -4,11 +4,11 @@
 #include <vector>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
+#include "VirtualGeometry/Integration/CLodHost.h"
 
 ClearDeepVisibilityPass::ClearDeepVisibilityPass(
     std::shared_ptr<org::Buffer> deepVisibilityCounterBuffer,
@@ -39,8 +39,8 @@ ClearDeepVisibilityBindings ClearDeepVisibilityPass::Declare(org::PassBuilder& d
 
 void ClearDeepVisibilityPass::Update(const org::UpdateExecutionContext& executionContext)
 {
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    const auto& context = *frame;
 
     const uint32_t zero = 0u;
     if (m_deepVisibilityCounterBuffer) {
@@ -55,7 +55,7 @@ void ClearDeepVisibilityPass::Update(const org::UpdateExecutionContext& executio
     }
 
     std::vector<std::shared_ptr<org::PixelBuffer>> headPointerTextures;
-    for (const auto& view : CLodViews(context))
+    for (const auto& view : context.views)
         if (view.visibility && view.deepVisibilityHeads)
             headPointerTextures.push_back(view.deepVisibilityHeads);
 

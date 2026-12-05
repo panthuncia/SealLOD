@@ -28,7 +28,6 @@
 #include "VirtualGeometry/Streaming/CLodStreamingReadbackSources.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodDirectStorageLaunchPass.h"
 #include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/ExternalSignalReservation.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "OpenRenderGraph/ExternalClient.h"
@@ -1600,10 +1599,10 @@ void CLodStreamingSystem::GatherStructuralPasses(
             outFirstWord = 0u;
             return false;
         },
-		[this](const UpdateContext& context) {
+		[this](const clod::CLodFrame& frame) {
             // Groups past the capacity of the bitset this frame binds read as
             // nonresident; its published geometry never references them.
-            return std::min(m_publishedActiveGroupScanCount, BoundResidencyCapacity(context));
+            return std::min(m_publishedActiveGroupScanCount, BoundResidencyCapacity(frame));
 		},
         [this]() {
             PublishStreamingFrameWorkForFrame();
@@ -2697,9 +2696,12 @@ void CLodStreamingSystem::PublishFilledResidencyStorages(uint64_t completedBatch
     }
 }
 
-uint32_t CLodStreamingSystem::BoundResidencyCapacity(const UpdateContext& context) const {
+uint32_t CLodStreamingSystem::BoundResidencyCapacity(const clod::CLodFrame& frame) const {
     if (!m_nonResidentBitsResolver) return 0u;
-    const auto resources = m_nonResidentBitsResolver->ResolveFrom(context.publishedRendererState);
+    // The frame's publication is BasicRenderer's PublishedRendererState (CLodFrame::hostPublication) until the bitset is bound
+    // through CLod's own resources.
+    const auto published = std::static_pointer_cast<const br::render::PublishedRendererState>(frame.hostPublication);
+    const auto resources = m_nonResidentBitsResolver->ResolveFrom(published);
     const auto buffer = resources.empty() ? nullptr : std::dynamic_pointer_cast<org::Buffer>(resources.front());
     return buffer ? static_cast<uint32_t>(buffer->GetSize() / sizeof(uint32_t)) * 32u : 0u;
 }

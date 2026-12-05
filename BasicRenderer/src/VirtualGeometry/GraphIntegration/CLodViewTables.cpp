@@ -9,6 +9,7 @@
 #include "Resources/PixelBuffer.h"
 #include <ORGModuleServices/Modules/PassRevision.h>
 #include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
+#include "VirtualGeometry/Integration/BrCLodFrameSource.h"
 
 namespace {
     // A family's conversion is kept while the family lives; an entry whose family is gone is dropped on the next lookup.
@@ -42,15 +43,20 @@ CLodFrameViews CLodViewsOf(const std::shared_ptr<const br::render::PreparedViewF
     return CLodFrameViews(std::move(views));
 }
 
+// The frame's views come from CLodViewsOf too, so both ways give the same object.
 CLodFrameViews CLodViews(const UpdateContext& context) {
+    if (const auto frame = br::render::DefaultBrCLodFrameSource().CachedFrameOf(context)) return frame->views;
     return CLodViewsOf(context.viewFamily);
 }
 
+// A RenderContext is not a cache key (a frame owns its update, not its render values); the view family it shares with its update
+// gives the same views.
 CLodFrameViews CLodViews(const RenderContext& context) {
     return CLodViewsOf(context.viewFamily);
 }
 
 void ReleaseCLodFrameViews() {
+    br::render::DefaultBrCLodFrameSource().Release();
     std::vector<CLodFrameViewsCache::Entry> released;
     {
         auto& cache = FrameViewsCache();

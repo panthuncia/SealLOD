@@ -9,7 +9,7 @@ void CLodStreamingShadowEvents::PublishShadowResources(const CLodVirtualShadowSt
     if (!m_streamingSystem) {
         return;
     }
-    auto* binding = BuildCLodStreamingBinding();
+    auto* binding = BuildCLodStreamingBinding(m_buildContext.get());
     if (!binding) {
         return;
     }

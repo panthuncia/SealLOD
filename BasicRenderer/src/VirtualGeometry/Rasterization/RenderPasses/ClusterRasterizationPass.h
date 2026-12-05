@@ -15,10 +15,9 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/PassRevision.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 namespace org { class RenderGraph; }
-struct UpdateContext;
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "Render/PreparedTablePublisher.h"
 #include "Render/DeclaredTableLayout.h"
@@ -135,7 +134,7 @@ private:
     std::vector<CLodViewRasterInfo> m_viewRasterInfos; // Rows without descriptors (change detection).
     std::vector<uint32_t> ViewInputCameras() const;
     // Takes this frame's views; returns whether what the pass declares changed.
-    bool UpdateViews(const UpdateContext& context);
+    bool UpdateViews(const clod::CLodFrame& frame);
     // Built by Update from the view snapshot; its descriptors are resolved and
     // the table published when the frame is prepared.
     struct ViewInput {
@@ -194,7 +193,7 @@ private:
         uint32_t missingPrograms = 0;
         uint32_t virtualShadowPageTableResolution = 0, virtualShadowVirtualResolution = 0;
         uint32_t globalPSOFlags = 0;
-        ShadowingMode shadowingMode = ShadowingMode::None;
+        clod::CLodShadowingMode shadowingMode = clod::CLodShadowingMode::None;
         bool punctualLights = false;
         bool telemetryEnabled = false;
         bool disabled = false;

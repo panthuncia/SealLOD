@@ -1,17 +1,22 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
-#include "BasicRenderer/Extensions/ResourceComponent.h"
-#include "Runtime/GraphIntegration/FrameBuild.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include "VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.h"
+#include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "BuiltinRenderPasses.h"
 #include "Resources/PixelBuffer.h"
+#include "Resources/Resource.h"
 
 struct CLodVariantTraits {
     enum class ScheduleMode : uint8_t {
@@ -21,7 +26,8 @@ struct CLodVariantTraits {
     };
 
     CLodExtensionType type;
-    flecs::entity (*ensureTypeEntity)(flecs::world&);
+    // The variant CLod's diagnostics directory lists the variant's published resources under.
+    clod::CLodDiagnosticVariant diagnosticVariant;
     std::string_view passPrefix;
     std::string_view resourcePrefix;
     std::string_view renderPhaseName;
@@ -33,47 +39,67 @@ struct CLodVariantTraits {
     bool schedulesStructuralPasses = false;
 };
 
-flecs::entity EnsureVisibilityBufferTag(flecs::world& ecsWorld);
-flecs::entity EnsureAlphaBlendTag(flecs::world& ecsWorld);
-flecs::entity EnsureShadowTag(flecs::world& ecsWorld);
-flecs::entity EnsureRayTracingTag(flecs::world& ecsWorld);
-
 const CLodVariantTraits& GetVariantTraits(CLodExtensionType type);
 
-// Publishes a CLod resource in the ECS directory that diagnostics query: Components::Resource, the variant's type tag
-// and Tags. `extra` writes more components to the same entity. Inside a frame build this is recorded and made when the
-// build is published (br::render::WriteResourceEntity); a resource published earlier under the same name leaves the
-// directory then.
+// The diagnostics buffer names (clod::CLodDiagnosticBufferBit) a directory tag stands for: 0 for the tags no diagnostics lookup
+// names (CLodDiagnostics.cpp made its ECS queries from the ones below).
+template<typename Tag>
+constexpr uint32_t CLodDiagnosticBufferBitsOf()
+{
+    using clod::CLodDiagnosticBuffer;
+    using clod::CLodDiagnosticBufferBit;
+    if constexpr (std::is_same_v<Tag, CLodWorkGraphTelemetryBufferTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::WorkGraphTelemetry);
+    else if constexpr (std::is_same_v<Tag, VisibleClustersBufferTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::VisibleClusters);
+    else if constexpr (std::is_same_v<Tag, VisibleClustersCounterTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::VisibleClustersCounter);
+    else if constexpr (std::is_same_v<Tag, CLodPrimaryPhase1RasterIndirectArgsTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::Phase1RasterIndirectArgs);
+    else if constexpr (std::is_same_v<Tag, CLodPrimaryPhase1RasterHistogramTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::Phase1RasterHistogram);
+    else if constexpr (std::is_same_v<Tag, CLodPrimaryPhase1SwRasterHistogramTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::Phase1SwRasterHistogram);
+    else if constexpr (std::is_same_v<Tag, CLodPrimaryPhase1SwRasterIndirectArgsTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::Phase1SwRasterIndirectArgs);
+    else if constexpr (std::is_same_v<Tag, CLodPrimaryPhase1SwVisibleClustersCounterTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::Phase1SwVisibleClustersCounter);
+    else if constexpr (std::is_same_v<Tag, CLodOcclusionReplayStateBufferTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::OcclusionReplayState);
+    else if constexpr (std::is_same_v<Tag, CLodReyesTelemetryBufferPhase1Tag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::ReyesTelemetryPhase1);
+    else if constexpr (std::is_same_v<Tag, CLodReyesTelemetryBufferPhase2Tag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::ReyesTelemetryPhase2);
+    else if constexpr (std::is_same_v<Tag, CLodDeepVisibilityCounterTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::DeepVisibilityCounter);
+    else if constexpr (std::is_same_v<Tag, CLodDeepVisibilityOverflowCounterTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::DeepVisibilityOverflowCounter);
+    else if constexpr (std::is_same_v<Tag, CLodDeepVisibilityStatsTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::DeepVisibilityStats);
+    else if constexpr (std::is_same_v<Tag, CLodVirtualShadowStatsTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::VirtualShadowStats);
+    else if constexpr (std::is_same_v<Tag, CLodVirtualShadowRuntimeStateTag>) return CLodDiagnosticBufferBit(CLodDiagnosticBuffer::VirtualShadowRuntimeState);
+    else return 0u;
+}
+
+// Publishes a CLod resource in CLod's diagnostics directory (CLodDiagnosticsRegistry), under the variant and the buffer names of
+// Tags, keyed by its name. `visibleClusterCapacity` is the capacity FindCLodVisibleClusterCapacity reports. Inside a build
+// (`context` in its build) this is recorded and made when the host publishes the build; a resource published earlier under the
+// same name leaves the directory then. Without a context or outside its build, it is made now.
 template<typename... Tags>
-void PublishCLodResource(const CLodVariantTraits& traits, const std::shared_ptr<org::Resource>& resource,
-    std::function<void(flecs::entity)> extra = {})
+void PublishCLodResource(clod::CLodBuildContext* context, const CLodVariantTraits& traits, const std::shared_ptr<org::Resource>& resource,
+    std::optional<uint32_t> visibleClusterCapacity = std::nullopt)
 {
     if (!resource) {
         return;
     }
-    std::weak_ptr<org::Resource> weak = resource;
-    br::render::WriteResourceEntity(
-        resource,
-        [weak, ensureTypeEntity = traits.ensureTypeEntity, extra = std::move(extra)](flecs::world& world, flecs::entity entity) {
-            entity.set<Components::Resource>({ weak });
-            if (extra) {
-                extra(entity);
-            }
-            (entity.add<Tags>(), ...);
-            entity.add<CLodExtensionTypeTag>(ensureTypeEntity(world));
-        },
-        resource->GetName());
+    clod::CLodDiagnosticRecord record;
+    record.kind = clod::CLodDiagnosticRecord::Kind::Publish;
+    record.resource = resource;
+    record.variant = traits.diagnosticVariant;
+    record.buffers = (0u | ... | CLodDiagnosticBufferBitsOf<Tags>());
+    record.visibleClusterCapacity = visibleClusterCapacity;
+    record.key = resource->GetName();
+    clod::RecordCLodDiagnostic(context, std::move(record));
 }
 
-// Removes a CLod resource from the ECS directory (recorded like PublishCLodResource).
-inline void UnpublishCLodResource(const std::shared_ptr<org::Resource>& resource)
+// Takes a CLod resource out of the diagnostics directory's lookups (recorded like PublishCLodResource).
+inline void UnpublishCLodResource(clod::CLodBuildContext* context, const std::shared_ptr<org::Resource>& resource)
 {
-    br::render::WriteResourceEntity(resource, [](flecs::world&, flecs::entity entity) {
-        if (entity.has<Components::Resource>()) {
-            entity.remove<Components::Resource>();
-        }
-    });
+    if (!resource) {
+        return;
+    }
+    clod::CLodDiagnosticRecord record;
+    record.kind = clod::CLodDiagnosticRecord::Kind::Unpublish;
+    record.resource = resource;
+    clod::RecordCLodDiagnostic(context, std::move(record));
 }
+
 std::string MakeVariantPassName(const CLodVariantTraits& traits, std::string_view suffix);
 std::string MakeVariantResourceName(const CLodVariantTraits& traits, std::string_view suffix);
 std::string GetVariantTechniquePath(const CLodVariantTraits& traits, std::string_view passName);

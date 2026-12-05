@@ -7,7 +7,7 @@
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
+#include "BasicRenderer/Scene/Components.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
@@ -108,15 +108,14 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
 
 void ReyesVirtualShadowRasterizationPass::Update(const org::UpdateExecutionContext& executionContext)
 {
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
     const CLodVirtualShadowResolutionConfig virtualShadowConfig = CLodVirtualShadowBuildRuntimeResolutionConfig();
     m_shadowConfig = virtualShadowConfig;
 
-    const auto numViews = context.ViewCameraBufferSize();
+    const auto numViews = frame->viewCameraBufferSize;
     std::vector<CLodViewRasterInfo> nextViewRasterInfos(numViews);
 
-    for (const auto& viewInfo : CLodViews(context)) {
+    for (const auto& viewInfo : frame->views) {
         const auto cameraIndex = viewInfo.cameraBufferIndex;
         if (cameraIndex >= nextViewRasterInfos.size()) continue;
         CLodViewRasterInfo info{};

@@ -78,7 +78,7 @@ enum class ShadowRasterPhase : uint32_t {
 
 CLodShadowVariant::CLodShadowVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options)
     : m_pipeline(CLodExtensionType::Shadow, maxVisibleClusters, options)
-    , m_streamingEvents(options.streamingSystem)
+    , m_streamingEvents(options.streamingSystem, options.buildContext)
 {
     // The same order as before the split: the pipeline's buffers, then the shadow map's, then the usage hints.
     ConfigureSettings();
@@ -89,6 +89,18 @@ CLodShadowVariant::CLodShadowVariant(uint32_t maxVisibleClusters, CLodExtensionO
 }
 
 CLodShadowVariant::~CLodShadowVariant() = default;
+
+std::shared_ptr<const clod::ICLodInstanceChanges> CLodShadowVariant::MovedShadowCasters() const
+{
+    // The build's (made once on the host's render thread). Without one in the build's context, the host's default, which builds
+    // its query here and so needs the render thread.
+    if (const auto& context = m_pipeline.Options().buildContext; context && context->InBuild()) {
+        if (const auto& moved = context->GetInputs().movedShadowCasters) {
+            return moved;
+        }
+    }
+    return std::make_shared<br::render::BrCLodInstanceChanges>(nullptr);
+}
 
 void CLodShadowVariant::PrepareForBuild(org::RenderGraph& rg)
 {
@@ -278,8 +290,7 @@ std::string CLodShadowVariant::AppendPrelude(
             m_shadowPageMetadataBuffer,
             m_shadowDirectionalPageViewInfoBuffer,
             m_shadowStatsBuffer,
-            std::make_shared<br::render::BrCLodInstanceChanges>(
-                br::render::CurrentFrameBuild() ? br::render::CurrentFrameBuild()->inputs.vsmTransformChangedQuery : nullptr),
+            MovedShadowCasters(),
             m_pipeline.Options().virtualShadowCasters
                 ? m_pipeline.Options().virtualShadowCasters->GetInvalidationQueue()
                 : nullptr));
@@ -814,7 +825,7 @@ void CLodShadowVariant::InitializeResources()
         m_shadowPageTableTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowPageTableDescription());
         m_shadowPageTableTexture->SetName(MakeVariantResourceName(traits, "Virtual Shadow Page Table"));
     }
-    PublishCLodResource<CLodVirtualShadowPageTableTag>(traits, m_shadowPageTableTexture);
+    PublishCLodResource<CLodVirtualShadowPageTableTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowPageTableTexture);
 
     if (!m_shadowPhysicalPagesTexture) {
         m_shadowPhysicalPagesTexture = org::PixelBuffer::CreateSharedUnmaterialized(
@@ -823,7 +834,7 @@ void CLodShadowVariant::InitializeResources()
                 maxShadowPhysicalPageCount));
         m_shadowPhysicalPagesTexture->SetName(MakeVariantResourceName(traits, "Virtual Shadow Physical Pages"));
     }
-    PublishCLodResource<CLodVirtualShadowPhysicalPagesTag>(traits, m_shadowPhysicalPagesTexture);
+    PublishCLodResource<CLodVirtualShadowPhysicalPagesTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowPhysicalPagesTexture);
 
     if (!m_shadowStaticPhysicalPagesTexture) {
         m_shadowStaticPhysicalPagesTexture =
@@ -835,7 +846,7 @@ void CLodShadowVariant::InitializeResources()
             MakeVariantResourceName(
                 traits, "Virtual Shadow Static Physical Pages"));
     }
-    PublishCLodResource(traits, m_shadowStaticPhysicalPagesTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowStaticPhysicalPagesTexture);
 
     // The receiver-side buffers are the atlas's too (EnsureDirectionalVsmAtlas), or this graph's own without one.
     const auto atlasBuffer = [&](const std::shared_ptr<org::Resource>& resource) {
@@ -852,7 +863,7 @@ void CLodShadowVariant::InitializeResources()
             false);
         m_shadowPageMetadataBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Page Metadata Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowPageMetadataTag>(traits, m_shadowPageMetadataBuffer);
+    PublishCLodResource<CLodVirtualShadowPageMetadataTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowPageMetadataBuffer);
 
     m_shadowInvalidationInputsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxInvalidationInputs,
@@ -861,11 +872,11 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowInvalidationInputsBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Invalidation Inputs Buffer"));
-    PublishCLodResource<CLodVirtualShadowInvalidationInputsTag>(traits, m_shadowInvalidationInputsBuffer);
+    PublishCLodResource<CLodVirtualShadowInvalidationInputsTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowInvalidationInputsBuffer);
 
     m_shadowInvalidationCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), false, false, false);
     m_shadowInvalidationCountBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Invalidation Count Buffer"));
-    PublishCLodResource<CLodVirtualShadowInvalidationCountTag>(traits, m_shadowInvalidationCountBuffer);
+    PublishCLodResource<CLodVirtualShadowInvalidationCountTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowInvalidationCountBuffer);
 
     m_shadowInvalidatedInstancesBitsetBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMovedInstanceBitWordCount(),
@@ -899,7 +910,7 @@ void CLodShadowVariant::InitializeResources()
         }
     }
     for (const auto& buffer : m_shadowUpgradeInvalidationUploadBuffers) {
-        PublishCLodResource(traits, buffer);
+        PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, buffer);
     }
 
     m_shadowPredictiveInvalidationCandidatesBuffer = CreateAliasedUnmaterializedStructuredBuffer(
@@ -909,11 +920,11 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowPredictiveInvalidationCandidatesBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Predictive Invalidation Candidates Buffer"));
-    PublishCLodResource(traits, m_shadowPredictiveInvalidationCandidatesBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowPredictiveInvalidationCandidatesBuffer);
 
     m_shadowPredictiveInvalidationCandidateCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_shadowPredictiveInvalidationCandidateCountBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Predictive Invalidation Candidate Count Buffer"));
-    PublishCLodResource(traits, m_shadowPredictiveInvalidationCandidateCountBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowPredictiveInvalidationCandidateCountBuffer);
 
     m_shadowPredictiveRawPagesBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictiveRawPageCapacity,
@@ -922,11 +933,11 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowPredictiveRawPagesBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Predictive Raw Pages Buffer"));
-    PublishCLodResource(traits, m_shadowPredictiveRawPagesBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowPredictiveRawPagesBuffer);
 
     m_shadowPredictiveRawPageCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_shadowPredictiveRawPageCountBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Predictive Raw Page Count Buffer"));
-    PublishCLodResource(traits, m_shadowPredictiveRawPageCountBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowPredictiveRawPageCountBuffer);
 
     m_shadowPredictedInvalidationScratchBitsetBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowFallbackDependencyHashCapacity,
@@ -936,7 +947,7 @@ void CLodShadowVariant::InitializeResources()
         false,
         true);
     m_shadowPredictedInvalidationScratchBitsetBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Predicted Invalidation Scratch Bitset Buffer"));
-    PublishCLodResource(traits, m_shadowPredictedInvalidationScratchBitsetBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowPredictedInvalidationScratchBitsetBuffer);
 
     m_shadowPredictedInvalidationPagesBufferA = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictedPageListCapacity(),
@@ -946,11 +957,11 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowPredictedInvalidationPagesBufferA->SetName(MakeVariantResourceName(traits, "Virtual Shadow Predicted Invalidation Pages Buffer"));
-    PublishCLodResource(traits, m_shadowPredictedInvalidationPagesBufferA);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowPredictedInvalidationPagesBufferA);
 
     m_shadowPredictedInvalidationPageCountBufferA = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, false);
     m_shadowPredictedInvalidationPageCountBufferA->SetName(MakeVariantResourceName(traits, "Virtual Shadow Predicted Invalidation Page Count Buffer"));
-    PublishCLodResource(traits, m_shadowPredictedInvalidationPageCountBufferA);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowPredictedInvalidationPageCountBufferA);
 
     m_shadowAllocationRequestsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxAllocationRequests,
@@ -960,11 +971,11 @@ void CLodShadowVariant::InitializeResources()
         false,
         true);
     m_shadowAllocationRequestsBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Allocation Requests Buffer"));
-    PublishCLodResource<CLodVirtualShadowAllocationRequestsTag>(traits, m_shadowAllocationRequestsBuffer);
+    PublishCLodResource<CLodVirtualShadowAllocationRequestsTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowAllocationRequestsBuffer);
 
     m_shadowAllocationCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_shadowAllocationCountBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Allocation Count Buffer"));
-    PublishCLodResource<CLodVirtualShadowAllocationCountTag>(traits, m_shadowAllocationCountBuffer);
+    PublishCLodResource<CLodVirtualShadowAllocationCountTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowAllocationCountBuffer);
 
     m_shadowAllocationIndirectArgsBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReyesDispatchIndirectCommand), true, false, false);
     m_shadowAllocationIndirectArgsBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Allocation Indirect Args Buffer"));
@@ -1064,7 +1075,7 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowFreePhysicalPagesBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Free Physical Pages Buffer"));
-    PublishCLodResource<CLodVirtualShadowFreePhysicalPagesTag>(traits, m_shadowFreePhysicalPagesBuffer);
+    PublishCLodResource<CLodVirtualShadowFreePhysicalPagesTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowFreePhysicalPagesBuffer);
 
     m_shadowReusablePhysicalPagesBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         maxShadowPhysicalPageCount,
@@ -1074,11 +1085,11 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowReusablePhysicalPagesBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Reusable Physical Pages Buffer"));
-    PublishCLodResource<CLodVirtualShadowReusablePhysicalPagesTag>(traits, m_shadowReusablePhysicalPagesBuffer);
+    PublishCLodResource<CLodVirtualShadowReusablePhysicalPagesTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowReusablePhysicalPagesBuffer);
 
     m_shadowPageListHeaderBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowPageListHeader), true, false, false, false);
     m_shadowPageListHeaderBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Page List Header Buffer"));
-    PublishCLodResource<CLodVirtualShadowPageListHeaderTag>(traits, m_shadowPageListHeaderBuffer);
+    PublishCLodResource<CLodVirtualShadowPageListHeaderTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowPageListHeaderBuffer);
 
     m_shadowDirtyPageFlagsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowDirtyWordCount(maxShadowPhysicalPageCount),
@@ -1088,11 +1099,11 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowDirtyPageFlagsBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Dirty Page Flags Buffer"));
-    PublishCLodResource<CLodVirtualShadowDirtyPageFlagsTag>(traits, m_shadowDirtyPageFlagsBuffer);
+    PublishCLodResource<CLodVirtualShadowDirtyPageFlagsTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowDirtyPageFlagsBuffer);
 
     m_shadowDirtyPageHierarchyTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowDirtyHierarchyDescription());
     m_shadowDirtyPageHierarchyTexture->SetName(MakeVariantResourceName(traits, "Virtual Shadow Dirty Hierarchy"));
-    PublishCLodResource<CLodVirtualShadowDirtyHierarchyTag>(traits, m_shadowDirtyPageHierarchyTexture);
+    PublishCLodResource<CLodVirtualShadowDirtyHierarchyTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowDirtyPageHierarchyTexture);
 
     // Slice rows, then view rows (CLodVirtualShadowClipInfoRowCount).
     m_shadowClipmapInfoBuffer = atlas ? atlasBuffer(atlas->clipmapInfo) : nullptr;
@@ -1106,7 +1117,7 @@ void CLodShadowVariant::InitializeResources()
             false);
         m_shadowClipmapInfoBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Clipmap Info Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowClipmapInfoTag>(traits, m_shadowClipmapInfoBuffer);
+    PublishCLodResource<CLodVirtualShadowClipmapInfoTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowClipmapInfoBuffer);
 
     m_shadowMarkClipmapDataBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxSupportedClipmapCount,
@@ -1116,7 +1127,7 @@ void CLodShadowVariant::InitializeResources()
         false,
         false);
     m_shadowMarkClipmapDataBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Mark Clipmap Data Buffer"));
-    PublishCLodResource(traits, m_shadowMarkClipmapDataBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_shadowMarkClipmapDataBuffer);
 
     m_shadowCompactMainCameraBuffer = atlas ? atlasBuffer(atlas->mainCamera) : nullptr;
     if (!m_shadowCompactMainCameraBuffer) {
@@ -1154,18 +1165,18 @@ void CLodShadowVariant::InitializeResources()
             false);
         m_shadowDirectionalPageViewInfoBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Directional Page View Info Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowDirectionalPageViewInfoTag>(traits, m_shadowDirectionalPageViewInfoBuffer);
+    PublishCLodResource<CLodVirtualShadowDirectionalPageViewInfoTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowDirectionalPageViewInfoBuffer);
 
     m_shadowRuntimeStateBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowRuntimeState), true, false, false);
     m_shadowRuntimeStateBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Runtime State Buffer"));
-    PublishCLodResource<CLodVirtualShadowRuntimeStateTag>(traits, m_shadowRuntimeStateBuffer);
+    PublishCLodResource<CLodVirtualShadowRuntimeStateTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowRuntimeStateBuffer);
 
     m_shadowStatsBuffer = atlas ? atlasBuffer(atlas->stats) : nullptr;
     if (!m_shadowStatsBuffer) {
         m_shadowStatsBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowStats), true, false, false, true);
         m_shadowStatsBuffer->SetName(MakeVariantResourceName(traits, "Virtual Shadow Stats Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowStatsTag>(traits, m_shadowStatsBuffer);
+    PublishCLodResource<CLodVirtualShadowStatsTag>(m_pipeline.Options().buildContext.get(), traits, m_shadowStatsBuffer);
 
     m_vsmExpandedVisibleClustersBuffer = CreateAliasedUnmaterializedRawBuffer(
         static_cast<uint64_t>(vsmExpandedRecordCapacity) * PackedVisibleClusterStrideBytes,

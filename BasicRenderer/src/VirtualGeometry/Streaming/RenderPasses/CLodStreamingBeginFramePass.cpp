@@ -7,7 +7,6 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Render/PassBuilders.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Managers/UploadInstance.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
@@ -21,7 +20,7 @@ CLodStreamingBeginFramePass::CLodStreamingBeginFramePass(
     std::shared_ptr<org::Buffer> sourceGroupMismatchCounter,
     std::shared_ptr<org::Buffer> runtimeState,
     std::function<bool(std::vector<uint32_t>&, uint32_t&, org::UploadInstance*)> queueNonResidentBitsUpload,
-    std::function<uint32_t(const UpdateContext&)> getActiveGroupScanCount,
+    std::function<uint32_t(const clod::CLodFrame&)> getActiveGroupScanCount,
     std::function<void()> scheduleStreamingReadbacks,
     std::function<void()> processStreamingRequests)
     : m_loadCounter(std::move(loadCounter))
@@ -58,8 +57,8 @@ CLodStreamingBeginFrameBindings CLodStreamingBeginFramePass::Declare(org::PassBu
 void CLodStreamingBeginFramePass::Update(const org::UpdateExecutionContext& executionContext) {
     ZoneScopedN("CLodStreamingBeginFramePass::Update");
 
-    auto* updateContext = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
-    if (!updateContext) {
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    if (!frame) {
         return;
     }
 
@@ -81,7 +80,7 @@ void CLodStreamingBeginFramePass::Update(const org::UpdateExecutionContext& exec
 
     // Bounded by the capacity of the residency bitset this frame's published
     // state binds, so the scan never reaches past it.
-    const uint32_t activeGroupScanCount = m_getActiveGroupScanCount ? m_getActiveGroupScanCount(*updateContext) : 0u;
+    const uint32_t activeGroupScanCount = m_getActiveGroupScanCount ? m_getActiveGroupScanCount(*frame) : 0u;
 
     {
         ZoneScopedN("CLodStreamingBeginFramePass::UploadRuntimeState");

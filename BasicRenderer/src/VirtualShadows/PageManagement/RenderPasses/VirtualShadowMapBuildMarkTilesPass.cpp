@@ -5,7 +5,6 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h"
@@ -38,8 +37,8 @@ void VirtualShadowMapBuildMarkTilesPass::Update(const org::UpdateExecutionContex
 
 VirtualShadowMapBuildMarkTilesFrame VirtualShadowMapBuildMarkTilesPass::Prepare(
     const VirtualShadowMapBuildMarkTilesBindings&, const org::PassPrepareContext& preparation) const {
-    const auto* context = preparation.preparationData->Get<UpdateContext>();
-    return {context->renderResolution.x, context->renderResolution.y};
+    const auto frame = br::render::ReadCLodFrame(preparation.preparationData);
+    return {frame->scalars.renderSize.width, frame->scalars.renderSize.height};
 }
 
 void VirtualShadowMapBuildMarkTilesPass::ShutdownPass() {}

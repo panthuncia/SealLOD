@@ -167,6 +167,44 @@ std::string DescribeHostEpochs(const std::vector<uint32_t>& hosts) {
     for (const auto host : hosts) text += (text.empty() ? "" : ",") + std::to_string(host);
     return text.empty() ? std::string("none") : text;
 }
+
+// Ends the build's CLod context when the build's graphs are built, or the build threw (CLodBuildContext::End).
+struct CLodBuildContextScope {
+    std::shared_ptr<clod::CLodBuildContext> context;
+    ~CLodBuildContextScope() {
+        if (context) context->End();
+    }
+};
+
+// Commits a published build's CLod diagnostics records (CLodBuildContext::TakeDiagnostics) the way its ECS directory writes were
+// made before CLod kept its own directory: every declared frame epoch's records, in frame epoch order and each epoch's in the order
+// they were made (a record's scope is the frame epoch it was made in, CLodBuildContext::Inputs::diagnosticScope). An entry of a
+// host epoch the build rebuilt that it does not list again leaves the directory.
+void CommitBuildCLodDiagnostics(br::render::FrameBuild& build) {
+    if (!build.clod) return;
+    auto records = build.clod->TakeDiagnostics();
+    std::vector<clod::CLodDiagnosticRecord> ordered;
+    ordered.reserve(records.size());
+    for (const auto epoch : build.epochs) {
+        for (auto& record : records) {
+            if (record.resource && record.scope == epoch) ordered.push_back(std::move(record));
+        }
+    }
+    // A resource made off the render thread has a deferred entity until the deferred world operations run, as the ECS writes
+    // needed: they still run here, so the frame after the attach finds the entities where it did.
+    const auto deferredEntities = std::count_if(ordered.begin(), ordered.end(), [](const clod::CLodDiagnosticRecord& record) {
+        return !record.resource->GetECSEntity();
+    });
+    if (deferredEntities) {
+        spdlog::info("Renderer: {} of the build's {} resource entity writes wait for deferred entities; flushing them", deferredEntities,
+            ordered.size());
+        RendererECSManager::GetInstance().FlushDeferredWorldOperations();
+    }
+    clod::CommitCLodDiagnostics(ordered, [&build](uint32_t scope) {
+        const uint32_t host = br::render::HostEpochOf(scope);
+        return std::find(build.hostEpochs.begin(), build.hostEpochs.end(), host) != build.hostEpochs.end() || build.hostEpochs.empty();
+    });
+}
 }
 
 std::vector<uint32_t> Renderer::FrameGraphHostEpochs() const {
@@ -347,6 +385,7 @@ void Renderer::DiscardFrameBuildInFlight(std::string_view why) {
     if (!job) return;
     // Built from inputs that are gone now. Nothing of it was published; its graph never ran.
     for (auto& outputs : job->build->outputs) outputs.resourceEntityWrites.clear();
+    if (job->build->clod) job->build->clod->TakeDiagnostics();
     job->graphs.clear();
     ++m_graphBuildStats.discarded;
     // Its requests are asked again below; a resolution build's are answered by the next build.
@@ -552,6 +591,27 @@ void Renderer::RunFrameBuild(br::render::FrameBuildJob& job) {
     // Extensions reach the build through br::render::CurrentFrameBuild(): the host's factories make them in it (the build's
     // makers), and they record their ECS writes into it.
     br::render::ScopedFrameBuild frameBuildScope(frameBuild);
+    // The CLod extensions reach it through their build context (CLodExtensionOptions::buildContext), whose inputs are this build's
+    // until its graphs are built.
+    CLodBuildContextScope clodScope{ frameBuild.clod };
+    if (frameBuild.clod) {
+        const auto& in = frameBuild.inputs;
+        clod::CLodBuildContext::Inputs clodInputs;
+        clodInputs.declaresCore = frameBuild.Declares(br::render::kVisibilityEpoch);
+        clodInputs.coreGraphEpoch = br::render::HostEpochOf(br::render::kVisibilityEpoch);
+        clodInputs.untaggedGraphEpoch = br::render::kNoFrameEpoch;
+        clodInputs.attachedStreaming = in.frameInterface.clodStreaming;
+        clodInputs.buildHasShadowVariant = in.extensionMakers.contains("CLodShadow");
+        // Over the query made once on the render thread; without one the shadow variant makes its own, as before.
+        if (in.vsmTransformChangedQuery)
+            clodInputs.movedShadowCasters = std::make_shared<br::render::BrCLodInstanceChanges>(in.vsmTransformChangedQuery);
+        // The frame epoch whose declarations run on the recording thread, Visibility's when none does (WriteResourceEntity's rule).
+        clodInputs.diagnosticScope = [] {
+            const uint32_t epoch = br::render::CurrentDeclarationEpoch();
+            return br::render::IsFrameEpoch(epoch) ? epoch : br::render::kVisibilityEpoch;
+        };
+        frameBuild.clod->Begin(std::move(clodInputs));
+    }
     br::settings_detail::t_writesUnderSnapshot.clear();
     {
         SettingsSnapshotScope settingsScope(frameBuild.inputs.settings);
@@ -801,6 +861,7 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
         // Nothing of a failed build is published: its extension instances go with its graphs, and the attached graphs keep
         // their directory entries, streaming binding and casters.
         for (auto& outputs : frameBuild.outputs) outputs.resourceEntityWrites.clear();
+        if (frameBuild.clod) frameBuild.clod->TakeDiagnostics();
         job->graphs.clear();
         ++m_graphBuildStats.failed;
         m_graphBuildStats.lastError = failure;
@@ -1170,6 +1231,7 @@ void Renderer::PublishResourceEntityWrites(br::render::FrameBuild& build) {
 void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
     BT_ZONE_SCOPE("Renderer::PublishFrameBuild");
     PublishResourceEntityWrites(build);
+    CommitBuildCLodDiagnostics(build);
     // The objects of the build's sizes become current (M5 step 5): the swapchain, the presentation surfaces, the primary view's
     // depth maps and the resolution settings, when they are not the attached graphs' already.
     SwitchResolutionObjects(build.inputs.resolution);
@@ -1185,20 +1247,22 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
         if (out.virtualShadowCasters && !out.virtualShadowCasters->Empty()) {
             spdlog::info("Renderer: the frame graph has {} virtual shadow caster(s)", out.virtualShadowCasters->Size());
         }
+        // The binding the build's CLod extensions made (CLodBuildContext::Streaming), or none.
+        const auto clodStreaming = build.clod ? build.clod->Streaming() : nullptr;
         // CLod streaming now runs with the new graph's binding; without CLod in the graph it stops.
-        if (const auto& streaming = m_producerPersistentState->clodStreaming) streaming->AttachGraph(out.clodStreaming);
+        if (const auto& streaming = m_producerPersistentState->clodStreaming) streaming->AttachGraph(clodStreaming);
         // Shading's graph (the alpha variant, the streaming tail) works with the binding's buffers. A Visibility rebuild shares
         // the attached ones (BuildCLodStreamingBinding); when it made new ones (the shadow variant's lists are per
         // build) and Shading's graph was not built with them, Shading is rebuilt: until then its tail submits nothing.
         const auto previous = m_frameInterface ? m_frameInterface->clodStreaming : nullptr;
         // SelectBuildHostEpochs puts Shading in such a build's set, so this is a fallback that should not run.
-        if (out.clodStreaming && previous && !out.clodStreaming->SharesBuffersWith(*previous) && !build.Declares(br::render::kShadingEpoch)) {
+        if (clodStreaming && previous && !clodStreaming->SharesBuffersWith(*previous) && !build.Declares(br::render::kShadingEpoch)) {
             spdlog::warn("Renderer: a Visibility build replaced the CLod streaming buffers without a Shading graph in its set; Shading is "
                 "built again, and its streaming tail submits nothing until then");
             RequestGraphRebuild("CLod streaming buffers replaced by a Visibility build", br::render::HostEpochMaskOf({ br::render::kShadingEpoch }));
         }
         // The CLod variants of later epochs' builds write their feedback into it (BuildCLodStreamingBinding).
-        if (m_frameInterface) m_frameInterface->clodStreaming = out.clodStreaming;
+        if (m_frameInterface) m_frameInterface->clodStreaming = clodStreaming;
         m_materialEvaluationInputs = out.materialEvaluationInputs;
         if (out.visibilityBuffer)
             m_pViewManager->AttachVisibilityBuffer(build.inputs.primaryViewID, out.visibilityBuffer, build.inputs.frameInterface.visibilityHeadPointers);
@@ -1941,8 +2005,8 @@ void Renderer::DeclareFramePasses(org::RenderGraph& graph) {
         materialEvaluationInputs.pipelines = &PSOManager::GetInstance();
         materialEvaluationInputs.commandSignatures = &CommandSignatureManager::GetInstance();
         materialEvaluationInputs.clodSlabResources = in.clodSlabs;
-        // The opaque CLod variant put its buffers in the build's Visibility outputs in its PrepareForBuild, which runs before this.
-        const auto& clodPrimary = frameBuild->Outputs(br::render::kVisibilityEpoch).clodPrimary;
+        // The opaque CLod variant put its buffers in the build's CLod context in its PrepareForBuild, which runs before this.
+        const br::render::CLodPrimaryBuffers clodPrimary = frameBuild->clod ? frameBuild->clod->primary : br::render::CLodPrimaryBuffers{};
         materialEvaluationInputs.visibleClusters = clodPrimary.visibleClusters;
         materialEvaluationInputs.visibleClusterCapacity = clodPrimary.visibleClusterCapacity;
         materialEvaluationInputs.visibleClusterCounter = clodPrimary.visibleClusterCounter;
@@ -2155,6 +2219,9 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
         persistent.clodStreaming->SetGeometryStorage(&m_pMeshManager->GetCLodGeometryStorage());
     }
     if (!persistent.virtualShadowInvalidations) persistent.virtualShadowInvalidations = std::make_shared<VirtualShadowInvalidationQueue>();
+    // The build's CLod context, which every CLod extension of the build gets (CLodExtensionOptions::buildContext).
+    build.clod = std::make_shared<clod::CLodBuildContext>();
+    const auto clodContext = build.clod;
     // This build's casters, over the persistent queue: a caster extension joins it when it is made.
     auto& visibilityOutputs = build.Outputs(br::render::kVisibilityEpoch);
     visibilityOutputs.virtualShadowCasters = std::make_shared<VirtualShadowCasterRegistry>(persistent.virtualShadowInvalidations);
@@ -2285,7 +2352,8 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 .rayTracingSystem = id == br::pipeline::TechniqueId::ClusterLod ? rayTracingSystem : nullptr,
                 .rayTracedPrimaryVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode == 1u,
                 .pathTraced = pathTraced,
-                .unifiedRayTracingCulling = unifiedCulling };
+                .unifiedRayTracingCulling = unifiedCulling,
+                .buildContext = clodContext };
             // Each CLod variant is its own extension over the shared CLod pipeline: the core (CLodOpaque), clod-transparency
             // (CLodAlpha) and clod-vsm (CLodShadow).
             makers[extensionId] = [extensionType, maxClusters, variantOptions]() -> ExtensionPtr {
@@ -2313,7 +2381,8 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .rayTracedPrimaryVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode == 1u,
                     .pathTraced = pathTraced,
                     .scheduleRayTracedVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode != 0u,
-                    .rayTracedVisibilityMode = m_rayTracedPrimaryVisibilityMode == 2u ? 1u : 0u };
+                    .rayTracedVisibilityMode = m_rayTracedPrimaryVisibilityMode == 2u ? 1u : 0u,
+                    .buildContext = clodContext };
                 makers["CLodRayTracing"] = [rayTracingClusters, rayTracingOptions]() -> ExtensionPtr {
                     return std::make_unique<CLodRayTracingVariant>(rayTracingClusters, rayTracingOptions);
                 };
@@ -2324,7 +2393,8 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 const CLodExtensionOptions rayTracingOptions{
                     .slabResourceGroup = slabs,
                     .rayTracingSystem = rayTracingSystem,
-                    .pathTraced = pathTraced };
+                    .pathTraced = pathTraced,
+                    .buildContext = clodContext };
                 makers["CLodRayTracing"] = [rayTracingOptions]() -> ExtensionPtr {
                     return CLodRayTracingVariant::OverCoreCulling(rayTracingOptions);
                 };
@@ -2338,7 +2408,9 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     ids.push_back("CLodStreamingTail");
     epochs["CLodStreamingTail"] = br::render::kShadingEpoch;
     if (makers.contains("CLodOpaque")) {
-        makers["CLodStreamingTail"] = [streaming]() -> ExtensionPtr { return std::make_unique<CLodStreamingTailExtension>(streaming); };
+        makers["CLodStreamingTail"] = [streaming, clodContext]() -> ExtensionPtr {
+            return std::make_unique<CLodStreamingTailExtension>(streaming, clodContext);
+        };
     }
     // Readback captures after a named pass are copy passes this extension places after their anchors. The capture sites
     // persist in m_readbackCaptures; each graph gets its own extension over them, and keeps the captures whose anchor is one of

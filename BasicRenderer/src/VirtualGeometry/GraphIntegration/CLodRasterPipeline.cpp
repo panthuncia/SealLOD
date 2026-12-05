@@ -152,13 +152,14 @@ StructuralSchedulingPolicy BuildStructuralSchedulingPolicy(
 }
 
 template<typename... Tags>
-void SyncTaggedBufferEntity(const CLodVariantTraits& traits, const std::shared_ptr<org::Buffer>& buffer, bool enabled)
+void SyncTaggedBufferEntity(
+    clod::CLodBuildContext* context, const CLodVariantTraits& traits, const std::shared_ptr<org::Buffer>& buffer, bool enabled)
 {
     if (enabled) {
-        PublishCLodResource<Tags...>(traits, buffer);
+        PublishCLodResource<Tags...>(context, traits, buffer);
     }
     else {
-        UnpublishCLodResource(buffer);
+        UnpublishCLodResource(context, buffer);
     }
 }
 
@@ -651,7 +652,7 @@ void CLodRasterPipeline::InitializeCoreResources()
     m_rasterBucketsHistogramBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, false);
     m_rasterBucketsHistogramBuffer->SetName(MakeVariantResourceName(traits, "Raster bucket histogram"));
     if (traits.rasterOutputKind == CLodRasterOutputKind::VisibilityBuffer) {
-        PublishCLodResource<CLodPrimaryPhase1RasterHistogramTag>(traits, m_rasterBucketsHistogramBuffer);
+        PublishCLodResource<CLodPrimaryPhase1RasterHistogramTag>(m_options.buildContext.get(), traits, m_rasterBucketsHistogramBuffer);
     }
 
     m_visibleClustersCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(unsigned int), true, false, false, false);
@@ -665,11 +666,11 @@ void CLodRasterPipeline::InitializeCoreResources()
         m_rtVisibleClustersCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(unsigned int), true, false, false, false);
         m_rtVisibleClustersCounterBuffer->SetName(MakeVariantResourceName(traits, "Ray Tracing Visible Clusters Counter Buffer"));
     }
-    PublishCLodResource<VisibleClustersCounterTag>(traits, m_visibleClustersCounterBuffer);
+    PublishCLodResource<VisibleClustersCounterTag>(m_options.buildContext.get(), traits, m_visibleClustersCounterBuffer);
 
     m_workGraphTelemetryBuffer = CreateAliasedUnmaterializedStructuredBuffer(CLodWorkGraphTelemetryBufferCount, sizeof(uint32_t), true, false, false, false);
     m_workGraphTelemetryBuffer->SetName(MakeVariantResourceName(traits, "Work Graph Telemetry Buffer"));
-    PublishCLodResource<CLodWorkGraphTelemetryBufferTag>(traits, m_workGraphTelemetryBuffer);
+    PublishCLodResource<CLodWorkGraphTelemetryBufferTag>(m_options.buildContext.get(), traits, m_workGraphTelemetryBuffer);
 
     // HLSL binds this as RWByteAddressBuffer; publish a raw UAV so Store/Load offsets are byte offsets.
     m_occlusionReplayBuffer = CreateAliasedUnmaterializedRawBuffer(
@@ -681,7 +682,7 @@ void CLodRasterPipeline::InitializeCoreResources()
 
     m_occlusionReplayStateBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReplayBufferState), true, false, false, false);
     m_occlusionReplayStateBuffer->SetName(MakeVariantResourceName(traits, "Occlusion Replay State Buffer"));
-    PublishCLodResource<CLodOcclusionReplayStateBufferTag>(traits, m_occlusionReplayStateBuffer);
+    PublishCLodResource<CLodOcclusionReplayStateBufferTag>(m_options.buildContext.get(), traits, m_occlusionReplayStateBuffer);
 
     m_occlusionNodeGpuInputsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         5,
@@ -732,9 +733,9 @@ void CLodRasterPipeline::InitializeCoreResources()
         m_compactedVisibleClusterTransformIndicesBufferPhase2Sw->SetName(MakeVariantResourceName(traits, "Compacted Visible Cluster Transform Indices Buffer Phase2 SW"));
     }
 
-    PublishCLodResource<VisibleClustersBufferTag>(traits, m_visibleClustersBuffer, [capacity = m_visibleClusterCapacity](flecs::entity entity) { entity.set<CLodVisibleClusterCapacity>({ capacity }); });
+    PublishCLodResource<VisibleClustersBufferTag>(m_options.buildContext.get(), traits, m_visibleClustersBuffer, m_visibleClusterCapacity);
 
-    PublishCLodResource<VisibleClusterTransformIndicesBufferTag>(traits, m_visibleClusterTransformIndicesBuffer, [capacity = m_visibleClusterCapacity](flecs::entity entity) { entity.set<CLodVisibleClusterCapacity>({ capacity }); });
+    PublishCLodResource<VisibleClusterTransformIndicesBufferTag>(m_options.buildContext.get(), traits, m_visibleClusterTransformIndicesBuffer, m_visibleClusterCapacity);
 
     m_rasterBucketsWriteCursorBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, false);
     m_rasterBucketsWriteCursorBuffer->SetName(MakeVariantResourceName(traits, "Raster bucket write cursor"));
@@ -742,7 +743,7 @@ void CLodRasterPipeline::InitializeCoreResources()
     m_rasterBucketsIndirectArgsBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(RasterizeClustersCommand), true, false, false, true);
     m_rasterBucketsIndirectArgsBuffer->SetName(MakeVariantResourceName(traits, "Raster bucket indirect args HW phase1"));
     if (traits.rasterOutputKind == CLodRasterOutputKind::VisibilityBuffer) {
-        PublishCLodResource<CLodPrimaryPhase1RasterIndirectArgsTag>(traits, m_rasterBucketsIndirectArgsBuffer);
+        PublishCLodResource<CLodPrimaryPhase1RasterIndirectArgsTag>(m_options.buildContext.get(), traits, m_rasterBucketsIndirectArgsBuffer);
     }
 
     m_rasterBucketsIndirectArgsBufferPhase2 = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(RasterizeClustersCommand), true, false, false, true);
@@ -751,7 +752,7 @@ void CLodRasterPipeline::InitializeCoreResources()
     m_rasterBucketsIndirectArgsBufferSw = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(RasterizeClustersCommand), true, false, false, true);
     m_rasterBucketsIndirectArgsBufferSw->SetName(MakeVariantResourceName(traits, "Raster bucket indirect args SW phase1"));
     if (traits.rasterOutputKind == CLodRasterOutputKind::VisibilityBuffer) {
-        PublishCLodResource<CLodPrimaryPhase1SwRasterIndirectArgsTag>(traits, m_rasterBucketsIndirectArgsBufferSw);
+        PublishCLodResource<CLodPrimaryPhase1SwRasterIndirectArgsTag>(m_options.buildContext.get(), traits, m_rasterBucketsIndirectArgsBufferSw);
     }
 
     m_rasterBucketsIndirectArgsBufferPhase2Sw = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(RasterizeClustersCommand), true, false, false, true);
@@ -768,7 +769,7 @@ void CLodRasterPipeline::InitializeCoreResources()
     m_rasterBucketsHistogramBufferSw = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, true, false);
     m_rasterBucketsHistogramBufferSw->SetName(MakeVariantResourceName(traits, "Raster bucket histogram SW phase1"));
     if (traits.rasterOutputKind == CLodRasterOutputKind::VisibilityBuffer) {
-        PublishCLodResource<CLodPrimaryPhase1SwRasterHistogramTag>(traits, m_rasterBucketsHistogramBufferSw);
+        PublishCLodResource<CLodPrimaryPhase1SwRasterHistogramTag>(m_options.buildContext.get(), traits, m_rasterBucketsHistogramBufferSw);
     }
 
     m_rasterBucketsHistogramBufferPhase2Sw = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, true, false);
@@ -786,7 +787,7 @@ void CLodRasterPipeline::InitializeCoreResources()
     m_swVisibleClustersCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(unsigned int), true, false, false, false);
     m_swVisibleClustersCounterBuffer->SetName(MakeVariantResourceName(traits, "SW Visible Clusters Counter Buffer Phase1"));
     if (traits.rasterOutputKind == CLodRasterOutputKind::VisibilityBuffer) {
-        PublishCLodResource<CLodPrimaryPhase1SwVisibleClustersCounterTag>(traits, m_swVisibleClustersCounterBuffer);
+        PublishCLodResource<CLodPrimaryPhase1SwVisibleClustersCounterTag>(m_options.buildContext.get(), traits, m_swVisibleClustersCounterBuffer);
     }
 
     m_swVisibleClustersCounterBufferPhase2 = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(unsigned int), true, false, false, false);
@@ -914,19 +915,19 @@ void CLodRasterPipeline::SyncReyesResourceEntities(bool enabled)
 
     const auto& traits = GetVariantTraits(m_type);
 
-    SyncTaggedBufferEntity<CLodReyesFullClustersCounterTag>(traits, m_reyesFullClusterOutputsCounterBuffer, enabled);
-    SyncTaggedBufferEntity<CLodReyesSplitQueueCounterATag>(traits, m_reyesSplitQueueCounterBufferA, enabled);
-    SyncTaggedBufferEntity<CLodReyesSplitQueueOverflowATag>(traits, m_reyesSplitQueueOverflowBufferA, enabled);
-    SyncTaggedBufferEntity<CLodReyesSplitQueueCounterBTag>(traits, m_reyesSplitQueueCounterBufferB, enabled);
-    SyncTaggedBufferEntity<CLodReyesSplitQueueOverflowBTag>(traits, m_reyesSplitQueueOverflowBufferB, enabled);
-    SyncTaggedBufferEntity<CLodReyesDiceQueueTag>(traits, m_reyesDiceQueueBuffer, enabled);
-    SyncTaggedBufferEntity<CLodReyesTessTableConfigsTag>(traits, m_reyesTessTableConfigsBuffer, enabled);
-    SyncTaggedBufferEntity<CLodReyesTessTableVerticesTag>(traits, m_reyesTessTableVerticesBuffer, enabled);
-    SyncTaggedBufferEntity<CLodReyesTessTableTrianglesTag>(traits, m_reyesTessTableTrianglesBuffer, enabled);
-    SyncTaggedBufferEntity<CLodReyesDiceQueueCounterTag>(traits, m_reyesDiceQueueCounterBuffer, enabled);
-    SyncTaggedBufferEntity<CLodReyesDiceQueueOverflowTag>(traits, m_reyesDiceQueueOverflowBuffer, enabled);
-    SyncTaggedBufferEntity<CLodReyesTelemetryBufferPhase1Tag>(traits, m_reyesTelemetryBufferPhase1, enabled);
-    SyncTaggedBufferEntity<CLodReyesTelemetryBufferPhase2Tag>(traits, m_reyesTelemetryBufferPhase2, enabled);
+    SyncTaggedBufferEntity<CLodReyesFullClustersCounterTag>(m_options.buildContext.get(), traits, m_reyesFullClusterOutputsCounterBuffer, enabled);
+    SyncTaggedBufferEntity<CLodReyesSplitQueueCounterATag>(m_options.buildContext.get(), traits, m_reyesSplitQueueCounterBufferA, enabled);
+    SyncTaggedBufferEntity<CLodReyesSplitQueueOverflowATag>(m_options.buildContext.get(), traits, m_reyesSplitQueueOverflowBufferA, enabled);
+    SyncTaggedBufferEntity<CLodReyesSplitQueueCounterBTag>(m_options.buildContext.get(), traits, m_reyesSplitQueueCounterBufferB, enabled);
+    SyncTaggedBufferEntity<CLodReyesSplitQueueOverflowBTag>(m_options.buildContext.get(), traits, m_reyesSplitQueueOverflowBufferB, enabled);
+    SyncTaggedBufferEntity<CLodReyesDiceQueueTag>(m_options.buildContext.get(), traits, m_reyesDiceQueueBuffer, enabled);
+    SyncTaggedBufferEntity<CLodReyesTessTableConfigsTag>(m_options.buildContext.get(), traits, m_reyesTessTableConfigsBuffer, enabled);
+    SyncTaggedBufferEntity<CLodReyesTessTableVerticesTag>(m_options.buildContext.get(), traits, m_reyesTessTableVerticesBuffer, enabled);
+    SyncTaggedBufferEntity<CLodReyesTessTableTrianglesTag>(m_options.buildContext.get(), traits, m_reyesTessTableTrianglesBuffer, enabled);
+    SyncTaggedBufferEntity<CLodReyesDiceQueueCounterTag>(m_options.buildContext.get(), traits, m_reyesDiceQueueCounterBuffer, enabled);
+    SyncTaggedBufferEntity<CLodReyesDiceQueueOverflowTag>(m_options.buildContext.get(), traits, m_reyesDiceQueueOverflowBuffer, enabled);
+    SyncTaggedBufferEntity<CLodReyesTelemetryBufferPhase1Tag>(m_options.buildContext.get(), traits, m_reyesTelemetryBufferPhase1, enabled);
+    SyncTaggedBufferEntity<CLodReyesTelemetryBufferPhase2Tag>(m_options.buildContext.get(), traits, m_reyesTelemetryBufferPhase2, enabled);
     m_reyesResourcesPublished = enabled;
 }
 
@@ -979,7 +980,7 @@ void CLodRasterPipeline::InitializeReyesResources()
 
     m_reyesFullClusterOutputsCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_reyesFullClusterOutputsCounterBuffer->SetName(MakeVariantResourceName(traits, "Reyes Full Cluster Outputs Counter Buffer"));
-    PublishCLodResource<CLodReyesFullClustersCounterTag>(traits, m_reyesFullClusterOutputsCounterBuffer);
+    PublishCLodResource<CLodReyesFullClustersCounterTag>(m_options.buildContext.get(), traits, m_reyesFullClusterOutputsCounterBuffer);
 
     m_reyesOwnedClustersBuffer = CreateAliasedUnmaterializedStructuredBuffer(m_reyesOwnedClusterCapacity, sizeof(CLodReyesOwnedClusterEntry), true, false, false, true);
     m_reyesOwnedClustersBuffer->SetName(MakeVariantResourceName(traits, "Reyes Owned Clusters Buffer"));
@@ -1016,11 +1017,11 @@ void CLodRasterPipeline::InitializeReyesResources()
 
     m_reyesSplitQueueCounterBufferA = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_reyesSplitQueueCounterBufferA->SetName(MakeVariantResourceName(traits, "Reyes Split Queue Counter Buffer A"));
-    PublishCLodResource<CLodReyesSplitQueueCounterATag>(traits, m_reyesSplitQueueCounterBufferA);
+    PublishCLodResource<CLodReyesSplitQueueCounterATag>(m_options.buildContext.get(), traits, m_reyesSplitQueueCounterBufferA);
 
     m_reyesSplitQueueOverflowBufferA = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_reyesSplitQueueOverflowBufferA->SetName(MakeVariantResourceName(traits, "Reyes Split Queue Overflow Buffer A"));
-    PublishCLodResource<CLodReyesSplitQueueOverflowATag>(traits, m_reyesSplitQueueOverflowBufferA);
+    PublishCLodResource<CLodReyesSplitQueueOverflowATag>(m_options.buildContext.get(), traits, m_reyesSplitQueueOverflowBufferA);
 
     m_reyesSplitQueueBufferB = CreateAliasedUnmaterializedStructuredBuffer(m_reyesSplitQueueCapacity, sizeof(CLodReyesSplitQueueEntry), true, false, true);
     m_reyesSplitQueueBufferB->SetName(MakeVariantResourceName(traits, "Reyes Split Queue Buffer B"));
@@ -1033,11 +1034,11 @@ void CLodRasterPipeline::InitializeReyesResources()
 
     m_reyesSplitQueueCounterBufferB = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_reyesSplitQueueCounterBufferB->SetName(MakeVariantResourceName(traits, "Reyes Split Queue Counter Buffer B"));
-    PublishCLodResource<CLodReyesSplitQueueCounterBTag>(traits, m_reyesSplitQueueCounterBufferB);
+    PublishCLodResource<CLodReyesSplitQueueCounterBTag>(m_options.buildContext.get(), traits, m_reyesSplitQueueCounterBufferB);
 
     m_reyesSplitQueueOverflowBufferB = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_reyesSplitQueueOverflowBufferB->SetName(MakeVariantResourceName(traits, "Reyes Split Queue Overflow Buffer B"));
-    PublishCLodResource<CLodReyesSplitQueueOverflowBTag>(traits, m_reyesSplitQueueOverflowBufferB);
+    PublishCLodResource<CLodReyesSplitQueueOverflowBTag>(m_options.buildContext.get(), traits, m_reyesSplitQueueOverflowBufferB);
 
     m_reyesReplaySplitQueueBuffer = CreateAliasedUnmaterializedStructuredBuffer(m_reyesSplitQueueCapacity, sizeof(CLodReyesSplitQueueEntry), true, false, true);
     m_reyesReplaySplitQueueBuffer->SetName(MakeVariantResourceName(traits, "Reyes Replay Split Queue Buffer"));
@@ -1050,7 +1051,7 @@ void CLodRasterPipeline::InitializeReyesResources()
 
     m_reyesDiceQueueBuffer = CreateAliasedUnmaterializedStructuredBuffer(m_reyesDiceQueuePhysicalCapacity, sizeof(CLodReyesDiceQueueEntry), true, false, true);
     m_reyesDiceQueueBuffer->SetName(MakeVariantResourceName(traits, "Reyes Dice Queue Buffer"));
-    PublishCLodResource<CLodReyesDiceQueueTag>(traits, m_reyesDiceQueueBuffer);
+    PublishCLodResource<CLodReyesDiceQueueTag>(m_options.buildContext.get(), traits, m_reyesDiceQueueBuffer);
 
     const ReyesTessellationTableData& reyesTessellationTableData = GetReyesTessellationTableData();
     m_reyesTessTableConfigsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
@@ -1061,7 +1062,7 @@ void CLodRasterPipeline::InitializeReyesResources()
         false,
         false);
     m_reyesTessTableConfigsBuffer->SetName(MakeVariantResourceName(traits, "Reyes Tess Table Configs Buffer"));
-    PublishCLodResource<CLodReyesTessTableConfigsTag>(traits, m_reyesTessTableConfigsBuffer);
+    PublishCLodResource<CLodReyesTessTableConfigsTag>(m_options.buildContext.get(), traits, m_reyesTessTableConfigsBuffer);
 
     m_reyesTessTableVerticesBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         static_cast<uint32_t>(reyesTessellationTableData.vertices.size()),
@@ -1071,7 +1072,7 @@ void CLodRasterPipeline::InitializeReyesResources()
         false,
         false);
     m_reyesTessTableVerticesBuffer->SetName(MakeVariantResourceName(traits, "Reyes Tess Table Vertices Buffer"));
-    PublishCLodResource<CLodReyesTessTableVerticesTag>(traits, m_reyesTessTableVerticesBuffer);
+    PublishCLodResource<CLodReyesTessTableVerticesTag>(m_options.buildContext.get(), traits, m_reyesTessTableVerticesBuffer);
 
     m_reyesTessTableTrianglesBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         static_cast<uint32_t>(reyesTessellationTableData.triangles.size()),
@@ -1081,11 +1082,11 @@ void CLodRasterPipeline::InitializeReyesResources()
         false,
         false);
     m_reyesTessTableTrianglesBuffer->SetName(MakeVariantResourceName(traits, "Reyes Tess Table Triangles Buffer"));
-    PublishCLodResource<CLodReyesTessTableTrianglesTag>(traits, m_reyesTessTableTrianglesBuffer);
+    PublishCLodResource<CLodReyesTessTableTrianglesTag>(m_options.buildContext.get(), traits, m_reyesTessTableTrianglesBuffer);
 
     m_reyesDiceQueueCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_reyesDiceQueueCounterBuffer->SetName(MakeVariantResourceName(traits, "Reyes Dice Queue Counter Buffer"));
-    PublishCLodResource<CLodReyesDiceQueueCounterTag>(traits, m_reyesDiceQueueCounterBuffer);
+    PublishCLodResource<CLodReyesDiceQueueCounterTag>(m_options.buildContext.get(), traits, m_reyesDiceQueueCounterBuffer);
 
     if (usesPhase2ReyesResources) {
         m_reyesDiceQueuePhase1CountBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), false, false, false);
@@ -1094,7 +1095,7 @@ void CLodRasterPipeline::InitializeReyesResources()
 
     m_reyesDiceQueueOverflowBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     m_reyesDiceQueueOverflowBuffer->SetName(MakeVariantResourceName(traits, "Reyes Dice Queue Overflow Buffer"));
-    PublishCLodResource<CLodReyesDiceQueueOverflowTag>(traits, m_reyesDiceQueueOverflowBuffer);
+    PublishCLodResource<CLodReyesDiceQueueOverflowTag>(m_options.buildContext.get(), traits, m_reyesDiceQueueOverflowBuffer);
 
     m_reyesReplayDiceQueueBuffer = CreateAliasedUnmaterializedStructuredBuffer(m_reyesDiceQueueCapacity, sizeof(CLodReyesDiceQueueEntry), true, false, true);
     m_reyesReplayDiceQueueBuffer->SetName(MakeVariantResourceName(traits, "Reyes Replay Dice Queue Buffer"));
@@ -1139,12 +1140,12 @@ void CLodRasterPipeline::InitializeReyesResources()
 
     m_reyesTelemetryBufferPhase1 = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReyesTelemetry), true, false, false, false);
     m_reyesTelemetryBufferPhase1->SetName(MakeVariantResourceName(traits, "Reyes Telemetry Buffer Phase1"));
-    PublishCLodResource<CLodReyesTelemetryBufferPhase1Tag>(traits, m_reyesTelemetryBufferPhase1);
+    PublishCLodResource<CLodReyesTelemetryBufferPhase1Tag>(m_options.buildContext.get(), traits, m_reyesTelemetryBufferPhase1);
 
     if (usesPhase2ReyesResources) {
         m_reyesTelemetryBufferPhase2 = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReyesTelemetry), true, false, false, false);
         m_reyesTelemetryBufferPhase2->SetName(MakeVariantResourceName(traits, "Reyes Telemetry Buffer Phase2"));
-        PublishCLodResource<CLodReyesTelemetryBufferPhase2Tag>(traits, m_reyesTelemetryBufferPhase2);
+        PublishCLodResource<CLodReyesTelemetryBufferPhase2Tag>(m_options.buildContext.get(), traits, m_reyesTelemetryBufferPhase2);
     }
     m_reyesResourcesPublished = true;
 
@@ -1211,42 +1212,22 @@ CLodRasterPipeline::CLodRasterPipeline(
     // The owning extension makes its own resources next, then tags the pipeline's (TagResourceUsages) and its own.
 }
 
-CLodStreamingGraphBinding* BuildCLodStreamingBinding()
+CLodStreamingGraphBinding* BuildCLodStreamingBinding(clod::CLodBuildContext* context)
 {
-    // Graphs are built only inside a frame build (Renderer::RunFrameBuild); without one there is no binding.
-    auto* build = br::render::CurrentFrameBuild();
-    if (!build) {
-        return nullptr;
-    }
-    // The binding is Visibility's: the opaque variant owns streaming. A variant of another epoch (alpha, in Shading) writes its
-    // feedback into the same objects: this build's when it declares Visibility, else the attached graph's (FrameInterface).
-    if (!build->Declares(br::render::kVisibilityEpoch)) {
-        return build->inputs.frameInterface.clodStreaming.get();
-    }
-    auto& binding = build->Outputs(br::render::kVisibilityEpoch).clodStreaming;
-    if (!binding) {
-        // The attached binding's buffers again, so Shading's graph (the alpha variant, the streaming tail) keeps working with
-        // a Visibility rebuild's. Not with the shadow variant: its lists are per build, and the tail's readback copies them, so
-        // new buffers then, and the renderer rebuilds Shading with them (PublishFrameBuild).
-        const auto& previous = build->inputs.frameInterface.clodStreaming;
-        const bool shadow = build->inputs.extensionMakers.contains("CLodShadow");
-        binding = previous && !shadow && !previous->HasVirtualShadowResources()
-            ? CLodStreamingGraphBinding::CreateSharing(*previous)
-            : CLodStreamingGraphBinding::Create();
-    }
-    return binding.get();
+    // Graphs are built only inside a build (the context's); without one there is no binding.
+    return context ? context->StreamingBinding() : nullptr;
 }
 
 void CLodRasterPipeline::GatherStructuralPasses(org::RenderGraph& rg, ICLodPipelineVariant& variant, std::vector<org::ExternalPassDesc>& outPasses)
 {
     const auto& traits = GetVariantTraits(m_type);
     CLodStreamingGraphBinding* streamingBinding =
-        traits.ownsStreaming && m_streamingSystem ? BuildCLodStreamingBinding() : nullptr;
+        traits.ownsStreaming && m_streamingSystem ? BuildCLodStreamingBinding(m_options.buildContext.get()) : nullptr;
     if (streamingBinding) {
         m_streamingSystem->GatherStructuralPasses(rg, *streamingBinding, outPasses);
     }
     // Every variant's raster passes report source group mismatches into the build's streaming binding.
-    CLodStreamingGraphBinding* mismatchBinding = m_streamingSystem ? BuildCLodStreamingBinding() : nullptr;
+    CLodStreamingGraphBinding* mismatchBinding = m_streamingSystem ? BuildCLodStreamingBinding(m_options.buildContext.get()) : nullptr;
     const std::shared_ptr<org::Buffer> streamingMismatchCounter =
         mismatchBinding ? mismatchBinding->sourceGroupMismatchCounter : nullptr;
     const std::shared_ptr<org::Buffer> streamingMismatchDetails =

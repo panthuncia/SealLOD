@@ -14,7 +14,6 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
@@ -168,12 +167,12 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 {
     const bool disableVirtualShadowPageCaching =
         br::render::CLodTryGetBoolSetting(CLodDisableVirtualShadowPageCachingSettingName).value();
-    auto* updateContext = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
     const bool renderResolutionChanged =
-        updateContext != nullptr &&
+        frame != nullptr &&
         m_previousRenderResolutionValid &&
-        (m_previousRenderResolution.x != updateContext->renderResolution.x ||
-            m_previousRenderResolution.y != updateContext->renderResolution.y);
+        (m_previousRenderResolution.x != frame->scalars.renderSize.width ||
+            m_previousRenderResolution.y != frame->scalars.renderSize.height);
     if (renderResolutionChanged) {
         // Virtual shadow page marking samples the primary linear-depth texture
         // before the current frame repopulates it, so a resolution change needs
@@ -226,9 +225,9 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     DirectX::XMFLOAT3 currentDirectionalLightDirection{};
     bool currentDirectionalLightDirectionValid = false;
     uint32_t activeClipmapCount = 0u;
-    const CLodFrameViews views = updateContext ? CLodViews(*updateContext) : CLodFrameViews{};
+    const CLodFrameViews views = frame ? frame->views : CLodFrameViews{};
 
-    if (updateContext) {
+    if (frame) {
         for (const auto& view : views) {
             if (!view.IsPrimary()) continue;
             const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
@@ -250,20 +249,20 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
             break;
         }
 
-        const auto& publishedLights = updateContext->lightTables;
-        if (publishedLights && !publishedLights->directionalShadows.empty()) {
-            const auto& lightViewInfo = publishedLights->directionalShadows.front();
-            currentDirectionalLightDirection = lightViewInfo.direction;
+        const auto& publishedLights = frame->shadowLights;
+        if (publishedLights && !publishedLights->directional.empty()) {
+            const auto& lightViewInfo = publishedLights->directional.front();
+            currentDirectionalLightDirection = DirectX::XMFLOAT3(lightViewInfo.direction);
             currentDirectionalLightDirectionValid = true;
             const uint32_t clipmapCount = std::min<uint32_t>(
-                static_cast<uint32_t>(lightViewInfo.viewIDs.size()),
+                static_cast<uint32_t>(lightViewInfo.viewIds.size()),
                 CLodVirtualShadowMaxSupportedClipmapCount);
             activeClipmapCount = clipmapCount;
 			// DynamicWind's world-space effect cutoff is also the distance through
 			// which skinned VSM clipmaps are required. Keep the two workloads on one
 			// quality control instead of allowing shadow skinning beyond wind reach.
 			const float configuredSkinnedShadowRadius = (std::max)(0.0f,
-				updateContext->proceduralWind.outerRadius);
+				frame->deformationShadowRadius);
 			const float casterDynamicShadowRadius = m_virtualShadowCasters
 				? m_virtualShadowCasters->GetRequestedDynamicShadowRadius()
 				: 0.0f;
@@ -280,7 +279,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
 
             for (uint32_t clipmapIndex = 0; clipmapIndex < clipmapCount; ++clipmapIndex) {
                 const auto viewIt = std::ranges::find(views,
-                    lightViewInfo.viewIDs[clipmapIndex], &clod::CLodViewInput::id);
+                    lightViewInfo.viewIds[clipmapIndex], &clod::CLodViewInput::id);
                 if (viewIt == views.end()) {
                     continue;
                 }
@@ -434,8 +433,8 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     m_previousClipmapInfosValid = true;
     m_previousDirectionalLightDirection = currentDirectionalLightDirection;
     m_previousDirectionalLightDirectionValid = currentDirectionalLightDirectionValid;
-    if (updateContext) {
-        m_previousRenderResolution = updateContext->renderResolution;
+    if (frame) {
+        m_previousRenderResolution = DirectX::XMUINT2(frame->scalars.renderSize.width, frame->scalars.renderSize.height);
         m_previousRenderResolutionValid = true;
     }
 
@@ -456,18 +455,18 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
         static_cast<float>(br::render::CLodTryGetFloatSetting(CLodLocalVirtualShadowMovingLodBiasSettingName).value());
     const bool forceLocalInvalidation =
         br::render::CLodTryGetBoolSetting(CLodLocalVirtualShadowForceInvalidateSettingName).value();
-    const auto& publishedLocalLights = updateContext ? updateContext->lightTables : nullptr;
+    const auto& publishedLocalLights = frame ? frame->shadowLights : nullptr;
     if (publishedLocalLights) {
         // As for the sun's clips: skinned and wind-deformed casters render into a face's dynamic layer every frame only
         // where they animate, within the wind's reach of the camera. Elsewhere they are cached like rigid casters.
-        const float localSkinnedShadowRadius = (std::max)((std::max)(0.0f, updateContext->proceduralWind.outerRadius),
+        const float localSkinnedShadowRadius = (std::max)((std::max)(0.0f, frame->deformationShadowRadius),
             m_virtualShadowCasters ? m_virtualShadowCasters->GetRequestedDynamicShadowRadius() : 0.0f);
         const DirectX::XMVECTOR cameraPosition = DirectX::XMLoadFloat4(&compactMainCamera.positionWorldSpace);
-        for (const auto& local : publishedLocalLights->localShadows) {
-            for (size_t i = 0; i < local.viewIDs.size(); ++i) {
+        for (const auto& local : publishedLocalLights->local) {
+            for (size_t i = 0; i < local.viewIds.size(); ++i) {
                 const uint32_t face = local.firstFace + static_cast<uint32_t>(i);
                 if (face >= CLodVirtualShadowMaxLocalFaceCount) continue;
-                const auto viewIt = std::ranges::find(views, local.viewIDs[i], &clod::CLodViewInput::id);
+                const auto viewIt = std::ranges::find(views, local.viewIds[i], &clod::CLodViewInput::id);
                 if (viewIt == views.end()) continue;
                 const auto& view = *viewIt;
                 const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
@@ -508,7 +507,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                     info.flags = CLodVirtualShadowClipmapValidFlag | CLodVirtualShadowClipmapLocalFlag |
                         (dynamicSkinned ? CLodVirtualShadowClipmapDynamicSkinnedFlag : 0u) |
                         (changed ? CLodVirtualShadowClipmapInvalidateFlag : 0u) |
-                        (local.viewIDs.size() > 1u ? CLodVirtualShadowClipmapCubeFlag : 0u);
+                        (local.viewIds.size() > 1u ? CLodVirtualShadowClipmapCubeFlag : 0u);
                     // Receivers mark this face's pages, and the lookup picks its mip, with this bias.
                     info.directionalLodBias = localLodBias + (moving ? localMovingLodBias : 0.0f);
                     info.depthNear = viewCamera.zNear;

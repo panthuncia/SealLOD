@@ -10,8 +10,6 @@
 
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "Scene/Views/ViewManager.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Render/MemoryIntrospectionAPI.h"
@@ -217,8 +215,8 @@ ClusterSoftwareRasterizationPass::~ClusterSoftwareRasterizationPass() = default;
 
 ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::PassBuilder& declaration) {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext())
-        (void)m_viewRasterInfoTable.Update(CLodViews(*seed), seed->ViewCameraBufferSize(), m_outputKind);
+    if (const auto seed = br::render::ReadCLodBuildSeed())
+        (void)m_viewRasterInfoTable.Update(seed->views, seed->viewCameraBufferSize, m_outputKind);
     auto* builder = &declaration;
     builder->PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder->ShaderResource(
@@ -313,9 +311,9 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
 }
 
 void ClusterSoftwareRasterizationPass::Update(const org::UpdateExecutionContext& executionContext) {
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
-    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(CLodViews(context), context.ViewCameraBufferSize(), m_outputKind);
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    const auto& context = *frame;
+    m_declaredResourcesChanged = m_viewRasterInfoTable.Update(context.views, context.viewCameraBufferSize, m_outputKind);
     // The skin cache's generation for this run (it runs with virtual shadow output and buckets).
     if (m_taken.active && m_dynamicWindSkinCacheHashBuffer && m_outputKind == CLodRasterOutputKind::VirtualShadow
         && m_taken.bucketCount != 0u) {
@@ -342,7 +340,7 @@ void ClusterSoftwareRasterizationPass::TakeFrameValues(const org::UpdateExecutio
     if (m_outputKind == CLodRasterOutputKind::VisibilityBuffer &&
         br::render::CLodTryGetBoolSetting(CLodDisableNonVoxelVisibilitySettingName).value())
         return;
-    const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
+    const auto context = br::render::ReadCLodFrame(execution.hostData);
     if (!context) return;
     m_taken.active = true;
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
@@ -350,11 +348,11 @@ void ClusterSoftwareRasterizationPass::TakeFrameValues(const org::UpdateExecutio
         m_taken.pageTableResolution = config.pageTableResolution;
         m_taken.virtualResolution = config.virtualResolution;
     }
-    const auto numBuckets = context->preparedRasterBucketCount;
+    const auto numBuckets = context->rasterBucketCount;
     m_taken.bucketCount = numBuckets;
     // Validate the whole input before selecting any pipeline.
     constexpr uint64_t stride = sizeof(RasterizeClustersCommand);
-    if (numBuckets > context->preparedRasterBucketFlags.size())
+    if (numBuckets > context->rasterBucketFlags.size())
         throw std::out_of_range("Software raster bucket flags are incomplete");
     // The arguments buffer is sized by the compaction pass's Update, which in a run comes before this pass's values are taken.
     // A staged recording (RecordStagedCopy) takes the values without any Update, so there the new graph's buffer can still be
@@ -365,7 +363,7 @@ void ClusterSoftwareRasterizationPass::TakeFrameValues(const org::UpdateExecutio
     m_taken.steps.reserve(recordedBuckets);
     for (uint32_t bucket = 0; bucket < recordedBuckets; ++bucket) {
         const auto* pso = PSOManager::GetInstance().TryGetClusterLODSoftwareRasterPSO(
-            context->preparedRasterBucketFlags[bucket], m_outputKind);
+            context->rasterBucketFlags[bucket], m_outputKind);
         if (pso) m_taken.steps.push_back({*pso, uint64_t{bucket} * stride});
     }
 }

@@ -10,7 +10,6 @@
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
@@ -22,8 +21,8 @@ namespace {
 // The frame's raster bucket count; `enabled` is false without buckets or while the pass is gated off (software raster in
 // compute only).
 uint32_t TakeRasterBucketCount(const org::UpdateExecutionContext& execution, bool computeSoftwareRasterOnly, bool& enabled) {
-    const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
-    const uint32_t numBuckets = context ? context->preparedRasterBucketCount : 0u;
+    const auto context = br::render::ReadCLodFrame(execution.hostData);
+    const uint32_t numBuckets = context ? context->rasterBucketCount : 0u;
     enabled = numBuckets != 0u && (!computeSoftwareRasterOnly || CLodSoftwareRasterUsesCompute(
         br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value()));
     return numBuckets;
@@ -77,12 +76,12 @@ RasterBucketCompactAndArgsPass::RasterBucketCompactAndArgsPass(
 }
 
 RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::PassBuilder& builder) {
-    // Sized for the build's bucket count (br::render::BuildUpdateContext) as the first Update would size them: the graph then
+    // Sized for the build's bucket count (br::render::ReadCLodBuildSeed) as the first Update would size them: the graph then
     // places them at that size, so a recording of the new graph made ahead (staged, M6 step 9) still binds them at its first
     // run.
-    if (const auto* seed = br::render::BuildUpdateContext(); seed && (!m_runWhenComputeSWRasterEnabledOnly ||
+    if (const auto seed = br::render::ReadCLodBuildSeed(); seed && (!m_runWhenComputeSWRasterEnabledOnly ||
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
-        SizeBuffers(seed->preparedRasterBucketCount);
+        SizeBuffers(seed->rasterBucketCount);
     RasterBucketCompactAndArgsBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "CLod_RasterBucketsClearUintPSO")),
@@ -228,9 +227,9 @@ void RasterBucketCompactAndArgsPass::Update(const org::UpdateExecutionContext& e
         return;
     }
 
-    auto* updateContext = executionContext.hostData->Get<UpdateContext>();
-    auto& context = *updateContext;
-    const uint32_t nextBucketCount = context.preparedRasterBucketCount;
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    const auto& context = *frame;
+    const uint32_t nextBucketCount = context.rasterBucketCount;
     m_numBuckets = nextBucketCount;
 
     SizeBuffers(m_numBuckets);

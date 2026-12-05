@@ -4,7 +4,9 @@
 #include <string_view>
 #include <unordered_set>
 
-#include "Runtime/Settings/SettingsManager.h"
+#include <DirectXMath.h>
+
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitPass.h"
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitUpdatePass.h"
@@ -42,18 +44,12 @@ constexpr std::string_view kTransparentTransmittanceIntegratePassName = "Transpa
 constexpr std::string_view kTransparentVBOITShadePassName = "TransparentVBOITShadePass";
 constexpr std::string_view kTransparentVBOITResolvePassName = "TransparentVBOITResolvePass";
 
-// The render size the graph is built for. CLod variants are made and gathered inside a frame build, whose input holds the size
-// its settings snapshot also holds as renderResolution (the renderer overrides the snapshot's copy with it), so this is the value
-// the setting read returned. Outside a build, or before the build set its size, the setting as before.
+// The render size the graph is built for: the host's (CLodFrameSource().BuildRenderSize; BasicRenderer's is the frame build's
+// size, which its settings snapshot also holds as renderResolution, or the setting outside a build).
 DirectX::XMUINT2 BuildRenderResolution()
 {
-    if (const auto* build = br::render::CurrentFrameBuild()) {
-        const auto& resolution = build->inputs.renderResolution;
-        if (resolution.x != 0u || resolution.y != 0u) {
-            return resolution;
-        }
-    }
-    return SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+    const auto size = br::render::CLodFrameSource().BuildRenderSize();
+    return { size.width, size.height };
 }
 
 DirectX::XMUINT2 GetAVBOITLowResolution(const DirectX::XMUINT2& renderResolution)
@@ -245,11 +241,11 @@ void CLodAlphaVariant::InitializeDeepVisibilityResources()
 
     m_deepVisibilityCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, true);
     m_deepVisibilityCounterBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Counter Buffer"));
-    PublishCLodResource<CLodDeepVisibilityCounterTag>(traits, m_deepVisibilityCounterBuffer);
+    PublishCLodResource<CLodDeepVisibilityCounterTag>(m_pipeline.Options().buildContext.get(), traits, m_deepVisibilityCounterBuffer);
 
     m_deepVisibilityOverflowCounterBuffer = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, true);
     m_deepVisibilityOverflowCounterBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Overflow Counter Buffer"));
-    PublishCLodResource<CLodDeepVisibilityOverflowCounterTag>(traits, m_deepVisibilityOverflowCounterBuffer);
+    PublishCLodResource<CLodDeepVisibilityOverflowCounterTag>(m_pipeline.Options().buildContext.get(), traits, m_deepVisibilityOverflowCounterBuffer);
 
     m_deepVisibilityStatsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
@@ -259,7 +255,7 @@ void CLodAlphaVariant::InitializeDeepVisibilityResources()
         true,
         true);
     m_deepVisibilityStatsBuffer->SetName(MakeVariantResourceName(traits, "Deep Visibility Stats Buffer"));
-    PublishCLodResource<CLodDeepVisibilityStatsTag>(traits, m_deepVisibilityStatsBuffer);
+    PublishCLodResource<CLodDeepVisibilityStatsTag>(m_pipeline.Options().buildContext.get(), traits, m_deepVisibilityStatsBuffer);
 }
 
 void CLodAlphaVariant::InitializeAVBOITResources()
@@ -278,7 +274,7 @@ void CLodAlphaVariant::InitializeAVBOITResources()
         false,
         false);
     m_AVBOITConfigBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Config Buffer"));
-    PublishCLodResource(traits, m_AVBOITConfigBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITConfigBuffer);
 
     m_AVBOITOccupancyHistogramBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodAVBOITDefaultVirtualSliceCount,
@@ -288,7 +284,7 @@ void CLodAlphaVariant::InitializeAVBOITResources()
         false,
         false);
     m_AVBOITOccupancyHistogramBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy Histogram"));
-    PublishCLodResource(traits, m_AVBOITOccupancyHistogramBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITOccupancyHistogramBuffer);
 
     m_AVBOITDepthWarpLUTBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         CLodAVBOITDepthWarpLUTResolution,
@@ -298,7 +294,7 @@ void CLodAlphaVariant::InitializeAVBOITResources()
         false,
         false);
     m_AVBOITDepthWarpLUTBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Depth Warp LUT"));
-    PublishCLodResource(traits, m_AVBOITDepthWarpLUTBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITDepthWarpLUTBuffer);
 
     m_AVBOITFitStateBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
@@ -308,7 +304,7 @@ void CLodAlphaVariant::InitializeAVBOITResources()
         false,
         false);
     m_AVBOITFitStateBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Adaptive Fit State"));
-    PublishCLodResource(traits, m_AVBOITFitStateBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITFitStateBuffer);
 
     m_AVBOITEarlyDepthTileCommandsBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
@@ -318,7 +314,7 @@ void CLodAlphaVariant::InitializeAVBOITResources()
         false,
         true);
     m_AVBOITEarlyDepthTileCommandsBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth Tile Commands"));
-    PublishCLodResource(traits, m_AVBOITEarlyDepthTileCommandsBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITEarlyDepthTileCommandsBuffer);
 
     m_AVBOITEarlyDepthTileCountBuffer = CreateAliasedUnmaterializedStructuredBuffer(
         1,
@@ -328,51 +324,51 @@ void CLodAlphaVariant::InitializeAVBOITResources()
         false,
         true);
     m_AVBOITEarlyDepthTileCountBuffer->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth Tile Count"));
-    PublishCLodResource(traits, m_AVBOITEarlyDepthTileCountBuffer);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITEarlyDepthTileCountBuffer);
 
     m_AVBOITOccupancyTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancyDescription());
     m_AVBOITOccupancyTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy"));
-    PublishCLodResource(traits, m_AVBOITOccupancyTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITOccupancyTexture);
 
     m_AVBOITCoverageTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancyDescription());
     m_AVBOITCoverageTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Coverage"));
-    PublishCLodResource(traits, m_AVBOITCoverageTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITCoverageTexture);
 
     m_AVBOITOccupancySliceMaskTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITOccupancySliceMaskDescription());
     m_AVBOITOccupancySliceMaskTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Occupancy Slice Mask"));
-    PublishCLodResource(traits, m_AVBOITOccupancySliceMaskTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITOccupancySliceMaskTexture);
 
     m_AVBOITExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITExtinctionDescription());
     m_AVBOITExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Extinction"));
-    PublishCLodResource(traits, m_AVBOITExtinctionTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITExtinctionTexture);
 
     m_AVBOITChromaticExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITChromaticExtinctionDescription());
     m_AVBOITChromaticExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Chromatic Extinction"));
-    PublishCLodResource(traits, m_AVBOITChromaticExtinctionTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITChromaticExtinctionTexture);
 
     m_AVBOITIntegratedTransmittanceTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITIntegratedTransmittanceDescription());
     m_AVBOITIntegratedTransmittanceTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Integrated Transmittance"));
-    PublishCLodResource(traits, m_AVBOITIntegratedTransmittanceTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITIntegratedTransmittanceTexture);
 
     m_AVBOITZeroTransmittanceSliceTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITZeroTransmittanceSliceDescription());
     m_AVBOITZeroTransmittanceSliceTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Zero Transmittance Slice"));
-    PublishCLodResource(traits, m_AVBOITZeroTransmittanceSliceTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITZeroTransmittanceSliceTexture);
 
     m_AVBOITAccumulationTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITAccumulationDescription());
     m_AVBOITAccumulationTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Accumulation"));
-    PublishCLodResource(traits, m_AVBOITAccumulationTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITAccumulationTexture);
 
     m_AVBOITNormalizationTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITNormalizationDescription());
     m_AVBOITNormalizationTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Normalization"));
-    PublishCLodResource(traits, m_AVBOITNormalizationTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITNormalizationTexture);
 
     m_AVBOITShadingExtinctionTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITShadingExtinctionDescription());
     m_AVBOITShadingExtinctionTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Shading Extinction"));
-    PublishCLodResource(traits, m_AVBOITShadingExtinctionTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITShadingExtinctionTexture);
 
     m_AVBOITEarlyDepthTexture = org::PixelBuffer::CreateSharedUnmaterialized(CreateAVBOITEarlyDepthDescription());
     m_AVBOITEarlyDepthTexture->SetName(MakeVariantResourceName(traits, "AVBOIT Early Depth"));
-    PublishCLodResource(traits, m_AVBOITEarlyDepthTexture);
+    PublishCLodResource(m_pipeline.Options().buildContext.get(), traits, m_AVBOITEarlyDepthTexture);
 }
 
 void CLodAlphaVariant::TagResourceUsages()

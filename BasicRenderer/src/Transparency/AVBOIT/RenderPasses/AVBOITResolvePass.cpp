@@ -6,7 +6,7 @@
 #include "BuiltinResources.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
+#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "../shaders/PerPassRootConstants/clodAVBOITResolveRootConstants.h"
 
 AVBOITResolvePass::AVBOITResolvePass(

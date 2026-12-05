@@ -3,12 +3,12 @@
 #include "Render/PassBuilders.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
@@ -78,10 +78,10 @@ void VirtualShadowMapMarkPagesPass::Update(const org::UpdateExecutionContext& ex
 VirtualShadowMarkFrameData VirtualShadowMapMarkPagesPass::Prepare(
     const VirtualShadowMapMarkPagesBindings& bindings, const org::PassPrepareContext& preparation) const
 {
-    const auto* context = preparation.preparationData->Get<UpdateContext>();
+    const auto frame = br::render::ReadCLodFrame(preparation.preparationData);
     if (m_receiverSubpageMode != CLodVirtualShadowReceiverSubpageModeOff && !bindings.receiverMask)
         throw std::logic_error("receiver subpage mode requires a declared mask");
-    return {context->renderResolution.x, context->renderResolution.y, m_activeClipmapCount, m_receiverSubpageMode,
+    return {frame->scalars.renderSize.width, frame->scalars.renderSize.height, m_activeClipmapCount, m_receiverSubpageMode,
         g_clodVirtualShadowActiveLocalFaceCount.load(std::memory_order_relaxed),
         CLodVirtualShadowActiveSliceCount()};
 }

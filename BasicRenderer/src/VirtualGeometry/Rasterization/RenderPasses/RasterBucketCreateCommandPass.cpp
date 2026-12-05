@@ -4,7 +4,6 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
 
@@ -49,10 +48,10 @@ RasterBucketCreateCommandFrame RasterBucketCreateCommandPass::Prepare(
 }
 
 void RasterBucketCreateCommandPass::TakeFrameValues(const org::UpdateExecutionContext& execution) {
-    const auto* context = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
+    const auto context = br::render::ReadCLodFrame(execution.hostData);
     const bool enabled = !m_runWhenComputeSWRasterEnabledOnly ||
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value());
-    m_taken = {context ? context->preparedRasterBucketCount : 0u, enabled ? 1u : 0u};
+    m_taken = {context ? context->rasterBucketCount : 0u, enabled ? 1u : 0u};
 }
 
 void RasterBucketCreateCommandPass::Record(const RasterBucketCreateCommandBindings& bindings,

@@ -18,7 +18,6 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -309,10 +308,10 @@ std::optional<WorkGraphReyesBindings> WorkGraphCullingPass::DeclareReyes(org::Pa
 WorkGraphCullingBindings WorkGraphCullingPass::Declare(org::PassBuilder& builder)
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext()) {
-        const auto views = CLodViews(*seed);
+    if (const auto seed = br::render::ReadCLodBuildSeed()) {
+        const auto& views = seed->views;
         if (m_config.UsesSWClassification())
-            (void)m_viewRasterInfoLayout.Update(views, seed->ViewCameraBufferSize(), m_config.rasterOutputKind);
+            (void)m_viewRasterInfoLayout.Update(views, seed->viewCameraBufferSize, m_config.rasterOutputKind);
         if (m_config.UsesPerViewDepthOcclusion()) (void)m_viewDepthLayout.Update(views, m_config.isFirstPass);
     }
     m_scratchChanged = false;
@@ -433,11 +432,8 @@ void FillGraphConstants(br::render::MiscConstants& root, const WorkGraphCullingB
 WorkGraphCullingFrame WorkGraphCullingPass::Prepare(
     const WorkGraphCullingBindings& bindings, const org::PassPrepareContext& preparation) const
 {
-    const auto* update = preparation.preparationData
-        ? preparation.preparationData->Get<UpdateContext>() : nullptr;
-    const auto* render = preparation.preparationData
-        ? preparation.preparationData->Get<RenderContext>() : nullptr;
-    if (!update || !render || !m_workGraph || !m_scratchBuffer) return {};
+    const auto hostFrame = br::render::ReadCLodFrame(preparation.preparationData);
+    if (!hostFrame || !m_workGraph || !m_scratchBuffer) return {};
 
     if (bindings.voxelQueues) {
         const auto view = [&](org::DeclaredViewToken token) { return preparation.Resolve(token).index; };
@@ -465,7 +461,7 @@ WorkGraphCullingFrame WorkGraphCullingPass::Prepare(
             m_viewRasterInfoLayout.Publish(preparation, m_viewRasterInfoTable, bindings.viewRasterInfoLayout);
     if (m_config.UsesPerViewDepthOcclusion())
         frame.viewDepthTable = m_viewDepthLayout.Publish(preparation, m_viewDepthTable, bindings.viewDepthLayout);
-    frame.rasterBucketCount = render->preparedRasterBucketCount;
+    frame.rasterBucketCount = hostFrame->rasterBucketCount;
 
     frame.initializeBacking = !m_workGraphInitialization->initialized.load(std::memory_order_acquire);
     if (frame.initializeBacking) preparation.Reserve(m_workGraphInitialization,
@@ -475,13 +471,12 @@ WorkGraphCullingFrame WorkGraphCullingPass::Prepare(
     if (m_config.isFirstPass) {
         // With SW classification, only the views these bindings' declaration routes: a newer one may still be building.
         std::vector<clod::CLodViewInput> admitted;
-        for (const auto& view : CLodViews(*render))
+        for (const auto& view : hostFrame->views)
             if (!m_config.UsesSWClassification()
                 || m_viewRasterInfoLayout.Admits(bindings.viewRasterInfoLayout, view.cameraBufferIndex))
                 admitted.push_back(view);
-        const br::render::BrCLodSceneSource scene(render->publishedRendererState);
         const auto workloads = clod::PrepareCLodCullingWorkloads(
-            admitted, &scene, m_config.renderPhase,
+            admitted, hostFrame->scene.get(), m_config.renderPhase,
             m_config.clodOnlyWorkloads, m_config.useShadowCascadeViews, m_config.rasterOutputKind, 64u,
             "WorkGraphCullingPass");
         std::vector<ObjectCullRecord> records;
@@ -613,18 +608,17 @@ void WorkGraphCullingPass::Update(const org::UpdateExecutionContext& executionCo
 {
     ZoneScopedN("WorkGraphCullingPass::Update");
 
-    auto* updateContext = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
-    if (!updateContext) {
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    if (!frame) {
         return;
     }
-    auto& context = *updateContext;
     const auto upload = Uploader();
 
     m_declaredResourcesChanged = false;
-    const auto views = CLodViews(context);
+    const auto& views = frame->views;
     if (m_config.UsesSWClassification())
         m_declaredResourcesChanged |= m_viewRasterInfoLayout.Update(
-            views, context.ViewCameraBufferSize(), m_config.rasterOutputKind);
+            views, frame->viewCameraBufferSize, m_config.rasterOutputKind);
     if (m_config.UsesPerViewDepthOcclusion())
         m_declaredResourcesChanged |= m_viewDepthLayout.Update(views, m_config.isFirstPass);
 

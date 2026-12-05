@@ -14,7 +14,6 @@
 #include <ORGModuleServices/Modules/PassRevision.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Render/MemoryIntrospectionAPI.h"
@@ -22,7 +21,6 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
 #include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 
@@ -210,7 +208,7 @@ ComputeCullingShadowViews ComputeCullingPass::DeclareVirtualShadow(org::PassBuil
 ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
 {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext()) (void)UpdateViewTables(*seed);
+    if (const auto seed = br::render::ReadCLodBuildSeed()) (void)UpdateViewTables(*seed);
     const org::ResourceState computeReadState{
         rhi::ResourceAccessType::ShaderResource,
         rhi::ResourceLayout::ShaderResource,
@@ -363,9 +361,8 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
 ComputeCullingFrame ComputeCullingPass::Prepare(
     const ComputeCullingBindings& declared, const org::PassPrepareContext& preparation) const
 {
-    auto* renderContext = preparation.preparationData
-        ? preparation.preparationData->Get<RenderContext>() : nullptr;
-    if (!renderContext || !preparation.bindings) return {};
+    const auto hostFrame = br::render::ReadCLodFrame(preparation.preparationData);
+    if (!hostFrame || !preparation.bindings) return {};
     ValidatePrograms(declared.programs, preparation.backendInstance);
 
     if (declared.voxelQueues) {
@@ -400,14 +397,13 @@ ComputeCullingFrame ComputeCullingPass::Prepare(
             preparation.Resolve(declared.windBounds).index,
             preparation.Resolve(declared.windMembership).index);
     }
-    frame.publication = renderContext->publishedRendererState;
+    frame.publication = hostFrame->hostPublication;
     if (m_config.isFirstPass) {
         // Only the views these bindings' declaration can serve: a newer one may still be building on a worker.
         std::vector<clod::CLodViewInput> admitted;
-        for (const auto& view : CLodViews(*renderContext))
+        for (const auto& view : hostFrame->views)
             if (m_viewRasterInfoLayout.Admits(declared.viewRasterInfoLayout, view.cameraBufferIndex)) admitted.push_back(view);
-        const br::render::BrCLodSceneSource scene(frame.publication);
-        frame.workloads = clod::PrepareCLodCullingWorkloads(admitted, &scene,
+        frame.workloads = clod::PrepareCLodCullingWorkloads(admitted, hostFrame->scene.get(),
             m_config.renderPhase, m_config.clodOnlyWorkloads, m_config.useShadowCascadeViews,
             m_config.rasterOutputKind, kComputeCullingObjectThreadsPerGroup, "ComputeCullingPass");
         br::render::CLodSetGauge("SARP.Culling.GraphWorkloadRecords.Dispatch",
@@ -421,27 +417,23 @@ void ComputeCullingPass::TakeFrameValues(const org::UpdateExecutionContext& exec
     m_taken = {};
     // The published traversal depth is a value of the frame, not of the pass's declarations: taken here rather than in Update,
     // so a recording made ahead (staged, M6 step 9) names the depth its frame publishes.
-    if (const auto* update = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr) {
-        UpdateTraversalDepth(*update);
-        // A staged recording's frame (UpdateContext::stagedRun), whose Update does not run: the view tables as its Update would
-        // take them (which views have depth history differs between a new graph's first run and the later ones). Then the
-        // preparation declares again only if they changed, as in a frame.
-        if (update->stagedRun != UINT32_MAX) m_declaredResourcesChanged = UpdateViewTables(*update);
-    }
-    const auto* renderContext = execution.hostData ? execution.hostData->Get<RenderContext>() : nullptr;
-    if (!renderContext) return;
+    const auto frame = br::render::ReadCLodFrame(execution.hostData);
+    if (!frame) return;
+    UpdateTraversalDepth(*frame);
+    // A staged recording's frame (CLodFrame::stagedRun), whose Update does not run: the view tables as its Update would
+    // take them (which views have depth history differs between a new graph's first run and the later ones). Then the
+    // preparation declares again only if they changed, as in a frame.
+    if (frame->stagedRun != clod::kCLodNotStaged) m_declaredResourcesChanged = UpdateViewTables(*frame);
     m_taken.hasContext = true;
     m_taken.settings = br::render::ReadCullingSettings(m_settingReaders, m_resources.virtualShadow.receiverSubpageMask != nullptr);
     m_taken.cullingFlags = br::render::BuildCullingFlags(m_config, m_taken.settings);
     m_taken.expansionFactor = CLodNormalizePureComputePhase2ExpansionFactor(static_cast<uint32_t>(m_getExpansionFactor()));
-    m_taken.rasterBucketCount = renderContext->preparedRasterBucketCount;
+    m_taken.rasterBucketCount = frame->rasterBucketCount;
     if (!m_config.isFirstPass) return;
     // PrepareCLodCullingWorkloads reads the published indirect workloads for the views it admits (each view's id, slot and kind).
-    const auto& published = renderContext->publishedRendererState;
-    m_taken.indirectWorkloads = published
-        ? static_cast<const void*>(published->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>().get()) : nullptr;
+    m_taken.indirectWorkloads = frame->drawListIdentity;
     std::vector<uint64_t> views;
-    for (const auto& view : CLodViews(*renderContext)) {
+    for (const auto& view : frame->views) {
         views.push_back(view.id);
         views.push_back(view.cameraBufferIndex | (uint64_t{view.IsPrimary()} << 32) | (uint64_t{view.IsShadow()} << 33)
             | (uint64_t{view.IsCascade()} << 34) | (uint64_t{view.hostLightType} << 40));
@@ -473,24 +465,21 @@ void ComputeCullingPass::Revision(std::vector<uint64_t>& out) const
     if (m_config.UsesPerViewDepthOcclusion()) m_viewDepthLayout.AppendRevision(out);
 }
 
-void ComputeCullingPass::UpdateTraversalDepth(const UpdateContext& context)
+void ComputeCullingPass::UpdateTraversalDepth(const clod::CLodFrame& frame)
 {
     ZoneScopedN("ComputeCullingPass::UpdateTraversalDepth");
-    const auto residency = context.publishedRendererState
-        ? context.publishedRendererState->geometryResidency.payload.Get<br::render::PublishedGeometryResidencyState>()
-        : nullptr;
-    if (!residency) br::render::CLodAddCounter("BasicRenderer.GeometryResidency.MissingAcceptedPublication");
-    const uint32_t depth = residency ? residency->maxTraversalDepth : 0u;
+    if (!frame.publishedTraversalDepth) br::render::CLodAddCounter("BasicRenderer.GeometryResidency.MissingAcceptedPublication");
+    const uint32_t depth = frame.publishedTraversalDepth.value_or(0u);
     br::render::CLodSetGauge("BasicRenderer.GeometryResidency.PublishedDepth", static_cast<std::int64_t>(depth));
     br::render::CLodSetGauge("BasicRenderer.GeometryResidency.SelectedDepth", static_cast<std::int64_t>(depth));
     m_traversalDepth = depth;
 }
 
-bool ComputeCullingPass::UpdateViewTables(const UpdateContext& context)
+bool ComputeCullingPass::UpdateViewTables(const clod::CLodFrame& frame)
 {
-    const auto views = CLodViews(context);
+    const auto& views = frame.views;
     bool changed = m_viewRasterInfoLayout.Update(
-        views, context.ViewCameraBufferSize(), m_config.rasterOutputKind, false);
+        views, frame.viewCameraBufferSize, m_config.rasterOutputKind, false);
     if (m_config.UsesPerViewDepthOcclusion())
         changed |= m_viewDepthLayout.Update(views, m_config.isFirstPass);
     return changed;
@@ -500,11 +489,10 @@ void ComputeCullingPass::Update(const org::UpdateExecutionContext& executionCont
 {
     ZoneScopedN("ComputeCullingPass::Update");
 
-    auto* updateContext = executionContext.hostData ? executionContext.hostData->Get<UpdateContext>() : nullptr;
-    if (!updateContext) {
+    const auto frame = br::render::ReadCLodFrame(executionContext.hostData);
+    if (!frame) {
         return;
     }
-    auto& context = *updateContext;
     const auto upload = Uploader();
     // This is a logical-frame cache tag, not a recording side effect. Advance
     // it on the preparation owner so delayed/concurrent recording consumes the
@@ -516,7 +504,7 @@ void ComputeCullingPass::Update(const org::UpdateExecutionContext& executionCont
         }
     }
 
-    m_declaredResourcesChanged = UpdateViewTables(context);
+    m_declaredResourcesChanged = UpdateViewTables(*frame);
 
     br::render::ResetCullingCounter(m_resources.outputs.visibleClustersCounter, upload);
     if (m_config.rtVisibleClustersCounter) {

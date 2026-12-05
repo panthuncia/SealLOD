@@ -11,37 +11,28 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 
 namespace org { class PixelBuffer; }
 namespace br::render { struct PreparedViewFamilyState; }
 struct UpdateContext;
 struct RenderContext;
 
-// The frame's views in CLod's terms (clod::CLodViewInput). CLod's passes read their views through this, never the host's
-// prepared view data. A frame's views are converted once, the first time a pass asks for them, and shared by every pass of
-// that frame: a view family is immutable, so the conversion is cached by its identity.
-class CLodFrameViews {
-public:
-    CLodFrameViews() = default;
-    explicit CLodFrameViews(std::shared_ptr<const std::vector<clod::CLodViewInput>> views) : m_views(std::move(views)) {}
+// The frame's views in CLod's terms (clod::CLodViewInput), now clod::CLodFrameViews (CLodFrame.h): passes read them as a
+// clod::CLodFrame's views (br::render::ReadCLodFrame). A frame's views are converted once, the first time anything asks for them,
+// and shared by every pass of that frame: a view family is immutable, so the conversion is cached by its identity.
+using CLodFrameViews = clod::CLodFrameViews;
 
-    const clod::CLodViewInput* begin() const { return m_views ? m_views->data() : nullptr; }
-    const clod::CLodViewInput* end() const { return m_views ? m_views->data() + m_views->size() : nullptr; }
-    size_t size() const { return m_views ? m_views->size() : 0u; }
-    bool empty() const { return size() == 0u; }
-    // It is a contiguous range too, so it passes to a std::span<const clod::CLodViewInput> parameter as it is.
-    std::span<const clod::CLodViewInput> Span() const { return {begin(), size()}; }
-
-private:
-    std::shared_ptr<const std::vector<clod::CLodViewInput>> m_views;
-};
-
-// The converted views of a view family (empty for none). Thread-safe.
+// The converted views of a view family (empty for none). Thread-safe. BasicRenderer's frame source (BrCLodFrameSource) fills
+// clod::CLodFrame::views with it.
 CLodFrameViews CLodViewsOf(const std::shared_ptr<const br::render::PreparedViewFamilyState>& family);
+// Deprecated: read ReadCLodFrame(hostData)->views (or ReadCLodBuildSeed()->views) instead. These stay until every pass reads its
+// frame; they return the same views (the frame source's cached frame of the context's update, else the view family's views).
 CLodFrameViews CLodViews(const UpdateContext& context);
 CLodFrameViews CLodViews(const RenderContext& context);
-// Drops the cached conversions. The cache holds the views' resources until their family is gone and another frame asks; a
-// graph's CLod extension calls this when it shuts down, so none outlive the renderer. A later call converts again.
+// Drops the cached conversions and BasicRenderer's cached frames (BrCLodFrameSource). The caches hold the views' resources
+// until their family (or frame) is gone and another frame asks; a graph's CLod extension calls this when it shuts down, so none
+// outlive the renderer. A later call converts again.
 void ReleaseCLodFrameViews();
 
 // Per-camera inputs are copied during Update. Declare binds the table fields,

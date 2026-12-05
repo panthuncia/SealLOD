@@ -29,7 +29,7 @@ namespace org { class RenderGraph; class ExternalClient; }
 #include "VirtualShadows/StreamingIntegration/VirtualShadowUpgradeService.h"
 
 namespace org { class UploadInstance; }
-struct UpdateContext;
+namespace clod { struct CLodFrame; }
 
 struct CLodActiveGroupsSnapshot {
     uint32_t activeGroupScanCount = 0;
@@ -246,7 +246,7 @@ private:
     void QueuePendingNonResidentBitsUpload();
     void CreateResidencyStorage(uint32_t capacity);
     void PublishFilledResidencyStorages(uint64_t completedBatchId);
-    uint32_t BoundResidencyCapacity(const UpdateContext& context) const;
+    uint32_t BoundResidencyCapacity(const clod::CLodFrame& frame) const;
     bool IsPhysicalPageResidentForKey(uint32_t page, uint64_t key) const;
     bool IsPhysicalPagePendingForKey(uint32_t page, uint64_t key) const;
     uint32_t GetPendingMeshPageRefCount(uint32_t page, uint64_t key) const;

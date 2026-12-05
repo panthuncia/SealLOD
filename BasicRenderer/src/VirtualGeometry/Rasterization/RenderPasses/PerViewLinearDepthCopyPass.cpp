@@ -3,7 +3,6 @@
 
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/PixelBuffer.h"
 #include "Utilities/Utilities.h"
@@ -19,7 +18,7 @@ PerViewLinearDepthCopyPass::PerViewLinearDepthCopyPass(bool writeProjectedDepth)
 
 PerViewLinearDepthCopyBindings PerViewLinearDepthCopyPass::Declare(org::PassBuilder& builder) {
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
-    if (const auto* seed = br::render::BuildUpdateContext()) (void)UpdateViews(*seed);
+    if (const auto seed = br::render::ReadCLodBuildSeed()) (void)UpdateViews(*seed);
     PerViewLinearDepthCopyBindings bindings{};
     bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(
         L"shaders/canonicalSurface.hlsl", L"PerViewPrimaryDepthCopyCS", "PerViewPrimaryDepthCopyPSO"));
@@ -44,12 +43,12 @@ void PerViewLinearDepthCopyPass::Initialize() {
 }
 
 void PerViewLinearDepthCopyPass::Update(const org::UpdateExecutionContext& executionContext) {
-    m_declaredResourcesChanged = UpdateViews(*executionContext.hostData->Get<UpdateContext>());
+    m_declaredResourcesChanged = UpdateViews(*br::render::ReadCLodFrame(executionContext.hostData));
 }
 
-bool PerViewLinearDepthCopyPass::UpdateViews(const UpdateContext& context) {
+bool PerViewLinearDepthCopyPass::UpdateViews(const clod::CLodFrame& frame) {
     std::vector<ViewSnapshot> views;
-    for (const auto& view : CLodViews(context)) {
+    for (const auto& view : frame.views) {
         if (!view.visibility || !view.linearDepth) continue;
         const CameraInfo camera = br::render::AsCameraInfo(view.camera);
         const auto& projection = camera.unjitteredProjection;
