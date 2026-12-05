@@ -5,9 +5,11 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 
 #include <rhi.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h>
+#include <BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h>
 
 #include <BasicRenderer/Extensions/SettingAccess.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
@@ -71,7 +73,8 @@ inline constexpr uint32_t CLodPureComputeReplayExpansionFactorDefault = 1u;
 inline constexpr uint32_t CLodPureComputePhase2ExpansionFactorMin = 1u;
 inline constexpr uint32_t CLodPureComputePhase2ExpansionFactorMax = 64u;
 inline constexpr uint32_t CLodForceTraversalDepthRootDisabled = 0xFFFFFFFFu;
-inline constexpr const char* CLodLevelInfosBufferId = "Builtin::CLod::LevelInfos";
+// The hierarchy level infos' graph name (CLodResourceNames.h). Kept for existing callers.
+inline constexpr std::string_view CLodLevelInfosBufferId = CLod::LevelInfos;
 inline constexpr const char* CLodDirectionalVirtualShadowMaxBackingResolutionSettingName = "clodDirectionalVirtualShadowMaxBackingResolution";
 inline constexpr float CLodReyesTerrainNormalBlendDefault = 0.35f;
 inline constexpr float CLodReyesObjectNormalMapBlendDefault = 0.0f;

@@ -4,7 +4,7 @@
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 
@@ -33,8 +33,8 @@ VirtualShadowMapClearPagesPass::VirtualShadowMapClearPagesPass(
 VirtualShadowMapClearPagesBindings VirtualShadowMapClearPagesPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    builder.ShaderResource(Builtin::CameraBuffer);
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ShaderResource(CLodIn::CameraBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowClearPhysicalPagesCSMain", "CLod.VirtualShadow.ClearPhysicalPages.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_CLEAR_VERSION", L"2"}})),

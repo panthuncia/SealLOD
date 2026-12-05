@@ -16,7 +16,7 @@
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
@@ -152,7 +152,7 @@ VirtualShadowMapSetupBindings VirtualShadowMapSetupPass::Declare(org::PassBuilde
         m_compactMainCameraBuffer,
         m_compactShadowCameraBuffer);
 
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowSetupCSMain", "CLod.VirtualShadow.Setup.PSO")),
         builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}), builder.UnorderedAccess(m_pageMetadataBuffer),

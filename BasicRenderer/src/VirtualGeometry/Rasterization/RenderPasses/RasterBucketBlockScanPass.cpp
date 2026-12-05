@@ -5,7 +5,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "../shaders/PerPassRootConstants/clodPrefixScanRootConstants.h"
 
 namespace {
@@ -38,7 +38,7 @@ RasterBucketBlockScanBindings RasterBucketBlockScanPass::Declare(org::PassBuilde
     if (const auto* seed = br::render::BuildUpdateContext(); seed && (!m_runWhenComputeSWRasterEnabledOnly ||
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->preparedRasterBucketCount);
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     RasterBucketBlockScanBindings bindings{br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"RasterBucketsBlockScanCS", "CLod_RasterBucketsBlockScanPSO")),
         builder.ShaderResource(m_histogramBuffer), builder.UnorderedAccess(m_offsetsBuffer),

@@ -6,7 +6,7 @@
 
 #include <rhi.h>
 
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Materials/MaterialManager.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Runtime/Settings/SettingsManager.h"
@@ -92,20 +92,20 @@ public:
         declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
         auto* builder = &declaration;
         builder->ShaderResource(
-                Builtin::PerMeshInstanceBuffer,
-                Builtin::InstanceDrawRecordBuffer,
-                Builtin::PerInstanceTransformBuffer,
-                Builtin::PerObjectBuffer,
-                Builtin::CLod::Offsets,
-                Builtin::CLod::MeshMetadata,
-                Builtin::CLod::AssemblyTransforms,
-                Builtin::CLod::AssemblyBoneRemaps,
-                Builtin::CLod::AssemblyBoneRemapIndices,
-                Builtin::CullingCameraBuffer,
-                Builtin::SkeletonResources::InverseBindMatrices,
-                Builtin::SkeletonResources::BoneTransforms,
-                Builtin::SkeletonResources::SkinningInstanceInfo);
-        builder->ConstantBuffer(Builtin::PerFrameBuffer);
+                CLodIn::PerMeshInstanceBuffer,
+                CLodIn::InstanceDrawRecordBuffer,
+                CLodIn::PerInstanceTransformBuffer,
+                CLodIn::PerObjectBuffer,
+                CLod::Offsets,
+                CLod::MeshMetadata,
+                CLod::AssemblyTransforms,
+                CLod::AssemblyBoneRemaps,
+                CLod::AssemblyBoneRemapIndices,
+                CLodIn::CullingCameraBuffer,
+                CLodIn::SkeletonResources::InverseBindMatrices,
+                CLodIn::SkeletonResources::BoneTransforms,
+                CLodIn::SkeletonResources::SkinningInstanceInfo);
+        builder->ConstantBuffer(CLodIn::PerFrameBuffer);
 
         if (m_slabResourceGroup) {
             builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));

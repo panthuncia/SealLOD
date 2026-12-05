@@ -1,7 +1,7 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapExpandPredictedPagesPass.h"
 #include "Render/PassBuilders.h"
 
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -46,10 +46,10 @@ VirtualShadowMapExpandPredictedPagesBindings VirtualShadowMapExpandPredictedPage
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            Builtin::Shadows::CLodCompactShadowCameras,
-            Builtin::CameraBuffer);
+            CLodVsm::CompactShadowCameras,
+            CLodIn::CameraBuffer);
 
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     VirtualShadowMapExpandPredictedPagesBindings bindings{br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowStampRenderedPageGenerationsCSMain", "CLod.VirtualShadow.StampRenderedPageGenerations.PSO")),
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",

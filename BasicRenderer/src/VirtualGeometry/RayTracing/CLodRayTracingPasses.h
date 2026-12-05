@@ -6,7 +6,7 @@
 #include <mutex>
 #include <vector>
 
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Render/PassBuilders.h"
 #include "BasicRenderer/Extensions/PipelineDescs.h" // CLodRtComputePipeline, for BasicRenderer's ray query passes.
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -153,28 +153,28 @@ public:
         }
         // What each stage reads and writes, and nothing else: the graph orders the stages, and makes the barriers between
         // them, from it. The system's own buffers it declares itself.
-        builder.ConstantBuffer(Builtin::PerFrameBuffer); // The texture image table's index (materialTextureBinding.hlsli).
+        builder.ConstantBuffer(CLodIn::PerFrameBuffer); // The texture image table's index (materialTextureBinding.hlsli).
         switch (m_stage) {
         case Stage::Clas:
             m_system->DeclareSceneClas(builder);
             // Read by the cache's shaders, and by the CLAS build, which builds from the pages' vertices and indices.
             if (m_slabs) builder.AccelerationStructureBuildInput(ResourceGroupResolver(m_slabs));
-            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerMaterialDataBuffer,
-                Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
-                Builtin::CLod::Segments, Builtin::CLod::GroupPageMap, // The cache finds a group's pages, to build it.
-                Builtin::CLod::StreamingRuntimeState, Builtin::CLod::StreamingNonResidentBits); // And builds again only resident groups.
+            builder.ShaderResource(CLodIn::PerMeshBuffer, CLodIn::PerMeshInstanceBuffer, CLodIn::InstanceDrawRecordBuffer, CLodIn::PerMaterialDataBuffer,
+                CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata, CLod::Groups,
+                CLod::Segments, CLod::GroupPageMap, // The cache finds a group's pages, to build it.
+                CLod::StreamingRuntimeState, CLod::StreamingNonResidentBits); // And builds again only resident groups.
             break;
         case Stage::Blas:
             m_system->DeclareSceneBlas(builder);
-            builder.ShaderResource(Builtin::CLod::Groups, Builtin::CLod::Segments, Builtin::CLod::GroupPageMap); // Place finds each cluster's CLAS.
+            builder.ShaderResource(CLod::Groups, CLod::Segments, CLod::GroupPageMap); // Place finds each cluster's CLAS.
             break;
         case Stage::Tlas:
             bindings.tlasInstances = m_system->DeclareSceneTlas(builder, Kept);
-            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
-                Builtin::PerMaterialDataBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::CLod::MeshMetadata,
-                Builtin::CLod::Groups, Builtin::CLod::AssemblyTransforms,
-                Builtin::Material::TextureStreamingMetadataBuffer); // The instance check reads alpha textures' residency,
-            builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer); // and keeps them resident at their test mip.
+            builder.ShaderResource(CLodIn::PerMeshBuffer, CLodIn::PerMeshInstanceBuffer, CLodIn::InstanceDrawRecordBuffer, CLodIn::PerInstanceTransformBuffer,
+                CLodIn::PerMaterialDataBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata,
+                CLod::Groups, CLod::AssemblyTransforms,
+                CLodIn::Material::TextureStreamingMetadataBuffer); // The instance check reads alpha textures' residency,
+            builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer); // and keeps them resident at their test mip.
             break;
         }
         if constexpr (AtExecution) builder.RecordAtExecution();
@@ -283,7 +283,7 @@ public:
         };
         bindings.pipelines.clear = make(L"CLodRtClearCS", "CLod.RayTracing.Clear.PSO");
         bindings.pipelines.cacheEnd = make(L"CLodRtCacheEndCS", "CLod.RayTracing.CacheEnd.PSO");
-        builder.ConstantBuffer(Builtin::PerFrameBuffer);
+        builder.ConstantBuffer(CLodIn::PerFrameBuffer);
         m_system->DeclareSceneEnd(builder);
         builder.RecordAtExecution();
         return bindings;
@@ -333,7 +333,7 @@ public:
         bindings.clearPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
             "CLod.RayTracing.ClearVisibility.PSO"));
         bindings.mode = m_mode;
-        bindings.visibility = builder.UnorderedAccess(Builtin::PrimaryCamera::VisibilityTexture).View();
+        bindings.visibility = builder.UnorderedAccess(CLodIn::PrimaryCamera::VisibilityTexture).View();
         bindings.visibleClusters = builder.UnorderedAccess(m_visibleClusters).View();
         bindings.transformIndices = builder.UnorderedAccess(m_transformIndices).View();
         bindings.capacity = m_capacity;
@@ -342,12 +342,12 @@ public:
         // Far from where raster's lists grow: hardware from the bottom, Reyes from the top.
         bindings.recordBase = bindings.capacity / 2u;
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-        builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::CullingCameraBuffer,
-            Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::AssemblyTransforms,
-            Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::SkinningInstanceInfo,
-            Builtin::Material::TextureStreamingMetadataBuffer);
-        builder.ConstantBuffer(Builtin::PerFrameBuffer);
+        builder.ShaderResource(CLodIn::CameraBuffer, CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::PerMaterialDataBuffer, CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer, CLodIn::PerInstanceTransformBuffer, CLodIn::PerObjectBuffer, CLodIn::CullingCameraBuffer,
+            CLod::Offsets, CLod::MeshMetadata, CLod::Groups, CLod::AssemblyTransforms,
+            CLod::AssemblyBoneRemaps, CLod::AssemblyBoneRemapIndices, CLodIn::SkeletonResources::SkinningInstanceInfo,
+            CLodIn::Material::TextureStreamingMetadataBuffer);
+        builder.ConstantBuffer(CLodIn::PerFrameBuffer);
         return bindings;
     }
 
@@ -426,21 +426,21 @@ public:
             m_filter ? L"CLodRtShadowFilterCS" : L"CLodRtShadowTraceCS",
             m_filter ? "CLod.RayTracing.ShadowFilter.PSO" : "CLod.RayTracing.ShadowTrace.PSO"));
         bindings.filter = m_filter;
-        builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::CameraBuffer);
-        builder.ConstantBuffer(Builtin::PerFrameBuffer);
+        builder.ShaderResource(CLodIn::PrimaryCamera::VisibilityTexture, CLodIn::CameraBuffer);
+        builder.ConstantBuffer(CLodIn::PerFrameBuffer);
         if (m_filter) {
             bindings.input = builder.ShaderResource(m_working).View();
-            bindings.output = builder.UnorderedAccess(Builtin::RayTracing::SunShadow).View();
+            bindings.output = builder.UnorderedAccess(CLodIn::RayTracing::SunShadow).View();
         }
         else {
             bindings.output = builder.UnorderedAccess(m_working).View();
             br::render::CLodRayTracingSystem::DeclareTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-            builder.ShaderResource(Builtin::Surface::NormalRoughness, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
-                Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer,
-                Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::CullingCameraBuffer, Builtin::CLod::Offsets,
-                Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps,
-                Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
+            builder.ShaderResource(CLodIn::Surface::NormalRoughness, CLodIn::Light::InfoBuffer, CLodIn::Light::ActiveLightIndices,
+                CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::PerMaterialDataBuffer, CLodIn::PerMeshInstanceBuffer, CLodIn::InstanceDrawRecordBuffer,
+                CLodIn::PerInstanceTransformBuffer, CLodIn::PerObjectBuffer, CLodIn::CullingCameraBuffer, CLod::Offsets,
+                CLod::MeshMetadata, CLod::Groups, CLod::AssemblyTransforms, CLod::AssemblyBoneRemaps,
+                CLod::AssemblyBoneRemapIndices, CLodIn::SkeletonResources::SkinningInstanceInfo, CLodIn::Material::TextureStreamingMetadataBuffer);
         }
         return bindings;
     }

@@ -14,10 +14,11 @@
 
 #include <rhi.h>
 
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "Render/DeclaredTableLayout.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "VirtualGeometry/Culling/PreparedCullingWorkloads.h"
 #include "VirtualGeometry/Culling/RenderPasses/CullingPassCommon.h"
@@ -26,19 +27,19 @@ inline constexpr uint32_t kComputeCullingMaxTraversalLevels = 64u;
 inline constexpr uint32_t kComputeCullingObjectThreadsPerGroup = 64u;
 
 struct ComputeCullingPrograms {
-    br::PipelineState clearCounter;
-    br::PipelineState createRasterBucketCommand;
-    br::PipelineState buildDispatchArgs;
-    br::PipelineState buildDualDispatchArgs;
-    br::PipelineState buildReplayDispatchArgs;
-    br::PipelineState clearTraversalCounters;
-    br::PipelineState objectCull;
-    br::PipelineState seedReplayNodes;
-    br::PipelineState seedReplayClusters;
-    br::PipelineState traverseNodes;
-    br::PipelineState traverseLeaves;
-    br::PipelineState cullClusters;
-    br::CommandSignatureState dispatchSignature;
+    org::modules::ModulePipeline clearCounter;
+    org::modules::ModulePipeline createRasterBucketCommand;
+    org::modules::ModulePipeline buildDispatchArgs;
+    org::modules::ModulePipeline buildDualDispatchArgs;
+    org::modules::ModulePipeline buildReplayDispatchArgs;
+    org::modules::ModulePipeline clearTraversalCounters;
+    org::modules::ModulePipeline objectCull;
+    org::modules::ModulePipeline seedReplayNodes;
+    org::modules::ModulePipeline seedReplayClusters;
+    org::modules::ModulePipeline traverseNodes;
+    org::modules::ModulePipeline traverseLeaves;
+    org::modules::ModulePipeline cullClusters;
+    org::modules::ModuleCommandSignature dispatchSignature;
 };
 
 // Traversal working set. Node and leaf frontiers ping-pong between levels;

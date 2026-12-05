@@ -12,7 +12,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodCompactionRootConstants.h"
@@ -94,14 +94,14 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
         builder.ShaderResource(m_visibleClustersCounterBuffer),
         builder.ShaderResource(m_compactedBaseCounterBuffer)};
     builder.ShaderResource(
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::SkeletonResources::SkinningInstanceInfo,
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-            Builtin::PerMaterialDataBuffer,
-            Builtin::Material::TextureStreamingMetadataBuffer);
-    builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::SkeletonResources::SkinningInstanceInfo,
+            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::PerMaterialDataBuffer,
+            CLodIn::Material::TextureStreamingMetadataBuffer);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
     bindings.indirectCommand = builder.IndirectArguments(m_indirectCommand);
     bindings.histogram = builder.ShaderResource(m_histogramBuffer);
     bindings.offsets = builder.ShaderResource(m_offsetsBuffer);
@@ -120,7 +120,7 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
         bindings.telemetry = builder.UnorderedAccess(m_telemetryBuffer);
     }
 
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     bindings.maxVisibleClusters = static_cast<uint32_t>(m_maxVisibleClusters);
     bindings.appendToExisting = m_appendToExisting;
     bindings.readReverse = m_readReverse;

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Render/RenderGraph/RenderGraphExtension.h"
+#include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
 namespace org { class RenderGraph; }
 
@@ -45,6 +46,12 @@ public:
     static std::unique_ptr<CLodRayTracingVariant> OverCoreCulling(CLodExtensionOptions options);
     ~CLodRayTracingVariant() override;
 
+    // CLod as a module (CLodManifestRole::RayTracing): its optional CLodIn imports.
+    const org::ModuleManifest* GetManifest() const override
+    {
+        static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::RayTracing);
+        return &manifest;
+    }
     void PrepareForBuild(org::RenderGraph& rg) override;
     void GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses) override;
 

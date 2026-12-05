@@ -430,6 +430,7 @@ set(SOURCES
     # src/Render/GraphExtensions
     "src/Transparency/GraphIntegration/CLodAlphaVariant.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodExtension.cpp"
+    "src/VirtualGeometry/GraphIntegration/CLodManifest.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodVisKeySpace.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodRasterPipeline.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodRayTracingVariant.cpp"
@@ -522,6 +523,7 @@ set(SOURCES
     # src/VirtualGeometry/Integration
     "src/VirtualGeometry/Integration/BrCLodSceneInputs.cpp"
     "src/VirtualGeometry/Integration/BrCLodInstanceChanges.cpp"
+    "src/VirtualGeometry/Integration/BrCLodBindings.cpp"
     "src/VirtualGeometry/Integration/CLodHost.cpp"
     "src/VirtualGeometry/Integration/CLodSettings.cpp"
     "src/VirtualGeometry/Integration/CLodDebugPanel.cpp"
@@ -760,6 +762,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodGpuTypes.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodOptions.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodGeometryTypes.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodResourceNames.cpp"
     "tests/PublicHeaders/Extensions_ProducerPersistentState.cpp"
     "tests/PublicHeaders/Pipeline_PipelineRecipe.cpp"
     "tests/PublicHeaders/Modules_BrModuleHost.cpp"

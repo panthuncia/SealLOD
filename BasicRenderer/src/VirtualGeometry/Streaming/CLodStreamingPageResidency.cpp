@@ -35,7 +35,6 @@
 #include "RenderPasses/StreamingUploadPass.h"
 #include "Resources/BackedResource.h"
 #include <BasicTelemetry/Telemetry.h>
-#include "BuiltinResources.h"
 
 namespace {
     uint64_t MakeCLodMeshPageKey(uint32_t groupsBase, uint32_t meshPageIndex) {

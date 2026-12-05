@@ -3,7 +3,7 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
@@ -57,23 +57,23 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
         (void)m_viewDepthTable.Update(CLodViews(*seed), m_phaseIndex == 1u);
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::PerObjectBuffer,
-            Builtin::CullingCameraBuffer,
-            Builtin::CameraBuffer,
-            Builtin::PerMaterialDataBuffer,
-            Builtin::CLod::Offsets,
-            Builtin::CLod::MeshMetadata,
-            Builtin::CLod::AssemblyTransforms,
-            Builtin::CLod::AssemblyBoneRemaps,
-            Builtin::CLod::AssemblyBoneRemapIndices,
-            Builtin::SkeletonResources::InverseBindMatrices,
-            Builtin::SkeletonResources::BoneTransforms,
-            Builtin::SkeletonResources::SkinningInstanceInfo);
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::PerObjectBuffer,
+            CLodIn::CullingCameraBuffer,
+            CLodIn::CameraBuffer,
+            CLodIn::PerMaterialDataBuffer,
+            CLod::Offsets,
+            CLod::MeshMetadata,
+            CLod::AssemblyTransforms,
+            CLod::AssemblyBoneRemaps,
+            CLod::AssemblyBoneRemapIndices,
+            CLodIn::SkeletonResources::InverseBindMatrices,
+            CLodIn::SkeletonResources::BoneTransforms,
+            CLodIn::SkeletonResources::SkinningInstanceInfo);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     ReyesBuildRasterWorkBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesBuildRasterWork.hlsl",
             L"BuildReyesRasterWorkCS", "CLod.ReyesBuildRasterWork.PSO")),

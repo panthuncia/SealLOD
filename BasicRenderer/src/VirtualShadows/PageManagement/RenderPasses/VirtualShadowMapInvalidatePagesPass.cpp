@@ -5,7 +5,7 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
@@ -48,12 +48,12 @@ VirtualShadowMapInvalidatePagesBindings VirtualShadowMapInvalidatePagesPass::Dec
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            Builtin::Shadows::CLodCompactShadowCameras,
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::PerObjectBuffer);
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+            CLodVsm::CompactShadowCameras,
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::PerObjectBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
                 L"CLodVirtualShadowInvalidatePagesCSMain", "CLod.VirtualShadow.InvalidatePages.PSO")),
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",

@@ -5,8 +5,8 @@
 #include <string>
 #include <string_view>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
 #include "VirtualGeometry/GraphIntegration/CLodCoreExports.h"
+#include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "VirtualGeometry/GraphIntegration/CLodVisibilityVariant.h"
@@ -32,22 +32,9 @@ std::shared_ptr<org::Buffer> CLodCoreExports::FindBuffer(std::string_view name) 
     return std::dynamic_pointer_cast<org::Buffer>(Find(name));
 }
 
-namespace {
-    org::ModuleManifest MakeCLodManifest()
-    {
-        org::ModuleManifest manifest;
-        manifest.module = "CLod";
-        // A host's own visibility target for CLod to write. Nothing binds it yet: the renderer makes the visibility buffer and
-        // the views carry it (CLodViewInput::visibility).
-        manifest.imports.push_back({.logical = "CLodIn::VisibilityBuffer", .required = false, .kind = org::ResourceKind::Texture});
-        for (const auto anchor : clod::kAnchors) manifest.anchorsExported.emplace_back(anchor);
-        return manifest;
-    }
-}
-
 CLodExtension::CLodExtension(uint32_t maxVisibleClusters, CLodExtensionOptions options)
     : m_pipeline(CLodExtensionType::VisiblityBuffer, maxVisibleClusters, std::move(options))
-    , m_manifest(MakeCLodManifest())
+    , m_manifest(clod::MakeCLodManifest(clod::CLodManifestRole::Core))
 {
     // Module init: CLod's settings through the host's settings service (once per host) and its debug panels.
     br::render::RegisterCLodWithModuleHost();

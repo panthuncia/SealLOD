@@ -4,7 +4,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/clodReyesCreateDispatchArgsRootConstants.h"
 
@@ -35,7 +35,7 @@ ReyesCreateDispatchArgsBindings ReyesCreateDispatchArgsPass::Declare(org::PassBu
         bindings.hasSourceBaseCounter = true;
     }
 
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     bindings.threadsPerGroup = m_threadsPerGroup;
     bindings.maxWorkItemCount = m_maxWorkItemCount;
     m_pipelines.Clear();

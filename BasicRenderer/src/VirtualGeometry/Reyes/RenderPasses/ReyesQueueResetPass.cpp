@@ -5,7 +5,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/clodReyesResetRootConstants.h"
 
@@ -86,7 +86,7 @@ ReyesQueueResetBindings ReyesQueueResetPass::Declare(org::PassBuilder& declarati
     bindings.ownershipBitsetWordCount = m_ownershipBitsetWordCount;
     bindings.clearDiceQueueCounter = m_clearDiceQueueCounter;
 
-    builder->ConstantBuffer(Builtin::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
     m_pipelines.Clear();
     m_pipelines.Add(bindings.clearCountersPipeline);
     m_pipelines.Add(bindings.clearOwnershipBitsetPipeline);

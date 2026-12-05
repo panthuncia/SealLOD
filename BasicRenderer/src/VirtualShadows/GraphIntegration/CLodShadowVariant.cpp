@@ -7,7 +7,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
@@ -605,49 +605,49 @@ std::shared_ptr<org::Resource> CLodShadowVariant::ProvideResource(org::ResourceI
         return nullptr;
     }
 
-    if (key == Builtin::Shadows::CLodPageTable) {
+    if (key == CLodVsm::PageTable) {
         return m_shadowPageTableTexture;
     }
 
     if (key.ToString() == "sarp.vsm.directional.page-table") return m_shadowPageTableTexture;
 
-    if (key == Builtin::Shadows::CLodPhysicalPages) {
+    if (key == CLodVsm::PhysicalPages) {
         return m_shadowPhysicalPagesTexture;
     }
 
     if (key.ToString() == "sarp.vsm.directional.physical-pages") return m_shadowPhysicalPagesTexture;
 
-    if (key == Builtin::Shadows::CLodClipmapInfo) {
+    if (key == CLodVsm::ClipmapInfo) {
         return m_shadowClipmapInfoBuffer;
     }
 
     if (key.ToString() == "sarp.vsm.directional.clipmap-info") return m_shadowClipmapInfoBuffer;
 
-    if (key == Builtin::Shadows::CLodCompactMainCamera) {
+    if (key == CLodVsm::CompactMainCamera) {
         return m_shadowCompactMainCameraBuffer;
     }
 
     if (key.ToString() == "sarp.vsm.directional.main-camera") return m_shadowCompactMainCameraBuffer;
 
-    if (key == Builtin::Shadows::CLodCompactShadowCameras) {
+    if (key == CLodVsm::CompactShadowCameras) {
         return m_shadowCompactShadowCameraBuffer;
     }
 
     if (key.ToString() == "sarp.vsm.directional.shadow-cameras") return m_shadowCompactShadowCameraBuffer;
 
-    if (key == Builtin::Shadows::CLodDirectionalPageViewInfo) {
+    if (key == CLodVsm::DirectionalPageViewInfo) {
         return m_shadowDirectionalPageViewInfoBuffer;
     }
 
     if (key.ToString() == "sarp.vsm.directional.page-view-info") return m_shadowDirectionalPageViewInfoBuffer;
 
-    if (key == Builtin::Shadows::CLodPageMetadata) {
+    if (key == CLodVsm::PageMetadata) {
         return m_shadowPageMetadataBuffer;
     }
 
     if (key.ToString() == "sarp.vsm.directional.page-metadata") return m_shadowPageMetadataBuffer;
 
-    if (key == Builtin::Shadows::CLodStats) {
+    if (key == CLodVsm::Stats) {
         return m_shadowStatsBuffer;
     }
 
@@ -661,14 +661,14 @@ std::vector<org::ResourceIdentifier> CLodShadowVariant::GetSupportedKeys()
     }
 
     return {
-        Builtin::Shadows::CLodPageTable,
-        Builtin::Shadows::CLodPhysicalPages,
-        Builtin::Shadows::CLodClipmapInfo,
-        Builtin::Shadows::CLodCompactMainCamera,
-        Builtin::Shadows::CLodCompactShadowCameras,
-        Builtin::Shadows::CLodDirectionalPageViewInfo,
-        Builtin::Shadows::CLodPageMetadata,
-        Builtin::Shadows::CLodStats,
+        CLodVsm::PageTable,
+        CLodVsm::PhysicalPages,
+        CLodVsm::ClipmapInfo,
+        CLodVsm::CompactMainCamera,
+        CLodVsm::CompactShadowCameras,
+        CLodVsm::DirectionalPageViewInfo,
+        CLodVsm::PageMetadata,
+        CLodVsm::Stats,
         org::ResourceIdentifier{ "sarp.vsm.directional.page-table" },
         org::ResourceIdentifier{ "sarp.vsm.directional.physical-pages" },
         org::ResourceIdentifier{ "sarp.vsm.directional.clipmap-info" },

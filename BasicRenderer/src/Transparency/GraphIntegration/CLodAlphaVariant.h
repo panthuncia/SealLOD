@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Render/RenderGraph/RenderGraphExtension.h"
+#include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
 namespace org { class RenderGraph; }
 
@@ -23,6 +24,12 @@ public:
     CLodAlphaVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options);
     ~CLodAlphaVariant() override;
 
+    // CLod as a module (CLodManifestRole::Alpha): its optional CLodIn imports.
+    const org::ModuleManifest* GetManifest() const override
+    {
+        static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::Alpha);
+        return &manifest;
+    }
     void GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses) override;
 
     const CLodRasterPipeline& Pipeline() const { return m_pipeline; }

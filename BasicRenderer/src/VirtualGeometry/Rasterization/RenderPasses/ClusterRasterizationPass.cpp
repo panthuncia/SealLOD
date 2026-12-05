@@ -17,7 +17,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
@@ -102,30 +102,30 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
     // A new graph's first declaration: from the views its build started with, as the first Update will see them.
     if (const auto* seed = br::render::BuildUpdateContext()) (void)UpdateViews(*seed);
     builder.ShaderResource(
-            Builtin::PerObjectBuffer,
-            Builtin::NormalMatrixBuffer,
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::PerMaterialDataBuffer,
-            Builtin::PerMaterialOpenPBRDataBuffer,
-            Builtin::Material::TextureStreamingMetadataBuffer,
-            Builtin::SkeletonResources::InverseBindMatrices,
-            Builtin::SkeletonResources::BoneTransforms,
-            Builtin::SkeletonResources::SkinningInstanceInfo,
-            Builtin::CameraBuffer,
-            Builtin::CullingCameraBuffer,
-            Builtin::CLod::Offsets,
-            Builtin::CLod::GroupChunks,
-            Builtin::CLod::Groups,
-			Builtin::CLod::GroupPageMap,
-            Builtin::CLod::Segments,
-            Builtin::CLod::MeshMetadata,
-            Builtin::CLod::AssemblyTransforms,
-            Builtin::CLod::AssemblyBoneRemaps,
-            Builtin::CLod::AssemblyBoneRemapIndices);
-    builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
+            CLodIn::PerObjectBuffer,
+            CLodIn::NormalMatrixBuffer,
+            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::PerMaterialDataBuffer,
+            CLodIn::PerMaterialOpenPBRDataBuffer,
+            CLodIn::Material::TextureStreamingMetadataBuffer,
+            CLodIn::SkeletonResources::InverseBindMatrices,
+            CLodIn::SkeletonResources::BoneTransforms,
+            CLodIn::SkeletonResources::SkinningInstanceInfo,
+            CLodIn::CameraBuffer,
+            CLodIn::CullingCameraBuffer,
+            CLod::Offsets,
+            CLod::GroupChunks,
+            CLod::Groups,
+			CLod::GroupPageMap,
+            CLod::Segments,
+            CLod::MeshMetadata,
+            CLod::AssemblyTransforms,
+            CLod::AssemblyBoneRemaps,
+            CLod::AssemblyBoneRemapIndices);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
     builder.IsGeometryPass();
     ClusterRasterBindings bindings;
     {
@@ -188,30 +188,30 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
         builder.UnorderedAccess(m_AVBOITOccupancyTexture, m_AVBOITScalarExtinctionTexture, m_AVBOITChromaticExtinctionTexture);
     } else if (m_outputKind == CLodRasterOutputKind::AVBOITShading) {
         builder.ShaderResource(
-                Builtin::Light::BufferGroup,
-                Builtin::Environment::PrefilteredCubemapsGroup,
-                Builtin::Environment::InfoBuffer,
-                Builtin::Light::ActiveLightIndices,
-                Builtin::Light::InfoBuffer,
-                Builtin::Light::DirectionalLightCascadeBuffer,
-                Builtin::Light::GridCells,
-                Builtin::Light::GridIndices,
-                Builtin::OpenPBR::FuzzLTC,
-                Builtin::OpenPBR::IdealMetalEnergyComplement,
-                Builtin::OpenPBR::IdealMetalAverageEnergyComplement,
-                Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement,
-                Builtin::Noise::BlueNoise2D,
+                CLodIn::Light::BufferGroup,
+                CLodIn::Environment::PrefilteredCubemapsGroup,
+                CLodIn::Environment::InfoBuffer,
+                CLodIn::Light::ActiveLightIndices,
+                CLodIn::Light::InfoBuffer,
+                CLodIn::Light::DirectionalLightCascadeBuffer,
+                CLodIn::Light::GridCells,
+                CLodIn::Light::GridIndices,
+                CLodIn::OpenPBR::FuzzLTC,
+                CLodIn::OpenPBR::IdealMetalEnergyComplement,
+                CLodIn::OpenPBR::IdealMetalAverageEnergyComplement,
+                CLodIn::OpenPBR::OpaqueDielectricAverageEnergyComplement,
+                CLodIn::Noise::BlueNoise2D,
             m_AVBOITIntegratedTransmittanceTexture, m_AVBOITZeroTransmittanceSliceTexture);
-        builder.ShaderResource(Builtin::OpenPBR::OpaqueDielectricEnergyComplement,
+        builder.ShaderResource(CLodIn::OpenPBR::OpaqueDielectricEnergyComplement,
             {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
         const auto target = [&](const auto& resource) { return builder.RenderTarget(resource).View(); };
         bindings.colors = {target(m_AVBOITAccumulationTexture), target(m_AVBOITNormalizationTexture), target(m_AVBOITShadingExtinctionTexture)};
         bindings.hasColors = true;
         if (m_declaredShadowsEnabled) {
-            builder.ShaderResource(Builtin::Shadows::CLodClipmapInfo, Builtin::Shadows::CLodDirectionalPageViewInfo,
-                Builtin::Shadows::CLodPageMetadata, Builtin::Shadows::CLodPhysicalPages,
-                Builtin::Shadows::CLodCompactMainCamera, Builtin::Shadows::CLodCompactShadowCameras);
-            builder.ShaderResource(Builtin::Shadows::CLodPageTable, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
+            builder.ShaderResource(CLodVsm::ClipmapInfo, CLodVsm::DirectionalPageViewInfo,
+                CLodVsm::PageMetadata, CLodVsm::PhysicalPages,
+                CLodVsm::CompactMainCamera, CLodVsm::CompactShadowCameras);
+            builder.ShaderResource(CLodVsm::PageTable, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
         }
         if (m_AVBOITEarlyDepthTexture) {
             bindings.depth = builder.DepthRead(m_AVBOITEarlyDepthTexture).View();
@@ -223,11 +223,11 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
         bindings.clipmapInfo = builder.ShaderResource(m_virtualShadowClipmapInfoBuffer);
         bindings.physicalPages = builder.UnorderedAccess(m_virtualShadowPhysicalPagesTexture);
         bindings.dynamicPages = builder.UnorderedAccess(m_virtualShadowDynamicPagesTexture);
-        builder.ShaderResource(Builtin::Shadows::CLodDirectionalPageViewInfo);
-        builder.UnorderedAccess(Builtin::Shadows::CLodStats);
+        builder.ShaderResource(CLodVsm::DirectionalPageViewInfo);
+        builder.UnorderedAccess(CLodVsm::Stats);
     }
     if (m_slabResourceGroup) builder.ShaderResource(static_cast<const org::IResourceResolver&>(ResourceGroupResolver(m_slabResourceGroup)));
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     bindings.avboitShading = m_outputKind == CLodRasterOutputKind::AVBOITShading;
     bindings.singleViewVisibility = m_outputKind == CLodRasterOutputKind::VisibilityBuffer && m_viewInputs.size() == 1u;
     m_declaredSingleViewVisibility = bindings.singleViewVisibility;

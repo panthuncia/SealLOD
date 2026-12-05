@@ -22,7 +22,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/ResourceGroup.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Runtime/Device/DescriptorHeapManager.h"
 #include "VirtualGeometry/GeometryStorage/MeshManager.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
@@ -712,24 +712,24 @@ std::shared_ptr<org::Buffer> CLodRayTracingSystem::GetCoarseCut() const {
 }
 
 void CLodRayTracingSystem::RegisterGraphResources(org::RenderGraph& graph) {
-    graph.RegisterResource(Builtin::RayTracing::Tlas, m_tlasStorage.buffer);
-    graph.RegisterResource(Builtin::RayTracing::BlasData, m_blasResult);
-    graph.RegisterResource(Builtin::RayTracing::BlasCache, m_bcPool.buffer);
-    graph.RegisterResource(Builtin::RayTracing::ClasPool, m_clasPool.buffer);
-    graph.RegisterResource(Builtin::RayTracing::ClasInfo, m_clasInfo.buffer);
-    graph.RegisterResource(Builtin::RayTracing::InstanceRows, m_partitionedTlas ? m_ptlasSlotRows.buffer : m_instanceRows.buffer);
-    graph.RegisterResolver(Builtin::RayTracing::MicromapArrays, std::make_shared<ResourceGroupResolver>(m_ommArrays));
+    graph.RegisterResource(CLodRt::Tlas, m_tlasStorage.buffer);
+    graph.RegisterResource(CLodRt::BlasData, m_blasResult);
+    graph.RegisterResource(CLodRt::BlasCache, m_bcPool.buffer);
+    graph.RegisterResource(CLodRt::ClasPool, m_clasPool.buffer);
+    graph.RegisterResource(CLodRt::ClasInfo, m_clasInfo.buffer);
+    graph.RegisterResource(CLodRt::InstanceRows, m_partitionedTlas ? m_ptlasSlotRows.buffer : m_instanceRows.buffer);
+    graph.RegisterResolver(CLodRt::MicromapArrays, std::make_shared<ResourceGroupResolver>(m_ommArrays));
 }
 
 void CLodRayTracingSystem::DeclareTracing(org::RenderPassBuilder& builder) {
     // Rays reach the BLAS batch through the TLAS, the CLAS in the pool through the BLASes, and micromaps through those.
-    builder.AccelerationStructureRead(Builtin::RayTracing::Tlas);
-    builder.AccelerationStructureRead(Builtin::RayTracing::BlasData);
-    builder.AccelerationStructureRead(Builtin::RayTracing::BlasCache); // A placeholder when the cache is off.
-    builder.AccelerationStructureRead(Builtin::RayTracing::ClasPool);
-    builder.AccelerationStructureRead(Builtin::RayTracing::MicromapArrays);
-    builder.ShaderResource(Builtin::RayTracing::ClasInfo);
-    builder.ShaderResource(Builtin::RayTracing::InstanceRows);
+    builder.AccelerationStructureRead(CLodRt::Tlas);
+    builder.AccelerationStructureRead(CLodRt::BlasData);
+    builder.AccelerationStructureRead(CLodRt::BlasCache); // A placeholder when the cache is off.
+    builder.AccelerationStructureRead(CLodRt::ClasPool);
+    builder.AccelerationStructureRead(CLodRt::MicromapArrays);
+    builder.ShaderResource(CLodRt::ClasInfo);
+    builder.ShaderResource(CLodRt::InstanceRows);
 }
 
 void CLodRayTracingSystem::DeclareSceneClas(org::RenderPassBuilder& builder) const {

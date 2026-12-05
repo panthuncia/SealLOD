@@ -10,7 +10,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 
@@ -96,33 +96,33 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
     };
 
     builder->ShaderResource(
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::PerObjectBuffer,
-            Builtin::CullingCameraBuffer,
-            Builtin::CameraBuffer,
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-			Builtin::CLod::Offsets,
-            Builtin::CLod::MeshMetadata,
-            Builtin::CLod::Groups,
-            Builtin::CLod::GroupPageMap,
-            Builtin::CLod::AssemblyTransforms,
-            Builtin::CLod::AssemblyBoneRemaps,
-            Builtin::CLod::AssemblyBoneRemapIndices,
-            Builtin::SkeletonResources::InverseBindMatrices,
-            Builtin::SkeletonResources::InverseSkinMatrices,
-            Builtin::SkeletonResources::BoneTransforms,
-            Builtin::SkeletonResources::SkinningInstanceInfo);
-    builder->ShaderResource(Builtin::CLod::AssemblyTransforms);
-    builder->UnorderedAccess(Builtin::DebugVisualization);
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::PerObjectBuffer,
+            CLodIn::CullingCameraBuffer,
+            CLodIn::CameraBuffer,
+            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+			CLod::Offsets,
+            CLod::MeshMetadata,
+            CLod::Groups,
+            CLod::GroupPageMap,
+            CLod::AssemblyTransforms,
+            CLod::AssemblyBoneRemaps,
+            CLod::AssemblyBoneRemapIndices,
+            CLodIn::SkeletonResources::InverseBindMatrices,
+            CLodIn::SkeletonResources::InverseSkinMatrices,
+            CLodIn::SkeletonResources::BoneTransforms,
+            CLodIn::SkeletonResources::SkinningInstanceInfo);
+    builder->ShaderResource(CLod::AssemblyTransforms);
+    builder->UnorderedAccess(CLodIn::DebugVisualization);
     builder->InternalTransition(m_voxelIndirectArgsBuffers[0], indirectState)
         .InternalTransition(m_voxelIndirectArgsBuffers[1], indirectState);
-    builder->ConstantBuffer(Builtin::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
 
     m_viewRasterInfoTable.Declare(*builder);
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
-        builder->ShaderResource(Builtin::Shadows::CLodDirectionalPageViewInfo);
+        builder->ShaderResource(CLodVsm::DirectionalPageViewInfo);
     }
 
     if (m_slabResourceGroup) {

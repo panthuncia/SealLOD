@@ -6,7 +6,7 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/Buffers/Buffer.h"
@@ -37,9 +37,9 @@ VirtualShadowMapMarkPagesBindings VirtualShadowMapMarkPagesPass::Declare(org::Pa
 {
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
-    builder->ShaderResource(Builtin::Shadows::CLodCompactMainCamera);
+    builder->ShaderResource(CLodVsm::CompactMainCamera);
     // Local light faces' slice rows and cameras.
-    builder->ShaderResource(Builtin::Shadows::CLodCompactShadowCameras, Builtin::Shadows::CLodClipmapInfo);
+    builder->ShaderResource(CLodVsm::CompactShadowCameras, CLodVsm::ClipmapInfo);
     org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
     signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);

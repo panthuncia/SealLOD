@@ -10,7 +10,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
@@ -64,46 +64,46 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     builder->ShaderResource(
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::PerObjectBuffer,
-            Builtin::CullingCameraBuffer,
-            Builtin::CameraBuffer,
-            Builtin::Shadows::CLodDirectionalPageViewInfo,
-            Builtin::PerMaterialDataBuffer,
-            Builtin::CLod::Offsets,
-            Builtin::CLod::MeshMetadata,
-            Builtin::PerMaterialOpenPBRDataBuffer,
-            Builtin::Terrain::Sets,
-            Builtin::Terrain::Layers,
-            Builtin::Terrain::StochasticLayers,
-            Builtin::Terrain::LayerRefs,
-            Builtin::Terrain::Regions,
-            Builtin::Terrain::WeightBlocks,
-            Builtin::Terrain::RvtInfo,
-            Builtin::Terrain::RvtClipInfos,
-            Builtin::Terrain::RvtPageTable,
-            Builtin::Terrain::RvtPageKeys,
-            Builtin::Terrain::RvtPhysicalPageOwner,
-            Builtin::Terrain::RvtPhysicalPageAtlas,
-            Builtin::Terrain::RvtHeightResidentCache,
-            Builtin::Terrain::RvtHeightAtlas,
-            Builtin::Terrain::RvtAlbedoAtlas,
-            Builtin::Terrain::RvtNormalAtlas,
-            Builtin::Terrain::RvtMaterialAtlas,
-            Builtin::Material::TextureStreamingMetadataBuffer,
-            Builtin::SkeletonResources::InverseBindMatrices,
-            Builtin::SkeletonResources::BoneTransforms,
-            Builtin::SkeletonResources::SkinningInstanceInfo);
+            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::PerObjectBuffer,
+            CLodIn::CullingCameraBuffer,
+            CLodIn::CameraBuffer,
+            CLodVsm::DirectionalPageViewInfo,
+            CLodIn::PerMaterialDataBuffer,
+            CLod::Offsets,
+            CLod::MeshMetadata,
+            CLodIn::PerMaterialOpenPBRDataBuffer,
+            CLodIn::Terrain::Sets,
+            CLodIn::Terrain::Layers,
+            CLodIn::Terrain::StochasticLayers,
+            CLodIn::Terrain::LayerRefs,
+            CLodIn::Terrain::Regions,
+            CLodIn::Terrain::WeightBlocks,
+            CLodIn::Terrain::RvtInfo,
+            CLodIn::Terrain::RvtClipInfos,
+            CLodIn::Terrain::RvtPageTable,
+            CLodIn::Terrain::RvtPageKeys,
+            CLodIn::Terrain::RvtPhysicalPageOwner,
+            CLodIn::Terrain::RvtPhysicalPageAtlas,
+            CLodIn::Terrain::RvtHeightResidentCache,
+            CLodIn::Terrain::RvtHeightAtlas,
+            CLodIn::Terrain::RvtAlbedoAtlas,
+            CLodIn::Terrain::RvtNormalAtlas,
+            CLodIn::Terrain::RvtMaterialAtlas,
+            CLodIn::Material::TextureStreamingMetadataBuffer,
+            CLodIn::SkeletonResources::InverseBindMatrices,
+            CLodIn::SkeletonResources::BoneTransforms,
+            CLodIn::SkeletonResources::SkinningInstanceInfo);
     builder->UnorderedAccess(
-            Builtin::Material::TextureStreamingFeedbackBuffer,
-            Builtin::Terrain::RvtRequestMasks,
-            Builtin::Terrain::RvtRequestList,
-            Builtin::Terrain::RvtCounters,
-            Builtin::Terrain::RvtStats);
-    builder->ConstantBuffer(Builtin::PerFrameBuffer);
+            CLodIn::Material::TextureStreamingFeedbackBuffer,
+            CLodIn::Terrain::RvtRequestMasks,
+            CLodIn::Terrain::RvtRequestList,
+            CLodIn::Terrain::RvtCounters,
+            CLodIn::Terrain::RvtStats);
+    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
 
     if (m_slabResourceGroup) {
         builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));

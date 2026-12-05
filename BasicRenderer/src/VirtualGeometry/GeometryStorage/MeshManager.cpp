@@ -32,7 +32,7 @@
 #include <cassert>
 #include <tracy/Tracy.hpp>
 
-#include "../../../generated/BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
@@ -131,26 +131,25 @@ MeshManager::MeshManager() {
 	org::memory::SetResourceUsageHint(*m_clusterLODAssemblyBoneRemapIndices, "Cluster LOD data");
 	org::memory::SetResourceUsageHint(*m_clodGroupPageMap, "Cluster LOD streaming");
 
-	m_resources[Builtin::PerMeshBuffer] = m_perMeshBuffers;
-	m_resources[Builtin::PerMeshInstanceBuffer] = m_perMeshInstanceBuffers;
+	m_resources[CLodIn::PerMeshBuffer] = m_perMeshBuffers;
+	m_resources[CLodIn::PerMeshInstanceBuffer] = m_perMeshInstanceBuffers;
 
-	m_resources[Builtin::CLod::Offsets] = m_perMeshInstanceClodOffsets;
-	m_resources[Builtin::CLod::GroupChunks] = m_clodSharedGroupChunks;
-	m_resources[Builtin::CLod::MeshMetadata] = m_clodMeshMetadata;
-	m_resources[CLodLevelInfosBufferId] = m_clodHierarchyLevelInfos;
-	m_resources[Builtin::CLod::Groups] = m_clusterLODGroups;
-	m_resources[Builtin::CLod::Segments] = m_clusterLODSegments;
-	//m_resources[Builtin::CLod::MeshletBounds] = m_clusterLODMeshletBounds;
-	m_resources[Builtin::CLod::Nodes] = m_clusterLODNodes;
-	m_resources[Builtin::CLod::NodeSkinningInfos] = m_clusterLODNodeSkinningInfos;
-	m_resources[Builtin::CLod::NodeBoneIndices] = m_clusterLODNodeBoneIndices;
-	m_resources[Builtin::CLod::AssemblyTransforms] = m_clusterLODAssemblyTransforms;
-	m_resources[Builtin::CLod::AssemblyInstances] = m_clusterLODAssemblyInstances;
-	m_resources[Builtin::CLod::AssemblyBoneRemaps] = m_clusterLODAssemblyBoneRemaps;
-	m_resources[Builtin::CLod::AssemblyBoneRemapIndices] = m_clusterLODAssemblyBoneRemapIndices;
-	m_resources[Builtin::CLod::GroupPageMap] = m_clodGroupPageMap;
-	m_resources[Builtin::CLod::AssemblyMaterialBases] = m_clodAssemblyMaterialBases;
-	m_resources[Builtin::CLod::MaterialPalettes] = m_clodMaterialPalettes;
+	m_resources[CLod::Offsets] = m_perMeshInstanceClodOffsets;
+	m_resources[CLod::GroupChunks] = m_clodSharedGroupChunks;
+	m_resources[CLod::MeshMetadata] = m_clodMeshMetadata;
+	m_resources[CLod::LevelInfos] = m_clodHierarchyLevelInfos;
+	m_resources[CLod::Groups] = m_clusterLODGroups;
+	m_resources[CLod::Segments] = m_clusterLODSegments;
+	m_resources[CLod::Nodes] = m_clusterLODNodes;
+	m_resources[CLod::NodeSkinningInfos] = m_clusterLODNodeSkinningInfos;
+	m_resources[CLod::NodeBoneIndices] = m_clusterLODNodeBoneIndices;
+	m_resources[CLod::AssemblyTransforms] = m_clusterLODAssemblyTransforms;
+	m_resources[CLod::AssemblyInstances] = m_clusterLODAssemblyInstances;
+	m_resources[CLod::AssemblyBoneRemaps] = m_clusterLODAssemblyBoneRemaps;
+	m_resources[CLod::AssemblyBoneRemapIndices] = m_clusterLODAssemblyBoneRemapIndices;
+	m_resources[CLod::GroupPageMap] = m_clodGroupPageMap;
+	m_resources[CLod::AssemblyMaterialBases] = m_clodAssemblyMaterialBases;
+	m_resources[CLod::MaterialPalettes] = m_clodMaterialPalettes;
 
 	// Page pool
 	{
@@ -171,7 +170,7 @@ MeshManager::MeshManager() {
 		m_clodPagePool = std::make_shared<PagePool>(ppConfig);
 	}
 	org::memory::SetResourceUsageHint(*m_clodPagePool->GetPageTableBuffer(), "Cluster LOD streaming");
-	m_resources[Builtin::CLod::PageTable] = m_clodPagePool->GetPageTableBuffer();
+	m_resources[CLod::PageTable] = m_clodPagePool->GetPageTableBuffer();
 	// Slab buffers are registered dynamically as they're allocated.
 	// The PagePoolSlabBase descriptor is resolved per-pass from the first slab.
 
@@ -1878,22 +1877,22 @@ void MeshManager::SetRendererStateServices(br::render::RendererStateRequestServi
 	m_geometryFramesInFlight = (std::max)(framesInFlight, 1u);
 	if (!service || !m_geometryUploadService || !m_graphBufferBindings.empty()) return;
 	const std::array definitions{
-		std::tuple{ org::ResourceIdentifier{ Builtin::PerMeshBuffer }, m_perMeshBuffers, 1ull, uint32_t(sizeof(PerMeshCB)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::PerMeshInstanceBuffer }, m_perMeshInstanceBuffers, 2ull, uint32_t(sizeof(PerMeshInstanceCB)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::Offsets }, m_perMeshInstanceClodOffsets, 3ull, uint32_t(sizeof(MeshInstanceClodOffsets)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::MeshMetadata }, m_clodMeshMetadata, 5ull, uint32_t(sizeof(CLodMeshMetadata)) },
-		std::tuple{ org::ResourceIdentifier{ CLodLevelInfosBufferId }, m_clodHierarchyLevelInfos, 6ull, uint32_t(sizeof(CLodHierarchyLevelInfo)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::Groups }, m_clusterLODGroups, 7ull, uint32_t(sizeof(ClusterLODGroup)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::Segments }, m_clusterLODSegments, 8ull, uint32_t(sizeof(ClusterLODGroupSegment)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::Nodes }, m_clusterLODNodes, 9ull, uint32_t(sizeof(ClusterLODNode)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::NodeSkinningInfos }, m_clusterLODNodeSkinningInfos, 10ull, uint32_t(sizeof(ClusterLODNodeSkinningInfo)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::NodeBoneIndices }, m_clusterLODNodeBoneIndices, 11ull, uint32_t(sizeof(uint32_t)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::AssemblyTransforms }, m_clusterLODAssemblyTransforms, 12ull, uint32_t(sizeof(ClusterLODAssemblyTransform)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::AssemblyInstances }, m_clusterLODAssemblyInstances, 13ull, uint32_t(sizeof(ClusterLODAssemblyInstance)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::AssemblyBoneRemaps }, m_clusterLODAssemblyBoneRemaps, 14ull, uint32_t(sizeof(ClusterLODAssemblyBoneRemap)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::AssemblyBoneRemapIndices }, m_clusterLODAssemblyBoneRemapIndices, 15ull, uint32_t(sizeof(uint32_t)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::AssemblyMaterialBases }, m_clodAssemblyMaterialBases, 17ull, uint32_t(sizeof(uint32_t)) },
-		std::tuple{ org::ResourceIdentifier{ Builtin::CLod::MaterialPalettes }, m_clodMaterialPalettes, 18ull, uint32_t(sizeof(CLodMaterialPaletteEntry)) }
+		std::tuple{ org::ResourceIdentifier{ CLodIn::PerMeshBuffer }, m_perMeshBuffers, 1ull, uint32_t(sizeof(PerMeshCB)) },
+		std::tuple{ org::ResourceIdentifier{ CLodIn::PerMeshInstanceBuffer }, m_perMeshInstanceBuffers, 2ull, uint32_t(sizeof(PerMeshInstanceCB)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::Offsets }, m_perMeshInstanceClodOffsets, 3ull, uint32_t(sizeof(MeshInstanceClodOffsets)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::MeshMetadata }, m_clodMeshMetadata, 5ull, uint32_t(sizeof(CLodMeshMetadata)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::LevelInfos }, m_clodHierarchyLevelInfos, 6ull, uint32_t(sizeof(CLodHierarchyLevelInfo)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::Groups }, m_clusterLODGroups, 7ull, uint32_t(sizeof(ClusterLODGroup)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::Segments }, m_clusterLODSegments, 8ull, uint32_t(sizeof(ClusterLODGroupSegment)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::Nodes }, m_clusterLODNodes, 9ull, uint32_t(sizeof(ClusterLODNode)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::NodeSkinningInfos }, m_clusterLODNodeSkinningInfos, 10ull, uint32_t(sizeof(ClusterLODNodeSkinningInfo)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::NodeBoneIndices }, m_clusterLODNodeBoneIndices, 11ull, uint32_t(sizeof(uint32_t)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::AssemblyTransforms }, m_clusterLODAssemblyTransforms, 12ull, uint32_t(sizeof(ClusterLODAssemblyTransform)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::AssemblyInstances }, m_clusterLODAssemblyInstances, 13ull, uint32_t(sizeof(ClusterLODAssemblyInstance)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::AssemblyBoneRemaps }, m_clusterLODAssemblyBoneRemaps, 14ull, uint32_t(sizeof(ClusterLODAssemblyBoneRemap)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::AssemblyBoneRemapIndices }, m_clusterLODAssemblyBoneRemapIndices, 15ull, uint32_t(sizeof(uint32_t)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::AssemblyMaterialBases }, m_clodAssemblyMaterialBases, 17ull, uint32_t(sizeof(uint32_t)) },
+		std::tuple{ org::ResourceIdentifier{ CLod::MaterialPalettes }, m_clodMaterialPalettes, 18ull, uint32_t(sizeof(CLodMaterialPaletteEntry)) }
 	};
 	// GroupChunks and GroupPageMap are mutable CLOD residency state, not immutable
 	// mesh topology. CLodStreamingSystem owns their stable backing and updates it
@@ -1994,7 +1993,7 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 		rootInput->buffers.push_back({ binding.key, revision, binding.elementStride, binding.catalogVariant });
 		requirements.push_back(br::render::Exact(binding.submittedVersion,
 			br::render::ArtifactReadiness::GpuReady));
-		if (binding.identifier == org::ResourceIdentifier{ Builtin::CLod::Groups }) {
+		if (binding.identifier == org::ResourceIdentifier{ CLod::Groups }) {
 			clodGroupCount = static_cast<std::uint32_t>(captures[i].elementCount);
 		}
 	}

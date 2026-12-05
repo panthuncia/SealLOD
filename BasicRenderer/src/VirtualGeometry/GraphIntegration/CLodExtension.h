@@ -9,6 +9,7 @@
 namespace org { class RenderGraph; }
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodVisKeySpace.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
+#include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
 #include "VirtualGeometry/Streaming/CLodStreamingGraphBinding.h"
@@ -26,6 +27,12 @@ struct CLodVariantTraits;
 class CLodStreamingTailExtension final : public org::IRenderGraphExtension {
 public:
     explicit CLodStreamingTailExtension(std::shared_ptr<CLodStreamingSystem> streamingSystem);
+    // CLod as a module (CLodManifestRole::StreamingTail): no imports, it uses only CLod's own resources.
+    const org::ModuleManifest* GetManifest() const override
+    {
+        static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::StreamingTail);
+        return &manifest;
+    }
     void PrepareForBuild(org::RenderGraph& rg) override;
     void Initialize(org::RenderGraph& rg) override;
     void GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses) override;
@@ -52,7 +59,8 @@ public:
     explicit CLodExtension(uint32_t maxVisibleClusters, CLodExtensionOptions options = {});
     ~CLodExtension() override;
 
-    // CLod as a module: the anchors it exports (clod::kAnchors) and its optional visibility buffer import.
+    // CLod as a module (CLodManifestRole::Core): the anchors it exports (clod::kAnchors), its optional visibility buffer import
+    // and its optional CLodIn imports.
     const org::ModuleManifest* GetManifest() const override { return &m_manifest; }
     void PrepareForBuild(org::RenderGraph& rg) override;
     void Initialize(org::RenderGraph& rg) override;

@@ -5,7 +5,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
 
 RasterBucketCreateCommandPass::RasterBucketCreateCommandPass(
@@ -35,7 +35,7 @@ RasterBucketCreateCommandBindings RasterBucketCreateCommandPass::Declare(org::Pa
         bindings.replayState = builder.ShaderResource(m_occlusionReplayStateBuffer);
         bindings.nodeInputs = builder.UnorderedAccess(m_occlusionNodeGpuInputsBuffer);
     }
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     bindings.visibleCapacity = m_visibleClustersCapacity;
     bindings.patchReplay = m_patchReplayNodeInputs;
     m_pipelines.Clear();

@@ -241,8 +241,12 @@ struct CullingFixture {
     CullingFixture(bool firstPass, bool windCache)
     {
         auto& b = bindings;
-        b.programs = {Pipeline(1), Pipeline(2), Pipeline(3), Pipeline(4), Pipeline(5), Pipeline(6),
-            Pipeline(7), Pipeline(8), Pipeline(9), Pipeline(10), Pipeline(11), Pipeline(12), br::CommandSignatureState(Signature(40))};
+        using br::tests::ModulePipelineOf;
+        b.programs = {ModulePipelineOf(Pipeline(1)), ModulePipelineOf(Pipeline(2)), ModulePipelineOf(Pipeline(3)),
+            ModulePipelineOf(Pipeline(4)), ModulePipelineOf(Pipeline(5)), ModulePipelineOf(Pipeline(6)),
+            ModulePipelineOf(Pipeline(7)), ModulePipelineOf(Pipeline(8)), ModulePipelineOf(Pipeline(9)),
+            ModulePipelineOf(Pipeline(10)), ModulePipelineOf(Pipeline(11)), ModulePipelineOf(Pipeline(12)),
+            br::tests::ModuleSignatureOf(Signature(40))};
         b.visibleClusters = declared.Declare();
         b.visibleClusterTransformIndices = declared.Declare();
         b.visibleClustersCounter = declared.Declare();

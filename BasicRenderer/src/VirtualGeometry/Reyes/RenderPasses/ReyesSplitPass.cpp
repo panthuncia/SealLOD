@@ -3,7 +3,7 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "../shaders/PerPassRootConstants/clodReyesSplitRootConstants.h"
@@ -69,17 +69,17 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     builder->ShaderResource(
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::PerObjectBuffer,
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-            Builtin::PerMaterialDataBuffer,
-            Builtin::PerMaterialOpenPBRDataBuffer,
-            Builtin::Material::TextureStreamingMetadataBuffer,
-            Builtin::CullingCameraBuffer,
-            Builtin::CameraBuffer);
-    builder->UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::PerObjectBuffer,
+            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::PerMaterialDataBuffer,
+            CLodIn::PerMaterialOpenPBRDataBuffer,
+            CLodIn::Material::TextureStreamingMetadataBuffer,
+            CLodIn::CullingCameraBuffer,
+            CLodIn::CameraBuffer);
+    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
     ReyesSplitBindings bindings;
     bindings.clearCountersPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
         L"ClearReyesSplitOutputCountersCSMain", "CLod.ReyesSplit.ClearCounters.PSO"));
@@ -116,14 +116,14 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
     }
     if (m_shadowClipmapInfoBuffer) {
         bindings.shadowClipmap = builder->ShaderResource(m_shadowClipmapInfoBuffer).View();
-        builder->ShaderResource(Builtin::Shadows::CLodCompactShadowCameras);
+        builder->ShaderResource(CLodVsm::CompactShadowCameras);
         bindings.hasShadowClipmap = true;
     }
     if (m_shadowDirtyHierarchyTexture) {
         bindings.shadowDirty = builder->ShaderResource(m_shadowDirtyHierarchyTexture, org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}).View(); bindings.hasShadowDirty = true;
     }
 
-    builder->ConstantBuffer(Builtin::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
     bindings.capacity = m_maxSplitQueueEntries;
     bindings.maxPassCount = m_maxSplitPassCount;
     bindings.phase = m_phaseIndex;

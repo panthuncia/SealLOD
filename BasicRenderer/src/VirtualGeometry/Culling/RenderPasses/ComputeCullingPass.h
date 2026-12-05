@@ -15,7 +15,6 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "VirtualGeometry/Culling/RenderPasses/ComputeCullingCommands.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
 
 class ComputeCullingPass
     : public org::TypedRenderGraphPass<ComputeCullingPass, ComputeCullingFrame, ComputeCullingBindings>

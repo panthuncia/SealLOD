@@ -7,6 +7,7 @@
 
 #include "Interfaces/IResourceProvider.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
+#include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
 #include "VirtualGeometry/GraphIntegration/CLodStreamingShadowEvents.h"
 namespace org { class RenderGraph; }
@@ -33,6 +34,12 @@ public:
     CLodShadowVariant(uint32_t maxVisibleClusters, CLodExtensionOptions options);
     ~CLodShadowVariant() override;
 
+    // CLod as a module (CLodManifestRole::Shadow): its optional CLodIn imports.
+    const org::ModuleManifest* GetManifest() const override
+    {
+        static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::Shadow);
+        return &manifest;
+    }
     void PrepareForBuild(org::RenderGraph& rg) override;
     void GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses) override;
     std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;

@@ -4,7 +4,7 @@
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/PixelBuffer.h"
 #include "Utilities/Utilities.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
@@ -30,12 +30,12 @@ PerViewLinearDepthCopyBindings PerViewLinearDepthCopyPass::Declare(org::PassBuil
     }
     if (m_writeProjectedDepth) {
         bindings.projectedDepth = builder.UnorderedAccess(
-            Builtin::PrimaryCamera::ProjectedDepthTexture);
+            CLodIn::PrimaryCamera::ProjectedDepthTexture);
         bindings.hasProjectedDepth = true;
-        bindings.canonicalDeviceDepth = builder.UnorderedAccess(Builtin::Surface::DeviceDepth);
+        bindings.canonicalDeviceDepth = builder.UnorderedAccess(CLodIn::Surface::DeviceDepth);
         bindings.hasCanonicalDeviceDepth = true;
     }
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     m_pipeline = bindings.pipeline;
     return bindings;
 }

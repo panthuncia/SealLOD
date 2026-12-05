@@ -15,7 +15,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
@@ -221,26 +221,26 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
     auto* builder = &declaration;
     builder->PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder->ShaderResource(
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-            Builtin::PerMaterialDataBuffer,
-            Builtin::Material::TextureStreamingMetadataBuffer,
-            Builtin::PerMeshInstanceBuffer,
-            Builtin::InstanceDrawRecordBuffer,
-            Builtin::PerInstanceTransformBuffer,
-            Builtin::PerObjectBuffer,
-            Builtin::CLod::Offsets,
-            Builtin::CLod::MeshMetadata,
-            Builtin::CLod::Groups,
-            Builtin::CLod::AssemblyTransforms,
-            Builtin::CLod::AssemblyBoneRemaps,
-            Builtin::CLod::AssemblyBoneRemapIndices,
-            Builtin::CullingCameraBuffer,
-            Builtin::CameraBuffer,
-            Builtin::SkeletonResources::InverseBindMatrices,
-            Builtin::SkeletonResources::BoneTransforms,
-            Builtin::SkeletonResources::SkinningInstanceInfo);
-    builder->UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
-    builder->UnorderedAccess(Builtin::DebugVisualization);
+            CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::PerMaterialDataBuffer,
+            CLodIn::Material::TextureStreamingMetadataBuffer,
+            CLodIn::PerMeshInstanceBuffer,
+            CLodIn::InstanceDrawRecordBuffer,
+            CLodIn::PerInstanceTransformBuffer,
+            CLodIn::PerObjectBuffer,
+            CLod::Offsets,
+            CLod::MeshMetadata,
+            CLod::Groups,
+            CLod::AssemblyTransforms,
+            CLod::AssemblyBoneRemaps,
+            CLod::AssemblyBoneRemapIndices,
+            CLodIn::CullingCameraBuffer,
+            CLodIn::CameraBuffer,
+            CLodIn::SkeletonResources::InverseBindMatrices,
+            CLodIn::SkeletonResources::BoneTransforms,
+            CLodIn::SkeletonResources::SkinningInstanceInfo);
+    builder->UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
+    builder->UnorderedAccess(CLodIn::DebugVisualization);
     // The skin cache pipelines exist only with the cache's buffers.
     const bool skinCache = static_cast<bool>(m_dynamicWindSkinCacheHashBuffer);
     const std::vector<org::modules::PipelineShaderDefine> skinCacheDefines = {
@@ -275,9 +275,9 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
     bindings.viewRasterInfoLayout = m_viewRasterInfoTable.Declaration();
     if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
         bindings.virtualShadow = true;
-        builder->ShaderResource(Builtin::Shadows::CLodDirectionalPageViewInfo);
+        builder->ShaderResource(CLodVsm::DirectionalPageViewInfo);
         // A cluster that fails to load is counted there (rasterWorkDroppedCount).
-        builder->UnorderedAccess(Builtin::Shadows::CLodStats);
+        builder->UnorderedAccess(CLodVsm::Stats);
         if (m_telemetryBuffer) {
             bindings.telemetry = builder->UnorderedAccess(m_telemetryBuffer).View();
             bindings.hasTelemetry = true;
@@ -290,7 +290,7 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
             bindings.skinWork = builder->UnorderedAccess(m_dynamicWindSkinCacheWorkRecordsBuffer).View();
             bindings.skinArgs = builder->UnorderedAccess(m_dynamicWindSkinCacheIndirectArgsBuffer).View();
             builder->IndirectArguments(m_dynamicWindSkinCacheIndirectArgsBuffer);
-            bindings.skinMembership = builder->ShaderResource("Builtin::DynamicWind::VisibleSkeletonMembership").View();
+            bindings.skinMembership = builder->ShaderResource(CLodIn::DynamicWind::VisibleSkeletonMembership).View();
             bindings.skinCacheHashEntries = m_dynamicWindSkinCacheHashEntryCount;
             bindings.skinCachePositionCapacity = m_dynamicWindSkinCachePositionCapacity;
             bindings.hasSkinCache = true;
@@ -310,7 +310,7 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
         builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
     }
 
-    builder->ConstantBuffer(Builtin::PerFrameBuffer);
+    builder->ConstantBuffer(CLodIn::PerFrameBuffer);
     return bindings;
 }
 

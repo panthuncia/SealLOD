@@ -10,12 +10,12 @@
 
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/PassRevision.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BuiltinResources.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
@@ -112,7 +112,7 @@ void ComputeCullingPass::CreateFrontiers()
 ComputeCullingPrograms ComputeCullingPass::DeclarePrograms(org::PassBuilder& builder) const
 {
     const std::wstring voxelTableDefine = m_voxelQueueTable.ShaderDefine();
-    std::vector<br::PipelineShaderDefine> defines = {
+    std::vector<org::modules::PipelineShaderDefine> defines = {
         { L"CLOD_WG_ENABLE_SW_CLASSIFICATION", m_config.UsesSWClassification() ? L"1" : L"0" },
         { L"CLOD_WG_ENABLE_SW_NODE_OUTPUT", L"0" },
         { L"CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW", m_config.UsesVirtualShadowOutput() ? L"1" : L"0" },
@@ -130,13 +130,14 @@ ComputeCullingPrograms ComputeCullingPass::DeclarePrograms(org::PassBuilder& bui
     auto leafDefines = defines;
     leafDefines.push_back({ L"CLOD_PC_LEAF_ONLY", L"1" });
 
-    const auto culling = [&](const wchar_t* entry, const std::vector<br::PipelineShaderDefine>& programDefines, const char* name) {
-        return br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/computeCulling.hlsl", entry, name, programDefines));
+    auto& service = br::render::CLodPipelineService();
+    const auto culling = [&](const wchar_t* entry, const std::vector<org::modules::PipelineShaderDefine>& programDefines, const char* name) {
+        return service.DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/computeCulling.hlsl", entry, name, programDefines));
     };
     ComputeCullingPrograms p;
-    p.clearCounter = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+    p.clearCounter = service.DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
         L"ClearUintStructuredBufferCSMain", "HierarchicalDispatchCulling.ClearUint"));
-    p.createRasterBucketCommand = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+    p.createRasterBucketCommand = service.DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
         L"CreateRasterBucketsHistogramCommandCSMain", "HierarchicalDispatchCulling.CreateRasterBucketsHistogramCommand"));
     p.buildDispatchArgs = culling(L"BuildPureComputeDispatchArgsCS", defines, "CLod.PureCompute.BuildDispatchArgs");
     p.buildDualDispatchArgs = culling(L"BuildPureComputeDualDispatchArgsCS", defines, "CLod.PureCompute.BuildDualDispatchArgs");
@@ -155,10 +156,10 @@ ComputeCullingPrograms ComputeCullingPass::DeclarePrograms(org::PassBuilder& bui
 // before the pass is first prepared on a device, and a rebuild may not change a shader's resource interface.
 void ComputeCullingPass::ValidatePrograms(const ComputeCullingPrograms& p, org::BackendInstanceId device) const
 {
-    const auto* identity = p.objectCull.GetPayload(device).get();
+    const auto* identity = p.objectCull.PayloadFor(device).get();
     if (m_validatedPrograms.load(std::memory_order_acquire) == identity) return;
-    const auto slots = [&](const br::PipelineState& pipeline) -> const org::PipelineResources& {
-        const auto payload = pipeline.GetPayload(device);
+    const auto slots = [&](const org::modules::ModulePipeline& pipeline) -> const org::PipelineResources& {
+        const auto payload = pipeline.PayloadFor(device);
         if (!payload || !payload->pso) throw std::logic_error("Compute culling prepared before its pipelines were built");
         return payload->pipelineResources;
     };
@@ -181,9 +182,9 @@ ComputeCullingShadowViews ComputeCullingPass::DeclareVirtualShadow(org::PassBuil
 {
     const auto& shadow = m_resources.virtualShadow;
     builder.ShaderResource(
-        Builtin::Shadows::CLodClipmapInfo,
-        Builtin::Shadows::CLodDirectionalPageViewInfo,
-        Builtin::Shadows::CLodCompactShadowCameras);
+        CLodVsm::ClipmapInfo,
+        CLodVsm::DirectionalPageViewInfo,
+        CLodVsm::CompactShadowCameras);
     ComputeCullingShadowViews views;
     const auto srv = [&](const auto& resource, org::DeclaredViewToken& token) {
         if (resource) token = builder.ShaderResource(resource).View();
@@ -225,7 +226,8 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
 
     ComputeCullingBindings bindings{};
     bindings.programs = DeclarePrograms(builder);
-    bindings.programs.dispatchSignature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
+    bindings.programs.dispatchSignature =
+        br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature());
     m_programs = bindings.programs;
     bindings.maxVisibleClusters = m_config.maxVisibleClusters;
     bindings.isFirstPass = m_config.isFirstPass;
@@ -261,43 +263,43 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
     fv.leafDispatchArgs = uav(f.leafDispatchArgs);
     fv.clusterDispatchArgs = uav(f.clusterDispatchArgs);
     builder.UnorderedAccess(
-        Builtin::CLod::StreamingLoadRequestKeys,
-        Builtin::CLod::StreamingLoadRequests,
-        Builtin::CLod::StreamingLoadCounter,
-        Builtin::CLod::StreamingTouchedGroupsCounter,
-        Builtin::CLod::StreamingTouchedGroups,
-        Builtin::CLod::StreamingTouchedGroupsBits);
+        CLod::StreamingLoadRequestKeys,
+        CLod::StreamingLoadRequests,
+        CLod::StreamingLoadCounter,
+        CLod::StreamingTouchedGroupsCounter,
+        CLod::StreamingTouchedGroups,
+        CLod::StreamingTouchedGroupsBits);
     builder.ShaderResource(
-        Builtin::IndirectCommandBuffers::Master,
-        Builtin::CLod::Offsets,
-        Builtin::CLod::Groups,
-        Builtin::CLod::Segments,
-        Builtin::CLod::Nodes,
-        Builtin::CLod::NodeSkinningInfos,
-        Builtin::CLod::NodeBoneIndices,
-        Builtin::CLod::AssemblyInstances,
-        Builtin::CLod::AssemblyTransforms,
-        Builtin::CLod::AssemblyBoneRemaps,
-        Builtin::CLod::AssemblyBoneRemapIndices,
-        Builtin::CLod::StreamingNonResidentBits,
-        Builtin::CLod::MeshMetadata,
-        CLodLevelInfosBufferId,
-        Builtin::CLod::GroupPageMap,
-        Builtin::CLod::StreamingRuntimeState,
-        Builtin::CullingCameraBuffer,
-        Builtin::PerMeshInstanceBuffer,
-        Builtin::InstanceDrawRecordBuffer,
-        Builtin::SkinnedAssemblyPlacements,
-        Builtin::PerInstanceTransformBuffer,
-        Builtin::PerObjectBuffer,
-        Builtin::CameraBuffer,
-        Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
-        Builtin::PerMaterialDataBuffer,
-        Builtin::Material::TextureStreamingMetadataBuffer,
-        Builtin::SkeletonResources::InverseBindMatrices,
-        Builtin::SkeletonResources::BoneTransforms,
-        Builtin::SkeletonResources::SkinningInstanceInfo);
-    builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
+        CLodIn::IndirectCommandBuffers::Master,
+        CLod::Offsets,
+        CLod::Groups,
+        CLod::Segments,
+        CLod::Nodes,
+        CLod::NodeSkinningInfos,
+        CLod::NodeBoneIndices,
+        CLod::AssemblyInstances,
+        CLod::AssemblyTransforms,
+        CLod::AssemblyBoneRemaps,
+        CLod::AssemblyBoneRemapIndices,
+        CLod::StreamingNonResidentBits,
+        CLod::MeshMetadata,
+        CLod::LevelInfos,
+        CLod::GroupPageMap,
+        CLod::StreamingRuntimeState,
+        CLodIn::CullingCameraBuffer,
+        CLodIn::PerMeshInstanceBuffer,
+        CLodIn::InstanceDrawRecordBuffer,
+        CLodIn::SkinnedAssemblyPlacements,
+        CLodIn::PerInstanceTransformBuffer,
+        CLodIn::PerObjectBuffer,
+        CLodIn::CameraBuffer,
+        CLodIn::PerMeshBuffer, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+        CLodIn::PerMaterialDataBuffer,
+        CLodIn::Material::TextureStreamingMetadataBuffer,
+        CLodIn::SkeletonResources::InverseBindMatrices,
+        CLodIn::SkeletonResources::BoneTransforms,
+        CLodIn::SkeletonResources::SkinningInstanceInfo);
+    builder.UnorderedAccess(CLodIn::Material::TextureStreamingFeedbackBuffer);
     br::render::DeclareCullingWorkloadInputs(builder, m_config);
     builder.InternalTransition(outputs.visibleClustersCounter, computeReadState);
     builder.InternalTransition(replay.state, computeReadState);
@@ -337,7 +339,7 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
         bindings.windBounds = uav(m_windCache.bounds);
         // This read both enforces SimulateInstancesPhase2 -> shadow traversal
         // ordering and limits caching to placements accepted by DynamicWind.
-        bindings.windMembership = builder.ShaderResource("Builtin::DynamicWind::VisibleSkeletonMembership").View();
+        bindings.windMembership = builder.ShaderResource(CLodIn::DynamicWind::VisibleSkeletonMembership).View();
     }
     if (m_config.UsesVirtualShadowOutput()) {
         bindings.shadow = DeclareVirtualShadow(builder);
@@ -357,7 +359,7 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
                 builder.ShaderResource(m_resources.phase1Counters.swVisibleClustersCounter).View();
     }
 
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(CLodIn::PerFrameBuffer);
     return bindings;
 }
 
@@ -460,7 +462,7 @@ void ComputeCullingPass::Revision(std::vector<uint64_t>& out) const
              &m_programs.buildDualDispatchArgs, &m_programs.buildReplayDispatchArgs, &m_programs.clearTraversalCounters,
              &m_programs.objectCull, &m_programs.seedReplayNodes, &m_programs.seedReplayClusters, &m_programs.traverseNodes,
              &m_programs.traverseLeaves, &m_programs.cullClusters})
-        br::render::AppendPipelineRevision(out, *pipeline);
+        org::modules::AppendPipelineRevision(out, *pipeline);
     const auto& s = m_taken.settings;
     out.push_back((s.telemetry ? 1u : 0u) | (s.occlusion ? 2u : 0u) | (s.predictiveInvalidation ? 4u : 0u)
         | (s.frustumCulling ? 8u : 0u) | (uint64_t{s.softwareRasterThreshold} << 32));

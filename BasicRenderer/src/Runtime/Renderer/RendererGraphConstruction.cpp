@@ -121,6 +121,7 @@
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include "Runtime/GraphIntegration/IOExtension.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtension.h"
+#include "VirtualGeometry/Integration/BrCLodBindings.h"
 #include "VirtualGeometry/GraphIntegration/CLodRayTracingVariant.h"
 #include "Transparency/GraphIntegration/CLodAlphaVariant.h"
 #include "VirtualShadows/GraphIntegration/CLodShadowVariant.h"
@@ -2331,6 +2332,13 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     }
 }
 
+namespace {
+    // Whether the CLod extensions get BasicRenderer's CLod bindings (MakeBrCLodBindings). Bindings with resources make ORG
+    // translate every graph lookup those extensions and their passes make (one hash lookup each) and check their optional
+    // imports as each pass is declared. False turns that off: the CLod extensions then register with only their manifests.
+    constexpr bool kAttachCLodBindings = true;
+}
+
 void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& extensionIds,
     const std::unordered_map<std::string, uint32_t>& extensionEpochs) {
     if (!m_frameHost) throw std::logic_error("RegisterFrameHostExtensions: no frame graph host");
@@ -2357,11 +2365,17 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
     for (const auto& id : m_frameHostExtensionIds) m_frameHost->RemoveExtension(id);
     m_frameHostExtensionIds.clear();
     m_frameHostExtensionEpochs.clear();
+    // A module's bindings: the recipe's (PipelineRecipe::AddExtension) when it gives any, else BasicRenderer's CLod bindings for
+    // the CLod extension ids. Empty for the renderer's own and older extensions.
+    const auto bindingsOf = [this](const std::string& id) -> org::ModuleBindings {
+        org::ModuleBindings bindings = m_pipelineRecipe.ExtensionBindings(id);
+        if (kAttachCLodBindings && bindings.Empty() && br::render::IsBrCLodExtensionId(id)) return br::render::MakeBrCLodBindings();
+        return bindings;
+    };
     const auto add = [&, this](std::string id, org::GraphHost::ExtensionFactory factory) {
         // Frame epochs only: the upload epoch's graph is the host's upload pass alone.
         auto epochs = hostEpochsOf(id);
-        // A module's bindings from the recipe (PipelineRecipe::AddExtension); empty for the renderer's own and older extensions.
-        m_frameHost->AddExtension(id, std::move(factory), epochs, m_pipelineRecipe.ExtensionBindings(id));
+        m_frameHost->AddExtension(id, std::move(factory), epochs, bindingsOf(id));
         m_frameHostExtensionIds.push_back(std::move(id));
         m_frameHostExtensionEpochs.push_back(std::move(epochs));
     };
@@ -2376,7 +2390,7 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
     });
     for (const auto& id : extensionIds) {
         // Each graph build calls this on the build's thread: it makes what the build's maker for the id makes, or nothing.
-        add(id, [id, bindings = m_pipelineRecipe.ExtensionBindings(id)]() -> std::unique_ptr<org::IRenderGraphExtension> {
+        add(id, [id, bindings = bindingsOf(id)]() -> std::unique_ptr<org::IRenderGraphExtension> {
             auto* build = br::render::CurrentFrameBuild();
             if (!build) throw std::logic_error("Frame graph extension " + id + ": made outside a frame build");
             const auto maker = build->inputs.extensionMakers.find(id);

@@ -44,7 +44,7 @@
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
 #include <BasicTelemetry/Telemetry.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
-#include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 
 namespace {
 uint64_t ClodDiagNowMs()
@@ -1571,14 +1571,14 @@ void CLodStreamingSystem::RunStreamingServiceWork() {
 
 void CLodStreamingSystem::RegisterGraphResources(org::RenderGraph& rg, const CLodStreamingGraphBinding& binding) {
     // The residency storages learn of their producer when the binding is attached (AttachGraph).
-    rg.RegisterResolver(Builtin::CLod::StreamingNonResidentBits, m_nonResidentBitsResolver);
-    rg.RegisterResource(Builtin::CLod::StreamingLoadRequestKeys, binding.loadRequestKeys);
-    rg.RegisterResource(Builtin::CLod::StreamingLoadRequests, binding.loadRequests);
-    rg.RegisterResource(Builtin::CLod::StreamingLoadCounter, binding.loadCounter);
-    rg.RegisterResource(Builtin::CLod::StreamingRuntimeState, binding.runtimeState);
-    rg.RegisterResource(Builtin::CLod::StreamingTouchedGroupsCounter, binding.usedGroupsCounter);
-    rg.RegisterResource(Builtin::CLod::StreamingTouchedGroups, binding.usedGroupsBuffer);
-    rg.RegisterResource(Builtin::CLod::StreamingTouchedGroupsBits, binding.usedGroupsBits);
+    rg.RegisterResolver(CLod::StreamingNonResidentBits, m_nonResidentBitsResolver);
+    rg.RegisterResource(CLod::StreamingLoadRequestKeys, binding.loadRequestKeys);
+    rg.RegisterResource(CLod::StreamingLoadRequests, binding.loadRequests);
+    rg.RegisterResource(CLod::StreamingLoadCounter, binding.loadCounter);
+    rg.RegisterResource(CLod::StreamingRuntimeState, binding.runtimeState);
+    rg.RegisterResource(CLod::StreamingTouchedGroupsCounter, binding.usedGroupsCounter);
+    rg.RegisterResource(CLod::StreamingTouchedGroups, binding.usedGroupsBuffer);
+    rg.RegisterResource(CLod::StreamingTouchedGroupsBits, binding.usedGroupsBits);
 }
 
 void CLodStreamingSystem::GatherStructuralPasses(

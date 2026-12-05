@@ -13,6 +13,7 @@
 #include <tuple>
 #include <vector>
 
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "Render/ResourceUseDeclaration.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -429,7 +430,7 @@ private:
     GraphBuffer m_blasArgs, m_blasAddressArray, m_blasAddresses, m_blasSizes;
     GraphBuffer m_tlasStorage;
     // Rebuilt every frame, so placed by the graph: the BLAS batch, from the BLAS pass to the last pass that traces
-    // (Builtin::RayTracing::BlasData), and the TLAS rows, within the TLAS pass. The TLAS itself (m_tlasStorage) is
+    // (CLodRt::BlasData), and the TLAS rows, within the TLAS pass. The TLAS itself (m_tlasStorage) is
     // persistent: its view holds its address.
     std::shared_ptr<org::Buffer> m_blasResult, m_tlasInstances;
     // Scratch for the CLAS builds and moves, the BLAS batch, the TLAS and micromap arrays, each live only in its pass, so
