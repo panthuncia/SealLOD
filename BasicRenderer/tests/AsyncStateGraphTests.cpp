@@ -195,7 +195,7 @@ int main() {
         raster.indirectArgs = layout->uses[4].binding;
         ClusterRasterFrame frame;
         frame.viewRasterInfoTable = 1234u;
-        frame.steps = {{pipeline(1), 0}, {pipeline(2), sizeof(RasterizeClustersCommand)}};
+        frame.steps = {{br::tests::ModulePipelineOf(pipeline(1)), 0}, {br::tests::ModulePipelineOf(pipeline(2)), sizeof(RasterizeClustersCommand)}};
         ClusterRasterizationPass::Record(raster, frame, recording);
         Check(state.draws == 2);
     }

@@ -27,7 +27,7 @@ std::vector<DebugSphereSource> DebugSceneSnapshotService::CaptureSpheres() const
         for (const auto& instance : meshInstances.meshInstances) {
             if (!instance || !instance->GetMesh()) continue;
             result.push_back({
-                instance->GetMesh()->GetPerMeshCBData().boundingSphere.sphere,
+                instance->GetMesh()->GetGeometryInfo().boundingSphere.sphere,
                 drawInfo.perObjectCBIndex});
         }
     });

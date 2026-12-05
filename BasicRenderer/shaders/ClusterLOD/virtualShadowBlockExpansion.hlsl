@@ -2,7 +2,7 @@
 #include "include/clodVirtualShadowClipmap.hlsli"
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodPageVertexDecode.hlsli"
@@ -124,7 +124,7 @@ void VsmLoadClusterScreenCoverage(
         : 0xFFFFFFFFu;
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceID);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     const CLodMeshMetadata metadata = metadataBuffer[offsets.clodMeshMetadataIndex];
 #endif
 

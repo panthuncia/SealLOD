@@ -15,7 +15,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "../shaders/PerPassRootConstants/clodReyesDeepVisibilityRasterRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
 
@@ -65,7 +65,7 @@ ReyesDeepVisibilityRasterBindings ReyesDeepVisibilityRasterizationPass::Declare(
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     builder->ShaderResource(
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
@@ -109,7 +109,7 @@ ReyesDeepVisibilityRasterBindings ReyesDeepVisibilityRasterizationPass::Declare(
             bindings.viewRasterInfoTable.layout.Field(input.cameraIndex, &CLodViewRasterInfo::deepVisibilityHeadPointerUAVDescriptorIndex));
     }
     if (m_slabResourceGroup) {
-        builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+        builder->ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
     bindings.patchVisibilityIndexBase = m_patchVisibilityIndexBase;
     return bindings;

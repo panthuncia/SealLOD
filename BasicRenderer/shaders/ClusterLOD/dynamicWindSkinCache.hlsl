@@ -1,7 +1,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/vertex.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "include/clodStructs.hlsli"
@@ -95,24 +95,23 @@ bool DWLoadCluster(uint sortedClusterIndex, out uint4 packedCluster,
 
     const ClodDrawRecord instanceDrawRecord = ClodHostLoadDrawRecord(drawRecordIndex);
     const ClodMeshTemplate instanceData = ClodHostLoadMeshTemplate(instanceDrawRecord);
-    StructuredBuffer<ClodMeshRecord> meshes =
-        ClodHostMeshRecords();
-    const ClodMeshRecord mesh = meshes[instanceData.perMeshBufferIndex];
+    StructuredBuffer<CLodMeshMetadata> metadata = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
+    const CLodMeshMetadata mesh = metadata[LoadCLodOffsetsForDrawRecord(instanceDrawRecord).clodMeshMetadataIndex];
     if ((mesh.vertexFlags & VERTEX_SKINNED) == 0u ||
-        !IsValidSkinningInstanceSlot(instanceData.skinningInstanceSlot)) return false;
-    const SkinningInstanceGPUInfo sourceInfo = LoadSkinningInstanceInfo(instanceData.skinningInstanceSlot);
-    if ((sourceInfo.flags & 2u) == 0u) return false;
+        !ClodHostIsValidSkinningSlot(instanceData.skinningInstanceSlot)) return false;
+    const ClodSkinningInfo sourceInfo = ClodHostLoadSkinningInfo(instanceData.skinningInstanceSlot);
+    if ((ClodHostSkinFlags(sourceInfo) & CLOD_HOST_SKIN_FLAG_DYNAMIC_WIND) == 0u) return false;
     StructuredBuffer<uint> dynamicWindVisibleMembership =
         ResourceDescriptorHeap[CLOD_RASTER_DYNAMIC_WIND_VISIBLE_MEMBERSHIP_DESCRIPTOR_INDEX];
     if (dynamicWindVisibleMembership[instanceDrawRecord.instanceTransformIndex] == 0u) return false;
     skinningSlot = ClodHostResolveAssemblySkinningSlot(
         drawRecordIndex, instanceData.skinningInstanceSlot, assemblyTransformIndex);
-    if (!IsValidSkinningInstanceSlot(skinningSlot) ||
-        LoadSkinningInstanceInfo(skinningSlot).boneCount == 0u) return false;
+    if (!ClodHostIsValidSkinningSlot(skinningSlot) ||
+        ClodHostSkinBoneCount(ClodHostLoadSkinningInfo(skinningSlot)) == 0u) return false;
 
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(drawRecordIndex);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     metadata = metadataBuffer[offsets.clodMeshMetadataIndex];
     pageHeader = LoadPageHeader(slabDescriptor, slabOffset);
     meshletDescriptor = LoadMeshletDescriptor(

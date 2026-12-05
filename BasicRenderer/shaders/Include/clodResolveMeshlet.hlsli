@@ -8,7 +8,7 @@
 
 struct MeshletResolveData {
     uint2 drawcallAndMeshlet;
-    uint2 objAndMesh;
+    uint2 objAndMesh;             // x: the draw record; y: its mesh's CLod::MeshMetadata row.
     uint4 meshInfo;
     uint materialSlot;            // The host material slot (clod/clodMaterialSlot.hlsli); CLod does not read it.
     uint vertexCount;
@@ -203,12 +203,11 @@ void ApplyClodSkinningToFrame(
 
     SkinningInfluences skinning = DecodePackedJoints(meshletLocalVertex, d);
     skinning = DecodePackedWeights(meshletLocalVertex, d, skinning);
-    const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(d.objAndMesh.x);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     skinning = ResolveAssemblySkinningInfluences(
         skinning,
-        metadataBuffer[offsets.clodMeshMetadataIndex],
+        metadataBuffer[d.objAndMesh.y],
         assemblyTransformIndex);
     float4x4 skinMatrix = BuildAssemblyLocalSkinMatrix(
         d.skinningInstanceSlot, skinning, assemblyTransformIndex);
@@ -233,9 +232,6 @@ MeshletResolveData LoadMeshletResolveData(uint clusterIndex)
 {
     MeshletResolveData d = (MeshletResolveData)0;
     ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
-    StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-        ClodHostMeshRecords();
-
 #if defined(CLOD_RESOLVE_RAY_HIT)
     // A ray hit has no visible cluster record: the caller builds it from the CLAS.
     const uint4 packedCluster = g_clodRtPackedCluster;
@@ -248,7 +244,7 @@ MeshletResolveData LoadMeshletResolveData(uint clusterIndex)
     ClodMeshTemplate inst = ClodHostLoadMeshTemplateForDraw(d.drawcallAndMeshlet.x);
     inst.skinningInstanceSlot = ClodHostResolveSkinningSlot(
         d.drawcallAndMeshlet.x, inst.skinningInstanceSlot);
-    d.objAndMesh = uint2(d.drawcallAndMeshlet.x, inst.perMeshBufferIndex);
+    d.objAndMesh = uint2(d.drawcallAndMeshlet.x, LoadCLodOffsetsForDraw(d.drawcallAndMeshlet.x).clodMeshMetadataIndex);
     d.skinningInstanceSlot = inst.skinningInstanceSlot;
 
     uint resolveTransformIndex = CLOD_ASSEMBLY_TRANSFORM_SENTINEL;
@@ -261,7 +257,9 @@ MeshletResolveData LoadMeshletResolveData(uint clusterIndex)
 #else
     resolveTransformIndex = g_clodRtHitTransformIndex;
 #endif
-    const ClodMeshRecord geometryMesh = perMeshBuffer[CLodClusterGeometryPerMeshIndex(
+    StructuredBuffer<CLodMeshMetadata> metadataBuffer =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
+    const CLodMeshMetadata geometryMesh = metadataBuffer[CLodClusterGeometryMetadataIndex(
         d.objAndMesh.y, CLodVisibleClusterGroupID(packedCluster), resolveTransformIndex)];
 
     const uint pageSlabDesc = CLodVisibleClusterPageSlabDescriptorIndex(packedCluster);
@@ -333,12 +331,11 @@ void ApplyPreviousClodSkinningToPosition(
 
     SkinningInfluences skinning = DecodePackedJoints(meshletLocalVertex, d);
     skinning = DecodePackedWeights(meshletLocalVertex, d, skinning);
-    const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(d.objAndMesh.x);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     skinning = ResolveAssemblySkinningInfluences(
         skinning,
-        metadataBuffer[offsets.clodMeshMetadataIndex],
+        metadataBuffer[d.objAndMesh.y],
         assemblyTransformIndex);
     const float4x4 previousSkinMatrix = BuildPreviousAssemblyLocalSkinMatrix(
         d.skinningInstanceSlot, skinning, assemblyTransformIndex);

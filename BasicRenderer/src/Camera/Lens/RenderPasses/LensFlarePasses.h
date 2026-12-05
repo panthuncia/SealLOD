@@ -75,7 +75,7 @@ public:
             bindings.pipeline = br::render::DeclarePipeline(desc);
             br::render::CLodRayTracingSystem::DeclareTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
+            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
                 Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
                 Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::AssemblyTransforms,
                 Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::SkinningInstanceInfo,

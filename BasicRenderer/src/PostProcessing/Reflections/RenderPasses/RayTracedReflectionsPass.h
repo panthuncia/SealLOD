@@ -53,7 +53,7 @@ public:
             Builtin::Environment::CurrentPrefilteredCubemap);
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
         builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
-            Builtin::Environment::InfoBuffer, Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, "Builtin::PerMaterialEvalDataBuffer",
+            Builtin::Environment::InfoBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, "Builtin::PerMaterialEvalDataBuffer",
             Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
             Builtin::NormalMatrixBuffer, Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
             Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap, Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps,
@@ -93,11 +93,11 @@ public:
             desc.shader.target = L"cs_6_10";
             return desc;
         };
-        bindings.tracePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracedReflections.hlsl",
+        bindings.tracePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflections.hlsl",
             L"CLodRtReflectionTraceCS", "CLod.RayTracing.ReflectionTrace.PSO")));
-        bindings.shadePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracedReflectionShade.hlsl",
+        bindings.shadePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",
             L"CLodRtReflectionShadeCS", "CLod.RayTracing.ReflectionShade.PSO", materialDefines)));
-        bindings.shadeTerrainPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracedReflectionShade.hlsl",
+        bindings.shadeTerrainPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",
             L"CLodRtReflectionShadeCS", "CLod.RayTracing.ReflectionShadeTerrain.PSO", terrainDefines)));
         bindings.hits = builder.UnorderedAccess(m_hits).View();
         br::render::CLodRayTracingSystem::DeclareTracing(builder);

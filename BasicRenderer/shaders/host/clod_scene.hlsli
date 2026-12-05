@@ -9,9 +9,8 @@
 // Types (the fields CLod reads are the host's; BasicRenderer's are listed in structs.hlsli):
 //   ClodDrawRecord          one drawn instance: meshTemplateIndex, instanceTransformIndex, clodOffsetIndex,
 //                           skinnedAssemblyPlacementIndex, skinningTypeSlot (BR: InstanceDrawRecordBuffer)
-//   ClodMeshTemplate        a draw's mesh template: perMeshBufferIndex, bounds, skinning slot, CLod identity checks and the
-//                           material palette range (BR: PerMeshInstanceBuffer)
-//   ClodMeshRecord          a mesh record: material bindings, vertex layout, bounds, CLod buffer offsets (BR: PerMeshBuffer)
+//   ClodMeshTemplate        a draw's mesh template: its material slots (materialSlotBase, materialSlotCount), bounds,
+//                           skinning slot and CLod identity checks (BR: PerMeshInstanceBuffer)
 //   ClodInstanceTransform   model, prevModel, modelInverse, normal matrix row, objectFlags, stable scene id (BR: PerObjectBuffer)
 //   ClodNormalMatrix        a normal matrix row, .value (BR: SingleMatrix)
 //   ClodCamera              a camera buffer row (BR: Camera; the layout of OMS OrgCamera)
@@ -26,7 +25,8 @@
 //   ConstantBuffer<ClodFrameConstants> ClodHostFrameConstants()            this frame's constants; CLod only initializes a
 //                                                                          ConstantBuffer<ClodFrameConstants> from it, so a
 //                                                                          host may define it as a macro (BR does)
-//   StructuredBuffer<ClodMeshRecord> ClodHostMeshRecords()                 by ClodMeshTemplate.perMeshBufferIndex
+//   uint ClodHostDirectionalClipmapCount(ClodFrameConstants f)             the frame's active directional shadow clipmap count
+//                                                                          (BR: f.numDirectionalClipmaps)
 //   StructuredBuffer<ClodMeshTemplate> ClodHostMeshTemplates()             by ClodDrawRecord.meshTemplateIndex
 //   StructuredBuffer<ClodInstanceTransform> ClodHostInstanceTransforms()   by ClodDrawRecord.instanceTransformIndex
 //   StructuredBuffer<ClodInstanceTransform> ClodHostObjectTransforms()     by ClodMeshTemplate.perObjectBufferIndex
@@ -40,21 +40,15 @@
 //       the sphere coarse (instance) culling tests, in object space, and the scale skinning allows it (at least 1)
 //   ClodInstanceTransform ClodHostLoadInstanceTransform(ClodDrawRecord record)
 //   ClodInstanceTransform ClodHostLoadInstanceTransformForDraw(uint drawRecordIndex)
-//   ClodInstanceTransform ClodHostLoadAssemblyInstanceTransform(ClodDrawRecord record, uint assemblyTransformIndex)
-//   ClodInstanceTransform ClodHostLoadAssemblyInstanceTransformForDraw(uint drawRecordIndex, uint assemblyTransformIndex)
-//       the instance transform with a part's assembly transform composed in (model, prevModel, modelInverse);
-//       CLOD_ASSEMBLY_TRANSFORM_SENTINEL: the instance transform as it is
-//   void ClodHostLoadRasterTransform(ClodDrawRecord record, uint assemblyTransformIndex,
-//                                    out row_major float4x4 model, out uint objectFlags)
-//       raster's model and object flags; a mirroring assembly placement flips OBJECT_FLAG_REVERSE_WINDING
-//   row_major float4x4 ClodHostComposeAssemblyModel(uint instanceTransformIndex, uint assemblyTransformIndex)
-//   row_major float4x4 ClodHostComposeAssemblyPrevModel(uint instanceTransformIndex, uint assemblyTransformIndex)
-//       one matrix of the composed transform at a time, from the instance transform's index
-//   float3 ClodHostAssemblyPrevWorldPosition(uint instanceTransformIndex, ClusterLODAssemblyTransform assembly,
-//                                            float3 positionLocal)
-//       last frame's world position of a point in a part's space (assembly first, then the previous model)
 //
-// The assembly transforms themselves (Builtin::CLod::AssemblyTransforms, LoadAssemblyTransformOrIdentity) are CLod's own.
+// CLod's assembly code calls ClodHostLoadDrawRecord, ClodHostLoadInstanceTransform and ClodHostInstanceTransforms(), and the
+// host's implementation includes its parts, so a host defines those three before it reaches them.
+//
+// Not host interface: assembly transforms (CLod::AssemblyTransforms), their composition onto instance transforms
+// and material palettes are CLod's own, in include/clod/clodAssembly.hlsli. Transitionally, that code also defines the
+// host-style names CLod call sites still use for it: ClodHostLoadAssemblyInstanceTransform(ForDraw),
+// ClodHostLoadRasterTransform, ClodHostComposeAssemblyModel, ClodHostComposeAssemblyPrevModel and
+// ClodHostAssemblyPrevWorldPosition. A host implements none of them.
 
 #include "include/clodHostScene.hlsli"
 

@@ -6,7 +6,7 @@
 #include "Resources/Buffers/Buffer.h"
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITAdaptiveFitRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitAdaptiveFitRootConstants.h"
 
 AVBOITAdaptiveFitPass::AVBOITAdaptiveFitPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -19,7 +19,7 @@ AVBOITAdaptiveFitPass::AVBOITAdaptiveFitPass(
 AVBOITAdaptiveFitBindings AVBOITAdaptiveFitPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITAdaptiveFit.hlsl", L"CLodAVBOITAdaptiveFitCS", "CLod.AVBOITAdaptiveFit.PSO")), builder.UnorderedAccess(m_configBuffer), builder.ShaderResource(m_fitStateBuffer)};
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITAdaptiveFit.hlsl", L"CLodAVBOITAdaptiveFitCS", "CLod.AVBOITAdaptiveFit.PSO")), builder.UnorderedAccess(m_configBuffer), builder.ShaderResource(m_fitStateBuffer)};
 }
 
 AVBOITAdaptiveFitFrame AVBOITAdaptiveFitPass::Prepare(

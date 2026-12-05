@@ -39,6 +39,8 @@
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineLibrary.h"
+#include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/RenderDeviceAccess.h>
 #include <BasicRenderer/Extensions/SettingAccess.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
@@ -48,6 +50,7 @@
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 
 #include "Resources/Resource.h"
+#include "Runtime/Device/DeviceManager.h"
 #include "Runtime/IO/DirectStorageManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 
@@ -310,15 +313,21 @@ public:
 };
 
 // Pipelines. A module handle wraps the library's handle; the same library pipeline gets the same module handle while one lives.
+// A requested pipeline (RequestPipeline) keeps its library entry, to answer Ready from the primary device's build.
 class BrPipelineSource final : public modules::IPipelineSource {
 public:
-	explicit BrPipelineSource(br::PipelineState state) : m_state(std::move(state)) {}
+	explicit BrPipelineSource(br::PipelineState state, br::PipelineLibraryEntryPtr entry = {})
+		: m_state(std::move(state)), m_entry(std::move(entry)) {}
 	std::shared_ptr<const org::PipelineStatePayload> Bound() const override { return m_state.Bound(); }
 	const org::PipelineStatePayload* Peek() const noexcept override { return m_state.PeekPayload(); }
 	std::shared_ptr<const org::PipelineStatePayload> PayloadFor(org::BackendInstanceId device) const override { return m_state.GetPayload(device); }
+	bool Ready() const noexcept override {
+		return !m_entry || m_entry->Status(org::DeviceInstanceId::Primary) == br::PipelineBuildStatus::Ready;
+	}
 
 private:
 	br::PipelineState m_state;
+	br::PipelineLibraryEntryPtr m_entry;
 };
 
 class BrCommandSignatureSource final : public modules::ICommandSignatureSource {
@@ -376,15 +385,31 @@ public:
 	}
 
 	modules::ModulePipeline DeclarePipeline(const modules::ComputePipelineDesc& desc) override {
+		return Declare(ToBrDesc(desc), desc.name);
+	}
+
+	modules::ModulePipeline DeclarePipeline(const modules::GraphicsPipelineDesc& desc) override {
+		return Declare(ToBrDesc(desc), desc.name);
+	}
+
+	modules::ModulePipeline RequestPipeline(const modules::ComputePipelineDesc& desc) override {
+		return Request(ToBrDesc(desc), desc.name);
+	}
+
+	modules::ModulePipeline RequestPipeline(const modules::GraphicsPipelineDesc& desc) override {
+		return Request(ToBrDesc(desc), desc.name);
+	}
+
+	static br::PipelineDesc ToBrDesc(const modules::ComputePipelineDesc& desc) {
 		br::ComputePipelineDesc out;
 		out.shader = ToBr(desc.shader);
 		out.name = desc.name;
 		out.defines = ToBr(desc.defines);
 		out.layout = br::PipelineLayoutRef::StandardCompute();
-		return Declare(br::PipelineDesc{ std::move(out) }, desc.name);
+		return br::PipelineDesc{ std::move(out) };
 	}
 
-	modules::ModulePipeline DeclarePipeline(const modules::GraphicsPipelineDesc& desc) override {
+	static br::PipelineDesc ToBrDesc(const modules::GraphicsPipelineDesc& desc) {
 		br::GraphicsPipelineDesc out;
 		out.vertex = ToBr(desc.vertex);
 		out.amplification = ToBr(desc.amplification);
@@ -400,7 +425,54 @@ public:
 		out.depthFormat = desc.depthFormat;
 		out.sample = desc.sample;
 		out.topology = desc.topology;
-		return Declare(br::PipelineDesc{ std::move(out) }, desc.name);
+		return br::PipelineDesc{ std::move(out) };
+	}
+
+	// The library through the renderer's compiler (recorded in the compile manifest like any library), the program on the
+	// standard compute layout, built on the primary device.
+	modules::ModuleWorkGraph BuildWorkGraph(const modules::WorkGraphPipelineDesc& desc) override {
+		try {
+			std::vector<DxcDefine> defines;
+			defines.reserve(desc.defines.size());
+			for (const auto& define : desc.defines) defines.push_back({ define.name.c_str(), define.value.c_str() });
+			auto& manager = PSOManager::GetInstance();
+			const ShaderLibraryInfo libraryInfo(desc.library.path, desc.library.target.empty() ? std::wstring(L"lib_6_8") : desc.library.target);
+			auto compiled = manager.CompileShaderLibrary(libraryInfo, defines);
+
+			std::vector<rhi::ShaderExportDesc> exports;
+			exports.reserve(desc.exports.size());
+			for (const auto& name : desc.exports) exports.push_back({ name.c_str(), nullptr });
+			std::vector<rhi::NodeIDDesc> entryPoints;
+			entryPoints.reserve(desc.entryPoints.size());
+			for (const auto& entry : desc.entryPoints) entryPoints.push_back({ entry.node.c_str(), entry.arrayIndex });
+			rhi::ShaderLibraryDesc library{};
+			library.dxil = rhi::ShaderBinary{ compiled.libraryBlob->GetBufferPointer(), static_cast<uint32_t>(compiled.libraryBlob->GetBufferSize()) };
+			library.exports = rhi::Span<rhi::ShaderExportDesc>(exports.data(), static_cast<uint32_t>(exports.size()));
+
+			const auto layout = manager.GetComputeRootSignature().GetHandle();
+			rhi::WorkGraphDesc graphDesc{};
+			graphDesc.programName = desc.programName.c_str();
+			graphDesc.flags = desc.flags;
+			graphDesc.globalRootSignature = layout;
+			graphDesc.libraries = rhi::Span<rhi::ShaderLibraryDesc>(&library, 1);
+			graphDesc.entrypoints = rhi::Span<rhi::NodeIDDesc>(entryPoints.data(), static_cast<uint32_t>(entryPoints.size()));
+			graphDesc.allowStateObjectAdditions = false;
+			graphDesc.debugName = desc.name.empty() ? nullptr : desc.name.c_str();
+
+			modules::ModuleWorkGraph result;
+			result.graph = std::make_shared<rhi::WorkGraphPtr>();
+			DeviceManager::GetInstance().GetDevice().CreateWorkGraph(graphDesc, *result.graph);
+			if (!*result.graph) throw std::runtime_error("the device made no work graph");
+			auto slots = std::make_shared<org::PipelineStatePayload>(rhi::PipelinePtr{}, compiled.resourceIDsHash,
+				std::move(compiled.resourceDescriptorSlots), 1u, 0u, 0u, desc.programName + " work graph");
+			slots->layout = layout;
+			slots->layoutOwner = manager.CaptureLayoutOwner(layout);
+			result.slots = std::move(slots);
+			return result;
+		} catch (const std::exception& error) {
+			spdlog::error("Module work graph '{}' could not be built: {}", desc.name, error.what());
+			return {};
+		}
 	}
 
 	modules::ModuleCommandSignature DeclareCommandSignature(const modules::CommandSignatureDesc& desc) override {
@@ -429,13 +501,34 @@ private:
 			spdlog::error("Module pipeline '{}' could not be declared: {}", name, error.what());
 			return {};
 		}
+		return Wrap(std::move(state), {});
+	}
+
+	// The library's Declare without noting the entry for the graph build's wait: Acquire, then request the primary build.
+	modules::ModulePipeline Request(br::PipelineDesc desc, const std::string& name) {
+		auto* library = PSOManager::GetInstance().GetPipelineLibrary();
+		if (!library) return {};
+		br::PipelineLibraryEntryPtr entry;
+		try {
+			entry = library->Acquire(std::move(desc));
+			library->Request(entry, org::DeviceInstanceId::Primary);
+		} catch (const std::exception& error) {
+			spdlog::error("Module pipeline '{}' could not be requested: {}", name, error.what());
+			return {};
+		}
+		return Wrap(entry->State(), entry);
+	}
+
+	// One module handle per library pipeline while one lives. A handle made by Declare answers Ready true (the graph waited
+	// for it); the first handle made decides, which only matters for a description both declared and requested.
+	modules::ModulePipeline Wrap(br::PipelineState state, br::PipelineLibraryEntryPtr entry) {
 		const auto slot = state.GetSlot();
 		std::scoped_lock lock(m_mutex);
 		auto& cached = m_sources[slot.get()];
 		if (auto source = cached.lock()) return modules::ModulePipeline(std::move(source));
-		auto source = std::make_shared<const BrPipelineSource>(std::move(state));
+		auto source = std::make_shared<const BrPipelineSource>(std::move(state), std::move(entry));
 		cached = source;
-		std::erase_if(m_sources, [](const auto& entry) { return entry.second.expired(); });
+		std::erase_if(m_sources, [](const auto& item) { return item.second.expired(); });
 		return modules::ModulePipeline(std::move(source));
 	}
 

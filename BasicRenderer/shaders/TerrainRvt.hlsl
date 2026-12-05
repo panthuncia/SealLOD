@@ -344,7 +344,7 @@ uint TerrainRvtMaterialDataIndexFromVisibility(
     const uint drawRecordIndex = CLodVisibleClusterInstanceID(packedCluster);
     PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDraw(drawRecordIndex);
     StructuredBuffer<PerMeshBuffer> perMeshBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    PerMeshBuffer mesh = perMeshBuffer[instanceData.perMeshBufferIndex];
+    PerMeshBuffer mesh = perMeshBuffer[instanceData.materialSlotBase];
     return mesh.materialDataIndex;
 }
 
@@ -484,7 +484,7 @@ void TerrainRvtMarkVisibleClusterPagesCS(uint3 dtid : SV_DispatchThreadID)
     const uint drawRecordIndex = CLodVisibleClusterInstanceID(packedCluster);
     const PerMeshInstanceBuffer meshInstance = LoadMeshTemplateForDraw(drawRecordIndex);
     StructuredBuffer<PerMeshBuffer> perMeshes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-    const PerMeshBuffer mesh = perMeshes[meshInstance.perMeshBufferIndex];
+    const PerMeshBuffer mesh = perMeshes[meshInstance.materialSlotBase];
     StructuredBuffer<MaterialEvalInfo> materialData = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialEvalDataBuffer)];
     const MaterialEvalInfo materialInfo = materialData[mesh.materialDataIndex];
     if ((materialInfo.materialFlags & MATERIAL_TERRAIN) == 0u)

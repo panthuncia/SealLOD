@@ -11,7 +11,7 @@
 #include <vector>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
-#include "BasicRenderer/Extensions/Buffers/PagePool.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 
 namespace br::render {

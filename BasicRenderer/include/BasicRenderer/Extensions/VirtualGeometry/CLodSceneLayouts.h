@@ -13,12 +13,9 @@ namespace clod {
 	// One drawn instance: its mesh template, instance transform, CLod offsets row, skinned placement and skinning type.
 	// HLSL: ClodDrawRecord (BasicRenderer: InstanceDrawRecordBuffer).
 	using CLodDrawRecord = ::InstanceDrawRecordCB;
-	// A mesh template: its mesh record, bounds, CLod identity checks and material palette range.
+	// A mesh template: its material slots (materialSlotBase, materialSlotCount), bounds and CLod identity checks.
 	// HLSL: ClodMeshTemplate (PerMeshInstanceBuffer).
 	using CLodMeshTemplate = ::PerMeshInstanceCB;
-	// A mesh record: its material bindings, vertex layout, bounds and CLod buffer offsets.
-	// HLSL: ClodMeshRecord (PerMeshBuffer).
-	using CLodMeshRecord = ::PerMeshCB;
 	// An instance transform row: model, previous model and inverse model matrices, normal matrix row, object flags and
 	// stable scene id. HLSL: ClodInstanceTransform (PerObjectBuffer).
 	using CLodInstanceTransform = ::PerObjectCB;
@@ -32,8 +29,7 @@ namespace clod {
 	using CLodBoundingSphere = ::BoundingSphere;
 
 	static_assert(sizeof(CLodDrawRecord) == 28u, "CLodDrawRecord must match HLSL InstanceDrawRecordBuffer stride.");
-	static_assert(sizeof(CLodMeshTemplate) == 52u, "CLodMeshTemplate must match HLSL PerMeshInstanceBuffer stride.");
-	static_assert(sizeof(CLodMeshRecord) == 72u, "CLodMeshRecord must match HLSL PerMeshBuffer stride.");
+	static_assert(sizeof(CLodMeshTemplate) == 48u, "CLodMeshTemplate must match HLSL PerMeshInstanceBuffer stride.");
 	static_assert(sizeof(CLodInstanceTransform) == 208u, "CLodInstanceTransform must match HLSL PerObjectBuffer stride.");
 	static_assert(sizeof(CLodCamera) == 736u, "CLodCamera must match HLSL Camera stride.");
 	static_assert(sizeof(CLodCullingCamera) == 320u, "CLodCullingCamera must match HLSL CullingCameraInfo stride.");
@@ -46,11 +42,9 @@ namespace clod {
 	static_assert(offsetof(CLodDrawRecord, clodOffsetIndex) == 8u);
 	static_assert(offsetof(CLodDrawRecord, skinnedAssemblyPlacementIndex) == 12u);
 	static_assert(offsetof(CLodDrawRecord, skinningTypeSlot) == 16u);
-	static_assert(offsetof(CLodMeshTemplate, perMeshBufferIndex) == 0u);
+	static_assert(offsetof(CLodMeshTemplate, materialSlotBase) == 0u);
 	static_assert(offsetof(CLodMeshTemplate, boundingSphere) == 16u);
-	static_assert(offsetof(CLodMeshTemplate, materialPaletteBase) == 44u);
-	static_assert(offsetof(CLodMeshRecord, boundingSphere) == 28u);
-	static_assert(offsetof(CLodMeshRecord, clodMeshletBufferOffset) == 44u);
+	static_assert(offsetof(CLodMeshTemplate, materialSlotCount) == 44u);
 	static_assert(offsetof(CLodInstanceTransform, prevModelMatrix) == 64u);
 	static_assert(offsetof(CLodInstanceTransform, normalMatrixBufferIndex) == 192u);
 	static_assert(offsetof(CLodInstanceTransform, objectFlags) == 196u);

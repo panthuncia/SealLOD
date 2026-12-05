@@ -20,15 +20,16 @@ namespace clod {
 	// CLod's manifest for one of its extensions. Every import is a CLodIn constant (CLodResourceNames.h), logical name
 	// "CLodIn::<contract>::<name>". Each pipeline role (Core, Alpha, Shadow, RayTracing) lists the imports of the passes it
 	// builds, the union over its options. The Scene and View imports its passes always use are required, so a host that does
-	// not register them fails the build; the rest (deformation, outputs, per-view targets used only under some options, and the
-	// interface-owned transparent shading imports) are optional. Core also exports CLod's anchors. The streaming tail imports
-	// nothing: it uses only CLod's own resources.
+	// not register them fails the build; the rest (deformation, outputs, per-view targets used only under some options) are
+	// optional. Core also exports CLod's anchors. The streaming tail imports nothing: it uses only CLod's own resources.
 	//
-	// Material data is no import: CLod's passes declare it through the host's implementations of CLod's material shader
-	// interfaces (CLodShaderInterfaces.h), whose resources are the host's names. CLodShaderInterfacesUsed lists them per role.
+	// Material data and transparent shading are no imports: CLod's passes declare them through the host's implementations of
+	// CLod's material shader interfaces (CLodShaderInterfaces.h) and of the transparency module's oit.shading.v1
+	// (OitShaderInterfaces.h), whose resources are the host's names. CLodShaderInterfacesUsed lists them per role.
 	org::ModuleManifest MakeCLodManifest(CLodManifestRole role);
 
-	// The CLod shader interfaces (CLodShaderInterfaces.h) a role's passes declare, the union over its options. org::ModuleManifest
+	// The shader interfaces a role's passes declare (CLod's, CLodShaderInterfaces.h, and transparency's oit.shading.v1,
+	// OitShaderInterfaces.h), the union over its options. org::ModuleManifest
 	// has no field for shader interfaces, so they are listed here: the host registers an implementation of each with its
 	// org::modules::IShaderInterfaceService. An interface the host does not implement is declared by no pass (the passes declare
 	// nothing of the host's for it).

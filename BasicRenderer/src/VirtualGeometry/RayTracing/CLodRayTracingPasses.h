@@ -17,7 +17,7 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h" // Not CLod's: StochasticSamplePass.h reaches org::PixelBuffer through this header.
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 
@@ -158,9 +158,9 @@ public:
         case Stage::Clas:
             m_system->DeclareSceneClas(builder);
             // Read by the cache's shaders, and by the CLAS build, which builds from the pages' vertices and indices.
-            if (m_slabs) builder.AccelerationStructureBuildInput(ResourceGroupResolver(m_slabs));
+            if (m_slabs) builder.AccelerationStructureBuildInput(org::modules::ResourceGroupResolver(m_slabs));
             builder.ShaderResource(CLodIn::Scene::MeshRecords, CLodIn::Scene::MeshTemplates, CLodIn::Scene::DrawRecords,
-                CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata, CLod::Groups,
+                CLod::AssemblyMaterialBases, CLod::MeshMetadata, CLod::Groups,
                 CLod::Segments, CLod::GroupPageMap, // The cache finds a group's pages, to build it.
                 CLod::StreamingRuntimeState, CLod::StreamingNonResidentBits); // And builds again only resident groups.
             clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterial }); // The slots' host material rows.
@@ -172,7 +172,7 @@ public:
         case Stage::Tlas:
             bindings.tlasInstances = m_system->DeclareSceneTlas(builder, Kept);
             builder.ShaderResource(CLodIn::Scene::MeshRecords, CLodIn::Scene::MeshTemplates, CLodIn::Scene::DrawRecords, CLodIn::Scene::InstanceTransforms,
-                CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLod::MeshMetadata,
+                CLod::AssemblyMaterialBases, CLod::MeshMetadata,
                 CLod::Groups, CLod::AssemblyTransforms);
             // The instance check reads alpha textures' residency, and keeps them resident at their test mip.
             clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRay });
@@ -342,8 +342,8 @@ public:
         m_system->DeclareVisibility(builder, m_mode == CLOD_RT_VIS_MODE_COMPARE);
         // Far from where raster's lists grow: hardware from the bottom, Reyes from the top.
         bindings.recordBase = bindings.capacity / 2u;
-        if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-        builder.ShaderResource(CLodIn::View::Cameras, CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases, CLodIn::Scene::MeshTemplates,
+        if (m_slabs) builder.ShaderResource(org::modules::ResourceGroupResolver(m_slabs));
+        builder.ShaderResource(CLodIn::View::Cameras, CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases, CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords, CLodIn::Scene::InstanceTransforms, CLodIn::Scene::ObjectTransforms, CLodIn::View::CullingCameras,
             CLod::Offsets, CLod::MeshMetadata, CLod::Groups, CLod::AssemblyTransforms,
             CLod::AssemblyBoneRemaps, CLod::AssemblyBoneRemapIndices, CLodIn::Deformation::SkinningInstanceInfo);

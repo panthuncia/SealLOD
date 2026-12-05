@@ -44,7 +44,7 @@ ReyesClassifyBindings ReyesClassifyPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,

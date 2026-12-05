@@ -68,12 +68,12 @@ bool CLodValidateSourceGroup(
     const ClodMeshTemplate meshTemplate = ClodHostLoadMeshTemplate(drawRecord);
     const uint expectedTemplateMeshMetadataIndex = meshTemplate.expectedClodMeshMetadataIndex;
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     const CLodMeshMetadata metadata = metadataBuffer[offsets.clodMeshMetadataIndex];
     StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     StructuredBuffer<ClusterLODGroupSegment> segments =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
     const ClusterLODGroup expectedGroup = groups[expectedGroupGlobalIndex];
     // Page descriptors name their group mesh-locally.
     const uint expectedGroupLocalIndex = expectedGroupGlobalIndex - metadata.groupsBase;

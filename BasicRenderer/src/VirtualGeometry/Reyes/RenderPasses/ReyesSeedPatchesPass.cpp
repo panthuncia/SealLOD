@@ -4,7 +4,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "../shaders/PerPassRootConstants/clodReyesSeedRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -35,7 +35,7 @@ ReyesSeedPatchesBindings ReyesSeedPatchesPass::Declare(org::PassBuilder& builder
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     if (m_slabResourceGroup) {
-        builder.ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+        builder.ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
     ReyesSeedPatchesBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesSeedPatches.hlsl",

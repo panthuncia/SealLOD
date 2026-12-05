@@ -1812,7 +1812,7 @@ struct GltfMeshes {
                 std::move(buildResult.prebuiltData),
                 MeshCpuDataPolicy::ReleaseAfterUpload);
 
-            if ((mesh->GetPerMeshCBData().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u) {
+            if ((mesh->GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u) {
                 mesh->SetBaseSkin(skeletons[skinIndex]);
             }
             else {

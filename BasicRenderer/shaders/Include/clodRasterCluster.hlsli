@@ -14,7 +14,7 @@
 #include "include/structs.hlsli"
 #include "include/vertex.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodClusterFormat.hlsli"
@@ -104,7 +104,7 @@ void CLodRasterLoadAssemblyBoneRemap(uint drawRecordIndex, inout CLodRasterClust
 
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(drawRecordIndex);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     const CLodMeshMetadata metadata = metadataBuffer[offsets.clodMeshMetadataIndex];
     if (cluster.assemblyTransformIndex < metadata.assemblyTransformBase)
     {
@@ -118,7 +118,7 @@ void CLodRasterLoadAssemblyBoneRemap(uint drawRecordIndex, inout CLodRasterClust
     }
 
     StructuredBuffer<ClusterLODAssemblyBoneRemap> remaps =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::AssemblyBoneRemaps)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::AssemblyBoneRemaps)];
     const ClusterLODAssemblyBoneRemap remap = remaps[metadata.assemblyBoneRemapBase + localTransformIndex];
     if (remap.remapIndexBase == CLOD_ASSEMBLY_BONE_REMAP_SENTINEL || remap.remapIndexCount == 0u)
     {
@@ -130,7 +130,7 @@ void CLodRasterLoadAssemblyBoneRemap(uint drawRecordIndex, inout CLodRasterClust
     if (remap.remapIndexCount == 1u)
     {
         StructuredBuffer<uint> remapIndices =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::AssemblyBoneRemapIndices)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::AssemblyBoneRemapIndices)];
         cluster.singleRemappedJoint = remapIndices[remap.remapIndexBase];
     }
 #endif
@@ -190,10 +190,11 @@ uint CLodLoadRasterCluster(CLodRasterClusterSource source, out CLodRasterCluster
     // Mesh and skinning.
     const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(cluster.drawRecordIndex);
     const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplate(drawRecord);
-    StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-        ClodHostMeshRecords();
-    const ClodMeshRecord geometryData = perMeshBuffer[CLodClusterGeometryPerMeshIndex(
-        meshInstance.perMeshBufferIndex, CLodVisibleClusterGroupID(packedCluster), source.assemblyTransformIndex)];
+    StructuredBuffer<CLodMeshMetadata> metadataBuffer =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
+    const CLodMeshMetadata geometryData = metadataBuffer[CLodClusterGeometryMetadataIndex(
+        LoadCLodOffsetsForDrawRecord(drawRecord).clodMeshMetadataIndex, CLodVisibleClusterGroupID(packedCluster),
+        source.assemblyTransformIndex)];
     const uint paletteIndex = source.paletteIndex != CLOD_PALETTE_INDEX_FROM_PAGE
         ? source.paletteIndex
         : CLodPaletteIndexFromDescriptor(meshInstance, CLodVisibleClusterGroupID(packedCluster), source.assemblyTransformIndex,
@@ -253,7 +254,7 @@ uint CLodRasterResolveAssemblyBone(CLodRasterCluster cluster, uint localJointId)
     }
 
     StructuredBuffer<uint> remapIndices =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::AssemblyBoneRemapIndices)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::AssemblyBoneRemapIndices)];
     return remapIndices[cluster.activeBoneRemapIndexBase + localJointId];
 }
 

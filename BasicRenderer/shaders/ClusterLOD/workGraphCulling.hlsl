@@ -2,10 +2,8 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/indirectCommands.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 #include "include/occlusionCulling.hlsli"
-#include "include/materialFlags.hlsli"
 #include "PerPassRootConstants/clodWorkGraphRootConstants.h"
 #ifdef CLOD_COMPUTE_INCLUDE_ONLY
 #include "PerPassRootConstants/clodPureComputeCullingRootConstants.h"
@@ -15,7 +13,7 @@
 #include "include/clodPageAccess.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/vertex.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/clodReyesTransition.hlsli"
 #include "host/clod_material_displacement.hlsli"
 
@@ -24,7 +22,7 @@
 #endif
 
 #ifndef CLOD_HIERARCHY_LEVEL_INFOS_BUFFER_ID
-#define CLOD_HIERARCHY_LEVEL_INFOS_BUFFER_ID "Builtin::CLod::LevelInfos"
+#define CLOD_HIERARCHY_LEVEL_INFOS_BUFFER_ID "CLod::LevelInfos"
 #endif
 
 #ifndef CLOD_WG_ENABLE_SW_CLASSIFICATION
@@ -143,7 +141,7 @@ uint CLodResolveAnimatedNodeCullSphereForPose(
         return CLOD_NODE_CULL_INVALID_FALLBACK;
 
     StructuredBuffer<ClusterLODNodeSkinningInfo> nodeInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::NodeSkinningInfos)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::NodeSkinningInfos)];
 	uint nodeInfoDimension = 0u;
 	uint nodeInfoStride = 0u;
 	nodeInfos.GetDimensions(nodeInfoDimension, nodeInfoStride);
@@ -165,14 +163,14 @@ uint CLodResolveAnimatedNodeCullSphereForPose(
     const uint skinningInstanceSlot =
         ClodHostResolveAssemblySkinningSlot(
             drawRecordIndex, sourceSkinningInstanceSlot, assemblyTransformIndex);
-    if (!IsValidSkinningInstanceSlot(skinningInstanceSlot) ||
+    if (!ClodHostIsValidSkinningSlot(skinningInstanceSlot) ||
         boneCount > min(metadata.nodeBoneLimit, CLOD_NODE_BONE_LIMIT_HARD_MAX) ||
         nodeInfo.boneListOffset > metadata.nodeBoneIndexCount ||
         boneCount > metadata.nodeBoneIndexCount - nodeInfo.boneListOffset)
         return CLOD_NODE_CULL_INVALID_FALLBACK;
 
     StructuredBuffer<uint> nodeBoneIndices =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::NodeBoneIndices)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::NodeBoneIndices)];
 	uint nodeBoneDimension = 0u;
 	uint nodeBoneStride = 0u;
 	nodeBoneIndices.GetDimensions(nodeBoneDimension, nodeBoneStride);
@@ -180,16 +178,16 @@ uint CLodResolveAnimatedNodeCullSphereForPose(
 	if (globalBoneListOffset < metadata.nodeBoneIndexBase ||
 		globalBoneListOffset > nodeBoneDimension || boneCount > nodeBoneDimension - globalBoneListOffset)
 		return CLOD_NODE_CULL_INVALID_FALLBACK;
-	StructuredBuffer<SkinningInstanceGPUInfo> skinningInfos =
-		ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
+	StructuredBuffer<ClodSkinningInfo> skinningInfos =
+		ClodHostSkinningInfos();
 	uint skinningInfoDimension = 0u;
 	uint skinningInfoStride = 0u;
 	skinningInfos.GetDimensions(skinningInfoDimension, skinningInfoStride);
 	if (skinningInstanceSlot >= skinningInfoDimension)
 		return CLOD_NODE_CULL_INVALID_FALLBACK;
-    const SkinningInstanceGPUInfo skinningInfo = LoadSkinningInstanceInfo(skinningInstanceSlot);
-	StructuredBuffer<SkinningMatrix> boneMatrices =
-		ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)];
+    const ClodSkinningInfo skinningInfo = ClodHostLoadSkinningInfo(skinningInstanceSlot);
+	StructuredBuffer<ClodSkinMatrix> boneMatrices =
+		ClodHostBoneMatrices();
 	uint boneMatrixDimension = 0u;
 	uint boneMatrixStride = 0u;
 	boneMatrices.GetDimensions(boneMatrixDimension, boneMatrixStride);
@@ -205,7 +203,7 @@ uint CLodResolveAnimatedNodeCullSphereForPose(
 		if (localTransformIndex >= metadata.assemblyBoneRemapCount)
 			return CLOD_NODE_CULL_INVALID_FALLBACK;
 		StructuredBuffer<ClusterLODAssemblyBoneRemap> boneRemaps =
-			ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::AssemblyBoneRemaps)];
+			ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::AssemblyBoneRemaps)];
 		uint boneRemapDimension = 0u;
 		uint boneRemapStride = 0u;
 		boneRemaps.GetDimensions(boneRemapDimension, boneRemapStride);
@@ -216,7 +214,7 @@ uint CLodResolveAnimatedNodeCullSphereForPose(
 		hasActiveBoneRemap = activeBoneRemap.remapIndexBase != CLOD_ASSEMBLY_BONE_REMAP_SENTINEL;
 	}
 	StructuredBuffer<uint> assemblyBoneRemapIndices =
-		ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::AssemblyBoneRemapIndices)];
+		ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::AssemblyBoneRemapIndices)];
 	uint assemblyBoneRemapIndexDimension = 0u;
 	uint assemblyBoneRemapIndexStride = 0u;
 	assemblyBoneRemapIndices.GetDimensions(assemblyBoneRemapIndexDimension, assemblyBoneRemapIndexStride);
@@ -237,12 +235,12 @@ uint CLodResolveAnimatedNodeCullSphereForPose(
 				return CLOD_NODE_CULL_INVALID_FALLBACK;
 			jointIndex = assemblyBoneRemapIndices[remapIndex];
 		}
-		const uint compactJointIndex = ResolveSkeletonLodBoneIndex(skinningInfo, jointIndex);
+		const uint compactJointIndex = ClodHostSkinBoneIndex(skinningInfo, jointIndex);
         const uint matrixBase = previousPose
-            ? skinningInfo.previousTransformOffsetMatrices
-            : skinningInfo.transformOffsetMatrices;
+            ? ClodHostSkinPrevMatrixOffset(skinningInfo)
+            : ClodHostSkinMatrixOffset(skinningInfo);
 		const uint matrixIndex = matrixBase + compactJointIndex;
-		if (compactJointIndex == 0xFFFFFFFFu || jointIndex >= skinningInfo.sourceBoneCount || matrixIndex < matrixBase ||
+		if (compactJointIndex == 0xFFFFFFFFu || jointIndex >= ClodHostSkinSourceBoneCount(skinningInfo) || matrixIndex < matrixBase ||
 			matrixIndex >= boneMatrixDimension)
             return CLOD_NODE_CULL_INVALID_FALLBACK;
         const float4x4 boneSkinMatrix = ConvertExpandedSkinMatrixToAssemblyLocal(
@@ -516,7 +514,7 @@ bool CLodMeshHasVoxelRootGroup(CLodMeshMetadata clodMeshMetadata)
     }
 
     StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     const ClusterLODGroup firstGroup = groups[clodMeshMetadata.groupsBase];
     return (firstGroup.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u;
 }
@@ -662,7 +660,7 @@ bool CLodReadBit(ByteAddressBuffer bits, uint key)
 uint CLodVirtualShadowClipmapIndexForView(uint viewId)
 {
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodClipmapInfo)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::ClipmapInfo)];
     return CLodVirtualShadowFindClipmapIndexForView(viewId, clipmapInfos);
 }
 
@@ -674,7 +672,7 @@ bool CLodVirtualShadowLoadClipmap(uint clipmapIndex, out CLodVirtualShadowClipma
         return false;
     }
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodClipmapInfo)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::ClipmapInfo)];
     clipmapInfo = clipmapInfos[clipmapIndex];
     return true;
 }
@@ -877,7 +875,7 @@ uint CLodVirtualShadowFinestActiveLocalFaceMip(
     }
 
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodCompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
     float2 uvMin = 0.0f.xx;
     float2 uvMax = 0.0f.xx;
     bool queryClipped = false;
@@ -982,7 +980,7 @@ bool CLodVirtualShadowBoundsTouchActivePagesInClip(
     }
 
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodCompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
     const CLodVirtualShadowCompactShadowCameraInfo shadowCamera = shadowCameras[clipmapIndex];
 
     uint sampledMipLevel = 0u;
@@ -1172,7 +1170,7 @@ bool CLodVirtualShadowComputeMeshletBlockCoverage(
     }
 
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodCompactShadowCameras)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::CompactShadowCameras)];
     const CLodVirtualShadowCompactShadowCameraInfo shadowCamera = shadowCameras[shadowClipmapIndex];
 
     if (shadowClipmapIndex >= kCLodVirtualShadowFirstLocalSlice)
@@ -1965,7 +1963,7 @@ void CLodAppendVoxelRasterClusterWork(
         bool hasConservativeClusterBounds = !clusterUsesSkinnedCubes;
         BoundingSphere evaluatedClusterBounds = { clusterCullHeader.bounds };
         if (clusterUsesSkinnedCubes && !clusterBoneOverflow && clusterBoneCount != 0u &&
-            IsValidSkinningInstanceSlot(voxelSkinningInstanceSlot))
+            ClodHostIsValidSkinningSlot(voxelSkinningInstanceSlot))
         {
             CLodMeshletDescriptor boundsDescriptor = (CLodMeshletDescriptor)0;
             boundsDescriptor.bounds = clusterCullHeader.bounds;
@@ -2441,7 +2439,7 @@ BoundingSphere ComputeSkinnedMeshletBounds(
     uint skinningInstanceSlot)
 {
     BoundingSphere staticBounds = { desc.bounds };
-    if (!IsValidSkinningInstanceSlot(skinningInstanceSlot) || CLodDescBoneCount(desc) == 0u)
+    if (!ClodHostIsValidSkinningSlot(skinningInstanceSlot) || CLodDescBoneCount(desc) == 0u)
     {
         return staticBounds;
     }
@@ -2457,7 +2455,7 @@ BoundingSphere ComputeSkinnedMeshletBounds(
     for (uint boneIndex = 0; boneIndex < CLodDescBoneCount(desc); ++boneIndex)
     {
         const uint jointIndex = slab.Load(boneListBase + boneIndex * 4u);
-        const float4x4 boneSkinMatrix = LoadBoneSkinMatrix(skinningInstanceSlot, jointIndex);
+        const float4x4 boneSkinMatrix = ClodHostLoadSkinMatrixForSlot(skinningInstanceSlot, jointIndex);
         const float3 transformedCenter = mul(float4(staticBounds.sphere.xyz, 1.0f), boneSkinMatrix).xyz;
         const float transformedRadius = staticBounds.sphere.w * SkinningMaxAxisScale_RowVector(boneSkinMatrix);
 
@@ -2760,7 +2758,7 @@ ClusterLODGroup CLodViewGroup(ClusterLODGroup group)
     if (group.branchGroupId >= 0)
     {
         StructuredBuffer<ClusterLODGroup> groups =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
         const ClusterLODGroup shadow = groups[uint(group.branchGroupId)];
         group.bounds = shadow.bounds;
         group.parentGroupId = shadow.parentGroupId;
@@ -2786,7 +2784,7 @@ bool CLodInstanceRootWantsTraversal(
     uint viewId)
 {
     StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     const ClusterLODGroup storedProxyGroup = groups[node.range.ownerGroupId];
     if (!CLodGroupInViewBranch(storedProxyGroup))
     {
@@ -2847,11 +2845,10 @@ bool CLodInstanceRootWantsTraversal(
 static bool g_clodUnifiedRt = false;
 static bool g_clodMayStream = true;
 
-bool CLodUnifiedRtCovered(uint perMeshBufferIndex, CLodMeshMetadata metadata)
+bool CLodUnifiedRtCovered(ClodMeshTemplate meshTemplate, CLodMeshMetadata metadata)
 {
 #if CLOD_UNIFIED_RT
-    StructuredBuffer<ClodMeshRecord> unifiedPerMesh = ClodHostMeshRecords();
-    return CLodDrawIsRayTracingCovered(unifiedPerMesh[perMeshBufferIndex], metadata);
+    return CLodDrawIsRayTracingCovered(meshTemplate, metadata);
 #else
     return false;
 #endif
@@ -2861,7 +2858,7 @@ bool CLodUnifiedRtCovered(uint perMeshBufferIndex, CLodMeshMetadata metadata)
 bool CLodGroupIsResident(uint groupGlobalIndex)
 {
     StructuredBuffer<CLodStreamingRuntimeState> runtimeState =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingRuntimeState)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingRuntimeState)];
     const uint activeGroupScanCount = runtimeState[0].activeGroupScanCount;
     if (groupGlobalIndex >= activeGroupScanCount)
     {
@@ -2869,7 +2866,7 @@ bool CLodGroupIsResident(uint groupGlobalIndex)
     }
 
     ByteAddressBuffer nonResidentBits =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingNonResidentBits)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingNonResidentBits)];
     return !CLodReadBit(nonResidentBits, groupGlobalIndex);
 }
 
@@ -2881,7 +2878,7 @@ void CLodMarkGroupTouched(uint groupGlobalIndex)
     if (groupGlobalIndex < CLOD_TOUCHED_GROUP_BIT_GROUPS)
     {
         RWStructuredBuffer<uint> touchedBits =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingTouchedGroupsBits)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingTouchedGroupsBits)];
         const uint word = groupGlobalIndex >> 5u;
         const uint bit = 1u << (groupGlobalIndex & 31u);
         if ((touchedBits[word] & bit) != 0u)
@@ -2896,9 +2893,9 @@ void CLodMarkGroupTouched(uint groupGlobalIndex)
         }
     }
     RWStructuredBuffer<uint> usedGroupsCounter =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingTouchedGroupsCounter)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingTouchedGroupsCounter)];
     RWStructuredBuffer<uint> usedGroupsBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingTouchedGroups)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingTouchedGroups)];
     uint usedSlot = 0u;
     InterlockedAdd(usedGroupsCounter[0], 1u, usedSlot);
     if (usedSlot < CLOD_USED_GROUPS_CAPACITY)
@@ -2916,7 +2913,7 @@ void CLodRequestGroupLoad(
 {
     WGTelemetryAdd(WG_COUNTER_STREAM_REQUEST_ATTEMPTS, 1u);
     StructuredBuffer<CLodStreamingRuntimeState> runtimeState =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingRuntimeState)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingRuntimeState)];
     const uint activeGroupScanCount = runtimeState[0].activeGroupScanCount;
     if (groupGlobalIndex >= activeGroupScanCount)
     {
@@ -2925,11 +2922,11 @@ void CLodRequestGroupLoad(
     }
 
     RWStructuredBuffer<CLodStreamingRequest> loadRequests =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingLoadRequests)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingLoadRequests)];
     RWStructuredBuffer<uint> loadRequestKeys =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingLoadRequestKeys)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingLoadRequestKeys)];
     RWStructuredBuffer<uint> loadRequestCounter =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingLoadCounter)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingLoadCounter)];
     uint requestIndex = 0u;
     InterlockedAdd(loadRequestCounter[0], 1u, requestIndex);
     if (requestIndex < CLOD_STREAM_REQUEST_CAPACITY)
@@ -2976,7 +2973,7 @@ bool CLodTouchAndRequestGroupResident(
     }
 #endif
     StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     const ClusterLODGroup group = groups[groupGlobalIndex];
     if (group.pageCount == 0u)
     {
@@ -3035,7 +3032,7 @@ bool CLodRefinedChildSuppressesParent(
     }
 
     StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
 
     const uint childGroupGlobalIndex = groupsBase + childGroupLocalIndex;
     const ClusterLODGroup childGroup = CLodViewGroup(groups[childGroupGlobalIndex]);
@@ -3138,7 +3135,7 @@ bool CLodPrepareRenderableLeaf(
     leaf = (CLodRenderableLeaf)0;
     leaf.groupGlobalIndex = node.range.ownerGroupId;
     StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     leaf.group = groups[leaf.groupGlobalIndex];
     if (!CLodGroupInViewBranch(leaf.group))
     {
@@ -3226,7 +3223,7 @@ void CLodAppendVoxelRasterWorkForLeaf(
     bool dirtyPageCullingEnabled)
 {
     StructuredBuffer<ClusterLODGroupSegment> segments =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
 
     if ((voxelGroup.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u)
     {
@@ -3329,7 +3326,7 @@ void CLodHandleRenderableLeaf(
         nodeTouchesDirtyPages,
         forceLodDecision,
         rec.instanceIndex,
-        instanceData.perMeshBufferIndex,
+        instanceData.materialSlotBase,
         rec.viewId,
         leaf))
     {
@@ -3354,7 +3351,7 @@ void CLodHandleRenderableLeaf(
         lodCam,
         lodCameraIsOrtho,
         rec.instanceIndex,
-        instanceData.perMeshBufferIndex,
+        instanceData.materialSlotBase,
         rec.viewId,
         leaf.errorOverDistance,
         0.0f.xxx,
@@ -3401,7 +3398,7 @@ void CLodHandleRenderableLeaf(
     {
         // Final emit for triangle meshlet payloads.
         StructuredBuffer<ClusterLODGroupSegment> segments =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
         const uint segGlobalIndex = node.range.indexOrOffset;
         const ClusterLODGroupSegment seg = segments[segGlobalIndex];
 
@@ -3503,7 +3500,7 @@ void WG_ObjectCull(
         const ClodInstanceTransform instanceTransform =
             ClodHostLoadAssemblyInstanceTransform(drawRecord, CLOD_ASSEMBLY_TRANSFORM_SENTINEL);
         StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-                        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+                        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
         const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
         const CLodMeshMetadata clodMeshMetadata = clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
         const uint rootNodeId = CLodResolveTraversalRootNode(clodMeshMetadata);
@@ -3513,11 +3510,8 @@ void WG_ObjectCull(
             WGTelemetryAdd(WG_COUNTER_VOXEL_OBJECT_CANDIDATES, 1);
         }
 
-        StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-                    ClodHostMeshRecords();
-        const ClodMeshRecord perMesh = perMeshBuffer[instanceData.perMeshBufferIndex];
         const bool objectIsSkinned =
-            (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
+            (clodMeshMetadata.vertexFlags & VERTEX_SKINNED) != 0u;
         const row_major matrix objectModelMatrix = instanceTransform.model;
 
         StructuredBuffer<ClodCamera> cameras =
@@ -3695,7 +3689,7 @@ void WG_TraverseNodes(
         const bool replaySource = (UnpackSourceTag(rec.nodeIdPacked) == CLOD_RECORD_SOURCE_REPLAY);
 
         StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
         const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(rec.instanceIndex);
         const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
         const CLodMeshMetadata clodMeshMetadata = clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
@@ -3714,10 +3708,7 @@ void WG_TraverseNodes(
         // empty for imported meshes whose live deformation is resolved later.
         // Tying this load to telemetry made those meshes switch between dynamic
         // and dirty-cached traversal depending on instrumentation state.
-        StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-            ClodHostMeshRecords();
-        const ClodMeshRecord perMesh = perMeshBuffer[instanceData.perMeshBufferIndex];
-        bool isSkinned = (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
+        bool isSkinned = (clodMeshMetadata.vertexFlags & VERTEX_SKINNED) != 0u;
 #endif
         const row_major matrix objectModelMatrix = instanceTransform.model;
         StructuredBuffer<ClodCamera> cameras =
@@ -3737,7 +3728,7 @@ void WG_TraverseNodes(
         const ClodCullingCamera lodCam = cameraInfos[lodViewId];
         const bool lodCameraIsOrtho = lodCam.isOrtho != 0u;
         StructuredBuffer<ClusterLODNode> lodNodes =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Nodes)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Nodes)];
 
         const uint nodeLocalId = UnpackNodeId(rec.nodeIdPacked);
         const ClusterLODNode node = lodNodes[nodeLocalId];
@@ -3840,7 +3831,7 @@ void WG_TraverseNodes(
                     lodCameraIsOrtho,
                     forceLodDecision,
                     rec.instanceIndex,
-                    instanceData.perMeshBufferIndex,
+                    instanceData.materialSlotBase,
                     rec.viewId);
                 if (!portalWantsTraversal)
                 {
@@ -3849,7 +3840,7 @@ void WG_TraverseNodes(
                 else
                 {
                     StructuredBuffer<ClusterLODAssemblyInstance> assemblyInstances =
-                        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::AssemblyInstances)];
+                        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::AssemblyInstances)];
                     const bool validAssemblyInstance =
                         node.range.indexOrOffset - clodMeshMetadata.assemblyInstanceBase < clodMeshMetadata.assemblyInstanceCount;
                     if (validAssemblyInstance) {
@@ -4298,7 +4289,7 @@ void WG_LeafNodes(
         const bool replaySource = (UnpackSourceTag(rec.nodeIdPacked) == CLOD_RECORD_SOURCE_REPLAY);
 
         StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
         const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(rec.instanceIndex);
         const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
         const CLodMeshMetadata clodMeshMetadata = clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
@@ -4312,10 +4303,7 @@ void WG_LeafNodes(
 #if CLOD_WG_RIGID_ONLY
         bool isSkinned = false;
 #else
-        StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-            ClodHostMeshRecords();
-        const ClodMeshRecord perMesh = perMeshBuffer[instanceData.perMeshBufferIndex];
-        bool isSkinned = (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
+        bool isSkinned = (clodMeshMetadata.vertexFlags & VERTEX_SKINNED) != 0u;
 #endif
         const row_major matrix objectModelMatrix = instanceTransform.model;
         StructuredBuffer<ClodCamera> cameras =
@@ -4328,7 +4316,7 @@ void WG_LeafNodes(
         const ClodCullingCamera lodCam = cameraInfos[lodViewId];
         const bool lodCameraIsOrtho = lodCam.isOrtho != 0u;
         StructuredBuffer<ClusterLODNode> lodNodes =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Nodes)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Nodes)];
 
 		const uint nodeLocalId = UnpackNodeId(rec.nodeIdPacked);
 		const ClusterLODNode node = lodNodes[nodeLocalId];
@@ -4700,11 +4688,12 @@ void ClusterCullBody(
         const float objectUniformScale = MaxAxisScale_RowVector(objectModelMatrix);
         cullUniformScale = objectUniformScale;
         lodUniformScale = objectUniformScale;
-        meshBufferIndex = instanceData.perMeshBufferIndex;
-        StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-            ClodHostMeshRecords();
-        const ClodMeshRecord perMesh = perMeshBuffer[meshBufferIndex];
-        meshVertexFlags = perMesh.vertexFlags;
+        meshBufferIndex = instanceData.materialSlotBase;
+        StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
+        const MeshInstanceClodOffsets clodOff = LoadCLodOffsetsForDrawRecord(drawRecord);
+        clodMeshMetadata = clodMeshMetadataBuffer[clodOff.clodMeshMetadataIndex];
+        meshVertexFlags = clodMeshMetadata.vertexFlags;
         templateHasPalette = CLodTemplateHasPalette(instanceData);
 #if !CLOD_WG_RIGID_ONLY
         if ((meshVertexFlags & VERTEX_SKINNED) != 0u &&
@@ -4714,44 +4703,40 @@ void ClusterCullBody(
             skinningInstanceSlot = ClodHostResolveAssemblySkinningSlot(
                 b.instanceIndex, instanceData.skinningInstanceSlot, b.assemblyTransformIndex);
 #if CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
-            if (IsValidSkinningInstanceSlot(sourceSkinningInstanceSlot) &&
-                IsValidSkinningInstanceSlot(skinningInstanceSlot))
+            if (ClodHostIsValidSkinningSlot(sourceSkinningInstanceSlot) &&
+                ClodHostIsValidSkinningSlot(skinningInstanceSlot))
             {
-                const SkinningInstanceGPUInfo sourceSkinningInfo =
-                    LoadSkinningInstanceInfo(sourceSkinningInstanceSlot);
-                const SkinningInstanceGPUInfo resolvedSkinningInfo =
-                    LoadSkinningInstanceInfo(skinningInstanceSlot);
+                const ClodSkinningInfo sourceSkinningInfo =
+                    ClodHostLoadSkinningInfo(sourceSkinningInstanceSlot);
+                const ClodSkinningInfo resolvedSkinningInfo =
+                    ClodHostLoadSkinningInfo(skinningInstanceSlot);
                 if (dynamicWindBoundsCacheActive)
                 {
                     StructuredBuffer<uint> dynamicWindVisibleMembership =
                         ResourceDescriptorHeap[CLOD_WG_DYNAMIC_WIND_VISIBLE_MEMBERSHIP_DESCRIPTOR_INDEX];
                     dynamicWindBoundsCacheEligible =
-                        (sourceSkinningInfo.flags & 2u) != 0u &&
-                        resolvedSkinningInfo.boneCount != 0u &&
+                        (ClodHostSkinFlags(sourceSkinningInfo) & CLOD_HOST_SKIN_FLAG_DYNAMIC_WIND) != 0u &&
+                        ClodHostSkinBoneCount(resolvedSkinningInfo) != 0u &&
                         dynamicWindVisibleMembership[drawRecord.instanceTransformIndex] != 0u;
                 }
             }
 #endif
         }
 #endif
-        reyesDisplacementCandidate = ClodHostHasMeaningfulDisplacement(ClodHostRasterMaterialFromMesh(perMesh));
+        reyesDisplacementCandidate = ClodHostHasMeaningfulDisplacement(CLodTemplateMeshRasterMaterial(instanceData));
         StructuredBuffer<ClodCullingCamera> cameraInfos =
             ClodHostCullingCameras();
         cullCam = cameraInfos[b.viewId];
         lodCam = cameraInfos[lodViewId];
 
-        StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
-        const MeshInstanceClodOffsets clodOff = LoadCLodOffsetsForDrawRecord(drawRecord);
-        clodMeshMetadata = clodMeshMetadataBuffer[clodOff.clodMeshMetadataIndex];
         groupsBase = clodMeshMetadata.groupsBase;
         forceLodDecision = CLodForcedTraversalDepthRootEnabled(clodMeshMetadata);
-        g_clodUnifiedRt = CLodUnifiedRtCovered(meshBufferIndex, clodMeshMetadata);
+        g_clodUnifiedRt = CLodUnifiedRtCovered(instanceData, clodMeshMetadata);
 
         // Own group EOD for streaming request priority
         {
             StructuredBuffer<ClusterLODGroup> groups =
-                ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+                ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
             const ClusterLODGroup ownGrp = groups[UnpackGroupId(b.groupIdPacked)];
             // Page descriptors name refined groups within their part, which a portal may have reached.
             groupsBase = clodMeshMetadataBuffer[ownGrp.partIndex].groupsBase;
@@ -4766,7 +4751,7 @@ void ClusterCullBody(
         }
 
         StructuredBuffer<CLodStreamingRuntimeState> runtimeState =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingRuntimeState)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingRuntimeState)];
         activeGroupScanCount = runtimeState[0].activeGroupScanCount;
     }
 
@@ -4884,7 +4869,7 @@ void ClusterCullBody(
                 if (animatedCluster)
                 {
                     if ((clusterCullFlags & CLOD_CLUSTER_CULL_FLAG_BONE_OVERFLOW) != 0u ||
-                        !IsValidSkinningInstanceSlot(skinningInstanceSlot))
+                        !ClodHostIsValidSkinningSlot(skinningInstanceSlot))
                     {
                         meshletBounds.sphere = clusterCullHeader.bounds;
                         meshletBoundsClassification = CLOD_MESHLET_BOUNDS_SKINNED_INVALID_SLOT_FALLBACK;
@@ -4968,8 +4953,8 @@ void ClusterCullBody(
                 meshletRadiusWorld = meshletBounds.sphere.w * cullUniformScale;
                 if (meshletNeedsReyesDisplacement &&
                     CLodReyesSphereFullyBeyondCutoff(
-                        perFrame.heightFadeStartDistance,
-                        perFrame.heightFadeEndDistance,
+                        ClodHostDisplacementFadeStart(perFrame),
+                        ClodHostDisplacementFadeEnd(perFrame),
                         cullCam,
                         meshletCenterWorld,
                         meshletRadiusWorld))
@@ -6114,10 +6099,8 @@ void WG_ReyesSeed(
         triangleCount = min(CLodDescTriangleCount(meshletDesc), REYES_WG_MAX_SOURCE_TRIANGLES_PER_CLUSTER);
 
         const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplateForDraw(instanceID);
-        StructuredBuffer<ClodMeshRecord> perMeshes = ClodHostMeshRecords();
-        const ClodMeshRecord perMesh = perMeshes[meshInstance.perMeshBufferIndex];
-        materialIndex = ClodHostRasterMaterialFromMesh(perMesh);
-        if ((perMesh.vertexFlags & VERTEX_SKINNED) != 0u) {
+        materialIndex = CLodTemplateMeshRasterMaterial(meshInstance);
+        if ((CLodLoadDrawMeshMetadataForDraw(instanceID).vertexFlags & VERTEX_SKINNED) != 0u) {
             flags |= CLOD_REYES_FLAG_SKINNED;
         }
         flags |= CLOD_REYES_FLAG_DISPLACEMENT_ENABLED;
@@ -6477,7 +6460,6 @@ void WG_ReyesRaster(
     RWStructuredBuffer<CLodReyesTelemetry> telemetryBuffer = ResourceDescriptorHeap[CLOD_WG_REYES_TELEMETRY_DESCRIPTOR_INDEX];
     StructuredBuffer<ClodViewRasterInfo> viewRasterInfoBuffer = ResourceDescriptorHeap[CLOD_WG_VIEW_RASTER_INFO_BUFFER_DESCRIPTOR_INDEX];
     globallycoherent RWByteAddressBuffer visibleClusters = ResourceDescriptorHeap[CLOD_WG_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
-    StructuredBuffer<ClodMeshRecord> perMeshes = ClodHostMeshRecords();
     StructuredBuffer<ClodCullingCamera> cameras = ClodHostCullingCameras();
     ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
 
@@ -6499,10 +6481,10 @@ void WG_ReyesRaster(
     const CLodPageHeader hdr = LoadPageHeader(pageSlabDescriptorIndex, pageSlabByteOffset);
     const CLodMeshletDescriptor meshletDesc = LoadMeshletDescriptor(pageSlabDescriptorIndex, pageSlabByteOffset, hdr.descriptorOffset, diceEntry.localMeshletIndex);
     const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplateForDraw(diceEntry.instanceID);
-    const ClodMeshRecord perMesh = perMeshes[meshInstance.perMeshBufferIndex];
+    const uint meshVertexFlags = CLodLoadDrawMeshMetadataForDraw(diceEntry.instanceID).vertexFlags;
     const ClodInstanceTransform objectData = ClodHostLoadInstanceTransformForDraw(diceEntry.instanceID);
     const ClodCullingCamera camera = cameras[diceEntry.viewID];
-    const ClodHostDisplacementMaterial displacementMaterial = ClodHostLoadDisplacementMaterial(ClodHostRasterMaterialFromMesh(perMesh));
+    const ClodHostDisplacementMaterial displacementMaterial = ClodHostLoadDisplacementMaterial(CLodTemplateMeshRasterMaterial(meshInstance));
     const uint displacementUvSet = ClodHostDisplacementUvSet(displacementMaterial);
     ByteAddressBuffer slab = ResourceDescriptorHeap[NonUniformResourceIndex(pageSlabDescriptorIndex)];
     const uint sourceTriangleIndex = diceEntry.sourcePrimitiveAndSplitConfig & 0xFFFFu;
@@ -6511,9 +6493,9 @@ void WG_ReyesRaster(
     }
 
     const uint3 sourceTriangle = DecodeTriangle(slab, pageSlabByteOffset + hdr.triangleStreamOffset, meshletDesc.triangleByteOffset, sourceTriangleIndex);
-    const float3 sourcePosition0 = DecodeSkinnedPosition(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-    const float3 sourcePosition1 = DecodeSkinnedPosition(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-    const float3 sourcePosition2 = DecodeSkinnedPosition(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
+    const float3 sourcePosition0 = DecodeSkinnedPosition(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+    const float3 sourcePosition1 = DecodeSkinnedPosition(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+    const float3 sourcePosition2 = DecodeSkinnedPosition(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
     const bool displacementEnabled =
         ClodHostDisplacementEnabled(displacementMaterial) &&
         displacementUvSet < hdr.uvSetCount;
@@ -6524,9 +6506,9 @@ void WG_ReyesRaster(
     float2 sourceUv1 = float2(0.0f, 0.0f);
     float2 sourceUv2 = float2(0.0f, 0.0f);
     if (displacementEnabled) {
-        sourceNormal0 = DecodeSkinnedNormal(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-        sourceNormal1 = DecodeSkinnedNormal(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-        sourceNormal2 = DecodeSkinnedNormal(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
+        sourceNormal0 = DecodeSkinnedNormal(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+        sourceNormal1 = DecodeSkinnedNormal(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+        sourceNormal2 = DecodeSkinnedNormal(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
         sourceUv0 = DecodeCompressedUV(sourceTriangle.x, displacementUvSet, hdr, meshletDesc, diceEntry.localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
         sourceUv1 = DecodeCompressedUV(sourceTriangle.y, displacementUvSet, hdr, meshletDesc, diceEntry.localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
         sourceUv2 = DecodeCompressedUV(sourceTriangle.z, displacementUvSet, hdr, meshletDesc, diceEntry.localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
@@ -6564,8 +6546,8 @@ void WG_ReyesRaster(
         displacementMaterial,
         displacementEnabled,
         camera,
-        perFrame.heightFadeStartDistance,
-        perFrame.heightFadeEndDistance,
+        ClodHostDisplacementFadeStart(perFrame),
+        ClodHostDisplacementFadeEnd(perFrame),
         objectData.model,
         patchDepth,
         sourcePosition0,

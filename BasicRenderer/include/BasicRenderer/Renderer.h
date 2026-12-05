@@ -276,10 +276,9 @@ public:
         std::shared_ptr<const std::vector<std::byte>> clodOffsets;
         std::shared_ptr<const std::vector<std::byte>> meshMetadata;
         // Filled when available; a pick (Diagnostics/CLodPixelPick.h) uses them to reach a pixel's mesh and material.
-        std::shared_ptr<const std::vector<std::byte>> perMeshes;      // PerMeshCB rows
+        std::shared_ptr<const std::vector<std::byte>> perMeshes;      // PerMeshCB material records (palette rows among them)
         std::shared_ptr<const std::vector<std::byte>> meshTemplates;  // PerMeshInstanceCB rows
         std::shared_ptr<const std::vector<std::byte>> groups;         // ClusterLODGroup rows (GPU copy: partIndex)
-        std::shared_ptr<const std::vector<std::byte>> materialPalettes;     // CLodMaterialPaletteEntry rows
         std::shared_ptr<const std::vector<std::byte>> assemblyMaterialBases; // uint per assembly transform
         std::vector<std::byte> visibleClusterSideBand;  // uint2 per visible cluster: assembly transform, palette index
         std::vector<std::byte> reyesDiceQueue;          // CLodReyesDiceQueueEntry rows, for patch keys

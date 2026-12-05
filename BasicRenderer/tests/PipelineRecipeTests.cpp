@@ -885,7 +885,7 @@ void TestSoftwareRasterRecording()
         frame.enabled = true;
         frame.bucketCount = 3;
         frame.viewRasterInfoTable = 66;
-        frame.steps = {{Pipeline(30), 0}, {Pipeline(32), 2 * stride}};
+        frame.steps = {{br::tests::ModulePipelineOf(Pipeline(30)), 0}, {br::tests::ModulePipelineOf(Pipeline(32)), 2 * stride}};
         Trace trace;
         auto context = declared.Context(TraceList(trace));
         ClusterSoftwareRasterizationPass::Record(bindings, frame, context);
@@ -947,7 +947,7 @@ void TestSoftwareRasterRecording()
         frame.skinCacheGeneration = 42;
         frame.pageTableResolution = 128;
         frame.virtualResolution = 16384;
-        frame.steps = {{Pipeline(30), 0}, {Pipeline(31), stride}};
+        frame.steps = {{br::tests::ModulePipelineOf(Pipeline(30)), 0}, {br::tests::ModulePipelineOf(Pipeline(31)), stride}};
         Trace trace;
         auto context = declared.Context(TraceList(trace));
         ClusterSoftwareRasterizationPass::Record(bindings, frame, context);

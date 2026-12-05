@@ -25,7 +25,7 @@ MeshInstance::~MeshInstance() {
 void MeshInstance::InitializeBoundsFromMesh_()
 {
     if (m_mesh != nullptr) {
-        m_perMeshInstanceBufferData.boundingSphere = m_mesh->GetPerMeshCBData().boundingSphere;
+        m_perMeshInstanceBufferData.boundingSphere = m_mesh->GetGeometryInfo().boundingSphere;
     }
 }
 
@@ -81,7 +81,7 @@ void MeshInstance::SyncSkinningStateFromSkeleton() {
     else {
         m_perMeshInstanceBufferData.skinningInstanceSlot = 0xFFFFFFFF;
         m_perMeshInstanceBufferData.skinnedBoundsScale = m_mesh->GetSkinnedTraversalBoundsScale();
-        m_perMeshInstanceBufferData.boundingSphere = m_mesh->GetPerMeshCBData().boundingSphere;
+        m_perMeshInstanceBufferData.boundingSphere = m_mesh->GetGeometryInfo().boundingSphere;
     }
 
     if (m_pCurrentMeshManager != nullptr && m_perMeshInstanceBufferView != nullptr) {
@@ -139,7 +139,7 @@ void MeshInstance::SetPerObjectBufferIndex(uint32_t index) {
 	}
 }
 void MeshInstance::SetPerMeshBufferIndex(uint32_t index) {
-	m_perMeshInstanceBufferData.perMeshBufferIndex = index;
+	m_perMeshInstanceBufferData.materialSlotBase = index;
 	if (m_pCurrentMeshManager && m_perMeshInstanceBufferView) {
 		m_pCurrentMeshManager->UpdatePerMeshInstanceBuffer(m_perMeshInstanceBufferView, m_perMeshInstanceBufferData);
 	}

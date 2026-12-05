@@ -16,6 +16,15 @@ struct ClodHostDisplacementMaterial
     MaterialInfo info;
 };
 
+// Distances from the camera over which displacement fades out (start: full, end: none), read from the frame constants CLod
+// holds (ClodFrameConstants; BR: PerFrameBuffer). Macros so they cost nothing over the field reads they replace.
+#define ClodHostDisplacementFadeStart(frame) ((frame).heightFadeStartDistance)
+#define ClodHostDisplacementFadeEnd(frame) ((frame).heightFadeEndDistance)
+
+// BR's material row behind a displacement material, for BR-only diagnostics compiled into CLod passes (the object height
+// atlas telemetry in reyesPatchRaster.hlsl). CLod logic never reads it.
+#define ClodHostDisplacementMaterialInfo(material) ((material).info)
+
 ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMaterial)
 {
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];

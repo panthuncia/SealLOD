@@ -44,7 +44,7 @@ public:
         LensSelfTestFrameData frame{ m_lens->PendingSelfTest() };
         if (frame.sequence != 0u) {
             const auto published = m_lens->Published();
-            frame.pipeline = PSOManager::GetInstance().TryGetComputePipeline(L"Shaders/ClusterLOD/lensSelfTest.hlsl", L"LensSelfTestCS",
+            frame.pipeline = PSOManager::GetInstance().TryGetComputePipeline(L"Shaders/Lens/lensSelfTest.hlsl", L"LensSelfTestCS",
                 br::lens::LensManager::ShaderDefines(*published), "Lens.SelfTest.PSO");
             if (!frame.pipeline) frame.sequence = 0u;
         }

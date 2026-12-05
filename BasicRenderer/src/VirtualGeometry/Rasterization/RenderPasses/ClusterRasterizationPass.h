@@ -55,7 +55,7 @@ struct ClusterRasterBindings {
 
 // One indirect mesh dispatch per raster bucket with a resolved pipeline.
 struct ClusterRasterStep {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     uint64_t argumentsOffset = 0;
     bool operator==(const ClusterRasterStep& other) const {
         return pipeline.PeekPayload() == other.pipeline.PeekPayload() && argumentsOffset == other.argumentsOffset;
@@ -90,22 +90,11 @@ public:
         std::shared_ptr<org::Buffer> deepVisibilityNodesBuffer = nullptr,
         std::shared_ptr<org::Buffer> deepVisibilityCounterBuffer = nullptr,
         std::shared_ptr<org::Buffer> deepVisibilityOverflowCounterBuffer = nullptr,
-        std::shared_ptr<org::Buffer> AVBOITConfigBuffer = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITOccupancyTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITScalarExtinctionTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITChromaticExtinctionTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITIntegratedTransmittanceTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITZeroTransmittanceSliceTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITAccumulationTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITNormalizationTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITShadingExtinctionTexture = nullptr,
         std::shared_ptr<org::Buffer> visibleClustersResolveBuffer = nullptr,
         std::shared_ptr<org::ResourceGroup> slabResourceGroup = nullptr,
           std::shared_ptr<org::PixelBuffer> virtualShadowPageTableTexture = nullptr,
           std::shared_ptr<org::PixelBuffer> virtualShadowPhysicalPagesTexture = nullptr,
           std::shared_ptr<org::Buffer> virtualShadowClipmapInfoBuffer = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITOccupancySliceMaskTexture = nullptr,
-        std::shared_ptr<org::PixelBuffer> AVBOITEarlyDepthTexture = nullptr,
           std::shared_ptr<org::Buffer> telemetryBuffer = nullptr,
           std::shared_ptr<org::Buffer> sourceGroupMismatchCounterBuffer = nullptr,
           std::shared_ptr<org::Buffer> sourceGroupMismatchDetailsBuffer = nullptr,
@@ -153,17 +142,6 @@ private:
     std::shared_ptr<org::Buffer> m_deepVisibilityNodesBuffer;
     std::shared_ptr<org::Buffer> m_deepVisibilityCounterBuffer;
     std::shared_ptr<org::Buffer> m_deepVisibilityOverflowCounterBuffer;
-    std::shared_ptr<org::Buffer> m_AVBOITConfigBuffer;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITOccupancyTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITScalarExtinctionTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITChromaticExtinctionTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITIntegratedTransmittanceTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITZeroTransmittanceSliceTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITAccumulationTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITNormalizationTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITShadingExtinctionTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITEarlyDepthTexture;
-    std::shared_ptr<org::PixelBuffer> m_AVBOITOccupancySliceMaskTexture;
     std::shared_ptr<org::Buffer> m_visibleClustersResolveBuffer;
     std::shared_ptr<org::PixelBuffer> m_virtualShadowPageTableTexture;
     std::shared_ptr<org::PixelBuffer> m_virtualShadowPhysicalPagesTexture;

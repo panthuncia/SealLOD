@@ -73,7 +73,7 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
             CLodIn::Scene::ObjectTransforms,
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::View::CullingCameras,
             CLodIn::View::Cameras);
     // The displacement material, and the material reads of clodResolveCommon.hlsli.

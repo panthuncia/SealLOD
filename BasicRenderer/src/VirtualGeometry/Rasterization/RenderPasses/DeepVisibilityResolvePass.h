@@ -6,23 +6,24 @@
 
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
 struct DeepVisibilityResolveBindings {
+    org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken headPointers, nodes, counter, overflow, visibleClusters, stats;
     org::DeclaredViewToken diceQueue, tessConfigs, tessVertices, tessTriangles;
-    uint32_t patchIndexBase = 0, width = 0, height = 0, globalPsoFlags = 0;
+    uint32_t patchIndexBase = 0, width = 0, height = 0;
     bool ready = false, shadows = false, punctualLights = false;
     bool hasDiceQueue = false, hasTessTables = false;
     bool useNormalMaps = false;
     float terrainNormalBlend = 0, terrainNormalMipBias = 0, objectNormalMapBlend = 0;
 };
 struct DeepVisibilityResolveFrame {
-    br::PipelineState pipeline;
     bool ready = false;
 };
 

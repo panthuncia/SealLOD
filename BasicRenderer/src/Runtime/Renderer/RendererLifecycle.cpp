@@ -416,6 +416,9 @@ void Renderer::Initialize(
         // domain's feature is inactive. ORG no longer knows BasicRenderer's names, so the host registers them.
         org::FeatureDomainRegistry::Get().RegisterResourceDomain(org::ResourceIdentifier{ "Builtin::Shadows" },
             org::FeatureDomainIdentifier{ "Builtin::FeatureDomains::Shadows" });
+        // CLod's directional virtual shadow map resources go by their logical names in CLod's passes and shaders (CLodVsm::*).
+        org::FeatureDomainRegistry::Get().RegisterResourceDomain(org::ResourceIdentifier{ "CLodVsm" },
+            org::FeatureDomainIdentifier{ "Builtin::FeatureDomains::Shadows" });
         org::FeatureDomainRegistry::Get().RegisterResourceDomain(org::ResourceIdentifier{ "Builtin::GTAO" },
             org::FeatureDomainIdentifier{ "Builtin::FeatureDomains::GTAO" });
         // ORG builds no pipelines: BasicRenderer's library builds the ones passes declare by description.

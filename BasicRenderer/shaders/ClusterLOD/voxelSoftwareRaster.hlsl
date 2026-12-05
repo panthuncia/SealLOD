@@ -3,10 +3,10 @@
 #include "include/structs.hlsli"
 #include "include/clodVirtualShadowDepth.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "include/visibleClusterPacking.hlsli"
-#include "include/debugPayload.hlsli"
+#include "host/clod_debug.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "include/clodStructs.hlsli"
 
@@ -1208,7 +1208,7 @@ void VoxelRasterWriteDebug(uint2 pixel, bool debugMode, RWTexture2D<uint2> debug
 {
     if (debugMode)
     {
-        WriteDebugPixel(debugVisTex, pixel, PackDebugUint(2u));
+        ClodHostWriteDebugPixel(debugVisTex, pixel, ClodHostPackDebugUint(2u));
     }
 }
 #endif
@@ -2300,9 +2300,9 @@ void VoxelRasterCS(uint3 groupId : SV_GroupID, uint3 groupThreadID : SV_GroupThr
 #endif
 
 #if CLOD_VOXEL_RASTER_DEBUG_VIS
-    RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
+    RWTexture2D<uint2> debugVisTex = ClodHostDebugTarget();
     ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
-    const bool debugMode = perFrameBuffer.outputType == OUTPUT_SW_RASTER;
+    const bool debugMode = ClodHostDebugMode(perFrameBuffer) == CLOD_DEBUG_MODE_SW_RASTER;
 #endif
 #if !CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
     const float2 targetDimsInv = rcp(max(float2(targetDims), float2(1.0f, 1.0f)));

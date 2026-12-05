@@ -148,7 +148,7 @@ uint LoadPageMeshletCount(uint slabDescriptorIndex, uint pageByteOffset)
 GroupPageMapEntry LoadGroupPageMapEntry(uint pageMapBase, uint pageIndex)
 {
     StructuredBuffer<GroupPageMapEntry> pageMap =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::GroupPageMap)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::GroupPageMap)];
     return pageMap[pageMapBase + pageIndex];
 }
 

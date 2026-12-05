@@ -12,7 +12,7 @@
 #include <BasicTelemetry/Tracy.h>
 
 #include "CLod/CLodOpacityMicromapCache.h"
-#include "BasicRenderer/Extensions/Buffers/PagePool.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h> // RecordPixelWatchBegin: the path tracer's pipeline.
@@ -21,10 +21,10 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/ResourceGroup.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Runtime/Device/DescriptorHeapManager.h"
-#include "VirtualGeometry/GeometryStorage/MeshManager.h"
+#include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/Include/clod/clodPageFormat.h"
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
@@ -192,7 +192,7 @@ CLodRayTracingSystem::~CLodRayTracingSystem() {
 }
 
 void CLodRayTracingSystem::Shutdown() {
-    if (m_ommScope.Valid()) m_ommScope.CancelAndWait();
+    if (m_ommScope) m_ommScope->CancelAndWait();
 }
 
 bool CLodRayTracingSystem::EnsureOmmPools() {
@@ -593,7 +593,7 @@ bool CLodRayTracingSystem::EnsureInitialized(rhi::Device device, const RayTracin
             + 4u + uint64_t(m_limits.ommRebuildsPerFrame) * 4u, kOmmUploadAlignment);
         ok = ok && CreateBuffer(m_ommUpload, m_ommUploadSliceBytes * m_framesInFlight, rhi::HeapType::Upload, {}, "CLod RT baked micromaps");
         m_ommScratch = makeScratch(AlignUp(m_limits.ommScratchBytes, kOmmScratchAlignment), "CLod RT micromap scratch");
-        m_ommScope = TaskSchedulerManager::GetInstance().CreateScope("CLodRayTracingMicromaps");
+        m_ommScope = clod::CLodTaskRunner().CreateScope("CLodRayTracingMicromaps");
     }
 
     // The scene build's slice: counters, the cache's control words, timers, micromap requests and releases.
@@ -718,7 +718,7 @@ void CLodRayTracingSystem::RegisterGraphResources(org::RenderGraph& graph) {
     graph.RegisterResource(CLodRt::ClasPool, m_clasPool.buffer);
     graph.RegisterResource(CLodRt::ClasInfo, m_clasInfo.buffer);
     graph.RegisterResource(CLodRt::InstanceRows, m_partitionedTlas ? m_ptlasSlotRows.buffer : m_instanceRows.buffer);
-    graph.RegisterResolver(CLodRt::MicromapArrays, std::make_shared<ResourceGroupResolver>(m_ommArrays));
+    graph.RegisterResolver(CLodRt::MicromapArrays, std::make_shared<org::modules::ResourceGroupResolver>(m_ommArrays));
 }
 
 void CLodRayTracingSystem::DeclareTracing(org::RenderPassBuilder& builder) {
@@ -748,8 +748,8 @@ void CLodRayTracingSystem::DeclareSceneClas(org::RenderPassBuilder& builder) con
     builder.AccelerationStructureBuildOutput(m_arenaAddresses.buffer);
     builder.AccelerationStructureBuildOutput(m_arenaSizes.buffer);
     // Micromap arrays are built from the upload heap at the start of the pass, and the CLAS built reference them.
-    builder.AccelerationStructureBuild(ResourceGroupResolver(m_ommArrays));
-    builder.AccelerationStructureBuildInput(ResourceGroupResolver(m_ommIndices));
+    builder.AccelerationStructureBuild(org::modules::ResourceGroupResolver(m_ommArrays));
+    builder.AccelerationStructureBuildInput(org::modules::ResourceGroupResolver(m_ommIndices));
     if (m_ommUpload) {
         builder.CopySource(m_ommUpload.buffer);
         builder.AccelerationStructureBuildOutput(m_ommScratch);
@@ -835,8 +835,8 @@ void CLodRayTracingSystem::DeclareSceneOmm(org::RenderPassBuilder& builder) cons
     // micromap arrays from the upload heap).
     builder.UnorderedAccess(m_ommTable.buffer);
     builder.UnorderedAccess(m_ommRebuild.buffer);
-    builder.AccelerationStructureBuild(ResourceGroupResolver(m_ommArrays));
-    builder.AccelerationStructureBuildInput(ResourceGroupResolver(m_ommIndices));
+    builder.AccelerationStructureBuild(org::modules::ResourceGroupResolver(m_ommArrays));
+    builder.AccelerationStructureBuildInput(org::modules::ResourceGroupResolver(m_ommIndices));
     if (m_ommUpload) {
         builder.CopySource(m_ommUpload.buffer);
         builder.AccelerationStructureBuildOutput(m_ommScratch);
@@ -878,12 +878,12 @@ CLodRayTracingSystem::VisibilityDescriptors CLodRayTracingSystem::GetVisibilityD
     return { m_tlasSrv, m_clasInfo.srv, m_instanceRows.srv, m_visibilityHash.uav, m_limits.visibilityHashEntries, m_visibilityStats.uav };
 }
 
-void CLodRayTracingSystem::BeginFrame(MeshManager& meshManager) {
+void CLodRayTracingSystem::BeginFrame(clod::CLodGeometryStore& store) {
     if (!m_stats.initialized) return;
     BT_ZONE_SCOPE("CLodRT::BeginFrame");
 
     // New page slabs: the GPU builds CLAS from their device addresses. Slabs are only ever added.
-    if (PagePool* pool = meshManager.GetCLodPagePool()) {
+    if (PagePool* pool = store.GetCLodPagePool()) {
         const uint32_t slabs = pool->GetSlabCount();
         for (; m_knownSlabs < slabs; ++m_knownSlabs) {
             const auto slab = pool->GetSlab(m_knownSlabs);
@@ -1039,7 +1039,7 @@ void CLodRayTracingSystem::BeginFrame(MeshManager& meshManager) {
     }
     if (OpacityMicromapsActive()) {
         const auto* wanted = reinterpret_cast<const uint32_t*>(base + kReadbackOmmWanted);
-        RequestOmmLoads(meshManager, wanted, std::min(ctrl[CLOD_RT_CTRL_OMM_WANTED], m_limits.clusterBuildBudget));
+        RequestOmmLoads(store, wanted, std::min(ctrl[CLOD_RT_CTRL_OMM_WANTED], m_limits.clusterBuildBudget));
         StageOmmLoads();
     }
     if (m_timerTicksPerSecond != 0u) {
@@ -1100,14 +1100,14 @@ bool CLodRayTracingSystem::OmmArraySize(const std::array<uint32_t, 13>& levelCou
     return true;
 }
 
-void CLodRayTracingSystem::RequestOmmLoads(MeshManager& meshManager, const uint32_t* wanted, uint32_t count) {
+void CLodRayTracingSystem::RequestOmmLoads(clod::CLodGeometryStore& store, const uint32_t* wanted, uint32_t count) {
     for (uint32_t i = 0u; i < count; ++i) {
         const uint32_t group = wanted[i * 2u];
         const uint32_t identity = wanted[i * 2u + 1u];
         if (!m_ommKnown.insert(group).second) continue;
         CLodRayTracingGroupLookup lookup{};
         uint32_t clusters = 0u;
-        if (meshManager.GetCLodRayTracingGroup(group, lookup)) {
+        if (store.GetCLodRayTracingGroup(group, lookup)) {
             for (const ClusterLODGroupSegment& segment : lookup.group.segments) clusters += segment.meshletCount;
         }
         if (clusters == 0u || lookup.containerPath.empty()) {
@@ -1127,9 +1127,9 @@ void CLodRayTracingSystem::SubmitOmmOpen(uint32_t group, uint32_t identity, uint
         ++m_ommOpening;
     }
     // Opening goes through the virtual file system and can take milliseconds: never on the frame.
-    const bool submitted = TaskSchedulerManager::GetInstance().SubmitBlockingIo(
-        m_ommScope, TaskDomain::GeometryStreaming, "CLodRT::OmmOpen",
-        [this, group, identity, clusters, localIndex, containerPath](const TaskContext& context) {
+    const bool submitted = clod::CLodTaskRunner().SubmitBlockingIo(
+        m_ommScope, clod::CLodTaskKind::GeometryStreaming, "CLodRT::OmmOpen",
+        [this, group, identity, clusters, localIndex, containerPath](const clod::CLodTaskContext& context) {
             OmmLoad load{};
             load.group = group;
             load.identity = identity;
@@ -1178,7 +1178,7 @@ void CLodRayTracingSystem::SubmitOmmOpen(uint32_t group, uint32_t identity, uint
             m_ommLoaded.push_back(std::move(load));
             --m_ommOpening;
         },
-        TaskLane::Background, [](const TaskContext&) {});
+        clod::CLodTaskLane::Background, [](const clod::CLodTaskContext&) {});
     if (!submitted) {
         std::scoped_lock lock(m_ommMutex);
         --m_ommOpening;

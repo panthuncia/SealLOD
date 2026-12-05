@@ -6,7 +6,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Render/Runtime/UploadTypes.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "Resources/Buffers/Buffer.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
@@ -100,7 +100,7 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
             CLodIn::Scene::ObjectTransforms,
             CLodIn::View::CullingCameras,
             CLodIn::View::Cameras,
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
 			CLod::Offsets,
             CLod::MeshMetadata,
             CLod::Groups,
@@ -123,7 +123,7 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
     }
 
     if (m_slabResourceGroup) {
-        builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+        builder->ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
     const std::string pipelineSuffix =
         m_outputKind == CLodRasterOutputKind::VirtualShadow ? ".VirtualShadow" : "";

@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
@@ -76,21 +77,6 @@ namespace clod {
 			CLOD_OPTIONAL(CLodIn::Deformation::WindSkeletonMembership),
 			CLOD_OPTIONAL(CLodIn::Outputs::HDRColor),
 			CLOD_OPTIONAL(CLodIn::Outputs::DebugVisualization),
-			// Interface-owned (transparent shading): the AVBOIT shading raster and the deep visibility resolve.
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::ActiveLightIndices),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::BufferGroup),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::DirectionalLightCascadeBuffer),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::GridCells),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::GridIndices),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Light::InfoBuffer),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Environment::InfoBuffer),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::FuzzLTC),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::IdealMetalAverageEnergyComplement),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::IdealMetalEnergyComplement),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricAverageEnergyComplement),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement),
-			CLOD_OPTIONAL(CLodIn::TransparentShading::Noise::BlueNoise2D),
 		};
 
 		constexpr CLodImport kShadowImports[] = {
@@ -133,10 +119,11 @@ namespace clod {
 #undef CLOD_OPTIONAL
 #undef CLOD_REQUIRED
 
-		// The material shader interfaces each role's passes declare (the passes in the comment above). Core runs every Reyes
-		// pass (classify, split, raster work build, patch raster, work graph Reyes culling) and, with unified culling, the ray
-		// tracing scene build and visibility. Alpha has no ray tracing passes; its Reyes raster is the deep visibility one, and
-		// its deep visibility resolve reads the resolve interface. Shadow's Reyes raster is the shadow one, which reads no
+		// The shader interfaces each role's passes declare (the passes in the comment above). Core runs every Reyes pass
+		// (classify, split, raster work build, patch raster, work graph Reyes culling) and, with unified culling, the ray
+		// tracing scene build and visibility. Alpha has no ray tracing passes; its Reyes raster is the deep visibility one, its
+		// deep visibility resolve reads the resolve interface, and its AVBOIT shading raster and deep visibility resolve shade
+		// through the transparency module's oit.shading.v1. Shadow's Reyes raster is the shadow one, which reads no
 		// compact material rows. The ray tracing view's culling does not run Reyes.
 		constexpr std::string_view kCoreInterfaces[] = {
 			kShaderInterfaceMaterial, kShaderInterfaceMaterialRaster, kShaderInterfaceMaterialRay,
@@ -146,6 +133,7 @@ namespace clod {
 		constexpr std::string_view kAlphaInterfaces[] = {
 			kShaderInterfaceMaterial, kShaderInterfaceMaterialRaster, kShaderInterfaceMaterialDisplacement,
 			kShaderInterfaceMaterialDisplacementTerrain, kShaderInterfaceMaterialResolve, kShaderInterfaceMaterialResolveCompact,
+			oit::kShaderInterfaceShading,
 		};
 		constexpr std::string_view kShadowInterfaces[] = {
 			kShaderInterfaceMaterial, kShaderInterfaceMaterialRaster, kShaderInterfaceMaterialDisplacement,

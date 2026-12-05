@@ -18,7 +18,7 @@ bool IsUsableMeshInstance(const std::shared_ptr<MeshInstance>& instance)
 
 bool IsSkinnedMesh(const std::shared_ptr<Mesh>& mesh)
 {
-	return mesh && (mesh->GetPerMeshCBData().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u;
+	return mesh && (mesh->GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u;
 }
 
 RenderableAsset RenderableAssetFromPayload(ImportedAssetPayload&& payload)

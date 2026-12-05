@@ -11,7 +11,7 @@
 #include "Resources/PixelBuffer.h"
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITOccupancyHistogramRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitOccupancyHistogramRootConstants.h"
 
 AVBOITOccupancyHistogramPass::AVBOITOccupancyHistogramPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -28,7 +28,7 @@ AVBOITOccupancyHistogramPass::AVBOITOccupancyHistogramPass(
 AVBOITOccupancyHistogramBindings AVBOITOccupancyHistogramPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITOccupancyHistogram.hlsl", L"CLodAVBOITOccupancyHistogramCS", "CLod.AVBOITOccupancyHistogram.PSO")), 
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITOccupancyHistogram.hlsl", L"CLodAVBOITOccupancyHistogramCS", "CLod.AVBOITOccupancyHistogram.PSO")), 
         builder.ShaderResource(m_configBuffer),
         builder.UnorderedAccess(m_occupancyTexture),
         builder.UnorderedAccess(m_occupancySliceMaskTexture),

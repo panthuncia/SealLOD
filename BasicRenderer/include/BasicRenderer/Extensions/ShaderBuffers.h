@@ -189,29 +189,19 @@ struct PerObjectCB {
     unsigned int stableSceneIdHi;
 };
 
+// A mesh's material record (Builtin::PerMeshBuffer row): its material's table row, evaluation bins and raster bucket.
+// Mesh geometry lives in the mesh's CLod metadata (MeshGeometryInfo on the CPU).
 struct PerMeshCB {
     unsigned int materialDataIndex;
     unsigned int materialEvalCompileFlagsID;
     unsigned int materialReyesEvalCompileFlagsID;
     unsigned int rasterBucketIndex;
-    unsigned int vertexFlags;
-	unsigned int vertexByteSize;
-    unsigned int skinningVertexByteSize;
-
-	BoundingSphere boundingSphere;
-
-    unsigned int clodMeshletBufferOffset;
-    unsigned int clodMeshletVerticesBufferOffset;
-    unsigned int clodMeshletTrianglesBufferOffset;
-    unsigned int clodNumMeshlets;
-
-    unsigned int vertexBufferOffset;
-    unsigned int numVertices;
-    unsigned int numMeshlets;
 };
 
 struct PerMeshInstanceCB {
-    unsigned int perMeshBufferIndex;
+    // The template's first material record (Builtin::PerMeshBuffer row, a CLod material slot): its mesh's own, a material
+    // override's, or a hierarchy root's palette, whose materialSlotCount rows start here.
+    unsigned int materialSlotBase;
     unsigned int perObjectBufferIndex;
     unsigned int skinningInstanceSlot;
     float skinnedBoundsScale = 1.0f;
@@ -223,9 +213,8 @@ struct PerMeshInstanceCB {
     // catches a metadata slot whose contents were replaced by another mesh.
     unsigned int expectedClodMeshIdentityLo = 0u;
     unsigned int expectedClodMeshIdentityHi = 0u;
-    // Hierarchy roots: Builtin::CLod::MaterialPalettes rows. Count 0 or 1 means the mesh's own material (PerMeshCB).
-    unsigned int materialPaletteBase = 0u;
-    unsigned int materialPaletteCount = 0u;
+    // Hierarchy roots: the palette's row count from materialSlotBase. 0 or 1 for a template with one material.
+    unsigned int materialSlotCount = 0u;
 };
 
 using PerInstanceTransformCB = PerObjectCB;
@@ -767,12 +756,6 @@ struct SkinnedAssemblyPlacementGPU {
     uint32_t pad[3]{};
 };
 
-// GPU-visible page table entry - maps a virtual page ID to a slab + byte offset.
-struct PageTableEntry
-{
-    uint32_t slabIndex      = 0; // Which slab ByteAddressBuffer this page lives in.
-    uint32_t slabByteOffset = 0; // Byte offset of the page start within that slab.
-};
 
 
 enum RootSignatureLayout {

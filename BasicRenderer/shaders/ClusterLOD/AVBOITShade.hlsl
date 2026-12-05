@@ -8,7 +8,9 @@
 #include "include/utilities.hlsli"
 #include "host/clod_material_raster.hlsli"
 #include "include/visibilityPacking.hlsli"
-#include "include/AVBOITCommon.hlsli"
+#include "include/oit/oitFragment.hlsli"
+#include "include/clod/clodTransparentSurface.hlsli"
+#include "host/oit_shading.hlsli"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
 
 struct AVBOITShadeOutput
@@ -86,69 +88,39 @@ AVBOITShadeOutput AVBOITShadePSMain(VisBufferPSInput input, bool isFrontFace : S
     StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
     const ClodCamera mainCamera = cameras[perFrameBuffer.mainCameraIndex];
 
-    FragmentInfo fragmentInfo = (FragmentInfo)0;
+    OitShadingPoint shadingPoint;
     float linearDepth;
     {
-        ClodShadingSample sample;
+        ClodHostSurface sample;
 #if defined(CLOD_AVBOIT_FORWARD_TRANSPARENT)
-        if (!LoadAVBOITShadingSample(input, pixel, !isFrontFace, sample))
+        if (!ClodLoadTransparentSurface(input, pixel, !isFrontFace, sample))
 #else
-        if (!LoadAVBOITShadingSample(input, pixel, !isFrontFace, primID, sample))
+        if (!ClodLoadTransparentSurface(input, pixel, !isFrontFace, primID, sample))
 #endif
         {
             return MakeAVBOITShadeOutput(0.0f.xxxx, 0.0f.xxxx, 0.0f.xxxx);
         }
 
-        linearDepth = sample.linearDepth;
-        fragmentInfo.pixelCoords = float2(pixel);
-        fragmentInfo.fragPosWorldSpace = sample.positionWS;
-        fragmentInfo.fragPosViewSpace = sample.positionVS;
-
-        const float3 viewWS = normalize(mainCamera.positionWorldSpace.xyz - sample.positionWS);
-        FillFragmentInfoDirect(
-            fragmentInfo,
-            sample.materialInputs,
-            viewWS,
-            float2(pixel),
-            SCREEN_SPACE_AO_MODE_OFF,
-            true,
-            isFrontFace,
-            sample.materialFlags);
+        linearDepth = ClodHostSurfaceLinearDepth(sample);
+        OitHostPrepareShadingPoint(sample, mainCamera, pixel, isFrontFace, shadingPoint);
     }
 
-    const float alpha = saturate(fragmentInfo.alpha);
+    const float alpha = saturate(OitHostAlpha(shadingPoint));
     if (alpha <= 0.0f)
     {
         return MakeAVBOITShadeOutput(0.0f.xxxx, 0.0f.xxxx, 0.0f.xxxx);
     }
 
-    const float sliceCoordinate = ComputeDepthSliceCoordinate(config, linearDepth);
-    Texture2DArray<float4> integratedTransmittanceTexture = ResourceDescriptorHeap[config.shadingTransmittanceSRVDescriptorIndex];
-    const float3 transmittance = SampleIntegratedTransmittanceAtSliceCoordinate(
-        integratedTransmittanceTexture,
-        config,
-        perFrameBuffer,
-        pixel,
-        sliceCoordinate);
-    if (max(transmittance.r, max(transmittance.g, transmittance.b)) <= max(config.zeroTransmittanceThreshold, 1.0e-4f))
+    float3 transmittance;
+    if (!OitShadeTransmittance(config, perFrameBuffer, pixel, linearDepth, transmittance))
     {
         return MakeAVBOITShadeOutput(0.0f.xxxx, 0.0f.xxxx, 0.0f.xxxx);
     }
 
-    const float3 lighting = lightFragmentColor(
-        fragmentInfo,
-        mainCamera,
-        perFrameBuffer.activeEnvironmentIndex,
-        ResourceDescriptorIndex(Builtin::Environment::InfoBuffer),
-        DirectLightingOptionsFromRoot());
-
-    const float3 weight = alpha * transmittance;
-    const float scalarOpticalDepth = -log(max(1.0f - alpha, 1.0e-4f));
-    const float3 shadingOpticalDepth = UsesChromaticTransmittance(fragmentInfo.albedo)
-        ? ComputeChromaticExtinctionOpticalDepth(scalarOpticalDepth, fragmentInfo.albedo)
-        : scalarOpticalDepth.xxx;
-    return MakeAVBOITShadeOutput(
-        float4(lighting * weight, 0.0f),
-        float4(weight, 0.0f),
-        float4(shadingOpticalDepth * transmittance, 0.0f));
+    const float3 lighting = OitHostShade(shadingPoint, mainCamera, perFrameBuffer);
+    float4 accumulation;
+    float4 normalization;
+    float4 shadingExtinction;
+    OitShadeOutputs(alpha, OitHostAlbedo(shadingPoint), transmittance, lighting, accumulation, normalization, shadingExtinction);
+    return MakeAVBOITShadeOutput(accumulation, normalization, shadingExtinction);
 }

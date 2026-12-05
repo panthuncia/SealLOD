@@ -4,10 +4,11 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITIntegrateRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitIntegrateRootConstants.h"
 
 AVBOITIntegratePass::AVBOITIntegratePass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -35,13 +36,13 @@ AVBOITIntegrateBindings AVBOITIntegratePass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     AVBOITIntegrateBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITIntegrate.hlsl", L"CLodAVBOITIntegrateCS", "CLod.AVBOITIntegrate.PSO")),
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITIntegrate.hlsl", L"CLodAVBOITIntegrateCS", "CLod.AVBOITIntegrate.PSO")),
         builder.ShaderResource(m_configBuffer),
         builder.ShaderResource(m_fitStateBuffer),
         builder.UnorderedAccess(m_occupancyTexture) };
 
     builder.UnorderedAccess(
-        Builtin::DebugVisualization,
+        oit::in::DebugTarget,
         m_coverageTexture,
         m_occupancySliceMaskTexture,
         m_scalarExtinctionTexture,
@@ -49,7 +50,7 @@ AVBOITIntegrateBindings AVBOITIntegratePass::Declare(org::PassBuilder& builder)
         m_integratedTransmittanceTexture,
         m_zeroTransmittanceSliceTexture);
 
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ConstantBuffer(oit::in::FrameConstants);
     return bindings;
 }
 

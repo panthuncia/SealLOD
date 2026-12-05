@@ -1,19 +1,14 @@
 #ifndef VIS_UTIL_ROOT_CONSTANTS_H
 #define VIS_UTIL_ROOT_CONSTANTS_H
 
-#define VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX UintRootConstant4
-#define VISBUF_VISIBLE_CLUSTERS_COUNTER_DESCRIPTOR_INDEX UintRootConstant5
-#define VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX UintRootConstant7
-#define VISBUF_REYES_PATCH_INDEX_BASE UintRootConstant8
-#define VISBUF_REYES_TESS_TABLE_CONFIGS_DESCRIPTOR_INDEX UintRootConstant9
-#define VISBUF_REYES_TESS_TABLE_VERTICES_DESCRIPTOR_INDEX UintRootConstant10
-#define VISBUF_REYES_TESS_TABLE_TRIANGLES_DESCRIPTOR_INDEX UintRootConstant11
+#include "clodFetchRootConstants.h"
+
+// Material resolve options read by the BR visibility resolve.
 #define VISBUF_VOXEL_MATERIAL_BIN_INDEX UintRootConstant12
 #define VISBUF_REYES_USE_NORMAL_MAPS UintRootConstant13
 #define VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT UintRootConstant14
 #define VISBUF_REYES_TERRAIN_NORMAL_MIP_BIAS UintRootConstant15
 #define VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT UintRootConstant16
-#define VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX UintRootConstant17
 
 // External visibility producers can reserve high cluster-id ranges in the
 // existing vis-key payload. SARP grass owns this range and resolves those

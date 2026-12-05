@@ -1,4 +1,5 @@
 #include "PerPassRootConstants/clodReyesDeepVisibilityRasterRootConstants.h"
+#include "include/clod/clodDrawMesh.hlsli"
 
 #define ReyesPatchRasterCS ReyesPatchRasterOpaqueUnusedCS
 #include "ClusterLOD/reyesPatchRaster.hlsl"
@@ -500,7 +501,6 @@ void ReyesPatchDeepVisibilityRasterCS(uint3 dispatchThreadId : SV_DispatchThread
     RWStructuredBuffer<uint> deepVisibilityOverflowCounter = ResourceDescriptorHeap[CLOD_REYES_DEEP_VISIBILITY_RASTER_OVERFLOW_COUNTER_DESCRIPTOR_INDEX];
     ByteAddressBuffer visibleClusters = ResourceDescriptorHeap[CLOD_REYES_PATCH_RASTER_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX];
     StructuredBuffer<ClodMeshTemplate> perMeshInstances = ClodHostMeshTemplates();
-    StructuredBuffer<ClodMeshRecord> perMeshes = ClodHostMeshRecords();
     StructuredBuffer<ClodInstanceTransform> perObjects = ClodHostObjectTransforms();
     StructuredBuffer<ClodCullingCamera> cameras = ClodHostCullingCameras();
     ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
@@ -548,10 +548,11 @@ void ReyesPatchDeepVisibilityRasterCS(uint3 dispatchThreadId : SV_DispatchThread
     const CLodMeshletDescriptor meshletDesc = LoadMeshletDescriptor(pageSlabDescriptorIndex, pageSlabByteOffset, hdr.descriptorOffset, localMeshletIndex);
 
     const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplateForDraw(diceEntry.instanceID);
-    const ClodMeshRecord perMesh = perMeshes[meshInstance.perMeshBufferIndex];
+    const uint meshVertexFlags = CLodLoadDrawMeshMetadataForDraw(diceEntry.instanceID).vertexFlags;
+    const uint meshRasterMaterial = CLodTemplateMeshRasterMaterial(meshInstance);
     const ClodInstanceTransform objectData = ClodHostLoadInstanceTransformForDraw(diceEntry.instanceID);
     const ClodCullingCamera camera = cameras[diceEntry.viewID];
-    const ClodHostDisplacementMaterial displacementMaterial = ClodHostLoadDisplacementMaterial(ClodHostRasterMaterialFromMesh(perMesh));
+    const ClodHostDisplacementMaterial displacementMaterial = ClodHostLoadDisplacementMaterial(meshRasterMaterial);
     const uint displacementUvSet = ClodHostDisplacementUvSet(displacementMaterial);
 
     ByteAddressBuffer slab = ResourceDescriptorHeap[NonUniformResourceIndex(pageSlabDescriptorIndex)];
@@ -562,9 +563,9 @@ void ReyesPatchDeepVisibilityRasterCS(uint3 dispatchThreadId : SV_DispatchThread
     }
 
     const uint3 sourceTriangle = DecodeTriangle(slab, pageSlabByteOffset + hdr.triangleStreamOffset, meshletDesc.triangleByteOffset, sourceTriangleIndex);
-    const float3 sourcePosition0 = DecodeSkinnedPosition(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-    const float3 sourcePosition1 = DecodeSkinnedPosition(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-    const float3 sourcePosition2 = DecodeSkinnedPosition(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
+    const float3 sourcePosition0 = DecodeSkinnedPosition(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+    const float3 sourcePosition1 = DecodeSkinnedPosition(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+    const float3 sourcePosition2 = DecodeSkinnedPosition(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
     const bool displacementEnabled =
         ClodHostDisplacementEnabled(displacementMaterial) &&
         displacementUvSet < hdr.uvSetCount;
@@ -576,9 +577,9 @@ void ReyesPatchDeepVisibilityRasterCS(uint3 dispatchThreadId : SV_DispatchThread
     float2 sourceUv2 = float2(0.0f, 0.0f);
     if (displacementEnabled)
     {
-        sourceNormal0 = DecodeSkinnedNormal(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-        sourceNormal1 = DecodeSkinnedNormal(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
-        sourceNormal2 = DecodeSkinnedNormal(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, perMesh.vertexFlags, meshInstance.skinningInstanceSlot);
+        sourceNormal0 = DecodeSkinnedNormal(sourceTriangle.x, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+        sourceNormal1 = DecodeSkinnedNormal(sourceTriangle.y, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
+        sourceNormal2 = DecodeSkinnedNormal(sourceTriangle.z, hdr, meshletDesc, pageSlabByteOffset, pageSlabDescriptorIndex, meshVertexFlags, meshInstance.skinningInstanceSlot);
         sourceUv0 = DecodeCompressedUV(sourceTriangle.x, displacementUvSet, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
         sourceUv1 = DecodeCompressedUV(sourceTriangle.y, displacementUvSet, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
         sourceUv2 = DecodeCompressedUV(sourceTriangle.z, displacementUvSet, hdr, meshletDesc, localMeshletIndex, pageSlabByteOffset, pageSlabDescriptorIndex);
@@ -628,8 +629,8 @@ void ReyesPatchDeepVisibilityRasterCS(uint3 dispatchThreadId : SV_DispatchThread
             displacementMaterial,
             displacementEnabled,
             camera,
-            perFrame.heightFadeStartDistance,
-            perFrame.heightFadeEndDistance,
+            ClodHostDisplacementFadeStart(perFrame),
+            ClodHostDisplacementFadeEnd(perFrame),
             objectData.model,
             patchDepth,
             sourcePosition0,

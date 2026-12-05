@@ -33,7 +33,7 @@ struct ClusterSoftwareRasterBindings {
 
 // One indirect dispatch per raster bucket with a resolved pipeline.
 struct ClusterSoftwareRasterStep {
-    br::PipelineState pipeline;
+    org::modules::ModulePipeline pipeline;
     uint64_t argumentsOffset = 0;
     bool operator==(const ClusterSoftwareRasterStep& other) const {
         return pipeline.PeekPayload() == other.pipeline.PeekPayload() && argumentsOffset == other.argumentsOffset;

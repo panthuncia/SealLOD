@@ -26,7 +26,6 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/ShaderAPI.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
-#include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
 
 #pragma comment(lib, "dxcompiler.lib")
 
@@ -65,7 +64,7 @@ namespace {
     // keep after the rewrite, and the ResourceDescriptorIndexN tokens cbuffers.hlsli declares.
     const org::services::slots::ScanOptions& BrslScanOptions()
     {
-        static const org::services::slots::ScanOptions options{ { "Builtin::" } };
+        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "CLodVsm::", "CLodRt::", "CLodIn::", "Oit::", "OitIn::" } };
         return options;
     }
 
@@ -299,13 +298,6 @@ const br::PipelineState& FindOrCreatePipelineState(
     }
     std::scoped_lock lock(mutex);
     return GetOrCreatePipelineState(cache, key, std::forward<TFactory>(factory));
-}
-
-std::string MakeRasterPSOKeyId(std::string_view family, const RasterPSOKey& key)
-{
-    return std::string(family) + ".material=" +
-        std::to_string(static_cast<uint64_t>(key.materialRasterFlags)) +
-        ".wire=" + (key.wireframe ? "1" : "0");
 }
 
 ShaderBundle MakeShaderBundle(const br::shaderstore::BundleArtifact& artifact, IDxcUtils* utils)
@@ -819,22 +811,7 @@ void PSOManager::Cleanup() {
     std::scoped_lock lock(m_cacheMutex, m_livePipelineMutex);
     m_asyncPSOGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_deferredPSOCache.clear();
-    m_clusterLODRasterPSOCache.clear();
-    m_clusterLODVirtualShadowRasterPSOCache.clear();
-    m_clusterLODDeepVisibilityRasterPSOCache.clear();
-    m_clusterLODSoftwareRasterPSOCache.clear();
-    m_clusterLODAVBOITOccupancyPSOCache.clear();
-    m_clusterLODAVBOITRasterPSOCache.clear();
-    m_clusterLODAVBOITShadePSOCache.clear();
-    m_clusterLODDeepVisibilityResolvePSOCache.clear();
     m_materialEvalPSOCache.clear();
-    m_pendingClusterLODRasterPSOs.clear();
-    m_pendingClusterLODVirtualShadowRasterPSOs.clear();
-    m_pendingClusterLODDeepVisibilityRasterPSOs.clear();
-    m_pendingClusterLODAVBOITOccupancyPSOs.clear();
-    m_pendingClusterLODAVBOITRasterPSOs.clear();
-    m_pendingClusterLODAVBOITShadePSOs.clear();
-    m_pendingClusterLODSoftwareRasterPSOs.clear();
     m_pendingMaterialEvalPSOs.clear();
     m_rayTracingPSOCache.clear();
     m_pendingRayTracingPSOs.clear();
@@ -853,98 +830,6 @@ void PSOManager::Cleanup() {
     pCompiler.Reset();
 }
 
-const br::PipelineState& PSOManager::GetClusterLODRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODRasterPSOCache, key, [&]() {
-        return RegisterPipeline(
-            CreateClusterLODRasterPSO(materialRasterFlags, wireframe),
-            MakeRasterPSOKeyId("CLod.Raster", key),
-            "CLod.Raster",
-            br::extensions::PipelineKind::Mesh,
-            [this, materialRasterFlags, wireframe] {
-                return CreateClusterLODRasterPSO(materialRasterFlags, wireframe);
-            });
-    });
-}
-
-const br::PipelineState& PSOManager::GetClusterLODVirtualShadowRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODVirtualShadowRasterPSOCache, key, [&]() {
-        return RegisterPipeline(
-            CreateClusterLODVirtualShadowRasterPSO(materialRasterFlags, wireframe),
-            MakeRasterPSOKeyId("CLod.VirtualShadowRaster", key),
-            "CLod.VirtualShadowRaster",
-            br::extensions::PipelineKind::Mesh,
-            [this, materialRasterFlags, wireframe] {
-                return CreateClusterLODVirtualShadowRasterPSO(materialRasterFlags, wireframe);
-            });
-    });
-}
-
-const br::PipelineState& PSOManager::GetClusterLODDeepVisibilityRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODDeepVisibilityRasterPSOCache, key, [&]() {
-        return RegisterPipeline(
-            CreateClusterLODDeepVisibilityRasterPSO(materialRasterFlags, wireframe),
-            MakeRasterPSOKeyId("CLod.DeepVisibilityRaster", key),
-            "CLod.DeepVisibilityRaster",
-            br::extensions::PipelineKind::Mesh,
-            [this, materialRasterFlags, wireframe] {
-                return CreateClusterLODDeepVisibilityRasterPSO(materialRasterFlags, wireframe);
-            });
-    });
-}
-
-const br::PipelineState& PSOManager::GetClusterLODAVBOITOccupancyPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODAVBOITOccupancyPSOCache, key, [&]() {
-        return RegisterPipeline(
-            CreateClusterLODAVBOITOccupancyPSO(materialRasterFlags, wireframe),
-            MakeRasterPSOKeyId("CLod.AVBOITOccupancy", key),
-            "CLod.AVBOITOccupancy",
-            br::extensions::PipelineKind::Mesh,
-            [this, materialRasterFlags, wireframe] {
-                return CreateClusterLODAVBOITOccupancyPSO(materialRasterFlags, wireframe);
-            });
-    });
-}
-
-const br::PipelineState& PSOManager::GetClusterLODAVBOITRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODAVBOITRasterPSOCache, key, [&]() {
-        return RegisterPipeline(
-            CreateClusterLODAVBOITRasterPSO(materialRasterFlags, wireframe),
-            MakeRasterPSOKeyId("CLod.AVBOITRaster", key),
-            "CLod.AVBOITRaster",
-            br::extensions::PipelineKind::Mesh,
-            [this, materialRasterFlags, wireframe] {
-                return CreateClusterLODAVBOITRasterPSO(materialRasterFlags, wireframe);
-            });
-    });
-}
-
-const br::PipelineState& PSOManager::GetClusterLODAVBOITShadePSO(MaterialRasterFlags materialRasterFlags, bool wireframe, UINT psoFlags) {
-    RasterPSOKey key(materialRasterFlags, wireframe, false, psoFlags);
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODAVBOITShadePSOCache, key, [&]() {
-        return RegisterPipeline(
-            CreateClusterLODAVBOITShadePSO(materialRasterFlags, wireframe, psoFlags),
-            MakeRasterPSOKeyId("CLod.AVBOITShade", key),
-            "CLod.AVBOITShade",
-            br::extensions::PipelineKind::Mesh,
-            [this, materialRasterFlags, wireframe, psoFlags] {
-                return CreateClusterLODAVBOITShadePSO(materialRasterFlags, wireframe, psoFlags);
-            });
-    });
-}
-
-const br::PipelineState& PSOManager::GetClusterLODSoftwareRasterPSO(MaterialRasterFlags materialRasterFlags, CLodRasterOutputKind outputKind) {
-    const uint64_t key = static_cast<uint64_t>(materialRasterFlags) |
-        (static_cast<uint64_t>(outputKind) << 32u);
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODSoftwareRasterPSOCache, key, [&]() {
-        return CreateClusterLODSoftwareRasterPSO(materialRasterFlags, outputKind);
-    });
-}
-
 const br::PipelineState& PSOManager::GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode) {
     const uint64_t key = static_cast<uint64_t>(psoFlags) | (static_cast<uint64_t>(shadowingMode) << 32u);
     return FindOrCreatePipelineState(m_cacheMutex, m_deferredPSOCache, key, [&]() {
@@ -959,100 +844,6 @@ const br::PipelineState& PSOManager::GetDeferredPSO(UINT psoFlags, uint32_t shad
     });
 }
 
-const br::PipelineState& PSOManager::GetClusterLODDeepVisibilityResolvePSO(UINT psoFlags) {
-    return FindOrCreatePipelineState(m_cacheMutex, m_clusterLODDeepVisibilityResolvePSOCache, psoFlags, [&]() {
-        return CreateClusterLODDeepVisibilityResolvePSO(psoFlags);
-    });
-}
-
-const br::PipelineState* PSOManager::TryGetClusterLODRasterPSO(
-    MaterialRasterFlags materialRasterFlags,
-    bool wireframe,
-    bool singleView) {
-    RasterPSOKey key(materialRasterFlags, wireframe, singleView);
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_clusterLODRasterPSOCache,
-        &PSOManager::m_pendingClusterLODRasterPSOs,
-        key,
-        "PSOManager::CompileClusterLODRasterPSO",
-        [this, materialRasterFlags, wireframe, singleView]() {
-            return CreateClusterLODRasterPSO(materialRasterFlags, wireframe, singleView);
-        });
-}
-
-const br::PipelineState* PSOManager::TryGetClusterLODVirtualShadowRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_clusterLODVirtualShadowRasterPSOCache,
-        &PSOManager::m_pendingClusterLODVirtualShadowRasterPSOs,
-        key,
-        "PSOManager::CompileClusterLODVirtualShadowRasterPSO",
-        [this, materialRasterFlags, wireframe]() {
-            return CreateClusterLODVirtualShadowRasterPSO(materialRasterFlags, wireframe);
-        });
-}
-
-const br::PipelineState* PSOManager::TryGetClusterLODDeepVisibilityRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_clusterLODDeepVisibilityRasterPSOCache,
-        &PSOManager::m_pendingClusterLODDeepVisibilityRasterPSOs,
-        key,
-        "PSOManager::CompileClusterLODDeepVisibilityRasterPSO",
-        [this, materialRasterFlags, wireframe]() {
-            return CreateClusterLODDeepVisibilityRasterPSO(materialRasterFlags, wireframe);
-        });
-}
-
-const br::PipelineState* PSOManager::TryGetClusterLODAVBOITOccupancyPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_clusterLODAVBOITOccupancyPSOCache,
-        &PSOManager::m_pendingClusterLODAVBOITOccupancyPSOs,
-        key,
-        "PSOManager::CompileClusterLODAVBOITOccupancyPSO",
-        [this, materialRasterFlags, wireframe]() {
-            return CreateClusterLODAVBOITOccupancyPSO(materialRasterFlags, wireframe);
-        });
-}
-
-const br::PipelineState* PSOManager::TryGetClusterLODAVBOITRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    RasterPSOKey key(materialRasterFlags, wireframe);
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_clusterLODAVBOITRasterPSOCache,
-        &PSOManager::m_pendingClusterLODAVBOITRasterPSOs,
-        key,
-        "PSOManager::CompileClusterLODAVBOITRasterPSO",
-        [this, materialRasterFlags, wireframe]() {
-            return CreateClusterLODAVBOITRasterPSO(materialRasterFlags, wireframe);
-        });
-}
-
-const br::PipelineState* PSOManager::TryGetClusterLODAVBOITShadePSO(MaterialRasterFlags materialRasterFlags, bool wireframe, UINT psoFlags) {
-    RasterPSOKey key(materialRasterFlags, wireframe, false, psoFlags);
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_clusterLODAVBOITShadePSOCache,
-        &PSOManager::m_pendingClusterLODAVBOITShadePSOs,
-        key,
-        "PSOManager::CompileClusterLODAVBOITShadePSO",
-        [this, materialRasterFlags, wireframe, psoFlags]() {
-            return CreateClusterLODAVBOITShadePSO(materialRasterFlags, wireframe, psoFlags);
-        });
-}
-
-const br::PipelineState* PSOManager::TryGetClusterLODSoftwareRasterPSO(MaterialRasterFlags materialRasterFlags, CLodRasterOutputKind outputKind) {
-    const uint64_t key = static_cast<uint64_t>(materialRasterFlags) |
-        (static_cast<uint64_t>(outputKind) << 32u);
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_clusterLODSoftwareRasterPSOCache,
-        &PSOManager::m_pendingClusterLODSoftwareRasterPSOs,
-        key,
-        "PSOManager::CompileClusterLODSoftwareRasterPSO",
-        [this, materialRasterFlags, outputKind]() {
-            return CreateClusterLODSoftwareRasterPSO(materialRasterFlags, outputKind);
-        });
-}
-
 const br::PipelineState* PSOManager::TryGetMaterialEvalPSO(MaterialCompileFlags materialCompileFlags) {
     return TryGetOrRequestPipelineState(
         &PSOManager::m_materialEvalPSOCache,
@@ -1062,368 +853,6 @@ const br::PipelineState* PSOManager::TryGetMaterialEvalPSO(MaterialCompileFlags 
         [this, materialCompileFlags]() {
             return CreateMaterialEvalPSO(materialCompileFlags);
         });
-}
-
-br::PipelineState PSOManager::CreateClusterLODRasterPSO(
-    MaterialRasterFlags materialRasterFlags, bool wireframe, bool singleView) {
-    auto defines = GetRasterShaderDefines(materialRasterFlags);
-    if (singleView) {
-        defines.push_back({ L"CLOD_RASTER_SINGLE_VIEW", L"1" });
-    }
-
-    Microsoft::WRL::ComPtr<ID3DBlob> msBlob;
-    Microsoft::WRL::ComPtr<ID3DBlob> psBlob;
-
-    ShaderInfoBundle shaderInfoBundle;
-    shaderInfoBundle.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-    shaderInfoBundle.pixelShader = { L"shaders/ClusterLOD/visibilityOutput.hlsl", L"VisibilityBufferPSMain", L"ps_6_6" };
-    shaderInfoBundle.defines = defines;
-
-    auto compiledBundle = CompileShaders(shaderInfoBundle);
-    msBlob = compiledBundle.meshShader;
-    psBlob = compiledBundle.pixelShader;
-
-    auto& layout = GetRootSignature();
-    rhi::SubobjLayout soLayout{ layout.GetHandle() };
-    rhi::SubobjShader soMesh{ rhi::ShaderStage::Mesh, rhi::DXIL(msBlob.Get()), "ClusterLODBucketMSMain" };
-    rhi::SubobjShader soPS{ rhi::ShaderStage::Pixel, rhi::DXIL(psBlob.Get()), "VisibilityBufferPSMain" };
-
-    rhi::RasterState rs{};
-    rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
-    rs.frontCCW = true;
-    rhi::SubobjRaster soRaster{ rs };
-
-    const rhi::PipelineStreamItem items[] = {
-        rhi::Make(soLayout),
-        rhi::Make(soMesh),
-        rhi::Make(soPS),
-        rhi::Make(soRaster),
-    };
-
-    auto dev = DeviceManager::GetInstance().GetDevice();
-    rhi::PipelinePtr pso;
-    auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
-    if (Failed(result)) {
-        DiscardStoredShaders(compiledBundle.storeKeyHigh, compiledBundle.storeKeyLow);
-        throw std::runtime_error("Failed to create Mesh PrePass PSO");
-    }
-
-    return { std::move(pso), compiledBundle.resourceIDsHash, compiledBundle.resourceDescriptorSlots, CaptureLayoutOwner(soLayout.layout), soLayout.layout };
-}
-
-br::PipelineState PSOManager::CreateClusterLODVirtualShadowRasterPSO(
-    MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    auto defines = GetRasterShaderDefines(materialRasterFlags);
-    defines.push_back({ L"CLOD_RASTER_OUTPUT_VIRTUAL_SHADOW", L"1" });
-    defines.push_back({ L"CLOD_VSM_TWO_LAYER_RASTER_VERSION", L"2" });
-
-    Microsoft::WRL::ComPtr<ID3DBlob> msBlob;
-    Microsoft::WRL::ComPtr<ID3DBlob> psBlob;
-
-    ShaderInfoBundle shaderInfoBundle;
-    shaderInfoBundle.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-    shaderInfoBundle.pixelShader = { L"shaders/ClusterLOD/VirtualShadowOutput.hlsl", L"VirtualShadowBufferPSMain", L"ps_6_6" };
-    shaderInfoBundle.defines = defines;
-
-    auto compiledBundle = CompileShaders(shaderInfoBundle);
-    msBlob = compiledBundle.meshShader;
-    psBlob = compiledBundle.pixelShader;
-
-    auto& layout = GetRootSignature();
-    rhi::SubobjLayout soLayout{ layout.GetHandle() };
-    rhi::SubobjShader soMesh{ rhi::ShaderStage::Mesh, rhi::DXIL(msBlob.Get()), "ClusterLODBucketMSMain" };
-    rhi::SubobjShader soPS{ rhi::ShaderStage::Pixel, rhi::DXIL(psBlob.Get()), "VirtualShadowBufferPSMain" };
-
-    rhi::RasterState rs{};
-    rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
-    rs.frontCCW = true;
-    rhi::SubobjRaster soRaster{ rs };
-
-    const rhi::PipelineStreamItem items[] = {
-        rhi::Make(soLayout),
-        rhi::Make(soMesh),
-        rhi::Make(soPS),
-        rhi::Make(soRaster),
-    };
-
-    auto dev = DeviceManager::GetInstance().GetDevice();
-    rhi::PipelinePtr pso;
-    auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
-    if (Failed(result)) {
-        DiscardStoredShaders(compiledBundle.storeKeyHigh, compiledBundle.storeKeyLow);
-        throw std::runtime_error("Failed to create CLod virtual shadow raster PSO");
-    }
-
-    return { std::move(pso), compiledBundle.resourceIDsHash, compiledBundle.resourceDescriptorSlots, CaptureLayoutOwner(soLayout.layout), soLayout.layout };
-}
-
-br::PipelineState PSOManager::CreateClusterLODDeepVisibilityRasterPSO(
-    MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    auto defines = GetRasterShaderDefines(materialRasterFlags);
-
-    Microsoft::WRL::ComPtr<ID3DBlob> msBlob;
-    Microsoft::WRL::ComPtr<ID3DBlob> psBlob;
-
-    ShaderInfoBundle shaderInfoBundle;
-    shaderInfoBundle.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-    shaderInfoBundle.pixelShader = { L"shaders/ClusterLOD/DeepVisibilityOutput.hlsl", L"DeepVisibilityBufferPSMain", L"ps_6_6" };
-    shaderInfoBundle.defines = defines;
-
-    auto compiledBundle = CompileShaders(shaderInfoBundle);
-    msBlob = compiledBundle.meshShader;
-    psBlob = compiledBundle.pixelShader;
-
-    auto& layout = GetRootSignature();
-    rhi::SubobjLayout soLayout{ layout.GetHandle() };
-    rhi::SubobjShader soMesh{ rhi::ShaderStage::Mesh, rhi::DXIL(msBlob.Get()), "ClusterLODBucketMSMain" };
-    rhi::SubobjShader soPS{ rhi::ShaderStage::Pixel, rhi::DXIL(psBlob.Get()), "DeepVisibilityBufferPSMain" };
-
-    rhi::RasterState rs{};
-    rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
-    rs.frontCCW = true;
-    rhi::SubobjRaster soRaster{ rs };
-
-    const rhi::PipelineStreamItem items[] = {
-        rhi::Make(soLayout),
-        rhi::Make(soMesh),
-        rhi::Make(soPS),
-        rhi::Make(soRaster),
-    };
-
-    auto dev = DeviceManager::GetInstance().GetDevice();
-    rhi::PipelinePtr pso;
-    auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
-    if (Failed(result)) {
-        DiscardStoredShaders(compiledBundle.storeKeyHigh, compiledBundle.storeKeyLow);
-        throw std::runtime_error("Failed to create CLod deep visibility raster PSO");
-    }
-
-    return { std::move(pso), compiledBundle.resourceIDsHash, compiledBundle.resourceDescriptorSlots, CaptureLayoutOwner(soLayout.layout), soLayout.layout };
-}
-
-br::PipelineState PSOManager::CreateClusterLODAVBOITRasterPSO(
-    MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    auto defines = GetRasterShaderDefines(materialRasterFlags);
-    DxcDefine forwardTransparentMacro;
-    forwardTransparentMacro.Value = L"1";
-    forwardTransparentMacro.Name = L"CLOD_AVBOIT_FORWARD_TRANSPARENT";
-    defines.insert(defines.begin(), forwardTransparentMacro);
-
-    DxcDefine separateReyesBatchMacro;
-    separateReyesBatchMacro.Value = L"1";
-    separateReyesBatchMacro.Name = L"CLOD_AVBOIT_REYES_SEPARATE_BATCH";
-    defines.insert(defines.begin(), separateReyesBatchMacro);
-    defines.push_back(DxcDefine{ L"CLOD_AVBOIT_LOW_RES_RASTER", L"1" });
-
-    Microsoft::WRL::ComPtr<ID3DBlob> msBlob;
-    Microsoft::WRL::ComPtr<ID3DBlob> psBlob;
-
-    ShaderInfoBundle shaderInfoBundle;
-    shaderInfoBundle.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-    shaderInfoBundle.pixelShader = { L"shaders/ClusterLOD/AVBOITCapture.hlsl", L"AVBOITCapturePSMain", L"ps_6_6" };
-    shaderInfoBundle.defines = defines;
-
-    auto compiledBundle = CompileShaders(shaderInfoBundle);
-    msBlob = compiledBundle.meshShader;
-    psBlob = compiledBundle.pixelShader;
-
-    auto& layout = GetRootSignature();
-    rhi::SubobjLayout soLayout{ layout.GetHandle() };
-    rhi::SubobjShader soMesh{ rhi::ShaderStage::Mesh, rhi::DXIL(msBlob.Get()), "ClusterLODBucketMSMain" };
-    rhi::SubobjShader soPS{ rhi::ShaderStage::Pixel, rhi::DXIL(psBlob.Get()), "AVBOITCapturePSMain" };
-
-    rhi::RasterState rs{};
-    rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
-    rs.frontCCW = true;
-    rhi::SubobjRaster soRaster{ rs };
-
-    const rhi::PipelineStreamItem items[] = {
-        rhi::Make(soLayout),
-        rhi::Make(soMesh),
-        rhi::Make(soPS),
-        rhi::Make(soRaster),
-    };
-
-    auto dev = DeviceManager::GetInstance().GetDevice();
-    rhi::PipelinePtr pso;
-    auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
-    if (Failed(result)) {
-        DiscardStoredShaders(compiledBundle.storeKeyHigh, compiledBundle.storeKeyLow);
-        throw std::runtime_error("Failed to create CLod AVBOIT raster PSO");
-    }
-
-    return { std::move(pso), compiledBundle.resourceIDsHash, compiledBundle.resourceDescriptorSlots, CaptureLayoutOwner(soLayout.layout), soLayout.layout };
-}
-
-br::PipelineState PSOManager::CreateClusterLODAVBOITOccupancyPSO(
-    MaterialRasterFlags materialRasterFlags, bool wireframe) {
-    auto defines = GetRasterShaderDefines(materialRasterFlags);
-    DxcDefine forwardTransparentMacro;
-    forwardTransparentMacro.Value = L"1";
-    forwardTransparentMacro.Name = L"CLOD_AVBOIT_FORWARD_TRANSPARENT";
-    defines.insert(defines.begin(), forwardTransparentMacro);
-
-    DxcDefine separateReyesBatchMacro;
-    separateReyesBatchMacro.Value = L"1";
-    separateReyesBatchMacro.Name = L"CLOD_AVBOIT_REYES_SEPARATE_BATCH";
-    defines.insert(defines.begin(), separateReyesBatchMacro);
-
-    defines.push_back(DxcDefine{ L"CLOD_AVBOIT_VBOIT_OCCUPANCY_ONLY", L"1" });
-    defines.push_back(DxcDefine{ L"CLOD_AVBOIT_LOW_RES_RASTER", L"1" });
-
-    Microsoft::WRL::ComPtr<ID3DBlob> msBlob;
-    Microsoft::WRL::ComPtr<ID3DBlob> psBlob;
-
-    ShaderInfoBundle shaderInfoBundle;
-    shaderInfoBundle.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-    shaderInfoBundle.pixelShader = { L"shaders/ClusterLOD/AVBOITCapture.hlsl", L"AVBOITCapturePSMain", L"ps_6_6" };
-    shaderInfoBundle.defines = defines;
-
-    auto compiledBundle = CompileShaders(shaderInfoBundle);
-    msBlob = compiledBundle.meshShader;
-    psBlob = compiledBundle.pixelShader;
-
-    auto& layout = GetRootSignature();
-    rhi::SubobjLayout soLayout{ layout.GetHandle() };
-    rhi::SubobjShader soMesh{ rhi::ShaderStage::Mesh, rhi::DXIL(msBlob.Get()), "ClusterLODBucketMSMain" };
-    rhi::SubobjShader soPS{ rhi::ShaderStage::Pixel, rhi::DXIL(psBlob.Get()), "AVBOITCapturePSMain" };
-
-    rhi::RasterState rs{};
-    rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
-    rs.frontCCW = true;
-    rhi::SubobjRaster soRaster{ rs };
-
-    const rhi::PipelineStreamItem items[] = {
-        rhi::Make(soLayout),
-        rhi::Make(soMesh),
-        rhi::Make(soPS),
-        rhi::Make(soRaster),
-    };
-
-    auto dev = DeviceManager::GetInstance().GetDevice();
-    rhi::PipelinePtr pso;
-    auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
-    if (Failed(result)) {
-        DiscardStoredShaders(compiledBundle.storeKeyHigh, compiledBundle.storeKeyLow);
-        throw std::runtime_error("Failed to create CLod AVBOIT occupancy PSO");
-    }
-
-    return { std::move(pso), compiledBundle.resourceIDsHash, compiledBundle.resourceDescriptorSlots, CaptureLayoutOwner(soLayout.layout), soLayout.layout };
-}
-
-br::PipelineState PSOManager::CreateClusterLODAVBOITShadePSO(
-    MaterialRasterFlags materialRasterFlags, bool wireframe, UINT psoFlags) {
-    auto defines = GetRasterShaderDefines(materialRasterFlags);
-    auto lightingDefines = GetShaderDefines(psoFlags, MaterialCompileNone);
-    defines.insert(defines.end(), lightingDefines.begin(), lightingDefines.end());
-    DxcDefine forwardTransparentMacro;
-    forwardTransparentMacro.Value = L"1";
-    forwardTransparentMacro.Name = L"CLOD_AVBOIT_FORWARD_TRANSPARENT";
-    defines.insert(defines.begin(), forwardTransparentMacro);
-
-    DxcDefine separateReyesBatchMacro;
-    separateReyesBatchMacro.Value = L"1";
-    separateReyesBatchMacro.Name = L"CLOD_AVBOIT_REYES_SEPARATE_BATCH";
-    defines.insert(defines.begin(), separateReyesBatchMacro);
-
-    Microsoft::WRL::ComPtr<ID3DBlob> msBlob;
-    Microsoft::WRL::ComPtr<ID3DBlob> psBlob;
-
-    ShaderInfoBundle shaderInfoBundle;
-    shaderInfoBundle.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-    shaderInfoBundle.pixelShader = { L"shaders/ClusterLOD/AVBOITShade.hlsl", L"AVBOITShadePSMain", L"ps_6_6" };
-    shaderInfoBundle.defines = defines;
-
-    auto compiledBundle = CompileShaders(shaderInfoBundle);
-    msBlob = compiledBundle.meshShader;
-    psBlob = compiledBundle.pixelShader;
-
-    auto& layout = GetRootSignature();
-    rhi::SubobjLayout soLayout{ layout.GetHandle() };
-    rhi::SubobjShader soMesh{ rhi::ShaderStage::Mesh, rhi::DXIL(msBlob.Get()), "ClusterLODBucketMSMain" };
-    rhi::SubobjShader soPS{ rhi::ShaderStage::Pixel, rhi::DXIL(psBlob.Get()), "AVBOITShadePSMain" };
-
-    rhi::RasterState rs{};
-    rs.fill = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
-    rs.cull = CLodRasterBucketHasTrait(materialRasterFlags, CLodRasterBucketTraitDoubleSided) ? rhi::CullMode::None : rhi::CullMode::Back;
-    rs.frontCCW = true;
-    rhi::SubobjRaster soRaster{ rs };
-
-    rhi::BlendState blend{};
-    blend.alphaToCoverage = FALSE;
-    blend.independentBlend = FALSE;
-    for (UINT i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
-        blend.attachments[i].enable = TRUE;
-        blend.attachments[i].srcColor = rhi::BlendFactor::One;
-        blend.attachments[i].dstColor = rhi::BlendFactor::One;
-        blend.attachments[i].colorOp = rhi::BlendOp::Add;
-        blend.attachments[i].srcAlpha = rhi::BlendFactor::One;
-        blend.attachments[i].dstAlpha = rhi::BlendFactor::One;
-        blend.attachments[i].alphaOp = rhi::BlendOp::Add;
-        blend.attachments[i].writeMask = rhi::ColorWriteEnable::All;
-    }
-    rhi::SubobjBlend soBlend{ blend };
-
-    rhi::DepthStencilState depthState{};
-    depthState.depthEnable = true;
-    depthState.depthWrite = false;
-    depthState.depthFunc = rhi::CompareOp::LessEqual;
-    rhi::SubobjDepth soDepth{ depthState };
-
-    rhi::RenderTargets rts{};
-    rts.count = 3;
-    rts.formats[0] = rhi::Format::R16G16B16A16_Float;
-    rts.formats[1] = rhi::Format::R16G16B16A16_Float;
-    rts.formats[2] = rhi::Format::R16G16B16A16_Float;
-    rhi::SubobjRTVs soRTV{ rts };
-    rhi::SubobjDSV soDSV{ rhi::Format::D32_Float };
-    rhi::SubobjSample soSmp{ rhi::SampleDesc{ 1, 0 } };
-
-    const rhi::PipelineStreamItem items[] = {
-        rhi::Make(soLayout),
-        rhi::Make(soMesh),
-        rhi::Make(soPS),
-        rhi::Make(soRaster),
-        rhi::Make(soBlend),
-        rhi::Make(soDepth),
-        rhi::Make(soRTV),
-        rhi::Make(soDSV),
-        rhi::Make(soSmp),
-    };
-
-    auto dev = DeviceManager::GetInstance().GetDevice();
-    rhi::PipelinePtr pso;
-    auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
-    if (Failed(result)) {
-        DiscardStoredShaders(compiledBundle.storeKeyHigh, compiledBundle.storeKeyLow);
-        throw std::runtime_error("Failed to create CLod AVBOIT shading PSO");
-    }
-
-    return { std::move(pso), compiledBundle.resourceIDsHash, compiledBundle.resourceDescriptorSlots, CaptureLayoutOwner(soLayout.layout), soLayout.layout };
-}
-
-br::PipelineState PSOManager::CreateClusterLODSoftwareRasterPSO(MaterialRasterFlags materialRasterFlags, CLodRasterOutputKind outputKind) {
-    auto defines = GetRasterShaderDefines(materialRasterFlags);
-    // The raster-bucket arguments pass is given the same count (RasterBucketCompactAndArgsPass).
-    const uint32_t clustersPerGroup = CLodSoftwareRasterClustersPerGroup(outputKind);
-    static_assert(CLodSoftwareRasterClustersPerGroup(CLodRasterOutputKind::VirtualShadow) == 4u &&
-        CLodSoftwareRasterClustersPerGroup(CLodRasterOutputKind::VisibilityBuffer) == 8u, "update the define strings below");
-    defines.push_back({ L"SW_RASTER_CLUSTERS_PER_GROUP", clustersPerGroup == 4u ? L"4" : L"8" });
-    if (outputKind == CLodRasterOutputKind::VirtualShadow) {
-        defines.push_back({ L"CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW", L"1" });
-        defines.push_back({ L"CLOD_VSM_TWO_LAYER_RASTER_VERSION", L"2" });
-    }
-    return MakeComputePipeline(
-        GetComputeRootSignature().GetHandle(),
-        L"Shaders/ClusterLOD/softwareRaster.hlsl",
-        L"SWRasterIndirectCSMain",
-        defines,
-        "CLod_SoftwareRasterIndirectPSO");
 }
 
 br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode)
@@ -1451,18 +880,6 @@ br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowin
         defines,
         "DeferredComputePSO"
     );
-    return pso;
-}
-
-br::PipelineState PSOManager::CreateClusterLODDeepVisibilityResolvePSO(UINT psoFlags)
-{
-    auto defines = GetShaderDefines(psoFlags, MaterialCompileFlags::MaterialCompileNone);
-    br::PipelineState pso = MakeComputePipeline(
-        GetComputeRootSignature().GetHandle(),
-        L"shaders/ClusterLOD/DeepVisibilityResolve.hlsl",
-        L"CLodDeepVisibilityResolveCS",
-        defines,
-        "CLod.DeepVisibilityResolve.PSO");
     return pso;
 }
 
@@ -1514,68 +931,6 @@ void PSOManager::PrecompileMaterialEvalShaderArtifact(MaterialCompileFlags mater
     shaderInfo.defines = std::move(shaderDefines);
     // Offline preprocessing has no DeviceManager device, so its runtime backend
     // is intentionally Null. Produce the default renderer-host artifacts.
-    CompileShadersForBackend(shaderInfo, rhi::Backend::D3D12);
-}
-
-void PSOManager::PrecompileShaderArtifact(const ShaderVariantRequest& request)
-{
-    const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
-    if (normalized.kind == ShaderVariantKind::MaterialEvaluation) {
-        PrecompileMaterialEvalShaderArtifact(normalized.materialCompileFlags);
-        return;
-    }
-
-    ShaderInfoBundle shaderInfo;
-    auto defines = GetRasterShaderDefines(normalized.materialRasterFlags);
-    switch (normalized.kind) {
-    case ShaderVariantKind::ClusterLODRaster:
-		if (normalized.singleView) {
-			defines.push_back({ L"CLOD_RASTER_SINGLE_VIEW", L"1" });
-		}
-        shaderInfo.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-        shaderInfo.pixelShader = { L"shaders/ClusterLOD/visibilityOutput.hlsl", L"VisibilityBufferPSMain", L"ps_6_6" };
-        break;
-    case ShaderVariantKind::ClusterLODVirtualShadowRaster:
-        defines.push_back({ L"CLOD_RASTER_OUTPUT_VIRTUAL_SHADOW", L"1" });
-        defines.push_back({ L"CLOD_VSM_TWO_LAYER_RASTER_VERSION", L"2" });
-        shaderInfo.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-        shaderInfo.pixelShader = { L"shaders/ClusterLOD/VirtualShadowOutput.hlsl", L"VirtualShadowBufferPSMain", L"ps_6_6" };
-        break;
-    case ShaderVariantKind::ClusterLODDeepVisibilityRaster:
-        shaderInfo.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-        shaderInfo.pixelShader = { L"shaders/ClusterLOD/DeepVisibilityOutput.hlsl", L"DeepVisibilityBufferPSMain", L"ps_6_6" };
-        break;
-    case ShaderVariantKind::ClusterLODAVBOITOccupancy:
-    case ShaderVariantKind::ClusterLODAVBOITRaster:
-        defines.insert(defines.begin(), DxcDefine{ L"CLOD_AVBOIT_REYES_SEPARATE_BATCH", L"1" });
-        defines.insert(defines.begin(), DxcDefine{ L"CLOD_AVBOIT_FORWARD_TRANSPARENT", L"1" });
-        if (normalized.kind == ShaderVariantKind::ClusterLODAVBOITOccupancy) {
-            defines.push_back({ L"CLOD_AVBOIT_VBOIT_OCCUPANCY_ONLY", L"1" });
-        }
-        defines.push_back({ L"CLOD_AVBOIT_LOW_RES_RASTER", L"1" });
-        shaderInfo.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-        shaderInfo.pixelShader = { L"shaders/ClusterLOD/AVBOITCapture.hlsl", L"AVBOITCapturePSMain", L"ps_6_6" };
-        break;
-    case ShaderVariantKind::ClusterLODAVBOITShade: {
-        auto lightingDefines = GetShaderDefines(0, MaterialCompileNone);
-        defines.insert(defines.end(), lightingDefines.begin(), lightingDefines.end());
-        defines.insert(defines.begin(), DxcDefine{ L"CLOD_AVBOIT_REYES_SEPARATE_BATCH", L"1" });
-        defines.insert(defines.begin(), DxcDefine{ L"CLOD_AVBOIT_FORWARD_TRANSPARENT", L"1" });
-        shaderInfo.meshShader = { L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
-        shaderInfo.pixelShader = { L"shaders/ClusterLOD/AVBOITShade.hlsl", L"AVBOITShadePSMain", L"ps_6_6" };
-        break;
-    }
-    case ShaderVariantKind::ClusterLODSoftwareRaster:
-        if (normalized.rasterOutputKind == CLodRasterOutputKind::VirtualShadow) {
-            defines.push_back({ L"CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW", L"1" });
-            defines.push_back({ L"CLOD_VSM_TWO_LAYER_RASTER_VERSION", L"2" });
-        }
-        shaderInfo.computeShader = { L"Shaders/ClusterLOD/softwareRaster.hlsl", L"SWRasterIndirectCSMain", L"cs_6_6" };
-        break;
-    case ShaderVariantKind::MaterialEvaluation:
-        std::unreachable();
-    }
-    shaderInfo.defines = std::move(defines);
     CompileShadersForBackend(shaderInfo, rhi::Backend::D3D12);
 }
 
@@ -1944,51 +1299,6 @@ br::PipelineState PSOManager::RegisterPipeline(
     entry.generations.push_back(state.GetPayload());
     m_livePipelines.emplace(id, std::move(entry));
     return state;
-}
-
-std::vector<DxcDefine> PSOManager::GetRasterShaderDefines(MaterialRasterFlags rasterFlags) {
-    std::vector<DxcDefine> defines = {};
-    // Diagnostic for page addressing bugs: identifies the exact page, segment and group
-    // whose addressing diverged. It costs about 20% of hardware raster, so it is opt-in.
-    static const bool sourceGroupValidation =
-        br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BASICRENDERER_CLOD_SOURCE_GROUP_VALIDATION");
-    if (sourceGroupValidation) {
-        defines.push_back({ L"CLOD_ENABLE_SOURCE_GROUP_VALIDATION", L"1" });
-    }
-    static constexpr const wchar_t* uvCountValues[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8" };
-    defines.push_back({ L"CLOD_FORWARD_UV_SET_COUNT", uvCountValues[GetForwardUvSetCount(rasterFlags)] });
-    defines.push_back({ L"CLOD_FORWARD_VERTEX_COLOR", HasForwardVertexColor(rasterFlags) ? L"1" : L"0" });
-    defines.push_back({ L"CLOD_FORWARD_GLINT", HasForwardGlint(rasterFlags) ? L"1" : L"0" });
-    defines.push_back({ L"CLOD_FORWARD_COAT", HasForwardCoat(rasterFlags) ? L"1" : L"0" });
-    defines.push_back({ L"CLOD_FORWARD_FUZZ", HasForwardFuzz(rasterFlags) ? L"1" : L"0" });
-    defines.push_back({ L"CLOD_FORWARD_METAL", HasForwardMetal(rasterFlags) ? L"1" : L"0" });
-    defines.push_back({ L"CLOD_FORWARD_DIFFUSE_ROUGHNESS", HasForwardDiffuseRoughness(rasterFlags) ? L"1" : L"0" });
-    defines.push_back({ L"CLOD_FORWARD_EMISSION", HasForwardEmission(rasterFlags) ? L"1" : L"0" });
-    if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsAlphaTest) {
-        DxcDefine macro;
-        macro.Value = L"1";
-        macro.Name = L"PSO_ALPHA_TEST";
-        defines.insert(defines.begin(), macro);
-	}
-    if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) {
-        DxcDefine macro;
-        macro.Value = L"1";
-        macro.Name = L"PSO_DOUBLE_SIDED";
-		defines.insert(defines.begin(), macro);
-    }
-    if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement) {
-        DxcDefine macro;
-        macro.Value = L"1";
-        macro.Name = L"PSO_GEOMETRIC_DISPLACEMENT";
-        defines.insert(defines.begin(), macro);
-    }
-    if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsSkinned) {
-        DxcDefine macro;
-        macro.Value = L"1";
-        macro.Name = L"PSO_SKINNED";
-        defines.insert(defines.begin(), macro);
-    }
-    return defines;
 }
 
 std::vector<DxcDefine> PSOManager::GetShaderDefines(UINT psoFlags, MaterialCompileFlags materialFlags) {
@@ -3077,13 +2387,6 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
         // Existing cache entries stay intact because their replaceable slots are
         // rebuilt through m_livePipelines below.
         m_asyncPSOGeneration.fetch_add(1, std::memory_order_acq_rel);
-        m_pendingClusterLODRasterPSOs.clear();
-        m_pendingClusterLODVirtualShadowRasterPSOs.clear();
-        m_pendingClusterLODDeepVisibilityRasterPSOs.clear();
-        m_pendingClusterLODAVBOITOccupancyPSOs.clear();
-        m_pendingClusterLODAVBOITRasterPSOs.clear();
-        m_pendingClusterLODAVBOITShadePSOs.clear();
-        m_pendingClusterLODSoftwareRasterPSOs.clear();
         m_pendingMaterialEvalPSOs.clear();
         m_pendingRayTracingPSOs.clear();
         m_pendingOnDemandComputePSOs.clear();

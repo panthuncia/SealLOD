@@ -561,7 +561,7 @@ void Renderer::ExecuteFrameGraph(const org::UpdateExecutionContext& frameContext
                 for (const auto host : br::render::FrameHostEpochs()) m_frameHost->WaitForEpochExecution(host, "CLod ray tracing frame advance");
                 std::scoped_lock rayTracingLock(m_clodRayTracingSystem->FrameOperationMutex());
                 m_clodRayTracingSystem->AdvanceFrame();
-                m_clodRayTracingSystem->BeginFrame(*m_pMeshManager);
+                m_clodRayTracingSystem->BeginFrame(m_pMeshManager->GetCLodGeometryStore());
             }
             m_context.drawStats = drawStats;
             m_context.deltaTime = deltaTime;

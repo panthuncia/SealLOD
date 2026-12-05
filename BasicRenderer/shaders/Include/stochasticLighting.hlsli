@@ -17,7 +17,7 @@
 
 // A light with no source radius is still a sphere this size: the light model's falloff floor (LIGHT_MIN_DISTANCE_SQUARED).
 #define STOCHASTIC_MIN_SOURCE_RADIUS 0.01f
-// How far a directional light's shadow ray looks, as the ray traced sun shadow's (rayTracedShadows.hlsl).
+// How far a directional light's shadow ray looks, as the ray traced sun shadow's (Lighting/rayTracedShadows.hlsl).
 #define STOCHASTIC_DIRECTIONAL_RAY_LENGTH 100000.0f
 // Shadow rays take the first hit, and skip back faces: a ray leaving a surface would otherwise hit the inside of a coarser
 // BVH LOD of that same surface. Double-sided materials' instances disable culling (rayTracingSceneBuild.hlsl).

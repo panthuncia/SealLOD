@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStorage.h"
-#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
 namespace org { class RenderGraph; class ExternalClient; }
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
@@ -273,7 +273,7 @@ private:
     void EvictPrefetchedChildLayoutsForOwner(uint32_t ownerGroupIndex);
     void ClearPrefetchedChildLayouts();
     void PollCompletedReadbackSlots();
-    void StreamingDrainTask(const br::TaskContext& context);
+    void StreamingDrainTask(const clod::CLodTaskContext& context);
     void ScheduleStreamingDrain();
     void ProcessStreamingRequestsBudgeted();
     void RequestStreamingFrameWork();
@@ -764,7 +764,7 @@ private:
 
     // Serial scheduler-owned streaming coordinator. GPU completion is polled
     // by frame/service kicks; this task never waits on a fence.
-    br::TaskScope m_streamingTaskScope;
+    std::shared_ptr<clod::ICLodTaskScope> m_streamingTaskScope;
     std::atomic<bool> m_streamingDrainScheduled{false};
     std::atomic<bool> m_streamingServiceStop{false};
     uint64_t m_streamingLastProcessedFence = 0;

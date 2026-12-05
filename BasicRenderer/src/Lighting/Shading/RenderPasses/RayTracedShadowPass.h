@@ -41,7 +41,7 @@ public:
 	RayTracedShadowBindings Declare(org::PassBuilder& builder) {
 		RayTracedShadowBindings bindings{};
 		// Ray queries against clusters need shader model 6.10.
-		br::ComputePipelineDesc desc = br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracedShadows.hlsl",
+		br::ComputePipelineDesc desc = br::render::ComputePipeline(L"Shaders/Lighting/rayTracedShadows.hlsl",
 			m_filter ? L"CLodRtShadowFilterCS" : L"CLodRtShadowTraceCS",
 			m_filter ? "CLod.RayTracing.ShadowFilter.PSO" : "CLod.RayTracing.ShadowTrace.PSO");
 		desc.shader.target = L"cs_6_10";
@@ -58,7 +58,7 @@ public:
 			br::render::CLodRayTracingSystem::DeclareTracing(builder);
 			if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
 			builder.ShaderResource(Builtin::Surface::NormalRoughness, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
-				Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
+				Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
 				Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
 				Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
 				Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,

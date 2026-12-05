@@ -7,8 +7,6 @@
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
 #include "host/clod_material.hlsli"
-#include "include/materialFlags.hlsli"
-#include "include/vertex.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/visibleClusterPacking.hlsli"
@@ -196,7 +194,7 @@ void CLodRtCacheFreeEntry(uint entry, uint groupGlobal)
         page = next;
     }
     CLodRtQueueWrite(2u, CLodRtQueuePushPlaces(2u, 1u), entry);
-    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     const uint clusters = CLodRtGroupClusterCount(groups[groupGlobal]);
     CLodRtCacheCount(CLOD_RT_CTRL_CACHED_GROUPS, 0xFFFFFFFFu);
     CLodRtCacheCount(CLOD_RT_CTRL_CACHED_CLUSTERS, 0u - clusters);
@@ -339,7 +337,7 @@ void CLodRtCacheEvictCS(uint3 id : SV_DispatchThreadID)
     const uint mark = groupState.w & ~CLOD_RT_CACHE_MARK_FLAGS;
     if (mark == frame) return;
     RWByteAddressBuffer ctrl = ResourceDescriptorHeap[CLOD_RT_CACHE_CTRL_UAV];
-    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     const uint keepAge = ctrl.Load(CLOD_RT_CTRL_KEEP_AGE * 4u) * (groups[groupGlobal].parentGroupId < 0 ? 4u : 1u);
     bool evict = mark > frame || frame - mark > keepAge;
     if (!evict) {
@@ -456,7 +454,7 @@ void CLodRtCacheAdmitCS(uint tid : SV_GroupIndex)
     RWStructuredBuffer<uint2> requests = ResourceDescriptorHeap[CLOD_RT_CACHE_REQUESTS_UAV];
     RWStructuredBuffer<uint2> transient = ResourceDescriptorHeap[CLOD_RT_CACHE_TRANSIENT_UAV];
     ByteAddressBuffer rebuilds = ResourceDescriptorHeap[CLOD_RT_CACHE_OMM_REBUILD_SRV];
-    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     const uint frame = CLodRtCacheFrame();
     const uint requestCount = ctrl.Load(CLOD_RT_CTRL_REQUESTS * 4u);
     const uint rebuildCount = CLOD_RT_CACHE_OMM_ACTIVE != 0u ? min(rebuilds.Load(0u), CLOD_RT_CACHE_OMM_REBUILD_CAPACITY) : 0u;
@@ -670,8 +668,8 @@ bool CLodRtCacheClusterSource(uint index, out uint4 range, out uint ordinal, out
     if (pending[index] == CLOD_RT_CACHE_INVALID) return false; // Builds empty, with the arena's ID.
     range = ranges.Load4(pending[index] * CLOD_RT_CACHE_RANGE_BYTES);
     ordinal = index - range.z;
-    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
-    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
+    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
     const ClusterLODGroup group = groups[range.x];
     uint before = 0u;
     [loop]
@@ -1163,7 +1161,7 @@ bool CLodRtRecordDemandCurrent(uint groupGlobal, uint frame, uint4 groupState, u
     entries.GetDimensions(entryBytes);
     uint entry = 0u;
     if (CLodRtCacheStateEntry(groupState.x, entryBytes / CLOD_RT_CACHE_ENTRY_BYTES, entry) && entries.Load(entry * CLOD_RT_CACHE_ENTRY_BYTES) == groupGlobal) {
-        StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+        StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
         uint slab = 0u;
         uint signature = 0u;
         if (CLodRtGroupLocation(groups[groupGlobal], slab, signature) && slab == groupState.y && signature == groupState.z) {
@@ -2163,27 +2161,27 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
         // The materials this row's clusters can take: its draw's, or for a hierarchy root the palette range of the part
         // the row's clusters belong to (the root's own geometry spans its whole palette). Instance flags hold for the
         // whole range: culling off if any material is double-sided, forced opaque only if none tests alpha.
-        uint rowMaterial = ClodHostRasterMaterial(CLodMeshMaterialSlot(meshTemplate.perMeshBufferIndex));
+        uint rowMaterial = ClodHostRasterMaterial(meshTemplate.materialSlotBase);
         uint rowMaterialCount = 1u;
         uint paletteFirst = 0u;
         if (CLodTemplateHasPalette(meshTemplate)) {
-            uint slotCount = meshTemplate.materialPaletteCount;
+            uint slotCount = meshTemplate.materialSlotCount;
             if (rowInfo.z != 0xFFFFFFFFu) {
-                StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
-                StructuredBuffer<CLodMeshMetadata> metadata = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+                StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
+                StructuredBuffer<CLodMeshMetadata> metadata = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
                 slotCount = max(metadata[groups[rowInfo.z].partIndex].materialSlotCount, 1u);
             }
-            const uint offset = min(CLodAssemblyMaterialBase(transformIndex), meshTemplate.materialPaletteCount - 1u);
-            paletteFirst = meshTemplate.materialPaletteBase + offset;
-            rowMaterialCount = min(slotCount, meshTemplate.materialPaletteCount - offset);
-            rowMaterial = ClodHostRasterMaterial(CLodPaletteMaterialSlot(paletteFirst));
+            const uint offset = min(CLodAssemblyMaterialBase(transformIndex), meshTemplate.materialSlotCount - 1u);
+            paletteFirst = meshTemplate.materialSlotBase + offset;
+            rowMaterialCount = min(slotCount, meshTemplate.materialSlotCount - offset);
+            rowMaterial = ClodHostRasterMaterial(paletteFirst);
         }
         const uint rasterFlags = ClodHostRasterFlags(rowMaterial);
         bool anyDoubleSided = (rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) != 0u;
         bool anyAlpha = (rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u;
         if (rowMaterialCount > 1u) {
             for (uint k = 1u; k < min(rowMaterialCount, 64u); ++k) {
-                const uint other = ClodHostRasterFlags(ClodHostRasterMaterial(CLodPaletteMaterialSlot(paletteFirst + k)));
+                const uint other = ClodHostRasterFlags(ClodHostRasterMaterial(paletteFirst + k));
                 anyDoubleSided = anyDoubleSided || (other & CLOD_RASTER_FLAG_DOUBLE_SIDED) != 0u;
                 anyAlpha = anyAlpha || (other & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u;
             }
@@ -2202,7 +2200,7 @@ void CLodRtWriteInstancesCS(uint3 id : SV_DispatchThreadID)
         }
         const uint portalBit = transformIndex != CLOD_ASSEMBLY_TRANSFORM_SENTINEL ? CLOD_RT_INSTANCE_ID_PORTAL : 0u;
         desc.instanceIDAndMask = (draw & CLOD_RT_INSTANCE_ID_DRAW_MASK) | portalBit | (0xFFu << 24u);
-        // Selects the hit groups of pipelines that trace this BVH. See pathTrace.lib.hlsl. Ray queries ignore it.
+        // Selects the hit groups of pipelines that trace this BVH. See PathTracing/pathTrace.lib.hlsl. Ray queries ignore it.
         const uint hitGroupContribution = (rasterFlags & CLOD_RASTER_FLAG_TERRAIN) != 0u ? 2u : 0u;
         desc.contributionAndFlags = (flags << 24u) | hitGroupContribution;
         uint blas = instanceBlas[id.x];

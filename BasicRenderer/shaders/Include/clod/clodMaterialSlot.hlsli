@@ -5,24 +5,11 @@
 // what its geometry is as a feature mask, and hands both to the host's host/clod_material.hlsli. It never reads what a slot
 // names: material ids, compile flags, evaluation bins and raster buckets are host tables indexed by the slot.
 //
-// A slot names one of two kinds of host material record:
-// - a hierarchy root's palette row (Builtin::CLod::MaterialPalettes), for a template with a palette: the slot is the row;
-// - the drawing mesh's own record (its PerMeshBuffer row), for a template without one: CLOD_MATERIAL_SLOT_MESH_RECORD | row.
-// Which record applies is CLod's (palettes are its merge-hierarchy mechanism, clodMaterialPalette.hlsli); what the record
-// holds is the host's.
+// A slot is a row of the host's material record table. A template names its first (ClodMeshTemplate.materialSlotBase): its
+// mesh's own record, or a hierarchy root's palette, whose materialSlotCount rows follow. Which row a cluster takes is CLod's
+// (palettes are its merge-hierarchy mechanism, clodMaterialPalette.hlsli); what the record holds is the host's.
 
-static const uint CLOD_MATERIAL_SLOT_MESH_RECORD = 0x80000000u;
 static const uint CLOD_MATERIAL_SLOT_INVALID = 0xFFFFFFFFu; // No material: a voxel cluster asking only for its bin.
-
-uint CLodPaletteMaterialSlot(uint paletteRow)
-{
-    return paletteRow;
-}
-
-uint CLodMeshMaterialSlot(uint perMeshBufferIndex)
-{
-    return CLOD_MATERIAL_SLOT_MESH_RECORD | perMeshBufferIndex;
-}
 
 // The geometry feature mask (ClodGeometrySample::featureFlags, and the featureMask host/clod_material.hlsli takes). A caller
 // passes the bits it knows; binning passes know only VOXEL and REYES_PATCH, which are per pixel. Per-mesh geometry (skinning,

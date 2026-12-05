@@ -72,7 +72,7 @@ public:
     void SetPerMeshBufferIndex(uint32_t index);
     void SetExpectedClodMeshMetadataIndex(uint32_t index);
     void SetExpectedClodMeshIdentity(uint64_t identity);
-    uint32_t GetPerMeshBufferIndex() const { return m_perMeshInstanceBufferData.perMeshBufferIndex; }
+    uint32_t GetPerMeshBufferIndex() const { return m_perMeshInstanceBufferData.materialSlotBase; }
 	void SetSkinningInstanceSlot(uint32_t slot);
 
     std::unique_ptr<org::BufferView>& GetPerMeshOverrideBufferView() { return m_perMeshOverrideBufferView; }

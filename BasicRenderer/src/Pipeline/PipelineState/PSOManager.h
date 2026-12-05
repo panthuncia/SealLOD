@@ -34,37 +34,6 @@
 using Microsoft::WRL::ComPtr;
 
 
-struct RasterPSOKey {
-	MaterialRasterFlags materialRasterFlags;
-	UINT psoFlags;
-	bool wireframe;
-	bool singleView;
-
-	RasterPSOKey(MaterialRasterFlags materialRasterFlags, bool wireframe, bool singleView = false, UINT psoFlags = 0)
-        : materialRasterFlags(materialRasterFlags), psoFlags(psoFlags), wireframe(wireframe), singleView(singleView) {}
-    bool operator==(const RasterPSOKey& other) const {
-        return materialRasterFlags == other.materialRasterFlags && psoFlags == other.psoFlags &&
-            wireframe == other.wireframe &&
-            singleView == other.singleView;
-	}
-};
-
-namespace std {
-    template <>
-    struct hash<RasterPSOKey> {
-        std::size_t operator()(const RasterPSOKey& key) const noexcept {
-            // Combine the hash of materialRasterFlags and wireframe
-            std::size_t seed = 0;
-
-			boost::hash_combine(seed, key.materialRasterFlags);
-			boost::hash_combine(seed, key.psoFlags);
-			boost::hash_combine(seed, key.wireframe);
-			boost::hash_combine(seed, key.singleView);
-
-            return seed;
-        }
-    };
-}
 
 #include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
 #include <BasicRenderer/Diagnostics/PipelineControl.h>
@@ -111,25 +80,7 @@ public:
     void initializeShaderCompiler();
     void Cleanup();
 
-    const br::PipelineState& GetClusterLODRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState& GetClusterLODVirtualShadowRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState& GetClusterLODDeepVisibilityRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState& GetClusterLODAVBOITOccupancyPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState& GetClusterLODAVBOITRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState& GetClusterLODAVBOITShadePSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false, UINT psoFlags = 0);
-    const br::PipelineState& GetClusterLODSoftwareRasterPSO(MaterialRasterFlags materialRasterFlags, CLodRasterOutputKind outputKind);
-    const br::PipelineState& GetClusterLODDeepVisibilityResolvePSO(UINT psoFlags);
 
-    const br::PipelineState* TryGetClusterLODRasterPSO(
-        MaterialRasterFlags materialRasterFlags,
-        bool wireframe = false,
-        bool singleView = false);
-    const br::PipelineState* TryGetClusterLODVirtualShadowRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState* TryGetClusterLODDeepVisibilityRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState* TryGetClusterLODAVBOITOccupancyPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState* TryGetClusterLODAVBOITRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    const br::PipelineState* TryGetClusterLODAVBOITShadePSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false, UINT psoFlags = 0);
-    const br::PipelineState* TryGetClusterLODSoftwareRasterPSO(MaterialRasterFlags materialRasterFlags, CLodRasterOutputKind outputKind);
     const br::PipelineState* TryGetMaterialEvalPSO(MaterialCompileFlags materialCompileFlags);
 
 
@@ -181,13 +132,11 @@ public:
     uint64_t GetPipelineEpoch() const;
     br::diagnostics::PipelineGenerationSnapshot GetPipelineGenerationSnapshot() const;
     std::vector<DxcDefine> GetShaderDefines(UINT psoFlags, MaterialCompileFlags materialFlags);
-	std::vector<DxcDefine> GetRasterShaderDefines(MaterialRasterFlags materialRasterFlags);
 	ShaderBundle CompileShaders(const ShaderInfoBundle& shaderInfoBundle);
 	ShaderBundle CompileShaders(const ShaderInfoBundle& shaderInfoBundle, org::BackendInstanceId backendInstance);
 	// For org::PipelineLibrary's builds. A reload reads the source files again before asking the shader store.
 	ShaderBundle CompileShadersForPipelineLibrary(const ShaderInfoBundle& shaderInfoBundle, org::BackendInstanceId backendInstance, bool bypassCache);
 	void PrecompileMaterialEvalShaderArtifact(MaterialCompileFlags materialCompileFlags);
-	void PrecompileShaderArtifact(const ShaderVariantRequest& request);
 	void PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle);
 	ShaderLibraryBundle CompileShaderLibrary(const ShaderLibraryInfo& libraryInfo, const std::vector<DxcDefine>& defines = {});
 
@@ -288,25 +237,10 @@ private:
     };
     std::shared_ptr<LayoutGeneration> m_layoutGeneration = std::make_shared<LayoutGeneration>();
 
-    std::unordered_map<RasterPSOKey, br::PipelineState> m_clusterLODRasterPSOCache;
-    std::unordered_map<RasterPSOKey, br::PipelineState> m_clusterLODVirtualShadowRasterPSOCache;
-    std::unordered_map<RasterPSOKey, br::PipelineState> m_clusterLODDeepVisibilityRasterPSOCache;
-    std::unordered_map<RasterPSOKey, br::PipelineState> m_clusterLODAVBOITOccupancyPSOCache;
-    std::unordered_map<RasterPSOKey, br::PipelineState> m_clusterLODAVBOITRasterPSOCache;
-    std::unordered_map<RasterPSOKey, br::PipelineState> m_clusterLODAVBOITShadePSOCache;
-    std::unordered_map<uint64_t, br::PipelineState> m_clusterLODSoftwareRasterPSOCache;
-    std::unordered_map<unsigned int, br::PipelineState> m_clusterLODDeepVisibilityResolvePSOCache;
     std::unordered_map<MaterialCompileFlags, br::PipelineState> m_materialEvalPSOCache;
     std::unordered_map<uint64_t, br::PipelineState> m_rayTracingPSOCache;
     std::unordered_map<uint64_t, br::PipelineState> m_onDemandComputePSOCache;
 
-    std::unordered_set<RasterPSOKey> m_pendingClusterLODRasterPSOs;
-    std::unordered_set<RasterPSOKey> m_pendingClusterLODVirtualShadowRasterPSOs;
-    std::unordered_set<RasterPSOKey> m_pendingClusterLODDeepVisibilityRasterPSOs;
-    std::unordered_set<RasterPSOKey> m_pendingClusterLODAVBOITOccupancyPSOs;
-    std::unordered_set<RasterPSOKey> m_pendingClusterLODAVBOITRasterPSOs;
-    std::unordered_set<RasterPSOKey> m_pendingClusterLODAVBOITShadePSOs;
-    std::unordered_set<uint64_t> m_pendingClusterLODSoftwareRasterPSOs;
     std::unordered_set<MaterialCompileFlags> m_pendingMaterialEvalPSOs;
     std::unordered_set<uint64_t> m_pendingRayTracingPSOs;
     std::unordered_set<uint64_t> m_pendingOnDemandComputePSOs;
@@ -329,17 +263,6 @@ private:
     std::atomic<uint64_t> m_nextLiveJobId = 1;
     std::atomic<uint64_t> m_pipelineEpoch = 1;
 
-    br::PipelineState CreateClusterLODRasterPSO(
-        MaterialRasterFlags materialRasterFlags,
-        bool wireframe = false,
-        bool singleView = false);
-    br::PipelineState CreateClusterLODVirtualShadowRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    br::PipelineState CreateClusterLODDeepVisibilityRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    br::PipelineState CreateClusterLODAVBOITOccupancyPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    br::PipelineState CreateClusterLODAVBOITRasterPSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false);
-    br::PipelineState CreateClusterLODAVBOITShadePSO(MaterialRasterFlags materialRasterFlags, bool wireframe = false, UINT psoFlags = 0);
-    br::PipelineState CreateClusterLODSoftwareRasterPSO(MaterialRasterFlags materialRasterFlags, CLodRasterOutputKind outputKind);
-    br::PipelineState CreateClusterLODDeepVisibilityResolvePSO(UINT psoFlags);
     br::PipelineState CreateMaterialEvalPSO(MaterialCompileFlags materialCompileFlags);
 
     br::PipelineState CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode);

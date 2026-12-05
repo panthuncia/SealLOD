@@ -1,13 +1,18 @@
 #ifndef __REYES_PATCH_COMMON_HLSLI__
 #define __REYES_PATCH_COMMON_HLSLI__
 
+// BasicRenderer's Reyes displacement: material height maps, object triplanar height and terrain heights, behind the CLod
+// displacement interface (include/materials/clodHostDisplacement.hlsli). The patch geometry and camera-derivative helpers it
+// builds on are CLod's (include/clod/clodReyesPatch*.hlsli), included where their text used to be so the preprocessed order
+// is unchanged.
+
 #include "include/dynamicSwizzle.hlsli"
 #include "include/materialTextureBinding.hlsli"
 #include "include/terrainCommon.hlsli"
 #include "include/clodReyesTransition.hlsli"
 #include "host/clod_scene.hlsli"
 
-#include "include/reyesPatchDomain.hlsli"
+#include "include/clod/clodReyesPatch.hlsli"
 
 static const uint OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT = 2u;
 
@@ -83,30 +88,7 @@ float ReyesGeometricDisplacementMagnitude(MaterialEvalInfo materialInfo)
         ReyesGeometricDisplacementGlobalScale(materialInfo);
 }
 
-float ReyesEstimateWorldUnitsPerPixel(ClodCullingCamera camera, float depth)
-{
-    const float projectionScale = max(abs(camera.projY), 1.0e-5f) * (0.5f * ReyesViewportHeightPixels(camera));
-    if (camera.isOrtho != 0u)
-    {
-        return ReyesDiceRatePixels(camera) / max(projectionScale, 1.0e-5f);
-    }
-
-    return ReyesDiceRatePixels(camera) * max(depth, max(camera.zNear, 1.0e-3f)) / projectionScale;
-}
-
-float ReyesEstimatePointDepth(ClodCullingCamera camera, float3 positionWS)
-{
-    const float3 cameraToPoint = positionWS - camera.positionWorldSpace.xyz;
-    const float viewDepth = abs(dot(cameraToPoint, normalize(camera.viewForwardWorld.xyz)));
-    return max(viewDepth, max(camera.zNear, 1.0e-3f));
-}
-
-void ReyesEstimateStableTerrainDerivatives(ClodCullingCamera camera, float3 positionWS, out float3 dpdxWS, out float3 dpdyWS)
-{
-    const float worldUnitsPerPixel = ReyesEstimateWorldUnitsPerPixel(camera, ReyesEstimatePointDepth(camera, positionWS));
-    dpdxWS = camera.viewRightWorld.xyz * worldUnitsPerPixel;
-    dpdyWS = camera.viewUpWorld.xyz * worldUnitsPerPixel;
-}
+#include "include/clod/clodReyesPatchCamera.hlsli"
 
 float2 ReyesEstimateUvDerivative(MaterialInfo materialInfo, ClodCullingCamera camera, float depth)
 {
@@ -120,59 +102,7 @@ float2 ReyesEstimateUvDerivative(MaterialEvalInfo materialInfo, ClodCullingCamer
     return max(materialInfo.reyesUvDensity, 1.0e-6f.xx) * worldUnitsPerPixel;
 }
 
-float2 ReyesProjectToReferencePixel(ClodCullingCamera camera, float3 positionWS, out bool valid)
-{
-    const float4 clip = mul(float4(positionWS, 1.0f), camera.viewProjection);
-    valid = abs(clip.w) > 1.0e-5f;
-    const float2 ndc = valid ? clip.xy / clip.w : 0.0f.xx;
-    const float aspect = max(abs(camera.projY / max(camera.projX, 1.0e-5f)), 1.0e-5f);
-    const float viewportHeight = ReyesViewportHeightPixels(camera);
-    return float2(
-        (ndc.x * 0.5f + 0.5f) * viewportHeight * aspect,
-        (0.5f - ndc.y * 0.5f) * viewportHeight);
-}
-
-bool ReyesEstimateFloat2DerivativesFromPatch(
-    ClodCullingCamera camera,
-    float3 position0WS,
-    float3 position1WS,
-    float3 position2WS,
-    float2 value0,
-    float2 value1,
-    float2 value2,
-    out float2 dValueDx,
-    out float2 dValueDy)
-{
-    dValueDx = 0.0f.xx;
-    dValueDy = 0.0f.xx;
-
-    bool valid0;
-    bool valid1;
-    bool valid2;
-    const float2 screen0 = ReyesProjectToReferencePixel(camera, position0WS, valid0);
-    const float2 screen1 = ReyesProjectToReferencePixel(camera, position1WS, valid1);
-    const float2 screen2 = ReyesProjectToReferencePixel(camera, position2WS, valid2);
-    if (!valid0 || !valid1 || !valid2)
-    {
-        return false;
-    }
-
-    const float2 screenEdge1 = screen1 - screen0;
-    const float2 screenEdge2 = screen2 - screen0;
-    const float det = screenEdge1.x * screenEdge2.y - screenEdge1.y * screenEdge2.x;
-    if (abs(det) <= 1.0e-5f)
-    {
-        return false;
-    }
-
-    const float2 valueEdge1 = value1 - value0;
-    const float2 valueEdge2 = value2 - value0;
-    const float invDet = rcp(det);
-    dValueDx = (screenEdge2.y * valueEdge1 - screenEdge1.y * valueEdge2) * invDet;
-    dValueDy = (-screenEdge2.x * valueEdge1 + screenEdge1.x * valueEdge2) * invDet;
-
-    return all(isfinite(dValueDx)) && all(isfinite(dValueDy));
-}
+#include "include/clod/clodReyesPatchScreenDerivatives.hlsli"
 
 bool ReyesEstimateTerrainDerivativesFromPatch(
     ClodCullingCamera camera,

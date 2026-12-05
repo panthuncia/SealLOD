@@ -8,10 +8,10 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 
-#include "Pipeline/PipelineState/PSOManager.h"
+#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
@@ -220,7 +220,7 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
     auto* builder = &declaration;
     builder->PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder->ShaderResource(
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
@@ -303,7 +303,7 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
     }
 
     if (m_slabResourceGroup) {
-        builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+        builder->ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
 
     builder->ConstantBuffer(CLodIn::View::FrameConstants);
@@ -362,9 +362,8 @@ void ClusterSoftwareRasterizationPass::TakeFrameValues(const org::UpdateExecutio
     const uint32_t recordedBuckets = (std::min)(numBuckets, m_taken.argumentCapacity);
     m_taken.steps.reserve(recordedBuckets);
     for (uint32_t bucket = 0; bucket < recordedBuckets; ++bucket) {
-        const auto* pso = PSOManager::GetInstance().TryGetClusterLODSoftwareRasterPSO(
-            context->rasterBucketFlags[bucket], m_outputKind);
-        if (pso) m_taken.steps.push_back({*pso, uint64_t{bucket} * stride});
+        auto pipeline = br::render::CLodRequestSoftwareRasterPipeline(context->rasterBucketFlags[bucket], m_outputKind);
+        if (pipeline.Ready()) m_taken.steps.push_back({std::move(pipeline), uint64_t{bucket} * stride});
     }
 }
 
@@ -373,7 +372,7 @@ void ClusterSoftwareRasterizationPass::Revision(std::vector<uint64_t>& out) cons
     if (!m_taken.active) return;
     out.push_back(m_taken.bucketCount | (uint64_t{m_taken.argumentCapacity} << 32));
     for (const auto& step : m_taken.steps) {
-        br::render::AppendPipelineRevision(out, step.pipeline);
+        org::modules::AppendPipelineRevision(out, step.pipeline);
         out.push_back(step.argumentsOffset);
     }
     out.push_back(m_taken.pageTableResolution | (uint64_t{m_taken.virtualResolution} << 32));

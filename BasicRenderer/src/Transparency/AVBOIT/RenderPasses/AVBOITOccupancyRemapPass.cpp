@@ -7,7 +7,7 @@
 #include "Resources/PixelBuffer.h"
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITDepthWarpRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitDepthWarpRootConstants.h"
 
 AVBOITOccupancyRemapPass::AVBOITOccupancyRemapPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -25,7 +25,7 @@ AVBOITOccupancyRemapBindings AVBOITOccupancyRemapPass::Declare(org::PassBuilder&
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.UnorderedAccess(m_occupancySliceMaskTexture);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITOccupancyRemap.hlsl", L"CLodAVBOITOccupancyRemapCS", "CLod.AVBOITOccupancyRemap.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_depthWarpLUTBuffer), builder.UnorderedAccess(m_occupancyTexture)};
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITOccupancyRemap.hlsl", L"CLodAVBOITOccupancyRemapCS", "CLod.AVBOITOccupancyRemap.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_depthWarpLUTBuffer), builder.UnorderedAccess(m_occupancyTexture)};
 }
 
 AVBOITOccupancyRemapFrame AVBOITOccupancyRemapPass::Prepare(const AVBOITOccupancyRemapBindings& bindings, const org::PassPrepareContext& preparation) const {

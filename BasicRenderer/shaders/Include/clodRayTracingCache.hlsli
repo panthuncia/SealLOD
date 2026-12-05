@@ -41,8 +41,8 @@ uint CLodRtCacheFindSlot(ByteAddressBuffer state, ByteAddressBuffer entries, Str
     uint stateBytes = 0u;
     state.GetDimensions(stateBytes);
     if (groupGlobal >= stateBytes / CLOD_RT_CACHE_STATE_BYTES) return CLOD_RT_CACHE_INVALID;
-    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
-    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
+    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
     const ClusterLODGroup group = groups[groupGlobal];
     uint ordinal = 0u;
     bool found = false;

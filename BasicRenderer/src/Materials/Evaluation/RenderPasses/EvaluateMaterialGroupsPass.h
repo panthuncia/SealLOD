@@ -24,7 +24,6 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
-#include "BasicRenderer/Extensions/Buffers/PagePool.h"
 #include "Resources/Buffers/DynamicBufferBase.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
@@ -129,7 +128,7 @@ public:
             Builtin::InstanceDrawRecordBuffer,
             Builtin::PerInstanceTransformBuffer,
             Builtin::PerObjectBuffer,
-            Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
+            Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
             Builtin::CameraBuffer,
             Builtin::NormalMatrixBuffer,
             Builtin::SkeletonResources::InverseBindMatrices,

@@ -130,7 +130,7 @@ struct LensPublishedState {
     bool Active() const { return buffer != nullptr; }
 };
 
-// What LensFocusPass and LensAutofocusPass push each frame (lensFocus.hlsl). From the settings and the published lens.
+// What LensFocusPass and LensAutofocusPass push each frame (Lens/lensFocus.hlsl). From the settings and the published lens.
 struct LensFocusParameters {
     bool active = false;          // a lens is published: the passes dispatch
     uint32_t mode = 0;            // LensFocusMode

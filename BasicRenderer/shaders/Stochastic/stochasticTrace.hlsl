@@ -72,7 +72,7 @@ void StochasticTraceRayProbe(uint2 pixel, float3 positionVS, float3 positionWS, 
             {
                 StructuredBuffer<PerMeshBuffer> probeMeshes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
                 StructuredBuffer<MaterialInfo> probeMaterials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-                hitFlags = probeMaterials[probeMeshes[LoadMeshTemplateForDraw(sunHit.drawRecord).perMeshBufferIndex].materialDataIndex].materialFlags;
+                hitFlags = probeMaterials[probeMeshes[LoadMeshTemplateForDraw(sunHit.drawRecord).materialSlotBase].materialDataIndex].materialFlags;
             }
             debugDiffuse = float3(sunHit.hit ? 1.0f : 0.0f, sunHit.hit ? sunHit.t : -1.0f, float(hitFlags));
             debugSpecular = float3(dot(normal, toSun), 0.0f, 0.0f);

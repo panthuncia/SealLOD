@@ -9,7 +9,8 @@
 // CLod's GPU structures and packed-record constants. Each layout matches its HLSL mirror byte for byte; BasicRenderer's
 // ShaderBuffers.h includes this header, so the names stay where its users find them.
 
-// One root palette row: a material's bindings, as PerMeshCB carries them for a single-material mesh.
+// One root palette row: a material's bindings, a host material record with PerMeshCB's layout (the host stores palette rows
+// in its material record table, Builtin::PerMeshBuffer).
 struct CLodMaterialPaletteEntry {
     unsigned int materialDataIndex = 0u;
     unsigned int materialEvalCompileFlagsID = 0u;
@@ -17,6 +18,13 @@ struct CLodMaterialPaletteEntry {
     unsigned int rasterBucketIndex = 0u;
 };
 static_assert(sizeof(CLodMaterialPaletteEntry) == 16u);
+
+// The page pool's GPU-visible page table entry - maps a virtual page ID to a slab + byte offset.
+struct PageTableEntry
+{
+    uint32_t slabIndex      = 0; // Which slab ByteAddressBuffer this page lives in.
+    uint32_t slabByteOffset = 0; // Byte offset of the page start within that slab.
+};
 
 struct MeshInstanceClodOffsets
 {
@@ -62,10 +70,13 @@ struct CLodMeshMetadata
     float coarseCutSphere[4]{};
     float coarseCutRefineError = -1.0f;
     float coarseCutMinError = 0.0f;
-    uint32_t perMeshBufferIndex = 0u; // this mesh's own PerMeshBuffer row: a part's geometry fields
+    uint32_t vertexFlags = 0u; // the host's vertex layout flags (VERTEX_*), as the mesh's pages and skinning take them
     uint32_t meshFlags = 0u; // CLOD_MESH_FLAG_*
+    uint32_t vertexByteSize = 0u; // the host's vertex stride
+    uint32_t numVertices = 0u; // the host mesh's vertex count
+    uint32_t pad0[2]{};
 };
-static_assert(sizeof(CLodMeshMetadata) == 128, "CLodMeshMetadata must match the HLSL structured-buffer layout");
+static_assert(sizeof(CLodMeshMetadata) == 144, "CLodMeshMetadata must match the HLSL structured-buffer layout");
 // A hierarchy root: its portals open other meshes (parts) with transforms, which ray tracing places per row.
 inline constexpr uint32_t CLOD_MESH_FLAG_PART_PORTAL_ROOT = 1u << 0;
 

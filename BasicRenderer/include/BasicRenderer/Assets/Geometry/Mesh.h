@@ -17,9 +17,21 @@
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/Buffers/BufferView.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodMeshAsset.h"
 
 class MeshManager;
 class Skeleton;
+
+// A mesh's geometry as the renderer's CPU side knows it. The GPU reads it from the mesh's CLod metadata, not from its
+// material record (PerMeshCB).
+struct MeshGeometryInfo {
+	unsigned int vertexFlags = 0u;
+	unsigned int vertexByteSize = 0u;
+	unsigned int skinningVertexByteSize = 0u;
+	unsigned int numVertices = 0u;
+	BoundingSphere boundingSphere{};
+	uint32_t clodNumMeshlets = 0u;
+};
 namespace org { class Buffer; }
 
 class Mesh {
@@ -53,19 +65,21 @@ public:
 		return std::shared_ptr<Mesh>(new Mesh(std::move(vertices), vertexSize, std::move(skinningVertices), skinningVertexSize, indices, std::move(uvSets), material, flags, std::move(prebuiltClusterLOD), cpuDataPolicy));
 	}
 	uint64_t GetNumVertices() const {
-		return static_cast<uint64_t>(m_perMeshBufferData.numVertices);
+		return static_cast<uint64_t>(m_geometry.numVertices);
 	}
 
 	uint32_t GetCLodGroupCount() const {
-		return static_cast<uint32_t>(m_clodRuntimeSummary.groupChunkHints.size());
+		return m_clod->GroupCount();
 	}
 
     bool IsCLodMesh() const {
         return GetCLodGroupCount() > 0u;
     }
 
+	// The mesh's material record (its Builtin::PerMeshBuffer row).
 	PerMeshCB& GetPerMeshCBData() { return m_perMeshBufferData; };
 	const PerMeshCB& GetPerMeshCBData() const { return m_perMeshBufferData; };
+	const MeshGeometryInfo& GetGeometryInfo() const { return m_geometry; }
 	uint64_t GetGlobalID() const;
 
     std::shared_ptr<Material> material;
@@ -92,7 +106,7 @@ public:
 	const std::vector<float>& GetSkinningDebugNormals() const { return m_skinningDebugNormals; }
 
 	uint32_t GetCLodMeshletCount() {
-		return m_perMeshBufferData.clodNumMeshlets;
+		return m_geometry.clodNumMeshlets;
 	}
 
 	void SetPerMeshBufferView(std::unique_ptr<org::BufferView> view) {
@@ -120,75 +134,66 @@ public:
 	void SetMaterialReyesEvalCompileFlagsID(unsigned int index);
 	void SetRasterBucketIndex(unsigned int index);
 
-	void SetCLodBufferViews(
-		std::unique_ptr<org::BufferView> clusterLODGroupsView,
-		std::unique_ptr<org::BufferView> clusterLODSegmentsView,
-		std::unique_ptr<org::BufferView> clodNodesView,
-		std::unique_ptr<org::BufferView> clodNodeSkinningInfosView,
-		std::unique_ptr<org::BufferView> clodNodeBoneIndicesView,
-		std::unique_ptr<org::BufferView> clodAssemblyTransformsView = nullptr,
-		std::unique_ptr<org::BufferView> clodAssemblyInstancesView = nullptr,
-		std::unique_ptr<org::BufferView> clodAssemblyBoneRemapsView = nullptr,
-		std::unique_ptr<org::BufferView> clodAssemblyBoneRemapIndicesView = nullptr
-	);
+	// The sum of the CLod groups' meshlets, set once the asset is registered (it is counted before the store releases them).
+	void SetCLodMeshletCount(uint32_t meshletCount) { m_geometry.clodNumMeshlets = meshletCount; }
 
 	const std::vector<ClusterLODGroup>& GetCLodGroups() const {
-		return m_clodGroups;
+		return m_clod->Groups();
 	}
 
 	const std::vector<ClusterLODGroupSegment>& GetCLodSegments() const {
-		return m_clodSegments;
+		return m_clod->Segments();
 	}
 
 	const ClusterLODRuntimeSummary& GetCLodRuntimeSummary() const {
-		return m_clodRuntimeSummary;
+		return m_clod->RuntimeSummary();
 	}
 
 	const std::vector<ClusterLODRuntimeSummary::GroupChunkHint>& GetCLodGroupChunkHints() const {
-		return m_clodRuntimeSummary.groupChunkHints;
+		return m_clod->GroupChunkHints();
 	}
 
 	const std::vector<ClusterLODGroupDiskLocator>& GetCLodGroupDiskLocators() const {
-		return m_clodGroupDiskLocators;
+		return m_clod->GroupDiskLocators();
 	}
 
 	const std::vector<ClusterLODGroupDiskLocator>& GetCLodPageDiskLocators() const {
-		return m_clodPageDiskLocators;
+		return m_clod->PageDiskLocators();
 	}
 
 	const std::vector<uint32_t>& GetCLodGroupPageReferences() const {
-		return m_clodGroupPageReferences;
+		return m_clod->GroupPageReferences();
 	}
 
 	const std::vector<uint32_t>& GetCLodGroupPageReferenceOffsets() const {
-		return m_clodGroupPageReferenceOffsets;
+		return m_clod->GroupPageReferenceOffsets();
 	}
 
 	const ClusterLODCacheSource& GetCLodCacheSource() const {
-		return m_clodCacheSource;
+		return m_clod->CacheSource();
 	}
 
 	bool HasCLodDiskStreamingSource() const {
-		return !m_clodCacheSource.containerFileName.empty();
+		return m_clod->HasDiskStreamingSource();
 	}
 
-	void AdoptCLodDiskStreamingMetadata(const ClusterLODPrebuiltData& data);
+	void AdoptCLodDiskStreamingMetadata(const ClusterLODPrebuiltData& data) { m_clod->AdoptDiskStreamingMetadata(data); }
 
-	void ReleaseCLodChunkUploadData();
-	void ReleaseCLodHierarchyCpuData();
-	void ReleaseCLodGroupChunkMetadataCpuData();
+	void ReleaseCLodChunkUploadData() { m_clod->ReleaseChunkUploadData(); }
+	void ReleaseCLodHierarchyCpuData() { m_clod->ReleaseHierarchyCpuData(); }
+	void ReleaseCLodGroupChunkMetadataCpuData() { m_clod->ReleaseGroupChunkMetadataCpuData(); }
 
 	const std::vector<ClusterLODNode>& GetCLodNodes() const {
-		return m_clodNodes;
+		return m_clod->Nodes();
 	}
-	const std::vector<ClusterLODNodeSkinningInfo>& GetCLodNodeSkinningInfos() const { return m_clodNodeSkinningInfos; }
-	const std::vector<uint32_t>& GetCLodNodeBoneIndices() const { return m_clodNodeBoneIndices; }
-	uint32_t GetCLodNodeBoneLimit() const { return m_clodNodeBoneLimit; }
+	const std::vector<ClusterLODNodeSkinningInfo>& GetCLodNodeSkinningInfos() const { return m_clod->NodeSkinningInfos(); }
+	const std::vector<uint32_t>& GetCLodNodeBoneIndices() const { return m_clod->NodeBoneIndices(); }
+	uint32_t GetCLodNodeBoneLimit() const { return m_clod->NodeBoneLimit(); }
 
 	const std::vector<uint32_t>& GetCLodAssemblyTransformMaterialBases() const {
-		return m_clodAssemblyTransformMaterialBases;
+		return m_clod->AssemblyTransformMaterialBases();
 	}
-	uint32_t GetCLodMaterialSlotCount() const { return m_clodMaterialSlotCount; }
+	uint32_t GetCLodMaterialSlotCount() const { return m_clod->MaterialSlotCount(); }
 	// A hierarchy root's materials: slot s of a cluster reached through a portal with material base b uses
 	// palette[b + s]. Empty for ordinary meshes, which use their own material.
 	void SetMaterialPalette(std::vector<std::shared_ptr<Material>> palette) { m_materialPalette = std::move(palette); }
@@ -198,74 +203,46 @@ public:
 	void SetPortalParts(std::vector<std::shared_ptr<Mesh>> parts) { m_portalParts = std::move(parts); }
 	const std::vector<std::shared_ptr<Mesh>>& GetPortalParts() const { return m_portalParts; }
 	// What a merged mesh's cache says its portals open and its palette slots take (ClusterLODPrebuiltData).
-	const std::vector<ClusterLODExternalPart>& GetCLodExternalParts() const { return m_clodExternalParts; }
-	const std::vector<uint32_t>& GetCLodPaletteParts() const { return m_clodPaletteParts; }
+	const std::vector<ClusterLODExternalPart>& GetCLodExternalParts() const { return m_clod->ExternalParts(); }
+	const std::vector<uint32_t>& GetCLodPaletteParts() const { return m_clod->PaletteParts(); }
 	const std::vector<ClusterLODAssemblyTransform>& GetCLodAssemblyTransforms() const {
-		return m_clodAssemblyTransforms;
+		return m_clod->AssemblyTransforms();
 	}
 
 	const std::vector<ClusterLODAssemblyInstance>& GetCLodAssemblyInstances() const {
-		return m_clodAssemblyInstances;
+		return m_clod->AssemblyInstances();
 	}
 
 	const std::vector<ClusterLODAssemblyBoneRemap>& GetCLodAssemblyBoneRemaps() const {
-		return m_clodAssemblyBoneRemaps;
+		return m_clod->AssemblyBoneRemaps();
 	}
 
 	const std::vector<uint32_t>& GetCLodAssemblyBoneRemapIndices() const {
-		return m_clodAssemblyBoneRemapIndices;
+		return m_clod->AssemblyBoneRemapIndices();
 	}
 
 	const std::vector<ClusterLODNodeRangeAlloc>& GetCLodLodNodeRanges() const {
-		return m_clodLodNodeRanges;
+		return m_clod->LodNodeRanges();
 	}
 
 	const std::vector<uint32_t>& GetCLodLodLevelRoots() const {
-		return m_clodLodLevelRoots;
+		return m_clod->LodLevelRoots();
 	}
 
 	uint32_t GetCLodMaxDepth() const {
-		return m_clodMaxDepth;
+		return m_clod->MaxDepth();
 	}
 
 	uint32_t GetCLodMaxTraversalDepth() const {
-		return m_clodMaxTraversalDepth;
-	}
-
-	const org::BufferView* GetCLodGroupsView() const {
-		return m_clusterLODGroupsView.get();
-	}
-
-	const org::BufferView* GetCLodSegmentsView() const {
-		return m_clusterLODSegmentsView.get();
-	}
-
-	const org::BufferView* GetCLodNodesView() const {
-		return m_clusterLODNodesView.get();
-	}
-
-	const org::BufferView* GetCLodAssemblyTransformsView() const {
-		return m_clusterLODAssemblyTransformsView.get();
-	}
-
-	const org::BufferView* GetCLodAssemblyInstancesView() const {
-		return m_clusterLODAssemblyInstancesView.get();
-	}
-
-	const org::BufferView* GetCLodAssemblyBoneRemapsView() const {
-		return m_clusterLODAssemblyBoneRemapsView.get();
-	}
-
-	const org::BufferView* GetCLodAssemblyBoneRemapIndicesView() const {
-		return m_clusterLODAssemblyBoneRemapIndicesView.get();
+		return m_clod->MaxTraversalDepth();
 	}
 
 	uint32_t GetCLodRootNodeIndex() const { // For hierarchy cut
-		return m_clodTopRootNode;
+		return m_clod->RootNodeIndex();
 	}
 
 	uint32_t GetCoarsestLODRootNodeIndex() const { // For DAG traversal
-		return m_clodLodLevelRoots.back();
+		return m_clod->CoarsestLodRootNodeIndex();
 	}
 
 	const std::vector<MeshUvSetData>& GetUvSets() const {
@@ -282,15 +259,16 @@ public:
 
 	DirectX::XMFLOAT2 EstimateReyesUvDensity(uint32_t uvSetIndex) const;
 
-	ClusterLODPrebuiltData GetClusterLODPrebuiltData() const;
-	ClusterLODCacheBuildPayload GetClusterLODCacheBuildPayload() const;
-	ClusterLODCacheBuildOwnedData GetClusterLODCacheBuildOwnedData() const;
+	ClusterLODPrebuiltData GetClusterLODPrebuiltData() const { return m_clod->GetPrebuiltData(); }
+	ClusterLODCacheBuildPayload GetClusterLODCacheBuildPayload() const { return m_clod->GetCacheBuildPayload(); }
+	ClusterLODCacheBuildOwnedData GetClusterLODCacheBuildOwnedData() const { return m_clod->GetCacheBuildOwnedData(); }
+
+	// The mesh's CLod data (CLodMeshAsset.h). Never null.
+	const std::shared_ptr<clod::CLodMeshAsset>& GetCLodAsset() const { return m_clod; }
 
 private:
 	Mesh(std::unique_ptr<std::vector<std::byte>> vertices, unsigned int vertexSize, std::optional<std::unique_ptr<std::vector<std::byte>>> skinningVertices, unsigned int skinningVertexSize, const std::vector<UINT32>& indices, std::vector<MeshUvSetData>&& uvSets, const std::shared_ptr<Material>, unsigned int flags, std::optional<ClusterLODPrebuiltData>&& prebuiltClusterLOD, MeshCpuDataPolicy cpuDataPolicy, bool deferResourceCreation = false);
     void CreateBuffers(const std::vector<UINT32>& indices);
-	void ApplyPrebuiltClusterLODData(const ClusterLODPrebuiltData& data);
-	void ClearCLodCacheBuildChunkData(bool shrinkToFit);
 	void EnsureAnimatedBoundingSpheresBuilt_() const;
 	static SparseChunkViewTable ToSparseChunkViewTable(std::vector<std::unique_ptr<org::BufferView>>&& denseViews) {
 		SparseChunkViewTable sparseViews;
@@ -318,56 +296,10 @@ private:
     static std::atomic<uint32_t> globalMeshCount;
 	uint32_t m_globalMeshID;
 
-	// TODO: packing
-	std::vector<ClusterLODGroup> m_clodGroups;
-	std::vector<ClusterLODGroupSegment> m_clodSegments;
-	std::vector<ClusterLODGroupChunk> m_clodGroupChunks;
-	ClusterLODRuntimeSummary m_clodRuntimeSummary;
-	struct ClusterLODCacheBuildChunkData {
-		std::vector<std::vector<std::vector<std::byte>>> groupPageBlobs;
-		std::vector<std::vector<std::byte>> meshPageBlobs;
-	} m_clodCacheBuildChunkData;
-	std::vector<ClusterLODGroupDiskLocator> m_clodGroupDiskLocators;
-	std::vector<ClusterLODGroupDiskLocator> m_clodPageDiskLocators;
-	std::vector<uint32_t> m_clodGroupPageReferences;
-	std::vector<uint32_t> m_clodGroupPageReferenceOffsets;
-	uint32_t m_clodTrianglePageCount = 0;
-	uint32_t m_clodVoxelPageBase = 0;
-	uint32_t m_clodVoxelPageCount = 0;
-	ClusterLODCacheSource m_clodCacheSource;
-
-	std::vector<ClusterLODNode>      m_clodNodes;
-	std::vector<ClusterLODNodeSkinningInfo> m_clodNodeSkinningInfos;
-	std::vector<uint32_t> m_clodNodeBoneIndices;
-	uint32_t m_clodNodeBoneLimit = CLOD_NODE_BONE_LIMIT_DEFAULT;
-	std::vector<ClusterLODNodeRangeAlloc> m_clodLodNodeRanges;  // per depth
-	std::vector<uint32_t>            m_clodLodLevelRoots;        // node index per depth (== 1+depth)
-	std::vector<ClusterLODAssemblyTransform> m_clodAssemblyTransforms;
-	std::vector<uint32_t> m_clodAssemblyTransformMaterialBases;
-	uint32_t m_clodMaterialSlotCount = 1;
+	std::shared_ptr<clod::CLodMeshAsset> m_clod;
 	std::vector<std::shared_ptr<Material>> m_materialPalette;
 	std::vector<std::shared_ptr<Mesh>> m_portalParts;
-	std::vector<ClusterLODExternalPart> m_clodExternalParts;
-	std::vector<uint32_t> m_clodPaletteParts;
-	std::vector<ClusterLODAssemblyInstance> m_clodAssemblyInstances;
-	std::vector<ClusterLODAssemblyBoneRemap> m_clodAssemblyBoneRemaps;
-	std::vector<uint32_t> m_clodAssemblyBoneRemapIndices;
-	std::vector<ClusterLODPartRecord> m_clodPartRecords;
-	uint32_t                         m_clodRootPartIndex = 0;
-	uint32_t                         m_clodTopRootNode = 0;      // always 0
-	uint32_t                         m_clodMaxDepth = 0;
-	uint32_t                         m_clodMaxTraversalDepth = 0;
-	std::optional<ClusterLODPrebuiltData> m_prebuiltClusterLOD;
 
-	std::unique_ptr<org::BufferView> m_clusterLODGroupsView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODSegmentsView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODNodesView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODNodeSkinningInfosView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODNodeBoneIndicesView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODAssemblyTransformsView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODAssemblyInstancesView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODAssemblyBoneRemapsView = nullptr;
-	std::unique_ptr<org::BufferView> m_clusterLODAssemblyBoneRemapIndicesView = nullptr;
 
 	//UINT m_indexCount = 0;
     //std::shared_ptr<Buffer> m_vertexBufferHandle;
@@ -376,6 +308,7 @@ private:
     //rhi::IndexBufferView m_indexBufferView;
 
 	PerMeshCB m_perMeshBufferData = { 0 };
+	MeshGeometryInfo m_geometry;
 	unsigned int m_skinningVertexSize = 0;
 	DirectX::XMFLOAT2 m_reyesUvDensityBySet[8] = {};
 	std::vector<MeshUvSetData> m_uvSets;

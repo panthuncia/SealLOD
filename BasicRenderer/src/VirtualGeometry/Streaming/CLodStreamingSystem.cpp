@@ -21,7 +21,7 @@
 #include <tracy/Tracy.hpp>
 #include <nlohmann/json.hpp>
 
-#include "Runtime/Device/DeviceManager.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingBeginFramePass.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.h"
@@ -36,7 +36,7 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/OpenRenderGraphSettings.h"
 #include "RenderPasses/StreamingUploadPass.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
 #include "Resources/BackedResource.h"
 #include "Utilities/Utilities.h"
@@ -935,7 +935,7 @@ CLodStreamingSystem::CLodStreamingSystem() {
 
     // Self-managed readback pipeline
     {
-        auto device = DeviceManager::GetInstance().GetDevice();
+        auto device = clod::CLodDevice();
         auto result = device.CreateTimeline(m_streamingReadbackFencePtr, 0, "CLodStreamingReadbackFence");
         if (result == rhi::Result::Ok && m_streamingReadbackFencePtr) {
             m_streamingReadbackFenceHandle = m_streamingReadbackFencePtr.Get();
@@ -1337,25 +1337,24 @@ void CLodStreamingSystem::ResetStreamingStateForShutdown() {
 }
 
 void CLodStreamingSystem::StartStreamingService() {
-    if (m_streamingTaskScope.Valid()) return;
+    if (m_streamingTaskScope) return;
     m_streamingServiceStop.store(false, std::memory_order_release);
     m_streamingLastProcessedFence = 0;
     m_streamingObservedServiceEpoch = 0;
     m_streamingDrainScheduled.store(false, std::memory_order_release);
-    auto& scheduler = br::TaskSchedulerManager::GetInstance();
-    if (!scheduler.IsInitialized()) {
+    m_streamingTaskScope = clod::CLodTaskRunner().CreateScope("CLodStreaming");
+    if (!m_streamingTaskScope) {
         spdlog::error("CLod streaming cannot start before the unified task scheduler");
         m_streamingServiceStop.store(true, std::memory_order_release);
         return;
     }
-    m_streamingTaskScope = scheduler.CreateScope("CLodStreaming");
     ScheduleStreamingDrain();
 }
 
 void CLodStreamingSystem::StopStreamingService() {
     m_streamingServiceStop.store(true, std::memory_order_release);
     m_streamingServiceEpoch.fetch_add(1u, std::memory_order_release);
-    if (m_streamingTaskScope.Valid()) m_streamingTaskScope.CancelAndWait();
+    if (m_streamingTaskScope) m_streamingTaskScope->CancelAndWait();
     m_streamingTaskScope = {};
     m_streamingDrainScheduled.store(false, std::memory_order_release);
 }
@@ -1811,7 +1810,7 @@ CLodStreamingTailWork CLodStreamingSystem::GatherStructuralTailPasses(
         if (ICLodGeometryStorage* meshManager = m_geometryStorage) {
             if (PagePool* pool = meshManager->GetCLodPagePool()) {
                 // The pool's page table joins the slab group at the attach (AttachGraph), not in the build.
-                launchInputs.targetSlabResolver = std::make_unique<ResourceGroupResolver>(pool->GetSlabResourceGroup());
+                launchInputs.targetSlabResolver = std::make_unique<org::modules::ResourceGroupResolver>(pool->GetSlabResourceGroup());
             }
         }
     }
@@ -2904,22 +2903,22 @@ void CLodStreamingSystem::ObserveUploadBatchTickets() {
 
 
 void CLodStreamingSystem::ScheduleStreamingDrain() {
-    if (m_streamingServiceStop.load(std::memory_order_acquire) || !m_streamingTaskScope.Valid()) return;
+    if (m_streamingServiceStop.load(std::memory_order_acquire) || !m_streamingTaskScope) return;
     bool expected = false;
     if (!m_streamingDrainScheduled.compare_exchange_strong(
             expected, true, std::memory_order_acq_rel, std::memory_order_acquire)) return;
-    if (!br::TaskSchedulerManager::GetInstance().Submit(
+    if (!clod::CLodTaskRunner().Submit(
             m_streamingTaskScope,
-            br::TaskLane::Streaming,
-            br::TaskDomain::General,
+            clod::CLodTaskLane::Streaming,
+            clod::CLodTaskKind::General,
             "CLodStreamingDrain",
-            [this](const br::TaskContext& context) { StreamingDrainTask(context); })) {
+            [this](const clod::CLodTaskContext& context) { StreamingDrainTask(context); })) {
         m_streamingDrainScheduled.store(false, std::memory_order_release);
         spdlog::error("CLod streaming drain submission was rejected");
     }
 }
 
-void CLodStreamingSystem::StreamingDrainTask(const br::TaskContext& context) {
+void CLodStreamingSystem::StreamingDrainTask(const clod::CLodTaskContext& context) {
         const auto finishDrain = [this]() {
             m_streamingDrainScheduled.store(false, std::memory_order_release);
             if (!m_streamingServiceStop.load(std::memory_order_acquire) &&

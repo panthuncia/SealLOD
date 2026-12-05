@@ -30,7 +30,7 @@
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/reyesPatchDomain.hlsli"
@@ -515,8 +515,7 @@ bool ClodFetchVoxel(
     ClodCamera cam,
     inout ClodGeometrySample geo)
 {
-    StructuredBuffer<ClodMeshRecord> perMeshBuffer = ClodHostMeshRecords();
-    StructuredBuffer<CLodMeshMetadata> metadataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+    StructuredBuffer<CLodMeshMetadata> metadataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
 
     const uint instanceIndex = CLodVisibleClusterInstanceID(packedCluster);
     const uint localGroupId = CLodVisibleClusterGroupID(packedCluster);
@@ -540,7 +539,7 @@ bool ClodFetchVoxel(
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceIndex);
     const CLodMeshMetadata metadata = metadataBuffer[offsets.clodMeshMetadataIndex];
 
-    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+    StructuredBuffer<ClusterLODGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     const ClusterLODGroup group = groups[localGroupId];
     if ((group.flags & CLOD_GROUP_FLAG_IS_VOXEL) == 0u ||
         localPageIndex < group.pageMapBase ||

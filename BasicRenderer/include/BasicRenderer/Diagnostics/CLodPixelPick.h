@@ -66,7 +66,7 @@ namespace br::diagnostics {
 		std::uint32_t partMetadata = kCLodPickInvalid;
 		std::uint64_t partMeshIdentity = 0;
 		std::uint32_t partMaterialSlotCount = 0;
-		std::uint32_t partPerMesh = kCLodPickInvalid;
+		std::uint32_t partVertexFlags = 0;
 
 		// The material the resolve shader picks, and the palette it picks from.
 		std::uint32_t paletteIndexUsed = 0;  // after the clamp CLodResolveMaterial applies

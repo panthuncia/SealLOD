@@ -7,6 +7,7 @@
 #include <typeinfo>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <BasicTelemetry/Telemetry.h>
 #include <ORGModuleServices/Modules/DebugPanelService.h>
@@ -21,7 +22,9 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
 #include "VirtualGeometry/Integration/BrCLodBindings.h"
 #include "VirtualGeometry/Integration/BrCLodFrameSource.h"
+#include "Transparency/Integration/BrOitShaderInterfaces.h"
 #include "Runtime/Settings/SettingsManager.h"
+#include "Pipeline/PipelineState/PSOManager.h"
 
 namespace br::render {
 
@@ -49,12 +52,14 @@ namespace br::render {
 			return panels;
 		}
 
-		// CLod's own shader interface service, with BasicRenderer's implementations of CLod's interfaces, for when no host is set
-		// or the host offers none (SARP sets no host). Never destroyed before exit, like the panels.
+		// CLod's own shader interface service, with BasicRenderer's implementations of CLod's interfaces and of the transparency
+		// shading interface CLod's transparent passes call, for when no host is set or the host offers none (SARP sets no host).
+		// Never destroyed before exit, like the panels.
 		modules::DefaultShaderInterfaceService& OwnShaderInterfaces() {
 			static modules::DefaultShaderInterfaceService& service = [] () -> modules::DefaultShaderInterfaceService& {
 				static modules::DefaultShaderInterfaceService own;
 				RegisterBrCLodShaderInterfaces(own);
+				RegisterBrOitShaderInterfaces(own);
 				return own;
 			}();
 			return service;
@@ -166,6 +171,33 @@ namespace br::render {
 		std::lock_guard lock(g_frameSourceMutex);
 		g_frameSource.store(source.get(), std::memory_order_release);
 		previous = std::exchange(g_frameSourceOwner, std::move(source));
+	}
+
+	namespace {
+		std::mutex g_shadingDefinesMutex;
+		CLodHostShadingDefinesProvider g_shadingDefines;
+
+		// BasicRenderer's lighting defines, as its own deferred and forward pipelines take them (no material features).
+		std::vector<modules::PipelineShaderDefine> BrShadingDefines(uint32_t hostPipelineFlags) {
+			std::vector<modules::PipelineShaderDefine> out;
+			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(hostPipelineFlags, MaterialCompileNone))
+				out.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
+			return out;
+		}
+	} // namespace
+
+	std::vector<org::modules::PipelineShaderDefine> CLodHostShadingDefines(uint32_t hostPipelineFlags) {
+		CLodHostShadingDefinesProvider provider;
+		{
+			std::lock_guard lock(g_shadingDefinesMutex);
+			provider = g_shadingDefines;
+		}
+		return provider ? provider(hostPipelineFlags) : BrShadingDefines(hostPipelineFlags);
+	}
+
+	void SetCLodHostShadingDefines(CLodHostShadingDefinesProvider provider) {
+		std::lock_guard lock(g_shadingDefinesMutex);
+		g_shadingDefines = std::move(provider);
 	}
 
 	void CLodDrawDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel) {

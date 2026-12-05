@@ -8,6 +8,7 @@
 #include "include/clodStructs.hlsli"
 #include "host/clod_material_raster.hlsli"
 #include "PerPassRootConstants/clodReyesRootConstants.h"
+#include "include/clod/clodDrawMesh.hlsli"
 
 static const uint REYES_CLASSIFY_GROUP_SIZE = 64u;
 static const uint REYES_BARYCENTRIC_COORD_MAX = 0xFFFFu;
@@ -75,17 +76,17 @@ void ReyesClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     const uint instanceID = CLodVisibleClusterInstanceID(packedCluster);
 
-    StructuredBuffer<ClodMeshRecord> perMeshes = ClodHostMeshRecords();
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
 
     const ClodMeshTemplate meshInstance = ClodHostLoadMeshTemplateForDraw(instanceID);
-    const ClodMeshRecord perMesh = perMeshes[meshInstance.perMeshBufferIndex];
+    const uint meshVertexFlags = CLodLoadDrawMeshMetadataForDraw(instanceID).vertexFlags;
+    const uint meshRasterMaterial = CLodTemplateMeshRasterMaterial(meshInstance);
     const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceID);
     const CLodMeshMetadata metadata = clodMeshMetadataBuffer[offsets.clodMeshMetadataIndex];
     // The raster material travels with the patch (materialIndex in the Reyes queues) to split, dice and raster.
-    const uint materialIndex = ClodHostRasterMaterialFromMesh(perMesh);
-    const bool skinned = (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
+    const uint materialIndex = meshRasterMaterial;
+    const bool skinned = (meshVertexFlags & VERTEX_SKINNED) != 0u;
     const bool hasMeaningfulDisplacement = ClodHostHasMeaningfulDisplacement(materialIndex);
     bool fullyBeyondReyesCutoff = false;
     if (hasMeaningfulDisplacement)
@@ -101,7 +102,7 @@ void ReyesClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID)
             pageHeader,
             pageSlabDescriptorIndex,
             pageSlabByteOffset,
-            perMesh.vertexFlags,
+            meshVertexFlags,
             meshInstance.skinningInstanceSlot,
             metadata,
             CLOD_ASSEMBLY_TRANSFORM_SENTINEL);

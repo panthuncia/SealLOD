@@ -6,9 +6,9 @@
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
 #include "include/clodResolveCommon.hlsli"
+#include "host/clod_material_resolve.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/waveIntrinsicsHelpers.hlsli"
-#include "PerPassRootConstants/visUtilRootConstants.h"
+#include "host/oit_shading.hlsli"
 #include "PerPassRootConstants/clodDeepVisibilityResolveRootConstants.h"
 
 #define CLOD_DEEP_VISIBILITY_LIST_NULL 0xffffffffu
@@ -24,9 +24,9 @@ struct DeepVisibilityResolveSample
 
 bool IsTransparentDebugOutput(uint outputType)
 {
-    return outputType == OUTPUT_TRANSPARENT_NODE_COUNT ||
-        outputType == OUTPUT_TRANSPARENT_DEPTH_COMPLEXITY ||
-        outputType == OUTPUT_TRANSPARENT_RESOLVED_SAMPLE_COUNT;
+    return outputType == OIT_DEBUG_MODE_NODE_COUNT ||
+        outputType == OIT_DEBUG_MODE_DEPTH_COMPLEXITY ||
+        outputType == OIT_DEBUG_MODE_RESOLVED_SAMPLE_COUNT;
 }
 
 float3 TransparentDepthComplexityHeatmap(uint count)
@@ -58,14 +58,14 @@ uint2 MakeTransparentDebugPayload(uint outputType, uint rawNodeCount, uint resol
 {
     switch (outputType)
     {
-    case OUTPUT_TRANSPARENT_NODE_COUNT:
-        return PackDebugUint(rawNodeCount);
-    case OUTPUT_TRANSPARENT_DEPTH_COMPLEXITY:
-        return PackDebugFloat3(TransparentDepthComplexityHeatmap(rawNodeCount));
-    case OUTPUT_TRANSPARENT_RESOLVED_SAMPLE_COUNT:
-        return PackDebugUint(resolvedSampleCount);
+    case OIT_DEBUG_MODE_NODE_COUNT:
+        return OitHostPackDebugUint(rawNodeCount);
+    case OIT_DEBUG_MODE_DEPTH_COMPLEXITY:
+        return OitHostPackDebugFloat3(TransparentDepthComplexityHeatmap(rawNodeCount));
+    case OIT_DEBUG_MODE_RESOLVED_SAMPLE_COUNT:
+        return OitHostPackDebugUint(resolvedSampleCount);
     default:
-        return uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
+        return OIT_DEBUG_NO_PAYLOAD;
     }
 }
 
@@ -117,7 +117,7 @@ void CLodDeepVisibilityResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
 
     Texture2D<uint> headPointers = ResourceDescriptorHeap[CLOD_DEEP_VISIBILITY_RESOLVE_HEAD_POINTER_DESCRIPTOR_INDEX];
-    RWTexture2D<float4> hdrTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
+    RWTexture2D<float4> hdrTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodIn::Outputs::HDRColor)];
     uint width, height;
     hdrTarget.GetDimensions(width, height);
 
@@ -127,15 +127,15 @@ void CLodDeepVisibilityResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     uint2 pixel = dispatchThreadId.xy;
-    uint outputType = perFrameBuffer.outputType;
+    uint outputType = OitHostDebugMode(perFrameBuffer);
     bool transparentDebugOutput = IsTransparentDebugOutput(outputType);
     uint head = headPointers[pixel];
     if (head == CLOD_DEEP_VISIBILITY_LIST_NULL)
     {
         if (transparentDebugOutput)
         {
-            RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
-            WriteDebugPixel(debugVisTex, pixel, MakeTransparentDebugPayload(outputType, 0u, 0u));
+            RWTexture2D<uint2> debugVisTex = OitHostDebugTarget();
+            OitHostWriteDebugPixel(debugVisTex, pixel, MakeTransparentDebugPayload(outputType, 0u, 0u));
         }
         return;
     }
@@ -187,36 +187,18 @@ void CLodDeepVisibilityResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         {
             bool isBackface = (gathered[i].flags & 0x1u) != 0u;
 
-            ClodShadingSample sample;
-            if (!ResolveClodShadingSampleFromVisKeyWithFace(gathered[i].visKey, pixel, isBackface, sample))
+            ClodHostSurface sample;
+            if (!ClodHostResolveSurfaceFromVisKey(gathered[i].visKey, pixel, isBackface, sample))
             {
                 continue;
             }
 
-            FragmentInfo fragmentInfo = (FragmentInfo)0;
-            fragmentInfo.pixelCoords = float2(pixel);
-            fragmentInfo.fragPosWorldSpace = sample.positionWS;
-            fragmentInfo.fragPosViewSpace = sample.positionVS;
+            OitShadingPoint shadingPoint;
+            OitHostPrepareShadingPoint(sample, mainCamera, pixel, !isBackface, shadingPoint);
 
-            float3 viewWS = normalize(mainCamera.positionWorldSpace.xyz - sample.positionWS);
-            FillFragmentInfoDirect(
-                fragmentInfo,
-                sample.materialInputs,
-                viewWS,
-                float2(pixel),
-                SCREEN_SPACE_AO_MODE_OFF,
-                true,
-                !isBackface,
-                sample.materialFlags);
+            const float3 lighting = OitHostShade(shadingPoint, mainCamera, perFrameBuffer);
 
-            const float3 lighting = lightFragmentColor(
-                fragmentInfo,
-                mainCamera,
-                perFrameBuffer.activeEnvironmentIndex,
-                ResourceDescriptorIndex(Builtin::Environment::InfoBuffer),
-                DirectLightingOptionsFromRoot());
-
-            float alpha = saturate(fragmentInfo.alpha);
+            float alpha = saturate(OitHostAlpha(shadingPoint));
             float remaining = 1.0f - accumulatedAlpha;
             accumulatedPremultiplied += lighting * (alpha * remaining);
             accumulatedAlpha += alpha * remaining;
@@ -239,8 +221,8 @@ void CLodDeepVisibilityResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     if (transparentDebugOutput)
     {
-        RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
-        WriteDebugPixel(debugVisTex, pixel, MakeTransparentDebugPayload(outputType, rawNodeCount, resolvedSampleCount));
+        RWTexture2D<uint2> debugVisTex = OitHostDebugTarget();
+        OitHostWriteDebugPixel(debugVisTex, pixel, MakeTransparentDebugPayload(outputType, rawNodeCount, resolvedSampleCount));
     }
 
     if (accumulatedAlpha <= 0.0f)

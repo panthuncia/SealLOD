@@ -70,7 +70,7 @@ public:
                               //Builtin::PrimaryCamera::VisibleClusterTable,
                               Builtin::PerMeshInstanceBuffer,
                               Builtin::InstanceDrawRecordBuffer,
-                              Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
+                              Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
                               Builtin::PerMaterialDataBuffer);
         b.UnorderedAccess("Builtin::VisUtil::MaterialPixelCountBuffer");
 		b.ConstantBuffer(Builtin::PerFrameBuffer);

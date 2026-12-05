@@ -13,9 +13,8 @@
 #include "include/structs.hlsli"
 #include "include/clodVirtualShadowDepth.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/vertex.hlsli"
-#include "include/materialFlags.hlsli"
 #include "include/materialTextureBinding.hlsli"
 #include "PerPassRootConstants/clodWorkGraphRootConstants.h"
 #include "PerPassRootConstants/clodRasterizationRootConstants.h"
@@ -24,7 +23,7 @@
 #include "include/clodClusterFormat.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/visibilityPacking.hlsli"
-#include "include/debugPayload.hlsli"
+#include "host/clod_debug.hlsli"
 
 #ifndef CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
 #define CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW 0
@@ -145,7 +144,7 @@ void SWLoadClusterSetup(SWClusterWork work, uint slot)
     {
         // Its pages are not complete this frame: none may be taken as empty.
         RWStructuredBuffer<CLodVirtualShadowStats> vsmStats =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodStats)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::Stats)];
         InterlockedAdd(vsmStats[0].rasterWorkDroppedCount, 1u);
     }
 #else
@@ -157,17 +156,17 @@ void SWLoadClusterSetup(SWClusterWork work, uint slot)
     SWClusterFlags flags;
     ConstantBuffer<ClodFrameConstants> perFrameBuffer =
         ClodHostFrameConstants();
-    flags.debugOutputType = perFrameBuffer.outputType;
+    flags.debugOutputType = ClodHostDebugMode(perFrameBuffer);
 
     flags.groupFlags = 0u;
-    if (flags.debugOutputType == OUTPUT_CLOD_ASSEMBLY_VOXEL_INHERITANCE ||
-        flags.debugOutputType == OUTPUT_CLOD_ASSEMBLY_PARTS)
+    if (flags.debugOutputType == CLOD_DEBUG_MODE_ASSEMBLY_VOXEL_INHERITANCE ||
+        flags.debugOutputType == CLOD_DEBUG_MODE_ASSEMBLY_PARTS)
     {
         const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(cluster.drawRecordIndex);
         StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
         StructuredBuffer<ClusterLODGroup> groups =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
         flags.groupFlags = groups[
             CLodVisibleClusterGroupID(work.packedCluster)].flags;
     }
@@ -308,20 +307,20 @@ SWRasterDebug SWBuildRasterDebug(SWClusterWork work, SWClusterFlags flags)
     const uint outputType = flags.debugOutputType;
     SWRasterDebug debug = (SWRasterDebug)0;
     debug.enabled =
-        outputType == OUTPUT_SW_RASTER ||
-        outputType == OUTPUT_CLOD_ASSEMBLY_VOXEL_INHERITANCE ||
-        outputType == OUTPUT_CLOD_ASSEMBLY_PARTS;
+        outputType == CLOD_DEBUG_MODE_SW_RASTER ||
+        outputType == CLOD_DEBUG_MODE_ASSEMBLY_VOXEL_INHERITANCE ||
+        outputType == CLOD_DEBUG_MODE_ASSEMBLY_PARTS;
     if (!debug.enabled)
     {
         return debug;
     }
 
     const bool isAssemblyVoxel = (flags.groupFlags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u;
-    if (outputType == OUTPUT_SW_RASTER)
+    if (outputType == CLOD_DEBUG_MODE_SW_RASTER)
     {
-        debug.payload = PackDebugUint(1u);
+        debug.payload = ClodHostPackDebugUint(1u);
     }
-    else if (outputType == OUTPUT_CLOD_ASSEMBLY_VOXEL_INHERITANCE)
+    else if (outputType == CLOD_DEBUG_MODE_ASSEMBLY_VOXEL_INHERITANCE)
     {
         float3 color = float3(0.08f, 0.10f, 0.12f);
         if (isAssemblyVoxel)
@@ -330,17 +329,17 @@ SWRasterDebug SWBuildRasterDebug(SWClusterWork work, SWClusterFlags flags)
         }
         else if (work.assemblyTransformIndex != CLOD_ASSEMBLY_TRANSFORM_SENTINEL)
         {
-            color = max(HashToColor(work.assemblyTransformIndex + 17u), 0.18f.xxx);
+            color = max(ClodHostDebugHashColor(work.assemblyTransformIndex + 17u), 0.18f.xxx);
         }
         else if ((flags.groupFlags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u)
         {
             color = float3(0.82f, 0.18f, 1.0f);
         }
-        debug.payload = PackDebugFloat3(color);
+        debug.payload = ClodHostPackDebugFloat3(color);
     }
     else
     {
-        debug.payload = PackDebugUint(isAssemblyVoxel
+        debug.payload = ClodHostPackDebugUint(isAssemblyVoxel
             ? (0x40000000u ^ CLodVisibleClusterGroupID(work.packedCluster))
             : (work.assemblyTransformIndex == CLOD_ASSEMBLY_TRANSFORM_SENTINEL
                 ? 1u
@@ -439,7 +438,7 @@ void SWRasterPixel(
 
     if (output.debug.enabled)
     {
-        WriteDebugPixel(debugVisTex, pixel, output.debug.payload);
+        ClodHostWriteDebugPixel(debugVisTex, pixel, output.debug.payload);
     }
 
 #if CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
@@ -508,7 +507,7 @@ void SWRasterTriangles(SWClusterWork work, CLodRasterCluster cluster, SWClusterF
     }
 #endif
 
-    RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
+    RWTexture2D<uint2> debugVisTex = ClodHostDebugTarget();
 #if CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
         ResourceDescriptorHeap[CLOD_SW_VSM_CLIPMAP_INFO_DESCRIPTOR_INDEX];

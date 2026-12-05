@@ -3,7 +3,6 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/materialFlags.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/visibleClusterPacking.hlsli"
@@ -99,10 +98,8 @@ void CLodRtCompare(uint2 pixel, CLodRtHit hit, float hitDepth, CLodRtClasInfo in
     }
     const uint rasterDraw = CLodVisibleClusterInstanceID(rasterRecord);
     const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(rasterDraw);
-    StructuredBuffer<ClodMeshRecord> perMeshBuffer = ClodHostMeshRecords();
-    const ClodMeshRecord perMesh = perMeshBuffer[ClodHostLoadMeshTemplate(drawRecord).perMeshBufferIndex];
-    StructuredBuffer<CLodMeshMetadata> metadata = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
-    if (!CLodDrawIsRayTracingCovered(perMesh, metadata[LoadCLodOffsetsForDrawRecord(drawRecord).clodMeshMetadataIndex])) {
+    const ClodMeshTemplate meshTemplate = ClodHostLoadMeshTemplate(drawRecord);
+    if (!CLodDrawIsRayTracingCovered(meshTemplate, CLodLoadDrawMeshMetadata(drawRecord))) {
         CLodRtAddStat(CLOD_RT_STAT_RASTER_NOT_COVERED);
         return;
     }
@@ -121,7 +118,7 @@ void CLodRtCompare(uint2 pixel, CLodRtHit hit, float hitDepth, CLodRtClasInfo in
 
     if (rasterDraw != hit.drawRecord) {
         CLodRtAddStat(CLOD_RT_STAT_DIFFERENT_INSTANCE);
-        const uint rasterFlags = ClodHostRasterFlags(ClodHostRasterMaterialFromMesh(perMesh));
+        const uint rasterFlags = ClodHostRasterFlags(CLodTemplateMeshRasterMaterial(meshTemplate));
         if ((rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u) {
             CLodRtAddStat(CLOD_RT_STAT_DIFFERENT_INSTANCE_RASTER_ALPHA);
         }

@@ -6,65 +6,66 @@
 //
 // - CLod, CLodVsm and CLodRt are the resources CLod owns (it makes and registers them): the geometry tables and streaming
 //   state, the directional virtual shadow map's, and the ray tracing scene's.
-// - CLodIn are the host resources CLod imports, in one nested namespace per contract (Scene, View, Deformation,
-//   TransparentShading, Outputs). Their values are the host's names. Material data is not here: CLod's passes declare it
-//   through the host's implementations of CLod's material shader interfaces (CLodShaderInterfaces.h), never by name.
+// - CLodIn are the host resources CLod imports, in one nested namespace per contract (Scene, View, Deformation, Outputs).
+//   Their values are the host's names. Material data is not here: CLod's passes declare it through the host's implementations
+//   of CLod's material shader interfaces (CLodShaderInterfaces.h), never by name. Neither is what shading transparent
+//   samples reads: CLod's transparent passes declare it through the host's implementation of the transparency module's
+//   oit.shading.v1 (BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h).
 //
-// Today (C7 stage 3a) every value is still the host's exact name, so nothing a pass declares, registers or binds changes.
-// Stage 3b flips the values to logical names ("CLod::Groups", "CLodIn::View::Cameras") together with the HLSL
-// slot names, and the host's bindings (MakeBrCLodBindings) map them back. The logical name of a constant is its qualified
-// C++ name.
+// CLod, CLodVsm and CLodRt hold logical names ("CLod::Groups"), the same names CLod's shaders use for their slots; the host's
+// bindings (MakeBrCLodBindings) map them to its own, and ORG lets a declared slot answer to either name of a binding
+// (RenderGraph::ShaderSlotAliases), so host shaders that include CLod headers and CLod passes that run host shader text both
+// bind. CLodIn values are still the host's names: the host data they name is read only inside the host's implementations of
+// CLod's shader interfaces. The logical name of a constant is its qualified C++ name.
 
 namespace CLod {
-	inline constexpr std::string_view Offsets = "Builtin::CLod::Offsets";
-	inline constexpr std::string_view Groups = "Builtin::CLod::Groups";
-	inline constexpr std::string_view GroupChunks = "Builtin::CLod::GroupChunks";
-	inline constexpr std::string_view GroupPageMap = "Builtin::CLod::GroupPageMap";
-	inline constexpr std::string_view Segments = "Builtin::CLod::Segments";
-	inline constexpr std::string_view MeshMetadata = "Builtin::CLod::MeshMetadata";
-	inline constexpr std::string_view Nodes = "Builtin::CLod::Nodes";
-	inline constexpr std::string_view NodeSkinningInfos = "Builtin::CLod::NodeSkinningInfos";
-	inline constexpr std::string_view NodeBoneIndices = "Builtin::CLod::NodeBoneIndices";
-	inline constexpr std::string_view AssemblyTransforms = "Builtin::CLod::AssemblyTransforms";
-	inline constexpr std::string_view AssemblyInstances = "Builtin::CLod::AssemblyInstances";
-	inline constexpr std::string_view AssemblyMaterialBases = "Builtin::CLod::AssemblyMaterialBases";
-	inline constexpr std::string_view MaterialPalettes = "Builtin::CLod::MaterialPalettes";
-	inline constexpr std::string_view AssemblyBoneRemaps = "Builtin::CLod::AssemblyBoneRemaps";
-	inline constexpr std::string_view AssemblyBoneRemapIndices = "Builtin::CLod::AssemblyBoneRemapIndices";
-	inline constexpr std::string_view PageTable = "Builtin::CLod::PageTable";
-	// Not in the generated Builtin table: the hierarchy level infos were always named by this literal.
-	inline constexpr std::string_view LevelInfos = "Builtin::CLod::LevelInfos";
-	inline constexpr std::string_view StreamingLoadCounter = "Builtin::CLod::StreamingLoadCounter";
-	inline constexpr std::string_view StreamingLoadRequestKeys = "Builtin::CLod::StreamingLoadRequestKeys";
-	inline constexpr std::string_view StreamingLoadRequests = "Builtin::CLod::StreamingLoadRequests";
-	inline constexpr std::string_view StreamingTouchedGroups = "Builtin::CLod::StreamingTouchedGroups";
-	inline constexpr std::string_view StreamingTouchedGroupsBits = "Builtin::CLod::StreamingTouchedGroupsBits";
-	inline constexpr std::string_view StreamingTouchedGroupsCounter = "Builtin::CLod::StreamingTouchedGroupsCounter";
-	inline constexpr std::string_view StreamingNonResidentBits = "Builtin::CLod::StreamingNonResidentBits";
-	inline constexpr std::string_view StreamingRuntimeState = "Builtin::CLod::StreamingRuntimeState";
+	inline constexpr std::string_view Offsets = "CLod::Offsets";
+	inline constexpr std::string_view Groups = "CLod::Groups";
+	inline constexpr std::string_view GroupChunks = "CLod::GroupChunks";
+	inline constexpr std::string_view GroupPageMap = "CLod::GroupPageMap";
+	inline constexpr std::string_view Segments = "CLod::Segments";
+	inline constexpr std::string_view MeshMetadata = "CLod::MeshMetadata";
+	inline constexpr std::string_view Nodes = "CLod::Nodes";
+	inline constexpr std::string_view NodeSkinningInfos = "CLod::NodeSkinningInfos";
+	inline constexpr std::string_view NodeBoneIndices = "CLod::NodeBoneIndices";
+	inline constexpr std::string_view AssemblyTransforms = "CLod::AssemblyTransforms";
+	inline constexpr std::string_view AssemblyInstances = "CLod::AssemblyInstances";
+	inline constexpr std::string_view AssemblyMaterialBases = "CLod::AssemblyMaterialBases";
+	inline constexpr std::string_view AssemblyBoneRemaps = "CLod::AssemblyBoneRemaps";
+	inline constexpr std::string_view AssemblyBoneRemapIndices = "CLod::AssemblyBoneRemapIndices";
+	inline constexpr std::string_view PageTable = "CLod::PageTable";
+	inline constexpr std::string_view LevelInfos = "CLod::LevelInfos";
+	inline constexpr std::string_view StreamingLoadCounter = "CLod::StreamingLoadCounter";
+	inline constexpr std::string_view StreamingLoadRequestKeys = "CLod::StreamingLoadRequestKeys";
+	inline constexpr std::string_view StreamingLoadRequests = "CLod::StreamingLoadRequests";
+	inline constexpr std::string_view StreamingTouchedGroups = "CLod::StreamingTouchedGroups";
+	inline constexpr std::string_view StreamingTouchedGroupsBits = "CLod::StreamingTouchedGroupsBits";
+	inline constexpr std::string_view StreamingTouchedGroupsCounter = "CLod::StreamingTouchedGroupsCounter";
+	inline constexpr std::string_view StreamingNonResidentBits = "CLod::StreamingNonResidentBits";
+	inline constexpr std::string_view StreamingRuntimeState = "CLod::StreamingRuntimeState";
 } // namespace CLod
 
 // The directional virtual shadow map's resources (the host names them Builtin::Shadows::CLod*).
 namespace CLodVsm {
-	inline constexpr std::string_view ClipmapInfo = "Builtin::Shadows::CLodClipmapInfo";
-	inline constexpr std::string_view PhysicalPages = "Builtin::Shadows::CLodPhysicalPages";
-	inline constexpr std::string_view PageTable = "Builtin::Shadows::CLodPageTable";
-	inline constexpr std::string_view PageMetadata = "Builtin::Shadows::CLodPageMetadata";
-	inline constexpr std::string_view Stats = "Builtin::Shadows::CLodStats";
-	inline constexpr std::string_view DirectionalPageViewInfo = "Builtin::Shadows::CLodDirectionalPageViewInfo";
-	inline constexpr std::string_view CompactMainCamera = "Builtin::Shadows::CLodCompactMainCamera";
-	inline constexpr std::string_view CompactShadowCameras = "Builtin::Shadows::CLodCompactShadowCameras";
+	inline constexpr std::string_view ClipmapInfo = "CLodVsm::ClipmapInfo";
+	inline constexpr std::string_view PhysicalPages = "CLodVsm::PhysicalPages";
+	inline constexpr std::string_view PageTable = "CLodVsm::PageTable";
+	inline constexpr std::string_view PageMetadata = "CLodVsm::PageMetadata";
+	inline constexpr std::string_view Stats = "CLodVsm::Stats";
+	inline constexpr std::string_view DirectionalPageViewInfo = "CLodVsm::DirectionalPageViewInfo";
+	inline constexpr std::string_view CompactMainCamera = "CLodVsm::CompactMainCamera";
+	inline constexpr std::string_view CompactShadowCameras = "CLodVsm::CompactShadowCameras";
 } // namespace CLodVsm
 
 // The ray tracing scene's resources.
 namespace CLodRt {
-	inline constexpr std::string_view BlasCache = "Builtin::RayTracing::BlasCache";
-	inline constexpr std::string_view BlasData = "Builtin::RayTracing::BlasData";
-	inline constexpr std::string_view ClasInfo = "Builtin::RayTracing::ClasInfo";
-	inline constexpr std::string_view ClasPool = "Builtin::RayTracing::ClasPool";
-	inline constexpr std::string_view InstanceRows = "Builtin::RayTracing::InstanceRows";
-	inline constexpr std::string_view MicromapArrays = "Builtin::RayTracing::MicromapArrays";
-	inline constexpr std::string_view Tlas = "Builtin::RayTracing::Tlas";
+	inline constexpr std::string_view BlasCache = "CLodRt::BlasCache";
+	inline constexpr std::string_view BlasData = "CLodRt::BlasData";
+	inline constexpr std::string_view ClasInfo = "CLodRt::ClasInfo";
+	inline constexpr std::string_view ClasPool = "CLodRt::ClasPool";
+	inline constexpr std::string_view InstanceRows = "CLodRt::InstanceRows";
+	inline constexpr std::string_view MicromapArrays = "CLodRt::MicromapArrays";
+	inline constexpr std::string_view Tlas = "CLodRt::Tlas";
 } // namespace CLodRt
 
 // The host resources CLod imports, grouped by the contract each belongs to. MakeCLodManifest lists, per CLod extension, the
@@ -75,10 +76,11 @@ namespace CLodIn {
 	namespace Scene {
 		// One drawn instance per row (ClodDrawRecord, CLodDrawRecord).
 		inline constexpr std::string_view DrawRecords = "Builtin::InstanceDrawRecordBuffer";
-		// A draw's mesh template, by ClodDrawRecord.meshTemplateIndex (ClodMeshTemplate, CLodMeshTemplate). CLod's geometry
-		// store (MeshManager) makes and registers this buffer and MeshRecords until stage 7 splits it from the renderer's.
+		// A draw's mesh template, by ClodDrawRecord.meshTemplateIndex (ClodMeshTemplate, CLodMeshTemplate). The host (BR's
+		// MeshManager) makes and registers this buffer and MeshRecords; CLod's geometry store owns only CLod's tables.
 		inline constexpr std::string_view MeshTemplates = "Builtin::PerMeshInstanceBuffer";
-		// A mesh record, by ClodMeshTemplate.perMeshBufferIndex (ClodMeshRecord, CLodMeshRecord).
+		// Host material records, by material slot (ClodMeshTemplate.materialSlotBase onward): CLod passes declare them for
+		// the host material interface (host/clod_material.hlsli), which reads them; CLod itself does not.
 		inline constexpr std::string_view MeshRecords = "Builtin::PerMeshBuffer";
 		// Instance transforms, by ClodDrawRecord.instanceTransformIndex (ClodHostInstanceTransforms).
 		inline constexpr std::string_view InstanceTransforms = "Builtin::PerInstanceTransformBuffer";
@@ -114,37 +116,6 @@ namespace CLodIn {
 		// buffer to this name. Becomes a provider hook in stage 5.
 		inline constexpr std::string_view WindSkeletonMembership = "Builtin::DynamicWind::VisibleSkeletonMembership";
 	} // namespace Deformation
-
-	// What shading transparent samples needs: lights, environment, the OpenPBR tables and blue noise
-	// (clod.transparent-shading.v1). Interface-owned: replaced by the host callback ClodHostShadeTransparent in stage 5,
-	// after which CLod keeps no light loop and names none of these.
-	namespace TransparentShading {
-		namespace Light {
-			inline constexpr std::string_view ActiveLightIndices = "Builtin::Light::ActiveLightIndices";
-			inline constexpr std::string_view BufferGroup = "Builtin::Light::BufferGroup";
-			inline constexpr std::string_view DirectionalLightCascadeBuffer = "Builtin::Light::DirectionalLightCascadeBuffer";
-			inline constexpr std::string_view GridCells = "Builtin::Light::GridCells";
-			inline constexpr std::string_view GridIndices = "Builtin::Light::GridIndices";
-			inline constexpr std::string_view InfoBuffer = "Builtin::Light::InfoBuffer";
-		} // namespace Light
-
-		namespace Environment {
-			inline constexpr std::string_view InfoBuffer = "Builtin::Environment::InfoBuffer";
-			inline constexpr std::string_view PrefilteredCubemapsGroup = "Builtin::Environment::PrefilteredCubemapsGroup";
-		} // namespace Environment
-
-		namespace OpenPBR {
-			inline constexpr std::string_view FuzzLTC = "Builtin::OpenPBR::FuzzLTC";
-			inline constexpr std::string_view IdealMetalAverageEnergyComplement = "Builtin::OpenPBR::IdealMetalAverageEnergyComplement";
-			inline constexpr std::string_view IdealMetalEnergyComplement = "Builtin::OpenPBR::IdealMetalEnergyComplement";
-			inline constexpr std::string_view OpaqueDielectricAverageEnergyComplement = "Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement";
-			inline constexpr std::string_view OpaqueDielectricEnergyComplement = "Builtin::OpenPBR::OpaqueDielectricEnergyComplement";
-		} // namespace OpenPBR
-
-		namespace Noise {
-			inline constexpr std::string_view BlueNoise2D = "Builtin::Noise::BlueNoise2D";
-		} // namespace Noise
-	} // namespace TransparentShading
 
 	// Host targets CLod writes (clod.outputs.v1, all optional).
 	namespace Outputs {

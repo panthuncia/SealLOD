@@ -71,7 +71,7 @@ namespace br::diagnostics {
 			tables.groups = Bytes(frame.groups);
 			tables.meshMetadata = Bytes(frame.meshMetadata);
 			tables.clodOffsets = Bytes(frame.clodOffsets);
-			tables.materialPalettes = Bytes(frame.materialPalettes);
+			tables.materialRecords = Bytes(frame.perMeshes);
 			return tables;
 		}
 
@@ -149,9 +149,9 @@ namespace br::diagnostics {
 
 		PerMeshInstanceCB meshTemplate{};
 		if (Row(frame.meshTemplates, draw.meshTemplateIndex, meshTemplate)) {
-			pick.perMesh = meshTemplate.perMeshBufferIndex;
-			pick.paletteBase = meshTemplate.materialPaletteBase;
-			pick.paletteCount = meshTemplate.materialPaletteCount;
+			pick.perMesh = meshTemplate.materialSlotBase;
+			pick.paletteBase = meshTemplate.materialSlotBase;
+			pick.paletteCount = meshTemplate.materialSlotCount;
 		}
 		PerMeshCB perMesh{};
 		if (Row(frame.perMeshes, pick.perMesh, perMesh)) {
@@ -166,7 +166,7 @@ namespace br::diagnostics {
 		pick.partMetadata = meshes.partMetadata;
 		pick.partMeshIdentity = meshes.partMeshIdentity;
 		pick.partMaterialSlotCount = meshes.partMaterialSlotCount;
-		pick.partPerMesh = meshes.partPerMesh;
+		pick.partVertexFlags = meshes.partVertexFlags;
 
 		const clod::CLodMaterialResolveDescription resolve =
 			clod::DescribeCLodMaterialResolve(pick.paletteBase, pick.paletteCount, pick.perMeshMaterialDataIndex, key, tables);
@@ -232,8 +232,8 @@ namespace br::diagnostics {
 		out << std::format("draw mesh: '{}' identity=0x{:016x} metadata {} materialSlots={} cache='{}' prim='{}' subset='{}'\n", pick.drawMeshName,
 			pick.drawMeshIdentity, Index(pick.drawMetadata), pick.drawMaterialSlotCount, pick.drawCacheSource, pick.drawCachePrimPath, pick.drawCacheSubset);
 		if (pick.partMetadata != pick.drawMetadata) {
-			out << std::format("part mesh: '{}' identity=0x{:016x} metadata {} materialSlots={} perMesh {} cache='{}' prim='{}' subset='{}'\n",
-				pick.partMeshName, pick.partMeshIdentity, Index(pick.partMetadata), pick.partMaterialSlotCount, Index(pick.partPerMesh),
+			out << std::format("part mesh: '{}' identity=0x{:016x} metadata {} materialSlots={} vertexFlags=0x{:X} cache='{}' prim='{}' subset='{}'\n",
+				pick.partMeshName, pick.partMeshIdentity, Index(pick.partMetadata), pick.partMaterialSlotCount, pick.partVertexFlags,
 				pick.partCacheSource, pick.partCachePrimPath, pick.partCacheSubset);
 		}
 		out << std::format("resolve: palette index {} -> materialData {}{}\n", pick.paletteIndexUsed, Index(pick.resolvedMaterialDataIndex),

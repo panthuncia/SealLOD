@@ -2,7 +2,7 @@
 #define CLOD_REYES_TRANSITION_HLSLI
 
 #include "host/clod_scene.hlsli"
-#include "include/skinningCommon.hlsli"
+#include "include/clod/clodSkinning.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/vertexFlags.hlsli"
 
@@ -94,7 +94,7 @@ BoundingSphere CLodComputeSkinnedMeshletBoundsForPose(
     bool previousPose)
 {
     BoundingSphere staticBounds = { desc.bounds };
-    if (!IsValidSkinningInstanceSlot(skinningInstanceSlot) || CLodDescBoneCount(desc) == 0u)
+    if (!ClodHostIsValidSkinningSlot(skinningInstanceSlot) || CLodDescBoneCount(desc) == 0u)
     {
         return staticBounds;
     }
@@ -109,7 +109,7 @@ BoundingSphere CLodComputeSkinnedMeshletBoundsForPose(
     float3 mergedCenter = 0.0f.xxx;
     float mergedRadius = 0.0f;
     bool hasValidBone = false;
-    const SkinningInstanceGPUInfo skinningInfo = LoadSkinningInstanceInfo(skinningInstanceSlot);
+    const ClodSkinningInfo skinningInfo = ClodHostLoadSkinningInfo(skinningInstanceSlot);
 
     [loop]
     for (uint boneIndex = 0; boneIndex < CLodDescBoneCount(desc); ++boneIndex)
@@ -118,7 +118,7 @@ BoundingSphere CLodComputeSkinnedMeshletBoundsForPose(
             slab.Load(boneListBase + boneIndex * 4u),
             metadata,
             assemblyTransformIndex);
-        if (jointIndex >= skinningInfo.sourceBoneCount)
+        if (jointIndex >= ClodHostSkinSourceBoneCount(skinningInfo))
         {
             continue;
         }

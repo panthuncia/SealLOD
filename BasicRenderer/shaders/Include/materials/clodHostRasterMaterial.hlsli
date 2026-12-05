@@ -14,13 +14,6 @@
 #include "include/materialTextureBinding.hlsli"
 #include "include/clod/clodMaterialSlot.hlsli"
 
-// The raster material of a drawing mesh's own record, for passes that hold its PerMeshBuffer row already (Reyes, ray tracing
-// coverage). Equal to ClodHostRasterMaterial(CLodMeshMaterialSlot(row)) without reading the record again.
-uint ClodHostRasterMaterialFromMesh(PerMeshBuffer perMesh)
-{
-    return perMesh.materialDataIndex;
-}
-
 uint ClodHostRasterFlagsFromMaterialFlags(uint materialFlags)
 {
     uint flags = 0u;

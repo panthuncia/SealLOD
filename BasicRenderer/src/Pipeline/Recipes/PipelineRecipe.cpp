@@ -356,9 +356,9 @@ PipelineRecipe MakePathTracedRecipe(const PipelineRecipe& base)
     return recipe;
 }
 
-PipelineRecipe MakeBasicRendererDemoPipeline()
+PipelineRecipe MakeBasicRendererDemoPipeline(DemoPipelineOptions options)
 {
-    return MakeStandardPipeline(false, ReyesMode::Disabled, false, true, std::nullopt);
+    return MakeStandardPipeline(false, ReyesMode::Disabled, options.clodAlpha, true, std::nullopt);
 }
 
 PipelineRecipe MakeSarpPipeline()

@@ -33,7 +33,7 @@ inline MaterialEvalVariantSet ComposeMaterialEvalVariantSet(const Mesh& mesh, co
 {
     return ComposeMaterialEvalVariantSet(
         material.Technique().compileFlags,
-        mesh.GetPerMeshCBData().vertexFlags,
+        mesh.GetGeometryInfo().vertexFlags,
         mesh.IsCLodMesh(),
         material.GetData().geometricDisplacementEnabled != 0u,
         material.GetData().geometricDisplacementMin,
@@ -108,7 +108,7 @@ void ForEachMeshDrawWorkload(const Mesh& mesh, const Material& material, F&& cal
     const bool alphaTest = IsAlphaTestTechnique(technique);
     const bool clodAlphaBlend = isClodMesh && alphaBlend && !alphaTest;
     const bool skinned =
-        (mesh.GetPerMeshCBData().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u;
+        (mesh.GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u;
 
     for (const auto& pass : technique.passes) {
         if (clodAlphaBlend && ShouldSkipSourcePassForCLodAlphaBlend(pass)) {

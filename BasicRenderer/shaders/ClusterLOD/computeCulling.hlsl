@@ -164,7 +164,7 @@ void SeedPureComputeReplayNodesCS(const uint3 dispatchThreadID : SV_DispatchThre
 
     const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(record.instanceIndex);
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
     const CLodMeshMetadata clodMeshMetadata =
         clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
@@ -363,15 +363,11 @@ void PureComputeObjectCullCS(const uint3 vDispatchThreadID : SV_DispatchThreadID
         ClodHostLoadAssemblyInstanceTransform(drawRecord, CLOD_ASSEMBLY_TRANSFORM_SENTINEL);
     const row_major matrix objectModelMatrix = instanceTransform.model;
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
     const CLodMeshMetadata clodMeshMetadata = clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
-    StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-        ClodHostMeshRecords();
-    const ClodMeshRecord perMesh =
-        perMeshBuffer[instanceData.perMeshBufferIndex];
     const bool objectIsSkinned =
-        (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
+        (clodMeshMetadata.vertexFlags & VERTEX_SKINNED) != 0u;
 #if CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
 	const bool objectInvalidatedThisFrame =
 		CLodVirtualShadowInstanceInvalidatedThisFrame(drawRecordIndex);
@@ -393,20 +389,20 @@ void PureComputeObjectCullCS(const uint3 vDispatchThreadID : SV_DispatchThreadID
 #endif
     // After the clean-page rejection: shadow views visit every draw once per clipmap, and this reads its material.
 #if CLOD_RT_VIEW && CLOD_RT_VIEW_PATH_TRACED
-    if (!CLodDrawIsPathTraced(perMesh, clodMeshMetadata)) {
+    if (!CLodDrawIsPathTraced(clodMeshMetadata)) {
         return;
     }
 #elif CLOD_RT_VIEW
-    if (!CLodDrawIsRayTracingCovered(perMesh, clodMeshMetadata)) {
+    if (!CLodDrawIsRayTracingCovered(instanceData, clodMeshMetadata)) {
         return;
     }
 #elif CLOD_SKIP_RT_COVERED
-    if (CLodDrawIsRayTracingCovered(perMesh, clodMeshMetadata)) {
+    if (CLodDrawIsRayTracingCovered(instanceData, clodMeshMetadata)) {
         return;
     }
 #endif
 #if CLOD_UNIFIED_RT
-    const bool unifiedRt = CLodDrawIsRayTracingCovered(perMesh, clodMeshMetadata);
+    const bool unifiedRt = CLodDrawIsRayTracingCovered(instanceData, clodMeshMetadata);
 #else
     const bool unifiedRt = false;
 #endif
@@ -609,7 +605,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
     const bool replaySource = (UnpackSourceTag(rec.nodeIdPacked) == CLOD_RECORD_SOURCE_REPLAY);
 
     StructuredBuffer<CLodMeshMetadata> clodMeshMetadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     const ClodDrawRecord drawRecord = ClodHostLoadDrawRecord(rec.instanceIndex);
     const MeshInstanceClodOffsets off = LoadCLodOffsetsForDrawRecord(drawRecord);
     const CLodMeshMetadata clodMeshMetadata = clodMeshMetadataBuffer[off.clodMeshMetadataIndex];
@@ -624,10 +620,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
     bool isSkinned = clodMeshMetadata.nodeSkinningInfoCount != 0u;
     if (CLodWorkGraphTelemetryEnabled())
     {
-        StructuredBuffer<ClodMeshRecord> perMeshBuffer =
-            ClodHostMeshRecords();
-        const ClodMeshRecord perMesh = perMeshBuffer[instanceData.perMeshBufferIndex];
-        isSkinned = (perMesh.vertexFlags & VERTEX_SKINNED) != 0u;
+        isSkinned = (clodMeshMetadata.vertexFlags & VERTEX_SKINNED) != 0u;
     }
 	bool deformForTraversal = isSkinned;
 #if CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW
@@ -647,11 +640,11 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
     const ClodCullingCamera lodCam = cameraInfos[lodViewId];
     const bool lodCameraIsOrtho = lodCam.isOrtho != 0u;
     StructuredBuffer<ClusterLODNode> lodNodes =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Nodes)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Nodes)];
 
     const uint nodeLocalId = UnpackNodeId(rec.nodeIdPacked);
     const ClusterLODNode node = lodNodes[nodeLocalId];
-    g_clodUnifiedRt = CLodUnifiedRtCovered(instanceData.perMeshBufferIndex, clodMeshMetadata);
+    g_clodUnifiedRt = CLodUnifiedRtCovered(instanceData, clodMeshMetadata);
     CLodTelemetryTraverseWaveClassification(
         node.range.isLeaf == CLOD_NODE_INTERNAL,
         isSkinned);
@@ -775,7 +768,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
             lodCameraIsOrtho,
             forceLodDecision,
             rec.instanceIndex,
-            instanceData.perMeshBufferIndex,
+            instanceData.materialSlotBase,
             rec.viewId);
         if (!portalWantsTraversal)
         {
@@ -784,7 +777,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
         else
         {
             StructuredBuffer<ClusterLODAssemblyInstance> assemblyInstances =
-                ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::AssemblyInstances)];
+                ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::AssemblyInstances)];
             if (node.range.indexOrOffset - clodMeshMetadata.assemblyInstanceBase < clodMeshMetadata.assemblyInstanceCount) {
                 const ClusterLODAssemblyInstance assemblyInstance =
                     assemblyInstances[node.range.indexOrOffset];
@@ -841,7 +834,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
             nodeTouchesDirtyPages,
             forceLodDecision,
             rec.instanceIndex,
-            instanceData.perMeshBufferIndex,
+            instanceData.materialSlotBase,
             rec.viewId,
             leaf))
         {
@@ -865,7 +858,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
             lodCam,
             lodCameraIsOrtho,
             rec.instanceIndex,
-            instanceData.perMeshBufferIndex,
+            instanceData.materialSlotBase,
             rec.viewId,
             leaf.errorOverDistance,
             0.0f.xxx,
@@ -913,7 +906,7 @@ void PureComputeTraverseFrontierCS(const uint3 dispatchThreadID : SV_DispatchThr
         }
 
         StructuredBuffer<ClusterLODGroupSegment> segments =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+            ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
         const uint segGlobalIndex = node.range.indexOrOffset;
         const ClusterLODGroupSegment seg = segments[segGlobalIndex];
 

@@ -9,7 +9,7 @@ struct MeshInstanceClodOffsets
 MeshInstanceClodOffsets LoadCLodOffsetsForDrawRecord(InstanceDrawRecordBuffer record)
 {
     StructuredBuffer<MeshInstanceClodOffsets> clodOffsets =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Offsets)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Offsets)];
     return clodOffsets[record.clodOffsetIndex];
 }
 
@@ -47,8 +47,11 @@ struct CLodMeshMetadata
     float4 coarseCutSphere; // Object space, enclosing every group.
     float coarseCutRefineError; // Largest error of any group finer than the coarsest level; negative if there are none.
     float coarseCutMinError; // Smallest error of a coarsest level group.
-    uint perMeshBufferIndex; // this mesh's own PerMeshBuffer row: a part's geometry fields
+    uint vertexFlags; // the host's vertex layout flags (VERTEX_*), as the mesh's pages and skinning take them
     uint meshFlags; // CLOD_MESH_FLAG_*
+    uint vertexByteSize; // the host's vertex stride
+    uint numVertices; // the host mesh's vertex count
+    uint2 pad0;
 };
 
 static const uint CLOD_MESH_FLAG_PART_PORTAL_ROOT = 1u << 0;
@@ -479,7 +482,7 @@ struct CLodVoxelPageHeader
 
 GroupPageMapEntry CLodLoadVoxelPageMapEntry(CLodMeshMetadata metadata, ClusterLODGroup group, uint pageIndex)
 {
-    StructuredBuffer<GroupPageMapEntry> pageMap = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::GroupPageMap)];
+    StructuredBuffer<GroupPageMapEntry> pageMap = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::GroupPageMap)];
     return pageMap[pageIndex]; // segments and groups name page-map slots globally
 }
 

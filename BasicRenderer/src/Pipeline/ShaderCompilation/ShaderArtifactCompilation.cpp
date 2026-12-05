@@ -5,6 +5,24 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
+#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
+
+namespace {
+
+// A CLod pipeline description's shaders and defines, compiled as its pipeline compiles them. The defines point into desc.
+template<class Desc>
+void PrecompileDescription(const Desc& desc, ShaderInfoBundle& info)
+{
+	for (const auto& define : desc.defines) info.defines.push_back({ define.name.c_str(), define.value.c_str() });
+	br::assets::PrecompileShaderBundleArtifact(info);
+}
+
+ShaderInfo ToShaderInfo(const org::modules::PipelineShaderSource& source)
+{
+	return ShaderInfo(source.path, source.entry, source.target);
+}
+
+} // namespace
 
 void br::assets::RegisterHeadlessStaticImportSettings()
 {
@@ -31,7 +49,26 @@ void br::assets::InitializeShaderArtifactCompiler()
 
 void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 {
-	PSOManager::GetInstance().PrecompileShaderArtifact(request);
+	const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
+	if (normalized.kind == ShaderVariantKind::MaterialEvaluation) {
+		PSOManager::GetInstance().PrecompileMaterialEvalShaderArtifact(normalized.materialCompileFlags);
+		return;
+	}
+	// CLod's variants, from the descriptions its passes request (AVBOIT shading for host flags 0).
+	ShaderInfoBundle info;
+	if (normalized.kind == ShaderVariantKind::ClusterLODSoftwareRaster) {
+		const auto desc = br::render::CLodSoftwareRasterPipelineDesc(normalized.materialRasterFlags, normalized.rasterOutputKind);
+		info.computeShader = ToShaderInfo(desc.shader);
+		PrecompileDescription(desc, info);
+		return;
+	}
+	const auto outputKind = ShaderVariantRasterOutputKind(normalized.kind);
+	if (!outputKind) return;
+	const auto desc = br::render::CLodHardwareRasterPipelineDesc(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
+		normalized.singleView);
+	if (desc.mesh) info.meshShader = ToShaderInfo(*desc.mesh);
+	if (desc.pixel) info.pixelShader = ToShaderInfo(*desc.pixel);
+	PrecompileDescription(desc, info);
 }
 
 void br::assets::PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle)

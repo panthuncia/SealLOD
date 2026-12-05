@@ -29,7 +29,6 @@ namespace br::render {
 	X(CLod::AssemblyTransforms, Builtin::CLod::AssemblyTransforms) \
 	X(CLod::AssemblyInstances, Builtin::CLod::AssemblyInstances) \
 	X(CLod::AssemblyMaterialBases, Builtin::CLod::AssemblyMaterialBases) \
-	X(CLod::MaterialPalettes, Builtin::CLod::MaterialPalettes) \
 	X(CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemaps) \
 	X(CLod::AssemblyBoneRemapIndices, Builtin::CLod::AssemblyBoneRemapIndices) \
 	X(CLod::PageTable, Builtin::CLod::PageTable) \
@@ -73,28 +72,14 @@ namespace br::render {
 	X(CLodIn::Deformation::InverseSkinMatrices, Builtin::SkeletonResources::InverseSkinMatrices) \
 	X(CLodIn::Deformation::SkinningInstanceInfo, Builtin::SkeletonResources::SkinningInstanceInfo) \
 	X(CLodIn::Deformation::WindSkeletonMembership, std::string_view{ "Builtin::DynamicWind::VisibleSkeletonMembership" }) \
-	X(CLodIn::TransparentShading::Light::ActiveLightIndices, Builtin::Light::ActiveLightIndices) \
-	X(CLodIn::TransparentShading::Light::BufferGroup, Builtin::Light::BufferGroup) \
-	X(CLodIn::TransparentShading::Light::DirectionalLightCascadeBuffer, Builtin::Light::DirectionalLightCascadeBuffer) \
-	X(CLodIn::TransparentShading::Light::GridCells, Builtin::Light::GridCells) \
-	X(CLodIn::TransparentShading::Light::GridIndices, Builtin::Light::GridIndices) \
-	X(CLodIn::TransparentShading::Light::InfoBuffer, Builtin::Light::InfoBuffer) \
-	X(CLodIn::TransparentShading::Environment::InfoBuffer, Builtin::Environment::InfoBuffer) \
-	X(CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup, Builtin::Environment::PrefilteredCubemapsGroup) \
-	X(CLodIn::TransparentShading::OpenPBR::FuzzLTC, Builtin::OpenPBR::FuzzLTC) \
-	X(CLodIn::TransparentShading::OpenPBR::IdealMetalAverageEnergyComplement, Builtin::OpenPBR::IdealMetalAverageEnergyComplement) \
-	X(CLodIn::TransparentShading::OpenPBR::IdealMetalEnergyComplement, Builtin::OpenPBR::IdealMetalEnergyComplement) \
-	X(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricAverageEnergyComplement, Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement) \
-	X(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement, Builtin::OpenPBR::OpaqueDielectricEnergyComplement) \
-	X(CLodIn::TransparentShading::Noise::BlueNoise2D, Builtin::Noise::BlueNoise2D) \
 	X(CLodIn::Outputs::HDRColor, Builtin::Color::HDRColorTarget) \
 	X(CLodIn::Outputs::ProjectedDepth, Builtin::PrimaryCamera::ProjectedDepthTexture) \
 	X(CLodIn::Outputs::DeviceDepth, Builtin::Surface::DeviceDepth) \
 	X(CLodIn::Outputs::DebugVisualization, Builtin::DebugVisualization)
 
-		// Exactness guard for stage 3a: every constant still holds the renderer's exact name, so no resource string changes.
-		// Stage 3b drops these asserts when it flips the constants to their logical names.
-#define BR_CLOD_CHECK_HOST_NAME(constant, host) static_assert((constant) == (host), #constant " is not the renderer's name for it");
+		// Every constant holds either its logical name (its qualified C++ name: CLod's own resources) or the renderer's name for it
+		// (CLodIn, read only through the renderer's shader interface implementations).
+#define BR_CLOD_CHECK_HOST_NAME(constant, host) 	static_assert((constant) == std::string_view{ #constant } || (constant) == (host), #constant " is neither its logical nor the renderer's name");
 		BR_CLOD_RESOURCE_NAMES(BR_CLOD_CHECK_HOST_NAME)
 #undef BR_CLOD_CHECK_HOST_NAME
 
@@ -175,8 +160,8 @@ namespace br::render {
 			Uav(Builtin::Terrain::RvtCounters),
 			Uav(Builtin::Terrain::RvtStats),
 		}));
-		// No interface file yet: CLod's clodResolveCommon.hlsli and utilities.hlsli read these directly (stage 5).
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "", {
+		// BR's resolve family (include/materials/clodResolveCommon.hlsli) and utilities.hlsli read these directly.
+		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "host/clod_material_resolve.hlsli", {
 			Srv(Builtin::PerMaterialDataBuffer),
 			Srv(Builtin::PerMaterialOpenPBRDataBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),

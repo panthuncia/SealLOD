@@ -109,7 +109,7 @@ struct PathTraceState {
 
 inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     auto state = std::make_shared<PathTraceState>();
-    state->recipe.libraryPath = L"Shaders/ClusterLOD/pathTrace.lib.hlsl";
+    state->recipe.libraryPath = L"Shaders/PathTracing/pathTrace.lib.hlsl";
     state->recipe.shaders = {
         { rhi::ShaderStage::RayGen, "PathTraceRayGen" },
         { rhi::ShaderStage::Miss, "PathTraceRadianceMiss" },
@@ -164,7 +164,7 @@ public:
 
     PathTraceArgsBindings Declare(org::PassBuilder& builder) {
         PathTraceArgsBindings bindings{};
-        bindings.pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/pathTraceDispatchArgs.hlsl",
+        bindings.pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/PathTracing/pathTraceDispatchArgs.hlsl",
             L"PathTraceDispatchArgsCS", "PathTrace.DispatchArgs.PSO"));
         bindings.output = builder.UnorderedAccess(m_state->arguments).View();
         m_pipeline = bindings.pipeline;
@@ -279,7 +279,7 @@ public:
         bindings.clearPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
             "PathTrace.ClearWatch.PSO"));
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
-        builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, Builtin::InstanceDrawRecordBuffer,
+        builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, Builtin::InstanceDrawRecordBuffer,
             Builtin::PerMeshInstanceBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
             Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap,
             Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,

@@ -50,7 +50,7 @@ struct DirectStaticShaderVariantOptions
 inline MaterialRasterFlags ComposeDirectStaticRasterFlags(Mesh& mesh, const Material& material)
 {
 	MaterialRasterFlags flags = material.Technique().rasterFlags;
-	if ((mesh.GetPerMeshCBData().vertexFlags & VERTEX_SKINNED) != 0u) flags |= MaterialRasterFlagsSkinned;
+	if ((mesh.GetGeometryInfo().vertexFlags & VERTEX_SKINNED) != 0u) flags |= MaterialRasterFlagsSkinned;
 	return flags;
 }
 
@@ -75,7 +75,7 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 			const auto& materialData = material.GetData();
 			const auto eval = ComposeMaterialEvalVariantSet(
 				material.Technique().compileFlags,
-				mesh.GetPerMeshCBData().vertexFlags,
+				mesh.GetGeometryInfo().vertexFlags,
 				mesh.IsCLodMesh(),
 				materialData.geometricDisplacementEnabled != 0u,
 				materialData.geometricDisplacementMin,

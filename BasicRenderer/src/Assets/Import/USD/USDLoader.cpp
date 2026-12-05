@@ -319,7 +319,7 @@ namespace USDLoader {
 							continue;
 						}
 						part.meshes.push_back(mesh);
-						hasSkinnedMesh = hasSkinnedMesh || ((mesh->GetPerMeshCBData().vertexFlags & VERTEX_SKINNED) != 0u);
+						hasSkinnedMesh = hasSkinnedMesh || ((mesh->GetGeometryInfo().vertexFlags & VERTEX_SKINNED) != 0u);
 						if (meshIDs.insert(mesh->GetGlobalID()).second) {
 							payload.meshes.push_back(mesh);
 						}

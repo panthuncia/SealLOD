@@ -7,7 +7,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "../shaders/PerPassRootConstants/clodReyesBuildRasterWorkRootConstants.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 
@@ -57,7 +57,7 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
         (void)m_viewDepthTable.Update(seed->views.Span(), m_phaseIndex == 1u);
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
@@ -114,7 +114,7 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
         bindings.hasReplayOverflow = true;
     }
     if (m_slabResourceGroup) {
-        builder.ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+        builder.ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
     bindings.capacity = m_rasterWorkCapacity;
     bindings.phase = m_phaseIndex;

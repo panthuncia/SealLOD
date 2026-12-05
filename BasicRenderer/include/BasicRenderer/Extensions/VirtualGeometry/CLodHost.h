@@ -8,11 +8,12 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 
 namespace org { struct IHostExecutionData; }
-namespace org::modules { class IModuleHost; class IDebugPanelService; class IModulePipelineService; class IShaderInterfaceService; }
+namespace org::modules { class IModuleHost; class IDebugPanelService; class IModulePipelineService; class IShaderInterfaceService; struct PipelineShaderDefine; }
 
 // CLod's way to its host's services (ORGModuleServices/Modules/): settings through ISettingsService and gauges and counters
 // through ITelemetryService. Until a host is set, or for a service the host does not offer, the helpers use BasicRenderer's
@@ -51,6 +52,15 @@ namespace br::render {
 	// The frame source CLod uses from now on; null returns to BasicRenderer's own. Set it before the renderer runs, and replace or
 	// clear it only after it stopped: a reference CLodFrameSource returned is not kept alive by it.
 	void SetCLodFrameSource(std::shared_ptr<const clod::ICLodFrameSource> source);
+
+	// The defines the host's implementations of CLod's shading interfaces compile with (the AVBOIT shading pass's oit.shading
+	// and the deep visibility resolve's lighting), for a frame's host pipeline flags (CLodFrame::hostPipelineFlags). They are
+	// part of the pipelines CLod requests, so they must depend on nothing but the flags. BasicRenderer's own lighting defines
+	// unless SetCLodHostShadingDefines set a provider. Any thread.
+	std::vector<org::modules::PipelineShaderDefine> CLodHostShadingDefines(uint32_t hostPipelineFlags);
+	using CLodHostShadingDefinesProvider = std::function<std::vector<org::modules::PipelineShaderDefine>(uint32_t hostPipelineFlags)>;
+	// The provider CLodHostShadingDefines asks from now on; empty returns to BasicRenderer's. Set it before the renderer runs.
+	void SetCLodHostShadingDefines(CLodHostShadingDefinesProvider provider);
 
 	// CLodFrameSource().ReadFrame(hostData): the frame of a pass's host data (an update, preparation or execution context's
 	// hostData); null when there is none.

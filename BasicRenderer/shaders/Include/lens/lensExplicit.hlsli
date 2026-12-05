@@ -3,7 +3,7 @@
 
 // Explicit, surface-by-surface tracing of camera rays backward through the lens (sensor to scene), in float32: a port of
 // LensCore's IntersectSurface, FresnelReflectance and TraceSequential on the transmission path. lens.selftest compares
-// the two (lensSelfTest.hlsl).
+// the two (Lens/lensSelfTest.hlsl).
 
 #include "include/lens/lensCommon.hlsli"
 

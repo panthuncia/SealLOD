@@ -9,7 +9,7 @@
 #include "Resources/PixelBuffer.h"
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITEarlyDepthBuildRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitEarlyDepthBuildRootConstants.h"
 
 AVBOITEarlyDepthBuildPass::AVBOITEarlyDepthBuildPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -26,7 +26,7 @@ AVBOITEarlyDepthBuildPass::AVBOITEarlyDepthBuildPass(
 AVBOITEarlyDepthBuildBindings AVBOITEarlyDepthBuildPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITEarlyDepthBuild.hlsl", L"CLodAVBOITEarlyDepthBuildCS", "CLod.AVBOITEarlyDepthBuild.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_zeroTransmittanceSliceTexture), builder.UnorderedAccess(m_tileCommandsBuffer), builder.UnorderedAccess(m_tileCountBuffer)};
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITEarlyDepthBuild.hlsl", L"CLodAVBOITEarlyDepthBuildCS", "CLod.AVBOITEarlyDepthBuild.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_zeroTransmittanceSliceTexture), builder.UnorderedAccess(m_tileCommandsBuffer), builder.UnorderedAccess(m_tileCountBuffer)};
 }
 
 void AVBOITEarlyDepthBuildPass::Update(const org::UpdateExecutionContext& executionContext)

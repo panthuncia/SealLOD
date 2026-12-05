@@ -2,6 +2,7 @@
 #include "Render/PassBuilders.h"
 
 #include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
 #include "Runtime/Device/DeviceManager.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
@@ -10,7 +11,7 @@
 #include "Resources/PixelBuffer.h"
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITEarlyDepthRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitEarlyDepthRootConstants.h"
 
 AVBOITEarlyDepthPass::AVBOITEarlyDepthPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -26,12 +27,12 @@ AVBOITEarlyDepthPass::AVBOITEarlyDepthPass(
 
 AVBOITEarlyDepthBindings AVBOITEarlyDepthPass::Declare(org::PassBuilder& builder)
 {
-    builder.ShaderResource(Builtin::CameraBuffer);
-    builder.ConstantBuffer(Builtin::PerFrameBuffer);
+    builder.ShaderResource(oit::in::Cameras);
+    builder.ConstantBuffer(oit::in::FrameConstants);
     org::modules::GraphicsPipelineDesc pipeline;
     pipeline.name = "CLod.AVBOITEarlyDepth.PSO";
-    pipeline.vertex = org::modules::PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthTileVSMain", L"vs_6_6" };
-    pipeline.pixel = org::modules::PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthPSMain", L"ps_6_6" };
+    pipeline.vertex = org::modules::PipelineShaderSource{ L"shaders/oit/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthTileVSMain", L"vs_6_6" };
+    pipeline.pixel = org::modules::PipelineShaderSource{ L"shaders/oit/AVBOITEarlyDepth.hlsl", L"AVBOITEarlyDepthPSMain", L"ps_6_6" };
 
     rhi::RasterState rasterState{};
     rasterState.fill = rhi::FillMode::Solid;

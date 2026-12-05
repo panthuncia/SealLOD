@@ -154,7 +154,7 @@ void Renderer::RegisterExternalSnapshotMeshes(const br::render::SceneFrameSnapsh
                 mesh->SetMaterialReyesEvalCompileFlagsID(materialReyesEvalCompileFlagsID);
 
                 auto rasterFlags = material->Technique().rasterFlags;
-                if ((mesh->GetPerMeshCBData().vertexFlags & VERTEX_SKINNED) != 0u) {
+                if ((mesh->GetGeometryInfo().vertexFlags & VERTEX_SKINNED) != 0u) {
                     rasterFlags |= MaterialRasterFlagsSkinned;
                 }
                 const auto rasterBucketIndex = m_pMaterialManager->AcquireRasterBucket(rasterFlags);

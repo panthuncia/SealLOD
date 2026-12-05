@@ -4,10 +4,11 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "BuiltinResources.h"
+#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITResolveRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitResolveRootConstants.h"
 
 AVBOITResolvePass::AVBOITResolvePass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -24,8 +25,8 @@ AVBOITResolvePass::AVBOITResolvePass(
 AVBOITResolveBindings AVBOITResolvePass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    builder.UnorderedAccess(Builtin::Color::HDRColorTarget);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITResolve.hlsl", L"CLodAVBOITResolveCS", "CLod.AVBOITResolve.PSO")), 
+    builder.UnorderedAccess(oit::in::HDRColor);
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITResolve.hlsl", L"CLodAVBOITResolveCS", "CLod.AVBOITResolve.PSO")), 
         builder.ShaderResource(m_configBuffer),
         builder.ShaderResource(m_accumulationTexture),
         builder.ShaderResource(m_normalizationTexture),

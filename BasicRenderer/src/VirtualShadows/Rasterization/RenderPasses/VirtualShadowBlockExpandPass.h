@@ -15,7 +15,7 @@
 #include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowBlockExpandRootConstants.h"
 
@@ -106,7 +106,7 @@ public:
         builder->ConstantBuffer(CLodIn::View::FrameConstants);
 
         if (m_slabResourceGroup) {
-            builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+            builder->ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
         }
         const wchar_t* entryPoint = m_mode == VirtualShadowBlockExpandMode::Histogram
             ? L"CLodVirtualShadowBlockHistogramCSMain"

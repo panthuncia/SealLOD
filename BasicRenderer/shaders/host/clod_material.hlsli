@@ -15,7 +15,6 @@
 //
 // host/clod_material_raster.hlsli: hardware and software raster, culling.
 //   uint ClodHostRasterFlags(uint rasterMaterial)                     CLOD_RASTER_FLAG_* (the per-slot raster flag table)
-//   uint ClodHostRasterMaterialFromMesh(PerMeshBuffer perMesh)        a mesh record's raster material, for passes holding the row
 //   bool ClodHostHasMeaningfulDisplacement(uint rasterMaterial)       Reyes candidates; ray tracing leaves these to raster
 //   void ClodHostAlphaTest(uint rasterMaterial, float2 uv)            pixel shaders: discards below the cutoff (pixel derivatives)
 //   ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)                       software raster, once per cluster

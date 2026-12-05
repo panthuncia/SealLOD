@@ -11,7 +11,7 @@
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
 #include "Resources/Buffers/Buffer.h"
 
@@ -54,7 +54,7 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
     if (const auto seed = br::render::ReadCLodBuildSeed()) (void)UpdateViews(*seed);
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
@@ -102,7 +102,7 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
             bindings.viewRasterInfoTable.layout.Field(input.cameraIndex, &CLodViewRasterInfo::visibilityUAVDescriptorIndex));
     }
     if (m_slabResourceGroup) {
-        builder.ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+        builder.ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
     bindings.phase = m_phaseIndex;
     bindings.patchIndexBase = m_patchVisibilityIndexBase;

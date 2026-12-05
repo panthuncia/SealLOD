@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
@@ -47,6 +48,20 @@ inline ShaderVariantRequest NormalizeShaderVariantRequest(ShaderVariantRequest r
 		request.singleView = false;
 	}
 	return request;
+}
+
+// The output kind of a CLod hardware raster variant; none for material evaluation and software raster.
+inline std::optional<CLodRasterOutputKind> ShaderVariantRasterOutputKind(ShaderVariantKind kind)
+{
+	switch (kind) {
+	case ShaderVariantKind::ClusterLODRaster: return CLodRasterOutputKind::VisibilityBuffer;
+	case ShaderVariantKind::ClusterLODVirtualShadowRaster: return CLodRasterOutputKind::VirtualShadow;
+	case ShaderVariantKind::ClusterLODDeepVisibilityRaster: return CLodRasterOutputKind::DeepVisibility;
+	case ShaderVariantKind::ClusterLODAVBOITOccupancy: return CLodRasterOutputKind::AVBOITOccupancy;
+	case ShaderVariantKind::ClusterLODAVBOITRaster: return CLodRasterOutputKind::AVBOIT;
+	case ShaderVariantKind::ClusterLODAVBOITShade: return CLodRasterOutputKind::AVBOITShading;
+	default: return std::nullopt;
+	}
 }
 
 class ShaderVariantRequestService {

@@ -16,6 +16,7 @@
 #include "BasicRenderer/Extensions/FrameEpochs.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
 #include "BasicRenderer/Extensions/ProducerPersistentState.h"
+#include "Render/RenderGraph/ModuleBindings.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
 #include "BasicRenderer/Pipeline/UpscalingTypes.h"
@@ -383,7 +384,10 @@ private:
 // A copy of a provider's keys, resources and resolvers, taken now. ORG asks a registered provider for every key it lists
 // at registration (RenderGraph::RegisterProvider), so registering the copy gives the graph what registering the provider
 // would have given it at that moment, on any thread. Render thread (the provider's own thread).
-std::shared_ptr<org::IResourceProvider> SnapshotResourceProvider(org::IResourceProvider& provider);
+// bindings: when the provider lists a module's logical names (CLod's geometry store), the host names they are bound to are
+// listed instead.
+std::shared_ptr<org::IResourceProvider> SnapshotResourceProvider(org::IResourceProvider& provider,
+    const org::ModuleBindings* bindings = nullptr);
 
 // Writes to a resource's ECS entity. Inside a build the write is recorded in its outputs and made when the build is
 // published; outside one it is made now (render thread only). A non-empty `directoryKey` marks a write that publishes the

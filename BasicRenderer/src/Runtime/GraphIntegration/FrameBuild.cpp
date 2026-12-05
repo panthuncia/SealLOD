@@ -26,11 +26,21 @@ thread_local uint32_t t_declarationEpoch = kNoFrameEpoch;
 // What a provider gave at one moment (SnapshotResourceProvider).
 class ResourceProviderSnapshot final : public org::IResourceProvider {
 public:
-    explicit ResourceProviderSnapshot(org::IResourceProvider& provider) {
-        m_keys = provider.GetSupportedKeys();
-        for (const auto& key : m_keys) m_resources.emplace(key, provider.ProvideResource(key));
-        m_resolverKeys = provider.GetSupportedResolverKeys();
-        for (const auto& key : m_resolverKeys) m_resolvers.emplace(key, provider.ProvideResolver(key));
+    ResourceProviderSnapshot(org::IResourceProvider& provider, const org::ModuleBindings* bindings) {
+        // A provider that speaks a module's names is listed under the host names the bindings give them.
+        const auto hostKey = [&](const org::ResourceIdentifier& key) {
+            if (!bindings) return key;
+            const auto found = bindings->resources.find(key.name);
+            return found == bindings->resources.end() || found->second.empty() ? key : org::ResourceIdentifier{ found->second };
+        };
+        for (const auto& key : provider.GetSupportedKeys()) {
+            m_keys.push_back(hostKey(key));
+            m_resources.emplace(m_keys.back(), provider.ProvideResource(key));
+        }
+        for (const auto& key : provider.GetSupportedResolverKeys()) {
+            m_resolverKeys.push_back(hostKey(key));
+            m_resolvers.emplace(m_resolverKeys.back(), provider.ProvideResolver(key));
+        }
     }
 
     std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override {
@@ -52,8 +62,8 @@ private:
 };
 }
 
-std::shared_ptr<org::IResourceProvider> SnapshotResourceProvider(org::IResourceProvider& provider) {
-    return std::make_shared<ResourceProviderSnapshot>(provider);
+std::shared_ptr<org::IResourceProvider> SnapshotResourceProvider(org::IResourceProvider& provider, const org::ModuleBindings* bindings) {
+    return std::make_shared<ResourceProviderSnapshot>(provider, bindings);
 }
 
 FrameBuild* CurrentFrameBuild() noexcept {

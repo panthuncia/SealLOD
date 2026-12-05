@@ -18,7 +18,7 @@
 #include "include/debugPayload.hlsli"
 
 #if defined(CLOD_VSM_RECEIVER_TELEMETRY)
-// Only a pass that binds Builtin::Shadows::CLodStats as a UAV may define
+// Only a pass that binds CLodVsm::Stats as a UAV may define
 // CLOD_VSM_RECEIVER_TELEMETRY (the primary deferred pass). One atomic per wave
 // per counter.
 #define CLOD_VSM_RECEIVER_COUNT(statsBuffer, field, predicate) \
@@ -39,7 +39,7 @@ void CLodVirtualShadowRecordReceiverTelemetry(
     Camera mainCamera)
 {
     RWStructuredBuffer<CLodVirtualShadowStats> stats =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodStats)];
+        ResourceDescriptorHeap[ResourceDescriptorIndex(CLodVsm::Stats)];
     const uint preferred = debugInfo.preferredClipmapIndex;
     const uint sampled = debugInfo.sampledClipmapIndex;
     const bool noSample = sampled == 0xFFFFFFFFu;

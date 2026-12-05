@@ -192,8 +192,8 @@ namespace {
 		MaterialRasterFlags rasterFlags = material.Technique().rasterFlags;
 		rasterFlags = WithForwardVertexColor(
 			rasterFlags,
-			(mesh.GetPerMeshCBData().vertexFlags & VERTEX_COLORS) != 0u);
-		if ((mesh.GetPerMeshCBData().vertexFlags & VERTEX_SKINNED) != 0u) {
+			(mesh.GetGeometryInfo().vertexFlags & VERTEX_COLORS) != 0u);
+		if ((mesh.GetGeometryInfo().vertexFlags & VERTEX_SKINNED) != 0u) {
 			rasterFlags |= MaterialRasterFlagsSkinned;
 		}
 		return rasterFlags;

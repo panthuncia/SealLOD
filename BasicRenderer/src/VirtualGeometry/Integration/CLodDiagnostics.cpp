@@ -136,7 +136,7 @@ namespace clod {
 			description.partMetadata = group.firstGroupVertex;
 			description.partMeshIdentity = (static_cast<std::uint64_t>(partMetadata.meshIdentityHi) << 32u) | partMetadata.meshIdentityLo;
 			description.partMaterialSlotCount = partMetadata.materialSlotCount;
-			description.partPerMesh = partMetadata.perMeshBufferIndex;
+			description.partVertexFlags = partMetadata.vertexFlags;
 		}
 		return description;
 	}
@@ -149,7 +149,7 @@ namespace clod {
 		if (paletteCount > 1u) {
 			for (std::uint32_t slot = 0; slot < paletteCount; ++slot) {
 				CLodMaterialPaletteEntry entry{};
-				if (!Row(tables.materialPalettes, paletteBase + slot, entry)) {
+				if (!Row(tables.materialRecords, paletteBase + slot, entry)) {
 					break;
 				}
 				description.palette.push_back(

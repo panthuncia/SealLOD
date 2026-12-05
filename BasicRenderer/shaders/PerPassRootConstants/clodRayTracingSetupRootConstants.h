@@ -351,7 +351,7 @@
 #define CLOD_RT_STAT_DIFFERENT_INSTANCE_RASTER_DOUBLE_SIDED 12u
 #define CLOD_RT_STAT_WORDS 16u
 
-// ---- Secondary rays (rayTracedReflections.hlsl, rayTracedShadows.hlsl)
+// ---- Secondary rays (Reflections/rayTracedReflections.hlsl, Lighting/rayTracedShadows.hlsl)
 #define CLOD_RT_SEC_TLAS_SRV UintRootConstant0
 #define CLOD_RT_SEC_CLAS_INFO_SRV UintRootConstant1
 #define CLOD_RT_SEC_OUTPUT_UAV UintRootConstant2

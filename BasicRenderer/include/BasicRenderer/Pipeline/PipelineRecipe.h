@@ -405,7 +405,12 @@ namespace Slots {
     extern const ResourceSlot<org::PixelBuffer> EnvironmentPrefilteredCubemap;
 }
 
-PipelineRecipe MakeBasicRendererDemoPipeline();
+// The demo's optional stages.
+struct DemoPipelineOptions {
+    // CLod's transparent geometry (ClusterLodAlphaTechnique: deep visibility or the transparency module's AVBOIT).
+    bool clodAlpha = false;
+};
+PipelineRecipe MakeBasicRendererDemoPipeline(DemoPipelineOptions options = {});
 // The same scene and output stages, with path tracing in place of raster, material evaluation and deferred lighting.
 PipelineRecipe MakePathTracedRecipe(const PipelineRecipe& base);
 PipelineRecipe MakeSarpPipeline();

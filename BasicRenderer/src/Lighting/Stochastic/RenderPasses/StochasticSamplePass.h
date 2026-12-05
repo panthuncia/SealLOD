@@ -18,6 +18,7 @@
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "Lighting/Stochastic/StochasticLightingResources.h"
+#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "../shaders/PerPassRootConstants/stochasticLightingRootConstants.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
 
@@ -161,7 +162,7 @@ public:
             CLodRayTracingSystem::DeclareTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
             // What the alpha test of a ray's candidate hits reads (as the ray traced sun shadow declares).
-            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::MaterialPalettes, Builtin::CLod::AssemblyMaterialBases,
+            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
                 Builtin::PerMaterialDataBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
                 Builtin::PerObjectBuffer, Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,

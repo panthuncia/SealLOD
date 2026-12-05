@@ -20,7 +20,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 
@@ -291,7 +291,7 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
         CLodIn::Scene::InstanceTransforms,
         CLodIn::Scene::ObjectTransforms,
         CLodIn::View::Cameras,
-        CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+        CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
         CLodIn::Deformation::BoneTransforms,
         CLodIn::Deformation::SkinningInstanceInfo);
     clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster });
@@ -328,7 +328,7 @@ ComputeCullingBindings ComputeCullingPass::Declare(org::PassBuilder& builder)
         bindings.swVisibleClustersCounter = uav(outputs.swVisibleClustersCounter);
     }
     if (m_resources.pagePoolSlabs) {
-        builder.ShaderResource(ResourceGroupResolver(m_resources.pagePoolSlabs));
+        builder.ShaderResource(org::modules::ResourceGroupResolver(m_resources.pagePoolSlabs));
     }
     if (m_windCache.bounds) {
         bindings.windBounds = uav(m_windCache.bounds);

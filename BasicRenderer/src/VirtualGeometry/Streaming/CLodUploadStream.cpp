@@ -9,7 +9,7 @@
 #include <BasicTelemetry/Telemetry.h>
 #include "VirtualGeometry/Integration/CLodHost.h"
 
-#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/Buffers/DynamicBufferBase.h"
@@ -120,7 +120,7 @@ void CLodUploadStream::EndBulkUpload() {
 
     {
         ZoneScopedN("CLodUploadStream::EndBulkUpload::ParallelCopyPayloads");
-		TaskSchedulerManager::GetInstance().ParallelFor(
+		clod::CLodTaskRunner().ParallelFor(
 			"CLodUploadStream::CopyPayloads", stagedUploads.size(),
 			[&stagedUploads](size_t index) {
                 const auto& staged = stagedUploads[index];

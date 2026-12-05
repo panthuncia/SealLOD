@@ -13,7 +13,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
@@ -65,7 +65,7 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     builder->ShaderResource(
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
@@ -83,7 +83,7 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
     builder->ConstantBuffer(CLodIn::View::FrameConstants);
 
     if (m_slabResourceGroup) {
-        builder->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
+        builder->ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
     auto defines = IsTerrainRvtTelemetryDebugEnabled()
         ? std::vector<org::modules::PipelineShaderDefine>{ org::modules::PipelineShaderDefine{ L"TERRAIN_RVT_TELEMETRY", L"1" } }

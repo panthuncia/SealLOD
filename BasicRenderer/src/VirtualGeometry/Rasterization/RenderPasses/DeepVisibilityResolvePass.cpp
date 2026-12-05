@@ -3,14 +3,15 @@
 
 #include <bit>
 
-#include "Pipeline/PipelineState/PSOManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
+#include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
+#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
 #include "../shaders/PerPassRootConstants/clodDeepVisibilityResolveRootConstants.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 
@@ -47,25 +48,13 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
     auto* builder = &declaration;
     const bool shadowsEnabled = m_getShadowsEnabled ? m_getShadowsEnabled() : false;
     builder->ShaderResource(
-            CLodIn::TransparentShading::Light::BufferGroup,
             CLodIn::Scene::ObjectTransforms,
             CLodIn::Scene::NormalMatrices,
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
-            CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup,
-            CLodIn::TransparentShading::Environment::InfoBuffer,
             CLodIn::View::Cameras,
-            CLodIn::TransparentShading::Light::ActiveLightIndices,
-            CLodIn::TransparentShading::Light::InfoBuffer,
-            CLodIn::TransparentShading::Light::DirectionalLightCascadeBuffer,
-            CLodIn::TransparentShading::Light::GridCells,
-            CLodIn::TransparentShading::Light::GridIndices,
-            CLodIn::TransparentShading::OpenPBR::FuzzLTC,
-            CLodIn::TransparentShading::OpenPBR::IdealMetalEnergyComplement,
-            CLodIn::TransparentShading::OpenPBR::IdealMetalAverageEnergyComplement,
-            CLodIn::TransparentShading::OpenPBR::OpaqueDielectricAverageEnergyComplement,
             CLod::Offsets,
             CLod::GroupChunks,
             CLod::Groups,
@@ -74,15 +63,15 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
             CLod::AssemblyBoneRemaps,
             CLod::AssemblyBoneRemapIndices,
             CLodIn::Deformation::BoneTransforms,
-            CLodIn::Deformation::SkinningInstanceInfo,
-            CLodIn::TransparentShading::Noise::BlueNoise2D);
-    builder->ShaderResource(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement,
-        org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
-    clod::DeclareCLodShaderInterfaces(*builder, { clod::kShaderInterfaceMaterialResolve });
+            CLodIn::Deformation::SkinningInstanceInfo);
+    // What the host's transparent shading reads (oit.shading.v1, OitHostShade), then the resolve's material reads.
+    clod::DeclareCLodShaderInterfaces(*builder, { oit::kShaderInterfaceShading, clod::kShaderInterfaceMaterialResolve });
     builder->UnorderedAccess(CLodIn::Outputs::HDRColor);
     builder->UnorderedAccess(CLodIn::Outputs::DebugVisualization);
 
     DeepVisibilityResolveBindings bindings;
+    // With the host's shading defines for the host flags this declaration sees, as the pass always took them.
+    bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(br::render::CLodDeepVisibilityResolvePipelineDesc(m_globalPsoFlags));
     bindings.visibleClusters = builder->ShaderResource(m_visibleClustersBuffer);
     bindings.nodes = builder->ShaderResource(m_deepVisibilityNodesBuffer);
     bindings.counter = builder->ShaderResource(m_deepVisibilityCounterBuffer);
@@ -121,7 +110,6 @@ DeepVisibilityResolveBindings DeepVisibilityResolvePass::Declare(org::PassBuilde
     bindings.patchIndexBase = m_patchVisibilityIndexBase;
     bindings.width = m_renderWidth;
     bindings.height = m_renderHeight;
-    bindings.globalPsoFlags = m_globalPsoFlags;
     bindings.ready = m_primaryHeadPointerTexture && m_pHDRTarget;
     bindings.shadows = shadowsEnabled;
     bindings.punctualLights = m_getPunctualLightingEnabled ? m_getPunctualLightingEnabled() : false;
@@ -164,13 +152,13 @@ DeepVisibilityResolveFrame DeepVisibilityResolvePass::Prepare(
     const DeepVisibilityResolveBindings& bindings, const org::PassPrepareContext&) const
 {
     if (!bindings.ready) return {};
-    return {PSOManager::GetInstance().GetClusterLODDeepVisibilityResolvePSO(bindings.globalPsoFlags), true};
+    return {static_cast<bool>(bindings.pipeline)};
 }
 
 void DeepVisibilityResolvePass::Record(const DeepVisibilityResolveBindings& bindings,
     const DeepVisibilityResolveFrame& frame, org::PassRecordContext& context) {
     if (!frame.ready) return;
-    br::render::MiscConstants constants{};
+    org::modules::record::MiscConstants constants{};
     constants[MiscShadowingMode] = static_cast<uint32_t>(bindings.shadows ? clod::CLodShadowingMode::VirtualShadowMaps : clod::CLodShadowingMode::None);
     constants[MiscEnablePunctualLights] = bindings.punctualLights;
     constants[MiscScreenSpaceAOMode] = 0u; // ScreenSpaceAOMode::Off (SCREEN_SPACE_AO_MODE_*): transparent shading never reads screen-space AO.
@@ -189,6 +177,6 @@ void DeepVisibilityResolvePass::Record(const DeepVisibilityResolveBindings& bind
     constants[VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT] = std::bit_cast<uint32_t>(bindings.terrainNormalBlend);
     constants[VISBUF_REYES_TERRAIN_NORMAL_MIP_BIAS] = static_cast<uint32_t>(bindings.terrainNormalMipBias);
     constants[VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT] = std::bit_cast<uint32_t>(bindings.objectNormalMapBlend);
-    br::render::DispatchCompute(context, frame.pipeline, constants,
+    org::modules::record::DispatchCompute(context, bindings.pipeline, constants,
         (bindings.width + 7u) / 8u, (bindings.height + 7u) / 8u);
 }

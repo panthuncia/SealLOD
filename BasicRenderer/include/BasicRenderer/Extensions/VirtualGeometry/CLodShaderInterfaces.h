@@ -60,7 +60,8 @@ namespace clod {
 	};
 
 	// Declares on a pass the resources the host lists for each id (through CLodShaderInterfaceService, CLodHost.h), each
-	// resource once. An id the host does not implement declares nothing (logged once); the return is then false.
+	// resource once. An id the host does not implement declares nothing (logged once); the return is then false. CLod's
+	// transparent passes also declare the transparency module's oit.shading.v1 (OitShaderInterfaces.h) through it.
 	bool DeclareCLodShaderInterfaces(org::RenderPassBuilder& builder, std::initializer_list<std::string_view> ids,
 		CLodShaderInterfaceUse use = CLodShaderInterfaceUse::Full);
 

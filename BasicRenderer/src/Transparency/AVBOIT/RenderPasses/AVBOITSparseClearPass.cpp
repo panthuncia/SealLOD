@@ -7,7 +7,7 @@
 #include "Resources/PixelBuffer.h"
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITIntegrateRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitIntegrateRootConstants.h"
 
 AVBOITSparseClearPass::AVBOITSparseClearPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -33,7 +33,7 @@ AVBOITSparseClearBindings AVBOITSparseClearPass::Declare(org::PassBuilder& build
             m_scalarExtinctionTexture,
             m_chromaticExtinctionTexture,
             m_zeroTransmittanceSliceTexture);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITSparseClear.hlsl", L"CLodAVBOITSparseClearCS", "CLod.AVBOITSparseClear.PSO")), builder.ShaderResource(m_configBuffer), builder.UnorderedAccess(m_occupancyTexture)};
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITSparseClear.hlsl", L"CLodAVBOITSparseClearCS", "CLod.AVBOITSparseClear.PSO")), builder.ShaderResource(m_configBuffer), builder.UnorderedAccess(m_occupancyTexture)};
 }
 
 AVBOITSparseClearFrame AVBOITSparseClearPass::Prepare(const AVBOITSparseClearBindings& bindings, const org::PassPrepareContext& preparation) const {

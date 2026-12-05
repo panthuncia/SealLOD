@@ -20,13 +20,11 @@
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
-#include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "Runtime/Device/DeviceManager.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/Culling/PreparedCullingWorkloads.h"
 #include "VirtualGeometry/Integration/BrCLodSceneInputs.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
@@ -83,27 +81,24 @@ size_t WorkGraphCullingPass::ReloadAllWorkGraphs()
     return g_liveWorkGraphCullingPasses.size();
 }
 
-void WorkGraphCullingPass::InstallWorkGraph(CompiledWorkGraph compiled)
+void WorkGraphCullingPass::InstallWorkGraph(org::modules::ModuleWorkGraph compiled)
 {
-    if (!compiled.graph) throw std::runtime_error("CLod work-graph compilation returned a null work graph");
-    const uint64_t scratchSize = compiled.graph->GetRequiredScratchMemorySize();
+    if (!compiled) throw std::runtime_error("CLod work-graph compilation returned a null work graph");
+    const uint64_t scratchSize = (*compiled.graph)->GetRequiredScratchMemorySize();
     if (!m_scratchBuffer || scratchSize != (*m_workGraph)->GetRequiredScratchMemorySize()) {
         m_scratchBuffer = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, scratchSize, true);
         m_scratchBuffer->SetName("CLod Work Graph Scratch Buffer");
         m_scratchBuffer->SetMemoryUsageHint("Work graph scratch buffer");
         m_scratchChanged = true; // The pass declares the scratch buffer.
     }
-    m_workGraph = std::make_shared<rhi::WorkGraphPtr>(std::move(compiled.graph));
+    m_workGraph = std::move(compiled.graph);
     // The graph is not a pipeline state, but its descriptor slots resolve from
     // the pass's declarations the same way a pipeline's do.
-    auto slots = std::make_shared<org::PipelineStatePayload>(rhi::PipelinePtr{}, 0u, std::move(compiled.resources),
-        1u, 0u, 0u, std::string("HierarchicalCulling work graph"));
-    slots->layout = PSOManager::GetInstance().GetComputeRootSignature().GetHandle();
-    m_workGraphSlots = std::move(slots);
+    m_workGraphSlots = std::move(compiled.slots);
     m_workGraphInitialization->initialized.store(false, std::memory_order_release);
 }
 
-WorkGraphCullingPass::CompiledWorkGraph WorkGraphCullingPass::CompileWorkGraph() const
+org::modules::ModuleWorkGraph WorkGraphCullingPass::CompileWorkGraph() const
 {
     const bool swClassification = m_config.UsesSWClassification();
     const bool swRasterNode = m_config.softwareRaster == CLodSoftwareRasterMode::WorkGraph;
@@ -111,8 +106,9 @@ WorkGraphCullingPass::CompiledWorkGraph WorkGraphCullingPass::CompileWorkGraph()
     const bool reyes = m_resources.reyes.enabled;
     const bool voxels = m_voxelQueueTable.Enabled();
     const bool rigidOnly = br::render::CLodTryGetBoolSetting(CLodWorkGraphRigidOnlySettingName).value();
-    const std::wstring voxelTableDefine = m_voxelQueueTable.ShaderDefine();
-    const std::vector<DxcDefine> defines = {
+    org::modules::WorkGraphPipelineDesc desc;
+    desc.library = { L"shaders/ClusterLOD/workGraphCulling.hlsl", L"", L"lib_6_8" };
+    desc.defines = {
         { L"CLOD_WG_ENABLE_SW_CLASSIFICATION", swClassification ? L"1" : L"0" },
         { L"CLOD_WG_ENABLE_SW_NODE_OUTPUT", swRasterNode ? L"1" : L"0" },
         { L"CLOD_WG_ENABLE_REYES_VISIBILITY", reyes ? L"1" : L"0" },
@@ -121,65 +117,34 @@ WorkGraphCullingPass::CompiledWorkGraph WorkGraphCullingPass::CompileWorkGraph()
         { L"CLOD_WG_RIGID_ONLY", rigidOnly ? L"1" : L"0" },
         { L"CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW", virtualShadow ? L"1" : L"0" },
         { L"CLOD_VSM_TWO_LAYER_WORKGRAPH_VERSION", virtualShadow ? L"2" : L"0" },
-        { L"CLOD_WG_VOXEL_RASTER_QUEUE_DESCRIPTOR_BUFFER_ID", voxelTableDefine.c_str() },
+        { L"CLOD_WG_VOXEL_RASTER_QUEUE_DESCRIPTOR_BUFFER_ID", m_voxelQueueTable.ShaderDefine() },
         { L"CLOD_FORCE_VIEW_BRANCH", GetClusterLODForcedViewBranch() == 1u ? L"1" : GetClusterLODForcedViewBranch() == 2u ? L"2" : L"0" },
     };
-    ShaderLibraryInfo libInfo(L"shaders/ClusterLOD/workGraphCulling.hlsl", L"lib_6_8");
-    auto compiled = PSOManager::GetInstance().CompileShaderLibrary(libInfo, defines);
-    m_voxelQueueTable.ValidateInterface(compiled.resourceDescriptorSlots, voxels, "workGraphCulling");
-
-    std::vector<rhi::ShaderExportDesc> exports = {
-        { "WG_ObjectCull", nullptr },
-        { "WG_TraverseNodes", nullptr },
-        { "WG_LeafNodes", nullptr },
-        { "WG_ClusterCull1", nullptr },
-        { "WG_ClusterCull2", nullptr },
-        { "WG_ClusterCull4", nullptr },
-        { "WG_ClusterCull8", nullptr },
-        { "WG_ClusterCull16", nullptr },
-        { "WG_ClusterCull32", nullptr },
-        { "WG_ClusterCull64", nullptr },
-    };
-    if (swRasterNode) exports.push_back({ "WG_SWRaster", nullptr });
-    std::vector<rhi::NodeIDDesc> entrypoints = {
-        { "ObjectCull", 0 },
-        { "TraverseNodes", 0 },
-        { "ClusterCull1", 0 },
-    };
+    desc.exports = { "WG_ObjectCull", "WG_TraverseNodes", "WG_LeafNodes", "WG_ClusterCull1", "WG_ClusterCull2", "WG_ClusterCull4",
+        "WG_ClusterCull8", "WG_ClusterCull16", "WG_ClusterCull32", "WG_ClusterCull64" };
+    if (swRasterNode) desc.exports.push_back("WG_SWRaster");
+    desc.entryPoints = { { "ObjectCull", 0 }, { "TraverseNodes", 0 }, { "ClusterCull1", 0 } };
     if (reyes) {
         for (const char* node : { "WG_ReyesSeed", "WG_ReyesSplit1", "WG_ReyesSplit2", "WG_ReyesSplit3",
                  "WG_ReyesSplit4", "WG_ReyesSplit5", "WG_ReyesDice", "WG_ReyesRaster",
                  "WG_ReyesSplitReplay", "WG_ReyesDiceReplay" }) {
-            exports.push_back({ node, nullptr });
+            desc.exports.push_back(node);
         }
         // Phase 2 replays Reyes work through these two extra entry points.
-        entrypoints.push_back({ "ReyesSplitReplay", 0 });
-        entrypoints.push_back({ "ReyesDiceReplay", 0 });
+        desc.entryPoints.push_back({ "ReyesSplitReplay", 0 });
+        desc.entryPoints.push_back({ "ReyesDiceReplay", 0 });
     }
-
-    rhi::ShaderLibraryDesc library{};
-    library.dxil = rhi::ShaderBinary{
-        compiled.libraryBlob->GetBufferPointer(),
-        static_cast<uint32_t>(compiled.libraryBlob->GetBufferSize()) };
-    library.exports = rhi::Span<rhi::ShaderExportDesc>(exports.data(), static_cast<uint32_t>(exports.size()));
-
-    rhi::WorkGraphDesc desc{};
     desc.programName = "HierarchicalCulling";
     desc.flags = rhi::WorkGraphFlags::WorkGraphFlagsIncludeAllAvailableNodes;
-    desc.globalRootSignature = PSOManager::GetInstance().GetComputeRootSignature().GetHandle();
-    desc.libraries = rhi::Span<rhi::ShaderLibraryDesc>(&library, 1);
-    desc.entrypoints = rhi::Span<rhi::NodeIDDesc>(entrypoints.data(), static_cast<uint32_t>(entrypoints.size()));
-    desc.allowStateObjectAdditions = false;
     switch (m_config.softwareRaster) {
-    case CLodSoftwareRasterMode::Disabled: desc.debugName = "HierarchicalCullingWG.HW"; break;
-    case CLodSoftwareRasterMode::Compute: desc.debugName = "HierarchicalCullingWG.ComputeSW"; break;
-    case CLodSoftwareRasterMode::WorkGraph: desc.debugName = "HierarchicalCullingWG.WorkGraphSW"; break;
+    case CLodSoftwareRasterMode::Disabled: desc.name = "HierarchicalCullingWG.HW"; break;
+    case CLodSoftwareRasterMode::Compute: desc.name = "HierarchicalCullingWG.ComputeSW"; break;
+    case CLodSoftwareRasterMode::WorkGraph: desc.name = "HierarchicalCullingWG.WorkGraphSW"; break;
     }
 
-    CompiledWorkGraph result;
-    DeviceManager::GetInstance().GetDevice().CreateWorkGraph(desc, result.graph);
-    result.resources = compiled.resourceDescriptorSlots;
-    return result;
+    auto compiled = br::render::CLodPipelineService().BuildWorkGraph(desc);
+    if (compiled) m_voxelQueueTable.ValidateInterface(compiled.slots->pipelineResources, voxels, "workGraphCulling");
+    return compiled;
 }
 
 br::render::CullingUploader WorkGraphCullingPass::Uploader() const
@@ -223,7 +188,7 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
         CLodIn::Scene::InstanceTransforms,
         CLodIn::Scene::ObjectTransforms,
         CLodIn::View::Cameras,
-        CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+        CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
         CLodIn::Deformation::InverseSkinMatrices,
         CLodIn::Deformation::BoneTransforms,
         CLodIn::Deformation::SkinningInstanceInfo);
@@ -258,7 +223,7 @@ org::ResourceBindingToken WorkGraphCullingPass::DeclareSceneInputs(org::PassBuil
     builder.UnorderedAccess(CLodIn::Outputs::DebugVisualization);
     // Page pool slabs are a group, so new slabs invalidate the declaration.
     if (m_resources.pagePoolSlabs) {
-        builder.ShaderResource(ResourceGroupResolver(m_resources.pagePoolSlabs));
+        builder.ShaderResource(org::modules::ResourceGroupResolver(m_resources.pagePoolSlabs));
     }
     return scratch;
 }

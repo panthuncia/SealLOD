@@ -17,6 +17,7 @@
 
 #include <rhi.h>
 
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "Render/PreparedTablePublisher.h"
@@ -108,14 +109,10 @@ private:
         uint32_t dispatchGridY;
         uint32_t dispatchGridZ;
     };
-    struct CompiledWorkGraph {
-        rhi::WorkGraphPtr graph;
-        org::PipelineResources resources;
-    };
     struct WorkGraphInitializationState { std::atomic_bool initialized{false}; };
 
-    CompiledWorkGraph CompileWorkGraph() const;
-    void InstallWorkGraph(CompiledWorkGraph compiled);
+    org::modules::ModuleWorkGraph CompileWorkGraph() const;
+    void InstallWorkGraph(org::modules::ModuleWorkGraph compiled);
     org::ResourceBindingToken DeclareSceneInputs(org::PassBuilder& builder);
     std::optional<WorkGraphVirtualShadowBindings> DeclareVirtualShadow(org::PassBuilder& builder);
     std::optional<WorkGraphReyesBindings> DeclareReyes(org::PassBuilder& builder);

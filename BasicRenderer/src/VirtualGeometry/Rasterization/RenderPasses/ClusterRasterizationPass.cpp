@@ -11,14 +11,16 @@
 #include <BasicTelemetry/Tracy.h>
 #include <ORGModuleServices/Modules/PassRevision.h>
 
-#include "Pipeline/PipelineState/PSOManager.h"
+#include "VirtualGeometry/Rasterization/CLodRasterPipelines.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
-#include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
+#include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
+#include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
@@ -38,22 +40,11 @@ ClusterRasterizationPass::ClusterRasterizationPass(
     std::shared_ptr<org::Buffer> deepVisibilityNodesBuffer,
     std::shared_ptr<org::Buffer> deepVisibilityCounterBuffer,
     std::shared_ptr<org::Buffer> deepVisibilityOverflowCounterBuffer,
-    std::shared_ptr<org::Buffer> AVBOITConfigBuffer,
-    std::shared_ptr<org::PixelBuffer> AVBOITOccupancyTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITScalarExtinctionTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITChromaticExtinctionTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITIntegratedTransmittanceTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITZeroTransmittanceSliceTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITAccumulationTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITNormalizationTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITShadingExtinctionTexture,
     std::shared_ptr<org::Buffer> visibleClustersResolveBuffer,
     std::shared_ptr<org::ResourceGroup> slabResourceGroup,
     std::shared_ptr<org::PixelBuffer> virtualShadowPageTableTexture,
     std::shared_ptr<org::PixelBuffer> virtualShadowPhysicalPagesTexture,
     std::shared_ptr<org::Buffer> virtualShadowClipmapInfoBuffer,
-    std::shared_ptr<org::PixelBuffer> AVBOITOccupancySliceMaskTexture,
-    std::shared_ptr<org::PixelBuffer> AVBOITEarlyDepthTexture,
     std::shared_ptr<org::Buffer> telemetryBuffer,
     std::shared_ptr<org::Buffer> sourceGroupMismatchCounterBuffer,
     std::shared_ptr<org::Buffer> sourceGroupMismatchDetailsBuffer,
@@ -66,17 +57,6 @@ ClusterRasterizationPass::ClusterRasterizationPass(
     , m_deepVisibilityNodesBuffer(std::move(deepVisibilityNodesBuffer))
     , m_deepVisibilityCounterBuffer(std::move(deepVisibilityCounterBuffer))
     , m_deepVisibilityOverflowCounterBuffer(std::move(deepVisibilityOverflowCounterBuffer))
-    , m_AVBOITConfigBuffer(std::move(AVBOITConfigBuffer))
-    , m_AVBOITOccupancyTexture(std::move(AVBOITOccupancyTexture))
-    , m_AVBOITScalarExtinctionTexture(std::move(AVBOITScalarExtinctionTexture))
-    , m_AVBOITChromaticExtinctionTexture(std::move(AVBOITChromaticExtinctionTexture))
-    , m_AVBOITIntegratedTransmittanceTexture(std::move(AVBOITIntegratedTransmittanceTexture))
-    , m_AVBOITZeroTransmittanceSliceTexture(std::move(AVBOITZeroTransmittanceSliceTexture))
-    , m_AVBOITAccumulationTexture(std::move(AVBOITAccumulationTexture))
-    , m_AVBOITNormalizationTexture(std::move(AVBOITNormalizationTexture))
-    , m_AVBOITShadingExtinctionTexture(std::move(AVBOITShadingExtinctionTexture))
-    , m_AVBOITEarlyDepthTexture(std::move(AVBOITEarlyDepthTexture))
-    , m_AVBOITOccupancySliceMaskTexture(std::move(AVBOITOccupancySliceMaskTexture))
     , m_visibleClustersResolveBuffer(std::move(visibleClustersResolveBuffer))
     , m_virtualShadowPageTableTexture(std::move(virtualShadowPageTableTexture))
     , m_virtualShadowPhysicalPagesTexture(std::move(virtualShadowPhysicalPagesTexture))
@@ -104,7 +84,7 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
     builder.ShaderResource(
             CLodIn::Scene::ObjectTransforms,
             CLodIn::Scene::NormalMatrices,
-            CLodIn::Scene::MeshRecords, CLod::MaterialPalettes, CLod::AssemblyMaterialBases,
+            CLodIn::Scene::MeshRecords, CLod::AssemblyMaterialBases,
             CLodIn::Scene::MeshTemplates,
             CLodIn::Scene::DrawRecords,
             CLodIn::Scene::InstanceTransforms,
@@ -173,36 +153,22 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
     if (m_outputKind == CLodRasterOutputKind::AVBOITOccupancy || m_outputKind == CLodRasterOutputKind::AVBOIT
         || m_outputKind == CLodRasterOutputKind::AVBOITShading) {
         bindings.avboit = true;
-        bindings.avboitConfig = builder.ShaderResource(m_AVBOITConfigBuffer);
+        bindings.avboitConfig = builder.ShaderResource(oit::res::Config);
         if (m_visibleClustersResolveBuffer) {
             bindings.visibleResolve = builder.ShaderResource(m_visibleClustersResolveBuffer);
             bindings.hasVisibleResolve = true;
         }
     }
     if (m_outputKind == CLodRasterOutputKind::AVBOITOccupancy) {
-        builder.UnorderedAccess(m_AVBOITOccupancyTexture, m_AVBOITOccupancySliceMaskTexture);
+        builder.UnorderedAccess(oit::res::Occupancy, oit::res::OccupancySliceMask);
     } else if (m_outputKind == CLodRasterOutputKind::AVBOIT) {
-        builder.UnorderedAccess(m_AVBOITOccupancyTexture, m_AVBOITScalarExtinctionTexture, m_AVBOITChromaticExtinctionTexture);
+        builder.UnorderedAccess(oit::res::Occupancy, oit::res::Extinction, oit::res::ChromaticExtinction);
     } else if (m_outputKind == CLodRasterOutputKind::AVBOITShading) {
-        builder.ShaderResource(
-                CLodIn::TransparentShading::Light::BufferGroup,
-                CLodIn::TransparentShading::Environment::PrefilteredCubemapsGroup,
-                CLodIn::TransparentShading::Environment::InfoBuffer,
-                CLodIn::TransparentShading::Light::ActiveLightIndices,
-                CLodIn::TransparentShading::Light::InfoBuffer,
-                CLodIn::TransparentShading::Light::DirectionalLightCascadeBuffer,
-                CLodIn::TransparentShading::Light::GridCells,
-                CLodIn::TransparentShading::Light::GridIndices,
-                CLodIn::TransparentShading::OpenPBR::FuzzLTC,
-                CLodIn::TransparentShading::OpenPBR::IdealMetalEnergyComplement,
-                CLodIn::TransparentShading::OpenPBR::IdealMetalAverageEnergyComplement,
-                CLodIn::TransparentShading::OpenPBR::OpaqueDielectricAverageEnergyComplement,
-                CLodIn::TransparentShading::Noise::BlueNoise2D,
-            m_AVBOITIntegratedTransmittanceTexture, m_AVBOITZeroTransmittanceSliceTexture);
-        builder.ShaderResource(CLodIn::TransparentShading::OpenPBR::OpaqueDielectricEnergyComplement,
-            {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
+        // What the host's transparent shading reads (oit.shading.v1, AVBOITShade.hlsl's OitHostShade).
+        clod::DeclareCLodShaderInterfaces(builder, { oit::kShaderInterfaceShading });
+        builder.ShaderResource(oit::res::IntegratedTransmittance, oit::res::ZeroTransmittanceSlice);
         const auto target = [&](const auto& resource) { return builder.RenderTarget(resource).View(); };
-        bindings.colors = {target(m_AVBOITAccumulationTexture), target(m_AVBOITNormalizationTexture), target(m_AVBOITShadingExtinctionTexture)};
+        bindings.colors = {target(oit::res::Accumulation), target(oit::res::Normalization), target(oit::res::ShadingExtinction)};
         bindings.hasColors = true;
         if (m_declaredShadowsEnabled) {
             builder.ShaderResource(CLodVsm::ClipmapInfo, CLodVsm::DirectionalPageViewInfo,
@@ -210,10 +176,8 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
                 CLodVsm::CompactMainCamera, CLodVsm::CompactShadowCameras);
             builder.ShaderResource(CLodVsm::PageTable, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
         }
-        if (m_AVBOITEarlyDepthTexture) {
-            bindings.depth = builder.DepthRead(m_AVBOITEarlyDepthTexture).View();
-            bindings.hasDepth = true;
-        }
+        bindings.depth = builder.DepthRead(oit::res::EarlyDepth).View();
+        bindings.hasDepth = true;
     } else if (m_outputKind == CLodRasterOutputKind::VirtualShadow) {
         bindings.virtualShadow = true;
         bindings.pageTable = builder.UnorderedAccess(m_virtualShadowPageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)});
@@ -223,7 +187,7 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
         builder.ShaderResource(CLodVsm::DirectionalPageViewInfo);
         builder.UnorderedAccess(CLodVsm::Stats);
     }
-    if (m_slabResourceGroup) builder.ShaderResource(static_cast<const org::IResourceResolver&>(ResourceGroupResolver(m_slabResourceGroup)));
+    if (m_slabResourceGroup) builder.ShaderResource(static_cast<const org::IResourceResolver&>(org::modules::ResourceGroupResolver(m_slabResourceGroup)));
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     bindings.avboitShading = m_outputKind == CLodRasterOutputKind::AVBOITShading;
     bindings.singleViewVisibility = m_outputKind == CLodRasterOutputKind::VisibilityBuffer && m_viewInputs.size() == 1u;
@@ -417,22 +381,13 @@ void ClusterRasterizationPass::TakeFrameValues(const org::UpdateExecutionContext
         // The host's flag list may be shorter than its bucket count: indexing past it throws, as a checked read always has.
         if (i >= frame->rasterBucketFlags.size()) throw std::out_of_range("CLod raster bucket has no flags");
         const auto flags = frame->rasterBucketFlags[i];
-        const br::PipelineState* pso = m_outputKind == CLodRasterOutputKind::VisibilityBuffer
-            ? PSOManager::GetInstance().TryGetClusterLODRasterPSO(flags, m_wireframe, m_declaredSingleViewVisibility)
-            : m_outputKind == CLodRasterOutputKind::VirtualShadow
-                ? PSOManager::GetInstance().TryGetClusterLODVirtualShadowRasterPSO(flags, m_wireframe)
-            : m_outputKind == CLodRasterOutputKind::AVBOITOccupancy
-                ? PSOManager::GetInstance().TryGetClusterLODAVBOITOccupancyPSO(flags, m_wireframe)
-            : m_outputKind == CLodRasterOutputKind::AVBOIT
-                ? PSOManager::GetInstance().TryGetClusterLODAVBOITRasterPSO(flags, m_wireframe)
-            : m_outputKind == CLodRasterOutputKind::AVBOITShading
-                ? PSOManager::GetInstance().TryGetClusterLODAVBOITShadePSO(flags, m_wireframe, static_cast<UINT>(frame->hostPipelineFlags))
-            : PSOManager::GetInstance().TryGetClusterLODDeepVisibilityRasterPSO(flags, m_wireframe);
-        if (!pso) {
+        auto pipeline = br::render::CLodRequestHardwareRasterPipeline(m_outputKind, flags, m_wireframe,
+            m_declaredSingleViewVisibility, static_cast<uint32_t>(frame->hostPipelineFlags));
+        if (!pipeline.Ready()) {
             ++m_taken.missingPrograms;
             continue;
         }
-        m_taken.steps.push_back({*pso, static_cast<uint64_t>(i) * sizeof(RasterizeClustersCommand)});
+        m_taken.steps.push_back({std::move(pipeline), static_cast<uint64_t>(i) * sizeof(RasterizeClustersCommand)});
     }
 }
 
@@ -441,7 +396,7 @@ void ClusterRasterizationPass::Revision(std::vector<uint64_t>& out) const {
     if (m_taken.disabled) return;
     out.push_back(m_taken.bucketCount | (uint64_t{m_taken.missingPrograms} << 32));
     for (const auto& step : m_taken.steps) {
-        br::render::AppendPipelineRevision(out, step.pipeline);
+        org::modules::AppendPipelineRevision(out, step.pipeline);
         out.push_back(step.argumentsOffset);
     }
     out.push_back(m_taken.virtualShadowPageTableResolution | (uint64_t{m_taken.virtualShadowVirtualResolution} << 32));
@@ -480,7 +435,7 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
     }
     frame.width = m_passWidth;
     frame.height = m_passHeight;
-    if (bindings.hasColors && m_AVBOITAccumulationTexture && m_AVBOITNormalizationTexture && m_AVBOITShadingExtinctionTexture) {
+    if (bindings.hasColors) {
         for (uint32_t i = 0; i < 3; ++i) frame.colorClears[i] = preparation.ClearValue(bindings.colors[i].Resource());
         if (bindings.hasDepth) frame.depthClear = preparation.ClearValue(bindings.depth.Resource());
     }
@@ -531,9 +486,11 @@ ClusterRasterFrame ClusterRasterizationPass::Prepare(
     frame.steps = m_taken.steps;
     const uint32_t missingPrograms = m_taken.missingPrograms;
     uint32_t commandLayoutMismatches = 0u;
-    const auto commandLayout = PSOManager::GetInstance().GetRootSignature().GetHandle();
+    // Every step binds the command signature's layout, the graphics one: the first step's stands for it.
+    const auto* firstPayload = frame.steps.empty() ? nullptr : frame.steps.front().pipeline.PeekPayload();
+    const auto commandLayout = firstPayload ? firstPayload->layout : rhi::PipelineLayoutHandle{};
     for (const auto& step : frame.steps) {
-        if (const auto payload = step.pipeline.GetPayload()) {
+        if (const auto* payload = step.pipeline.PeekPayload()) {
             if (payload->layout.index != commandLayout.index ||
                 payload->layout.generation != commandLayout.generation) {
                 ++commandLayoutMismatches;

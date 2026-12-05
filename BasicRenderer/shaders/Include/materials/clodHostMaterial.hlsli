@@ -5,8 +5,8 @@
 // material slot and a geometry feature mask (clod/clodMaterialSlot.hlsli); this file is the only CLod-facing code that knows
 // what a slot names in BR.
 //
-// In BR a slot names a material record: a palette row (Builtin::CLod::MaterialPalettes) or a mesh's PerMeshBuffer row,
-// which hold the same four words (CLodMaterialPaletteEntry and the head of PerMeshCB in ShaderBuffers.h):
+// In BR a slot is a row of Builtin::PerMeshBuffer, the material record table: a mesh's own record, a material override's or a
+// hierarchy root's palette row, each four words (PerMeshCB and CLodMaterialPaletteEntry in ShaderBuffers.h):
 // - materialDataIndex: the PerMaterialDataBuffer row;
 // - the material evaluation bins, the MaterialManager compile-flag slots for ordinary and Reyes patch pixels;
 // - the raster bucket, a MaterialManager raster bucket whose MaterialRasterFlags pick the raster PSO.
@@ -30,23 +30,8 @@ struct ClodHostMaterialRecord
 
 ClodHostMaterialRecord ClodHostLoadMaterialRecord(uint materialSlot)
 {
-    ClodHostMaterialRecord record;
-    if ((materialSlot & CLOD_MATERIAL_SLOT_MESH_RECORD) != 0u)
-    {
-        StructuredBuffer<PerMeshBuffer> meshes = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
-        const PerMeshBuffer mesh = meshes[materialSlot & ~CLOD_MATERIAL_SLOT_MESH_RECORD];
-        record.materialDataIndex = mesh.materialDataIndex;
-        record.evalBin = mesh.materialEvalCompileFlagsID;
-        record.reyesEvalBin = mesh.materialReyesEvalCompileFlagsID;
-        record.rasterBucket = mesh.rasterBucketIndex;
-    }
-    else
-    {
-        StructuredBuffer<ClodHostMaterialRecord> palettes =
-            ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MaterialPalettes)];
-        record = palettes[materialSlot];
-    }
-    return record;
+    StructuredBuffer<ClodHostMaterialRecord> records = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
+    return records[materialSlot];
 }
 
 // The material evaluation bin a visibility pixel is histogrammed and listed under (VisUtil.hlsl). Every voxel shares the

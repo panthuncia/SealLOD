@@ -125,6 +125,8 @@
 #include "VirtualGeometry/Integration/BrCLodBindings.h"
 #include "VirtualGeometry/GraphIntegration/CLodRayTracingVariant.h"
 #include "Transparency/GraphIntegration/CLodAlphaVariant.h"
+#include "Transparency/GraphIntegration/OitAvboitExtension.h"
+#include "Transparency/Integration/BrOitBindings.h"
 #include "VirtualShadows/GraphIntegration/CLodShadowVariant.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
@@ -132,6 +134,7 @@
 #include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Diagnostics/RenderPasses/DebugGridPass.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include "Render/Runtime/ScopedActiveGraphServices.h"
@@ -1140,8 +1143,11 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
         org::IResourceProvider* providers[] = { m_pMeshManager.get(), m_pObjectManager.get(), m_pViewManager.get(),
             m_pLightManager.get(), m_pEnvironmentManager.get(), m_pMaterialManager.get(), m_pTerrainManager.get(),
             m_pSkeletonManager.get(), &m_coreResourceProvider, m_lensManager.get(), m_ghostFlareManager.get() };
+        // The geometry store is CLod's and lists CLod's names: the renderer registers them under its own (MakeBrCLodBindings).
+        static const org::ModuleBindings clodBindings = br::render::MakeBrCLodBindings();
         for (auto* provider : providers) {
-            if (provider) in.providers.push_back(br::render::SnapshotResourceProvider(*provider));
+            if (provider) in.providers.push_back(br::render::SnapshotResourceProvider(*provider,
+                provider == m_pMeshManager.get() ? &clodBindings : nullptr));
         }
     }
 
@@ -2252,9 +2258,9 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     }
 
     // The technique extensions, in a fixed order: a technique the recipe lacks has no maker.
-    for (const char* id : { "CLodOpaque", "CLodRayTracing", "CLodAlpha", "CLodShadow", "StochasticLighting" }) ids.push_back(id);
+    for (const char* id : { "CLodOpaque", "CLodRayTracing", "CLodAlpha", "OitAvboit", "CLodShadow", "StochasticLighting" }) ids.push_back(id);
     epochs["CLodOpaque"] = epochs["CLodRayTracing"] = epochs["CLodShadow"] = br::render::kVisibilityEpoch;
-    epochs["CLodAlpha"] = epochs["StochasticLighting"] = br::render::kShadingEpoch;
+    epochs["CLodAlpha"] = epochs["OitAvboit"] = epochs["StochasticLighting"] = br::render::kShadingEpoch;
     const auto streaming = persistent.clodStreaming;
     const auto slabs = m_pMeshManager ? m_pMeshManager->GetCLodSlabResourceGroup() : nullptr;
     br::pipeline::PipelineBuildContext extensionContext(
@@ -2403,6 +2409,28 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     for (const auto& entry : m_pipelineRecipe.Techniques()) {
         entry.technique->RegisterExtensions(extensionContext);
     }
+    // The transparency module's AVBOIT, around CLod's transparent raster (the alpha variant places its AVBOIT raster passes in
+    // AVBOIT's phases). It emits passes only in builds whose transparency mode is AVBOIT.
+    if (makers.contains("CLodAlpha")) {
+        makers["OitAvboit"] = [clodContext]() -> ExtensionPtr {
+            OitAvboitOptions options;
+            options.renderSize = [] {
+                const auto size = br::render::CLodFrameSource().BuildRenderSize();
+                return DirectX::XMUINT2{ size.width, size.height };
+            };
+            options.enabled = [] {
+                return br::render::CLodTryGetEnumSetting<CLodTransparencyMode>(CLodTransparencyModeSettingName).value()
+                    == CLodTransparencyMode::AVBOIT;
+            };
+            options.tailInsertPoint = CLodAlphaVariant::TransparentTailInsertPoint();
+            options.compositeInsertPoint = CLodAlphaVariant::TransparentCompositeInsertPoint();
+            // Listed in CLod's diagnostics directory under the alpha variant, as when the variant made them.
+            options.publishDiagnostic = [clodContext](const std::shared_ptr<org::Resource>& resource) {
+                PublishCLodResource(clodContext.get(), GetVariantTraits(CLodExtensionType::AlphaBlend), resource);
+            };
+            return std::make_unique<OitAvboitExtension>(std::move(options));
+        };
+    }
     // CLod streaming's frame tail, in the last graph that writes the feedback: Shading's (the opaque variant, Visibility's, owns
     // streaming; the alpha variant, Shading's, writes feedback too), after every CLod variant's passes of its graph.
     ids.push_back("CLodStreamingTail");
@@ -2456,10 +2484,12 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
     m_frameHostExtensionIds.clear();
     m_frameHostExtensionEpochs.clear();
     // A module's bindings: the recipe's (PipelineRecipe::AddExtension) when it gives any, else BasicRenderer's CLod bindings for
-    // the CLod extension ids. Empty for the renderer's own and older extensions.
+    // the CLod extension ids, its transparency bindings (MakeBrOitBindings) for OitAvboit. Empty for the renderer's own and older
+    // extensions.
     const auto bindingsOf = [this](const std::string& id) -> org::ModuleBindings {
         org::ModuleBindings bindings = m_pipelineRecipe.ExtensionBindings(id);
         if (kAttachCLodBindings && bindings.Empty() && br::render::IsBrCLodExtensionId(id)) return br::render::MakeBrCLodBindings();
+        if (bindings.Empty() && id == "OitAvboit") return br::render::MakeBrOitBindings();
         return bindings;
     };
     const auto add = [&, this](std::string id, org::GraphHost::ExtensionFactory factory) {

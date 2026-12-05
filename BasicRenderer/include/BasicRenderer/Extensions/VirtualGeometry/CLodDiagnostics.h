@@ -95,7 +95,7 @@ namespace clod {
 		std::span<const std::byte> groups;                  // cluster groups (GPU copy: firstGroupVertex carries the part index)
 		std::span<const std::byte> meshMetadata;            // per-mesh metadata rows
 		std::span<const std::byte> clodOffsets;             // per-draw CLod offsets rows
-		std::span<const std::byte> materialPalettes;        // material palette rows
+		std::span<const std::byte> materialRecords;         // host material records by slot (palette rows among them)
 	};
 
 	// What a visibility key names, decoded as the resolve shaders decode it.
@@ -132,7 +132,7 @@ namespace clod {
 		std::uint32_t partMetadata = kCLodDiagnosticInvalid;
 		std::uint64_t partMeshIdentity = 0;
 		std::uint32_t partMaterialSlotCount = 0;
-		std::uint32_t partPerMesh = kCLodDiagnosticInvalid;
+		std::uint32_t partVertexFlags = 0;
 	};
 	CLodClusterMeshDescription DescribeCLodClusterMeshes(std::uint32_t clodOffsetIndex, std::uint32_t globalGroup, const CLodVisKeyTables& tables);
 

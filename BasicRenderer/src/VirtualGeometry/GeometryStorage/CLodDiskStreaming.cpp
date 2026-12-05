@@ -12,7 +12,7 @@
 #include <tracy/Tracy.hpp>
 
 #include <CLod/CachePack.h>
-#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
 #include <BasicTelemetry/Telemetry.h>
 
 namespace br::render {
@@ -232,7 +232,7 @@ void CLodDiskStreamingPipeline::DispatchBatch() {
 	// Dispatch small request batches to amortize scheduler, result-lock, and
 	// wake-up overhead. Requests are still ordered by coordinator priority
 	// before admission, and the bounded batch size limits head-of-line delay.
-	auto& scheduler = TaskSchedulerManager::GetInstance();
+	auto& runner = clod::CLodTaskRunner();
 	const uint32_t taskBatchSize = CLodIoTaskBatchSize();
 	for (size_t batchBegin = 0; batchBegin < batch.size(); batchBegin += taskBatchSize) {
 		const size_t batchEnd = std::min(
@@ -242,8 +242,8 @@ void CLodDiskStreamingPipeline::DispatchBatch() {
 		for (size_t requestIndex = batchBegin; requestIndex < batchEnd; ++requestIndex) {
 			taskRequests.push_back(std::move(batch[requestIndex]));
 		}
-		scheduler.Submit(TaskLane::Streaming, TaskDomain::GeometryStreaming, "CLodDiskStreaming",
-			[this, requests = std::move(taskRequests)]() mutable {
+		runner.Submit({}, clod::CLodTaskLane::Streaming, clod::CLodTaskKind::GeometryStreaming, "CLodDiskStreaming",
+			[this, requests = std::move(taskRequests)](const clod::CLodTaskContext&) mutable {
 			std::vector<CLodDiskStreamingResult> completedResults;
 			completedResults.reserve(requests.size());
 			for (auto& request : requests) {
@@ -1225,7 +1225,7 @@ uint32_t CLodDiskStreamingPipeline::QueueBatch(const std::vector<CLodGroupDiskIO
 
 void CLodDiskStreamingPipeline::FillDebugStats(CLodStreamingDebugStats& stats) const {
 	stats.ioAdmissionTarget = CLodIoAdmissionTarget();
-	stats.ioWorkerCount = TaskSchedulerManager::GetInstance().BlockingThreadCount();
+	stats.ioWorkerCount = clod::CLodTaskRunner().BlockingThreadCount();
 	stats.ioTaskBatchSize = CLodIoTaskBatchSize();
 	{
 		std::lock_guard<std::mutex> lock(m_clodDiskStreamingMutex);

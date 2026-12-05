@@ -7,7 +7,7 @@
 #include "Resources/Buffers/Buffer.h"
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "../shaders/PerPassRootConstants/clodAVBOITDepthWarpRootConstants.h"
+#include "../shaders/oit/rootConstants/avboitDepthWarpRootConstants.h"
 
 AVBOITDepthWarpPass::AVBOITDepthWarpPass(
     std::shared_ptr<org::Buffer> configBuffer,
@@ -22,7 +22,7 @@ AVBOITDepthWarpPass::AVBOITDepthWarpPass(
 AVBOITDepthWarpBindings AVBOITDepthWarpPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/AVBOITDepthWarp.hlsl", L"CLodAVBOITDepthWarpCS", "CLod.AVBOITDepthWarp.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_occupancyHistogramBuffer), builder.UnorderedAccess(m_depthWarpLUTBuffer)};
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/oit/AVBOITDepthWarp.hlsl", L"CLodAVBOITDepthWarpCS", "CLod.AVBOITDepthWarp.PSO")), builder.ShaderResource(m_configBuffer), builder.ShaderResource(m_occupancyHistogramBuffer), builder.UnorderedAccess(m_depthWarpLUTBuffer)};
 }
 
 AVBOITDepthWarpFrame AVBOITDepthWarpPass::Prepare(const AVBOITDepthWarpBindings&, const org::PassPrepareContext&) const {

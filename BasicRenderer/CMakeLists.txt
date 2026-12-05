@@ -379,6 +379,9 @@ set(SOURCES
     "src/Assets/Geometry/MeshInstance.cpp"
     "src/Assets/Geometry/MeshInstanceFactory.cpp"
     "src/VirtualGeometry/GeometryStorage/MeshManager.cpp"
+    "src/VirtualGeometry/GeometryStorage/CLodPagePool.cpp"
+    "src/VirtualGeometry/GeometryStorage/CLodMeshAsset.cpp"
+    "src/VirtualGeometry/GeometryStorage/CLodGeometryStore.cpp"
     "src/VirtualGeometry/GeometryStorage/CLodDiskStreaming.cpp"
     # src/Render
     "src/Runtime/StateGraph/AsyncStateGraph.cpp"
@@ -429,6 +432,7 @@ set(SOURCES
     "src/Scene/Views/ViewStateArtifacts.cpp"
     # src/Render/GraphExtensions
     "src/Transparency/GraphIntegration/CLodAlphaVariant.cpp"
+    "src/Transparency/GraphIntegration/OitAvboitExtension.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodExtension.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodManifest.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodShaderInterfaces.cpp"
@@ -482,7 +486,6 @@ set(SOURCES
     "src/Runtime/Resources/Buffers/BufferView.cpp"
     "src/Runtime/Resources/Buffers/DynamicBuffer.cpp"
     "src/Runtime/Resources/Buffers/DynamicStructuredBuffer.cpp"
-    "src/Runtime/Resources/Buffers/PagePool.cpp"
     "src/Runtime/Resources/Buffers/SortedUnsignedIntBuffer.cpp"
     # src/Scene
     "src/Scene/ECS/ECSManager.cpp"
@@ -519,6 +522,12 @@ set(SOURCES
     "src/Transparency/AVBOIT/RenderPasses/AVBOITResolvePass.cpp"
     "src/Transparency/AVBOIT/RenderPasses/AVBOITSetupPass.cpp"
     "src/Transparency/AVBOIT/RenderPasses/AVBOITSparseClearPass.cpp"
+    "src/Transparency/Integration/BrOitShaderInterfaces.h"
+    "src/Transparency/Integration/BrOitShaderInterfaces.cpp"
+    "src/Transparency/Integration/BrOitBindings.h"
+    "src/Transparency/Integration/BrOitBindings.cpp"
+    "src/Transparency/Samples/OitSampleSpheres.h"
+    "src/Transparency/Samples/OitSampleSpheres.cpp"
     # src/Utilities
     "src/Assets/Textures/Cache/ProcessedTextureCacheIndex.cpp"
     "src/Utilities/MathUtils.cpp"
@@ -530,6 +539,7 @@ set(SOURCES
     "src/VirtualGeometry/Integration/BrCLodBindings.cpp"
     "src/VirtualGeometry/Integration/CLodHost.cpp"
     "src/VirtualGeometry/Integration/BrCLodFrameSource.cpp"
+    "src/VirtualGeometry/Integration/BrCLodRuntime.cpp"
     "src/VirtualGeometry/Integration/CLodSettings.cpp"
     "src/VirtualGeometry/Integration/CLodDebugPanel.cpp"
     "src/VirtualGeometry/Integration/CLodDiagnostics.cpp"
@@ -542,6 +552,8 @@ set(SOURCES
     # src/VirtualGeometry/GraphIntegration
     "src/VirtualGeometry/GraphIntegration/CLodViewTables.cpp"
     # src/VirtualGeometry/Rasterization
+    "src/VirtualGeometry/Rasterization/CLodRasterPipelines.h"
+    "src/VirtualGeometry/Rasterization/CLodRasterPipelines.cpp"
     "src/VirtualGeometry/Rasterization/RenderPasses/ClearDeepVisibilityPass.cpp"
     "src/VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.cpp"
     "src/VirtualGeometry/Rasterization/RenderPasses/ClusterSoftwareRasterizationPass.cpp"
@@ -765,10 +777,14 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_VirtualShadowCasterProvider.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodCommon.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodGpuTypes.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodMeshAsset.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodPagePool.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometryCLodRuntime.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodOptions.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodGeometryTypes.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodResourceNames.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodShaderInterfaces.cpp"
+    "tests/PublicHeaders/Extensions_TransparencyOitShaderInterfaces.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodFrame.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodHost.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodBuildContext.cpp"
@@ -1991,6 +2007,16 @@ add_test(NAME CLodRuntimeBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodRuntimeBoundaryAudit.cmake")
+# The same ratchet on CLod's shaders (cmake/CLodShaderBoundaryAudit.cmake): BasicRenderer shader includes and Builtin:: slot reads.
+add_test(NAME CLodShaderBoundaryAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodShaderBoundaryAudit.cmake")
+# The same ratchet on the transparency module's shaders (cmake/OitShaderBoundaryAudit.cmake).
+add_test(NAME OitShaderBoundaryAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DOIT_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/OitShaderBoundaryAudit.cmake")
 add_test(NAME ShaderPreprocessTests COMMAND ShaderPreprocessTests)
 add_test(NAME SkeletonArtifactCacheTests COMMAND SkeletonArtifactCacheTests)
 add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)

@@ -41,10 +41,13 @@
 #include <HairIntegration/BrHairShaderInterfaces.h>
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include "VirtualGeometry/Integration/BrCLodBindings.h"
+#include "Transparency/Integration/BrOitShaderInterfaces.h"
 #include "VirtualGeometry/Integration/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
 #include <ProceduralWindIntegration/BrWindBindings.h>
 #include <ProceduralWindIntegration/BrWindShaderInterfaces.h>
+#include "Transparency/Integration/BrOitBindings.h"
+#include "Transparency/Samples/OitSampleSpheres.h"
 
 #include <cstdio>
 
@@ -2006,13 +2009,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
     br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
     if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {
-        // CLod finds its material interfaces in the host's service once the host is set (CLodShaderInterfaceService).
+        // CLod finds its material interfaces, and the transparency shading interface its transparent passes call, in the host's
+        // service once the host is set (CLodShaderInterfaceService).
         br::render::RegisterBrCLodShaderInterfaces(*interfaces);
+        br::render::RegisterBrOitShaderInterfaces(*interfaces);
         br::hair::RegisterBrHairShaderInterfaces(*interfaces, std::filesystem::current_path() / "HairShaders");
         br::wind::RegisterBrWindShaderInterfaces(*interfaces, std::filesystem::current_path() / "WindShaders");
     }
     const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
-    auto pipelineRecipe = br::pipeline::MakeBasicRendererDemoPipeline();
+    // Opt-in: BR_DEMO_CLOD_ALPHA=1 adds CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode).
+    br::pipeline::DemoPipelineOptions demoPipelineOptions;
+    if (const char* alpha = std::getenv("BR_DEMO_CLOD_ALPHA")) demoPipelineOptions.clodAlpha = alpha[0] == '1';
+    auto pipelineRecipe = br::pipeline::MakeBasicRendererDemoPipeline(demoPipelineOptions);
     pipelineRecipe.AddExtension("Hair", [hairRuntime, &moduleHost] {
         return std::make_unique<br::hair::BrHairExtension>(hairRuntime, &moduleHost, br::hair::HairExtensionDesc{});
     }, br::render::kVisibilityEpoch, br::hair::MakeBrHairBindings());
@@ -2029,12 +2037,42 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }, br::render::kVisibilityEpoch, br::wind::MakeBrWindBindings());
         spdlog::info("Demo: ProceduralWind added (strength {}, gust {}, direction {} {}).", strength, gust, x, y);
     }
+    // Opt-in: BR_DEMO_OIT_SAMPLE="x,y,z[,ringRadius]" adds the transparency module's sample provider (a ring of glass spheres
+    // there, composited through AVBOIT beside CLod's transparent geometry). Needs BR_DEMO_CLOD_ALPHA=1, which brings the
+    // transparency module in.
+    if (const char* sample = std::getenv("BR_DEMO_OIT_SAMPLE")) {
+        OitSampleSpheresOptions sampleOptions;
+        auto& params = sampleOptions.params;
+        std::sscanf(sample, "%f,%f,%f,%f", &params.center[0], &params.center[1], &params.center[2], &params.ringRadius);
+        pipelineRecipe.AddExtension("OitSampleSpheres", [sampleOptions]() mutable {
+            sampleOptions.enabled = [mode = br::extensions::MakeSettingGetter<CLodTransparencyMode>(CLodTransparencyModeSettingName)] {
+                return mode() == CLodTransparencyMode::AVBOIT;
+            };
+            return std::make_unique<OitSampleSpheresExtension>(sampleOptions);
+        }, br::render::kShadingEpoch, br::render::MakeBrOitBindings());
+        spdlog::info("Demo: transparency sample spheres at {} {} {} (ring radius {}).", params.center[0], params.center[1],
+            params.center[2], params.ringRadius);
+    }
     renderer.Initialize(hwnd, x_res, y_res, std::move(pipelineRecipe));
     hairRuntime->Initialize(std::make_shared<br::hair::BrHairSceneSource>(renderer), &moduleHost);
     spdlog::info("Renderer initialized.");
-    br::extensions::MakeSettingSetter<CLodTransparencyMode>(
-        CLodTransparencyModeSettingName)(CLodTransparencyMode::AVBOIT);
-    spdlog::info("CLOD transparency mode: AVBOIT");
+    // BR_DEMO_CLOD_TRANSPARENCY=<clodTransparencyMode index> picks the starting mode (default AVBOIT), so a run can start in a
+    // mode instead of switching to it once the scene is loaded.
+    CLodTransparencyMode transparencyMode = CLodTransparencyMode::AVBOIT;
+    if (const char* mode = std::getenv("BR_DEMO_CLOD_TRANSPARENCY"); mode && mode[0] >= '0' && mode[0] <= '9')
+        transparencyMode = static_cast<CLodTransparencyMode>(mode[0] - '0');
+    br::extensions::MakeSettingSetter<CLodTransparencyMode>(CLodTransparencyModeSettingName)(transparencyMode);
+    spdlog::info("CLOD transparency mode: {}", static_cast<int>(transparencyMode));
+    // BR_DEMO_CLOD_CULLING=<clodCullingBackend index> and BR_DEMO_CLOD_SW_RASTER=<clodSoftwareRasterMode index> pick the
+    // starting culling backend and software raster mode (switching the backend once rendering trips a graph replacement).
+    if (const char* culling = std::getenv("BR_DEMO_CLOD_CULLING"); culling && culling[0] >= '0' && culling[0] <= '9') {
+        br::extensions::MakeSettingSetter<CLodCullingBackend>(CLodCullingBackendSettingName)(static_cast<CLodCullingBackend>(culling[0] - '0'));
+        spdlog::info("CLOD culling backend: {}", culling[0] - '0');
+    }
+    if (const char* sw = std::getenv("BR_DEMO_CLOD_SW_RASTER"); sw && sw[0] >= '0' && sw[0] <= '9') {
+        br::extensions::MakeSettingSetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)(static_cast<CLodSoftwareRasterMode>(sw[0] - '0'));
+        spdlog::info("CLOD software raster mode: {}", sw[0] - '0');
+    }
     br::extensions::MakeSettingSetter<bool>("rememberCameraPose")(
         cameraState.rememberCameraPose);
     if (const char* outputTypeValue = std::getenv("SARP_DEBUG_OUTPUT_TYPE");

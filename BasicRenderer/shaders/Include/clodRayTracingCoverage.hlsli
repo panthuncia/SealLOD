@@ -1,9 +1,11 @@
 #ifndef CLOD_RAY_TRACING_COVERAGE_HLSLI
 #define CLOD_RAY_TRACING_COVERAGE_HLSLI
 
-#include "include/reyesPatchCommon.hlsli"
+#include "include/clodStructs.hlsli"
+#include "include/clod/vertexFlags.hlsli"
 #include "host/clod_material_raster.hlsli"
 #include "host/clod_scene.hlsli"
+#include "include/clod/clodDrawMesh.hlsli"
 
 // Draws the ray tracing view can represent with rigid CLAS at their page positions. Everything else keeps
 // rasterizing. Must depend only on the draw, so the two views agree: the RT view keeps exactly what raster drops when
@@ -15,19 +17,19 @@ bool CLodMeshAssemblyTraceable(CLodMeshMetadata clodMeshMetadata)
     return clodMeshMetadata.assemblyInstanceCount == 0u || (clodMeshMetadata.meshFlags & CLOD_MESH_FLAG_PART_PORTAL_ROOT) != 0u;
 }
 
-bool CLodDrawIsRayTracingCovered(ClodMeshRecord perMesh, CLodMeshMetadata clodMeshMetadata)
+bool CLodDrawIsRayTracingCovered(ClodMeshTemplate meshTemplate, CLodMeshMetadata clodMeshMetadata)
 {
-    if ((perMesh.vertexFlags & VERTEX_SKINNED) != 0u || !CLodMeshAssemblyTraceable(clodMeshMetadata))
+    if ((clodMeshMetadata.vertexFlags & VERTEX_SKINNED) != 0u || !CLodMeshAssemblyTraceable(clodMeshMetadata))
     {
         return false;
     }
-    return !ClodHostHasMeaningfulDisplacement(ClodHostRasterMaterialFromMesh(perMesh));
+    return !ClodHostHasMeaningfulDisplacement(CLodTemplateMeshRasterMaterial(meshTemplate));
 }
 
 // Path tracing has no raster to agree with: displaced materials trace their base mesh rather than disappear.
-bool CLodDrawIsPathTraced(ClodMeshRecord perMesh, CLodMeshMetadata clodMeshMetadata)
+bool CLodDrawIsPathTraced(CLodMeshMetadata clodMeshMetadata)
 {
-    return (perMesh.vertexFlags & VERTEX_SKINNED) == 0u && CLodMeshAssemblyTraceable(clodMeshMetadata);
+    return (clodMeshMetadata.vertexFlags & VERTEX_SKINNED) == 0u && CLodMeshAssemblyTraceable(clodMeshMetadata);
 }
 
 #endif // CLOD_RAY_TRACING_COVERAGE_HLSLI

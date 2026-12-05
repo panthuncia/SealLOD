@@ -19,7 +19,7 @@ bool CLodRtGroupPlacement(ClusterLODGroup group, out uint slabDescriptor, out ui
     slabByteOffset = 0u;
     signature = 0x811C9DC5u;
     bool any = false;
-    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
     [loop]
     for (uint s = 0u; s < group.segmentCount; ++s) {
         const ClusterLODGroupSegment segment = segments[group.firstSegment + s];
@@ -46,15 +46,15 @@ bool CLodRtGroupLocation(ClusterLODGroup group, out uint slabDescriptor, out uin
 // Whether streaming has the group's pages in, as culling's CLodGroupIsResident.
 bool CLodRtGroupResident(uint groupGlobalIndex)
 {
-    StructuredBuffer<CLodStreamingRuntimeState> runtimeState = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingRuntimeState)];
+    StructuredBuffer<CLodStreamingRuntimeState> runtimeState = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingRuntimeState)];
     if (groupGlobalIndex >= runtimeState[0].activeGroupScanCount) return false;
-    ByteAddressBuffer nonResidentBits = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::StreamingNonResidentBits)];
+    ByteAddressBuffer nonResidentBits = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::StreamingNonResidentBits)];
     return (nonResidentBits.Load((groupGlobalIndex >> 5u) * 4u) & (1u << (groupGlobalIndex & 31u))) == 0u;
 }
 
 uint CLodRtGroupClusterCount(ClusterLODGroup group)
 {
-    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Segments)];
+    StructuredBuffer<ClusterLODGroupSegment> segments = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Segments)];
     uint count = 0u;
     [loop]
     for (uint s = 0u; s < group.segmentCount; ++s) {

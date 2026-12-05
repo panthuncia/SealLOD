@@ -71,13 +71,13 @@ bool TryGetMaterialEvalDataIndexFromCluster(
     const uint meshletIndex = CLodVisibleClusterMeshletIndex(packedCluster);
     const uint drawRecordIndex = CLodVisibleClusterInstanceID(packedCluster);
     PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDraw(drawRecordIndex);
-    PerMeshBuffer mesh = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)][instanceData.perMeshBufferIndex];
+    PerMeshBuffer mesh = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)][instanceData.materialSlotBase];
     StructuredBuffer<InstanceDrawRecord> instanceDrawRecords = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::InstanceDrawRecordBuffer)];
     InstanceDrawRecord draw = instanceDrawRecords[drawRecordIndex];
-    StructuredBuffer<CLodMeshMetadata> meshMetadata = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::MeshMetadata)];
+    StructuredBuffer<CLodMeshMetadata> meshMetadata = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
     CLodMeshMetadata metadata = meshMetadata[mesh.clodMeshMetadataIndex];
-    StructuredBuffer<uint> groupChunks = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::GroupChunks)];
-    StructuredBuffer<CLodGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CLod::Groups)];
+    StructuredBuffer<uint> groupChunks = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::GroupChunks)];
+    StructuredBuffer<CLodGroup> groups = ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
     uint groupChunkIndex = metadata.groupChunkBase + meshletIndex / CLOD_GROUP_CHUNK_SIZE;
     uint groupInChunk = meshletIndex % CLOD_GROUP_CHUNK_SIZE;
     uint groupIndex = groupChunks[groupChunkIndex] + groupInChunk;

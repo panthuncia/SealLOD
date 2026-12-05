@@ -2368,7 +2368,7 @@ bool WritePayloadCache(
             WritePrebuilt(writer, prebuiltData);
             WriteObjectReyesAtlasBakeData(writer, mesh->GetObjectReyesAtlasBakeData());
         }
-        const auto& meshCB = mesh->GetPerMeshCBData();
+        const auto& meshCB = mesh->GetGeometryInfo();
         {
             ZoneScopedN("NifLoader::WritePayloadCache::Mesh::WriteSkinning");
             writer.Pod(meshCB.vertexFlags);

@@ -18,14 +18,12 @@
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
 #include <BasicRenderer/Streaming/GeometryRequests.h>
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
-#include <BasicRenderer/Assets/Import/CLodCache.h>
-#include "VirtualGeometry/GeometryStorage/CLodDiskStreaming.h"
+#include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "RenderPasses/Base/PassReturn.h"
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
-#include <BasicRenderer/Streaming/TaskScheduler.h>
-#include "BasicRenderer/Extensions/Buffers/LazyDynamicStructuredBuffer.h"
-#include "BasicRenderer/Extensions/Buffers/PagePool.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include "Interfaces/IResourceProvider.h"
 
 class Mesh;
@@ -49,16 +47,11 @@ using PublishedGpuBufferVersion = org::services::PublishedBufferVersion;
 namespace org::runtime { class IUploadService; }
 class PublishedStateResourceResolver;
 
-class MeshManager : public org::IResourceProvider, private br::render::ICLodDiskStreamingStorage {
+// BasicRenderer's side of CLod geometry: the mesh records (PerMeshCB) and material palette rows, the wind type skeletons,
+// Mesh and MeshInstance bookkeeping, and the publication of the geometry tables. CLod's own tables, templates and streaming
+// are the CLod geometry store's (CLodGeometryStore.h), which it owns; its streaming calls forward there.
+class MeshManager : public org::IResourceProvider {
 public:
-
-
-
-
-	// Represents the outcome of a single disk-streamed group IO.
-
-
-
 	static std::unique_ptr<MeshManager> CreateUnique() {
 		return std::unique_ptr<MeshManager>(new MeshManager());
 	}
@@ -67,8 +60,6 @@ public:
 	bool AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVertices);
 	void RemoveMesh(Mesh* mesh);
 	void RemoveMeshInstance(MeshInstance* mesh);
-
-
 
 	void AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes, bool useMeshletReorderedVertices);
 	void SetSkeletonManager(SkeletonManager* manager) { m_skeletonManager = manager; }
@@ -87,80 +78,71 @@ public:
 	void AcknowledgePublishedBufferState(
 		const std::shared_ptr<const br::render::PublishedRendererState>& published);
 	ICLodGeometryStorage& GetCLodGeometryStorage() noexcept;
+	clod::CLodGeometryStore& GetCLodGeometryStore() noexcept { return *m_store; }
+	const clod::CLodGeometryStore& GetCLodGeometryStore() const noexcept { return *m_store; }
 	[[nodiscard]] std::optional<br::render::ArtifactVersionHandle>
 		GeometryResidencyVersion() const;
 	std::vector<br::render::StaticMeshTemplateRegistration> AddStaticMeshTemplatesBulk(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
 	// Posts the requests and returns: preparation runs on one serialized consumer, so
 	// import workers never wait on the authoring registry. Any thread.
 	void PrepareStaticMeshTemplateResourcesAsync(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
-	uint32_t GetCLodMaxTraversalDepth() const { return m_clodActiveMaxTraversalDepth.load(std::memory_order_acquire); }
 
-	void GetCLodActiveUniqueAssetGroupRanges(std::vector<br::render::CLodActiveGroupRange>& outRanges, uint32_t& outMaxGroupIndex) const;
-	void GetCLodCoarsestUniqueAssetGroupRanges(std::vector<br::render::CLodActiveGroupRange>& outRanges) const;
-
+	// CLod streaming: the store's (CLodGeometryStore.h has their contracts).
+	uint32_t GetCLodMaxTraversalDepth() const { return m_store->GetCLodMaxTraversalDepth(); }
+	void GetCLodActiveUniqueAssetGroupRanges(std::vector<br::render::CLodActiveGroupRange>& outRanges, uint32_t& outMaxGroupIndex) const { m_store->GetCLodActiveUniqueAssetGroupRanges(outRanges, outMaxGroupIndex); }
+	void GetCLodCoarsestUniqueAssetGroupRanges(std::vector<br::render::CLodActiveGroupRange>& outRanges) const { m_store->GetCLodCoarsestUniqueAssetGroupRanges(outRanges); }
 	// Slow fallback snapshot for registry/device reset recovery. Normal CLod
 	// streaming consumes incremental domain events instead.
-	void GetCLodStreamingDomainSnapshot(br::render::CLodStreamingDomainSnapshot& outSnapshot) const;
-
-
-
-	void DrainCLodStreamingDomainEvents(std::vector<br::render::CLodStreamingDomainEvent>& outEvents, uint64_t& outGeneration);
-	bool TryGetCLodParentGroup(uint32_t groupGlobalIndex, uint32_t& outParentGlobalIndex) const;
-	void GetCLodChildGroups(uint32_t parentGroupGlobalIndex, std::vector<uint32_t>& outChildGroups) const;
+	void GetCLodStreamingDomainSnapshot(br::render::CLodStreamingDomainSnapshot& outSnapshot) const { m_store->GetCLodStreamingDomainSnapshot(outSnapshot); }
+	void DrainCLodStreamingDomainEvents(std::vector<br::render::CLodStreamingDomainEvent>& outEvents, uint64_t& outGeneration) { m_store->DrainCLodStreamingDomainEvents(outEvents, outGeneration); }
+	bool TryGetCLodParentGroup(uint32_t groupGlobalIndex, uint32_t& outParentGlobalIndex) const { return m_store->TryGetCLodParentGroup(groupGlobalIndex, outParentGlobalIndex); }
+	void GetCLodChildGroups(uint32_t parentGroupGlobalIndex, std::vector<uint32_t>& outChildGroups) const { m_store->GetCLodChildGroups(parentGroupGlobalIndex, outChildGroups); }
 	// The CLOD_BRANCH_* the frame's views take (forked DAGs). With the voxel branch active, parents and children follow
 	// it; otherwise the triangle branch's. The streaming system sets this (CLodStreamingSystem::SetActiveBranches).
-	void SetCLodActiveBranches(uint32_t branches) noexcept { m_clodActiveBranches.store(branches, std::memory_order_release); }
-	uint32_t GetCLodActiveBranches() const noexcept { return m_clodActiveBranches.load(std::memory_order_acquire); }
-
+	void SetCLodActiveBranches(uint32_t branches) noexcept { m_store->SetCLodActiveBranches(branches); }
+	uint32_t GetCLodActiveBranches() const noexcept { return m_store->GetCLodActiveBranches(); }
 	// Patch a single group's error field in the GPU groups buffer.
 	// Used by the streaming system to override error for residency transitions.
-	void PatchCLodGroupError(uint32_t groupGlobalIndex, float error);
-
-	br::render::CLodStreamingDebugStats GetCLodStreamingDebugStats() const;
+	void PatchCLodGroupError(uint32_t groupGlobalIndex, float error) { m_store->PatchCLodGroupError(groupGlobalIndex, error); }
+	br::render::CLodStreamingDebugStats GetCLodStreamingDebugStats() const { return m_store->GetCLodStreamingDebugStats(); }
 	// False when the group isn't resident right now. Takes no lock that publication holds.
-	bool GetCLodRayTracingGroup(uint32_t groupGlobalIndex, br::render::CLodRayTracingGroupLookup& out) const;
-	void ProcessCLodDiskStreamingIO();
-
+	bool GetCLodRayTracingGroup(uint32_t groupGlobalIndex, br::render::CLodRayTracingGroupLookup& out) const { return m_store->GetCLodRayTracingGroup(groupGlobalIndex, out); }
+	void ProcessCLodDiskStreamingIO() { m_store->ProcessCLodDiskStreamingIO(); }
 	// Drains groups that completed disk streaming since the last call.
-	// The extension uses this to learn which groups became resident (or failed)
-	// so it can update the GPU-visible non-resident bitset accordingly.
-	void DrainCompletedCLodDiskStreamingGroups(std::vector<br::render::CLodDiskStreamingCompletion>& outCompletions);
-
+	void DrainCompletedCLodDiskStreamingGroups(std::vector<br::render::CLodDiskStreamingCompletion>& outCompletions) { m_store->DrainCompletedCLodDiskStreamingGroups(outCompletions); }
 	// Focused eviction: frees a resident group's page-pool pages, marks it
 	// non-resident, and uploads the chunk table.  Returns true on success.
-	bool FreeCLodGroupEviction(uint32_t groupGlobalIndex);
-	bool EvictCLodGroupResidency(uint32_t groupGlobalIndex, bool clearPageMapEntries);
-
+	bool FreeCLodGroupEviction(uint32_t groupGlobalIndex) { return m_store->FreeCLodGroupEviction(groupGlobalIndex); }
+	bool EvictCLodGroupResidency(uint32_t groupGlobalIndex, bool clearPageMapEntries) { return m_store->EvictCLodGroupResidency(groupGlobalIndex, clearPageMapEntries); }
 	bool CommitCLodGroupResidency(
 		uint32_t groupGlobalIndex,
 		const ClusterLODGroupChunk& chunk,
 		std::span<const uint32_t> meshPageIndices,
 		std::span<const GroupPageMapEntry> pageMapEntries,
 		std::span<const PagePool::PageAllocation> pageAllocations,
-		uint64_t streamedBytes = 0u);
-
+		uint64_t streamedBytes = 0u) {
+		return m_store->CommitCLodGroupResidency(groupGlobalIndex, chunk, meshPageIndices, pageMapEntries, pageAllocations, streamedBytes);
+	}
 	// Queues disk I/O for a group without any residency side-effects.
-	// Returns true if the request was queued (or was already in the queue).
-	uint32_t QueueCLodGroupDiskIOBatch(const std::vector<br::render::CLodGroupDiskIOBatchRequest>& requests, std::vector<bool>* outQueuedByRequest = nullptr);
-	bool QueueCLodGroupDiskIO(uint32_t groupGlobalIndex, const std::vector<bool>& segmentNeedsFetch = {}, const std::vector<uint32_t>& preAllocatedPages = {}, uint32_t priority = 0u, const CLodCache::GroupPayloadLayoutMetadata* prefetchedLayout = nullptr);
-	bool TryGetCLodGroupPayloadLayout(uint32_t groupGlobalIndex, CLodCache::GroupPayloadLayoutMetadata& outLayout, std::string* outMessage = nullptr);
-	bool IsCLodStreamingDirectStorageEnabled() const { return m_clodDiskStreaming->IsDirectStorageEnabled(); }
-	bool HasPendingCLodDirectStorageLaunches() const;
-	bool HasPendingCLodDirectStorageUploads() const;
-	std::pair<std::size_t, std::size_t> GetPendingCLodDirectStorageCounts() const;
-	bool LaunchPendingCLodDirectStorageUploads(rhi::Timeline waitTimeline, uint64_t waitValue);
-
+	uint32_t QueueCLodGroupDiskIOBatch(const std::vector<br::render::CLodGroupDiskIOBatchRequest>& requests, std::vector<bool>* outQueuedByRequest = nullptr) { return m_store->QueueCLodGroupDiskIOBatch(requests, outQueuedByRequest); }
+	bool QueueCLodGroupDiskIO(uint32_t groupGlobalIndex, const std::vector<bool>& segmentNeedsFetch = {}, const std::vector<uint32_t>& preAllocatedPages = {}, uint32_t priority = 0u, const CLodCache::GroupPayloadLayoutMetadata* prefetchedLayout = nullptr) { return m_store->QueueCLodGroupDiskIO(groupGlobalIndex, segmentNeedsFetch, preAllocatedPages, priority, prefetchedLayout); }
+	bool TryGetCLodGroupPayloadLayout(uint32_t groupGlobalIndex, CLodCache::GroupPayloadLayoutMetadata& outLayout, std::string* outMessage = nullptr) { return m_store->TryGetCLodGroupPayloadLayout(groupGlobalIndex, outLayout, outMessage); }
+	bool IsCLodStreamingDirectStorageEnabled() const { return m_store->IsCLodStreamingDirectStorageEnabled(); }
+	bool HasPendingCLodDirectStorageLaunches() const { return m_store->HasPendingCLodDirectStorageLaunches(); }
+	bool HasPendingCLodDirectStorageUploads() const { return m_store->HasPendingCLodDirectStorageUploads(); }
+	std::pair<std::size_t, std::size_t> GetPendingCLodDirectStorageCounts() const { return m_store->GetPendingCLodDirectStorageCounts(); }
+	bool LaunchPendingCLodDirectStorageUploads(rhi::Timeline waitTimeline, uint64_t waitValue) { return m_store->LaunchPendingCLodDirectStorageUploads(waitTimeline, waitValue); }
 	// Returns true if the group currently has disk I/O queued or in-flight.
-	bool IsCLodGroupDiskIOQueued(uint32_t groupGlobalIndex) const;
-
-	// Invalidates all in-flight and queued disk streaming IO.
-	// Bumps a generation counter so that stale in-flight results are rejected.
-	// Must be called when page allocations are invalidated (e.g. render graph rebuild).
-	void InvalidateCLodDiskStreamingPipeline();
-
-	// Retrieves the chunk hint and vertex byte size for a group so that
-	// the caller can compute the estimated page count before dispatching I/O.
-	br::render::CLodGroupStreamingInfo GetCLodGroupStreamingInfo(uint32_t groupGlobalIndex) const;
+	bool IsCLodGroupDiskIOQueued(uint32_t groupGlobalIndex) const { return m_store->IsCLodGroupDiskIOQueued(groupGlobalIndex); }
+	// Invalidates all in-flight and queued disk streaming IO (e.g. render graph rebuild).
+	void InvalidateCLodDiskStreamingPipeline() { m_store->InvalidateCLodDiskStreamingPipeline(); }
+	br::render::CLodGroupStreamingInfo GetCLodGroupStreamingInfo(uint32_t groupGlobalIndex) const { return m_store->GetCLodGroupStreamingInfo(groupGlobalIndex); }
+	// Access the CLod page pool (may be null if no CLod meshes loaded).
+	PagePool* GetCLodPagePool() const { return m_store->GetCLodPagePool(); }
+	std::shared_ptr<org::ResourceGroup> GetCLodSlabResourceGroup() const { return m_store->GetCLodSlabResourceGroup(); }
+	void SetCLodStreamingUploadFunction(PagePool::UploadFn fn) { m_store->SetCLodStreamingUploadFunction(std::move(fn)); }
+	void SetCLodStreamingWakeFunction(std::function<void()> fn) { m_store->SetCLodStreamingWakeFunction(std::move(fn)); }
+	uint64_t GetActiveMeshletCount() const { return m_store->GetActiveMeshletCount(); }
 
 	void UpdatePerMeshBuffer(std::unique_ptr<org::BufferView>& view, PerMeshCB& data);
 	void UpdatePerMeshInstanceBuffer(std::unique_ptr<org::BufferView>& view, PerMeshInstanceCB& data);
@@ -168,13 +150,6 @@ public:
 	void ReleasePerMeshOverrideBuffer(std::unique_ptr<org::BufferView>& view);
 	void SetViewManager(ViewManager* viewManager) { m_pViewManager = viewManager; }
 
-	// Access the CLod page pool (may be null if no CLod meshes loaded).
-	PagePool* GetCLodPagePool() const override { return m_clodPagePool.get(); }
-	std::shared_ptr<org::ResourceGroup> GetCLodSlabResourceGroup() const {
-		return m_clodPagePool ? m_clodPagePool->GetSlabResourceGroup() : nullptr;
-	}
-	void SetCLodStreamingUploadFunction(PagePool::UploadFn fn);
-	void SetCLodStreamingWakeFunction(std::function<void()> fn);
 	// Published CLod residency bitsets: built by CLod streaming, required by every
 	// geometry cut for the groups its table references. Null until the renderer
 	// state services are installed.
@@ -182,7 +157,6 @@ public:
 		std::lock_guard lock(m_geometryBufferGraphMutex);
 		return m_clodResidencyStorages;
 	}
-	uint64_t GetActiveMeshletCount() const { return m_activeMeshletCount; }
 
 	std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
 	std::vector<org::ResourceIdentifier> GetSupportedKeys() override;
@@ -191,158 +165,27 @@ public:
 
 private:
 	MeshManager();
+	// The store's tables and BasicRenderer's, as one provider.
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;
 
 	// Base meshes
-	std::shared_ptr<org::DynamicBuffer> m_perMeshBuffers;
+	std::shared_ptr<org::DynamicBuffer> m_perMeshBuffers; // PerMeshCB material records: meshes', material overrides' and palette rows
+	// CLod's tables, templates and streaming.
+	std::unique_ptr<clod::CLodGeometryStore> m_store;
 
-	// mesh instances
-	std::shared_ptr<org::DynamicBuffer> m_perMeshInstanceBuffers;
-
-	std::shared_ptr<org::DynamicBuffer> m_perMeshInstanceClodOffsets;
-	std::shared_ptr<org::DynamicBuffer> m_clodSharedGroupChunks;
-	std::shared_ptr<org::DynamicBuffer> m_clodMeshMetadata;
-	std::shared_ptr<org::DynamicBuffer> m_clodHierarchyLevelInfos;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODGroups;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODSegments;
-
-	//std::shared_ptr<DynamicBuffer> m_clusterLODMeshlets;
-	//std::shared_ptr<DynamicBuffer> m_clusterLODMeshletBounds;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODNodes;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODNodeSkinningInfos;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODNodeBoneIndices;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODAssemblyTransforms;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODAssemblyInstances;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODAssemblyBoneRemaps;
-	std::shared_ptr<org::DynamicBuffer> m_clusterLODAssemblyBoneRemapIndices;
-	std::shared_ptr<org::DynamicBuffer> m_clodGroupPageMap;
-	std::shared_ptr<org::DynamicBuffer> m_clodAssemblyMaterialBases; // uint per assembly transform
-	std::shared_ptr<org::DynamicBuffer> m_clodMaterialPalettes; // CLodMaterialPaletteEntry rows
 	std::mutex m_materialPaletteMutex;
 	std::unordered_map<std::string, uint32_t> m_materialPaletteRows; // palette bytes -> first row
 	std::vector<std::unique_ptr<org::BufferView>> m_materialPaletteViews;
 	uint32_t AcquireMaterialPaletteRows(const std::vector<CLodMaterialPaletteEntry>& palette);
-	uint64_t m_activeMeshletCount = 0;
 
-	struct PreparedCLodContainer {
-		std::weak_ptr<Mesh> mesh;
-		std::wstring resolvedPath;
-		std::shared_ptr<const CLodCache::MappedContainerLease> lease;
-		uint32_t pageCount = 0;
-	};
-	std::mutex m_preparedCLodContainersMutex;
-	std::unordered_map<Mesh*, PreparedCLodContainer> m_preparedCLodContainers;
-
-	// The disk source (br::render::CLodMeshDiskSource) is the part CLod disk streaming reads.
-	struct CLodSharedStreamingState : br::render::CLodMeshDiskSource {
-		struct ResidentGroupAllocations {
-			// Per-child page allocations (one page per child)
-			std::vector<PagePool::PageAllocation> pageAllocations;
-
-			void Reset() {
-				pageAllocations.clear();
-			}
-		};
-
-		Mesh* mesh = nullptr;
-		uint32_t maxTraversalDepth = 0;
-		uint32_t vertexByteSize = 0;
-		std::vector<ClusterLODRuntimeSummary::GroupChunkHint> groupChunkHints;
-		std::unique_ptr<org::BufferView> ownedMeshMetadataView;
-		uint32_t clodMeshMetadataIndex = 0;
-		uint32_t groupsBase = 0;
-		uint32_t groupCount = 0;
-		std::unique_ptr<org::BufferView> ownedGroupChunksView;
-		std::unique_ptr<org::BufferView> ownedAssemblyMaterialBasesView;
-		org::BufferView* groupChunksView = nullptr;
-		std::vector<ClusterLODGroupChunk> baselineGroupChunks;
-		std::vector<uint8_t> groupResidentFlags;
-		std::vector<ResidentGroupAllocations> residentGroupAllocations;
-		uint32_t activeInstanceCount = 0;
-
-		// Copies of hierarchy data needed at streaming-apply time.
-		// (The Mesh releases its CPU copies after setup via ReleaseCLodHierarchyCpuData.)
-		std::vector<ClusterLODGroup> groups;
-		std::vector<ClusterLODGroupSegment> segments;
-		std::vector<uint32_t> groupPageReferences;
-		std::vector<uint32_t> groupPageReferenceOffsets;
-
-		// Parent-child mapping and original error values, copied from
-		// the runtime summary at AddMesh time so that the streaming
-		// domain snapshot always has reliable data regardless of mesh
-		// object lifetime or summary state.
-		std::vector<int32_t> parentGroupByLocal;
-		std::vector<std::vector<uint32_t>> childrenByLocalParent;
-		// A forked DAG's voxel-branch parents and children (ClusterLODRuntimeSummary::voxelParentGroupByLocal). Empty
-		// when the mesh is not forked.
-		std::vector<int32_t> voxelParentGroupByLocal;
-		std::vector<std::vector<uint32_t>> voxelChildrenByLocalParent;
-		std::vector<float> groupErrorByLocal;
-		std::vector<ClusterLODRuntimeSummary::GroupRange> coarsestRanges;
-
-		// GroupPageMap buffer view for this mesh's page map entries.
-		std::unique_ptr<org::BufferView> ownedPageMapView;
-		uint32_t pageMapGlobalBase = 0; // global offset into GroupPageMap buffer
-		uint32_t totalPageMapEntries = 0;
-		std::vector<GroupPageMapEntry> pageMapEntriesCPU; // CPU mirror for UpdateView
-	};
-
-	struct CLodSharedStreamingRange {
-		uint32_t begin = 0;
-		uint32_t end = 0;
-		std::shared_ptr<CLodSharedStreamingState> state;
-	};
-
-	// Global group index -> shared streaming state, readable from any thread without a lock. Writers hold
-	// m_staticTemplatePublicationMutex. The index space is cut into chunks of 4096 groups; each chunk holds the ranges
-	// that overlap it, sorted by begin, as an immutable vector swapped in atomically. A write therefore costs the
-	// chunks its range touches, never the scene, and a read is one atomic load and a binary search.
-	class CLodGroupRangeIndex {
-	public:
-		CLodGroupRangeIndex() = default;
-		CLodGroupRangeIndex(const CLodGroupRangeIndex&) = delete;
-		CLodGroupRangeIndex& operator=(const CLodGroupRangeIndex&) = delete;
-		~CLodGroupRangeIndex();
-		void Insert(const CLodSharedStreamingRange& range);
-		// Removes the range [begin, end) if it still belongs to state.
-		void Remove(uint32_t begin, uint32_t end, const CLodSharedStreamingState* state);
-		std::shared_ptr<CLodSharedStreamingState> Find(uint32_t groupGlobalIndex, uint32_t& outGroupLocalIndex) const;
-
-	private:
-		using Chunk = std::vector<CLodSharedStreamingRange>;
-		using ChunkSlot = std::atomic<std::shared_ptr<const Chunk>>;
-		static constexpr uint32_t kChunkShift = 12u;
-		static constexpr uint32_t kBlockShift = 10u;
-		static constexpr uint32_t kBlockCount = 256u; // 2^30 groups.
-		struct Block {
-			std::array<ChunkSlot, 1u << kBlockShift> chunks;
-		};
-		ChunkSlot* WritableSlot(uint32_t chunk);
-		const ChunkSlot* ReadableSlot(uint32_t chunk) const;
-		template <typename Edit> void EditChunks(uint32_t begin, uint32_t end, Edit&& edit);
-		std::array<std::atomic<Block*>, kBlockCount> m_blocks{};
-	};
-
-	struct CLodStreamingInstanceState {
-		MeshInstance* instance = nullptr;
-		uint32_t meshInstanceIndex = 0;
-		uint32_t groupsBase = 0;
-		uint32_t groupCount = 0;
-		std::shared_ptr<CLodSharedStreamingState> sharedMeshState;
-	};
-
-	std::unordered_map<uint32_t, CLodStreamingInstanceState> m_clodStreamingStateByInstanceIndex;
+	// A dynamic instance's template row, by instance (the store streams its mesh for it).
 	std::unordered_map<const MeshInstance*, uint32_t> m_clodStreamingInstanceIndexByPtr;
-	std::unordered_map<const Mesh*, std::shared_ptr<CLodSharedStreamingState>> m_clodSharedStreamingStateByMesh;
-	// Serializes the mutable authoring registry. Render consumers never acquire
-	// this lock; they consume immutable geometry-buffer versions from a frame snapshot.
-	mutable std::recursive_mutex m_staticTemplatePublicationMutex;
-	// Both require m_staticTemplatePublicationMutex.
+	// Both require the store's authoring mutex.
 	void DrainPendingTemplatePrepares();
 	void PrepareStaticMeshTemplateResources(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
 	tbb::concurrent_queue<br::render::StaticMeshTemplateRequest> m_pendingTemplatePrepares;
 	std::atomic_bool m_templatePrepareScheduled{ false };
-	TaskScope m_templatePrepareScope;
+	std::shared_ptr<clod::ICLodTaskScope> m_templatePrepareScope;
 	struct GraphBufferBinding {
 		org::ResourceIdentifier identifier;
 		std::shared_ptr<org::DynamicBuffer> buffer;
@@ -369,64 +212,16 @@ private:
 	std::uint32_t m_geometryFramesInFlight = 1;
 	SkeletonManager* m_skeletonManager = nullptr;
 	std::unordered_map<const Skeleton*, std::shared_ptr<Skeleton>> m_windTypeSkeletons;
-	CLodGroupRangeIndex m_clodGroupRangeIndex;
-	mutable std::mutex m_clodStreamingDomainEventsMutex;
-	std::vector<br::render::CLodStreamingDomainEvent> m_clodStreamingDomainEvents;
-	std::atomic<uint64_t> m_clodStreamingDomainEventGeneration{0};
-	std::atomic<uint32_t> m_clodActiveBranches{ 3u };
 	mutable std::mutex m_geometryResidencyPublicationMutex;
 	br::render::RendererStateRequestService* m_rendererStateRequests = nullptr;
 	std::shared_ptr<br::render::GeometryResidencyPublication> m_geometryResidencyPublication;
-	// CLod disk streaming over this storage. Declared before the setting subscription that feeds it, so it outlives it.
-	std::unique_ptr<br::render::CLodDiskStreamingPipeline> m_clodDiskStreaming;
+	// Declared after the store it feeds, so the store outlives it.
 	SettingsManager::Subscription m_clodStreamingDirectStorageSubscription;
 
-	// Incremental debug-stats counters — updated in place by residency mutations.
-	std::atomic<uint32_t> m_debugResidentGroups{0};
-	std::atomic<uint32_t> m_debugResidentAllocations{0};
-	std::atomic<uint64_t> m_debugResidentAllocationBytes{0};
-	std::atomic<uint64_t> m_debugTotalStreamedBytes{0};
-	std::atomic<uint32_t> m_clodActiveMaxTraversalDepth{0};
-
-	PagePool::UploadFn m_clodStreamingUploadFn;
-
-	// Guards CLodSharedStreamingState interiors (groupResidentFlags,
-	// baselineGroupChunks, residentGroupAllocations),
-	// m_clodPagePool, and m_clodSharedGroupChunks UpdateView calls.
-	mutable std::mutex m_clodResidencyMutex;
-
-	// br::render::ICLodDiskStreamingStorage (GetCLodPagePool is the public one above).
-	bool ResolveCLodDiskReadGroup(uint32_t groupGlobalIndex, br::render::CLodDiskReadGroup& out) override;
-	std::unique_lock<std::mutex> LockCLodResidency() override { return std::unique_lock<std::mutex>(m_clodResidencyMutex); }
-	bool GetCLodCompletionTarget(uint32_t groupGlobalIndex, br::render::CLodDiskCompletionTarget& out) override;
-
-	void UploadCLodGroupChunkTable(const CLodSharedStreamingState& state);
-	void UploadCLodGroupChunk(const CLodSharedStreamingState& state, uint32_t groupLocalIndex);
-	void UploadCLodGroupPageMapRange(
-		CLodSharedStreamingState& state,
-		uint32_t pageMapOffset,
-		std::span<const GroupPageMapEntry> pageMapEntries);
-	bool IsCLodGroupResident(const CLodSharedStreamingState& state, uint32_t groupLocalIndex) const;
-	bool IsCLodMeshPageReferencedByResidentGroup(const CLodSharedStreamingState& state, uint32_t meshPageIndex) const;
-	void DeallocateCLodGroupChunkAllocations(CLodSharedStreamingState& state, uint32_t groupLocalIndex);
-	void ReleaseAllCLodGroupChunkAllocations(CLodSharedStreamingState& state);
- 	static void ZeroCLodGroupChunkCounts(ClusterLODGroupChunk& chunk);
-	bool ApplyCLodGroupEviction(CLodSharedStreamingState& state, uint32_t groupLocalIndex, bool clearPageMapEntries);
-
-	void PublishCLodStreamingDomainEvent(br::render::CLodStreamingDomainEvent event);
 	void EnqueueGeometryResidencyDelta(br::render::GeometryResidencyDelta delta);
+	// The store's domain-event observer: residency deltas for the published residency.
 	void PublishGeometryResidencyDelta(const br::render::CLodStreamingDomainEvent& event);
-	void PublishCLodStreamingDomainEventForSharedState(br::render::CLodStreamingDomainEventKind kind, const std::shared_ptr<CLodSharedStreamingState>& sharedState);
-	void RecomputeCLodActiveMaxTraversalDepth();
-	std::shared_ptr<CLodSharedStreamingState> FindCLodSharedStreamingStateByGlobalGroup(uint32_t groupGlobalIndex, uint32_t& outGroupLocalIndex) const {
-		return m_clodGroupRangeIndex.Find(groupGlobalIndex, outGroupLocalIndex);
-	}
-	std::vector<uint32_t> GetCLodGroupMeshPageIndices(const CLodSharedStreamingState& state, uint32_t groupLocalIndex) const;
-	std::vector<uint32_t> GetCLodGroupPageMapOffsets(const CLodSharedStreamingState& state, uint32_t groupLocalIndex) const;
 
 	ViewManager* m_pViewManager;
-
-	// Page pool for CLod streaming
-	std::shared_ptr<PagePool> m_clodPagePool;
 	std::unique_ptr<MeshManagerCLodGeometryStorage> m_clodGeometryStorage;
 };

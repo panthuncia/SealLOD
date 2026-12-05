@@ -17,10 +17,10 @@
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "Render/ResourceUseDeclaration.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
 #include <rhi.h>
 
-class MeshManager;
+namespace clod { class CLodGeometryStore; }
 class PagePool;
 namespace CLodCache { class OpacityMicromapFile; }
 namespace org { class Buffer; class RecordingContext; class RenderGraph; class RenderPassBuilder; class ResourceGroup; }
@@ -254,7 +254,7 @@ public:
 
     // Once per frame, before recording and after AdvanceFrame: reads back statistics, and records new page slabs in the
     // slab address table. Constant time apart from new slabs.
-    void BeginFrame(MeshManager& meshManager);
+    void BeginFrame(clod::CLodGeometryStore& store);
     // Waits for micromap file opens. Before the mesh manager goes away.
     void Shutdown();
     ~CLodRayTracingSystem();
@@ -386,7 +386,7 @@ private:
     };
     struct OmmIndexCopy { uint64_t uploadOffset = 0; uint32_t firstUnit = 0; uint32_t units = 0; };
     // Requests the GPU made, opened through blocking IO.
-    void RequestOmmLoads(MeshManager& meshManager, const uint32_t* wanted, uint32_t count);
+    void RequestOmmLoads(clod::CLodGeometryStore& store, const uint32_t* wanted, uint32_t count);
     void SubmitOmmOpen(uint32_t group, uint32_t identity, uint32_t clusters, uint32_t localIndex, const std::wstring& containerPath);
     // What the GPU retired, from a readback slice.
     void ReleaseOmmEntries(const uint32_t* released, uint32_t count);
@@ -519,7 +519,7 @@ private:
     bool m_ommStaged = false; // This frame has staging to record (BeginFrame ran for it).
     uint64_t m_sceneOmmSerial = 0; // RecordSceneOmm's recordings with uploads.
     // Shared with the IO threads.
-    TaskScope m_ommScope;
+    std::shared_ptr<clod::ICLodTaskScope> m_ommScope;
     std::mutex m_ommMutex;
     // Opened files: null for none. A file with no loaded group is closed once more than ommIdleFiles are idle.
     struct OmmFile {
