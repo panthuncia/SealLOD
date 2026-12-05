@@ -17,7 +17,7 @@
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/Buffers/BufferView.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodMeshAsset.h"
+#include <CLod/CLodMeshAsset.h>
 
 class MeshManager;
 class Skeleton;

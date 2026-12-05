@@ -26,7 +26,7 @@
 #include "Runtime/Device/DescriptorHeapManager.h"
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "../shaders/Include/clod/clodPageFormat.h"
+#include <CLod/clodPageFormat.h>
 #include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
 #include <rhi_helpers.h>
 

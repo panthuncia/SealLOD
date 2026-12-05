@@ -12,7 +12,7 @@
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 
-#include "../src/Assets/GeometryProcessing/ClusterLOD/ClusterLODVoxelClosure.h"
+#include "Build/ClusterLODVoxelClosure.h"  // the module's private header (Plugins/ClusterLOD/src)
 #include "../src/Assets/Textures/Cache/ProcessedTextureCache.h"
 
 #include <array>

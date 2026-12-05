@@ -295,7 +295,7 @@ set(SOURCES
     "src/PostProcessing/FidelityFX/Backend/FfxBackendVulkan.cpp"
     # src/Import
     "src/Assets/Import/NIF/BRNiflyClient.cpp"
-    "src/Assets/Cache/ClusterLOD/CLodCacheIdentityUsd.cpp"
+    "src/Assets/Cache/CLodCacheIdentityUsd.cpp"
     "src/Assets/Import/GlTF/GlTFGeometryExtractor.cpp"
     "src/Assets/Import/GlTF/GlTFLoader.cpp"
     "src/Assets/Import/ModelLoader.cpp"
@@ -375,12 +375,11 @@ set(SOURCES
     "src/Runtime/Scheduling/GraphSchedulerAdapter.cpp"
     # src/Mesh
     "src/Assets/Geometry/Mesh.cpp"
-    "src/Assets/GeometryProcessing/ClusterLOD/ClusterLODMergedMesh.cpp"
+    "src/Assets/Import/ClusterLODMergedMesh.cpp"
     "src/Assets/Geometry/MeshInstance.cpp"
     "src/Assets/Geometry/MeshInstanceFactory.cpp"
     "src/Integrations/CLod/MeshManager.cpp"
     "src/VirtualGeometry/GeometryStorage/CLodPagePool.cpp"
-    "src/VirtualGeometry/GeometryStorage/CLodMeshAsset.cpp"
     "src/VirtualGeometry/GeometryStorage/CLodGeometryStore.cpp"
     "src/VirtualGeometry/GeometryStorage/CLodDiskStreaming.cpp"
     # src/Render
@@ -643,7 +642,9 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::AsyncStateGraph
 add_library(BasicRendererHeaders INTERFACE)
 add_library(BasicRenderer::Headers ALIAS BasicRendererHeaders)
 target_include_directories(BasicRendererHeaders INTERFACE
-    "${BASICRENDERER_SOURCE_ROOT}/include")
+    "${BASICRENDERER_SOURCE_ROOT}/include"
+    # CLod's public headers (CLod/..., ThirdParty/meshoptimizer/clusterlod.h), which BasicRenderer's public headers include.
+    "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
 # The module host's public header (Modules/BrModuleHost.h) names ORGModuleServices' module services.
@@ -777,7 +778,6 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_VirtualShadowCasterProvider.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodCommon.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodGpuTypes.cpp"
-    "tests/PublicHeaders/Extensions_VirtualGeometryCLodMeshAsset.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodModule.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodRayTracing.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodSettings.cpp"
@@ -919,12 +919,14 @@ target_compile_features(CachePackTests PRIVATE cxx_std_23)
 
 add_executable(MergeHierarchyTests "tests/MergeHierarchyTests.cpp")
 target_link_libraries(MergeHierarchyTests PRIVATE CLodBuildCore CLodBrSupport)
+target_include_directories(MergeHierarchyTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(MergeHierarchyTests PRIVATE cxx_std_23)
 target_compile_definitions(MergeHierarchyTests PRIVATE NOMINMAX)
 
 add_executable(CLodCacheFormatTests "tests/CLodCacheFormatTests.cpp")
 target_link_libraries(CLodCacheFormatTests PRIVATE CLodBuildCore CLodBrSupport KTX::ktx)  # libktx writes the KTX2 decoder test's files
 target_compile_features(CLodCacheFormatTests PRIVATE cxx_std_23)
+target_include_directories(CLodCacheFormatTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "$<TARGET_PROPERTY:CLodBuildCore,SOURCE_DIR>/src")
 target_compile_definitions(CLodCacheFormatTests PRIVATE NOMINMAX)
 
 add_executable(AsyncStateGraphTests "tests/AsyncStateGraphTests.cpp")
@@ -2012,6 +2014,12 @@ add_test(NAME CLodRuntimeBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodRuntimeBoundaryAudit.cmake")
+# The shaders' copy of CLod's page format matches the module's (cmake/CLodPageFormatSync.cmake).
+add_test(NAME CLodPageFormatSync
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCLOD_MODULE_HEADER=$<TARGET_PROPERTY:CLodCacheFormat,SOURCE_DIR>/include/CLod/clodPageFormat.h"
+        "-DCLOD_SHADER_HEADER=${CMAKE_CURRENT_LIST_DIR}/shaders/Include/clod/clodPageFormat.h"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodPageFormatSync.cmake")
 # BasicRenderer reaches CLod only through its public headers (cmake/CLodConsumerBoundaryAudit.cmake): fails on any include of CLod's
 # implementation outside src/Integrations/CLod/, whose own count is a ratchet.
 add_test(NAME CLodConsumerBoundaryAudit

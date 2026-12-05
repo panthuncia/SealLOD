@@ -7,7 +7,7 @@ get_filename_component(CLOD_CAPTURE_BR_ROOT "${CMAKE_CURRENT_LIST_DIR}/../BasicR
 set(CLOD_CAPTURE_RUNTIME_ROOT "${CMAKE_BINARY_DIR}/BasicRenderer")
 
 find_package(spdlog REQUIRED CONFIG)
-get_filename_component(CLOD_CAPTURE_EVAL_SRC "${CMAKE_CURRENT_LIST_DIR}/../CLodEval/src" ABSOLUTE)
+get_filename_component(CLOD_CAPTURE_EVAL_SRC "${CMAKE_CURRENT_LIST_DIR}/../Plugins/ClusterLOD/tools/CLodEval/src" ABSOLUTE)
 add_executable(CLodCapture
     "CacheRoots.cpp"
     "CacheRoots.h"

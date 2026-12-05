@@ -41,3 +41,7 @@
 	path = Plugins/Hair
 	url = git@github.com:panthuncia/ORG-Hair.git
 	branch = main
+[submodule "Plugins/ClusterLOD"]
+	path = Plugins/ClusterLOD
+	url = git@github.com:panthuncia/ORG-ClusterLOD.git
+	branch = main

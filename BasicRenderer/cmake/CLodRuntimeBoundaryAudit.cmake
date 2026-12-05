@@ -9,8 +9,9 @@
 #
 # Each #include line of those files is resolved the way the compiler finds it (beside the including file, then include/, src/,
 # generated/, the root and shaders/). A line counts when it lands on a BasicRenderer file outside CLod's own code: the runtime
-# directories above, include/CLod/, shaders/Include/clod/ and include/ThirdParty/ (vendored code). Headers outside BasicRenderer's
-# tree (the standard library, OpenRenderGraph, ORGModuleServices, BasicRHI, BasicTelemetry, third-party packages) do not count.
+# directories above, shaders/Include/clod/ and include/ThirdParty/ (vendored code). Headers outside BasicRenderer's tree (CLod's
+# module in Plugins/ClusterLOD, the standard library, OpenRenderGraph, ORGModuleServices, BasicRHI, BasicTelemetry, third-party
+# packages) do not count.
 #
 # This is a ratchet for the CLod extraction, not a boundary yet: it prints the count and the BasicRenderer headers included most,
 # and fails only when the count rises above CLOD_RUNTIME_BR_INCLUDE_CEILING. When a change lowers the count, lower the ceiling to
@@ -34,7 +35,6 @@ set(_ownedPrefixes
     "src/VirtualShadows/"
     "include/BasicRenderer/Extensions/VirtualGeometry/"
     "src/Transparency/GraphIntegration/CLodAlphaVariant."
-    "include/CLod/"
     "shaders/Include/clod/"
     "include/ThirdParty/"
 )

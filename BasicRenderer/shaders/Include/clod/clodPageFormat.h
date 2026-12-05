@@ -1,8 +1,8 @@
 #pragma once
 
-// CLod's meshlet and page-tile sizes, shared by its C++ (generator, cache, page decoder) and its shaders. Part of the cache
-// format: CLodCache::ComputeBuildConfigHash covers MS_MESHLET_SIZE, and the page layout depends on the rest. Plain macros, so
-// C++ and HLSL read the same text. BasicRenderer's Common/defines.h includes this file.
+// The shaders' copy of CLod's meshlet and page-tile sizes. The format is the CLod module's (CLod/clodPageFormat.h in
+// Plugins/ClusterLOD/include, used by its generator, cache and page decoder); the runtime's shaders live here until they move
+// to the module, and read this copy. Common/defines.h includes it. CLodPageFormatSync (ctest) fails if the two differ.
 
 #define MS_MESHLET_SIZE 128
 #define MS_MESHLET_MIN_SIZE 64

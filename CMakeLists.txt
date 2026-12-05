@@ -398,13 +398,20 @@ basicrenderer_resolve_dependencies("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURREN
 # case-insensitive filesystem.
 add_subdirectory("Scripting" "${CMAKE_CURRENT_BINARY_DIR}/_scripting")
 add_subdirectory ("BasicRenderer")
+# CLod's GPU-free module (the ORG-ClusterLOD repository): cache format, generator, CLodEval. BasicRenderer's caches share its
+# cache root, which SARP_CACHE_ROOT names.
+set(CLOD_CACHE_ROOT_ENVIRONMENT_VARIABLE "SARP_CACHE_ROOT")
+set(CLOD_SPDLOG_TARGET "${BASICRENDERER_SPDLOG_TARGET}")
+set(CLOD_TBB_LINK_LIBRARY "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
+set(CLOD_EVAL_PROVENANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(CLOD_EVAL_RUNTIME_DIR "${CMAKE_BINARY_DIR}/BasicRenderer")
+add_subdirectory("Plugins/ClusterLOD")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")
 add_subdirectory("Integrations/Hair")
 
 add_subdirectory("CLodCacheTool")
-add_subdirectory("CLodEval")
 add_subdirectory("LensCore")
 add_subdirectory("CLodCapture")
 if(BASICRENDERER_BUILD_BRNIFLY)

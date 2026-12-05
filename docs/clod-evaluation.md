@@ -343,14 +343,14 @@ also exits 2 if an analyzer's version changed.
 
 ## Adding a metric
 
-1. Write an `IAnalyzer` in `CLodEval/src/Analyzers/` and emit through the `MetricSink`. Use
+1. Write an `IAnalyzer` in `Plugins/ClusterLOD/tools/CLodEval//Analyzers/` and emit through the `MetricSink`. Use
    `Rollup::Sum` or `Rollup::Max` for values that add up to an asset, `EmitRatio` for fractions (rolled up as a
    ratio of sums), `EmitDistribution` for samples, and `EmitQuantiles` with a `LogHistogram` for weighted quantiles
    that roll up exactly. `EmitRollupOnly` and `EmitRatioRollupOnly` skip the per-mesh record, for sweeps whose
    per-mesh values would swamp the results file.
 2. Add its factory to `Analyzers.h` and to the explicit list in `Analyzers.cpp`.
-3. Add new source files to `CLodEval/CMakeLists.txt`. There is no globbing.
-4. Add a check to `CLodEval/tests/CLodEvalTests.cpp` that compares the number to one you can work out
+3. Add new source files to `Plugins/ClusterLOD/tools/CLodEval/.txt`. There is no globbing.
+4. Add a check to `CLodCore/tests/CLodEvalTests.cpp` that compares the number to one you can work out
    independently. A metric that is only checked for being present can be wrong for a long time.
 
 Bump `AnalyzerInfo::version` when a change makes earlier numbers incomparable.

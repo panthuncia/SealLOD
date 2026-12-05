@@ -44,9 +44,10 @@ See [renderer boundaries](docs/renderer-architecture.md) for the ownership contr
 | `Lighting/`, `VirtualShadows/`, `Transparency/`, `PostProcessing/` | Feature-owned CPU state, integration, and passes. |
 | `Diagnostics/` | Telemetry, debug rendering, and menu implementation. |
 
-Beside `BasicRenderer/`, `CLodCore/` builds the generator and cache format from these sources into
-libraries the renderer and tools share, so a tool can link them without the renderer. `CLodEval/` is an
-executable built on those. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
+Beside `BasicRenderer/`, `Plugins/ClusterLOD/` (the ORG-ClusterLOD submodule) holds CLod's GPU-free code: the
+generator and cache format (`CLodBuildCore`, `CLodCacheFormat`, public headers `CLod/`) and `CLodEval`. `CLodCore/`
+builds BasicRenderer's side of them (`CLodBrSupport`: CLod host services, the cache source identity) and `CLodEvalTests`.
+BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 
 Pass code lives in each owning subfeature's `RenderPasses/` directory, alongside CPU

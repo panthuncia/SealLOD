@@ -21,8 +21,8 @@ It is **off by default**. With it off, the build, its caches and their hashes ar
 | Piece | File |
 |---|---|
 | Policy: which candidates, in what order; terminal on rejection; counters; group outcome | [clusterlod.h](../BasicRenderer/include/ThirdParty/meshoptimizer/clusterlod.h) (`simplifyValidated`, `clodConfig::simplify_validate*`, `clodValidateCandidate`, `clodValidationStats`) |
-| Measurements: original-surface index, checks, thresholds | [ClusterLODSimplifyValidation.h](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODSimplifyValidation.h) / [.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODSimplifyValidation.cpp) |
-| Wiring, settings, logging, group flags | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODClustering.cpp) |
+| Measurements: original-surface index, checks, thresholds | [ClusterLODSimplifyValidation.h](../Plugins/ClusterLOD/src/Build/ClusterLODSimplifyValidation.h) / [.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODSimplifyValidation.cpp) |
+| Wiring, settings, logging, group flags | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODClustering.cpp) |
 | Settings | `ClusterLODBuilderSettings::simplifyValidation*` in [ClusterLODTypes.h](../BasicRenderer/include/BasicRenderer/Assets/ClusterLODTypes.h) |
 
 The builder indexes the original triangles once per mesh in a BVH (`SimplifyTriangleBvh`), and before each level it
@@ -163,9 +163,9 @@ levels, and every level fits normals from the **original** surface, never from a
 | Piece | File |
 |---|---|
 | Policy: the update candidate, its order among the others, the serial commit, ids, remap and locks | [clusterlod.h](../BasicRenderer/include/ThirdParty/meshoptimizer/clusterlod.h) (`simplifyUpdate`, `acceptUpdate`, `commitReplacements`, `simplifyWithReplacements`, `clodConfig::simplify_update_*`, `clodReplacementCandidate`, `clodReplacementBatch`, `clodReplacementStats`) |
-| Build vertex store, normal fit, UV bounds, records, commit, measured error | [ClusterLODReplacementVertices.h](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODReplacementVertices.h) / [.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODReplacementVertices.cpp) |
-| Original-normal sampling, `MeasureDeviation` | `SimplifyValidator` ([ClusterLODSimplifyValidation.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODSimplifyValidation.cpp)) |
-| Wiring, UV attribute streams, settings, logging, group flag | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODClustering.cpp) |
+| Build vertex store, normal fit, UV bounds, records, commit, measured error | [ClusterLODReplacementVertices.h](../Plugins/ClusterLOD/src/Build/ClusterLODReplacementVertices.h) / [.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODReplacementVertices.cpp) |
+| Original-normal sampling, `MeasureDeviation` | `SimplifyValidator` ([ClusterLODSimplifyValidation.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODSimplifyValidation.cpp)) |
+| Wiring, UV attribute streams, settings, logging, group flag | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODClustering.cpp) |
 
 ### Representation
 
@@ -325,10 +325,10 @@ and caches and hashes are unchanged (checked on Bistro, below).
 
 | Piece | File |
 |---|---|
-| Collapse loop (meshoptimizer-derived), source-sheet references, counters | [ClusterLODOptimalSimplify.h](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODOptimalSimplify.h) / [.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODOptimalSimplify.cpp) (`SimplifyOptimal`, `OptimalSimplifier`) |
+| Collapse loop (meshoptimizer-derived), source-sheet references, counters | [ClusterLODOptimalSimplify.h](../Plugins/ClusterLOD/src/Build/ClusterLODOptimalSimplify.h) / [.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODOptimalSimplify.cpp) (`SimplifyOptimal`, `OptimalSimplifier`) |
 | Policy: the candidate's place among the others | [clusterlod.h](../BasicRenderer/include/ThirdParty/meshoptimizer/clusterlod.h) (`clodConfig::simplify_optimal`, `clodOptimalRequest`, `OptimalGroupState`, `simplifyUpdate`, `simplifyValidated`, `simplifyWithReplacements`) |
-| Original face lookup | `SimplifyValidator::OriginalFaceNormalAt` ([ClusterLODSimplifyValidation.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODSimplifyValidation.cpp)) |
-| Wiring, settings, logging | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODClustering.cpp) |
+| Original face lookup | `SimplifyValidator::OriginalFaceNormalAt` ([ClusterLODSimplifyValidation.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODSimplifyValidation.cpp)) |
+| Wiring, settings, logging | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODClustering.cpp) |
 
 meshoptimizer itself is untouched: `ThirdParty/meshoptimizer1.3/src/simplifier.cpp` and every `meshopt_*` call behave as before.
 The loop is a copy of `meshopt_simplifyEdge` in BasicRenderer's tree. The top of the `.cpp` lists every divergence from upstream,
@@ -483,9 +483,9 @@ drawn as soon as its geometric error allows. Both halves are **off by default**:
 
 | Piece | File |
 |---|---|
-| Measurement, ownership, monotone envelope | [ClusterLODErrorChannels.h](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODErrorChannels.h) / [.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODErrorChannels.cpp) (`MeasureClusterLODErrorChannels`) |
-| Wiring, settings, logging; dropped for voxel and forked meshes | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODClustering.cpp) |
-| Storage in the traversal nodes | `BuildClusterLODTraversalHierarchy` in [ClusterLODHierarchy.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODHierarchy.cpp); `ClusterLODTraversalMetric` in [ClusterLODTypes.h](../BasicRenderer/include/BasicRenderer/Assets/ClusterLODTypes.h) |
+| Measurement, ownership, monotone envelope | [ClusterLODErrorChannels.h](../Plugins/ClusterLOD/src/Build/ClusterLODErrorChannels.h) / [.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODErrorChannels.cpp) (`MeasureClusterLODErrorChannels`) |
+| Wiring, settings, logging; dropped for voxel and forked meshes | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODClustering.cpp) |
+| Storage in the traversal nodes | `BuildClusterLODTraversalHierarchy` in [ClusterLODHierarchy.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODHierarchy.cpp); `ClusterLODTraversalMetric` in [ClusterLODTypes.h](../BasicRenderer/include/BasicRenderer/Assets/ClusterLODTypes.h) |
 | Upload into the GPU group and node copies, fallback | `MeshManager::AddMesh` in [MeshManager.cpp](../BasicRenderer/src/Integrations/CLod/MeshManager.cpp) |
 | Selection rule and every test that uses it | `CLodSelectionError`, `CLodGroupSelectionError`, `CLodNodeSelectionError` in [workGraphCulling.hlsl](../BasicRenderer/shaders/ClusterLOD/workGraphCulling.hlsl); node tests in [computeCulling.hlsl](../BasicRenderer/shaders/ClusterLOD/computeCulling.hlsl) |
 | View constants | `CullingCameraInfo::lodAppearanceWeight`, `lodGeometricChannel` ([ShaderBuffers.h](../BasicRenderer/include/BasicRenderer/Extensions/ShaderBuffers.h), [structs.hlsli](../BasicRenderer/shaders/Include/structs.hlsli)), filled in `BuildCullingCameraInfo` ([ViewManager.cpp](../BasicRenderer/src/Scene/Views/ViewManager.cpp)) |
@@ -728,9 +728,9 @@ this floor (see "Not built" below).
 | Piece | File |
 |---|---|
 | Policy: when a group tries topology candidates, which seams relax, counters, diagnostics | [clusterlod.h](../BasicRenderer/include/ThirdParty/meshoptimizer/clusterlod.h) (`simplifyTopology`, `relaxableSeam`, `diagnoseStuckGroup`, `clodConfig::simplify_topology*`, `clodConfig::topology_*`, `clodTopologyStats`) |
-| Texture check | [ClusterLODTopology.h](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODTopology.h) / [.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODTopology.cpp) (`MeasureTextureDisplacement`) |
-| Texcoord export and transfer for topology candidates | `ReplacementVertexFitter::Fit`, `OriginalTexcoordAt` ([ClusterLODReplacementVertices.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODReplacementVertices.cpp)) |
-| Wiring, settings, logging | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODClustering.cpp) |
+| Texture check | [ClusterLODTopology.h](../Plugins/ClusterLOD/src/Build/ClusterLODTopology.h) / [.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODTopology.cpp) (`MeasureTextureDisplacement`) |
+| Texcoord export and transfer for topology candidates | `ReplacementVertexFitter::Fit`, `OriginalTexcoordAt` ([ClusterLODReplacementVertices.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODReplacementVertices.cpp)) |
+| Wiring, settings, logging | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODClustering.cpp) |
 
 meshoptimizer is untouched (`ThirdParty/meshoptimizer1.3`): topology candidates only change the lock flags they pass it. Every
 addition to clusterlod.h is marked `BR (stage 5)` and gated by `clodConfig::simplify_topology` (candidates) or
@@ -916,10 +916,10 @@ and every build with them on is byte-identical when rebuilt. No runtime, shader,
 
 | Piece | File |
 |---|---|
-| UV transfer for every update candidate | `ReplacementVertexFitter::Fit`, `OriginalMatchAt` ([ClusterLODReplacementVertices.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODReplacementVertices.cpp)); `ReplacementVertexLayout::transferUvs` |
+| UV transfer for every update candidate | `ReplacementVertexFitter::Fit`, `OriginalMatchAt` ([ClusterLODReplacementVertices.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODReplacementVertices.cpp)); `ReplacementVertexLayout::transferUvs` |
 | Optimal topology candidates with stage 2's as fallback | `simplifyTopology` in [clusterlod.h](../BasicRenderer/include/ThirdParty/meshoptimizer/clusterlod.h) (`clodConfig::simplify_topology_update_fallback`) |
-| Chart and texel tests | `MeasureTextureDisplacement` (`TextureCheckOptions`), `ComputeTextureCharts` ([ClusterLODTopology.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODTopology.cpp)); per-vertex charts grown by `ReplacementVertexFitter::Commit`; `clodValidateCandidate::output_vertex_ids` |
-| Wiring, settings, logging | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../BasicRenderer/src/Assets/GeometryProcessing/ClusterLOD/ClusterLODClustering.cpp) |
+| Chart and texel tests | `MeasureTextureDisplacement` (`TextureCheckOptions`), `ComputeTextureCharts` ([ClusterLODTopology.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODTopology.cpp)); per-vertex charts grown by `ReplacementVertexFitter::Commit`; `clodValidateCandidate::output_vertex_ids` |
+| Wiring, settings, logging | `BuildClusterLODArtifactsFromGeometry` in [ClusterLODClustering.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODClustering.cpp) |
 | UV drift measurement | `quality.texcoords` ([TexcoordAnalyzers.cpp](../CLodEval/src/Analyzers/TexcoordAnalyzers.cpp), [clod-evaluation.md](clod-evaluation.md#texcoord-drift)) |
 
 ### Settings
