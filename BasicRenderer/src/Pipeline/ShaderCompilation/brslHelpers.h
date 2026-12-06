@@ -36,7 +36,7 @@ inline constexpr uint32_t kBRSLPreprocessVersion = org::services::slots::kSlotSc
 // BasicRenderer's scan: a Builtin:: name left after the rewrite is an error. PSOManager passes the same options.
 inline const org::services::slots::ScanOptions& BRSLScanOptions()
 {
-    static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "Oit::", "OitIn::" } };
+    static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "VsmIn::", "Oit::", "OitIn::" } };
     return options;
 }
 

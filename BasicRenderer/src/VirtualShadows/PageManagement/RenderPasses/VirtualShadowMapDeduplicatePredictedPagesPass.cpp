@@ -40,7 +40,7 @@ VirtualShadowMapDeduplicatePredictedPagesPass::VirtualShadowMapDeduplicatePredic
 VirtualShadowMapDeduplicatePredictedPagesBindings VirtualShadowMapDeduplicatePredictedPagesPass::Declare(org::PassBuilder& declaration)
 {
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    declaration.ConstantBuffer(CLodIn::View::FrameConstants);
+    declaration.ConstantBuffer(VsmIn::View::FrameConstants);
     return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowClearPredictedPageDedupStateCSMain", "CLod.VirtualShadow.ClearPredictedPageDedupState.PSO")),
         m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",

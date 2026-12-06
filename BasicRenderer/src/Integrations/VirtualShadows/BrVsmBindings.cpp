@@ -1,10 +1,12 @@
 #include "Integrations/VirtualShadows/BrVsmBindings.h"
 
+#include <VSM/VsmNames.h>
 #include <VSM/VsmWriter.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Modules/BrModuleHost.h"
+#include "BuiltinResources.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 
 namespace br::render {
@@ -12,6 +14,10 @@ namespace br::render {
 org::ModuleBindings MakeBrVsmBindings()
 {
     org::ModuleBindings bindings = MakeBrCLodBindings();
+    // The VSM host view interface (shaders/host/vsm_view.hlsli; BR's implementation is include/vsmHostView.hlsli).
+    bindings.resources[std::string(VsmIn::View::Cameras)] = std::string(Builtin::CameraBuffer);
+    bindings.resources[std::string(VsmIn::View::FrameConstants)] = std::string(Builtin::PerFrameBuffer);
+    bindings.resources[std::string(VsmIn::View::PrimaryLinearDepth)] = std::string(Builtin::PrimaryCamera::LinearDepthMap);
     bindings.anchors[std::string(vsm::kHostAnchorFrameBegin)] = std::string(clod::CLodAnchorPassName(clod::kAnchorStreamingBegin));
     return bindings;
 }

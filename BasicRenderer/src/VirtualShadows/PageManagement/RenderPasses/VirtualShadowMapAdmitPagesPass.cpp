@@ -38,7 +38,7 @@ VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
 VirtualShadowMapAdmitPagesBindings VirtualShadowMapAdmitPagesPass::Declare(org::PassBuilder& declaration)
 {
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    declaration.ConstantBuffer(CLodIn::View::FrameConstants);
+    declaration.ConstantBuffer(VsmIn::View::FrameConstants);
     VirtualShadowMapAdmitPagesBindings bindings{
         m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
             L"CLodVirtualShadowAdmitPagesCSMain", "CLod.VirtualShadow.AdmitPages.PSO")),

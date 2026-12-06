@@ -300,8 +300,10 @@ passes `BrVsmModuleHost()`), and `vsm::ResolveResolutionConfig` turns the resolu
 sizes for the VSM and for CLod's `CLodVirtualShadowBuildRuntimeResolutionConfig` alike. The persistent atlas and the
 process-wide VSM state are still the renderer's (`CLodCommon.h`). Its kernels are `shaders/VirtualShadows/vsmPageManagement.hlsl`, over the helpers and buffer
 layouts in `shaders/Include/vsm/vsmPageManagement.hlsli`; CLod's writer kernels (moved-instance invalidation, completion) are
-`shaders/ClusterLOD/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels still read CLod's view contract
-(`host/clod_scene.hlsli`: frame constants and cameras).
+`shaders/ClusterLOD/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels read the host's views through their own
+interface, `host/vsm_view.hlsli` (cameras, frame constants, primary linear depth), whose resources are the logical names
+`VsmIn::View::*` (`VSM/VsmNames.h`); BasicRenderer implements it in `include/vsmHostView.hlsli` and binds the names to its
+buffers in `MakeBrVsmBindings`.
 
 ### Testing
 

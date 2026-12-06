@@ -21,8 +21,8 @@
 #include "PerPassRootConstants/clodVirtualShadowSetupRootConstants.h"
 #include "PerPassRootConstants/vsmClearUintBufferRootConstants.h"
 #include "PerPassRootConstants/vsmBuildDispatchArgsRootConstants.h"
-// CLod's view contract (clod.view.v1: frame constants, cameras) until the VSM reads its own view inputs.
-#include "host/clod_scene.hlsli"
+// The host's views and frame (VsmIn::View::*), through the VSM host view interface.
+#include "host/vsm_view.hlsli"
 #include "include/vsm/vsmPageManagement.hlsli"
 
 [shader("compute")]
@@ -43,8 +43,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
     RWStructuredBuffer<uint4> pageMetadata = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_METADATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_STATS_DESCRIPTOR_INDEX];
-    ConstantBuffer<ClodFrameConstants> perFrameBuffer =
-        ClodHostFrameConstants();
+    ConstantBuffer<VsmFrameConstants> perFrameBuffer =
+        VsmHostFrameConstants();
 
     if (groupThreadId.x == 0u && groupThreadId.y == 0u)
     {
@@ -95,8 +95,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
                         ResourceDescriptorHeap[
                             CLOD_VIRTUAL_SHADOW_CLEAR_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-                    StructuredBuffer<ClodCamera> shadowCameras =
-                        ClodHostCameras();
+                    StructuredBuffer<VsmCamera> shadowCameras =
+                        VsmHostCameras();
                     RWStructuredBuffer<float4> pageViewInfo =
                         ResourceDescriptorHeap[
                             CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
@@ -127,7 +127,7 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                 uint4 clearedMeta = meta;
                 clearedMeta.y =
                     kCLodVirtualShadowClearEpochPendingMask |
-                    (perFrameBuffer.frameIndex &
+                    (VsmHostFrameIndex(perFrameBuffer) &
                         ~kCLodVirtualShadowClearEpochPendingMask);
                 pageMetadata[physicalPageIndex] = clearedMeta;
                 const uint virtualAddress = meta.x;
@@ -148,8 +148,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                         logicalPageCoords,
                         clipmapInfo.unwrappedPageOffsetX,
                         clipmapInfo.unwrappedPageOffsetY);
-                StructuredBuffer<ClodCamera> shadowCameras =
-                    ClodHostCameras();
+                StructuredBuffer<VsmCamera> shadowCameras =
+                    VsmHostCameras();
                 RWStructuredBuffer<float4> pageViewInfo =
                     ResourceDescriptorHeap[
                         CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
@@ -729,8 +729,8 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> pageMetadata =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_METADATA_DESCRIPTOR_INDEX];
-    ConstantBuffer<ClodFrameConstants> perFrameBuffer =
-        ClodHostFrameConstants();
+    ConstantBuffer<VsmFrameConstants> perFrameBuffer =
+        VsmHostFrameConstants();
 
     const uint physicalPageIndex = dispatchThreadId.x;
     if (physicalPageIndex == 0u)
@@ -789,7 +789,7 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
 
     const uint expectedClearEpoch =
         kCLodVirtualShadowClearEpochPendingMask |
-        (perFrameBuffer.frameIndex &
+        (VsmHostFrameIndex(perFrameBuffer) &
             ~kCLodVirtualShadowClearEpochPendingMask);
     if (meta.y != expectedClearEpoch)
     {
@@ -805,7 +805,7 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
         return;
     }
 
-    meta.y = perFrameBuffer.frameIndex;
+    meta.y = VsmHostFrameIndex(perFrameBuffer);
     pageMetadata[physicalPageIndex] = meta;
 
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
@@ -813,8 +813,8 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
             CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CLIPMAP_INFO_DESCRIPTOR_INDEX];
     const CLodVirtualShadowClipmapInfo clipmapInfo =
         clipmapInfos[meta.w];
-    StructuredBuffer<ClodCamera> shadowCameras =
-        ClodHostCameras();
+    StructuredBuffer<VsmCamera> shadowCameras =
+        VsmHostCameras();
     const uint2 logicalPageCoords =
         CLodVirtualShadowUnwrappedPageCoords(
             wrappedPageCoords,
@@ -827,7 +827,7 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
     RWStructuredBuffer<float4> pageViewInfo =
         ResourceDescriptorHeap[
             CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
-    const ClodCamera shadowCamera =
+    const VsmCamera shadowCamera =
         shadowCameras[clipmapInfo.shadowCameraBufferIndex];
     pageViewInfo[physicalPageIndex] =
         float4(shadowCamera.view[3].xyz, asfloat(pageTag));
@@ -1023,7 +1023,7 @@ void CLodVirtualShadowBuildMarkTilesCSMain(
     if (pixel.x < CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_SCREEN_WIDTH &&
         pixel.y < CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_SCREEN_HEIGHT)
     {
-        Texture2D<float> depthTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(CLodIn::View::PrimaryLinearDepth)];
+        Texture2D<float> depthTexture = VsmHostPrimaryLinearDepth();
         const uint depthBits = asuint(depthTexture[pixel]);
         if (depthBits != 0x7F7FFFFFu)
         {
@@ -1660,7 +1660,7 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
 [numthreads(64, 1, 1)]
 void CLodVirtualShadowInvalidateBoundsCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
+    ConstantBuffer<VsmFrameConstants> perFrameBuffer = VsmHostFrameConstants();
     StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
@@ -1690,7 +1690,7 @@ void CLodVirtualShadowInvalidateBoundsCSMain(uint3 dispatchThreadId : SV_Dispatc
             pageCoords,
             clipmapInfo.pageTableLayer,
             clipmapInfo.pageTableResolution,
-            perFrameBuffer.frameIndex,
+            VsmHostFrameIndex(perFrameBuffer),
             CLodDirectionalShadowPageViewRow(shadowCameras[clipmapIndex]),
             pageTable,
             dirtyFlags,
@@ -1713,7 +1713,7 @@ void CLodVirtualShadowInvalidateBoundsCSMain(uint3 dispatchThreadId : SV_Dispatc
         input.centerRadius.w,
         clipmapCount,
         input.clipmapMask,
-        perFrameBuffer.frameIndex,
+        VsmHostFrameIndex(perFrameBuffer),
         kCLodVirtualShadowInvalidationStatsReasonCurrentBounds,
         shadowCameras,
         clipmapInfos,
@@ -1811,7 +1811,7 @@ void CLodVirtualShadowBuildPageListsCSMain(uint3 dispatchThreadId : SV_DispatchT
 [numthreads(64, 1, 1)]
 void CLodVirtualShadowAllocatePagesCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
+    ConstantBuffer<VsmFrameConstants> perFrameBuffer = VsmHostFrameConstants();
     StructuredBuffer<uint4> allocationRequests = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_REQUESTS_DESCRIPTOR_INDEX];
     StructuredBuffer<uint> allocationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_REQUEST_COUNT_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_PAGE_TABLE_DESCRIPTOR_INDEX];
@@ -2077,12 +2077,12 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
         {
             RWStructuredBuffer<uint4> pageMetadata =
                 ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ADMIT_PAGE_METADATA_DESCRIPTOR_INDEX];
-            ConstantBuffer<ClodFrameConstants> perFrameBuffer =
-                ClodHostFrameConstants();
+            ConstantBuffer<VsmFrameConstants> perFrameBuffer =
+                VsmHostFrameConstants();
             const uint physicalPageIndex = pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
             // The frame the page was last cleared or rendered (CLodVirtualShadowClearPhysicalPagesCSMain, the stamp).
             const uint lastRenderFrame = pageMetadata[physicalPageIndex].y & ~kCLodVirtualShadowClearEpochPendingMask;
-            const uint currentFrame = perFrameBuffer.frameIndex & ~kCLodVirtualShadowClearEpochPendingMask;
+            const uint currentFrame = VsmHostFrameIndex(perFrameBuffer) & ~kCLodVirtualShadowClearEpochPendingMask;
             if (((currentFrame - lastRenderFrame) & ~kCLodVirtualShadowClearEpochPendingMask) < cooldownFrames)
             {
                 InterlockedAdd(statsBuffer[0].upgradeCooldownDeferredPageCount, 1u);
@@ -2335,7 +2335,7 @@ void CLodVirtualShadowBuildActiveBlocksCSMain(uint3 dispatchThreadId : SV_Dispat
 [numthreads(8, 8, 1)]
 void CLodVirtualShadowGatherStatsCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
+    ConstantBuffer<VsmFrameConstants> perFrameBuffer = VsmHostFrameConstants();
     Texture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_PAGE_TABLE_DESCRIPTOR_INDEX];
     StructuredBuffer<uint> allocationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_ALLOCATION_COUNT_DESCRIPTOR_INDEX];
     StructuredBuffer<CLodReyesDispatchIndirectCommand> allocationIndirectArgsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_ALLOCATION_INDIRECT_ARGS_DESCRIPTOR_INDEX];
@@ -2349,8 +2349,8 @@ void CLodVirtualShadowGatherStatsCSMain(uint3 dispatchThreadId : SV_DispatchThre
     {
         if (capturePreAllocateState)
         {
-            statsBuffer[0].activeClipmapCount = ClodHostDirectionalClipmapCount(perFrameBuffer) < CLOD_VIRTUAL_SHADOW_GATHER_STATS_CLIPMAP_COUNT
-                ? ClodHostDirectionalClipmapCount(perFrameBuffer) : CLOD_VIRTUAL_SHADOW_GATHER_STATS_CLIPMAP_COUNT;
+            statsBuffer[0].activeClipmapCount = VsmHostDirectionalClipmapCount(perFrameBuffer) < CLOD_VIRTUAL_SHADOW_GATHER_STATS_CLIPMAP_COUNT
+                ? VsmHostDirectionalClipmapCount(perFrameBuffer) : CLOD_VIRTUAL_SHADOW_GATHER_STATS_CLIPMAP_COUNT;
             statsBuffer[0].allocationRequestCount = allocationCountBuffer.Load(0);
             statsBuffer[0].allocationDispatchGroupCount = allocationIndirectArgsBuffer[0].dispatchX;
 

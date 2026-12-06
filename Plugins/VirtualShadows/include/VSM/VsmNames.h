@@ -35,3 +35,14 @@ namespace Vsm {
 	inline constexpr std::string_view CompactMainCamera = "Vsm::CompactMainCamera";
 	inline constexpr std::string_view CompactShadowCameras = "Vsm::CompactShadowCameras";
 } // namespace Vsm
+
+// What the VSM's page management reads from the host's views and frame (the VSM host view interface,
+// shaders/host/vsm_view.hlsli). A host binds each to its own resource through org::ModuleBindings.
+namespace VsmIn::View {
+	// Camera buffer rows (VsmCamera): the shadow views' world-to-view matrices.
+	inline constexpr std::string_view Cameras = "VsmIn::View::Cameras";
+	// The frame's constants (VsmFrameConstants): frame index, directional clipmap count.
+	inline constexpr std::string_view FrameConstants = "VsmIn::View::FrameConstants";
+	// The primary view's linear depth, which page marking reads.
+	inline constexpr std::string_view PrimaryLinearDepth = "VsmIn::View::PrimaryLinearDepth";
+} // namespace VsmIn::View
