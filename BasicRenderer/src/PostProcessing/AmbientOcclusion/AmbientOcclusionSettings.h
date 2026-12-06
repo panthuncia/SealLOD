@@ -1,8 +1,9 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
+
+#include <CORTAO/Cortao.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Runtime/Settings/SettingsManager.h"
@@ -19,8 +20,8 @@ enum class AmbientOcclusionTechnique : uint32_t {
 inline constexpr const char* TechniqueSettingName = "ambientOcclusionTechnique";
 inline constexpr uint32_t TechniqueDefault = static_cast<uint32_t>(AmbientOcclusionTechnique::CORTAO);
 
-// CORTAO (docs/lighting.md "Ambient occlusion"). The sample count is a pipeline define, so changing it rebuilds the graph;
-// the rest are read every frame.
+// CORTAO (Plugins/CORTAO, docs/lighting.md "Ambient occlusion"). The sample count is a pipeline define, so changing it
+// rebuilds the graph; the rest are read every frame. The presets and defaults are the module's.
 inline constexpr const char* CortaoSampleCountSettingName = "cortaoSampleCount";
 inline constexpr const char* CortaoRadiusSettingName = "cortaoRadius";
 inline constexpr const char* CortaoScreenRadiusRatioSettingName = "cortaoScreenRadiusRatio";
@@ -31,27 +32,26 @@ inline constexpr const char* CortaoBackfaceBoostSettingName = "cortaoBackfaceBoo
 inline constexpr const char* CortaoFilterDepthSensitivitySettingName = "cortaoFilterDepthSensitivity";
 inline constexpr const char* CortaoFilterNormalSensitivitySettingName = "cortaoFilterNormalSensitivity";
 
-// CORTAO's quality presets, Minimal to Ultra.
-inline constexpr std::array<uint32_t, 7> CortaoSampleCounts = { 4u, 6u, 8u, 12u, 16u, 24u, 32u };
-inline constexpr uint32_t CortaoSampleCountDefault = 8u;
-inline constexpr float CortaoRadiusDefault = 1.0f; // World units.
-inline constexpr float CortaoScreenRadiusRatioDefault = 0.2f;
-inline constexpr float CortaoMipBiasDefault = -4.0f;
-inline constexpr float CortaoSlopeCompensationDefault = 4.0f;
-inline constexpr float CortaoBackfaceThresholdDefault = 0.5f;
-inline constexpr float CortaoBackfaceBoostDefault = 0.0f;
-inline constexpr float CortaoFilterDepthSensitivityDefault = 512.0f;
-inline constexpr float CortaoFilterNormalSensitivityDefault = 128.0f;
+inline constexpr const auto& CortaoSampleCounts = cortao::kSampleCounts;
+inline constexpr uint32_t CortaoSampleCountDefault = cortao::kDefaultSampleCount;
+inline constexpr cortao::Parameters CortaoParameterDefaults{};
 
-// The supported sample count closest to a requested one (the setting is free-form; the shader has one pipeline per preset).
-inline uint32_t ClampCortaoSampleCount(uint32_t requested) {
-    uint32_t best = CortaoSampleCounts.front();
-    for (const uint32_t count : CortaoSampleCounts) {
-        const uint32_t distance = count > requested ? count - requested : requested - count;
-        const uint32_t bestDistance = best > requested ? best - requested : requested - best;
-        if (distance < bestDistance) best = count;
-    }
-    return best;
+inline uint32_t ClampCortaoSampleCount(uint32_t requested) { return cortao::ClampSampleCount(requested); }
+
+// CORTAO's tuning as the settings hold it (cortao::Options::parameters).
+inline cortao::Parameters ReadCortaoParameters() {
+    auto& settings = SettingsManager::GetInstance();
+    const auto read = [&](const char* name) { return settings.getSettingGetter<float>(name)(); };
+    cortao::Parameters parameters;
+    parameters.radius = read(CortaoRadiusSettingName);
+    parameters.screenRadiusRatio = read(CortaoScreenRadiusRatioSettingName);
+    parameters.mipBias = read(CortaoMipBiasSettingName);
+    parameters.slopeCompensation = read(CortaoSlopeCompensationSettingName);
+    parameters.backfaceThreshold = read(CortaoBackfaceThresholdSettingName);
+    parameters.backfaceBoost = read(CortaoBackfaceBoostSettingName);
+    parameters.filterDepthSensitivity = read(CortaoFilterDepthSensitivitySettingName);
+    parameters.filterNormalSensitivity = read(CortaoFilterNormalSensitivitySettingName);
+    return parameters;
 }
 
 inline AmbientOcclusionTechnique ReadAmbientOcclusionTechnique() {

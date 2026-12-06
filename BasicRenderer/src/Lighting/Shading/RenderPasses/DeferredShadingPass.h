@@ -1,5 +1,6 @@
 #pragma once
 
+#include <CORTAO/Cortao.h>
 #include <functional>
 #include <chrono>
 #include <atomic>
@@ -115,7 +116,7 @@ public:
 		if (m_screenSpaceAOMode == ScreenSpaceAOMode::XeGTAO) {
 			builder.ShaderResource(Builtin::GTAO::OutputAOTerm);
 		} else if (m_screenSpaceAOMode == ScreenSpaceAOMode::CORTAO) {
-			builder.ShaderResource(Builtin::CORTAO::OutputAO);
+			builder.ShaderResource(cortao::res::OutputAO);
 		}
 
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);

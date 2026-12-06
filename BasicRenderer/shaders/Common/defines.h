@@ -21,4 +21,4 @@
 // shaders.
 #define SCREEN_SPACE_AO_MODE_OFF 0
 #define SCREEN_SPACE_AO_MODE_XEGTAO 1 // Builtin::GTAO::OutputAOTerm: visibility only.
-#define SCREEN_SPACE_AO_MODE_CORTAO 2 // Builtin::CORTAO::OutputAO: world-space bent normal and visibility.
+#define SCREEN_SPACE_AO_MODE_CORTAO 2 // Cortao::OutputAO: world-space bent normal and visibility.

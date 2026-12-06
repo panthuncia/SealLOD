@@ -53,3 +53,7 @@
 	path = Plugins/Transparency
 	url = git@github.com:panthuncia/ORG-Transparency.git
 	branch = main
+[submodule "Plugins/CORTAO"]
+	path = Plugins/CORTAO
+	url = git@github.com:panthuncia/ORG-CORTAO.git
+	branch = main

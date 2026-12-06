@@ -473,14 +473,14 @@ void Renderer::SetSettings() {
 		namespace ao = br::ambient_occlusion;
 		settingsManager.registerSetting<uint32_t>(ao::TechniqueSettingName, ao::TechniqueDefault);
 		settingsManager.registerSetting<uint32_t>(ao::CortaoSampleCountSettingName, ao::CortaoSampleCountDefault);
-		settingsManager.registerSetting<float>(ao::CortaoRadiusSettingName, ao::CortaoRadiusDefault);
-		settingsManager.registerSetting<float>(ao::CortaoScreenRadiusRatioSettingName, ao::CortaoScreenRadiusRatioDefault);
-		settingsManager.registerSetting<float>(ao::CortaoMipBiasSettingName, ao::CortaoMipBiasDefault);
-		settingsManager.registerSetting<float>(ao::CortaoSlopeCompensationSettingName, ao::CortaoSlopeCompensationDefault);
-		settingsManager.registerSetting<float>(ao::CortaoBackfaceThresholdSettingName, ao::CortaoBackfaceThresholdDefault);
-		settingsManager.registerSetting<float>(ao::CortaoBackfaceBoostSettingName, ao::CortaoBackfaceBoostDefault);
-		settingsManager.registerSetting<float>(ao::CortaoFilterDepthSensitivitySettingName, ao::CortaoFilterDepthSensitivityDefault);
-		settingsManager.registerSetting<float>(ao::CortaoFilterNormalSensitivitySettingName, ao::CortaoFilterNormalSensitivityDefault);
+		settingsManager.registerSetting<float>(ao::CortaoRadiusSettingName, ao::CortaoParameterDefaults.radius);
+		settingsManager.registerSetting<float>(ao::CortaoScreenRadiusRatioSettingName, ao::CortaoParameterDefaults.screenRadiusRatio);
+		settingsManager.registerSetting<float>(ao::CortaoMipBiasSettingName, ao::CortaoParameterDefaults.mipBias);
+		settingsManager.registerSetting<float>(ao::CortaoSlopeCompensationSettingName, ao::CortaoParameterDefaults.slopeCompensation);
+		settingsManager.registerSetting<float>(ao::CortaoBackfaceThresholdSettingName, ao::CortaoParameterDefaults.backfaceThreshold);
+		settingsManager.registerSetting<float>(ao::CortaoBackfaceBoostSettingName, ao::CortaoParameterDefaults.backfaceBoost);
+		settingsManager.registerSetting<float>(ao::CortaoFilterDepthSensitivitySettingName, ao::CortaoParameterDefaults.filterDepthSensitivity);
+		settingsManager.registerSetting<float>(ao::CortaoFilterNormalSensitivitySettingName, ao::CortaoParameterDefaults.filterNormalSensitivity);
 	}
 	settingsManager.registerSetting<bool>("enableOcclusionCulling", m_occlusionCulling);
     settingsManager.registerSetting<uint32_t>(MaterialResolvedTextureCapacitySettingName, MATERIAL_RESOLVED_TEXTURE_MIN_CAPACITY);

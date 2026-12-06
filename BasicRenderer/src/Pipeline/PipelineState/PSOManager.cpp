@@ -64,7 +64,7 @@ namespace {
     // keep after the rewrite, and the ResourceDescriptorIndexN tokens cbuffers.hlsli declares.
     const org::services::slots::ScanOptions& BrslScanOptions()
     {
-        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "VsmIn::", "Oit::", "OitIn::" } };
+        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "VsmIn::", "Oit::", "OitIn::", "Cortao::" } };
         return options;
     }
 
@@ -819,6 +819,14 @@ namespace {
         }
     }
 
+    // The CORTAO module's shaders (CortaoShaders/, Plugins/CORTAO: cortao_stage_module_shaders).
+    void RegisterCortaoShaderRoot()
+    {
+        if (!HasShaderIncludePrefix("CortaoShaders/")) {
+            br::RegisterShaderIncludePrefix("CortaoShaders/", br::shaderstore::SourceRoot() / L"CortaoShaders");
+        }
+    }
+
 } // namespace
 
 namespace br {
@@ -827,6 +835,7 @@ void RegisterRendererShaderIncludePrefixes()
     RegisterVirtualShadowShaderRoot();
     RegisterCLodShaderRoot();
     RegisterTransparencyShaderRoot();
+    RegisterCortaoShaderRoot();
 }
 } // namespace br
 

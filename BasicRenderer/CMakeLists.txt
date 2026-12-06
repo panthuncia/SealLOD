@@ -355,7 +355,7 @@ set(SOURCES
     "src/Runtime/Settings/SettingAccess.cpp"
     "src/Runtime/Settings/RendererSettings.cpp"
     # src/PostProcessing
-    "src/PostProcessing/AmbientOcclusion/CORTAOLookupTables.cpp"
+    "src/Integrations/CORTAO/BrCortao.cpp"
     "src/PostProcessing/FidelityFX/FFXManager.cpp"
     "src/PostProcessing/Reflections/ScreenSpaceReflectionsGenerationService.cpp"
     "src/PostProcessing/Upscaling/UpscalingGenerationService.cpp"
@@ -446,8 +446,7 @@ set(SOURCES
     "src/PostProcessing/Downsampling/RenderPasses/Downsample.h"
     "src/Scene/Views/RenderPasses/LinearDepthHistoryCopyPass.h"
     "src/PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
-    "src/PostProcessing/AmbientOcclusion/CORTAOLookupTables.h"
-    "src/PostProcessing/AmbientOcclusion/RenderPasses/CORTAOPasses.h"
+    "src/Integrations/CORTAO/BrCortao.h"
     "src/PostProcessing/AmbientOcclusion/RenderPasses/XeGTAODenoisePass.h"
     "src/PostProcessing/AmbientOcclusion/RenderPasses/XeGTAOFilterPass.h"
     "src/PostProcessing/AmbientOcclusion/RenderPasses/XeGTAOMainPass.h"
@@ -555,6 +554,8 @@ target_link_libraries(${PROJECT_NAME} PUBLIC ORGVirtualShadows::Core)
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGClusterLOD::Runtime)
 # The transparency module's AVBOIT extension (Plugins/Transparency).
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGTransparency::Avboit)
+# CORTAO screen-space AO (Plugins/CORTAO).
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGCORTAO::CORTAO)
 # The module host's public header (Modules/BrModuleHost.h) names ORGModuleServices' module services.
 target_link_libraries(${PROJECT_NAME} PUBLIC ORGModuleServices::ORGModuleServices)
 # TBB::tbb is USD's bundled legacy TBB; BasicRenderer uses the oneTBB headers, whose import library (tbb12) comes from vcpkg.

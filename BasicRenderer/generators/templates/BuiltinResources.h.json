@@ -141,12 +141,6 @@
       "LuminanceHistogram": {},
       "AdaptedLuminance": {}
     },
-    "CORTAO": {
-      "ConstantsBuffer": {},
-      "PackedData": {},
-      "WorkingAO": {},
-      "OutputAO": {}
-    },
     "GTAO": {
       "WorkingDepths": {},
       "WorkingEdges": {},

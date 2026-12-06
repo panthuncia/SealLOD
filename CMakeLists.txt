@@ -414,6 +414,8 @@ add_subdirectory("Plugins/VirtualShadows")
 # The transparency module (the ORG-Transparency repository): the contract a geometry provider's transparent passes use
 # (CLod's transparent output includes it), the AVBOIT extension the renderer adds around them, and a sample provider.
 add_subdirectory("Plugins/Transparency")
+# CORTAO screen-space ambient occlusion (the ORG-CORTAO repository): its passes, resources and shaders.
+add_subdirectory("Plugins/CORTAO")
 # The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
 # "VsmShaders/" include prefix (PSOManager), through which its own shaders reach the writer contract too.
 vsm_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders")
@@ -422,6 +424,8 @@ clod_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CLodS
 # And the transparency module's shaders, from OitShaders/ ("OitShaders/" prefix): the AVBOIT passes', and the provider-facing
 # ones the renderer's structs.hlsli and CLod's transparent output include.
 oit_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/OitShaders")
+# And CORTAO's, from CortaoShaders/ ("CortaoShaders/" prefix).
+cortao_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CortaoShaders")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

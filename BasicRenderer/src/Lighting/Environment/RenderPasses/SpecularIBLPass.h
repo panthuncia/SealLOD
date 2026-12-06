@@ -1,5 +1,6 @@
 #pragma once
 
+#include <CORTAO/Cortao.h>
 #include <functional>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
@@ -55,7 +56,7 @@ public:
         if (m_screenSpaceAOMode == ScreenSpaceAOMode::XeGTAO) {
             builder.ShaderResource(Builtin::GTAO::OutputAOTerm);
         } else if (m_screenSpaceAOMode == ScreenSpaceAOMode::CORTAO) {
-            builder.ShaderResource(Builtin::CORTAO::OutputAO);
+            builder.ShaderResource(cortao::res::OutputAO);
         }
         m_pipeline = br::render::DeclarePipeline(PipelineDesc());
         return {m_pipeline, builder.RenderTarget(org::ResourceIdentifier{Builtin::Color::HDRColorTarget}), m_screenSpaceAOMode};

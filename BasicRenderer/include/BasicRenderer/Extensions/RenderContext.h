@@ -62,7 +62,7 @@ enum class ShadowingMode : uint32_t {
 enum class ScreenSpaceAOMode : uint32_t {
 	Off = 0,
 	XeGTAO = 1, // Builtin::GTAO::OutputAOTerm: visibility only.
-	CORTAO = 2, // Builtin::CORTAO::OutputAO: world-space bent normal and visibility.
+	CORTAO = 2, // Cortao::OutputAO (Plugins/CORTAO): world-space bent normal and visibility.
 };
 
 struct LightingFrameSettings {

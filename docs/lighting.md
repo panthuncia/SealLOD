@@ -382,20 +382,27 @@ normal is the shading normal. The debug outputs are AO and Bent Normal.
 | Technique | Passes | Output |
 |---|---|---|
 | XeGTAO | `GTAOFilterPass`, `GTAOMainPass`, `GTAODenoisePass` (`shaders/GTAO.hlsl`) | `Builtin::GTAO::OutputAOTerm`, R8_UInt visibility. Fixed settings (High quality, radius 0.5). |
-| CORTAO | `CORTAOPrepass`, `CORTAOMainPass`, `CORTAOFilterPass` (`CORTAOPasses.h`; `shaders/CORTAO*.hlsl`) | `Builtin::CORTAO::OutputAO`, R8G8B8A8_SNorm: world-space bent normal in rgb, visibility in a. |
+| CORTAO | `CORTAOPrepass`, `CORTAOMainPass`, `CORTAOFilterPass` (the CORTAO module, `Plugins/CORTAO`) | `Cortao::OutputAO`, R8G8B8A8_SNorm: world-space bent normal in rgb, visibility in a. |
 
 ### CORTAO
 
-[CORTAO](https://github.com/theagentd/CORTAO) (v1.0.3, MIT, vendored unmodified in `shaders/CORTAO/` and
-`include/ThirdParty/CORTAO/`) traces 16 rays per pixel against circular occluders built from depth and normal samples.
+[CORTAO](https://github.com/theagentd/CORTAO) (v1.0.3, MIT) traces 16 rays per pixel against circular occluders built
+from depth and normal samples. It is its own module, `Plugins/CORTAO` (the ORG-CORTAO submodule, `ORGCORTAO::CORTAO`): the
+reference is vendored unmodified in its `third_party/CORTAO/`, and its shaders are staged into `CortaoShaders/` and reached
+through that include prefix. `cortao::AddPasses` (`CORTAO/Cortao.h`) builds the passes into the AO slot. The renderer's
+side, `src/Integrations/CORTAO/BrCortao.cpp`, gives the module:
+- the primary linear depth and `Builtin::Surface::NormalRoughness`;
+- the primary camera, the render size and whether an upscaler runs, all from the `UpdateContext`;
+- the settings below.
+
 The passes run on the compute queue:
 
-1. The prepass packs linear depth with a dithered spheremap normal (10 bits) into `Builtin::CORTAO::PackedData` (R32_UInt),
-   mips 0 to `CortaoMipCount - 1` (at most 8) in one dispatch. Depth is the primary camera's linear depth map rather than
+1. The prepass packs linear depth with a dithered spheremap normal (10 bits) into `Cortao::PackedData` (R32_UInt),
+   mips 0 to the mip count - 1 (at most 8) in one dispatch. Depth is the primary camera's linear depth map rather than
    a hardware depth buffer: `cortao_loadDepth` returns 1 / linear depth (0 where the map holds FLT_MAX, the sky), and the
    prepass's depth scale and offset are 1 and 0 so its linearization is the identity.
 2. The main pass samples the packed mips with integer `SampleLevel` (cs_6_7) and writes visibility and the view-space bent
-   normal as snorm8x4 into `Builtin::CORTAO::WorkingAO` (R32_UInt). `cortaoSampleCount` (4, 6, 8, 12, 16, 24 or 32;
+   normal as snorm8x4 into `Cortao::WorkingAO` (R32_UInt). `cortaoSampleCount` (4, 6, 8, 12, 16, 24 or 32;
    default 8) is the pipeline's `CORTAO_SAMPLE_COUNT`, so changing it rebuilds the graph. Both lookup tables, the
    24x24x16 occluder table and the 65536-entry bent normal table, are structured buffers the pass uploads once; the
    occluder table's nearest/clamp lookup is done in the shader.
@@ -403,7 +410,7 @@ The passes run on the compute queue:
    `OutputAO` with the bent normal turned to world space.
 
 Conventions: the renderer's view space is right-handed and looks down -Z, as CORTAO's is, so normals are only rotated
-(`mul(normalWS, (float3x3)view)`). The projection is the jittered one with its inverse, stored as row-vector matrices, so
+(`mul(normalWS, (float3x3)view)`, with the view matrix in CORTAO's own constants). The projection is the jittered one with its inverse, stored as row-vector matrices, so
 the jitter sits in `[2][0]`/`[2][1]` where `populateMainPassParameters` reads it; `flipY` is set because texture v runs
 down.
 

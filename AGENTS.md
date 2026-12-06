@@ -59,7 +59,9 @@ contract (`ORGTransparency::Contract`: the anchors, resource names, shader inter
 the AVBOIT extension and its passes (`ORGTransparency::Avboit`, `OIT/OitAvboitExtension.h`), a sample provider
 (`ORGTransparency::Samples`) and all of their shaders, staged into `OitShaders/` and reached through the `OitShaders/` prefix.
 BasicRenderer's side (bindings, shader interfaces, module host, view depth range) is `src/Integrations/Transparency/`;
-`OitModuleBoundaryAudit` keeps host and provider headers out of the module. A new module shader prefix is registered in
+`OitModuleBoundaryAudit` keeps host and provider headers out of the module. `Plugins/CORTAO/` (the ORG-CORTAO submodule) is
+CORTAO screen-space AO (`ORGCORTAO::CORTAO`, `cortao::AddPasses` in `CORTAO/Cortao.h`). Its shaders are staged into
+`CortaoShaders/`, and BasicRenderer's side is `src/Integrations/CORTAO/`. A new module shader prefix is registered in
 `br::RegisterRendererShaderIncludePrefixes`, which `BrModuleHost` calls before any module registers its own. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 

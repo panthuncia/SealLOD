@@ -1783,7 +1783,6 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
             RegisterGTAOResources(&graph);
             BuildGTAOPipeline(&graph, in.camera ? &*in.camera : nullptr);
         } else {
-            RegisterCORTAOResources(&graph);
             BuildCORTAOPipeline(&graph);
         }
         break;

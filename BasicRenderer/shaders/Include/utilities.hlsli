@@ -4378,7 +4378,7 @@ void ApplyScreenSpaceAO(uint screenSpaceAOMode, uint2 pixel, float materialAO, f
     }
     else if (screenSpaceAOMode == SCREEN_SPACE_AO_MODE_CORTAO)
     {
-        Texture2D<float4> aoTexture = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::CORTAO::OutputAO)];
+        Texture2D<float4> aoTexture = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Cortao::OutputAO)];
         const float4 ao = aoTexture[pixel];
         diffuseAO = min(materialAO, ao.a);
         // Zero where the filter cancelled the bent normal out.
