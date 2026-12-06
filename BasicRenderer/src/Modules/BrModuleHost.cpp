@@ -61,7 +61,7 @@ static_assert(org::modules::abi::IndirectCommandSignatureRootSignatureIndex == s
 static_assert(org::modules::abi::NumRootSignatureParameters == static_cast<uint32_t>(::NumRootSignatureParameters));
 static_assert(org::modules::abi::MiscUintRootSignatureIndex == ::MiscUintRootSignatureIndex);
 static_assert(org::modules::abi::ResourceDescriptorIndicesRootSignatureIndex == ::ResourceDescriptorIndicesRootSignatureIndex);
-static_assert(org::modules::abi::NumMiscUintRootConstants == static_cast<uint32_t>(::NumMiscUintRootConstants));
+static_assert(org::modules::abi::NumMiscUintRootConstants == ::NumMiscUintRootConstants);
 // The root signature takes its slot count from ORG (PSOManager); ShaderBuffers.h's ResourceDescriptorIndex enum stops at 30 and
 // is not the layout.
 static_assert(org::modules::abi::NumResourceDescriptorIndicesRootConstants == org::shaderapi::kNumResourceDescriptorIndicesRootConstants);

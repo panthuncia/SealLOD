@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include <ORGModuleServices/Modules/ModuleRootAbi.h>
 #include <DirectXMath.h>
 #include "ThirdParty/meshoptimizer/clusterlod.h"
 #include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
@@ -771,54 +772,14 @@ enum RootSignatureLayout {
 inline constexpr uint32_t MiscUintRootSignatureIndex = 4;
 inline constexpr uint32_t ResourceDescriptorIndicesRootSignatureIndex = 5;
 
-enum MiscUintRootConstants { // Used for pass-specific one-off constants, including float payloads bit-cast on the shader side via asfloat()
-    UintRootConstant0,
-    UintRootConstant1,
-    UintRootConstant2,
-    UintRootConstant3,
-	UintRootConstant4,
-	UintRootConstant5,
-	UintRootConstant6,
-	UintRootConstant7,
-	UintRootConstant8,
-	UintRootConstant9,
-	UintRootConstant10, 
-    UintRootConstant11,
-    UintRootConstant12,
-    UintRootConstant13,
-	UintRootConstant14,
-    UintRootConstant15,
-    UintRootConstant16,
-    UintRootConstant17,
-    UintRootConstant18,
-    UintRootConstant19,
-    UintRootConstant20,
-    UintRootConstant21,
-    UintRootConstant22,
-    UintRootConstant23,
-    UintRootConstant24,
-    UintRootConstant25,
-    UintRootConstant26,
-    UintRootConstant27,
-    UintRootConstant28,
-    UintRootConstant29,
-	UintRootConstant30,
-	UintRootConstant31,
-	UintRootConstant32,
-	UintRootConstant33,
-	UintRootConstant34,
-	UintRootConstant35,
-	UintRootConstant36,
-	UintRootConstant37,
-	UintRootConstant38,
-	UintRootConstant39,
-	UintRootConstant40,
-	UintRootConstant41,
-	UintRootConstant42,
-	UintRootConstant43,
-	UintRootConstant44,
-	UintRootConstant45,
-	UintRootConstant46,
+// Pass-specific one-off constants (register b4), including float payloads bit-cast on the shader side via asfloat(): the
+// module ABI's names for them (ORGModuleServices/Modules/ModuleRootAbi.h), so the renderer's passes and module passes share one
+// set of names.
+using enum org::modules::abi::MiscUintRootConstant;
+inline constexpr uint32_t NumMiscUintRootConstants = org::modules::abi::NumMiscUintRootConstants;
+
+// The renderer's own names for some of the slots.
+enum MiscUintRootConstantSlots : uint32_t {
     MiscPerObjectBufferIndex = UintRootConstant19,
     MiscPerMeshBufferIndex = UintRootConstant20,
     MiscPerMeshInstanceBufferIndex = UintRootConstant21,
@@ -830,8 +791,6 @@ enum MiscUintRootConstants { // Used for pass-specific one-off constants, includ
     MiscEnableRayTracedSunShadow = UintRootConstant28, // Deferred pass only.
     MiscEnableVirtualShadowReceiverTelemetry = UintRootConstant29, // Deferred pass only.
     MiscVirtualShadowReceiverTelemetryFrame = UintRootConstant30, // Deferred pass only.
-	UintRootConstant47 = UintRootConstant46 + 1,
-	NumMiscUintRootConstants = UintRootConstant47 + 1
 };
 
 enum ResourceDescriptorIndicesRootConstants { // Auto-assigned, do not set manually

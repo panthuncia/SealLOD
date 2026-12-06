@@ -12,7 +12,7 @@
 #include <rhi.h>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include <VSM/VsmRootConstants.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 

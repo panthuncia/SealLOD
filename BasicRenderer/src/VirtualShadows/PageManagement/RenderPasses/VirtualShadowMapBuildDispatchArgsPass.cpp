@@ -1,7 +1,7 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildDispatchArgsPass.h"
 #include "Render/PassBuilders.h"
 
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include <VSM/VsmRootConstants.h>
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/vsmBuildDispatchArgsRootConstants.h"
 
