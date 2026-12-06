@@ -68,24 +68,15 @@ public:
 		}
 	}
 
-    void SetPerObjectBufferIndex(uint32_t index);
     void SetPerMeshBufferIndex(uint32_t index);
-    void SetExpectedClodMeshMetadataIndex(uint32_t index);
-    void SetExpectedClodMeshIdentity(uint64_t identity);
+    // The mesh's CLod::MeshMetadata row (the geometry store's ActivateMesh), which the template row carries to CLod.
+    void SetClodMeshMetadataIndex(uint32_t index);
     uint32_t GetPerMeshBufferIndex() const { return m_perMeshInstanceBufferData.materialSlotBase; }
 	void SetSkinningInstanceSlot(uint32_t slot);
 
     std::unique_ptr<org::BufferView>& GetPerMeshOverrideBufferView() { return m_perMeshOverrideBufferView; }
     void SetPerMeshOverrideBufferView(std::unique_ptr<org::BufferView> view) { m_perMeshOverrideBufferView = std::move(view); }
 
-    void SetCLodBufferViews(std::unique_ptr<org::BufferView> perMeshInstanceClodOffsetsView) {
-        m_perMeshInstanceClodOffsetsView = std::move(perMeshInstanceClodOffsetsView);
-    }
-
-
-    const org::BufferView* GetCLodOffsetsView() const {
-        return m_perMeshInstanceClodOffsetsView.get();
-    }
 
 private:
     void ReleaseSkinningInstance_();
@@ -107,8 +98,6 @@ private:
     std::weak_ptr<std::atomic_bool> m_poseRegistrationLifetime;
     std::unique_ptr<org::BufferView> m_perMeshInstanceBufferView;
     std::unique_ptr<org::BufferView> m_perMeshOverrideBufferView;
-
-    std::unique_ptr<org::BufferView> m_perMeshInstanceClodOffsetsView = nullptr;
 
 	float m_animationSpeed = 1.0f;
 };

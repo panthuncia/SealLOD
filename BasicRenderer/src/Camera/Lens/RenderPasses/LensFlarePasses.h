@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "BuiltinResources.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "Camera/Lens/GhostFlareManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Render/PassBuilders.h"
@@ -74,9 +75,10 @@ public:
             bindings.pipeline = br::render::DeclarePipeline(desc);
             br::render::DeclareCLodRayTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
+            builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
             builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
                 Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
-                Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::AssemblyTransforms,
+                Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::AssemblyTransforms,
                 Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::SkinningInstanceInfo,
                 Builtin::Material::TextureStreamingMetadataBuffer);
         }

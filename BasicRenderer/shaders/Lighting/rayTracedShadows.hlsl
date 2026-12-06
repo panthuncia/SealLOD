@@ -2,7 +2,7 @@
 // still cover whatever the BVH leaves out.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "host/clod_scene.hlsli"
+#include "CLodShaders/include/clodScene.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
@@ -24,7 +24,7 @@ uint CLodRtPcgHash(uint value)
 [numthreads(8, 8, 1)]
 void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
 {
-    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     if (id.x >= perFrame.screenResX || id.y >= perFrame.screenResY) {
         return;
     }
@@ -80,7 +80,7 @@ void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void CLodRtShadowFilterCS(uint3 id : SV_DispatchThreadID)
 {
-    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     if (id.x >= perFrame.screenResX || id.y >= perFrame.screenResY) {
         return;
     }

@@ -237,7 +237,6 @@ void PrepareStaticGroupsBulkPlanInPlace(
 		for (const auto& meshTemplate : group.meshTemplates) {
 			auto& preparedTemplate = prepared.meshTemplates.emplace_back();
 			preparedTemplate.meshTemplateIndex = meshTemplate.meshTemplateIndex;
-			preparedTemplate.clodOffsetIndex = meshTemplate.clodOffsetIndex;
 			preparedTemplate.meshIdentity = meshTemplate.mesh ? meshTemplate.mesh->GetGlobalID() : 0u;
 			preparedTemplate.skinnedAssemblyTypeSlot = meshTemplate.skinnedAssemblyTypeSlot;
 			preparedTemplate.skinnedAssemblyBounds = meshTemplate.skinnedAssemblyBounds;
@@ -1841,7 +1840,6 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 			if (transformViewIndex >= perObjectViews.size() || transformViewIndex >= instanceTransformViews.size()) {
 				continue;
 			}
-			const uint32_t meshPerObjectIndex = static_cast<uint32_t>(perObjectViews[transformViewIndex]->GetOffset() / sizeof(PerObjectCB));
 			const uint32_t instanceTransformIndex = static_cast<uint32_t>(instanceTransformViews[transformViewIndex]->GetOffset() / sizeof(PerInstanceTransformCB));
 			for (size_t meshInstanceIndex = 0; meshInstanceIndex < object.meshInstances->meshInstances.size(); ++meshInstanceIndex) {
 				auto& meshInstance = object.meshInstances->meshInstances[meshInstanceIndex];
@@ -1857,13 +1855,9 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 					continue;
 				}
 				const uint32_t perMeshInstanceBufferIndex = static_cast<uint32_t>(meshInstance->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB));
-				if (transformIndex == 0) {
-					meshInstance->SetPerObjectBufferIndex(meshPerObjectIndex);
-				}
 				InstanceDrawRecordCB drawRecord{};
 				drawRecord.meshTemplateIndex = perMeshInstanceBufferIndex;
 				drawRecord.instanceTransformIndex = instanceTransformIndex;
-				drawRecord.clodOffsetIndex = perMeshInstanceBufferIndex;
 				drawRecord.skinnedAssemblyPlacementIndex = 0xFFFFFFFFu;
 				drawRecord.skinningTypeSlot = meshInstance->GetPerMeshInstanceBufferData().skinningInstanceSlot;
 				const uint64_t meshIdentity = mesh->GetGlobalID();
@@ -2581,7 +2575,6 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 					InstanceDrawRecordCB record{};
 					record.meshTemplateIndex = meshTemplate.meshTemplateIndex;
 					record.instanceTransformIndex = static_cast<std::uint32_t>(instanceTransformOffset / sizeof(PerInstanceTransformCB));
-					record.clodOffsetIndex = meshTemplate.clodOffsetIndex;
 					record.skinnedAssemblyPlacementIndex = 0xFFFFFFFFu;
 					record.skinningTypeSlot = meshTemplate.skinnedAssemblyTypeSlot;
 					if (meshTemplate.skinnedAssemblyTypeSlot != 0xFFFFFFFFu) {
@@ -3190,7 +3183,6 @@ br::render::StaticImportPacket ObjectManager::BuildStaticImportPacket(br::render
 				record.groupIndex = groupIndex;
 				record.scopeTransformOrdinal = transformOrdinal;
 				record.meshTemplateIndex = meshTemplate.meshTemplateIndex;
-				record.clodOffsetIndex = meshTemplate.clodOffsetIndex;
 				record.meshIdentity = meshTemplate.meshIdentity;
 				record.skinnedAssemblyTypeSlot = meshTemplate.skinnedAssemblyTypeSlot;
 				record.skinnedAssemblyBounds = meshTemplate.skinnedAssemblyBounds;
@@ -3551,7 +3543,6 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::PublishStaticImportPacket
 					InstanceDrawRecordCB drawRecord{};
 					drawRecord.meshTemplateIndex = sourceRecord.meshTemplateIndex;
 					drawRecord.instanceTransformIndex = static_cast<uint32_t>(instanceTransformOffset / sizeof(PerInstanceTransformCB));
-					drawRecord.clodOffsetIndex = sourceRecord.clodOffsetIndex;
 					drawRecord.skinnedAssemblyPlacementIndex = 0xFFFFFFFFu;
 					drawRecord.skinningTypeSlot = sourceRecord.skinnedAssemblyTypeSlot;
 					drawRecord.expectedMeshIdentityLo = static_cast<uint32_t>(sourceRecord.meshIdentity);

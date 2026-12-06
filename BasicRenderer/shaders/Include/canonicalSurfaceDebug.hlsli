@@ -45,10 +45,10 @@ bool CLodAssemblyPartDebugColorFromVisKey(uint64_t vis, out float3 debugColor)
     const uint instanceIndex = CLodVisibleClusterInstanceID(packedCluster);
     const uint localGroupId = CLodVisibleClusterGroupID(packedCluster);
 
-    const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceIndex);
+    const uint clodMeshMetadataIndex = ClodLoadMeshMetadataIndexForDraw(instanceIndex);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
-    const CLodMeshMetadata metadata = metadataBuffer[offsets.clodMeshMetadataIndex];
+    const CLodMeshMetadata metadata = metadataBuffer[clodMeshMetadataIndex];
 
     StructuredBuffer<ClusterLODGroup> groups =
         ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
@@ -114,10 +114,10 @@ bool CLodAssemblyDirectPartIdFromVisKey(uint64_t vis, out uint directPartId)
     const uint instanceIndex = CLodVisibleClusterInstanceID(packedCluster);
     const uint localGroupId = CLodVisibleClusterGroupID(packedCluster);
 
-    const MeshInstanceClodOffsets offsets = LoadCLodOffsetsForDraw(instanceIndex);
+    const uint clodMeshMetadataIndex = ClodLoadMeshMetadataIndexForDraw(instanceIndex);
     StructuredBuffer<CLodMeshMetadata> metadataBuffer =
         ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
-    const CLodMeshMetadata metadata = metadataBuffer[offsets.clodMeshMetadataIndex];
+    const CLodMeshMetadata metadata = metadataBuffer[clodMeshMetadataIndex];
 
     StructuredBuffer<ClusterLODGroup> groups =
         ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];

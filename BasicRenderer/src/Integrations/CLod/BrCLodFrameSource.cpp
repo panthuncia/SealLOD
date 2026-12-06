@@ -106,6 +106,7 @@ namespace br::render {
 		}
 
 		frame->hostPipelineFlags = update.globalPSOFlags;
+		frame->debugMode = update.outputType;
 		frame->shadowingMode = static_cast<clod::CLodShadowingMode>(update.lighting.shadowingMode);
 		frame->punctualLights = update.lighting.punctualLightingEnabled;
 		frame->deformationShadowRadius = update.proceduralWind.outerRadius;

@@ -11,6 +11,10 @@ namespace org::modules { class IShaderInterfaceService; }
 // implementations of CLod's shader interfaces (CLodShaderInterfaces.h), which own the material data CLod's shaders read.
 namespace br::render {
 
+	// The renderer's graph name for CLod::Frame (CLod's per-frame constants). The renderer's own passes that run CLod HLSL reading
+	// it (clodFetch.hlsli) declare it under this name.
+	inline constexpr std::string_view kBrCLodFrameResource = "Builtin::CLod::Frame";
+
 	// The bindings the renderer attaches to every CLod extension id (IsBrCLodExtensionId). Not strict: a name they do not map
 	// passes through unchanged.
 	//

@@ -19,17 +19,6 @@
 
 namespace
 {
-    float ComputeErrorOverDistanceThreshold(const CameraInfo& cameraInfo, float errorPixels)
-    {
-        const float projY = DirectX::XMVectorGetY(cameraInfo.jitteredProjection.r[1]);
-        const float screenHeight = static_cast<float>(cameraInfo.lodResY != 0u ? cameraInfo.lodResY : cameraInfo.depthResY);
-        const float denom = (projY * 0.5f) * screenHeight;
-        if (denom <= 0.0f) {
-            return std::numeric_limits<float>::max();
-        }
-        return errorPixels / denom;
-    }
-
     org::TextureDescription CreateCLodDeepVisibilityHeadPointerDesc(const org::PixelBuffer& visibilityBuffer)
     {
         org::TextureDescription desc;
@@ -53,51 +42,17 @@ namespace
         return headPointers.GetWidth() == visibilityBuffer.GetWidth() &&
             headPointers.GetHeight() == visibilityBuffer.GetHeight();
     }
-
-    // shadowView: the view renders a shadow map, which shading normals never reach, so it selects LODs by geometry alone.
-    CullingCameraInfo BuildCullingCameraInfo(const CameraInfo& cameraInfo, bool shadowView)
-    {
-        CullingCameraInfo cullInfo{};
-        cullInfo.positionWorldSpace = cameraInfo.positionWorldSpace;
-        cullInfo.projX = DirectX::XMVectorGetX(cameraInfo.jitteredProjection.r[0]);
-        cullInfo.projY = DirectX::XMVectorGetY(cameraInfo.jitteredProjection.r[1]);
-        cullInfo.zNear = cameraInfo.zNear;
-        cullInfo.errorOverDistanceThreshold = ComputeErrorOverDistanceThreshold(cameraInfo, br::extensions::MakeSettingGetter<float>(CLodLodErrorPixelsSettingName)());
-        cullInfo.isOrtho = cameraInfo.isOrtho;
-        cullInfo.viewportWidth = static_cast<float>(cameraInfo.depthResX);
-        cullInfo.viewportHeight = static_cast<float>(cameraInfo.depthResY);
-        cullInfo.reyesDiceRatePixels = CLodReyesDiceRatePixels();
-        cullInfo.lodAppearanceWeight = shadowView ? 0.0f : (std::max)(0.0f, br::extensions::MakeSettingGetter<float>(CLodLodAppearanceWeightSettingName)());
-        cullInfo.lodGeometricChannel = (std::min)(br::extensions::MakeSettingGetter<uint32_t>(CLodLodGeometricChannelSettingName)(), CLodLodGeometricChannelMax);
-        DirectX::XMStoreFloat4(&cullInfo.viewRightWorld, DirectX::XMVectorSetW(cameraInfo.viewInverse.r[0], 0.0f));
-        DirectX::XMStoreFloat4(&cullInfo.viewUpWorld, DirectX::XMVectorSetW(cameraInfo.viewInverse.r[1], 0.0f));
-        DirectX::XMStoreFloat4(&cullInfo.viewForwardWorld, DirectX::XMVectorSetW(DirectX::XMVectorNegate(cameraInfo.viewInverse.r[2]), 0.0f));
-        cullInfo.viewProjection = cameraInfo.viewProjection;
-        cullInfo.viewInverse = cameraInfo.viewInverse;
-        cullInfo.projectionInverse = cameraInfo.projectionInverse;
-        cullInfo.viewZ = {
-            DirectX::XMVectorGetZ(cameraInfo.view.r[0]),
-            DirectX::XMVectorGetZ(cameraInfo.view.r[1]),
-            DirectX::XMVectorGetZ(cameraInfo.view.r[2]),
-            DirectX::XMVectorGetZ(cameraInfo.view.r[3])
-        };
-        return cullInfo;
-    }
 }
 
 ViewManager::ViewManager() {
     auto& resourceManager = ::ResourceManager::GetInstance();
     m_cameraBuffer = org::LazyDynamicStructuredBuffer<CameraInfo>::CreateShared(1, "cameraBuffer<ViewManager>");
-    m_cullingCameraBuffer = org::LazyDynamicStructuredBuffer<CullingCameraInfo>::CreateShared(1, "cullingCameraBuffer<ViewManager>");
     m_primaryCameraBufferView = m_cameraBuffer->Add();
-    m_primaryCullingCameraBufferView = m_cullingCameraBuffer->Add();
     org::memory::SetResourceUsageHint(*m_cameraBuffer, "Camera and view buffers");
-	org::memory::SetResourceUsageHint(*m_cullingCameraBuffer, "Camera and view buffers");
     m_linearDepthGroup = std::make_shared<org::ResourceGroup>("LinearDepthMaps");
 
     // Register provided resources
     m_resources[Builtin::CameraBuffer] = m_cameraBuffer;
-	m_resources[Builtin::CullingCameraBuffer] = m_cullingCameraBuffer;
     m_resolvers[Builtin::LinearDepthMaps] =
         std::make_shared<ResourceGroupResolver>(m_linearDepthGroup);
     // History is the last submitted contents of the persistent linear-depth
@@ -129,17 +84,12 @@ uint64_t ViewManager::CreateView(const CameraInfo& cameraInfo,
             throw std::logic_error("ViewManager supports exactly one primary camera view");
         m_primaryViewID = id;
         v.gpu.cameraBufferView = m_primaryCameraBufferView;
-        v.gpu.cullingCameraBufferView = m_primaryCullingCameraBufferView;
     } else {
         v.gpu.cameraBufferView = m_cameraBuffer->Add();
-        v.gpu.cullingCameraBufferView = m_cullingCameraBuffer->Add();
     }
     v.gpu.cameraBufferIndex = static_cast<uint32_t>(v.gpu.cameraBufferView->GetOffset() / sizeof(CameraInfo));
     m_cameraBuffer->UpdateView(v.gpu.cameraBufferView.get(), &cameraInfo);
 
-    CullingCameraInfo cullCam = BuildCullingCameraInfo(cameraInfo, flags.shadow);
-
-	m_cullingCameraBuffer->UpdateView(v.gpu.cullingCameraBufferView.get(), &cullCam);
 
     // Depth (optional)
     v.gpu.depthMap = params.depthMap;
@@ -164,7 +114,6 @@ void ViewManager::DestroyView(uint64_t viewID) {
         m_primaryViewID = 0;
     } else {
         m_cameraBuffer->Remove(v.gpu.cameraBufferView.get());
-	    m_cullingCameraBuffer->Remove(v.gpu.cullingCameraBufferView.get());
     }
 
     if (v.gpu.linearDepthMap) {
@@ -279,8 +228,6 @@ void ViewManager::UpdateCamera(uint64_t viewID, const CameraInfo& cameraInfo) {
     v->cameraInfo = cameraInfo;
     if (!v->flags.primaryCamera) {
         m_cameraBuffer->UpdateView(v->gpu.cameraBufferView.get(), &cameraInfo);
-	    CullingCameraInfo cullInfo = BuildCullingCameraInfo(cameraInfo, v->flags.shadow);
-	    m_cullingCameraBuffer->UpdateView(v->gpu.cullingCameraBufferView.get(), &cullInfo);
         m_publicationRevision.fetch_add(1, std::memory_order_release);
     } else {
         m_primaryCameraRevision.fetch_add(1, std::memory_order_release);
@@ -313,7 +260,6 @@ br::render::PrimaryCameraFrameUpload ViewManager::CapturePrimaryCameraUpload(
     if (!view) return {};
     return {
         .camera = view->cameraInfo,
-        .cullingCamera = BuildCullingCameraInfo(view->cameraInfo, view->flags.shadow),
         .viewID = view->id,
         .revision = m_primaryCameraRevision.load(std::memory_order_acquire),
         .frameNumber = frameNumber,

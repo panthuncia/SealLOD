@@ -30,6 +30,7 @@
 #include <tracy/Tracy.hpp>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include "BuiltinResources.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
@@ -80,10 +81,10 @@ MeshManager::MeshManager() {
 	const auto addStoreResource = [&](const org::ResourceIdentifier& key) {
 		m_resources[key] = storeResources.at(key);
 	};
-	m_resources[CLodIn::Scene::MeshRecords] = m_perMeshBuffers;
-	addStoreResource(CLodIn::Scene::MeshTemplates);
+	m_resources[Builtin::PerMeshBuffer] = m_perMeshBuffers;
+	addStoreResource(CLod::MeshTemplates);
+	addStoreResource(CLod::Frame);
 
-	addStoreResource(CLod::Offsets);
 	addStoreResource(CLod::GroupChunks);
 	addStoreResource(CLod::MeshMetadata);
 	addStoreResource(CLod::LevelInfos);
@@ -473,7 +474,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			PerMeshInstanceCB row{};
 			row.boundingSphere = request.mesh->GetGeometryInfo().boundingSphere;
 			row.skinningInstanceSlot = 0xFFFFFFFFu;
-			row.skinnedBoundsScale = request.mesh->GetSkinnedTraversalBoundsScale();
+			row.deformedBoundsScale = request.mesh->GetSkinnedTraversalBoundsScale();
 			if ((request.mesh->GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u &&
 				(!request.mesh->HasBaseSkin() || !request.mesh->GetBaseSkin()->HasWindSimulationGroups())) {
 				static std::atomic_uint32_t loggedMissingWindSkin{ 0u };
@@ -492,8 +493,8 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 					m_skeletonManager->AcquireSkinningInstance(it->second);
 				}
 				row.skinningInstanceSlot = it->second->GetSkinningInstanceSlot();
-				row.skinnedBoundsScale = (std::max)(
-					row.skinnedBoundsScale,
+				row.deformedBoundsScale = (std::max)(
+					row.deformedBoundsScale,
 					it->second->GetCurrentAnimationConservativeBoundsScale());
 				if (inserted) {
 					spdlog::info(
@@ -513,7 +514,6 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 
 			clod::CLodStaticTemplateDesc desc;
 			desc.asset = request.mesh->GetCLodAsset().get();
-			desc.meshIdentity = request.mesh->GetGlobalID();
 			desc.row = row;
 			desc.portalParts.reserve(request.mesh->GetPortalParts().size());
 			for (const auto& part : request.mesh->GetPortalParts()) {
@@ -538,10 +538,9 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			continue;
 		}
 		registration.meshTemplateIndex = created[rowIndex].meshTemplateIndex;
-		registration.clodOffsetIndex = created[rowIndex].clodOffsetIndex;
 		registration.skinnedAssemblyTypeSlot = descs[rowIndex].row.skinningInstanceSlot;
 		registration.skinnedAssemblyBounds = descs[rowIndex].row.boundingSphere;
-		registration.skinnedBoundsScale = descs[rowIndex].row.skinnedBoundsScale;
+		registration.skinnedBoundsScale = descs[rowIndex].row.deformedBoundsScale;
 		registration.valid = true;
 		m_store->AddActiveMeshlets(requests[requestIndex].mesh->GetCLodMeshletCount());
 	}
@@ -568,6 +567,11 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	mesh->SetCurrentMeshManager(this);
 	(void)useMeshletReorderedVertices;
 
+	// The row carries the mesh's CLod metadata row, so the mesh is activated first.
+	const clod::CLodMeshAsset* asset = mesh->GetMesh()->GetCLodAsset().get();
+	const clod::CLodMeshActivation activation = m_store->ActivateMesh(asset);
+	mesh->SetClodMeshMetadataIndex(activation.clodMeshMetadataIndex);
+
 	auto perMeshInstanceBufferView = m_store->AddTemplateRow(mesh->GetPerMeshInstanceBufferData());
 	if (!perMeshInstanceBufferView) {
 		spdlog::error("MeshManager::AddMeshInstance: failed to allocate logical per-mesh-instance buffer view");
@@ -583,18 +587,6 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 		: static_cast<uint32_t>(mesh->GetMesh()->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB));
 	mesh->SetPerMeshBufferIndex(perMeshIndex);
 
-	const clod::CLodMeshAsset* asset = mesh->GetMesh()->GetCLodAsset().get();
-	const clod::CLodMeshActivation activation = m_store->ActivateMesh(asset);
-	mesh->SetExpectedClodMeshMetadataIndex(activation.clodMeshMetadataIndex);
-	mesh->SetExpectedClodMeshIdentity(mesh->GetMesh()->GetGlobalID());
-	auto clodOffsetsView = m_store->AddOffsetsRow(activation.clodMeshMetadataIndex);
-	if (!clodOffsetsView) {
-		spdlog::error("MeshManager::AddMeshInstance: failed to allocate logical CLOD offsets view");
-		return false;
-	}
-
-	mesh->SetCLodBufferViews(std::move(clodOffsetsView));
-
 	const auto meshTemplateIndex = static_cast<uint32_t>(mesh->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB));
 	if (activation.registered && m_store->TrackInstance(meshTemplateIndex, asset, activation.wasInactive)) {
 		m_clodStreamingInstanceIndexByPtr[mesh] = meshTemplateIndex;
@@ -608,9 +600,6 @@ void MeshManager::RemoveMeshInstance(MeshInstance* mesh) {
 	m_store->ReleaseTemplateRow(mesh->GetPerMeshInstanceBufferView());
 	mesh->SetBufferViews(nullptr);
 	m_store->AddActiveMeshlets(-static_cast<int64_t>(mesh->GetMesh()->GetCLodMeshletCount()));
-
-	m_store->ReleaseOffsetsRow(mesh->GetCLodOffsetsView());
-	mesh->SetCLodBufferViews(nullptr);
 
 	auto itLookup = m_clodStreamingInstanceIndexByPtr.find(mesh);
 	if (itLookup != m_clodStreamingInstanceIndexByPtr.end()) {
@@ -732,7 +721,7 @@ void MeshManager::SetRendererStateServices(br::render::RendererStateRequestServi
 		std::uint32_t stride;
 	};
 	std::vector<Definition> definitions;
-	definitions.push_back({ org::ResourceIdentifier{ CLodIn::Scene::MeshRecords }, m_perMeshBuffers, 1ull, uint32_t(sizeof(PerMeshCB)) });
+	definitions.push_back({ org::ResourceIdentifier{ Builtin::PerMeshBuffer }, m_perMeshBuffers, 1ull, uint32_t(sizeof(PerMeshCB)) });
 	for (const clod::CLodStoreTable& table : m_store->PublishedTables()) {
 		definitions.push_back({ table.identifier, table.buffer, table.catalogVariant, table.elementStride });
 	}

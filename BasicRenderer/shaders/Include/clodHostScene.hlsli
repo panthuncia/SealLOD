@@ -1,19 +1,102 @@
 #ifndef CLOD_HOST_SCENE_HLSLI
 #define CLOD_HOST_SCENE_HLSLI
 
-// BasicRenderer's implementation of host/clod_scene.hlsli: CLod's scene types are BasicRenderer's GPU structs behind
-// typedefs, its tables are BasicRenderer's scene buffers, and its draw record reads are instanceDrawRecordHelpers.hlsli's
-// helpers, so the loads and the arithmetic are exactly BasicRenderer's. The functions are macros (clodHostSceneMacros.hlsli)
-// naming the helpers and heap reads themselves: a wrapper function adds an inlining level, after which DXC's optimizer can
-// order code differently.
-//
-// instanceDrawRecordHelpers.hlsli also includes CLod's assembly code (clod/clodAssembly.hlsli's parts) at the points that
-// code has always had in the preprocessed output; the parts define CLod's transitional ClodHost* assembly aliases.
+// BasicRenderer's implementation of host/clod_scene.hlsli. It reads BasicRenderer's own scene buffers (structs.hlsli) and
+// copies the fields CLod reads into CLod's types; the copies compile away. The resources it reads are the
+// clod.scene.v1 interface's list (BrCLodBindings.cpp): the draw records, the instance transforms and the skinned assembly
+// placements. BasicRenderer's own shaders reach the same loaders, and CLod's scene layer on top, through
+// instanceDrawRecordHelpers.hlsli.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/clodHostSceneTypes.hlsli"
-#include "include/clodHostSceneMacros.hlsli"
-#include "include/instanceDrawRecordHelpers.hlsli"
+
+#define ClodHostCameras() ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)]
+
+InstanceDrawRecordBuffer LoadInstanceDrawRecord(uint drawRecordIndex)
+{
+    StructuredBuffer<InstanceDrawRecordBuffer> drawRecords =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::InstanceDrawRecordBuffer)];
+    return drawRecords[drawRecordIndex];
+}
+
+PerObjectBuffer LoadInstanceTransform(uint instanceTransformIndex)
+{
+    StructuredBuffer<PerObjectBuffer> instanceTransforms =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerInstanceTransformBuffer)];
+    return instanceTransforms[instanceTransformIndex];
+}
+
+PerObjectBuffer LoadInstanceTransformForDrawRecord(InstanceDrawRecordBuffer record)
+{
+    return LoadInstanceTransform(record.instanceTransformIndex);
+}
+
+PerObjectBuffer LoadInstanceTransformForDraw(uint drawRecordIndex)
+{
+    return LoadInstanceTransformForDrawRecord(LoadInstanceDrawRecord(drawRecordIndex));
+}
+
+ClodDrawRecord ClodHostLoadDrawRecord(uint drawRecordIndex)
+{
+    const InstanceDrawRecordBuffer record = LoadInstanceDrawRecord(drawRecordIndex);
+    ClodDrawRecord draw;
+    draw.meshTemplateIndex = record.meshTemplateIndex;
+    draw.instanceTransformIndex = record.instanceTransformIndex;
+    return draw;
+}
+
+ClodInstanceTransform ClodHostLoadInstanceTransform(uint instanceTransformIndex)
+{
+    const PerObjectBuffer object = LoadInstanceTransform(instanceTransformIndex);
+    ClodInstanceTransform transform;
+    transform.model = object.model;
+    transform.prevModel = object.prevModel;
+    transform.modelInverse = object.modelInverse;
+    transform.flags = object.objectFlags & CLOD_INSTANCE_FLAG_REVERSE_WINDING; // BR's bit 0 is the same flag
+    transform.stableSceneIdLo = object.stableSceneIdLo;
+    transform.stableSceneIdHi = object.stableSceneIdHi;
+    return transform;
+}
+
+// A skinned assembly placement (a skinned actor's merged parts) culls with its own fitted sphere and scale while the
+// placement is live for the draw's instance; everything else uses the template's.
+ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTemplate meshTemplate, out float boundsScale)
+{
+    boundsScale = max(meshTemplate.deformedBoundsScale, 1.0f);
+    const InstanceDrawRecordBuffer record = LoadInstanceDrawRecord(drawRecordIndex);
+    if (record.skinnedAssemblyPlacementIndex == 0xFFFFFFFFu)
+    {
+        return meshTemplate.boundingSphere;
+    }
+
+    StructuredBuffer<SkinnedAssemblyPlacementBuffer> placements =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkinnedAssemblyPlacements)];
+    uint placementCount = 0u;
+    uint placementStride = 0u;
+    placements.GetDimensions(placementCount, placementStride);
+    if (record.skinnedAssemblyPlacementIndex >= placementCount)
+    {
+        return meshTemplate.boundingSphere;
+    }
+
+    const SkinnedAssemblyPlacementBuffer placement = placements[record.skinnedAssemblyPlacementIndex];
+    if (placement.generation == 0u || placement.instanceTransformIndex != record.instanceTransformIndex)
+    {
+        return meshTemplate.boundingSphere;
+    }
+
+    ClodBoundingSphere assemblyBounds;
+    assemblyBounds.sphere = placement.localBoundingSphere;
+    boundsScale = max(placement.boundsScale, 1.0f);
+    return assemblyBounds;
+}
+
+// The mesh identity the draw record was created for (validation builds only).
+uint2 ClodHostDrawMeshIdentity(uint drawRecordIndex)
+{
+    const InstanceDrawRecordBuffer record = LoadInstanceDrawRecord(drawRecordIndex);
+    return uint2(record.expectedMeshIdentityLo, record.expectedMeshIdentityHi);
+}
 
 #endif // CLOD_HOST_SCENE_HLSLI

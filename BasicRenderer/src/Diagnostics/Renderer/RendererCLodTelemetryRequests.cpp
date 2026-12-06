@@ -166,7 +166,7 @@ private:
 // expectedMeshIdentity fields zero.
 struct VisibleClusterTables {
     const std::vector<std::byte>& drawRecords;
-    const std::vector<std::byte>& clodOffsets;
+    const std::vector<std::byte>& meshTemplates;
     const std::vector<std::byte>& meshMetadata;
     const std::vector<std::byte>& groups;
 };
@@ -184,7 +184,7 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
     const std::uint32_t hwCount = (std::min)(hwReported, recordCapacity);
     const std::uint32_t swCount = (std::min)(swReported, recordCapacity - hwCount);
     const std::size_t drawRecordCount = tables.drawRecords.size() / sizeof(InstanceDrawRecordCB);
-    const std::size_t clodOffsetCount = tables.clodOffsets.size() / sizeof(MeshInstanceClodOffsets);
+    const std::size_t meshTemplateCount = tables.meshTemplates.size() / sizeof(PerMeshInstanceCB);
     const std::size_t metadataCount = tables.meshMetadata.size() / sizeof(CLodMeshMetadata);
     const std::size_t groupCount = tables.groups.size() / sizeof(ClusterLODGroup);
 
@@ -206,16 +206,16 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
     const auto resolveRow = [&](std::uint32_t drawRecordIndex) -> std::int32_t {
         InstanceDrawRecordCB drawRecord{};
         std::memcpy(&drawRecord, tables.drawRecords.data() + drawRecordIndex * sizeof(InstanceDrawRecordCB), sizeof(drawRecord));
-        if (drawRecord.clodOffsetIndex >= clodOffsetCount) return kInvalid;
-        MeshInstanceClodOffsets offsets{};
-        std::memcpy(&offsets, tables.clodOffsets.data() + drawRecord.clodOffsetIndex * sizeof(MeshInstanceClodOffsets), sizeof(offsets));
-        if (offsets.clodMeshMetadataIndex >= metadataCount) return kInvalid;
+        if (drawRecord.meshTemplateIndex >= meshTemplateCount) return kInvalid;
+        PerMeshInstanceCB meshTemplate{};
+        std::memcpy(&meshTemplate, tables.meshTemplates.data() + drawRecord.meshTemplateIndex * sizeof(PerMeshInstanceCB), sizeof(meshTemplate));
+        if (meshTemplate.clodMeshMetadataIndex >= metadataCount) return kInvalid;
         const auto [found, inserted] = rowByMetadataIndex.try_emplace(
-            offsets.clodMeshMetadataIndex, static_cast<std::uint32_t>(rows.size()));
+            meshTemplate.clodMeshMetadataIndex, static_cast<std::uint32_t>(rows.size()));
         if (inserted) {
             auto& row = rows.emplace_back();
-            row.metadataIndex = offsets.clodMeshMetadataIndex;
-            std::memcpy(&row.metadata, tables.meshMetadata.data() + offsets.clodMeshMetadataIndex * sizeof(CLodMeshMetadata), sizeof(CLodMeshMetadata));
+            row.metadataIndex = meshTemplate.clodMeshMetadataIndex;
+            std::memcpy(&row.metadata, tables.meshMetadata.data() + meshTemplate.clodMeshMetadataIndex * sizeof(CLodMeshMetadata), sizeof(CLodMeshMetadata));
             const std::uint64_t identity = (static_cast<std::uint64_t>(row.metadata.meshIdentityHi) << 32u) | row.metadata.meshIdentityLo;
             std::lock_guard lock(g_clodMeshSources.mutex);
             if (const auto known = g_clodMeshSources.meshes.find(identity); known != g_clodMeshSources.meshes.end()) {
@@ -384,7 +384,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         std::optional<std::uint32_t> swCount;
         std::optional<std::vector<std::byte>> indices;
         std::shared_ptr<const std::vector<std::byte>> drawRecords;
-        std::shared_ptr<const br::render::PublishedGpuBufferVersion> clodOffsetsVersion;
+        std::shared_ptr<const br::render::PublishedGpuBufferVersion> meshTemplatesVersion;
         std::shared_ptr<const br::render::PublishedGpuBufferVersion> meshMetadataVersion;
         std::shared_ptr<const br::render::PublishedGpuBufferVersion> groupsVersion;
         std::uint32_t capacity = 0;
@@ -399,15 +399,15 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             std::lock_guard lock(mutex);
             if (!attributed && count && swCount && indices && drawRecords) {
                 attributed = true;
-                const auto clodOffsets = clodOffsetsVersion ? clodOffsetsVersion->MaterializeCpuImage() : nullptr;
+                const auto meshTemplates = meshTemplatesVersion ? meshTemplatesVersion->MaterializeCpuImage() : nullptr;
                 const auto meshMetadata = meshMetadataVersion ? meshMetadataVersion->MaterializeCpuImage() : nullptr;
                 const auto groups = groupsVersion ? groupsVersion->MaterializeCpuImage() : nullptr;
-                if (clodOffsets && meshMetadata && groups) {
+                if (meshTemplates && meshMetadata && groups) {
                     LogVisibleClusterAttribution(frame, *indices, *count, *swCount, capacity,
-                        VisibleClusterTables{*drawRecords, *clodOffsets, *meshMetadata, *groups});
+                        VisibleClusterTables{*drawRecords, *meshTemplates, *meshMetadata, *groups});
                 } else {
-                    spdlog::warn("SARP CLOD cluster attribution: frame={} geometry CPU images unavailable (offsets={} metadata={} groups={}).",
-                        frame, clodOffsets != nullptr, meshMetadata != nullptr, groups != nullptr);
+                    spdlog::warn("SARP CLOD cluster attribution: frame={} geometry CPU images unavailable (templates={} metadata={} groups={}).",
+                        frame, meshTemplates != nullptr, meshMetadata != nullptr, groups != nullptr);
                 }
             }
             if (reported || !count || !indices) return;
@@ -448,10 +448,10 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         visibleTransformAudit->drawRecords = drawBytes;
         if (const auto geometry = published->geometry.selectedState.Get<br::render::PublishedGeometryBufferState>()) {
             // Catalog variants from MeshManager's geometry buffer definitions.
-            constexpr std::uint64_t kClodOffsetsVariant = 3u, kMeshMetadataVariant = 5u, kGroupsVariant = 7u;
+            constexpr std::uint64_t kMeshTemplatesVariant = 2u, kMeshMetadataVariant = 5u, kGroupsVariant = 7u;
             for (std::size_t i = 0; i < geometry->buffers.size() && i < geometry->versions.size(); ++i) {
                 const auto variant = geometry->buffers[i].catalogVariant;
-                if (variant == kClodOffsetsVariant) visibleTransformAudit->clodOffsetsVersion = geometry->versions[i];
+                if (variant == kMeshTemplatesVariant) visibleTransformAudit->meshTemplatesVersion = geometry->versions[i];
                 else if (variant == kMeshMetadataVariant) visibleTransformAudit->meshMetadataVersion = geometry->versions[i];
                 else if (variant == kGroupsVariant) visibleTransformAudit->groupsVersion = geometry->versions[i];
             }

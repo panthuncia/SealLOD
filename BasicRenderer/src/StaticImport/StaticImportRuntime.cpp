@@ -693,7 +693,6 @@ namespace br::staticimport
 						const auto& resolved = templateIt->second;
 						auto& prepared = candidate->preparedTemplatesByPart[partIndex].emplace_back();
 						prepared.meshTemplateIndex = resolved.meshTemplateIndex;
-						prepared.clodOffsetIndex = resolved.clodOffsetIndex;
 						// Preserve the immutable source-mesh identity across the recipe binding.
 						// Draw records use this to validate that later CLOD/page-map evaluation
 						// still resolves to geometry owned by the template that authored the row.

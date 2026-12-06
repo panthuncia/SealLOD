@@ -4,6 +4,7 @@
 #include <mutex>
 
 #include "BuiltinResources.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "Render/PassBuilders.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
@@ -52,10 +53,11 @@ public:
             Builtin::Surface::SpecularAo, Builtin::CameraBuffer,
             Builtin::Environment::CurrentPrefilteredCubemap);
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
+        builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
         builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
             Builtin::Environment::InfoBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, "Builtin::PerMaterialEvalDataBuffer",
             Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
-            Builtin::NormalMatrixBuffer, Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
+            Builtin::NormalMatrixBuffer, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
             Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap, Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps,
             Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer,

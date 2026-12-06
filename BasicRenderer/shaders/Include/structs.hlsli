@@ -16,6 +16,8 @@ struct PSInput {
 };
 
 #include "CLodShaders/include/clodRasterTypes.hlsli"
+// CLod's scene records: the mesh template table BasicRenderer reads is CLod's (CLod::MeshTemplates).
+#include "CLodShaders/include/clodSceneTypes.hlsli"
 
 #include "OitShaders/include/avboitTypes.hlsli"
 
@@ -52,30 +54,6 @@ struct Camera {
     bool isOrtho;
     float2 UVScaleToNextPowerOf2;
     uint lodResY;
-};
-
-struct CullingCameraInfo
-{
-    float4 positionWorldSpace;
-    float projX;
-    float projY;
-    float zNear;
-    float errorOverDistanceThreshold; // Threshold for (error * scale) / distance metric
-    uint isOrtho;
-    float viewportWidth;
-    float viewportHeight;
-    float reyesDiceRatePixels;
-    float lodAppearanceWeight; // error channels: the appearance channel's weight, 0 unused (docs/clod-simplification-validation.md)
-    uint lodGeometricChannel; // CLOD_LOD_GEOMETRIC_CHANNEL_*: which geometric error selects
-    float lodChannelReserved0;
-    float lodChannelReserved1;
-    float4 viewRightWorld;
-    float4 viewUpWorld;
-    float4 viewForwardWorld;
-    row_major matrix viewProjection;
-    float4 viewZ;
-    row_major matrix viewInverse;
-    row_major matrix projectionInverse;
 };
 
 struct PerFrameBuffer {
@@ -729,17 +707,9 @@ struct PerMeshBuffer {
     uint rasterBucketIndex;
 };
 
-struct PerMeshInstanceBuffer {
-    uint materialSlotBase; // first material record (PerMeshBuffer row): the mesh's own, an override's or a palette's
-    uint perObjectBufferIndex;
-    uint skinningInstanceSlot;
-    float skinnedBoundsScale;
-    BoundingSphere boundingSphere;
-    uint expectedClodMeshMetadataIndex;
-    uint expectedClodMeshIdentityLo;
-    uint expectedClodMeshIdentityHi;
-    uint materialSlotCount; // a hierarchy root's palette rows from materialSlotBase; 0 or 1 for one material
-};
+// A mesh instance's template row: CLod's table (clodSceneTypes.hlsli). materialSlotBase is the first material record
+// (PerMeshBuffer row): the mesh's own, an override's or a palette's.
+typedef ClodMeshTemplate PerMeshInstanceBuffer;
 
 struct PerInstanceTransformBuffer {
     row_major matrix model;
@@ -754,7 +724,6 @@ struct PerInstanceTransformBuffer {
 struct InstanceDrawRecordBuffer {
     uint meshTemplateIndex;
     uint instanceTransformIndex;
-    uint clodOffsetIndex;
     uint skinnedAssemblyPlacementIndex;
     uint skinningTypeSlot;
     uint expectedMeshIdentityLo;

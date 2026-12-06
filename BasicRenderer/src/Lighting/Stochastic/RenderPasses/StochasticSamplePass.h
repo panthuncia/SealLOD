@@ -11,6 +11,7 @@
 #include <spdlog/spdlog.h>
 
 #include "BasicRenderer/Extensions/PassRevision.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 
 #include <CLod/Runtime/CLodRayTracing.h>
@@ -167,9 +168,10 @@ public:
             DeclareCLodRayTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
             // What the alpha test of a ray's candidate hits reads (as the ray traced sun shadow declares).
+            builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
             builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
                 Builtin::PerMaterialDataBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
-                Builtin::PerObjectBuffer, Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
+                Builtin::PerObjectBuffer, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
                 Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
         }

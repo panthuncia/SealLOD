@@ -72,7 +72,7 @@ void MeshInstance::SetMaterialOverride(std::shared_ptr<Material> material) {
 void MeshInstance::SyncSkinningStateFromSkeleton() {
     if (m_skeleton != nullptr) {
         m_perMeshInstanceBufferData.skinningInstanceSlot = m_skeleton->GetSkinningInstanceSlot();
-        m_perMeshInstanceBufferData.skinnedBoundsScale = (std::max)(
+        m_perMeshInstanceBufferData.deformedBoundsScale = (std::max)(
             m_mesh->GetSkinnedTraversalBoundsScale(),
             m_skeleton->GetCurrentAnimationConservativeBoundsScale());
         m_perMeshInstanceBufferData.boundingSphere =
@@ -80,7 +80,7 @@ void MeshInstance::SyncSkinningStateFromSkeleton() {
     }
     else {
         m_perMeshInstanceBufferData.skinningInstanceSlot = 0xFFFFFFFF;
-        m_perMeshInstanceBufferData.skinnedBoundsScale = m_mesh->GetSkinnedTraversalBoundsScale();
+        m_perMeshInstanceBufferData.deformedBoundsScale = m_mesh->GetSkinnedTraversalBoundsScale();
         m_perMeshInstanceBufferData.boundingSphere = m_mesh->GetGeometryInfo().boundingSphere;
     }
 
@@ -132,27 +132,14 @@ void MeshInstance::SetSkeleton(std::shared_ptr<Skeleton> skeleton) {
     SyncSkinningStateFromSkeleton();
 }
 
-void MeshInstance::SetPerObjectBufferIndex(uint32_t index) {
-	m_perMeshInstanceBufferData.perObjectBufferIndex = index;
-	if (m_pCurrentMeshManager && m_perMeshInstanceBufferView) {
-		m_pCurrentMeshManager->UpdatePerMeshInstanceBuffer(m_perMeshInstanceBufferView, m_perMeshInstanceBufferData);
-	}
-}
 void MeshInstance::SetPerMeshBufferIndex(uint32_t index) {
 	m_perMeshInstanceBufferData.materialSlotBase = index;
 	if (m_pCurrentMeshManager && m_perMeshInstanceBufferView) {
 		m_pCurrentMeshManager->UpdatePerMeshInstanceBuffer(m_perMeshInstanceBufferView, m_perMeshInstanceBufferData);
 	}
 }
-void MeshInstance::SetExpectedClodMeshMetadataIndex(uint32_t index) {
-	m_perMeshInstanceBufferData.expectedClodMeshMetadataIndex = index;
-	if (m_pCurrentMeshManager && m_perMeshInstanceBufferView) {
-		m_pCurrentMeshManager->UpdatePerMeshInstanceBuffer(m_perMeshInstanceBufferView, m_perMeshInstanceBufferData);
-	}
-}
-void MeshInstance::SetExpectedClodMeshIdentity(uint64_t identity) {
-	m_perMeshInstanceBufferData.expectedClodMeshIdentityLo = static_cast<uint32_t>(identity);
-	m_perMeshInstanceBufferData.expectedClodMeshIdentityHi = static_cast<uint32_t>(identity >> 32u);
+void MeshInstance::SetClodMeshMetadataIndex(uint32_t index) {
+	m_perMeshInstanceBufferData.clodMeshMetadataIndex = index;
 	if (m_pCurrentMeshManager && m_perMeshInstanceBufferView) {
 		m_pCurrentMeshManager->UpdatePerMeshInstanceBuffer(m_perMeshInstanceBufferView, m_perMeshInstanceBufferData);
 	}

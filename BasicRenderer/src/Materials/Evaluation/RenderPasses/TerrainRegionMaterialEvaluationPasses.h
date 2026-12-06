@@ -3,6 +3,7 @@
 #include <bit>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/CommandSignatureManager.h"
@@ -312,6 +313,7 @@ public:
             b->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
         }
 
+        b->ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
         b->ShaderResource(
             "Builtin::VisUtil::TerrainRegionPixelListBuffer",
             Builtin::PrimaryCamera::VisibilityTexture,
@@ -346,7 +348,6 @@ public:
             Builtin::Terrain::RvtNormalAtlas,
             Builtin::Terrain::RvtMaterialAtlas,
             Builtin::Material::TextureStreamingMetadataBuffer,
-            Builtin::CLod::Offsets,
             Builtin::CLod::GroupChunks,
             Builtin::CLod::Groups,
             Builtin::CLod::GroupPageMap,

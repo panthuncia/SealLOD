@@ -11,6 +11,7 @@
 
 #include <spdlog/spdlog.h>
 #include "BuiltinResources.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -119,6 +120,7 @@ public:
             b->ShaderResource(ResourceGroupResolver(m_slabResourceGroup));
         }
 
+        b->ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
         b->ShaderResource("Builtin::VisUtil::PixelListBuffer",
             Builtin::PrimaryCamera::VisibilityTexture,
             Builtin::PrimaryCamera::LinearDepthMap,
@@ -143,8 +145,7 @@ public:
             Builtin::Terrain::WeightBlocks,
             Builtin::Material::TextureStreamingMetadataBuffer,
             kMaterialResolvedTextureDescriptorsResource, // ResolveMaterialTextureDescriptorsPass
-            Builtin::CLod::Offsets,
-			Builtin::CLod::GroupChunks,
+            Builtin::CLod::GroupChunks,
 			Builtin::CLod::Groups,
             Builtin::CLod::GroupPageMap,
             Builtin::CLod::MeshMetadata,

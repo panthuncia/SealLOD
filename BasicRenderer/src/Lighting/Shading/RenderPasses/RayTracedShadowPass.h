@@ -4,6 +4,7 @@
 #include <mutex>
 
 #include "BuiltinResources.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "Render/PassBuilders.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/PixelBuffer.h"
@@ -57,10 +58,11 @@ public:
 			bindings.output = builder.UnorderedAccess(m_working).View();
 			br::render::DeclareCLodRayTracing(builder);
 			if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
+			builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
 			builder.ShaderResource(Builtin::Surface::NormalRoughness, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
 				Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer,
 				Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
-				Builtin::CullingCameraBuffer, Builtin::CLod::Offsets, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
+				Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
 				Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
 				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
 		}

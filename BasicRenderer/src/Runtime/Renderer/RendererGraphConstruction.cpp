@@ -1046,7 +1046,6 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
             static_cast<float>(size.y) / static_cast<float>(in.depth.linearDepthMap->GetInternalHeight()) };
     }
     in.cameraBuffer = m_pViewManager->GetCameraBuffer();
-    in.cullingCameraBuffer = m_pViewManager->GetCullingCameraBuffer();
     // The renderer's cross-epoch objects, made before the views the build's passes declare from (in.lastUpdate).
     UpdateFrameInterface(in.primaryViewID);
     in.frameInterface = *m_frameInterface;
@@ -1997,8 +1996,7 @@ void Renderer::DeclareFramePasses(org::RenderGraph& graph) {
         // publication. Insert its graphics-queue upload before all pipeline passes;
         // their camera SRV declarations establish the required RAW dependencies.
         graph.BuildPass<br::render::PrimaryCameraUploadPass>(
-            "PrimaryCameraUploadPass", in.cameraBuffer,
-            in.cullingCameraBuffer, m_numFramesInFlight);
+            "PrimaryCameraUploadPass", in.cameraBuffer, m_numFramesInFlight);
 
         auto& materialEvaluationInputs = frameBuild->Outputs(br::render::kVisibilityEpoch).materialEvaluationInputs;
         materialEvaluationInputs = {};

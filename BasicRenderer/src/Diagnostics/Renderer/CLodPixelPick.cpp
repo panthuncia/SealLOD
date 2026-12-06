@@ -70,7 +70,7 @@ namespace br::diagnostics {
 			tables.reyesPatchIndexBase = frame.reyesPatchIndexBase;
 			tables.groups = Bytes(frame.groups);
 			tables.meshMetadata = Bytes(frame.meshMetadata);
-			tables.clodOffsets = Bytes(frame.clodOffsets);
+			tables.meshTemplates = Bytes(frame.meshTemplates);
 			tables.materialRecords = Bytes(frame.perMeshes);
 			return tables;
 		}
@@ -145,7 +145,6 @@ namespace br::diagnostics {
 		}
 		pick.meshTemplate = draw.meshTemplateIndex;
 		pick.instanceTransform = draw.instanceTransformIndex;
-		pick.clodOffset = draw.clodOffsetIndex;
 
 		PerMeshInstanceCB meshTemplate{};
 		if (Row(frame.meshTemplates, draw.meshTemplateIndex, meshTemplate)) {
@@ -159,7 +158,7 @@ namespace br::diagnostics {
 			pick.perMeshReyesEvalCompileFlagsID = perMesh.materialReyesEvalCompileFlagsID;
 		}
 
-		const clod::CLodClusterMeshDescription meshes = clod::DescribeCLodClusterMeshes(draw.clodOffsetIndex, pick.globalGroup, tables);
+		const clod::CLodClusterMeshDescription meshes = clod::DescribeCLodClusterMeshes(draw.meshTemplateIndex, pick.globalGroup, tables);
 		pick.drawMetadata = meshes.drawMetadata;
 		pick.drawMeshIdentity = meshes.drawMeshIdentity;
 		pick.drawMaterialSlotCount = meshes.drawMaterialSlotCount;
@@ -226,8 +225,8 @@ namespace br::diagnostics {
 				pick.visibleCluster, Index(pick.reyesDiceMaterialIndex), pick.reyesDiceFlags) : std::string());
 		out << std::format("cluster {}: draw {} meshlet {} group {} voxel={} sideBand=({}, {})\n", Index(pick.visibleCluster), Index(pick.drawRecord),
 			pick.localMeshlet, Index(pick.globalGroup), pick.voxel ? 1 : 0, Index(pick.assemblyTransform), Index(pick.sideBandPaletteIndex));
-		out << std::format("draw: template {} transform {} clodOffset {} perMesh {} perMeshMaterial {} palette base={} count={}\n",
-			Index(pick.meshTemplate), Index(pick.instanceTransform), Index(pick.clodOffset), Index(pick.perMesh), Index(pick.perMeshMaterialDataIndex),
+		out << std::format("draw: template {} transform {} perMesh {} perMeshMaterial {} palette base={} count={}\n",
+			Index(pick.meshTemplate), Index(pick.instanceTransform), Index(pick.perMesh), Index(pick.perMeshMaterialDataIndex),
 			pick.paletteBase, pick.paletteCount);
 		out << std::format("draw mesh: '{}' identity=0x{:016x} metadata {} materialSlots={} cache='{}' prim='{}' subset='{}'\n", pick.drawMeshName,
 			pick.drawMeshIdentity, Index(pick.drawMetadata), pick.drawMaterialSlotCount, pick.drawCacheSource, pick.drawCachePrimPath, pick.drawCacheSubset);

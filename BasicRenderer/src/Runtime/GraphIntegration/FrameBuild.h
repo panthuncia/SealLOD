@@ -149,7 +149,6 @@ struct FrameBuildInputs {
     Components::DepthMap depth;
     std::optional<Components::Camera> camera;
     std::shared_ptr<org::Resource> cameraBuffer;
-    std::shared_ptr<org::Resource> cullingCameraBuffer;
 
     // The renderer's cross-epoch objects when the build started: the primary view's visibility buffer and head pointers (with
     // CanonicalSurfaceResources; attached to the view when the build is published) and the attached streaming binding.

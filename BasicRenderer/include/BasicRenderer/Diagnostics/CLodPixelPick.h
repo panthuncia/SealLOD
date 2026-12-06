@@ -53,7 +53,6 @@ namespace br::diagnostics {
 		// Draw record and mesh template.
 		std::uint32_t meshTemplate = kCLodPickInvalid;
 		std::uint32_t instanceTransform = kCLodPickInvalid;
-		std::uint32_t clodOffset = kCLodPickInvalid;
 		std::uint32_t perMesh = kCLodPickInvalid;
 		std::uint32_t paletteBase = 0, paletteCount = 0;
 		std::uint32_t perMeshMaterialDataIndex = kCLodPickInvalid;  // the draw mesh's own material (slot 0 of a palette)

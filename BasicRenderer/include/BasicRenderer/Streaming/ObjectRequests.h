@@ -32,7 +32,6 @@ struct ObjectBuildInfo {
 
 struct StaticMeshTemplateRef {
 	std::uint32_t meshTemplateIndex = 0;
-	std::uint32_t clodOffsetIndex = 0;
 	std::uint64_t meshIdentity = 0;
 	std::shared_ptr<Mesh> mesh;
 	std::shared_ptr<Material> material;
@@ -50,7 +49,6 @@ struct StaticGroupBuildInfo {
 };
 struct PreparedStaticMeshTemplateRef {
 	std::uint32_t meshTemplateIndex = 0;
-	std::uint32_t clodOffsetIndex = 0;
 	std::uint64_t meshIdentity = 0;
 	std::vector<DrawWorkloadKey> workloadKeys;
 	std::span<const DrawWorkloadKey> mappedWorkloadKeys;
@@ -228,7 +226,6 @@ struct StaticImportPacket {
 		std::size_t groupIndex = 0;
 		std::size_t scopeTransformOrdinal = 0;
 		std::uint32_t meshTemplateIndex = 0;
-		std::uint32_t clodOffsetIndex = 0;
 		std::uint64_t meshIdentity = 0;
 		std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
 		BoundingSphere skinnedAssemblyBounds{};

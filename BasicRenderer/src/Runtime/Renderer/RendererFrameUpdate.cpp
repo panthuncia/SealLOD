@@ -707,8 +707,6 @@ void Renderer::Update(float elapsedSeconds) {
         primaryCameraUpload = m_pViewManager->CapturePrimaryCameraUpload(updateData.frameNumber);
         if (auto cameraBuffer = m_pViewManager->ProvideResource(Builtin::CameraBuffer))
             currentViews->retainedResources.push_back(std::move(cameraBuffer));
-        if (auto cullingBuffer = m_pViewManager->ProvideResource(Builtin::CullingCameraBuffer))
-            currentViews->retainedResources.push_back(std::move(cullingBuffer));
         const auto appendView = [&](uint64_t viewID) {
             auto* view = m_pViewManager->Get(viewID);
             if (!view) return;

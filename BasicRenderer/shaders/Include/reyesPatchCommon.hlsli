@@ -10,7 +10,7 @@
 #include "include/materialTextureBinding.hlsli"
 #include "include/terrainCommon.hlsli"
 #include "include/clodReyesTransition.hlsli"
-#include "host/clod_scene.hlsli"
+#include "CLodShaders/include/clodScene.hlsli"
 
 #include "CLodShaders/include/clodReyesPatch.hlsli"
 
@@ -18,7 +18,7 @@ static const uint OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT = 2u;
 
 float ReyesGeometricDisplacementGlobalScale(uint materialFlags)
 {
-    ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
+    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     return (materialFlags & MATERIAL_TERRAIN) != 0u
         ? max(perFrameBuffer.terrainReyesDisplacementScale, 0.0f)
         : max(perFrameBuffer.objectReyesDisplacementScale, 0.0f);

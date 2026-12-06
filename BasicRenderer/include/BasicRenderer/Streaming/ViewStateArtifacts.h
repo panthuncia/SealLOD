@@ -16,7 +16,6 @@ namespace br::render {
 using PublishedGpuBufferVersion = org::services::PublishedBufferVersion;
 struct PrimaryCameraFrameUpload {
     CameraInfo camera{};
-    CullingCameraInfo cullingCamera{};
     std::uint64_t viewID = 0;
     std::uint64_t revision = 0;
     std::uint64_t frameNumber = 0;

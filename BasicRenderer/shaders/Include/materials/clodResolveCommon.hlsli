@@ -6,7 +6,7 @@
 
 //#include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "host/clod_scene.hlsli"
+#include "CLodShaders/include/clodScene.hlsli"
 #include "include/skinningCommon.hlsli"
 #include "Common/defines.h"
 #include "include/cbuffers.hlsli"
@@ -57,7 +57,7 @@ bool CLodResolveNeedsWorldDerivatives(uint materialFlags)
 void CLodResolveDisplaceReyesPatch(
     ClodGeometrySample geo,
     ClodCamera cam,
-    ClodFrameConstants perFrame,
+    PerFrameBuffer perFrame,
     ClodResolveMaterialInfo materialInfo,
     MaterialEvalInfo reyesMaterialInfo,
     inout float3 patchPos0,
@@ -397,7 +397,7 @@ bool ResolveClodCommonSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool i
         return false;
     }
 
-    ConstantBuffer<ClodFrameConstants> perFrame = ClodHostFrameConstants();
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
     ClodCamera cam = cameras[perFrame.mainCameraIndex];
 

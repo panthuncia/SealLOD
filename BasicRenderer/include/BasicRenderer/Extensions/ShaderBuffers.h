@@ -46,9 +46,6 @@ struct CameraInfo {
 };
 static_assert(sizeof(CameraInfo) == sizeof(clod::CLodCamera), "CLod reads CameraInfo rows as its cameras.");
 
-// CLod's view row (CLod/Runtime/CLodSceneLayouts.h), which the renderer's views fill.
-using CullingCameraInfo = clod::CLodCullingCamera;
-
 struct PerFrameCB {
     DirectX::XMVECTOR ambientLighting;
     DirectX::XMVECTOR shadowCascadeSplits;
@@ -156,7 +153,6 @@ static_assert(offsetof(PerFrameCB, objectParallaxHeightScale) == 216, "PerFrameC
 static_assert(offsetof(PerFrameCB, sunLightIndex) == 220, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, textureImageTableDescriptorIndex) == 236, "PerFrameCB layout mismatch.");
 static_assert(sizeof(PerFrameCB) == 240, "PerFrameCB layout mismatch.");
-static_assert(sizeof(PerFrameCB) == clod::kCLodFrameConstantsSize, "CLod reads PerFrameCB as its frame constants.");
 
 // Object flags (shared with HLSL OBJECT_FLAG_* defines)
 static constexpr unsigned int OBJECT_FLAG_REVERSE_WINDING = 1u << 0;
@@ -170,11 +166,8 @@ struct PerObjectCB {
     unsigned int stableSceneIdLo;
     unsigned int stableSceneIdHi;
 };
-// CLod reads these rows as its instance transforms (CLod/Runtime/CLodSceneLayouts.h).
-static_assert(sizeof(PerObjectCB) == clod::kCLodInstanceTransformStride);
-static_assert(offsetof(PerObjectCB, prevModelMatrix) == clod::kCLodInstanceTransformPrevModelOffset);
-static_assert(offsetof(PerObjectCB, normalMatrixBufferIndex) == clod::kCLodInstanceTransformNormalMatrixIndexOffset);
-static_assert(offsetof(PerObjectCB, objectFlags) == clod::kCLodInstanceTransformObjectFlagsOffset);
+// The renderer's clod.scene.v1 implementation (shaders/include/clodHostScene.hlsli) copies these rows into CLod's
+// ClodInstanceTransform.
 
 // A mesh's material record (Builtin::PerMeshBuffer row): its material's table row, evaluation bins and raster bucket.
 // Mesh geometry lives in the mesh's CLod metadata (MeshGeometryInfo on the CPU).
@@ -190,8 +183,21 @@ using PerMeshInstanceCB = clod::CLodMeshTemplate;
 
 using PerInstanceTransformCB = PerObjectCB;
 
-// CLod's draw record row (CLod/Runtime/CLodSceneLayouts.h).
-using InstanceDrawRecordCB = clod::CLodDrawRecord;
+// A draw (Builtin::InstanceDrawRecordBuffer row, HLSL InstanceDrawRecordBuffer). The renderer's clod.scene.v1 implementation
+// hands CLod the first two fields as its ClodDrawRecord.
+struct InstanceDrawRecordCB {
+    uint32_t meshTemplateIndex;
+    uint32_t instanceTransformIndex;
+    uint32_t skinnedAssemblyPlacementIndex = 0xFFFFFFFFu;
+    // Authoritative expanded skeleton type for assembled draws. Keeping this on the draw record lets ordinary skinning
+    // resolve transient wind slots without introducing a placement-buffer dependency in every raster pass.
+    uint32_t skinningTypeSlot = 0xFFFFFFFFu;
+    // Authored with the placement/group transaction, independently of the mesh template and CLod metadata tables selected
+    // later by the GPU. CLod's mesh identity validation (CLOD_MESH_IDENTITY_VALIDATION) reads it (ClodHostDrawMeshIdentity).
+    uint32_t expectedMeshIdentityLo = 0u;
+    uint32_t expectedMeshIdentityHi = 0u;
+};
+static_assert(sizeof(InstanceDrawRecordCB) == 24u, "InstanceDrawRecordCB must match HLSL InstanceDrawRecordBuffer.");
 
 struct PerMaterialCB {
     unsigned int materialFlags;

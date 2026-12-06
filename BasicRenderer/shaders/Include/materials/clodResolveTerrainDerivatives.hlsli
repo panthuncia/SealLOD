@@ -1,7 +1,7 @@
 #ifndef CLOD_RESOLVE_TERRAIN_DERIVATIVES_HLSLI
 #define CLOD_RESOLVE_TERRAIN_DERIVATIVES_HLSLI
 
-#include "host/clod_scene.hlsli"
+#include "CLodShaders/include/clodScene.hlsli"
 
 // World-space derivatives from the terrain tangent plane, which stay stable across CLod triangles.
 

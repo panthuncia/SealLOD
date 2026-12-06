@@ -13,7 +13,7 @@
 void CLodApplyNormalSpread(MeshletResolveData md, uint3 triIdx, float3 lambda, inout MaterialInputs materialInputs)
 {
 #if CLOD_NORMAL_SPREAD
-    ConstantBuffer<ClodFrameConstants> spreadFrame = ClodHostFrameConstants();
+    ConstantBuffer<PerFrameBuffer> spreadFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     // Diagnostics (clodDebugMaterialRoughness / clodDebugMaterialMetallic): a uniform material, to judge specular appearance.
     // Stored plus one, 0 off.
     if (spreadFrame.clodDebugMaterialRoughnessPlusOne > 0.5f)

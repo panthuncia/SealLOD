@@ -24,8 +24,6 @@ bool IsValidSkinningInstanceSlot(uint skinningInstanceSlot)
 // Set on instances whose skeleton procedural wind animates into a transient slot.
 #define CLOD_HOST_SKIN_FLAG_DYNAMIC_WIND 2u
 
-#define ClodHostSkinningInfos() ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)]
-#define ClodHostBoneMatrices() ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)]
 
 #define ClodHostIsValidSkinningSlot(slot) IsValidSkinningInstanceSlot(slot)
 #define ClodHostLoadSkinningInfo(slot) LoadSkinningInstanceInfo(slot)
@@ -51,6 +49,33 @@ bool IsValidSkinningInstanceSlot(uint skinningInstanceSlot)
 #endif
 
 float4x4 IdentitySkinMatrix();
+
+uint ClodHostSkinningInstanceCount()
+{
+    StructuredBuffer<SkinningInstanceGPUInfo> infos =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
+    uint count = 0u;
+    uint stride = 0u;
+    infos.GetDimensions(count, stride);
+    return count;
+}
+
+uint ClodHostBoneMatrixCount()
+{
+    StructuredBuffer<SkinningMatrix> matrices =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)];
+    uint count = 0u;
+    uint stride = 0u;
+    matrices.GetDimensions(count, stride);
+    return count;
+}
+
+float4x4 ClodHostLoadBoneMatrix(uint matrixIndex)
+{
+    StructuredBuffer<SkinningMatrix> matrices =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::BoneTransforms)];
+    return matrices[matrixIndex];
+}
 
 SkinningInstanceGPUInfo LoadSkinningInstanceInfo(uint skinningInstanceSlot)
 {

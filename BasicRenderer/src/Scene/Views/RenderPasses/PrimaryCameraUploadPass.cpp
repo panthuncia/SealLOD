@@ -11,15 +11,12 @@
 
 namespace br::render {
 namespace {
-constexpr std::uint64_t CullingOffset = (sizeof(CameraInfo) + 15u) & ~std::uint64_t{15u};
-constexpr std::uint64_t UploadBytes = CullingOffset + sizeof(CullingCameraInfo);
+constexpr std::uint64_t UploadBytes = sizeof(CameraInfo);
 }
 
 PrimaryCameraUploadPass::PrimaryCameraUploadPass(
-    std::shared_ptr<org::Resource> cameraDestination,
-    std::shared_ptr<org::Resource> cullingDestination, std::uint32_t frameSlotCount)
-    : m_cameraDestination(std::move(cameraDestination)),
-      m_cullingDestination(std::move(cullingDestination)) {
+    std::shared_ptr<org::Resource> cameraDestination, std::uint32_t frameSlotCount)
+    : m_cameraDestination(std::move(cameraDestination)) {
     m_staging.reserve(frameSlotCount);
     for (std::uint32_t slot = 0; slot < frameSlotCount; ++slot) {
         auto buffer = org::Buffer::CreateShared(rhi::HeapType::Upload, UploadBytes, false);
@@ -31,7 +28,6 @@ PrimaryCameraUploadPass::PrimaryCameraUploadPass(
 PrimaryCameraUploadBindings PrimaryCameraUploadPass::Declare(org::PassBuilder& builder) {
     PrimaryCameraUploadBindings bindings;
     bindings.cameraDestination = builder.CopyDestination(m_cameraDestination);
-    bindings.cullingDestination = builder.CopyDestination(m_cullingDestination);
     for (const auto& staging : m_staging) bindings.staging.push_back(builder.CopySource(staging));
     builder.PreferQueue(org::QueueKind::Graphics);
     // The copy takes this run's staging slot (PrimaryCameraUploadRun): recorded at execution, in a batch of its own.
@@ -54,8 +50,6 @@ void PrimaryCameraUploadPass::Update(const org::UpdateExecutionContext& executio
     staging->GetAPIResource().Map(&mapped, 0, 0);
     if (!mapped) throw std::runtime_error("Failed to map primary camera upload staging buffer");
     std::memcpy(mapped, &upload.camera, sizeof(upload.camera));
-    std::memcpy(static_cast<std::byte*>(mapped) + CullingOffset,
-        &upload.cullingCamera, sizeof(upload.cullingCamera));
     staging->GetAPIResource().Unmap(0, UploadBytes);
 
     // Revision order of what is uploaded (formerly counted at submission, which a recording made at execution has no
@@ -81,9 +75,6 @@ void PrimaryCameraUploadPass::Record(const PrimaryCameraUploadBindings& bindings
     const auto source = recording.Resolve(bindings.staging.at(data.stagingSlot)).GetHandle();
     recording.Commands().CopyBufferRegion(
         recording.Resolve(bindings.cameraDestination).GetHandle(), 0, source, 0, sizeof(CameraInfo));
-    recording.Commands().CopyBufferRegion(
-        recording.Resolve(bindings.cullingDestination).GetHandle(), 0, source, CullingOffset,
-        sizeof(CullingCameraInfo));
     basic_telemetry::AddCounter("SARP.Camera.Upload.Recorded");
     basic_telemetry::SetGauge("SARP.Camera.Upload.RecordedRevision",
         static_cast<std::int64_t>(data.revision));

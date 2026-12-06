@@ -11,7 +11,7 @@ namespace org { class Buffer; class Resource; }
 namespace br::render {
 
 struct PrimaryCameraUploadBindings {
-    org::ResourceBindingToken cameraDestination, cullingDestination;
+    org::ResourceBindingToken cameraDestination;
     // One staging buffer per frame slot.
     std::vector<org::ResourceBindingToken> staging;
 };
@@ -33,8 +33,7 @@ struct PreparedPrimaryCameraUpload {
 class PrimaryCameraUploadPass final
     : public org::TypedRenderGraphPass<PrimaryCameraUploadPass, PreparedPrimaryCameraUpload, PrimaryCameraUploadBindings> {
 public:
-    PrimaryCameraUploadPass(std::shared_ptr<org::Resource> cameraDestination,
-        std::shared_ptr<org::Resource> cullingDestination, std::uint32_t frameSlotCount);
+    PrimaryCameraUploadPass(std::shared_ptr<org::Resource> cameraDestination, std::uint32_t frameSlotCount);
 
     PrimaryCameraUploadBindings Declare(org::PassBuilder& builder);
     void Update(const org::UpdateExecutionContext& execution) override;
@@ -46,7 +45,6 @@ public:
 
 private:
     std::shared_ptr<org::Resource> m_cameraDestination;
-    std::shared_ptr<org::Resource> m_cullingDestination;
     std::vector<std::shared_ptr<org::Buffer>> m_staging;
     std::shared_ptr<PrimaryCameraUploadRun> m_run = std::make_shared<PrimaryCameraUploadRun>();
 };

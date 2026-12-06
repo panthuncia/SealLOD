@@ -3,7 +3,7 @@
 
 // BasicRenderer's implementation of host/vsm_view.hlsli: the VSM's view types are BasicRenderer's GPU structs behind typedefs,
 // and its functions are macros reading the heap by the VSM's logical names (MakeBrVsmBindings binds them to the renderer's
-// buffers). Macros rather than wrapper functions, as in clodHostSceneMacros.hlsli, so the code DXC sees is unchanged.
+// buffers). Macros rather than wrapper functions, so the code DXC sees is unchanged.
 
 #include "include/structs.hlsli"
 

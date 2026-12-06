@@ -488,7 +488,7 @@ drawn as soon as its geometric error allows. Both halves are **off by default**:
 | Storage in the traversal nodes | `BuildClusterLODTraversalHierarchy` in [ClusterLODHierarchy.cpp](../Plugins/ClusterLOD/src/Build/ClusterLODHierarchy.cpp); `ClusterLODTraversalMetric` in [ClusterLODTypes.h](../BasicRenderer/include/BasicRenderer/Assets/ClusterLODTypes.h) |
 | Upload into the GPU group and node copies, fallback | `MeshManager::AddMesh` in [MeshManager.cpp](../BasicRenderer/src/Integrations/CLod/MeshManager.cpp) |
 | Selection rule and every test that uses it | `CLodSelectionError`, `CLodGroupSelectionError`, `CLodNodeSelectionError` in [workGraphCulling.hlsl](../Plugins/ClusterLOD/shaders/workGraphCulling.hlsl); node tests in [computeCulling.hlsl](../Plugins/ClusterLOD/shaders/computeCulling.hlsl) |
-| View constants | `CullingCameraInfo::lodAppearanceWeight`, `lodGeometricChannel` ([ShaderBuffers.h](../BasicRenderer/include/BasicRenderer/Extensions/ShaderBuffers.h), [structs.hlsli](../BasicRenderer/shaders/Include/structs.hlsli)), filled in `BuildCullingCameraInfo` ([ViewManager.cpp](../BasicRenderer/src/Scene/Views/ViewManager.cpp)) |
+| View constants | `ClodCullingCamera::lodAppearanceWeight`, `lodGeometricChannel` ([clodSceneTypes.hlsli](../Plugins/ClusterLOD/shaders/include/clodSceneTypes.hlsli)), derived per view by `ClodBuildCullingCamera` ([clodScene.hlsli](../Plugins/ClusterLOD/shaders/include/clodScene.hlsli)) from `CLod::Frame`, which `CLodStreamingBeginFramePass` fills from the settings |
 | CPU mirror for the cut sweep | [ErrorChannels.h](../CLodEval/src/Core/ErrorChannels.h) / [.cpp](../CLodEval/src/Core/ErrorChannels.cpp); `quality.appearance`'s `cut_rules` ([clod-evaluation.md](clod-evaluation.md#appearance-at-runtime-cuts)) |
 
 ### Channels
@@ -540,7 +540,7 @@ A forked mesh's voxel view takes them from the shadow record with its bounds (`C
 ### Runtime selection
 
 ```hlsl
-float CLodSelectionError(float quadricError, float measuredError, float appearanceError, CullingCameraInfo lodCam)
+float CLodSelectionError(float quadricError, float measuredError, float appearanceError, ClodCullingCamera lodCam)
 {
     float error = quadricError;                                          // clodLodGeometricChannel 0
     if (lodCam.lodGeometricChannel == 1) error = measuredError;           // 1: measured
@@ -566,8 +566,8 @@ when the group's integrated squared shading error exceeds `(tau / w)^2` pixels: 
 enters through area, which shrinks with distance as p² does. The budget is per group, so it depends on how groups partition the
 surface (the plan's caveat); groups hold similar triangle counts, which keeps it in check, but it is not a whole-image budget.
 
-Shadow views take weight 0 (`BuildCullingCameraInfo` with the view's shadow flag, and the virtual shadow culling compiles the
-appearance term out): shading normals never reach a shadow map. The geometric channel applies to every view. Every other view gets
+Shadow views take weight 0 (the virtual shadow culling pipelines build their culling cameras with it, `CLOD_CULLING_SHADOW_VIEWS`
+in `clodScene.hlsli`, and compile the appearance term out): shading normals never reach a shadow map. The geometric channel applies to every view. Every other view gets
 the same settings, so inside the frustum the ray tracing view and unified culling still select what raster selects. The coarse-cut
 shortcut (`CLodRtTakeCoarseCutWithoutTraversal`) works from per-mesh quadric bounds, so a view selecting with channels traverses
 those instances instead.

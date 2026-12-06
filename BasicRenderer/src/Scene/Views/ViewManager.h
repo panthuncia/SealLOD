@@ -56,7 +56,6 @@ struct ViewCreationParams {
 
 struct ViewResources {
     std::shared_ptr<org::BufferView> cameraBufferView;
-	std::shared_ptr<org::BufferView> cullingCameraBufferView;
     uint32_t cameraBufferIndex = 0;
 
 	std::shared_ptr<org::PixelBuffer> depthMap = nullptr;
@@ -178,12 +177,8 @@ public:
 
 	uint32_t GetCameraBufferSize() const { return static_cast<uint32_t>(m_cameraBuffer->Size()); }
     std::shared_ptr<org::Resource> GetCameraBuffer() const { return m_cameraBuffer; }
-    std::shared_ptr<org::Resource> GetCullingCameraBuffer() const { return m_cullingCameraBuffer; }
     std::shared_ptr<const std::vector<std::byte>> CaptureCameraTableImage() const {
         return std::make_shared<const std::vector<std::byte>>(m_cameraBuffer->CaptureCpuShadowBytes());
-    }
-    std::shared_ptr<const std::vector<std::byte>> CaptureCullingCameraTableImage() const {
-        return std::make_shared<const std::vector<std::byte>>(m_cullingCameraBuffer->CaptureCpuShadowBytes());
     }
     uint64_t GetResourceLayoutRevision() const { return m_resourceLayoutRevision; }
     uint64_t GetPublicationRevision() const noexcept {
@@ -226,7 +221,6 @@ private:
 
     // Core buffers/groups
     std::shared_ptr<org::LazyDynamicStructuredBuffer<CameraInfo>> m_cameraBuffer;
-	std::shared_ptr<org::LazyDynamicStructuredBuffer<CullingCameraInfo>> m_cullingCameraBuffer;
 
     std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;
     std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
@@ -238,7 +232,6 @@ private:
     std::atomic_uint64_t m_primaryCameraRevision{1};
     std::uint64_t m_primaryViewID = 0;
     std::shared_ptr<org::BufferView> m_primaryCameraBufferView;
-    std::shared_ptr<org::BufferView> m_primaryCullingCameraBufferView;
 
     mutable std::mutex m_cameraUpdateMutex;
     ViewEvents m_events;

@@ -1,7 +1,7 @@
 #ifndef CLOD_NORMAL_SPREAD_HLSLI
 #define CLOD_NORMAL_SPREAD_HLSLI
 
-#include "host/clod_scene.hlsli"
+#include "CLodShaders/include/clodScene.hlsli"
 
 // Normal spread blocks (stage 6 step 3, docs/clod-appearance-stage6.md): a coarse cluster carries, after its page's triangle stream
 // and any UV remap blocks, one byte per vertex holding sqrt(v), v the second moment of the original surface's normals about the
