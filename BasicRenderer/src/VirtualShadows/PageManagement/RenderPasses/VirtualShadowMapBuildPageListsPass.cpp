@@ -32,7 +32,7 @@ VirtualShadowMapBuildPageListsBindings VirtualShadowMapBuildPageListsPass::Decla
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowBuildPageListsCSMain", "CLod.VirtualShadow.BuildPageLists.PSO")),
         builder.ShaderResource(m_pageTableTexture, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}), builder.ShaderResource(m_pageMetadataBuffer),
         builder.ShaderResource(m_allocationCountBuffer), builder.UnorderedAccess(m_freePhysicalPagesBuffer),

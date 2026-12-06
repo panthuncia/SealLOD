@@ -16,10 +16,10 @@
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
-#include "VirtualGeometry/Reyes/RenderPasses/ReyesCreateDispatchArgsPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.h"
+#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildDispatchArgsPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildMarkTilesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildPageListsPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearDirtyBitsPass.h"
@@ -275,7 +275,7 @@ void VirtualShadowMapBuild::MakeResources()
     r.allocationCount->SetName(ResourceName("Allocation Count Buffer"));
     PublishCLodResource<CLodVirtualShadowAllocationCountTag>(diagnostics, traits, r.allocationCount);
 
-    r.allocationIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReyesDispatchIndirectCommand), true, false, false);
+    r.allocationIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(vsm::DispatchIndirectCommand), true, false, false);
     r.allocationIndirectArgs->SetName(ResourceName("Allocation Indirect Args Buffer"));
 
     r.markTileWork = CreateAliasedUnmaterializedStructuredBuffer(
@@ -285,7 +285,7 @@ void VirtualShadowMapBuild::MakeResources()
     r.markTileCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.markTileCount->SetName(ResourceName("Mark Tile Count Buffer"));
 
-    r.markTileIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodReyesDispatchIndirectCommand), true, false, false);
+    r.markTileIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(vsm::DispatchIndirectCommand), true, false, false);
     r.markTileIndirectArgs->SetName(ResourceName("Mark Tile Indirect Args Buffer"));
 
     r.markedBlocksMask = CreateAliasedUnmaterializedStructuredBuffer(
@@ -597,10 +597,10 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const std::string shadowBuildMarkTileDispatchArgsPassName = PassName("BuildMarkTileDispatchArgsPass");
     auto shadowBuildMarkTileDispatchArgsPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildMarkTileDispatchArgsPassName,
-        std::make_shared<ReyesCreateDispatchArgsPass>(
+        std::make_shared<VirtualShadowMapBuildDispatchArgsPass>(
+            services,
             r.markTileCount,
             r.markTileIndirectArgs,
-            nullptr,
             128u,
             CLodVirtualShadowMaxMarkTileCount));
     shadowBuildMarkTileDispatchArgsPassDesc.At(org::ExternalInsertPoint::After(shadowBuildMarkTilesPassName));
@@ -659,10 +659,10 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const std::string shadowBuildDispatchArgsPassName = PassName("BuildAllocationDispatchArgsPass");
     auto shadowBuildDispatchArgsPassDesc = org::ExternalPassDesc::Compute(
         shadowBuildDispatchArgsPassName,
-        std::make_shared<ReyesCreateDispatchArgsPass>(
+        std::make_shared<VirtualShadowMapBuildDispatchArgsPass>(
+            services,
             r.allocationCount,
             r.allocationIndirectArgs,
-            nullptr,
             64u,
             r.maxPhysicalPageCount));
     shadowBuildDispatchArgsPassDesc.At(org::ExternalInsertPoint::After(shadowBuildPageListsPassName));

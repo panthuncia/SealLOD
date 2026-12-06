@@ -696,6 +696,14 @@ inline float CLodVirtualShadowAutomaticDirectionalLodBiasFromBudget(uint32_t max
 
 namespace vsm {
 
+// Indirect dispatch arguments the VSM builds for its own count-driven passes (VsmDispatchIndirectCommand in HLSL).
+struct DispatchIndirectCommand {
+    uint32_t dispatchX = 0u;
+    uint32_t dispatchY = 1u;
+    uint32_t dispatchZ = 1u;
+};
+static_assert(sizeof(DispatchIndirectCommand) == 12u, "vsm::DispatchIndirectCommand size must match HLSL");
+
 // The settings the page table and atlas sizes and the sun's level-of-detail bias come from, as read (VsmSettingNames.h).
 struct ResolutionSettings {
     uint32_t maxBackingResolution = CLodVirtualShadowDefaultBackingResolution;

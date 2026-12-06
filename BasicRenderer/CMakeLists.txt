@@ -604,6 +604,7 @@ set(SOURCES
     "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.cpp"
     "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.cpp"
     "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.cpp"
+    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildDispatchArgsPass.cpp"
     "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildMarkTilesPass.cpp"
     "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildPageListsPass.cpp"
     "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearDirtyBitsPass.cpp"

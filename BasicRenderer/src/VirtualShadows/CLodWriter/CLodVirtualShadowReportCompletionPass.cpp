@@ -23,7 +23,7 @@ CLodVirtualShadowReportCompletionBindings CLodVirtualShadowReportCompletionPass:
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     CLodVirtualShadowReportCompletionBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodVsmWriter.hlsl",
             L"CLodVirtualShadowReportWriterCompletionCSMain", "CLod.VirtualShadow.ReportWriterCompletion.PSO")),
         builder.ShaderResource(m_replayStateBuffer),
         builder.UnorderedAccess(m_writersIncompleteBuffer)};

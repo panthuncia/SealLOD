@@ -298,7 +298,10 @@ hold) is `VSM/VsmLayout.h`, its settings' ids `VSM/VsmSettingNames.h`. Its passe
 through their host's services (`vsm::Services`, `VSM/VsmServices.h`, from `VirtualShadowMapBuildOptions::host`; BasicRenderer
 passes `BrVsmModuleHost()`), and `vsm::ResolveResolutionConfig` turns the resolution settings into the page table and atlas
 sizes for the VSM and for CLod's `CLodVirtualShadowBuildRuntimeResolutionConfig` alike. The persistent atlas and the
-process-wide VSM state are still the renderer's (`CLodCommon.h`).
+process-wide VSM state are still the renderer's (`CLodCommon.h`). Its kernels are `shaders/VirtualShadows/vsmPageManagement.hlsl`, over the helpers and buffer
+layouts in `shaders/Include/vsm/vsmPageManagement.hlsli`; CLod's writer kernels (moved-instance invalidation, completion) are
+`shaders/ClusterLOD/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels still read CLod's view contract
+(`host/clod_scene.hlsli`: frame constants and cameras).
 
 ### Testing
 

@@ -1,6 +1,6 @@
 # Counts how often the CLod runtime includes BasicRenderer. Run as: cmake -DCLOD_BR_ROOT=<BasicRenderer/BasicRenderer> -P <this file>
 #
-# The CLod runtime is every C++ source and header under
+# The CLod runtime is every C++ source and header (but the VSM's own, below) under
 #
 #   src/VirtualGeometry/
 #   src/VirtualShadows/
@@ -21,7 +21,7 @@ if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
 endif()
 if(NOT DEFINED CLOD_RUNTIME_BR_INCLUDE_CEILING)
-    set(CLOD_RUNTIME_BR_INCLUDE_CEILING 150)
+    set(CLOD_RUNTIME_BR_INCLUDE_CEILING 123)
 endif()
 get_filename_component(_root "${CLOD_BR_ROOT}" ABSOLUTE)
 
@@ -50,6 +50,9 @@ file(GLOB_RECURSE _files ${_globs})
 file(GLOB _alphaVariant "${_root}/src/Transparency/GraphIntegration/CLodAlphaVariant.*")
 list(APPEND _files ${_alphaVariant})
 list(REMOVE_DUPLICATES _files)
+# The virtual shadow map's own code (page management and its extension) is leaving CLod for Plugins/VirtualShadows, whose
+# VsmModuleBoundaryAudit holds it; it is not CLod's, so its includes do not count here.
+list(FILTER _files EXCLUDE REGEX "/src/VirtualShadows/(PageManagement/|GraphIntegration/VsmExtension\.)")
 
 # Sets <out> to the path relative to the BasicRenderer root, or to "" when the file is outside it.
 function(_clod_relative out file)

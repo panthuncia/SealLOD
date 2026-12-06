@@ -10,7 +10,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
+#include "../shaders/PerPassRootConstants/vsmClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
 
 VirtualShadowMapMarkPagesPass::VirtualShadowMapMarkPagesPass(
@@ -49,12 +49,12 @@ VirtualShadowMapMarkPagesBindings VirtualShadowMapMarkPagesPass::Declare(org::Pa
     signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.MarkPages.Signature";
     VirtualShadowMapMarkPagesBindings bindings{
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
             L"CLodVirtualShadowMarkBlocksCSMain", "CLod.VirtualShadow.MarkPages.PSO")),
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
-            L"ClearUintStructuredBufferCSMain", "CLod.VirtualShadow.MarkBlocks.Clear.PSO")),
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
-            L"ClearUint2StructuredBufferCSMain", "CLod.VirtualShadow.ReceiverMask.ClearUint2.PSO")),
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+            L"VsmClearUintBufferCSMain", "CLod.VirtualShadow.MarkBlocks.Clear.PSO")),
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+            L"VsmClearUint2BufferCSMain", "CLod.VirtualShadow.ReceiverMask.ClearUint2.PSO")),
         m_services.Pipelines().DeclareCommandSignature(signature),
         builder->ShaderResource(m_tileWorkBuffer), builder->ShaderResource(m_tileCountBuffer),
         builder->IndirectArguments(m_indirectArgsBuffer), builder->ShaderResource(m_markClipmapDataBuffer),
@@ -95,10 +95,10 @@ void VirtualShadowMapMarkPagesPass::Record(const VirtualShadowMapMarkPagesBindin
 {
     auto& commands = recording.Commands();
     org::modules::record::MiscConstants clearMask{};
-    clearMask[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(bindings.mask);
+    clearMask[VSM_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(bindings.mask);
     // Only active slices are ever marked.
     const uint32_t markedBlockCount = frame.sliceCount * CLodVirtualShadowMaxBlocksPerClipmap;
-    clearMask[CLOD_CLEAR_UINT_BUFFER_COUNT] = markedBlockCount;
+    clearMask[VSM_CLEAR_UINT_BUFFER_COUNT] = markedBlockCount;
     const bool receiver = frame.receiverSubpageMode != CLodVirtualShadowReceiverSubpageModeOff;
 
     recording.BindComputePipeline(bindings.clearPipeline);
@@ -106,10 +106,10 @@ void VirtualShadowMapMarkPagesPass::Record(const VirtualShadowMapMarkPagesBindin
     commands.Dispatch((markedBlockCount + 63u) / 64u, 1u, 1u);
     if (receiver) {
         org::modules::record::MiscConstants clearReceiver = clearMask;
-        clearReceiver[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(*bindings.receiverMask);
+        clearReceiver[VSM_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(*bindings.receiverMask);
         const uint32_t receiverPageCount = frame.sliceCount *
             CLodVirtualShadowMaxPageTableResolution * CLodVirtualShadowMaxPageTableResolution;
-        clearReceiver[CLOD_CLEAR_UINT_BUFFER_COUNT] = receiverPageCount;
+        clearReceiver[VSM_CLEAR_UINT_BUFFER_COUNT] = receiverPageCount;
         recording.BindComputePipeline(frame.receiverSubpageMode == CLodVirtualShadowReceiverSubpageMode8x8
             ? bindings.clearUint2Pipeline : bindings.clearPipeline);
         org::modules::record::PushMiscConstants(recording, clearReceiver);
@@ -117,8 +117,8 @@ void VirtualShadowMapMarkPagesPass::Record(const VirtualShadowMapMarkPagesBindin
         recording.BindComputePipeline(bindings.clearPipeline);
     }
     org::modules::record::MiscConstants clearCount = clearMask;
-    clearCount[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(bindings.count);
-    clearCount[CLOD_CLEAR_UINT_BUFFER_COUNT] = 1u;
+    clearCount[VSM_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = recording.Index(bindings.count);
+    clearCount[VSM_CLEAR_UINT_BUFFER_COUNT] = 1u;
     org::modules::record::PushMiscConstants(recording, clearCount);
     commands.Dispatch(1u, 1u, 1u);
 
