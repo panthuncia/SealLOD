@@ -17,7 +17,7 @@
 //                                                       sliceCoordinate)   the transmittance in front of a fragment
 
 #include "host/oit_view.hlsli"
-#include "include/oit/avboitTypes.hlsli"
+#include "OitShaders/include/avboitTypes.hlsli"
 
 float GetAVBOITLuma(float3 value)
 {

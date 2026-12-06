@@ -55,7 +55,12 @@ runtime folder and reached through the `VsmShaders/` include prefix (registered 
 names (`shaders/Include/clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth.hlsli`, `virtualShadowCaster.hlsli`) are
 `#define` shims over them. The page management passes (`src/PageManagement/`) run in the `VirtualShadows` graph extension
 (`VSM/VsmExtension.h`), which BasicRenderer registers after `CLodShadow`. `VsmModuleBoundaryAudit` keeps host and writer
-headers out of the library. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
+headers out of the library. `Plugins/Transparency/` (the future ORG-Transparency repository) holds the transparency module's
+contract (`ORGTransparency::Contract`): the anchors, resource names and shader interface ids (`OIT/OitAnchors.h`,
+`OIT/OitResourceNames.h`, `OIT/OitShaderInterfaces.h`) and its provider-facing shaders (AVBOIT types and helpers,
+`oitFragment.hlsli`), staged into `OitShaders/` and reached through the `OitShaders/` prefix. The AVBOIT passes and screen
+shaders are still BasicRenderer's (`src/Transparency/`, `shaders/oit/`). A new module shader prefix is registered in
+`br::RegisterRendererShaderIncludePrefixes`, which `BrModuleHost` calls before any module registers its own. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 
 Pass code lives in each owning subfeature's `RenderPasses/` directory, alongside CPU

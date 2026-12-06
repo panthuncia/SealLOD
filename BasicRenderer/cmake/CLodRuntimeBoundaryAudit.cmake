@@ -10,18 +10,18 @@
 # Each #include line of those files is resolved the way the compiler finds it (beside the including file, then include/, src/,
 # generated/, the root and shaders/). A line counts when it lands on a BasicRenderer file outside CLod's own code: the runtime
 # directories above and include/ThirdParty/ (vendored code). Headers outside BasicRenderer's tree (CLod's
-# module in Plugins/ClusterLOD, the standard library, OpenRenderGraph, ORGModuleServices, BasicRHI, BasicTelemetry, third-party
+# module in Plugins/ClusterLOD, the transparency contract in Plugins/Transparency, the standard library, OpenRenderGraph, ORGModuleServices, BasicRHI, BasicTelemetry, third-party
 # packages) do not count.
 #
-# This is a ratchet for the CLod extraction, not a boundary yet: it prints the count and the BasicRenderer headers included most,
-# and fails only when the count rises above CLOD_RUNTIME_BR_INCLUDE_CEILING. When a change lowers the count, lower the ceiling to
-# match so the gain is kept.
+# The ceiling is 0 since stage B7 (2026-12-06): the CLod runtime includes nothing of BasicRenderer's directly. It prints the
+# count and the BasicRenderer headers included most, and fails when the count rises above CLOD_RUNTIME_BR_INCLUDE_CEILING.
+# Transitive includes (and BasicRenderer's precompiled header) are not counted: the standalone build of stage B8 checks those.
 cmake_minimum_required(VERSION 3.16)
 if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
 endif()
 if(NOT DEFINED CLOD_RUNTIME_BR_INCLUDE_CEILING)
-    set(CLOD_RUNTIME_BR_INCLUDE_CEILING 5)
+    set(CLOD_RUNTIME_BR_INCLUDE_CEILING 0)
 endif()
 get_filename_component(_root "${CLOD_BR_ROOT}" ABSOLUTE)
 

@@ -12,7 +12,7 @@
 //   Their values are the host's names. Material data is not here: CLod's passes declare it through the host's implementations
 //   of CLod's material shader interfaces (CLodShaderInterfaces.h), never by name. Neither is what shading transparent
 //   samples reads: CLod's transparent passes declare it through the host's implementation of the transparency module's
-//   oit.shading.v1 (BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h).
+//   oit.shading.v1 (OIT/OitShaderInterfaces.h, Plugins/Transparency).
 //
 // CLod and CLodRt hold logical names ("CLod::Groups"), the same names CLod's shaders use for their slots; the host's
 // bindings (MakeBrCLodBindings) map them to its own, and ORG lets a declared slot answer to either name of a binding

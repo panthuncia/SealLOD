@@ -12,8 +12,8 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "BasicRenderer/Extensions/Transparency/OitAnchors.h"
-#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
+#include <OIT/OitAnchors.h>
+#include <OIT/OitResourceNames.h>
 #include "../shaders/oit/samples/oitSampleSpheresRootConstants.h"
 
 namespace {

@@ -810,6 +810,15 @@ namespace {
         }
     }
 
+    // The transparency module's provider-facing shaders (OitShaders/, Plugins/Transparency: oit_stage_module_shaders): the AVBOIT
+    // types structs.hlsli includes, and oit.fragment.v1.
+    void RegisterTransparencyShaderRoot()
+    {
+        if (!HasShaderIncludePrefix("OitShaders/")) {
+            br::RegisterShaderIncludePrefix("OitShaders/", br::shaderstore::SourceRoot() / L"OitShaders");
+        }
+    }
+
 } // namespace
 
 namespace br {
@@ -817,6 +826,7 @@ void RegisterRendererShaderIncludePrefixes()
 {
     RegisterVirtualShadowShaderRoot();
     RegisterCLodShaderRoot();
+    RegisterTransparencyShaderRoot();
 }
 } // namespace br
 

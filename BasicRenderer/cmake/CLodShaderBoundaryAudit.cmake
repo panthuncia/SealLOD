@@ -12,8 +12,8 @@
 # Two counts, each with its own ceiling:
 # - BasicRenderer include lines: an #include of a CLod shader that lands on a shader file outside CLod's own (resolved beside the
 #   including file, then from shaders/; a forwarder counts as the file it forwards to). CLod's host interfaces (shaders/host/) are
-#   the boundary itself and do not count, nor do the transparency module's types, AVBOIT code and fragment interface (shaders/Include/oit/avboit*,
-#   oitFragment.hlsli), nor the virtual shadow map library's writer contract (shaders/Include/vsm/), which CLod draws into, nor
+#   the boundary itself and do not count, nor do the transparency module's types, AVBOIT code and fragment interface (OitShaders/, from Plugins/Transparency),
+#   nor the virtual shadow map library's writer contract (shaders/Include/vsm/), which CLod draws into, nor
 #   headers outside BasicRenderer's shader tree (ORGModuleServices, virtual prefixes; CLod's own module files, such as its passes'
 #   root-constant layouts, come through the CLodShaders/ prefix from Plugins/ClusterLOD).
 # - Host slot reads: ResourceDescriptorIndex / OptionalResourceDescriptorIndex of a Builtin:: name in a CLod shader, a slot CLod
@@ -26,10 +26,9 @@ if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
 endif()
 if(NOT DEFINED CLOD_SHADER_BR_INCLUDE_CEILING)
-    # The 7 left (2026-12-06) are the transparent output's shading: AVBOITCapture, AVBOITShade and DeepVisibilityResolve reach BR lighting,
-    # utilities, outputTypes and debugPayload for host/oit_shading.hlsli's macros (stage B7), and clodNormalSpread.hlsli's
-    # material apply step.
-    set(CLOD_SHADER_BR_INCLUDE_CEILING 7)
+    # The one left (2026-12-06, after stage B7) is clodNormalSpread.hlsli's material apply step (include/materials/), in a CLod
+    # header still in BasicRenderer's tree.
+    set(CLOD_SHADER_BR_INCLUDE_CEILING 1)
 endif()
 if(NOT DEFINED CLOD_SHADER_HOST_SLOT_CEILING)
     set(CLOD_SHADER_HOST_SLOT_CEILING 0)
@@ -137,7 +136,7 @@ foreach(_file IN LISTS _files)
             endif()
         endif()
         _clod_relative(_rel "${_resolved}")
-        if(_rel STREQUAL "" OR _rel MATCHES "^host/" OR _rel MATCHES "^include/oit/(avboit|oitfragment)" OR _rel MATCHES "^include/vsm/")
+        if(_rel STREQUAL "" OR _rel MATCHES "^host/" OR _rel MATCHES "^include/vsm/")
             continue()
         endif()
         list(FIND _owned "${_rel}" _at)

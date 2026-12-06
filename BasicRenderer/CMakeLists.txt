@@ -631,7 +631,9 @@ target_include_directories(BasicRendererHeaders INTERFACE
     # CLod's public headers (CLod/..., ThirdParty/meshoptimizer/clusterlod.h), which BasicRenderer's public headers include.
     "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include"
     # The VSM's public headers (VSM/...): the writer contract BasicRenderer's caster header aliases.
-    "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include")
+    "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include"
+    # The transparency module's contract (OIT/...): the AVBOIT passes and CLod's transparent output use it.
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
 # The VSM library: its writer contract and invalidation queue.
@@ -778,7 +780,6 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodGeometryTypes.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodResourceNames.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodShaderInterfaces.cpp"
-    "tests/PublicHeaders/Extensions_TransparencyOitShaderInterfaces.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodFrame.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodHost.cpp"
     "tests/PublicHeaders/Extensions_VirtualGeometryCLodBuildContext.cpp"

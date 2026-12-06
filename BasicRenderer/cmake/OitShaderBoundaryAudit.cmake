@@ -2,8 +2,9 @@
 #   cmake -DOIT_BR_ROOT=<BasicRenderer/BasicRenderer> -P <this file>
 #
 # The transparency module's shaders are every file under shaders/oit/ (the AVBOIT screen-space passes and their root-constant
-# layouts) and the shaders/Include/oit/ files other than BasicRenderer's host implementations (br*): its types, the AVBOIT
-# helpers and oit.fragment.v1 (oitFragment.hlsli), the functions geometry providers call.
+# layouts), the shaders/Include/oit/ files other than BasicRenderer's host implementations (br*), and the module's own shaders
+# (OIT_MODULE_SHADER_DIR, default ../Plugins/Transparency/shaders: its types, the AVBOIT helpers and oit.fragment.v1, the
+# functions geometry providers call, staged as OitShaders/).
 #
 # Two counts, each with its own ceiling:
 # - BasicRenderer include lines: an #include of a transparency shader that lands on a shader file outside the module's own
@@ -72,6 +73,11 @@ function(_oit_resolve out dir name)
 endfunction()
 
 file(GLOB_RECURSE _files "${_shaders}/oit/*")
+if(NOT OIT_MODULE_SHADER_DIR)
+    set(OIT_MODULE_SHADER_DIR "${_root}/../Plugins/Transparency/shaders")
+endif()
+file(GLOB_RECURSE _moduleFiles "${OIT_MODULE_SHADER_DIR}/*.hlsl*")
+list(APPEND _files ${_moduleFiles})
 file(GLOB _types "${_shaders}/Include/oit/*.hlsli")
 foreach(_file IN LISTS _types)
     get_filename_component(_name "${_file}" NAME)

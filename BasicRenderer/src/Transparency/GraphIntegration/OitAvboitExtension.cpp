@@ -4,8 +4,8 @@
 #include <string>
 #include <string_view>
 
-#include "BasicRenderer/Extensions/Transparency/OitAnchors.h"
-#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
+#include <OIT/OitAnchors.h>
+#include <OIT/OitResourceNames.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitPass.h"
 #include "Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitUpdatePass.h"

@@ -17,7 +17,7 @@ struct PSInput {
 
 #include "CLodShaders/include/clodRasterTypes.hlsli"
 
-#include "oit/avboitTypes.hlsli"
+#include "OitShaders/include/avboitTypes.hlsli"
 
 struct ClippingPlane {
     float4 plane;

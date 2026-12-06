@@ -21,7 +21,7 @@
 // returns (oit.shading.v1 OitHostShade). A provider tests its fragments against its own opaque depth before calling these.
 // The helpers below them (slice coordinates, transmittance sampling) are include/oit/avboitCommon.hlsli's.
 
-#include "include/oit/avboitCommon.hlsli"
+#include "OitShaders/include/avboitCommon.hlsli"
 
 void OitWriteOccupancy(CLodAVBOITConfig config, uint2 lowPixel, float linearDepth)
 {

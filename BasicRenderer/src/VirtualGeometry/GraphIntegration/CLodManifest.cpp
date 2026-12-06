@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
+#include <OIT/OitShaderInterfaces.h>
 #include <CLod/Runtime/CLodAnchors.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <CLod/Runtime/CLodShaderInterfaces.h>

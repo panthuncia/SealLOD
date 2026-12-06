@@ -78,7 +78,7 @@ namespace br {
 void RegisterShaderIncludePrefix(std::string_view prefix, const std::filesystem::path& directory);
 void UnregisterShaderIncludePrefix(std::string_view prefix);
 
-// The renderer's own prefixes: "VsmShaders/", "CLodShaders/" and "ORGModuleServices/", the module ABI headers the renderer
+// The renderer's own prefixes: "VsmShaders/", "CLodShaders/", "OitShaders/" and "ORGModuleServices/", the module ABI headers the renderer
 // stages (beside VsmShaders/), which are the complete set. Modules that stage their own copy of those headers register
 // "ORGModuleServices/" only when nobody has, so the renderer registers first: BrModuleHost's constructor calls this, before a
 // host registers its modules' shader interfaces, and so does the shader compiler's start. Idempotent.

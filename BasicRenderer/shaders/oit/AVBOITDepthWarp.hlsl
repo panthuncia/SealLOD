@@ -1,5 +1,5 @@
 #include "host/oit_view.hlsli"
-#include "include/oit/avboitTypes.hlsli"
+#include "OitShaders/include/avboitTypes.hlsli"
 #include "oit/rootConstants/avboitDepthWarpRootConstants.h"
 
 float ComputeMappedRankCoordinate(uint rank, float rankScale)

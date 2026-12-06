@@ -3,7 +3,7 @@
 
 // The transparency module's host view interface (oit.view.v1): the view the transparency passes composite for, and the
 // host shader ABI they compile against. The transparency module's screen-space passes (shaders/oit/) and its fragment
-// helpers (include/oit/avboitCommon.hlsli, oit.fragment.v1) read the frame and camera only through these names. The host
+// helpers (OitShaders/include/avboitCommon.hlsli, oit.fragment.v1) read the frame and camera only through these names. The host
 // supplies them (as functions or macros); BasicRenderer's implementation is include/oit/brOitView.hlsli.
 //
 // Types:

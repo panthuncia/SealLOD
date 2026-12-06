@@ -1,12 +1,12 @@
 // A transparency sample provider (T4): non-CLod geometry composited through the transparency module. It draws a ring of
 // ray-traced sphere impostors (one camera-facing quad each) in the module's three phases and touches AVBOIT only through
-// oit.fragment.v1 (include/oit/oitFragment.hlsli) and the frame only through oit.view.v1 (host/oit_view.hlsli). Occlusion
+// oit.fragment.v1 (OitShaders/include/oitFragment.hlsli) and the frame only through oit.view.v1 (host/oit_view.hlsli). Occlusion
 // by the opaque frame uses the host's linear depth, bound to the logical slot OitIn::LinearDepth. Shading is its own: each
 // sphere is a tinted, softly lit glass ball, so the sample needs no host shading interface.
 
 #include "host/oit_view.hlsli"
-#include "include/oit/avboitTypes.hlsli"
-#include "include/oit/oitFragment.hlsli"
+#include "OitShaders/include/avboitTypes.hlsli"
+#include "OitShaders/include/oitFragment.hlsli"
 #include "oit/samples/oitSampleSpheresRootConstants.h"
 
 struct OitSampleVSOutput

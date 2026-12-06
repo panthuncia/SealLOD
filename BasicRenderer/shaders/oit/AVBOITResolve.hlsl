@@ -1,6 +1,6 @@
 #include "host/oit_view.hlsli"
-#include "include/oit/avboitTypes.hlsli"
-#include "include/oit/avboitCommon.hlsli"
+#include "OitShaders/include/avboitTypes.hlsli"
+#include "OitShaders/include/avboitCommon.hlsli"
 #include "oit/rootConstants/avboitResolveRootConstants.h"
 
 [shader("compute")]

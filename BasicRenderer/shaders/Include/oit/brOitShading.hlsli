@@ -6,10 +6,15 @@
 // passes called that code directly. The surface is BR's resolve sample (ClodShadingSample), the shading point BR's
 // FragmentInfo, the context BR's PerFrameBuffer and the debug views BR's OUTPUT_* values on Builtin::DebugVisualization.
 //
-// This file is macros only and includes nothing, so including it never changes a shader's text or slot order. The macros
-// expand to BR code the including shader must already have: lighting.hlsli (lightFragmentColor,
+// The names are macros over BR code, which this file includes: lighting.hlsli (lightFragmentColor,
 // DirectLightingOptionsFromRoot) for OitHostShade, utilities.hlsli (FillFragmentInfoDirect) for
-// OitHostPrepareShadingPoint, outputTypes.hlsli and debugPayload.hlsli for the debug names.
+// OitHostPrepareShadingPoint, outputTypes.hlsli and debugPayload.hlsli for the debug names. A provider's shader includes
+// nothing of BR's for them.
+
+#include "include/lighting.hlsli"
+#include "include/utilities.hlsli"
+#include "include/outputTypes.hlsli"
+#include "include/debugPayload.hlsli"
 
 #define OitSurface ClodShadingSample
 #define OitShadingPoint FragmentInfo

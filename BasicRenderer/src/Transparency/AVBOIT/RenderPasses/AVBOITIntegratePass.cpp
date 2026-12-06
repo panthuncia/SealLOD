@@ -4,7 +4,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
+#include <OIT/OitResourceNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"

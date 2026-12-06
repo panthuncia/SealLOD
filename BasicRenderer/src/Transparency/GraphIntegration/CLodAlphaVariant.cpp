@@ -6,7 +6,7 @@
 
 #include <DirectXMath.h>
 
-#include "BasicRenderer/Extensions/Transparency/OitAnchors.h"
+#include <OIT/OitAnchors.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualGeometry/Rasterization/RenderPasses/ClearDeepVisibilityPass.h"

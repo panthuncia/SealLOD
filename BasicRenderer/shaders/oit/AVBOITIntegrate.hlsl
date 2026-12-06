@@ -1,8 +1,8 @@
 #include "host/oit_view.hlsli"
-#include "include/oit/avboitTypes.hlsli"
+#include "OitShaders/include/avboitTypes.hlsli"
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
-#include "include/oit/avboitCommon.hlsli"
+#include "OitShaders/include/avboitCommon.hlsli"
 #include "host/oit_shading.hlsli"
 #include "oit/rootConstants/avboitIntegrateRootConstants.h"
 

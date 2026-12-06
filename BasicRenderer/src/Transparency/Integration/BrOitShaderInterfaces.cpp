@@ -9,7 +9,7 @@
 
 #include "BuiltinResources.h"
 #include "Resources/GloballyIndexedResource.h"
-#include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
+#include <OIT/OitShaderInterfaces.h>
 
 namespace br::render {
 

@@ -1,5 +1,5 @@
 #include "host/oit_view.hlsli"
-#include "include/oit/avboitTypes.hlsli"
+#include "OitShaders/include/avboitTypes.hlsli"
 #include "oit/rootConstants/avboitAdaptiveFitRootConstants.h"
 
 uint ComputeSmoothedTargetVirtualSliceCount(uint currentVirtualSliceCount, uint targetVirtualSliceCount, uint minVirtualSliceCount, uint maxVirtualSliceCount)

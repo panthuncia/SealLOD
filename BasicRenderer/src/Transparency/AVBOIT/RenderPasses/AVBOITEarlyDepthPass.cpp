@@ -2,7 +2,7 @@
 #include "Render/PassBuilders.h"
 
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
+#include <OIT/OitResourceNames.h>
 #include "Runtime/Device/DeviceManager.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"

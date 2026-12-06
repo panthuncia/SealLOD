@@ -18,8 +18,8 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <CLod/Runtime/CLodShaderInterfaces.h>
-#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
-#include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
+#include <OIT/OitResourceNames.h>
+#include <OIT/OitShaderInterfaces.h>
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"

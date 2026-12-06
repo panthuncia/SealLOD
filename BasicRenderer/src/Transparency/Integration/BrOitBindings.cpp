@@ -3,7 +3,7 @@
 #include <string>
 
 #include "BuiltinResources.h"
-#include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
+#include <OIT/OitResourceNames.h>
 
 namespace br::render {
 
