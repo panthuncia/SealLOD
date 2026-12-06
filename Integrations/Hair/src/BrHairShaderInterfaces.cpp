@@ -150,7 +150,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IShaderInterfaceService& servi
         service.RegisterInterface(std::move(surfaceRead));
     }
     {
-        // The caster provider's descriptors reach hair through root constants; nothing is named.
+        // The VSM writer's descriptors reach hair through root constants; nothing is named.
         ShaderInterface shadowCaster;
         shadowCaster.id = std::string(kHairShadowCasterInterface);
         shadowCaster.include = "HairHost/hairShadowCaster.v1.hlsli";

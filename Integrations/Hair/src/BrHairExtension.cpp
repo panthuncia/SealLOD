@@ -5,7 +5,6 @@
 #include "Render/PassExecutionContext.h"
 
 #include <BasicRenderer/Extensions/RenderContext.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 
 #include <DirectXMath.h>
@@ -65,32 +64,36 @@ bool BrHairFrameSource::ReadFrameInputs(const org::IHostExecutionData* hostData,
 
 BrHairExtension::BrHairExtension(std::shared_ptr<HairRuntime> runtime, org::modules::IModuleHost* host, HairExtensionDesc desc)
     : HairExtension(runtime, host, WithBrFrames(std::move(desc)))
-{
-    // hair.shadows reports the shadow map's clipmap counts.
-    runtime->SetShadowMapInfoSource([] {
-        HairShadowMapInfo info;
-        info.sunClipmaps = g_clodSkinnedShadowActiveClipmapCount.load(std::memory_order_relaxed);
-        info.dynamicClipmaps = g_clodSkinnedShadowEffectiveDynamicClipmapCount.load(std::memory_order_relaxed);
-        return info;
-    });
-}
+    , m_runtime(std::move(runtime))
+{}
 
-void BrHairExtension::OnVirtualShadowCasterRegistered(const std::shared_ptr<VirtualShadowInvalidationQueue>& queue)
+void BrHairExtension::OnRegistered(const vsm::Registration& registration)
 {
+    // hair.shadows reports the shadow map's clipmap counts, from the VSM's state.
+    if (m_runtime && registration.state) {
+        m_runtime->SetShadowMapInfoSource([state = registration.state] {
+            const vsm::FrameSnapshot frame = state->Frame();
+            HairShadowMapInfo info;
+            info.sunClipmaps = frame.activeClipmapCount;
+            info.dynamicClipmaps = frame.effectiveDynamicClipmapCount;
+            return info;
+        });
+    }
+    const std::shared_ptr<vsm::InvalidationQueue>& queue = registration.invalidationQueue;
     if (!queue) {
         SetShadowInvalidationSink(nullptr);
         return;
     }
     SetShadowInvalidationSink([queue](const HairShadowInvalidation& invalidation) {
-        VirtualShadowInvalidationBounds bounds;
+        vsm::InvalidationBounds bounds;
         bounds.center = invalidation.center;
         bounds.radius = invalidation.radius;
-        bounds.mobility = VirtualShadowCasterMobility::SkinnedOrDeformable;
+        bounds.mobility = vsm::CasterMobility::SkinnedOrDeformable;
         return queue->Enqueue(bounds);
     });
 }
 
-void BrHairExtension::GatherVirtualShadowRasterPasses(const VirtualShadowCasterBuildContext& context, VirtualShadowPassBuilder& builder)
+void BrHairExtension::GatherRaster(const vsm::WriterContext& context, vsm::PassBuilder& builder)
 {
     HairShadowTargets targets;
     targets.pageTable = context.pageTable;

@@ -1,46 +1,45 @@
 #ifndef BR_HAIR_SHADOW_CASTER_V1_HLSLI
 #define BR_HAIR_SHADOW_CASTER_V1_HLSLI
 
-// BasicRenderer's hair.shadowcaster.v1 (Plugins/Hair/shaders/interfaces/hairShadowCaster.v1.hlsli): the CLod virtual shadow
-// map's clipmaps as views, its page lookups, and the depth encoding and atomic write of virtualShadowCaster.hlsli. Hair is
-// a deformable caster (kVirtualShadowCasterMobilitySkinnedOrDeformable). The descriptors arrive from the caster provider's
-// context (VirtualShadowCasterProvider.h) through hair's root constants, so the interface names no resources.
+// BasicRenderer's hair.shadowcaster.v1 (Plugins/Hair/shaders/interfaces/hairShadowCaster.v1.hlsli): the virtual shadow
+// map's clipmaps as views, its page lookups, and the depth encoding and atomic write of its writer contract (vsm.writer.v1,
+// VsmShaders/vsmWriter.v1.hlsli). Hair is a deformable caster (kVsmWriterMobilitySkinnedOrDeformable). The descriptors
+// arrive from the writer's context (vsm::WriterContext, VSM/VsmWriter.h) through hair's root constants, so the interface
+// names no resources.
 
 #include "HairHost/brHairHostCommon.hlsli"
-#include "include/clodVirtualShadowClipmap.hlsli"
-#include "include/clodVirtualShadowDepth.hlsli"
-#include "include/virtualShadowCaster.hlsli"
+#include "VsmShaders/vsmWriter.v1.hlsli"
 
-#define HAIR_SHADOW_VIEW_COUNT kCLodVirtualShadowClipmapCount
+#define HAIR_SHADOW_VIEW_COUNT kVsmClipmapCount
 
-typedef CLodVirtualShadowClipmapInfo HairShadowView;
-typedef CLodVirtualShadowCompactShadowCameraInfo HairShadowCamera;
+typedef VsmClipmapInfo HairShadowView;
+typedef VsmCompactShadowCameraInfo HairShadowCamera;
 
 HairShadowView HairShadowLoadView(uint views, uint viewIndex)
 {
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmaps = ResourceDescriptorHeap[views];
+    StructuredBuffer<VsmClipmapInfo> clipmaps = ResourceDescriptorHeap[views];
     return clipmaps[viewIndex];
 }
 
 HairShadowCamera HairShadowLoadCamera(uint cameras, uint viewIndex)
 {
-    StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras = ResourceDescriptorHeap[cameras];
+    StructuredBuffer<VsmCompactShadowCameraInfo> shadowCameras = ResourceDescriptorHeap[cameras];
     return shadowCameras[viewIndex];
 }
 
 bool HairShadowViewIsValid(HairShadowView view)
 {
-    return CLodVirtualShadowClipmapIsValid(view);
+    return VsmClipmapIsValid(view);
 }
 
 bool HairShadowViewIsLocal(HairShadowView view)
 {
-    return CLodVirtualShadowClipmapIsLocal(view);
+    return VsmClipmapIsLocal(view);
 }
 
 bool HairShadowViewUsesDynamicLayer(HairShadowView view)
 {
-    return VirtualShadowCasterUsesDynamicLayer(kVirtualShadowCasterMobilitySkinnedOrDeformable, view);
+    return VsmWriterUsesDynamicLayer(kVsmWriterMobilitySkinnedOrDeformable, view);
 }
 
 float HairShadowViewTexelWorldSize(HairShadowView view)
@@ -65,12 +64,12 @@ float4x4 HairShadowCameraView(HairShadowCamera camera)
 
 // The pages a sphere covers in a clipmap. A clipmap is an orthographic view, so the sphere's extent there is its radius
 // times the lengths of the view-projection's x and y columns.
-bool BrHairShadowSpherePages(float3 center, float radius, CLodVirtualShadowClipmapInfo clipmap,
-    CLodVirtualShadowCompactShadowCameraInfo camera, out uint2 minPage, out uint2 maxPage)
+bool BrHairShadowSpherePages(float3 center, float radius, VsmClipmapInfo clipmap,
+    VsmCompactShadowCameraInfo camera, out uint2 minPage, out uint2 maxPage)
 {
     minPage = 0u.xx;
     maxPage = 0u.xx;
-    if (clipmap.pageTableResolution == 0u || clipmap.pageTableResolution > kCLodVirtualShadowMaxPageTableResolution)
+    if (clipmap.pageTableResolution == 0u || clipmap.pageTableResolution > kVsmMaxPageTableResolution)
     {
         return false;
     }
@@ -90,35 +89,35 @@ bool BrHairShadowSpherePages(float3 center, float radius, CLodVirtualShadowClipm
     {
         return false;
     }
-    minPage = CLodVirtualShadowVirtualPageCoordsFromUv(saturate(uvMin), clipmap);
-    maxPage = CLodVirtualShadowVirtualPageCoordsFromUv(saturate(uvMax), clipmap);
+    minPage = VsmVirtualPageCoordsFromUv(saturate(uvMin), clipmap);
+    maxPage = VsmVirtualPageCoordsFromUv(saturate(uvMax), clipmap);
     return true;
 }
 
 // Whether any of those pages is one the clipmap draws this frame, in the layer hair writes there.
 bool BrHairShadowAnyActivePage(uint2 minPage, uint2 maxPage, uint clipmapIndex, StructuredBuffer<uint> activeBlocks)
 {
-    const uint2 minBlock = CLodVirtualShadowBlockCoordFromPageCoord(minPage);
-    if (any(minBlock >= kCLodVirtualShadowMaxBlocksPerAxis.xx))
+    const uint2 minBlock = VsmBlockCoordFromPageCoord(minPage);
+    if (any(minBlock >= kVsmMaxBlocksPerAxis.xx))
     {
         return false;
     }
-    const uint2 maxBlock = min(CLodVirtualShadowBlockCoordFromPageCoord(maxPage), (kCLodVirtualShadowMaxBlocksPerAxis - 1u).xx);
+    const uint2 maxBlock = min(VsmBlockCoordFromPageCoord(maxPage), (kVsmMaxBlocksPerAxis - 1u).xx);
     for (uint blockY = minBlock.y; blockY <= maxBlock.y; ++blockY)
     {
         for (uint blockX = minBlock.x; blockX <= maxBlock.x; ++blockX)
         {
             const uint2 block = uint2(blockX, blockY);
-            const uint activeRect = activeBlocks[CLodVirtualShadowBlockLinearIndex(block, clipmapIndex)];
+            const uint activeRect = activeBlocks[VsmBlockLinearIndex(block, clipmapIndex)];
             if (activeRect == 0xFFFFFFFFu)
             {
                 continue;
             }
-            const uint2 origin = CLodVirtualShadowBlockOriginFromBlockCoord(block);
+            const uint2 origin = VsmBlockOriginFromBlockCoord(block);
             const uint2 localMin = max(minPage, origin) - origin;
-            const uint2 localMax = min(maxPage, origin + kCLodVirtualShadowBlockPagesPerAxis - 1u) - origin;
-            if (!any(max(localMin, CLodVirtualShadowUnpackBlockActiveRectMin(activeRect)) >
-                min(localMax, CLodVirtualShadowUnpackBlockActiveRectMax(activeRect))))
+            const uint2 localMax = min(maxPage, origin + kVsmBlockPagesPerAxis - 1u) - origin;
+            if (!any(max(localMin, VsmUnpackBlockActiveRectMin(activeRect)) >
+                min(localMax, VsmUnpackBlockActiveRectMax(activeRect))))
             {
                 return true;
             }
@@ -139,10 +138,10 @@ bool HairShadowSphereTouchesDrawnPage(float3 center, float radius, HairShadowVie
 
 void HairShadowLoadStatistics(uint statistics, out uint admittedPages, out uint invalidatedEntries)
 {
-    StructuredBuffer<CLodVirtualShadowStats> statisticsBuffer = ResourceDescriptorHeap[statistics];
-    const CLodVirtualShadowStats shadowStats = statisticsBuffer[0];
+    StructuredBuffer<VsmStats> statisticsBuffer = ResourceDescriptorHeap[statistics];
+    const VsmStats shadowStats = statisticsBuffer[0];
     uint invalidated = 0u;
-    for (uint clipmapIndex = 0u; clipmapIndex < kCLodVirtualShadowClipmapCount; ++clipmapIndex)
+    for (uint clipmapIndex = 0u; clipmapIndex < kVsmClipmapCount; ++clipmapIndex)
     {
         invalidated += shadowStats.invalidatedCurrentBoundsPageTableEntries[clipmapIndex];
     }
@@ -153,22 +152,22 @@ void HairShadowLoadStatistics(uint statistics, out uint admittedPages, out uint 
 bool HairShadowAnyDrawnPageInTexelRect(uint2 minTexel, uint2 maxTexel, HairShadowView view, bool dynamicLayer, uint pageTable)
 {
     RWTexture2DArray<uint> pageTableTexture = ResourceDescriptorHeap[pageTable];
-    return CLodVirtualShadowAnyRenderablePageInPixelRect(minTexel, maxTexel, view, dynamicLayer, pageTableTexture);
+    return VsmAnyRenderablePageInPixelRect(minTexel, maxTexel, view, dynamicLayer, pageTableTexture);
 }
 
 bool HairShadowTexelTakesDepth(uint2 texel, HairShadowView view, bool dynamicLayer, uint pageTable)
 {
     RWTexture2DArray<uint> pageTableTexture = ResourceDescriptorHeap[pageTable];
-    const uint2 page = CLodVirtualShadowVirtualPageCoordsFromPixel(texel, view);
-    return CLodVirtualShadowPageEntryCanRasterLayer(
-        pageTableTexture[uint3(CLodVirtualShadowWrappedPageCoords(page, view), view.pageTableLayer)], dynamicLayer);
+    const uint2 page = VsmVirtualPageCoordsFromPixel(texel, view);
+    return VsmPageEntryCanRasterLayer(
+        pageTableTexture[uint3(VsmWrappedPageCoords(page, view), view.pageTableLayer)], dynamicLayer);
 }
 
 bool HairShadowWriteDepth(uint2 texel, float depth, HairShadowView view, bool dynamicLayer, uint pageTable, uint staticPages,
     uint dynamicPages)
 {
-    const uint2 page = CLodVirtualShadowVirtualPageCoordsFromPixel(texel, view);
-    return VirtualShadowCasterWriteDepthAtVirtualTexel(page, texel, depth, view, dynamicLayer, pageTable, staticPages, dynamicPages);
+    const uint2 page = VsmVirtualPageCoordsFromPixel(texel, view);
+    return VsmWriterWriteDepthAtVirtualTexel(page, texel, depth, view, dynamicLayer, pageTable, staticPages, dynamicPages);
 }
 
 #endif // BR_HAIR_SHADOW_CASTER_V1_HLSLI

@@ -1,13 +1,13 @@
 #pragma once
 
 // BasicRenderer's side of the hair extension: its per-frame data (BrHairFrameSource, over UpdateContext) and the adapter
-// that makes hair a caster of BasicRenderer's virtual shadow map (BrHairExtension, an IVirtualShadowCasterProvider, which
-// the renderer finds on the extensions it makes). It moves into BasicRenderer when the plugin is extracted; until then it is
+// that makes hair a writer of the virtual shadow map (BrHairExtension, a vsm::IWriter, which the renderer finds on the
+// extensions it makes). It moves into BasicRenderer when the plugin is extracted; until then it is
 // compiled into HairPlugin (Plugins/Hair/CMakeLists.txt).
 
 #include "Hair/HairExtension.h"
 
-#include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
+#include <VSM/VsmWriter.h>
 
 #include <memory>
 #include <string_view>
@@ -24,18 +24,22 @@ public:
     bool ReadFrameInputs(const org::IHostExecutionData* hostData, HairFrameInputs& out) const override;
 };
 
-// The hair extension as BasicRenderer registers it: HairExtension plus BasicRenderer's virtual shadow caster interface, which
+// The hair extension as BasicRenderer registers it: HairExtension plus the virtual shadow map's writer interface, which
 // forwards to HairExtension's shadow API. Its frame source is a BrHairFrameSource unless desc names one.
-class BrHairExtension final : public HairExtension, public IVirtualShadowCasterProvider {
+class BrHairExtension final : public HairExtension, public vsm::IWriter {
 public:
     BrHairExtension(std::shared_ptr<HairRuntime> runtime, org::modules::IModuleHost* host, HairExtensionDesc desc);
 
-    std::string_view GetVirtualShadowCasterProviderId() const noexcept override { return "Hair"; }
-    float GetRequestedDynamicShadowRadius() const override { return RequestedDynamicShadowRadius(); }
-    void OnVirtualShadowCasterRegistered(const std::shared_ptr<VirtualShadowInvalidationQueue>& queue) override;
+    std::string_view Id() const noexcept override { return "Hair"; }
+    float RequestedDynamicRadius() const override { return RequestedDynamicShadowRadius(); }
+    // Takes the VSM's invalidation queue, and its state for hair.shadows' clipmap counts.
+    void OnRegistered(const vsm::Registration& registration) override;
     // Nothing before the shadow map invalidates pages: the runtime enqueues a moved groom's bounds from its update.
-    void GatherVirtualShadowPreparationPasses(const VirtualShadowCasterBuildContext&, VirtualShadowPassBuilder&) override {}
-    void GatherVirtualShadowRasterPasses(const VirtualShadowCasterBuildContext& context, VirtualShadowPassBuilder& builder) override;
+    void GatherPreparation(const vsm::WriterContext&, vsm::PassBuilder&) override {}
+    void GatherRaster(const vsm::WriterContext& context, vsm::PassBuilder& builder) override;
+
+private:
+    std::shared_ptr<HairRuntime> m_runtime;
 };
 
 } // namespace br::hair

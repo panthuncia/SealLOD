@@ -271,8 +271,9 @@ one-texel depth bias. This is a hard shadow softened over one texel; `sourceRadi
 | Strand hair (caster provider) | None. |
 
 A caster provider is a writer of the virtual shadow map library (`vsm::IWriter`,
-[`Plugins/VirtualShadows/include/VSM/VsmWriter.h`](../Plugins/VirtualShadows/include/VSM/VsmWriter.h); the older names are
-`IVirtualShadowCasterProvider` in `Extensions/VirtualShadowCasterProvider.h`). It is offered the sun's clipmaps and a depth
+[`Plugins/VirtualShadows/include/VSM/VsmWriter.h`](../Plugins/VirtualShadows/include/VSM/VsmWriter.h); the older names,
+`IVirtualShadowCasterProvider` in `Extensions/VirtualShadowCasterProvider.h`, remain for outside writers, but neither grass
+nor hair uses them). It is offered the sun's clipmaps and a depth
 write for them (`vsm.writer.v1`: `VsmShaders/vsmWriter.v1.hlsli`, from `Plugins/VirtualShadows/shaders/`), not the faces. Writers add preparation passes
 after the VSM frees wrapped pages and raster passes after CLod's, before fallback pages are finalized; the anchors
 `vsm.prepare`, `vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize` name those points (`vsm::Anchors`, given to a writer
