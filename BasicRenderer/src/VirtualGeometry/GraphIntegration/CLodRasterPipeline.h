@@ -9,7 +9,6 @@
 #include "Render/RenderGraph/RenderGraphExtension.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
-#include <BasicRenderer/Extensions/ProducerPersistentState.h>
 #include "VirtualGeometry/Streaming/CLodStreamingGraphBinding.h"
 
 namespace org { class Buffer; }
@@ -20,7 +19,6 @@ namespace br::render { class CLodRayTracingSystem; }
 namespace clod { class CLodBuildContext; }
 class CLodStreamingSystem;
 namespace vsm { class WriterRegistry; }
-struct ProducerPersistentState;
 struct CLodVariantTraits;
 namespace clod { struct CLodPhase; }
 

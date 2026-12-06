@@ -12,7 +12,7 @@
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
+#include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 #include <BasicTelemetry/Telemetry.h>
 #include <algorithm>
 #include <array>
@@ -31,7 +31,7 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
+#include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>

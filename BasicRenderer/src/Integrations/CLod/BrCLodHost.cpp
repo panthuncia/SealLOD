@@ -16,6 +16,7 @@
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/CLod/BrCLodFrameSource.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
+#include "Integrations/CLod/BrCLodPublishedState.h"
 #include "Integrations/CLod/BrCLodRuntime.h"
 #include "Transparency/Integration/BrOitShaderInterfaces.h"
 #include "Runtime/Device/DeviceManager.h"
@@ -58,6 +59,7 @@ namespace br::render {
 		services.frameSource = std::shared_ptr<const clod::ICLodFrameSource>(std::shared_ptr<const void>{}, &DefaultBrCLodFrameSource());
 		services.taskRunner = MakeBrCLodTaskRunner();
 		services.device = [] { return DeviceManager::GetInstance().GetDevice(); };
+		services.publishedState = MakeBrCLodPublishedState();
 		services.shadingDefines = BrShadingDefines;
 		// Built on the ECS world, so it needs the render thread.
 		services.movedShadowCasters = [] { return std::make_shared<BrCLodInstanceChanges>(nullptr); };

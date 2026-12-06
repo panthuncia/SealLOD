@@ -28,6 +28,8 @@ namespace br::render {
 		std::shared_ptr<const clod::CLodFrame> CachedFrameOf(const UpdateContext& update) const;
 		// Drops the cached frames (and with them what they keep alive). A later read makes them again.
 		void Release() const;
+		// Release, and the cached view conversions too.
+		void ReleaseCachedFrames() const override;
 
 	private:
 		// A frame is kept while something besides the frame holds its UpdateContext; entries whose update only the frame

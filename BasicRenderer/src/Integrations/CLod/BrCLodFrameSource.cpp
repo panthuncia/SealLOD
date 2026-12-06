@@ -2,20 +2,59 @@
 
 #include <algorithm>
 #include <cassert>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <utility>
+#include <vector>
 
 // RenderContext.h defines MaterialRasterFlags (UpdateContext::preparedRasterBucketFlags); BrCLodSceneInputs.h the published
-// indirect state. Not included again: each BR include here counts against CLodRuntimeBoundaryAudit.
+// indirect state.
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Runtime/Frame/RendererFrameInputs.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
+#include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include "Integrations/CLod/BrCLodSceneInputs.h"
-#include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
+#include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 
 namespace br::render {
+
+	namespace {
+
+		// A view family's CLod views, converted once and shared by every frame of the family (a family is immutable). A family's
+		// conversion is kept while the family lives; an entry whose family is gone is dropped on the next lookup.
+		struct CLodFrameViewsCache {
+			struct Entry {
+				std::weak_ptr<const PreparedViewFamilyState> family;
+				std::shared_ptr<const std::vector<clod::CLodViewInput>> views;
+			};
+			// More than the frames in flight and the staged stand-ins together; the oldest goes first past it.
+			static constexpr size_t kMaxEntries = 16u;
+			std::mutex mutex;
+			std::vector<Entry> entries;
+		};
+
+		CLodFrameViewsCache& FrameViewsCache() {
+			static CLodFrameViewsCache cache;
+			return cache;
+		}
+
+		// The converted views of a view family (empty for none). Thread-safe.
+		clod::CLodFrameViews CLodViewsOf(const std::shared_ptr<const PreparedViewFamilyState>& family) {
+			if (!family || family->views.empty()) return {};
+			auto& cache = FrameViewsCache();
+			std::lock_guard lock(cache.mutex);
+			std::erase_if(cache.entries, [](const CLodFrameViewsCache::Entry& entry) { return entry.family.expired(); });
+			for (const auto& entry : cache.entries)
+				if (entry.family.lock() == family) return clod::CLodFrameViews(entry.views);
+			auto views = std::make_shared<const std::vector<clod::CLodViewInput>>(MakeCLodViewInputs(family->views));
+			if (cache.entries.size() >= CLodFrameViewsCache::kMaxEntries) cache.entries.erase(cache.entries.begin());
+			cache.entries.push_back({family, views});
+			return clod::CLodFrameViews(std::move(views));
+		}
+
+	} // namespace
 
 	static_assert(static_cast<uint32_t>(clod::CLodShadowingMode::None) == static_cast<uint32_t>(ShadowingMode::None));
 	static_assert(static_cast<uint32_t>(clod::CLodShadowingMode::VirtualShadowMaps) == static_cast<uint32_t>(ShadowingMode::VirtualShadowMaps));
@@ -178,6 +217,14 @@ namespace br::render {
 		std::vector<Entry> released;
 		std::lock_guard lock(m_mutex);
 		released.swap(m_entries);
+	}
+
+	void BrCLodFrameSource::ReleaseCachedFrames() const {
+		Release();
+		std::vector<CLodFrameViewsCache::Entry> released;
+		auto& cache = FrameViewsCache();
+		std::lock_guard lock(cache.mutex);
+		released.swap(cache.entries);
 	}
 
 	BrCLodFrameSource& DefaultBrCLodFrameSource() {

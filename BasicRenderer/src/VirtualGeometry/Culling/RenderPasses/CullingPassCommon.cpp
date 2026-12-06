@@ -7,11 +7,9 @@
 #include <tracy/Tracy.hpp>
 
 #include <CLod/Runtime/CLodTelemetry.h>
-#include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
+#include <CLod/Runtime/CLodPublishedState.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"
-#include <BasicRenderer/Streaming/RendererStateArtifacts.h>
-#include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <CLod/RootConstants/clodWorkGraphRootConstants.h>
 
@@ -21,18 +19,6 @@ namespace {
 
 // Debug switch: cull against every virtual shadow page, not just dirty ones.
 constexpr bool kDisableVirtualShadowDirtyPageCulling = false;
-
-PublishedResourceQuery ActiveDrawListQuery(const CullingPassConfig& config)
-{
-    PublishedResourceQuery query{};
-    query.owner = PublishedFragmentKind::ActiveDrawLists;
-    query.usage = PublishedResourceUsage::ActiveDrawList;
-    query.renderPhaseHash = RenderPhase(config.renderPhase.name).hash; // The renderer's phase hash (B4: the query moves off BasicRenderer's published state).
-    constexpr std::uint64_t clodBit = 1ull << 63u;
-    if (config.clodOnlyWorkloads) query.requiredVariantMask = clodBit;
-    else query.forbiddenVariantMask = clodBit;
-    return query;
-}
 
 }
 
@@ -89,14 +75,7 @@ uint32_t BuildCullingFlags(const CullingPassConfig& config, const CullingSetting
 
 void DeclareCullingWorkloadInputs(org::RenderPassBuilder& builder, const CullingPassConfig& config)
 {
-    PublishedResourceQuery visibilityGenerationQuery{};
-    visibilityGenerationQuery.owner = PublishedFragmentKind::DrawRecords;
-    visibilityGenerationQuery.usage = PublishedResourceUsage::ShaderResource;
-    visibilityGenerationQuery.requiredVariantMask = kObjectVisibilityGenerationVariant;
-    builder.ShaderResource(PublishedStateResourceResolver(
-        PublishedStateSource::ProcessSource(), ActiveDrawListQuery(config)));
-    builder.ShaderResource(PublishedStateResourceResolver(
-        PublishedStateSource::ProcessSource(), visibilityGenerationQuery));
+    clod::CLodPublishedState().DeclareCullingInputs(builder, config.renderPhase, config.clodOnlyWorkloads);
 }
 
 void ResetCullingCounter(const std::shared_ptr<org::Buffer>& counter, const CullingUploader& upload)

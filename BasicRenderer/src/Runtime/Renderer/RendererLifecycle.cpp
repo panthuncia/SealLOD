@@ -55,6 +55,8 @@
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
+#include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
+#include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 #include "Runtime/Publication/StaticStateArtifacts.h"
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>

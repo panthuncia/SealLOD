@@ -10,6 +10,7 @@
 
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
+#include <CLod/Runtime/CLodPublishedState.h>
 
 // Narrow renderer-scoped storage and residency service used by CLOD streaming.
 // It deliberately excludes mesh authoring, scene objects, views and resource
@@ -53,6 +54,7 @@ public:
 	virtual PagePool* GetCLodPagePool() const = 0;
 	virtual void SetCLodStreamingUploadFunction(PagePool::UploadFn) = 0;
 	virtual void SetCLodStreamingWakeFunction(std::function<void()>) = 0;
-	virtual std::shared_ptr<br::render::CLodResidencyStorageDirectory> GetCLodResidencyStorages() const = 0;
+	// Where streaming publishes its filled residency bitsets (CLod/Runtime/CLodPublishedState.h); null before the host has one.
+	virtual std::shared_ptr<clod::ICLodResidencyPublisher> GetCLodResidencyStorages() const = 0;
 };
 

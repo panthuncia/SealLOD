@@ -1,5 +1,6 @@
 #pragma once
 #include "Integrations/CLod/MeshManager.h"
+#include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStorage.h"
 
 class MeshManagerCLodGeometryStorage final : public ICLodGeometryStorage {
@@ -37,7 +38,7 @@ public:
 	PagePool* GetCLodPagePool() const override { return m_owner.GetCLodPagePool(); }
 	void SetCLodStreamingUploadFunction(PagePool::UploadFn fn) override { m_owner.SetCLodStreamingUploadFunction(std::move(fn)); }
 	void SetCLodStreamingWakeFunction(std::function<void()> fn) override { m_owner.SetCLodStreamingWakeFunction(std::move(fn)); }
-	std::shared_ptr<br::render::CLodResidencyStorageDirectory> GetCLodResidencyStorages() const override { return m_owner.GetCLodResidencyStorages(); }
+	std::shared_ptr<clod::ICLodResidencyPublisher> GetCLodResidencyStorages() const override { return m_owner.GetCLodResidencyStorages(); }
 
 private:
 	MeshManager& m_owner;

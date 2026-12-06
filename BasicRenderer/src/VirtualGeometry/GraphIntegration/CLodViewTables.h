@@ -13,26 +13,9 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 
 namespace org { class PixelBuffer; }
-namespace br::render { struct PreparedViewFamilyState; }
-struct UpdateContext;
-struct RenderContext;
 
-// The frame's views in CLod's terms (clod::CLodViewInput), now clod::CLodFrameViews (CLodFrame.h): passes read them as a
-// clod::CLodFrame's views (br::render::ReadCLodFrame). A frame's views are converted once, the first time anything asks for them,
-// and shared by every pass of that frame: a view family is immutable, so the conversion is cached by its identity.
+// The frame's views in CLod's terms (clod::CLodViewInput), as passes read them from their frame (ReadCLodFrame(...)->views).
 using CLodFrameViews = clod::CLodFrameViews;
-
-// The converted views of a view family (empty for none). Thread-safe. BasicRenderer's frame source (BrCLodFrameSource) fills
-// clod::CLodFrame::views with it.
-CLodFrameViews CLodViewsOf(const std::shared_ptr<const br::render::PreparedViewFamilyState>& family);
-// Deprecated: read ReadCLodFrame(hostData)->views (or ReadCLodBuildSeed()->views) instead. These stay until every pass reads its
-// frame; they return the same views (the frame source's cached frame of the context's update, else the view family's views).
-CLodFrameViews CLodViews(const UpdateContext& context);
-CLodFrameViews CLodViews(const RenderContext& context);
-// Drops the cached conversions and BasicRenderer's cached frames (BrCLodFrameSource). The caches hold the views' resources
-// until their family (or frame) is gone and another frame asks; a graph's CLod extension calls this when it shuts down, so none
-// outlive the renderer. A later call converts again.
-void ReleaseCLodFrameViews();
 
 // Per-camera inputs are copied during Update. Declare binds the table fields,
 // and Publish resolves those tokens against the frame's frozen backing.

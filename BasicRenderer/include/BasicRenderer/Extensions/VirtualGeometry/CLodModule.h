@@ -10,14 +10,12 @@
 #include <VSM/VsmBuildOptions.h>
 #include <VSM/VsmUpgrades.h>
 
-#include <BasicRenderer/Extensions/ProducerPersistentState.h>
-
-// What a host needs to stand CLod up in its frame graphs: the extensions it makes per build, the streaming system it keeps, the
-// renderer state producers CLod publishes through and the build context's diagnostics. CLod's implementation is under
+// What a host needs to stand CLod up in its frame graphs: the extensions it makes per build, the streaming system it keeps and the
+// build context's diagnostics. CLod's implementation is under
 // src/VirtualGeometry, src/VirtualShadows and the transparency module's alpha variant; a host reaches it only through this header
 // and the other public CLod headers beside it.
 namespace org { class IRenderGraphExtension; class PixelBuffer; class Resource; class ResourceGroup; struct ExternalInsertPoint; }
-namespace br::render { class AsyncStateGraph; class ICLodRayTracingSystem; }
+namespace br::render { class ICLodRayTracingSystem; }
 namespace clod { class CLodBuildContext; }
 class CLodStreamingSystem;
 class CLodStreamingGraphBinding;
@@ -44,9 +42,6 @@ struct CLodExtensionOptions {
     uint32_t streamingActiveBranches = 0u;
     // The build's caster set (FrameBuildOutputs::virtualShadowCasters): the shadow variant gathers their passes.
     std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters;
-    std::shared_ptr<ProducerPersistentState> persistentState;
-    // The shadow variant's persistent atlas, as the host made it for this build (vsm::EnsureDirectionalAtlas).
-    std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
     // On the shadow variant: the build's virtual shadow map (MakeVirtualShadowMapBuild), whose resources it draws into. The VSM
     // extension over the same build (MakeVirtualShadowMapExtension) runs the page management.
     std::shared_ptr<vsm::Build> virtualShadowMap;
@@ -111,10 +106,5 @@ namespace br::render {
     // shares them leaves Shading's graph working).
     bool CLodStreamingBindingHasVirtualShadowResources(const CLodStreamingGraphBinding& binding);
     bool CLodStreamingBindingsShareBuffers(const CLodStreamingGraphBinding& a, const CLodStreamingGraphBinding& b);
-
-    // ---- Renderer state CLod publishes, registered once with the host's state graph: the residency storage, then (after the host's
-    // geometry buffer and static state producers) the geometry residency.
-    void RegisterCLodResidencyStorageProducers(AsyncStateGraph& graph);
-    void RegisterGeometryResidencyStateProducer(AsyncStateGraph& graph);
 
 } // namespace br::render

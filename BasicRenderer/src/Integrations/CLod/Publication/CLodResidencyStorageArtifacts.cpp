@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
+#include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 
 #include <algorithm>
 #include <vector>

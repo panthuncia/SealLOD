@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
+#include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 
 #include <algorithm>
 

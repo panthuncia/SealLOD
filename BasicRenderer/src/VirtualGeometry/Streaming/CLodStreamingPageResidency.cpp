@@ -25,7 +25,6 @@
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.h"
 #include "VirtualGeometry/Streaming/CLodStreamingReadbackSources.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodDirectStorageLaunchPass.h"
-#include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
 #include "Render/Runtime/ExternalSignalReservation.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Managers/UploadInstance.h"

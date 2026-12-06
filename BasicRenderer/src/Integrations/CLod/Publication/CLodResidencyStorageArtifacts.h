@@ -8,6 +8,8 @@
 #include <mutex>
 #include <vector>
 
+#include <CLod/Runtime/CLodPublishedState.h>
+
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 
 namespace org { class Buffer; }
@@ -42,25 +44,25 @@ struct CLodResidencyStorageInput {
 
 // Hand-off between the CLod streaming worker, which builds storages, and
 // geometry publication, which requires capacity for the groups it references.
-class CLodResidencyStorageDirectory {
+class CLodResidencyStorageDirectory final : public clod::ICLodResidencyPublisher {
 public:
     explicit CLodResidencyStorageDirectory(RendererStateRequestService& requests);
 
     // Streaming worker: the storage's fill has completed on the GPU. Requests
     // its artifact revision and wakes gates it covers.
-    void PublishStorage(std::uint32_t capacity, std::shared_ptr<org::Buffer> nonResidentBits);
+    void PublishStorage(std::uint32_t capacity, std::shared_ptr<org::Buffer> nonResidentBits) override;
     // Gate producer: the fragment of the newest published storage covering
     // capacity, or an empty payload and a suspension identity notified when one
     // is published.
     [[nodiscard]] ArtifactPayload Covering(std::uint32_t capacity, std::uint64_t& waitIdentity);
     // The largest capacity any gate has asked for. The streaming worker grows
     // its storage to cover it, so a gate never waits on capacity nobody builds.
-    [[nodiscard]] std::uint32_t RequestedCapacity() const noexcept {
+    [[nodiscard]] std::uint32_t RequestedCapacity() const noexcept override {
         return m_requestedCapacity.load(std::memory_order_acquire);
     }
     // Set once a CLod streaming system services this directory. Geometry only
     // requires capacity gates when something will satisfy them.
-    void AttachProducer() noexcept { m_producerAttached.store(true, std::memory_order_release); }
+    void AttachProducer() noexcept override { m_producerAttached.store(true, std::memory_order_release); }
     [[nodiscard]] bool HasProducer() const noexcept { return m_producerAttached.load(std::memory_order_acquire); }
 
 private:

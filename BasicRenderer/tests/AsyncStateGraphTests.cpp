@@ -12,7 +12,7 @@
 #include "Runtime/Publication/StaticStateArtifacts.h"
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
-#include "VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.h"
+#include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 #include "Materials/Publication/MaterialStateArtifacts.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include <BasicRenderer/Streaming/PoseState.h>

@@ -27,7 +27,6 @@
 #include "VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.h"
 #include "VirtualGeometry/Streaming/CLodStreamingReadbackSources.h"
 #include "VirtualGeometry/Streaming/RenderPasses/CLodDirectStorageLaunchPass.h"
-#include "VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.h"
 #include "Render/Runtime/ExternalSignalReservation.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "OpenRenderGraph/ExternalClient.h"
@@ -37,7 +36,7 @@
 #include "Render/Runtime/OpenRenderGraphSettings.h"
 #include "RenderPasses/StreamingUploadPass.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
+#include <ORGModuleServices/Buffers/DynamicBuffer.h>
 #include "Resources/BackedResource.h"
 #include "Utilities/Utilities.h"
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
@@ -925,13 +924,7 @@ CLodStreamingSystem::CLodStreamingSystem() {
 
     // Frames bind the bitset of their published geometry cut; before the first cut, the initial allocation. Made once:
     // every graph registers the same resolver.
-    m_nonResidentBitsResolver = std::make_shared<PublishedStateResourceResolver>(
-        br::render::PublishedStateSource::ProcessSource(),
-        br::render::PublishedResourceKey{
-            br::render::PublishedFragmentKind::Geometry,
-            br::render::PublishedResourceUsage::ShaderResource, 0, 0,
-            br::render::kCLodNonResidentBitsCatalogVariant },
-        m_initialResidencyStorage);
+    m_nonResidentBits = clod::CLodPublishedState().BindNonResidentBits(m_initialResidencyStorage);
 
     // Self-managed readback pipeline
     {
@@ -1569,7 +1562,7 @@ void CLodStreamingSystem::RunStreamingServiceWork() {
 
 void CLodStreamingSystem::RegisterGraphResources(org::RenderGraph& rg, const CLodStreamingGraphBinding& binding) {
     // The residency storages learn of their producer when the binding is attached (AttachGraph).
-    rg.RegisterResolver(CLod::StreamingNonResidentBits, m_nonResidentBitsResolver);
+    rg.RegisterResolver(CLod::StreamingNonResidentBits, m_nonResidentBits->Resolver());
     rg.RegisterResource(CLod::StreamingLoadRequestKeys, binding.loadRequestKeys);
     rg.RegisterResource(CLod::StreamingLoadRequests, binding.loadRequests);
     rg.RegisterResource(CLod::StreamingLoadCounter, binding.loadCounter);
@@ -2696,12 +2689,8 @@ void CLodStreamingSystem::PublishFilledResidencyStorages(uint64_t completedBatch
 }
 
 uint32_t CLodStreamingSystem::BoundResidencyCapacity(const clod::CLodFrame& frame) const {
-    if (!m_nonResidentBitsResolver) return 0u;
-    // The frame's publication is BasicRenderer's PublishedRendererState (CLodFrame::hostPublication) until the bitset is bound
-    // through CLod's own resources.
-    const auto published = std::static_pointer_cast<const br::render::PublishedRendererState>(frame.hostPublication);
-    const auto resources = m_nonResidentBitsResolver->ResolveFrom(published);
-    const auto buffer = resources.empty() ? nullptr : std::dynamic_pointer_cast<org::Buffer>(resources.front());
+    if (!m_nonResidentBits) return 0u;
+    const auto buffer = m_nonResidentBits->FrameBits(frame);
     return buffer ? static_cast<uint32_t>(buffer->GetSize() / sizeof(uint32_t)) * 32u : 0u;
 }
 

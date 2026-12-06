@@ -24,7 +24,7 @@ namespace org { class RenderGraph; class ExternalClient; }
 #include "VirtualGeometry/Streaming/CLodStreamingGraphBinding.h"
 #include "VirtualGeometry/Streaming/CLodUploadStream.h"
 #include "Resources/Buffers/Buffer.h"
-#include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
+#include <CLod/Runtime/CLodPublishedState.h>
 #include "Utilities/BoundedSpscQueue.h"
 #include "VirtualShadows/StreamingIntegration/VirtualShadowUpgradeService.h"
 
@@ -408,7 +408,7 @@ private:
     std::vector<ResidencyStorage> m_residencyStorages; // streaming worker
     // Frames bind the bitset of their published geometry cut; before the first
     // cut this falls back to the initial allocation.
-    std::shared_ptr<PublishedStateResourceResolver> m_nonResidentBitsResolver;
+    std::shared_ptr<clod::ICLodNonResidentBitsBinding> m_nonResidentBits;
     std::shared_ptr<org::Buffer> m_initialResidencyStorage; // resolver fallback
     // The attached graph's binding (AttachGraph). Changed only while the service is stopped.
     std::shared_ptr<CLodStreamingGraphBinding> m_binding;

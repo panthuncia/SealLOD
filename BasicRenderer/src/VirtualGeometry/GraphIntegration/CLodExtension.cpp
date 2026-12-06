@@ -124,7 +124,7 @@ void CLodExtension::Shutdown(org::RenderGraph& rg)
         m_pipeline.StreamingSystem()->DetachGraph(m_streamingBinding.get());
     }
     // The converted views of the frames this graph ran keep their resources only until here (a later frame converts again).
-    ReleaseCLodFrameViews();
+    clod::CLodFrameSource().ReleaseCachedFrames();
 }
 
 void CLodExtension::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses)

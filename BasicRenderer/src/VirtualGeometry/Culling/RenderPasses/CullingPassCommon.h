@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include "Resources/ResourceIdentifier.h"
 #include "VirtualGeometry/Culling/RenderPasses/CullingPassResources.h"
 

@@ -2,68 +2,9 @@
 
 #include <algorithm>
 #include <bit>
-#include <mutex>
 #include "Render/PassBuilders.h"
-#include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include "Resources/PixelBuffer.h"
 #include <ORGModuleServices/Modules/PassRevision.h>
-#include "Integrations/CLod/BrCLodSceneInputs.h"
-#include "Integrations/CLod/BrCLodFrameSource.h"
-
-namespace {
-    // A family's conversion is kept while the family lives; an entry whose family is gone is dropped on the next lookup.
-    struct CLodFrameViewsCache {
-        struct Entry {
-            std::weak_ptr<const br::render::PreparedViewFamilyState> family;
-            std::shared_ptr<const std::vector<clod::CLodViewInput>> views;
-        };
-        // More than the frames in flight and the staged stand-ins together; the oldest goes first past it.
-        static constexpr size_t kMaxEntries = 16u;
-        std::mutex mutex;
-        std::vector<Entry> entries;
-    };
-
-    CLodFrameViewsCache& FrameViewsCache() {
-        static CLodFrameViewsCache cache;
-        return cache;
-    }
-}
-
-CLodFrameViews CLodViewsOf(const std::shared_ptr<const br::render::PreparedViewFamilyState>& family) {
-    if (!family || family->views.empty()) return {};
-    auto& cache = FrameViewsCache();
-    std::lock_guard lock(cache.mutex);
-    std::erase_if(cache.entries, [](const CLodFrameViewsCache::Entry& entry) { return entry.family.expired(); });
-    for (const auto& entry : cache.entries)
-        if (entry.family.lock() == family) return CLodFrameViews(entry.views);
-    auto views = std::make_shared<const std::vector<clod::CLodViewInput>>(br::render::MakeCLodViewInputs(family->views));
-    if (cache.entries.size() >= CLodFrameViewsCache::kMaxEntries) cache.entries.erase(cache.entries.begin());
-    cache.entries.push_back({family, views});
-    return CLodFrameViews(std::move(views));
-}
-
-// The frame's views come from CLodViewsOf too, so both ways give the same object.
-CLodFrameViews CLodViews(const UpdateContext& context) {
-    if (const auto frame = br::render::DefaultBrCLodFrameSource().CachedFrameOf(context)) return frame->views;
-    return CLodViewsOf(context.viewFamily);
-}
-
-// A RenderContext is not a cache key (a frame owns its update, not its render values); the view family it shares with its update
-// gives the same views.
-CLodFrameViews CLodViews(const RenderContext& context) {
-    return CLodViewsOf(context.viewFamily);
-}
-
-void ReleaseCLodFrameViews() {
-    br::render::DefaultBrCLodFrameSource().Release();
-    std::vector<CLodFrameViewsCache::Entry> released;
-    {
-        auto& cache = FrameViewsCache();
-        std::lock_guard lock(cache.mutex);
-        released.swap(cache.entries);
-    }
-}
 
 CLodDeclaredViewDepthTable::CLodDeclaredViewDepthTable() : m_rows(CLodMaxViewDepthIndices) {
     for (uint32_t i = 0; i < CLodMaxViewDepthIndices; ++i) m_rows[i].cameraBufferIndex = i;

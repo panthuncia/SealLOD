@@ -147,6 +147,9 @@ namespace clod {
 		virtual std::shared_ptr<const CLodFrame> ReadBuildSeed() const = 0;
 		// Inside a frame-graph build: the render size the graph is built for. Outside one, the host's current render size.
 		virtual CLodRenderSize BuildRenderSize() const = 0;
+		// Drops whatever the source caches of past frames (the resources their views keep alive). A graph's CLod extension calls
+		// it when it shuts down, so none outlive the renderer; a later read makes them again.
+		virtual void ReleaseCachedFrames() const {}
 	};
 
 } // namespace clod

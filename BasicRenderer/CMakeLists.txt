@@ -391,11 +391,11 @@ set(SOURCES
     "src/Runtime/StateGraph/RendererGraphTrace.cpp"
     "src/Runtime/StateGraph/RendererGraphTraceFormat.h"
     "src/Runtime/StateGraph/RendererGraphTraceReport.cpp"
-    "src/VirtualGeometry/Streaming/Publication/CLodResidencyStorageArtifacts.cpp"
+    "src/Integrations/CLod/Publication/CLodResidencyStorageArtifacts.cpp"
     "src/Runtime/StateGraph/CapacityProvider.cpp"
     "src/Diagnostics/Scene/DebugSceneSnapshotService.cpp"
     "src/Integrations/CLod/GeometryBufferStateArtifacts.cpp"
-    "src/VirtualGeometry/Streaming/Publication/GeometryResidencyStateArtifacts.cpp"
+    "src/Integrations/CLod/Publication/GeometryResidencyStateArtifacts.cpp"
     "src/Scene/Objects/IndirectStateArtifacts.cpp"
     "src/Lighting/Lights/LightStateArtifacts.cpp"
     "src/Materials/Publication/MaterialStateArtifacts.cpp"
@@ -484,8 +484,6 @@ set(SOURCES
     "src/Runtime/Resources/Sampler.cpp"
     "src/Assets/Textures/Texture.cpp"
     # src/Resources/Buffers
-    "src/Runtime/Resources/Buffers/BufferView.cpp"
-    "src/Runtime/Resources/Buffers/DynamicBuffer.cpp"
     "src/Runtime/Resources/Buffers/DynamicStructuredBuffer.cpp"
     "src/Runtime/Resources/Buffers/SortedUnsignedIntBuffer.cpp"
     # src/Scene
@@ -536,6 +534,7 @@ set(SOURCES
     "src/Utilities/Utilities.cpp"
     # src/VirtualGeometry/Integration
     "src/Integrations/CLod/BrCLodSceneInputs.cpp"
+    "src/Integrations/CLod/BrCLodPublishedState.cpp"
     "src/Integrations/CLod/BrCLodInstanceChanges.cpp"
     "src/Integrations/CLod/BrCLodBindings.cpp"
     "src/Integrations/VirtualShadows/BrVsmBindings.cpp"

@@ -11,7 +11,6 @@ namespace org { class RenderGraph; }
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
-#include <BasicRenderer/Extensions/ProducerPersistentState.h>
 #include "VirtualGeometry/Streaming/CLodStreamingGraphBinding.h"
 
 class CLodStreamingSystem;

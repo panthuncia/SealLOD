@@ -1,13 +1,12 @@
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
 
 #include "Resources/ResourceGroup.h"
-#include "BasicRenderer/Extensions/Buffers/BufferView.h"
-#include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
+#include <ORGModuleServices/Buffers/BufferView.h>
+#include <ORGModuleServices/Buffers/DynamicBuffer.h>
 #include <CLod/Runtime/CLodRuntime.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodHost.h>
-#include <BasicRenderer/Modules/BrModuleHost.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include "Render/MemoryIntrospectionAPI.h"
@@ -35,15 +34,11 @@ size_t ReserveBytesWithImportHeadroom(size_t requestedBytes, size_t minimumHeadr
 	return requestedBytes + std::max(requestedBytes * 3u, minimumHeadroomBytes);
 }
 
-// CLod disk streaming's file reads: the CLod module host's service when a host is set and offers one, the renderer's
-// DirectStorage service otherwise.
+// CLod disk streaming's file reads: the CLod module host's service, or none (disk streaming then reads through the cache
+// format's CPU code).
 org::modules::IFileReadService* ResolveCLodFileReadService() {
-	if (org::modules::IModuleHost* host = br::render::CLodModuleHost()) {
-		if (auto* service = host->GetService<org::modules::IFileReadService>()) {
-			return service;
-		}
-	}
-	return &br::GetDirectStorageFileReadService();
+	org::modules::IModuleHost* host = clod::CLodModuleHost();
+	return host ? host->GetService<org::modules::IFileReadService>() : nullptr;
 }
 
 uint32_t TotalPageMapEntries(const CLodMeshAsset& asset) {
