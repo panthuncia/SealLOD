@@ -1,4 +1,5 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.h"
+#include "BasicRenderer/Extensions/ShaderBuffers.h" // The lighting slots (MiscShadowingMode, ...): the host's shading interface.
 #include "Render/PassBuilders.h"
 
 #include <algorithm>

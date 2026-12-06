@@ -4,7 +4,7 @@
 #include <functional>
 #include <span>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneLayouts.h"
+#include <CLod/Runtime/CLodSceneLayouts.h>
 
 // CLod's instance table: what CLod knows about one drawn instance, and how a host tells it about instances.
 //

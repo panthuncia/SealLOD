@@ -10,7 +10,7 @@
 
 #include "BuiltinRenderPasses.h"
 #include "Interfaces/IDynamicDeclaredResources.h"
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/RecordHelpers.h>
@@ -22,7 +22,6 @@ namespace org { class RenderGraph; }
 #include "Render/PreparedTablePublisher.h"
 #include "Render/DeclaredTableLayout.h"
 #include "Resources/PixelBuffer.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
 
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }
@@ -30,7 +29,7 @@ namespace org { class ResourceGroup; }
 struct ClusterRasterizationPassInputs {
     bool wireframe;
     bool clearGbuffer;
-    RenderPhase renderPhase;
+    clod::CLodPhase renderPhase;
     CLodRasterOutputKind outputKind = CLodRasterOutputKind::VisibilityBuffer;
 
     RG_DEFINE_PASS_INPUTS(ClusterRasterizationPassInputs, &ClusterRasterizationPassInputs::wireframe, &ClusterRasterizationPassInputs::clearGbuffer, &ClusterRasterizationPassInputs::renderPhase, &ClusterRasterizationPassInputs::outputKind);
@@ -162,7 +161,7 @@ private:
     std::function<bool()> m_getPunctualLightingEnabled;
     std::function<bool()> m_getShadowsEnabled;
 
-    RenderPhase m_renderPhase;
+    clod::CLodPhase m_renderPhase;
 
     // What TakeFrameValues took for this run.
     struct Taken {

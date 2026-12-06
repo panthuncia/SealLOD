@@ -22,7 +22,7 @@ class CLodStreamingSystem;
 namespace vsm { class WriterRegistry; }
 struct ProducerPersistentState;
 struct CLodVariantTraits;
-struct RenderPhase;
+namespace clod { struct CLodPhase; }
 
 // The buffers and sizes one CLod culling and raster pipeline makes. The variant extensions that run the pipeline read them
 // through CLodRasterPipeline::Resources(). The member names are the ones the extension used before the split.
@@ -199,7 +199,7 @@ public:
     virtual void AppendSinglePassPasses(
         const CLodVariantTraits&,
         const std::shared_ptr<org::ResourceGroup>&,
-        const RenderPhase&,
+        const clod::CLodPhase&,
         bool /*useAVBOIT*/,
         bool /*useReyesForThisVariant*/,
         bool /*disableReyesTessellation*/,

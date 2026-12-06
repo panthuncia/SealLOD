@@ -13,7 +13,7 @@
 #include "Scene/Views/ViewManager.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include "Scene/Objects/IndirectStateArtifacts.h"
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
 #include "Integrations/CLod/BrCLodSceneInputs.h"
@@ -30,7 +30,7 @@ using PreparedCullingWorkload = clod::CLodCullingWorkload;
 inline std::vector<PreparedCullingWorkload> PrepareCullingWorkloads(
     std::span<const PreparedViewFrameData> views,
     const std::shared_ptr<const PublishedRendererState>& rendererState,
-    const RenderPhase& renderPhase,
+    const clod::CLodPhase& renderPhase,
     bool clodOnlyWorkloads,
     bool useShadowCascadeViews,
     CLodRasterOutputKind rasterOutputKind,

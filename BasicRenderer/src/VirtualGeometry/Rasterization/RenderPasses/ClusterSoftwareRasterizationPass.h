@@ -14,7 +14,6 @@
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "Resources/PixelBuffer.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
 
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }

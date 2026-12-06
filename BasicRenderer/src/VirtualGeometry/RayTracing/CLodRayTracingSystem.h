@@ -163,7 +163,7 @@ public:
     // Whether the pixel watch exists (SARP_RT_PIXEL_WATCH): its readback takes a slice per frame, so the path tracer that copies it
     // is recorded at execution.
     bool HasPixelWatch() const noexcept override { return static_cast<bool>(m_pixelWatch); }
-    void RecordPixelWatchBegin(org::RecordingContext& recording, const br::PipelineState& clearPipeline) override;
+    void RecordPixelWatchBegin(org::RecordingContext& recording, const std::shared_ptr<const org::PipelineStatePayload>& clearPipeline) override;
     void RecordPixelWatchEnd(org::RecordingContext& recording) override;
     // At the start of each frame, before BeginFrame.
     void AdvanceFrame() noexcept override;

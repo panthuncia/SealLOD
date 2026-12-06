@@ -16,7 +16,6 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "Render/DeclaredTableLayout.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"

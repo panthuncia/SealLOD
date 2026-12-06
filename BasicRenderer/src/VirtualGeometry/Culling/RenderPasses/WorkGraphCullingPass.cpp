@@ -17,10 +17,9 @@
 #include <tracy/Tracy.hpp>
 
 #include <CLod/Runtime/CLodTelemetry.h>
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <CLod/Runtime/CLodShaderInterfaces.h>
-#include <BasicRenderer/Extensions/PipelineDescs.h>
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
@@ -283,9 +282,9 @@ WorkGraphCullingBindings WorkGraphCullingPass::Declare(org::PassBuilder& builder
     const auto& outputs = m_resources.outputs;
     const auto& replay = m_resources.occlusionReplay;
     WorkGraphCullingBindings bindings{};
-    bindings.clearPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
+    bindings.clearPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
         L"ClearUintStructuredBufferCSMain", "HierarchicalCullingClearUintPSO"));
-    bindings.createCommandPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
+    bindings.createCommandPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
         L"CreateRasterBucketsHistogramCommandCSMain", "HierarchicalLODCommandCreation"));
     bindings.scratch = scratch;
     bindings.maxVisibleClusters = m_config.maxVisibleClusters;
@@ -337,7 +336,7 @@ WorkGraphCullingBindings WorkGraphCullingPass::Declare(org::PassBuilder& builder
 namespace {
 
 // The root constants every node of the graph reads.
-void FillGraphConstants(br::render::MiscConstants& root, const WorkGraphCullingBindings& bindings,
+void FillGraphConstants(org::modules::record::MiscConstants& root, const WorkGraphCullingBindings& bindings,
     const WorkGraphCullingFrame& frame, org::PassRecordContext& context)
 {
     const auto view = [&](const org::DeclaredViewToken& token) { return context.Index(token); };
@@ -486,10 +485,10 @@ void WorkGraphCullingPass::Record(const WorkGraphCullingBindings& bindings, cons
     constexpr auto uav = rhi::ResourceAccessType::UnorderedAccess;
     constexpr auto read = rhi::ResourceAccessType::ShaderResource;
     const auto clear = [&](const org::DeclaredViewToken& token, uint32_t count = 1u) {
-        br::render::MiscConstants values{};
+        org::modules::record::MiscConstants values{};
         values[CLOD_CLEAR_UINT_BUFFER_DESCRIPTOR_INDEX] = context.Index(token);
         values[CLOD_CLEAR_UINT_BUFFER_COUNT] = count;
-        br::render::DispatchCompute(context, bindings.clearPipeline, values, (count + 63u) / 64u);
+        org::modules::record::DispatchCompute(context, bindings.clearPipeline, values, (count + 63u) / 64u);
         barriers(std::array{OutputBarrier{token.Resource(), uav}});
     };
 
@@ -504,7 +503,7 @@ void WorkGraphCullingPass::Record(const WorkGraphCullingBindings& bindings, cons
         clear(bindings.reyes->diceQueueOverflow);
     }
 
-    br::render::MiscConstants root{};
+    org::modules::record::MiscConstants root{};
     FillGraphConstants(root, bindings, frame, context);
 
     context.SetWorkGraph(frame.workGraph, bindings.scratch, frame.initializeBacking);
@@ -512,8 +511,8 @@ void WorkGraphCullingPass::Record(const WorkGraphCullingBindings& bindings, cons
     if (!slots.empty()) commands.PushConstants(rhi::ShaderStage::Compute, 0,
         org::shaderapi::kResourceDescriptorIndicesRootParameter, 0,
         static_cast<uint32_t>(slots.size()), slots.data());
-    commands.PushConstants(rhi::ShaderStage::Compute, 0, MiscUintRootSignatureIndex, 0,
-        NumMiscUintRootConstants, root.data());
+    commands.PushConstants(rhi::ShaderStage::Compute, 0, org::modules::abi::MiscUintRootSignatureIndex, 0,
+        org::modules::abi::NumMiscUintRootConstants, root.data());
 
     if (bindings.isFirstPass) {
         if (!frame.cpuRecords.empty()) {
@@ -549,7 +548,7 @@ void WorkGraphCullingPass::Record(const WorkGraphCullingBindings& bindings, cons
     // Build the raster bucket histogram command, and patch phase 2's GPU node
     // inputs with this frame's replay record counts and addresses. The command
     // shader also reads the graph constants already in root.
-    context.BindComputePipeline(bindings.createCommandPipeline);
+    context.BindComputePipeline(bindings.createCommandPipeline.Bound());
     root[CLOD_CREATE_VISIBLE_CLUSTERS_COUNTER_DESCRIPTOR_INDEX] = context.Index(bindings.visibleCounterSrv);
     root[CLOD_CREATE_RASTER_BUCKET_HISTOGRAM_COMMAND_DESCRIPTOR_INDEX] = context.Index(bindings.histogram);
     root[CLOD_CREATE_OCCLUSION_REPLAY_STATE_DESCRIPTOR_INDEX] = context.Index(bindings.replayStateSrv);
@@ -563,7 +562,7 @@ void WorkGraphCullingPass::Record(const WorkGraphCullingBindings& bindings, cons
     root[CLOD_CREATE_REPLAY_ADDRESS_HIGH] = static_cast<uint32_t>(replayAddress >> 32u);
     root[CLOD_CREATE_NODE_INPUT_ADDRESS_LOW] = static_cast<uint32_t>(inputAddress);
     root[CLOD_CREATE_NODE_INPUT_ADDRESS_HIGH] = static_cast<uint32_t>(inputAddress >> 32u);
-    br::render::PushMiscConstants(context, root);
+    org::modules::record::PushMiscConstants(context, root);
     commands.Dispatch(1, 1, 1);
 }
 

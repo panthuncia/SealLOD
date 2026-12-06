@@ -3,7 +3,6 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include <CLod/RootConstants/clodReyesCreateDispatchArgsRootConstants.h>

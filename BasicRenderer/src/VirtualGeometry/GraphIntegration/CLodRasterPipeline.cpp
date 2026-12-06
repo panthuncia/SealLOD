@@ -45,7 +45,7 @@
 #include "VirtualShadows/Rasterization/RenderPasses/VirtualShadowBuildRasterArgsPass.h"
 #include "VirtualGeometry/Voxels/RenderPasses/VoxelSoftwareRasterizationPass.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 #include "PostProcessing/Downsampling/RenderPasses/Downsample.h"
 #include "Resources/PixelBuffer.h"
 #include "Resources/Buffers/Buffer.h"
@@ -88,7 +88,7 @@ struct StructuralSchedulingPolicy {
     // Software raster mode the culling pass classifies for (Disabled when this variant rasterizes in hardware only).
     CLodSoftwareRasterMode cullingSoftwareRaster;
     CLodCullingBackend cullingBackend;
-    RenderPhase renderPhase;
+    clod::CLodPhase renderPhase;
 };
 
 StructuralSchedulingPolicy BuildStructuralSchedulingPolicy(
@@ -132,7 +132,7 @@ StructuralSchedulingPolicy BuildStructuralSchedulingPolicy(
         .useWorkGraphReyesVisibility = useWorkGraphReyesVisibility,
         .cullingSoftwareRaster = cullingSoftwareRaster,
         .cullingBackend = cullingBackendMode,
-        .renderPhase = RenderPhase(traits.renderPhaseName.data()),
+        .renderPhase = clod::CLodPhase(traits.renderPhaseName),
     };
 }
 

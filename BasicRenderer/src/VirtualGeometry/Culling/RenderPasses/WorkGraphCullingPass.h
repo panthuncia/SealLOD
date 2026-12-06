@@ -19,7 +19,6 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "Interfaces/IDynamicDeclaredResources.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "Render/PreparedTablePublisher.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "VirtualGeometry/Culling/RenderPasses/CullingPassCommon.h"
@@ -42,7 +41,7 @@ struct WorkGraphReyesBindings {
 };
 
 struct WorkGraphCullingBindings {
-    br::PipelineState clearPipeline, createCommandPipeline;
+    org::modules::ModulePipeline clearPipeline, createCommandPipeline;
     org::ResourceBindingToken scratch;
     CLodViewRasterDeclaration viewRasterInfoLayout;  // SW classification only.
     org::DeclaredTableLayout<CLodViewDepthSRVIndex> viewDepthLayout;    // Per-view depth occlusion only.

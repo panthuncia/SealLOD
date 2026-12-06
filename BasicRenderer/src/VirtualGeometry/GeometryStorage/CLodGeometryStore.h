@@ -21,7 +21,7 @@
 #include <CLod/Runtime/CLodGpuTypes.h>
 #include <CLod/CLodMeshAsset.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodSceneLayouts.h>
+#include <CLod/Runtime/CLodSceneLayouts.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include "VirtualGeometry/GeometryStorage/CLodDiskStreaming.h"
 

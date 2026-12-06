@@ -15,7 +15,6 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include <BasicRenderer/Pipeline/PipelineDesc.h> // RecordPixelWatchBegin: the path tracer's pipeline.
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/PassBuilders.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -2042,7 +2041,7 @@ uint32_t CLodRayTracingSystem::GetPixelWatchUav() const noexcept {
     return m_watchBright > 0.0f && m_pixelWatch.bytes != 0u ? m_pixelWatch.uav : CLOD_RT_PT_NO_DESCRIPTOR;
 }
 
-void CLodRayTracingSystem::RecordPixelWatchBegin(org::RecordingContext& recording, const br::PipelineState& clearPipeline) {
+void CLodRayTracingSystem::RecordPixelWatchBegin(org::RecordingContext& recording, const std::shared_ptr<const org::PipelineStatePayload>& clearPipeline) {
     if (GetPixelWatchUav() == CLOD_RT_PT_NO_DESCRIPTOR) return;
     auto& commands = recording.Commands();
     org::modules::record::MiscConstants constants{};

@@ -12,7 +12,7 @@ namespace clod {
 	std::vector<CLodCullingWorkload> PrepareCLodCullingWorkloads(
 		std::span<const CLodViewInput> views,
 		const ICLodSceneSource* scene,
-		const RenderPhase& renderPhase,
+		const CLodPhase& renderPhase,
 		bool clodOnlyWorkloads,
 		bool useShadowCascadeViews,
 		CLodRasterOutputKind rasterOutputKind,

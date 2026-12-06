@@ -9,7 +9,6 @@
 #include "Render/PreparedTablePublisher.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 

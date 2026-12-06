@@ -11,6 +11,7 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"
 #include <BasicRenderer/Streaming/RendererStateArtifacts.h>
+#include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <CLod/RootConstants/clodWorkGraphRootConstants.h>
 
@@ -26,7 +27,7 @@ PublishedResourceQuery ActiveDrawListQuery(const CullingPassConfig& config)
     PublishedResourceQuery query{};
     query.owner = PublishedFragmentKind::ActiveDrawLists;
     query.usage = PublishedResourceUsage::ActiveDrawList;
-    query.renderPhaseHash = config.renderPhase.hash;
+    query.renderPhaseHash = RenderPhase(config.renderPhase.name).hash; // The renderer's phase hash (B4: the query moves off BasicRenderer's published state).
     constexpr std::uint64_t clodBit = 1ull << 63u;
     if (config.clodOnlyWorkloads) query.requiredVariantMask = clodBit;
     else query.forbiddenVariantMask = clodBit;

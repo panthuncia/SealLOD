@@ -7,7 +7,6 @@
 #include "Resources/PixelBuffer.h"
 #include "Utilities/Utilities.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/GraphIntegration/CLodCamera.h"
 
 #include <algorithm>
 #include <tuple>
@@ -50,13 +49,12 @@ bool PerViewLinearDepthCopyPass::UpdateViews(const clod::CLodFrame& frame) {
     std::vector<ViewSnapshot> views;
     for (const auto& view : frame.views) {
         if (!view.visibility || !view.linearDepth) continue;
-        const CameraInfo camera = br::render::AsCameraInfo(view.camera);
-        const auto& projection = camera.unjitteredProjection;
+        const auto& projection = view.camera.unjitteredProjection;
         views.push_back({view.visibility, view.linearDepth,
             view.visibility->GetWidth(), view.visibility->GetHeight(),
             view.IsPrimary(),
-            {as_uint(DirectX::XMVectorGetZ(projection.r[2])),
-                as_uint(DirectX::XMVectorGetZ(projection.r[3]))}});
+            {as_uint(projection.m[2][2]),
+                as_uint(projection.m[3][2])}});
     }
     // Only what the declaration depends on: which buffers, and which view is primary. Size and projection go in frame
     // data.

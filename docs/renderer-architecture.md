@@ -134,7 +134,9 @@ public headers in `include/BasicRenderer/Extensions/VirtualGeometry/`: `CLodModu
 through the services installed with `clod::InstallCLodHostServices` (`CLod/Runtime/CLodHost.h`); `Renderer::Initialize` installs
 BasicRenderer's (`MakeBrCLodHostServices`, over the application's module host or `BrDefaultModuleHost`) unless the application
 installed them first (`SetCLodModuleHost`). BasicRenderer's adapters to CLod's contracts (the mesh registry `MeshManager`, frame
-source, scene inputs, bindings, the services in `BrCLodHost.cpp`) are in `Integrations/CLod/`. `CLodConsumerBoundaryAudit` fails on an include of CLod's implementation anywhere else and ratchets
+source, scene inputs, bindings, the services in `BrCLodHost.cpp`) are in `Integrations/CLod/`. The scene rows CLod owns (draw
+record, mesh template, culling camera) are CLod's types (`CLod/Runtime/CLodSceneLayouts.h`), which `ShaderBuffers.h` aliases
+under the renderer's names, and CLod finds its draw lists by its own phase key (`clod::CLodPhase`). `CLodConsumerBoundaryAudit` fails on an include of CLod's implementation anywhere else and ratchets
 the adapters' remaining ones; `CLodRuntimeBoundaryAudit` ratchets the other direction.
 
 USD import is split into stage entry, material/texture conversion, geometry

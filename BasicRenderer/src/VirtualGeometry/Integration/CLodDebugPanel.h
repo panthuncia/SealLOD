@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "BasicRenderer/Extensions/SettingAccess.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <CLod/Runtime/CLodDiagnostics.h>
 #include <CLod/Runtime/CLodTelemetry.h>

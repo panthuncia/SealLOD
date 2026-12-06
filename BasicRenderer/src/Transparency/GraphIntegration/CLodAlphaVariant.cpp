@@ -14,7 +14,7 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/DeepVisibilityResolvePass.h"
 #include "VirtualGeometry/Reyes/RenderPasses/ReyesDeepVisibilityRasterizationPass.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 #include "Resources/PixelBuffer.h"
 
 namespace {
@@ -118,7 +118,7 @@ void CLodAlphaVariant::TagResourceUsages()
 void CLodAlphaVariant::AppendSinglePassPasses(
     const CLodVariantTraits& traits,
     const std::shared_ptr<org::ResourceGroup>& slabGroup,
-    const RenderPhase& renderPhase,
+    const clod::CLodPhase& renderPhase,
     bool useAVBOIT,
     bool useReyesForThisVariant,
     bool disableReyesTessellation,

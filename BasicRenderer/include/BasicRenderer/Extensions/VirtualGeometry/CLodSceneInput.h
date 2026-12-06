@@ -9,7 +9,7 @@
 #include <ORGModuleServices/Modules/SceneContracts.h>
 
 #include <CLod/Runtime/CLodOptions.h>
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 
 namespace org { class PixelBuffer; }
 
@@ -72,7 +72,7 @@ namespace clod {
 		virtual bool ReadFrame(CLodSceneFrame& out) const = 0;
 		// Appends the draw lists of viewId for phase; with clodOnly, only lists of CLod geometry. Lists may be empty or stale;
 		// PrepareCLodCullingWorkloads skips those.
-		virtual void FindDrawLists(uint64_t viewId, const RenderPhase& phase, bool clodOnly, std::vector<CLodDrawList>& out) const = 0;
+		virtual void FindDrawLists(uint64_t viewId, const CLodPhase& phase, bool clodOnly, std::vector<CLodDrawList>& out) const = 0;
 	};
 
 	// One culling dispatch: a draw list of one view.
@@ -94,7 +94,7 @@ namespace clod {
 	std::vector<CLodCullingWorkload> PrepareCLodCullingWorkloads(
 		std::span<const CLodViewInput> views,
 		const ICLodSceneSource* scene,
-		const RenderPhase& renderPhase,
+		const CLodPhase& renderPhase,
 		bool clodOnlyWorkloads,
 		bool useShadowCascadeViews,
 		CLodRasterOutputKind rasterOutputKind,

@@ -7,7 +7,6 @@
 
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "Render/DeclaredTableLayout.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "Render/PreparedTablePublisher.h"

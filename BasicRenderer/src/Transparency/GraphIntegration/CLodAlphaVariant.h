@@ -12,7 +12,7 @@ namespace org { class RenderGraph; }
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }
 struct CLodVariantTraits;
-struct RenderPhase;
+namespace clod { struct CLodPhase; }
 
 // CLod's transparent geometry ("CLodAlpha"): its own single-pass CLod culling and raster pipeline for alpha-blended geometry,
 // resolved either through deep visibility (a per-pixel linked list, CLod's own) or through the transparency module's AVBOIT
@@ -43,7 +43,7 @@ private:
     void AppendSinglePassPasses(
         const CLodVariantTraits& traits,
         const std::shared_ptr<org::ResourceGroup>& slabGroup,
-        const RenderPhase& renderPhase,
+        const clod::CLodPhase& renderPhase,
         bool useAVBOIT,
         bool useReyesForThisVariant,
         bool disableReyesTessellation,

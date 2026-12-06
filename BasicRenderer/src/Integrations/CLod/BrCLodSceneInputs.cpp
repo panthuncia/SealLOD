@@ -1,9 +1,28 @@
 #include "Integrations/CLod/BrCLodSceneInputs.h"
+#include "BasicRenderer/Pipeline/RenderPhase.h"
 
+#include <cstddef>
 #include <cstring>
 #include <utility>
 
 namespace br::render {
+
+	// CLodViewInput carries the camera in the contract's layout (clod::CLodCamera, org::modules::scene::Camera), which is
+	// CameraInfo's field for field, so the two convert by copying bytes.
+	static_assert(sizeof(CameraInfo) == sizeof(org::modules::scene::Camera));
+	static_assert(alignof(CameraInfo) == alignof(org::modules::scene::Camera));
+	static_assert(offsetof(CameraInfo, view) == offsetof(org::modules::scene::Camera, view));
+	static_assert(offsetof(CameraInfo, jitteredProjection) == offsetof(org::modules::scene::Camera, jitteredProjection));
+	static_assert(offsetof(CameraInfo, viewProjection) == offsetof(org::modules::scene::Camera, viewProjection));
+	static_assert(offsetof(CameraInfo, prevView) == offsetof(org::modules::scene::Camera, prevView));
+	static_assert(offsetof(CameraInfo, prevUnjitteredProjection) == offsetof(org::modules::scene::Camera, prevUnjitteredProjection));
+	static_assert(offsetof(CameraInfo, unjitteredProjection) == offsetof(org::modules::scene::Camera, unjitteredProjection));
+	static_assert(offsetof(CameraInfo, clippingPlanes) == offsetof(org::modules::scene::Camera, clippingPlanes));
+	static_assert(offsetof(CameraInfo, fov) == offsetof(org::modules::scene::Camera, fov));
+	static_assert(offsetof(CameraInfo, depthBufferArrayIndex) == offsetof(org::modules::scene::Camera, depthBufferArrayIndex));
+	static_assert(offsetof(CameraInfo, isOrtho) == offsetof(org::modules::scene::Camera, isOrtho));
+	static_assert(offsetof(CameraInfo, uvScaleToNextPowerOfTwo) == offsetof(org::modules::scene::Camera, uvScaleToNextPowerOfTwo));
+	static_assert(offsetof(CameraInfo, lodResY) == offsetof(org::modules::scene::Camera, lodResY));
 
 	clod::CLodViewInput MakeCLodViewInput(const PreparedViewFrameData& view) {
 		clod::CLodViewInput input;
@@ -50,9 +69,9 @@ namespace br::render {
 		return true;
 	}
 
-	void BrCLodSceneSource::FindDrawLists(uint64_t viewId, const RenderPhase& phase, bool clodOnly, std::vector<clod::CLodDrawList>& out) const {
+	void BrCLodSceneSource::FindDrawLists(uint64_t viewId, const clod::CLodPhase& phase, bool clodOnly, std::vector<clod::CLodDrawList>& out) const {
 		if (!m_indirect) return;
-		for (const auto* workload : m_indirect->Find(viewId, phase, clodOnly)) {
+		for (const auto* workload : m_indirect->Find(viewId, RenderPhase(phase.name), clodOnly)) {
 			clod::CLodDrawList list;
 			list.viewId = viewId;
 			// A workload without its active draw list is stale; CLod skips it with a warning.

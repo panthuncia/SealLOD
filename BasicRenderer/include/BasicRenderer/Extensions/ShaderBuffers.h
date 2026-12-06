@@ -8,6 +8,7 @@
 #include "ThirdParty/meshoptimizer/clusterlod.h"
 #include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
 #include <CLod/Runtime/CLodGpuTypes.h>
+#include <CLod/Runtime/CLodSceneLayouts.h>
 
 struct ClippingPlane {
 	DirectX::XMFLOAT4 plane;
@@ -43,31 +44,10 @@ struct CameraInfo {
 	DirectX::XMFLOAT2 uvScaleToNextPowerOfTwo = { 1.0f, 1.0f }; // Scale to next power of two, for linear depth buffer
     unsigned int lodResY = 0; // Final-presentation height used for screen-space LOD error.
 };
+static_assert(sizeof(CameraInfo) == sizeof(clod::CLodCamera), "CLod reads CameraInfo rows as its cameras.");
 
-struct CullingCameraInfo {
-    DirectX::XMFLOAT4 positionWorldSpace;
-    float projX = 0.0f;
-    float projY = 0.0f;
-    float zNear = 0.0f;
-    float errorOverDistanceThreshold = 0.0f; // Threshold for (error * scale) / distance metric
-    unsigned int isOrtho = 0;
-    float viewportWidth = 0.0f;
-    float viewportHeight = 0.0f;
-    float reyesDiceRatePixels = 1.0f;
-    // LOD selection with error channels (docs/clod-simplification-validation.md, "Stage 3"): the appearance channel's weight
-    // (0: unused) and which geometric error selects (CLOD_LOD_GEOMETRIC_CHANNEL_*). 0 and 0 select by the quadric error alone.
-    float lodAppearanceWeight = 0.0f;
-    unsigned int lodGeometricChannel = 0;
-    float lodChannelReserved0 = 0.0f;
-    float lodChannelReserved1 = 0.0f;
-    DirectX::XMFLOAT4 viewRightWorld;
-    DirectX::XMFLOAT4 viewUpWorld;
-    DirectX::XMFLOAT4 viewForwardWorld;
-    DirectX::XMMATRIX viewProjection;
-    DirectX::XMFLOAT4 viewZ;
-    DirectX::XMMATRIX viewInverse;
-    DirectX::XMMATRIX projectionInverse;
-};
+// CLod's view row (CLod/Runtime/CLodSceneLayouts.h), which the renderer's views fill.
+using CullingCameraInfo = clod::CLodCullingCamera;
 
 struct PerFrameCB {
     DirectX::XMVECTOR ambientLighting;
@@ -176,6 +156,7 @@ static_assert(offsetof(PerFrameCB, objectParallaxHeightScale) == 216, "PerFrameC
 static_assert(offsetof(PerFrameCB, sunLightIndex) == 220, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, textureImageTableDescriptorIndex) == 236, "PerFrameCB layout mismatch.");
 static_assert(sizeof(PerFrameCB) == 240, "PerFrameCB layout mismatch.");
+static_assert(sizeof(PerFrameCB) == clod::kCLodFrameConstantsSize, "CLod reads PerFrameCB as its frame constants.");
 
 // Object flags (shared with HLSL OBJECT_FLAG_* defines)
 static constexpr unsigned int OBJECT_FLAG_REVERSE_WINDING = 1u << 0;
@@ -189,6 +170,11 @@ struct PerObjectCB {
     unsigned int stableSceneIdLo;
     unsigned int stableSceneIdHi;
 };
+// CLod reads these rows as its instance transforms (CLod/Runtime/CLodSceneLayouts.h).
+static_assert(sizeof(PerObjectCB) == clod::kCLodInstanceTransformStride);
+static_assert(offsetof(PerObjectCB, prevModelMatrix) == clod::kCLodInstanceTransformPrevModelOffset);
+static_assert(offsetof(PerObjectCB, normalMatrixBufferIndex) == clod::kCLodInstanceTransformNormalMatrixIndexOffset);
+static_assert(offsetof(PerObjectCB, objectFlags) == clod::kCLodInstanceTransformObjectFlagsOffset);
 
 // A mesh's material record (Builtin::PerMeshBuffer row): its material's table row, evaluation bins and raster bucket.
 // Mesh geometry lives in the mesh's CLod metadata (MeshGeometryInfo on the CPU).
@@ -199,42 +185,13 @@ struct PerMeshCB {
     unsigned int rasterBucketIndex;
 };
 
-struct PerMeshInstanceCB {
-    // The template's first material record (Builtin::PerMeshBuffer row, a CLod material slot): its mesh's own, a material
-    // override's, or a hierarchy root's palette, whose materialSlotCount rows start here.
-    unsigned int materialSlotBase;
-    unsigned int perObjectBufferIndex;
-    unsigned int skinningInstanceSlot;
-    float skinnedBoundsScale = 1.0f;
-    BoundingSphere boundingSphere = {};
-    // Independent copy used to validate that the versioned CLOD-offset buffer
-    // selected for this draw still belongs to its published mesh template.
-    unsigned int expectedClodMeshMetadataIndex = 0xFFFFFFFFu;
-    // Immutable mesh identity, independent of every versioned table index. This
-    // catches a metadata slot whose contents were replaced by another mesh.
-    unsigned int expectedClodMeshIdentityLo = 0u;
-    unsigned int expectedClodMeshIdentityHi = 0u;
-    // Hierarchy roots: the palette's row count from materialSlotBase. 0 or 1 for a template with one material.
-    unsigned int materialSlotCount = 0u;
-};
+// CLod's mesh template row (CLod/Runtime/CLodSceneLayouts.h).
+using PerMeshInstanceCB = clod::CLodMeshTemplate;
 
 using PerInstanceTransformCB = PerObjectCB;
 
-struct InstanceDrawRecordCB {
-    unsigned int meshTemplateIndex;
-    unsigned int instanceTransformIndex;
-    unsigned int clodOffsetIndex;
-    unsigned int skinnedAssemblyPlacementIndex = 0xFFFFFFFFu;
-    // Authoritative expanded skeleton type for assembled draws. Keeping this
-    // on the draw record lets ordinary skinning resolve transient wind slots
-    // without introducing a placement-buffer dependency in every raster pass.
-    unsigned int skinningTypeSlot = 0xFFFFFFFFu;
-    // Authored with the placement/group transaction, independently of the mesh
-    // template and CLOD metadata tables selected later by the GPU.
-    unsigned int expectedMeshIdentityLo = 0u;
-    unsigned int expectedMeshIdentityHi = 0u;
-};
-static_assert(sizeof(InstanceDrawRecordCB) == 28u);
+// CLod's draw record row (CLod/Runtime/CLodSceneLayouts.h).
+using InstanceDrawRecordCB = clod::CLodDrawRecord;
 
 struct PerMaterialCB {
     unsigned int materialFlags;

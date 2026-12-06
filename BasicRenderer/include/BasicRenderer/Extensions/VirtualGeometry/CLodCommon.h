@@ -17,7 +17,9 @@
 #include <BasicRenderer/Extensions/SettingAccess.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include <CLod/ClusterLODShaderTypes.h>
+#include <CLod/Runtime/CLodGpuTypes.h>
+#include <CLod/Runtime/CLodSceneLayouts.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 inline constexpr const char* CLodStreamingCpuUploadBudgetSettingName = "clodStreamingCpuUploadBudgetRequests";

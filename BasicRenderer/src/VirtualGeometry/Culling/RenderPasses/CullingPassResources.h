@@ -5,7 +5,7 @@
 #include <string>
 
 #include <CLod/Runtime/CLodOptions.h>
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
@@ -23,7 +23,7 @@ struct CullingPassConfig {
     uint32_t maxVisibleClusters = 0u;
     CLodSoftwareRasterMode softwareRaster = CLodSoftwareRasterMode::WorkGraph;
     CLodRasterOutputKind rasterOutputKind = CLodRasterOutputKind::VisibilityBuffer;
-    RenderPhase renderPhase;
+    clod::CLodPhase renderPhase;
     bool clodOnlyWorkloads = false;
     bool useShadowCascadeViews = false;
     // The BVH's view: no frustum or occlusion culling, and only draws the BVH can represent.

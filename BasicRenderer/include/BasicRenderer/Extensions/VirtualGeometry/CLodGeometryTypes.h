@@ -12,7 +12,9 @@
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include <CLod/ClusterLODShaderTypes.h>
+#include <CLod/Runtime/CLodGpuTypes.h>
+#include <CLod/Runtime/CLodSceneLayouts.h>
 
 namespace br::render {
 class CLodResidencyStorageDirectory;

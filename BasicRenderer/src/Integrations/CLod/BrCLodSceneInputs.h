@@ -10,7 +10,7 @@
 
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateArtifacts.h>
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
@@ -19,8 +19,8 @@
 // published indirect workloads as CLod draw lists.
 namespace br::render {
 
-	// CLodViewInput carries the camera in the contract's layout, which is CameraInfo's field for field (CLod checks each field:
-	// VirtualGeometry/GraphIntegration/CLodCamera.h), so the two convert by copying bytes.
+	// CLodViewInput carries the camera in the contract's layout, which is CameraInfo's field for field (BrCLodSceneInputs.cpp checks each
+	// field), so the two convert by copying bytes.
 	static_assert(sizeof(CameraInfo) == sizeof(org::modules::scene::Camera));
 
 	clod::CLodViewInput MakeCLodViewInput(const PreparedViewFrameData& view);
@@ -32,7 +32,7 @@ namespace br::render {
 		explicit BrCLodSceneSource(std::shared_ptr<const PublishedRendererState> rendererState);
 
 		bool ReadFrame(clod::CLodSceneFrame& out) const override;
-		void FindDrawLists(uint64_t viewId, const RenderPhase& phase, bool clodOnly, std::vector<clod::CLodDrawList>& out) const override;
+		void FindDrawLists(uint64_t viewId, const clod::CLodPhase& phase, bool clodOnly, std::vector<clod::CLodDrawList>& out) const override;
 
 	private:
 		std::shared_ptr<const PublishedRendererState> m_rendererState;

@@ -13,7 +13,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <CLod/Runtime/CLodDiagnostics.h>
 #include "VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.h"
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include <CLod/Runtime/CLodPhase.h>
 #include "BuiltinRenderPasses.h"
 #include "Resources/PixelBuffer.h"
 #include "Resources/Resource.h"

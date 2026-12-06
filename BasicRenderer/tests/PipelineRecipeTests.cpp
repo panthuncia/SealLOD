@@ -512,7 +512,7 @@ void TestPublishedCullingInvocationPreparation()
     std::array<PreparedViewFrameData,1> views{};
     views[0].id = 13; views[0].primary = true; views[0].cameraBufferIndex = 3;
     auto prepare = [&](const std::shared_ptr<const br::render::PublishedRendererState>& selected) {
-        return br::render::PrepareCullingWorkloads(views,selected,RenderPhase("Opaque"),true,false,
+        return br::render::PrepareCullingWorkloads(views,selected,clod::CLodPhase("Opaque"),true,false,
             CLodRasterOutputKind::VisibilityBuffer,256,"HeadlessCullingTest");
     };
     const auto first = prepare(publication);
