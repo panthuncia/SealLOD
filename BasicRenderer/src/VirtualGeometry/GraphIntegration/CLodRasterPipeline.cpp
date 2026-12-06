@@ -46,11 +46,9 @@
 #include "VirtualGeometry/Voxels/RenderPasses/VoxelSoftwareRasterizationPass.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include <CLod/Runtime/CLodPhase.h>
-#include "PostProcessing/Downsampling/RenderPasses/Downsample.h"
 #include "Resources/PixelBuffer.h"
 #include "Resources/Buffers/Buffer.h"
-#include "Utilities/ProportionalBudgetAllocator.h"
-#include "BuiltinResources.h"
+#include <CLod/Util/ProportionalBudgetAllocator.h>
 
 namespace {
     template <typename... Args>
@@ -1751,7 +1749,7 @@ void CLodRasterPipeline::GatherStructuralPasses(org::RenderGraph& rg, ICLodPipel
     const auto appendLinearDepthDownsamplePass = [&](uint32_t phaseIndex, const std::string& afterPassName = {}) {
         auto downsamplePassDesc = org::ExternalPassDesc::Compute(
             MakeVariantPassName(traits, "LinearDepthDownsamplePass" + std::to_string(phaseIndex)),
-            std::make_shared<DownsamplePass>());
+            clod::CLodMakeLinearDepthDownsamplePass());
         if (!afterPassName.empty()) {
             auto downsampleInsertPoint = org::ExternalInsertPoint::After(afterPassName);
             if (traits.rasterOutputKind == CLodRasterOutputKind::VisibilityBuffer) {

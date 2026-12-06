@@ -7,9 +7,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "BasicRenderer/Scene/Components.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <CLod/Runtime/CLodShaderInterfaces.h>
 #include "Resources/Buffers/Buffer.h"
@@ -85,9 +83,7 @@ ReyesVirtualShadowRasterBindings ReyesVirtualShadowRasterizationPass::Declare(or
     if (m_slabResourceGroup) {
         builder->ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
-    auto defines = IsTerrainRvtTelemetryDebugEnabled()
-        ? std::vector<org::modules::PipelineShaderDefine>{ org::modules::PipelineShaderDefine{ L"TERRAIN_RVT_TELEMETRY", L"1" } }
-        : std::vector<org::modules::PipelineShaderDefine>{};
+    auto defines = clod::CLodHostPipelineDebugDefines("CLod.ReyesPatchVirtualShadowRaster.PSO");
     defines.push_back({ L"CLOD_VSM_TWO_LAYER_REYES_VERSION", L"2" });
     org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
@@ -119,7 +115,7 @@ void ReyesVirtualShadowRasterizationPass::Update(const org::UpdateExecutionConte
         const auto cameraIndex = viewInfo.cameraBufferIndex;
         if (cameraIndex >= nextViewRasterInfos.size()) continue;
         CLodViewRasterInfo info{};
-        if (viewInfo.IsShadow() && viewInfo.hostLightType == static_cast<uint32_t>(Components::LightType::Directional)) {
+        if (viewInfo.IsShadow() && viewInfo.IsDirectionalLight()) {
             info.scissorMinX = 0u;
             info.scissorMinY = 0u;
             info.scissorMaxX = virtualShadowConfig.virtualResolution;

@@ -22,7 +22,7 @@
 #include "Resources/ResourceGroup.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "Runtime/Device/DescriptorHeapManager.h"
+#include <Render/Runtime/IDescriptorService.h>
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <CLod/clodPageFormat.h>
@@ -657,8 +657,8 @@ bool CLodRayTracingSystem::EnsureInitialized(rhi::Device device, const RayTracin
         tlasBytes = tlasPrebuild.resultDataMaxSizeInBytes;
     }
 
-    auto& descriptorHeap = org::DescriptorHeapManager::GetInstance().GetCBVSRVUAVHeap();
-    m_tlasSrv = descriptorHeap->AllocateDescriptor();
+    const rhi::DescriptorSlot tlasSlot = clod::CLodDescriptorService().AllocateDescriptorSlot(rhi::DescriptorHeapType::CbvSrvUav, true);
+    m_tlasSrv = tlasSlot.index;
     rhi::SrvDesc tlasSrv{};
     tlasSrv.dimension = rhi::SrvDim::AccelerationStruct;
     // A union member: SrvDesc{} leaves these fields unset.
@@ -669,7 +669,7 @@ bool CLodRayTracingSystem::EnsureInitialized(rhi::Device device, const RayTracin
     if (m_partitionedTlas) tlasSrv.accel.deviceAddress = m_tlasStorage.address;
     else tlasSrv.accel.accelerationStructure = m_tlas->GetHandle();
     tlasSrv.accel.sizeBytes = tlasBytes;
-    if (!rhi::IsOk(device.CreateShaderResourceView({ descriptorHeap->GetHeap().GetHandle(), m_tlasSrv }, {}, tlasSrv))) return false;
+    if (!rhi::IsOk(device.CreateShaderResourceView(tlasSlot, {}, tlasSrv))) return false;
 
     rhi::QueryPoolDesc timerDesc{};
     timerDesc.type = rhi::QueryType::Timestamp;

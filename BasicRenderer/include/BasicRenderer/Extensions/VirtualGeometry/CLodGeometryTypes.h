@@ -9,8 +9,8 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <BasicRenderer/Assets/Import/CLodCache.h>
-#include <BasicRenderer/Assets/ClusterLODTypes.h>
+#include <CLod/CLodCache.h>
+#include <CLod/ClusterLODBuildTypes.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include <CLod/ClusterLODShaderTypes.h>
 #include <CLod/Runtime/CLodGpuTypes.h>

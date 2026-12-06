@@ -12,7 +12,7 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/RecordHelpers.h>
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/PassRevision.h>
 #include "Resources/PixelBuffer.h"
 
 namespace org { class Buffer; }

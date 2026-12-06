@@ -8,7 +8,6 @@
 #include <rhi.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "Materials/MaterialManager.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"

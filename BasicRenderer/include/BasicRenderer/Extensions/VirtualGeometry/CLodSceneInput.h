@@ -25,6 +25,7 @@ namespace clod {
 			Primary = 1u << 0,
 			Shadow = 1u << 1,
 			Cascade = 1u << 2,
+			DirectionalLight = 1u << 3,  // a shadow view of a directional light
 		};
 
 		uint64_t id = 0;
@@ -44,6 +45,7 @@ namespace clod {
 		bool IsPrimary() const { return (flags & Primary) != 0; }
 		bool IsShadow() const { return (flags & Shadow) != 0; }
 		bool IsCascade() const { return (flags & Cascade) != 0; }
+		bool IsDirectionalLight() const { return (flags & DirectionalLight) != 0; }
 	};
 
 	// A list of draw records culling walks for one view and phase.

@@ -543,7 +543,7 @@ set(SOURCES
     "src/Integrations/CLod/BrCLodFrameSource.cpp"
     "src/Integrations/CLod/BrCLodRuntime.cpp"
     "src/VirtualGeometry/Integration/CLodSettings.cpp"
-    "src/VirtualGeometry/Integration/CLodDebugPanel.cpp"
+    "src/Integrations/CLod/BrCLodDebugPanel.cpp"
     "src/VirtualGeometry/Integration/CLodDiagnostics.cpp"
     # src/VirtualGeometry/Culling
     "src/VirtualGeometry/Culling/CLodCullingWorkloads.cpp"
@@ -929,7 +929,7 @@ if(WIN32)
     target_compile_features(GraphJobTests PRIVATE cxx_std_23)
     target_compile_definitions(GraphJobTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
-target_include_directories(BoundedSpscQueueTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
+target_include_directories(BoundedSpscQueueTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include")
 target_compile_features(BoundedSpscQueueTests PRIVATE cxx_std_23)
 add_executable(CLodCoordinatorTests "tests/CLodCoordinatorTests.cpp")
 add_executable(StatisticalSamplerTests "tests/StatisticalSamplerTests.cpp")

@@ -38,8 +38,6 @@
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include <ORGModuleServices/Buffers/DynamicBuffer.h>
 #include "Resources/BackedResource.h"
-#include "Utilities/Utilities.h"
-#include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
 #include <BasicTelemetry/Telemetry.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
@@ -52,23 +50,21 @@ uint64_t ClodDiagNowMs()
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
 }
 
-bool NvPerfCaptureSuppressesCLodService()
+bool HostHoldsCLodStreamingService()
 {
     static bool logged = false;
-    const bool suppressed = br::telemetry::nvperf::CaptureActive();
+    const bool suppressed = (clod::CLodHostStreamingHold() & clod::CLodStreamingHoldService) != 0u;
     if (suppressed && !logged) {
         logged = true;
-        spdlog::info("CLod streaming: suspending streaming service while NVPerf capture is active");
+        spdlog::info("CLod streaming: suspending streaming service while the host holds it");
     }
     return suppressed;
 }
 
-bool NvPerfCaptureSuppressesCLodReadback()
+bool HostHoldsCLodStreamingReadbacks()
 {
     static bool logged = false;
-    const bool suppressed =
-        br::telemetry::nvperf::CaptureActive() ||
-        br::telemetry::nvperf::StreamingSuppressed();
+    const bool suppressed = (clod::CLodHostStreamingHold() & clod::CLodStreamingHoldReadbacks) != 0u;
     if (suppressed && !logged) {
         logged = true;
         spdlog::info("CLod streaming: suppressing new streaming feedback readbacks for deterministic sampling");
@@ -1489,7 +1485,7 @@ void CLodStreamingSystem::RunStreamingServiceWork() {
         elapsed = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - begin).count());
     };
-    if (NvPerfCaptureSuppressesCLodService()) {
+    if (HostHoldsCLodStreamingService()) {
         return;
     }
 
@@ -1706,7 +1702,7 @@ CLodStreamingTailWork CLodStreamingSystem::GatherStructuralTailPasses(
     readbackSources.virtualShadowDependenciesSource = binding.virtualShadowFallbackDependencies;
     auto readbackPass = std::make_shared<CLodStructuralStreamingReadbackCopyPass>(
         [this, readbackSources](CLodStreamingReadbackSnapshot& snapshot) -> bool {
-            if (NvPerfCaptureSuppressesCLodReadback()) {
+            if (HostHoldsCLodStreamingReadbacks()) {
                 return false;
             }
             if (!m_streamingReadbackFenceHandle.IsValid() || m_readbackStagingSlots.empty()) {
@@ -2654,7 +2650,9 @@ void CLodStreamingSystem::CreateResidencyStorage(uint32_t capacity) {
     // Allocated on the streaming worker, outside any graph: the buffer is not
     // bindable until its filled revision is published through the state graph.
     org::Resource::ScopedECSRegistrationSuppression suppressECS;
-    auto buffer = CreateIndexedStructuredBuffer(CLodBitsetWordCount(capacity), sizeof(uint32_t), true);
+    auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
+        CLodBitsetWordCount(capacity), static_cast<uint32_t>(sizeof(uint32_t)), true, false, false, rhi::HeapType::DeviceLocal);
+    buffer->Materialize();
     buffer->SetName("CLod Streaming NonResident Bits");
     org::memory::SetResourceUsageHint(*buffer, "Cluster LOD streaming");
     if (!m_initialResidencyStorage) {

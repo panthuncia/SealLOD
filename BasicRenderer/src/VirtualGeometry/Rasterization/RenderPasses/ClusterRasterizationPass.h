@@ -8,13 +8,12 @@
 #include <boost/container_hash/hash.hpp>
 #include <rhi.h>
 
-#include "BuiltinRenderPasses.h"
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include <CLod/Runtime/CLodPhase.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/RecordHelpers.h>
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include <ORGModuleServices/Modules/PassRevision.h>
 namespace org { class RenderGraph; }
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"

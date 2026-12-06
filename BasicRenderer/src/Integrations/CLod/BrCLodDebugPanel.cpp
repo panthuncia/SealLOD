@@ -1,4 +1,4 @@
-#include "VirtualGeometry/Integration/CLodDebugPanel.h"
+#include "Integrations/CLod/BrCLodDebugPanel.h"
 
 #include <algorithm>
 #include <chrono>
@@ -305,16 +305,16 @@ bool CLodDebugPanel::CapturePending() const {
 
 void CLodDebugPanel::Draw(std::string_view name) {
     Initialize();
-    if (name == clod::kCLodTelemetryPanelName) {
+    if (name == kCLodTelemetryPanelName) {
         DrawTelemetry();
     }
-    else if (name == clod::kCLodCullingPanelName) {
+    else if (name == kCLodCullingPanelName) {
         DrawCulling();
     }
-    else if (name == clod::kCLodRasterizationPanelName) {
+    else if (name == kCLodRasterizationPanelName) {
         DrawRasterization();
     }
-    else if (name == clod::kCLodVirtualShadowsPanelName) {
+    else if (name == kCLodVirtualShadowsPanelName) {
         DrawVirtualShadows();
     }
 }
@@ -2494,7 +2494,7 @@ void CLodDebugPanel::DrawCLodLodHeightModeCombo()
 
 } // namespace br::render
 
-namespace clod {
+namespace br::render {
 
     namespace {
         // The registrations of the panels with the service they were registered with. Only compared, never followed: a
@@ -2512,7 +2512,7 @@ namespace clod {
     } // namespace
 
     void EnsureCLodDebugPanelsRegistered() {
-        auto& service = br::render::CLodDebugPanelService();
+        auto& service = CLodDebugPanelService();
         auto& registry = Registry();
         std::scoped_lock lock(registry.mutex);
         if (registry.service == &service && !registry.registrations.empty()) {
@@ -2521,14 +2521,14 @@ namespace clod {
         registry.registrations.clear();
         registry.service = &service;
         for (const std::string_view name : { kCLodTelemetryPanelName, kCLodCullingPanelName, kCLodRasterizationPanelName, kCLodVirtualShadowsPanelName }) {
-            registry.registrations.push_back(service.RegisterPanel(std::string(name), [name] { br::render::CLodDebugPanel::Instance().Draw(name); }));
+            registry.registrations.push_back(service.RegisterPanel(std::string(name), [name] { CLodDebugPanel::Instance().Draw(name); }));
         }
     }
 
     bool DrawCLodDebugPanel(std::string_view name) {
         EnsureCLodDebugPanelsRegistered();
         bool drawn = false;
-        br::render::CLodDrawDebugPanels([&](const std::string& panelName, const std::function<void()>& draw) {
+        CLodDrawDebugPanels([&](const std::string& panelName, const std::function<void()>& draw) {
             if (drawn || panelName != name) {
                 return;
             }
@@ -2539,15 +2539,15 @@ namespace clod {
     }
 
     bool IsCLodDebugCapturePending() {
-        return br::render::CLodDebugPanel::Instance().CapturePending();
+        return CLodDebugPanel::Instance().CapturePending();
     }
 
     void SetCLodDebugPanelGraphAvailable(bool available) {
-        br::render::CLodDebugPanel::Instance().SetGraphAvailable(available);
+        CLodDebugPanel::Instance().SetGraphAvailable(available);
     }
 
     void ResetCLodDebugPanels() {
-        br::render::CLodDebugPanel::Instance().Reset();
+        CLodDebugPanel::Instance().Reset();
     }
 
-} // namespace clod
+} // namespace br::render

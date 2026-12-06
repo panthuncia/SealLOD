@@ -8,6 +8,7 @@
 #include <functional>
 
 #include "Interfaces/IDynamicDeclaredResources.h"
+#include "Render/PassBuilders.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/PassRevision.h"

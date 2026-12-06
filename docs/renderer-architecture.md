@@ -135,9 +135,10 @@ through the services installed with `clod::InstallCLodHostServices` (`CLod/Runti
 BasicRenderer's (`MakeBrCLodHostServices`, over the application's module host or `BrDefaultModuleHost`) unless the application
 installed them first (`SetCLodModuleHost`). BasicRenderer's adapters to CLod's contracts (the mesh registry `MeshManager`, frame
 source and view conversion, scene inputs, published state (`BrCLodPublishedState`) and the state graph producers of CLod's residency
-(`Publication/`), bindings, the services in `BrCLodHost.cpp`) are in `Integrations/CLod/`. The scene rows CLod owns (draw
+(`Publication/`), bindings, the services in `BrCLodHost.cpp`, and the debug panels over CLod's settings and telemetry
+(`BrCLodDebugPanel`)) are in `Integrations/CLod/`. The scene rows CLod owns (draw
 record, mesh template, culling camera) are CLod's types (`CLod/Runtime/CLodSceneLayouts.h`), which `ShaderBuffers.h` aliases
-under the renderer's names, and CLod finds its draw lists by its own phase key (`clod::CLodPhase`). `CLodConsumerBoundaryAudit` fails on an include of CLod's implementation anywhere else and ratchets
+under the renderer's names, and CLod finds its draw lists by its own phase key (`clod::CLodPhase`), which `BrRenderPhaseOf` maps onto the renderer's passes. `CLodConsumerBoundaryAudit` fails on an include of CLod's implementation anywhere else and ratchets
 the adapters' remaining ones; `CLodRuntimeBoundaryAudit` ratchets the other direction.
 
 USD import is split into stage entry, material/texture conversion, geometry

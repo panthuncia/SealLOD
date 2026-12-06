@@ -1,5 +1,5 @@
 #include "VirtualGeometry/Streaming/CLodUploadStream.h"
-#include "Utilities/BoundedSpscQueue.h"
+#include <CLod/Util/BoundedSpscQueue.h>
 
 #include <cstdio>
 #include <memory>

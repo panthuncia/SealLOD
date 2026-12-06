@@ -7,8 +7,6 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
-#include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <CLod/Runtime/CLodShaderInterfaces.h>
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
@@ -73,18 +71,9 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     ReyesPatchRasterBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesPatchRaster.hlsl",
-            L"ReyesPatchRasterCS", "CLod.ReyesPatchRaster.PSO", [] {
-                // reyesPatchRaster.hlsl carries both telemetry blocks behind defines
-                // that default to 0, so neither costs anything in a normal run.
-                std::vector<org::modules::PipelineShaderDefine> defines;
-                if (IsTerrainRvtTelemetryDebugEnabled()) {
-                    defines.push_back({L"TERRAIN_RVT_TELEMETRY", L"1"});
-                }
-                if (IsObjectReyesAtlasTelemetryDebugEnabled()) {
-                    defines.push_back({L"CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY", L"1"});
-                }
-                return defines;
-            }())),
+            L"ReyesPatchRasterCS", "CLod.ReyesPatchRaster.PSO",
+            // The telemetry blocks sit behind defines that default to 0, so they cost nothing in a normal run.
+            clod::CLodHostPipelineDebugDefines("CLod.ReyesPatchRaster.PSO"))),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_visibleClustersBuffer).View(), builder.ShaderResource(m_visibleClusterTransformIndicesBuffer).View(),
         builder.ShaderResource(m_diceQueueBuffer).View(), builder.ShaderResource(m_diceQueueCounterBuffer).View(),

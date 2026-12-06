@@ -25,7 +25,7 @@ namespace org { class RenderGraph; class ExternalClient; }
 #include "VirtualGeometry/Streaming/CLodUploadStream.h"
 #include "Resources/Buffers/Buffer.h"
 #include <CLod/Runtime/CLodPublishedState.h>
-#include "Utilities/BoundedSpscQueue.h"
+#include <CLod/Util/BoundedSpscQueue.h>
 #include "VirtualShadows/StreamingIntegration/VirtualShadowUpgradeService.h"
 
 namespace org { class UploadInstance; }

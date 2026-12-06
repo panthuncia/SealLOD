@@ -1,5 +1,5 @@
 #include "Integrations/CLod/BrCLodSceneInputs.h"
-#include "BasicRenderer/Pipeline/RenderPhase.h"
+#include "BuiltinRenderPasses.h"
 
 #include <cstddef>
 #include <cstring>
@@ -24,13 +24,21 @@ namespace br::render {
 	static_assert(offsetof(CameraInfo, uvScaleToNextPowerOfTwo) == offsetof(org::modules::scene::Camera, uvScaleToNextPowerOfTwo));
 	static_assert(offsetof(CameraInfo, lodResY) == offsetof(org::modules::scene::Camera, lodResY));
 
+	RenderPhase BrRenderPhaseOf(const clod::CLodPhase& phase) {
+		if (phase.name == clod::kCLodOpaquePhase) return RenderPhase(Engine::Primary::GBufferPass);
+		if (phase.name == clod::kCLodTransparentPhase) return RenderPhase(Engine::Primary::CLodTransparentPass);
+		if (phase.name == clod::kCLodShadowPhase) return RenderPhase(Engine::Primary::ShadowMapsPass);
+		return RenderPhase(phase.name);
+	}
+
 	clod::CLodViewInput MakeCLodViewInput(const PreparedViewFrameData& view) {
 		clod::CLodViewInput input;
 		input.id = view.id;
 		input.cameraBufferIndex = view.cameraBufferIndex;
 		input.flags = (view.primary ? clod::CLodViewInput::Primary : 0u)
 			| (view.shadow ? clod::CLodViewInput::Shadow : 0u)
-			| (view.cascade ? clod::CLodViewInput::Cascade : 0u);
+			| (view.cascade ? clod::CLodViewInput::Cascade : 0u)
+			| (view.shadow && view.lightType == Components::LightType::Directional ? clod::CLodViewInput::DirectionalLight : 0u);
 		input.hostLightType = static_cast<uint32_t>(view.lightType);
 		std::memcpy(&input.camera, &view.cameraInfo, sizeof(input.camera));
 		input.visibility = view.visibilityBuffer;
@@ -71,7 +79,7 @@ namespace br::render {
 
 	void BrCLodSceneSource::FindDrawLists(uint64_t viewId, const clod::CLodPhase& phase, bool clodOnly, std::vector<clod::CLodDrawList>& out) const {
 		if (!m_indirect) return;
-		for (const auto* workload : m_indirect->Find(viewId, RenderPhase(phase.name), clodOnly)) {
+		for (const auto* workload : m_indirect->Find(viewId, BrRenderPhaseOf(phase), clodOnly)) {
 			clod::CLodDrawList list;
 			list.viewId = viewId;
 			// A workload without its active draw list is stale; CLod skips it with a warning.

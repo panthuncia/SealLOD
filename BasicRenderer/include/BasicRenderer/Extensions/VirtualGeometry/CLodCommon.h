@@ -14,8 +14,7 @@
 #include <CLod/Runtime/CLodOptions.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h>
 
-#include <BasicRenderer/Extensions/SettingAccess.h>
-#include <BasicRenderer/Assets/ClusterLODTypes.h>
+#include <CLod/ClusterLODBuildTypes.h>
 #include "Resources/Buffers/Buffer.h"
 #include <CLod/ClusterLODShaderTypes.h>
 #include <CLod/Runtime/CLodGpuTypes.h>

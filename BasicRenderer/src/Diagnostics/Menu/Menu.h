@@ -52,6 +52,7 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include <CLod/Runtime/CLodDiagnostics.h>
+#include "Integrations/CLod/BrCLodDebugPanel.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
 #include "Scene/ECS/RendererECSManager.h"
@@ -83,7 +84,7 @@ public:
     bool HandleInput(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 	void SetRenderGraph(org::RenderGraph* renderGraph) {
 		m_renderGraph = renderGraph;
-		clod::SetCLodDebugPanelGraphAvailable(renderGraph != nullptr);
+		br::render::SetCLodDebugPanelGraphAvailable(renderGraph != nullptr);
 	}
     // Every frame host epoch's graph, in execution order (M4 step 5): the schedule inspector shows the one picked. Statistics and
     // pass timings are the runtime's, shared by every graph, and the memory snapshot is the ECS world's.

@@ -13,8 +13,9 @@
 #include <CLod/Runtime/CLodTelemetry.h>
 #include <CLod/Runtime/CLodOptions.h>
 
-// The state and drawing of CLod's debug panels (clod::kCLod*PanelName). One per process: the panels are registered with a
-// host's panel service as callbacks into it (clod::EnsureCLodDebugPanelsRegistered), and pending readbacks hold it.
+// BasicRenderer's debug panels over CLod (kCLod*PanelName below): CLod's settings, through the renderer's settings, and its
+// telemetry, through the renderer's readback captures. One per process: the panels are registered with CLod's panel service as
+// callbacks into it (EnsureCLodDebugPanelsRegistered), and pending readbacks hold it.
 namespace br::render {
 
 class CLodDebugPanel {
@@ -313,5 +314,27 @@ private:
     std::function<bool()> getCLodStreamingEnableDirectStorage;
     std::function<void(bool)> setCLodStreamingEnableDirectStorage;
 };
+
+// The panels, registered with the debug panel service CLod uses (CLodDebugPanelService: the module host's, or CLod's own
+// without one). A host opens a container titled with the panel's name and calls its draw inside, on its UI thread between
+// ImGui's NewFrame and Render. BasicRenderer's menu draws each where it always sat:
+inline constexpr std::string_view kCLodTelemetryPanelName = "CLod Work Graph Telemetry";        // its own window
+inline constexpr std::string_view kCLodCullingPanelName = "CLod Culling and Streaming";         // inside "Geometry and Culling"
+inline constexpr std::string_view kCLodRasterizationPanelName = "CLod Rasterization and Reyes"; // a collapsing section
+inline constexpr std::string_view kCLodVirtualShadowsPanelName = "Virtual Shadows";             // a collapsing section
+
+// Registers the panels with the service CLod uses now, unless they already are (again after the host changed). Any thread.
+// The panels' state is process-wide: it outlives graphs, extensions and registrations.
+void EnsureCLodDebugPanelsRegistered();
+// Draws the panel of that name inside the caller's open container, through the panel service (CLodDrawDebugPanels). False
+// when it drew nothing: no such panel, or a host that draws its panels itself. UI thread.
+bool DrawCLodDebugPanel(std::string_view name);
+// Whether the telemetry panel waits for a work graph telemetry capture (which needs CLod's telemetry requested).
+bool IsCLodDebugCapturePending();
+// Whether a render graph exists: the telemetry panel offers captures only then. The menu reports it as it sets its graph.
+void SetCLodDebugPanelGraphAvailable(bool available);
+// Drops the panels' setting subscriptions and buffer lookups (before the renderer that holds CLod's directory goes). A later
+// draw starts them again.
+void ResetCLodDebugPanels();
 
 } // namespace br::render

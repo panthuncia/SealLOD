@@ -11,6 +11,7 @@
 #include <BasicRenderer/Pipeline/RenderPhase.h>
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateArtifacts.h>
+#include "Integrations/CLod/BrCLodSceneInputs.h"
 #include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 #include "Render/PassBuilders.h"
 #include "Resources/Buffers/Buffer.h"
@@ -51,7 +52,7 @@ namespace br::render {
 				PublishedResourceQuery drawLists{};
 				drawLists.owner = PublishedFragmentKind::ActiveDrawLists;
 				drawLists.usage = PublishedResourceUsage::ActiveDrawList;
-				drawLists.renderPhaseHash = RenderPhase(phase.name).hash;
+				drawLists.renderPhaseHash = BrRenderPhaseOf(phase).hash;
 				constexpr std::uint64_t clodBit = 1ull << 63u;
 				if (clodOnly) drawLists.requiredVariantMask = clodBit;
 				else drawLists.forbiddenVariantMask = clodBit;

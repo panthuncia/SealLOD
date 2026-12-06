@@ -72,30 +72,23 @@ namespace br::render {
 
 	} // namespace
 
-	std::vector<PipelineShaderDefine> CLodRasterShaderDefines(MaterialRasterFlags rasterFlags) {
+	std::vector<PipelineShaderDefine> CLodRasterShaderDefines(uint32_t rasterFlags) {
 		std::vector<PipelineShaderDefine> defines;
 		// Diagnostic for page addressing bugs: identifies the exact page, segment and group whose addressing diverged. It costs
 		// about 20% of hardware raster, so it is opt-in.
 		static const bool sourceGroupValidation = ReadTruthyEnvironmentFlag("BASICRENDERER_CLOD_SOURCE_GROUP_VALIDATION");
 		if (sourceGroupValidation) defines.push_back({ L"CLOD_ENABLE_SOURCE_GROUP_VALIDATION", L"1" });
-		static constexpr const wchar_t* uvCountValues[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8" };
-		defines.push_back({ L"CLOD_FORWARD_UV_SET_COUNT", uvCountValues[GetForwardUvSetCount(rasterFlags)] });
-		defines.push_back({ L"CLOD_FORWARD_VERTEX_COLOR", HasForwardVertexColor(rasterFlags) ? L"1" : L"0" });
-		defines.push_back({ L"CLOD_FORWARD_GLINT", HasForwardGlint(rasterFlags) ? L"1" : L"0" });
-		defines.push_back({ L"CLOD_FORWARD_COAT", HasForwardCoat(rasterFlags) ? L"1" : L"0" });
-		defines.push_back({ L"CLOD_FORWARD_FUZZ", HasForwardFuzz(rasterFlags) ? L"1" : L"0" });
-		defines.push_back({ L"CLOD_FORWARD_METAL", HasForwardMetal(rasterFlags) ? L"1" : L"0" });
-		defines.push_back({ L"CLOD_FORWARD_DIFFUSE_ROUGHNESS", HasForwardDiffuseRoughness(rasterFlags) ? L"1" : L"0" });
-		defines.push_back({ L"CLOD_FORWARD_EMISSION", HasForwardEmission(rasterFlags) ? L"1" : L"0" });
+		for (auto& define : CLodHostRasterBucketDefines(rasterFlags)) defines.push_back(std::move(define));
 		// Each in front of the last, so the order is the reverse of this list's.
-		if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsAlphaTest) Prepend(defines, L"PSO_ALPHA_TEST");
-		if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsDoubleSided) Prepend(defines, L"PSO_DOUBLE_SIDED");
-		if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement) Prepend(defines, L"PSO_GEOMETRIC_DISPLACEMENT");
-		if (rasterFlags & MaterialRasterFlags::MaterialRasterFlagsSkinned) Prepend(defines, L"PSO_SKINNED");
+		const uint32_t traits = CLodHostRasterBucketTraits(rasterFlags);
+		if (traits & CLodRasterBucketTraitAlphaTest) Prepend(defines, L"PSO_ALPHA_TEST");
+		if (traits & CLodRasterBucketTraitDoubleSided) Prepend(defines, L"PSO_DOUBLE_SIDED");
+		if (traits & CLodRasterBucketTraitDisplaced) Prepend(defines, L"PSO_GEOMETRIC_DISPLACEMENT");
+		if (traits & CLodRasterBucketTraitSkinned) Prepend(defines, L"PSO_SKINNED");
 		return defines;
 	}
 
-	org::modules::GraphicsPipelineDesc CLodHardwareRasterPipelineDesc(CLodRasterOutputKind outputKind, MaterialRasterFlags flags,
+	org::modules::GraphicsPipelineDesc CLodHardwareRasterPipelineDesc(CLodRasterOutputKind outputKind, uint32_t flags,
 		bool wireframe, bool singleView, uint32_t hostPipelineFlags) {
 		org::modules::GraphicsPipelineDesc desc;
 		desc.mesh = kRasterMesh;
@@ -169,7 +162,7 @@ namespace br::render {
 		return desc;
 	}
 
-	org::modules::ComputePipelineDesc CLodSoftwareRasterPipelineDesc(MaterialRasterFlags flags, CLodRasterOutputKind outputKind) {
+	org::modules::ComputePipelineDesc CLodSoftwareRasterPipelineDesc(uint32_t flags, CLodRasterOutputKind outputKind) {
 		auto defines = CLodRasterShaderDefines(flags);
 		// The raster-bucket arguments pass is given the same count (RasterBucketCompactAndArgsPass).
 		const uint32_t clustersPerGroup = CLodSoftwareRasterClustersPerGroup(outputKind);
@@ -192,7 +185,7 @@ namespace br::render {
 			"CLod.DeepVisibilityResolve.PSO", CLodHostShadingDefines(hostPipelineFlags));
 	}
 
-	org::modules::ModulePipeline CLodRequestHardwareRasterPipeline(CLodRasterOutputKind outputKind, MaterialRasterFlags flags,
+	org::modules::ModulePipeline CLodRequestHardwareRasterPipeline(CLodRasterOutputKind outputKind, uint32_t flags,
 		bool wireframe, bool singleView, uint32_t hostPipelineFlags) {
 		// Normalized as the description reads them, so equal descriptions share an entry.
 		if (outputKind != CLodRasterOutputKind::VisibilityBuffer) singleView = false;
@@ -204,7 +197,7 @@ namespace br::render {
 		});
 	}
 
-	org::modules::ModulePipeline CLodRequestSoftwareRasterPipeline(MaterialRasterFlags flags, CLodRasterOutputKind outputKind) {
+	org::modules::ModulePipeline CLodRequestSoftwareRasterPipeline(uint32_t flags, CLodRasterOutputKind outputKind) {
 		// Software raster has two variants per bucket: the virtual shadow map's and everything else's.
 		if (outputKind != CLodRasterOutputKind::VirtualShadow) outputKind = CLodRasterOutputKind::VisibilityBuffer;
 		const VariantKey key{ &CLodPipelineService(), 0x100u | static_cast<uint32_t>(outputKind), static_cast<uint32_t>(flags), false,

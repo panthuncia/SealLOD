@@ -11,7 +11,6 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <CLod/Runtime/CLodShaderInterfaces.h>
 #include "Resources/Buffers/Buffer.h"
@@ -86,9 +85,7 @@ ReyesDeepVisibilityRasterBindings ReyesDeepVisibilityRasterizationPass::Declare(
     ReyesDeepVisibilityRasterBindings bindings{
         br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesPatchDeepVisibilityRaster.hlsl",
             L"ReyesPatchDeepVisibilityRasterCS", "CLod.ReyesPatchDeepVisibilityRaster.PSO",
-            IsTerrainRvtTelemetryDebugEnabled()
-                ? std::vector<org::modules::PipelineShaderDefine>{{L"TERRAIN_RVT_TELEMETRY", L"1"}}
-                : std::vector<org::modules::PipelineShaderDefine>{})),
+            clod::CLodHostPipelineDebugDefines("CLod.ReyesPatchDeepVisibilityRaster.PSO"))),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder->ShaderResource(m_visibleClustersBuffer).View(), builder->ShaderResource(m_visibleClusterTransformIndicesBuffer).View(),
         builder->ShaderResource(m_diceQueueBuffer).View(), builder->ShaderResource(m_diceQueueCounterBuffer).View(),

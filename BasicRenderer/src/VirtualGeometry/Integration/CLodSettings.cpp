@@ -15,7 +15,6 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <CLod/Runtime/CLodDiagnostics.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Pipeline/RendererSettings.h"
 
 namespace br::render {
 
@@ -295,7 +294,6 @@ namespace br::render {
 				registeredHost = host;
 			}
 		}
-		clod::EnsureCLodDebugPanelsRegistered();
 	}
 
 } // namespace br::render

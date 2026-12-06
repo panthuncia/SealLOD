@@ -11,6 +11,7 @@
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
 #include <CLod/Runtime/CLodPhase.h>
+#include "BasicRenderer/Pipeline/RenderPhase.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateArtifacts.h>
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
@@ -22,6 +23,10 @@ namespace br::render {
 	// CLodViewInput carries the camera in the contract's layout, which is CameraInfo's field for field (BrCLodSceneInputs.cpp checks each
 	// field), so the two convert by copying bytes.
 	static_assert(sizeof(CameraInfo) == sizeof(org::modules::scene::Camera));
+
+	// The renderer's phase whose workloads a CLod phase draws (clod::kCLodOpaquePhase: the G-buffer pass's, kCLodTransparentPhase:
+	// CLodTransparentPass's, kCLodShadowPhase: ShadowMapsPass's); any other name names a renderer phase itself.
+	RenderPhase BrRenderPhaseOf(const clod::CLodPhase& phase);
 
 	clod::CLodViewInput MakeCLodViewInput(const PreparedViewFrameData& view);
 	std::vector<clod::CLodViewInput> MakeCLodViewInputs(std::span<const PreparedViewFrameData> views);

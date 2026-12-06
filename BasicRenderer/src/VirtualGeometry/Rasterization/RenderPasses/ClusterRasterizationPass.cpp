@@ -1,5 +1,4 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h" // The lighting slots (MiscShadowingMode, ...): the host's shading interface.
 #include "Render/PassBuilders.h"
 
 #include <algorithm>
@@ -25,7 +24,8 @@
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <CLod/RootConstants/clodRasterizationRootConstants.h>
-#include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
+#include <CLod/RootConstants/clodFetchRootConstants.h>
+#include <CLod/RootConstants/clodMaterialResolveRootConstants.h>
 
 namespace {
 constexpr uint32_t kDeepVisibilityAverageFragmentsPerPixel = 5u;
@@ -109,7 +109,7 @@ ClusterRasterBindings ClusterRasterizationPass::Declare(org::PassBuilder& builde
     {
         org::modules::CommandSignatureDesc signature;
         signature.args = {
-            {.kind = rhi::IndirectArgKind::Constant, .u = {.rootConstants = { IndirectCommandSignatureRootSignatureIndex, 0, 3 } } },
+            {.kind = rhi::IndirectArgKind::Constant, .u = {.rootConstants = { org::modules::abi::IndirectCommandSignatureRootSignatureIndex, 0, 3 } } },
             {.kind = rhi::IndirectArgKind::DispatchMesh }
         };
         signature.byteStride = sizeof(RasterizeClustersCommand);
@@ -544,9 +544,7 @@ void ClusterRasterizationPass::Record(const ClusterRasterBindings& bindings, con
 
     org::modules::record::MiscConstants misc{};
     if (bindings.avboitShading) {
-        misc[MiscShadowingMode] = static_cast<uint32_t>(frame.shadows ? clod::CLodShadowingMode::VirtualShadowMaps : clod::CLodShadowingMode::None);
-        misc[MiscEnablePunctualLights] = frame.punctualLights;
-        misc[MiscScreenSpaceAOMode] = 0u; // ScreenSpaceAOMode::Off (SCREEN_SPACE_AO_MODE_*): transparent shading never reads screen-space AO.
+        clod::CLodWriteHostShadingConstants(misc, { .shadows = frame.shadows, .punctualLights = frame.punctualLights });
     }
     misc[CLOD_RASTER_RASTER_BUCKETS_HISTOGRAM_DESCRIPTOR_INDEX] = context.Index(bindings.histogram);
     misc[CLOD_RASTER_COMPACTED_VISIBLE_CLUSTERS_DESCRIPTOR_INDEX] = context.Index(bindings.visible);

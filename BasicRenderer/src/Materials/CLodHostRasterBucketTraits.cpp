@@ -21,3 +21,19 @@ uint32_t CLodHostRasterBucketTraits(uint32_t hostRasterFlags)
 	}
 	return traits;
 }
+
+std::vector<org::modules::PipelineShaderDefine> CLodHostRasterBucketDefines(uint32_t hostRasterFlags)
+{
+	const auto flags = static_cast<MaterialRasterFlags>(hostRasterFlags);
+	static constexpr const wchar_t* uvCountValues[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8" };
+	return {
+		{ L"CLOD_FORWARD_UV_SET_COUNT", uvCountValues[GetForwardUvSetCount(flags)] },
+		{ L"CLOD_FORWARD_VERTEX_COLOR", HasForwardVertexColor(flags) ? L"1" : L"0" },
+		{ L"CLOD_FORWARD_GLINT", HasForwardGlint(flags) ? L"1" : L"0" },
+		{ L"CLOD_FORWARD_COAT", HasForwardCoat(flags) ? L"1" : L"0" },
+		{ L"CLOD_FORWARD_FUZZ", HasForwardFuzz(flags) ? L"1" : L"0" },
+		{ L"CLOD_FORWARD_METAL", HasForwardMetal(flags) ? L"1" : L"0" },
+		{ L"CLOD_FORWARD_DIFFUSE_ROUGHNESS", HasForwardDiffuseRoughness(flags) ? L"1" : L"0" },
+		{ L"CLOD_FORWARD_EMISSION", HasForwardEmission(flags) ? L"1" : L"0" },
+	};
+}

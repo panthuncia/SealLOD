@@ -5,7 +5,8 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/PixelBuffer.h"
-#include "Utilities/Utilities.h"
+#include <bit>
+#include <CLod/RootConstants/clodRootConstantSlots.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 
 #include <algorithm>
@@ -53,8 +54,8 @@ bool PerViewLinearDepthCopyPass::UpdateViews(const clod::CLodFrame& frame) {
         views.push_back({view.visibility, view.linearDepth,
             view.visibility->GetWidth(), view.visibility->GetHeight(),
             view.IsPrimary(),
-            {as_uint(projection.m[2][2]),
-                as_uint(projection.m[3][2])}});
+            {std::bit_cast<uint32_t>(projection.m[2][2]),
+                std::bit_cast<uint32_t>(projection.m[3][2])}});
     }
     // Only what the declaration depends on: which buffers, and which view is primary. Size and projection go in frame
     // data.

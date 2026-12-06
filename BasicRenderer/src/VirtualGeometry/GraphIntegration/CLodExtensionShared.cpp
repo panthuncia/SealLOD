@@ -1,6 +1,8 @@
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "Render/MemoryIntrospectionAPI.h"
 
+#include <CLod/Runtime/CLodPhase.h>
+
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -13,7 +15,7 @@ const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
             clod::CLodDiagnosticVariant::VisibilityBuffer,
             "CLodOpaque::",
             "CLod[Opaque] ",
-            Engine::Primary::GBufferPass,
+            clod::kCLodOpaquePhase,
             CLodRasterOutputKind::VisibilityBuffer,
             CLodVariantTraits::ScheduleMode::TwoPassVisibility,
             true,
@@ -26,7 +28,7 @@ const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
             clod::CLodDiagnosticVariant::AlphaBlend,
             "CLodAlpha::",
             "CLod[Alpha] ",
-            Engine::Primary::CLodTransparentPass,
+            clod::kCLodTransparentPhase,
             CLodRasterOutputKind::DeepVisibility,
             CLodVariantTraits::ScheduleMode::SinglePassDeepVisibility,
             false,
@@ -39,7 +41,7 @@ const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
             clod::CLodDiagnosticVariant::Shadow,
             "CLodShadow::",
             "CLod[Shadow] ",
-            Engine::Primary::ShadowMapsPass,
+            clod::kCLodShadowPhase,
             CLodRasterOutputKind::VirtualShadow,
             CLodVariantTraits::ScheduleMode::TwoPassVisibility,
             false,
@@ -53,7 +55,7 @@ const CLodVariantTraits& GetVariantTraits(CLodExtensionType type)
             clod::CLodDiagnosticVariant::RayTracing,
             "CLodRayTracing::",
             "CLod[RayTracing] ",
-            Engine::Primary::GBufferPass,
+            clod::kCLodOpaquePhase,
             CLodRasterOutputKind::VisibilityBuffer,
             CLodVariantTraits::ScheduleMode::SinglePassCullOnly,
             false,

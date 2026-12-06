@@ -6,7 +6,6 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 #include <CLod/Runtime/CLodOptions.h>
-#include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 
 // CLod's raster pipelines, described for its host's pipeline service (CLodPipelineService): the hardware raster families (one
 // mesh shader, a pixel shader per output kind), the software raster and the deep visibility resolve. The descriptions are the
@@ -15,21 +14,21 @@
 namespace br::render {
 
 	// The raster bucket's defines: forward attributes and material features, then the PSO_* traits in front.
-	std::vector<org::modules::PipelineShaderDefine> CLodRasterShaderDefines(MaterialRasterFlags flags);
+	std::vector<org::modules::PipelineShaderDefine> CLodRasterShaderDefines(uint32_t flags);
 
 	// The hardware raster pipeline for one output kind and bucket. singleView only applies to the visibility buffer, and
 	// hostPipelineFlags only to AVBOIT shading (CLodHostShadingDefines).
-	org::modules::GraphicsPipelineDesc CLodHardwareRasterPipelineDesc(CLodRasterOutputKind outputKind, MaterialRasterFlags flags,
+	org::modules::GraphicsPipelineDesc CLodHardwareRasterPipelineDesc(CLodRasterOutputKind outputKind, uint32_t flags,
 		bool wireframe, bool singleView = false, uint32_t hostPipelineFlags = 0);
 	// The software raster pipeline: the visibility buffer's or the virtual shadow map's.
-	org::modules::ComputePipelineDesc CLodSoftwareRasterPipelineDesc(MaterialRasterFlags flags, CLodRasterOutputKind outputKind);
+	org::modules::ComputePipelineDesc CLodSoftwareRasterPipelineDesc(uint32_t flags, CLodRasterOutputKind outputKind);
 	// The deep visibility resolve, with the host's shading defines for hostPipelineFlags.
 	org::modules::ComputePipelineDesc CLodDeepVisibilityResolvePipelineDesc(uint32_t hostPipelineFlags);
 
 	// The service's RequestPipeline (built on demand, bound once Ready), cached process-wide per variant so a frame's lookups do
 	// not hash descriptions. A service without on-demand builds gets the declared pipeline instead. Any thread.
-	org::modules::ModulePipeline CLodRequestHardwareRasterPipeline(CLodRasterOutputKind outputKind, MaterialRasterFlags flags,
+	org::modules::ModulePipeline CLodRequestHardwareRasterPipeline(CLodRasterOutputKind outputKind, uint32_t flags,
 		bool wireframe, bool singleView = false, uint32_t hostPipelineFlags = 0);
-	org::modules::ModulePipeline CLodRequestSoftwareRasterPipeline(MaterialRasterFlags flags, CLodRasterOutputKind outputKind);
+	org::modules::ModulePipeline CLodRequestSoftwareRasterPipeline(uint32_t flags, CLodRasterOutputKind outputKind);
 
 } // namespace br::render

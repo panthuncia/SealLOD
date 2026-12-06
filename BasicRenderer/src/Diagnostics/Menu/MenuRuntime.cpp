@@ -686,7 +686,7 @@ void Menu::Initialize(HWND hwnd, rhi::Swapchain swapChain) {
 
     // CLod's own settings sections and telemetry window are CLod's debug panels, registered with the module host's panel
     // service (or CLod's own without a host); this menu draws them where they sat.
-    clod::EnsureCLodDebugPanelsRegistered();
+    br::render::EnsureCLodDebugPanelsRegistered();
 }
 
 // What the upscaler actually ran, and why it isn't what was asked for: a Ray Reconstruction request that fell back to DLSS
@@ -772,7 +772,7 @@ void Menu::Render(const RenderContext& context, rhi::CommandList commandList) {
 
     clod::SetCLodTelemetryRequested(
         clod::CLodTelemetryRequester::Menu,
-        (m_menuEnabled && showCLodTelemetry) || clod::IsCLodDebugCapturePending());
+        (m_menuEnabled && showCLodTelemetry) || br::render::IsCLodDebugCapturePending());
 
     if (m_externalPanel) {
         m_externalPanel();
@@ -1084,15 +1084,15 @@ void Menu::Render(const RenderContext& context, rhi::CommandList commandList) {
         if (ImGui::Checkbox("Occlusion Culling", &occlusionCulling)) {
             setOcclusionCullingEnabled(occlusionCulling);
         }
-        clod::DrawCLodDebugPanel(clod::kCLodCullingPanelName);
+        br::render::DrawCLodDebugPanel(br::render::kCLodCullingPanelName);
         }
 
         if (ImGui::CollapsingHeader("CLod Rasterization and Reyes")) {
-        clod::DrawCLodDebugPanel(clod::kCLodRasterizationPanelName);
+        br::render::DrawCLodDebugPanel(br::render::kCLodRasterizationPanelName);
         }
 
         if (ImGui::CollapsingHeader("Virtual Shadows")) {
-        clod::DrawCLodDebugPanel(clod::kCLodVirtualShadowsPanelName);
+        br::render::DrawCLodDebugPanel(br::render::kCLodVirtualShadowsPanelName);
         if (ImGui::SliderFloat(
                 "Directional Shadow Distance Lower Bound",
                 &m_directionalShadowDistanceLowerBound,
@@ -1711,9 +1711,9 @@ void Menu::Render(const RenderContext& context, rhi::CommandList commandList) {
 
     if (showCLodTelemetry) {
         // CLod's telemetry panel, in a window of its name.
-        const std::string clodTelemetryWindow(clod::kCLodTelemetryPanelName);
+        const std::string clodTelemetryWindow(br::render::kCLodTelemetryPanelName);
         ImGui::Begin(clodTelemetryWindow.c_str(), nullptr);
-        clod::DrawCLodDebugPanel(clod::kCLodTelemetryPanelName);
+        br::render::DrawCLodDebugPanel(br::render::kCLodTelemetryPanelName);
         ImGui::End();
     }
 
@@ -1803,7 +1803,7 @@ void Menu::Cleanup() {
         m_imguiVkDevice = VK_NULL_HANDLE;
 #endif
 		m_settingSubscriptions.clear();
-		clod::ResetCLodDebugPanels();
+		br::render::ResetCLodDebugPanels();
     }
 
 uint32_t Menu::AllocateImGuiDescriptor() {

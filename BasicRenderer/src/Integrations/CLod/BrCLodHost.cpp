@@ -11,9 +11,11 @@
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
+#include <Render/Runtime/IDescriptorService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/CLod/BrCLodDebugPanel.h"
 #include "Integrations/CLod/BrCLodFrameSource.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
 #include "Integrations/CLod/BrCLodPublishedState.h"
@@ -21,6 +23,12 @@
 #include "Transparency/Integration/BrOitShaderInterfaces.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
+#include "PostProcessing/Downsampling/RenderPasses/Downsample.h"
+#include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
+#include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
+#include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
+#include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
 
 namespace br::render {
 
@@ -34,6 +42,25 @@ namespace br::render {
 			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(hostPipelineFlags, MaterialCompileNone))
 				out.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
 			return out;
+		}
+
+		// The terrain virtual texture's telemetry (terrainRvtCommon.hlsli, in the terrain displacement interface) in each Reyes
+		// raster, and the object atlas telemetry block of the patch raster, which RendererTelemetryRequests reads back.
+		std::vector<modules::PipelineShaderDefine> BrPipelineDebugDefines(std::string_view pipelineName) {
+			std::vector<modules::PipelineShaderDefine> out;
+			const bool reyesRaster = pipelineName == "CLod.ReyesPatchRaster.PSO" || pipelineName == "CLod.ReyesPatchDeepVisibilityRaster.PSO"
+				|| pipelineName == "CLod.ReyesPatchVirtualShadowRaster.PSO";
+			if (reyesRaster && IsTerrainRvtTelemetryDebugEnabled()) out.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
+			if (pipelineName == "CLod.ReyesPatchRaster.PSO" && IsObjectReyesAtlasTelemetryDebugEnabled())
+				out.push_back({ L"CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY", L"1" });
+			return out;
+		}
+
+		// The lighting slots BasicRenderer's lighting reads (ShaderBuffers.h). Transparent shading never reads screen-space AO.
+		void BrWriteShadingConstants(std::span<uint32_t> misc, const clod::CLodShadingState& state) {
+			misc[MiscShadowingMode] = static_cast<uint32_t>(state.shadows ? clod::CLodShadowingMode::VirtualShadowMaps : clod::CLodShadowingMode::None);
+			misc[MiscEnablePunctualLights] = state.punctualLights ? 1u : 0u;
+			misc[MiscScreenSpaceAOMode] = 0u; // ScreenSpaceAOMode::Off (SCREEN_SPACE_AO_MODE_*)
 		}
 
 		std::mutex g_installMutex;
@@ -61,6 +88,16 @@ namespace br::render {
 		services.device = [] { return DeviceManager::GetInstance().GetDevice(); };
 		services.publishedState = MakeBrCLodPublishedState();
 		services.shadingDefines = BrShadingDefines;
+		// The renderer's graphs bind ORG's global heaps, which the default service allocates from.
+		services.descriptors = org::runtime::CreateDefaultDescriptorService();
+		services.makeLinearDepthDownsamplePass = [] { return std::make_shared<DownsamplePass>(); };
+		services.pipelineDebugDefines = BrPipelineDebugDefines;
+		services.writeShadingConstants = BrWriteShadingConstants;
+		// An NVPerf capture holds streaming whole; deterministic sampling holds only new feedback.
+		services.streamingHold = [] {
+			if (telemetry::nvperf::CaptureActive()) return uint32_t{ clod::CLodStreamingHoldService | clod::CLodStreamingHoldReadbacks };
+			return telemetry::nvperf::StreamingSuppressed() ? uint32_t{ clod::CLodStreamingHoldReadbacks } : uint32_t{ clod::CLodStreamingHoldNone };
+		};
 		// Built on the ECS world, so it needs the render thread.
 		services.movedShadowCasters = [] { return std::make_shared<BrCLodInstanceChanges>(nullptr); };
 		return services;
@@ -69,11 +106,15 @@ namespace br::render {
 	void SetCLodModuleHost(org::modules::IModuleHost* host) {
 		std::lock_guard lock(g_installMutex);
 		clod::InstallCLodHostServices(MakeBrCLodHostServices(host));
+		EnsureCLodDebugPanelsRegistered();
 	}
 
 	void EnsureBrCLodHostServices() {
 		std::lock_guard lock(g_installMutex);
-		if (!clod::CLodHostServicesInstalled()) clod::InstallCLodHostServices(MakeBrCLodHostServices(nullptr));
+		if (!clod::CLodHostServicesInstalled()) {
+			clod::InstallCLodHostServices(MakeBrCLodHostServices(nullptr));
+			EnsureCLodDebugPanelsRegistered();
+		}
 	}
 
 	void CLodDrawDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel) {

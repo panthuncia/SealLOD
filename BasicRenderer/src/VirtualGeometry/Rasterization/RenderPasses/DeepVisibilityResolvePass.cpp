@@ -1,5 +1,4 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/DeepVisibilityResolvePass.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h" // The lighting slots (MiscShadowingMode, ...): the host's shading interface.
 #include "Render/PassBuilders.h"
 
 #include <bit>
@@ -14,7 +13,8 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 #include <CLod/RootConstants/clodDeepVisibilityResolveRootConstants.h>
-#include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
+#include <CLod/RootConstants/clodFetchRootConstants.h>
+#include <CLod/RootConstants/clodMaterialResolveRootConstants.h>
 
 DeepVisibilityResolvePass::DeepVisibilityResolvePass(
     std::shared_ptr<org::Buffer> visibleClustersBuffer,
@@ -160,9 +160,7 @@ void DeepVisibilityResolvePass::Record(const DeepVisibilityResolveBindings& bind
     const DeepVisibilityResolveFrame& frame, org::PassRecordContext& context) {
     if (!frame.ready) return;
     org::modules::record::MiscConstants constants{};
-    constants[MiscShadowingMode] = static_cast<uint32_t>(bindings.shadows ? clod::CLodShadowingMode::VirtualShadowMaps : clod::CLodShadowingMode::None);
-    constants[MiscEnablePunctualLights] = bindings.punctualLights;
-    constants[MiscScreenSpaceAOMode] = 0u; // ScreenSpaceAOMode::Off (SCREEN_SPACE_AO_MODE_*): transparent shading never reads screen-space AO.
+    clod::CLodWriteHostShadingConstants(constants, { .shadows = bindings.shadows, .punctualLights = bindings.punctualLights });
     constants[CLOD_DEEP_VISIBILITY_RESOLVE_HEAD_POINTER_DESCRIPTOR_INDEX] = context.Index(bindings.headPointers);
     constants[CLOD_DEEP_VISIBILITY_RESOLVE_NODE_BUFFER_DESCRIPTOR_INDEX] = context.Index(bindings.nodes);
     constants[CLOD_DEEP_VISIBILITY_RESOLVE_COUNTER_DESCRIPTOR_INDEX] = context.Index(bindings.counter);
