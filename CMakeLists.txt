@@ -407,6 +407,8 @@ set(CLOD_EVAL_PROVENANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(CLOD_EVAL_RUNTIME_DIR "${CMAKE_BINARY_DIR}/BasicRenderer")
 add_subdirectory("Plugins/ClusterLOD")
 # The virtual shadow map library (the ORG-VirtualShadowMaps repository): so far the writer contract CLod, grass and hair draw through.
+# The VSM's page management, still in the renderer's tree until it moves into the module, is held to the module's boundary.
+set(VSM_PENDING_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/src/VirtualShadows/PageManagement")
 add_subdirectory("Plugins/VirtualShadows")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")

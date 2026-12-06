@@ -10,9 +10,8 @@
 #include <VSM/VsmSettingNames.h>
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
 #include "Resources/PixelBuffer.h"
-#include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
+#include <VSM/VsmTypes.h>
 #include "../shaders/PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h"
 
 VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
@@ -24,7 +23,7 @@ VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     std::shared_ptr<org::Buffer> pageMetadataBuffer,
     std::shared_ptr<org::Buffer> directionalPageViewInfoBuffer,
     std::shared_ptr<org::Buffer> statsBuffer,
-    std::shared_ptr<VirtualShadowInvalidationQueue> extensionInvalidations)
+    std::shared_ptr<vsm::InvalidationQueue> extensionInvalidations)
     : m_services(services)
     , m_state(std::move(state))
     , m_clipmapInfoBuffer(std::move(clipmapInfoBuffer))
@@ -35,10 +34,12 @@ VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     , m_statsBuffer(std::move(statsBuffer))
     , m_extensionInvalidations(std::move(extensionInvalidations))
 {
-    m_boundsInvalidationBuffer = org::DynamicBuffer::CreateShared(
-        sizeof(float) * 4u + sizeof(uint32_t) * 4u,
-        CLodVirtualShadowMaxInvalidationInputs,
-        "CLod.VirtualShadow.ExtensionInvalidationBounds");
+    // The writers' invalidation bounds, uploaded each frame there are any (one 32-byte row each).
+    m_boundsInvalidationBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
+        CLodVirtualShadowMaxInvalidationInputs, sizeof(float) * 4u + sizeof(uint32_t) * 4u, false);
+    m_boundsInvalidationBuffer->SetAllowAlias(false);
+    m_boundsInvalidationBuffer->Materialize();
+    m_boundsInvalidationBuffer->SetName("CLod.VirtualShadow.ExtensionInvalidationBounds");
 }
 
 VirtualShadowMapInvalidatePagesBindings VirtualShadowMapInvalidatePagesPass::Declare(org::PassBuilder& builder)

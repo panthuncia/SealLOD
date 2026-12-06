@@ -24,7 +24,7 @@ VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
     std::shared_ptr<org::Buffer> clipmapInfoBuffer,
     std::shared_ptr<org::Buffer> compactShadowCamerasBuffer,
     std::shared_ptr<org::Buffer> statsBuffer,
-    VirtualShadowUpgradeQueue upgradeQueue)
+    vsm::UpgradeQueue upgradeQueue)
     : m_services(services)
     , m_state(std::move(state))
     , m_pageTableTexture(std::move(pageTableTexture))

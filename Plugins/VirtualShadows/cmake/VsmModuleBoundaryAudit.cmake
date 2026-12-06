@@ -3,6 +3,10 @@
 # The module (include/, src/, shaders/, tests/) may include OpenRenderGraph, ORGModuleServices, BasicRHI and its own headers.
 # It may not include a host's headers (BasicRenderer/...), a writer's (CLod/..., Hair/..., HairIntegration/...), or reach
 # out of its tree with "../", or name a BasicRenderer resource (a Builtin:: token outside a comment).
+#
+# VSM_PENDING_DIRS (optional, ";"-separated) lists directories of VSM code still in a host's tree, waiting to move into the
+# module: the same rules apply there, and CLod's runtime sources (VirtualGeometry/...) are a writer's too, except "../"
+# (their shared root-constant headers move with them).
 if(NOT VSM_MODULE_ROOT)
     message(FATAL_ERROR "VSM_MODULE_ROOT is not set")
 endif()
@@ -42,6 +46,33 @@ foreach(_file IN LISTS _files)
         endif()
     endforeach()
 endforeach()
+
+set(_pendingDirs ${VSM_PENDING_DIRS})
+set(_pendingFiles "")
+foreach(_dir IN LISTS _pendingDirs)
+    file(GLOB_RECURSE _dirFiles "${_dir}/*.h" "${_dir}/*.cpp")
+    list(APPEND _pendingFiles ${_dirFiles})
+endforeach()
+foreach(_file IN LISTS _pendingFiles)
+    file(READ "${_file}" _content)
+    string(REPLACE ";" "," _content "${_content}")
+    string(REPLACE "[" "(" _content "${_content}")
+    string(REPLACE "]" ")" _content "${_content}")
+    string(REPLACE "\\" "/" _content "${_content}")
+    string(REPLACE "\n" ";" _lines "${_content}")
+    set(_lineNumber 0)
+    foreach(_line IN LISTS _lines)
+        math(EXPR _lineNumber "${_lineNumber} + 1")
+        string(REGEX REPLACE "//.*$" "" _code "${_line}")
+        if(_code MATCHES "#[ \t]*include[ \t]*[<\"](BasicRenderer/|basicrenderer/|CLod/|Hair/|HairIntegration/|VirtualGeometry/|Integrations/)")
+            string(APPEND _violations "  ${_file}:${_lineNumber}: includes a host or writer header: ${_line}\n")
+        endif()
+        if(_code MATCHES "Builtin::")
+            string(APPEND _violations "  ${_file}:${_lineNumber}: names a host resource: ${_line}\n")
+        endif()
+    endforeach()
+endforeach()
+list(APPEND _files ${_pendingFiles})
 
 list(LENGTH _files _count)
 if(_violations)

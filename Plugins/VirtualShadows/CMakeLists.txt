@@ -50,4 +50,5 @@ endif()
 add_test(NAME VsmModuleBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DVSM_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DVSM_PENDING_DIRS=${VSM_PENDING_DIRS}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/VsmModuleBoundaryAudit.cmake")

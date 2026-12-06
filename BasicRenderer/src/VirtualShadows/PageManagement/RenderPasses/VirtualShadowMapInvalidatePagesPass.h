@@ -10,7 +10,6 @@
 
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
-namespace org { class DynamicBuffer; }
 namespace vsm { class InvalidationQueue; }
 
 struct VirtualShadowMapInvalidatePagesBindings {
@@ -57,7 +56,7 @@ private:
     std::shared_ptr<org::Buffer> m_pageMetadataBuffer;
     std::shared_ptr<org::Buffer> m_directionalPageViewInfoBuffer;
     std::shared_ptr<org::Buffer> m_statsBuffer;
-    std::shared_ptr<org::DynamicBuffer> m_boundsInvalidationBuffer;
+    std::shared_ptr<org::Buffer> m_boundsInvalidationBuffer;
     std::shared_ptr<vsm::InvalidationQueue> m_extensionInvalidations;
     uint32_t m_pendingBoundsCount = 0u;
     bool m_invalidateAllActiveClipmaps = false;

@@ -9,7 +9,7 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "VirtualShadows/StreamingIntegration/VirtualShadowUpgradeService.h"
+#include <VSM/VsmUpgrades.h>
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 
 namespace org { class Buffer; }
@@ -49,7 +49,7 @@ public:
         std::shared_ptr<org::Buffer> clipmapInfoBuffer,
         std::shared_ptr<org::Buffer> compactShadowCamerasBuffer,
         std::shared_ptr<org::Buffer> statsBuffer,
-        VirtualShadowUpgradeQueue upgradeQueue);
+        vsm::UpgradeQueue upgradeQueue);
 
     VirtualShadowMapAdmitPagesBindings Declare(org::PassBuilder& builder);
     VirtualShadowMapAdmitPagesFrame Prepare(const VirtualShadowMapAdmitPagesBindings&,
@@ -67,5 +67,5 @@ private:
     std::shared_ptr<org::Buffer> m_clipmapInfoBuffer;
     std::shared_ptr<org::Buffer> m_compactShadowCamerasBuffer;
     std::shared_ptr<org::Buffer> m_statsBuffer;
-    VirtualShadowUpgradeQueue m_upgradeQueue;
+    vsm::UpgradeQueue m_upgradeQueue;
 };
