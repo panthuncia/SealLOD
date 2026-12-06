@@ -35,7 +35,7 @@ ReyesReplayMergeBindings ReyesReplayMergePass::Declare(org::PassBuilder& builder
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     ReyesReplayMergeBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             m_kind == ReyesReplayMergeKind::Split ? L"MergeReyesReplaySplitQueueCSMain" : L"MergeReyesReplayDiceQueueCSMain",
             m_kind == ReyesReplayMergeKind::Split ? "CLod.ReyesReplayMergeSplit.PSO" : "CLod.ReyesReplayMergeDice.PSO")),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),

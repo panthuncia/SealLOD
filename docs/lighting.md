@@ -306,7 +306,7 @@ process-wide VSM state are still the renderer's (`CLodCommon.h`). Its kernels ar
 `Plugins/VirtualShadows/include/VSM/RootConstants/`. The build stages them into `VsmShaders/` beside `shaders/`
 (`vsm_stage_module_shaders`) and the renderer registers that folder as the `VsmShaders/` include prefix before it compiles
 anything, since its own shaders reach the writer contract through it too; CLod's writer kernels (moved-instance invalidation, completion) are
-`shaders/ClusterLOD/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels read the host's views through their own
+`Plugins/ClusterLOD/shaders/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels read the host's views through their own
 interface, `host/vsm_view.hlsli` (cameras, frame constants, primary linear depth), whose resources are the logical names
 `VsmIn::View::*` (`VSM/VsmNames.h`); BasicRenderer implements it in `include/vsmHostView.hlsli` and binds the names to its
 buffers in `MakeBrVsmBindings`.

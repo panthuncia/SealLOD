@@ -83,9 +83,9 @@ RasterBucketCompactAndArgsBindings RasterBucketCompactAndArgsPass::Declare(org::
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->rasterBucketCount);
     RasterBucketCompactAndArgsBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "CLod_RasterBucketsClearUintPSO")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"CompactClustersAndBuildIndirectArgsCS", "CLod_RasterBucketsCompactAndArgsPSO")),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(2,
             sizeof(RasterBucketsHistogramIndirectCommand), "CLod_RasterBucketsCompactAndArgs.Signature")),

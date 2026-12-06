@@ -118,11 +118,11 @@ public:
             ? "CLod_VirtualShadowBlockHistogramSkinnedPSO"
             : "CLod_VirtualShadowBlockEmitSkinnedPSO";
         VirtualShadowBlockBindings bindings{
-            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
+            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/virtualShadowBlockExpansion.hlsl",
                 entryPoint, rigidName)),
-            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/virtualShadowBlockExpansion.hlsl",
+            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/virtualShadowBlockExpansion.hlsl",
                 entryPoint, skinnedName, {{L"PSO_SKINNED", L"1"}})),
-            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+            br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
                 L"ClearUintStructuredBufferCSMain", "CLod_VirtualShadowBlockExpandClearUintPSO")),
             br::render::CLodPipelineService().DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(
                 3, sizeof(RasterizeClustersCommand), "CLod.VirtualShadowBlockExpand.Signature")),

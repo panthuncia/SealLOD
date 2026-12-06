@@ -1,7 +1,7 @@
 #ifndef CLOD_OPACITY_MICROMAP_HLSLI
 #define CLOD_OPACITY_MICROMAP_HLSLI
 
-// Opacity micromap classification, for the preprocessor's bake (ClusterLOD/opacityMicromapBake.hlsl). One thread group
+// Opacity micromap classification, for the preprocessor's bake (CLodShaders/opacityMicromapBake.hlsl). One thread group
 // of 64 classifies one triangle. A micro-triangle is known only when bilinear filtering can give no alpha on the other
 // side of the cutoff anywhere in it: the exact range of the filtered alpha over the micro-triangle itself, per texel
 // cell it crosses, widened for the hardware's filtering precision. So a known state is always the answer the path

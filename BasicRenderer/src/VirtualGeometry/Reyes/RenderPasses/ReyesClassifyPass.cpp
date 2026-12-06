@@ -60,7 +60,7 @@ ReyesClassifyBindings ReyesClassifyPass::Declare(org::PassBuilder& builder)
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterialRaster });
     ReyesClassifyBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesClassify.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesClassify.hlsl",
             L"ReyesClassifyCS", "CLod.ReyesClassify.PSO")),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_visibleClustersBuffer).View(),

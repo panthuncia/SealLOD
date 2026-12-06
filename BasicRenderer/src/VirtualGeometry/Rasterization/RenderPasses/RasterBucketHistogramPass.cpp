@@ -63,9 +63,9 @@ RasterBucketHistogramBindings RasterBucketHistogramPass::Declare(org::PassBuilde
         CLodSoftwareRasterUsesCompute(br::render::CLodTryGetEnumSetting<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName).value())))
         SizeBuffers(seed->rasterBucketCount);
     RasterBucketHistogramBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "ClearUintStructuredBufferCSMain")),
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"ClusterRasterBucketsHistogramCSMain", "ClusterRasterBucketsHistogramCSMain")),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(2,
             sizeof(RasterBucketsHistogramIndirectCommand), "CLod_RasterBucketsHistogram.Signature")),

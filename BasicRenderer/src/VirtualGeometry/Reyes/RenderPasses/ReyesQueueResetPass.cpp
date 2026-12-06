@@ -49,10 +49,10 @@ ReyesQueueResetBindings ReyesQueueResetPass::Declare(org::PassBuilder& declarati
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     auto* builder = &declaration;
     ReyesQueueResetBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"ClearReyesQueueCountersCSMain", "CLod.ReyesQueueReset.ClearCounters.PSO")),
         m_ownershipBitsetBuffer
-            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
                 L"ClearReyesOwnershipBitsetCSMain", "CLod.ReyesQueueReset.ClearOwnershipBitset.PSO"))
             : org::modules::ModulePipeline{},
         builder->UnorderedAccess(m_fullClusterCounter),

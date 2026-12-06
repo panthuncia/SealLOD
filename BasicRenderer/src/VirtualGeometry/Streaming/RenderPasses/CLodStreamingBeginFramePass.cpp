@@ -40,7 +40,7 @@ CLodStreamingBeginFramePass::CLodStreamingBeginFramePass(
 CLodStreamingBeginFrameBindings CLodStreamingBeginFramePass::Declare(org::PassBuilder& builder) {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     CLodStreamingBeginFrameBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"ClearUintStructuredBufferCSMain", "CLodStreamingBeginFrameClearUint")),
         builder.UnorderedAccess(m_loadCounter),
         builder.UnorderedAccess(m_loadRequestKeys), builder.UnorderedAccess(m_usedGroupsCounter),

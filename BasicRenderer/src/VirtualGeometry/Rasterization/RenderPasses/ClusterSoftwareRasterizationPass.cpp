@@ -245,7 +245,7 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
     };
     const auto skinCachePipeline = [&](const wchar_t* entry, const char* name) {
         return skinCache
-            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/dynamicWindSkinCache.hlsl",
+            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/dynamicWindSkinCache.hlsl",
                 entry, name, skinCacheDefines))
             : org::modules::ModulePipeline{};
     };
@@ -254,7 +254,7 @@ ClusterSoftwareRasterBindings ClusterSoftwareRasterizationPass::Declare(org::Pas
             "CLod_ClusterSoftwareRaster.Signature")),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         skinCache
-            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+            ? br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
                 L"ClearUintStructuredBufferCSMain", "CLod_DynamicWindSkinCacheClear"))
             : org::modules::ModulePipeline{},
         skinCachePipeline(L"DynamicWindSkinCacheBuildCS", "CLod_DynamicWindSkinCacheBuild"),

@@ -26,7 +26,7 @@ RasterBucketCreateCommandPass::RasterBucketCreateCommandPass(
 
 RasterBucketCreateCommandBindings RasterBucketCreateCommandPass::Declare(org::PassBuilder& builder) {
     RasterBucketCreateCommandBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"CreateRasterBucketsHistogramCommandCSMain", "CLod_RasterBucketsCreateCommandPSO")),
         builder.ShaderResource(m_visibleClustersCounterBuffer),
         builder.UnorderedAccess(m_histogramIndirectCommand)};

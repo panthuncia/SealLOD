@@ -276,7 +276,7 @@ public:
 
     PathTraceBindings Declare(org::PassBuilder& builder) {
         PathTraceBindings bindings{};
-        bindings.clearPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
+        bindings.clearPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"CLodShaders/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
             "PathTrace.ClearWatch.PSO"));
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
         builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, Builtin::InstanceDrawRecordBuffer,

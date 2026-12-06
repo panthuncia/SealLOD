@@ -74,7 +74,7 @@ ReyesBuildRasterWorkBindings ReyesBuildRasterWorkPass::Declare(org::PassBuilder&
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     clod::DeclareCLodShaderInterfaces(builder, { clod::kShaderInterfaceMaterial });
     ReyesBuildRasterWorkBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesBuildRasterWork.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesBuildRasterWork.hlsl",
             L"BuildReyesRasterWorkCS", "CLod.ReyesBuildRasterWork.PSO")),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_diceQueueBuffer).View(),

@@ -26,7 +26,7 @@ ReyesCreateDispatchArgsBindings ReyesCreateDispatchArgsPass::Declare(org::PassBu
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     ReyesCreateDispatchArgsBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
             L"BuildReyesDispatchArgsCSMain", "CLod.ReyesCreateDispatchArgs.PSO")),
         builder.ShaderResource(m_sourceCounterBuffer),
         builder.UnorderedAccess(m_indirectArgsBuffer)};

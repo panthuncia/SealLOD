@@ -27,7 +27,7 @@ namespace br::render {
 			return result;
 		}
 
-		const PipelineShaderSource kRasterMesh{ L"shaders/ClusterLOD/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
+		const PipelineShaderSource kRasterMesh{ L"CLodShaders/clusterRasterMesh.hlsl", L"ClusterLODBucketMSMain", L"ms_6_6" };
 
 		void Prepend(std::vector<PipelineShaderDefine>& defines, const wchar_t* name) {
 			defines.insert(defines.begin(), PipelineShaderDefine{ name, L"1" });
@@ -111,17 +111,17 @@ namespace br::render {
 		switch (outputKind) {
 		case CLodRasterOutputKind::VisibilityBuffer:
 			if (singleView) defines.push_back({ L"CLOD_RASTER_SINGLE_VIEW", L"1" });
-			desc.pixel = PipelineShaderSource{ L"shaders/ClusterLOD/visibilityOutput.hlsl", L"VisibilityBufferPSMain", L"ps_6_6" };
+			desc.pixel = PipelineShaderSource{ L"CLodShaders/visibilityOutput.hlsl", L"VisibilityBufferPSMain", L"ps_6_6" };
 			desc.name = "CLod.Raster";
 			break;
 		case CLodRasterOutputKind::VirtualShadow:
 			defines.push_back({ L"CLOD_RASTER_OUTPUT_VIRTUAL_SHADOW", L"1" });
 			defines.push_back({ L"CLOD_VSM_TWO_LAYER_RASTER_VERSION", L"2" });
-			desc.pixel = PipelineShaderSource{ L"shaders/ClusterLOD/VirtualShadowOutput.hlsl", L"VirtualShadowBufferPSMain", L"ps_6_6" };
+			desc.pixel = PipelineShaderSource{ L"CLodShaders/VirtualShadowOutput.hlsl", L"VirtualShadowBufferPSMain", L"ps_6_6" };
 			desc.name = "CLod.VirtualShadowRaster";
 			break;
 		case CLodRasterOutputKind::DeepVisibility:
-			desc.pixel = PipelineShaderSource{ L"shaders/ClusterLOD/DeepVisibilityOutput.hlsl", L"DeepVisibilityBufferPSMain", L"ps_6_6" };
+			desc.pixel = PipelineShaderSource{ L"CLodShaders/DeepVisibilityOutput.hlsl", L"DeepVisibilityBufferPSMain", L"ps_6_6" };
 			desc.name = "CLod.DeepVisibilityRaster";
 			break;
 		case CLodRasterOutputKind::AVBOITOccupancy:
@@ -129,13 +129,13 @@ namespace br::render {
 			PrependAVBOITDefines(defines);
 			if (outputKind == CLodRasterOutputKind::AVBOITOccupancy) defines.push_back({ L"CLOD_AVBOIT_VBOIT_OCCUPANCY_ONLY", L"1" });
 			defines.push_back({ L"CLOD_AVBOIT_LOW_RES_RASTER", L"1" });
-			desc.pixel = PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITCapture.hlsl", L"AVBOITCapturePSMain", L"ps_6_6" };
+			desc.pixel = PipelineShaderSource{ L"CLodShaders/AVBOITCapture.hlsl", L"AVBOITCapturePSMain", L"ps_6_6" };
 			desc.name = outputKind == CLodRasterOutputKind::AVBOITOccupancy ? "CLod.AVBOITOccupancy" : "CLod.AVBOITRaster";
 			break;
 		case CLodRasterOutputKind::AVBOITShading: {
 			for (auto& define : CLodHostShadingDefines(hostPipelineFlags)) defines.push_back(std::move(define));
 			PrependAVBOITDefines(defines);
-			desc.pixel = PipelineShaderSource{ L"shaders/ClusterLOD/AVBOITShade.hlsl", L"AVBOITShadePSMain", L"ps_6_6" };
+			desc.pixel = PipelineShaderSource{ L"CLodShaders/AVBOITShade.hlsl", L"AVBOITShadePSMain", L"ps_6_6" };
 			desc.name = "CLod.AVBOITShade";
 			// Additive into the accumulation, normalization and extinction targets, tested against the opaque depth.
 			rhi::BlendState blend{};
@@ -181,14 +181,14 @@ namespace br::render {
 			defines.push_back({ L"CLOD_VSM_TWO_LAYER_RASTER_VERSION", L"2" });
 		}
 		org::modules::ComputePipelineDesc desc;
-		desc.shader = PipelineShaderSource{ L"Shaders/ClusterLOD/softwareRaster.hlsl", L"SWRasterIndirectCSMain", L"cs_6_6" };
+		desc.shader = PipelineShaderSource{ L"CLodShaders/softwareRaster.hlsl", L"SWRasterIndirectCSMain", L"cs_6_6" };
 		desc.name = "CLod_SoftwareRasterIndirectPSO";
 		desc.defines = std::move(defines);
 		return desc;
 	}
 
 	org::modules::ComputePipelineDesc CLodDeepVisibilityResolvePipelineDesc(uint32_t hostPipelineFlags) {
-		return org::modules::ComputePipeline(L"shaders/ClusterLOD/DeepVisibilityResolve.hlsl", L"CLodDeepVisibilityResolveCS",
+		return org::modules::ComputePipeline(L"CLodShaders/DeepVisibilityResolve.hlsl", L"CLodDeepVisibilityResolveCS",
 			"CLod.DeepVisibilityResolve.PSO", CLodHostShadingDefines(hostPipelineFlags));
 	}
 

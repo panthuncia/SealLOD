@@ -79,9 +79,9 @@ ReyesSplitBindings ReyesSplitPass::Declare(org::PassBuilder& declaration)
     // The displacement material, and the material reads of clodResolveCommon.hlsli.
     clod::DeclareCLodShaderInterfaces(*builder, { clod::kShaderInterfaceMaterialDisplacement, clod::kShaderInterfaceMaterialResolve });
     ReyesSplitBindings bindings;
-    bindings.clearCountersPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodUtil.hlsl",
+    bindings.clearCountersPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
         L"ClearReyesSplitOutputCountersCSMain", "CLod.ReyesSplit.ClearCounters.PSO"));
-    bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesSplit.hlsl",
+    bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesSplit.hlsl",
         L"ReyesSplitCS", "CLod.ReyesSplit.PSO"));
     bindings.commandSignature = br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature());
     bindings.visible = builder->ShaderResource(m_visibleClustersBuffer).View();

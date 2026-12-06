@@ -2,7 +2,7 @@
 #
 # CLod's shaders are every file under
 #
-#   shaders/ClusterLOD/
+#   shaders/ClusterLOD/ (empty since the entry shaders moved to the module)
 #   CLOD_MODULE_SHADER_DIR (CLod's module, default ../Plugins/ClusterLOD/shaders: the headers moved there, staged as
 #   CLodShaders/)
 #

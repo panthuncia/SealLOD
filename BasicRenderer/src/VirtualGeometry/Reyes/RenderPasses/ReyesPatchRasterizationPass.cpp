@@ -72,7 +72,7 @@ ReyesPatchRasterBindings ReyesPatchRasterizationPass::Declare(org::PassBuilder& 
         clod::kShaderInterfaceMaterialDisplacementTerrain, clod::kShaderInterfaceMaterialResolveCompact });
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
     ReyesPatchRasterBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchRaster.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesPatchRaster.hlsl",
             L"ReyesPatchRasterCS", "CLod.ReyesPatchRaster.PSO", [] {
                 // reyesPatchRaster.hlsl carries both telemetry blocks behind defines
                 // that default to 0, so neither costs anything in a normal run.

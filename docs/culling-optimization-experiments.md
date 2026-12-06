@@ -1,6 +1,6 @@
 # CLod compute culling: optimization experiments
 
-`CLodOpaque::HierarchicalCullingPass1` and `Pass2` (pure compute backend: `shaders/ClusterLOD/computeCulling.hlsl`, with
+`CLodOpaque::HierarchicalCullingPass1` and `Pass2` (pure compute backend: `Plugins/ClusterLOD/shaders/computeCulling.hlsl`, with
 `ClusterCullBody` in `workGraphCulling.hlsl`) on the Zorah scene: raster with stochastic direct lighting, capped quality
 (`SARP_TEXTURE_FEEDBACK_FORCE_MIP=4`, `clodLodErrorPixels` 3), frozen lights, moving camera (`ZORAH_CAMERA_MOTION=profile`),
 2560×1600, RTX 5070 Laptop (GB206). Times are the in-situ render graph timer, A/B/A/B in one session; NVPerf for counters.

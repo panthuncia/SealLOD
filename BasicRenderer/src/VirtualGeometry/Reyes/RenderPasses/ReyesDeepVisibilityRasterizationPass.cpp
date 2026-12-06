@@ -84,7 +84,7 @@ ReyesDeepVisibilityRasterBindings ReyesDeepVisibilityRasterizationPass::Declare(
     builder->ConstantBuffer(CLodIn::View::FrameConstants);
 
     ReyesDeepVisibilityRasterBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesPatchDeepVisibilityRaster.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesPatchDeepVisibilityRaster.hlsl",
             L"ReyesPatchDeepVisibilityRasterCS", "CLod.ReyesPatchDeepVisibilityRaster.PSO",
             IsTerrainRvtTelemetryDebugEnabled()
                 ? std::vector<org::modules::PipelineShaderDefine>{{L"TERRAIN_RVT_TELEMETRY", L"1"}}

@@ -105,7 +105,7 @@ org::modules::ModuleWorkGraph WorkGraphCullingPass::CompileWorkGraph() const
     const bool voxels = m_voxelQueueTable.Enabled();
     const bool rigidOnly = br::render::CLodTryGetBoolSetting(CLodWorkGraphRigidOnlySettingName).value();
     org::modules::WorkGraphPipelineDesc desc;
-    desc.library = { L"shaders/ClusterLOD/workGraphCulling.hlsl", L"", L"lib_6_8" };
+    desc.library = { L"CLodShaders/workGraphCulling.hlsl", L"", L"lib_6_8" };
     desc.defines = {
         { L"CLOD_WG_ENABLE_SW_CLASSIFICATION", swClassification ? L"1" : L"0" },
         { L"CLOD_WG_ENABLE_SW_NODE_OUTPUT", swRasterNode ? L"1" : L"0" },
@@ -283,9 +283,9 @@ WorkGraphCullingBindings WorkGraphCullingPass::Declare(org::PassBuilder& builder
     const auto& outputs = m_resources.outputs;
     const auto& replay = m_resources.occlusionReplay;
     WorkGraphCullingBindings bindings{};
-    bindings.clearPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+    bindings.clearPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
         L"ClearUintStructuredBufferCSMain", "HierarchicalCullingClearUintPSO"));
-    bindings.createCommandPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+    bindings.createCommandPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
         L"CreateRasterBucketsHistogramCommandCSMain", "HierarchicalLODCommandCreation"));
     bindings.scratch = scratch;
     bindings.maxVisibleClusters = m_config.maxVisibleClusters;

@@ -143,12 +143,12 @@ VoxelRasterBindings VoxelSoftwareRasterizationPass::Declare(org::PassBuilder& de
     auto skinnedTelemetryDefines = skinnedDefines;
     skinnedTelemetryDefines.push_back({ L"CLOD_VOXEL_RASTER_TELEMETRY", L"1" });
     const auto rasterPipeline = [&](std::string_view base, std::vector<org::modules::PipelineShaderDefine> rasterDefines) {
-        return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/voxelSoftwareRaster.hlsl",
+        return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/voxelSoftwareRaster.hlsl",
             L"VoxelRasterCS", pipelineId(base), std::move(rasterDefines)));
     };
 
     VoxelRasterBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/voxelSoftwareRaster.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/voxelSoftwareRaster.hlsl",
             L"VoxelRasterBuildDispatchArgsCS", pipelineId("CLod.VoxelRaster.BuildDispatchArgs"), defines)),
         {rasterPipeline("CLod.VoxelRaster.Rasterize.Rigid", defines),
             rasterPipeline("CLod.VoxelRaster.Rasterize.Skinned", skinnedDefines)},

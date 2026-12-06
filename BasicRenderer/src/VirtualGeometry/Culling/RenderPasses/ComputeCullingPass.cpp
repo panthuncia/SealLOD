@@ -130,12 +130,12 @@ ComputeCullingPrograms ComputeCullingPass::DeclarePrograms(org::PassBuilder& bui
 
     auto& service = br::render::CLodPipelineService();
     const auto culling = [&](const wchar_t* entry, const std::vector<org::modules::PipelineShaderDefine>& programDefines, const char* name) {
-        return service.DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/computeCulling.hlsl", entry, name, programDefines));
+        return service.DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/computeCulling.hlsl", entry, name, programDefines));
     };
     ComputeCullingPrograms p;
-    p.clearCounter = service.DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+    p.clearCounter = service.DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
         L"ClearUintStructuredBufferCSMain", "HierarchicalDispatchCulling.ClearUint"));
-    p.createRasterBucketCommand = service.DeclarePipeline(org::modules::ComputePipeline(L"shaders/ClusterLOD/clodUtil.hlsl",
+    p.createRasterBucketCommand = service.DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodUtil.hlsl",
         L"CreateRasterBucketsHistogramCommandCSMain", "HierarchicalDispatchCulling.CreateRasterBucketsHistogramCommand"));
     p.buildDispatchArgs = culling(L"BuildPureComputeDispatchArgsCS", defines, "CLod.PureCompute.BuildDispatchArgs");
     p.buildDualDispatchArgs = culling(L"BuildPureComputeDualDispatchArgsCS", defines, "CLod.PureCompute.BuildDualDispatchArgs");

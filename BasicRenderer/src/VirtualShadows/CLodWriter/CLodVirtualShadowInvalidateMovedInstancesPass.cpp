@@ -46,7 +46,7 @@ CLodVirtualShadowInvalidateMovedInstancesBindings CLodVirtualShadowInvalidateMov
             CLodIn::Scene::InstanceTransforms,
             CLodIn::Scene::ObjectTransforms);
     builder.ConstantBuffer(CLodIn::View::FrameConstants);
-    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/clodVsmWriter.hlsl",
+    return {br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/clodVsmWriter.hlsl",
                 L"CLodVirtualShadowInvalidatePagesCSMain", "CLod.VirtualShadow.InvalidatePages.PSO")),
         builder.ShaderResource(m_invalidationInputsBuffer), builder.ShaderResource(m_invalidationCountBuffer),
         builder.ShaderResource(m_clipmapInfoBuffer),

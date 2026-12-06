@@ -38,7 +38,7 @@ ReyesSeedPatchesBindings ReyesSeedPatchesPass::Declare(org::PassBuilder& builder
         builder.ShaderResource(org::modules::ResourceGroupResolver(m_slabResourceGroup));
     }
     ReyesSeedPatchesBindings bindings{
-        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/reyesSeedPatches.hlsl",
+        br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/reyesSeedPatches.hlsl",
             L"ReyesSeedPatchesCS", "CLod.ReyesSeedPatches.PSO")),
         br::render::CLodPipelineService().DeclareCommandSignature(org::modules::RawDispatchCommandSignature()),
         builder.ShaderResource(m_visibleClustersBuffer), builder.ShaderResource(m_ownedClustersBuffer),

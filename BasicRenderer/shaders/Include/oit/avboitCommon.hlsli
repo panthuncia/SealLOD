@@ -3,7 +3,7 @@
 
 // The transparency module's fragment helpers (oit.fragment.v1): what a geometry provider's transparent raster passes call to
 // write AVBOIT's occupancy and extinction volumes and to shade against the integrated transmittance. CLod's are
-// ClusterLOD/AVBOITCapture.hlsl and AVBOITShade.hlsl (with include/clod/clodTransparentSurface.hlsli); the module's own
+// CLodShaders/AVBOITCapture.hlsl and AVBOITShade.hlsl (with CLodShaders/include/clodTransparentSurface.hlsli); the module's own
 // screen-space passes (shaders/oit/) use them too. Everything here reads the frame through host/oit_view.hlsli and the AVBOIT
 // configuration (CLodAVBOITConfig, include/oit/avboitTypes.hlsli) a provider's pass binds from oit::res::Config.
 //

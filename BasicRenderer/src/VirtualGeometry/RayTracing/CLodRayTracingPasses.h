@@ -96,7 +96,7 @@ public:
         CLodRayTracingSceneBindings bindings{};
         bindings.stage = m_stage;
         const auto make = [&](const wchar_t* entry, const char* name) {
-            return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", entry, name));
+            return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/rayTracingSceneBuild.hlsl", entry, name));
         };
         auto& pipelines = bindings.pipelines;
         if (m_stage != Stage::Blas) pipelines.clear = make(L"CLodRtClearCS", "CLod.RayTracing.Clear.PSO");
@@ -271,7 +271,7 @@ public:
     CLodRayTracingSceneEndBindings Declare(org::PassBuilder& builder) {
         CLodRayTracingSceneEndBindings bindings{};
         const auto make = [&](const wchar_t* entry, const char* name) {
-            return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", entry, name));
+            return br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/rayTracingSceneBuild.hlsl", entry, name));
         };
         bindings.pipelines.clear = make(L"CLodRtClearCS", "CLod.RayTracing.Clear.PSO");
         bindings.pipelines.cacheEnd = make(L"CLodRtCacheEndCS", "CLod.RayTracing.CacheEnd.PSO");
@@ -320,9 +320,9 @@ public:
 
     RayTracedVisibilityBindings Declare(org::PassBuilder& builder) {
         RayTracedVisibilityBindings bindings{};
-        bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(CLodRtModuleComputePipeline(L"Shaders/ClusterLOD/rayTracedVisibility.hlsl", L"CLodRtVisibilityCS",
+        bindings.pipeline = br::render::CLodPipelineService().DeclarePipeline(CLodRtModuleComputePipeline(L"CLodShaders/rayTracedVisibility.hlsl", L"CLodRtVisibilityCS",
             "CLod.RayTracing.Visibility.PSO"));
-        bindings.clearPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/ClusterLOD/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
+        bindings.clearPipeline = br::render::CLodPipelineService().DeclarePipeline(org::modules::ComputePipeline(L"CLodShaders/rayTracingSceneBuild.hlsl", L"CLodRtClearCS",
             "CLod.RayTracing.ClearVisibility.PSO"));
         bindings.mode = m_mode;
         bindings.visibility = builder.UnorderedAccess(CLodIn::View::PrimaryVisibility).View();

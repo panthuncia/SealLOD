@@ -1,6 +1,6 @@
 # CLod software raster: optimization experiments
 
-`CLodOpaque::SoftwareRasterizeClustersPass1` (`shaders/ClusterLOD/softwareRaster.hlsl`, `SWRasterIndirectCSMain`) on the Zorah
+`CLodOpaque::SoftwareRasterizeClustersPass1` (`Plugins/ClusterLOD/shaders/softwareRaster.hlsl`, `SWRasterIndirectCSMain`) on the Zorah
 scene: raster with stochastic direct lighting, capped quality (`SARP_TEXTURE_FEEDBACK_FORCE_MIP=4`, `clodLodErrorPixels` 3),
 frozen lights, moving camera (`ZORAH_CAMERA_MOTION=profile`), 2560×1600, RTX 5070 Laptop (GB206). Times are the in-situ render
 graph timer; NVPerf for counters only. The virtual shadow raster's own tuning is in commit 80775aa8.
