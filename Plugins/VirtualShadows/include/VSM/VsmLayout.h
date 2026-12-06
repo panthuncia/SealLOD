@@ -741,3 +741,11 @@ inline CLodVirtualShadowResolutionConfig ResolveResolutionConfig(const Resolutio
 }
 
 } // namespace vsm
+
+// The slices the page table uses with this many local light faces holding slices: the directional clipmaps' and the faces'.
+// Slice passes dispatch over this rather than every slice the page table has room for.
+inline constexpr uint32_t CLodVirtualShadowActiveSliceCount(uint32_t activeLocalFaceCount) noexcept {
+    return CLodVirtualShadowFirstLocalSlice +
+        (activeLocalFaceCount < CLodVirtualShadowMaxLocalFaceCount ? activeLocalFaceCount : CLodVirtualShadowMaxLocalFaceCount) *
+            CLodVirtualShadowLocalSlicesPerFace;
+}

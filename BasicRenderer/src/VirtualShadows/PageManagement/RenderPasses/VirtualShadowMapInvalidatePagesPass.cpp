@@ -16,6 +16,7 @@
 
 VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     vsm::Services services,
+    std::shared_ptr<vsm::State> state,
     std::shared_ptr<org::Buffer> clipmapInfoBuffer,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
@@ -24,6 +25,7 @@ VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     std::shared_ptr<org::Buffer> statsBuffer,
     std::shared_ptr<VirtualShadowInvalidationQueue> extensionInvalidations)
     : m_services(services)
+    , m_state(std::move(state))
     , m_clipmapInfoBuffer(std::move(clipmapInfoBuffer))
     , m_pageTableTexture(std::move(pageTableTexture))
     , m_dirtyPageFlagsBuffer(std::move(dirtyPageFlagsBuffer))
@@ -65,7 +67,7 @@ void VirtualShadowMapInvalidatePagesPass::Update(const org::UpdateExecutionConte
     m_invalidateAllActiveClipmaps = false;
     if (m_extensionInvalidations) {
         auto batch = m_extensionInvalidations->Drain(
-            g_clodSkinnedShadowEffectiveDynamicClipmapCount.load(std::memory_order_relaxed));
+            m_state->Counters().effectiveDynamicClipmapCount.load(std::memory_order_relaxed));
         m_invalidateAllActiveClipmaps = batch.invalidateAllActiveClipmaps;
         extensionBounds.reserve(batch.bounds.size());
         for (const auto& bounds : batch.bounds) {
@@ -89,7 +91,8 @@ void VirtualShadowMapInvalidatePagesPass::Update(const org::UpdateExecutionConte
 VirtualShadowMapInvalidatePagesFrame VirtualShadowMapInvalidatePagesPass::Prepare(
     const VirtualShadowMapInvalidatePagesBindings&, const org::PassPrepareContext&) const
 {
-    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution, m_pendingBoundsCount, m_invalidateAllActiveClipmaps};
+    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution, m_pendingBoundsCount, m_invalidateAllActiveClipmaps,
+        m_state->Counters().activeLocalFaceCount.load(std::memory_order_relaxed)};
 }
 
 void VirtualShadowMapInvalidatePagesPass::Record(const VirtualShadowMapInvalidatePagesBindings& bindings,
@@ -100,8 +103,7 @@ void VirtualShadowMapInvalidatePagesPass::Record(const VirtualShadowMapInvalidat
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_DIRTY_FLAGS_DESCRIPTOR_INDEX] = recording.Index(bindings.dirtyFlags);
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_METADATA_DESCRIPTOR_INDEX] = recording.Index(bindings.pageMetadata);
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_COUNT] = CLodVirtualShadowMaxSupportedClipmapCount;
-    constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_LOCAL_FACE_COUNT] =
-        g_clodVirtualShadowActiveLocalFaceCount.load(std::memory_order_relaxed);
+    constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_LOCAL_FACE_COUNT] = frame.activeLocalFaceCount;
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_RESOLUTION] = frame.pageTableResolution;
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_VIEW_INFO_DESCRIPTOR_INDEX] = recording.Index(bindings.pageViewInfo);
     constants[CLOD_VIRTUAL_SHADOW_INVALIDATE_STATS_DESCRIPTOR_INDEX] = recording.Index(bindings.stats);

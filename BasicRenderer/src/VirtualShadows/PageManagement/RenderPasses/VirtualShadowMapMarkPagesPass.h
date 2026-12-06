@@ -1,6 +1,7 @@
 #pragma once
 
 #include <VSM/VsmServices.h>
+#include <VSM/VsmTypes.h>
 #include <VSM/VsmFrame.h>
 
 #include <memory>
@@ -41,6 +42,8 @@ class VirtualShadowMapMarkPagesPass final : public org::TypedRenderGraphPass<Vir
 public:
     VirtualShadowMapMarkPagesPass(
         vsm::Services services,
+        // The VSM's state: this pass publishes or reads its frame counters.
+        std::shared_ptr<vsm::State> state,
         std::shared_ptr<org::Buffer> tileWorkBuffer,
         std::shared_ptr<org::Buffer> tileCountBuffer,
         std::shared_ptr<org::Buffer> indirectArgsBuffer,
@@ -60,6 +63,7 @@ public:
 
 private:
     vsm::Services m_services;
+    std::shared_ptr<vsm::State> m_state;
 
     std::shared_ptr<const vsm::IFrameSource> m_frameSource;
     std::shared_ptr<org::Buffer> m_tileWorkBuffer;

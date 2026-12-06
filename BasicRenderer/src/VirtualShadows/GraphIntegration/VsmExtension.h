@@ -87,6 +87,8 @@ public:
     const VirtualShadowMapBuildOptions& Options() const noexcept { return m_options; }
     // The services of the options' host, looked up once.
     const vsm::Services& HostServices() const noexcept { return m_services; }
+    // The VSM's state: the options' or the build's own.
+    const std::shared_ptr<vsm::State>& SharedState() const noexcept { return m_state; }
     // Made on the first call, from the build's settings and the host's persistent atlas.
     const VsmResources& Resources();
     VsmLeadWriterLink& LeadWriter() noexcept { return m_leadWriter; }
@@ -103,6 +105,7 @@ private:
 
     VirtualShadowMapBuildOptions m_options;
     vsm::Services m_services;
+    std::shared_ptr<vsm::State> m_state;
     std::once_flag m_resourcesMade;
     VsmResources m_resources;
     VsmLeadWriterLink m_leadWriter;

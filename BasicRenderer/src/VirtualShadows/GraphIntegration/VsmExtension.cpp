@@ -80,6 +80,7 @@ vsm::Services ServicesOf(const VirtualShadowMapBuildOptions& options)
 VirtualShadowMapBuild::VirtualShadowMapBuild(VirtualShadowMapBuildOptions options)
     : m_options(std::move(options))
     , m_services(ServicesOf(m_options))
+    , m_state(m_options.state ? m_options.state : std::make_shared<vsm::State>())
 {}
 
 const VsmResources& VirtualShadowMapBuild::Resources()
@@ -115,11 +116,8 @@ vsm::WriterContext VirtualShadowMapBuild::MakeWriterContext()
     context.statistics = resources.stats;
     if (const auto& writers = m_options.writers) {
         context.invalidationQueue = writers->GetInvalidationQueue();
-        context.state = writers->GetState();
     }
-    else {
-        context.state = CLodVirtualShadowDefaultState();
-    }
+    context.state = m_state;
     context.anchors = Anchors();
     return context;
 }
@@ -539,6 +537,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
         shadowSetupPassName,
         std::make_shared<VirtualShadowMapSetupPass>(
             services,
+            m_build->SharedState(),
             r.pageTable,
             r.pageMetadata,
             r.allocationCount,
@@ -576,6 +575,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
         shadowInvalidatePagesPassName,
         std::make_shared<VirtualShadowMapInvalidatePagesPass>(
             services,
+            m_build->SharedState(),
             r.clipmapInfo,
             r.pageTable,
             r.dirtyPageFlags,
@@ -610,6 +610,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
         shadowMarkPagesPassName,
         std::make_shared<VirtualShadowMapMarkPagesPass>(
             services,
+            m_build->SharedState(),
             r.markTileWork,
             r.markTileCount,
             r.markTileIndirectArgs,

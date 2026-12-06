@@ -1,6 +1,7 @@
 #pragma once
 
 #include <VSM/VsmServices.h>
+#include <VSM/VsmTypes.h>
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -21,6 +22,7 @@ struct VirtualShadowMapInvalidatePagesFrame {
     uint32_t pageTableResolution = 0;
     uint32_t pendingBoundsCount = 0;
     bool invalidateAllActiveClipmaps = false;
+    uint32_t activeLocalFaceCount = 0;
 };
 
 class VirtualShadowMapInvalidatePagesPass final : public org::TypedRenderGraphPass<VirtualShadowMapInvalidatePagesPass,
@@ -28,6 +30,8 @@ class VirtualShadowMapInvalidatePagesPass final : public org::TypedRenderGraphPa
 public:
     VirtualShadowMapInvalidatePagesPass(
         vsm::Services services,
+        // The VSM's state: this pass publishes or reads its frame counters.
+        std::shared_ptr<vsm::State> state,
         std::shared_ptr<org::Buffer> clipmapInfoBuffer,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
@@ -46,6 +50,7 @@ public:
 
 private:
     vsm::Services m_services;
+    std::shared_ptr<vsm::State> m_state;
     std::shared_ptr<org::Buffer> m_clipmapInfoBuffer;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_dirtyPageFlagsBuffer;

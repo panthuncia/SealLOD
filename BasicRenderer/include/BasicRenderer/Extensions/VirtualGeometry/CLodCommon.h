@@ -340,18 +340,6 @@ static_assert(sizeof(CLodAVBOITEarlyDepthTileIndirectCommand) == 28u, "CLodAVBOI
 // Reserving maxVisibleClusters * maxBlocksPerCluster can consume several GiB.
 inline constexpr uint32_t CLodVirtualShadowExpandedRecordCapacityMultiplier = 4u;
 inline constexpr uint32_t CLodVirtualShadowMovedInstanceBitCapacity = 1u << 20;
-// Set only after a streaming-feedback frame was dropped and a readback slot
-// subsequently became available. The VSM setup pass consumes this as a
-// one-shot conservative recovery.
-inline std::atomic<bool> g_clodVirtualShadowFeedbackRecoveryRequested{false};
-// Local light faces holding slices this frame, published by the VSM setup pass. Slice passes dispatch over
-// CLodVirtualShadowActiveSliceCount() rather than every slice the page table has room for.
-inline std::atomic<uint32_t> g_clodVirtualShadowActiveLocalFaceCount{0u};
-inline uint32_t CLodVirtualShadowActiveSliceCount() noexcept {
-    const uint32_t faces = g_clodVirtualShadowActiveLocalFaceCount.load(std::memory_order_relaxed);
-    return CLodVirtualShadowFirstLocalSlice +
-        (faces < CLodVirtualShadowMaxLocalFaceCount ? faces : CLodVirtualShadowMaxLocalFaceCount) * CLodVirtualShadowLocalSlicesPerFace;
-}
 constexpr uint32_t CLodVirtualShadowMovedInstanceBitWordCount()
 {
     return (CLodVirtualShadowMovedInstanceBitCapacity + 31u) / 32u;
@@ -414,6 +402,14 @@ inline std::atomic<uint32_t>& g_clodSkinnedShadowActiveClipmapCount = CLodVirtua
 inline std::atomic<uint32_t>& g_clodSkinnedShadowDynamicClipmapMask = CLodVirtualShadowDefaultState()->Counters().dynamicClipmapMask;
 inline std::atomic<uint64_t>& g_clodSkinnedShadowClassificationGeneration = CLodVirtualShadowDefaultState()->Counters().classificationGeneration;
 inline std::atomic<uint64_t>& g_clodSkinnedShadowOneShotInvalidationCount = CLodVirtualShadowDefaultState()->Counters().oneShotInvalidationCount;
+// Local light faces holding slices this frame (vsm::FrameCounters::activeLocalFaceCount), and the feedback recovery request
+// (vsm::State::FeedbackRecoveryRequest): CLod streaming sets it after a dropped streaming-feedback frame, once a readback
+// slot is free again.
+inline std::atomic<uint32_t>& g_clodVirtualShadowActiveLocalFaceCount = CLodVirtualShadowDefaultState()->Counters().activeLocalFaceCount;
+inline std::atomic<bool>& g_clodVirtualShadowFeedbackRecoveryRequested = CLodVirtualShadowDefaultState()->FeedbackRecoveryRequest();
+inline uint32_t CLodVirtualShadowActiveSliceCount() noexcept {
+    return CLodVirtualShadowActiveSliceCount(g_clodVirtualShadowActiveLocalFaceCount.load(std::memory_order_relaxed));
+}
 
 
 inline constexpr uint32_t CLodReyesMaxSplitPassCount = 4u;

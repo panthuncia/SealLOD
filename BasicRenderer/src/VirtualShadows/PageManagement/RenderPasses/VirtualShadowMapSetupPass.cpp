@@ -111,6 +111,7 @@ int32_t ClampClearOffset(int64_t delta, uint32_t pageTableResolution)
 
 VirtualShadowMapSetupPass::VirtualShadowMapSetupPass(
     vsm::Services services,
+    std::shared_ptr<vsm::State> state,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> pageMetadataBuffer,
     std::shared_ptr<org::Buffer> allocationCountBuffer,
@@ -127,6 +128,7 @@ VirtualShadowMapSetupPass::VirtualShadowMapSetupPass(
     std::shared_ptr<const vsm::IFrameSource> frameSource,
     bool forceResetResources)
     : m_services(services)
+    , m_state(std::move(state))
     , m_pageTableTexture(std::move(pageTableTexture))
     , m_pageMetadataBuffer(std::move(pageMetadataBuffer))
     , m_allocationCountBuffer(std::move(allocationCountBuffer))
@@ -185,7 +187,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     const bool forceResetResources = m_forceResetResources || disableVirtualShadowPageCaching || renderResolutionResetPending;
     m_forceResetResources = false;
     m_feedbackRecoveryRefresh =
-        g_clodVirtualShadowFeedbackRecoveryRequested.exchange(
+        m_state->FeedbackRecoveryRequest().exchange(
             false,
             std::memory_order_acq_rel);
     if (renderResolutionResetPending) {
@@ -375,18 +377,18 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                 m_previousClipmapPageOffsetX[clipmapIndex] = pageOffsetX;
                 m_previousClipmapPageOffsetY[clipmapIndex] = pageOffsetY;
             }
-			g_clodSkinnedShadowEffectiveDynamicClipmapCount.store(
+			m_state->Counters().effectiveDynamicClipmapCount.store(
 				effectiveDynamicClipmapCount, std::memory_order_relaxed);
-			g_clodSkinnedShadowActiveClipmapCount.store(
+			m_state->Counters().activeClipmapCount.store(
 				clipmapCount, std::memory_order_relaxed);
-			g_clodSkinnedShadowDynamicClipmapMask.store(
+			m_state->Counters().dynamicClipmapMask.store(
 				effectiveDynamicClipmapCount >= 32u
 					? 0xFFFFFFFFu
 					: ((1u << effectiveDynamicClipmapCount) - 1u),
 				std::memory_order_relaxed);
 			if (reclassifiedClipmapCount != 0u) {
-				g_clodSkinnedShadowClassificationGeneration.fetch_add(1u, std::memory_order_relaxed);
-				g_clodSkinnedShadowOneShotInvalidationCount.fetch_add(
+				m_state->Counters().classificationGeneration.fetch_add(1u, std::memory_order_relaxed);
+				m_state->Counters().oneShotInvalidationCount.fetch_add(
 					reclassifiedClipmapCount, std::memory_order_relaxed);
 			}
         }
@@ -527,7 +529,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     for (uint32_t face = 0; face < CLodVirtualShadowMaxLocalFaceCount; ++face) {
         if (!localFaceSeen[face]) m_previousLocalFaces[face].valid = false;
     }
-    g_clodVirtualShadowActiveLocalFaceCount.store(activeLocalFaceCount, std::memory_order_relaxed);
+    m_state->Counters().activeLocalFaceCount.store(activeLocalFaceCount, std::memory_order_relaxed);
 
     runtimeState.clipmapCount = activeClipmapCount;
     runtimeState.supportedClipmapCount = CLodVirtualShadowMaxSupportedClipmapCount;
@@ -574,7 +576,7 @@ VirtualShadowMapSetupFrame VirtualShadowMapSetupPass::Prepare(
     const auto config = GetVirtualShadowResolutionConfig(m_services);
     VirtualShadowMapSetupFrame frame{};
     frame.pageTableResolution = config.pageTableResolution;
-    frame.sliceCount = CLodVirtualShadowActiveSliceCount();
+    frame.sliceCount = CLodVirtualShadowActiveSliceCount(m_state->Counters().activeLocalFaceCount.load(std::memory_order_relaxed));
     frame.packedConfig0 =
         ((config.pageTableResolution & CLOD_VIRTUAL_SHADOW_SETUP_PAGE_TABLE_RESOLUTION_MASK) << CLOD_VIRTUAL_SHADOW_SETUP_PAGE_TABLE_RESOLUTION_SHIFT) |
         ((frame.sliceCount & CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_COUNT_MASK) << CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_COUNT_SHIFT) |

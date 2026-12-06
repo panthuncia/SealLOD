@@ -82,6 +82,7 @@ struct FrameSnapshot {
     uint32_t dynamicClipmapMask = 0u;
     uint64_t classificationGeneration = 0u;     // advances when a level changes between the static and dynamic layers
     uint64_t oneShotInvalidationCount = 0u;     // levels invalidated by such changes, in total
+    uint32_t activeLocalFaceCount = 0u;         // local light faces holding slices
 };
 
 // The counters behind FrameSnapshot. The VSM's setup writes them while it sets up a frame; anything may read them.
@@ -91,6 +92,7 @@ struct FrameCounters {
     std::atomic<uint32_t> dynamicClipmapMask{0u};
     std::atomic<uint64_t> classificationGeneration{0u};
     std::atomic<uint64_t> oneShotInvalidationCount{0u};
+    std::atomic<uint32_t> activeLocalFaceCount{0u}; // local light faces holding slices this frame
 };
 
 // What a writer reads of the VSM's configuration and frame, at execution as well as at build: one per VSM, shared.
@@ -108,9 +110,14 @@ public:
     FrameCounters& Counters() noexcept { return m_counters; }
     const FrameCounters& Counters() const noexcept { return m_counters; }
 
+    // Set by a writer after it lost a frame of feedback (CLod streaming, once a readback slot is free again); the VSM's setup
+    // takes it and refreshes conservatively for one frame.
+    std::atomic<bool>& FeedbackRecoveryRequest() noexcept { return m_feedbackRecoveryRequest; }
+
 private:
     ResolutionSource m_resolution;
     FrameCounters m_counters;
+    std::atomic<bool> m_feedbackRecoveryRequest{false};
 };
 
 } // namespace vsm

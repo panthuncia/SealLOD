@@ -21,7 +21,7 @@ namespace clod { class CLodBuildContext; }
 class CLodStreamingSystem;
 class CLodStreamingGraphBinding;
 class ICLodGeometryStorage;
-namespace vsm { class WriterRegistry; struct Anchors; }
+namespace vsm { class WriterRegistry; class State; struct Anchors; }
 class VirtualShadowMapBuild;
 
 // What one frame build's virtual shadow map is made from.
@@ -42,6 +42,9 @@ struct VirtualShadowMapBuildOptions {
     // The host whose services the VSM uses (VSM/VsmServices.h): its pipelines (required) and settings. BasicRenderer's
     // CLod module host, or its own BrModuleHost when none is set (BrVsmModuleHost).
     org::modules::IModuleHost* host = nullptr;
+    // The VSM's state (VSM/VsmTypes.h), shared with its writers: the writer registry's. BasicRenderer:
+    // CLodVirtualShadowDefaultState(). Without one the build makes its own.
+    std::shared_ptr<vsm::State> state;
     // The build's CLod context: the diagnostics directory the VSM lists its resources in.
     std::shared_ptr<clod::CLodBuildContext> buildContext;
 };

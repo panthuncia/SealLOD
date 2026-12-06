@@ -87,6 +87,7 @@ FrameSnapshot State::Frame() const
         .dynamicClipmapMask = m_counters.dynamicClipmapMask.load(std::memory_order_relaxed),
         .classificationGeneration = m_counters.classificationGeneration.load(std::memory_order_relaxed),
         .oneShotInvalidationCount = m_counters.oneShotInvalidationCount.load(std::memory_order_relaxed),
+        .activeLocalFaceCount = m_counters.activeLocalFaceCount.load(std::memory_order_relaxed),
     };
 }
 
