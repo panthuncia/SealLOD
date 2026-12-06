@@ -42,6 +42,17 @@ namespace br::render {
     {
         return std::make_shared<VirtualShadowMapBuild>(std::move(options));
     }
+    vsm::PublishResource CLodVsmDiagnosticsPublisher(std::shared_ptr<clod::CLodBuildContext> buildContext)
+    {
+        return [buildContext = std::move(buildContext)](const std::shared_ptr<org::Resource>& resource, vsm::DiagnosticBuffer buffer) {
+            const auto& traits = GetVariantTraits(CLodExtensionType::Shadow);
+            switch (buffer) {
+            case vsm::DiagnosticBuffer::Stats: PublishCLodResource<CLodVirtualShadowStatsTag>(buildContext.get(), traits, resource); break;
+            case vsm::DiagnosticBuffer::RuntimeState: PublishCLodResource<CLodVirtualShadowRuntimeStateTag>(buildContext.get(), traits, resource); break;
+            default: PublishCLodResource(buildContext.get(), traits, resource); break;
+            }
+        };
+    }
     std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<VirtualShadowMapBuild> build)
     {
         return std::make_unique<VsmExtension>(std::move(build));

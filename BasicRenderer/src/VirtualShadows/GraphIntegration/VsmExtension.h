@@ -10,7 +10,7 @@
 
 #include <VSM/VsmWriter.h>
 
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodModule.h>
+#include <VSM/VsmBuildOptions.h>
 
 #include "Interfaces/IResourceProvider.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
@@ -82,9 +82,9 @@ struct VsmLeadWriterLink {
 // variant. Whichever is made first makes the resources.
 class VirtualShadowMapBuild {
 public:
-    explicit VirtualShadowMapBuild(VirtualShadowMapBuildOptions options);
+    explicit VirtualShadowMapBuild(vsm::BuildOptions options);
 
-    const VirtualShadowMapBuildOptions& Options() const noexcept { return m_options; }
+    const vsm::BuildOptions& Options() const noexcept { return m_options; }
     // The services of the options' host, looked up once.
     const vsm::Services& HostServices() const noexcept { return m_services; }
     // The VSM's state: the options' or the build's own.
@@ -103,7 +103,7 @@ public:
 private:
     void MakeResources();
 
-    VirtualShadowMapBuildOptions m_options;
+    vsm::BuildOptions m_options;
     vsm::Services m_services;
     std::shared_ptr<vsm::State> m_state;
     std::once_flag m_resourcesMade;
@@ -115,9 +115,8 @@ private:
 // The virtual shadow map's page management as its own extension ("VirtualShadows", after CLodShadow in the visibility epoch):
 // setup, invalidation, marking, allocation, admission, clearing and active blocks before the writers draw; the writers'
 // preparation and raster passes; fallback pages, dirty bits and composition after. It provides the resources receivers read.
-// Still in BasicRenderer (stage A2 of the CLod library plan): its passes read CLod's view inputs and frame, and keep the
-// CLodShadow pass and resource names. Page upgrades come from VirtualShadowMapBuildOptions::upgrades; moved instances are the
-// CLod writer's preparation pass.
+// Still in BasicRenderer (stage A2 of the CLod library plan). Page upgrades come from vsm::BuildOptions::upgrades; moved
+// instances are the CLod writer's preparation pass.
 class VsmExtension final : public org::IRenderGraphExtension, public org::IResourceProvider {
 public:
     explicit VsmExtension(std::shared_ptr<VirtualShadowMapBuild> build);

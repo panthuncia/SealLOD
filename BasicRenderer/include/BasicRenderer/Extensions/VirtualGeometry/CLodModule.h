@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <VSM/VsmFrame.h>
+#include <VSM/VsmBuildOptions.h>
 #include <VSM/VsmUpgrades.h>
 
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
@@ -24,30 +25,8 @@ class ICLodGeometryStorage;
 namespace vsm { class WriterRegistry; class State; struct Anchors; }
 class VirtualShadowMapBuild;
 
-// What one frame build's virtual shadow map is made from.
-namespace org::modules { class IModuleHost; }
-
-struct VirtualShadowMapBuildOptions {
-    // The build's writers (FrameBuildOutputs::virtualShadowCasters), besides CLod's shadow variant.
-    std::shared_ptr<vsm::WriterRegistry> writers;
-    // The host's persistent atlas for this build (vsm::EnsureDirectionalAtlas). Without one that matches the build's settings,
-    // the build makes its own.
-    std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
-    // The host's frame: the primary camera, the shadow lights and their views (BasicRenderer: MakeBrVsmFrameSource).
-    std::shared_ptr<const vsm::IFrameSource> frameSource;
-    // The page upgrade requests the VSM admits (CLod streaming's: CLodVirtualShadowUpgrades). Empty: none.
-    vsm::UpgradeQueue upgrades;
-    // The host passes that read the shadow map this frame: the VSM's last pass runs before them.
-    std::vector<std::string> receiverPasses;
-    // The host whose services the VSM uses (VSM/VsmServices.h): its pipelines (required) and settings. BasicRenderer's
-    // CLod module host, or its own BrModuleHost when none is set (BrVsmModuleHost).
-    org::modules::IModuleHost* host = nullptr;
-    // The VSM's state (VSM/VsmTypes.h), shared with its writers: the writer registry's. BasicRenderer:
-    // CLodVirtualShadowDefaultState(). Without one the build makes its own.
-    std::shared_ptr<vsm::State> state;
-    // The build's CLod context: the diagnostics directory the VSM lists its resources in.
-    std::shared_ptr<clod::CLodBuildContext> buildContext;
-};
+// What one frame build's virtual shadow map is made from (VSM/VsmBuildOptions.h).
+using VirtualShadowMapBuildOptions = vsm::BuildOptions;
 
 // The CLod variants, each its own extension over the shared CLod pipeline.
 enum class CLodExtensionType {
@@ -112,6 +91,9 @@ namespace br::render {
     // One frame build's virtual shadow map, shared by the shadow variant (CLodExtensionOptions::virtualShadowMap) and the VSM
     // extension over it. Register the VSM extension after the shadow variant, in the same epoch.
     std::shared_ptr<VirtualShadowMapBuild> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options);
+    // Lists the VSM's resources in CLod's diagnostics directory, under the shadow variant (VirtualShadowMapBuildOptions::
+    // publishResource), recorded in the build's context.
+    vsm::PublishResource CLodVsmDiagnosticsPublisher(std::shared_ptr<clod::CLodBuildContext> buildContext);
     std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<VirtualShadowMapBuild> build);
     // CLod streaming's page upgrade requests, for the VSM (VirtualShadowMapBuildOptions::upgrades). Empty without a system.
     vsm::UpgradeQueue CLodVirtualShadowUpgrades(const std::shared_ptr<CLodStreamingSystem>& streamingSystem);

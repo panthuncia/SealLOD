@@ -38,13 +38,6 @@
 
 namespace {
 
-// The VSM keeps the shadow variant's names until it leaves BasicRenderer: pass and resource names are what telemetry, captures
-// and writers (SARP grass) know it by.
-const CLodVariantTraits& Traits()
-{
-    return GetVariantTraits(CLodExtensionType::Shadow);
-}
-
 std::string PassName(std::string_view suffix)
 {
     return std::string(vsm::kPassPrefix) + std::string(suffix);
@@ -130,8 +123,9 @@ bool VirtualShadowMapBuild::TakeResetRequest() noexcept
 
 void VirtualShadowMapBuild::MakeResources()
 {
-    const auto& traits = Traits();
-    clod::CLodBuildContext* const diagnostics = m_options.buildContext.get();
+    const auto Publish = [this](vsm::DiagnosticBuffer buffer, const auto& resource) {
+        if (resource && m_options.publishResource) m_options.publishResource(resource, buffer);
+    };
     auto& r = m_resources;
     r.providerEnabled = m_services.TryGetBool("enableShadows").value();
     const vsm::ResolutionSettings resolutionSettings = vsm::ReadResolutionSettings(m_services);
@@ -175,21 +169,21 @@ void VirtualShadowMapBuild::MakeResources()
         r.pageTable = org::PixelBuffer::CreateSharedUnmaterialized(vsm::PageTableDescription());
         r.pageTable->SetName(ResourceName("Page Table"));
     }
-    PublishCLodResource<CLodVirtualShadowPageTableTag>(diagnostics, traits, r.pageTable);
+    Publish(vsm::DiagnosticBuffer::None, r.pageTable);
 
     if (!r.physicalPages) {
         r.physicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
             vsm::PhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
         r.physicalPages->SetName(ResourceName("Physical Pages"));
     }
-    PublishCLodResource<CLodVirtualShadowPhysicalPagesTag>(diagnostics, traits, r.physicalPages);
+    Publish(vsm::DiagnosticBuffer::None, r.physicalPages);
 
     if (!r.staticPhysicalPages) {
         r.staticPhysicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
             vsm::PhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
         r.staticPhysicalPages->SetName(ResourceName("Static Physical Pages"));
     }
-    PublishCLodResource(diagnostics, traits, r.staticPhysicalPages);
+    Publish(vsm::DiagnosticBuffer::None, r.staticPhysicalPages);
 
     // The receiver-side buffers are the atlas's too (vsm::EnsureDirectionalAtlas), or this graph's own without one.
     const auto atlasBuffer = [&](const std::shared_ptr<org::Resource>& resource) {
@@ -201,11 +195,11 @@ void VirtualShadowMapBuild::MakeResources()
             maxShadowPhysicalPageCount, sizeof(CLodVirtualShadowPhysicalPageMeta), true, false, false, false);
         r.pageMetadata->SetName(ResourceName("Page Metadata Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowPageMetadataTag>(diagnostics, traits, r.pageMetadata);
+    Publish(vsm::DiagnosticBuffer::None, r.pageMetadata);
 
     r.writersIncomplete = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.writersIncomplete->SetName(ResourceName("Writers Incomplete Buffer"));
-    PublishCLodResource(diagnostics, traits, r.writersIncomplete);
+    Publish(vsm::DiagnosticBuffer::None, r.writersIncomplete);
 
     // The upgrade upload slots are the atlas's too: CLod streaming maps them from its worker, and the same slots carry over
     // from one graph to the next. Streaming takes them through the build's binding at the attach
@@ -230,49 +224,49 @@ void VirtualShadowMapBuild::MakeResources()
         }
     }
     for (const auto& buffer : r.upgradeUploadBuffers) {
-        PublishCLodResource(diagnostics, traits, buffer);
+        Publish(vsm::DiagnosticBuffer::None, buffer);
     }
 
     r.predictiveCandidates = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictiveCandidateCapacity, sizeof(CLodVirtualShadowPredictiveInvalidationCandidate), true, false, false);
     r.predictiveCandidates->SetName(ResourceName("Predictive Invalidation Candidates Buffer"));
-    PublishCLodResource(diagnostics, traits, r.predictiveCandidates);
+    Publish(vsm::DiagnosticBuffer::None, r.predictiveCandidates);
 
     r.predictiveCandidateCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.predictiveCandidateCount->SetName(ResourceName("Predictive Invalidation Candidate Count Buffer"));
-    PublishCLodResource(diagnostics, traits, r.predictiveCandidateCount);
+    Publish(vsm::DiagnosticBuffer::None, r.predictiveCandidateCount);
 
     r.predictiveRawPages = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictiveRawPageCapacity, sizeof(CLodVirtualShadowPredictedRawPage), true, false, false);
     r.predictiveRawPages->SetName(ResourceName("Predictive Raw Pages Buffer"));
-    PublishCLodResource(diagnostics, traits, r.predictiveRawPages);
+    Publish(vsm::DiagnosticBuffer::None, r.predictiveRawPages);
 
     r.predictiveRawPageCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.predictiveRawPageCount->SetName(ResourceName("Predictive Raw Page Count Buffer"));
-    PublishCLodResource(diagnostics, traits, r.predictiveRawPageCount);
+    Publish(vsm::DiagnosticBuffer::None, r.predictiveRawPageCount);
 
     r.predictedScratchBitset = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowFallbackDependencyHashCapacity, sizeof(uint64_t), true, false, false, true);
     r.predictedScratchBitset->SetName(ResourceName("Predicted Invalidation Scratch Bitset Buffer"));
-    PublishCLodResource(diagnostics, traits, r.predictedScratchBitset);
+    Publish(vsm::DiagnosticBuffer::None, r.predictedScratchBitset);
 
     r.predictedPages = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowPredictedPageListCapacity(), sizeof(CLodVirtualShadowPredictedPage), true, false, false, false);
     r.predictedPages->SetName(ResourceName("Predicted Invalidation Pages Buffer"));
-    PublishCLodResource(diagnostics, traits, r.predictedPages);
+    Publish(vsm::DiagnosticBuffer::None, r.predictedPages);
 
     r.predictedPageCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, false);
     r.predictedPageCount->SetName(ResourceName("Predicted Invalidation Page Count Buffer"));
-    PublishCLodResource(diagnostics, traits, r.predictedPageCount);
+    Publish(vsm::DiagnosticBuffer::None, r.predictedPageCount);
 
     r.allocationRequests = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxAllocationRequests, sizeof(CLodVirtualShadowPageAllocationRequest), true, false, false, true);
     r.allocationRequests->SetName(ResourceName("Allocation Requests Buffer"));
-    PublishCLodResource<CLodVirtualShadowAllocationRequestsTag>(diagnostics, traits, r.allocationRequests);
+    Publish(vsm::DiagnosticBuffer::None, r.allocationRequests);
 
     r.allocationCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.allocationCount->SetName(ResourceName("Allocation Count Buffer"));
-    PublishCLodResource<CLodVirtualShadowAllocationCountTag>(diagnostics, traits, r.allocationCount);
+    Publish(vsm::DiagnosticBuffer::None, r.allocationCount);
 
     r.allocationIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(vsm::DispatchIndirectCommand), true, false, false);
     r.allocationIndirectArgs->SetName(ResourceName("Allocation Indirect Args Buffer"));
@@ -323,25 +317,25 @@ void VirtualShadowMapBuild::MakeResources()
     r.freePhysicalPages = CreateAliasedUnmaterializedStructuredBuffer(
         maxShadowPhysicalPageCount, sizeof(uint32_t), true, false, false, false);
     r.freePhysicalPages->SetName(ResourceName("Free Physical Pages Buffer"));
-    PublishCLodResource<CLodVirtualShadowFreePhysicalPagesTag>(diagnostics, traits, r.freePhysicalPages);
+    Publish(vsm::DiagnosticBuffer::None, r.freePhysicalPages);
 
     r.reusablePhysicalPages = CreateAliasedUnmaterializedStructuredBuffer(
         maxShadowPhysicalPageCount, sizeof(uint32_t), true, false, false, false);
     r.reusablePhysicalPages->SetName(ResourceName("Reusable Physical Pages Buffer"));
-    PublishCLodResource<CLodVirtualShadowReusablePhysicalPagesTag>(diagnostics, traits, r.reusablePhysicalPages);
+    Publish(vsm::DiagnosticBuffer::None, r.reusablePhysicalPages);
 
     r.pageListHeader = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowPageListHeader), true, false, false, false);
     r.pageListHeader->SetName(ResourceName("Page List Header Buffer"));
-    PublishCLodResource<CLodVirtualShadowPageListHeaderTag>(diagnostics, traits, r.pageListHeader);
+    Publish(vsm::DiagnosticBuffer::None, r.pageListHeader);
 
     r.dirtyPageFlags = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowDirtyWordCount(maxShadowPhysicalPageCount), sizeof(uint32_t), true, false, false, false);
     r.dirtyPageFlags->SetName(ResourceName("Dirty Page Flags Buffer"));
-    PublishCLodResource<CLodVirtualShadowDirtyPageFlagsTag>(diagnostics, traits, r.dirtyPageFlags);
+    Publish(vsm::DiagnosticBuffer::None, r.dirtyPageFlags);
 
     r.dirtyPageHierarchy = org::PixelBuffer::CreateSharedUnmaterialized(vsm::DirtyHierarchyDescription());
     r.dirtyPageHierarchy->SetName(ResourceName("Dirty Hierarchy"));
-    PublishCLodResource<CLodVirtualShadowDirtyHierarchyTag>(diagnostics, traits, r.dirtyPageHierarchy);
+    Publish(vsm::DiagnosticBuffer::None, r.dirtyPageHierarchy);
 
     // Slice rows, then view rows (CLodVirtualShadowClipInfoRowCount).
     r.clipmapInfo = atlas ? atlasBuffer(atlas->clipmapInfo) : nullptr;
@@ -350,12 +344,12 @@ void VirtualShadowMapBuild::MakeResources()
             CLodVirtualShadowClipInfoRowCount, sizeof(CLodVirtualShadowClipmapInfo), true, false, false, false);
         r.clipmapInfo->SetName(ResourceName("Clipmap Info Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowClipmapInfoTag>(diagnostics, traits, r.clipmapInfo);
+    Publish(vsm::DiagnosticBuffer::None, r.clipmapInfo);
 
     r.markClipmapData = CreateAliasedUnmaterializedStructuredBuffer(
         CLodVirtualShadowMaxSupportedClipmapCount, sizeof(CLodVirtualShadowMarkClipmapData), true, false, false, false);
     r.markClipmapData->SetName(ResourceName("Mark Clipmap Data Buffer"));
-    PublishCLodResource(diagnostics, traits, r.markClipmapData);
+    Publish(vsm::DiagnosticBuffer::None, r.markClipmapData);
 
     r.compactMainCamera = atlas ? atlasBuffer(atlas->mainCamera) : nullptr;
     if (!r.compactMainCamera) {
@@ -378,18 +372,18 @@ void VirtualShadowMapBuild::MakeResources()
             CLodVirtualShadowMaxDirectionalPageViewInfoEntryCount(), sizeof(float) * 4u, true, false, false, false);
         r.directionalPageViewInfo->SetName(ResourceName("Directional Page View Info Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowDirectionalPageViewInfoTag>(diagnostics, traits, r.directionalPageViewInfo);
+    Publish(vsm::DiagnosticBuffer::None, r.directionalPageViewInfo);
 
     r.runtimeState = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowRuntimeState), true, false, false);
     r.runtimeState->SetName(ResourceName("Runtime State Buffer"));
-    PublishCLodResource<CLodVirtualShadowRuntimeStateTag>(diagnostics, traits, r.runtimeState);
+    Publish(vsm::DiagnosticBuffer::RuntimeState, r.runtimeState);
 
     r.stats = atlas ? atlasBuffer(atlas->stats) : nullptr;
     if (!r.stats) {
         r.stats = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowStats), true, false, false, true);
         r.stats->SetName(ResourceName("Stats Buffer"));
     }
-    PublishCLodResource<CLodVirtualShadowStatsTag>(diagnostics, traits, r.stats);
+    Publish(vsm::DiagnosticBuffer::Stats, r.stats);
 
     // Usage hints for the memory introspection.
     const auto tag = [](const auto& resource) {
