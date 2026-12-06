@@ -413,6 +413,9 @@ set(VSM_PENDING_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/src/VirtualShadows/GraphIntegration/VsmExtension.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/src/VirtualShadows/GraphIntegration/VsmExtension.cpp")
 add_subdirectory("Plugins/VirtualShadows")
+# The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
+# "VsmShaders/" include prefix (PSOManager), through which its own shaders reach the writer contract too.
+vsm_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

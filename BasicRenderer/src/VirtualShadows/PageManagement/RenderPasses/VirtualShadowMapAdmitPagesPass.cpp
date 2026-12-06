@@ -11,8 +11,8 @@
 #include <algorithm>
 #include <tracy/Tracy.hpp>
 
-#include "../shaders/PerPassRootConstants/clodVirtualShadowAdmitPagesRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodVirtualShadowApplyUpgradesRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowAdmitPagesRootConstants.h>
+#include <VSM/RootConstants/clodVirtualShadowApplyUpgradesRootConstants.h>
 
 VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
     vsm::Services services,
@@ -43,9 +43,9 @@ VirtualShadowMapAdmitPagesBindings VirtualShadowMapAdmitPagesPass::Declare(org::
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     declaration.ConstantBuffer(VsmIn::View::FrameConstants);
     VirtualShadowMapAdmitPagesBindings bindings{
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
             L"CLodVirtualShadowAdmitPagesCSMain", "CLod.VirtualShadow.AdmitPages.PSO")),
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
             L"CLodVirtualShadowApplyExactUpgradesCSMain", "CLod.VirtualShadow.ApplyUpgrades.PSO")),
         declaration.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}),
         declaration.UnorderedAccess(m_dirtyPageFlagsBuffer),

@@ -1,13 +1,9 @@
 // CLod's shadow writer kernels: the pages under moved instances invalidated, and its completion reported to the virtual
 // shadow map (VirtualShadows/CLodWriter).
 #include "PerPassRootConstants/clodVirtualShadowReportCompletionRootConstants.h"
-#include "PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h"
+#include "VsmShaders/VSM/RootConstants/clodVirtualShadowInvalidateRootConstants.h"
 #include "host/clod_scene.hlsli"
-#include "include/vsm/vsmPageManagement.hlsli"
-// CLod's writer is still on the names before the VSM library.
-#include "include/clodVirtualShadowClipmap.hlsli"
-#include "include/clodVirtualShadowDepth.hlsli"
-#include "include/waveIntrinsicsHelpers.hlsli"
+#include "VsmShaders/vsmPageManagement.hlsli"
 
 // The CLod writer's part of the above: no culling queue or buffer dropped a record and no Reyes queue overflowed. Runs once,
 // after CLod's last shadow raster pass; sets the VSM's writers-incomplete flag when CLod's shadow work did not all run.
@@ -38,18 +34,18 @@ void CLodVirtualShadowReportWriterCompletionCSMain(uint3 dispatchThreadId : SV_D
 void CLodVirtualShadowInvalidatePagesCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     ConstantBuffer<ClodFrameConstants> perFrameBuffer = ClodHostFrameConstants();
-    StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo>
+    StructuredBuffer<VsmCompactShadowCameraInfo>
         compactShadowCameraBuffer =
             ResourceDescriptorHeap[ResourceDescriptorIndex(
                 Vsm::CompactShadowCameras)];
     StructuredBuffer<CLodVirtualShadowInvalidationInput> invalidationInputs = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_INPUTS_DESCRIPTOR_INDEX];
     StructuredBuffer<uint> invalidationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_INPUT_COUNT_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_INFO_DESCRIPTOR_INDEX];
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_INFO_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> dirtyFlags = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_DIRTY_FLAGS_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> pageMetadata = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_METADATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<float4> directionalPageViewInfo = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_STATS_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_STATS_DESCRIPTOR_INDEX];
 
     const uint inputIndex = dispatchThreadId.x;
     const uint inputCount = invalidationCountBuffer.Load(0);
@@ -62,7 +58,7 @@ void CLodVirtualShadowInvalidatePagesCSMain(uint3 dispatchThreadId : SV_Dispatch
     const ClodMeshTemplate instanceData = ClodHostLoadMeshTemplateForDraw(input.perMeshInstanceBufferIndex);
     const ClodInstanceTransform objectData = ClodHostLoadInstanceTransformForDraw(input.perMeshInstanceBufferIndex);
     const float baseRadius = instanceData.boundingSphere.sphere.w;
-    const uint clipmapCount = min(CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_COUNT, kCLodVirtualShadowClipmapCount);
+    const uint clipmapCount = min(CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_COUNT, kVsmClipmapCount);
 
     if ((input.flags & kCLodVirtualShadowInvalidationFlagUseCurrentBounds) != 0u)
     {

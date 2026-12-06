@@ -9,7 +9,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 
-#include "../shaders/PerPassRootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h>
 
 VirtualShadowMapClearDirtyBitsPass::VirtualShadowMapClearDirtyBitsPass(
     vsm::Services services,
@@ -36,7 +36,7 @@ VirtualShadowMapClearDirtyBitsBindings VirtualShadowMapClearDirtyBitsPass::Decla
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(VsmIn::View::FrameConstants);
     return {
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
             L"CLodVirtualShadowClearDirtyBitsCSMain", "CLod.VirtualShadow.ClearDirtyBits.PSO")),
         builder.UnorderedAccess(m_pageTableTexture, {static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)}),
         builder.UnorderedAccess(m_dirtyFlagsBuffer),

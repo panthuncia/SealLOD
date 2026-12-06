@@ -11,8 +11,18 @@ ClusterLOD (ORG-ClusterLOD) is one writer; others are hosts' own (grass, strand 
 
 The writer contract is here: `vsm::IWriter`, `vsm::WriterContext`, `vsm::WriterRegistry`, `vsm::InvalidationQueue`,
 `vsm::State` (resolution configuration and the sun's clipmap classification) and the anchors `vsm.prepare`,
-`vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize`. The page management passes and their shaders still live in
-BasicRenderer and move here next.
+`vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize`. So are the VSM's shaders (`shaders/`: page management and the
+`vsm.writer.v1` contract, `vsmWriter.v1.hlsli`) and the pass constant headers they share with the passes
+(`include/VSM/RootConstants/`). The page management passes and the graph extension still live in BasicRenderer and move
+here next.
+
+## Shaders
+
+A host compiles the shaders at run time. `vsm_stage_module_shaders(<target> <dir>)` copies them into `<dir>` (the shaders,
+`VSM/RootConstants/` and the OMS module ABI headers under `ORGModuleServices/Modules/`); the host registers `<dir>` as the
+`VsmShaders/` include prefix, and every include among them is spelled through it. The page management includes one host
+file, `host/vsm_view.hlsli`, from the host's shader root: the host view interface (cameras, frame constants, primary linear
+depth), whose resources are the logical inputs `VsmIn::View::*` (`VSM/VsmNames.h`).
 
 ## Building
 

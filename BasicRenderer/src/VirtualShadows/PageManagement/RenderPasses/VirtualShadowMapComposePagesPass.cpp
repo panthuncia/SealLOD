@@ -7,7 +7,7 @@
 #include <VSM/VsmSettingNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "../shaders/PerPassRootConstants/clodVirtualShadowComposeRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowComposeRootConstants.h>
 
 VirtualShadowMapComposePagesPass::VirtualShadowMapComposePagesPass(
     vsm::Services services,
@@ -28,7 +28,7 @@ VirtualShadowMapComposePagesPass::VirtualShadowMapComposePagesPass(
 VirtualShadowMapComposePagesBindings VirtualShadowMapComposePagesPass::Declare(org::PassBuilder& builder)
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
-    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowComposePhysicalPagesCSMain", "CLod.VirtualShadow.ComposePhysicalPages.PSO",
                 {{L"CLOD_VSM_TWO_LAYER_COMPOSE_VERSION", L"2"}})),
         builder.ShaderResource(m_staticPagesTexture), builder.UnorderedAccess(m_dynamicPagesTexture),

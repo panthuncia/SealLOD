@@ -3,8 +3,8 @@
 #ifndef VSM_WRITER_V1_HLSLI
 #define VSM_WRITER_V1_HLSLI
 
-#include "include/vsm/vsmClipmap.hlsli"
-#include "include/vsm/vsmDepth.hlsli"
+#include "VsmShaders/vsmClipmap.hlsli"
+#include "VsmShaders/vsmDepth.hlsli"
 
 // Public directional-VSM caster contract. Providers own their geometry,
 // culling and command formats; this file owns layer selection and depth output.

@@ -9,7 +9,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 
-#include "../shaders/PerPassRootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h>
 #include "Render/ShaderAPI.h"
 
 VirtualShadowMapDeduplicatePredictedPagesPass::VirtualShadowMapDeduplicatePredictedPagesPass(
@@ -42,9 +42,9 @@ VirtualShadowMapDeduplicatePredictedPagesBindings VirtualShadowMapDeduplicatePre
 {
     declaration.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     declaration.ConstantBuffer(VsmIn::View::FrameConstants);
-    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowClearPredictedPageDedupStateCSMain", "CLod.VirtualShadow.ClearPredictedPageDedupState.PSO")),
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowDeduplicatePredictedPagesCSMain", "CLod.VirtualShadow.DeduplicatePredictedPages.PSO")),
         declaration.ShaderResource(m_predictiveRawPagesBuffer),
         declaration.ShaderResource(m_predictiveRawPageCountBuffer),

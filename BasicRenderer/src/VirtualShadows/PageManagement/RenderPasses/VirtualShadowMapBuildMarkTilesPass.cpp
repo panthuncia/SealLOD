@@ -8,7 +8,7 @@
 #include <VSM/VsmSettingNames.h>
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h>
 
 VirtualShadowMapBuildMarkTilesPass::VirtualShadowMapBuildMarkTilesPass(
     vsm::Services services,
@@ -26,7 +26,7 @@ VirtualShadowMapBuildMarkTilesBindings VirtualShadowMapBuildMarkTilesPass::Decla
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ShaderResource(Subresources(VsmIn::View::PrimaryLinearDepth, org::Mip{ 0, 1 }));
-    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowBuildMarkTilesCSMain", "CLod.VirtualShadow.BuildMarkTiles.PSO")),
         builder.UnorderedAccess(m_tileWorkBuffer), builder.UnorderedAccess(m_tileCountBuffer)};
 }

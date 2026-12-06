@@ -49,9 +49,11 @@ generator and cache format (`CLodBuildCore`, `CLodCacheFormat`, public headers `
 builds BasicRenderer's side of them (`CLodBrSupport`: CLod host services, the cache source identity) and `CLodEvalTests`.
 BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `Plugins/VirtualShadows/` (the
 future ORG-VirtualShadowMaps repository) holds the virtual shadow map library; so far its writer contract (`VsmCore`,
-`VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through. Its shader side is still in
-`shaders/Include/vsm/`; the old header names there (`clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth.hlsli`,
-`virtualShadowCaster.hlsli`) are `#define` shims. The VSM's page management and resources are still in BasicRenderer, as
+`VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through, and its shaders (`Plugins/VirtualShadows/shaders/`:
+page management and the writer contract `vsmWriter.v1.hlsli`). They are staged into `VsmShaders/` beside `shaders/` in the
+runtime folder and reached through the `VsmShaders/` include prefix (registered by `PSOManager`); the renderer's old header
+names (`shaders/Include/clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth.hlsli`, `virtualShadowCaster.hlsli`) are
+`#define` shims over them. The VSM's page management and resources are still in BasicRenderer, as
 the `VirtualShadows` graph extension (`src/VirtualShadows/GraphIntegration/VsmExtension.h`), registered after `CLodShadow`.
 `VsmModuleBoundaryAudit` keeps host and writer headers out of it. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.

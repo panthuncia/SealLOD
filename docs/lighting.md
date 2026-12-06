@@ -273,7 +273,7 @@ one-texel depth bias. This is a hard shadow softened over one texel; `sourceRadi
 A caster provider is a writer of the virtual shadow map library (`vsm::IWriter`,
 [`Plugins/VirtualShadows/include/VSM/VsmWriter.h`](../Plugins/VirtualShadows/include/VSM/VsmWriter.h); the older names are
 `IVirtualShadowCasterProvider` in `Extensions/VirtualShadowCasterProvider.h`). It is offered the sun's clipmaps and a depth
-write for them (`vsm.writer.v1`: `shaders/Include/vsm/vsmWriter.v1.hlsli`), not the faces. Writers add preparation passes
+write for them (`vsm.writer.v1`: `VsmShaders/vsmWriter.v1.hlsli`, from `Plugins/VirtualShadows/shaders/`), not the faces. Writers add preparation passes
 after the VSM frees wrapped pages and raster passes after CLod's, before fallback pages are finalized; the anchors
 `vsm.prepare`, `vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize` name those points (`vsm::Anchors`, given to a writer
 when it registers), and `vsm::State` carries the resolution configuration and the sun's clipmap classification. There are two: SARP's grass, a mesh-shader pass, and strand hair
@@ -298,8 +298,11 @@ hold) is `VSM/VsmLayout.h`, its settings' ids `VSM/VsmSettingNames.h`. Its passe
 through their host's services (`vsm::Services`, `VSM/VsmServices.h`, from `VirtualShadowMapBuildOptions::host`; BasicRenderer
 passes `BrVsmModuleHost()`), and `vsm::ResolveResolutionConfig` turns the resolution settings into the page table and atlas
 sizes for the VSM and for CLod's `CLodVirtualShadowBuildRuntimeResolutionConfig` alike. The persistent atlas and the
-process-wide VSM state are still the renderer's (`CLodCommon.h`). Its kernels are `shaders/VirtualShadows/vsmPageManagement.hlsl`, over the helpers and buffer
-layouts in `shaders/Include/vsm/vsmPageManagement.hlsli`; CLod's writer kernels (moved-instance invalidation, completion) are
+process-wide VSM state are still the renderer's (`CLodCommon.h`). Its kernels are `vsmPageManagement.hlsl`, over the helpers and buffer layouts in
+`vsmPageManagement.hlsli`, both in `Plugins/VirtualShadows/shaders/` with their pass constant headers in
+`Plugins/VirtualShadows/include/VSM/RootConstants/`. The build stages them into `VsmShaders/` beside `shaders/`
+(`vsm_stage_module_shaders`) and the renderer registers that folder as the `VsmShaders/` include prefix before it compiles
+anything, since its own shaders reach the writer contract through it too; CLod's writer kernels (moved-instance invalidation, completion) are
 `shaders/ClusterLOD/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels read the host's views through their own
 interface, `host/vsm_view.hlsli` (cameras, frame constants, primary linear depth), whose resources are the logical names
 `VsmIn::View::*` (`VSM/VsmNames.h`); BasicRenderer implements it in `include/vsmHostView.hlsli` and binds the names to its

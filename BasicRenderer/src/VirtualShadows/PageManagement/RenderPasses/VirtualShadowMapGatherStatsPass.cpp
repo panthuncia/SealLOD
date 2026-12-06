@@ -9,7 +9,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 
-#include "../shaders/PerPassRootConstants/clodVirtualShadowGatherStatsRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowGatherStatsRootConstants.h>
 
 VirtualShadowMapGatherStatsPass::VirtualShadowMapGatherStatsPass(
     vsm::Services services,
@@ -39,7 +39,7 @@ VirtualShadowMapGatherStatsBindings VirtualShadowMapGatherStatsPass::Declare(org
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     builder.ConstantBuffer(VsmIn::View::FrameConstants);
-    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowGatherStatsCSMain", "CLod.VirtualShadow.GatherStats.PSO")),
         builder.ShaderResource(m_pageTableTexture, {static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)}), builder.ShaderResource(m_allocationCountBuffer),
         builder.ShaderResource(m_allocationIndirectArgsBuffer), builder.ShaderResource(m_pageListHeaderBuffer),

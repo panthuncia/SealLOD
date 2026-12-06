@@ -4,7 +4,7 @@
 
 #include <VSM/VsmRootConstants.h>
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/vsmBuildDispatchArgsRootConstants.h"
+#include <VSM/RootConstants/vsmBuildDispatchArgsRootConstants.h>
 
 VirtualShadowMapBuildDispatchArgsPass::VirtualShadowMapBuildDispatchArgsPass(
     vsm::Services services,
@@ -24,7 +24,7 @@ VirtualShadowMapBuildDispatchArgsBindings VirtualShadowMapBuildDispatchArgsPass:
 {
     builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
     VirtualShadowMapBuildDispatchArgsBindings bindings{
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
             L"VsmBuildDispatchArgsCSMain", "Vsm.BuildDispatchArgs.PSO")),
         builder.ShaderResource(m_sourceCounterBuffer),
         builder.UnorderedAccess(m_indirectArgsBuffer),

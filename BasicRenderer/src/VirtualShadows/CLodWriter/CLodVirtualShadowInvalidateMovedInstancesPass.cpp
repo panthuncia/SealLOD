@@ -10,7 +10,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "../shaders/PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowInvalidateRootConstants.h>
 
 CLodVirtualShadowInvalidateMovedInstancesPass::CLodVirtualShadowInvalidateMovedInstancesPass(
     std::shared_ptr<org::Buffer> invalidationInputsBuffer,

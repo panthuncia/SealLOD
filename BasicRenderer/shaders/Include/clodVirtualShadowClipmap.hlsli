@@ -1,9 +1,9 @@
 #ifndef __CLOD_VIRTUAL_SHADOW_CLIPMAP_HLSLI__
 #define __CLOD_VIRTUAL_SHADOW_CLIPMAP_HLSLI__
 
-// The names before the virtual shadow map library: include/vsm/vsmClipmap.hlsli under its old names, for shaders that have
+// The names before the virtual shadow map library: VsmShaders/vsmClipmap.hlsli under its old names, for shaders that have
 // not moved to the vsm names yet. New code includes the vsm header.
-#include "include/vsm/vsmClipmap.hlsli"
+#include "VsmShaders/vsmClipmap.hlsli"
 
 #define CLodVirtualShadowAnyRenderablePageInPageRect VsmAnyRenderablePageInPageRect
 #define CLodVirtualShadowAnyRenderablePageInPixelRect VsmAnyRenderablePageInPixelRect

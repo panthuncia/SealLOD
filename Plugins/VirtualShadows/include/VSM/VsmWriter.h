@@ -8,7 +8,7 @@
 //   (vsm.prepare). A writer culls or animates here, and may enqueue invalidations;
 // - raster, after the pages are allocated, cleared and their active blocks built (vsm.raster.begin) and before the VSM
 //   finalizes fallback pages (vsm.raster.end). A writer draws its casters here, with VsmWriterWriteDepthAtVirtualTexel
-//   (shader side: include/vsm/vsmWriter.v1.hlsli).
+//   (shader side: VsmShaders/vsmWriter.v1.hlsli).
 // Writers run in registration order; the passes of one writer chain in the order it adds them.
 //
 // The shader side of the contract is vsm.writer.v1: the page table and physical page layout (vsm/vsmClipmap.hlsli), the

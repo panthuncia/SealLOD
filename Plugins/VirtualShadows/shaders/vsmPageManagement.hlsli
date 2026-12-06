@@ -1,17 +1,17 @@
 #ifndef VSM_PAGE_MANAGEMENT_HLSLI
 #define VSM_PAGE_MANAGEMENT_HLSLI
 
-// The virtual shadow map's page-management helpers and buffer layouts: shared by its kernels (VirtualShadows/vsmPageManagement.hlsl)
+// The virtual shadow map's page-management helpers and buffer layouts: shared by its kernels (vsmPageManagement.hlsl)
 // and by the writers that feed page invalidation and completion (ClusterLOD/clodVsmWriter.hlsl).
 
-#include "include/cbuffers.hlsli"
-#include "include/vsm/vsmClipmap.hlsli"
-#include "include/vsm/vsmDepth.hlsli"
-#include "include/vsm/vsmWave.hlsli"
-#include "PerPassRootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h"
-#include "PerPassRootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h"
-#include "PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h"
-#include "PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
+#include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
+#include "VsmShaders/vsmClipmap.hlsli"
+#include "VsmShaders/vsmDepth.hlsli"
+#include "VsmShaders/vsmWave.hlsli"
+#include "VsmShaders/VSM/RootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h"
+#include "VsmShaders/VSM/RootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h"
+#include "VsmShaders/VSM/RootConstants/clodVirtualShadowInvalidateRootConstants.h"
+#include "VsmShaders/VSM/RootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
 
 struct CLodVirtualShadowInvalidationInput
 {

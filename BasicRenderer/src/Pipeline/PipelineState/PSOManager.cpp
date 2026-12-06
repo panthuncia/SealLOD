@@ -781,10 +781,33 @@ void PSOManager::initialize() {
     initializeShaderCompiler();
 }
 
+namespace {
+
+    bool HasShaderIncludePrefix(std::string_view prefix)
+    {
+        for (const auto& entry : org::services::ShaderIncludePrefixes()) {
+            if (entry.prefix == prefix) return true;
+        }
+        return false;
+    }
+
+    // The virtual shadow map library's shaders, staged beside shaders/ (VsmShaders/, Plugins/VirtualShadows: vsm_stage_module_shaders).
+    // The renderer's own shaders reach the VSM's writer contract through the prefix too, so it is registered before anything
+    // compiles. The ORGModuleServices/ prefix serves the module ABI headers they include, unless a host registered it already.
+    void RegisterVirtualShadowShaderRoot()
+    {
+        const std::filesystem::path directory = br::shaderstore::SourceRoot() / L"VsmShaders";
+        if (!HasShaderIncludePrefix("VsmShaders/")) br::RegisterShaderIncludePrefix("VsmShaders/", directory);
+        if (!HasShaderIncludePrefix("ORGModuleServices/")) br::RegisterShaderIncludePrefix("ORGModuleServices/", directory / L"ORGModuleServices");
+    }
+
+} // namespace
+
 void PSOManager::initializeShaderCompiler() {
     if (pUtils && pCompiler) {
         return;
     }
+    RegisterVirtualShadowShaderRoot();
 
     HMODULE dxcompiler = LoadLibrary(L"dxcompiler.dll");
     if (!dxcompiler)

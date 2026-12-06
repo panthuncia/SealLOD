@@ -8,7 +8,7 @@
 #include <VSM/VsmSettingNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "../shaders/PerPassRootConstants/clodVirtualShadowAllocateRootConstants.h"
+#include <VSM/RootConstants/clodVirtualShadowAllocateRootConstants.h>
 
 VirtualShadowMapAllocatePagesPass::VirtualShadowMapAllocatePagesPass(
     vsm::Services services,
@@ -46,7 +46,7 @@ VirtualShadowMapAllocatePagesBindings VirtualShadowMapAllocatePagesPass::Declare
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
     signature.byteStride = sizeof(vsm::DispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.AllocatePages.Signature";
-    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+    return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowAllocatePagesCSMain", "CLod.VirtualShadow.AllocatePages.PSO")),
         m_services.Pipelines().DeclareCommandSignature(signature), builder.ShaderResource(m_allocationRequestsBuffer), builder.ShaderResource(m_allocationCountBuffer),
         builder.IndirectArguments(m_indirectArgsBuffer), builder.ShaderResource(m_clipmapInfoBuffer),

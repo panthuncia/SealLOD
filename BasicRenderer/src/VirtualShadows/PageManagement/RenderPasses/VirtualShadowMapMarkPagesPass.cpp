@@ -11,8 +11,8 @@
 #include <VSM/VsmRootConstants.h>
 #include <VSM/VsmSettingNames.h>
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/vsmClearUintBufferRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
+#include <VSM/RootConstants/vsmClearUintBufferRootConstants.h>
+#include <VSM/RootConstants/clodVirtualShadowMarkBlocksRootConstants.h>
 
 VirtualShadowMapMarkPagesPass::VirtualShadowMapMarkPagesPass(
     vsm::Services services,
@@ -52,11 +52,11 @@ VirtualShadowMapMarkPagesBindings VirtualShadowMapMarkPagesPass::Declare(org::Pa
     signature.byteStride = sizeof(vsm::DispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.MarkPages.Signature";
     VirtualShadowMapMarkPagesBindings bindings{
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
             L"CLodVirtualShadowMarkBlocksCSMain", "CLod.VirtualShadow.MarkPages.PSO")),
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
             L"VsmClearUintBufferCSMain", "CLod.VirtualShadow.MarkBlocks.Clear.PSO")),
-        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
+        m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"VsmShaders/vsmPageManagement.hlsl",
             L"VsmClearUint2BufferCSMain", "CLod.VirtualShadow.ReceiverMask.ClearUint2.PSO")),
         m_services.Pipelines().DeclareCommandSignature(signature),
         builder->ShaderResource(m_tileWorkBuffer), builder->ShaderResource(m_tileCountBuffer),

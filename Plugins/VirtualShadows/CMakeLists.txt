@@ -3,7 +3,8 @@
 #
 # What lives here so far is the writer contract (include/VSM/VsmWriter.h): how a geometry system draws its casters into the
 # VSM (vsm::IWriter, vsm::WriterContext), the invalidation queue, the configuration and frame state writers read
-# (vsm::State) and the anchors writers order their passes against. The page tables, atlases and page management follow.
+# (vsm::State) and the anchors writers order their passes against; the atlas, layout, manifest and services the page
+# management uses; and the shaders (shaders/, staged by vsm_stage_module_shaders). The page management passes follow.
 #
 # The VSM knows nothing of the geometry that draws into it: nothing here includes a host's or a writer's headers
 # (VsmModuleBoundaryAudit, below).
@@ -36,6 +37,27 @@ add_library(VsmCore STATIC
     include/VSM/VsmAtlas.h
     include/VSM/VsmBuildOptions.h
     include/VSM/VsmManifest.h
+    include/VSM/RootConstants/clodVirtualShadowAdmitPagesRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowAllocateRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowApplyUpgradesRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowBuildActiveBlocksRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowBuildPageListsRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowClearRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowComposeRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowFreeWrappedRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowGatherStatsRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowInvalidateRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowMarkBlocksRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowMarkRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowResolveMarkedBlocksRootConstants.h
+    include/VSM/RootConstants/clodVirtualShadowSetupRootConstants.h
+    include/VSM/RootConstants/vsmBuildDispatchArgsRootConstants.h
+    include/VSM/RootConstants/vsmClearUintBufferRootConstants.h
     src/VsmWriter.cpp
     src/VsmServices.cpp
     src/VsmAtlas.cpp
@@ -49,6 +71,84 @@ target_link_libraries(VsmCore PUBLIC OpenRenderGraph::OpenRenderGraph ORGModuleS
 if(MSVC)
     target_compile_options(VsmCore PRIVATE /Zc:preprocessor /EHsc)
 endif()
+
+# The shaders are compiled at run time by the host, from a directory it chooses and registers as the "VsmShaders/" include
+# prefix; every include between them is spelled through that prefix:
+#   <dir>/                             the VSM's shaders (shaders/*.hlsl, *.hlsli): page management (vsmPageManagement.hlsl) and
+#                                      the writer contract writers include (vsmWriter.v1.hlsli)
+#   <dir>/VSM/RootConstants/           the pass constant headers the shaders share with the passes (include/VSM/RootConstants)
+#   <dir>/ORGModuleServices/Modules/   the OMS module ABI headers the shaders include
+# The page management also includes the host's view interface, "host/vsm_view.hlsli", from the host's shader root
+# (the contract is documented in BasicRenderer's copy, shaders/host/vsm_view.hlsli).
+set(VSM_SHADER_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/shaders")
+if(DEFINED ORG_MODULE_SERVICES_SHADER_DIR)
+    set(VSM_ORG_MODULE_SHADER_DIR "${ORG_MODULE_SERVICES_SHADER_DIR}")
+elseif(DEFINED ORGVSM_MODULE_SERVICES_DIR)
+    set(VSM_ORG_MODULE_SHADER_DIR "${ORGVSM_MODULE_SERVICES_DIR}/shaders")
+else()
+    set(VSM_ORG_MODULE_SHADER_DIR "${CMAKE_CURRENT_LIST_DIR}/../../ORGModuleServices/shaders")
+endif()
+set(VSM_SHADER_FILES
+    "${VSM_SHADER_SOURCE_DIR}/vsmClipmap.hlsli"
+    "${VSM_SHADER_SOURCE_DIR}/vsmDepth.hlsli"
+    "${VSM_SHADER_SOURCE_DIR}/vsmPageManagement.hlsl"
+    "${VSM_SHADER_SOURCE_DIR}/vsmPageManagement.hlsli"
+    "${VSM_SHADER_SOURCE_DIR}/vsmWave.hlsli"
+    "${VSM_SHADER_SOURCE_DIR}/vsmWriter.v1.hlsli")
+set(VSM_SHADER_ROOT_CONSTANT_HEADERS
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowAdmitPagesRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowAllocateRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowApplyUpgradesRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowBuildActiveBlocksRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowBuildPageListsRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowClearRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowComposeRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowFreeWrappedRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowGatherStatsRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowInvalidateRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowMarkRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowResolveMarkedBlocksRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/clodVirtualShadowSetupRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/vsmBuildDispatchArgsRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/VSM/RootConstants/vsmClearUintBufferRootConstants.h")
+set(VSM_SHADER_ORG_MODULE_FILES
+    "${VSM_ORG_MODULE_SHADER_DIR}/Modules/orgModuleAbi.hlsli"
+    "${VSM_ORG_MODULE_SHADER_DIR}/Modules/orgSceneContracts.hlsli")
+target_sources(VsmCore PRIVATE ${VSM_SHADER_FILES})
+set_source_files_properties(${VSM_SHADER_FILES} PROPERTIES HEADER_FILE_ONLY ON)
+
+# The lists are kept as global properties, because hosts call vsm_stage_module_shaders from their own directories.
+foreach(_vsmList VSM_SHADER_FILES VSM_SHADER_ROOT_CONSTANT_HEADERS VSM_SHADER_ORG_MODULE_FILES)
+    set_property(GLOBAL PROPERTY ${_vsmList} ${${_vsmList}})
+endforeach()
+
+# vsm_stage_module_shaders(<target> <stage dir>): stages the VSM's shaders into <stage dir> before <target> builds.
+function(vsm_stage_module_shaders target stage_dir)
+    foreach(_vsmList VSM_SHADER_FILES VSM_SHADER_ROOT_CONSTANT_HEADERS VSM_SHADER_ORG_MODULE_FILES)
+        get_property(${_vsmList} GLOBAL PROPERTY ${_vsmList})
+    endforeach()
+    string(MAKE_C_IDENTIFIER "${target}" _id)
+    set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${_id}_VsmShaders.stamp")
+    add_custom_command(
+        OUTPUT "${_stamp}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${stage_dir}/VSM/RootConstants"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${stage_dir}/ORGModuleServices/Modules"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${VSM_SHADER_FILES} "${stage_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${VSM_SHADER_ROOT_CONSTANT_HEADERS} "${stage_dir}/VSM/RootConstants"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${VSM_SHADER_ORG_MODULE_FILES} "${stage_dir}/ORGModuleServices/Modules"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${_stamp}"
+        DEPENDS ${VSM_SHADER_FILES} ${VSM_SHADER_ROOT_CONSTANT_HEADERS} ${VSM_SHADER_ORG_MODULE_FILES}
+        COMMENT "Staging the virtual shadow map shaders for ${target}"
+        VERBATIM)
+    add_custom_target(${_id}_VsmShaders DEPENDS "${_stamp}")
+    add_dependencies(${target} ${_id}_VsmShaders)
+endfunction()
 
 # The boundary: nothing here includes a host's headers (BasicRenderer/...) or a writer's (CLod/..., Hair/...), or names a
 # host resource (cmake/VsmModuleBoundaryAudit.cmake).
