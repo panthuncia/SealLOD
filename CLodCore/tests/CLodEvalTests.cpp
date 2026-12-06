@@ -3223,17 +3223,131 @@ void TestImageKernels()
 }
 
 
+namespace {
+
+struct NamedTest {
+	const char* name;
+	void (*run)(const fs::path& root);
+	bool needsSetup; // runs after the cache root and the task scheduler are set up, inside the exception guard
+};
+
+// Every test, in the order a full run takes them. ctest runs each in its own process (--test, CLodCore/CMakeLists.txt), so they
+// run in parallel; CLodEvalTests.List checks the two lists agree.
+const NamedTest kTests[] = {
+	{ "TestImageKernels", [](const fs::path&) { TestImageKernels(); }, false },
+	{ "TestVoxelSurfaceTrace", [](const fs::path&) { TestVoxelSurfaceTrace(); }, false },
+	{ "TestCompare", [](const fs::path&) { TestCompare(); }, true },
+	{ "TestResultsRoundTrip", [](const fs::path& root) { TestResultsRoundTrip(root); }, true },
+	{ "TestBadInputsAreErrors", [](const fs::path& root) { TestBadInputsAreErrors(root); }, true },
+	{ "TestTriangleHierarchy", [](const fs::path& root) { TestTriangleHierarchy(root); }, true },
+	{ "TestNormalQuality", [](const fs::path& root) { TestNormalQuality(root); }, true },
+	{ "TestAppearanceMeasure", [](const fs::path&) { TestAppearanceMeasure(); }, true },
+	{ "TestAppearanceCuts", [](const fs::path& root) { TestAppearanceCuts(root); }, true },
+	{ "TestVoxelHierarchy", [](const fs::path& root) { TestVoxelHierarchy(root); }, true },
+	{ "TestVoxelFork", [](const fs::path& root) { TestVoxelFork(root); }, true },
+	{ "TestLeafGeometryHash", [](const fs::path& root) { TestLeafGeometryHash(root); }, true },
+	{ "TestValidationFlags", [](const fs::path& root) { TestValidationFlags(root); }, true },
+	{ "TestReplacementVerticesOffAndDeterminism", [](const fs::path& root) { TestReplacementVerticesOffAndDeterminism(root); }, true },
+	{ "TestReplacementVerticesOnPlane", [](const fs::path& root) { TestReplacementVerticesOnPlane(root); }, true },
+	{ "TestReplacementVerticesOnGrooves", [](const fs::path& root) { TestReplacementVerticesOnGrooves(root); }, true },
+	{ "TestOptimalOffAndDeterminism", [](const fs::path& root) { TestOptimalOffAndDeterminism(root); }, true },
+	{ "TestOptimalOnRoughPanels", [](const fs::path& root) { TestOptimalOnRoughPanels(root); }, true },
+	{ "TestErrorChannelsOffAndWeightZero", [](const fs::path& root) { TestErrorChannelsOffAndWeightZero(root); }, true },
+	{ "TestErrorChannelsMonotone", [](const fs::path& root) { TestErrorChannelsMonotone(root); }, true },
+	{ "TestAppearanceDelaysMisShadedLevels", [](const fs::path& root) { TestAppearanceDelaysMisShadedLevels(root); }, true },
+	{ "TestTopologyOffAndDeterminism", [](const fs::path& root) { TestTopologyOffAndDeterminism(root); }, true },
+	{ "TestTopologyOnFacetedDome", [](const fs::path& root) { TestTopologyOnFacetedDome(root); }, true },
+	{ "TestSloppyLastResort", [](const fs::path& root) { TestSloppyLastResort(root); }, true },
+	{ "TestTopologyTextureCheck", [](const fs::path& root) { TestTopologyTextureCheck(root); }, true },
+	{ "TestUpdateUvTransfer", [](const fs::path& root) { TestUpdateUvTransfer(root); }, true },
+	{ "TestOptimalTopology", [](const fs::path& root) { TestOptimalTopology(root); }, true },
+	{ "TestTopologyTextureChartsAndTexels", [](const fs::path& root) { TestTopologyTextureChartsAndTexels(root); }, true },
+	{ "TestTextureChannel", [](const fs::path& root) { TestTextureChannel(root); }, true },
+	{ "TestSourceTextures", [](const fs::path& root) { TestSourceTextures(root); }, true },
+	{ "TestSourceTexturesKtx2", [](const fs::path& root) { TestSourceTexturesKtx2(root); }, true },
+	{ "TestTextureColor", [](const fs::path& root) { TestTextureColor(root); }, true },
+	{ "TestTopologyTextureColor", [](const fs::path& root) { TestTopologyTextureColor(root); }, true },
+	{ "TestUvRemapBlock", [](const fs::path&) { TestUvRemapBlock(); }, true },
+	{ "TestTextureRemap", [](const fs::path& root) { TestTextureRemap(root); }, true },
+	{ "TestUvRemapRegions", [](const fs::path&) { TestUvRemapRegions(); }, true },
+	{ "TestTextureRemapRegions", [](const fs::path& root) { TestTextureRemapRegions(root); }, true },
+	{ "TestNormalSpreadBlock", [](const fs::path&) { TestNormalSpreadBlock(); }, true },
+	{ "TestNormalSpread", [](const fs::path& root) { TestNormalSpread(root); }, true },
+};
+
 // CLOD_EVAL_TEST_FILTER=<substring>: run only the tests whose names contain it (all when unset).
-bool Selected(const char* name)
+bool SelectedByFilter(const char* name)
 {
 	const char* filter = std::getenv("CLOD_EVAL_TEST_FILTER");
 	return filter == nullptr || filter[0] == 0 || std::strstr(name, filter) != nullptr;
 }
 
-int main()
+} // namespace
+
+// CLodEvalTests [--test <name>]... [--list] [--check-list <name;name;...>]
+//   --test        runs only the named tests (exact names; repeatable). Without it, every test CLOD_EVAL_TEST_FILTER selects.
+//   --list        prints every test's name, one per line.
+//   --check-list  fails unless the list (separated by ';' or ',') names exactly the tests here: ctest's registration check.
+int main(int argc, char** argv)
 {
-	if (Selected("TestImageKernels")) TestImageKernels();
-	if (Selected("TestVoxelSurfaceTrace")) TestVoxelSurfaceTrace();
+	std::vector<std::string> only;
+	for (int i = 1; i < argc; ++i) {
+		const std::string arg = argv[i];
+		if (arg == "--list") {
+			for (const NamedTest& test : kTests) std::printf("%s\n", test.name);
+			return 0;
+		}
+		if (arg == "--check-list" && i + 1 < argc) {
+			std::vector<std::string> expected;
+			std::string item;
+			for (const char* c = argv[++i];; ++c) {
+				if (*c == ';' || *c == ',' || *c == 0) {
+					if (!item.empty()) expected.push_back(item);
+					item.clear();
+					if (*c == 0) break;
+				}
+				else item += *c;
+			}
+			int mismatches = 0;
+			for (const NamedTest& test : kTests)
+				if (std::find(expected.begin(), expected.end(), test.name) == expected.end()) {
+					std::fprintf(stderr, "test %s is not registered with ctest (CLodCore/CMakeLists.txt)\n", test.name);
+					++mismatches;
+				}
+			for (const std::string& name : expected)
+				if (std::none_of(std::begin(kTests), std::end(kTests), [&](const NamedTest& test) { return name == test.name; })) {
+					std::fprintf(stderr, "ctest names %s, which is not a test\n", name.c_str());
+					++mismatches;
+				}
+			return mismatches == 0 ? 0 : 1;
+		}
+		if (arg == "--test" && i + 1 < argc) {
+			only.emplace_back(argv[++i]);
+			continue;
+		}
+		std::fprintf(stderr, "unknown argument: %s\n", arg.c_str());
+		return 2;
+	}
+	std::vector<const NamedTest*> selected;
+	for (const NamedTest& test : kTests) {
+		const bool chosen = only.empty() ? SelectedByFilter(test.name) : std::find(only.begin(), only.end(), test.name) != only.end();
+		if (chosen) selected.push_back(&test);
+	}
+	if (!only.empty() && selected.size() != only.size()) {
+		std::fprintf(stderr, "--test names a test that does not exist (see --list)\n");
+		return 2;
+	}
+
+	for (const NamedTest* test : selected)
+		if (!test->needsSetup) test->run({});
+	if (std::none_of(selected.begin(), selected.end(), [](const NamedTest* test) { return test->needsSetup; })) {
+		if (g_failures != 0) {
+			std::fprintf(stderr, "%d check(s) failed\n", g_failures);
+			return 1;
+		}
+		return 0;
+	}
+
 	wchar_t tempDirectory[MAX_PATH] = {};
 	GetTempPathW(MAX_PATH, tempDirectory);
 	const fs::path root = fs::path(tempDirectory) / ("clod_eval_tests_" + std::to_string(GetCurrentProcessId()));
@@ -3242,46 +3356,15 @@ int main()
 	SetEnvironmentVariableW(L"SARP_CACHE_ROOT", root.c_str());
 
 	auto& scheduler = br::TaskSchedulerManager::GetInstance();
-	scheduler.Initialize();
+	// No render thread to keep a core free for: the default pins the calling thread to one reserved processor, the same one
+	// in every process, which serialized the tests when ctest ran several at once.
+	br::TaskSchedulerManager::Config schedulerConfig;
+	schedulerConfig.reserveRenderCpu = false;
+	scheduler.Initialize(schedulerConfig);
 	int result = 0;
 	try {
-		if (Selected("TestCompare")) TestCompare();
-		if (Selected("TestResultsRoundTrip")) TestResultsRoundTrip(root);
-		if (Selected("TestBadInputsAreErrors")) TestBadInputsAreErrors(root);
-		if (Selected("TestTriangleHierarchy")) TestTriangleHierarchy(root);
-		if (Selected("TestNormalQuality")) TestNormalQuality(root);
-		if (Selected("TestAppearanceMeasure")) TestAppearanceMeasure();
-		if (Selected("TestAppearanceCuts")) TestAppearanceCuts(root);
-		if (Selected("TestVoxelHierarchy")) TestVoxelHierarchy(root);
-		if (Selected("TestVoxelFork")) TestVoxelFork(root);
-		if (Selected("TestLeafGeometryHash")) TestLeafGeometryHash(root);
-		if (Selected("TestValidationFlags")) TestValidationFlags(root);
-		if (Selected("TestReplacementVerticesOffAndDeterminism")) TestReplacementVerticesOffAndDeterminism(root);
-		if (Selected("TestReplacementVerticesOnPlane")) TestReplacementVerticesOnPlane(root);
-		if (Selected("TestReplacementVerticesOnGrooves")) TestReplacementVerticesOnGrooves(root);
-		if (Selected("TestOptimalOffAndDeterminism")) TestOptimalOffAndDeterminism(root);
-		if (Selected("TestOptimalOnRoughPanels")) TestOptimalOnRoughPanels(root);
-		if (Selected("TestErrorChannelsOffAndWeightZero")) TestErrorChannelsOffAndWeightZero(root);
-		if (Selected("TestErrorChannelsMonotone")) TestErrorChannelsMonotone(root);
-		if (Selected("TestAppearanceDelaysMisShadedLevels")) TestAppearanceDelaysMisShadedLevels(root);
-		if (Selected("TestTopologyOffAndDeterminism")) TestTopologyOffAndDeterminism(root);
-		if (Selected("TestTopologyOnFacetedDome")) TestTopologyOnFacetedDome(root);
-		if (Selected("TestSloppyLastResort")) TestSloppyLastResort(root);
-		if (Selected("TestTopologyTextureCheck")) TestTopologyTextureCheck(root);
-		if (Selected("TestUpdateUvTransfer")) TestUpdateUvTransfer(root);
-		if (Selected("TestOptimalTopology")) TestOptimalTopology(root);
-		if (Selected("TestTopologyTextureChartsAndTexels")) TestTopologyTextureChartsAndTexels(root);
-		if (Selected("TestTextureChannel")) TestTextureChannel(root);
-		if (Selected("TestSourceTextures")) TestSourceTextures(root);
-		if (Selected("TestSourceTexturesKtx2")) TestSourceTexturesKtx2(root);
-		if (Selected("TestTextureColor")) TestTextureColor(root);
-		if (Selected("TestTopologyTextureColor")) TestTopologyTextureColor(root);
-		if (Selected("TestUvRemapBlock")) TestUvRemapBlock();
-		if (Selected("TestTextureRemap")) TestTextureRemap(root);
-		if (Selected("TestUvRemapRegions")) TestUvRemapRegions();
-		if (Selected("TestTextureRemapRegions")) TestTextureRemapRegions(root);
-		if (Selected("TestNormalSpreadBlock")) TestNormalSpreadBlock();
-		if (Selected("TestNormalSpread")) TestNormalSpread(root);
+		for (const NamedTest* test : selected)
+			if (test->needsSetup) test->run(root);
 	}
 	catch (const std::exception& error) {
 		std::fprintf(stderr, "unexpected exception: %s\n", error.what());

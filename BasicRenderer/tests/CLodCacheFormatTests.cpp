@@ -1190,7 +1190,11 @@ int main()
 	SetEnvironmentVariableW(L"SARP_CACHE_ROOT", root.c_str());
 
 	auto& scheduler = br::TaskSchedulerManager::GetInstance();
-	scheduler.Initialize();
+	// No render thread to keep a core free for: the default pins the calling thread to one reserved processor, the same one
+	// in every process, which serialized the tests when ctest ran several at once.
+	br::TaskSchedulerManager::Config schedulerConfig;
+	schedulerConfig.reserveRenderCpu = false;
+	scheduler.Initialize(schedulerConfig);
 
 	int result = 0;
 	try {

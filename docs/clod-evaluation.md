@@ -353,6 +353,8 @@ also exits 2 if an analyzer's version changed.
 4. Add a check to `CLodCore/tests/CLodEvalTests.cpp` that compares the number to one you can work out
    independently. A metric that is only checked for being present can be wrong for a long time.
 
+`CLodEvalTests` registers one ctest test per test function (`CLodEvalTests.<name>`, run as `CLodEvalTests --test <name>`; `--list` names them), each its own process, so `ctest -R CLodEvalTests -j16` runs them in parallel (about 25 s against about 120 s). A new test goes into `kTests` in `CLodEvalTests.cpp` and into `CLOD_EVAL_TEST_NAMES` in `CLodCore/CMakeLists.txt`; `CLodEvalTests.List` fails when the two disagree. `CLOD_EVAL_TEST_FILTER=<substring>` still selects tests when no `--test` is given.
+
 Bump `AnalyzerInfo::version` when a change makes earlier numbers incomparable.
 
 Read pages through `CachedMesh`. `ClusterLOD*` metadata has traps that it handles for you:

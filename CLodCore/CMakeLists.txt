@@ -92,12 +92,62 @@ target_compile_definitions(CLodEvalTests PRIVATE NOMINMAX _UNICODE UNICODE)
 if(MSVC)
     target_compile_options(CLodEvalTests PRIVATE /Zc:preprocessor /EHsc /bigobj)
 endif()
-add_test(NAME CLodEvalTests COMMAND CLodEvalTests)
+# One ctest test per test (CLodEvalTests --test <name>), each its own process, so ctest -j runs them in parallel: they are
+# single-threaded where they spend their time (CLodEval's analyzers). CLodEvalTests.List fails when this list and the
+# executable's (tests/CLodEvalTests.cpp, kTests) disagree.
+set(CLOD_EVAL_TEST_NAMES
+    TestImageKernels
+    TestVoxelSurfaceTrace
+    TestCompare
+    TestResultsRoundTrip
+    TestBadInputsAreErrors
+    TestTriangleHierarchy
+    TestNormalQuality
+    TestAppearanceMeasure
+    TestAppearanceCuts
+    TestVoxelHierarchy
+    TestVoxelFork
+    TestLeafGeometryHash
+    TestValidationFlags
+    TestReplacementVerticesOffAndDeterminism
+    TestReplacementVerticesOnPlane
+    TestReplacementVerticesOnGrooves
+    TestOptimalOffAndDeterminism
+    TestOptimalOnRoughPanels
+    TestErrorChannelsOffAndWeightZero
+    TestErrorChannelsMonotone
+    TestAppearanceDelaysMisShadedLevels
+    TestTopologyOffAndDeterminism
+    TestTopologyOnFacetedDome
+    TestSloppyLastResort
+    TestTopologyTextureCheck
+    TestUpdateUvTransfer
+    TestOptimalTopology
+    TestTopologyTextureChartsAndTexels
+    TestTextureChannel
+    TestSourceTextures
+    TestSourceTexturesKtx2
+    TestTextureColor
+    TestTopologyTextureColor
+    TestUvRemapBlock
+    TestTextureRemap
+    TestUvRemapRegions
+    TestTextureRemapRegions
+    TestNormalSpreadBlock
+    TestNormalSpread)
 # The generator it links needs oneTBB's DLL, which is synced to the runtime root.
 if(BASICRENDERER_TEST_RUNTIME_DIR)
     set(_clod_eval_test_runtime "${BASICRENDERER_TEST_RUNTIME_DIR}")
 else()
     set(_clod_eval_test_runtime "${CMAKE_BINARY_DIR}/BasicRenderer")
 endif()
-set_tests_properties(CLodEvalTests PROPERTIES
+string(REPLACE ";" "," _clod_eval_test_list "${CLOD_EVAL_TEST_NAMES}")
+add_test(NAME CLodEvalTests.List COMMAND CLodEvalTests --check-list "${_clod_eval_test_list}")
+set(_clod_eval_tests CLodEvalTests.List)
+foreach(_name IN LISTS CLOD_EVAL_TEST_NAMES)
+    add_test(NAME CLodEvalTests.${_name} COMMAND CLodEvalTests --test ${_name})
+    list(APPEND _clod_eval_tests CLodEvalTests.${_name})
+endforeach()
+set_tests_properties(${_clod_eval_tests} PROPERTIES
+    LABELS CLodEval
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_clod_eval_test_runtime}")
