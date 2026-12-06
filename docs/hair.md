@@ -12,7 +12,7 @@ Two libraries:
   writes `.groom`. `HairCoreTests` checks it (one executable, no framework).
 - `HairModule`: renderer half ([Runtime](#runtime)), an ORG module: it reaches its host only through OpenRenderGraph and
   ORGModuleServices (`org::modules` services, shader interfaces, `ModuleBindings`) and the scene through `IHairSceneSource`.
-  `Plugins/Hair/` is self-contained (the future ORGHair repository); BasicRenderer's binding of it (scene source, binding
+  `Plugins/Hair/` is self-contained (the ORG-Hair submodule); BasicRenderer's binding of it (scene source, binding
   table, shadow caster adapter, interface HLSL) is `BrHairIntegration` in [`Integrations/Hair/`](../Integrations/Hair), which
   the demo links as `BasicRenderer::HairPlugin`. `HairModuleBoundaryAudit` fails if the module includes a host header, names
   a `Builtin::` resource or links a host library. Loads grooms, attaches them to scene entities, uploads them, and every

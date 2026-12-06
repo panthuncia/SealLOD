@@ -45,3 +45,11 @@
 	path = Plugins/ClusterLOD
 	url = git@github.com:panthuncia/ORG-ClusterLOD.git
 	branch = main
+[submodule "Plugins/VirtualShadows"]
+	path = Plugins/VirtualShadows
+	url = git@github.com:panthuncia/ORG-VirtualShadowMaps.git
+	branch = main
+[submodule "Plugins/Transparency"]
+	path = Plugins/Transparency
+	url = git@github.com:panthuncia/ORG-Transparency.git
+	branch = main

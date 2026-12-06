@@ -47,14 +47,14 @@ Beside `BasicRenderer/`, `Plugins/ClusterLOD/` (the ORG-ClusterLOD submodule) ho
 generator and cache format (`CLodBuildCore`, `CLodCacheFormat`, public headers `CLod/`) and `CLodEval`. `CLodCore/`
 builds BasicRenderer's side of them (`CLodBrSupport`: CLod host services, the cache source identity) and `CLodEvalTests`.
 BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `Plugins/VirtualShadows/` (the
-future ORG-VirtualShadowMaps repository) holds the virtual shadow map library (`VsmCore`): its writer contract (
+ORG-VirtualShadowMaps submodule) holds the virtual shadow map library (`VsmCore`): its writer contract (
 `VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through, and its shaders (`Plugins/VirtualShadows/shaders/`:
 page management and the writer contract `vsmWriter.v1.hlsli`). They are staged into `VsmShaders/` beside `shaders/` in the
 runtime folder and reached through the `VsmShaders/` include prefix (registered by `PSOManager`); the renderer's old header
 names (`shaders/Include/clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth.hlsli`, `virtualShadowCaster.hlsli`) are
 `#define` shims over them. The page management passes (`src/PageManagement/`) run in the `VirtualShadows` graph extension
 (`VSM/VsmExtension.h`), which BasicRenderer registers after `CLodShadow`. `VsmModuleBoundaryAudit` keeps host and writer
-headers out of the library. `Plugins/Transparency/` (the future ORG-Transparency repository) holds the transparency module's
+headers out of the library. `Plugins/Transparency/` (the ORG-Transparency submodule) holds the transparency module's
 contract (`ORGTransparency::Contract`: the anchors, resource names, shader interface ids and AVBOIT layouts under `OIT/`),
 the AVBOIT extension and its passes (`ORGTransparency::Avboit`, `OIT/OitAvboitExtension.h`), a sample provider
 (`ORGTransparency::Samples`) and all of their shaders, staged into `OitShaders/` and reached through the `OitShaders/` prefix.

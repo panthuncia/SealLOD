@@ -411,7 +411,7 @@ add_subdirectory("Plugins/ClusterLOD")
 # The virtual shadow map library (the ORG-VirtualShadowMaps repository): the writer contract CLod, grass and hair draw through,
 # the page management and its graph extension (VSM/VsmExtension.h), and its shaders.
 add_subdirectory("Plugins/VirtualShadows")
-# The transparency module (the ORG-Transparency repository to be): the contract a geometry provider's transparent passes use
+# The transparency module (the ORG-Transparency repository): the contract a geometry provider's transparent passes use
 # (CLod's transparent output includes it), the AVBOIT extension the renderer adds around them, and a sample provider.
 add_subdirectory("Plugins/Transparency")
 # The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
