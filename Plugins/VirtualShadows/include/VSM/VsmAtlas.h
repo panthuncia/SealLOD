@@ -7,7 +7,7 @@
 
 #include "Resources/TextureDescription.h"
 
-namespace org { class Resource; }
+namespace org { class Buffer; class Resource; }
 
 // The directional virtual shadow map's persistent atlas: what outlives a frame graph, so every graph binds the same objects
 // and a rebuilt graph neither dematerializes them nor makes a second atlas. A host keeps one (BasicRenderer:
@@ -55,6 +55,12 @@ void EnsureDirectionalAtlas(DirectionalAtlas& atlas, const Services& services);
 
 // How many upgrade upload slots there are: one per frame in flight (the host's numFramesInFlight setting) plus one, at most 8.
 uint32_t UpgradeUploadSlotCount(const Services& services);
+
+// An unmaterialized device-local structured buffer for the VSM's own use. Aliasing is allowed only for a buffer with unordered
+// access (allowAlias and unorderedAccess): a read-only one is filled by an upload before its first reader, which the alias
+// planner cannot see.
+std::shared_ptr<org::Buffer> MakeStructuredBuffer(uint32_t elements, uint32_t stride, bool unorderedAccess = true,
+    bool unorderedAccessCounter = false, bool nonShaderVisibleUnorderedAccess = false, bool allowAlias = true);
 
 // The atlas textures: the page table and the dirty page hierarchy (one slice per page table slice) and the physical pages for a
 // backing resolution and page count.

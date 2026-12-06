@@ -26,14 +26,22 @@ std::string ResourceName(std::string_view suffix)
 // A structured buffer that is never aliased: receivers in other graphs read what the VSM wrote.
 std::shared_ptr<org::Buffer> MakePersistentBuffer(uint32_t elements, uint32_t stride, std::string_view name)
 {
-    auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(elements, stride, true, false, false, rhi::HeapType::DeviceLocal);
-    buffer->SetAllowAlias(false);
+    auto buffer = MakeStructuredBuffer(elements, stride, true, false, false, false);
     buffer->SetName(ResourceName(name));
     org::memory::SetResourceUsageHint(*buffer, kUsageHint);
     return buffer;
 }
 
 } // namespace
+
+std::shared_ptr<org::Buffer> MakeStructuredBuffer(uint32_t elements, uint32_t stride, bool unorderedAccess,
+    bool unorderedAccessCounter, bool nonShaderVisibleUnorderedAccess, bool allowAlias)
+{
+    auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
+        elements, stride, unorderedAccess, unorderedAccessCounter, nonShaderVisibleUnorderedAccess, rhi::HeapType::DeviceLocal);
+    buffer->SetAllowAlias(allowAlias && unorderedAccess);
+    return buffer;
+}
 
 uint32_t UpgradeUploadSlotCount(const Services& services)
 {

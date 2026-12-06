@@ -9,14 +9,13 @@
 #include <VSM/VsmManifest.h>
 #include <VSM/VsmNames.h>
 
-#include <BasicRenderer/Extensions/ProducerPersistentState.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmServices.h>
+#include <VSM/VsmSettingNames.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.h"
@@ -63,15 +62,15 @@ org::ExternalInsertPoint MakeShadowTailInsertPoint(const std::string& afterPassN
 
 namespace {
 
-vsm::Services ServicesOf(const VirtualShadowMapBuildOptions& options)
+vsm::Services ServicesOf(const vsm::BuildOptions& options)
 {
-    if (!options.host) throw std::invalid_argument("VirtualShadowMapBuildOptions::host is required");
+    if (!options.host) throw std::invalid_argument("vsm::BuildOptions::host is required");
     return vsm::Services::FromHost(*options.host);
 }
 
 } // namespace
 
-VirtualShadowMapBuild::VirtualShadowMapBuild(VirtualShadowMapBuildOptions options)
+VirtualShadowMapBuild::VirtualShadowMapBuild(vsm::BuildOptions options)
     : m_options(std::move(options))
     , m_services(ServicesOf(m_options))
     , m_state(m_options.state ? m_options.state : std::make_shared<vsm::State>())
@@ -191,13 +190,13 @@ void VirtualShadowMapBuild::MakeResources()
     };
     r.pageMetadata = atlas ? atlasBuffer(atlas->pageMetadata) : nullptr;
     if (!r.pageMetadata) {
-        r.pageMetadata = CreateAliasedUnmaterializedStructuredBuffer(
+        r.pageMetadata = vsm::MakeStructuredBuffer(
             maxShadowPhysicalPageCount, sizeof(CLodVirtualShadowPhysicalPageMeta), true, false, false, false);
         r.pageMetadata->SetName(ResourceName("Page Metadata Buffer"));
     }
     Publish(vsm::DiagnosticBuffer::None, r.pageMetadata);
 
-    r.writersIncomplete = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
+    r.writersIncomplete = vsm::MakeStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.writersIncomplete->SetName(ResourceName("Writers Incomplete Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.writersIncomplete);
 
@@ -227,76 +226,76 @@ void VirtualShadowMapBuild::MakeResources()
         Publish(vsm::DiagnosticBuffer::None, buffer);
     }
 
-    r.predictiveCandidates = CreateAliasedUnmaterializedStructuredBuffer(
+    r.predictiveCandidates = vsm::MakeStructuredBuffer(
         CLodVirtualShadowPredictiveCandidateCapacity, sizeof(CLodVirtualShadowPredictiveInvalidationCandidate), true, false, false);
     r.predictiveCandidates->SetName(ResourceName("Predictive Invalidation Candidates Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.predictiveCandidates);
 
-    r.predictiveCandidateCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
+    r.predictiveCandidateCount = vsm::MakeStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.predictiveCandidateCount->SetName(ResourceName("Predictive Invalidation Candidate Count Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.predictiveCandidateCount);
 
-    r.predictiveRawPages = CreateAliasedUnmaterializedStructuredBuffer(
+    r.predictiveRawPages = vsm::MakeStructuredBuffer(
         CLodVirtualShadowPredictiveRawPageCapacity, sizeof(CLodVirtualShadowPredictedRawPage), true, false, false);
     r.predictiveRawPages->SetName(ResourceName("Predictive Raw Pages Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.predictiveRawPages);
 
-    r.predictiveRawPageCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
+    r.predictiveRawPageCount = vsm::MakeStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.predictiveRawPageCount->SetName(ResourceName("Predictive Raw Page Count Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.predictiveRawPageCount);
 
-    r.predictedScratchBitset = CreateAliasedUnmaterializedStructuredBuffer(
+    r.predictedScratchBitset = vsm::MakeStructuredBuffer(
         CLodVirtualShadowFallbackDependencyHashCapacity, sizeof(uint64_t), true, false, false, true);
     r.predictedScratchBitset->SetName(ResourceName("Predicted Invalidation Scratch Bitset Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.predictedScratchBitset);
 
-    r.predictedPages = CreateAliasedUnmaterializedStructuredBuffer(
+    r.predictedPages = vsm::MakeStructuredBuffer(
         CLodVirtualShadowPredictedPageListCapacity(), sizeof(CLodVirtualShadowPredictedPage), true, false, false, false);
     r.predictedPages->SetName(ResourceName("Predicted Invalidation Pages Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.predictedPages);
 
-    r.predictedPageCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, false);
+    r.predictedPageCount = vsm::MakeStructuredBuffer(1, sizeof(uint32_t), true, false, false, false);
     r.predictedPageCount->SetName(ResourceName("Predicted Invalidation Page Count Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.predictedPageCount);
 
-    r.allocationRequests = CreateAliasedUnmaterializedStructuredBuffer(
+    r.allocationRequests = vsm::MakeStructuredBuffer(
         CLodVirtualShadowMaxAllocationRequests, sizeof(CLodVirtualShadowPageAllocationRequest), true, false, false, true);
     r.allocationRequests->SetName(ResourceName("Allocation Requests Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.allocationRequests);
 
-    r.allocationCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
+    r.allocationCount = vsm::MakeStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.allocationCount->SetName(ResourceName("Allocation Count Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.allocationCount);
 
-    r.allocationIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(vsm::DispatchIndirectCommand), true, false, false);
+    r.allocationIndirectArgs = vsm::MakeStructuredBuffer(1, sizeof(vsm::DispatchIndirectCommand), true, false, false);
     r.allocationIndirectArgs->SetName(ResourceName("Allocation Indirect Args Buffer"));
 
-    r.markTileWork = CreateAliasedUnmaterializedStructuredBuffer(
+    r.markTileWork = vsm::MakeStructuredBuffer(
         CLodVirtualShadowMaxMarkTileCount, sizeof(CLodVirtualShadowMarkTileWorkItem), true, false, false, true);
     r.markTileWork->SetName(ResourceName("Mark Tile Work Buffer"));
 
-    r.markTileCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
+    r.markTileCount = vsm::MakeStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.markTileCount->SetName(ResourceName("Mark Tile Count Buffer"));
 
-    r.markTileIndirectArgs = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(vsm::DispatchIndirectCommand), true, false, false);
+    r.markTileIndirectArgs = vsm::MakeStructuredBuffer(1, sizeof(vsm::DispatchIndirectCommand), true, false, false);
     r.markTileIndirectArgs->SetName(ResourceName("Mark Tile Indirect Args Buffer"));
 
-    r.markedBlocksMask = CreateAliasedUnmaterializedStructuredBuffer(
+    r.markedBlocksMask = vsm::MakeStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
     r.markedBlocksMask->SetName(ResourceName("Marked Blocks Mask Buffer"));
 
-    r.markedBlocksList = CreateAliasedUnmaterializedStructuredBuffer(
+    r.markedBlocksList = vsm::MakeStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
     r.markedBlocksList->SetName(ResourceName("Marked Blocks List Buffer"));
 
-    r.markedBlocksCount = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false);
+    r.markedBlocksCount = vsm::MakeStructuredBuffer(1, sizeof(uint32_t), true, false, false);
     r.markedBlocksCount->SetName(ResourceName("Marked Blocks Count Buffer"));
 
     const uint32_t receiverSubpageMode = static_cast<uint32_t>(m_services.TryGetInt(
         CLodDirectionalVirtualShadowReceiverSubpageModeSettingName).value());
     if (receiverSubpageMode == CLodVirtualShadowReceiverSubpageMode4x4 ||
         receiverSubpageMode == CLodVirtualShadowReceiverSubpageMode8x8) {
-        r.receiverSubpageMask = CreateAliasedUnmaterializedStructuredBuffer(
+        r.receiverSubpageMask = vsm::MakeStructuredBuffer(
             CLodVirtualShadowMaxReceiverPageCount,
             receiverSubpageMode == CLodVirtualShadowReceiverSubpageMode8x8 ? sizeof(uint32_t) * 2u : sizeof(uint32_t),
             true,
@@ -306,29 +305,29 @@ void VirtualShadowMapBuild::MakeResources()
         r.receiverSubpageMask->SetName(ResourceName("Receiver Subpage Mask Buffer"));
     }
 
-    r.activeBlockMetadata = CreateAliasedUnmaterializedStructuredBuffer(
+    r.activeBlockMetadata = vsm::MakeStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
     r.activeBlockMetadata->SetName(ResourceName("Active Block Metadata Buffer"));
 
-    r.dynamicActiveBlockMetadata = CreateAliasedUnmaterializedStructuredBuffer(
+    r.dynamicActiveBlockMetadata = vsm::MakeStructuredBuffer(
         CLodVirtualShadowMaxMarkedBlockCount, sizeof(uint32_t), true, false, false, false);
     r.dynamicActiveBlockMetadata->SetName(ResourceName("Dynamic Active Block Metadata Buffer"));
 
-    r.freePhysicalPages = CreateAliasedUnmaterializedStructuredBuffer(
+    r.freePhysicalPages = vsm::MakeStructuredBuffer(
         maxShadowPhysicalPageCount, sizeof(uint32_t), true, false, false, false);
     r.freePhysicalPages->SetName(ResourceName("Free Physical Pages Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.freePhysicalPages);
 
-    r.reusablePhysicalPages = CreateAliasedUnmaterializedStructuredBuffer(
+    r.reusablePhysicalPages = vsm::MakeStructuredBuffer(
         maxShadowPhysicalPageCount, sizeof(uint32_t), true, false, false, false);
     r.reusablePhysicalPages->SetName(ResourceName("Reusable Physical Pages Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.reusablePhysicalPages);
 
-    r.pageListHeader = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowPageListHeader), true, false, false, false);
+    r.pageListHeader = vsm::MakeStructuredBuffer(1, sizeof(CLodVirtualShadowPageListHeader), true, false, false, false);
     r.pageListHeader->SetName(ResourceName("Page List Header Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.pageListHeader);
 
-    r.dirtyPageFlags = CreateAliasedUnmaterializedStructuredBuffer(
+    r.dirtyPageFlags = vsm::MakeStructuredBuffer(
         CLodVirtualShadowDirtyWordCount(maxShadowPhysicalPageCount), sizeof(uint32_t), true, false, false, false);
     r.dirtyPageFlags->SetName(ResourceName("Dirty Page Flags Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.dirtyPageFlags);
@@ -340,20 +339,20 @@ void VirtualShadowMapBuild::MakeResources()
     // Slice rows, then view rows (CLodVirtualShadowClipInfoRowCount).
     r.clipmapInfo = atlas ? atlasBuffer(atlas->clipmapInfo) : nullptr;
     if (!r.clipmapInfo) {
-        r.clipmapInfo = CreateAliasedUnmaterializedStructuredBuffer(
+        r.clipmapInfo = vsm::MakeStructuredBuffer(
             CLodVirtualShadowClipInfoRowCount, sizeof(CLodVirtualShadowClipmapInfo), true, false, false, false);
         r.clipmapInfo->SetName(ResourceName("Clipmap Info Buffer"));
     }
     Publish(vsm::DiagnosticBuffer::None, r.clipmapInfo);
 
-    r.markClipmapData = CreateAliasedUnmaterializedStructuredBuffer(
+    r.markClipmapData = vsm::MakeStructuredBuffer(
         CLodVirtualShadowMaxSupportedClipmapCount, sizeof(CLodVirtualShadowMarkClipmapData), true, false, false, false);
     r.markClipmapData->SetName(ResourceName("Mark Clipmap Data Buffer"));
     Publish(vsm::DiagnosticBuffer::None, r.markClipmapData);
 
     r.compactMainCamera = atlas ? atlasBuffer(atlas->mainCamera) : nullptr;
     if (!r.compactMainCamera) {
-        r.compactMainCamera = CreateAliasedUnmaterializedStructuredBuffer(
+        r.compactMainCamera = vsm::MakeStructuredBuffer(
             1, sizeof(CLodVirtualShadowMainCameraInfo), true, false, false, false);
         r.compactMainCamera->SetName(ResourceName("Compact Main Camera Buffer"));
     }
@@ -361,26 +360,26 @@ void VirtualShadowMapBuild::MakeResources()
     // One per slice; both slices of a local face hold that face's camera.
     r.compactShadowCameras = atlas ? atlasBuffer(atlas->shadowCameras) : nullptr;
     if (!r.compactShadowCameras) {
-        r.compactShadowCameras = CreateAliasedUnmaterializedStructuredBuffer(
+        r.compactShadowCameras = vsm::MakeStructuredBuffer(
             CLodVirtualShadowMaxSliceCount, sizeof(CLodVirtualShadowCompactShadowCameraInfo), true, false, false, false);
         r.compactShadowCameras->SetName(ResourceName("Compact Shadow Camera Buffer"));
     }
 
     r.directionalPageViewInfo = atlas ? atlasBuffer(atlas->pageViewInfo) : nullptr;
     if (!r.directionalPageViewInfo) {
-        r.directionalPageViewInfo = CreateAliasedUnmaterializedStructuredBuffer(
+        r.directionalPageViewInfo = vsm::MakeStructuredBuffer(
             CLodVirtualShadowMaxDirectionalPageViewInfoEntryCount(), sizeof(float) * 4u, true, false, false, false);
         r.directionalPageViewInfo->SetName(ResourceName("Directional Page View Info Buffer"));
     }
     Publish(vsm::DiagnosticBuffer::None, r.directionalPageViewInfo);
 
-    r.runtimeState = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowRuntimeState), true, false, false);
+    r.runtimeState = vsm::MakeStructuredBuffer(1, sizeof(CLodVirtualShadowRuntimeState), true, false, false);
     r.runtimeState->SetName(ResourceName("Runtime State Buffer"));
     Publish(vsm::DiagnosticBuffer::RuntimeState, r.runtimeState);
 
     r.stats = atlas ? atlasBuffer(atlas->stats) : nullptr;
     if (!r.stats) {
-        r.stats = CreateAliasedUnmaterializedStructuredBuffer(1, sizeof(CLodVirtualShadowStats), true, false, false, true);
+        r.stats = vsm::MakeStructuredBuffer(1, sizeof(CLodVirtualShadowStats), true, false, false, true);
         r.stats->SetName(ResourceName("Stats Buffer"));
     }
     Publish(vsm::DiagnosticBuffer::Stats, r.stats);

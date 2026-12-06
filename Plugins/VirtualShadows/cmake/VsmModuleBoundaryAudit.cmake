@@ -4,8 +4,8 @@
 # It may not include a host's headers (BasicRenderer/...), a writer's (CLod/..., Hair/..., HairIntegration/...), or reach
 # out of its tree with "../", or name a BasicRenderer resource (a Builtin:: token outside a comment).
 #
-# VSM_PENDING_DIRS (optional, ";"-separated) lists directories of VSM code still in a host's tree, waiting to move into the
-# module: the same rules apply there, and CLod's runtime sources (VirtualGeometry/...) are a writer's too, except "../"
+# VSM_PENDING_DIRS (optional, "|"- or ";"-separated) lists directories and files of VSM code still in a host's tree, waiting
+# to move into the module: the same rules apply there, and CLod's runtime sources (VirtualGeometry/...) are a writer's too, except "../"
 # (their shared root-constant headers move with them).
 if(NOT VSM_MODULE_ROOT)
     message(FATAL_ERROR "VSM_MODULE_ROOT is not set")
@@ -47,11 +47,17 @@ foreach(_file IN LISTS _files)
     endforeach()
 endforeach()
 
-set(_pendingDirs ${VSM_PENDING_DIRS})
+string(REPLACE "|" ";" _pendingDirs "${VSM_PENDING_DIRS}")
 set(_pendingFiles "")
 foreach(_dir IN LISTS _pendingDirs)
-    file(GLOB_RECURSE _dirFiles "${_dir}/*.h" "${_dir}/*.cpp")
-    list(APPEND _pendingFiles ${_dirFiles})
+    if(IS_DIRECTORY "${_dir}")
+        file(GLOB_RECURSE _dirFiles "${_dir}/*.h" "${_dir}/*.cpp")
+        list(APPEND _pendingFiles ${_dirFiles})
+    elseif(EXISTS "${_dir}")
+        list(APPEND _pendingFiles "${_dir}")
+    else()
+        string(APPEND _violations "  ${_dir}: listed in VSM_PENDING_DIRS but missing\n")
+    endif()
 endforeach()
 foreach(_file IN LISTS _pendingFiles)
     file(READ "${_file}" _content)

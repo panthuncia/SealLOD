@@ -52,8 +52,10 @@ endif()
 
 # The boundary: nothing here includes a host's headers (BasicRenderer/...) or a writer's (CLod/..., Hair/...), or names a
 # host resource (cmake/VsmModuleBoundaryAudit.cmake).
+# add_test splits ";" lists, so the pending paths travel "|"-separated.
+string(REPLACE ";" "|" _vsmPendingPaths "${VSM_PENDING_DIRS}")
 add_test(NAME VsmModuleBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DVSM_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
-        "-DVSM_PENDING_DIRS=${VSM_PENDING_DIRS}"
+        "-DVSM_PENDING_DIRS=${_vsmPendingPaths}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/VsmModuleBoundaryAudit.cmake")
