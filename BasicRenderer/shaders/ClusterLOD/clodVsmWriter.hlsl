@@ -4,6 +4,10 @@
 #include "PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h"
 #include "host/clod_scene.hlsli"
 #include "include/vsm/vsmPageManagement.hlsli"
+// CLod's writer is still on the names before the VSM library.
+#include "include/clodVirtualShadowClipmap.hlsli"
+#include "include/clodVirtualShadowDepth.hlsli"
+#include "include/waveIntrinsicsHelpers.hlsli"
 
 // The CLod writer's part of the above: no culling queue or buffer dropped a record and no Reyes queue overflowed. Runs once,
 // after CLod's last shadow raster pass; sets the VSM's writers-incomplete flag when CLod's shadow work did not all run.

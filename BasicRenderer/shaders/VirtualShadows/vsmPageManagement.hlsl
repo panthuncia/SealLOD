@@ -41,7 +41,7 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
     RWStructuredBuffer<uint> dirtyFlags = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_DIRTY_FLAGS_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> pageMetadata = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_METADATA_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_STATS_DESCRIPTOR_INDEX];
     ConstantBuffer<VsmFrameConstants> perFrameBuffer =
         VsmHostFrameConstants();
@@ -59,8 +59,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
         gCLodVirtualShadowCachedViewTranslationZ = 0.0f;
         gCLodVirtualShadowCurrentViewTranslationZ = 0.0f;
         const uint4 dynamicMeta = pageMetadata[physicalPageIndex];
-        if ((dynamicMeta.z & kCLodVirtualShadowPhysicalPageResidentFlag) != 0u &&
-            dynamicMeta.w < kCLodVirtualShadowMaxSliceCount &&
+        if ((dynamicMeta.z & kVsmPhysicalPageResidentFlag) != 0u &&
+            dynamicMeta.w < kVsmMaxSliceCount &&
             dynamicMeta.x < CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_TABLE_RESOLUTION *
                 CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_TABLE_RESOLUTION)
         {
@@ -69,8 +69,8 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                 dynamicMeta.x / CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_TABLE_RESOLUTION);
             const uint ownerEntry = pageTable[uint3(ownerCoords, dynamicMeta.w)];
             gCLodVirtualShadowShouldClearDynamicPage =
-                CLodVirtualShadowPageEntryIsDynamicActive(ownerEntry) &&
-                (ownerEntry & kCLodVirtualShadowPhysicalPageIndexMask) == physicalPageIndex
+                VsmPageEntryIsDynamicActive(ownerEntry) &&
+                (ownerEntry & kVsmPhysicalPageIndexMask) == physicalPageIndex
                     ? 1u
                     : 0u;
             if (gCLodVirtualShadowShouldClearDynamicPage != 0u)
@@ -79,7 +79,7 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                 uint ignoredDynamicContent = 0u;
                 InterlockedAnd(
                     pageTable[uint3(ownerCoords, dynamicMeta.w)],
-                    ~kCLodVirtualShadowDynamicContentMask,
+                    ~kVsmDynamicContentMask,
                     ignoredDynamicContent);
                 // Initialize every clean active page with its persistent static
                 // contents before skinned raster. Dirty pages are cleared below
@@ -87,12 +87,12 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                 // is finalized.
                 gCLodVirtualShadowInitializeDynamicFromStatic =
                     gCLodVirtualShadowShouldClearPage == 0u &&
-                    (ownerEntry & kCLodVirtualShadowContentValidMask) != 0u
+                    (ownerEntry & kVsmContentValidMask) != 0u
                         ? 1u
                         : 0u;
                 if (gCLodVirtualShadowInitializeDynamicFromStatic != 0u)
                 {
-                    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+                    StructuredBuffer<VsmClipmapInfo> clipmapInfos =
                         ResourceDescriptorHeap[
                             CLOD_VIRTUAL_SHADOW_CLEAR_CLIPMAP_INFO_DESCRIPTOR_INDEX];
                     StructuredBuffer<VsmCamera> shadowCameras =
@@ -100,7 +100,7 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                     RWStructuredBuffer<float4> pageViewInfo =
                         ResourceDescriptorHeap[
                             CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
-                    const CLodVirtualShadowClipmapInfo dynamicClipmapInfo =
+                    const VsmClipmapInfo dynamicClipmapInfo =
                         clipmapInfos[dynamicMeta.w];
                     gCLodVirtualShadowDynamicClipmapIndex = dynamicMeta.w;
                     gCLodVirtualShadowCachedViewTranslationZ =
@@ -122,29 +122,29 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
             // Keep Dirty so the page can be rerendered, but drop ContentValid so
             // lookups never sample a cleared atlas page as if it were still valid.
             const uint4 meta = pageMetadata[physicalPageIndex];
-            if ((meta.z & kCLodVirtualShadowPhysicalPageResidentFlag) != 0u)
+            if ((meta.z & kVsmPhysicalPageResidentFlag) != 0u)
             {
                 uint4 clearedMeta = meta;
                 clearedMeta.y =
-                    kCLodVirtualShadowClearEpochPendingMask |
+                    kVsmClearEpochPendingMask |
                     (VsmHostFrameIndex(perFrameBuffer) &
-                        ~kCLodVirtualShadowClearEpochPendingMask);
+                        ~kVsmClearEpochPendingMask);
                 pageMetadata[physicalPageIndex] = clearedMeta;
                 const uint virtualAddress = meta.x;
                 const uint clipmapIndex = meta.w;
                 const uint pageX = virtualAddress % CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_TABLE_RESOLUTION;
                 const uint pageY = virtualAddress / CLOD_VIRTUAL_SHADOW_CLEAR_PAGE_TABLE_RESOLUTION;
-                StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+                StructuredBuffer<VsmClipmapInfo> clipmapInfos =
                     ResourceDescriptorHeap[
                         CLOD_VIRTUAL_SHADOW_CLEAR_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-                const CLodVirtualShadowClipmapInfo clipmapInfo =
+                const VsmClipmapInfo clipmapInfo =
                     clipmapInfos[clipmapIndex];
                 const uint2 logicalPageCoords =
                     CLodVirtualShadowUnwrappedPageCoords(
                         uint2(pageX, pageY),
                         clipmapInfo);
                 const uint pageTag =
-                    CLodVirtualShadowPackAbsolutePageTag(
+                    VsmPackAbsolutePageTag(
                         logicalPageCoords,
                         clipmapInfo.unwrappedPageOffsetX,
                         clipmapInfo.unwrappedPageOffsetY);
@@ -161,11 +161,11 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
                 uint ignoredAnd = 0u;
                 InterlockedAnd(
                     pageTable[uint3(pageX, pageY, clipmapIndex)],
-                    ~(kCLodVirtualShadowContentValidMask | kCLodVirtualShadowRerenderedThisFrameMask),
+                    ~(kVsmContentValidMask | kVsmRerenderedThisFrameMask),
                     ignoredAnd);
 
                 uint ignoredOr = 0u;
-                InterlockedOr(pageTable[uint3(pageX, pageY, clipmapIndex)], kCLodVirtualShadowDirtyMask, ignoredOr);
+                InterlockedOr(pageTable[uint3(pageX, pageY, clipmapIndex)], kVsmDirtyMask, ignoredOr);
             }
         }
     }
@@ -180,28 +180,28 @@ void CLodVirtualShadowClearPhysicalPagesCSMain(
     const uint atlasPageX = groupId.x % CLOD_VIRTUAL_SHADOW_CLEAR_PHYSICAL_ATLAS_PAGES_WIDE;
     const uint atlasPageY = groupId.x / CLOD_VIRTUAL_SHADOW_CLEAR_PHYSICAL_ATLAS_PAGES_WIDE;
     const uint2 atlasBasePixel = uint2(
-        atlasPageX * kCLodVirtualShadowPhysicalPageSize,
-        atlasPageY * kCLodVirtualShadowPhysicalPageSize);
+        atlasPageX * kVsmPhysicalPageSize,
+        atlasPageY * kVsmPhysicalPageSize);
 
-    for (uint localY = groupThreadId.y; localY < kCLodVirtualShadowPhysicalPageSize; localY += 8u)
+    for (uint localY = groupThreadId.y; localY < kVsmPhysicalPageSize; localY += 8u)
     {
-        for (uint localX = groupThreadId.x; localX < kCLodVirtualShadowPhysicalPageSize; localX += 8u)
+        for (uint localX = groupThreadId.x; localX < kVsmPhysicalPageSize; localX += 8u)
         {
             const uint2 atlasPixel = atlasBasePixel + uint2(localX, localY);
             if (gCLodVirtualShadowShouldClearPage != 0u)
             {
-                staticPages[atlasPixel] = kCLodVirtualShadowClearedDepth;
+                staticPages[atlasPixel] = kVsmClearedDepth;
             }
             if (gCLodVirtualShadowShouldClearDynamicPage != 0u)
             {
-                uint dynamicDepthBits = kCLodVirtualShadowClearedDepth;
+                uint dynamicDepthBits = kVsmClearedDepth;
                 if (gCLodVirtualShadowInitializeDynamicFromStatic != 0u)
                 {
-                    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+                    StructuredBuffer<VsmClipmapInfo> clipmapInfos =
                         ResourceDescriptorHeap[
                             CLOD_VIRTUAL_SHADOW_CLEAR_CLIPMAP_INFO_DESCRIPTOR_INDEX];
                     dynamicDepthBits =
-                        CLodVirtualShadowRebaseCachedDepthToCurrentPageSpace(
+                        VsmRebaseCachedDepthToCurrentPageSpace(
                             staticPages[atlasPixel],
                             clipmapInfos[gCLodVirtualShadowDynamicClipmapIndex],
                             gCLodVirtualShadowCachedViewTranslationZ,
@@ -232,7 +232,7 @@ void CLodVirtualShadowComposePhysicalPagesCSMain(
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_COMPOSE_PAGE_TABLE_DESCRIPTOR_INDEX];
     StructuredBuffer<uint4> pageMetadata =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_COMPOSE_PAGE_METADATA_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_COMPOSE_STATS_DESCRIPTOR_INDEX];
 
     if (groupThreadId.x == 0u && groupThreadId.y == 0u)
@@ -240,8 +240,8 @@ void CLodVirtualShadowComposePhysicalPagesCSMain(
         gCLodVirtualShadowShouldComposePage = 0u;
         const uint physicalPageIndex = groupId.x;
         const uint4 meta = pageMetadata[physicalPageIndex];
-        if ((meta.z & kCLodVirtualShadowPhysicalPageResidentFlag) != 0u &&
-            meta.w < kCLodVirtualShadowMaxSliceCount &&
+        if ((meta.z & kVsmPhysicalPageResidentFlag) != 0u &&
+            meta.w < kVsmMaxSliceCount &&
             meta.x < CLOD_VIRTUAL_SHADOW_COMPOSE_PAGE_TABLE_RESOLUTION *
                 CLOD_VIRTUAL_SHADOW_COMPOSE_PAGE_TABLE_RESOLUTION)
         {
@@ -250,13 +250,13 @@ void CLodVirtualShadowComposePhysicalPagesCSMain(
                 meta.x / CLOD_VIRTUAL_SHADOW_COMPOSE_PAGE_TABLE_RESOLUTION);
             const uint ownerEntry = pageTable.Load(int4(ownerCoords, meta.w, 0));
             const bool compositeActive =
-                CLodVirtualShadowPageEntryIsDynamicActive(ownerEntry) &&
-                (ownerEntry & kCLodVirtualShadowContentValidMask) != 0u &&
-                (ownerEntry & kCLodVirtualShadowPhysicalPageIndexMask) ==
+                VsmPageEntryIsDynamicActive(ownerEntry) &&
+                (ownerEntry & kVsmContentValidMask) != 0u &&
+                (ownerEntry & kVsmPhysicalPageIndexMask) ==
                     physicalPageIndex;
             gCLodVirtualShadowShouldComposePage =
                 compositeActive &&
-                (ownerEntry & kCLodVirtualShadowRerenderedThisFrameMask) != 0u
+                (ownerEntry & kVsmRerenderedThisFrameMask) != 0u
                     ? 1u
                     : 0u;
             if (gCLodVirtualShadowShouldComposePage != 0u)
@@ -276,13 +276,13 @@ void CLodVirtualShadowComposePhysicalPagesCSMain(
     const uint atlasPageY =
         groupId.x / CLOD_VIRTUAL_SHADOW_COMPOSE_PHYSICAL_ATLAS_PAGES_WIDE;
     const uint2 atlasBasePixel = uint2(
-        atlasPageX * kCLodVirtualShadowPhysicalPageSize,
-        atlasPageY * kCLodVirtualShadowPhysicalPageSize);
+        atlasPageX * kVsmPhysicalPageSize,
+        atlasPageY * kVsmPhysicalPageSize);
     for (uint localY = groupThreadId.y;
-         localY < kCLodVirtualShadowPhysicalPageSize; localY += 8u)
+         localY < kVsmPhysicalPageSize; localY += 8u)
     {
         for (uint localX = groupThreadId.x;
-             localX < kCLodVirtualShadowPhysicalPageSize; localX += 8u)
+             localX < kVsmPhysicalPageSize; localX += 8u)
         {
             const uint2 atlasPixel =
                 atlasBasePixel + uint2(localX, localY);
@@ -303,17 +303,17 @@ void CLodVirtualShadowFreeWrappedPagesCSMain(uint3 dispatchThreadId : SV_Dispatc
         return;
     }
 
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_FREE_WRAPPED_CLIPMAP_INFO_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_FREE_WRAPPED_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> pageMetadata =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_FREE_WRAPPED_PAGE_METADATA_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_FREE_WRAPPED_STATS_DESCRIPTOR_INDEX];
 
-    const CLodVirtualShadowClipmapInfo clipmapInfo = clipmapInfos[dispatchThreadId.z];
-    if (!CLodVirtualShadowClipmapIsValid(clipmapInfo))
+    const VsmClipmapInfo clipmapInfo = clipmapInfos[dispatchThreadId.z];
+    if (!VsmClipmapIsValid(clipmapInfo))
     {
         return;
     }
@@ -330,20 +330,20 @@ void CLodVirtualShadowFreeWrappedPagesCSMain(uint3 dispatchThreadId : SV_Dispatc
 
     CLodVirtualShadowStatsIncrementSetupWrappedClear(statsBuffer, dispatchThreadId.z);
 
-    const uint2 wrappedPageCoords = CLodVirtualShadowWrappedPageCoords(logicalPageCoords, clipmapInfo);
+    const uint2 wrappedPageCoords = VsmWrappedPageCoords(logicalPageCoords, clipmapInfo);
     const uint3 pageCoords = uint3(wrappedPageCoords, clipmapInfo.pageTableLayer);
     const uint pageEntry = pageTable[pageCoords];
-    if ((pageEntry & kCLodVirtualShadowAllocatedMask) != 0u)
+    if ((pageEntry & kVsmAllocatedMask) != 0u)
     {
-        const uint physicalPageIndex = pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+        const uint physicalPageIndex = pageEntry & kVsmPhysicalPageIndexMask;
         if (physicalPageIndex < CLOD_VIRTUAL_SHADOW_FREE_WRAPPED_PHYSICAL_PAGE_COUNT)
         {
             const uint allocationGeneration =
-                CLodVirtualShadowPhysicalPageAllocationGeneration(pageMetadata[physicalPageIndex].z);
+                VsmPhysicalPageAllocationGeneration(pageMetadata[physicalPageIndex].z);
             pageMetadata[physicalPageIndex] = uint4(
                 0u,
                 0u,
-                CLodVirtualShadowPhysicalPageMetadataFlags(allocationGeneration, false),
+                VsmPhysicalPageMetadataFlags(allocationGeneration, false),
                 0u);
         }
     }
@@ -366,17 +366,17 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     RWStructuredBuffer<uint4> pageMetadata = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_PAGE_METADATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> allocationCount = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_ALLOCATION_COUNT_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> dirtyFlags = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_DIRTY_FLAGS_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_STATS_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_MARK_CLIPMAP_DATA_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowRuntimeState> runtimeStateBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_RUNTIME_STATE_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_STATS_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_INFO_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_MARK_CLIPMAP_DATA_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmRuntimeState> runtimeStateBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_RUNTIME_STATE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> fallbackCandidateCount =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_SETUP_FALLBACK_CANDIDATE_COUNT_DESCRIPTOR_INDEX];
 
     const uint existingPageEntry = pageTable[dispatchThreadId];
 
     const bool invalidateClipmap =
-        (clipmapInfos[dispatchThreadId.z].flags & kCLodVirtualShadowClipmapInvalidateFlag) != 0u;
+        (clipmapInfos[dispatchThreadId.z].flags & kVsmClipmapInvalidateFlag) != 0u;
     if (CLOD_VIRTUAL_SHADOW_SETUP_RESET_RESOURCES != 0u || invalidateClipmap)
     {
         pageTable[dispatchThreadId] = 0u;
@@ -384,49 +384,49 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     else
     {
         const bool staleDirtyPage =
-            (existingPageEntry & kCLodVirtualShadowDirtyMask) != 0u &&
-            (((existingPageEntry & kCLodVirtualShadowAllocatedMask) == 0u) ||
-                (existingPageEntry & kCLodVirtualShadowAdmittedThisFrameMask) != 0u) &&
-            (existingPageEntry & kCLodVirtualShadowRerenderedThisFrameMask) == 0u;
+            (existingPageEntry & kVsmDirtyMask) != 0u &&
+            (((existingPageEntry & kVsmAllocatedMask) == 0u) ||
+                (existingPageEntry & kVsmAdmittedThisFrameMask) != 0u) &&
+            (existingPageEntry & kVsmRerenderedThisFrameMask) == 0u;
         if (staleDirtyPage)
         {
             uint updatedPageEntry = existingPageEntry & ~(
-                kCLodVirtualShadowVisitedMask |
-                kCLodVirtualShadowRerenderedThisFrameMask |
-                kCLodVirtualShadowAdmittedThisFrameMask);
+                kVsmVisitedMask |
+                kVsmRerenderedThisFrameMask |
+                kVsmAdmittedThisFrameMask);
 
-            if ((existingPageEntry & kCLodVirtualShadowAllocatedMask) != 0u)
+            if ((existingPageEntry & kVsmAllocatedMask) != 0u)
             {
                 // The physical page was cleared but never rewritten. Keep the page
                 // dirty so a later mark can rerender it, and drop ContentValid so
                 // shadow lookups cannot treat cleared depth as usable data.
-                updatedPageEntry &= ~kCLodVirtualShadowContentValidMask;
+                updatedPageEntry &= ~kVsmContentValidMask;
             }
             else
             {
                 // Unallocated dirty pages were requested but never assigned a
                 // physical page. Clear Dirty so a future mark pass can enqueue a
                 // fresh allocation request once depth becomes valid again.
-                updatedPageEntry &= ~kCLodVirtualShadowDirtyMask;
+                updatedPageEntry &= ~kVsmDirtyMask;
             }
 
             pageTable[dispatchThreadId] = updatedPageEntry;
             CLodVirtualShadowStatsIncrementSetupStaleDirtyClear(statsBuffer, dispatchThreadId.z);
-            if ((existingPageEntry & kCLodVirtualShadowContentValidMask) == 0u)
+            if ((existingPageEntry & kVsmContentValidMask) == 0u)
             {
                 CLodVirtualShadowStatsIncrementClearedUnwrittenDirty(statsBuffer, dispatchThreadId.z);
             }
         }
         else if ((existingPageEntry & (
-                kCLodVirtualShadowVisitedMask |
-                kCLodVirtualShadowRerenderedThisFrameMask |
-                kCLodVirtualShadowAdmittedThisFrameMask)) != 0u)
+                kVsmVisitedMask |
+                kVsmRerenderedThisFrameMask |
+                kVsmAdmittedThisFrameMask)) != 0u)
         {
             pageTable[dispatchThreadId] =
                 existingPageEntry & ~(
-                    kCLodVirtualShadowVisitedMask |
-                    kCLodVirtualShadowRerenderedThisFrameMask |
-                    kCLodVirtualShadowAdmittedThisFrameMask);
+                    kVsmVisitedMask |
+                    kVsmRerenderedThisFrameMask |
+                    kVsmAdmittedThisFrameMask);
         }
     }
 
@@ -438,7 +438,7 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint linearIndex = dispatchThreadId.y * CLOD_VIRTUAL_SHADOW_SETUP_PAGE_TABLE_RESOLUTION + dispatchThreadId.x;
     if (linearIndex == 0u)
     {
-        const CLodVirtualShadowStats previousStats = statsBuffer[0];
+        const VsmStats previousStats = statsBuffer[0];
         const float baseDirectionalLodBias = clipmapInfos[0].directionalLodBias;
         const float currentAllocationPercentage = CLodVirtualShadowAllocationPercentage(
             previousStats,
@@ -471,28 +471,28 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         const float effectiveDirectionalLodBias = baseDirectionalLodBias + smoothedPressureLodBias;
 
         // The sun's clips only: local faces' slices have no mark data and their own bias.
-        const uint directionalClipCount = min(CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_COUNT, kCLodVirtualShadowClipmapCount);
+        const uint directionalClipCount = min(CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_COUNT, kVsmClipmapCount);
         [unroll]
-        for (uint clipmapIndex = 0u; clipmapIndex < kCLodVirtualShadowClipmapCount; ++clipmapIndex)
+        for (uint clipmapIndex = 0u; clipmapIndex < kVsmClipmapCount; ++clipmapIndex)
         {
             if (clipmapIndex >= directionalClipCount)
             {
                 break;
             }
-            CLodVirtualShadowClipmapInfo clipmapInfo = clipmapInfos[clipmapIndex];
+            VsmClipmapInfo clipmapInfo = clipmapInfos[clipmapIndex];
             clipmapInfo.directionalLodBias = effectiveDirectionalLodBias;
             clipmapInfos[clipmapIndex] = clipmapInfo;
 
-            CLodVirtualShadowMarkClipmapData markClipmapData = markClipmapDataBuffer[clipmapIndex];
+            VsmMarkClipmapData markClipmapData = markClipmapDataBuffer[clipmapIndex];
             markClipmapData.directionalLodBias = effectiveDirectionalLodBias;
             markClipmapDataBuffer[clipmapIndex] = markClipmapData;
         }
 
-        CLodVirtualShadowRuntimeState runtimeState = runtimeStateBuffer[0];
+        VsmRuntimeState runtimeState = runtimeStateBuffer[0];
         runtimeState.directionalLodBias = effectiveDirectionalLodBias;
         runtimeStateBuffer[0] = runtimeState;
 
-        statsBuffer[0] = (CLodVirtualShadowStats)0;
+        statsBuffer[0] = (VsmStats)0;
         if (CLOD_VIRTUAL_SHADOW_SETUP_RESET_RESOURCES == 0u)
         {
             statsBuffer[0].cumulativeUpgradePageAdmittedCount =
@@ -521,9 +521,9 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     {
         const uint4 existingMeta = pageMetadata[linearIndex];
         const bool invalidateOwnerClipmap =
-            (existingMeta.z & kCLodVirtualShadowPhysicalPageResidentFlag) != 0u &&
+            (existingMeta.z & kVsmPhysicalPageResidentFlag) != 0u &&
             existingMeta.w < CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_COUNT &&
-            (clipmapInfos[existingMeta.w].flags & kCLodVirtualShadowClipmapInvalidateFlag) != 0u;
+            (clipmapInfos[existingMeta.w].flags & kVsmClipmapInvalidateFlag) != 0u;
         if (CLOD_VIRTUAL_SHADOW_SETUP_RESET_RESOURCES != 0u || invalidateOwnerClipmap)
         {
             pageMetadata[linearIndex] = uint4(0u, 0u, 0u, 0u);
@@ -531,10 +531,10 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         else
         {
             const uint4 meta = pageMetadata[linearIndex];
-            if ((meta.z & kCLodVirtualShadowPhysicalPageResidentFlag) != 0u &&
+            if ((meta.z & kVsmPhysicalPageResidentFlag) != 0u &&
                 meta.w < CLOD_VIRTUAL_SHADOW_SETUP_CLIPMAP_COUNT)
             {
-                const CLodVirtualShadowClipmapInfo ownerClipmapInfo = clipmapInfos[meta.w];
+                const VsmClipmapInfo ownerClipmapInfo = clipmapInfos[meta.w];
                 const uint ownerVirtualAddress = meta.x;
                 const uint2 ownerWrappedPageCoords = uint2(
                     ownerVirtualAddress % CLOD_VIRTUAL_SHADOW_SETUP_PAGE_TABLE_RESOLUTION,
@@ -547,7 +547,7 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
                     uint ignored = 0u;
                     InterlockedOr(
                         pageTable[uint3(ownerWrappedPageCoords, meta.w)],
-                        kCLodVirtualShadowDirtyMask,
+                        kVsmDirtyMask,
                         ignored);
                 }
                 if (CLodVirtualShadowShouldClearWrappedPage(
@@ -557,11 +557,11 @@ void CLodVirtualShadowSetupCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
                         CLOD_VIRTUAL_SHADOW_SETUP_PAGE_TABLE_RESOLUTION))
                 {
                     const uint allocationGeneration =
-                        CLodVirtualShadowPhysicalPageAllocationGeneration(meta.z);
+                        VsmPhysicalPageAllocationGeneration(meta.z);
                     pageMetadata[linearIndex] = uint4(
                         0u,
                         0u,
-                        CLodVirtualShadowPhysicalPageMetadataFlags(allocationGeneration, false),
+                        VsmPhysicalPageMetadataFlags(allocationGeneration, false),
                         0u);
                 }
             }
@@ -616,7 +616,7 @@ void CLodVirtualShadowDeduplicatePredictedPagesCSMain(uint3 dispatchThreadId : S
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_OUTPUT_PAGES_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> outputPageCount =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_OUTPUT_PAGE_COUNT_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_STATS_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_DEDUPLICATE_PAGE_TABLE_DESCRIPTOR_INDEX];
@@ -638,7 +638,7 @@ void CLodVirtualShadowDeduplicatePredictedPagesCSMain(uint3 dispatchThreadId : S
     const uint rawPhysicalPageIndex =
         CLodPredictedPhysicalPageIndex(rawPage);
     if (CLodPredictedClipmapIndex(rawPage) >=
-            kCLodVirtualShadowMaxSliceCount ||
+            kVsmMaxSliceCount ||
         CLodPredictedVirtualAddress(rawPage) >=
             kCLodVirtualShadowPredictedPageEntriesPerClipmap)
     {
@@ -745,13 +745,13 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
     }
 
     uint4 meta = pageMetadata[physicalPageIndex];
-    if ((meta.z & kCLodVirtualShadowPhysicalPageResidentFlag) == 0u ||
+    if ((meta.z & kVsmPhysicalPageResidentFlag) == 0u ||
         meta.w >= CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CLIPMAP_COUNT)
     {
         return;
     }
 
-    const uint resolution = kCLodVirtualShadowMaxPageTableResolution;
+    const uint resolution = kVsmMaxPageTableResolution;
     const uint2 wrappedPageCoords = uint2(meta.x % resolution, meta.x / resolution);
     uint pageEntry = pageTable[uint3(wrappedPageCoords, meta.w)];
 
@@ -760,44 +760,44 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
     // otherwise be admitted and rasterized every frame. Completed here, before this pass's fallback-dependency capture,
     // so an empty page rendered while a coarser group stood in for a finer one is rerendered when the finer one
     // arrives, as a written page is.
-    if ((pageEntry & (kCLodVirtualShadowAllocatedMask |
-            kCLodVirtualShadowAdmittedThisFrameMask |
-            kCLodVirtualShadowRerenderedThisFrameMask)) ==
-            (kCLodVirtualShadowAllocatedMask | kCLodVirtualShadowAdmittedThisFrameMask) &&
-        (pageEntry & kCLodVirtualShadowPhysicalPageIndexMask) == physicalPageIndex)
+    if ((pageEntry & (kVsmAllocatedMask |
+            kVsmAdmittedThisFrameMask |
+            kVsmRerenderedThisFrameMask)) ==
+            (kVsmAllocatedMask | kVsmAdmittedThisFrameMask) &&
+        (pageEntry & kVsmPhysicalPageIndexMask) == physicalPageIndex)
     {
-        RWStructuredBuffer<CLodVirtualShadowStats> completionStats =
+        RWStructuredBuffer<VsmStats> completionStats =
             ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_STATS_DESCRIPTOR_INDEX];
         if (CLodVirtualShadowFrameShadowWorkComplete(completionStats[0]))
         {
-            pageEntry |= kCLodVirtualShadowContentValidMask | kCLodVirtualShadowRerenderedThisFrameMask;
+            pageEntry |= kVsmContentValidMask | kVsmRerenderedThisFrameMask;
             pageTable[uint3(wrappedPageCoords, meta.w)] = pageEntry;
             InterlockedAdd(completionStats[0].emptyAdmittedCompletedCount, 1u);
         }
     }
 
-    if ((pageEntry & (kCLodVirtualShadowAllocatedMask |
-            kCLodVirtualShadowContentValidMask |
-            kCLodVirtualShadowRerenderedThisFrameMask)) !=
-        (kCLodVirtualShadowAllocatedMask |
-            kCLodVirtualShadowContentValidMask |
-            kCLodVirtualShadowRerenderedThisFrameMask) ||
-        (pageEntry & kCLodVirtualShadowPhysicalPageIndexMask) != physicalPageIndex)
+    if ((pageEntry & (kVsmAllocatedMask |
+            kVsmContentValidMask |
+            kVsmRerenderedThisFrameMask)) !=
+        (kVsmAllocatedMask |
+            kVsmContentValidMask |
+            kVsmRerenderedThisFrameMask) ||
+        (pageEntry & kVsmPhysicalPageIndexMask) != physicalPageIndex)
     {
         return;
     }
 
     const uint expectedClearEpoch =
-        kCLodVirtualShadowClearEpochPendingMask |
+        kVsmClearEpochPendingMask |
         (VsmHostFrameIndex(perFrameBuffer) &
-            ~kCLodVirtualShadowClearEpochPendingMask);
+            ~kVsmClearEpochPendingMask);
     if (meta.y != expectedClearEpoch)
     {
         pageTable[uint3(wrappedPageCoords, meta.w)] =
-            (pageEntry | kCLodVirtualShadowDirtyMask) &
-            ~(kCLodVirtualShadowContentValidMask |
-                kCLodVirtualShadowRerenderedThisFrameMask);
-        RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+            (pageEntry | kVsmDirtyMask) &
+            ~(kVsmContentValidMask |
+                kVsmRerenderedThisFrameMask);
+        RWStructuredBuffer<VsmStats> statsBuffer =
             ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_STATS_DESCRIPTOR_INDEX];
         InterlockedAdd(
             statsBuffer[0].renderedWithoutMatchingClearCount,
@@ -808,10 +808,10 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
     meta.y = VsmHostFrameIndex(perFrameBuffer);
     pageMetadata[physicalPageIndex] = meta;
 
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos =
         ResourceDescriptorHeap[
             CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-    const CLodVirtualShadowClipmapInfo clipmapInfo =
+    const VsmClipmapInfo clipmapInfo =
         clipmapInfos[meta.w];
     StructuredBuffer<VsmCamera> shadowCameras =
         VsmHostCameras();
@@ -820,7 +820,7 @@ void CLodVirtualShadowStampRenderedPageGenerationsCSMain(uint3 dispatchThreadId 
             wrappedPageCoords,
             clipmapInfo);
     const uint pageTag =
-        CLodVirtualShadowPackAbsolutePageTag(
+        VsmPackAbsolutePageTag(
             logicalPageCoords,
             clipmapInfo.unwrappedPageOffsetX,
             clipmapInfo.unwrappedPageOffsetY);
@@ -847,17 +847,17 @@ void CLodVirtualShadowExpandPredictedPagesCSMain(
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_RAW_PAGES_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> rawPageCount =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_RAW_PAGE_COUNT_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CLIPMAP_INFO_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> scratchBitset =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_SCRATCH_BITSET_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_STATS_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> pageMetadata =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_PAGE_METADATA_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
+    StructuredBuffer<VsmCompactShadowCameraInfo> shadowCameras =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
     (void)scratchBitset;
 
@@ -877,16 +877,16 @@ void CLodVirtualShadowExpandPredictedPagesCSMain(
             gCLodVirtualShadowExpansionValid = 0u;
             const CLodVirtualShadowPredictiveInvalidationCandidate candidate =
                 candidates[candidateIndex];
-            const uint clipmapIndex = CLodVirtualShadowCandidateSlice(candidate.shadowClipmapIndex);
-            if (clipmapIndex < kCLodVirtualShadowMaxSliceCount)
+            const uint clipmapIndex = VsmCandidateSlice(candidate.shadowClipmapIndex);
+            if (clipmapIndex < kVsmMaxSliceCount)
             {
-                const CLodVirtualShadowClipmapInfo clipmapInfo =
+                const VsmClipmapInfo clipmapInfo =
                     clipmapInfos[clipmapIndex];
                 float2 uvMin;
                 float2 uvMax;
-                if (CLodVirtualShadowClipmapIsLocal(clipmapInfo))
+                if (VsmClipmapIsLocal(clipmapInfo))
                 {
-                    if (CLodVirtualShadowClipmapIsValid(clipmapInfo) &&
+                    if (VsmClipmapIsValid(clipmapInfo) &&
                         CLodProjectSphereToLocalFaceUvBounds(
                             candidate.worldCenterAndRadius.xyz,
                             candidate.worldCenterAndRadius.w,
@@ -899,7 +899,7 @@ void CLodVirtualShadowExpandPredictedPagesCSMain(
                         gCLodVirtualShadowExpansionValid = 2u;
                     }
                 }
-                else if (CLodVirtualShadowClipmapIsValid(clipmapInfo) &&
+                else if (VsmClipmapIsValid(clipmapInfo) &&
                     CLodProjectSphereToShadowUvBounds(
                         candidate.worldCenterAndRadius.xyz,
                         candidate.worldCenterAndRadius.w,
@@ -908,17 +908,17 @@ void CLodVirtualShadowExpandPredictedPagesCSMain(
                         uvMax))
                 {
                     const uint2 logicalPageMin =
-                        CLodVirtualShadowVirtualPageCoordsFromUv(
+                        VsmVirtualPageCoordsFromUv(
                             uvMin,
                             clipmapInfo);
                     const uint2 logicalPageMax =
-                        CLodVirtualShadowVirtualPageCoordsFromUv(
+                        VsmVirtualPageCoordsFromUv(
                             uvMax,
                             clipmapInfo);
                     gCLodVirtualShadowExpansionCandidate = candidate;
                     gCLodVirtualShadowExpansionClipmapInfo = clipmapInfo;
                     gCLodVirtualShadowExpansionPageMin =
-                        CLodVirtualShadowWrappedPageCoords(
+                        VsmWrappedPageCoords(
                             logicalPageMin,
                             clipmapInfo);
                     gCLodVirtualShadowExpansionPageExtent =
@@ -945,19 +945,19 @@ void CLodVirtualShadowExpandPredictedPagesCSMain(
         else if (gCLodVirtualShadowExpansionValid == 2u)
         {
             // A local light face: the group stood in for its finer ones in the mips whose threshold wants them.
-            const uint firstSlice = CLodVirtualShadowCandidateSlice(gCLodVirtualShadowExpansionCandidate.shadowClipmapIndex);
-            const uint coarsestMip = CLodVirtualShadowCandidateCoarsestMip(gCLodVirtualShadowExpansionCandidate.shadowClipmapIndex);
+            const uint firstSlice = VsmCandidateSlice(gCLodVirtualShadowExpansionCandidate.shadowClipmapIndex);
+            const uint coarsestMip = VsmCandidateCoarsestMip(gCLodVirtualShadowExpansionCandidate.shadowClipmapIndex);
             const float4 faceUv = gCLodVirtualShadowExpansionLocalUv;
             [loop]
             for (uint mip = 0u; mip <= coarsestMip; ++mip)
             {
-                const uint pages = CLodVirtualShadowLocalMipPagesPerAxis(mip);
-                const uint2 origin = CLodVirtualShadowLocalMipPageOrigin(mip);
+                const uint pages = VsmLocalMipPagesPerAxis(mip);
+                const uint2 origin = VsmLocalMipPageOrigin(mip);
                 const uint2 pageMin = origin + min((uint2)(faceUv.xy * (float)pages), (pages - 1u).xx);
                 const uint2 pageMax = origin + min((uint2)(faceUv.zw * (float)pages), (pages - 1u).xx);
                 CLodVirtualShadowExpandCandidatePageRect(
                     gCLodVirtualShadowExpansionCandidate,
-                    clipmapInfos[firstSlice + CLodVirtualShadowLocalMipSliceOffset(mip)],
+                    clipmapInfos[firstSlice + VsmLocalMipSliceOffset(mip)],
                     pageMin,
                     pageMax - pageMin + 1u,
                     groupThreadId,
@@ -979,7 +979,7 @@ void CLodVirtualShadowResetFallbackCandidateCountCSMain()
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_CANDIDATE_COUNT_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> rawPageCount =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_RAW_PAGE_COUNT_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_EXPAND_PREDICTED_PAGES_STATS_DESCRIPTOR_INDEX];
     const uint appendedCandidateCount = candidateCountBuffer[0];
     const uint emittedRawPageCount = rawPageCount[0];
@@ -1005,7 +1005,7 @@ void CLodVirtualShadowResetFallbackCandidateCountCSMain()
 }
 
 [shader("compute")]
-[numthreads(kCLodVirtualShadowMarkTileSize, kCLodVirtualShadowMarkTileSize, 1)]
+[numthreads(kVsmMarkTileSize, kVsmMarkTileSize, 1)]
 void CLodVirtualShadowBuildMarkTilesCSMain(
     uint3 groupId : SV_GroupID,
     uint3 groupThreadId : SV_GroupThreadID,
@@ -1019,7 +1019,7 @@ void CLodVirtualShadowBuildMarkTilesCSMain(
     }
     GroupMemoryBarrierWithGroupSync();
 
-    const uint2 pixel = groupId.xy * kCLodVirtualShadowMarkTileSize + groupThreadId.xy;
+    const uint2 pixel = groupId.xy * kVsmMarkTileSize + groupThreadId.xy;
     if (pixel.x < CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_SCREEN_WIDTH &&
         pixel.y < CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_SCREEN_HEIGHT)
     {
@@ -1036,7 +1036,7 @@ void CLodVirtualShadowBuildMarkTilesCSMain(
 
     if (groupIndex == 0u && gCLodVirtualShadowMarkTileHasGeometry != 0u)
     {
-        RWStructuredBuffer<CLodVirtualShadowMarkTileWorkItem> tileWorkBuffer =
+        RWStructuredBuffer<VsmMarkTileWorkItem> tileWorkBuffer =
             ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_TILE_WORK_DESCRIPTOR_INDEX];
         RWStructuredBuffer<uint> tileCountBuffer =
             ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_TILE_COUNT_DESCRIPTOR_INDEX];
@@ -1045,7 +1045,7 @@ void CLodVirtualShadowBuildMarkTilesCSMain(
         InterlockedAdd(tileCountBuffer[0], 1u, tileIndex);
         if (tileIndex < CLOD_VIRTUAL_SHADOW_BUILD_MARK_TILES_MAX_TILE_COUNT)
         {
-            CLodVirtualShadowMarkTileWorkItem tileWorkItem;
+            VsmMarkTileWorkItem tileWorkItem;
             tileWorkItem.tileCoordX = groupId.x;
             tileWorkItem.tileCoordY = groupId.y;
             tileWorkItem.minDepthBits = gCLodVirtualShadowMarkTileMinDepthBits;
@@ -1067,14 +1067,14 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
         return;
     }
 
-    StructuredBuffer<CLodVirtualShadowMarkTileWorkItem> tileWorkBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_TILE_WORK_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactMainCamera)];
-    StructuredBuffer<CLodVirtualShadowMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_CLIPMAP_DATA_DESCRIPTOR_INDEX];
+    StructuredBuffer<VsmMarkTileWorkItem> tileWorkBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_TILE_WORK_DESCRIPTOR_INDEX];
+    StructuredBuffer<VsmMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactMainCamera)];
+    StructuredBuffer<VsmMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_CLIPMAP_DATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> markedBlockMasks = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_MASK_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> markedBlockList = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_LIST_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> markedBlockCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_COUNT_DESCRIPTOR_INDEX];
 
-    const CLodVirtualShadowMarkTileWorkItem tileWork = tileWorkBuffer[tileIndex];
+    const VsmMarkTileWorkItem tileWork = tileWorkBuffer[tileIndex];
     const float minDepth = asfloat(tileWork.minDepthBits);
     const float maxDepth = asfloat(tileWork.maxDepthBits);
     if (tileWork.minDepthBits == 0x7F7FFFFFu)
@@ -1085,17 +1085,17 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
     const uint activeClipmapCount = CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_ACTIVE_CLIPMAP_COUNT;
 
     const float2 screenSize = float2(CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_SCREEN_WIDTH, CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_SCREEN_HEIGHT);
-    const uint2 tilePixelMin = uint2(tileWork.tileCoordX, tileWork.tileCoordY) * kCLodVirtualShadowMarkTileSize;
+    const uint2 tilePixelMin = uint2(tileWork.tileCoordX, tileWork.tileCoordY) * kVsmMarkTileSize;
     const uint2 tilePixelMax = min(
-        tilePixelMin + kCLodVirtualShadowMarkTileSize,
+        tilePixelMin + kVsmMarkTileSize,
         uint2(CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_SCREEN_WIDTH, CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_SCREEN_HEIGHT));
 
     const float2 tileUvMin = float2(tilePixelMin) / screenSize;
     const float2 tileUvMax = float2(tilePixelMax) / screenSize;
     const float2 tileUvCenter = 0.5f * (tileUvMin + tileUvMax);
 
-    const CLodVirtualShadowMainCameraInfo mainCamera =
-        CLodVirtualShadowMarkDepthCamera(compactMainCameraBuffer[0]);
+    const VsmMainCameraInfo mainCamera =
+        VsmMarkDepthCamera(compactMainCameraBuffer[0]);
 
     CLodVirtualShadowMarkLocalFaceBlocks(
         tileUvMin,
@@ -1142,8 +1142,8 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
     [loop]
     for (uint clipmapIndex = minClipmapIndex; clipmapIndex <= maxClipmapIndex; ++clipmapIndex)
     {
-        const CLodVirtualShadowMarkClipmapData clipmapData = markClipmapDataBuffer[clipmapIndex];
-        if (!CLodVirtualShadowMarkClipmapIsValid(clipmapData))
+        const VsmMarkClipmapData clipmapData = markClipmapDataBuffer[clipmapIndex];
+        if (!VsmMarkClipmapIsValid(clipmapData))
         {
             continue;
         }
@@ -1247,8 +1247,8 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
         shadowUvMin = saturate(shadowUvMin - pagePaddingUv);
         shadowUvMax = saturate(shadowUvMax + pagePaddingUv);
 
-        const uint2 logicalPageMin = CLodVirtualShadowVirtualPageCoordsFromUv(shadowUvMin, clipmapData);
-        const uint2 logicalPageMax = CLodVirtualShadowVirtualPageCoordsFromUv(shadowUvMax, clipmapData);
+        const uint2 logicalPageMin = VsmVirtualPageCoordsFromUv(shadowUvMin, clipmapData);
+        const uint2 logicalPageMax = VsmVirtualPageCoordsFromUv(shadowUvMax, clipmapData);
 
         if (CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_RECEIVER_MASK_ENABLED != 0u)
         {
@@ -1257,10 +1257,10 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
             const uint receiverResolution =
                 clipmapData.pageTableResolution * receiverSubpagesPerAxis;
             uint2 receiverSubpageMin =
-                CLodVirtualShadowReceiverSubpageCoordsFromUv(
+                VsmReceiverSubpageCoordsFromUv(
                     shadowUvMin, clipmapData.pageTableResolution, receiverSubpagesPerAxis);
             uint2 receiverSubpageMax =
-                CLodVirtualShadowReceiverSubpageCoordsFromUv(
+                VsmReceiverSubpageCoordsFromUv(
                     shadowUvMax, clipmapData.pageTableResolution, receiverSubpagesPerAxis);
             // One-subcell conservative dilation protects thin receivers and
             // fractional-page projection boundaries.
@@ -1278,14 +1278,14 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
                 for (uint pageX = receiverPageMin.x; pageX <= receiverPageMax.x; ++pageX)
                 {
                     const uint2 pageCoord = uint2(pageX, pageY);
-                    const uint2 receiverMask = CLodVirtualShadowReceiverMaskForPageRect(
+                    const uint2 receiverMask = VsmReceiverMaskForPageRect(
                         receiverSubpageMin,
                         receiverSubpageMax,
                         pageCoord,
                         receiverSubpagesPerAxis);
                     if (any(receiverMask != 0u))
                     {
-                        const uint maskIndex = CLodVirtualShadowReceiverPageLinearIndex(
+                        const uint maskIndex = VsmReceiverPageLinearIndex(
                             pageCoord, clipmapIndex);
                         uint ignoredPreviousMask = 0u;
                         if (receiverSubpagesPerAxis == 8u)
@@ -1308,8 +1308,8 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
             }
         }
 
-        const uint2 logicalBlockMin = CLodVirtualShadowBlockCoordFromPageCoord(logicalPageMin);
-        const uint2 logicalBlockMax = CLodVirtualShadowBlockCoordFromPageCoord(logicalPageMax);
+        const uint2 logicalBlockMin = VsmBlockCoordFromPageCoord(logicalPageMin);
+        const uint2 logicalBlockMax = VsmBlockCoordFromPageCoord(logicalPageMax);
 
         [loop]
         for (uint blockY = logicalBlockMin.y; blockY <= logicalBlockMax.y; ++blockY)
@@ -1318,8 +1318,8 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
             for (uint blockX = logicalBlockMin.x; blockX <= logicalBlockMax.x; ++blockX)
             {
                 const uint2 blockCoord = uint2(blockX, blockY);
-                const uint2 blockOriginPage = CLodVirtualShadowBlockOriginFromBlockCoord(blockCoord);
-                const uint activeMask = CLodVirtualShadowBlockMaskForPageRect(
+                const uint2 blockOriginPage = VsmBlockOriginFromBlockCoord(blockCoord);
+                const uint activeMask = VsmBlockMaskForPageRect(
                     logicalPageMin,
                     logicalPageMax,
                     blockOriginPage);
@@ -1328,14 +1328,14 @@ void CLodVirtualShadowMarkBlocksCSMain(uint3 dispatchThreadId : SV_DispatchThrea
                     continue;
                 }
 
-                const uint blockLinearIndex = CLodVirtualShadowBlockLinearIndex(blockCoord, clipmapIndex);
+                const uint blockLinearIndex = VsmBlockLinearIndex(blockCoord, clipmapIndex);
                 uint previousMask = 0u;
                 InterlockedOr(markedBlockMasks[blockLinearIndex], activeMask, previousMask);
                 if (previousMask == 0u)
                 {
                     uint blockListIndex = 0u;
                     InterlockedAdd(markedBlockCountBuffer[0], 1u, blockListIndex);
-                    if (blockListIndex < kCLodVirtualShadowMaxMarkedBlockCount)
+                    if (blockListIndex < kVsmMaxMarkedBlockCount)
                     {
                         markedBlockList[blockListIndex] = blockLinearIndex;
                     }
@@ -1357,13 +1357,13 @@ void CLodVirtualShadowResolveMarkedBlocksCSMain(uint3 dispatchThreadId : SV_Disp
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> dirtyFlags = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_DIRTY_FLAGS_DESCRIPTOR_INDEX];
     RWStructuredBuffer<float4> directionalPageViewInfo = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_STATS_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowMarkClipmapData> markClipmapDataBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_STATS_DESCRIPTOR_INDEX];
+    StructuredBuffer<VsmMarkClipmapData> markClipmapDataBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_CLIPMAP_DATA_DESCRIPTOR_INDEX];
 
     const uint reportedMarkedBlockCount = markedBlockCountBuffer.Load(0u);
-    const uint markedBlockCount = reportedMarkedBlockCount < kCLodVirtualShadowMaxMarkedBlockCount
-        ? reportedMarkedBlockCount : kCLodVirtualShadowMaxMarkedBlockCount;
+    const uint markedBlockCount = reportedMarkedBlockCount < kVsmMaxMarkedBlockCount
+        ? reportedMarkedBlockCount : kVsmMaxMarkedBlockCount;
     const uint markedBlockIndex = dispatchThreadId.x;
     if (markedBlockIndex >= markedBlockCount)
     {
@@ -1373,18 +1373,18 @@ void CLodVirtualShadowResolveMarkedBlocksCSMain(uint3 dispatchThreadId : SV_Disp
     const uint blockLinearIndex = markedBlockList[markedBlockIndex];
     uint2 blockCoord = uint2(0u, 0u);
     uint clipmapIndex = 0u;
-    CLodVirtualShadowUnpackBlockLinearIndex(blockLinearIndex, blockCoord, clipmapIndex);
-    CLodVirtualShadowMarkClipmapData clipmapData = (CLodVirtualShadowMarkClipmapData)0;
+    VsmUnpackBlockLinearIndex(blockLinearIndex, blockCoord, clipmapIndex);
+    VsmMarkClipmapData clipmapData = (VsmMarkClipmapData)0;
     uint requestPriorityBase = CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_ACTIVE_CLIPMAP_COUNT;
-    if (clipmapIndex >= kCLodVirtualShadowFirstLocalSlice)
+    if (clipmapIndex >= kVsmFirstLocalSlice)
     {
         // A local light face's slice: its pages never scroll, so page table coordinates are the page's own.
-        if (clipmapIndex >= kCLodVirtualShadowMaxSliceCount)
+        if (clipmapIndex >= kVsmMaxSliceCount)
         {
             return;
         }
         clipmapData.pageTableLayer = clipmapIndex;
-        clipmapData.pageTableResolution = kCLodVirtualShadowMaxPageTableResolution;
+        clipmapData.pageTableResolution = kVsmMaxPageTableResolution;
         requestPriorityBase = clipmapIndex + 1u;
     }
     else
@@ -1394,7 +1394,7 @@ void CLodVirtualShadowResolveMarkedBlocksCSMain(uint3 dispatchThreadId : SV_Disp
             return;
         }
         clipmapData = markClipmapDataBuffer[clipmapIndex];
-        if (!CLodVirtualShadowMarkClipmapIsValid(clipmapData))
+        if (!VsmMarkClipmapIsValid(clipmapData))
         {
             return;
         }
@@ -1406,15 +1406,15 @@ void CLodVirtualShadowResolveMarkedBlocksCSMain(uint3 dispatchThreadId : SV_Disp
         return;
     }
 
-    const uint2 blockOriginPage = CLodVirtualShadowBlockOriginFromBlockCoord(blockCoord);
+    const uint2 blockOriginPage = VsmBlockOriginFromBlockCoord(blockCoord);
     [unroll]
-    for (uint localPageY = 0u; localPageY < kCLodVirtualShadowBlockPagesPerAxis; ++localPageY)
+    for (uint localPageY = 0u; localPageY < kVsmBlockPagesPerAxis; ++localPageY)
     {
         [unroll]
-        for (uint localPageX = 0u; localPageX < kCLodVirtualShadowBlockPagesPerAxis; ++localPageX)
+        for (uint localPageX = 0u; localPageX < kVsmBlockPagesPerAxis; ++localPageX)
         {
             const uint2 localPageCoord = uint2(localPageX, localPageY);
-            const uint localPageBit = 1u << CLodVirtualShadowBlockLocalPageIndex(localPageCoord);
+            const uint localPageBit = 1u << VsmBlockLocalPageIndex(localPageCoord);
             if ((activeMask & localPageBit) == 0u)
             {
                 continue;
@@ -1427,12 +1427,12 @@ void CLodVirtualShadowResolveMarkedBlocksCSMain(uint3 dispatchThreadId : SV_Disp
             }
 
             CLodMarkVirtualShadowWrappedPage(
-                CLodVirtualShadowWrappedPageCoords(logicalPageCoord, clipmapData),
+                VsmWrappedPageCoords(logicalPageCoord, clipmapData),
                 clipmapData.pageTableLayer,
                 clipmapData.pageTableResolution,
                 CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_MAX_REQUEST_COUNT,
                 requestPriorityBase,
-                CLodVirtualShadowPackAbsolutePageTag(
+                VsmPackAbsolutePageTag(
                     logicalPageCoord,
                     clipmapData.unwrappedPageOffsetX,
                     clipmapData.unwrappedPageOffsetY),
@@ -1458,17 +1458,17 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
         return;
     }
 
-    StructuredBuffer<CLodVirtualShadowMarkTileWorkItem> tileWorkBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_TILE_WORK_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactMainCamera)];
-    StructuredBuffer<CLodVirtualShadowMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_CLIPMAP_DATA_DESCRIPTOR_INDEX];
+    StructuredBuffer<VsmMarkTileWorkItem> tileWorkBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_TILE_WORK_DESCRIPTOR_INDEX];
+    StructuredBuffer<VsmMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactMainCamera)];
+    StructuredBuffer<VsmMarkClipmapData> markClipmapDataBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_CLIPMAP_DATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> allocationRequests = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_REQUESTS_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> allocationCountBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_REQUEST_COUNT_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> dirtyFlags = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_DIRTY_FLAGS_DESCRIPTOR_INDEX];
     RWStructuredBuffer<float4> directionalPageViewInfo = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_STATS_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_MARK_STATS_DESCRIPTOR_INDEX];
 
-    const CLodVirtualShadowMarkTileWorkItem tileWork = tileWorkBuffer[tileIndex];
+    const VsmMarkTileWorkItem tileWork = tileWorkBuffer[tileIndex];
     const float minDepth = asfloat(tileWork.minDepthBits);
     const float maxDepth = asfloat(tileWork.maxDepthBits);
     if (tileWork.minDepthBits == 0x7F7FFFFFu)
@@ -1483,17 +1483,17 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
     }
 
     const float2 screenSize = float2(CLOD_VIRTUAL_SHADOW_MARK_SCREEN_WIDTH, CLOD_VIRTUAL_SHADOW_MARK_SCREEN_HEIGHT);
-    const uint2 tilePixelMin = uint2(tileWork.tileCoordX, tileWork.tileCoordY) * kCLodVirtualShadowMarkTileSize;
+    const uint2 tilePixelMin = uint2(tileWork.tileCoordX, tileWork.tileCoordY) * kVsmMarkTileSize;
     const uint2 tilePixelMax = min(
-        tilePixelMin + kCLodVirtualShadowMarkTileSize,
+        tilePixelMin + kVsmMarkTileSize,
         uint2(CLOD_VIRTUAL_SHADOW_MARK_SCREEN_WIDTH, CLOD_VIRTUAL_SHADOW_MARK_SCREEN_HEIGHT));
 
     const float2 tileUvMin = float2(tilePixelMin) / screenSize;
     const float2 tileUvMax = float2(tilePixelMax) / screenSize;
     const float2 tileUvCenter = 0.5f * (tileUvMin + tileUvMax);
 
-    const CLodVirtualShadowMainCameraInfo mainCamera =
-        CLodVirtualShadowMarkDepthCamera(compactMainCameraBuffer[0]);
+    const VsmMainCameraInfo mainCamera =
+        VsmMarkDepthCamera(compactMainCameraBuffer[0]);
 
     uint minClipmapIndex = activeClipmapCount - 1u;
     uint maxClipmapIndex = 0u;
@@ -1524,8 +1524,8 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
     [loop]
     for (uint clipmapIndex = minClipmapIndex; clipmapIndex <= maxClipmapIndex; ++clipmapIndex)
     {
-        const CLodVirtualShadowMarkClipmapData clipmapData = markClipmapDataBuffer[clipmapIndex];
-        if (!CLodVirtualShadowMarkClipmapIsValid(clipmapData))
+        const VsmMarkClipmapData clipmapData = markClipmapDataBuffer[clipmapIndex];
+        if (!VsmMarkClipmapIsValid(clipmapData))
         {
             continue;
         }
@@ -1629,19 +1629,19 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
         shadowUvMin = saturate(shadowUvMin - pagePaddingUv);
         shadowUvMax = saturate(shadowUvMax + pagePaddingUv);
 
-        const uint2 logicalPageMin = CLodVirtualShadowVirtualPageCoordsFromUv(shadowUvMin, clipmapData);
-        const uint2 logicalPageMax = CLodVirtualShadowVirtualPageCoordsFromUv(shadowUvMax, clipmapData);
+        const uint2 logicalPageMin = VsmVirtualPageCoordsFromUv(shadowUvMin, clipmapData);
+        const uint2 logicalPageMax = VsmVirtualPageCoordsFromUv(shadowUvMax, clipmapData);
         for (uint pageY = logicalPageMin.y; pageY <= logicalPageMax.y; ++pageY)
         {
             for (uint pageX = logicalPageMin.x; pageX <= logicalPageMax.x; ++pageX)
             {
                 CLodMarkVirtualShadowWrappedPage(
-                    CLodVirtualShadowWrappedPageCoords(uint2(pageX, pageY), clipmapData),
+                    VsmWrappedPageCoords(uint2(pageX, pageY), clipmapData),
                     clipmapData.pageTableLayer,
                     clipmapData.pageTableResolution,
                     CLOD_VIRTUAL_SHADOW_MARK_MAX_REQUEST_COUNT,
                     activeClipmapCount,
-                    CLodVirtualShadowPackAbsolutePageTag(
+                    VsmPackAbsolutePageTag(
                         uint2(pageX, pageY),
                         clipmapData.unwrappedPageOffsetX,
                         clipmapData.unwrappedPageOffsetY),
@@ -1661,23 +1661,23 @@ void CLodVirtualShadowMarkPagesCSMain(uint3 dispatchThreadId : SV_DispatchThread
 void CLodVirtualShadowInvalidateBoundsCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     ConstantBuffer<VsmFrameConstants> perFrameBuffer = VsmHostFrameConstants();
-    StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> shadowCameras =
+    StructuredBuffer<VsmCompactShadowCameraInfo> shadowCameras =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::CompactShadowCameras)];
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_INFO_DESCRIPTOR_INDEX];
     RWTexture2DArray<uint> pageTable = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> dirtyFlags = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_DIRTY_FLAGS_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint4> pageMetadata = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_METADATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<float4> directionalPageViewInfo = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_VIEW_INFO_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_STATS_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_INVALIDATE_STATS_DESCRIPTOR_INDEX];
 
     const uint inputIndex = dispatchThreadId.x;
-    const uint clipmapCount = min(CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_COUNT, kCLodVirtualShadowClipmapCount);
+    const uint clipmapCount = min(CLOD_VIRTUAL_SHADOW_INVALIDATE_CLIPMAP_COUNT, kVsmClipmapCount);
     if (CLOD_VIRTUAL_SHADOW_INVALIDATE_ALL_ACTIVE_CLIPMAPS != 0u)
     {
         const uint pagesPerClip = CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_RESOLUTION * CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_RESOLUTION;
         const uint clipmapIndex = inputIndex / pagesPerClip;
-        if (clipmapIndex >= clipmapCount || !CLodVirtualShadowClipmapIsValid(clipmapInfos[clipmapIndex]))
+        if (clipmapIndex >= clipmapCount || !VsmClipmapIsValid(clipmapInfos[clipmapIndex]))
         {
             return;
         }
@@ -1685,7 +1685,7 @@ void CLodVirtualShadowInvalidateBoundsCSMain(uint3 dispatchThreadId : SV_Dispatc
         const uint2 pageCoords = uint2(
             localPageIndex % CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_RESOLUTION,
             localPageIndex / CLOD_VIRTUAL_SHADOW_INVALIDATE_PAGE_TABLE_RESOLUTION);
-        const CLodVirtualShadowClipmapInfo clipmapInfo = clipmapInfos[clipmapIndex];
+        const VsmClipmapInfo clipmapInfo = clipmapInfos[clipmapIndex];
         CLodInvalidateVirtualShadowWrappedPage(
             pageCoords,
             clipmapInfo.pageTableLayer,
@@ -1752,7 +1752,7 @@ void CLodVirtualShadowBuildPageListsCSMain(uint3 dispatchThreadId : SV_DispatchT
     {
         const uint4 meta = pageMetadata[physicalPageIndex];
         const uint metaFlags = meta.z;
-        const bool appendFree = (metaFlags & kCLodVirtualShadowPhysicalPageResidentFlag) == 0u;
+        const bool appendFree = (metaFlags & kVsmPhysicalPageResidentFlag) == 0u;
         if (appendFree)
         {
             uint freeIndex = 0u;
@@ -1777,14 +1777,14 @@ void CLodVirtualShadowBuildPageListsCSMain(uint3 dispatchThreadId : SV_DispatchT
         const uint ownerPageX = ownerVirtualAddress % CLOD_VIRTUAL_SHADOW_BUILD_PAGE_LISTS_PAGE_TABLE_RESOLUTION;
         const uint ownerPageY = ownerVirtualAddress / CLOD_VIRTUAL_SHADOW_BUILD_PAGE_LISTS_PAGE_TABLE_RESOLUTION;
         bool visitedThisFrame = false;
-        if (ownerClipmapIndex < kCLodVirtualShadowMaxSliceCount &&
+        if (ownerClipmapIndex < kVsmMaxSliceCount &&
             ownerPageY < CLOD_VIRTUAL_SHADOW_BUILD_PAGE_LISTS_PAGE_TABLE_RESOLUTION)
         {
             const uint pageEntry = pageTable.Load(int4(ownerPageX, ownerPageY, ownerClipmapIndex, 0));
             visitedThisFrame =
-                (pageEntry & (kCLodVirtualShadowAllocatedMask | kCLodVirtualShadowVisitedMask)) ==
-                    (kCLodVirtualShadowAllocatedMask | kCLodVirtualShadowVisitedMask) &&
-                (pageEntry & kCLodVirtualShadowPhysicalPageIndexMask) == physicalPageIndex;
+                (pageEntry & (kVsmAllocatedMask | kVsmVisitedMask)) ==
+                    (kVsmAllocatedMask | kVsmVisitedMask) &&
+                (pageEntry & kVsmPhysicalPageIndexMask) == physicalPageIndex;
         }
 
         const bool appendReusable = !visitedThisFrame;
@@ -1820,8 +1820,8 @@ void CLodVirtualShadowAllocatePagesCSMain(uint3 dispatchThreadId : SV_DispatchTh
     StructuredBuffer<uint> freePhysicalPages = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_FREE_PAGES_DESCRIPTOR_INDEX];
     StructuredBuffer<uint> reusablePhysicalPages = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_REUSABLE_PAGES_DESCRIPTOR_INDEX];
     StructuredBuffer<uint4> pageListHeader = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_PAGE_LIST_HEADER_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_CLIPMAP_INFO_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ALLOCATE_STATS_DESCRIPTOR_INDEX];
 
     const uint requestIndex = dispatchThreadId.x;
@@ -1887,7 +1887,7 @@ void CLodVirtualShadowAllocatePagesCSMain(uint3 dispatchThreadId : SV_DispatchTh
     }
 
     const uint4 previousMeta = pageMetadata[selectedPhysicalPageIndex];
-    if ((previousMeta.z & kCLodVirtualShadowPhysicalPageResidentFlag) != 0u &&
+    if ((previousMeta.z & kVsmPhysicalPageResidentFlag) != 0u &&
         (previousMeta.x != virtualAddress || previousMeta.w != clipmapIndex))
     {
         const uint previousVirtualAddress = previousMeta.x;
@@ -1902,17 +1902,17 @@ void CLodVirtualShadowAllocatePagesCSMain(uint3 dispatchThreadId : SV_DispatchTh
     }
 
     const uint pageEntry = selectedPhysicalPageIndex |
-        kCLodVirtualShadowAllocatedMask |
-        kCLodVirtualShadowDirtyMask |
-        kCLodVirtualShadowVisitedMask |
-        kCLodVirtualShadowAdmittedThisFrameMask;
+        kVsmAllocatedMask |
+        kVsmDirtyMask |
+        kVsmVisitedMask |
+        kVsmAdmittedThisFrameMask;
     pageTable[uint3(pageX, pageY, clipmapIndex)] = pageEntry;
     const uint nextAllocationGeneration =
-        CLodVirtualShadowPhysicalPageAllocationGeneration(previousMeta.z) + 1u;
+        VsmPhysicalPageAllocationGeneration(previousMeta.z) + 1u;
     pageMetadata[selectedPhysicalPageIndex] = uint4(
         virtualAddress,
         0u,
-        CLodVirtualShadowPhysicalPageMetadataFlags(nextAllocationGeneration, true),
+        VsmPhysicalPageMetadataFlags(nextAllocationGeneration, true),
         clipmapIndex);
     InterlockedOr(dirtyFlags[selectedPhysicalPageIndex >> 5u], 1u << (selectedPhysicalPageIndex & 31u));
     InterlockedAdd(statsBuffer[0].admittedPageCount, 1u);
@@ -1932,7 +1932,7 @@ void CLodVirtualShadowApplyExactUpgradesCSMain(uint3 dispatchThreadId : SV_Dispa
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_APPLY_UPGRADES_PAGE_METADATA_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> dirtyFlags =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_APPLY_UPGRADES_DIRTY_FLAGS_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_APPLY_UPGRADES_STATS_DESCRIPTOR_INDEX];
     const uint inputIndex = dispatchThreadId.x;
     const uint inputCount = CLOD_VIRTUAL_SHADOW_APPLY_UPGRADES_INPUT_COUNT;
@@ -1951,44 +1951,44 @@ void CLodVirtualShadowApplyExactUpgradesCSMain(uint3 dispatchThreadId : SV_Dispa
     }
 
     const CLodVirtualShadowUpgradeInvalidationInput input = inputs[inputIndex];
-    if (input.physicalPageIndex >= kCLodVirtualShadowMaxPhysicalPageCount ||
+    if (input.physicalPageIndex >= kVsmMaxPhysicalPageCount ||
         input.ownerClipmapIndex >= CLOD_VIRTUAL_SHADOW_APPLY_UPGRADES_CLIPMAP_COUNT ||
         input.ownerVirtualAddress >=
-            kCLodVirtualShadowMaxPageTableResolution *
-            kCLodVirtualShadowMaxPageTableResolution)
+            kVsmMaxPageTableResolution *
+            kVsmMaxPageTableResolution)
     {
         InterlockedAdd(statsBuffer[0].upgradeInvalidationRejectedInputCount, 1u);
         return;
     }
 
     const uint4 meta = pageMetadata[input.physicalPageIndex];
-    if ((meta.z & kCLodVirtualShadowPhysicalPageResidentFlag) == 0u ||
+    if ((meta.z & kVsmPhysicalPageResidentFlag) == 0u ||
         meta.x != input.ownerVirtualAddress ||
         meta.w != input.ownerClipmapIndex)
     {
         InterlockedAdd(statsBuffer[0].upgradeInvalidationRejectedInputCount, 1u);
         return;
     }
-    if (CLodVirtualShadowPhysicalPageAllocationGeneration(meta.z) !=
+    if (VsmPhysicalPageAllocationGeneration(meta.z) !=
         input.allocationGeneration)
     {
         InterlockedAdd(statsBuffer[0].upgradeInvalidationRejectedInputCount, 1u);
         return;
     }
     const uint2 wrappedPageCoords = uint2(
-        input.ownerVirtualAddress % kCLodVirtualShadowMaxPageTableResolution,
-        input.ownerVirtualAddress / kCLodVirtualShadowMaxPageTableResolution);
+        input.ownerVirtualAddress % kVsmMaxPageTableResolution,
+        input.ownerVirtualAddress / kVsmMaxPageTableResolution);
     const uint3 pageCoords = uint3(wrappedPageCoords, input.ownerClipmapIndex);
     uint previousEntry = 0u;
     InterlockedOr(
         pageTable[pageCoords],
-        kCLodVirtualShadowDirtyMask | kCLodVirtualShadowUpgradePendingMask,
+        kVsmDirtyMask | kVsmUpgradePendingMask,
         previousEntry);
-    if ((previousEntry & (kCLodVirtualShadowAllocatedMask |
-            kCLodVirtualShadowContentValidMask)) !=
-        (kCLodVirtualShadowAllocatedMask |
-            kCLodVirtualShadowContentValidMask) ||
-        (previousEntry & kCLodVirtualShadowPhysicalPageIndexMask) !=
+    if ((previousEntry & (kVsmAllocatedMask |
+            kVsmContentValidMask)) !=
+        (kVsmAllocatedMask |
+            kVsmContentValidMask) ||
+        (previousEntry & kVsmPhysicalPageIndexMask) !=
             input.physicalPageIndex)
     {
         InterlockedAdd(statsBuffer[0].upgradeInvalidationRejectedInputCount, 1u);
@@ -2018,7 +2018,7 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ADMIT_PAGE_TABLE_DESCRIPTOR_INDEX];
     RWStructuredBuffer<uint> dirtyFlags =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ADMIT_DIRTY_FLAGS_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ADMIT_STATS_DESCRIPTOR_INDEX];
 
     const uint2 pageCoords = uint2(virtualAddress % resolution, virtualAddress / resolution);
@@ -2036,8 +2036,8 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
             CLOD_VIRTUAL_SHADOW_ADMIT_UPGRADE_BUDGET;
     }
     const uint pageEntry = pageTable[tableCoords];
-    if ((pageEntry & (kCLodVirtualShadowAllocatedMask | kCLodVirtualShadowDirtyMask)) !=
-        (kCLodVirtualShadowAllocatedMask | kCLodVirtualShadowDirtyMask))
+    if ((pageEntry & (kVsmAllocatedMask | kVsmDirtyMask)) !=
+        (kVsmAllocatedMask | kVsmDirtyMask))
     {
         return;
     }
@@ -2045,10 +2045,10 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
     // traversal has visited it and refreshed its absolute page tag/view row.
     // Admitting an old, unvisited dirty entry lets current-camera raster data
     // overwrite a cached page that still advertises its previous semantic tag.
-    if ((pageEntry & kCLodVirtualShadowVisitedMask) == 0u)
+    if ((pageEntry & kVsmVisitedMask) == 0u)
     {
         const uint physicalPageIndex =
-            pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+            pageEntry & kVsmPhysicalPageIndexMask;
         InterlockedAnd(
             dirtyFlags[physicalPageIndex >> 5u],
             ~(1u << (physicalPageIndex & 31u)));
@@ -2056,12 +2056,12 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
     }
     // Fresh mappings reserve their normal admission ticket during allocation.
     // Do not count or admit them a second time during the page-table scan.
-    if ((pageEntry & kCLodVirtualShadowAdmittedThisFrameMask) != 0u)
+    if ((pageEntry & kVsmAdmittedThisFrameMask) != 0u)
     {
         return;
     }
 
-    const bool upgrade = (pageEntry & kCLodVirtualShadowUpgradePendingMask) != 0u;
+    const bool upgrade = (pageEntry & kVsmUpgradePendingMask) != 0u;
     if (upgrade != (CLOD_VIRTUAL_SHADOW_ADMIT_UPGRADE_PHASE != 0u))
     {
         return;
@@ -2079,11 +2079,11 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
                 ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_ADMIT_PAGE_METADATA_DESCRIPTOR_INDEX];
             ConstantBuffer<VsmFrameConstants> perFrameBuffer =
                 VsmHostFrameConstants();
-            const uint physicalPageIndex = pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+            const uint physicalPageIndex = pageEntry & kVsmPhysicalPageIndexMask;
             // The frame the page was last cleared or rendered (CLodVirtualShadowClearPhysicalPagesCSMain, the stamp).
-            const uint lastRenderFrame = pageMetadata[physicalPageIndex].y & ~kCLodVirtualShadowClearEpochPendingMask;
-            const uint currentFrame = VsmHostFrameIndex(perFrameBuffer) & ~kCLodVirtualShadowClearEpochPendingMask;
-            if (((currentFrame - lastRenderFrame) & ~kCLodVirtualShadowClearEpochPendingMask) < cooldownFrames)
+            const uint lastRenderFrame = pageMetadata[physicalPageIndex].y & ~kVsmClearEpochPendingMask;
+            const uint currentFrame = VsmHostFrameIndex(perFrameBuffer) & ~kVsmClearEpochPendingMask;
+            if (((currentFrame - lastRenderFrame) & ~kVsmClearEpochPendingMask) < cooldownFrames)
             {
                 InterlockedAdd(statsBuffer[0].upgradeCooldownDeferredPageCount, 1u);
                 InterlockedAnd(dirtyFlags[physicalPageIndex >> 5u], ~(1u << (physicalPageIndex & 31u)));
@@ -2095,7 +2095,7 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
             classTicket >= CLOD_VIRTUAL_SHADOW_ADMIT_UPGRADE_BUDGET)
         {
             InterlockedAdd(statsBuffer[0].upgradeDeferredPageCount, 1u);
-            const uint physicalPageIndex = pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+            const uint physicalPageIndex = pageEntry & kVsmPhysicalPageIndexMask;
             InterlockedAnd(dirtyFlags[physicalPageIndex >> 5u], ~(1u << (physicalPageIndex & 31u)));
             return;
         }
@@ -2107,19 +2107,19 @@ void CLodVirtualShadowAdmitPagesCSMain(uint3 dispatchThreadId : SV_DispatchThrea
             classTicket >= CLOD_VIRTUAL_SHADOW_ADMIT_NORMAL_BUDGET)
         {
             InterlockedAdd(statsBuffer[0].normalDeferredPageCount, 1u);
-            const uint physicalPageIndex = pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+            const uint physicalPageIndex = pageEntry & kVsmPhysicalPageIndexMask;
             InterlockedAnd(dirtyFlags[physicalPageIndex >> 5u], ~(1u << (physicalPageIndex & 31u)));
             return;
         }
     }
 
     uint ignored = 0u;
-    InterlockedOr(pageTable[tableCoords], kCLodVirtualShadowAdmittedThisFrameMask, ignored);
+    InterlockedOr(pageTable[tableCoords], kVsmAdmittedThisFrameMask, ignored);
     // Budget deferral deliberately removes this bit so the clear pass preserves
     // the page's cached contents. Restore it whenever the page is admitted on a
     // later frame; otherwise rasterization depth-mins into those old contents.
     const uint admittedPhysicalPageIndex =
-        pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+        pageEntry & kVsmPhysicalPageIndexMask;
     InterlockedOr(
         dirtyFlags[admittedPhysicalPageIndex >> 5u],
         1u << (admittedPhysicalPageIndex & 31u));
@@ -2163,16 +2163,16 @@ void CLodVirtualShadowBuildDirtyHierarchyCSMain(uint3 dispatchThreadId : SV_Disp
         // the correct texels.  Map the logical thread position to wrapped page coords
         // before reading the page table (matching Timberdoodle's gen_dirty_bit_hiz).
         Texture2DArray<uint> sourceTexture = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_DIRTY_HIERARCHY_SOURCE_DESCRIPTOR_INDEX];
-        StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+        StructuredBuffer<VsmClipmapInfo> clipmapInfos =
             ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_DIRTY_HIERARCHY_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-        const CLodVirtualShadowClipmapInfo clipmapInfo = clipmapInfos[dispatchThreadId.z];
-        const uint2 wrappedCoords = CLodVirtualShadowWrappedPageCoords(dispatchThreadId.xy, clipmapInfo);
+        const VsmClipmapInfo clipmapInfo = clipmapInfos[dispatchThreadId.z];
+        const uint2 wrappedCoords = VsmWrappedPageCoords(dispatchThreadId.xy, clipmapInfo);
         const uint srcValue = sourceTexture.Load(int4(wrappedCoords, dispatchThreadId.z, 0));
         dirtyValue =
-            (CLodVirtualShadowPageEntryCanRaster(srcValue)
-                ? kCLodVirtualShadowHierarchyStaticMask : 0u) |
-            (CLodVirtualShadowPageEntryIsDynamicActive(srcValue)
-                ? kCLodVirtualShadowHierarchyDynamicMask : 0u);
+            (VsmPageEntryCanRaster(srcValue)
+                ? kVsmHierarchyStaticMask : 0u) |
+            (VsmPageEntryIsDynamicActive(srcValue)
+                ? kVsmHierarchyDynamicMask : 0u);
     }
     else
     {
@@ -2199,7 +2199,7 @@ void CLodVirtualShadowBuildDirtyHierarchyCSMain(uint3 dispatchThreadId : SV_Disp
 [numthreads(8, 8, 1)]
 void CLodVirtualShadowClearDirtyBitsCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    if (dispatchThreadId.z >= kCLodVirtualShadowMaxSliceCount ||
+    if (dispatchThreadId.z >= kVsmMaxSliceCount ||
         dispatchThreadId.x >= CLOD_VIRTUAL_SHADOW_CLEAR_DIRTY_BITS_PAGE_TABLE_RESOLUTION ||
         dispatchThreadId.y >= CLOD_VIRTUAL_SHADOW_CLEAR_DIRTY_BITS_PAGE_TABLE_RESOLUTION)
     {
@@ -2212,37 +2212,37 @@ void CLodVirtualShadowClearDirtyBitsCSMain(uint3 dispatchThreadId : SV_DispatchT
             CLOD_VIRTUAL_SHADOW_CLEAR_DIRTY_BITS_DIRTY_FLAGS_DESCRIPTOR_INDEX];
     const uint3 pageCoords = dispatchThreadId;
     uint pageEntry = pageTable[pageCoords];
-    if ((pageEntry & kCLodVirtualShadowAllocatedMask) == 0u)
+    if ((pageEntry & kVsmAllocatedMask) == 0u)
     {
         return;
     }
 
     uint ignoredPrev = 0u;
-    if ((pageEntry & kCLodVirtualShadowRerenderedThisFrameMask) == 0u)
+    if ((pageEntry & kVsmRerenderedThisFrameMask) == 0u)
     {
         // Admission is a one-frame raster permission.  A page that emitted no
         // depth remains dirty for retry, but must compete for the next frame's
         // budget instead of rasterizing indefinitely outside the scheduler.
-        if ((pageEntry & kCLodVirtualShadowAdmittedThisFrameMask) != 0u)
+        if ((pageEntry & kVsmAdmittedThisFrameMask) != 0u)
         {
             InterlockedAnd(
                 pageTable[pageCoords],
-                ~(kCLodVirtualShadowAdmittedThisFrameMask |
-                    kCLodVirtualShadowContentValidMask),
+                ~(kVsmAdmittedThisFrameMask |
+                    kVsmContentValidMask),
                 ignoredPrev);
         }
         return;
     }
 
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer =
+    RWStructuredBuffer<VsmStats> statsBuffer =
         ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_CLEAR_DIRTY_BITS_STATS_DESCRIPTOR_INDEX];
     const uint physicalPageIndex =
-        pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+        pageEntry & kVsmPhysicalPageIndexMask;
     const uint retryBit =
         1u << (physicalPageIndex & 31u);
     const bool dependencyCaptureRetry =
         (dirtyFlags[physicalPageIndex >> 5u] & retryBit) != 0u;
-    if ((pageEntry & kCLodVirtualShadowUpgradePendingMask) != 0u)
+    if ((pageEntry & kVsmUpgradePendingMask) != 0u)
     {
         InterlockedAdd(statsBuffer[0].upgradeRenderedPageCount, 1u);
         InterlockedAdd(statsBuffer[0].cumulativeUpgradePageRenderedCount, 1u);
@@ -2252,9 +2252,9 @@ void CLodVirtualShadowClearDirtyBitsCSMain(uint3 dispatchThreadId : SV_DispatchT
         InterlockedAdd(statsBuffer[0].normalRenderedPageCount, 1u);
     }
     const uint completedClearMask =
-        kCLodVirtualShadowAdmittedThisFrameMask |
-        kCLodVirtualShadowUpgradePendingMask |
-        (dependencyCaptureRetry ? 0u : kCLodVirtualShadowDirtyMask);
+        kVsmAdmittedThisFrameMask |
+        kVsmUpgradePendingMask |
+        (dependencyCaptureRetry ? 0u : kVsmDirtyMask);
     InterlockedAnd(pageTable[pageCoords], ~completedClearMask, ignoredPrev);
 }
 
@@ -2270,17 +2270,17 @@ void CLodVirtualShadowBuildActiveBlocksCSMain(uint3 dispatchThreadId : SV_Dispat
 
     uint2 blockCoord;
     uint clipmapIndex;
-    CLodVirtualShadowUnpackBlockLinearIndex(blockLinearIndex, blockCoord, clipmapIndex);
+    VsmUnpackBlockLinearIndex(blockLinearIndex, blockCoord, clipmapIndex);
 
     RWStructuredBuffer<uint> output =
         ResourceDescriptorHeap[CLOD_VSM_BUILD_ACTIVE_BLOCKS_OUTPUT_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos =
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos =
         ResourceDescriptorHeap[CLOD_VSM_BUILD_ACTIVE_BLOCKS_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-    const CLodVirtualShadowClipmapInfo clipmapInfo = clipmapInfos[clipmapIndex];
+    const VsmClipmapInfo clipmapInfo = clipmapInfos[clipmapIndex];
     const uint blocksPerAxis =
-        (clipmapInfo.pageTableResolution + kCLodVirtualShadowBlockPagesPerAxis - 1u) /
-        kCLodVirtualShadowBlockPagesPerAxis;
-    if (!CLodVirtualShadowClipmapIsValid(clipmapInfo) ||
+        (clipmapInfo.pageTableResolution + kVsmBlockPagesPerAxis - 1u) /
+        kVsmBlockPagesPerAxis;
+    if (!VsmClipmapIsValid(clipmapInfo) ||
         blockCoord.x >= blocksPerAxis ||
         blockCoord.y >= blocksPerAxis)
     {
@@ -2291,16 +2291,16 @@ void CLodVirtualShadowBuildActiveBlocksCSMain(uint3 dispatchThreadId : SV_Dispat
     Texture2DArray<uint> pageTable =
         ResourceDescriptorHeap[CLOD_VSM_BUILD_ACTIVE_BLOCKS_PAGE_TABLE_DESCRIPTOR_INDEX];
     const uint2 blockOriginPageCoord =
-        CLodVirtualShadowBlockOriginFromBlockCoord(blockCoord);
+        VsmBlockOriginFromBlockCoord(blockCoord);
     uint2 minLocalPageCoord = uint2(3u, 3u);
     uint2 maxLocalPageCoord = uint2(0u, 0u);
     bool anyActive = false;
     uint activePageMask = 0u;
     [unroll]
-    for (uint localY = 0u; localY < kCLodVirtualShadowBlockPagesPerAxis; ++localY)
+    for (uint localY = 0u; localY < kVsmBlockPagesPerAxis; ++localY)
     {
         [unroll]
-        for (uint localX = 0u; localX < kCLodVirtualShadowBlockPagesPerAxis; ++localX)
+        for (uint localX = 0u; localX < kVsmBlockPagesPerAxis; ++localX)
         {
             const uint2 localPageCoord = uint2(localX, localY);
             const uint2 pageCoord = blockOriginPageCoord + localPageCoord;
@@ -2310,24 +2310,24 @@ void CLodVirtualShadowBuildActiveBlocksCSMain(uint3 dispatchThreadId : SV_Dispat
                 continue;
             }
             const uint2 wrappedPageCoord =
-                CLodVirtualShadowWrappedPageCoords(pageCoord, clipmapInfo);
+                VsmWrappedPageCoords(pageCoord, clipmapInfo);
             const uint pageEntry =
                 pageTable[uint3(wrappedPageCoord, clipmapInfo.pageTableLayer)];
             const bool pageActive = CLOD_VSM_BUILD_ACTIVE_BLOCKS_DYNAMIC != 0u
-                ? CLodVirtualShadowPageEntryIsDynamicActive(pageEntry)
-                : CLodVirtualShadowPageEntryCanRaster(pageEntry);
+                ? VsmPageEntryIsDynamicActive(pageEntry)
+                : VsmPageEntryCanRaster(pageEntry);
             if (pageActive)
             {
                 anyActive = true;
-                activePageMask |= 1u << (localY * kCLodVirtualShadowBlockPagesPerAxis + localX);
+                activePageMask |= 1u << (localY * kVsmBlockPagesPerAxis + localX);
                 minLocalPageCoord = min(minLocalPageCoord, localPageCoord);
                 maxLocalPageCoord = max(maxLocalPageCoord, localPageCoord);
             }
         }
     }
     output[blockLinearIndex] = anyActive
-        ? (CLodVirtualShadowPackBlockActiveRect(minLocalPageCoord, maxLocalPageCoord, false) |
-            (activePageMask << kCLodVirtualShadowBlockActivePageMaskShift))
+        ? (VsmPackBlockActiveRect(minLocalPageCoord, maxLocalPageCoord, false) |
+            (activePageMask << kVsmBlockActivePageMaskShift))
         : 0xFFFFFFFFu;
 }
 
@@ -2341,8 +2341,8 @@ void CLodVirtualShadowGatherStatsCSMain(uint3 dispatchThreadId : SV_DispatchThre
     StructuredBuffer<CLodReyesDispatchIndirectCommand> allocationIndirectArgsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_ALLOCATION_INDIRECT_ARGS_DESCRIPTOR_INDEX];
     StructuredBuffer<uint4> pageListHeaderBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_PAGE_LIST_HEADER_DESCRIPTOR_INDEX];
     StructuredBuffer<uint4> pageMetadata = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_PAGE_METADATA_DESCRIPTOR_INDEX];
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_CLIPMAP_INFO_DESCRIPTOR_INDEX];
-    RWStructuredBuffer<CLodVirtualShadowStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_STATS_DESCRIPTOR_INDEX];
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_CLIPMAP_INFO_DESCRIPTOR_INDEX];
+    RWStructuredBuffer<VsmStats> statsBuffer = ResourceDescriptorHeap[CLOD_VIRTUAL_SHADOW_GATHER_STATS_STATS_DESCRIPTOR_INDEX];
     const bool capturePreAllocateState = CLOD_VIRTUAL_SHADOW_GATHER_STATS_CAPTURE_PRE_ALLOCATE_STATE != 0u;
 
     if (dispatchThreadId.x == 0u && dispatchThreadId.y == 0u && dispatchThreadId.z == 0u)
@@ -2360,9 +2360,9 @@ void CLodVirtualShadowGatherStatsCSMain(uint3 dispatchThreadId : SV_DispatchThre
 
             uint validClipmapCount = 0u;
             [unroll]
-            for (uint clipmapIndex = 0u; clipmapIndex < kCLodVirtualShadowClipmapCount; ++clipmapIndex)
+            for (uint clipmapIndex = 0u; clipmapIndex < kVsmClipmapCount; ++clipmapIndex)
             {
-                if (CLodVirtualShadowClipmapIsValid(clipmapInfos[clipmapIndex]))
+                if (VsmClipmapIsValid(clipmapInfos[clipmapIndex]))
                 {
                     validClipmapCount += 1u;
                 }
@@ -2385,27 +2385,27 @@ void CLodVirtualShadowGatherStatsCSMain(uint3 dispatchThreadId : SV_DispatchThre
     }
 
     const uint virtualAddress = dispatchThreadId.y * CLOD_VIRTUAL_SHADOW_GATHER_STATS_PAGE_TABLE_RESOLUTION + dispatchThreadId.x;
-    const bool isAllocated = (pageEntry & kCLodVirtualShadowAllocatedMask) != 0u;
-    const bool isDirty = (pageEntry & kCLodVirtualShadowDirtyMask) != 0u;
-    const bool wasVisited = (pageEntry & kCLodVirtualShadowVisitedMask) != 0u;
+    const bool isAllocated = (pageEntry & kVsmAllocatedMask) != 0u;
+    const bool isDirty = (pageEntry & kVsmDirtyMask) != 0u;
+    const bool wasVisited = (pageEntry & kVsmVisitedMask) != 0u;
     if (isAllocated)
     {
         const uint physicalPageIndex =
-            pageEntry & kCLodVirtualShadowPhysicalPageIndexMask;
+            pageEntry & kVsmPhysicalPageIndexMask;
         bool ownerMatches = physicalPageIndex <
-            kCLodVirtualShadowMaxPhysicalPageCount;
+            kVsmMaxPhysicalPageCount;
         if (ownerMatches)
         {
             const uint4 meta = pageMetadata[physicalPageIndex];
             ownerMatches =
-                (meta.z & kCLodVirtualShadowPhysicalPageResidentFlag) != 0u &&
+                (meta.z & kVsmPhysicalPageResidentFlag) != 0u &&
                 meta.x == virtualAddress &&
                 meta.w == dispatchThreadId.z;
         }
         if (!ownerMatches)
         {
             InterlockedAdd(statsBuffer[0].pageTableOwnerMismatchCount, 1u);
-            if ((pageEntry & kCLodVirtualShadowContentValidMask) != 0u)
+            if ((pageEntry & kVsmContentValidMask) != 0u)
             {
                 InterlockedAdd(
                     statsBuffer[0].contentValidOwnerMismatchCount,
@@ -2413,9 +2413,9 @@ void CLodVirtualShadowGatherStatsCSMain(uint3 dispatchThreadId : SV_DispatchThre
             }
         }
         else if (!capturePreAllocateState &&
-            (pageEntry & kCLodVirtualShadowContentValidMask) != 0u &&
+            (pageEntry & kVsmContentValidMask) != 0u &&
             (pageMetadata[physicalPageIndex].y &
-                kCLodVirtualShadowClearEpochPendingMask) != 0u)
+                kVsmClearEpochPendingMask) != 0u)
         {
             InterlockedAdd(
                 statsBuffer[0].syntheticEmptyValidPageCount,
