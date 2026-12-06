@@ -4,7 +4,8 @@
 # What lives here so far is the writer contract (include/VSM/VsmWriter.h): how a geometry system draws its casters into the
 # VSM (vsm::IWriter, vsm::WriterContext), the invalidation queue, the configuration and frame state writers read
 # (vsm::State) and the anchors writers order their passes against; the atlas, layout, manifest and services the page
-# management uses; and the shaders (shaders/, staged by vsm_stage_module_shaders). The page management passes follow.
+# management uses; and the shaders (shaders/, staged by vsm_stage_module_shaders). The page management passes (src/PageManagement/)
+# run in the VirtualShadows graph extension (VSM/VsmExtension.h).
 #
 # The VSM knows nothing of the geometry that draws into it: nothing here includes a host's or a writer's headers
 # (VsmModuleBoundaryAudit, below).
@@ -37,6 +38,7 @@ add_library(VsmCore STATIC
     include/VSM/VsmAtlas.h
     include/VSM/VsmBuildOptions.h
     include/VSM/VsmManifest.h
+    include/VSM/VsmExtension.h
     include/VSM/RootConstants/clodVirtualShadowAdmitPagesRootConstants.h
     include/VSM/RootConstants/clodVirtualShadowAllocateRootConstants.h
     include/VSM/RootConstants/clodVirtualShadowApplyUpgradesRootConstants.h
@@ -62,10 +64,47 @@ add_library(VsmCore STATIC
     src/VsmServices.cpp
     src/VsmAtlas.cpp
     src/VsmManifest.cpp
+    src/VsmExtension.cpp
+    src/PageManagement/VirtualShadowMapAdmitPagesPass.cpp
+    src/PageManagement/VirtualShadowMapAdmitPagesPass.h
+    src/PageManagement/VirtualShadowMapAllocatePagesPass.cpp
+    src/PageManagement/VirtualShadowMapAllocatePagesPass.h
+    src/PageManagement/VirtualShadowMapBuildActiveBlocksPass.cpp
+    src/PageManagement/VirtualShadowMapBuildActiveBlocksPass.h
+    src/PageManagement/VirtualShadowMapBuildDispatchArgsPass.cpp
+    src/PageManagement/VirtualShadowMapBuildDispatchArgsPass.h
+    src/PageManagement/VirtualShadowMapBuildMarkTilesPass.cpp
+    src/PageManagement/VirtualShadowMapBuildMarkTilesPass.h
+    src/PageManagement/VirtualShadowMapBuildPageListsPass.cpp
+    src/PageManagement/VirtualShadowMapBuildPageListsPass.h
+    src/PageManagement/VirtualShadowMapClearDirtyBitsPass.cpp
+    src/PageManagement/VirtualShadowMapClearDirtyBitsPass.h
+    src/PageManagement/VirtualShadowMapClearPagesPass.cpp
+    src/PageManagement/VirtualShadowMapClearPagesPass.h
+    src/PageManagement/VirtualShadowMapComposePagesPass.cpp
+    src/PageManagement/VirtualShadowMapComposePagesPass.h
+    src/PageManagement/VirtualShadowMapDeduplicatePredictedPagesPass.cpp
+    src/PageManagement/VirtualShadowMapDeduplicatePredictedPagesPass.h
+    src/PageManagement/VirtualShadowMapDirtyHierarchyPass.cpp
+    src/PageManagement/VirtualShadowMapDirtyHierarchyPass.h
+    src/PageManagement/VirtualShadowMapExpandPredictedPagesPass.cpp
+    src/PageManagement/VirtualShadowMapExpandPredictedPagesPass.h
+    src/PageManagement/VirtualShadowMapFreeWrappedPagesPass.cpp
+    src/PageManagement/VirtualShadowMapFreeWrappedPagesPass.h
+    src/PageManagement/VirtualShadowMapGatherStatsPass.cpp
+    src/PageManagement/VirtualShadowMapGatherStatsPass.h
+    src/PageManagement/VirtualShadowMapInvalidatePagesPass.cpp
+    src/PageManagement/VirtualShadowMapInvalidatePagesPass.h
+    src/PageManagement/VirtualShadowMapMarkPagesPass.cpp
+    src/PageManagement/VirtualShadowMapMarkPagesPass.h
+    src/PageManagement/VirtualShadowMapResolveMarkedBlocksPass.cpp
+    src/PageManagement/VirtualShadowMapResolveMarkedBlocksPass.h
+    src/PageManagement/VirtualShadowMapSetupPass.cpp
+    src/PageManagement/VirtualShadowMapSetupPass.h
 )
 add_library(ORGVirtualShadows::Core ALIAS VsmCore)
 set_target_properties(VsmCore PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-target_include_directories(VsmCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(VsmCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # ORGModuleServices for the scene contracts the VSM's frame reads (VSM/VsmFrame.h: org::modules::scene::Camera).
 target_link_libraries(VsmCore PUBLIC OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)
 if(MSVC)

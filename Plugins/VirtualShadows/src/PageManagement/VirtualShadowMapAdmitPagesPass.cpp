@@ -1,4 +1,4 @@
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.h"
+#include "PageManagement/VirtualShadowMapAdmitPagesPass.h"
 #include "Render/PassBuilders.h"
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>

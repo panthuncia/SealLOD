@@ -406,12 +406,8 @@ set(CLOD_TBB_LINK_LIBRARY "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
 set(CLOD_EVAL_PROVENANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(CLOD_EVAL_RUNTIME_DIR "${CMAKE_BINARY_DIR}/BasicRenderer")
 add_subdirectory("Plugins/ClusterLOD")
-# The virtual shadow map library (the ORG-VirtualShadowMaps repository): so far the writer contract CLod, grass and hair draw through.
-# The VSM's page management, still in the renderer's tree until it moves into the module, is held to the module's boundary.
-set(VSM_PENDING_DIRS
-    "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/src/VirtualShadows/PageManagement"
-    "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/src/VirtualShadows/GraphIntegration/VsmExtension.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/src/VirtualShadows/GraphIntegration/VsmExtension.cpp")
+# The virtual shadow map library (the ORG-VirtualShadowMaps repository): the writer contract CLod, grass and hair draw through,
+# the page management and its graph extension (VSM/VsmExtension.h), and its shaders.
 add_subdirectory("Plugins/VirtualShadows")
 # The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
 # "VsmShaders/" include prefix (PSOManager), through which its own shaders reach the writer contract too.

@@ -444,7 +444,6 @@ set(SOURCES
     "src/VirtualGeometry/GraphIntegration/CLodBuildContext.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.cpp"
     "src/VirtualShadows/GraphIntegration/CLodShadowVariant.cpp"
-    "src/VirtualShadows/GraphIntegration/VsmExtension.cpp"
     "src/VirtualShadows/CLodWriter/CLodVirtualShadowInvalidateMovedInstancesPass.cpp"
     "src/VirtualShadows/CLodWriter/CLodVirtualShadowReportCompletionPass.cpp"
     "src/VirtualGeometry/GraphIntegration/CLodVisibilityVariant.cpp"
@@ -601,24 +600,6 @@ set(SOURCES
     "src/VirtualGeometry/Voxels/RenderPasses/VoxelSoftwareRasterizationPass.cpp"
     # src/VirtualShadows
     "src/VirtualShadows/Rasterization/RenderPasses/ReyesVirtualShadowRasterizationPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildDispatchArgsPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildMarkTilesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildPageListsPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearDirtyBitsPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearPagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapComposePagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapDeduplicatePredictedPagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapDirtyHierarchyPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapExpandPredictedPagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapFreeWrappedPagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapGatherStatsPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapInvalidatePagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapMarkPagesPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapResolveMarkedBlocksPass.cpp"
-    "src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapSetupPass.cpp"
 )
 set(BASICRENDERER_DEMO_SOURCE "${BASICRENDERER_SOURCE_ROOT}/src/BasicRenderer.cpp")
 set(BASICRENDERER_SAMPLING_CONTROL_SOURCE "${BASICRENDERER_SOURCE_ROOT}/src/Diagnostics/Telemetry/StatisticalSamplingControl.cpp")

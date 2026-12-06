@@ -8,7 +8,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodRayTracingVariant.h"
 #include "VirtualGeometry/Streaming/CLodStreamingSystem.h"
 #include "VirtualShadows/GraphIntegration/CLodShadowVariant.h"
-#include "VirtualShadows/GraphIntegration/VsmExtension.h"
+#include <VSM/VsmExtension.h>
 
 namespace br::render {
 

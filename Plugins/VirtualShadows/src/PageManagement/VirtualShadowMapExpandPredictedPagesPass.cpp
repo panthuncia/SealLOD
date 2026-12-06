@@ -1,4 +1,4 @@
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapExpandPredictedPagesPass.h"
+#include "PageManagement/VirtualShadowMapExpandPredictedPagesPass.h"
 #include "Render/PassBuilders.h"
 
 #include <VSM/VsmNames.h>

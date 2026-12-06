@@ -1,4 +1,4 @@
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.h"
+#include "PageManagement/VirtualShadowMapBuildActiveBlocksPass.h"
 #include "Render/PassBuilders.h"
 
 #include <VSM/VsmNames.h>

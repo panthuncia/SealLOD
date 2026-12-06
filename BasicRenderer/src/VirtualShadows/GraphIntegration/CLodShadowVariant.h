@@ -9,7 +9,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"
 #include "VirtualGeometry/GraphIntegration/CLodStreamingShadowEvents.h"
-#include "VirtualShadows/GraphIntegration/VsmExtension.h"
+#include <VSM/VsmExtension.h>
 
 namespace clod { class ICLodInstanceChanges; }
 namespace org { class RenderGraph; }

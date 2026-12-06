@@ -1,4 +1,4 @@
-#include "VirtualShadows/GraphIntegration/VsmExtension.h"
+#include <VSM/VsmExtension.h>
 
 #include <algorithm>
 #include <stdexcept>
@@ -16,24 +16,24 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildDispatchArgsPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildMarkTilesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildPageListsPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearDirtyBitsPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearPagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapComposePagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapDeduplicatePredictedPagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapDirtyHierarchyPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapExpandPredictedPagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapFreeWrappedPagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapGatherStatsPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapInvalidatePagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapMarkPagesPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapResolveMarkedBlocksPass.h"
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapSetupPass.h"
+#include "PageManagement/VirtualShadowMapAdmitPagesPass.h"
+#include "PageManagement/VirtualShadowMapAllocatePagesPass.h"
+#include "PageManagement/VirtualShadowMapBuildActiveBlocksPass.h"
+#include "PageManagement/VirtualShadowMapBuildDispatchArgsPass.h"
+#include "PageManagement/VirtualShadowMapBuildMarkTilesPass.h"
+#include "PageManagement/VirtualShadowMapBuildPageListsPass.h"
+#include "PageManagement/VirtualShadowMapClearDirtyBitsPass.h"
+#include "PageManagement/VirtualShadowMapClearPagesPass.h"
+#include "PageManagement/VirtualShadowMapComposePagesPass.h"
+#include "PageManagement/VirtualShadowMapDeduplicatePredictedPagesPass.h"
+#include "PageManagement/VirtualShadowMapDirtyHierarchyPass.h"
+#include "PageManagement/VirtualShadowMapExpandPredictedPagesPass.h"
+#include "PageManagement/VirtualShadowMapFreeWrappedPagesPass.h"
+#include "PageManagement/VirtualShadowMapGatherStatsPass.h"
+#include "PageManagement/VirtualShadowMapInvalidatePagesPass.h"
+#include "PageManagement/VirtualShadowMapMarkPagesPass.h"
+#include "PageManagement/VirtualShadowMapResolveMarkedBlocksPass.h"
+#include "PageManagement/VirtualShadowMapSetupPass.h"
 
 namespace {
 

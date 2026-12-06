@@ -1,4 +1,4 @@
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapSetupPass.h"
+#include "PageManagement/VirtualShadowMapSetupPass.h"
 #include "Render/PassBuilders.h"
 
 #include <algorithm>

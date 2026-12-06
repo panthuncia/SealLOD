@@ -1,4 +1,4 @@
-#include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildDispatchArgsPass.h"
+#include "PageManagement/VirtualShadowMapBuildDispatchArgsPass.h"
 #include <VSM/VsmSettingNames.h>
 #include "Render/PassBuilders.h"
 

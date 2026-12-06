@@ -13,8 +13,9 @@ The writer contract is here: `vsm::IWriter`, `vsm::WriterContext`, `vsm::WriterR
 `vsm::State` (resolution configuration and the sun's clipmap classification) and the anchors `vsm.prepare`,
 `vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize`. So are the VSM's shaders (`shaders/`: page management and the
 `vsm.writer.v1` contract, `vsmWriter.v1.hlsli`) and the pass constant headers they share with the passes
-(`include/VSM/RootConstants/`). The page management passes and the graph extension still live in BasicRenderer and move
-here next.
+(`include/VSM/RootConstants/`), the page management passes (`src/PageManagement/`) and the graph extension that runs
+them (`VsmExtension`, `include/VSM/VsmExtension.h`). The extension still sits in the global namespace, and CLod's shadow
+variant still drives part of the frame; both change next.
 
 ## Shaders
 
