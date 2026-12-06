@@ -64,15 +64,8 @@ namespace br::render {
 		CLodModuleHostScope& operator=(const CLodModuleHostScope&) = delete;
 	};
 
-	// CLodFrameSource().ReadFrame(hostData): the frame of a pass's host data (an update, preparation or execution context's
-	// hostData); null when there is none.
-	inline std::shared_ptr<const clod::CLodFrame> ReadCLodFrame(const org::IHostExecutionData* hostData) {
-		return CLodFrameSource().ReadFrame(hostData);
-	}
-	// CLodFrameSource().ReadBuildSeed(): inside a frame-graph build, the frame a pass declares from at Setup; null otherwise.
-	inline std::shared_ptr<const clod::CLodFrame> ReadCLodBuildSeed() {
-		return CLodFrameSource().ReadBuildSeed();
-	}
+	using clod::ReadCLodBuildSeed;
+	using clod::ReadCLodFrame;
 
 	// Hands each panel registered with CLodDebugPanelService to drawPanel(name, draw), in registration order, for the renderer's
 	// menu: every module's panels when the host is a BrModuleHost (BrModuleHost::DrawDebugPanels), CLod's own when the host

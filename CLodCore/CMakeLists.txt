@@ -32,8 +32,8 @@ add_library(CLodBrSupport STATIC
     "${BR_SRC}/Assets/Cache/Skeleton/SkeletonArtifactValidation.cpp"
     "${BR_SRC}/Diagnostics/Telemetry/FrameTaskGraphTelemetry.cpp"
     "${BR_SRC}/Runtime/Scheduling/TaskSchedulerManager.cpp"
-    "${BR_SRC}/VirtualGeometry/Reyes/Tessellation/ReyesTessellationGeneratedReferenceSource.cpp"
-    "${BR_SRC}/VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/ClusterLOD/src/Runtime/VirtualGeometry/Reyes/Tessellation/ReyesTessellationGeneratedReferenceSource.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/ClusterLOD/src/Runtime/VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.cpp"
 )
 set_target_properties(CLodBrSupport PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 target_compile_definitions(CLodBrSupport PRIVATE NOMINMAX _UNICODE UNICODE)
@@ -56,6 +56,8 @@ target_include_directories(CLodBrSupport PRIVATE
     "${BR_ROOT}/generated"
     # CLodCommon.h takes the VSM's limits and state from the VSM library's plain types (VSM/VsmTypes.h).
     "${CMAKE_CURRENT_LIST_DIR}/../Plugins/VirtualShadows/include"
+    # The Reyes tables live with the CLod runtime's sources.
+    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/ClusterLOD/src/Runtime"
 )
 # Headers reached through the Reyes tables' includes. Include paths only: nothing here links the RHI or graph.
 foreach(_clod_core_headers BasicRHI::BasicRHI OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)

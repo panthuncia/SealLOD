@@ -379,9 +379,6 @@ set(SOURCES
     "src/Assets/Geometry/MeshInstance.cpp"
     "src/Assets/Geometry/MeshInstanceFactory.cpp"
     "src/Integrations/CLod/MeshManager.cpp"
-    "src/VirtualGeometry/GeometryStorage/CLodPagePool.cpp"
-    "src/VirtualGeometry/GeometryStorage/CLodGeometryStore.cpp"
-    "src/VirtualGeometry/GeometryStorage/CLodDiskStreaming.cpp"
     # src/Render
     "src/Runtime/StateGraph/AsyncStateGraph.cpp"
     "src/Runtime/StateGraph/RendererGraphAdapters.h"
@@ -430,23 +427,7 @@ set(SOURCES
     "src/Runtime/Resources/VersionedBuffers/VersionedGpuBufferArtifacts.cpp"
     "src/Scene/Views/ViewStateArtifacts.cpp"
     # src/Render/GraphExtensions
-    "src/Transparency/GraphIntegration/CLodAlphaVariant.cpp"
     "src/Transparency/GraphIntegration/OitAvboitExtension.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodExtension.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodModule.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodManifest.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodShaderInterfaces.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodVisKeySpace.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodRasterPipeline.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodRayTracingVariant.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodStreamingShadowEvents.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodExtensionShared.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodBuildContext.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.cpp"
-    "src/VirtualShadows/GraphIntegration/CLodShadowVariant.cpp"
-    "src/VirtualShadows/CLodWriter/CLodVirtualShadowInvalidateMovedInstancesPass.cpp"
-    "src/VirtualShadows/CLodWriter/CLodVirtualShadowReportCompletionPass.cpp"
-    "src/VirtualGeometry/GraphIntegration/CLodVisibilityVariant.cpp"
     # src/Render/Pipeline
     "src/Pipeline/Recipes/PipelineRecipe.cpp"
     # BasicRenderer as an ORGModuleServices module host (include/BasicRenderer/Modules/BrModuleHost.h)
@@ -532,7 +513,7 @@ set(SOURCES
     "src/Utilities/MathUtils.cpp"
     "src/Assets/Textures/Import/StbImage.cpp"
     "src/Utilities/Utilities.cpp"
-    # src/VirtualGeometry/Integration
+    # src/Integrations
     "src/Integrations/CLod/BrCLodSceneInputs.cpp"
     "src/Integrations/CLod/BrCLodPublishedState.cpp"
     "src/Integrations/CLod/BrCLodInstanceChanges.cpp"
@@ -542,63 +523,8 @@ set(SOURCES
     "src/Integrations/CLod/BrCLodHost.cpp"
     "src/Integrations/CLod/BrCLodFrameSource.cpp"
     "src/Integrations/CLod/BrCLodRuntime.cpp"
-    "src/VirtualGeometry/Integration/CLodSettings.cpp"
     "src/Integrations/CLod/BrCLodDebugPanel.cpp"
-    "src/VirtualGeometry/Integration/CLodDiagnostics.cpp"
-    # src/VirtualGeometry/Culling
-    "src/VirtualGeometry/Culling/CLodCullingWorkloads.cpp"
-    "src/VirtualGeometry/Culling/RenderPasses/ComputeCullingCommands.cpp"
-    "src/VirtualGeometry/Culling/RenderPasses/ComputeCullingPass.cpp"
-    "src/VirtualGeometry/Culling/RenderPasses/CullingPassCommon.cpp"
-    "src/VirtualGeometry/Culling/RenderPasses/WorkGraphCullingPass.cpp"
-    # src/VirtualGeometry/GraphIntegration
-    "src/VirtualGeometry/GraphIntegration/CLodViewTables.cpp"
-    # src/VirtualGeometry/Rasterization
-    "src/VirtualGeometry/Rasterization/CLodRasterPipelines.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/ClearDeepVisibilityPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/ClusterSoftwareRasterizationPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/DeepVisibilityResolvePass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/PerViewLinearDepthCopyPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/RasterBucketBlockOffsetsPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/RasterBucketBlockScanPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/RasterBucketCompactAndArgsPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/RasterBucketCreateCommandPass.cpp"
-    "src/VirtualGeometry/Rasterization/RenderPasses/RasterBucketHistogramPass.cpp"
-    # src/VirtualGeometry/RayTracing
-    "src/VirtualGeometry/RayTracing/CLodRayTracingSystem.cpp"
     "src/Pipeline/PipelineState/RtShaderTable.cpp"
-    # src/VirtualGeometry/Reyes
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesBuildRasterWorkPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesClassifyPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesCreateDispatchArgsPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesDeepVisibilityRasterizationPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesDicePass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesPatchRasterizationPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesQueueResetPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesReplayMergePass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesSeedPatchesPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesSplitPass.cpp"
-    "src/VirtualGeometry/Reyes/RenderPasses/ReyesTessellationTableUploadPass.cpp"
-    # src/VirtualGeometry/Streaming
-    "src/VirtualGeometry/Streaming/CLodPageLRU.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingPageWaiters.cpp"
-    "src/VirtualGeometry/Streaming/RenderPasses/CLodStreamingBeginFramePass.cpp"
-    "src/VirtualGeometry/Streaming/RenderPasses/CLodStreamingFeedbackSortPass.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingAdmission.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingCompletions.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingDomain.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingFeedback.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingPageResidency.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingResidencyCommit.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingSystem.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingShadowNotifications.cpp"
-    "src/VirtualGeometry/Streaming/CLodStreamingTrace.cpp"
-    "src/VirtualGeometry/Streaming/CLodUploadStream.cpp"
-    # src/VirtualGeometry/Voxels
-    "src/VirtualGeometry/Voxels/RenderPasses/VoxelSoftwareRasterizationPass.cpp"
-    # src/VirtualShadows
-    "src/VirtualShadows/Rasterization/RenderPasses/ReyesVirtualShadowRasterizationPass.cpp"
 )
 set(BASICRENDERER_DEMO_SOURCE "${BASICRENDERER_SOURCE_ROOT}/src/BasicRenderer.cpp")
 set(BASICRENDERER_SAMPLING_CONTROL_SOURCE "${BASICRENDERER_SOURCE_ROOT}/src/Diagnostics/Telemetry/StatisticalSamplingControl.cpp")
@@ -633,11 +559,17 @@ target_include_directories(BasicRendererHeaders INTERFACE
     # The VSM's public headers (VSM/...): the writer contract BasicRenderer's caster header aliases.
     "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include"
     # The transparency module's contract (OIT/...): the AVBOIT passes and CLod's transparent output use it.
-    "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include")
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include"
+    # The CLod runtime's own sources (VirtualGeometry/..., VirtualShadows/..., Transparency/GraphIntegration/CLodAlphaVariant.h),
+    # which the renderer compiles (CLOD_RUNTIME_SOURCES) and whose internal headers its CLod integration and tests still include.
+    "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/src/Runtime")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
 # The VSM library: its writer contract and invalidation queue.
 target_link_libraries(${PROJECT_NAME} PUBLIC ORGVirtualShadows::Core)
+# The CLod runtime (Plugins/ClusterLOD: CLodRuntime), a library of the module's own, compiled without the renderer's headers. The
+# root adds the module with CLOD_BUILD_RUNTIME on.
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGClusterLOD::Runtime)
 # The module host's public header (Modules/BrModuleHost.h) names ORGModuleServices' module services.
 target_link_libraries(${PROJECT_NAME} PUBLIC ORGModuleServices::ORGModuleServices)
 # TBB::tbb is USD's bundled legacy TBB; BasicRenderer uses the oneTBB headers, whose import library (tbb12) comes from vcpkg.

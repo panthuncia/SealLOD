@@ -405,6 +405,8 @@ set(CLOD_SPDLOG_TARGET "${BASICRENDERER_SPDLOG_TARGET}")
 set(CLOD_TBB_LINK_LIBRARY "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
 set(CLOD_EVAL_PROVENANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(CLOD_EVAL_RUNTIME_DIR "${CMAKE_BINARY_DIR}/BasicRenderer")
+# The runtime too (CLodRuntime), built from the module against the renderer's libraries and linked by the renderer.
+set(CLOD_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("Plugins/ClusterLOD")
 # The virtual shadow map library (the ORG-VirtualShadowMaps repository): the writer contract CLod, grass and hair draw through,
 # the page management and its graph extension (VSM/VsmExtension.h), and its shaders.
@@ -421,9 +423,6 @@ clod_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CLodS
 # And the transparency module's provider-facing shaders, from OitShaders/ ("OitShaders/" prefix), which the renderer's
 # structs.hlsli, its AVBOIT passes and CLod's transparent output include.
 oit_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/OitShaders")
-# The CLod runtime's C++ that lives in its module so far (CLOD_RUNTIME_SOURCES), compiled into the renderer library.
-get_property(_clodRuntimeSources GLOBAL PROPERTY CLOD_RUNTIME_SOURCES)
-target_sources(BasicRenderer PRIVATE ${_clodRuntimeSources})
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

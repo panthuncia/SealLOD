@@ -109,7 +109,7 @@ SARP's `docs/frame_graph_composition_plan.md`.
 
 ## Placement rules
 
-Folders are subfeature-first: `VirtualGeometry/Streaming/RenderPasses`, for example.
+Folders are subfeature-first: `Lighting/Clustered`, for example.
 Private headers accompany their implementations. Pass-local bindings and recording
 helpers go with the passes; CPU state, residency, scheduling, and import logic stay
 outside `RenderPasses`. Graph adapters live with their feature. Shaders live under
@@ -120,16 +120,15 @@ outside `RenderPasses`. Graph adapters live with their feature. Shaders live und
 | `Runtime/Renderer` | Runtime composition |
 | `Runtime/StateGraph` | Generic async machinery |
 | `Runtime/Publication` | Publication |
-| `VirtualGeometry/*/RenderPasses` | Culling, streaming, rasterization, Reyes, and voxel passes, each in its own directory |
-| `Reyes/Tessellation` | Reyes CPU tessellation |
 | `Lighting/Clustered` | Lighting cluster generation |
 | `Assets/` | Format adapters, geometry processing, representations, and caches |
 | `Assets/Textures/RenderPasses` | The four texture pass types nested in `TextureFactory`; the factory and its persistent job state stay outside |
 
 Feature producers live with their owners.
 
-CLod (`VirtualGeometry/`, `VirtualShadows/`, and the transparency module's `CLodAlphaVariant`) is reached only through its
-public headers in `include/BasicRenderer/Extensions/VirtualGeometry/`: `CLodModule.h` (extensions, streaming, state producers),
+CLod's runtime (streaming, culling, rasterization, Reyes, voxels, ray tracing, its virtual shadow map writer and transparent
+output) is in the ClusterLOD module (`Plugins/ClusterLOD/src/Runtime/`, the `CLodRuntime` library BasicRenderer links). It is
+reached only through its public headers (`CLod/Runtime/`, forwarded by `include/BasicRenderer/Extensions/VirtualGeometry/`): `CLodModule.h` (extensions, streaming, state producers),
 `CLodRayTracing.h` (the BVH a host's passes trace), `CLodHost.h` and the contract headers beside them. CLod reads its host only
 through the services installed with `clod::InstallCLodHostServices` (`CLod/Runtime/CLodHost.h`); `Renderer::Initialize` installs
 BasicRenderer's (`MakeBrCLodHostServices`, over the application's module host or `BrDefaultModuleHost`) unless the application

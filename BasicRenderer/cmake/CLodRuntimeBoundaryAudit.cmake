@@ -1,21 +1,15 @@
 # Counts how often the CLod runtime includes BasicRenderer. Run as: cmake -DCLOD_BR_ROOT=<BasicRenderer/BasicRenderer> -P <this file>
 #
-# The CLod runtime is every C++ source and header (but the VSM's own, below) under
-#
-#   src/VirtualGeometry/
-#   src/VirtualShadows/
-#   include/BasicRenderer/Extensions/VirtualGeometry/
-#   src/Transparency/GraphIntegration/CLodAlphaVariant.*
-#
-# Each #include line of those files is resolved the way the compiler finds it (beside the including file, then include/, src/,
-# generated/, the root and shaders/). A line counts when it lands on a BasicRenderer file outside CLod's own code: the runtime
-# directories above and include/ThirdParty/ (vendored code). Headers outside BasicRenderer's tree (CLod's
-# module in Plugins/ClusterLOD, the transparency contract in Plugins/Transparency, the standard library, OpenRenderGraph, ORGModuleServices, BasicRHI, BasicTelemetry, third-party
-# packages) do not count.
+# The CLod runtime is every C++ source and header under the ClusterLOD module's src/Runtime/ and include/CLod/Runtime/
+# (CLOD_MODULE_ROOT, default ../Plugins/ClusterLOD). Each #include line of those files is resolved the way the compiler finds it
+# (beside the including file, then the module's src/Runtime/ and include/, then BasicRenderer's include/, src/, generated/, the root
+# and shaders/). A line counts when it lands in BasicRenderer's tree (but include/ThirdParty/, vendored code). Headers outside it
+# (the module's own, the transparency contract in Plugins/Transparency, the standard library, OpenRenderGraph, ORGModuleServices,
+# BasicRHI, BasicTelemetry, third-party packages) do not count.
 #
 # The ceiling is 0 since stage B7 (2026-12-06): the CLod runtime includes nothing of BasicRenderer's directly. It prints the
 # count and the BasicRenderer headers included most, and fails when the count rises above CLOD_RUNTIME_BR_INCLUDE_CEILING.
-# Transitive includes (and BasicRenderer's precompiled header) are not counted: the standalone build of stage B8 checks those.
+# Transitive includes (and BasicRenderer's precompiled header) are not counted: a standalone compile of the runtime checks those.
 cmake_minimum_required(VERSION 3.16)
 if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
@@ -24,34 +18,21 @@ if(NOT DEFINED CLOD_RUNTIME_BR_INCLUDE_CEILING)
     set(CLOD_RUNTIME_BR_INCLUDE_CEILING 0)
 endif()
 get_filename_component(_root "${CLOD_BR_ROOT}" ABSOLUTE)
+if(NOT CLOD_MODULE_ROOT)
+    set(CLOD_MODULE_ROOT "${_root}/../Plugins/ClusterLOD")
+endif()
+get_filename_component(_module "${CLOD_MODULE_ROOT}" ABSOLUTE)
 
-set(_runtimeDirs
-    "src/VirtualGeometry"
-    "src/VirtualShadows"
-    "include/BasicRenderer/Extensions/VirtualGeometry"
-)
-set(_ownedPrefixes
-    "src/VirtualGeometry/"
-    "src/VirtualShadows/"
-    "include/BasicRenderer/Extensions/VirtualGeometry/"
-    "src/Transparency/GraphIntegration/CLodAlphaVariant."
-    "include/ThirdParty/"
-)
-set(_searchDirs "${_root}/include" "${_root}/src" "${_root}/generated" "${_root}" "${_root}/shaders")
+set(_ownedPrefixes "include/ThirdParty/")
+set(_searchDirs "${_module}/src/Runtime" "${_module}/include" "${_root}/include" "${_root}/src" "${_root}/generated" "${_root}" "${_root}/shaders")
 
 set(_globs)
-foreach(_dir IN LISTS _runtimeDirs)
+foreach(_dir src/Runtime include/CLod/Runtime)
     foreach(_ext h hpp cpp inl)
-        list(APPEND _globs "${_root}/${_dir}/*.${_ext}")
+        list(APPEND _globs "${_module}/${_dir}/*.${_ext}")
     endforeach()
 endforeach()
 file(GLOB_RECURSE _files ${_globs})
-file(GLOB _alphaVariant "${_root}/src/Transparency/GraphIntegration/CLodAlphaVariant.*")
-list(APPEND _files ${_alphaVariant})
-list(REMOVE_DUPLICATES _files)
-# The virtual shadow map's own code (page management and its extension) is leaving CLod for Plugins/VirtualShadows, whose
-# VsmModuleBoundaryAudit holds it; it is not CLod's, so its includes do not count here.
-list(FILTER _files EXCLUDE REGEX "/src/VirtualShadows/(PageManagement/|GraphIntegration/VsmExtension\.)")
 
 # Sets <out> to the path relative to the BasicRenderer root, or to "" when the file is outside it.
 function(_clod_relative out file)
@@ -82,11 +63,11 @@ foreach(_file IN LISTS _files)
             endif()
         endforeach()
         if(_resolved STREQUAL "")
-            continue() # outside BasicRenderer's tree
+            continue() # not found: an outside library
         endif()
         _clod_relative(_rel "${_resolved}")
         if(_rel STREQUAL "")
-            continue() # a sibling repository, not BasicRenderer
+            continue() # outside BasicRenderer's tree (the module, a sibling repository)
         endif()
         set(_owned FALSE)
         foreach(_prefix IN LISTS _ownedPrefixes)

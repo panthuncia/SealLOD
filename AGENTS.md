@@ -37,11 +37,10 @@ See [renderer boundaries](docs/renderer-architecture.md) for the ownership contr
 | Path under `BasicRenderer/src/` | Contents |
 |---|---|
 | `Runtime/` | Renderer orchestration, device/resource services, scheduling, state graph, publication, frame support, and settings. |
-| `VirtualGeometry/` | Geometry storage, streaming, culling, rasterization, Reyes, voxels, and feature graph integration. |
 | `Scene/`, `Animation/`, `Terrain/` | Ingestion, object/view state, skeletons and pose, and terrain residency. |
 | `Assets/` | Format adapters, geometry representations/processing, textures, and caches. |
 | `Pipeline/`, `Materials/` | Recipes, shader compilation, pipeline state, material evaluation, and texture streaming. |
-| `Lighting/`, `VirtualShadows/`, `Transparency/`, `PostProcessing/` | Feature-owned CPU state, integration, and passes. |
+| `Lighting/`, `Transparency/`, `PostProcessing/` | Feature-owned CPU state, integration, and passes. |
 | `Diagnostics/` | Telemetry, debug rendering, and menu implementation. |
 
 Beside `BasicRenderer/`, `Plugins/ClusterLOD/` (the ORG-ClusterLOD submodule) holds CLod's GPU-free code: the

@@ -1,15 +1,12 @@
 # Checks that BasicRenderer reaches CLod only through CLod's public headers. Run as:
 #   cmake -DCLOD_BR_ROOT=<BasicRenderer/BasicRenderer> -P <this file>
 #
-# CLod's implementation is every file under
-#
-#   src/VirtualGeometry/
-#   src/VirtualShadows/
-#   src/Transparency/GraphIntegration/CLodAlphaVariant.*
-#
-# and its public headers are include/BasicRenderer/Extensions/VirtualGeometry/ (CLodModule.h, CLodRayTracing.h, CLodHost.h, ...).
-# Each #include line of BasicRenderer's other C++ files is resolved the way the compiler finds it (beside the including file, then
-# include/, src/, generated/, the root and shaders/), and a line that lands in CLod's implementation is an internal include:
+# CLod's implementation is every file under the module's src/Runtime/ (CLOD_MODULE_RUNTIME_DIR, default
+# ../Plugins/ClusterLOD/src/Runtime: VirtualGeometry/, VirtualShadows/, Transparency/GraphIntegration/CLodAlphaVariant.*), and its
+# public headers are CLod/Runtime/ (BasicRenderer forwards them from include/BasicRenderer/Extensions/VirtualGeometry/).
+# Each #include line of BasicRenderer's C++ files is resolved the way the compiler finds it (beside the including file, then
+# include/, src/, generated/, the root, shaders/ and the module's src/Runtime/), and a line that lands in CLod's implementation is
+# an internal include:
 #
 # - Files under src/ and include/ outside CLod and src/Integrations/CLod/ may have none. This fails on the first.
 # - src/Integrations/CLod/ holds BasicRenderer's adapters to CLod's contracts (mesh registry, frame source, scene inputs, bindings).
@@ -25,13 +22,12 @@ if(NOT DEFINED CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING)
 endif()
 get_filename_component(_root "${CLOD_BR_ROOT}" ABSOLUTE)
 
-set(_internalPrefixes
-    "src/VirtualGeometry/"
-    "src/VirtualShadows/"
-    "src/Transparency/GraphIntegration/CLodAlphaVariant."
-)
+if(NOT CLOD_MODULE_RUNTIME_DIR)
+    set(CLOD_MODULE_RUNTIME_DIR "${_root}/../Plugins/ClusterLOD/src/Runtime")
+endif()
+get_filename_component(_runtimeDir "${CLOD_MODULE_RUNTIME_DIR}" ABSOLUTE)
 set(_integrationPrefix "src/Integrations/CLod/")
-set(_searchDirs "${_root}/include" "${_root}/src" "${_root}/generated" "${_root}" "${_root}/shaders")
+set(_searchDirs "${_root}/include" "${_root}/src" "${_root}/generated" "${_root}" "${_root}/shaders" "${_runtimeDir}")
 
 set(_globs)
 foreach(_dir src include)
@@ -52,16 +48,14 @@ function(_clod_relative out file)
     endif()
 endfunction()
 
-# Sets <out> to TRUE when the relative path is in CLod's implementation.
-function(_clod_is_internal out rel)
-    set(${out} FALSE PARENT_SCOPE)
-    foreach(_prefix IN LISTS _internalPrefixes)
-        string(FIND "${rel}" "${_prefix}" _at)
-        if(_at EQUAL 0)
-            set(${out} TRUE PARENT_SCOPE)
-            return()
-        endif()
-    endforeach()
+# Sets <out> to TRUE when the absolute path is in CLod's implementation.
+function(_clod_is_internal out path)
+    string(FIND "${path}/" "${_runtimeDir}/" _at)
+    if(_at EQUAL 0)
+        set(${out} TRUE PARENT_SCOPE)
+    else()
+        set(${out} FALSE PARENT_SCOPE)
+    endif()
 endfunction()
 
 set(_violations "")
@@ -69,10 +63,6 @@ set(_integrationCount 0)
 set(_integrationHits "")
 foreach(_file IN LISTS _files)
     _clod_relative(_fileRel "${_file}")
-    _clod_is_internal(_fileInternal "${_fileRel}")
-    if(_fileInternal)
-        continue()
-    endif()
     string(FIND "${_fileRel}" "${_integrationPrefix}" _integrationAt)
     get_filename_component(_dir "${_file}" DIRECTORY)
     file(STRINGS "${_file}" _includes REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"]")
@@ -91,11 +81,12 @@ foreach(_file IN LISTS _files)
         if(_resolved STREQUAL "")
             continue()
         endif()
-        _clod_relative(_rel "${_resolved}")
-        _clod_is_internal(_internal "${_rel}")
+        _clod_is_internal(_internal "${_resolved}")
         if(NOT _internal)
             continue()
         endif()
+        file(RELATIVE_PATH _rel "${_runtimeDir}" "${_resolved}")
+        set(_rel "CLod runtime: ${_rel}")
         if(_integrationAt EQUAL 0)
             math(EXPR _integrationCount "${_integrationCount} + 1")
             list(APPEND _integrationHits "${_fileRel} -> ${_rel}")
@@ -112,8 +103,8 @@ endforeach()
 
 if(_violations)
     string(REPLACE ";" "\n  " _list "${_violations}")
-    message(FATAL_ERROR "${_report}BasicRenderer includes CLod's implementation outside ${_integrationPrefix}; use the public headers in "
-        "include/BasicRenderer/Extensions/VirtualGeometry/ (add what is missing there):\n  ${_list}")
+    message(FATAL_ERROR "${_report}BasicRenderer includes CLod's implementation outside ${_integrationPrefix}; use CLod's public headers "
+        "(CLod/Runtime/; add what is missing there):\n  ${_list}")
 endif()
 if(_integrationCount GREATER CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING)
     message(FATAL_ERROR "${_report}The CLod integration includes CLod's implementation more than the ceiling allows: use the public "
