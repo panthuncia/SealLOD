@@ -4,7 +4,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "../shaders/PerPassRootConstants/clodReyesDiceRootConstants.h"
+#include <CLod/RootConstants/clodReyesDiceRootConstants.h>
 #include "Resources/Buffers/Buffer.h"
 
 ReyesDicePass::ReyesDicePass(

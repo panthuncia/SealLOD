@@ -15,8 +15,8 @@
 #include "Resources/Buffers/Buffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
+#include <CLod/RootConstants/clodRasterizationRootConstants.h>
+#include <CLod/RootConstants/clodReyesPatchRasterRootConstants.h>
 
 ReyesVirtualShadowRasterizationPass::ReyesVirtualShadowRasterizationPass(
     std::shared_ptr<org::Buffer> visibleClustersBuffer,

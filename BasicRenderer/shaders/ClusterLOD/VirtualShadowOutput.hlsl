@@ -7,7 +7,7 @@
 #include "include/utilities.hlsli"
 #include "host/clod_material_raster.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
-#include "PerPassRootConstants/clodRasterizationRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 
 static const uint CLOD_TELEMETRY_DISABLED_DESCRIPTOR = 0xFFFFFFFFu;
 static const uint WG_COUNTER_RASTER_PIXEL_SHADER_INVOCATIONS = 96u;

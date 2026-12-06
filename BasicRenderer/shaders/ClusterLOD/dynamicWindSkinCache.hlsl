@@ -3,7 +3,7 @@
 #include "host/clod_scene.hlsli"
 #include "include/clod/clodSkinning.hlsli"
 #include "include/vertex.hlsli"
-#include "PerPassRootConstants/clodRasterizationRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodPageVertexDecode.hlsli"

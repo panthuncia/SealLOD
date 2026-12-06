@@ -5,7 +5,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "../shaders/PerPassRootConstants/clodReyesSeedRootConstants.h"
+#include <CLod/RootConstants/clodReyesSeedRootConstants.h>
 #include "Resources/Buffers/Buffer.h"
 
 ReyesSeedPatchesPass::ReyesSeedPatchesPass(

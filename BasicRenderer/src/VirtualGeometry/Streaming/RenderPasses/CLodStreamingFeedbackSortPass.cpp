@@ -10,7 +10,7 @@
 #include "Render/PassBuilders.h"
 #include "Resources/Buffers/Buffer.h"
 #include <ORGModuleServices/Modules/PassRevision.h>
-#include "../shaders/PerPassRootConstants/clodStreamingFeedbackSortRootConstants.h"
+#include <CLod/RootConstants/clodStreamingFeedbackSortRootConstants.h>
 
 CLodStreamingFeedbackSortPass::CLodStreamingFeedbackSortPass(
     std::shared_ptr<org::Buffer> requestKeys,

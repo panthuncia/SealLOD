@@ -14,8 +14,8 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodCompactionRootConstants.h"
+#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
+#include <CLod/RootConstants/clodCompactionRootConstants.h>
 
 namespace {
 // The frame's raster bucket count; `enabled` is false without buckets or while the pass is gated off (software raster in

@@ -7,8 +7,8 @@
 #include "include/clodPageAccess.hlsli"
 #include "include/clodPageVertexDecode.hlsli"
 #include "include/visibleClusterPacking.hlsli"
-#include "PerPassRootConstants/clodVirtualShadowBlockExpandRootConstants.h"
-#include "PerPassRootConstants/clodVirtualShadowBuildArgsRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodVirtualShadowBlockExpandRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodVirtualShadowBuildArgsRootConstants.h"
 
 struct RasterizeClustersCommand
 {

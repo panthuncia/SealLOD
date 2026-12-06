@@ -10,7 +10,7 @@
 #include "host/clod_material.hlsli"
 #include "host/clod_material_displacement.hlsli"
 #include "include/occlusionCulling.hlsli"
-#include "PerPassRootConstants/clodReyesBuildRasterWorkRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodReyesBuildRasterWorkRootConstants.h"
 #include "include/clod/clodDrawMesh.hlsli"
 
 static const uint REYES_BUILD_RASTER_WORK_GROUP_SIZE = 64u;

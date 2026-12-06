@@ -1,6 +1,6 @@
 // CLod's shadow writer kernels: the pages under moved instances invalidated, and its completion reported to the virtual
 // shadow map (VirtualShadows/CLodWriter).
-#include "PerPassRootConstants/clodVirtualShadowReportCompletionRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodVirtualShadowReportCompletionRootConstants.h"
 #include "VsmShaders/VSM/RootConstants/clodVirtualShadowInvalidateRootConstants.h"
 #include "host/clod_scene.hlsli"
 #include "VsmShaders/vsmPageManagement.hlsli"

@@ -25,7 +25,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include <cstring>
-#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 
 // The state object, its shader table and the dispatch arguments. The two passes share them: PathTraceArgsPass writes the
 // arguments that PathTracePass launches, and the arguments name the table's records.

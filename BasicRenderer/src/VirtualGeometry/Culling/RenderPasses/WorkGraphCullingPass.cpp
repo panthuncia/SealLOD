@@ -26,9 +26,9 @@
 #include "Resources/PixelBuffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
+#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
+#include <CLod/RootConstants/clodCreateCommandRootConstants.h>
+#include <CLod/RootConstants/clodWorkGraphRootConstants.h>
 
 namespace {
 

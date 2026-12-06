@@ -412,6 +412,8 @@ add_subdirectory("Plugins/VirtualShadows")
 # The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
 # "VsmShaders/" include prefix (PSOManager), through which its own shaders reach the writer contract too.
 vsm_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders")
+# The same for the CLod runtime's shaders, from CLodShaders/ ("CLodShaders/" prefix): so far the passes' constant headers.
+clod_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CLodShaders")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

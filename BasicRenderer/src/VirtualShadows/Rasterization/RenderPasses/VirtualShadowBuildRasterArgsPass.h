@@ -9,7 +9,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
-#include "../shaders/PerPassRootConstants/clodVirtualShadowBuildArgsRootConstants.h"
+#include <CLod/RootConstants/clodVirtualShadowBuildArgsRootConstants.h>
 
 namespace org { class Buffer; }
 

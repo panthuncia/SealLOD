@@ -12,7 +12,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
+#include <CLod/RootConstants/clodReyesPatchRasterRootConstants.h>
 #include "Resources/Buffers/Buffer.h"
 
 ReyesPatchRasterizationPass::ReyesPatchRasterizationPass(

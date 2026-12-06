@@ -14,7 +14,7 @@
 #include "include/clodPageAccess.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/visibilityPacking.hlsli"
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "PerPassRootConstants/stochasticLightingRootConstants.h"
 #include "include/clodRayTracingHits.hlsli"
 #include "include/stochasticLighting.hlsli"

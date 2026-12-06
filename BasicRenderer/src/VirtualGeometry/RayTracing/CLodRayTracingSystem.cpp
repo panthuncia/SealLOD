@@ -27,7 +27,7 @@
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <CLod/clodPageFormat.h>
-#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 #include <rhi_helpers.h>
 
 namespace br::render {

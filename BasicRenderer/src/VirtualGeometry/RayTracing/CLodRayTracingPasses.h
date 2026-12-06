@@ -17,7 +17,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/RayTracing/CLodRayTracingSystem.h"
-#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 
 // A compute pipeline with ray queries against clusters, which need shader model 6.10, declared through CLod's pipeline service.
 inline org::modules::ComputePipelineDesc CLodRtModuleComputePipeline(std::wstring path, std::wstring entry, std::string name) {

@@ -7,7 +7,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Resources/Buffers/Buffer.h"
 
-#include "../shaders/PerPassRootConstants/clodVirtualShadowReportCompletionRootConstants.h"
+#include <CLod/RootConstants/clodVirtualShadowReportCompletionRootConstants.h>
 
 CLodVirtualShadowReportCompletionPass::CLodVirtualShadowReportCompletionPass(
     std::shared_ptr<org::Buffer> replayStateBuffer,

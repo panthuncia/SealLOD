@@ -6,7 +6,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/clodReyesReplayMergeRootConstants.h"
+#include <CLod/RootConstants/clodReyesReplayMergeRootConstants.h>
 
 ReyesReplayMergePass::ReyesReplayMergePass(
     ReyesReplayMergeKind kind,

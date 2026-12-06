@@ -11,7 +11,7 @@
 //   6      per kind
 //   7-9    a, 10-12 b, 13-15 c: per kind (floats or uints)
 
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 
 // Compiled in only when PathTracePass asks (SARP_RT_PIXEL_WATCH): left in, its state costs registers in ray generation, and
 // every ray shader runs at the occupancy the largest of them allows.

@@ -9,7 +9,7 @@
 #include "host/clod_material_resolve.hlsli"
 #include "host/clod_scene.hlsli"
 #include "host/oit_shading.hlsli"
-#include "PerPassRootConstants/clodDeepVisibilityResolveRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodDeepVisibilityResolveRootConstants.h"
 
 #define CLOD_DEEP_VISIBILITY_LIST_NULL 0xffffffffu
 #define CLOD_DEEP_VISIBILITY_MAX_SAMPLES 64u

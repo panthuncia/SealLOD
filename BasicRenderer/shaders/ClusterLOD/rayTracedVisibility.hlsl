@@ -7,12 +7,12 @@
 #include "include/clodPageAccess.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/visibilityPacking.hlsli"
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #define CLOD_RT_INSTANCE_ROWS_SRV CLOD_RT_VIS_INSTANCE_ROWS_SRV
 #include "include/clodRayTracingHits.hlsli"
 #include "include/clodRayTracingCoverage.hlsli"
 #include "host/clod_material_raster.hlsli"
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 
 // A key needs a visible cluster index, but a hit only knows (draw, CLAS). Each pair gets a record the first time a ray
 // hits it, and the record's index is simply its slot in this hash table, so a thread that loses the race to create it

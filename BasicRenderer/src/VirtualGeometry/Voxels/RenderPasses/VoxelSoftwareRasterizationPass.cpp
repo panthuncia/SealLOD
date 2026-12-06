@@ -10,7 +10,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
-#include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
+#include <CLod/RootConstants/clodRasterizationRootConstants.h>
 
 void VoxelSoftwareRasterizationPass::Record(const VoxelRasterBindings& bindings, const VoxelRasterFrame& frame,
     org::PassRecordContext& context) {

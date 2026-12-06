@@ -8,7 +8,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "../shaders/PerPassRootConstants/clodReyesBuildRasterWorkRootConstants.h"
+#include <CLod/RootConstants/clodReyesBuildRasterWorkRootConstants.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 
 ReyesBuildRasterWorkPass::ReyesBuildRasterWorkPass(

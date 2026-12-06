@@ -23,7 +23,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Utilities/TripleGenerationMailbox.h"
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.h"
-#include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
+#include <CLod/RootConstants/clodRasterizationRootConstants.h>
 
 #include <atomic>
 #include <cstring>

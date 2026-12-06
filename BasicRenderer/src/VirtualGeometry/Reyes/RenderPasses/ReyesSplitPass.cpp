@@ -6,7 +6,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "../shaders/PerPassRootConstants/clodReyesSplitRootConstants.h"
+#include <CLod/RootConstants/clodReyesSplitRootConstants.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 

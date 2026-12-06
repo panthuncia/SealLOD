@@ -11,7 +11,7 @@
 #include "include/oit/oitFragment.hlsli"
 #include "include/clod/clodTransparentSurface.hlsli"
 #include "host/oit_shading.hlsli"
-#include "PerPassRootConstants/clodRasterizationRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 
 struct AVBOITShadeOutput
 {

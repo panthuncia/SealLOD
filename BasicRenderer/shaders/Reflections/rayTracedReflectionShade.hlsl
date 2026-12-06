@@ -16,7 +16,7 @@ static float g_clodRtConeWidth;
 #include "PerPassRootConstants/visUtilRootConstants.h"
 #include "include/clodResolveCommon.hlsli"
 #include "include/lighting.hlsli"
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "include/clodRayTracingScene.hlsli"
 #include "include/reflections/rayTracedReflectionHit.hlsli"
 

@@ -7,7 +7,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/clodReyesResetRootConstants.h"
+#include <CLod/RootConstants/clodReyesResetRootConstants.h>
 
 ReyesQueueResetPass::ReyesQueueResetPass(
     std::shared_ptr<org::Buffer> fullClusterCounter,

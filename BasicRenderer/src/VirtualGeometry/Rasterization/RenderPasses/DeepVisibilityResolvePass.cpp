@@ -12,7 +12,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
-#include "../shaders/PerPassRootConstants/clodDeepVisibilityResolveRootConstants.h"
+#include <CLod/RootConstants/clodDeepVisibilityResolveRootConstants.h>
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 
 DeepVisibilityResolvePass::DeepVisibilityResolvePass(

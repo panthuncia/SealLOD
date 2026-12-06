@@ -6,7 +6,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
-#include "../shaders/PerPassRootConstants/clodReyesRootConstants.h"
+#include <CLod/RootConstants/clodReyesRootConstants.h>
 #include "Resources/Buffers/Buffer.h"
 
 ReyesClassifyPass::ReyesClassifyPass(

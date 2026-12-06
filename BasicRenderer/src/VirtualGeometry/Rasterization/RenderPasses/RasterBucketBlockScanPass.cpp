@@ -5,7 +5,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "../shaders/PerPassRootConstants/clodPrefixScanRootConstants.h"
+#include <CLod/RootConstants/clodPrefixScanRootConstants.h>
 
 namespace {
 // The frame's raster bucket count; `enabled` is false without buckets or while the pass is gated off (software raster in

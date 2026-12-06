@@ -13,7 +13,7 @@
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
-#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 
 // Sun shadows by ray, against CLod's ray tracing scene. Trace writes a working texture, filter writes the mask the deferred
 // pass reads (Builtin::RayTracing::SunShadow).

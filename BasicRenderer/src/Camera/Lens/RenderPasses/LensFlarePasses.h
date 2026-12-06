@@ -18,7 +18,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "../shaders/Include/lens/lensGhostLayout.h"
-#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 
 // Ghost flares (GhostFlareManager; SARP's docs/lens_simulation.md "Ghost flares"): four passes after the upscaler. Each one's
 // Prepare takes the manager's frame configuration (one per frame, so they agree on the layout) and records nothing while no

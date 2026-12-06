@@ -4,7 +4,7 @@
 // CLAS bookkeeping shared by the scene build and the passes that interpret hits. CLodRayTracingSystem.h has the
 // C++ side of these layouts.
 
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 
 // Decoding a TLAS row (see CLOD_RT_INSTANCE_ID_PORTAL). A pass names its instance rows SRV by defining
 // CLOD_RT_INSTANCE_ROWS_SRV before including this; secondary rays and path tracing use the default.

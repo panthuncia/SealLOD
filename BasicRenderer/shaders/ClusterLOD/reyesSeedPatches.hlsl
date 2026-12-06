@@ -4,7 +4,7 @@
 #include "include/clodPageAccess.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clod/clodReyesPatch.hlsli"
-#include "PerPassRootConstants/clodReyesSeedRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodReyesSeedRootConstants.h"
 
 static const uint REYES_SEED_GROUP_SIZE = 64u;
 

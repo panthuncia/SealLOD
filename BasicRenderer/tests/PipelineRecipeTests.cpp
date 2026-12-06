@@ -19,11 +19,11 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterSoftwareRasterizationPass.h"
 #include "Integrations/CLod/PreparedCullingWorkloads.h"
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/clodPureComputeCullingRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
+#include <CLod/RootConstants/clodPureComputeCullingRootConstants.h>
+#include <CLod/RootConstants/clodWorkGraphRootConstants.h>
+#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
+#include <CLod/RootConstants/clodCreateCommandRootConstants.h>
+#include <CLod/RootConstants/clodRasterizationRootConstants.h>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "ModuleHandleTestSupport.h"
 

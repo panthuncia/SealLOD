@@ -7,7 +7,7 @@
 #include "include/clodResolveCommon.hlsli"
 #include "host/clod_material_displacement.hlsli"
 #include "include/occlusionCulling.hlsli"
-#include "PerPassRootConstants/clodReyesSplitRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodReyesSplitRootConstants.h"
 #include "include/clod/clodDrawMesh.hlsli"
 
 static const uint REYES_SPLIT_GROUP_SIZE = 64u;

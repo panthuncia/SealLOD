@@ -14,7 +14,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
-#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "Resources/PixelBuffer.h"
 #include "Render/PassBuilders.h"

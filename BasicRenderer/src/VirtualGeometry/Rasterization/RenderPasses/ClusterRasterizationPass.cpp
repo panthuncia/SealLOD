@@ -23,7 +23,7 @@
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
+#include <CLod/RootConstants/clodRasterizationRootConstants.h>
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 
 namespace {

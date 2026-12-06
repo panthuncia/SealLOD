@@ -7,7 +7,7 @@
 #include "include/visibilityPacking.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "host/clod_debug.hlsli"
-#include "PerPassRootConstants/clodRasterizationRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 #include "include/clodStructs.hlsli"
 
 #ifndef CLOD_SW_RASTER_OUTPUT_VIRTUAL_SHADOW

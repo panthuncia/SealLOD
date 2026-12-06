@@ -1,7 +1,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/clod/clodReyesPatch.hlsli"
-#include "PerPassRootConstants/clodReyesDiceRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodReyesDiceRootConstants.h"
 
 static const uint REYES_DICE_GROUP_SIZE = 64u;
 

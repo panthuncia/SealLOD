@@ -11,7 +11,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "Common/defines.h"
-#include "PerPassRootConstants/clodRasterizationRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 
 #ifndef CLOD_RASTER_OUTPUT_VIRTUAL_SHADOW
 #define CLOD_RASTER_OUTPUT_VIRTUAL_SHADOW 0

@@ -39,7 +39,7 @@ static uint g_clodPathHitFailureDetail = 0u;
 #include "include/visUtilCommon.hlsli"
 #include "PerPassRootConstants/visUtilRootConstants.h"
 #include "include/clodResolveCommon.hlsli"
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "include/clodRayTracingScene.hlsli"
 
 // The pass's descriptor index for the CLAS info buffer, by default in the same root constant the compute RT passes use.

@@ -9,7 +9,7 @@
 #include "include/clodStructs.hlsli"
 #include "host/clod_material_displacement.hlsli"
 #include "include/visibilityPacking.hlsli"
-#include "PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodReyesPatchRasterRootConstants.h"
 #include "include/clod/clodDrawMesh.hlsli"
 
 static const uint REYES_PATCH_RASTER_GROUP_SIZE = 64u;

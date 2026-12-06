@@ -2,7 +2,7 @@
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
 #include "host/clod_material_raster.hlsli"
-#include "PerPassRootConstants/clodRasterizationRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 #include "include/visibilityPacking.hlsli"
 
 static const uint CLOD_TELEMETRY_DISABLED_DESCRIPTOR = 0xFFFFFFFFu;

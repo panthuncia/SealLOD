@@ -1,4 +1,4 @@
-#include "PerPassRootConstants/clodReyesDeepVisibilityRasterRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodReyesDeepVisibilityRasterRootConstants.h"
 #include "include/clod/clodDrawMesh.hlsli"
 
 #define ReyesPatchRasterCS ReyesPatchRasterOpaqueUnusedCS

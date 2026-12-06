@@ -9,7 +9,7 @@
 // ClodFetchPathHitSurface decodes the triangle and interpolates it once the host knows whether it wants world derivatives.
 
 #include "include/clod/clodFetch.hlsli"
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "include/clodRayTracingScene.hlsli"
 #include "host/clod_scene.hlsli"
 

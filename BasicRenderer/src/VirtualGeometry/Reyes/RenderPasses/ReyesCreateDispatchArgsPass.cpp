@@ -6,7 +6,7 @@
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
-#include "../shaders/PerPassRootConstants/clodReyesCreateDispatchArgsRootConstants.h"
+#include <CLod/RootConstants/clodReyesCreateDispatchArgsRootConstants.h>
 
 ReyesCreateDispatchArgsPass::ReyesCreateDispatchArgsPass(
     std::shared_ptr<org::Buffer> sourceCounterBuffer,

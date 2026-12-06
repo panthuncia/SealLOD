@@ -4,9 +4,9 @@
 #include "host/clod_scene.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 #include "include/occlusionCulling.hlsli"
-#include "PerPassRootConstants/clodWorkGraphRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodWorkGraphRootConstants.h"
 #ifdef CLOD_COMPUTE_INCLUDE_ONLY
-#include "PerPassRootConstants/clodPureComputeCullingRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodPureComputeCullingRootConstants.h"
 #endif
 #include "include/clodVirtualShadowClipmap.hlsli"
 #include "include/clodStructs.hlsli"

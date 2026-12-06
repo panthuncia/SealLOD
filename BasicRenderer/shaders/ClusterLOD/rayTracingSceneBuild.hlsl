@@ -15,7 +15,7 @@
 #include "include/clodRayTracingCache.hlsli"
 #include "host/clod_material_raster.hlsli"
 #include "host/clod_material_ray.hlsli"
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 
 // The frame's transient arena slice and CLAS IDs, and the BLAS cache's frame number, from the per-frame buffer's frame number
 // (M6 step 9c): the scene build is recorded once and replayed, so its root constants are the same every frame. They hold slice

@@ -10,10 +10,10 @@
 
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include <rhi_debug.h>
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodPureComputeCullingRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodWorkGraphRootConstants.h"
+#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
+#include <CLod/RootConstants/clodCreateCommandRootConstants.h>
+#include <CLod/RootConstants/clodPureComputeCullingRootConstants.h>
+#include <CLod/RootConstants/clodWorkGraphRootConstants.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
 
 namespace {

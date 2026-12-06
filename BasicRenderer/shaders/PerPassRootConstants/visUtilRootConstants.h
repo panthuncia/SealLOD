@@ -1,7 +1,12 @@
 #ifndef VIS_UTIL_ROOT_CONSTANTS_H
 #define VIS_UTIL_ROOT_CONSTANTS_H
 
-#include "clodFetchRootConstants.h"
+// CLod's fetch constants (Plugins/ClusterLOD): through the module's include directory in C++, its staged shaders in HLSL.
+#ifdef __cplusplus
+#include <CLod/RootConstants/clodFetchRootConstants.h>
+#else
+#include "CLodShaders/CLod/RootConstants/clodFetchRootConstants.h"
+#endif
 
 // Material resolve options read by the BR visibility resolve.
 #define VISBUF_VOXEL_MATERIAL_BIN_INDEX UintRootConstant12

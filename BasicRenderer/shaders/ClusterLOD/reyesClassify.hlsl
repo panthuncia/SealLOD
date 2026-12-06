@@ -7,7 +7,7 @@
 #include "include/clodReyesTransition.hlsli"
 #include "include/clodStructs.hlsli"
 #include "host/clod_material_raster.hlsli"
-#include "PerPassRootConstants/clodReyesRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodReyesRootConstants.h"
 #include "include/clod/clodDrawMesh.hlsli"
 
 static const uint REYES_CLASSIFY_GROUP_SIZE = 64u;

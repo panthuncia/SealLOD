@@ -17,7 +17,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "../shaders/PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 
 struct RayTracedReflectionsFrameData {
     std::shared_ptr<br::render::ICLodRayTracingScene> service;

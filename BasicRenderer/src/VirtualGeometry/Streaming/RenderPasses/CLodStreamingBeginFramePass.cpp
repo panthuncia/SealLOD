@@ -9,7 +9,7 @@
 #include "Render/PassBuilders.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Managers/UploadInstance.h"
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
+#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
 
 CLodStreamingBeginFramePass::CLodStreamingBeginFramePass(
     std::function<org::UploadInstance*()> getUploadInstance,

@@ -4,7 +4,7 @@
 // Read-only facts about a CLod group that the ray tracing view and the CLAS cache share. Nothing here depends on the
 // cache's state: culling uses CLodRtGroupBuildable to keep groups no CLAS can be built from out of the BVH.
 
-#include "PerPassRootConstants/clodRayTracingSetupRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 
 // Where a group's pages are now: its first page with clusters (slab and byte offset), and a signature of where every one
 // of its pages is. False when it has none.

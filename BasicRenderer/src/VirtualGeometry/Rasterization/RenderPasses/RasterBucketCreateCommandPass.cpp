@@ -5,7 +5,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "../shaders/PerPassRootConstants/clodCreateCommandRootConstants.h"
+#include <CLod/RootConstants/clodCreateCommandRootConstants.h>
 
 RasterBucketCreateCommandPass::RasterBucketCreateCommandPass(
     std::shared_ptr<org::Buffer> visibleClustersCounterBuffer,

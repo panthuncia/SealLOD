@@ -16,8 +16,8 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "../shaders/PerPassRootConstants/clodReyesDeepVisibilityRasterRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodReyesPatchRasterRootConstants.h"
+#include <CLod/RootConstants/clodReyesDeepVisibilityRasterRootConstants.h>
+#include <CLod/RootConstants/clodReyesPatchRasterRootConstants.h>
 
 namespace {
 constexpr uint32_t kDeepVisibilityAverageFragmentsPerPixel = 5u;

@@ -13,8 +13,8 @@
 #   including file, then from shaders/; a forwarder counts as the file it forwards to). CLod's host interfaces (shaders/host/) are
 #   the boundary itself and do not count, nor do the transparency module's types, AVBOIT code and fragment interface (shaders/Include/oit/avboit*,
 #   oitFragment.hlsli), nor the virtual shadow map library's writer contract (shaders/Include/vsm/), which CLod draws into, nor
-#   headers outside BasicRenderer's shader tree (ORGModuleServices, virtual prefixes). CLod's passes' root-constant layouts
-#   (shaders/PerPassRootConstants/clod*) are CLod's own and do not count either.
+#   headers outside BasicRenderer's shader tree (ORGModuleServices, virtual prefixes; CLod's own module files, such as its passes'
+#   root-constant layouts, come through the CLodShaders/ prefix from Plugins/ClusterLOD).
 # - Host slot reads: ResourceDescriptorIndex / OptionalResourceDescriptorIndex of a Builtin:: name in a CLod shader, a slot CLod
 #   reads by BasicRenderer's own name instead of a logical CLod:: / Vsm:: / CLodRt:: / CLodIn:: one.
 #
@@ -121,7 +121,7 @@ foreach(_file IN LISTS _files)
             endif()
         endif()
         _clod_relative(_rel "${_resolved}")
-        if(_rel STREQUAL "" OR _rel MATCHES "^host/" OR _rel MATCHES "^include/oit/(avboit|oitfragment)" OR _rel MATCHES "^include/vsm/" OR _rel MATCHES "^perpassrootconstants/clod")
+        if(_rel STREQUAL "" OR _rel MATCHES "^host/" OR _rel MATCHES "^include/oit/(avboit|oitfragment)" OR _rel MATCHES "^include/vsm/")
             continue()
         endif()
         list(FIND _owned "${_rel}" _at)

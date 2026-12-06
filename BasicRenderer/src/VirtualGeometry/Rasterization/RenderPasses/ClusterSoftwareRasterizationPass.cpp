@@ -16,8 +16,8 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodRasterizationRootConstants.h"
+#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
+#include <CLod/RootConstants/clodRasterizationRootConstants.h>
 
 namespace {
 

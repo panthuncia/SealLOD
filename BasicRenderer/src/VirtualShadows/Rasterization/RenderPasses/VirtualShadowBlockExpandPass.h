@@ -16,8 +16,8 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
-#include "../shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h"
-#include "../shaders/PerPassRootConstants/clodVirtualShadowBlockExpandRootConstants.h"
+#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
+#include <CLod/RootConstants/clodVirtualShadowBlockExpandRootConstants.h>
 
 namespace org { class Buffer; }
 namespace org { class ResourceGroup; }

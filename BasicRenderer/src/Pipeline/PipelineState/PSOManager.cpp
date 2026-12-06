@@ -801,6 +801,15 @@ namespace {
         if (!HasShaderIncludePrefix("ORGModuleServices/")) br::RegisterShaderIncludePrefix("ORGModuleServices/", directory / L"ORGModuleServices");
     }
 
+    // The CLod runtime's shaders, staged beside shaders/ (CLodShaders/, Plugins/ClusterLOD: clod_stage_module_shaders). The
+    // renderer's own shaders include CLod's pass constant headers through the prefix (the ray-tracing scene's among them).
+    void RegisterCLodShaderRoot()
+    {
+        if (!HasShaderIncludePrefix("CLodShaders/")) {
+            br::RegisterShaderIncludePrefix("CLodShaders/", br::shaderstore::SourceRoot() / L"CLodShaders");
+        }
+    }
+
 } // namespace
 
 void PSOManager::initializeShaderCompiler() {
@@ -808,6 +817,7 @@ void PSOManager::initializeShaderCompiler() {
         return;
     }
     RegisterVirtualShadowShaderRoot();
+    RegisterCLodShaderRoot();
 
     HMODULE dxcompiler = LoadLibrary(L"dxcompiler.dll");
     if (!dxcompiler)

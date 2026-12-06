@@ -21,7 +21,7 @@
 // THE SOFTWARE.
 
 #include "Include/cbuffers.hlsli"
-#include "PerPassRootConstants/clodStreamingFeedbackSortRootConstants.h"
+#include "CLodShaders/CLod/RootConstants/clodStreamingFeedbackSortRootConstants.h"
 
 #define FFX_PARALLELSORT_SORT_BITS_PER_PASS 4u
 #define FFX_PARALLELSORT_SORT_BIN_COUNT 16u
