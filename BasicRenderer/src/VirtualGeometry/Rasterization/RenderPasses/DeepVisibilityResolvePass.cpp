@@ -5,7 +5,7 @@
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
+#include <CLod/Runtime/CLodShaderInterfaces.h>
 #include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"

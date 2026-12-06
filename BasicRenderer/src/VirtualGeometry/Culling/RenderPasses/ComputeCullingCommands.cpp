@@ -14,7 +14,7 @@
 #include <CLod/RootConstants/clodCreateCommandRootConstants.h>
 #include <CLod/RootConstants/clodPureComputeCullingRootConstants.h>
 #include <CLod/RootConstants/clodWorkGraphRootConstants.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
+#include <CLod/Runtime/CLodTelemetry.h>
 
 namespace {
 

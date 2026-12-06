@@ -1,4 +1,4 @@
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
+#include <CLod/Runtime/CLodShaderInterfaces.h>
 
 #include <mutex>
 #include <set>

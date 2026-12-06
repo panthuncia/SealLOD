@@ -7,7 +7,7 @@
 #include <DirectXMath.h>
 #include "ThirdParty/meshoptimizer/clusterlod.h"
 #include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodGpuTypes.h"
+#include <CLod/Runtime/CLodGpuTypes.h>
 
 struct ClippingPlane {
 	DirectX::XMFLOAT4 plane;

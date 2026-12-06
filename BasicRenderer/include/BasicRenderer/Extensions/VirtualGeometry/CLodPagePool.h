@@ -14,7 +14,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/ResourceGroup.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodGpuTypes.h"
+#include <CLod/Runtime/CLodGpuTypes.h>
 
 namespace org { class GpuBufferBacking; }
 

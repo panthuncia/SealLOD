@@ -6,7 +6,7 @@
 
 #include <tracy/Tracy.hpp>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
+#include <CLod/Runtime/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"

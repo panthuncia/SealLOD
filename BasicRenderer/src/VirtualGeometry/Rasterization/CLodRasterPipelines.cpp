@@ -7,7 +7,7 @@
 #include <tuple>
 #include <utility>
 
-#include "BasicRenderer/Pipeline/CLodRasterBucketTraits.h"
+#include <CLod/Runtime/CLodRasterBucketTraits.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 namespace br::render {

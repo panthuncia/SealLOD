@@ -12,7 +12,7 @@
 #include <tracy/Tracy.hpp>
 
 #include <CLod/CachePack.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 #include <BasicTelemetry/Telemetry.h>
 
 namespace br::render {

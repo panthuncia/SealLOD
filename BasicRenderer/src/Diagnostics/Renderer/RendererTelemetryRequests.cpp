@@ -15,8 +15,8 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
+#include <CLod/Runtime/CLodTelemetry.h>
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Terrain/RenderPasses/TerrainRvtPasses.h"

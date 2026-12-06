@@ -3,7 +3,7 @@
 #include "Resources/ResourceGroup.h"
 #include "BasicRenderer/Extensions/Buffers/BufferView.h"
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodHost.h>

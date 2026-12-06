@@ -10,7 +10,7 @@
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
+#include <CLod/Runtime/CLodShaderInterfaces.h>
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include <CLod/RootConstants/clodReyesPatchRasterRootConstants.h>
 #include "Resources/Buffers/Buffer.h"

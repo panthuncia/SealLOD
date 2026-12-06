@@ -11,7 +11,7 @@
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
+#include <CLod/Runtime/CLodShaderInterfaces.h>
 #include "Resources/Buffers/Buffer.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "VirtualGeometry/GraphIntegration/CLodViewTables.h"

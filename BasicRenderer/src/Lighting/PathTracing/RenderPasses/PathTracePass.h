@@ -18,7 +18,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
+#include <CLod/Runtime/CLodRayTracing.h>
 #include "Pipeline/PipelineState/RtShaderTable.h"
 #include "BasicRenderer/Extensions/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"

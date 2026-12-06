@@ -1,4 +1,4 @@
-#include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
+#include <CLod/Runtime/CLodRasterBucketTraits.h>
 
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 

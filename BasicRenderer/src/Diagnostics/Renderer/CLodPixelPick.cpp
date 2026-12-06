@@ -13,9 +13,9 @@
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
 #include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Assets/MaterialDescription.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h>
+#include <CLod/Runtime/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h>
+#include <CLod/Runtime/CLodDiagnostics.h>
 
 namespace br::diagnostics {
 	namespace {

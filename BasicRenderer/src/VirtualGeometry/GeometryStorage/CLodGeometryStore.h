@@ -18,7 +18,7 @@
 
 #include "Resources/ResourceIdentifier.h"
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodGpuTypes.h>
+#include <CLod/Runtime/CLodGpuTypes.h>
 #include <CLod/CLodMeshAsset.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodSceneLayouts.h>

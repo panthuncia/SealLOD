@@ -11,7 +11,7 @@
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
 #include "VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.h"
 #include "BasicRenderer/Pipeline/RenderPhase.h"
 #include "BuiltinRenderPasses.h"

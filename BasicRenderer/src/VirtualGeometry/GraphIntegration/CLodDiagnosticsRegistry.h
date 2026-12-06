@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
 
 namespace org { class Resource; }
 

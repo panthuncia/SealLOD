@@ -13,7 +13,7 @@
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
+#include <CLod/Runtime/CLodRayTracing.h>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 #include "BasicRenderer/Extensions/RecordHelpers.h"
 #include "Resources/PixelBuffer.h"

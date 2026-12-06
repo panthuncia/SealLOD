@@ -9,7 +9,7 @@
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>
 #include "Resources/Buffers/Buffer.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
+#include <CLod/Runtime/CLodTelemetry.h>
 #include <CLod/RootConstants/clodRasterizationRootConstants.h>
 
 void VoxelSoftwareRasterizationPass::Record(const VoxelRasterBindings& bindings, const VoxelRasterFrame& frame,

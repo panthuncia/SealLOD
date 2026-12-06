@@ -1,4 +1,4 @@
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodSettings.h"
+#include <CLod/Runtime/CLodSettings.h>
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@
 #include <ORGModuleServices/Modules/ModuleHost.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Pipeline/RendererSettings.h"
 

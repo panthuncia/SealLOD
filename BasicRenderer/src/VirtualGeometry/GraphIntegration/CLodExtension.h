@@ -7,7 +7,7 @@
 #include "Render/RenderGraph/ModuleBindings.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
 namespace org { class RenderGraph; }
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodVisKeySpace.h"
+#include <CLod/Runtime/CLodVisKeySpace.h>
 #include "VirtualGeometry/GraphIntegration/CLodExtensionComponents.h"
 #include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualGeometry/GraphIntegration/CLodRasterPipeline.h"

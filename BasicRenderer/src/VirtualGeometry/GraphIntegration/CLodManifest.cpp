@@ -6,9 +6,9 @@
 #include <string_view>
 
 #include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
+#include <CLod/Runtime/CLodAnchors.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
+#include <CLod/Runtime/CLodShaderInterfaces.h>
 
 namespace clod {
 

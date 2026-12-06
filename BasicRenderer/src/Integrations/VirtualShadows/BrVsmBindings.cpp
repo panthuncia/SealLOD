@@ -3,7 +3,7 @@
 #include <VSM/VsmNames.h>
 #include <VSM/VsmWriter.h>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h"
+#include <CLod/Runtime/CLodAnchors.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Modules/BrModuleHost.h"
 #include "BuiltinResources.h"

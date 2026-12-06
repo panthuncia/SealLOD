@@ -13,12 +13,12 @@
 #include <tuple>
 #include <vector>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
+#include <CLod/Runtime/CLodRayTracing.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include "Render/ResourceUseDeclaration.h"
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 #include <rhi.h>
 
 namespace clod { class CLodGeometryStore; }

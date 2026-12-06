@@ -12,12 +12,12 @@
 #include <ORGModuleServices/Modules/PassRevision.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
+#include <CLod/Runtime/CLodTelemetry.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodShaderInterfaces.h"
+#include <CLod/Runtime/CLodShaderInterfaces.h>
 #include "BasicRenderer/Extensions/Transparency/OitResourceNames.h"
 #include "BasicRenderer/Extensions/Transparency/OitShaderInterfaces.h"
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>

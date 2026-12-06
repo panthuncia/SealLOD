@@ -1,11 +1,11 @@
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <utility>
 
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h>
+#include <CLod/Runtime/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
 
 #include "VirtualGeometry/GraphIntegration/CLodDiagnosticsRegistry.h"

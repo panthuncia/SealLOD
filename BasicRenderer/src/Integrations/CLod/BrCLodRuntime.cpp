@@ -1,6 +1,6 @@
 // CLod's task runner and device (CLodRuntime.h): BasicRenderer's unified task scheduler and DeviceManager's device, unless a
 // host set its own.
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 
 #include <atomic>
 #include <mutex>

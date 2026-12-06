@@ -5,7 +5,7 @@
 #include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <BasicRenderer/Extensions/DynamicWindField.h>
 #include <BasicRenderer/Extensions/FrameEpochs.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodAnchors.h>
+#include <CLod/Runtime/CLodAnchors.h>
 
 #include <string>
 

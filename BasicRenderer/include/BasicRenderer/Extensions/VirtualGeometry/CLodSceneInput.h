@@ -8,7 +8,7 @@
 
 #include <ORGModuleServices/Modules/SceneContracts.h>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
+#include <CLod/Runtime/CLodOptions.h>
 #include "BasicRenderer/Pipeline/RenderPhase.h"
 
 namespace org { class PixelBuffer; }

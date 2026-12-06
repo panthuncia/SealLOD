@@ -44,7 +44,7 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Views/ViewManager.h"
 #include "Terrain/Residency/TerrainManager.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
+#include <CLod/Runtime/CLodRayTracing.h>
 #include "Runtime/Device/DeletionManager.h"
 #include "Render/Runtime/OpenRenderGraphSettings.h"
 #include "Render/Runtime/UploadPolicyServiceAccess.h"

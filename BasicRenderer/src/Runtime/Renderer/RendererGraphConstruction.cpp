@@ -114,7 +114,7 @@
 #include "Resources/ResourceIdentifier.h"
 #include "Runtime/GraphIntegration/RenderGraphBuildHelper.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRayTracing.h"
+#include <CLod/Runtime/CLodRayTracing.h>
 #include "PostProcessing/Upscaling/UpscalingManager.h"
 #include "PostProcessing/FidelityFX/FFXManager.h"
 #include "Runtime/IO/DirectStorageManager.h"

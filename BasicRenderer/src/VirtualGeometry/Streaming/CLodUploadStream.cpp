@@ -9,7 +9,7 @@
 #include <BasicTelemetry/Telemetry.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/Buffers/DynamicBufferBase.h"

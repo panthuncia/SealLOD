@@ -12,7 +12,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
+#include <CLod/Runtime/CLodRasterBucketTraits.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include <ORGModuleServices/Modules/ResourceGroupResolver.h>

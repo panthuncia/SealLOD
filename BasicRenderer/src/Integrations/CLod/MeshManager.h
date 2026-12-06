@@ -22,7 +22,7 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "RenderPasses/Base/PassReturn.h"
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include "Interfaces/IResourceProvider.h"
 

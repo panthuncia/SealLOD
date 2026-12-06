@@ -2,7 +2,7 @@
 #include "Integrations/CLod/MeshManagerCLodGeometryStorage.h"
 
 #include <BasicRenderer/Streaming/TaskScheduler.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "Resources/ResourceGroup.h"

@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodInstances.h"
 
 namespace org { class Buffer; class Resource; }

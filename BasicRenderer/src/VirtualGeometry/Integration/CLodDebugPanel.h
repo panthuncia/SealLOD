@@ -10,9 +10,9 @@
 #include "BasicRenderer/Extensions/SettingAccess.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
+#include <CLod/Runtime/CLodTelemetry.h>
+#include <CLod/Runtime/CLodOptions.h>
 
 // The state and drawing of CLod's debug panels (clod::kCLod*PanelName). One per process: the panels are registered with a
 // host's panel service as callbacks into it (clod::EnsureCLodDebugPanelsRegistered), and pending readbacks hold it.

@@ -3,7 +3,7 @@
 
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include "BasicRenderer/Pipeline/MeshDrawWorkload.h"
-#include <BasicRenderer/Pipeline/CLodRasterBucketTraits.h>
+#include <CLod/Runtime/CLodRasterBucketTraits.h>
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include "Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
 

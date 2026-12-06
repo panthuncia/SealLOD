@@ -5,7 +5,7 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
+#include <CLod/Runtime/CLodOptions.h>
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 
 // CLod's raster pipelines, described for its host's pipeline service (CLodPipelineService): the hardware raster families (one

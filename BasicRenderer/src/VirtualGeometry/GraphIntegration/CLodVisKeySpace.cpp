@@ -1,4 +1,4 @@
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodVisKeySpace.h"
+#include <CLod/Runtime/CLodVisKeySpace.h>
 
 #include <algorithm>
 

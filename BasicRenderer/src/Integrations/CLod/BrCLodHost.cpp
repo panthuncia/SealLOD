@@ -19,7 +19,7 @@
 #include <ORGModuleServices/Modules/TelemetryService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h"
+#include <CLod/Runtime/CLodOptions.h>
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/CLod/BrCLodFrameSource.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"

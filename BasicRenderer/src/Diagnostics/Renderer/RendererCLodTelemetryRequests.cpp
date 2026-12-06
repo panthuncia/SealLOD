@@ -23,8 +23,8 @@
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodDiagnostics.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
+#include <CLod/Runtime/CLodDiagnostics.h>
+#include <CLod/Runtime/CLodTelemetry.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/CLodOptions.h"

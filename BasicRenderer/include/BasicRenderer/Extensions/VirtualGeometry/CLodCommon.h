@@ -11,7 +11,7 @@
 #include <VSM/VsmTypes.h>
 #include <VSM/VsmLayout.h>
 #include <VSM/VsmSettingNames.h>
-#include <BasicRenderer/Extensions/VirtualGeometry/CLodOptions.h>
+#include <CLod/Runtime/CLodOptions.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h>
 
 #include <BasicRenderer/Extensions/SettingAccess.h>

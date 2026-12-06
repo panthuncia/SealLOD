@@ -15,10 +15,10 @@
 #include <vector>
 
 #include "VirtualGeometry/GeometryStorage/CLodGeometryStorage.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodRuntime.h"
+#include <CLod/Runtime/CLodRuntime.h>
 #include "Render/RenderGraph/RenderGraphExtension.h"
 namespace org { class RenderGraph; class ExternalClient; }
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodTelemetry.h"
+#include <CLod/Runtime/CLodTelemetry.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "VirtualGeometry/Streaming/CLodPageLRU.h"
 #include "VirtualGeometry/Streaming/CLodStreamingGraphBinding.h"
