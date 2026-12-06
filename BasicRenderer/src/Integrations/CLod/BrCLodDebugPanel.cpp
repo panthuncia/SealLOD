@@ -122,10 +122,10 @@ void CLodDebugPanel::Initialize() {
     m_clodReyesUseAabbOcclusion = getCLodReyesUseAabbOcclusion();
     observerSetting(m_clodReyesUseAabbOcclusion, CLodReyesUseAabbOcclusionSettingName);
 
-    getCLodDisableVirtualShadowPageCaching = settingsManager.getSettingGetter<bool>(CLodDisableVirtualShadowPageCachingSettingName);
-    setCLodDisableVirtualShadowPageCaching = settingsManager.getSettingSetter<bool>(CLodDisableVirtualShadowPageCachingSettingName);
+    getCLodDisableVirtualShadowPageCaching = settingsManager.getSettingGetter<bool>(VsmDisableVirtualShadowPageCachingSettingName);
+    setCLodDisableVirtualShadowPageCaching = settingsManager.getSettingSetter<bool>(VsmDisableVirtualShadowPageCachingSettingName);
     m_clodDisableVirtualShadowPageCaching = getCLodDisableVirtualShadowPageCaching();
-    observerSetting(m_clodDisableVirtualShadowPageCaching, CLodDisableVirtualShadowPageCachingSettingName);
+    observerSetting(m_clodDisableVirtualShadowPageCaching, VsmDisableVirtualShadowPageCachingSettingName);
 
     getCLodForceTraversalDepthRoot = settingsManager.getSettingGetter<uint32_t>(CLodForceTraversalDepthRootSettingName);
     setCLodForceTraversalDepthRoot = settingsManager.getSettingSetter<uint32_t>(CLodForceTraversalDepthRootSettingName);
@@ -137,105 +137,105 @@ void CLodDebugPanel::Initialize() {
     m_clodVisibleClusterCapacity = getCLodVisibleClusterCapacity();
     observerSetting(m_clodVisibleClusterCapacity, CLodVisibleClusterCapacitySettingName);
 
-    getCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName);
-    setCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingSetter<uint32_t>(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName);
+    getCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalMaxBackingResolutionSettingName);
+    setCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalMaxBackingResolutionSettingName);
     m_clodDirectionalVirtualShadowMaxBackingResolution = getCLodDirectionalVirtualShadowMaxBackingResolution();
-    observerSetting(m_clodDirectionalVirtualShadowMaxBackingResolution, CLodDirectionalVirtualShadowMaxBackingResolutionSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowMaxBackingResolution, VsmDirectionalMaxBackingResolutionSettingName);
 
-    getCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName);
-    setCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingSetter<uint32_t>(CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName);
+    getCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalMaxPhysicalPagesSettingName);
+    setCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalMaxPhysicalPagesSettingName);
     m_clodDirectionalVirtualShadowMaxPhysicalPages = getCLodDirectionalVirtualShadowMaxPhysicalPages();
-    observerSetting(m_clodDirectionalVirtualShadowMaxPhysicalPages, CLodDirectionalVirtualShadowMaxPhysicalPagesSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowMaxPhysicalPages, VsmDirectionalMaxPhysicalPagesSettingName);
 
-    getCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowLodBiasSettingName);
-    setCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowLodBiasSettingName);
+    getCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(VsmDirectionalLodBiasSettingName);
+    setCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(VsmDirectionalLodBiasSettingName);
     m_clodDirectionalVirtualShadowLodBias = getCLodDirectionalVirtualShadowLodBias();
-    observerSetting(m_clodDirectionalVirtualShadowLodBias, CLodDirectionalVirtualShadowLodBiasSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowLodBias, VsmDirectionalLodBiasSettingName);
 
-    getCLodLocalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(CLodLocalVirtualShadowLodBiasSettingName);
-    setCLodLocalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(CLodLocalVirtualShadowLodBiasSettingName);
+    getCLodLocalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(VsmLocalLodBiasSettingName);
+    setCLodLocalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(VsmLocalLodBiasSettingName);
     m_clodLocalVirtualShadowLodBias = getCLodLocalVirtualShadowLodBias();
-    observerSetting(m_clodLocalVirtualShadowLodBias, CLodLocalVirtualShadowLodBiasSettingName);
+    observerSetting(m_clodLocalVirtualShadowLodBias, VsmLocalLodBiasSettingName);
 
-    getCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingGetter<float>(CLodLocalVirtualShadowMovingLodBiasSettingName);
-    setCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingSetter<float>(CLodLocalVirtualShadowMovingLodBiasSettingName);
+    getCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingGetter<float>(VsmLocalMovingLodBiasSettingName);
+    setCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingSetter<float>(VsmLocalMovingLodBiasSettingName);
     m_clodLocalVirtualShadowMovingLodBias = getCLodLocalVirtualShadowMovingLodBias();
-    observerSetting(m_clodLocalVirtualShadowMovingLodBias, CLodLocalVirtualShadowMovingLodBiasSettingName);
+    observerSetting(m_clodLocalVirtualShadowMovingLodBias, VsmLocalMovingLodBiasSettingName);
 
-    getCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingGetter<bool>(CLodDirectionalVirtualShadowAutoLodBiasSettingName);
-    setCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingSetter<bool>(CLodDirectionalVirtualShadowAutoLodBiasSettingName);
+    getCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingGetter<bool>(VsmDirectionalAutoLodBiasSettingName);
+    setCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingSetter<bool>(VsmDirectionalAutoLodBiasSettingName);
     m_clodDirectionalVirtualShadowAutoLodBias = getCLodDirectionalVirtualShadowAutoLodBias();
-    observerSetting(m_clodDirectionalVirtualShadowAutoLodBias, CLodDirectionalVirtualShadowAutoLodBiasSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowAutoLodBias, VsmDirectionalAutoLodBiasSettingName);
 
-    getCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName);
-    setCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName);
+    getCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingGetter<float>(VsmDirectionalAutoLodBiasScaleSettingName);
+    setCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingSetter<float>(VsmDirectionalAutoLodBiasScaleSettingName);
     m_clodDirectionalVirtualShadowAutoLodBiasScale = getCLodDirectionalVirtualShadowAutoLodBiasScale();
-    observerSetting(m_clodDirectionalVirtualShadowAutoLodBiasScale, CLodDirectionalVirtualShadowAutoLodBiasScaleSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowAutoLodBiasScale, VsmDirectionalAutoLodBiasScaleSettingName);
 
-    getCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingGetter<bool>(CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName);
-    setCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingSetter<bool>(CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName);
+    getCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingGetter<bool>(VsmDirectionalPredictiveLodInvalidationSettingName);
+    setCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingSetter<bool>(VsmDirectionalPredictiveLodInvalidationSettingName);
     m_clodDirectionalVirtualShadowPredictiveLodInvalidation = getCLodDirectionalVirtualShadowPredictiveLodInvalidation();
-    observerSetting(m_clodDirectionalVirtualShadowPredictiveLodInvalidation, CLodDirectionalVirtualShadowPredictiveLodInvalidationSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowPredictiveLodInvalidation, VsmDirectionalPredictiveLodInvalidationSettingName);
 
-    getCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowSourceAngleDegreesSettingName);
-    setCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowSourceAngleDegreesSettingName);
+    getCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingGetter<float>(VsmDirectionalSourceAngleDegreesSettingName);
+    setCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingSetter<float>(VsmDirectionalSourceAngleDegreesSettingName);
     m_clodDirectionalVirtualShadowSourceAngleDegrees = getCLodDirectionalVirtualShadowSourceAngleDegrees();
-    observerSetting(m_clodDirectionalVirtualShadowSourceAngleDegrees, CLodDirectionalVirtualShadowSourceAngleDegreesSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSourceAngleDegrees, VsmDirectionalSourceAngleDegreesSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowSmrtRayCountDirectionalSettingName);
-    setCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingSetter<uint32_t>(CLodDirectionalVirtualShadowSmrtRayCountDirectionalSettingName);
+    getCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalSmrtRayCountDirectionalSettingName);
+    setCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalSmrtRayCountDirectionalSettingName);
     m_clodDirectionalVirtualShadowSmrtRayCountDirectional = getCLodDirectionalVirtualShadowSmrtRayCountDirectional();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtRayCountDirectional, CLodDirectionalVirtualShadowSmrtRayCountDirectionalSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtRayCountDirectional, VsmDirectionalSmrtRayCountDirectionalSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowSmrtSamplesPerRayDirectionalSettingName);
-    setCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingSetter<uint32_t>(CLodDirectionalVirtualShadowSmrtSamplesPerRayDirectionalSettingName);
+    getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
+    setCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
     m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional, CLodDirectionalVirtualShadowSmrtSamplesPerRayDirectionalSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional, VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegreesSettingName);
-    setCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegreesSettingName);
+    getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
+    setCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
     m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees, CLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegreesSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees, VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtRayLengthScaleDirectionalSettingName);
-    setCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowSmrtRayLengthScaleDirectionalSettingName);
+    getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
+    setCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
     m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional, CLodDirectionalVirtualShadowSmrtRayLengthScaleDirectionalSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional, VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorldSettingName);
-    setCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorldSettingName);
+    getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
+    setCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
     m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld, CLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorldSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld, VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtMaxLateralTexelsSettingName);
-    setCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowSmrtMaxLateralTexelsSettingName);
+    getCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtMaxLateralTexelsSettingName);
+    setCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtMaxLateralTexelsSettingName);
     m_clodDirectionalVirtualShadowSmrtMaxLateralTexels = getCLodDirectionalVirtualShadowSmrtMaxLateralTexels();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxLateralTexels, CLodDirectionalVirtualShadowSmrtMaxLateralTexelsSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxLateralTexels, VsmDirectionalSmrtMaxLateralTexelsSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingGetter<bool>(CLodDirectionalVirtualShadowReceiverTraceEnabledSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingSetter<bool>(CLodDirectionalVirtualShadowReceiverTraceEnabledSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingGetter<bool>(VsmDirectionalReceiverTraceEnabledSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingSetter<bool>(VsmDirectionalReceiverTraceEnabledSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceEnabled = getCLodDirectionalVirtualShadowReceiverTraceEnabled();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceEnabled, CLodDirectionalVirtualShadowReceiverTraceEnabledSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceEnabled, VsmDirectionalReceiverTraceEnabledSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowReceiverTraceSampleCountSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingSetter<uint32_t>(CLodDirectionalVirtualShadowReceiverTraceSampleCountSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalReceiverTraceSampleCountSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalReceiverTraceSampleCountSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceSampleCount = getCLodDirectionalVirtualShadowReceiverTraceSampleCount();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceSampleCount, CLodDirectionalVirtualShadowReceiverTraceSampleCountSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceSampleCount, VsmDirectionalReceiverTraceSampleCountSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorldSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorldSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingGetter<float>(VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingSetter<float>(VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld, CLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorldSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld, VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowReceiverTraceUncertaintyScaleSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowReceiverTraceUncertaintyScaleSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingGetter<float>(VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingSetter<float>(VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale = getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale, CLodDirectionalVirtualShadowReceiverTraceUncertaintyScaleSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale, VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingGetter<float>(CLodDirectionalVirtualShadowReceiverTraceDepthSafetyScaleSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingSetter<float>(CLodDirectionalVirtualShadowReceiverTraceDepthSafetyScaleSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingGetter<float>(VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingSetter<float>(VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale, CLodDirectionalVirtualShadowReceiverTraceDepthSafetyScaleSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale, VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
 
     getNumDirectionalLightCascades = settingsManager.getSettingGetter<uint8_t>("numDirectionalLightCascades");
     setNumDirectionalLightCascades = settingsManager.getSettingSetter<uint8_t>("numDirectionalLightCascades");
@@ -271,7 +271,7 @@ void CLodDebugPanel::Initialize() {
     m_shadowVisibleClustersQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::Shadow, CLodDiagnosticBuffer::VisibleClusters);
     m_shadowVisibleCounterQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::Shadow, CLodDiagnosticBuffer::VisibleClustersCounter);
     m_shadowVirtualShadowStatsQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::Shadow, CLodDiagnosticBuffer::VirtualShadowStats);
-    m_shadowVirtualShadowRuntimeStateQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::Shadow, CLodDiagnosticBuffer::VirtualShadowRuntimeState);
+    m_shadowVirtualShadowFrameQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::Shadow, CLodDiagnosticBuffer::VirtualShadowFrame);
     m_alphaDeepVisibilityCounterQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::AlphaBlend, CLodDiagnosticBuffer::DeepVisibilityCounter);
     m_alphaDeepVisibilityOverflowQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::AlphaBlend, CLodDiagnosticBuffer::DeepVisibilityOverflowCounter);
     m_alphaDeepVisibilityStatsQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::AlphaBlend, CLodDiagnosticBuffer::DeepVisibilityStats);
@@ -292,7 +292,7 @@ void CLodDebugPanel::Reset() {
     m_shadowVisibleCounterQuery = clod::CLodDiagnosticBufferLookup{};
     m_shadowVisibleClustersQuery = clod::CLodDiagnosticBufferLookup{};
     m_shadowVirtualShadowStatsQuery = clod::CLodDiagnosticBufferLookup{};
-    m_shadowVirtualShadowRuntimeStateQuery = clod::CLodDiagnosticBufferLookup{};
+    m_shadowVirtualShadowFrameQuery = clod::CLodDiagnosticBufferLookup{};
     m_initialized = false;
 }
 
@@ -446,15 +446,15 @@ void CLodDebugPanel::DrawVirtualShadows() {
         setCLodDisableVirtualShadowPageCaching(m_clodDisableVirtualShadowPageCaching);
     }
     int directionalLightClipmaps = static_cast<int>(m_numDirectionalLightCascades);
-    if (ImGui::SliderInt("Directional VSM Clipmaps", &directionalLightClipmaps, 1, static_cast<int>(CLodVirtualShadowMaxSupportedClipmapCount))) {
-        directionalLightClipmaps = std::clamp(directionalLightClipmaps, 1, static_cast<int>(CLodVirtualShadowMaxSupportedClipmapCount));
+    if (ImGui::SliderInt("Directional VSM Clipmaps", &directionalLightClipmaps, 1, static_cast<int>(VsmMaxSupportedClipmapCount))) {
+        directionalLightClipmaps = std::clamp(directionalLightClipmaps, 1, static_cast<int>(VsmMaxSupportedClipmapCount));
         m_numDirectionalLightCascades = static_cast<uint8_t>(directionalLightClipmaps);
         setNumDirectionalLightCascades(m_numDirectionalLightCascades);
     }
     static constexpr uint32_t kDirectionalVsmBackingResolutionOptions[] = {
-        CLodVirtualShadowMinBackingResolution,
-        CLodVirtualShadowMediumBackingResolution,
-        CLodVirtualShadowMaxBackingResolution,
+        VsmMinBackingResolution,
+        VsmMediumBackingResolution,
+        VsmMaxBackingResolution,
     };
     static constexpr const char* kDirectionalVsmBackingResolutionLabels[] = {
         "4K",
@@ -463,7 +463,7 @@ void CLodDebugPanel::DrawVirtualShadows() {
     };
     int directionalVsmBackingResolutionIndex = 0;
     for (int optionIndex = 0; optionIndex < static_cast<int>(std::size(kDirectionalVsmBackingResolutionOptions)); ++optionIndex) {
-        if (CLodVirtualShadowSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution) ==
+        if (VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution) ==
             kDirectionalVsmBackingResolutionOptions[optionIndex]) {
             directionalVsmBackingResolutionIndex = optionIndex;
             break;
@@ -482,14 +482,14 @@ void CLodDebugPanel::DrawVirtualShadows() {
             kDirectionalVsmBackingResolutionOptions[directionalVsmBackingResolutionIndex];
         setCLodDirectionalVirtualShadowMaxBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution);
 
-        const uint32_t backingMaxPhysicalPages = CLodVirtualShadowMaxPhysicalPageCountFromBackingResolution(
+        const uint32_t backingMaxPhysicalPages = VsmMaxPhysicalPageCountFromBackingResolution(
             m_clodDirectionalVirtualShadowMaxBackingResolution);
         if (m_clodDirectionalVirtualShadowMaxPhysicalPages > backingMaxPhysicalPages) {
             m_clodDirectionalVirtualShadowMaxPhysicalPages = backingMaxPhysicalPages;
             setCLodDirectionalVirtualShadowMaxPhysicalPages(m_clodDirectionalVirtualShadowMaxPhysicalPages);
         }
     }
-    const uint32_t backingMaxPhysicalPages = CLodVirtualShadowMaxPhysicalPageCountFromBackingResolution(
+    const uint32_t backingMaxPhysicalPages = VsmMaxPhysicalPageCountFromBackingResolution(
         m_clodDirectionalVirtualShadowMaxBackingResolution);
     int maxPhysicalPages = static_cast<int>(m_clodDirectionalVirtualShadowMaxPhysicalPages);
     if (ImGui::SliderInt("Directional VSM Physical Pages", &maxPhysicalPages, 1, static_cast<int>(backingMaxPhysicalPages))) {
@@ -508,7 +508,7 @@ void CLodDebugPanel::DrawVirtualShadows() {
     ImGui::TextDisabled("  x%.2f texels per unit length%s", std::exp2(-m_clodDirectionalVirtualShadowLodBias),
         m_clodDirectionalVirtualShadowAutoLodBias ? ", before the automatic budget bias" : "");
     // A local light face's receivers each use the finest mip whose texels are at most this many screen pixels
-    // wide (CLodVirtualShadowLocalContinuousMip), so this is the shadow's on-screen texel size.
+    // wide (VsmLocalContinuousMip), so this is the shadow's on-screen texel size.
     float localTexelPixels = std::exp2(m_clodLocalVirtualShadowLodBias);
     if (ImGui::SliderFloat("Local VSM Texel Size", &localTexelPixels, 0.25f, 16.0f, "%.2f px", ImGuiSliderFlags_Logarithmic)) {
         localTexelPixels = std::clamp(localTexelPixels, 0.25f, 16.0f);
@@ -531,9 +531,9 @@ void CLodDebugPanel::DrawVirtualShadows() {
         // Which light's virtual shadow map the VSM debug output views show. The list holds only lights that have
         // one: the sun first, then spot and point lights that cast shadows and won faces in the budget.
         auto& settings = SettingsManager::GetInstance();
-        const auto indices = settings.getSettingGetter<std::vector<uint32_t>>(CLodVirtualShadowDebugLightIndicesSettingName)();
-        const auto labels = settings.getSettingGetter<std::vector<std::string>>(CLodVirtualShadowDebugLightLabelsSettingName)();
-        const uint32_t requested = settings.getSettingGetter<uint32_t>(CLodVirtualShadowDebugLightSettingName)();
+        const auto indices = settings.getSettingGetter<std::vector<uint32_t>>(VsmDebugLightIndicesSettingName)();
+        const auto labels = settings.getSettingGetter<std::vector<std::string>>(VsmDebugLightLabelsSettingName)();
+        const uint32_t requested = settings.getSettingGetter<uint32_t>(VsmDebugLightSettingName)();
         const size_t count = (std::min)(indices.size(), labels.size());
         // The renderer shows the sun (the first entry) for the default or a light that lost its map.
         size_t shown = 0;
@@ -550,7 +550,7 @@ void CLodDebugPanel::DrawVirtualShadows() {
             for (size_t i = 0; i < count; ++i) {
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable(labels[i].c_str(), i == shown)) {
-                    settings.getSettingSetter<uint32_t>(CLodVirtualShadowDebugLightSettingName)(indices[i]);
+                    settings.getSettingSetter<uint32_t>(VsmDebugLightSettingName)(indices[i]);
                 }
                 ImGui::PopID();
             }
@@ -578,13 +578,13 @@ void CLodDebugPanel::DrawVirtualShadows() {
                 ImGui::SetTooltip("%s", tooltip);
             }
         };
-        uintSlider("VSM Page Render Budget", CLodDirectionalVirtualShadowPageRenderBudgetSettingName, 4096,
+        uintSlider("VSM Page Render Budget", VsmDirectionalPageRenderBudgetSettingName, 4096,
             "New and invalidated pages rendered per frame; the rest wait. 0 is unlimited.");
-        uintSlider("VSM Upgrade Page Budget", CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName, 4096,
+        uintSlider("VSM Upgrade Page Budget", VsmDirectionalUpgradePageRenderBudgetSettingName, 4096,
             "Pages re-rendered per frame for streaming upgrades; the rest stay pending. 0 is unlimited.");
         // Capped: at 30 frames, pages waited long enough for their refined groups to be streamed out, and the
         // tail re-requested and re-rendered them indefinitely.
-        uintSlider("VSM Upgrade Cooldown (frames)", CLodVirtualShadowUpgradeCooldownFramesSettingName, 16,
+        uintSlider("VSM Upgrade Cooldown (frames)", VsmUpgradeCooldownFramesSettingName, 16,
             "Frames a page waits after rendering before an upgrade renders it again. Pending upgrades are kept, "
             "so refinements arriving meanwhile share one re-render. 0 disables.");
     }
@@ -704,22 +704,22 @@ void CLodDebugPanel::DrawVirtualShadows() {
     }
     ImGui::TextDisabled(
         "Receiver escape is tested independently for every randomized SMRT ray.");
-    const CLodVirtualShadowResolutionConfig virtualShadowConfig =
+    const VsmResolutionConfig virtualShadowConfig =
         CLodVirtualShadowBuildRuntimeResolutionConfig();
     const float budgetDirectionalLodBias = m_clodDirectionalVirtualShadowAutoLodBias
-        ? CLodVirtualShadowAutomaticDirectionalLodBiasFromBudget(
+        ? VsmAutomaticDirectionalLodBiasFromBudget(
             virtualShadowConfig.maxPhysicalPages,
             m_clodDirectionalVirtualShadowAutoLodBiasScale)
         : 0.0f;
     ImGui::Text(
         "Directional VSM Virtual Space: %u x %u pages (%u texels/page, fixed 16K)",
-        CLodVirtualShadowFixedVirtualPageCountPerAxis,
-        CLodVirtualShadowFixedVirtualPageCountPerAxis,
-        CLodVirtualShadowPhysicalPageSize);
+        VsmFixedVirtualPageCountPerAxis,
+        VsmFixedVirtualPageCountPerAxis,
+        VsmPhysicalPageSize);
     ImGui::Text(
         "Directional VSM Backing Cap: %u x %u texels (%u pages max)",
-        CLodVirtualShadowSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
-        CLodVirtualShadowSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
+        VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
+        VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
         backingMaxPhysicalPages);
     ImGui::Text(
         "Directional VSM Physical Atlas: %u x %u pages (%u total)",
@@ -886,7 +886,7 @@ void CLodDebugPanel::TryFinalizeCLodVirtualShadowCapture(uint64_t captureId) {
         return;
     }
 
-    if (!m_shadowVirtualShadowTelemetry.captureHasPendingStats || !m_shadowVirtualShadowTelemetry.captureHasPendingRuntimeState) {
+    if (!m_shadowVirtualShadowTelemetry.captureHasPendingStats || !m_shadowVirtualShadowTelemetry.captureHasPendingFrame) {
         return;
     }
 
@@ -907,7 +907,7 @@ void CLodDebugPanel::DrawTelemetry() {
     org::Resource* shadowClodVisibleClustersResource = nullptr;
     org::Resource* shadowClodVisibleCounterResource = nullptr;
     org::Resource* shadowVirtualShadowStatsResource = nullptr;
-    org::Resource* shadowVirtualShadowRuntimeStateResource = nullptr;
+    org::Resource* shadowVirtualShadowFrameResource = nullptr;
     org::Resource* alphaNodeCounterResource = nullptr;
     org::Resource* alphaOverflowCounterResource = nullptr;
     org::Resource* alphaStatsResource = nullptr;
@@ -922,7 +922,7 @@ void CLodDebugPanel::DrawTelemetry() {
         shadowClodVisibleClustersResource = m_shadowVisibleClustersQuery.Find().get();
         shadowClodVisibleCounterResource = m_shadowVisibleCounterQuery.Find().get();
         shadowVirtualShadowStatsResource = m_shadowVirtualShadowStatsQuery.Find().get();
-        shadowVirtualShadowRuntimeStateResource = m_shadowVirtualShadowRuntimeStateQuery.Find().get();
+        shadowVirtualShadowFrameResource = m_shadowVirtualShadowFrameQuery.Find().get();
         alphaNodeCounterResource = m_alphaDeepVisibilityCounterQuery.Find().get();
         alphaOverflowCounterResource = m_alphaDeepVisibilityOverflowQuery.Find().get();
         alphaStatsResource = m_alphaDeepVisibilityStatsQuery.Find().get();
@@ -952,7 +952,7 @@ void CLodDebugPanel::DrawTelemetry() {
         (!m_shadowClodTelemetry.captureStatsPending);
     const bool canCaptureVirtualShadow =
         (shadowVirtualShadowStatsResource != nullptr) &&
-        (shadowVirtualShadowRuntimeStateResource != nullptr) &&
+        (shadowVirtualShadowFrameResource != nullptr) &&
         (readbackService != nullptr) &&
         (!m_shadowVirtualShadowTelemetry.capturePending);
     const bool canCaptureReyes = reyesCaptureResourcesReady && (readbackService != nullptr) && (!m_clodReyesTelemetryCapturePending);
@@ -1304,8 +1304,8 @@ void CLodDebugPanel::DrawTelemetry() {
     ImGui::SameLine();
     ImGui::Text("Shadow Status: %s", m_shadowClodTelemetry.status.c_str());
 
-    if (!shadowVirtualShadowStatsResource || !shadowVirtualShadowRuntimeStateResource) {
-        ImGui::TextDisabled("VSM stats unavailable: required stats/runtime-state resources not found.");
+    if (!shadowVirtualShadowStatsResource || !shadowVirtualShadowFrameResource) {
+        ImGui::TextDisabled("VSM stats unavailable: required stats/frame resources not found.");
     }
 
     if (!canCaptureVirtualShadow) {
@@ -1314,7 +1314,7 @@ void CLodDebugPanel::DrawTelemetry() {
     if (ImGui::Button("Capture Virtual Shadow Metrics")) {
         m_shadowVirtualShadowTelemetry.capturePending = true;
         m_shadowVirtualShadowTelemetry.captureHasPendingStats = false;
-        m_shadowVirtualShadowTelemetry.captureHasPendingRuntimeState = false;
+        m_shadowVirtualShadowTelemetry.captureHasPendingFrame = false;
         m_shadowVirtualShadowTelemetry.captureId++;
         m_shadowVirtualShadowTelemetry.status = "Capture requested.";
 
@@ -1329,34 +1329,34 @@ void CLodDebugPanel::DrawTelemetry() {
                     return;
                 }
 
-                if (result.data.size() < sizeof(CLodVirtualShadowStats)) {
+                if (result.data.size() < sizeof(VsmStats)) {
                     m_shadowVirtualShadowTelemetry.capturePending = false;
                     m_shadowVirtualShadowTelemetry.status = "Capture failed: VSM stats payload too small.";
                     return;
                 }
 
-                std::memcpy(&m_shadowVirtualShadowTelemetry.stats, result.data.data(), sizeof(CLodVirtualShadowStats));
+                std::memcpy(&m_shadowVirtualShadowTelemetry.stats, result.data.data(), sizeof(VsmStats));
                 m_shadowVirtualShadowTelemetry.captureHasPendingStats = true;
                 TryFinalizeCLodVirtualShadowCapture(captureId);
             });
 
         readbackService->RequestReadbackCapture(
             "Vsm::SetupPass",
-            shadowVirtualShadowRuntimeStateResource,
+            shadowVirtualShadowFrameResource,
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_shadowVirtualShadowTelemetry.capturePending || m_shadowVirtualShadowTelemetry.captureId != captureId) {
                     return;
                 }
 
-                if (result.data.size() < sizeof(CLodVirtualShadowRuntimeState)) {
+                if (result.data.size() < sizeof(VsmFrameInfo)) {
                     m_shadowVirtualShadowTelemetry.capturePending = false;
-                    m_shadowVirtualShadowTelemetry.status = "Capture failed: VSM runtime-state payload too small.";
+                    m_shadowVirtualShadowTelemetry.status = "Capture failed: VSM frame payload too small.";
                     return;
                 }
 
-                std::memcpy(&m_shadowVirtualShadowTelemetry.runtimeState, result.data.data(), sizeof(CLodVirtualShadowRuntimeState));
-                m_shadowVirtualShadowTelemetry.captureHasPendingRuntimeState = true;
+                std::memcpy(&m_shadowVirtualShadowTelemetry.frame, result.data.data(), sizeof(VsmFrameInfo));
+                m_shadowVirtualShadowTelemetry.captureHasPendingFrame = true;
                 TryFinalizeCLodVirtualShadowCapture(captureId);
             });
     }
@@ -2189,27 +2189,28 @@ void CLodDebugPanel::DrawTelemetry() {
         ImGui::TextDisabled("No VSM capture results yet.");
     }
     else {
-        const CLodVirtualShadowStats& stats = m_shadowVirtualShadowTelemetry.stats;
-        const CLodVirtualShadowRuntimeState& runtimeState = m_shadowVirtualShadowTelemetry.runtimeState;
+        const VsmStats& stats = m_shadowVirtualShadowTelemetry.stats;
+        const VsmFrameInfo& frameInfo = m_shadowVirtualShadowTelemetry.frame;
         const uint32_t displayedClipmapCount = (std::min)(
-            (std::max)((std::max)(stats.activeClipmapCount, stats.validClipmapCount), runtimeState.clipmapCount),
-            CLodVirtualShadowMaxSupportedClipmapCount);
+            (std::max)((std::max)(stats.activeClipmapCount, stats.validClipmapCount), frameInfo.directionalClipmapCount),
+            VsmMaxSupportedClipmapCount);
         ImGui::Text("Captures: %llu", static_cast<unsigned long long>(m_shadowVirtualShadowTelemetry.captureCount));
-        ImGui::Text("Clipmaps: active=%u valid=%u supportedMax=%u", stats.activeClipmapCount, stats.validClipmapCount, CLodVirtualShadowMaxSupportedClipmapCount);
+        ImGui::Text("Clipmaps: active=%u valid=%u supportedMax=%u", stats.activeClipmapCount, stats.validClipmapCount, VsmMaxSupportedClipmapCount);
         ImGui::Text(
-            "Runtime: publishedActive=%u supported=%u virtualRes=%u pageTable=%u physicalAtlas=%ux%u maxPhysicalPages=%u maxRequests=%u lodBias=%.2f",
-            runtimeState.clipmapCount,
-            runtimeState.supportedClipmapCount,
-            runtimeState.virtualResolution,
-            runtimeState.pageTableResolution,
-            runtimeState.physicalAtlasPagesWide,
-            runtimeState.physicalAtlasPagesHigh,
-            runtimeState.maxPhysicalPages,
-            runtimeState.maxAllocationRequests,
-            runtimeState.directionalLodBias);
+            "Frame: index=%u publishedActive=%u virtualRes=%u pageTable=%u physicalAtlas=%ux%u maxPhysicalPages=%u maxRequests=%u lodBias=%.2f (applied %.2f)",
+            frameInfo.frameIndex,
+            frameInfo.directionalClipmapCount,
+            frameInfo.virtualResolution,
+            frameInfo.pageTableResolution,
+            frameInfo.physicalAtlasPagesWide,
+            frameInfo.physicalAtlasPagesHigh,
+            frameInfo.maxPhysicalPages,
+            frameInfo.maxAllocationRequests,
+            frameInfo.directionalLodBias,
+            stats.effectiveDirectionalLodBias);
         const uint32_t allocatablePhysicalPages = std::min(
             stats.freePhysicalPageCount + stats.reusablePhysicalPageCount,
-            runtimeState.maxPhysicalPages);
+            frameInfo.maxPhysicalPages);
         const uint32_t unbackedAllocationRequests =
             stats.allocationRequestCount > allocatablePhysicalPages
             ? stats.allocationRequestCount - allocatablePhysicalPages
@@ -2248,6 +2249,10 @@ void CLodDebugPanel::DrawTelemetry() {
             stats.upgradeRawPageOverflowCount,
             stats.readyUpgradePageCount,
             stats.readyUpgradePageOverflowCount);
+        ImGui::Text(
+            "Upgrade overflows (cumulative): candidateAppend=%u queue=%u",
+            stats.cumulativeUpgradeCandidateAppendOverflowCount,
+            stats.cumulativeUpgradeQueueOverflowCount);
         ImGui::Text(
             "Controller: requestAllocation=%.1f%% targetBias=%.2f smoothedBias=%.2f recoveryStableFrames=%u",
             stats.currentAllocationPercentage * 100.0f,

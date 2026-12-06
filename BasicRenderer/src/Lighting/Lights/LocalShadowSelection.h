@@ -8,7 +8,7 @@
 
 // Which spot and point lights get virtual shadow maps, and the cameras of their faces. A face is one perspective
 // virtual shadow map of 16K texels with 8 mips: a spot light has one, a point light six (a cube fixed to the world
-// axes). Faces own page-table slices in runs (CLodVirtualShadowLocalSlicesPerFace each), so a light's faces are
+// axes). Faces own page-table slices in runs (VsmLocalSlicesPerFace each), so a light's faces are
 // consecutive and its first slice names them all (LightInfo::shadowViewInfoIndex).
 namespace br::lighting {
 

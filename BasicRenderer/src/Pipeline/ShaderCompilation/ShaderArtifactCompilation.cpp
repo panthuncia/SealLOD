@@ -27,7 +27,7 @@ ShaderInfo ToShaderInfo(const org::modules::PipelineShaderSource& source)
 void br::assets::RegisterHeadlessStaticImportSettings()
 {
 	auto& settings = SettingsManager::GetInstance();
-	const auto clipmapCount = static_cast<std::uint8_t>(CLodVirtualShadowDefaultClipmapCount);
+	const auto clipmapCount = static_cast<std::uint8_t>(VsmDefaultClipmapCount);
 	settings.registerSetting<std::uint8_t>("numDirectionalLightCascades", clipmapCount);
 	settings.registerSetting<std::vector<float>>(
 		"directionalLightCascadeSplits",

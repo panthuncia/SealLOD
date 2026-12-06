@@ -49,10 +49,10 @@ builds BasicRenderer's side of them (`CLodBrSupport`: CLod host services, the ca
 BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `Plugins/VirtualShadows/` (the
 ORG-VirtualShadowMaps submodule) holds the virtual shadow map library (`VsmCore`): its writer contract (
 `VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through, and its shaders (`Plugins/VirtualShadows/shaders/`:
-page management and the writer contract `vsmWriter.v1.hlsli`). They are staged into `VsmShaders/` beside `shaders/` in the
-runtime folder and reached through the `VsmShaders/` include prefix (registered by `PSOManager`); CLod's names for them
-(`CLodShaders/include/clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth.hlsli`) and the renderer's
-`shaders/Include/virtualShadowCaster.hlsli` are `#define` shims over them. The page management passes
+page management, the writer contract `vsmWriter.v1.hlsli` and the receiver lookup `vsmReceiver.v1.hlsli`, which
+`shadows.hlsli` only includes; receivers declare its reads with `vsm::DeclareReceiverReads`). They are staged into `VsmShaders/` beside `shaders/` in the
+runtime folder and reached through the `VsmShaders/` include prefix (registered by `PSOManager`); CLod and the renderer
+include them directly, under their `Vsm*` names. The page management passes
 (`src/PageManagement/`) run in the `VirtualShadows` graph extension (`VSM/VsmExtension.h`), which BasicRenderer registers after `CLodShadow`. `VsmModuleBoundaryAudit` keeps host and writer
 headers out of the library. `Plugins/Transparency/` (the ORG-Transparency submodule) holds the transparency module's
 contract (`ORGTransparency::Contract`: the anchors, resource names, shader interface ids and AVBOIT layouts under `OIT/`),

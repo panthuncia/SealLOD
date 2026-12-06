@@ -869,8 +869,8 @@ runtime root (`"HairShaders/hairStructs.hlsli"`); the main file is compiled from
 includes the type headers; `hairCommon.hlsli` has shared helpers (main camera, root following, point decoding, visibility key,
 `HairGuideIsSimulated`, blending); `hairGuideSkin.hlsli` how a point follows a guide; `hairHit.hlsli` re-finds a pixel's point
 from a key (resolve, composite); `hairShading.hlsli` marks and vertex-colour packing; `hairBsdf.hlsli`,
-`hairVolume.hlsl`/`.hlsli`, `hairShadow.hlsl` (includes the renderer's `clodVirtualShadowClipmap.hlsli`,
-`virtualShadowCaster.hlsli`), `hairShade.hlsl` (includes `lighting.hlsli`), `hairRasterCulled.hlsl`, and the simulation files
+`hairVolume.hlsl`/`.hlsli`, `hairShadow.hlsl` (includes the VSM's writer contract `VsmShaders/vsmWriter.v1.hlsli`),
+`hairShade.hlsl` (includes `lighting.hlsli`), `hairRasterCulled.hlsl`, and the simulation files
 `hairSimulate.hlsl`, `hairRod.hlsli`, `hairCosserat.hlsli`, `hairGrid.hlsl/.hlsli`, `hairDrag.hlsli`, `hairAir.hlsl/.hlsli`,
 `hairMeshField.hlsl/.hlsli`. `scripts/deploy_demo.ps1` copies the folder. After shader edits run the preprocessor/warm the
 shader store before timing.

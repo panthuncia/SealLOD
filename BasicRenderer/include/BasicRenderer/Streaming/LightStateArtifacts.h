@@ -28,7 +28,7 @@ struct PublishedDirectionalShadowLight {
 };
 
 // A spot or point light with virtual shadow map faces. viewIDs[i] renders face firstFace + i, whose slices start at
-// CLodVirtualShadowFirstLocalSlice + (firstFace + i) * CLodVirtualShadowLocalSlicesPerFace.
+// VsmFirstLocalSlice + (firstFace + i) * VsmLocalSlicesPerFace.
 struct PublishedLocalShadowLight {
     std::uint32_t lightIndex = 0;
     std::uint32_t firstFace = 0;

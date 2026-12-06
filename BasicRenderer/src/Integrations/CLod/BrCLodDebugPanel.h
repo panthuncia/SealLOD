@@ -79,12 +79,12 @@ private:
     CLodDirectionalShadowDebugSnapshot m_directionalShadowDebugLatest{};
 
     struct CLodVirtualShadowCaptureState {
-        CLodVirtualShadowStats stats{};
-        CLodVirtualShadowRuntimeState runtimeState{};
+        VsmStats stats{};
+        VsmFrameInfo frame{};
         bool hasData = false;
         bool capturePending = false;
         bool captureHasPendingStats = false;
-        bool captureHasPendingRuntimeState = false;
+        bool captureHasPendingFrame = false;
         uint64_t captureId = 0;
         uint64_t captureCount = 0;
         std::string status = "No VSM captures yet.";
@@ -144,7 +144,7 @@ private:
     clod::CLodDiagnosticBufferLookup m_shadowVisibleClustersQuery;
     clod::CLodDiagnosticBufferLookup m_shadowVisibleCounterQuery;
     clod::CLodDiagnosticBufferLookup m_shadowVirtualShadowStatsQuery;
-    clod::CLodDiagnosticBufferLookup m_shadowVirtualShadowRuntimeStateQuery;
+    clod::CLodDiagnosticBufferLookup m_shadowVirtualShadowFrameQuery;
     clod::CLodDiagnosticBufferLookup m_alphaDeepVisibilityCounterQuery;
     clod::CLodDiagnosticBufferLookup m_alphaDeepVisibilityOverflowQuery;
     clod::CLodDiagnosticBufferLookup m_alphaDeepVisibilityStatsQuery;
@@ -218,23 +218,23 @@ private:
     std::function<uint32_t()> getCLodVisibleClusterCapacity;
     std::function<void(uint32_t)> setCLodVisibleClusterCapacity;
 
-    uint32_t m_clodDirectionalVirtualShadowMaxBackingResolution = CLodVirtualShadowDefaultBackingResolution;
+    uint32_t m_clodDirectionalVirtualShadowMaxBackingResolution = VsmDefaultBackingResolution;
     std::function<uint32_t()> getCLodDirectionalVirtualShadowMaxBackingResolution;
     std::function<void(uint32_t)> setCLodDirectionalVirtualShadowMaxBackingResolution;
 
-    uint32_t m_clodDirectionalVirtualShadowMaxPhysicalPages = CLodVirtualShadowDefaultPhysicalPageCount;
+    uint32_t m_clodDirectionalVirtualShadowMaxPhysicalPages = VsmDefaultPhysicalPageCount;
     std::function<uint32_t()> getCLodDirectionalVirtualShadowMaxPhysicalPages;
     std::function<void(uint32_t)> setCLodDirectionalVirtualShadowMaxPhysicalPages;
 
-    float m_clodDirectionalVirtualShadowLodBias = CLodVirtualShadowDefaultDirectionalLodBias;
+    float m_clodDirectionalVirtualShadowLodBias = VsmDefaultDirectionalLodBias;
     std::function<float()> getCLodDirectionalVirtualShadowLodBias;
     std::function<void(float)> setCLodDirectionalVirtualShadowLodBias;
 
-    float m_clodLocalVirtualShadowLodBias = CLodVirtualShadowDefaultLocalLodBias;
+    float m_clodLocalVirtualShadowLodBias = VsmDefaultLocalLodBias;
     std::function<float()> getCLodLocalVirtualShadowLodBias;
     std::function<void(float)> setCLodLocalVirtualShadowLodBias;
 
-    float m_clodLocalVirtualShadowMovingLodBias = CLodVirtualShadowDefaultLocalMovingLodBias;
+    float m_clodLocalVirtualShadowMovingLodBias = VsmDefaultLocalMovingLodBias;
     std::function<float()> getCLodLocalVirtualShadowMovingLodBias;
     std::function<void(float)> setCLodLocalVirtualShadowMovingLodBias;
 
@@ -250,51 +250,51 @@ private:
     std::function<bool()> getCLodDirectionalVirtualShadowPredictiveLodInvalidation;
     std::function<void(bool)> setCLodDirectionalVirtualShadowPredictiveLodInvalidation;
 
-    float m_clodDirectionalVirtualShadowSourceAngleDegrees = CLodVirtualShadowDefaultDirectionalSourceAngleDegrees;
+    float m_clodDirectionalVirtualShadowSourceAngleDegrees = VsmDefaultDirectionalSourceAngleDegrees;
     std::function<float()> getCLodDirectionalVirtualShadowSourceAngleDegrees;
     std::function<void(float)> setCLodDirectionalVirtualShadowSourceAngleDegrees;
 
-    uint32_t m_clodDirectionalVirtualShadowSmrtRayCountDirectional = CLodVirtualShadowDefaultSmrtRayCountDirectional;
+    uint32_t m_clodDirectionalVirtualShadowSmrtRayCountDirectional = VsmDefaultSmrtRayCountDirectional;
     std::function<uint32_t()> getCLodDirectionalVirtualShadowSmrtRayCountDirectional;
     std::function<void(uint32_t)> setCLodDirectionalVirtualShadowSmrtRayCountDirectional;
 
-    uint32_t m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = CLodVirtualShadowDefaultSmrtSamplesPerRayDirectional;
+    uint32_t m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = VsmDefaultSmrtSamplesPerRayDirectional;
     std::function<uint32_t()> getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional;
     std::function<void(uint32_t)> setCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional;
 
-    float m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = CLodVirtualShadowDefaultSmrtMaxRayAngleFromLightDegrees;
+    float m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = VsmDefaultSmrtMaxRayAngleFromLightDegrees;
     std::function<float()> getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees;
     std::function<void(float)> setCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees;
 
-    float m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = CLodVirtualShadowDefaultSmrtRayLengthScaleDirectional;
+    float m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = VsmDefaultSmrtRayLengthScaleDirectional;
     std::function<float()> getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional;
     std::function<void(float)> setCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional;
 
-    float m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = CLodVirtualShadowDefaultSmrtMaxTraceDistanceWorld;
+    float m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = VsmDefaultSmrtMaxTraceDistanceWorld;
     std::function<float()> getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld;
     std::function<void(float)> setCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld;
 
-    float m_clodDirectionalVirtualShadowSmrtMaxLateralTexels = CLodVirtualShadowDefaultSmrtMaxLateralTexels;
+    float m_clodDirectionalVirtualShadowSmrtMaxLateralTexels = VsmDefaultSmrtMaxLateralTexels;
     std::function<float()> getCLodDirectionalVirtualShadowSmrtMaxLateralTexels;
     std::function<void(float)> setCLodDirectionalVirtualShadowSmrtMaxLateralTexels;
 
-    bool m_clodDirectionalVirtualShadowReceiverTraceEnabled = CLodVirtualShadowDefaultReceiverTraceEnabled;
+    bool m_clodDirectionalVirtualShadowReceiverTraceEnabled = VsmDefaultReceiverTraceEnabled;
     std::function<bool()> getCLodDirectionalVirtualShadowReceiverTraceEnabled;
     std::function<void(bool)> setCLodDirectionalVirtualShadowReceiverTraceEnabled;
 
-    uint32_t m_clodDirectionalVirtualShadowReceiverTraceSampleCount = CLodVirtualShadowDefaultReceiverTraceSampleCount;
+    uint32_t m_clodDirectionalVirtualShadowReceiverTraceSampleCount = VsmDefaultReceiverTraceSampleCount;
     std::function<uint32_t()> getCLodDirectionalVirtualShadowReceiverTraceSampleCount;
     std::function<void(uint32_t)> setCLodDirectionalVirtualShadowReceiverTraceSampleCount;
 
-    float m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = CLodVirtualShadowDefaultReceiverTraceMaxDistanceWorld;
+    float m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = VsmDefaultReceiverTraceMaxDistanceWorld;
     std::function<float()> getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld;
     std::function<void(float)> setCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld;
 
-    float m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale = CLodVirtualShadowDefaultReceiverTraceUncertaintyScale;
+    float m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale = VsmDefaultReceiverTraceUncertaintyScale;
     std::function<float()> getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale;
     std::function<void(float)> setCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale;
 
-    float m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = CLodVirtualShadowDefaultReceiverTraceDepthSafetyScale;
+    float m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = VsmDefaultReceiverTraceDepthSafetyScale;
     std::function<float()> getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale;
     std::function<void(float)> setCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale;
 

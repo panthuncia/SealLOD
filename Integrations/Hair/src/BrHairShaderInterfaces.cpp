@@ -43,6 +43,7 @@ ShaderInterfaceResource OptionalSrvView(std::string_view name, uint32_t viewType
 }
 ShaderInterfaceResource Uav(std::string_view name) { return Resource(name, ShaderInterfaceAccess::UnorderedAccess); }
 ShaderInterfaceResource Cbv(std::string_view name) { return Resource(name, ShaderInterfaceAccess::ConstantBuffer); }
+ShaderInterfaceResource OptionalCbv(std::string_view name) { return Resource(name, ShaderInterfaceAccess::ConstantBuffer, true); }
 
 // The linear depth map has a mip chain the renderer builds later; hair reads and writes mip 0 only, as it declared before.
 constexpr std::pair<uint32_t, uint32_t> kMip0 = { 0u, 1u };
@@ -107,14 +108,13 @@ void RegisterBrHairShaderInterfaces(org::modules::IShaderInterfaceService& servi
             Srv(Builtin::Light::GridIndices),
             Srv(Builtin::Environment::InfoBuffer),
             Srv(Builtin::Noise::BlueNoise2D),
-            OptionalSrv(Builtin::Shadows::CLodClipmapInfo),
-            OptionalSrv(Builtin::Shadows::CLodDirectionalPageViewInfo),
-            OptionalSrv(Builtin::Shadows::CLodPageMetadata),
-            OptionalSrv(Builtin::Shadows::CLodPhysicalPages),
-            OptionalSrv(Builtin::Shadows::CLodCompactMainCamera),
-            OptionalSrv(Builtin::Shadows::CLodCompactShadowCameras),
+            OptionalSrv(Builtin::Shadows::VsmClipmapInfo),
+            OptionalSrv(Builtin::Shadows::VsmPhysicalPageInfo),
+            OptionalSrv(Builtin::Shadows::VsmPhysicalPages),
+            OptionalCbv(Builtin::Shadows::VsmFrame),
+            OptionalSrv(Builtin::Shadows::VsmSliceCameras),
             // Read as a Texture2DArray<uint> (all mips and slices).
-            OptionalSrvView(Builtin::Shadows::CLodPageTable, static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)),
+            OptionalSrvView(Builtin::Shadows::VsmPageTable, static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)),
         };
         service.RegisterInterface(std::move(lighting));
     }

@@ -136,7 +136,7 @@ private:
 		std::vector<uint64_t> viewIDs;
 	};
 	std::map<uint32_t, LocalShadowAssignment> m_localShadows;
-	std::array<bool, CLodVirtualShadowMaxLocalFaceCount> m_localFaceUsed{};
+	std::array<bool, VsmMaxLocalFaceCount> m_localFaceUsed{};
 
 	std::mutex m_lightUpdateMutex;
 	std::atomic_uint64_t m_publicationRevision{1};

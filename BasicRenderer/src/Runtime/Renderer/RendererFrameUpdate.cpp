@@ -549,9 +549,9 @@ void Renderer::Update(float elapsedSeconds) {
             debugLightIndices.push_back(light.lightIndex);
             debugLightLabels.push_back(light.label);
         }
-        if (settings.getSettingGetter<std::vector<std::string>>(CLodVirtualShadowDebugLightLabelsSettingName)() != debugLightLabels) {
-            settings.getSettingSetter<std::vector<uint32_t>>(CLodVirtualShadowDebugLightIndicesSettingName)(debugLightIndices);
-            settings.getSettingSetter<std::vector<std::string>>(CLodVirtualShadowDebugLightLabelsSettingName)(debugLightLabels);
+        if (settings.getSettingGetter<std::vector<std::string>>(VsmDebugLightLabelsSettingName)() != debugLightLabels) {
+            settings.getSettingSetter<std::vector<uint32_t>>(VsmDebugLightIndicesSettingName)(debugLightIndices);
+            settings.getSettingSetter<std::vector<std::string>>(VsmDebugLightLabelsSettingName)(debugLightLabels);
             for (const auto& label : debugLightLabels) {
                 spdlog::info("VSM debug light choice: {}", label);
             }
@@ -560,7 +560,7 @@ void Renderer::Update(float elapsedSeconds) {
         if (const auto* textureStreaming = m_pMaterialManager ? m_pMaterialManager->GetTextureStreamingManager() : nullptr)
             resourceManager.SetTextureImageTableDescriptorIndex(
                 textureStreaming->PublishedImageTableDescriptorIndex(m_context.publishedRendererState));
-        const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(CLodVirtualShadowDebugLightSettingName)();
+        const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(VsmDebugLightSettingName)();
         const uint32_t vsmDebugLightIndex =
             std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : sun.lightIndex;
         resourceManager.UpdatePerFrameBuffer(cameraIndex, m_pLightManager->GetNumLights(), sun.lightIndex, sun.activeSlot,

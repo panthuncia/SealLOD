@@ -29,6 +29,7 @@
 #include "Utilities/Utilities.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include <CLod/Runtime/CLodSettings.h>
+#include <VSM/VsmSettings.h>
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 #include "../shaders/PerPassRootConstants/materialTextureResolveConstants.h"
@@ -312,7 +313,7 @@ uint32_t PostOverlayEpochs() { return br::render::HostEpochMaskOf({ br::render::
 void Renderer::SetSettings() {
 	auto& settingsManager = SettingsManager::GetInstance();
 
-    uint8_t numDirectionalCascades = static_cast<uint8_t>(CLodVirtualShadowDefaultClipmapCount);
+    uint8_t numDirectionalCascades = static_cast<uint8_t>(VsmDefaultClipmapCount);
 	float maxShadowDistance = 100.0f;
     float directionalShadowDistanceLowerBound = maxShadowDistance;
 	settingsManager.registerSetting<uint8_t>("numDirectionalLightCascades", numDirectionalCascades);
@@ -664,6 +665,12 @@ void Renderer::SetSettings() {
         [&settingsManager](const std::string& name, const auto& value) {
             settingsManager.registerSetting<std::decay_t<decltype(value)>>(name, value);
         });
+    // The VSM's own settings (VSM/VsmSettings.h): its counts are uint32_t here.
+    for (const auto& desc : vsm::MakeSettingDescs()) {
+        if (const auto* flag = std::get_if<bool>(&desc.defaultValue)) settingsManager.registerSetting<bool>(desc.id, *flag);
+        else if (const auto* real = std::get_if<double>(&desc.defaultValue)) settingsManager.registerSetting<float>(desc.id, static_cast<float>(*real));
+        else if (const auto* count = std::get_if<int64_t>(&desc.defaultValue)) settingsManager.registerSetting<uint32_t>(desc.id, static_cast<uint32_t>(*count));
+    }
     getShadowResolution = settingsManager.getSettingGetter<uint16_t>("shadowResolution");
     setCameraSpeed = settingsManager.getSettingSetter<float>("cameraSpeed");
 	getCameraSpeed = settingsManager.getSettingGetter<float>("cameraSpeed");
@@ -883,8 +890,8 @@ void Renderer::SetSettings() {
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodDynamicWindVertexCacheMiBSettingName, [this](const uint32_t&) {
         RequestGraphRebuild(std::string("setting ") + std::string(CLodDynamicWindVertexCacheMiBSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodDirectionalVirtualShadowReceiverSubpageModeSettingName, [this](const uint32_t&) {
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodDirectionalVirtualShadowReceiverSubpageModeSettingName), VisibilityShadingEpochs());
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(VsmDirectionalReceiverSubpageModeSettingName, [this](const uint32_t&) {
+        RequestGraphRebuild(std::string("setting ") + std::string(VsmDirectionalReceiverSubpageModeSettingName), VisibilityShadingEpochs());
         }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodVisibleClusterCapacitySettingName, [this](const uint32_t& newValue) {
         (void)newValue;
@@ -914,9 +921,9 @@ void Renderer::SetSettings() {
             }
             RequestPipelineReplacement(std::move(recipe));
             }));
-        m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName, [this](const uint32_t& newValue) {
+        m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(VsmDirectionalMaxBackingResolutionSettingName, [this](const uint32_t& newValue) {
             (void)newValue;
-            RequestGraphRebuild(std::string("setting ") + std::string(CLodDirectionalVirtualShadowMaxBackingResolutionSettingName), VisibilityShadingEpochs());
+            RequestGraphRebuild(std::string("setting ") + std::string(VsmDirectionalMaxBackingResolutionSettingName), VisibilityShadingEpochs());
             }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodReyesResourceBudgetBytesSettingName, [this](const uint32_t& newValue) {
         (void)newValue;

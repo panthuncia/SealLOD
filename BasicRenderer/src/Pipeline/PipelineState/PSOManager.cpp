@@ -926,10 +926,10 @@ br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowin
     if (!virtualShadowMaps) {
         defines.push_back({ L"LIGHTING_NO_VIRTUAL_SHADOW_MAPS", L"1" });
     } else {
-        defines.push_back({ L"CLOD_VSM_ADAPTIVE_RECEIVER_SCREEN_TRACE", L"1" });
+        defines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });
         // The receiver telemetry reads a history texture the graph only has with frame telemetry on.
         if (!br::runtime::renderer_settings::CLodVirtualShadowFrameTelemetryPath().empty()) {
-            defines.push_back({ L"CLOD_VSM_RECEIVER_TELEMETRY", L"1" });
+            defines.push_back({ L"VSM_RECEIVER_TELEMETRY", L"1" });
         }
     }
     br::PipelineState pso = MakeComputePipeline(
@@ -949,7 +949,7 @@ br::PipelineState PSOManager::CreateMaterialEvalPSO(MaterialCompileFlags materia
     shaderDefines.push_back({ L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1" });
     shaderDefines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });
     shaderDefines.push_back({ L"MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS", L"1" });
-    shaderDefines.push_back({ L"CLOD_VSM_ADAPTIVE_RECEIVER_SCREEN_TRACE", L"1" });
+    shaderDefines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });
     if (materialCompileFlags & MaterialCompileFlags::MaterialCompileDoubleSided) {
         shaderDefines.push_back({ L"VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE", L"1" });
     }
@@ -977,7 +977,7 @@ void PSOManager::PrecompileMaterialEvalShaderArtifact(MaterialCompileFlags mater
     shaderDefines.push_back({ L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1" });
     shaderDefines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });
     shaderDefines.push_back({ L"MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS", L"1" });
-    shaderDefines.push_back({ L"CLOD_VSM_ADAPTIVE_RECEIVER_SCREEN_TRACE", L"1" });
+    shaderDefines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });
     if (materialCompileFlags & MaterialCompileFlags::MaterialCompileDoubleSided) {
         shaderDefines.push_back({ L"VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE", L"1" });
     }

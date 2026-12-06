@@ -64,12 +64,6 @@ namespace
 		return enabled;
 	}
 
-    uint32_t PackDirectionalVirtualShadowSmrtCounts(uint32_t rayCount, uint32_t samplesPerRay)
-    {
-        const uint32_t clampedRayCount = (std::min)(rayCount, 0xFFFFu);
-        const uint32_t clampedSamplesPerRay = (std::min)(samplesPerRay, 0xFFFFu);
-        return clampedRayCount | (clampedSamplesPerRay << 16u);
-    }
 }
 
 void ::ResourceManager::Initialize(std::shared_ptr<org::runtime::IUploadService> uploadService) {
@@ -112,36 +106,6 @@ void ::ResourceManager::UpdatePerFrameBuffer(UINT cameraIndex, UINT numLights, U
 	perFrameCBData.clusterZSplitDepth = 6.0f;
 	perFrameCBData.frameIndex = frameIndex;
 	perFrameCBData.deltaTime = deltaTime;
-    perFrameCBData.shadowVirtualSmrtDirectionalCountsPacked = PackDirectionalVirtualShadowSmrtCounts(
-        SettingsManager::GetInstance().getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowSmrtRayCountDirectionalSettingName)(),
-        SettingsManager::GetInstance().getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowSmrtSamplesPerRayDirectionalSettingName)());
-    perFrameCBData.shadowVirtualSmrtMaxRayAngleFromLightDegrees =
-        SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegreesSettingName)();
-    perFrameCBData.shadowVirtualSmrtRayLengthScaleDirectional =
-        SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtRayLengthScaleDirectionalSettingName)();
-	perFrameCBData.shadowVirtualSmrtMaxTraceDistanceWorld =
-		SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorldSettingName)();
-    perFrameCBData.shadowVirtualSmrtMaxLateralTexels =
-        SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowSmrtMaxLateralTexelsSettingName)();
-    perFrameCBData.shadowVirtualReceiverTraceEnabled =
-        SettingsManager::GetInstance().getSettingGetter<bool>(CLodDirectionalVirtualShadowReceiverTraceEnabledSettingName)() ? 1u : 0u;
-    perFrameCBData.shadowVirtualReceiverTraceSampleCount =
-        std::clamp(
-            SettingsManager::GetInstance().getSettingGetter<uint32_t>(CLodDirectionalVirtualShadowReceiverTraceSampleCountSettingName)(),
-            1u,
-            32u);
-    perFrameCBData.shadowVirtualReceiverTraceMaxDistanceWorld =
-        std::max(
-            SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorldSettingName)(),
-            0.0f);
-    perFrameCBData.shadowVirtualReceiverTraceUncertaintyScale =
-        std::max(
-            SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowReceiverTraceUncertaintyScaleSettingName)(),
-            0.0f);
-    perFrameCBData.shadowVirtualReceiverTraceDepthSafetyScale =
-        std::max(
-            SettingsManager::GetInstance().getSettingGetter<float>(CLodDirectionalVirtualShadowReceiverTraceDepthSafetyScaleSettingName)(),
-            0.0f);
 	perFrameCBData.terrainStochasticSamplingEnabled =
 		SettingsManager::GetInstance().getSettingGetter<bool>("enableTerrainStochasticSampling")() ? 1u : 0u;
 	perFrameCBData.terrainStochasticDiffuseEnabled =

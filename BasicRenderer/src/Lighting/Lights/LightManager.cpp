@@ -53,12 +53,12 @@ LightManager::LightManager() {
 	org::memory::SetResourceUsageHint(*m_directionalViewInfo, "Lighting buffers");
 
 	getNumDirectionalLightCascades = SettingsManager::GetInstance().getSettingGetter<uint8_t>("numDirectionalLightCascades");
-	getLocalShadowMaxFaces = SettingsManager::GetInstance().getSettingGetter<uint32_t>(CLodLocalVirtualShadowMaxFacesSettingName);
+	getLocalShadowMaxFaces = SettingsManager::GetInstance().getSettingGetter<uint32_t>(VsmLocalMaxFacesSettingName);
 	getShadowResolution = SettingsManager::GetInstance().getSettingGetter<uint16_t>("shadowResolution");
 	getMaxShadowDistance = SettingsManager::GetInstance().getSettingGetter<float>("maxShadowDistance");
 	getDirectionalShadowSceneExtent = SettingsManager::GetInstance().getSettingGetter<float>("directionalShadowSceneExtent");
 	getDirectionalVirtualShadowSourceAngleDegrees = SettingsManager::GetInstance().getSettingGetter<float>(
-		CLodDirectionalVirtualShadowSourceAngleDegreesSettingName);
+		VsmDirectionalSourceAngleDegreesSettingName);
 
 	m_pLightBufferResourceGroup = std::make_shared<org::ResourceGroup>("LightBufferResourceGroup");
 	m_pLightBufferResourceGroup->AddResource(m_lightBuffer);
@@ -215,12 +215,12 @@ std::vector<VirtualShadowDebugLight> LightManager::GetVirtualShadowDebugLights()
 			}
 		}
 		const char* kind = assignment.faceCount > 1u ? "Point" : "Spot";
-		const uint32_t firstSlice = CLodVirtualShadowFirstLocalSlice + assignment.firstFace * CLodVirtualShadowLocalSlicesPerFace;
+		const uint32_t firstSlice = VsmFirstLocalSlice + assignment.firstFace * VsmLocalSlicesPerFace;
 		lights.push_back({lightIndex,
 			std::string(kind) + " light " + std::to_string(lightIndex) + (name.empty() ? "" : " '" + name + "'") + " (" +
 				std::to_string(assignment.faceCount) + (assignment.faceCount == 1u ? " face" : " faces") + ", slices " +
 				std::to_string(firstSlice) + "-" +
-				std::to_string(firstSlice + assignment.faceCount * CLodVirtualShadowLocalSlicesPerFace - 1u) + ")"});
+				std::to_string(firstSlice + assignment.faceCount * VsmLocalSlicesPerFace - 1u) + ")"});
 	}
 	return lights;
 }
@@ -520,7 +520,7 @@ void LightManager::UpdateLightBufferView(org::BufferView* view, const LightInfo&
 	if (stamped.type != static_cast<unsigned int>(Components::LightType::Directional)) {
 		const auto it = m_localShadows.find(lightIndex);
 		stamped.shadowViewInfoIndex = it != m_localShadows.end()
-			? static_cast<int>(CLodVirtualShadowFirstLocalSlice + it->second.firstFace * CLodVirtualShadowLocalSlicesPerFace)
+			? static_cast<int>(VsmFirstLocalSlice + it->second.firstFace * VsmLocalSlicesPerFace)
 			: -1;
 	}
 	m_lightBuffer->UpdateView(view, &stamped);
@@ -531,7 +531,7 @@ void LightManager::UpdateLightBufferView(org::BufferView* view, const LightInfo&
 }
 
 void LightManager::UpdateLocalShadowFaceViews(const LocalShadowAssignment& assignment, const LightInfo& light) {
-	const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, CLodVirtualShadowFixedVirtualResolution, getShadowResolution());
+	const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, VsmFixedVirtualResolution, getShadowResolution());
 	for (size_t face = 0; face < cameras.size() && face < assignment.viewIDs.size(); ++face) {
 		m_shadowViews->UpdateShadowView(assignment.viewIDs[face], cameras[face]);
 	}
@@ -566,7 +566,7 @@ void LightManager::UpdateLocalShadows(bool localShadowMaps) {
 		return;
 	}
 	const auto cameraPosition = GetGlobalPositionFromMatrix(m_currentCamera.get<Components::Matrix>().matrix);
-	const uint32_t faceBudget = localShadowMaps ? (std::min)(getLocalShadowMaxFaces(), CLodVirtualShadowMaxLocalFaceCount) : 0u;
+	const uint32_t faceBudget = localShadowMaps ? (std::min)(getLocalShadowMaxFaces(), VsmMaxLocalFaceCount) : 0u;
 
 	struct Light {
 		flecs::entity entity;
@@ -638,10 +638,10 @@ void LightManager::UpdateLocalShadows(bool localShadowMaps) {
 			std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
 			assignment.firstFace = br::lighting::AllocateLocalShadowFaces(m_localFaceUsed, assignment.faceCount);
 		}
-		if (assignment.firstFace >= CLodVirtualShadowMaxLocalFaceCount) {
+		if (assignment.firstFace >= VsmMaxLocalFaceCount) {
 			continue; // Fragmented: the faces are free but not in one run. It can have them once others leave.
 		}
-		const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, CLodVirtualShadowFixedVirtualResolution, getShadowResolution());
+		const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, VsmFixedVirtualResolution, getShadowResolution());
 		for (uint32_t face = 0; face < assignment.faceCount; ++face) {
 			ViewCreationParams params{};
 			params.parentEntityID = entity.id();

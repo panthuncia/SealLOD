@@ -16,6 +16,8 @@ public:
             return nullptr;
         }
         auto frame = std::make_shared<vsm::Frame>();
+        // The frame index CLod's writers stamp pages with (CLod::Frame frameIndex): the VSM's must be the same.
+        frame->frameIndex = static_cast<uint32_t>(clodFrame->scalars.frameNumber);
         frame->renderWidth = clodFrame->scalars.renderSize.width;
         frame->renderHeight = clodFrame->scalars.renderSize.height;
         frame->deformationShadowRadius = clodFrame->deformationShadowRadius;

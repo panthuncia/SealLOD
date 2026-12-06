@@ -1,8 +1,12 @@
 #include <BasicRenderer/Scene/Scene.h>
 #include "Diagnostics/Menu/Menu.h"
+#include "Integrations/VirtualShadows/BrVsmBindings.h"
 
 void Menu::DrawOutputTypeDropdown() {
 	static unsigned int selectedItemIndex = 0;
+	// The VSM names its own debug views.
+	static const bool vsmViewsNamed = (br::render::NameBrVsmDebugViewOutputs(OutputTypeNames), true);
+	(void)vsmViewsNamed;
     if (ImGui::BeginCombo("Output Type", OutputTypeNames[selectedItemIndex].c_str())) {
 		for (unsigned int i = 0; i < OutputTypeNames.size(); ++i) {
 			bool isSelected = (selectedItemIndex == i);

@@ -140,7 +140,7 @@ std::vector<const org::Resource*> FrameInterface::Objects() const {
     if (visibilityHeadPointers) objects.push_back(visibilityHeadPointers.get());
     for (const auto& registration : registrations)
         if (registration.resource) objects.push_back(registration.resource.get());
-    for (const auto* texture : { sunShadowMask.get(), stochasticDiffuse.get(), stochasticSpecular.get(), vsmReceiverHistory.get() })
+    for (const auto* texture : { sunShadowMask.get(), stochasticDiffuse.get(), stochasticSpecular.get() })
         if (texture) objects.push_back(texture);
     return objects;
 }

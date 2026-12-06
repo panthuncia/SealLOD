@@ -77,17 +77,8 @@ struct PerFrameCB {
     float clusterZSplitDepth; // view-space depth to switch to log
 
     unsigned int frameIndex; // 0 to 63
-    unsigned int shadowVirtualSmrtDirectionalCountsPacked = 0u;
-    float shadowVirtualSmrtMaxRayAngleFromLightDegrees = 0.0f;
-    float shadowVirtualSmrtRayLengthScaleDirectional = 1.0f;
-    float shadowVirtualSmrtMaxTraceDistanceWorld = 1500.0f;
-    unsigned int shadowVirtualReceiverTraceEnabled = 1u;
-    unsigned int shadowVirtualReceiverTraceSampleCount = 8u;
-    float shadowVirtualReceiverTraceMaxDistanceWorld = 256.0f;
-    float shadowVirtualReceiverTraceUncertaintyScale = 1.5f;
-    float shadowVirtualReceiverTraceDepthSafetyScale = 4.0f;
-    float shadowVirtualSmrtMaxLateralTexels = 32.0f;
-    // The frame's elapsed seconds (M6 step 4: kept recordings bake no per-frame root constants; was a padding word).
+    // The frame's elapsed seconds (M6 step 4: kept recordings bake no per-frame root constants; was a padding word). The VSM's
+    // receiver settings that followed frameIndex moved to Vsm::Frame.
     float deltaTime = 0.0f;
     unsigned int terrainStochasticSamplingEnabled = 1u;
     unsigned int terrainStochasticDiffuseEnabled = 1u;
@@ -131,28 +122,26 @@ struct PerFrameCB {
     unsigned int textureImageTableDescriptorIndex = 0xFFFFFFFFu;
 };
 
-static_assert(offsetof(PerFrameCB, shadowVirtualReceiverTraceEnabled) == 100, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, shadowVirtualReceiverTraceDepthSafetyScale) == 116, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, clodNormalSpreadRoughnessCap) == 152, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, clodNormalSpreadRoughnessScale) == 156, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, clodDebugMaterialRoughnessPlusOne) == 160, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, clodDebugMaterialMetallicPlusOne) == 164, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, parallaxOcclusionMappingEnabled) == 168, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainParallaxOcclusionMappingEnabled) == 172, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainParallaxHeightScale) == 176, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainParallaxMaxSteps) == 180, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, heightFadeStartDistance) == 184, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, heightFadeEndDistance) == 188, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainRvtEnabled) == 192, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainRvtForceDirectFallback) == 196, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainRvtDebugView) == 200, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainRvtTelemetryEnabled) == 204, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, terrainReyesDisplacementScale) == 208, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, objectReyesDisplacementScale) == 212, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, objectParallaxHeightScale) == 216, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, sunLightIndex) == 220, "PerFrameCB layout mismatch.");
-static_assert(offsetof(PerFrameCB, textureImageTableDescriptorIndex) == 236, "PerFrameCB layout mismatch.");
-static_assert(sizeof(PerFrameCB) == 240, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, clodNormalSpreadRoughnessCap) == 112, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, clodNormalSpreadRoughnessScale) == 116, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, clodDebugMaterialRoughnessPlusOne) == 120, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, clodDebugMaterialMetallicPlusOne) == 124, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, parallaxOcclusionMappingEnabled) == 128, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainParallaxOcclusionMappingEnabled) == 132, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainParallaxHeightScale) == 136, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainParallaxMaxSteps) == 140, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, heightFadeStartDistance) == 144, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, heightFadeEndDistance) == 148, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainRvtEnabled) == 152, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainRvtForceDirectFallback) == 156, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainRvtDebugView) == 160, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainRvtTelemetryEnabled) == 164, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, terrainReyesDisplacementScale) == 168, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, objectReyesDisplacementScale) == 172, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, objectParallaxHeightScale) == 176, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, sunLightIndex) == 180, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, textureImageTableDescriptorIndex) == 196, "PerFrameCB layout mismatch.");
+static_assert(sizeof(PerFrameCB) == 208, "PerFrameCB layout mismatch.");
 
 // Object flags (shared with HLSL OBJECT_FLAG_* defines)
 static constexpr unsigned int OBJECT_FLAG_REVERSE_WINDING = 1u << 0;
@@ -752,8 +741,6 @@ enum MiscUintRootConstantSlots : uint32_t {
     MiscScreenSpaceAOMode = UintRootConstant26, // ScreenSpaceAOMode (SCREEN_SPACE_AO_MODE_*).
     MiscEnableSkybox = UintRootConstant27, // Deferred pass only.
     MiscEnableRayTracedSunShadow = UintRootConstant28, // Deferred pass only.
-    MiscEnableVirtualShadowReceiverTelemetry = UintRootConstant29, // Deferred pass only.
-    MiscVirtualShadowReceiverTelemetryFrame = UintRootConstant30, // Deferred pass only.
 };
 
 enum ResourceDescriptorIndicesRootConstants { // Auto-assigned, do not set manually

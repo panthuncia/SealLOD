@@ -180,12 +180,12 @@ Each page-table slice is a 16K canvas. Slices 0–21 are the sun's clips. Each l
 - mips 1–7 sit in the second slice at block-aligned origins: (0,0), (64,0), (96,0), (112,0), (120,0), (124,0) and
   (124,4) pages.
 
-`CLodVirtualShadowLocalMip*` in `clodVirtualShadowClipmap.hlsli` defines the layout. A face's slice infos carry the
+`VsmLocalMip*` in `vsmClipmap.hlsli` defines the layout. A face's slice infos carry the
 Local flag, and the Cube flag on cube faces. Their `texelWorldSize` is mip 0's texel per unit of view depth.
 
 ### Pages
 
-**Marking.** `CLodVirtualShadowMarkLocalFaceBlocks` runs per mark tile and requests pages for receivers within the
+**Marking.** `VsmMarkLocalFaceBlocks` runs per mark tile and requests pages for receivers within the
 light's range.
 
 - Each face's mip comes from the receiver's pixel footprint: `log2(pixel / (texelWorldSize · viewDepth)) + bias`,
@@ -203,7 +203,7 @@ geometry streams in stay empty in some mips, and which ones differs from run to 
 
 **Upgrades.** A cluster drawn in place of a non-resident refined group leaves a fallback candidate, and its pages are
 rendered again once the group arrives. A local face's candidate records the coarsest mip whose threshold wants the
-refined group (`CLodVirtualShadowPackCandidateSlice`); expansion re-renders only pages at that mip and finer, since
+refined group (`VsmPackCandidateSlice`); expansion re-renders only pages at that mip and finer, since
 coarser pages already have the detail they need.
 
 Upgrades are paced for the sun and local faces alike. A page rendered within the last
@@ -229,9 +229,9 @@ marked pages nearly always receive depth. A local page can be covered by casters
 triangles (padding past a roof edge, or a finite-range texel that sees nothing). Without help, such a page would stay
 admitted and be rasterized again every frame.
 
-So the stamp kernel (`CLodVirtualShadowStampRenderedPageGenerationsCSMain`) completes an admitted page that received
+So the stamp kernel (`VsmStampRenderedPageGenerationsCSMain`) completes an admitted page that received
 no depth with cleared depth, but only in a frame whose shadow work all ran
-(`CLodVirtualShadowFrameShadowWorkComplete`). Culling and raster count every record they drop:
+(`VsmFrameShadowWorkComplete`). Culling and raster count every record they drop:
 
 - the replay state's node, meshlet and Reyes drop counters, plus `shadowWorkDropped` (full output buffers, cluster
   capacity clamps, pages not resident; `CLodNoteVirtualShadowWorkDropped`);
@@ -248,7 +248,7 @@ wind's reach of the camera, as for the sun's clips. Elsewhere they are cached li
 
 ### Lookup
 
-`EvaluateLightOcclusion` calls `CLodVirtualShadowLookupLocalOcclusion` (`shadows.hlsli`) for a spot or point light
+`EvaluateLightOcclusion` calls `VsmLocalOcclusion` (`VsmShaders/vsmReceiver.v1.hlsli`) for a spot or point light
 with `shadowViewInfoIndex >= 0`. The lookup:
 
 1. picks the face;
@@ -274,7 +274,12 @@ A caster provider is a writer of the virtual shadow map library (`vsm::IWriter`,
 [`Plugins/VirtualShadows/include/VSM/VsmWriter.h`](../Plugins/VirtualShadows/include/VSM/VsmWriter.h); the older names,
 `IVirtualShadowCasterProvider` in `Extensions/VirtualShadowCasterProvider.h`, remain for outside writers, but neither grass
 nor hair uses them). It is offered the sun's clipmaps and a depth
-write for them (`vsm.writer.v1`: `VsmShaders/vsmWriter.v1.hlsli`, from `Plugins/VirtualShadows/shaders/`), not the faces. Writers add preparation passes
+write for them (`vsm.writer.v1`: `VsmShaders/vsmWriter.v1.hlsli`, from `Plugins/VirtualShadows/shaders/`), not the faces.
+A writer pass declares the slice tables it reads by name (`Vsm::ClipmapInfo`, `Vsm::ViewSlices`, and `Vsm::SliceCameras` for
+a slice's camera) and reads them through `VsmSlicesBuffer()`, `VsmWriterLoadSlice` and `VsmWriterLoadSliceCamera`; no descriptor
+index travels in root constants. The keys a writer hands the VSM with a page (`dependencyKey`, `casterKey` in
+`VsmPredictiveInvalidationCandidate`) are its own: the VSM only hashes, compares and returns them. CLod's are the source group
+and the instance's draw record, and its moved-instance input (`CLodMovedInstanceInvalidationInput`) is CLod's. Writers add preparation passes
 after the VSM frees wrapped pages and raster passes after CLod's, before fallback pages are finalized; the anchors
 `vsm.prepare`, `vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize` name those points (`vsm::Anchors`, given to a writer
 when it registers), and `vsm::State` carries the resolution configuration and the sun's clipmap classification. There are two: SARP's grass, a mesh-shader pass, and strand hair
@@ -293,23 +298,35 @@ bits, compose), which is skipped when no writer drew. The VSM reads the host's f
 through `vsm::IFrameSource` (`VSM/VsmFrame.h`; BasicRenderer's adapter is `Integrations/VirtualShadows/BrVsmFrameSource`),
 admits page upgrades from a `vsm::UpgradeQueue` (`VSM/VsmUpgrades.h`; CLod streaming's), and orders its first pass after
 the host-bound anchor `vsm.frame-begin` and its last before the host's receiver passes (`BrVsmBindings`). It provides the
-resources receivers read, by the logical names `Vsm::*` (`VSM/VsmNames.h`, bound to `Builtin::Shadows::CLod*` by
+resources receivers read, by the logical names `Vsm::*` (`VSM/VsmNames.h`, bound to `Builtin::Shadows::Vsm*` by
 `BrCLodBindings`); its passes are `Vsm::*` too, and `vsm::AnchorPassName` gives the pass behind each anchor for a module that
-orders a pass of its own against the VSM (SARP grass binds `vsm.prepare`). Its passes still read CLod's view constants by
-CLod's logical names until the VSM moves into `Plugins/VirtualShadows`. Its fixed layout (limits, page bit layouts, size helpers and the GPU structs its buffers
+orders a pass of its own against the VSM (SARP grass binds `vsm.prepare`). Its fixed layout (limits, page bit layouts, size helpers and the GPU structs its buffers
 hold) is `VSM/VsmLayout.h`, its settings' ids `VSM/VsmSettingNames.h`. Its passes declare pipelines and read settings
 through their host's services (`vsm::Services`, `VSM/VsmServices.h`, from `VirtualShadowMapBuildOptions::host`; BasicRenderer
 passes `BrVsmModuleHost()`), and `vsm::ResolveResolutionConfig` turns the resolution settings into the page table and atlas
-sizes for the VSM and for CLod's `CLodVirtualShadowBuildRuntimeResolutionConfig` alike. The persistent atlas and the
-process-wide VSM state are still the renderer's (`CLodCommon.h`). Its kernels are `vsmPageManagement.hlsl`, over the helpers and buffer layouts in
+sizes for the VSM and for CLod's `CLodVirtualShadowBuildRuntimeResolutionConfig` alike. The persistent atlas, what outlives a
+frame graph, is `vsm::DirectionalAtlas` (`VSM/VsmAtlas.h`). Its kernels are `vsmPageManagement.hlsl`, over the helpers and buffer layouts in
 `vsmPageManagement.hlsli`, both in `Plugins/VirtualShadows/shaders/` with their pass constant headers in
 `Plugins/VirtualShadows/include/VSM/RootConstants/`. The build stages them into `VsmShaders/` beside `shaders/`
 (`vsm_stage_module_shaders`) and the renderer registers that folder as the `VsmShaders/` include prefix before it compiles
 anything, since its own shaders reach the writer contract through it too; CLod's writer kernels (moved-instance invalidation, completion) are
 `Plugins/ClusterLOD/shaders/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels read the host's views through their own
-interface, `host/vsm_view.hlsli` (cameras, frame constants, primary linear depth), whose resources are the logical names
-`VsmIn::View::*` (`VSM/VsmNames.h`); BasicRenderer implements it in `include/vsmHostView.hlsli` and binds the names to its
-buffers in `MakeBrVsmBindings`.
+interface, `host/vsm_view.hlsli`: only the primary linear depth (`VsmIn::View::PrimaryLinearDepth`, `VSM/VsmNames.h`).
+The rest of the frame (the posted primary camera, render size, frame index, sun and the receiver settings) the setup pass
+writes into `Vsm::Frame` from `vsm::IFrameSource`; the slice cameras are the VSM's output `Vsm::SliceCameras`, built with the
+unjittered projection. BasicRenderer implements the interface in `include/vsmHostView.hlsli` and binds the name in
+`MakeBrVsmBindings`.
+
+**Receivers** (`vsm.receiver.v1`, `VsmShaders/vsmReceiver.v1.hlsli`). A receiver calls `VsmDirectionalOcclusion` with a
+`VsmReceiverInput` (pixel, world position, view depth, normal) for the sun and `VsmLocalOcclusion` for a light's faces; the
+lookup, SMRT and the adaptive screen trace (`VSM_RECEIVER_SCREEN_TRACE`) read only `Vsm::*` names. Its C++ half is
+`vsm::DeclareReceiverReads` (`VSM/VsmReceiver.h`), which declares those reads through the host's bindings; BasicRenderer's
+deferred pass calls it. The SMRT and receiver trace settings are the VSM's (`VSM/VsmSettings.h`, registered by the build and
+carried in `Vsm::Frame`), not the per-frame buffer's. The debug views are the VSM's too: `kVsmDebugView*` and
+`VsmReceiverDebugColor` in the shader, `vsm::DebugView` and its names in `VSM/VsmDebugViews.h`; BasicRenderer maps its
+`OUTPUT_VSM_*` types to them (`BrVsmDebugViewOutputs`, lighting.hlsli's `BrVsmDebugView`). Receiver telemetry
+(`VSM_RECEIVER_TELEMETRY`, on with `SARP_CLOD_VSM_FRAME_TELEMETRY`) writes the receiver counters of `Vsm::Stats` and keeps
+its reprojection history in the VSM's `Vsm::ReceiverHistory`, which exists only while telemetry is on.
 
 ### Testing
 

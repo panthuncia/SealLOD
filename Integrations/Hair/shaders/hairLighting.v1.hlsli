@@ -43,7 +43,7 @@ HairLightingLookups HairLightingInitLookups()
 {
     DirectLightingResult lookups = (DirectLightingResult)0;
     lookups.hasShadowDebug = false;
-    lookups.shadowDebug = CLodVirtualShadowInitDebugInfo(0xFFFFFFFFu);
+    lookups.shadowDebug = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
     return lookups;
 }
 
@@ -54,7 +54,7 @@ void HairLightingLookupOutcome(HairLightingLookups lookups, out bool lookedUp, o
     lookedUp = lookups.hasShadowDebug;
     missing = lookedUp && lookups.shadowDebug.sampledClipmapIndex == 0xFFFFFFFFu;
     coarser = lookedUp && !missing && lookups.shadowDebug.sampledClipmapIndex != lookups.shadowDebug.preferredClipmapIndex;
-    cleared = lookedUp && (lookups.shadowDebug.flags & kCLodVirtualShadowDebugFlagSampledTexelCleared) != 0u;
+    cleared = lookedUp && (lookups.shadowDebug.flags & kVsmReceiverDebugFlagSampledTexelCleared) != 0u;
 }
 
 HairLightGridRange HairLightingLoadGridRange(float2 pixel, float viewDepthZ, OrgCamera camera)
@@ -148,32 +148,31 @@ bool HairLightingOpaqueInsideBox(float3 position, float3 toLight, float exitDist
 #if defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
     return false;
 #else
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    const uint activeClipmapCount = min(perFrame.numDirectionalClipmaps, kCLodVirtualShadowClipmapCount);
+    ConstantBuffer<VsmFrameInfo> vsmFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::VsmFrame)];
+    const uint activeClipmapCount = min(vsmFrame.directionalClipmapCount, kVsmClipmapCount);
     if (activeClipmapCount == 0u || staticPages == 0xFFFFFFFFu)
     {
         return false;
     }
-    StructuredBuffer<CLodVirtualShadowClipmapInfo> clipmapInfos = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodClipmapInfo)];
-    StructuredBuffer<CLodVirtualShadowMainCameraInfo> compactMainCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodCompactMainCamera)];
-    StructuredBuffer<CLodVirtualShadowCompactShadowCameraInfo> compactShadowCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodCompactShadowCameras)];
-    StructuredBuffer<float4> directionalPageViewInfo = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodDirectionalPageViewInfo)];
-    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::CLodPageTable)];
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::VsmClipmapInfo)];
+    StructuredBuffer<VsmSliceCamera> sliceCameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::VsmSliceCameras)];
+    StructuredBuffer<VsmPhysicalPageInfo> physicalPageInfo = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::VsmPhysicalPageInfo)];
+    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Shadows::VsmPageTable)];
     Texture2D<uint> staticPageAtlas = ResourceDescriptorHeap[staticPages];
     // The renderer's own single-texel lookup, given the cached pages in place of the frame's.
-    CLodVirtualShadowDebugInfo info;
-    const CLodVirtualShadowLookupResult lookup = CLodVirtualShadowLookupDirectionalOcclusion(position, toLight, activeClipmapCount,
-        clipmapInfos, compactMainCameraBuffer, compactShadowCameraBuffer, directionalPageViewInfo, pageTable, staticPageAtlas,
+    VsmReceiverDebugInfo info;
+    const VsmReceiverLookupResult lookup = VsmReceiverLookupDirectionalOcclusion(position, toLight, activeClipmapCount,
+        clipmapInfos, vsmFrame.primary, sliceCameraBuffer, physicalPageInfo, pageTable, staticPageAtlas,
         float2(0.0f, 0.0f), info);
     if (lookup.valid == 0u || lookup.depthAvailable == 0u || lookup.sampledClipmapIndex >= activeClipmapCount ||
-        (lookup.clipmapInfo.flags & kCLodVirtualShadowClipmapDynamicSkinnedFlag) == 0u ||
-        (info.sampledPageEntry & kCLodVirtualShadowContentValidMask) == 0u)
+        (lookup.clipmapInfo.flags & kVsmClipmapDynamicSkinnedFlag) == 0u ||
+        (info.sampledPageEntry & kVsmContentValidMask) == 0u)
     {
         return false;
     }
     // A cached page's depths are along the light from where the clipmap's view was when the page was drawn.
-    const CLodVirtualShadowCompactShadowCameraInfo lightCamera = compactShadowCameraBuffer[lookup.sampledClipmapIndex];
-    const float occluderDepth = lookup.closestDepth + directionalPageViewInfo[lookup.sampledPhysicalPageIndex].z - lightCamera.view[3][2];
+    const VsmSliceCamera lightCamera = sliceCameraBuffer[lookup.sampledClipmapIndex];
+    const float occluderDepth = lookup.closestDepth + physicalPageInfo[lookup.sampledPhysicalPageIndex].view.z - lightCamera.view[3][2];
     const float occluderDistance = -mul(float4(position, 1.0f), lightCamera.view).z - occluderDepth;
     // The texel's depth is that of a surface that may slope across it: an occluder has to be clear of the point.
     return occluderDistance > receiverBias + 2.0f * lookup.clipmapInfo.texelWorldSize && occluderDistance <= exitDistance;

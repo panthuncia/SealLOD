@@ -1110,16 +1110,16 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
         org::RangeSpec{},
         [this, requestedFrame](br::ReadbackCaptureResult&& result) {
             m_clodVirtualShadowTelemetryReadbackPending = false;
-            if (result.data.size() < sizeof(CLodVirtualShadowStats)) {
+            if (result.data.size() < sizeof(VsmStats)) {
                 spdlog::error(
                     "CLOD VSM telemetry frame={}: payload too small ({} < {}).",
                     requestedFrame,
                     result.data.size(),
-                    sizeof(CLodVirtualShadowStats));
+                    sizeof(VsmStats));
                 return;
             }
 
-            CLodVirtualShadowStats stats{};
+            VsmStats stats{};
             std::memcpy(&stats, result.data.data(), sizeof(stats));
             const bool normalBudgetValid =
                 stats.configuredPageRenderBudget == 0u ||
@@ -1203,15 +1203,15 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
                 stats.admittedPageCount,
                 admittedPagesCleared);
             constexpr uint64_t physicalPageTexelCount =
-                static_cast<uint64_t>(CLodVirtualShadowPhysicalPageSize) *
-                static_cast<uint64_t>(CLodVirtualShadowPhysicalPageSize);
+                static_cast<uint64_t>(VsmPhysicalPageSize) *
+                static_cast<uint64_t>(VsmPhysicalPageSize);
             const uint64_t staticQueuedTexels =
                 static_cast<uint64_t>(stats.physicalPageClearCount) * physicalPageTexelCount;
             const uint64_t dynamicQueuedTexels =
                 static_cast<uint64_t>(stats.dynamicPageClearCount) * physicalPageTexelCount;
             CLodVirtualShadowPageAttributionSnapshot pageAttribution{
                 .frame = requestedFrame,
-                .pageSize = CLodVirtualShadowPhysicalPageSize,
+                .pageSize = VsmPhysicalPageSize,
                 .staticQueuedPages = stats.physicalPageClearCount,
                 .dynamicQueuedPages = stats.dynamicPageClearCount,
                 .composedPages = stats.composedPageCount,
@@ -1225,7 +1225,7 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
             spdlog::info(
                 "CLOD VSM page area frame={}: pageSize={} staticQueued(pages={},texels={}) dynamicQueued(pages={},texels={}) totalQueued(pages={},texels={}) composed(pages={},texels={})",
                 requestedFrame,
-                CLodVirtualShadowPhysicalPageSize,
+                VsmPhysicalPageSize,
                 stats.physicalPageClearCount,
                 staticQueuedTexels,
                 stats.dynamicPageClearCount,
@@ -1518,10 +1518,10 @@ void Renderer::MaybeRequestCLodVirtualShadowFrameTelemetry()
         statsResource.get(),
         org::RangeSpec{},
         [state, release, requestedFrame, camera](br::ReadbackCaptureResult&& result) {
-            if (result.data.size() < sizeof(CLodVirtualShadowStats)) {
+            if (result.data.size() < sizeof(VsmStats)) {
                 return;
             }
-            CLodVirtualShadowStats stats{};
+            VsmStats stats{};
             std::memcpy(&stats, result.data.data(), sizeof(stats));
             const auto sum = [](const auto& counters) {
                 uint64_t total = 0u;
@@ -1558,7 +1558,7 @@ void Renderer::MaybeRequestCLodVirtualShadowFrameTelemetry()
               << stats.receiverSoftOnlyFlipPixels << ',' << stats.receiverFlipToLitPixels << ','
               << stats.receiverProbe[0] << ',' << stats.receiverProbe[1] << ','
               << stats.receiverProbe[2] << ',' << stats.receiverProbe[3] << ',';
-            for (uint32_t clip = 0u; clip < CLodVirtualShadowMaxSupportedClipmapCount; ++clip) {
+            for (uint32_t clip = 0u; clip < VsmMaxSupportedClipmapCount; ++clip) {
                 o << (clip ? ";" : "") << stats.receiverFlipPageChangedByClip[clip];
             }
             o << '\n';

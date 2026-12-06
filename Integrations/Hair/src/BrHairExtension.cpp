@@ -100,7 +100,7 @@ void BrHairExtension::GatherRaster(const vsm::WriterContext& context, vsm::PassB
     targets.staticPhysicalPages = context.staticPhysicalPages;
     targets.dynamicPhysicalPages = context.dynamicPhysicalPages;
     targets.clipmapInfo = context.clipmapInfo;
-    targets.compactShadowCameras = context.compactShadowCameras;
+    targets.sliceCameras = context.sliceCameras;
     targets.staticActiveBlockMetadata = context.staticActiveBlockMetadata;
     targets.dynamicActiveBlockMetadata = context.dynamicActiveBlockMetadata;
     targets.statistics = context.statistics;

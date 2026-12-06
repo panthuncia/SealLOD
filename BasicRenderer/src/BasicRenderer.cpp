@@ -2999,22 +2999,22 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
     							if (requestedOverride >= 0 && activeClipmapCount != 0u) {
     								requestedOverride = std::min(requestedOverride, static_cast<int32_t>(activeClipmapCount));
     							}
-    							br::extensions::MakeSettingSetter<int32_t>(CLodSkinnedShadowDynamicClipmapCountOverrideSettingName)(
+    							br::extensions::MakeSettingSetter<int32_t>(VsmSkinnedShadowDynamicClipmapCountOverrideSettingName)(
     								requestedOverride);
     						}
                     if (request.args.contains("page_budget")) {
                         br::extensions::MakeSettingSetter<uint32_t>(
-                            CLodDirectionalVirtualShadowPageRenderBudgetSettingName)(
+                            VsmDirectionalPageRenderBudgetSettingName)(
                             request.args.at("page_budget").get<uint32_t>());
                     }
                     if (request.args.contains("upgrade_budget")) {
                         br::extensions::MakeSettingSetter<uint32_t>(
-                            CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName)(
+                            VsmDirectionalUpgradePageRenderBudgetSettingName)(
                             request.args.at("upgrade_budget").get<uint32_t>());
                     }
                     if (request.args.contains("cache_disabled")) {
                         br::extensions::MakeSettingSetter<bool>(
-                            CLodDisableVirtualShadowPageCachingSettingName)(
+                            VsmDisableVirtualShadowPageCachingSettingName)(
                             request.args.at("cache_disabled").get<bool>());
                     }
                     if (request.args.contains("sw_raster_threshold")) {
@@ -3041,19 +3041,19 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                             std::min(request.args.at("dynamic_wind_vertex_cache_mib").get<uint32_t>(), 512u));
                     }
                     if (request.args.contains("directional_lod_bias")) {
-                        br::extensions::MakeSettingSetter<float>(CLodDirectionalVirtualShadowLodBiasSettingName)(
+                        br::extensions::MakeSettingSetter<float>(VsmDirectionalLodBiasSettingName)(
                             request.args.at("directional_lod_bias").get<float>());
                     }
                     if (request.args.contains("local_lod_bias")) {
-                        br::extensions::MakeSettingSetter<float>(CLodLocalVirtualShadowLodBiasSettingName)(
+                        br::extensions::MakeSettingSetter<float>(VsmLocalLodBiasSettingName)(
                             request.args.at("local_lod_bias").get<float>());
                     }
                     if (request.args.contains("local_moving_lod_bias")) {
-                        br::extensions::MakeSettingSetter<float>(CLodLocalVirtualShadowMovingLodBiasSettingName)(
+                        br::extensions::MakeSettingSetter<float>(VsmLocalMovingLodBiasSettingName)(
                             request.args.at("local_moving_lod_bias").get<float>());
                     }
                     if (request.args.contains("local_force_invalidate")) {
-                        br::extensions::MakeSettingSetter<bool>(CLodLocalVirtualShadowForceInvalidateSettingName)(
+                        br::extensions::MakeSettingSetter<bool>(VsmLocalForceInvalidateSettingName)(
                             request.args.at("local_force_invalidate").get<bool>());
                     }
                     if (request.args.contains("raster_mode")) {
@@ -3069,26 +3069,26 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                     }
                 }
                 response["page_budget"] = br::extensions::MakeSettingGetter<uint32_t>(
-                    CLodDirectionalVirtualShadowPageRenderBudgetSettingName)();
+                    VsmDirectionalPageRenderBudgetSettingName)();
                 response["upgrade_budget"] = br::extensions::MakeSettingGetter<uint32_t>(
-                    CLodDirectionalVirtualShadowUpgradePageRenderBudgetSettingName)();
+                    VsmDirectionalUpgradePageRenderBudgetSettingName)();
                 response["cache_disabled"] = br::extensions::MakeSettingGetter<bool>(
-                    CLodDisableVirtualShadowPageCachingSettingName)();
+                    VsmDisableVirtualShadowPageCachingSettingName)();
                 response["sw_raster_threshold"] = br::extensions::MakeSettingGetter<uint32_t>(
                     CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName)();
                 response["directional_lod_bias"] = br::extensions::MakeSettingGetter<float>(
-                    CLodDirectionalVirtualShadowLodBiasSettingName)();
+                    VsmDirectionalLodBiasSettingName)();
                 response["local_lod_bias"] = br::extensions::MakeSettingGetter<float>(
-                    CLodLocalVirtualShadowLodBiasSettingName)();
+                    VsmLocalLodBiasSettingName)();
                 response["local_moving_lod_bias"] = br::extensions::MakeSettingGetter<float>(
-                    CLodLocalVirtualShadowMovingLodBiasSettingName)();
+                    VsmLocalMovingLodBiasSettingName)();
                 response["local_force_invalidate"] = br::extensions::MakeSettingGetter<bool>(
-                    CLodLocalVirtualShadowForceInvalidateSettingName)();
+                    VsmLocalForceInvalidateSettingName)();
     					response["dynamic_wind_inner_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindInnerRadiusSettingName)();
     					response["dynamic_wind_outer_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)();
     					response["skinned_shadow_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)();
     					response["skinned_shadow_dynamic_clipmap_count_override"] =
-    						br::extensions::MakeSettingGetter<int32_t>(CLodSkinnedShadowDynamicClipmapCountOverrideSettingName)();
+    						br::extensions::MakeSettingGetter<int32_t>(VsmSkinnedShadowDynamicClipmapCountOverrideSettingName)();
     					response["skinned_shadow_effective_dynamic_clipmap_count"] =
     						g_clodSkinnedShadowEffectiveDynamicClipmapCount.load(std::memory_order_relaxed);
     					response["skinned_shadow_clipmap_classification"] = nlohmann::json::array();

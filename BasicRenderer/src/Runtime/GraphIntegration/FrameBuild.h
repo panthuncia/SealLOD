@@ -93,7 +93,6 @@ struct FrameInterface {
     std::shared_ptr<org::PixelBuffer> sunShadowMask;
     std::shared_ptr<org::PixelBuffer> stochasticDiffuse;
     std::shared_ptr<org::PixelBuffer> stochasticSpecular;
-    std::shared_ptr<org::PixelBuffer> vsmReceiverHistory;
     uint32_t width = 0, height = 0;   // the render resolution they were made for
     bool rayReconstructionGuides = false;  // whether the guides are among the registrations
     // The attached graph's CLod streaming binding, which its Visibility epoch made (the opaque variant owns streaming). The

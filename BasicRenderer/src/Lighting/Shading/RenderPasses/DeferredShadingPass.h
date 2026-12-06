@@ -15,6 +15,8 @@
 #include "BasicRenderer/Extensions/PassRevision.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
+#include "Integrations/VirtualShadows/BrVsmBindings.h"
+#include <VSM/VsmReceiver.h>
 
 // The deferred pipeline follows the global PSO flags, so it is chosen per frame.
 struct DeferredShadingFrame {
@@ -25,16 +27,11 @@ struct DeferredShadingFrame {
 	bool skybox = false;
 	uint32_t groupsX = 0, groupsY = 0;
 	bool rayTracedSunShadow = false;
-	bool virtualShadowReceiverTelemetry = false;
-	// Only the receiver telemetry reads it; 0 without it, so a kept recording bakes no frame number (M6 step 5). With the
-	// telemetry on, the pass's revision moves every frame and Shading records every frame.
-	uint32_t frameNumber = 0;
 	bool operator==(const DeferredShadingFrame& other) const {
 		return pipeline.PeekPayload() == other.pipeline.PeekPayload() && pipeline.GetGeneration() == other.pipeline.GetGeneration()
 			&& shadowingMode == other.shadowingMode && punctualLights == other.punctualLights && screenSpaceAO == other.screenSpaceAO
 			&& skybox == other.skybox && groupsX == other.groupsX && groupsY == other.groupsY
-			&& rayTracedSunShadow == other.rayTracedSunShadow
-			&& virtualShadowReceiverTelemetry == other.virtualShadowReceiverTelemetry && frameNumber == other.frameNumber;
+			&& rayTracedSunShadow == other.rayTracedSunShadow;
 	}
 };
 
@@ -53,7 +50,8 @@ public:
 		m_rayTracedSunShadow = settingsManager.getSettingGetter<bool>("enableRayTracedShadows")()
 			&& DeviceManager::GetInstance().GetCLodRayTracingSupported() && !stochasticLighting;
 		m_clusteredLightingEnabled = settingsManager.getSettingGetter<bool>("enableClusteredLighting")();
-		// Receiver counters go to CLodStats, which is bound only with the virtual shadow map.
+		// Receiver counters go to Vsm::Stats, and the flicker telemetry to Vsm::ReceiverHistory, which the atlas makes with frame
+		// telemetry on; both exist only with the virtual shadow map.
 		m_virtualShadowReceiverTelemetry = m_virtualShadowMaps &&
 			!br::runtime::renderer_settings::CLodVirtualShadowFrameTelemetryPath().empty();
 	}
@@ -88,19 +86,9 @@ public:
 				Builtin::Surface::Motion);
 
 			if (m_virtualShadowMaps) {
-				builder.ShaderResource(Builtin::Shadows::CLodClipmapInfo,
-					Builtin::Shadows::CLodCompactMainCamera,
-					Builtin::Shadows::CLodCompactShadowCameras,
-					Builtin::Shadows::CLodDirectionalPageViewInfo,
-					Builtin::Shadows::CLodPageMetadata,
-					Builtin::Shadows::CLodPhysicalPages);
-				builder.ShaderResource(Builtin::Shadows::CLodPageTable,
-					org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
-				builder.UnorderedAccess(Builtin::Shadows::CLodStats);
-				if (m_virtualShadowReceiverTelemetry) {
-					builder.UnorderedAccess(Builtin::Shadows::CLodReceiverHistory,
-						org::UavView{static_cast<uint32_t>(org::UAVViewType::Texture2DArrayFull)});
-				}
+				// The VSM's receiver reads (vsm.receiver.v1) under the renderer's names; its statistics and receiver history
+				// with the telemetry.
+				vsm::DeclareReceiverReads(builder, { .telemetry = m_virtualShadowReceiverTelemetry, .bindings = &br::render::BrVsmBindings() });
 			}
 
 		if (m_clusteredLightingEnabled) {
@@ -138,9 +126,8 @@ public:
 		br::render::AppendPipelineRevision(out, m_frame.pipeline);
 		out.push_back(static_cast<uint64_t>(m_frame.shadowingMode) | (uint64_t(m_frame.screenSpaceAO) << 8u)
 			| (uint64_t(m_frame.punctualLights) << 16u) | (uint64_t(m_frame.skybox) << 17u)
-			| (uint64_t(m_frame.rayTracedSunShadow) << 18u) | (uint64_t(m_frame.virtualShadowReceiverTelemetry) << 19u));
+			| (uint64_t(m_frame.rayTracedSunShadow) << 18u));
 		out.push_back((uint64_t(m_frame.groupsX) << 32u) | m_frame.groupsY);
-		out.push_back(m_frame.frameNumber);
 	}
 
 	DeferredShadingFrame Prepare(const org::PassPrepareContext& preparation) {
@@ -172,9 +159,6 @@ private:
 		frame.skybox = m_skyboxEnabled;
 		frame.groupsX = (resolution.x + 7u) / 8u; frame.groupsY = (resolution.y + 7u) / 8u;
 		frame.rayTracedSunShadow = m_rayTracedSunShadow;
-		frame.virtualShadowReceiverTelemetry = m_virtualShadowReceiverTelemetry;
-		frame.frameNumber = m_virtualShadowReceiverTelemetry
-			? static_cast<uint32_t>(update ? update->frameNumber : render->frameNumber) : 0u;
 		return frame;
 	}
 
@@ -186,8 +170,6 @@ public:
 		constants[MiscScreenSpaceAOMode] = static_cast<uint32_t>(frame.screenSpaceAO);
 		constants[MiscEnableSkybox] = frame.skybox ? 1u : 0u;
 		constants[MiscEnableRayTracedSunShadow] = frame.rayTracedSunShadow ? 1u : 0u;
-		constants[MiscEnableVirtualShadowReceiverTelemetry] = frame.virtualShadowReceiverTelemetry ? 1u : 0u;
-		constants[MiscVirtualShadowReceiverTelemetryFrame] = frame.frameNumber;
 		br::render::DispatchCompute(context, frame.pipeline, constants, frame.groupsX, frame.groupsY);
 	}
 

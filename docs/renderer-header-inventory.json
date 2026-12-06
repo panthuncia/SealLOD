@@ -1490,17 +1490,17 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowAdmitPagesRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmAdmitPagesRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowAllocateRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmAllocateRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowApplyUpgradesRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmApplyUpgradesRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
@@ -1510,7 +1510,7 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowBuildActiveBlocksRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmBuildActiveBlocksRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
@@ -1520,77 +1520,77 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmBuildMarkTilesRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowBuildPageListsRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmBuildPageListsRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmClearDirtyBitsRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowClearRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmClearRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowComposeRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmComposeRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmDeduplicatePredictedPagesRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmDirtyHierarchyRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmExpandPredictedPagesRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowFreeWrappedRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmFreeWrappedRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowGatherStatsRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmGatherStatsRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmInvalidateRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmMarkBlocksRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowMarkRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmMarkRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowResolveMarkedBlocksRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmResolveMarkedBlocksRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowSetupRootConstants.h": {
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmSetupRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
@@ -7177,8 +7177,8 @@
       "BasicRenderer/BasicRenderer/generated/BuiltinResources.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowAdmitPagesRootConstants.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowApplyUpgradesRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmAdmitPagesRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmApplyUpgradesRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.h",
@@ -7205,7 +7205,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/ShaderBuffers.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowAllocateRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmAllocateRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Device/DeviceManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
@@ -7232,7 +7232,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowBuildActiveBlocksRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmBuildActiveBlocksRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.h",
       "BasicRenderer/OpenRenderGraph/include/Resources/Buffers/Buffer.h"
@@ -7255,7 +7255,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmBuildMarkTilesRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildMarkTilesPass.h",
       "BasicRenderer/OpenRenderGraph/include/Render/Runtime/UploadTypes.h",
@@ -7280,7 +7280,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/ShaderBuffers.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowBuildPageListsRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmBuildPageListsRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildPageListsPass.h",
@@ -7306,7 +7306,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmClearDirtyBitsRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Device/DeviceManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
@@ -7332,7 +7332,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowClearRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmClearRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapClearPagesPass.h",
@@ -7356,7 +7356,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowComposeRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmComposeRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapComposePagesPass.h",
       "BasicRenderer/OpenRenderGraph/include/Resources/Buffers/Buffer.h"
@@ -7378,7 +7378,7 @@
       "BasicRenderer/BasicRenderer/generated/BuiltinResources.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmDeduplicatePredictedPagesRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapDeduplicatePredictedPagesPass.h",
       "BasicRenderer/OpenRenderGraph/include/Render/ShaderAPI.h",
@@ -7404,7 +7404,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmDirtyHierarchyRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapDirtyHierarchyPass.h",
@@ -7428,7 +7428,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmExpandPredictedPagesRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapExpandPredictedPagesPass.h",
       "BasicRenderer/OpenRenderGraph/include/Resources/Buffers/Buffer.h",
@@ -7451,7 +7451,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowFreeWrappedRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmFreeWrappedRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapFreeWrappedPagesPass.h",
@@ -7476,7 +7476,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowGatherStatsRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmGatherStatsRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapGatherStatsPass.h",
@@ -7504,7 +7504,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualShadowCasterProvider.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/RendererComponents.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowInvalidateRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmInvalidateRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/Scene/ECS/RendererECSManager.h",
@@ -7532,7 +7532,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
       "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodClearUintBufferRootConstants.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmMarkBlocksRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Device/DeviceManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
@@ -7560,7 +7560,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmDirtyHierarchyRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapNonRasterableHierarchyPass.h",
       "BasicRenderer/OpenRenderGraph/include/Resources/Buffers/Buffer.h"
@@ -7582,7 +7582,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/PreparedRenderGraph/PreparedComputeDispatch.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowResolveMarkedBlocksRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmResolveMarkedBlocksRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapResolveMarkedBlocksPass.h",
@@ -7612,7 +7612,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RendererSettings.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/RendererComponents.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/LightStateArtifacts.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/clodVirtualShadowSetupRootConstants.h",
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/vsmSetupRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicRenderer/src/Scene/ECS/RendererECSManager.h",

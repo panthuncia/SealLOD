@@ -236,27 +236,27 @@ void RunTwoLayerLifecycleCases()
     constexpr uint32_t physicalPage = 11u;
     const auto isStaticRasterable = [](uint32_t pageEntry) {
         constexpr uint32_t required =
-            CLodVirtualShadowPageAllocatedMask |
-            CLodVirtualShadowPageDirtyMask |
-            CLodVirtualShadowPageAdmittedThisFrameMask;
+            VsmPageAllocatedMask |
+            VsmPageDirtyMask |
+            VsmPageAdmittedThisFrameMask;
         return (pageEntry & required) == required;
     };
     const auto isDynamicActive = [](uint32_t pageEntry) {
         constexpr uint32_t required =
-            CLodVirtualShadowPageAllocatedMask |
-            CLodVirtualShadowPageVisitedMask;
+            VsmPageAllocatedMask |
+            VsmPageVisitedMask;
         return (pageEntry & required) == required;
     };
     const auto isCompositeSampleable = [&isDynamicActive](uint32_t pageEntry) {
         return isDynamicActive(pageEntry) &&
-            (pageEntry & CLodVirtualShadowPageContentValidMask) != 0u;
+            (pageEntry & VsmPageContentValidMask) != 0u;
     };
 
     uint32_t cleanPageEntry =
         physicalPage |
-        CLodVirtualShadowPageAllocatedMask |
-        CLodVirtualShadowPageVisitedMask |
-        CLodVirtualShadowPageContentValidMask;
+        VsmPageAllocatedMask |
+        VsmPageVisitedMask |
+        VsmPageContentValidMask;
     uint32_t staticDepth = 400u;
     uint32_t dynamicDepth = 123u;
 
@@ -273,7 +273,7 @@ void RunTwoLayerLifecycleCases()
     // persistent static cache before skinned raster.
     if (isDynamicActive(cleanPageEntry)) {
         dynamicDepth =
-            (cleanPageEntry & CLodVirtualShadowPageContentValidMask) != 0u
+            (cleanPageEntry & VsmPageContentValidMask) != 0u
                 ? staticDepth
                 : clearDepth;
     }
@@ -301,14 +301,14 @@ void RunTwoLayerLifecycleCases()
     // contents.
     uint32_t dynamicOnlyEntry =
         physicalPage |
-        CLodVirtualShadowPageAllocatedMask |
-        CLodVirtualShadowPageVisitedMask |
-        CLodVirtualShadowPageDirtyMask;
+        VsmPageAllocatedMask |
+        VsmPageVisitedMask |
+        VsmPageDirtyMask;
     const uint32_t staticAdmissionsBefore = 7u;
     dynamicDepth = 300u;
     if (!isDynamicActive(dynamicOnlyEntry) ||
         isStaticRasterable(dynamicOnlyEntry) ||
-        (dynamicOnlyEntry & CLodVirtualShadowPageContentValidMask) != 0u ||
+        (dynamicOnlyEntry & VsmPageContentValidMask) != 0u ||
         staticAdmissionsBefore != 7u) {
         throw std::runtime_error(
             "skinned VSM work affected static validity or admission");
@@ -318,7 +318,7 @@ void RunTwoLayerLifecycleCases()
     // and finalization establish valid contents; stale static texels cannot be
     // composed into the current frame.
     staticDepth = 17u;
-    if ((dynamicOnlyEntry & CLodVirtualShadowPageContentValidMask) != 0u) {
+    if ((dynamicOnlyEntry & VsmPageContentValidMask) != 0u) {
         dynamicDepth = (std::min)(dynamicDepth, staticDepth);
     }
     if (dynamicDepth != 300u) {
@@ -331,8 +331,8 @@ void RunTwoLayerLifecycleCases()
     // and rastered as part of this frame's dynamic-active set.
     const uint32_t inactiveCachedEntry =
         physicalPage |
-        CLodVirtualShadowPageAllocatedMask |
-        CLodVirtualShadowPageContentValidMask;
+        VsmPageAllocatedMask |
+        VsmPageContentValidMask;
     if (isCompositeSampleable(inactiveCachedEntry) ||
         !isCompositeSampleable(cleanPageEntry)) {
         throw std::runtime_error(
@@ -375,18 +375,18 @@ void RunFallbackDependencyOverflowLifecycleCase()
 {
     uint32_t pageEntry =
         23u |
-        CLodVirtualShadowPageAllocatedMask |
-        CLodVirtualShadowPageDirtyMask |
-        CLodVirtualShadowPageContentValidMask |
-        CLodVirtualShadowPageRerenderedThisFrameMask;
+        VsmPageAllocatedMask |
+        VsmPageDirtyMask |
+        VsmPageContentValidMask |
+        VsmPageRerenderedThisFrameMask;
     bool physicalDirty = true;
 
     // Dependency-output overflow is auxiliary bookkeeping failure. The
     // successfully rendered contents must remain visible while the exact page
     // is queued for another capture attempt.
-    pageEntry &= ~CLodVirtualShadowPageRerenderedThisFrameMask;
-    if ((pageEntry & CLodVirtualShadowPageContentValidMask) == 0u ||
-        (pageEntry & CLodVirtualShadowPageDirtyMask) == 0u ||
+    pageEntry &= ~VsmPageRerenderedThisFrameMask;
+    if ((pageEntry & VsmPageContentValidMask) == 0u ||
+        (pageEntry & VsmPageDirtyMask) == 0u ||
         !physicalDirty) {
         throw std::runtime_error(
             "fallback dependency overflow invalidated rendered shadow contents");
@@ -394,10 +394,10 @@ void RunFallbackDependencyOverflowLifecycleCase()
 
     // Admission of that page on a later frame consumes the retained physical
     // dirty bit and replaces the still-sampleable cached contents.
-    pageEntry &= ~CLodVirtualShadowPageContentValidMask;
+    pageEntry &= ~VsmPageContentValidMask;
     physicalDirty = false;
-    if ((pageEntry & CLodVirtualShadowPageDirtyMask) == 0u ||
-        (pageEntry & CLodVirtualShadowPageContentValidMask) != 0u ||
+    if ((pageEntry & VsmPageDirtyMask) == 0u ||
+        (pageEntry & VsmPageContentValidMask) != 0u ||
         physicalDirty) {
         throw std::runtime_error(
             "fallback dependency retry did not enter the normal clear lifecycle");
@@ -411,47 +411,47 @@ void RunExactPageTokenCases()
     constexpr uint32_t contentGeneration = 1234u;
     constexpr uint32_t clipmap = 3u;
     constexpr uint32_t virtualAddress = 77u;
-    constexpr CLodVirtualShadowPageToken token{
+    constexpr VsmPageToken token{
         physicalPage,
         allocationGeneration,
         contentGeneration,
         clipmap,
         virtualAddress
     };
-    constexpr CLodVirtualShadowPhysicalPageMeta metadata{
+    constexpr VsmPhysicalPageMeta metadata{
         virtualAddress,
         contentGeneration,
         (allocationGeneration <<
-            CLodVirtualShadowPhysicalPageAllocationGenerationShift) |
-            CLodVirtualShadowPhysicalPageResidentFlag,
+            VsmPhysicalPageAllocationGenerationShift) |
+            VsmPhysicalPageResidentFlag,
         clipmap
     };
     constexpr uint32_t pageEntry =
         physicalPage |
-        CLodVirtualShadowPageAllocatedMask |
-        CLodVirtualShadowPageContentValidMask;
-    static_assert(CLodVirtualShadowPageTokenMatches(token, metadata, pageEntry));
+        VsmPageAllocatedMask |
+        VsmPageContentValidMask;
+    static_assert(VsmPageTokenMatches(token, metadata, pageEntry));
 
     auto changedAllocation = metadata;
     changedAllocation.flags +=
-        1u << CLodVirtualShadowPhysicalPageAllocationGenerationShift;
-    if (CLodVirtualShadowPageTokenMatches(token, changedAllocation, pageEntry)) {
+        1u << VsmPhysicalPageAllocationGenerationShift;
+    if (VsmPageTokenMatches(token, changedAllocation, pageEntry)) {
         throw std::runtime_error("reused physical page accepted stale VSM token");
     }
     auto changedContent = metadata;
     ++changedContent.lastTouchedFrame;
-    if (CLodVirtualShadowPageTokenMatches(token, changedContent, pageEntry)) {
+    if (VsmPageTokenMatches(token, changedContent, pageEntry)) {
         throw std::runtime_error("rerendered page accepted stale VSM token");
     }
     auto changedOwner = metadata;
     ++changedOwner.ownerVirtualAddress;
-    if (CLodVirtualShadowPageTokenMatches(token, changedOwner, pageEntry)) {
+    if (VsmPageTokenMatches(token, changedOwner, pageEntry)) {
         throw std::runtime_error("reassigned virtual page accepted stale VSM token");
     }
-    if (CLodVirtualShadowPageTokenMatches(
+    if (VsmPageTokenMatches(
             token,
             metadata,
-            pageEntry & ~CLodVirtualShadowPageContentValidMask)) {
+            pageEntry & ~VsmPageContentValidMask)) {
         throw std::runtime_error("invalid cached content accepted VSM token");
     }
 }
@@ -536,9 +536,9 @@ void RunDirectionalClipFitCases()
     }
     if (std::abs(
             fractionallyScaled.front().size /
-                static_cast<float>(CLodVirtualShadowFixedVirtualPageCountPerAxis) -
+                static_cast<float>(VsmFixedVirtualPageCountPerAxis) -
             fitted.front().size /
-                static_cast<float>(CLodVirtualShadowFixedVirtualPageCountPerAxis) *
+                static_cast<float>(VsmFixedVirtualPageCountPerAxis) *
                 fractionalResolutionScale) > 0.0001f) {
         throw std::runtime_error(
             "fractional VSM resolution scale did not produce a fractional page size");
@@ -579,7 +579,7 @@ void RunDirectionalClipFitCases()
     for (const Cascade& clip : largeWorldFitted) {
         const float pageWorldSize =
             clip.size /
-            static_cast<float>(CLodVirtualShadowFixedVirtualPageCountPerAxis);
+            static_cast<float>(VsmFixedVirtualPageCountPerAxis);
         const float expectedTranslationX =
             static_cast<float>(clip.pageOffsetX) * pageWorldSize;
         const float expectedTranslationY =
@@ -630,9 +630,9 @@ bool ProjectToFace(const CameraInfo& face, DirectX::XMVECTOR positionWS, DirectX
 void RunLocalShadowCases()
 {
     using namespace br::lighting;
-    static_assert(CLodVirtualShadowMaxSliceCount ==
-        CLodVirtualShadowFirstLocalSlice + CLodVirtualShadowMaxLocalFaceCount * CLodVirtualShadowLocalSlicesPerFace);
-    static_assert(CLodVirtualShadowMaxPhysicalPageCount <= CLodVirtualShadowPhysicalPageIndexMask);
+    static_assert(VsmMaxSliceCount ==
+        VsmFirstLocalSlice + VsmMaxLocalFaceCount * VsmLocalSlicesPerFace);
+    static_assert(VsmMaxPhysicalPageCount <= VsmPhysicalPageIndexMask);
 
     // Face counts: a spot is one face, a point light or a spot wider than 60 degrees a cube.
     const auto spot = MakeLocalLight(Components::LightType::Spot, {0.0f, 5.0f, 0.0f}, 20.0f, 0.5f);
@@ -643,7 +643,7 @@ void RunLocalShadowCases()
     }
 
     // A spot's face sees its whole cone.
-    const auto spotFaces = BuildLocalShadowFaceCameras(spot, CLodVirtualShadowFixedVirtualResolution, 2048u);
+    const auto spotFaces = BuildLocalShadowFaceCameras(spot, VsmFixedVirtualResolution, 2048u);
     if (spotFaces.size() != 1u) {
         throw std::runtime_error("a spot light did not get one face");
     }
@@ -660,7 +660,7 @@ void RunLocalShadowCases()
 
     // Each direction falls in the cube face its dominant axis picks (the lookup's choice), at least the guard band
     // from that face's edge, so filter taps never leave the face.
-    const auto cube = BuildLocalShadowFaceCameras(point, CLodVirtualShadowFixedVirtualResolution, 2048u);
+    const auto cube = BuildLocalShadowFaceCameras(point, VsmFixedVirtualResolution, 2048u);
     if (cube.size() != 6u) {
         throw std::runtime_error("a point light did not get six faces");
     }

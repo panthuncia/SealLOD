@@ -1350,9 +1350,6 @@ void Renderer::UpdateFrameInterface(uint64_t primaryViewID) {
         frameInterface.sunShadowMask = texture(1, rhi::Format::R8_UNorm, "CLod RT sun shadow");
         frameInterface.stochasticDiffuse = texture(4, rhi::Format::R16G16B16A16_Float, "Stochastic lighting diffuse");
         frameInterface.stochasticSpecular = texture(4, rhi::Format::R16G16B16A16_Float, "Stochastic lighting specular");
-        // VSM flicker telemetry: the deferred pass reprojects each pixel's shadow outcome against the previous frame's
-        // (ping-pong slices).
-        frameInterface.vsmReceiverHistory = texture(4, rhi::Format::R32G32B32A32_UInt, "CLod VSM receiver history", 2);
         frameInterface.width = resolution.x;
         frameInterface.height = resolution.y;
         frameInterface.rayReconstructionGuides = guides;
@@ -1559,8 +1556,6 @@ void Renderer::DeclareFrameProviders(org::RenderGraph& graph) {
         graph.RegisterResource(Builtin::StochasticLighting::Diffuse, frameInterface.stochasticDiffuse);
         graph.RegisterResource(Builtin::StochasticLighting::Specular, frameInterface.stochasticSpecular);
     }
-    if (!br::runtime::renderer_settings::CLodVirtualShadowFrameTelemetryPath().empty() && frameInterface.vsmReceiverHistory)
-        graph.RegisterResource(Builtin::Shadows::CLodReceiverHistory, frameInterface.vsmReceiverHistory);
     // The directional virtual shadow map, which Visibility's shadow variant writes and Shading's receivers (deferred shading, the
     // alpha variant) read: the renderer's objects, so a graph of another epoch binds what Visibility's graph writes even when it
     // is rebuilt alone. Visibility's own graph takes them from the variant.
@@ -1568,11 +1563,11 @@ void Renderer::DeclareFrameProviders(org::RenderGraph& graph) {
     if (in.directionalVsm && hostEpoch != br::render::kNoFrameEpoch && hostEpoch != br::render::HostEpochOf(br::render::kVisibilityEpoch)) {
         const auto& vsm = *in.directionalVsm;
         const std::pair<org::ResourceIdentifier, const std::shared_ptr<org::Resource>*> receivers[] = {
-            {Builtin::Shadows::CLodPageTable, &vsm.pageTable}, {Builtin::Shadows::CLodPhysicalPages, &vsm.physicalPages},
-            {Builtin::Shadows::CLodClipmapInfo, &vsm.clipmapInfo}, {Builtin::Shadows::CLodCompactMainCamera, &vsm.mainCamera},
-            {Builtin::Shadows::CLodCompactShadowCameras, &vsm.shadowCameras},
-            {Builtin::Shadows::CLodDirectionalPageViewInfo, &vsm.pageViewInfo}, {Builtin::Shadows::CLodPageMetadata, &vsm.pageMetadata},
-            {Builtin::Shadows::CLodStats, &vsm.stats}};
+            {Builtin::Shadows::VsmPageTable, &vsm.pageTable}, {Builtin::Shadows::VsmPhysicalPages, &vsm.physicalPages},
+            {Builtin::Shadows::VsmClipmapInfo, &vsm.clipmapInfo}, {Builtin::Shadows::VsmFrame, &vsm.frame},
+            {Builtin::Shadows::VsmSliceCameras, &vsm.shadowCameras},
+            {Builtin::Shadows::VsmPhysicalPageInfo, &vsm.pageMetadata},
+            {Builtin::Shadows::VsmStats, &vsm.stats}, {Builtin::Shadows::VsmReceiverHistory, &vsm.receiverHistory}};
         for (const auto& [id, resource] : receivers)
             if (*resource) graph.RegisterResource(id, *resource);
     }
@@ -2283,7 +2278,14 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 extensionType = CLodExtensionType::Shadow;
                 extensionId = "CLodShadow";
                 // The atlas is the renderer's, shared by every graph that binds it (R1: the largest VRAM item).
-                vsm::EnsureDirectionalAtlas(persistent.directionalVsm, vsm::Services::FromHost(br::render::BrVsmModuleHost()));
+                // The deferred pass records receiver telemetry with frame telemetry on (VSM_RECEIVER_TELEMETRY): the atlas then
+                // makes the receiver history, at the render size.
+                vsm::EnsureDirectionalAtlas(persistent.directionalVsm, vsm::Services::FromHost(br::render::BrVsmModuleHost()),
+                    vsm::AtlasReceiverOptions{
+                        .telemetry = !br::runtime::renderer_settings::CLodVirtualShadowFrameTelemetryPath().empty(),
+                        .renderWidth = in.renderResolution.x,
+                        .renderHeight = in.renderResolution.y,
+                    });
                 directionalVsm = std::make_shared<const ProducerPersistentState::DirectionalVsmResources>(persistent.directionalVsm);
                 // The other epochs' graphs register the same objects for their receivers (DeclareFrameProviders).
                 in.directionalVsm = directionalVsm;

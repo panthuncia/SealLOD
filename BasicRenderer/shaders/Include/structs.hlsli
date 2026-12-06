@@ -77,17 +77,7 @@ struct PerFrameBuffer {
     float clusterZSplitDepth; // view-space depth to switch to log
     
     uint frameIndex; // 0 to 64
-    uint shadowVirtualSmrtDirectionalCountsPacked;
-    float shadowVirtualSmrtMaxRayAngleFromLightDegrees;
-    float shadowVirtualSmrtRayLengthScaleDirectional;
-    float shadowVirtualSmrtMaxTraceDistanceWorld;
-    uint shadowVirtualReceiverTraceEnabled;
-    uint shadowVirtualReceiverTraceSampleCount;
-    float shadowVirtualReceiverTraceMaxDistanceWorld;
-    float shadowVirtualReceiverTraceUncertaintyScale;
-    float shadowVirtualReceiverTraceDepthSafetyScale;
-    float shadowVirtualSmrtMaxLateralTexels;
-    float deltaTime; // the frame's elapsed seconds (PerFrameCB); was shadowVirtualReceiverTracePad1
+    float deltaTime; // the frame's elapsed seconds (PerFrameCB)
     uint terrainStochasticSamplingEnabled;
     uint terrainStochasticDiffuseEnabled;
     uint terrainStochasticNormalEnabled;

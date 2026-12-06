@@ -167,15 +167,15 @@
       "Specular": {}
     },
     "Shadows": {
-      "CLodClipmapInfo": {},
-      "CLodPhysicalPages": {},
-      "CLodPageTable": {},
-      "CLodPageMetadata": {},
-      "CLodStats": {},
-      "CLodDirectionalPageViewInfo": {},
-      "CLodCompactMainCamera": {},
-      "CLodCompactShadowCameras": {},
-      "CLodReceiverHistory": {}
+      "VsmClipmapInfo": {},
+      "VsmPhysicalPages": {},
+      "VsmPageTable": {},
+      "VsmPhysicalPageInfo": {},
+      "VsmStats": {},
+      "VsmFrame": {},
+      "VsmSliceCameras": {},
+      "VsmViewSlices": {},
+      "VsmReceiverHistory": {}
     },
     "PPLL": {
       "HeadPointerTexture": {},

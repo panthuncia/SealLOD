@@ -17,121 +17,6 @@
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
 
-#if defined(CLOD_VSM_RECEIVER_TELEMETRY)
-// Only a pass that binds Vsm::Stats as a UAV may define
-// CLOD_VSM_RECEIVER_TELEMETRY (the primary deferred pass). One atomic per wave
-// per counter.
-#define CLOD_VSM_RECEIVER_COUNT(statsBuffer, field, predicate) \
-    { \
-        const uint clodVsmReceiverCount = WaveActiveCountBits(predicate); \
-        if (WaveIsFirstLane() && clodVsmReceiverCount != 0u) \
-        { \
-            InterlockedAdd(statsBuffer[0].field, clodVsmReceiverCount); \
-        } \
-    }
-
-void CLodVirtualShadowRecordReceiverTelemetry(
-    CLodVirtualShadowDebugInfo debugInfo,
-    float shadow,
-    uint2 pixel,
-    float3 positionWS,
-    float linearDepth,
-    Camera mainCamera)
-{
-    RWStructuredBuffer<CLodVirtualShadowStats> stats =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::Stats)];
-    const uint preferred = debugInfo.preferredClipmapIndex;
-    const uint sampled = debugInfo.sampledClipmapIndex;
-    const bool noSample = sampled == 0xFFFFFFFFu;
-    const bool preferredMissed = sampled != preferred;
-    const uint entry = debugInfo.preferredPageEntry;
-    const bool allocated = (entry & kCLodVirtualShadowAllocatedMask) != 0u;
-    const bool visited = (entry & kCLodVirtualShadowVisitedMask) != 0u;
-    const bool hasContent = (entry &
-        (kCLodVirtualShadowContentValidMask | kCLodVirtualShadowDynamicContentMask)) != 0u;
-
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverLookupPixels, true);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverPreferredSampledPixels, !preferredMissed);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverFallbackOnePixels, !noSample && sampled == preferred + 1u);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverFallbackTwoPixels, !noSample && sampled == preferred + 2u);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverNoSamplePixels, noSample);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverPreferredUnallocatedPixels, preferredMissed && !allocated);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverPreferredNotVisitedPixels, preferredMissed && allocated && !visited);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverPreferredNoContentPixels, preferredMissed && allocated && visited && !hasContent);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverPreferredTagMismatchPixels, preferredMissed &&
-        (debugInfo.flags & kCLodVirtualShadowDebugFlagCachedPageTagMismatch) != 0u);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverPreferredDepthMissingPixels, preferredMissed &&
-        (debugInfo.flags & kCLodVirtualShadowDebugFlagSampledDepthMissing) != 0u);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverTexelClearedPixels,
-        (debugInfo.flags & kCLodVirtualShadowDebugFlagSampledTexelCleared) != 0u);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverShadowedPixels, shadow > 0.5f);
-
-    // Flicker: reproject to the previous frame's pixel and compare outcomes.
-    // Slices ping-pong on the full frame number; a texel is only trusted when
-    // the previous frame wrote it and its depth matches this surface.
-    RWTexture2DArray<uint4> history =
-        ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::Shadows::CLodReceiverHistory)];
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    const uint frameNumber = GetRootVirtualShadowReceiverTelemetryFrame();
-    const uint writeSlice = frameNumber & 1u;
-    const uint readSlice = writeSlice ^ 1u;
-    const uint shadow8 = (uint)round(saturate(shadow) * 255.0f);
-    const bool hard = (debugInfo.flags & kCLodVirtualShadowDebugFlagFiniteDepthShadowed) != 0u;
-    const uint clip5 = min(sampled, 31u);
-    const uint packed = shadow8 | (hard ? 0x100u : 0u) | (clip5 << 9u) | 0x8000u;
-
-    const float3 previousViewPos = mul(float4(positionWS, 1.0f), mainCamera.prevView).xyz;
-    const float4 previousClip = mul(float4(previousViewPos, 1.0f), mainCamera.prevJitteredProjection);
-    bool historyValid = false;
-    uint4 previous = uint4(0u, 0u, 0u, 0u);
-    if (previousClip.w > 1.0e-6f)
-    {
-        const float2 previousNdc = previousClip.xy / previousClip.w;
-        const float2 previousUv = float2(previousNdc.x * 0.5f + 0.5f, 0.5f - previousNdc.y * 0.5f);
-        const float2 screen = float2(perFrame.screenResX, perFrame.screenResY);
-        if (all(previousUv >= 0.0f) && all(previousUv < 1.0f))
-        {
-            const uint2 previousPixel = min((uint2)(previousUv * screen), (uint2)screen - 1u);
-            previous = history[uint3(previousPixel, readSlice)];
-            const float previousLinearDepth = -previousViewPos.z;
-            historyValid =
-                (previous.x & 0x8000u) != 0u &&
-                previous.w == frameNumber - 1u &&
-                abs(asfloat(previous.z) - previousLinearDepth) <= 0.02f * max(previousLinearDepth, 1.0e-3f);
-        }
-    }
-    history[uint3(pixel, writeSlice)] = uint4(packed, debugInfo.sampledPhysicalPageIndex, asuint(linearDepth), frameNumber);
-
-    const uint previousShadow8 = previous.x & 0xFFu;
-    const bool previousHard = (previous.x & 0x100u) != 0u;
-    const uint previousClip5 = (previous.x >> 9u) & 31u;
-    const uint shadowChange = shadow8 > previousShadow8 ? shadow8 - previousShadow8 : previousShadow8 - shadow8;
-    const bool flip = historyValid && shadowChange > 127u;
-    const bool hardFlip = historyValid && hard != previousHard;
-    const bool clipChanged = previousClip5 != clip5;
-    const bool samePage = !clipChanged && previous.y == debugInfo.sampledPhysicalPageIndex;
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverHistoryValidPixels, historyValid);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverFlipPixels, flip);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverHardFlipPixels, hardFlip);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverFlipClipChangedPixels, flip && clipChanged);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverFlipSamePagePixels, flip && samePage);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverFlipPageChangedPixels, flip && !clipChanged && !samePage);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverHardFlipSamePagePixels, hardFlip && samePage);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverSoftOnlyFlipPixels, flip && !hardFlip);
-    CLOD_VSM_RECEIVER_COUNT(stats, receiverFlipToLitPixels, flip && shadow8 < previousShadow8);
-    if (flip && !clipChanged && !samePage && clip5 < kCLodVirtualShadowClipmapCount)
-    {
-        InterlockedAdd(stats[0].receiverFlipPageChangedByClip[clip5], 1u);
-    }
-    if (all(pixel == uint2(perFrame.screenResX / 2u, perFrame.screenResY / 2u)))
-    {
-        stats[0].receiverProbe[0] = packed;
-        stats[0].receiverProbe[1] = debugInfo.sampledPhysicalPageIndex;
-        stats[0].receiverProbe[2] = historyValid ? previous.x : 0u;
-        stats[0].receiverProbe[3] = historyValid ? previous.y : 0xFFFFFFFFu;
-    }
-}
-#endif
 
 struct LightingParameters {
     float3 fragPos;
@@ -462,30 +347,28 @@ struct DirectLightingResult
     float3 specular;
     // The lookup of the light the VSM debug views show (PerFrameBuffer::vsmDebugLightIndex), sun or local.
     bool hasShadowDebug;
-    CLodVirtualShadowDebugInfo shadowDebug;
+    VsmReceiverDebugInfo shadowDebug;
     uint clusterIndex; // PSO_CLUSTERED_LIGHTING: the fragment's cluster Z slice and its light count.
     uint clusterLightCount;
 };
 
-// Whether outputType is one of the VSM debug views, which show the debugged light's lookup.
-bool VirtualShadowDebugOutput(uint outputType)
+// The VSM debug view (kVsmDebugView*, vsmReceiver.v1.hlsli) an output type shows, kVsmDebugViewNone for any other output.
+uint BrVsmDebugView(uint outputType)
 {
     switch (outputType)
     {
-    case OUTPUT_VSM_PREFERRED_CLIPMAP:
-    case OUTPUT_VSM_SAMPLED_CLIPMAP:
-    case OUTPUT_VSM_PAGE_STATE:
-    case OUTPUT_VSM_PHYSICAL_PAGE:
-    case OUTPUT_VSM_RERENDERED_THIS_FRAME:
-    case OUTPUT_VSM_CACHED_BASIS_CORRECTION:
-    case OUTPUT_VSM_PAGE_LOCAL_TEXEL:
-    case OUTPUT_VSM_DEPTH_MARGIN:
-    case OUTPUT_VSM_CLIP_COMPARISON:
-    case OUTPUT_VSM_CLIP_GRID_OFFSET:
-    case OUTPUT_VSM_TRACE_FOOTPRINT:
-        return true;
-    default:
-        return false;
+    case OUTPUT_VSM_PREFERRED_CLIPMAP: return kVsmDebugViewPreferredClipmap;
+    case OUTPUT_VSM_SAMPLED_CLIPMAP: return kVsmDebugViewSampledClipmap;
+    case OUTPUT_VSM_PAGE_STATE: return kVsmDebugViewPageState;
+    case OUTPUT_VSM_PHYSICAL_PAGE: return kVsmDebugViewPhysicalPage;
+    case OUTPUT_VSM_RERENDERED_THIS_FRAME: return kVsmDebugViewRerenderedThisFrame;
+    case OUTPUT_VSM_CACHED_BASIS_CORRECTION: return kVsmDebugViewCachedBasisCorrection;
+    case OUTPUT_VSM_PAGE_LOCAL_TEXEL: return kVsmDebugViewPageLocalTexel;
+    case OUTPUT_VSM_DEPTH_MARGIN: return kVsmDebugViewDepthMargin;
+    case OUTPUT_VSM_CLIP_COMPARISON: return kVsmDebugViewClipComparison;
+    case OUTPUT_VSM_CLIP_GRID_OFFSET: return kVsmDebugViewClipGridOffset;
+    case OUTPUT_VSM_TRACE_FOOTPRINT: return kVsmDebugViewTraceFootprint;
+    default: return kVsmDebugViewNone;
     }
 }
 
@@ -509,10 +392,9 @@ float EvaluateLightOcclusion(
             const float pixelWorldSize = abs(fragmentInfo.fragPosViewSpace.z) * 2.0f /
                 max(abs(mainCamera.projection[1][1]) * (float)max(localPerFrame.screenResY, 1u), 1.0e-6f);
             const bool collectDebug = lightIndex == localPerFrame.vsmDebugLightIndex && !result.hasShadowDebug &&
-                VirtualShadowDebugOutput(localPerFrame.outputType);
-            CLodVirtualShadowDebugInfo localDebugInfo = CLodVirtualShadowInitDebugInfo(0xFFFFFFFFu);
-            const float localOcclusion = CLodVirtualShadowLookupLocalOcclusion(
-                light,
+                BrVsmDebugView(localPerFrame.outputType) != kVsmDebugViewNone;
+            VsmReceiverDebugInfo localDebugInfo = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
+            const float localOcclusion = VsmLocalOcclusion(
                 (uint)light.shadowViewInfoIndex,
                 fragmentInfo.fragPosWorldSpace.xyz,
                 fragmentInfo.normalWS,
@@ -532,23 +414,23 @@ float EvaluateLightOcclusion(
 
     float occlusion = 0.0f;
     bool shadowMapped = false;
-    CLodVirtualShadowDebugInfo shadowDebugInfo = CLodVirtualShadowInitDebugInfo(0xFFFFFFFFu);
+    VsmReceiverDebugInfo shadowDebugInfo = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
 #if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
     if (options.virtualShadowMaps && light.shadowViewInfoIndex >= 0)
     {
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-        StructuredBuffer<unsigned int> directionalShadowViewInfoIndexBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::DirectionalLightCascadeBuffer)];
-        StructuredBuffer<Camera> cameraBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-        occlusion = calculateDirectionalVSMShadowDetailed(
-            fragmentInfo.pixelCoords,
-            fragmentInfo.fragPosWorldSpace,
-            fragmentInfo.fragPosViewSpace,
-            fragmentInfo.normalWS,
-            light,
-            perFrame.numDirectionalClipmaps,
-            perFrame.shadowCascadeSplits,
-            directionalShadowViewInfoIndexBuffer,
-            cameraBuffer,
+        Texture2D<float4> blueNoise = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Noise::BlueNoise2D)];
+        VsmReceiverInput receiver;
+        receiver.pixel = fragmentInfo.pixelCoords;
+        receiver.positionWS = fragmentInfo.fragPosWorldSpace;
+        receiver.viewDepth = -fragmentInfo.fragPosViewSpace.z;
+        receiver.normalWS = fragmentInfo.normalWS;
+        occlusion = VsmDirectionalOcclusion(
+            receiver,
+            light.dirWorldSpace.xyz,
+            light.sourceHalfAngleDegrees,
+            blueNoise,
+            VsmDebugViewNeedsClipComparison(BrVsmDebugView(perFrame.outputType)),
             shadowDebugInfo);
         shadowMapped = true;
     }
@@ -560,17 +442,13 @@ float EvaluateLightOcclusion(
 
     if (shadowMapped)
     {
-#if defined(CLOD_VSM_RECEIVER_TELEMETRY)
-        if (GetRootEnableVirtualShadowReceiverTelemetry())
-        {
-            CLodVirtualShadowRecordReceiverTelemetry(
-                shadowDebugInfo,
-                occlusion,
-                (uint2)fragmentInfo.pixelCoords,
-                fragmentInfo.fragPosWorldSpace,
-                -fragmentInfo.fragPosViewSpace.z,
-                mainCamera);
-        }
+#if defined(VSM_RECEIVER_TELEMETRY)
+        VsmReceiverRecordTelemetry(
+            shadowDebugInfo,
+            occlusion,
+            (uint2)fragmentInfo.pixelCoords,
+            fragmentInfo.fragPosWorldSpace,
+            -fragmentInfo.fragPosViewSpace.z);
 #endif
         ConstantBuffer<PerFrameBuffer> debugPerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
         if (!result.hasShadowDebug && lightIndex == debugPerFrame.vsmDebugLightIndex)
@@ -622,7 +500,7 @@ void AccumulateDirectLight(
     // the shadow lookup is skipped: for the sun that is several virtual shadow map samples. VSM debug views still take it.
     ConstantBuffer<PerFrameBuffer> facingPerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     if ((dot(lightingParameters.normal, lightData.lightToFrag) <= 0.0f || dot(lightingParameters.normal, lightingParameters.viewDir) <= 0.0f)
-        && !VirtualShadowDebugOutput(facingPerFrame.outputType))
+        && BrVsmDebugView(facingPerFrame.outputType) == kVsmDebugViewNone)
     {
         return;
     }
@@ -643,7 +521,7 @@ DirectLightingResult EvaluateDirectLighting(FragmentInfo fragmentInfo, Camera ma
 {
     DirectLightingResult result = (DirectLightingResult)0;
     result.hasShadowDebug = false;
-    result.shadowDebug = CLodVirtualShadowInitDebugInfo(0xFFFFFFFFu);
+    result.shadowDebug = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
     // Stochastic lighting shades every analytic light (docs/stochastic_lighting.md); the caller adds its result.
     if (!options.punctualLights || options.stochasticLights)
     {
@@ -685,34 +563,16 @@ uint2 VirtualShadowDebugPayload(DirectLightingResult direct, uint outputType)
     {
         return uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
     }
-    const CLodVirtualShadowDebugInfo shadowDebugInfo = direct.shadowDebug;
-    switch (outputType)
+    const uint view = BrVsmDebugView(outputType);
+    if (view == kVsmDebugViewNone)
     {
-    case OUTPUT_VSM_PREFERRED_CLIPMAP:
-        return PackDebugFloat3(CLodVirtualShadowDebugClipmapColor(shadowDebugInfo.preferredClipmapIndex));
-    case OUTPUT_VSM_SAMPLED_CLIPMAP:
-        return PackDebugFloat3(CLodVirtualShadowDebugClipmapColor(shadowDebugInfo.sampledClipmapIndex));
-    case OUTPUT_VSM_PAGE_STATE:
-        return PackDebugFloat3(CLodVirtualShadowDebugPageStateColor(shadowDebugInfo));
-    case OUTPUT_VSM_PHYSICAL_PAGE:
-        return PackDebugUint(shadowDebugInfo.sampledPhysicalPageIndex == 0xFFFFFFFFu ? 0u : (shadowDebugInfo.sampledPhysicalPageIndex + 1u));
-    case OUTPUT_VSM_RERENDERED_THIS_FRAME:
-        return PackDebugFloat3(CLodVirtualShadowDebugRerenderedThisFrameColor(shadowDebugInfo));
-    case OUTPUT_VSM_CACHED_BASIS_CORRECTION:
-        return PackDebugFloat3(CLodVirtualShadowDebugCachedBasisColor(shadowDebugInfo));
-    case OUTPUT_VSM_PAGE_LOCAL_TEXEL:
-        return PackDebugFloat3(CLodVirtualShadowDebugPageLocalTexelColor(shadowDebugInfo));
-    case OUTPUT_VSM_DEPTH_MARGIN:
-        return PackDebugFloat3(CLodVirtualShadowDebugDepthMarginColor(shadowDebugInfo));
-    case OUTPUT_VSM_CLIP_COMPARISON:
-        return PackDebugFloat3(CLodVirtualShadowDebugClipComparisonColor(shadowDebugInfo));
-    case OUTPUT_VSM_CLIP_GRID_OFFSET:
-        return PackDebugFloat3(CLodVirtualShadowDebugClipGridOffsetColor(shadowDebugInfo));
-    case OUTPUT_VSM_TRACE_FOOTPRINT:
-        return PackDebugFloat3(CLodVirtualShadowDebugTraceFootprintColor(shadowDebugInfo));
-    default:
         return uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
     }
+    if (view == kVsmDebugViewPhysicalPage)
+    {
+        return PackDebugUint(VsmReceiverDebugPhysicalPageId(direct.shadowDebug));
+    }
+    return PackDebugFloat3(VsmReceiverDebugColor(view, direct.shadowDebug));
 }
 
 // Emission, through the coat and fuzz layers above it where those are compiled in.

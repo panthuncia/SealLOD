@@ -143,15 +143,15 @@ struct Builtin {
     inline static constexpr std::string_view Tlas = "Builtin::RayTracing::Tlas";
   };
   struct Shadows {
-    inline static constexpr std::string_view CLodClipmapInfo = "Builtin::Shadows::CLodClipmapInfo";
-    inline static constexpr std::string_view CLodCompactMainCamera = "Builtin::Shadows::CLodCompactMainCamera";
-    inline static constexpr std::string_view CLodCompactShadowCameras = "Builtin::Shadows::CLodCompactShadowCameras";
-    inline static constexpr std::string_view CLodDirectionalPageViewInfo = "Builtin::Shadows::CLodDirectionalPageViewInfo";
-    inline static constexpr std::string_view CLodPageMetadata = "Builtin::Shadows::CLodPageMetadata";
-    inline static constexpr std::string_view CLodPageTable = "Builtin::Shadows::CLodPageTable";
-    inline static constexpr std::string_view CLodPhysicalPages = "Builtin::Shadows::CLodPhysicalPages";
-    inline static constexpr std::string_view CLodReceiverHistory = "Builtin::Shadows::CLodReceiverHistory";
-    inline static constexpr std::string_view CLodStats = "Builtin::Shadows::CLodStats";
+    inline static constexpr std::string_view VsmClipmapInfo = "Builtin::Shadows::VsmClipmapInfo";
+    inline static constexpr std::string_view VsmFrame = "Builtin::Shadows::VsmFrame";
+    inline static constexpr std::string_view VsmPageTable = "Builtin::Shadows::VsmPageTable";
+    inline static constexpr std::string_view VsmPhysicalPageInfo = "Builtin::Shadows::VsmPhysicalPageInfo";
+    inline static constexpr std::string_view VsmPhysicalPages = "Builtin::Shadows::VsmPhysicalPages";
+    inline static constexpr std::string_view VsmReceiverHistory = "Builtin::Shadows::VsmReceiverHistory";
+    inline static constexpr std::string_view VsmSliceCameras = "Builtin::Shadows::VsmSliceCameras";
+    inline static constexpr std::string_view VsmStats = "Builtin::Shadows::VsmStats";
+    inline static constexpr std::string_view VsmViewSlices = "Builtin::Shadows::VsmViewSlices";
   };
   struct SkeletonResources {
     inline static constexpr std::string_view BoneTransforms = "Builtin::SkeletonResources::BoneTransforms";

@@ -13,7 +13,7 @@
 #define HAIR_SHADOW_VIEW_COUNT kVsmClipmapCount
 
 typedef VsmClipmapInfo HairShadowView;
-typedef VsmCompactShadowCameraInfo HairShadowCamera;
+typedef VsmSliceCamera HairShadowCamera;
 
 HairShadowView HairShadowLoadView(uint views, uint viewIndex)
 {
@@ -23,7 +23,7 @@ HairShadowView HairShadowLoadView(uint views, uint viewIndex)
 
 HairShadowCamera HairShadowLoadCamera(uint cameras, uint viewIndex)
 {
-    StructuredBuffer<VsmCompactShadowCameraInfo> shadowCameras = ResourceDescriptorHeap[cameras];
+    StructuredBuffer<VsmSliceCamera> shadowCameras = ResourceDescriptorHeap[cameras];
     return shadowCameras[viewIndex];
 }
 
@@ -49,7 +49,7 @@ float HairShadowViewTexelWorldSize(HairShadowView view)
 
 uint HairShadowViewResolution(HairShadowView view)
 {
-    return view.virtualResolution;
+    return kVsmFixedVirtualResolution;
 }
 
 float4x4 HairShadowCameraViewProjection(HairShadowCamera camera)
@@ -65,14 +65,10 @@ float4x4 HairShadowCameraView(HairShadowCamera camera)
 // The pages a sphere covers in a clipmap. A clipmap is an orthographic view, so the sphere's extent there is its radius
 // times the lengths of the view-projection's x and y columns.
 bool BrHairShadowSpherePages(float3 center, float radius, VsmClipmapInfo clipmap,
-    VsmCompactShadowCameraInfo camera, out uint2 minPage, out uint2 maxPage)
+    VsmSliceCamera camera, out uint2 minPage, out uint2 maxPage)
 {
     minPage = 0u.xx;
     maxPage = 0u.xx;
-    if (clipmap.pageTableResolution == 0u || clipmap.pageTableResolution > kVsmMaxPageTableResolution)
-    {
-        return false;
-    }
     const float4 clipCenter = mul(float4(center, 1.0f), camera.viewProjection);
     if (!(abs(clipCenter.w) > 1.0e-6f))
     {

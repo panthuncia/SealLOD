@@ -293,7 +293,7 @@ public:
             {{L"PSO_TERRAIN", L"1"},
              {L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1"},
              {L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1"},
-             {L"CLOD_VSM_ADAPTIVE_RECEIVER_SCREEN_TRACE", L"1"}}));
+             {L"VSM_RECEIVER_SCREEN_TRACE", L"1"}}));
         bindings.visibleClusters = builder.ShaderResource(m_visibleClusterResource).View();
         if (m_reyesDiceQueueResource) {
             bindings.reyesDiceQueue = builder.ShaderResource(m_reyesDiceQueueResource).View();

@@ -589,7 +589,7 @@ std::vector<Cascade> setupDirectionalClipmaps(
     // snapping ownership to an adjacent integer clip level.
     const float clipZeroScale = unscaledClipZeroScale *
         std::max(resolutionScale, 1.0e-4f);
-    const float ndcPageSize = 2.0f / static_cast<float>(CLodVirtualShadowFixedVirtualPageCountPerAxis);
+    const float ndcPageSize = 2.0f / static_cast<float>(VsmFixedVirtualPageCountPerAxis);
     const float clampedShadowDistanceLowerBound = std::max(shadowDistanceLowerBound, 1.0f);
     const float clipHeightOffsetScale = 5.0f;
     const float clipNearScale = 0.01f;
