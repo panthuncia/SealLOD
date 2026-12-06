@@ -3,8 +3,8 @@
 #
 #   CLodBrSupport    the CLod host services (MeshIngestBuilder.cpp: task runner over TaskSchedulerManager, skeleton artifact
 #                    check), BasicRenderer's cache source identity (NormalizeCacheSourcePath), and sources the renderer and
-#                    its CLod tests share (TaskSchedulerManager, its telemetry, the skeleton artifact check, the Reyes
-#                    tessellation tables). CLodBuildCore does not link it: BasicRenderer and the CLod tests link both.
+#                    its CLod tests share (TaskSchedulerManager, its telemetry, the skeleton artifact check). CLodBuildCore
+#                    does not link it: BasicRenderer and the CLod tests link both.
 #   CLodEvalTests    CLodEval's tests, which build caches through BasicRenderer's task scheduler and vertex layouts.
 #
 # All are compiled once here and linked by the renderer rather than being compiled again in each executable.
@@ -32,8 +32,6 @@ add_library(CLodBrSupport STATIC
     "${BR_SRC}/Assets/Cache/Skeleton/SkeletonArtifactValidation.cpp"
     "${BR_SRC}/Diagnostics/Telemetry/FrameTaskGraphTelemetry.cpp"
     "${BR_SRC}/Runtime/Scheduling/TaskSchedulerManager.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/ClusterLOD/src/Runtime/VirtualGeometry/Reyes/Tessellation/ReyesTessellationGeneratedReferenceSource.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/ClusterLOD/src/Runtime/VirtualGeometry/Reyes/Tessellation/ReyesTessellationTable.cpp"
 )
 set_target_properties(CLodBrSupport PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 target_compile_definitions(CLodBrSupport PRIVATE NOMINMAX _UNICODE UNICODE)
@@ -54,16 +52,7 @@ target_include_directories(CLodBrSupport PRIVATE
     "${BR_ROOT}"
     "${BR_ROOT}/shaders"
     "${BR_ROOT}/generated"
-    # CLodCommon.h takes the VSM's limits and state from the VSM library's plain types (VSM/VsmTypes.h).
-    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/VirtualShadows/include"
-    # The Reyes tables live with the CLod runtime's sources.
-    "${CMAKE_CURRENT_LIST_DIR}/../Plugins/ClusterLOD/src/Runtime"
 )
-# Headers reached through the Reyes tables' includes. Include paths only: nothing here links the RHI or graph.
-foreach(_clod_core_headers BasicRHI::BasicRHI OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)
-    target_include_directories(CLodBrSupport PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_INCLUDE_DIRECTORIES>)
-    target_compile_definitions(CLodBrSupport PRIVATE $<TARGET_PROPERTY:${_clod_core_headers},INTERFACE_COMPILE_DEFINITIONS>)
-endforeach()
 target_link_libraries(CLodBrSupport
     PUBLIC
         CLodCacheFormat  # CLod's headers and its cache root, which BasicRenderer's caches share

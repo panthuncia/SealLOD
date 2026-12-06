@@ -19,6 +19,7 @@
 #include "Integrations/CLod/BrCLodFrameSource.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
 #include "Integrations/CLod/BrCLodPublishedState.h"
+#include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include "Integrations/CLod/BrCLodRuntime.h"
 #include "Transparency/Integration/BrOitShaderInterfaces.h"
 #include "Runtime/Device/DeviceManager.h"
@@ -88,6 +89,8 @@ namespace br::render {
 		services.device = [] { return DeviceManager::GetInstance().GetDevice(); };
 		services.publishedState = MakeBrCLodPublishedState();
 		services.shadingDefines = BrShadingDefines;
+		services.rasterBucketTraits = BrCLodRasterBucketTraits;
+		services.rasterBucketDefines = BrCLodRasterBucketDefines;
 		// The renderer's graphs bind ORG's global heaps, which the default service allocates from.
 		services.descriptors = org::runtime::CreateDefaultDescriptorService();
 		services.makeLinearDepthDownsamplePass = [] { return std::make_shared<DownsamplePass>(); };

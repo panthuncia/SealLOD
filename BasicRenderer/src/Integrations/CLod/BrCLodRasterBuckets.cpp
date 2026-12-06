@@ -1,10 +1,14 @@
+#include "Integrations/CLod/BrCLodRasterBuckets.h"
+
 #include <CLod/Runtime/CLodRasterBucketTraits.h>
 
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 
+namespace br::render {
+
 // BasicRenderer's raster buckets are keyed by MaterialRasterFlags. Its forward-shading bits (UV set count, vertex colour, the
 // OpenPBR lobes) only choose defines for AVBOIT shading, so they have no trait.
-uint32_t CLodHostRasterBucketTraits(uint32_t hostRasterFlags)
+uint32_t BrCLodRasterBucketTraits(uint32_t hostRasterFlags)
 {
 	uint32_t traits = CLodRasterBucketTraitNone;
 	if ((hostRasterFlags & MaterialRasterFlagsAlphaTest) != 0u) {
@@ -22,7 +26,7 @@ uint32_t CLodHostRasterBucketTraits(uint32_t hostRasterFlags)
 	return traits;
 }
 
-std::vector<org::modules::PipelineShaderDefine> CLodHostRasterBucketDefines(uint32_t hostRasterFlags)
+std::vector<org::modules::PipelineShaderDefine> BrCLodRasterBucketDefines(uint32_t hostRasterFlags)
 {
 	const auto flags = static_cast<MaterialRasterFlags>(hostRasterFlags);
 	static constexpr const wchar_t* uvCountValues[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8" };
@@ -37,3 +41,5 @@ std::vector<org::modules::PipelineShaderDefine> CLodHostRasterBucketDefines(uint
 		{ L"CLOD_FORWARD_EMISSION", HasForwardEmission(flags) ? L"1" : L"0" },
 	};
 }
+
+} // namespace br::render

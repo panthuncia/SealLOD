@@ -4,6 +4,7 @@
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include "BasicRenderer/Pipeline/MeshDrawWorkload.h"
 #include <CLod/Runtime/CLodRasterBucketTraits.h>
+#include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include "Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
 
@@ -163,17 +164,16 @@ void TestSlotLifecycle()
 // CLod reads raster buckets only through the host's traits; BR's must name the same PSO state its raster flags did.
 void TestRasterBucketTraits()
 {
-    Require(CLodHostRasterBucketTraits(MaterialRasterFlagsNone) == CLodRasterBucketTraitNone,
+    Require(br::render::BrCLodRasterBucketTraits(MaterialRasterFlagsNone) == CLodRasterBucketTraitNone,
         "an opaque single-sided bucket has no traits");
     const MaterialRasterFlags all = MaterialRasterFlagsAlphaTest | MaterialRasterFlagsDoubleSided |
         MaterialRasterFlagsGeometricDisplacement | MaterialRasterFlagsSkinned;
-    Require(CLodHostRasterBucketTraits(all) == (CLodRasterBucketTraitAlphaTest | CLodRasterBucketTraitDoubleSided |
+    Require(br::render::BrCLodRasterBucketTraits(all) == (CLodRasterBucketTraitAlphaTest | CLodRasterBucketTraitDoubleSided |
         CLodRasterBucketTraitDisplaced | CLodRasterBucketTraitSkinned), "each raster flag maps to its trait");
-    Require(CLodRasterBucketHasTrait(MaterialRasterFlagsDoubleSided, CLodRasterBucketTraitDoubleSided) &&
-        !CLodRasterBucketHasTrait(MaterialRasterFlagsDoubleSided, CLodRasterBucketTraitAlphaTest),
+    Require(br::render::BrCLodRasterBucketTraits(MaterialRasterFlagsDoubleSided) == CLodRasterBucketTraitDoubleSided,
         "double-sided buckets disable culling and nothing else");
     const MaterialRasterFlags forwardOnly = WithForwardGlint(WithForwardUvSetCount(MaterialRasterFlagsNone, 2u), true);
-    Require(CLodHostRasterBucketTraits(forwardOnly) == CLodRasterBucketTraitNone,
+    Require(br::render::BrCLodRasterBucketTraits(forwardOnly) == CLodRasterBucketTraitNone,
         "forward shading bits choose defines only, not traits");
 }
 }

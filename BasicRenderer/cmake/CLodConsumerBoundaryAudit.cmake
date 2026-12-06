@@ -10,15 +10,16 @@
 #
 # - Files under src/ and include/ outside CLod and src/Integrations/CLod/ may have none. This fails on the first.
 # - src/Integrations/CLod/ holds BasicRenderer's adapters to CLod's contracts (mesh registry, frame source, scene inputs, bindings).
-#   They still use some internals; their count is a ratchet that fails only above CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING. When
-#   a change lowers it, lower the ceiling to match.
-# - tests/ is not checked: CLod's own tests move with it.
+#   Their count fails above CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING (0: they use the public headers only).
+# - tests/ is not checked: its white-box tests of CLod's passes include the runtime's private sources on purpose (the
+#   BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR include in BasicRenderer/CMakeLists.txt). The compiler enforces the rest: src/Runtime is
+#   a private include directory of CLodRuntime.
 cmake_minimum_required(VERSION 3.16)
 if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
 endif()
 if(NOT DEFINED CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING)
-    set(CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING 2)
+    set(CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING 0)
 endif()
 get_filename_component(_root "${CLOD_BR_ROOT}" ABSOLUTE)
 

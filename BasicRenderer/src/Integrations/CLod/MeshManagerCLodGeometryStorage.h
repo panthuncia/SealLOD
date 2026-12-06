@@ -1,7 +1,7 @@
 #pragma once
 #include "Integrations/CLod/MeshManager.h"
 #include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
-#include "VirtualGeometry/GeometryStorage/CLodGeometryStorage.h"
+#include <CLod/Runtime/CLodGeometryStorage.h>
 
 class MeshManagerCLodGeometryStorage final : public ICLodGeometryStorage {
 public:

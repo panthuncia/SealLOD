@@ -332,7 +332,6 @@ set(SOURCES
     # src/Materials
     "src/Materials/Material.cpp"
     "src/Materials/MaterialManager.cpp"
-    "src/Materials/CLodHostRasterBucketTraits.cpp"
     "src/Materials/TextureStreaming/MaterialTextureStreaming.cpp"
     "src/Materials/TextureStreaming/MaterialTextureTransferService.cpp"
     "src/Materials/TextureStreaming/TextureStreamingManager.cpp"
@@ -523,6 +522,7 @@ set(SOURCES
     "src/Integrations/CLod/BrCLodHost.cpp"
     "src/Integrations/CLod/BrCLodFrameSource.cpp"
     "src/Integrations/CLod/BrCLodRuntime.cpp"
+    "src/Integrations/CLod/BrCLodRasterBuckets.cpp"
     "src/Integrations/CLod/BrCLodDebugPanel.cpp"
     "src/Pipeline/PipelineState/RtShaderTable.cpp"
 )
@@ -559,10 +559,7 @@ target_include_directories(BasicRendererHeaders INTERFACE
     # The VSM's public headers (VSM/...): the writer contract BasicRenderer's caster header aliases.
     "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include"
     # The transparency module's contract (OIT/...): the AVBOIT passes and CLod's transparent output use it.
-    "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include"
-    # The CLod runtime's own sources (VirtualGeometry/..., VirtualShadows/..., Transparency/GraphIntegration/CLodAlphaVariant.h),
-    # which the renderer compiles (CLOD_RUNTIME_SOURCES) and whose internal headers its CLod integration and tests still include.
-    "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/src/Runtime")
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
 # The VSM library: its writer contract and invalidation queue.
@@ -818,6 +815,8 @@ set_target_properties(${BASICRENDERER_DEMO_TARGET} PROPERTIES
 )
 add_executable(ShaderPreprocessTests "tests/ShaderPreprocessTests.cpp")
 add_executable(SkeletonArtifactCacheTests "tests/SkeletonArtifactCacheTests.cpp")
+# White-box tests of CLod runtime internals (CLodUploadStream, the culling and raster passes) see the runtime's private sources.
+set(BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR "$<TARGET_PROPERTY:CLodRuntime,SOURCE_DIR>/src/Runtime")
 add_executable(PipelineRecipeTests "tests/PipelineRecipeTests.cpp")
 add_executable(RendererShaderStoreTests "tests/RendererShaderStoreTests.cpp")
 add_executable(MaterialEvalVariantTests "tests/MaterialEvalVariantTests.cpp")
@@ -854,7 +853,7 @@ target_compile_definitions(CLodCacheFormatTests PRIVATE NOMINMAX)
 add_executable(AsyncStateGraphTests "tests/AsyncStateGraphTests.cpp")
 target_link_libraries(AsyncStateGraphTests PRIVATE ${PROJECT_NAME})
 target_compile_features(AsyncStateGraphTests PRIVATE cxx_std_23)
-target_include_directories(AsyncStateGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
+target_include_directories(AsyncStateGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR}")
 if(WIN32)
     add_executable(GraphJobTests "tests/GraphJobTests.cpp")
     target_link_libraries(GraphJobTests PRIVATE ${PROJECT_NAME} ORGModuleServices::AsyncStateGraph
@@ -875,6 +874,7 @@ target_include_directories(CLodCoordinatorTests PRIVATE
     "${BASICRENDERER_SOURCE_ROOT}/src"
     "${BASICRENDERER_REPO_ROOT}/OpenRenderGraph/include")
 target_compile_features(CLodCoordinatorTests PRIVATE cxx_std_23)
+target_include_directories(CLodCoordinatorTests PRIVATE "${BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR}")
 target_link_libraries(CLodCoordinatorTests PRIVATE ${PROJECT_NAME})
 
 set(BASICRENDERER_IMGUI_SOURCE_VERSION "1.91.9" CACHE STRING "ImGui source release used when vcpkg's transient build tree is unavailable.")
@@ -1904,7 +1904,7 @@ target_link_libraries(PipelineRecipeTests PRIVATE ${PROJECT_NAME})
 target_link_libraries(RendererShaderStoreTests PRIVATE ${PROJECT_NAME})
 target_include_directories(RendererShaderStoreTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(RendererShaderStoreTests PRIVATE cxx_std_23)
-target_include_directories(PipelineRecipeTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
+target_include_directories(PipelineRecipeTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR}")
 target_link_libraries(MaterialEvalVariantTests PRIVATE ${PROJECT_NAME})
 target_include_directories(MaterialEvalVariantTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(MaterialOwnershipGuardTests PRIVATE ${PROJECT_NAME})

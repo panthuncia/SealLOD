@@ -18,7 +18,7 @@
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
 #include <BasicRenderer/Streaming/GeometryRequests.h>
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
-#include "VirtualGeometry/GeometryStorage/CLodGeometryStore.h"
+#include <CLod/Runtime/CLodGeometryStore.h>
 #include "Runtime/Settings/SettingsManager.h"
 #include "RenderPasses/Base/PassReturn.h"
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
