@@ -122,7 +122,7 @@ public:
     explicit VsmExtension(std::shared_ptr<VirtualShadowMapBuild> build);
     ~VsmExtension() override;
 
-    // Its passes read CLod's view and scene inputs (CLodIn::*), as the shadow variant's did.
+    // The VSM's own (vsm::Manifest): the host views it imports and its anchors.
     const org::ModuleManifest* GetManifest() const override;
     void PrepareForBuild(org::RenderGraph& rg) override;
     void GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses) override;

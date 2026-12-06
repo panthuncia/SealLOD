@@ -6,6 +6,7 @@
 #include <spdlog/spdlog.h>
 
 #include <VSM/VsmAtlas.h>
+#include <VSM/VsmManifest.h>
 #include <VSM/VsmNames.h>
 
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
@@ -16,7 +17,6 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "VirtualGeometry/GraphIntegration/CLodExtensionShared.h"
-#include "VirtualGeometry/GraphIntegration/CLodManifest.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAdmitPagesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.h"
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapBuildActiveBlocksPass.h"
@@ -418,8 +418,7 @@ VsmExtension::~VsmExtension() = default;
 
 const org::ModuleManifest* VsmExtension::GetManifest() const
 {
-    static const org::ModuleManifest manifest = clod::MakeCLodManifest(clod::CLodManifestRole::Shadow);
-    return &manifest;
+    return &vsm::Manifest();
 }
 
 void VsmExtension::PrepareForBuild(org::RenderGraph& rg)

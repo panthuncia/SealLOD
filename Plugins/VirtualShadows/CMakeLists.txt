@@ -35,9 +35,11 @@ add_library(VsmCore STATIC
     include/VSM/VsmServices.h
     include/VSM/VsmAtlas.h
     include/VSM/VsmBuildOptions.h
+    include/VSM/VsmManifest.h
     src/VsmWriter.cpp
     src/VsmServices.cpp
     src/VsmAtlas.cpp
+    src/VsmManifest.cpp
 )
 add_library(ORGVirtualShadows::Core ALIAS VsmCore)
 set_target_properties(VsmCore PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
