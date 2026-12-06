@@ -25,6 +25,8 @@
 #include "Resources/PixelBuffer.h"
 #include <VSM/RootConstants/clodVirtualShadowSetupRootConstants.h>
 
+namespace vsm {
+
 namespace {
 
 // A view's camera (the host's, org::modules::scene::Camera) in DirectXMath types, for the setup's math.
@@ -657,3 +659,5 @@ void VirtualShadowMapSetupPass::Record(const VirtualShadowMapSetupBindings& bind
     const uint32_t groups = (frame.pageTableResolution + 7u) / 8u;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, c, groups, groups, frame.sliceCount);
 }
+
+} // namespace vsm

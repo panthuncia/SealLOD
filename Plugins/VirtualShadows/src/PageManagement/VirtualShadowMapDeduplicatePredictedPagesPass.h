@@ -11,6 +11,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapDeduplicatePredictedPagesBindings {
     org::modules::ModulePipeline clearStatePipeline, deduplicatePipeline;
     org::DeclaredViewToken rawPages, rawCount, scratch, pages, pageCount;
@@ -51,3 +53,5 @@ private:
     std::shared_ptr<org::Buffer> m_dirtyFlagsBuffer;
     uint32_t m_physicalPageCount = 0u;
 };
+
+} // namespace vsm

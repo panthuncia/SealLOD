@@ -20,7 +20,9 @@ namespace org { class PixelBuffer; }
 
 // The directional virtual shadow map's resources for one frame build: the page table and physical atlases, page management's
 // working buffers, and what receivers read. The VSM extension runs page management over them; writers draw into them.
-struct VsmResources {
+namespace vsm {
+
+struct FrameResources {
     std::shared_ptr<org::PixelBuffer> pageTable;
     std::shared_ptr<org::PixelBuffer> physicalPages;       // the dynamic layer
     std::shared_ptr<org::PixelBuffer> staticPhysicalPages;
@@ -71,7 +73,7 @@ struct VsmResources {
 
 // The lead writer: the one that schedules its own raster passes in its own extension (CLod's shadow variant), from the
 // rasterBegin anchor. It fills this while it gathers, which it does before the VSM extension (the host registers it first).
-struct VsmLeadWriterLink {
+struct LeadWriterLink {
     bool gathered = false;
     // Its last raster pass: the other writers' raster passes and the tail follow it. Empty: it drew nothing, and the VSM
     // gathers no raster passes and no tail.
@@ -80,9 +82,9 @@ struct VsmLeadWriterLink {
 
 // One frame build's virtual shadow map: its resources and its writers, shared by the VSM extension and the CLod shadow
 // variant. Whichever is made first makes the resources.
-class VirtualShadowMapBuild {
+class Build {
 public:
-    explicit VirtualShadowMapBuild(vsm::BuildOptions options);
+    explicit Build(vsm::BuildOptions options);
 
     const vsm::BuildOptions& Options() const noexcept { return m_options; }
     // The services of the options' host, looked up once.
@@ -90,8 +92,8 @@ public:
     // The VSM's state: the options' or the build's own.
     const std::shared_ptr<vsm::State>& SharedState() const noexcept { return m_state; }
     // Made on the first call, from the build's settings and the host's persistent atlas.
-    const VsmResources& Resources();
-    VsmLeadWriterLink& LeadWriter() noexcept { return m_leadWriter; }
+    const FrameResources& Resources();
+    LeadWriterLink& LeadWriter() noexcept { return m_leadWriter; }
 
     // The passes the VSM's anchors stand for.
     static vsm::Anchors Anchors();
@@ -107,20 +109,20 @@ private:
     vsm::Services m_services;
     std::shared_ptr<vsm::State> m_state;
     std::once_flag m_resourcesMade;
-    VsmResources m_resources;
-    VsmLeadWriterLink m_leadWriter;
+    FrameResources m_resources;
+    LeadWriterLink m_leadWriter;
     bool m_resetRequested = true;
 };
 
 // The virtual shadow map's page management as its own extension ("VirtualShadows", after CLodShadow in the visibility epoch):
 // setup, invalidation, marking, allocation, admission, clearing and active blocks before the writers draw; the writers'
 // preparation and raster passes; fallback pages, dirty bits and composition after. It provides the resources receivers read.
-// Still in BasicRenderer (stage A2 of the CLod library plan). Page upgrades come from vsm::BuildOptions::upgrades; moved
+// Page upgrades come from vsm::BuildOptions::upgrades; moved
 // instances are the CLod writer's preparation pass.
-class VsmExtension final : public org::IRenderGraphExtension, public org::IResourceProvider {
+class Extension final : public org::IRenderGraphExtension, public org::IResourceProvider {
 public:
-    explicit VsmExtension(std::shared_ptr<VirtualShadowMapBuild> build);
-    ~VsmExtension() override;
+    explicit Extension(std::shared_ptr<Build> build);
+    ~Extension() override;
 
     // The VSM's own (vsm::Manifest): the host views it imports and its anchors.
     const org::ModuleManifest* GetManifest() const override;
@@ -136,5 +138,7 @@ private:
     std::string AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName);
     void AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName);
 
-    std::shared_ptr<VirtualShadowMapBuild> m_build;
+    std::shared_ptr<Build> m_build;
 };
+
+} // namespace vsm

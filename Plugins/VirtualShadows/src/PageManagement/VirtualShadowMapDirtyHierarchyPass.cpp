@@ -10,6 +10,8 @@
 #include "Resources/PixelBuffer.h"
 #include <VSM/RootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapDirtyHierarchyPass::VirtualShadowMapDirtyHierarchyPass(
     vsm::Services services,
     std::shared_ptr<vsm::State> state,
@@ -70,3 +72,5 @@ void VirtualShadowMapDirtyHierarchyPass::Record(const VirtualShadowMapDirtyHiera
         recording.Commands().Dispatch(groups, groups, sliceCount);
     }
 }
+
+} // namespace vsm

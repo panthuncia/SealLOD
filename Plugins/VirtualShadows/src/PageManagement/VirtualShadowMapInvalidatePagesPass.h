@@ -12,6 +12,8 @@ namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 namespace vsm { class InvalidationQueue; }
 
+namespace vsm {
+
 struct VirtualShadowMapInvalidatePagesBindings {
     org::modules::ModulePipeline boundsPipeline;
     org::DeclaredViewToken clipmapInfo, bounds;
@@ -61,3 +63,5 @@ private:
     uint32_t m_pendingBoundsCount = 0u;
     bool m_invalidateAllActiveClipmaps = false;
 };
+
+} // namespace vsm

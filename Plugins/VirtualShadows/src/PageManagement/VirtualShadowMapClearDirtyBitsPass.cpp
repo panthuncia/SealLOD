@@ -11,6 +11,8 @@
 
 #include <VSM/RootConstants/clodVirtualShadowClearDirtyBitsRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapClearDirtyBitsPass::VirtualShadowMapClearDirtyBitsPass(
     vsm::Services services,
     std::shared_ptr<vsm::State> state,
@@ -67,3 +69,5 @@ void VirtualShadowMapClearDirtyBitsPass::Record(const VirtualShadowMapClearDirty
     const uint32_t groups = (frame.pageTableResolution + 7u) / 8u;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, groups, groups, frame.activeSliceCount);
 }
+
+} // namespace vsm

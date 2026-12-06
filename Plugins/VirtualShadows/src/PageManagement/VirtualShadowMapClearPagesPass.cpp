@@ -11,6 +11,8 @@
 
 #include <VSM/RootConstants/clodVirtualShadowClearRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapClearPagesPass::VirtualShadowMapClearPagesPass(
     vsm::Services services,
     std::shared_ptr<org::PixelBuffer> staticPagesTexture,
@@ -80,3 +82,5 @@ void VirtualShadowMapClearPagesPass::Record(const VirtualShadowMapClearPagesBind
     constants[CLOD_VIRTUAL_SHADOW_CLEAR_DYNAMIC_CONTENT_FILTER_ENABLED] = bindings.dynamicContentFilter ? 1u : 0u;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, frame.maxPhysicalPages);
 }
+
+} // namespace vsm

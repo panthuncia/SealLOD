@@ -10,6 +10,8 @@
 
 namespace org { class Buffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapBuildDispatchArgsBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken sourceCounter, indirectArgs;
@@ -42,3 +44,5 @@ private:
     uint32_t m_threadsPerGroup = 64u;
     uint32_t m_maxWorkItemCount = 0xFFFFFFFFu;
 };
+
+} // namespace vsm

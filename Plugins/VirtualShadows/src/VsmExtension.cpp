@@ -35,6 +35,8 @@
 #include "PageManagement/VirtualShadowMapResolveMarkedBlocksPass.h"
 #include "PageManagement/VirtualShadowMapSetupPass.h"
 
+namespace vsm {
+
 namespace {
 
 std::string PassName(std::string_view suffix)
@@ -58,7 +60,7 @@ org::ExternalInsertPoint MakeShadowTailInsertPoint(const std::string& afterPassN
 
 } // namespace
 
-// ---- VirtualShadowMapBuild
+// ---- Build
 
 namespace {
 
@@ -70,19 +72,19 @@ vsm::Services ServicesOf(const vsm::BuildOptions& options)
 
 } // namespace
 
-VirtualShadowMapBuild::VirtualShadowMapBuild(vsm::BuildOptions options)
+Build::Build(vsm::BuildOptions options)
     : m_options(std::move(options))
     , m_services(ServicesOf(m_options))
     , m_state(m_options.state ? m_options.state : std::make_shared<vsm::State>())
 {}
 
-const VsmResources& VirtualShadowMapBuild::Resources()
+const FrameResources& Build::Resources()
 {
     std::call_once(m_resourcesMade, [this] { MakeResources(); });
     return m_resources;
 }
 
-vsm::Anchors VirtualShadowMapBuild::Anchors()
+vsm::Anchors Build::Anchors()
 {
     // Writers prepare after the wrapped pages are freed, draw once the pages are allocated, cleared and their active blocks
     // built (the prelude's last pass), and are done before the fallback pages are finalized; the compose ends the VSM's frame.
@@ -94,7 +96,7 @@ vsm::Anchors VirtualShadowMapBuild::Anchors()
     };
 }
 
-vsm::WriterContext VirtualShadowMapBuild::MakeWriterContext()
+vsm::WriterContext Build::MakeWriterContext()
 {
     const auto& resources = Resources();
     vsm::WriterContext context{};
@@ -115,12 +117,12 @@ vsm::WriterContext VirtualShadowMapBuild::MakeWriterContext()
     return context;
 }
 
-bool VirtualShadowMapBuild::TakeResetRequest() noexcept
+bool Build::TakeResetRequest() noexcept
 {
     return std::exchange(m_resetRequested, false);
 }
 
-void VirtualShadowMapBuild::MakeResources()
+void Build::MakeResources()
 {
     const auto Publish = [this](vsm::DiagnosticBuffer buffer, const auto& resource) {
         if (resource && m_options.publishResource) m_options.publishResource(resource, buffer);
@@ -404,32 +406,32 @@ void VirtualShadowMapBuild::MakeResources()
     for (const auto& buffer : r.upgradeUploadBuffers) tag(buffer);
 }
 
-// ---- VsmExtension
+// ---- Extension
 
-VsmExtension::VsmExtension(std::shared_ptr<VirtualShadowMapBuild> build)
+Extension::Extension(std::shared_ptr<Build> build)
     : m_build(std::move(build))
 {
-    if (!m_build) throw std::invalid_argument("VsmExtension needs a VirtualShadowMapBuild");
+    if (!m_build) throw std::invalid_argument("Extension needs a Build");
     m_build->Resources();
 }
 
-VsmExtension::~VsmExtension() = default;
+Extension::~Extension() = default;
 
-const org::ModuleManifest* VsmExtension::GetManifest() const
+const org::ModuleManifest* Extension::GetManifest() const
 {
     return &vsm::Manifest();
 }
 
-void VsmExtension::PrepareForBuild(org::RenderGraph& rg)
+void Extension::PrepareForBuild(org::RenderGraph& rg)
 {
     rg.RegisterProvider(this);
 }
 
-void VsmExtension::GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>& outPasses)
+void Extension::GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>& outPasses)
 {
     const auto& link = m_build->LeadWriter();
     if (!link.gathered) {
-        throw std::logic_error("VsmExtension gathered before the CLod shadow variant: register VirtualShadows after CLodShadow");
+        throw std::logic_error("Extension gathered before the CLod shadow variant: register VirtualShadows after CLodShadow");
     }
     AppendPrelude(outPasses);
     if (link.lastRasterPass.empty()) {
@@ -439,7 +441,7 @@ void VsmExtension::GatherStructuralPasses(org::RenderGraph&, std::vector<org::Ex
     AppendTail(outPasses, lastWriterPass);
 }
 
-void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
+void Extension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
 {
     const vsm::Services& services = m_build->HostServices();
     const auto& r = m_build->Resources();
@@ -687,7 +689,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     outPasses.push_back(std::move(shadowDirtyHierarchyPassDesc));
 }
 
-std::string VsmExtension::AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
+std::string Extension::AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
 {
     const auto& writers = m_build->Options().writers;
     if (!writers || writers->Empty()) {
@@ -698,7 +700,7 @@ std::string VsmExtension::AppendWriterRasterPasses(std::vector<org::ExternalPass
     return builder.LastPassName();
 }
 
-void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
+void Extension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
 {
     const vsm::Services& services = m_build->HostServices();
     const auto& r = m_build->Resources();
@@ -768,7 +770,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     outPasses.push_back(std::move(shadowComposePagesPassDesc));
 }
 
-std::shared_ptr<org::Resource> VsmExtension::ProvideResource(org::ResourceIdentifier const& key)
+std::shared_ptr<org::Resource> Extension::ProvideResource(org::ResourceIdentifier const& key)
 {
     // The graph may ask at preparation, after the build: the setting as the build was made, not the live one.
     const auto& r = m_build->Resources();
@@ -795,7 +797,7 @@ std::shared_ptr<org::Resource> VsmExtension::ProvideResource(org::ResourceIdenti
     return nullptr;
 }
 
-std::vector<org::ResourceIdentifier> VsmExtension::GetSupportedKeys()
+std::vector<org::ResourceIdentifier> Extension::GetSupportedKeys()
 {
     if (!m_build->Resources().providerEnabled) {
         return {};
@@ -818,3 +820,5 @@ std::vector<org::ResourceIdentifier> VsmExtension::GetSupportedKeys()
         org::ResourceIdentifier{ "sarp.vsm.directional.page-metadata" },
     };
 }
+
+} // namespace vsm

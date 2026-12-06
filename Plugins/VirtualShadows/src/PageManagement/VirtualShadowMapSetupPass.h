@@ -19,6 +19,8 @@ namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 namespace vsm { class WriterRegistry; }
 
+namespace vsm {
+
 struct VirtualShadowMapSetupBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken pageTable, pageMetadata, allocationCount, dirtyFlags;
@@ -119,3 +121,5 @@ private:
     };
     std::array<LocalFaceState, CLodVirtualShadowMaxLocalFaceCount> m_previousLocalFaces{};
 };
+
+} // namespace vsm

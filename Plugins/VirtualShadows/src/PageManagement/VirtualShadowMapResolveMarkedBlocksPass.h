@@ -10,6 +10,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapResolveMarkedBlocksBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken mask, list, count, requests, requestCount, clipmapData;
@@ -59,3 +61,5 @@ private:
     std::shared_ptr<org::Buffer> m_statsBuffer;
     uint32_t m_activeClipmapCount = 0u;
 };
+
+} // namespace vsm

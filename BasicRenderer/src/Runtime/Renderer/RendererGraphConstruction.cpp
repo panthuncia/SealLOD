@@ -2268,7 +2268,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             CLodExtensionType extensionType{};
             const char* extensionId = nullptr;
             std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
-            std::shared_ptr<VirtualShadowMapBuild> virtualShadowMap;
+            std::shared_ptr<vsm::Build> virtualShadowMap;
             switch (id) {
             case br::pipeline::TechniqueId::ClusterLod:
                 extensionType = CLodExtensionType::VisiblityBuffer;

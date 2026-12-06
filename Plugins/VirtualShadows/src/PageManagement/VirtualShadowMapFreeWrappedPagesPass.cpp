@@ -10,6 +10,8 @@
 
 #include <VSM/RootConstants/clodVirtualShadowFreeWrappedRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapFreeWrappedPagesPass::VirtualShadowMapFreeWrappedPagesPass(
     vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
@@ -56,3 +58,5 @@ void VirtualShadowMapFreeWrappedPagesPass::Record(const VirtualShadowMapFreeWrap
     const uint32_t groups = (frame.pageTableResolution + 7u) / 8u;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, groups, groups, CLodVirtualShadowMaxSupportedClipmapCount);
 }
+
+} // namespace vsm

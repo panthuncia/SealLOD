@@ -10,6 +10,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapBuildPageListsBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken pageTable, pageMetadata, allocationCount;
@@ -50,3 +52,5 @@ private:
     std::shared_ptr<org::Buffer> m_reusablePhysicalPagesBuffer;
     std::shared_ptr<org::Buffer> m_pageListHeaderBuffer;
 };
+
+} // namespace vsm

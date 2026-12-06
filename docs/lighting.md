@@ -281,8 +281,8 @@ when it registers), and `vsm::State` carries the resolution configuration and th
 and tells in that section what a provider would need to draw into faces.
 
 The VSM's page management is its own graph extension, `VirtualShadows`
-([`VsmExtension`](../Plugins/VirtualShadows/include/VSM/VsmExtension.h), its passes in `Plugins/VirtualShadows/src/PageManagement/`), registered in the visibility epoch
-right after `CLodShadow`. Both run over one per-build `VirtualShadowMapBuild`, which owns the VSM's resources. The CLod
+([`vsm::Extension`](../Plugins/VirtualShadows/include/VSM/VsmExtension.h), its passes in `Plugins/VirtualShadows/src/PageManagement/`), registered in the visibility epoch
+right after `CLodShadow`. Both run over one per-build `vsm::Build`, which owns the VSM's resources. The CLod
 shadow variant is the first writer, registered with the build's writers like grass and hair. Its preparation pass
 invalidates the pages under moved casters; its culling follows the VSM's prelude; after its last raster pass it reports
 whether all its shadow work ran into the VSM's writers-incomplete flag, which keeps unfilled pages dirty, and the other

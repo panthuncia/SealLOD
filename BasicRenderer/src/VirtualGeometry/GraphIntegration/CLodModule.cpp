@@ -37,10 +37,10 @@ namespace br::render {
     org::ExternalInsertPoint CLodTransparentTailInsertPoint() { return CLodAlphaVariant::TransparentTailInsertPoint(); }
     org::ExternalInsertPoint CLodTransparentCompositeInsertPoint() { return CLodAlphaVariant::TransparentCompositeInsertPoint(); }
 
-    vsm::Anchors CLodVirtualShadowAnchors() { return VirtualShadowMapBuild::Anchors(); }
-    std::shared_ptr<VirtualShadowMapBuild> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options)
+    vsm::Anchors CLodVirtualShadowAnchors() { return vsm::Build::Anchors(); }
+    std::shared_ptr<vsm::Build> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options)
     {
-        return std::make_shared<VirtualShadowMapBuild>(std::move(options));
+        return std::make_shared<vsm::Build>(std::move(options));
     }
     vsm::PublishResource CLodVsmDiagnosticsPublisher(std::shared_ptr<clod::CLodBuildContext> buildContext)
     {
@@ -53,9 +53,9 @@ namespace br::render {
             }
         };
     }
-    std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<VirtualShadowMapBuild> build)
+    std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<vsm::Build> build)
     {
-        return std::make_unique<VsmExtension>(std::move(build));
+        return std::make_unique<vsm::Extension>(std::move(build));
     }
     vsm::UpgradeQueue CLodVirtualShadowUpgrades(const std::shared_ptr<CLodStreamingSystem>& streamingSystem)
     {

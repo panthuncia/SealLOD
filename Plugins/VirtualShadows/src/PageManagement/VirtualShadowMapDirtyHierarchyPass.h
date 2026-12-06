@@ -12,6 +12,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapDirtyHierarchyBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken pageTable;
@@ -48,3 +50,5 @@ private:
     std::shared_ptr<org::PixelBuffer> m_dirtyHierarchyTexture;
     std::shared_ptr<org::Buffer> m_clipmapInfoBuffer;
 };
+
+} // namespace vsm

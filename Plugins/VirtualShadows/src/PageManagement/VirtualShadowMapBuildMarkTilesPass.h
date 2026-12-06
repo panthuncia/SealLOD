@@ -11,6 +11,8 @@
 
 namespace org { class Buffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapBuildMarkTilesBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken tileWork;
@@ -45,3 +47,5 @@ private:
     std::shared_ptr<org::Buffer> m_tileCountBuffer;
     std::shared_ptr<const vsm::IFrameSource> m_frameSource;
 };
+
+} // namespace vsm

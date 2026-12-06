@@ -11,6 +11,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapGatherStatsBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken pageTable, allocationCount, allocationArgs, header, pageMetadata, clipmapInfo, stats;
@@ -58,3 +60,5 @@ private:
     std::shared_ptr<org::Buffer> m_statsBuffer;
     bool m_capturePreAllocateState = false;
 };
+
+} // namespace vsm

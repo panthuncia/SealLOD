@@ -10,6 +10,8 @@
 #include "Resources/PixelBuffer.h"
 #include <VSM/RootConstants/clodVirtualShadowBuildActiveBlocksRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapBuildActiveBlocksPass::VirtualShadowMapBuildActiveBlocksPass(
     vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
@@ -46,3 +48,5 @@ void VirtualShadowMapBuildActiveBlocksPass::Record(const VirtualShadowMapBuildAc
     constants[CLOD_VSM_BUILD_ACTIVE_BLOCKS_DYNAMIC] = bindings.dynamicPages ? 1u : 0u;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, (CLodVirtualShadowMaxMarkedBlockCount + 63u) / 64u);
 }
+
+} // namespace vsm

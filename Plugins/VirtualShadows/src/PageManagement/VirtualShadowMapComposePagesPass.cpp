@@ -9,6 +9,8 @@
 #include "Resources/PixelBuffer.h"
 #include <VSM/RootConstants/clodVirtualShadowComposeRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapComposePagesPass::VirtualShadowMapComposePagesPass(
     vsm::Services services,
     std::shared_ptr<org::PixelBuffer> staticPagesTexture,
@@ -55,3 +57,5 @@ void VirtualShadowMapComposePagesPass::Record(const VirtualShadowMapComposePages
     constants[CLOD_VIRTUAL_SHADOW_COMPOSE_STATS_DESCRIPTOR_INDEX] = recording.Index(bindings.stats);
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, frame.maxPhysicalPages);
 }
+
+} // namespace vsm

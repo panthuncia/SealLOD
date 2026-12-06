@@ -11,6 +11,8 @@
 
 #include <VSM/RootConstants/clodVirtualShadowGatherStatsRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapGatherStatsPass::VirtualShadowMapGatherStatsPass(
     vsm::Services services,
     std::shared_ptr<vsm::State> state,
@@ -74,3 +76,5 @@ void VirtualShadowMapGatherStatsPass::Record(const VirtualShadowMapGatherStatsBi
     const uint32_t groups = (frame.pageTableResolution + 7u) / 8u;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, groups, groups, sliceCount);
 }
+
+} // namespace vsm

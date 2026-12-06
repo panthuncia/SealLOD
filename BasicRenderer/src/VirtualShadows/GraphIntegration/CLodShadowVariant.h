@@ -21,7 +21,7 @@ struct CLodVariantTraits;
 
 // The CLod shadow variant ("CLodShadow"): CLod's culling and raster pipeline into the directional virtual shadow map's pages, the
 // VSM's first writer. The VSM itself (its resources, page management and the other writers' passes) is the VSM extension over
-// the same build (VsmExtension, CLodExtensionOptions::virtualShadowMap), registered after this one. The variant consumes the CLod
+// the same build (vsm::Extension, CLodExtensionOptions::virtualShadowMap), registered after this one. The variant consumes the CLod
 // core extension's anchors (CLodCoreAnchors) and talks to CLod streaming through CLodStreamingShadowEvents. The renderer makes a
 // new instance for every graph build.
 class CLodShadowVariant final : public org::IRenderGraphExtension, private ICLodPipelineVariant {
@@ -56,7 +56,7 @@ private:
         bool reyesQueuesResetEachFrame) override;
 
     // The variant as a writer of the VSM (registered with the build's writers when made): its preparation pass invalidates the
-    // pages under moved casters. Its raster passes are its own extension's, from the rasterBegin anchor (VsmLeadWriterLink).
+    // pages under moved casters. Its raster passes are its own extension's, from the rasterBegin anchor (vsm::LeadWriterLink).
     class VsmWriter;
     void AppendMovedInstanceInvalidation(vsm::PassBuilder& builder);
     std::shared_ptr<const clod::ICLodInstanceChanges> MovedShadowCasters() const;
@@ -74,7 +74,7 @@ private:
 
     CLodRasterPipeline m_pipeline;
     CLodStreamingShadowEvents m_streamingEvents;
-    std::shared_ptr<VirtualShadowMapBuild> m_vsm;
+    std::shared_ptr<vsm::Build> m_vsm;
     std::unique_ptr<VsmWriter> m_vsmWriter;
 
     // The variant's own buffers, sized from CLod's capacity: which shadow blocks each visible cluster covers, and the cluster

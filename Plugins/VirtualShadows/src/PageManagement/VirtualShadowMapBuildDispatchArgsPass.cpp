@@ -6,6 +6,8 @@
 #include "Resources/Buffers/Buffer.h"
 #include <VSM/RootConstants/vsmBuildDispatchArgsRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapBuildDispatchArgsPass::VirtualShadowMapBuildDispatchArgsPass(
     vsm::Services services,
     std::shared_ptr<org::Buffer> sourceCounterBuffer,
@@ -45,3 +47,5 @@ void VirtualShadowMapBuildDispatchArgsPass::Record(const VirtualShadowMapBuildDi
     constants[VSM_BUILD_DISPATCH_ARGS_MAX_WORK_ITEM_COUNT] = bindings.maxWorkItemCount;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, 1);
 }
+
+} // namespace vsm

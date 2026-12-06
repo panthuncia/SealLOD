@@ -14,6 +14,8 @@
 #include <VSM/VsmTypes.h>
 #include <VSM/RootConstants/clodVirtualShadowInvalidateRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapInvalidatePagesPass::VirtualShadowMapInvalidatePagesPass(
     vsm::Services services,
     std::shared_ptr<vsm::State> state,
@@ -119,3 +121,5 @@ void VirtualShadowMapInvalidatePagesPass::Record(const VirtualShadowMapInvalidat
         org::modules::record::DispatchCompute(recording, bindings.boundsPipeline, constants, (workCount + 63u) / 64u);
     }
 }
+
+} // namespace vsm

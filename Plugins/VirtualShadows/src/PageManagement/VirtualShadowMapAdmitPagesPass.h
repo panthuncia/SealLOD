@@ -15,6 +15,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapAdmitPagesBindings {
     org::modules::ModulePipeline admitPipeline, applyUpgradesPipeline;
     org::DeclaredViewToken pageTable, dirtyPageFlags, pageMetadata, clipmapInfo, compactShadowCameras, stats;
@@ -69,3 +71,5 @@ private:
     std::shared_ptr<org::Buffer> m_statsBuffer;
     vsm::UpgradeQueue m_upgradeQueue;
 };
+
+} // namespace vsm

@@ -19,6 +19,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMarkFrameData {
     uint32_t screenWidth = 0, screenHeight = 0;
     uint32_t activeClipmapCount = 0;
@@ -77,3 +79,5 @@ private:
     uint32_t m_activeClipmapCount = 0u;
     uint32_t m_receiverSubpageMode = 0u;
 };
+
+} // namespace vsm

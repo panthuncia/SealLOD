@@ -10,6 +10,8 @@
 #include "Resources/Buffers/Buffer.h"
 #include <VSM/RootConstants/clodVirtualShadowBuildMarkTilesRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapBuildMarkTilesPass::VirtualShadowMapBuildMarkTilesPass(
     vsm::Services services,
     std::shared_ptr<org::Buffer> tileWorkBuffer,
@@ -60,3 +62,5 @@ void VirtualShadowMapBuildMarkTilesPass::Record(const VirtualShadowMapBuildMarkT
         (frame.screenWidth + CLodVirtualShadowMarkTileSize - 1u) / CLodVirtualShadowMarkTileSize,
         (frame.screenHeight + CLodVirtualShadowMarkTileSize - 1u) / CLodVirtualShadowMarkTileSize);
 }
+
+} // namespace vsm

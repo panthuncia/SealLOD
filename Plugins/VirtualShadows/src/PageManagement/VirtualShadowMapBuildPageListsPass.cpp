@@ -11,6 +11,8 @@
 
 #include <VSM/RootConstants/clodVirtualShadowBuildPageListsRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapBuildPageListsPass::VirtualShadowMapBuildPageListsPass(
     vsm::Services services,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
@@ -63,3 +65,5 @@ void VirtualShadowMapBuildPageListsPass::Record(const VirtualShadowMapBuildPageL
     constants[CLOD_VIRTUAL_SHADOW_BUILD_PAGE_LISTS_ALLOCATION_COUNT_DESCRIPTOR_INDEX] = recording.Index(bindings.allocationCount);
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, 1);
 }
+
+} // namespace vsm

@@ -11,6 +11,8 @@
 #include "Resources/PixelBuffer.h"
 #include <VSM/RootConstants/clodVirtualShadowResolveMarkedBlocksRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapResolveMarkedBlocksPass::VirtualShadowMapResolveMarkedBlocksPass(
     vsm::Services services,
     std::shared_ptr<org::Buffer> markedBlocksMaskBuffer,
@@ -83,3 +85,5 @@ void VirtualShadowMapResolveMarkedBlocksPass::Record(const VirtualShadowMapResol
     constants[CLOD_VIRTUAL_SHADOW_RESOLVE_MARKED_BLOCKS_MAX_REQUEST_COUNT] = frame.maxAllocationRequests;
     org::modules::record::DispatchCompute(recording, bindings.pipeline, constants, (CLodVirtualShadowMaxMarkedBlockCount + 63u) / 64u);
 }
+
+} // namespace vsm

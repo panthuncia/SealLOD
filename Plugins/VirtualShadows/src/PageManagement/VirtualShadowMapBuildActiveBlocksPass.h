@@ -10,6 +10,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapBuildActiveBlocksBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken pageTable;
@@ -40,3 +42,5 @@ private:
     std::shared_ptr<org::Buffer> m_activeBlockMetadataBuffer;
     bool m_dynamicPages = false;
 };
+
+} // namespace vsm

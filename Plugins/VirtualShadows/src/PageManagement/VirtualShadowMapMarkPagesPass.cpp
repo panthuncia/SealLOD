@@ -14,6 +14,8 @@
 #include <VSM/RootConstants/vsmClearUintBufferRootConstants.h>
 #include <VSM/RootConstants/clodVirtualShadowMarkBlocksRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapMarkPagesPass::VirtualShadowMapMarkPagesPass(
     vsm::Services services,
     std::shared_ptr<vsm::State> state,
@@ -144,3 +146,5 @@ void VirtualShadowMapMarkPagesPass::Record(const VirtualShadowMapMarkPagesBindin
     mark[CLOD_VIRTUAL_SHADOW_MARK_BLOCKS_LOCAL_FACE_COUNT] = frame.localFaceCount;
     org::modules::record::DispatchComputeIndirect(recording, bindings.markPipeline, mark, bindings.commandSignature, bindings.indirectArgs);
 }
+
+} // namespace vsm

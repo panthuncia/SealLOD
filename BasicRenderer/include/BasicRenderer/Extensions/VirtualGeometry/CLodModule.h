@@ -22,8 +22,7 @@ namespace clod { class CLodBuildContext; }
 class CLodStreamingSystem;
 class CLodStreamingGraphBinding;
 class ICLodGeometryStorage;
-namespace vsm { class WriterRegistry; class State; struct Anchors; }
-class VirtualShadowMapBuild;
+namespace vsm { class WriterRegistry; class State; struct Anchors; class Build; }
 
 // What one frame build's virtual shadow map is made from (VSM/VsmBuildOptions.h).
 using VirtualShadowMapBuildOptions = vsm::BuildOptions;
@@ -50,7 +49,7 @@ struct CLodExtensionOptions {
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
     // On the shadow variant: the build's virtual shadow map (MakeVirtualShadowMapBuild), whose resources it draws into. The VSM
     // extension over the same build (MakeVirtualShadowMapExtension) runs the page management.
-    std::shared_ptr<VirtualShadowMapBuild> virtualShadowMap;
+    std::shared_ptr<vsm::Build> virtualShadowMap;
     std::shared_ptr<org::ResourceGroup> slabResourceGroup;
     std::shared_ptr<br::render::ICLodRayTracingSystem> rayTracingSystem;
     // Raster leaves the draws the BVH represents to RayTracedVisibilityPass.
@@ -90,11 +89,11 @@ namespace br::render {
     vsm::Anchors CLodVirtualShadowAnchors();
     // One frame build's virtual shadow map, shared by the shadow variant (CLodExtensionOptions::virtualShadowMap) and the VSM
     // extension over it. Register the VSM extension after the shadow variant, in the same epoch.
-    std::shared_ptr<VirtualShadowMapBuild> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options);
+    std::shared_ptr<vsm::Build> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options);
     // Lists the VSM's resources in CLod's diagnostics directory, under the shadow variant (VirtualShadowMapBuildOptions::
     // publishResource), recorded in the build's context.
     vsm::PublishResource CLodVsmDiagnosticsPublisher(std::shared_ptr<clod::CLodBuildContext> buildContext);
-    std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<VirtualShadowMapBuild> build);
+    std::unique_ptr<org::IRenderGraphExtension> MakeVirtualShadowMapExtension(std::shared_ptr<vsm::Build> build);
     // CLod streaming's page upgrade requests, for the VSM (VirtualShadowMapBuildOptions::upgrades). Empty without a system.
     vsm::UpgradeQueue CLodVirtualShadowUpgrades(const std::shared_ptr<CLodStreamingSystem>& streamingSystem);
     // Lists a resource another module made for a CLod variant in CLod's diagnostics directory, under that variant.

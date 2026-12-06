@@ -13,6 +13,8 @@
 
 #include <VSM/RootConstants/clodVirtualShadowExpandPredictedPagesRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapExpandPredictedPagesPass::VirtualShadowMapExpandPredictedPagesPass(
     vsm::Services services,
     std::shared_ptr<org::Buffer> predictiveCandidatesBuffer,
@@ -90,3 +92,5 @@ void VirtualShadowMapExpandPredictedPagesPass::Record(const VirtualShadowMapExpa
     recording.UavBarrier();
     org::modules::record::DispatchCompute(recording, bindings.resetCandidateCountPipeline, constants, 1u);
 }
+
+} // namespace vsm

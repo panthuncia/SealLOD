@@ -10,6 +10,8 @@
 #include "Resources/PixelBuffer.h"
 #include <VSM/RootConstants/clodVirtualShadowAllocateRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapAllocatePagesPass::VirtualShadowMapAllocatePagesPass(
     vsm::Services services,
     std::shared_ptr<org::Buffer> allocationRequestsBuffer,
@@ -83,3 +85,5 @@ void VirtualShadowMapAllocatePagesPass::Record(const VirtualShadowMapAllocatePag
     org::modules::record::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.commandSignature,
         bindings.indirectArgs);
 }
+
+} // namespace vsm

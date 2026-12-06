@@ -12,6 +12,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapAllocatePagesBindings {
     org::modules::ModulePipeline pipeline;
     org::modules::ModuleCommandSignature commandSignature;
@@ -63,3 +65,5 @@ private:
     std::shared_ptr<org::Buffer> m_pageListHeaderBuffer;
     std::shared_ptr<org::Buffer> m_statsBuffer;
 };
+
+} // namespace vsm

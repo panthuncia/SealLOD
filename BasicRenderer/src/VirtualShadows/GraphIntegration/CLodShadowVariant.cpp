@@ -22,7 +22,7 @@ enum class ShadowRasterPhase : uint32_t {
     Phase2 = 2u,
 };
 
-std::shared_ptr<VirtualShadowMapBuild> RequireVirtualShadowMap(const CLodExtensionOptions& options)
+std::shared_ptr<vsm::Build> RequireVirtualShadowMap(const CLodExtensionOptions& options)
 {
     if (!options.virtualShadowMap) {
         throw std::invalid_argument("CLodShadowVariant needs the build's virtual shadow map (CLodExtensionOptions::virtualShadowMap)");
@@ -76,7 +76,7 @@ std::shared_ptr<const clod::ICLodInstanceChanges> CLodShadowVariant::MovedShadow
 
 void CLodShadowVariant::AppendMovedInstanceInvalidation(vsm::PassBuilder& builder)
 {
-    const VsmResources& vsm = m_vsm->Resources();
+    const vsm::FrameResources& vsm = m_vsm->Resources();
     builder.Add(org::ExternalPassDesc::Compute(
         MakeVariantPassName(GetVariantTraits(CLodExtensionType::Shadow), "VirtualShadowInvalidateMovedInstancesPass"),
         std::make_shared<CLodVirtualShadowInvalidateMovedInstancesPass>(
@@ -97,7 +97,7 @@ CLodShadowVariant::~CLodShadowVariant() = default;
 void CLodShadowVariant::PrepareForBuild(org::RenderGraph&)
 {
     // Before any gather: the streaming readback (the streaming tail's gather) copies the fallback dependency list.
-    const VsmResources& vsm = m_vsm->Resources();
+    const vsm::FrameResources& vsm = m_vsm->Resources();
     m_streamingEvents.PublishShadowResources(CLodVirtualShadowStreamingResources{
         .upgradeUploadBuffers = vsm.upgradeUploadBuffers,
         .fallbackDependencies = vsm.predictedPages,
@@ -108,15 +108,15 @@ void CLodShadowVariant::PrepareForBuild(org::RenderGraph&)
 void CLodShadowVariant::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses)
 {
     // The VSM extension gathers after this one and reads what the tail records.
-    VsmLeadWriterLink& link = m_vsm->LeadWriter();
-    link = VsmLeadWriterLink{};
+    vsm::LeadWriterLink& link = m_vsm->LeadWriter();
+    link = vsm::LeadWriterLink{};
     link.gathered = true;
     m_pipeline.GatherStructuralPasses(rg, *this, outPasses);
 }
 
 CLodVirtualShadowTargets CLodShadowVariant::MakeVirtualShadowTargets() const
 {
-    const VsmResources& vsm = m_vsm->Resources();
+    const vsm::FrameResources& vsm = m_vsm->Resources();
     CLodVirtualShadowTargets targets;
     targets.pageTable = vsm.pageTable;
     targets.physicalPages = vsm.physicalPages;
@@ -148,7 +148,7 @@ std::string CLodShadowVariant::AppendFineRasterPassForPhase(
         return {};
     }
 
-    const VsmResources& vsm = m_vsm->Resources();
+    const vsm::FrameResources& vsm = m_vsm->Resources();
     const ShadowRasterPhase phase = static_cast<ShadowRasterPhase>(phaseIndex);
     const bool isPhase2 = phase == ShadowRasterPhase::Phase2;
     const auto phaseSuffix = isPhase2 ? "2" : "1";
@@ -203,7 +203,7 @@ void CLodShadowVariant::ConfigureSettings()
 std::string CLodShadowVariant::AppendPrelude(const CLodVariantTraits&, std::vector<org::ExternalPassDesc>&)
 {
     // Page management is the VSM extension's; phase-1 culling follows its last prelude pass.
-    return VirtualShadowMapBuild::Anchors().rasterBegin;
+    return vsm::Build::Anchors().rasterBegin;
 }
 
 void CLodShadowVariant::AppendStructuralTail(

@@ -12,6 +12,8 @@
 #include <VSM/RootConstants/clodVirtualShadowDeduplicatePredictedPagesRootConstants.h>
 #include "Render/ShaderAPI.h"
 
+namespace vsm {
+
 VirtualShadowMapDeduplicatePredictedPagesPass::VirtualShadowMapDeduplicatePredictedPagesPass(
     vsm::Services services,
     std::shared_ptr<org::Buffer> predictiveRawPagesBuffer,
@@ -74,3 +76,5 @@ void VirtualShadowMapDeduplicatePredictedPagesPass::Record(const VirtualShadowMa
     org::modules::record::DispatchCompute(recording, bindings.deduplicatePipeline, c, (CLodVirtualShadowPredictiveRawPageCapacity + 63u) / 64u);
     recording.UavBarrier();
 }
+
+} // namespace vsm

@@ -14,6 +14,8 @@
 #include <VSM/RootConstants/clodVirtualShadowAdmitPagesRootConstants.h>
 #include <VSM/RootConstants/clodVirtualShadowApplyUpgradesRootConstants.h>
 
+namespace vsm {
+
 VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
     vsm::Services services,
     std::shared_ptr<vsm::State> state,
@@ -126,3 +128,5 @@ void VirtualShadowMapAdmitPagesPass::Record(const VirtualShadowMapAdmitPagesBind
         }
     }
 }
+
+} // namespace vsm

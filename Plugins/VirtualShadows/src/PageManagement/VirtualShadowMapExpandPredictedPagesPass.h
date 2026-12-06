@@ -11,6 +11,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapExpandPredictedPagesBindings {
     org::modules::ModulePipeline stampContentGenerationPipeline, expandPipeline, resetCandidateCountPipeline;
     org::DeclaredViewToken candidates, candidateCount, rawPages, rawCount, clipmapInfo;
@@ -34,7 +36,7 @@ public:
         std::shared_ptr<org::Buffer> pageMetadataBuffer,
         std::shared_ptr<org::Buffer> pageViewInfoBuffer,
         uint32_t physicalPageCount,
-        // Nonzero when a writer could not draw everything this frame (VsmResources::writersIncomplete).
+        // Nonzero when a writer could not draw everything this frame (Resources::writersIncomplete).
         std::shared_ptr<org::Buffer> writersIncompleteBuffer);
 
     VirtualShadowMapExpandPredictedPagesBindings Declare(org::PassBuilder& builder);
@@ -55,3 +57,5 @@ private:
     uint32_t m_physicalPageCount = 0u;
     std::shared_ptr<org::Buffer> m_writersIncompleteBuffer;
 };
+
+} // namespace vsm

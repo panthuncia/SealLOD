@@ -10,6 +10,8 @@
 namespace org { class Buffer; }
 namespace org { class PixelBuffer; }
 
+namespace vsm {
+
 struct VirtualShadowMapClearPagesBindings {
     org::modules::ModulePipeline pipeline;
     org::DeclaredViewToken staticPages, dynamicPages, dirtyFlags, pageTable;
@@ -56,3 +58,5 @@ private:
     std::shared_ptr<org::Buffer> m_pageViewInfoBuffer;
     std::shared_ptr<org::Buffer> m_statsBuffer;
 };
+
+} // namespace vsm
