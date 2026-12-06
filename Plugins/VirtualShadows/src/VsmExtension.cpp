@@ -429,15 +429,12 @@ void Extension::PrepareForBuild(org::RenderGraph& rg)
 
 void Extension::GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>& outPasses)
 {
-    const auto& link = m_build->LeadWriter();
-    if (!link.gathered) {
-        throw std::logic_error("Extension gathered before the CLod shadow variant: register VirtualShadows after CLodShadow");
-    }
     AppendPrelude(outPasses);
-    if (link.lastRasterPass.empty()) {
+    // Nothing drew: no fallback pages to finalize, nothing to compose.
+    const std::string lastWriterPass = AppendWriterRasterPasses(outPasses);
+    if (lastWriterPass == Build::Anchors().rasterBegin) {
         return;
     }
-    const std::string lastWriterPass = AppendWriterRasterPasses(outPasses, link.lastRasterPass);
     AppendTail(outPasses, lastWriterPass);
 }
 
@@ -689,13 +686,14 @@ void Extension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     outPasses.push_back(std::move(shadowDirtyHierarchyPassDesc));
 }
 
-std::string Extension::AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName)
+std::string Extension::AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses)
 {
+    const std::string rasterBegin = Build::Anchors().rasterBegin;
     const auto& writers = m_build->Options().writers;
     if (!writers || writers->Empty()) {
-        return afterPassName;
+        return rasterBegin;
     }
-    vsm::PassBuilder builder(outPasses, afterPassName, PassName("FinalizeFallbackPagesPass"));
+    vsm::PassBuilder builder(outPasses, rasterBegin, PassName("FinalizeFallbackPagesPass"));
     writers->GatherRaster(m_build->MakeWriterContext(), builder);
     return builder.LastPassName();
 }

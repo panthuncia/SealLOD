@@ -20,8 +20,9 @@ namespace org { class ResourceGroup; }
 struct CLodVariantTraits;
 
 // The CLod shadow variant ("CLodShadow"): CLod's culling and raster pipeline into the directional virtual shadow map's pages, the
-// VSM's first writer. The VSM itself (its resources, page management and the other writers' passes) is the VSM extension over
-// the same build (vsm::Extension, CLodExtensionOptions::virtualShadowMap), registered after this one. The variant consumes the CLod
+// VSM's first writer. The VSM itself (its resources, page management and every writer's passes, this variant's included) is the
+// VSM extension over the same build (vsm::Extension, CLodExtensionOptions::virtualShadowMap): the variant gathers no passes of
+// its own, and its passes translate through the VSM extension's bindings, which carry CLod's. The variant consumes the CLod
 // core extension's anchors (CLodCoreAnchors) and talks to CLod streaming through CLodStreamingShadowEvents. The renderer makes a
 // new instance for every graph build.
 class CLodShadowVariant final : public org::IRenderGraphExtension, private ICLodPipelineVariant {
@@ -56,9 +57,10 @@ private:
         bool reyesQueuesResetEachFrame) override;
 
     // The variant as a writer of the VSM (registered with the build's writers when made): its preparation pass invalidates the
-    // pages under moved casters. Its raster passes are its own extension's, from the rasterBegin anchor (vsm::LeadWriterLink).
+    // pages under moved casters; its raster is CLod's culling and raster chain, which the VSM extension gathers.
     class VsmWriter;
     void AppendMovedInstanceInvalidation(vsm::PassBuilder& builder);
+    void GatherRaster(vsm::PassBuilder& builder);
     std::shared_ptr<const clod::ICLodInstanceChanges> MovedShadowCasters() const;
 
     // The variant's sizes, from the build's settings. Once, when the instance is made.
@@ -76,6 +78,10 @@ private:
     CLodStreamingShadowEvents m_streamingEvents;
     std::shared_ptr<vsm::Build> m_vsm;
     std::unique_ptr<VsmWriter> m_vsmWriter;
+    // The graph being built (PrepareForBuild), which the pipeline gathers into; and the raster chain's ends while it gathers.
+    org::RenderGraph* m_graph = nullptr;
+    std::string m_rasterStartPass;
+    std::string m_lastRasterPass;
 
     // The variant's own buffers, sized from CLod's capacity: which shadow blocks each visible cluster covers, and the cluster
     // records expanded per block.

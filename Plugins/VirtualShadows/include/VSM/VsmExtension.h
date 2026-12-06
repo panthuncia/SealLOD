@@ -71,15 +71,6 @@ struct FrameResources {
     bool providerEnabled = false;
 };
 
-// The lead writer: the one that schedules its own raster passes in its own extension (CLod's shadow variant), from the
-// rasterBegin anchor. It fills this while it gathers, which it does before the VSM extension (the host registers it first).
-struct LeadWriterLink {
-    bool gathered = false;
-    // Its last raster pass: the other writers' raster passes and the tail follow it. Empty: it drew nothing, and the VSM
-    // gathers no raster passes and no tail.
-    std::string lastRasterPass;
-};
-
 // One frame build's virtual shadow map: its resources and its writers, shared by the VSM extension and the CLod shadow
 // variant. Whichever is made first makes the resources.
 class Build {
@@ -93,7 +84,6 @@ public:
     const std::shared_ptr<vsm::State>& SharedState() const noexcept { return m_state; }
     // Made on the first call, from the build's settings and the host's persistent atlas.
     const FrameResources& Resources();
-    LeadWriterLink& LeadWriter() noexcept { return m_leadWriter; }
 
     // The passes the VSM's anchors stand for.
     static vsm::Anchors Anchors();
@@ -110,15 +100,13 @@ private:
     std::shared_ptr<vsm::State> m_state;
     std::once_flag m_resourcesMade;
     FrameResources m_resources;
-    LeadWriterLink m_leadWriter;
     bool m_resetRequested = true;
 };
 
-// The virtual shadow map's page management as its own extension ("VirtualShadows", after CLodShadow in the visibility epoch):
-// setup, invalidation, marking, allocation, admission, clearing and active blocks before the writers draw; the writers'
-// preparation and raster passes; fallback pages, dirty bits and composition after. It provides the resources receivers read.
-// Page upgrades come from vsm::BuildOptions::upgrades; moved
-// instances are the CLod writer's preparation pass.
+// The virtual shadow map's page management as its own extension ("VirtualShadows", in the visibility epoch): setup,
+// invalidation, marking, allocation, admission, clearing and active blocks before the writers draw; the writers' preparation
+// and raster passes, in registration order (CLod's culling and raster first); fallback pages, dirty bits and composition
+// after. It provides the resources receivers read. Page upgrades come from vsm::BuildOptions::upgrades.
 class Extension final : public org::IRenderGraphExtension, public org::IResourceProvider {
 public:
     explicit Extension(std::shared_ptr<Build> build);
@@ -134,8 +122,8 @@ public:
 private:
     // Setup through the dirty hierarchy, with the writers' preparation passes after the wrapped pages are freed.
     void AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses);
-    // The writers' raster passes after the CLod variant's; returns the last.
-    std::string AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName);
+    // The writers' raster passes, from the rasterBegin anchor; returns the last, or the anchor when no writer drew.
+    std::string AppendWriterRasterPasses(std::vector<org::ExternalPassDesc>& outPasses);
     void AppendTail(std::vector<org::ExternalPassDesc>& outPasses, const std::string& afterPassName);
 
     std::shared_ptr<Build> m_build;

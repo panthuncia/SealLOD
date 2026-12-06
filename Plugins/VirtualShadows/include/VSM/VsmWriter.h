@@ -93,6 +93,10 @@ public:
     PassBuilder(std::vector<org::ExternalPassDesc>& passes, std::string afterPass, std::string beforePass = {});
 
     void Add(org::ExternalPassDesc pass);
+    // For a writer that orders its passes itself (CLod's culling and raster chain, whose passes depend on each other in more
+    // than a line): the passes keep their own insert points, which must place them after LastPassName(); the builder's end
+    // point is not added to them. lastPass, the writer's final pass, is where the next writer (or the VSM) continues from.
+    void AddOrdered(std::vector<org::ExternalPassDesc> passes, std::string lastPass);
     const std::string& LastPassName() const;
 
 private:

@@ -37,8 +37,8 @@ public:
     explicit VsmWriter(CLodShadowVariant& variant) : m_variant(variant) {}
     std::string_view Id() const noexcept override { return "CLodShadow"; }
     void GatherPreparation(const vsm::WriterContext&, vsm::PassBuilder& builder) override { m_variant.AppendMovedInstanceInvalidation(builder); }
-    // Its raster passes are gathered by its own extension (CLodRasterPipeline), ahead of the other writers'.
-    void GatherRaster(const vsm::WriterContext&, vsm::PassBuilder&) override {}
+    // CLod's culling and raster chain (CLodRasterPipeline), ahead of the other writers' by registration.
+    void GatherRaster(const vsm::WriterContext&, vsm::PassBuilder& builder) override { m_variant.GatherRaster(builder); }
 
 private:
     CLodShadowVariant& m_variant;
@@ -94,8 +94,9 @@ void CLodShadowVariant::AppendMovedInstanceInvalidation(vsm::PassBuilder& builde
 
 CLodShadowVariant::~CLodShadowVariant() = default;
 
-void CLodShadowVariant::PrepareForBuild(org::RenderGraph&)
+void CLodShadowVariant::PrepareForBuild(org::RenderGraph& rg)
 {
+    m_graph = &rg;
     // Before any gather: the streaming readback (the streaming tail's gather) copies the fallback dependency list.
     const vsm::FrameResources& vsm = m_vsm->Resources();
     m_streamingEvents.PublishShadowResources(CLodVirtualShadowStreamingResources{
@@ -105,13 +106,23 @@ void CLodShadowVariant::PrepareForBuild(org::RenderGraph&)
     });
 }
 
-void CLodShadowVariant::GatherStructuralPasses(org::RenderGraph& rg, std::vector<org::ExternalPassDesc>& outPasses)
+void CLodShadowVariant::GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>&)
 {
-    // The VSM extension gathers after this one and reads what the tail records.
-    vsm::LeadWriterLink& link = m_vsm->LeadWriter();
-    link = vsm::LeadWriterLink{};
-    link.gathered = true;
-    m_pipeline.GatherStructuralPasses(rg, *this, outPasses);
+    // Every pass of the variant is the VSM's to gather: the moved-instance invalidation as the writer's preparation, the culling
+    // and raster chain as its raster (GatherRaster).
+}
+
+void CLodShadowVariant::GatherRaster(vsm::PassBuilder& builder)
+{
+    if (!m_graph) {
+        throw std::logic_error("CLodShadowVariant gathered its raster passes before the graph prepared it");
+    }
+    // The chain starts after the builder's point (AppendPrelude) and ends with the completion report (AppendStructuralTail).
+    m_rasterStartPass = builder.LastPassName();
+    m_lastRasterPass.clear();
+    std::vector<org::ExternalPassDesc> passes;
+    m_pipeline.GatherStructuralPasses(*m_graph, *this, passes);
+    builder.AddOrdered(std::move(passes), m_lastRasterPass);
 }
 
 CLodVirtualShadowTargets CLodShadowVariant::MakeVirtualShadowTargets() const
@@ -202,8 +213,8 @@ void CLodShadowVariant::ConfigureSettings()
 
 std::string CLodShadowVariant::AppendPrelude(const CLodVariantTraits&, std::vector<org::ExternalPassDesc>&)
 {
-    // Page management is the VSM extension's; phase-1 culling follows its last prelude pass.
-    return vsm::Build::Anchors().rasterBegin;
+    // Page management is the VSM extension's; phase-1 culling follows the point the writer's raster starts from.
+    return m_rasterStartPass;
 }
 
 void CLodShadowVariant::AppendStructuralTail(
@@ -230,7 +241,7 @@ void CLodShadowVariant::AppendStructuralTail(
             m_vsm->Resources().writersIncomplete));
     reportPass.At(org::ExternalInsertPoint::After(shadowClearDirtyBitsAfterPassName));
     outPasses.push_back(std::move(reportPass));
-    m_vsm->LeadWriter().lastRasterPass = reportPassName;
+    m_lastRasterPass = reportPassName;
 }
 
 std::string CLodShadowVariant::AppendReyesRasterPasses(

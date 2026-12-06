@@ -30,7 +30,8 @@ enum class DiagnosticBuffer : uint8_t {
 using PublishResource = std::function<void(const std::shared_ptr<org::Resource>& resource, DiagnosticBuffer buffer)>;
 
 struct BuildOptions {
-    // The build's writers besides the lead writer (BasicRenderer: FrameBuildOutputs::virtualShadowCasters).
+    // The build's writers, gathered in registration order (BasicRenderer: FrameBuildOutputs::virtualShadowCasters; the CLod
+    // shadow variant registers itself first).
     std::shared_ptr<WriterRegistry> writers;
     // The host's persistent atlas for this build (vsm::EnsureDirectionalAtlas). Without one that matches the build's settings,
     // the build makes its own.

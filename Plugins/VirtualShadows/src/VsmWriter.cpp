@@ -111,6 +111,19 @@ void PassBuilder::Add(org::ExternalPassDesc pass)
     m_passes.push_back(std::move(pass));
 }
 
+void PassBuilder::AddOrdered(std::vector<org::ExternalPassDesc> passes, std::string lastPass)
+{
+    for (auto& pass : passes) {
+        if (pass.name.empty()) {
+            throw std::invalid_argument("Virtual shadow writer pass must have a stable name");
+        }
+        m_passes.push_back(std::move(pass));
+    }
+    if (!lastPass.empty()) {
+        m_lastPass = std::move(lastPass);
+    }
+}
+
 const std::string& PassBuilder::LastPassName() const
 {
     return m_lastPass;

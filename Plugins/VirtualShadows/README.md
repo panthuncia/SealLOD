@@ -14,8 +14,9 @@ The writer contract is here: `vsm::IWriter`, `vsm::WriterContext`, `vsm::WriterR
 `vsm.raster.begin`, `vsm.raster.end` and `vsm.finalize`. So are the VSM's shaders (`shaders/`: page management and the
 `vsm.writer.v1` contract, `vsmWriter.v1.hlsli`) and the pass constant headers they share with the passes
 (`include/VSM/RootConstants/`), the page management passes (`src/PageManagement/`) and the graph extension that runs
-them (`vsm::Extension` over a per-build `vsm::Build`, `include/VSM/VsmExtension.h`). CLod's shadow variant still drives
-part of the frame; it becomes a plain `vsm::IWriter` next.
+them (`vsm::Extension` over a per-build `vsm::Build`, `include/VSM/VsmExtension.h`). The extension gathers every
+writer's passes, CLod's shadow variant included: it is a plain `vsm::IWriter` whose raster is CLod's culling and raster
+chain.
 
 ## Shaders
 
