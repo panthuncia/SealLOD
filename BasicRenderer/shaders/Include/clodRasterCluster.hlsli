@@ -9,16 +9,17 @@
 // SetMeshOutputCounts produces invalid DXIL. Fields a lane never reads are dead code there, so
 // nothing here needs to be conditional on what a particular variant uses.
 
-#include "Common/defines.h"
-#include "include/cbuffers.hlsli"
-#include "include/structs.hlsli"
-#include "include/vertex.hlsli"
+#include "CLodShaders/CLod/clodPageFormat.h"
+#include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
+#include "CLodShaders/include/clodRasterTypes.hlsli"
+#include "CLodShaders/include/clodClusterTypes.hlsli"
+#include "CLodShaders/include/vertex.hlsli"
 #include "host/clod_scene.hlsli"
 #include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodClusterFormat.hlsli"
-#include "include/visibleClusterPacking.hlsli"
+#include "CLodShaders/include/visibleClusterPacking.hlsli"
 #include "host/clod_material.hlsli"
 
 // Virtual shadows only deform clusters in the dynamic layer.

@@ -6,8 +6,9 @@
 // Requires clodRasterizationRootConstants.h.
 
 #include "include/clodVirtualShadowClipmap.hlsli"
-#include "include/structs.hlsli"
-#include "include/visibleClusterPacking.hlsli"
+#include "CLodShaders/include/clodRasterTypes.hlsli"
+#include "CLodShaders/include/clodClusterTypes.hlsli"
+#include "CLodShaders/include/visibleClusterPacking.hlsli"
 
 float4 CLodVirtualShadowBuildBlockClipDistances(float4 clipPosition, uint shadowVsmPayload)
 {

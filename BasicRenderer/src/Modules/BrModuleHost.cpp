@@ -686,7 +686,11 @@ struct BrModuleHost::Impl {
 	std::unique_ptr<modules::DefaultDeviceInfoService> deviceInfo;
 };
 
-BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl>(std::move(desc))) {}
+BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl>(std::move(desc))) {
+	// Before the host registers its modules' shader interfaces, which serve "ORGModuleServices/" from their own copies only
+	// when the prefix is free.
+	br::RegisterRendererShaderIncludePrefixes();
+}
 
 BrModuleHost::~BrModuleHost() = default;
 

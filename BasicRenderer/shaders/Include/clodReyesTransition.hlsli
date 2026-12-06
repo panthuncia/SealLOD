@@ -4,7 +4,7 @@
 #include "host/clod_scene.hlsli"
 #include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/clodPageAccess.hlsli"
-#include "include/vertexFlags.hlsli"
+#include "CLodShaders/include/vertexFlags.hlsli"
 
 float CLodReyesFadeStartDistance(float fadeStartDistance)
 {
@@ -83,7 +83,7 @@ void CLodMergeBoundingSphere(
     mergedRadius = newRadius;
 }
 
-BoundingSphere CLodComputeSkinnedMeshletBoundsForPose(
+ClodBoundingSphere CLodComputeSkinnedMeshletBoundsForPose(
     CLodMeshletDescriptor desc,
     CLodPageHeader pageHeader,
     uint pageSlabDescriptorIndex,
@@ -93,7 +93,7 @@ BoundingSphere CLodComputeSkinnedMeshletBoundsForPose(
     uint assemblyTransformIndex,
     bool previousPose)
 {
-    BoundingSphere staticBounds = { desc.bounds };
+    ClodBoundingSphere staticBounds = { desc.bounds };
     if (!ClodHostIsValidSkinningSlot(skinningInstanceSlot) || CLodDescBoneCount(desc) == 0u)
     {
         return staticBounds;
@@ -151,11 +151,11 @@ BoundingSphere CLodComputeSkinnedMeshletBoundsForPose(
         return staticBounds;
     }
 
-    BoundingSphere result = { float4(mergedCenter, mergedRadius * (1.0f + 1.0e-5f)) };
+    ClodBoundingSphere result = { float4(mergedCenter, mergedRadius * (1.0f + 1.0e-5f)) };
     return result;
 }
 
-BoundingSphere CLodComputeSkinnedMeshletBounds(
+ClodBoundingSphere CLodComputeSkinnedMeshletBounds(
     CLodMeshletDescriptor desc,
     CLodPageHeader pageHeader,
     uint pageSlabDescriptorIndex,
@@ -175,7 +175,7 @@ BoundingSphere CLodComputeSkinnedMeshletBounds(
         false);
 }
 
-BoundingSphere CLodComputePreviousMeshletBounds(
+ClodBoundingSphere CLodComputePreviousMeshletBounds(
     CLodMeshletDescriptor desc,
     CLodPageHeader pageHeader,
     uint pageSlabDescriptorIndex,
@@ -198,11 +198,11 @@ BoundingSphere CLodComputePreviousMeshletBounds(
             true);
     }
 
-    BoundingSphere bounds = { desc.bounds };
+    ClodBoundingSphere bounds = { desc.bounds };
     return bounds;
 }
 
-BoundingSphere CLodComputeMeshletBounds(
+ClodBoundingSphere CLodComputeMeshletBounds(
     CLodMeshletDescriptor desc,
     CLodPageHeader pageHeader,
     uint pageSlabDescriptorIndex,
@@ -224,7 +224,7 @@ BoundingSphere CLodComputeMeshletBounds(
             assemblyTransformIndex);
     }
 
-    BoundingSphere bounds = { desc.bounds };
+    ClodBoundingSphere bounds = { desc.bounds };
     return bounds;
 }
 

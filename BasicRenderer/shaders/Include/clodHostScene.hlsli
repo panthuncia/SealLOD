@@ -12,16 +12,8 @@
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
+#include "include/clodHostSceneTypes.hlsli"
 #include "include/clodHostSceneMacros.hlsli"
 #include "include/instanceDrawRecordHelpers.hlsli"
-
-typedef InstanceDrawRecordBuffer ClodDrawRecord;
-typedef PerMeshInstanceBuffer ClodMeshTemplate;
-typedef PerObjectBuffer ClodInstanceTransform;
-typedef SingleMatrix ClodNormalMatrix;
-typedef Camera ClodCamera;
-typedef CullingCameraInfo ClodCullingCamera;
-typedef PerFrameBuffer ClodFrameConstants;
-typedef BoundingSphere ClodBoundingSphere;
 
 #endif // CLOD_HOST_SCENE_HLSLI

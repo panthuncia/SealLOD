@@ -967,6 +967,7 @@ struct SkinningInstanceGPUInfo
 // not vary per instance.
 static const uint SkinningInstanceFlag_RowVectorSkinMatrix = 1u << 0;
 
+#include "clodHostSceneTypes.hlsli"
 #include "CLodShaders/include/clodClusterTypes.hlsli"
 
 #endif // __STRUCTS_HLSL__

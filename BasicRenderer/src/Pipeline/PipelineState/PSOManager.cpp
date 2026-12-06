@@ -812,12 +812,19 @@ namespace {
 
 } // namespace
 
+namespace br {
+void RegisterRendererShaderIncludePrefixes()
+{
+    RegisterVirtualShadowShaderRoot();
+    RegisterCLodShaderRoot();
+}
+} // namespace br
+
 void PSOManager::initializeShaderCompiler() {
     if (pUtils && pCompiler) {
         return;
     }
-    RegisterVirtualShadowShaderRoot();
-    RegisterCLodShaderRoot();
+    br::RegisterRendererShaderIncludePrefixes();
 
     HMODULE dxcompiler = LoadLibrary(L"dxcompiler.dll");
     if (!dxcompiler)

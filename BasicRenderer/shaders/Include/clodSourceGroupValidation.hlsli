@@ -9,7 +9,7 @@
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/visibleClusterPacking.hlsli"
+#include "CLodShaders/include/visibleClusterPacking.hlsli"
 
 static const uint CLOD_SOURCE_GROUP_MISMATCH_DETAIL_CAPACITY = 1024u;
 

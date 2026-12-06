@@ -21,12 +21,6 @@ struct DispatchIndirectCommand
     uint dispatchZ;
 };
 
-struct RasterizeClustersCommand
-{
-    uint baseClusterOffset;
-    uint xDim;
-    uint rasterBucketID;
-    uint dispatchX, dispatchY, dispatchZ;
-};
+// CLod's raster bucket command (RasterizeClustersCommand) is CLod's: CLodShaders/include/clodRasterTypes.hlsli.
 
 #endif // __INDIRECT_COMMANDS_HLSLI__

@@ -26,7 +26,10 @@ if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
 endif()
 if(NOT DEFINED CLOD_SHADER_BR_INCLUDE_CEILING)
-    set(CLOD_SHADER_BR_INCLUDE_CEILING 83)
+    # The 7 left (2026-12-06) are the transparent output's shading: AVBOITCapture, AVBOITShade and DeepVisibilityResolve reach BR lighting,
+    # utilities, outputTypes and debugPayload for host/oit_shading.hlsli's macros (stage B7), and clodNormalSpread.hlsli's
+    # material apply step.
+    set(CLOD_SHADER_BR_INCLUDE_CEILING 7)
 endif()
 if(NOT DEFINED CLOD_SHADER_HOST_SLOT_CEILING)
     set(CLOD_SHADER_HOST_SLOT_CEILING 0)
