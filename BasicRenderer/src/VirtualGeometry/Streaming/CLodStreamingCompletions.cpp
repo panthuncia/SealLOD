@@ -68,7 +68,7 @@ void CLodStreamingSystem::ApplyDiskStreamingCompletions(ICLodGeometryStorage* me
         ZoneScopedN("CLodStreamingSystem::ApplyDiskStreamingCompletions::ApplyCompletions");
         m_uploadStream->BeginBulkUpload();
         const bool recordCpuTiming =
-            basic_telemetry::Enabled() && !completions.empty();
+            clod::CLodTelemetryEnabled() && !completions.empty();
         const uint64_t applyLoopStartNs =
             recordCpuTiming ? basic_telemetry::NowNs() : 0u;
         uint64_t allocatePagesNs = 0u;
@@ -556,17 +556,17 @@ void CLodStreamingSystem::ApplyDiskStreamingCompletions(ICLodGeometryStorage* me
         if (recordCpuTiming) {
             const uint64_t applyLoopNs =
                 basic_telemetry::NowNs() - applyLoopStartNs;
-            basic_telemetry::Record(
+            clod::CLodRecord(
                 "CLod.ApplyCompletions",
                 applyLoopNs);
-            basic_telemetry::Record(
+            clod::CLodRecord(
                 "CLod.ApplyCompletions.AllocatePages",
                 allocatePagesNs);
-            basic_telemetry::Record(
+            clod::CLodRecord(
                 "CLod.ApplyCompletions.ResolvePayloads",
                 resolvePayloadsNs);
             if (stagePayloadsNs != 0u) {
-                basic_telemetry::Record(
+                clod::CLodRecord(
                     "CLod.ApplyCompletions.StagePayloads",
                     stagePayloadsNs);
             }

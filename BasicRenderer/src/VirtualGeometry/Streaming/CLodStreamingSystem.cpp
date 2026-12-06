@@ -3380,7 +3380,7 @@ void CLodStreamingSystem::ProcessStreamingRequestsBudgeted() {
         }
         {
             ZoneScopedN("CLodStreamingSystem::ProcessStreamingRequestsBudgeted::ProtectReferencedPages::UsedGroups");
-            const bool recordCpuTiming = basic_telemetry::Enabled();
+            const bool recordCpuTiming = clod::CLodTelemetryEnabled();
             const uint64_t timingStartNs =
                 recordCpuTiming ? basic_telemetry::NowNs() : 0u;
             for (uint32_t wordIndex : m_usedGroupsWordsCpu) {
@@ -3395,14 +3395,14 @@ void CLodStreamingSystem::ProcessStreamingRequestsBudgeted() {
                 }
             }
             if (recordCpuTiming) {
-                basic_telemetry::Record(
+                clod::CLodRecord(
                     "CLod.Bookkeeping.ProtectReferencedPages.UsedGroups",
                     basic_telemetry::NowNs() - timingStartNs);
             }
         }
         {
             ZoneScopedN("CLodStreamingSystem::ProcessStreamingRequestsBudgeted::ProtectReferencedPages::RecentlyUsedOwnedGroups");
-            const bool recordCpuTiming = basic_telemetry::Enabled();
+            const bool recordCpuTiming = clod::CLodTelemetryEnabled();
             const uint64_t timingStartNs =
                 recordCpuTiming ? basic_telemetry::NowNs() : 0u;
             const uint64_t protectedUsedWindow = static_cast<uint64_t>(std::max<uint32_t>(m_streamingReadbackRingSize, 1u) + 1u);
@@ -3433,7 +3433,7 @@ void CLodStreamingSystem::ProcessStreamingRequestsBudgeted() {
             }
             m_recentlyUsedGroupsCpu.resize(retainedGroupCount);
             if (recordCpuTiming) {
-                basic_telemetry::Record(
+                clod::CLodRecord(
                     "CLod.Bookkeeping.ProtectReferencedPages.RecentlyUsedOwnedGroups",
                     basic_telemetry::NowNs() - timingStartNs);
             }

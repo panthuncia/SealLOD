@@ -14,6 +14,7 @@
 #include <CLod/CachePack.h>
 #include <CLod/Runtime/CLodRuntime.h>
 #include <BasicTelemetry/Telemetry.h>
+#include <CLod/Runtime/CLodHost.h>
 
 namespace br::render {
 
@@ -383,9 +384,9 @@ void CLodDiskStreamingPipeline::DispatchBatch() {
 					ZoneScopedN("CLodDiskStreaming::AcquireMappedPayloadViews::WarmRanges");
 					ZoneValue(layout.pageBlobSizes.size());
 					const bool recordWarmTiming =
-						basic_telemetry::Enabled();
+						clod::CLodTelemetryEnabled();
 					if (recordWarmTiming) {
-						basic_telemetry::AddCounter(
+						clod::CLodAddCounter(
 							"CLod.DiskStreaming.Prefetch.CandidatePages",
 							layout.pageBlobSizes.size());
 					}
@@ -436,7 +437,7 @@ void CLodDiskStreamingPipeline::DispatchBatch() {
 						}
 					}
 					if (recordWarmTiming && alreadyWarmPageCount != 0u) {
-						basic_telemetry::AddCounter(
+						clod::CLodAddCounter(
 							"CLod.DiskStreaming.Prefetch.AlreadyWarmPages",
 							alreadyWarmPageCount);
 					}
@@ -446,12 +447,12 @@ void CLodDiskStreamingPipeline::DispatchBatch() {
 							? basic_telemetry::NowNs()
 							: 0u;
 						if (recordWarmTiming) {
-							basic_telemetry::AddCounter(
+							clod::CLodAddCounter(
 								"CLod.DiskStreaming.Prefetch.Calls");
-							basic_telemetry::AddCounter(
+							clod::CLodAddCounter(
 								"CLod.DiskStreaming.Prefetch.ColdPages",
 								warmOffsets.size());
-							basic_telemetry::AddCounter(
+							clod::CLodAddCounter(
 								"CLod.DiskStreaming.Prefetch.ColdBytes",
 								std::accumulate(
 									warmSizes.begin(),
@@ -463,12 +464,12 @@ void CLodDiskStreamingPipeline::DispatchBatch() {
 								warmOffsets,
 								warmSizes);
 						if (recordWarmTiming) {
-							basic_telemetry::Record(
+							clod::CLodRecord(
 								"CLod.DiskStreaming.PrefetchColdPages",
 								basic_telemetry::NowNs() -
 									warmStartNs);
 							if (!prefetched) {
-								basic_telemetry::AddCounter(
+								clod::CLodAddCounter(
 									"CLod.DiskStreaming.Prefetch.Failures");
 							}
 						}

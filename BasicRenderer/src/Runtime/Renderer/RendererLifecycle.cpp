@@ -9,6 +9,7 @@
 #include "Runtime/Renderer/FrameBuildWorker.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Runtime/GraphIntegration/EnvironmentJobGraph.h"
 #include "../../../generated/BuiltinResources.h"
 #include <BasicRenderer/Renderer.h>
@@ -352,6 +353,8 @@ void Renderer::Initialize(
     UINT x_res,
     UINT y_res,
     br::pipeline::PipelineRecipe recipe) {
+    // CLod's host services: the application's module host if it set one (SetCLodModuleHost), BasicRenderer's own otherwise.
+    br::render::EnsureBrCLodHostServices();
     const auto validation = recipe.Validate();
     if (!validation.valid) {
         std::string message = "Invalid renderer pipeline recipe:";

@@ -107,6 +107,8 @@ public:
 		if (*type == typeid(uint32_t)) return [g = settings.getSettingGetter<uint32_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ static_cast<int64_t>(g()) }; };
 		if (*type == typeid(int32_t)) return [g = settings.getSettingGetter<int32_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ static_cast<int64_t>(g()) }; };
 		if (*type == typeid(uint8_t)) return [g = settings.getSettingGetter<uint8_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ static_cast<int64_t>(g()) }; };
+		if (*type == typeid(uint64_t)) return [g = settings.getSettingGetter<uint64_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ static_cast<int64_t>(g()) }; };
+		if (*type == typeid(int64_t)) return [g = settings.getSettingGetter<int64_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ g() }; };
 		if (*type == typeid(CLodSoftwareRasterMode)) return EnumReader<CLodSoftwareRasterMode>(name);
 		if (*type == typeid(CLodCullingBackend)) return EnumReader<CLodCullingBackend>(name);
 		if (*type == typeid(CLodVSMRasterMode)) return EnumReader<CLodVSMRasterMode>(name);
@@ -175,6 +177,8 @@ private:
 		if (*type == typeid(uint32_t)) return modules::SettingValue{ static_cast<int64_t>(settings.getSettingGetter<uint32_t>(name)()) };
 		if (*type == typeid(int32_t)) return modules::SettingValue{ static_cast<int64_t>(settings.getSettingGetter<int32_t>(name)()) };
 		if (*type == typeid(uint8_t)) return modules::SettingValue{ static_cast<int64_t>(settings.getSettingGetter<uint8_t>(name)()) };
+		if (*type == typeid(uint64_t)) return modules::SettingValue{ static_cast<int64_t>(settings.getSettingGetter<uint64_t>(name)()) };
+		if (*type == typeid(int64_t)) return modules::SettingValue{ settings.getSettingGetter<int64_t>(name)() };
 		// The CLod enums CLod reads during graph builds: through the typed getter too, so a snapshot scope is honoured.
 		if (*type == typeid(CLodSoftwareRasterMode)) return EnumValue(settings.getSettingGetter<CLodSoftwareRasterMode>(name)());
 		if (*type == typeid(CLodCullingBackend)) return EnumValue(settings.getSettingGetter<CLodCullingBackend>(name)());

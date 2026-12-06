@@ -5,7 +5,6 @@
 
 #include <CLod/Runtime/CLodAnchors.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Modules/BrModuleHost.h"
 #include "BuiltinResources.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 
@@ -32,8 +31,7 @@ std::vector<std::string> BrVsmReceiverPasses()
 org::modules::IModuleHost& BrVsmModuleHost()
 {
     if (auto* host = CLodModuleHost()) return *host;
-    static br::BrModuleHost fallback;
-    return fallback;
+    return BrDefaultModuleHost();
 }
 
 } // namespace br::render

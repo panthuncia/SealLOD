@@ -1,13 +1,10 @@
-// CLod's task runner and device (CLodRuntime.h): BasicRenderer's unified task scheduler and DeviceManager's device, unless a
-// host set its own.
-#include <CLod/Runtime/CLodRuntime.h>
+// BasicRenderer's task runner for CLod (CLodRuntime.h), over its unified task scheduler, for BasicRenderer's CLod host services
+// (MakeBrCLodHostServices).
+#include "Integrations/CLod/BrCLodRuntime.h"
 
-#include <atomic>
-#include <mutex>
 #include <utility>
 
 #include "BasicRenderer/Streaming/TaskScheduler.h"
-#include "Runtime/Device/DeviceManager.h"
 
 namespace clod {
 
@@ -110,40 +107,14 @@ namespace clod {
 			}
 		};
 
-		std::mutex g_runnerMutex;
-		std::shared_ptr<ICLodTaskRunner> g_runnerOwner;
-		std::atomic<ICLodTaskRunner*> g_runner{nullptr};
-
-		std::mutex g_deviceMutex;
-		std::function<rhi::Device()> g_device;
-
 	} // namespace
 
-	ICLodTaskRunner& CLodTaskRunner() {
-		if (auto* runner = g_runner.load(std::memory_order_acquire)) return *runner;
-		static BrTaskRunner brRunner;
-		return brRunner;
-	}
-
-	void SetCLodTaskRunner(std::shared_ptr<ICLodTaskRunner> runner) {
-		std::shared_ptr<ICLodTaskRunner> previous;
-		std::lock_guard lock(g_runnerMutex);
-		g_runner.store(runner.get(), std::memory_order_release);
-		previous = std::exchange(g_runnerOwner, std::move(runner));
-	}
-
-	rhi::Device CLodDevice() {
-		std::function<rhi::Device()> provider;
-		{
-			std::lock_guard lock(g_deviceMutex);
-			provider = g_device;
-		}
-		return provider ? provider() : DeviceManager::GetInstance().GetDevice();
-	}
-
-	void SetCLodDevice(std::function<rhi::Device()> provider) {
-		std::lock_guard lock(g_deviceMutex);
-		g_device = std::move(provider);
-	}
-
 } // namespace clod
+
+namespace br::render {
+
+	std::shared_ptr<clod::ICLodTaskRunner> MakeBrCLodTaskRunner() {
+		return std::make_shared<clod::BrTaskRunner>();
+	}
+
+} // namespace br::render

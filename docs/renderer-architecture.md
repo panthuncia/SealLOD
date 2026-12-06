@@ -130,9 +130,11 @@ Feature producers live with their owners.
 
 CLod (`VirtualGeometry/`, `VirtualShadows/`, and the transparency module's `CLodAlphaVariant`) is reached only through its
 public headers in `include/BasicRenderer/Extensions/VirtualGeometry/`: `CLodModule.h` (extensions, streaming, state producers),
-`CLodRayTracing.h` (the BVH a host's passes trace), `CLodHost.h` and the contract headers beside them. BasicRenderer's adapters to
-CLod's contracts (the mesh registry `MeshManager`, frame source, scene inputs, bindings, the host defaults in `BrCLodHost.cpp`)
-are in `Integrations/CLod/`. `CLodConsumerBoundaryAudit` fails on an include of CLod's implementation anywhere else and ratchets
+`CLodRayTracing.h` (the BVH a host's passes trace), `CLodHost.h` and the contract headers beside them. CLod reads its host only
+through the services installed with `clod::InstallCLodHostServices` (`CLod/Runtime/CLodHost.h`); `Renderer::Initialize` installs
+BasicRenderer's (`MakeBrCLodHostServices`, over the application's module host or `BrDefaultModuleHost`) unless the application
+installed them first (`SetCLodModuleHost`). BasicRenderer's adapters to CLod's contracts (the mesh registry `MeshManager`, frame
+source, scene inputs, bindings, the services in `BrCLodHost.cpp`) are in `Integrations/CLod/`. `CLodConsumerBoundaryAudit` fails on an include of CLod's implementation anywhere else and ratchets
 the adapters' remaining ones; `CLodRuntimeBoundaryAudit` ratchets the other direction.
 
 USD import is split into stage entry, material/texture conversion, geometry

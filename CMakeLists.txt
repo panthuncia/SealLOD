@@ -414,6 +414,9 @@ add_subdirectory("Plugins/VirtualShadows")
 vsm_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders")
 # The same for the CLod runtime's shaders, from CLodShaders/ ("CLodShaders/" prefix): so far the passes' constant headers.
 clod_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CLodShaders")
+# The CLod runtime's C++ that lives in its module so far (CLOD_RUNTIME_SOURCES), compiled into the renderer library.
+get_property(_clodRuntimeSources GLOBAL PROPERTY CLOD_RUNTIME_SOURCES)
+target_sources(BasicRenderer PRIVATE ${_clodRuntimeSources})
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

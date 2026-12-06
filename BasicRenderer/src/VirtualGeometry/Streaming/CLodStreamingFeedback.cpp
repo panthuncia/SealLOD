@@ -7,6 +7,7 @@
 #include <BasicTelemetry/Telemetry.h>
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
+#include <CLod/Runtime/CLodHost.h>
 
 void CLodStreamingSystem::PollCompletedReadbackSlots() {
     ZoneScopedN("CLodStreamingSystem::PollCompletedReadbackSlots");
@@ -53,11 +54,11 @@ void CLodStreamingSystem::PollCompletedReadbackSlots() {
     // touches their pages, so doing that here as well only duplicates the work.
     {
         ZoneScopedN("CLodStreamingSystem::PollCompletedReadbackSlots::TouchVisibleGroupsLru");
-        const bool recordCpuTiming = basic_telemetry::Enabled();
+        const bool recordCpuTiming = clod::CLodTelemetryEnabled();
         const uint64_t timingStartNs =
             recordCpuTiming ? basic_telemetry::NowNs() : 0u;
         if (recordCpuTiming) {
-            basic_telemetry::Record(
+            clod::CLodRecord(
                 "CLod.Bookkeeping.TouchVisibleGroupsLRU",
                 basic_telemetry::NowNs() - timingStartNs);
         }

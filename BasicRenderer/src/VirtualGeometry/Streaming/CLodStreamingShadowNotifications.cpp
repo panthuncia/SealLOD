@@ -353,10 +353,10 @@ void CLodStreamingSystem::RecordVirtualShadowUpgradeDependencies(
     br::render::CLodAddCounter(
         "CLod.VSM.ExpandedDependencyPairs",
         expandedPairCount);
-    basic_telemetry::MaxGauge(
+    clod::CLodMaxGauge(
         "CLod.VSM.PeakActiveDependencyPairs",
         m_virtualShadowActiveDependencyPairCount);
-    basic_telemetry::MaxGauge(
+    clod::CLodMaxGauge(
         "CLod.VSM.PeakActiveDependencySlots",
         m_virtualShadowActiveDependencySlotCount);
 }
