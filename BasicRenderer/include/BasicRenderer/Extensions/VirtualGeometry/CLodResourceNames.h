@@ -93,11 +93,9 @@ namespace CLodIn {
 		inline constexpr std::string_view CullingCameras = "Builtin::CullingCameraBuffer";
 		// The frame's constants (ClodFrameConstants, CLodFrameConstants).
 		inline constexpr std::string_view FrameConstants = "Builtin::PerFrameBuffer";
-		// Per-view targets CLod still imports by name: the primary view's visibility buffer (ray traced primary visibility
-		// writes it) and its linear depth (the shadow map's page marking reads it). Stage 4 moves both to CLodViewInput,
-		// like the other views' targets.
+		// A per-view target CLod still imports by name: the primary view's visibility buffer (ray traced primary visibility
+		// writes it). Stage 4 moves it to CLodViewInput, like the other views' targets.
 		inline constexpr std::string_view PrimaryVisibility = "Builtin::PrimaryCamera::VisibilityTexture";
-		inline constexpr std::string_view PrimaryLinearDepth = "Builtin::PrimaryCamera::LinearDepthMap";
 	} // namespace View
 
 	// Skinning and wind (clod.deformation.v1, optional).

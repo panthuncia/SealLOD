@@ -67,7 +67,7 @@ namespace br::render {
 	X(CLodIn::View::CullingCameras, Builtin::CullingCameraBuffer) \
 	X(CLodIn::View::FrameConstants, Builtin::PerFrameBuffer) \
 	X(CLodIn::View::PrimaryVisibility, Builtin::PrimaryCamera::VisibilityTexture) \
-	X(CLodIn::View::PrimaryLinearDepth, Builtin::PrimaryCamera::LinearDepthMap) \
+\
 	X(CLodIn::Deformation::BoneTransforms, Builtin::SkeletonResources::BoneTransforms) \
 	X(CLodIn::Deformation::InverseSkinMatrices, Builtin::SkeletonResources::InverseSkinMatrices) \
 	X(CLodIn::Deformation::SkinningInstanceInfo, Builtin::SkeletonResources::SkinningInstanceInfo) \

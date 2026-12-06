@@ -90,7 +90,6 @@ namespace clod {
 			CLOD_REQUIRED(CLodIn::View::Cameras),
 			CLOD_REQUIRED(CLodIn::View::CullingCameras),
 			CLOD_REQUIRED(CLodIn::View::FrameConstants),
-			CLOD_REQUIRED(CLodIn::View::PrimaryLinearDepth), // page marking (VirtualShadowMapBuildMarkTilesPass)
 			CLOD_OPTIONAL(CLodIn::Deformation::BoneTransforms),
 			CLOD_OPTIONAL(CLodIn::Deformation::InverseSkinMatrices),
 			CLOD_OPTIONAL(CLodIn::Deformation::SkinningInstanceInfo),
