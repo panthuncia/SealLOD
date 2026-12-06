@@ -30,7 +30,7 @@ namespace org::modules { class IModuleHost; }
 struct VirtualShadowMapBuildOptions {
     // The build's writers (FrameBuildOutputs::virtualShadowCasters), besides CLod's shadow variant.
     std::shared_ptr<vsm::WriterRegistry> writers;
-    // The host's persistent atlas for this build (CLodEnsureDirectionalVsmAtlas). Without one that matches the build's settings,
+    // The host's persistent atlas for this build (vsm::EnsureDirectionalAtlas). Without one that matches the build's settings,
     // the build makes its own.
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
     // The host's frame: the primary camera, the shadow lights and their views (BasicRenderer: MakeBrVsmFrameSource).
@@ -67,7 +67,7 @@ struct CLodExtensionOptions {
     // The build's caster set (FrameBuildOutputs::virtualShadowCasters): the shadow variant gathers their passes.
     std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters;
     std::shared_ptr<ProducerPersistentState> persistentState;
-    // The shadow variant's persistent atlas, as the host made it for this build (CLodEnsureDirectionalVsmAtlas).
+    // The shadow variant's persistent atlas, as the host made it for this build (vsm::EnsureDirectionalAtlas).
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
     // On the shadow variant: the build's virtual shadow map (MakeVirtualShadowMapBuild), whose resources it draws into. The VSM
     // extension over the same build (MakeVirtualShadowMapExtension) runs the page management.
@@ -107,8 +107,6 @@ namespace br::render {
     // Where the alpha variant's transparent raster sits, for a transparency module that places its passes around it.
     org::ExternalInsertPoint CLodTransparentTailInsertPoint();
     org::ExternalInsertPoint CLodTransparentCompositeInsertPoint();
-    // Makes the shadow variant's directional VSM atlas in `persistent` if it isn't there: the host's, shared by every graph.
-    void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent);
     // The passes of the VSM that the VSM's anchors stand for (vsm::Anchors), for its writers.
     vsm::Anchors CLodVirtualShadowAnchors();
     // One frame build's virtual shadow map, shared by the shadow variant (CLodExtensionOptions::virtualShadowMap) and the VSM

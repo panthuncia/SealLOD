@@ -5,6 +5,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <VSM/VsmAtlas.h>
 #include <VSM/VsmNames.h>
 
 #include <BasicRenderer/Extensions/ProducerPersistentState.h>
@@ -157,7 +158,7 @@ void VirtualShadowMapBuild::MakeResources()
         shadowAtlasHeight,
         static_cast<double>(combinedAtlasBytes) / (1024.0 * 1024.0));
 
-    // The atlas is the renderer's (EnsureDirectionalAtlas, made for this build's settings): every graph binds the same one.
+    // The atlas is the renderer's (vsm::EnsureDirectionalAtlas, made for this build's settings): every graph binds the same one.
     // Without one that matches, this graph makes its own.
     const auto* atlas = m_options.directionalVsm.get();
     const bool atlasMatches = atlas && atlas->backingResolution == r.backingResolution &&
@@ -171,26 +172,26 @@ void VirtualShadowMapBuild::MakeResources()
         r.staticPhysicalPages = std::dynamic_pointer_cast<org::PixelBuffer>(atlas->staticPhysicalPages);
     }
     if (!r.pageTable) {
-        r.pageTable = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowPageTableDescription());
+        r.pageTable = org::PixelBuffer::CreateSharedUnmaterialized(vsm::PageTableDescription());
         r.pageTable->SetName(ResourceName("Page Table"));
     }
     PublishCLodResource<CLodVirtualShadowPageTableTag>(diagnostics, traits, r.pageTable);
 
     if (!r.physicalPages) {
         r.physicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
-            CreateVirtualShadowPhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
+            vsm::PhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
         r.physicalPages->SetName(ResourceName("Physical Pages"));
     }
     PublishCLodResource<CLodVirtualShadowPhysicalPagesTag>(diagnostics, traits, r.physicalPages);
 
     if (!r.staticPhysicalPages) {
         r.staticPhysicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
-            CreateVirtualShadowPhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
+            vsm::PhysicalPagesDescription(r.backingResolution, maxShadowPhysicalPageCount));
         r.staticPhysicalPages->SetName(ResourceName("Static Physical Pages"));
     }
     PublishCLodResource(diagnostics, traits, r.staticPhysicalPages);
 
-    // The receiver-side buffers are the atlas's too (EnsureDirectionalAtlas), or this graph's own without one.
+    // The receiver-side buffers are the atlas's too (vsm::EnsureDirectionalAtlas), or this graph's own without one.
     const auto atlasBuffer = [&](const std::shared_ptr<org::Resource>& resource) {
         return atlasMatches ? std::dynamic_pointer_cast<org::Buffer>(resource) : nullptr;
     };
@@ -209,14 +210,14 @@ void VirtualShadowMapBuild::MakeResources()
     // The upgrade upload slots are the atlas's too: CLod streaming maps them from its worker, and the same slots carry over
     // from one graph to the next. Streaming takes them through the build's binding at the attach
     // (RecordShadowStreamingResources).
-    if (atlas && atlas->upgradeUploadSlots.size() == VsmExtension::UpgradeUploadSlotCount()) {
+    if (atlas && atlas->upgradeUploadSlots.size() == vsm::UpgradeUploadSlotCount(m_services)) {
         for (const auto& slot : atlas->upgradeUploadSlots) {
             if (auto buffer = std::dynamic_pointer_cast<org::Buffer>(slot)) r.upgradeUploadBuffers.push_back(std::move(buffer));
         }
     }
-    if (r.upgradeUploadBuffers.size() != VsmExtension::UpgradeUploadSlotCount()) {
+    if (r.upgradeUploadBuffers.size() != vsm::UpgradeUploadSlotCount(m_services)) {
         r.upgradeUploadBuffers.clear();
-        for (uint32_t slotIndex = 0u; slotIndex < VsmExtension::UpgradeUploadSlotCount(); ++slotIndex) {
+        for (uint32_t slotIndex = 0u; slotIndex < vsm::UpgradeUploadSlotCount(m_services); ++slotIndex) {
             auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
                 CLodVirtualShadowMaxInvalidationInputs,
                 sizeof(CLodVirtualShadowUpgradeInvalidationInput),
@@ -338,7 +339,7 @@ void VirtualShadowMapBuild::MakeResources()
     r.dirtyPageFlags->SetName(ResourceName("Dirty Page Flags Buffer"));
     PublishCLodResource<CLodVirtualShadowDirtyPageFlagsTag>(diagnostics, traits, r.dirtyPageFlags);
 
-    r.dirtyPageHierarchy = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowDirtyHierarchyDescription());
+    r.dirtyPageHierarchy = org::PixelBuffer::CreateSharedUnmaterialized(vsm::DirtyHierarchyDescription());
     r.dirtyPageHierarchy->SetName(ResourceName("Dirty Hierarchy"));
     PublishCLodResource<CLodVirtualShadowDirtyHierarchyTag>(diagnostics, traits, r.dirtyPageHierarchy);
 
@@ -411,86 +412,6 @@ void VirtualShadowMapBuild::MakeResources()
 }
 
 // ---- VsmExtension
-
-uint32_t VsmExtension::UpgradeUploadSlotCount()
-{
-    return std::min<uint32_t>(
-        static_cast<uint32_t>(static_cast<uint8_t>(br::render::CLodTryGetIntSetting("numFramesInFlight").value())) + 1u, 8u);
-}
-
-void VsmExtension::EnsureDirectionalAtlas(ProducerPersistentState& persistent)
-{
-    auto& atlas = persistent.directionalVsm;
-    const uint32_t backingResolution = CLodVirtualShadowGetConfiguredMaxBackingResolution();
-    const uint32_t physicalPageCount = CLodVirtualShadowGetConfiguredMaxPhysicalPageCapacity();
-
-    if (!atlas.pageTable) {
-        auto pageTable = org::PixelBuffer::CreateSharedUnmaterialized(CreateVirtualShadowPageTableDescription());
-        pageTable->SetName(ResourceName("Page Table"));
-        org::memory::SetResourceUsageHint(*pageTable, "Cluster LOD virtual shadow maps");
-        atlas.pageTable = std::move(pageTable);
-    }
-    if (!atlas.physicalPages || !atlas.staticPhysicalPages || atlas.backingResolution != backingResolution ||
-        atlas.physicalPageCount != physicalPageCount) {
-        if (atlas.physicalPages) {
-            spdlog::info("VSM: new physical page atlas ({} -> {} backing resolution, {} -> {} pages)", atlas.backingResolution,
-                backingResolution, atlas.physicalPageCount, physicalPageCount);
-        }
-        // New objects, never a resize: a graph still running holds the old ones until it retires.
-        auto physicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
-            CreateVirtualShadowPhysicalPagesDescription(backingResolution, physicalPageCount));
-        physicalPages->SetName(ResourceName("Physical Pages"));
-        org::memory::SetResourceUsageHint(*physicalPages, "Cluster LOD virtual shadow maps");
-        auto staticPhysicalPages = org::PixelBuffer::CreateSharedUnmaterialized(
-            CreateVirtualShadowPhysicalPagesDescription(backingResolution, physicalPageCount));
-        staticPhysicalPages->SetName(ResourceName("Static Physical Pages"));
-        org::memory::SetResourceUsageHint(*staticPhysicalPages, "Cluster LOD virtual shadow maps");
-        atlas.physicalPages = std::move(physicalPages);
-        atlas.staticPhysicalPages = std::move(staticPhysicalPages);
-        // The page metadata describes the physical pages: made again with them.
-        auto pageMetadata = CreateAliasedUnmaterializedStructuredBuffer(
-            physicalPageCount, sizeof(CLodVirtualShadowPhysicalPageMeta), true, false, false, false);
-        pageMetadata->SetName(ResourceName("Page Metadata Buffer"));
-        org::memory::SetResourceUsageHint(*pageMetadata, "Cluster LOD virtual shadow maps");
-        atlas.pageMetadata = std::move(pageMetadata);
-        atlas.backingResolution = backingResolution;
-        atlas.physicalPageCount = physicalPageCount;
-        ++atlas.generation;
-    }
-    // What receivers in other epochs' graphs read (Shading's deferred shading, the alpha variant): the same objects in every
-    // graph, so a graph built without Visibility's binds what the running Visibility graph writes. Fixed sizes, made once.
-    const auto makeBuffer = [&](std::shared_ptr<org::Resource>& slot, uint32_t elements, uint32_t stride, const char* name) {
-        if (slot) return;
-        auto buffer = CreateAliasedUnmaterializedStructuredBuffer(elements, stride, true, false, false, false);
-        buffer->SetName(ResourceName(name));
-        org::memory::SetResourceUsageHint(*buffer, "Cluster LOD virtual shadow maps");
-        slot = std::move(buffer);
-    };
-    // Slice rows, then view rows (CLodVirtualShadowClipInfoRowCount).
-    makeBuffer(atlas.clipmapInfo, CLodVirtualShadowClipInfoRowCount, sizeof(CLodVirtualShadowClipmapInfo), "Clipmap Info Buffer");
-    makeBuffer(atlas.mainCamera, 1, sizeof(CLodVirtualShadowMainCameraInfo), "Compact Main Camera Buffer");
-    // One per slice; both slices of a local face hold that face's camera.
-    makeBuffer(atlas.shadowCameras, CLodVirtualShadowMaxSliceCount, sizeof(CLodVirtualShadowCompactShadowCameraInfo),
-        "Compact Shadow Camera Buffer");
-    makeBuffer(atlas.pageViewInfo, CLodVirtualShadowMaxDirectionalPageViewInfoEntryCount(), sizeof(float) * 4u,
-        "Directional Page View Info Buffer");
-    makeBuffer(atlas.stats, 1, sizeof(CLodVirtualShadowStats), "Stats Buffer");
-    if (atlas.upgradeUploadSlots.size() != UpgradeUploadSlotCount()) {
-        atlas.upgradeUploadSlots.clear();
-        for (uint32_t slotIndex = 0u; slotIndex < UpgradeUploadSlotCount(); ++slotIndex) {
-            auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-                CLodVirtualShadowMaxInvalidationInputs,
-                sizeof(CLodVirtualShadowUpgradeInvalidationInput),
-                false,
-                false,
-                false,
-                rhi::HeapType::Upload);
-            buffer->SetName(ResourceName("Upgrade Upload Slot " + std::to_string(slotIndex)));
-            org::memory::SetResourceUsageHint(*buffer, "Cluster LOD virtual shadow maps");
-            atlas.upgradeUploadSlots.push_back(std::move(buffer));
-        }
-    }
-}
 
 VsmExtension::VsmExtension(std::shared_ptr<VirtualShadowMapBuild> build)
     : m_build(std::move(build))

@@ -37,7 +37,6 @@ namespace br::render {
     org::ExternalInsertPoint CLodTransparentTailInsertPoint() { return CLodAlphaVariant::TransparentTailInsertPoint(); }
     org::ExternalInsertPoint CLodTransparentCompositeInsertPoint() { return CLodAlphaVariant::TransparentCompositeInsertPoint(); }
 
-    void CLodEnsureDirectionalVsmAtlas(ProducerPersistentState& persistent) { VsmExtension::EnsureDirectionalAtlas(persistent); }
     vsm::Anchors CLodVirtualShadowAnchors() { return VirtualShadowMapBuild::Anchors(); }
     std::shared_ptr<VirtualShadowMapBuild> MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions options)
     {

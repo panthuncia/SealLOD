@@ -124,6 +124,8 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/VirtualShadows/BrVsmBindings.h"
+#include <VSM/VsmAtlas.h>
+#include <VSM/VsmServices.h>
 #include "Integrations/VirtualShadows/BrVsmFrameSource.h"
 #include "Transparency/GraphIntegration/OitAvboitExtension.h"
 #include "Transparency/Integration/BrOitBindings.h"
@@ -2284,7 +2286,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 extensionType = CLodExtensionType::Shadow;
                 extensionId = "CLodShadow";
                 // The atlas is the renderer's, shared by every graph that binds it (R1: the largest VRAM item).
-                br::render::CLodEnsureDirectionalVsmAtlas(persistent);
+                vsm::EnsureDirectionalAtlas(persistent.directionalVsm, vsm::Services::FromHost(br::render::BrVsmModuleHost()));
                 directionalVsm = std::make_shared<const ProducerPersistentState::DirectionalVsmResources>(persistent.directionalVsm);
                 // The other epochs' graphs register the same objects for their receivers (DeclareFrameProviders).
                 in.directionalVsm = directionalVsm;

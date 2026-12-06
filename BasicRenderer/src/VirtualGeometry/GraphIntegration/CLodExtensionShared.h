@@ -104,9 +104,6 @@ std::string MakeVariantPassName(const CLodVariantTraits& traits, std::string_vie
 std::string MakeVariantResourceName(const CLodVariantTraits& traits, std::string_view suffix);
 std::string GetVariantTechniquePath(const CLodVariantTraits& traits, std::string_view passName);
 
-org::TextureDescription CreateVirtualShadowPageTableDescription();
-org::TextureDescription CreateVirtualShadowPhysicalPagesDescription(uint32_t backingResolution, uint32_t maxPhysicalPages);
-org::TextureDescription CreateVirtualShadowDirtyHierarchyDescription();
 
 // The primary view's visibility buffer, which CLod's opaque raster writes: 64-bit keys (CLodVisKeySpace.h) in two 32-bit
 // channels. It is a transient of the graphs that use it (allowAlias): one object for all of them, placed by each graph's

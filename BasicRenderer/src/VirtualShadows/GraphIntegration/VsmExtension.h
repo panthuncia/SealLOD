@@ -120,12 +120,6 @@ private:
 // CLod writer's preparation pass.
 class VsmExtension final : public org::IRenderGraphExtension, public org::IResourceProvider {
 public:
-    // Render thread, before a build that makes the VSM: the renderer's directional atlas (page table, physical pages, upgrade
-    // upload slots) for the build's settings. Made once, and made again only when the backing resolution or the page count
-    // changes (ProducerPersistentState::DirectionalVsmResources).
-    static void EnsureDirectionalAtlas(ProducerPersistentState& persistent);
-    static uint32_t UpgradeUploadSlotCount();
-
     explicit VsmExtension(std::shared_ptr<VirtualShadowMapBuild> build);
     ~VsmExtension() override;
 
