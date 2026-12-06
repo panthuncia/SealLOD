@@ -40,7 +40,7 @@ See [renderer boundaries](docs/renderer-architecture.md) for the ownership contr
 | `Scene/`, `Animation/`, `Terrain/` | Ingestion, object/view state, skeletons and pose, and terrain residency. |
 | `Assets/` | Format adapters, geometry representations/processing, textures, and caches. |
 | `Pipeline/`, `Materials/` | Recipes, shader compilation, pipeline state, material evaluation, and texture streaming. |
-| `Lighting/`, `Transparency/`, `PostProcessing/` | Feature-owned CPU state, integration, and passes. |
+| `Lighting/`, `PostProcessing/` | Feature-owned CPU state, integration, and passes. |
 | `Diagnostics/` | Telemetry, debug rendering, and menu implementation. |
 
 Beside `BasicRenderer/`, `Plugins/ClusterLOD/` (the ORG-ClusterLOD submodule) holds CLod's GPU-free code: the
@@ -55,10 +55,11 @@ names (`shaders/Include/clodVirtualShadowClipmap.hlsli`, `clodVirtualShadowDepth
 `#define` shims over them. The page management passes (`src/PageManagement/`) run in the `VirtualShadows` graph extension
 (`VSM/VsmExtension.h`), which BasicRenderer registers after `CLodShadow`. `VsmModuleBoundaryAudit` keeps host and writer
 headers out of the library. `Plugins/Transparency/` (the future ORG-Transparency repository) holds the transparency module's
-contract (`ORGTransparency::Contract`): the anchors, resource names and shader interface ids (`OIT/OitAnchors.h`,
-`OIT/OitResourceNames.h`, `OIT/OitShaderInterfaces.h`) and its provider-facing shaders (AVBOIT types and helpers,
-`oitFragment.hlsli`), staged into `OitShaders/` and reached through the `OitShaders/` prefix. The AVBOIT passes and screen
-shaders are still BasicRenderer's (`src/Transparency/`, `shaders/oit/`). A new module shader prefix is registered in
+contract (`ORGTransparency::Contract`: the anchors, resource names, shader interface ids and AVBOIT layouts under `OIT/`),
+the AVBOIT extension and its passes (`ORGTransparency::Avboit`, `OIT/OitAvboitExtension.h`), a sample provider
+(`ORGTransparency::Samples`) and all of their shaders, staged into `OitShaders/` and reached through the `OitShaders/` prefix.
+BasicRenderer's side (bindings, shader interfaces, module host, view depth range) is `src/Integrations/Transparency/`;
+`OitModuleBoundaryAudit` keeps host and provider headers out of the module. A new module shader prefix is registered in
 `br::RegisterRendererShaderIncludePrefixes`, which `BrModuleHost` calls before any module registers its own. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 

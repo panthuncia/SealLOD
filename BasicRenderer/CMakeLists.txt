@@ -426,7 +426,6 @@ set(SOURCES
     "src/Runtime/Resources/VersionedBuffers/VersionedGpuBufferArtifacts.cpp"
     "src/Scene/Views/ViewStateArtifacts.cpp"
     # src/Render/GraphExtensions
-    "src/Transparency/GraphIntegration/OitAvboitExtension.cpp"
     # src/Render/Pipeline
     "src/Pipeline/Recipes/PipelineRecipe.cpp"
     # BasicRenderer as an ORGModuleServices module host (include/BasicRenderer/Modules/BrModuleHost.h)
@@ -489,24 +488,11 @@ set(SOURCES
     "src/Diagnostics/Telemetry/SamplingControlServer.cpp"
     "src/Diagnostics/SettingsCommands.cpp"
     "src/Diagnostics/Telemetry/StatisticalSampler.cpp"
-    # src/Transparency
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitPass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITAdaptiveFitUpdatePass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITDepthWarpPass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITEarlyDepthBuildPass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITEarlyDepthPass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITIntegratePass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITOccupancyHistogramPass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITOccupancyRemapPass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITResolvePass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITSetupPass.cpp"
-    "src/Transparency/AVBOIT/RenderPasses/AVBOITSparseClearPass.cpp"
-    "src/Transparency/Integration/BrOitShaderInterfaces.h"
-    "src/Transparency/Integration/BrOitShaderInterfaces.cpp"
-    "src/Transparency/Integration/BrOitBindings.h"
-    "src/Transparency/Integration/BrOitBindings.cpp"
-    "src/Transparency/Samples/OitSampleSpheres.h"
-    "src/Transparency/Samples/OitSampleSpheres.cpp"
+    # src/Integrations/Transparency
+    "src/Integrations/Transparency/BrOitShaderInterfaces.h"
+    "src/Integrations/Transparency/BrOitShaderInterfaces.cpp"
+    "src/Integrations/Transparency/BrOitBindings.h"
+    "src/Integrations/Transparency/BrOitBindings.cpp"
     # src/Utilities
     "src/Assets/Textures/Cache/ProcessedTextureCacheIndex.cpp"
     "src/Utilities/MathUtils.cpp"
@@ -567,6 +553,8 @@ target_link_libraries(${PROJECT_NAME} PUBLIC ORGVirtualShadows::Core)
 # The CLod runtime (Plugins/ClusterLOD: CLodRuntime), a library of the module's own, compiled without the renderer's headers. The
 # root adds the module with CLOD_BUILD_RUNTIME on.
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGClusterLOD::Runtime)
+# The transparency module's AVBOIT extension (Plugins/Transparency).
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGTransparency::Avboit)
 # The module host's public header (Modules/BrModuleHost.h) names ORGModuleServices' module services.
 target_link_libraries(${PROJECT_NAME} PUBLIC ORGModuleServices::ORGModuleServices)
 # TBB::tbb is USD's bundled legacy TBB; BasicRenderer uses the oneTBB headers, whose import library (tbb12) comes from vcpkg.
@@ -1737,6 +1725,7 @@ PRIVATE
     ${PROJECT_NAME}
     BasicRenderer::HairPlugin
     BasicRenderer::ProceduralWindPlugin
+    ORGTransparency::Samples  # BR_DEMO_OIT_SAMPLE
     ${BASICRENDERER_SPDLOG_TARGET}
     imgui::imgui
     Pix::headers
@@ -1947,11 +1936,7 @@ add_test(NAME CLodShaderBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodShaderBoundaryAudit.cmake")
-# The same ratchet on the transparency module's shaders (cmake/OitShaderBoundaryAudit.cmake).
-add_test(NAME OitShaderBoundaryAudit
-    COMMAND "${CMAKE_COMMAND}"
-        "-DOIT_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
-        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/OitShaderBoundaryAudit.cmake")
+# The transparency module's own boundary (its shaders and C++) is Plugins/Transparency's OitModuleBoundaryAudit.
 add_test(NAME ShaderPreprocessTests COMMAND ShaderPreprocessTests)
 add_test(NAME SkeletonArtifactCacheTests COMMAND SkeletonArtifactCacheTests)
 add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)

@@ -41,13 +41,13 @@
 #include <HairIntegration/BrHairShaderInterfaces.h>
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include "Integrations/CLod/BrCLodBindings.h"
-#include "Transparency/Integration/BrOitShaderInterfaces.h"
+#include "Integrations/Transparency/BrOitShaderInterfaces.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
 #include <ProceduralWindIntegration/BrWindBindings.h>
 #include <ProceduralWindIntegration/BrWindShaderInterfaces.h>
-#include "Transparency/Integration/BrOitBindings.h"
-#include "Transparency/Samples/OitSampleSpheres.h"
+#include "Integrations/Transparency/BrOitBindings.h"
+#include <OIT/Samples/OitSampleSpheres.h>
 
 #include <cstdio>
 
@@ -2042,6 +2042,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // transparency module in.
     if (const char* sample = std::getenv("BR_DEMO_OIT_SAMPLE")) {
         OitSampleSpheresOptions sampleOptions;
+        sampleOptions.host = &moduleHost;
         auto& params = sampleOptions.params;
         std::sscanf(sample, "%f,%f,%f,%f", &params.center[0], &params.center[1], &params.center[2], &params.ringRadius);
         pipelineRecipe.AddExtension("OitSampleSpheres", [sampleOptions]() mutable {

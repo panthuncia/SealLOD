@@ -21,7 +21,7 @@
 #include "Integrations/CLod/BrCLodPublishedState.h"
 #include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include "Integrations/CLod/BrCLodRuntime.h"
-#include "Transparency/Integration/BrOitShaderInterfaces.h"
+#include "Integrations/Transparency/BrOitShaderInterfaces.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "PostProcessing/Downsampling/RenderPasses/Downsample.h"

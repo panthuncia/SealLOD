@@ -127,8 +127,8 @@
 #include <VSM/VsmAtlas.h>
 #include <VSM/VsmServices.h>
 #include "Integrations/VirtualShadows/BrVsmFrameSource.h"
-#include "Transparency/GraphIntegration/OitAvboitExtension.h"
-#include "Transparency/Integration/BrOitBindings.h"
+#include <OIT/OitAvboitExtension.h>
+#include "Integrations/Transparency/BrOitBindings.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
 #include "BasicRenderer/Diagnostics/CLodTelemetry.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -2416,7 +2416,9 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     // AVBOIT's phases). It emits passes only in builds whose transparency mode is AVBOIT.
     if (makers.contains("CLodAlpha")) {
         makers["OitAvboit"] = [clodContext]() -> ExtensionPtr {
-            OitAvboitOptions options;
+            oit::OitAvboitOptions options;
+            options.host = &br::render::BrOitModuleHost();
+            options.primaryViewDepthRange = br::render::BrOitPrimaryViewDepthRange;
             options.renderSize = [] {
                 const auto size = br::render::CLodFrameSource().BuildRenderSize();
                 return DirectX::XMUINT2{ size.width, size.height };
@@ -2431,7 +2433,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             options.publishDiagnostic = [clodContext](const std::shared_ptr<org::Resource>& resource) {
                 br::render::PublishCLodVariantResource(clodContext.get(), CLodExtensionType::AlphaBlend, resource);
             };
-            return std::make_unique<OitAvboitExtension>(std::move(options));
+            return std::make_unique<oit::OitAvboitExtension>(std::move(options));
         };
     }
     // CLod streaming's frame tail, in the last graph that writes the feedback: Shading's (the opaque variant, Visibility's, owns

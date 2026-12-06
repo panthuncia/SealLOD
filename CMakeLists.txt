@@ -411,17 +411,16 @@ add_subdirectory("Plugins/ClusterLOD")
 # The virtual shadow map library (the ORG-VirtualShadowMaps repository): the writer contract CLod, grass and hair draw through,
 # the page management and its graph extension (VSM/VsmExtension.h), and its shaders.
 add_subdirectory("Plugins/VirtualShadows")
-# The transparency module's contract (the ORG-Transparency repository to be): the anchors, resource names and shader
-# interface ids a geometry provider's transparent passes use. CLod's transparent output and BasicRenderer's AVBOIT passes
-# include it.
+# The transparency module (the ORG-Transparency repository to be): the contract a geometry provider's transparent passes use
+# (CLod's transparent output includes it), the AVBOIT extension the renderer adds around them, and a sample provider.
 add_subdirectory("Plugins/Transparency")
 # The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
 # "VsmShaders/" include prefix (PSOManager), through which its own shaders reach the writer contract too.
 vsm_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders")
 # The same for the CLod runtime's shaders, from CLodShaders/ ("CLodShaders/" prefix): so far the passes' constant headers.
 clod_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CLodShaders")
-# And the transparency module's provider-facing shaders, from OitShaders/ ("OitShaders/" prefix), which the renderer's
-# structs.hlsli, its AVBOIT passes and CLod's transparent output include.
+# And the transparency module's shaders, from OitShaders/ ("OitShaders/" prefix): the AVBOIT passes', and the provider-facing
+# ones the renderer's structs.hlsli and CLod's transparent output include.
 oit_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/OitShaders")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
