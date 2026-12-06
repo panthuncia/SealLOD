@@ -13,7 +13,7 @@
 #include "include/materialFlags.hlsli"
 #include "include/clodAlphaCutoff.hlsli"
 #include "include/clodRayTracingAlpha.hlsli"
-#include "include/clod/clodMaterialSlot.hlsli"
+#include "CLodShaders/include/clodMaterialSlot.hlsli"
 
 #ifndef CLOD_RT_FIXED_ALPHA_MIP
 #define CLOD_RT_FIXED_ALPHA_MIP 0

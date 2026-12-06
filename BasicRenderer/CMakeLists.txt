@@ -2004,12 +2004,6 @@ add_test(NAME CLodRuntimeBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodRuntimeBoundaryAudit.cmake")
-# The shaders' copy of CLod's page format matches the module's (cmake/CLodPageFormatSync.cmake).
-add_test(NAME CLodPageFormatSync
-    COMMAND "${CMAKE_COMMAND}"
-        "-DCLOD_MODULE_HEADER=$<TARGET_PROPERTY:CLodCacheFormat,SOURCE_DIR>/include/CLod/clodPageFormat.h"
-        "-DCLOD_SHADER_HEADER=${CMAKE_CURRENT_LIST_DIR}/shaders/Include/clod/clodPageFormat.h"
-        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodPageFormatSync.cmake")
 # BasicRenderer reaches CLod only through its public headers (cmake/CLodConsumerBoundaryAudit.cmake): fails on any include of CLod's
 # implementation outside src/Integrations/CLod/, whose own count is a ratchet.
 add_test(NAME CLodConsumerBoundaryAudit

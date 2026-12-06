@@ -1,2 +1,3 @@
-// Moved to Include/clod/clodMaterialPalette.hlsli (part of CLod's clod/clodAssembly.hlsli); this forwarder keeps the old include path working.
-#include "clod/clodMaterialPalette.hlsli"
+// Moved to CLod's module (Plugins/ClusterLOD/shaders/include/clodMaterialPalette.hlsli, part of its clodAssembly.hlsli); this
+// forwarder keeps the old include path working.
+#include "CLodShaders/include/clodMaterialPalette.hlsli"

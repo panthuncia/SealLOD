@@ -12,7 +12,7 @@
 #include "include/clodReyesTransition.hlsli"
 #include "host/clod_scene.hlsli"
 
-#include "include/clod/clodReyesPatch.hlsli"
+#include "CLodShaders/include/clodReyesPatch.hlsli"
 
 static const uint OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT = 2u;
 
@@ -88,7 +88,7 @@ float ReyesGeometricDisplacementMagnitude(MaterialEvalInfo materialInfo)
         ReyesGeometricDisplacementGlobalScale(materialInfo);
 }
 
-#include "include/clod/clodReyesPatchCamera.hlsli"
+#include "CLodShaders/include/clodReyesPatchCamera.hlsli"
 
 float2 ReyesEstimateUvDerivative(MaterialInfo materialInfo, ClodCullingCamera camera, float depth)
 {
@@ -102,7 +102,7 @@ float2 ReyesEstimateUvDerivative(MaterialEvalInfo materialInfo, ClodCullingCamer
     return max(materialInfo.reyesUvDensity, 1.0e-6f.xx) * worldUnitsPerPixel;
 }
 
-#include "include/clod/clodReyesPatchScreenDerivatives.hlsli"
+#include "CLodShaders/include/clodReyesPatchScreenDerivatives.hlsli"
 
 bool ReyesEstimateTerrainDerivativesFromPatch(
     ClodCullingCamera camera,

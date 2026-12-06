@@ -1,5 +1,5 @@
 #include "CLodShaders/CLod/RootConstants/clodReyesDeepVisibilityRasterRootConstants.h"
-#include "include/clod/clodDrawMesh.hlsli"
+#include "CLodShaders/include/clodDrawMesh.hlsli"
 
 #define ReyesPatchRasterCS ReyesPatchRasterOpaqueUnusedCS
 #include "ClusterLOD/reyesPatchRaster.hlsl"

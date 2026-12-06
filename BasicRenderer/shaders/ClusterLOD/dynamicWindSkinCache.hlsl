@@ -1,7 +1,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/vertex.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 #include "include/clodStructs.hlsli"

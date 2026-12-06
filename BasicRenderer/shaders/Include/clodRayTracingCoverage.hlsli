@@ -2,10 +2,10 @@
 #define CLOD_RAY_TRACING_COVERAGE_HLSLI
 
 #include "include/clodStructs.hlsli"
-#include "include/clod/vertexFlags.hlsli"
+#include "CLodShaders/include/vertexFlags.hlsli"
 #include "host/clod_material_raster.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/clod/clodDrawMesh.hlsli"
+#include "CLodShaders/include/clodDrawMesh.hlsli"
 
 // Draws the ray tracing view can represent with rigid CLAS at their page positions. Everything else keeps
 // rasterizing. Must depend only on the draw, so the two views agree: the RT view keeps exactly what raster drops when

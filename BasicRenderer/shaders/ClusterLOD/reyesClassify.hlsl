@@ -8,7 +8,7 @@
 #include "include/clodStructs.hlsli"
 #include "host/clod_material_raster.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodReyesRootConstants.h"
-#include "include/clod/clodDrawMesh.hlsli"
+#include "CLodShaders/include/clodDrawMesh.hlsli"
 
 static const uint REYES_CLASSIFY_GROUP_SIZE = 64u;
 static const uint REYES_BARYCENTRIC_COORD_MAX = 0xFFFFu;

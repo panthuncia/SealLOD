@@ -47,7 +47,7 @@ static uint g_clodPathHitFailureDetail = 0u;
 #define CLOD_PATH_HIT_CLAS_INFO_SRV CLOD_RT_SEC_CLAS_INFO_SRV
 #endif
 
-#include "include/clod/clodFetchPathHit.hlsli"
+#include "CLodShaders/include/clodFetchPathHit.hlsli"
 
 struct CLodPathHitSurface
 {

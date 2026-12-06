@@ -11,6 +11,6 @@
 #include "clodStructs.hlsli"
 #include "instanceDrawRecordHelpers.hlsli"
 
-#include "clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 
 #endif // __SKINNING_COMMON_HLSLI__

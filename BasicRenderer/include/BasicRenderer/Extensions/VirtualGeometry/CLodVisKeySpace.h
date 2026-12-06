@@ -9,7 +9,7 @@
 // The visibility key's cluster field, as CLod declares it. A key packs 31 depth bits, 26 cluster bits and 7 triangle bits
 // (shaders/include/visibilityPacking.hlsli). CLod's own ids sit below kVisKeyExternalBase: its clusters from 0, then its
 // Reyes patches from the cluster capacity. A host hands the range above it to other producers (SARP grass), each through
-// ReserveExternal, so two producers never write the same ids. HLSL: shaders/include/clod/clodVisKeySpace.hlsli.
+// ReserveExternal, so two producers never write the same ids. HLSL: CLodShaders/include/clodVisKeySpace.hlsli (Plugins/ClusterLOD/shaders/include).
 namespace clod {
 
 	inline constexpr uint32_t kVisKeyClusterBits = 26u;

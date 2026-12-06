@@ -3,7 +3,7 @@
 #include "include/visibleClusterPacking.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodStructs.hlsli"
-#include "include/clod/clodReyesPatch.hlsli"
+#include "CLodShaders/include/clodReyesPatch.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodReyesSeedRootConstants.h"
 
 static const uint REYES_SEED_GROUP_SIZE = 64u;

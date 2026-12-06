@@ -1,6 +1,6 @@
 #include "include/clodVirtualShadowClipmap.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
-#include "include/clod/clodDrawMesh.hlsli"
+#include "CLodShaders/include/clodDrawMesh.hlsli"
 
 #define ReyesPatchRasterCS ReyesPatchRasterOpaqueUnusedCS
 #include "ClusterLOD/reyesPatchRaster.hlsl"

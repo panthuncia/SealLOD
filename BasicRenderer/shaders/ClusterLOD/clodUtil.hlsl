@@ -3,7 +3,7 @@
 #include "include/clodVirtualShadowDepth.hlsli"
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 #include "include/indirectCommands.hlsli"
 #include "include/clodStructs.hlsli"

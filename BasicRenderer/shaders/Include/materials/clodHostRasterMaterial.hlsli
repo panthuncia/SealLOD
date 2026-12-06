@@ -12,7 +12,7 @@
 #include "include/structs.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/materialTextureBinding.hlsli"
-#include "include/clod/clodMaterialSlot.hlsli"
+#include "CLodShaders/include/clodMaterialSlot.hlsli"
 
 uint ClodHostRasterFlagsFromMaterialFlags(uint materialFlags)
 {

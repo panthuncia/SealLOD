@@ -2,7 +2,7 @@
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
 #include "include/vertexFlags.hlsli"
-#include "include/clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodClusterFormat.hlsli"
@@ -10,7 +10,7 @@
 #include "host/clod_material_displacement.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodReyesPatchRasterRootConstants.h"
-#include "include/clod/clodDrawMesh.hlsli"
+#include "CLodShaders/include/clodDrawMesh.hlsli"
 
 static const uint REYES_PATCH_RASTER_GROUP_SIZE = 64u;
 static const float REYES_PATCH_RASTER_TINY_TRIANGLE_AREA_EPSILON = 1e-8f;

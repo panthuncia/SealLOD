@@ -5,7 +5,7 @@ InstanceDrawRecordBuffer LoadInstanceDrawRecord(uint drawRecordIndex);
 
 #include "include/clodStructs.hlsli"
 // CLod's material palettes (part of clod/clodAssembly.hlsli).
-#include "include/clod/clodMaterialPalette.hlsli"
+#include "CLodShaders/include/clodMaterialPalette.hlsli"
 
 InstanceDrawRecordBuffer LoadInstanceDrawRecord(uint drawRecordIndex)
 {
@@ -75,6 +75,6 @@ PerObjectBuffer LoadInstanceTransformForDraw(uint drawRecordIndex)
 // CLod's assembly transform composition (part of clod/clodAssembly.hlsli). It calls the ClodHost* scene names, so
 // BasicRenderer's macros for them are defined first (macros only: no text of their own).
 #include "include/clodHostSceneMacros.hlsli"
-#include "include/clod/clodAssemblyTransforms.hlsli"
+#include "CLodShaders/include/clodAssemblyTransforms.hlsli"
 
 #endif // INSTANCE_DRAW_RECORD_HELPERS_HLSLI

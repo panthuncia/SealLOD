@@ -13,7 +13,7 @@
 #include "include/clodPageAccess.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/vertex.hlsli"
-#include "include/clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/clodReyesTransition.hlsli"
 #include "host/clod_material_displacement.hlsli"
 

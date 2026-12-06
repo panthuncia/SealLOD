@@ -16,7 +16,7 @@
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
-#include "include/clod/clodMaterialSlot.hlsli"
+#include "CLodShaders/include/clodMaterialSlot.hlsli"
 #include "PerPassRootConstants/visUtilRootConstants.h"
 
 // One BR material record. Its layout is CLodMaterialPaletteEntry's.

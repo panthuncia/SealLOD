@@ -27,7 +27,7 @@
 #define CLOD_COMPRESSED_POSITIONS 1u
 #define CLOD_COMPRESSED_NORMALS 4u
 
-#include "include/clod/clodFetch.hlsli"
+#include "CLodShaders/include/clodFetch.hlsli"
 // The fetch names its material by an opaque slot; BR's material row for it comes from BR's CLod host material file.
 #include "host/clod_material.hlsli"
 #include "include/clodResolveTypes.hlsli"

@@ -2,7 +2,7 @@
 #include "include/structs.hlsli"
 #include "host/clod_scene.hlsli"
 #include "include/vertexFlags.hlsli"
-#include "include/clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodStructs.hlsli"
@@ -11,7 +11,7 @@
 #include "host/clod_material_displacement.hlsli"
 #include "include/occlusionCulling.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodReyesBuildRasterWorkRootConstants.h"
-#include "include/clod/clodDrawMesh.hlsli"
+#include "CLodShaders/include/clodDrawMesh.hlsli"
 
 static const uint REYES_BUILD_RASTER_WORK_GROUP_SIZE = 64u;
 

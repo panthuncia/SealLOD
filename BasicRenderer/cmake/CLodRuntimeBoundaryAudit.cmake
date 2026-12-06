@@ -9,7 +9,7 @@
 #
 # Each #include line of those files is resolved the way the compiler finds it (beside the including file, then include/, src/,
 # generated/, the root and shaders/). A line counts when it lands on a BasicRenderer file outside CLod's own code: the runtime
-# directories above, shaders/Include/clod/ and include/ThirdParty/ (vendored code). Headers outside BasicRenderer's tree (CLod's
+# directories above and include/ThirdParty/ (vendored code). Headers outside BasicRenderer's tree (CLod's
 # module in Plugins/ClusterLOD, the standard library, OpenRenderGraph, ORGModuleServices, BasicRHI, BasicTelemetry, third-party
 # packages) do not count.
 #
@@ -35,7 +35,6 @@ set(_ownedPrefixes
     "src/VirtualShadows/"
     "include/BasicRenderer/Extensions/VirtualGeometry/"
     "src/Transparency/GraphIntegration/CLodAlphaVariant."
-    "shaders/Include/clod/"
     "include/ThirdParty/"
 )
 set(_searchDirs "${_root}/include" "${_root}/src" "${_root}/generated" "${_root}" "${_root}/shaders")

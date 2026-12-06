@@ -8,7 +8,7 @@
 #include "include/structs.hlsli"
 #include "include/reyesPatchCommon.hlsli"
 #include "include/materials/clodHostRasterMaterial.hlsli"
-#include "include/clod/clodMaterialSlot.hlsli"
+#include "CLodShaders/include/clodMaterialSlot.hlsli"
 
 // What Reyes holds for a patch's material while it splits, dices or rasterizes. CLod passes it back without reading it.
 struct ClodHostDisplacementMaterial

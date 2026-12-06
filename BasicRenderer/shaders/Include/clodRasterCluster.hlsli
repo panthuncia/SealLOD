@@ -14,7 +14,7 @@
 #include "include/structs.hlsli"
 #include "include/vertex.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/clodStructs.hlsli"
 #include "include/clodPageAccess.hlsli"
 #include "include/clodClusterFormat.hlsli"

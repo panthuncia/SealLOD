@@ -15,7 +15,7 @@ struct PSInput {
     float4 tangentWorldSpace : TEXCOORD9;
 };
 
-#include "clod/clodRasterTypes.hlsli"
+#include "CLodShaders/include/clodRasterTypes.hlsli"
 
 #include "oit/avboitTypes.hlsli"
 
@@ -967,6 +967,6 @@ struct SkinningInstanceGPUInfo
 // not vary per instance.
 static const uint SkinningInstanceFlag_RowVectorSkinMatrix = 1u << 0;
 
-#include "clod/clodClusterTypes.hlsli"
+#include "CLodShaders/include/clodClusterTypes.hlsli"
 
 #endif // __STRUCTS_HLSL__

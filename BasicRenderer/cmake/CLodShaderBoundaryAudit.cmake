@@ -3,7 +3,8 @@
 # CLod's shaders are every file under
 #
 #   shaders/ClusterLOD/
-#   shaders/Include/clod/
+#   CLOD_MODULE_SHADER_DIR (CLod's module, default ../Plugins/ClusterLOD/shaders: the headers moved there, staged as
+#   CLodShaders/)
 #
 # and the shaders/Include/clod*.hlsli files that are neither BasicRenderer's implementations of CLod's host interfaces
 # (clodHost*.hlsli) nor forwarders (a file whose only line of code is one #include, kept at an old path).
@@ -76,7 +77,16 @@ function(_clod_resolve out dir name)
     endforeach()
 endfunction()
 
-file(GLOB_RECURSE _files "${_shaders}/ClusterLOD/*" "${_shaders}/Include/clod/*")
+if(NOT CLOD_MODULE_SHADER_DIR)
+    set(CLOD_MODULE_SHADER_DIR "${_root}/../Plugins/ClusterLOD/shaders")
+endif()
+get_filename_component(_moduleShaders "${CLOD_MODULE_SHADER_DIR}" ABSOLUTE)
+if(NOT IS_DIRECTORY "${_moduleShaders}")
+    message(FATAL_ERROR "CLod's module shaders not found at ${_moduleShaders} (CLOD_MODULE_SHADER_DIR)")
+endif()
+# CLod's module files reach each other through the CLodShaders/ prefix, which does not resolve here: their includes of each other
+# do not count, and their includes of BasicRenderer's shader tree (from its root) do.
+file(GLOB_RECURSE _files "${_shaders}/ClusterLOD/*" "${_moduleShaders}/*")
 file(GLOB _rootClod "${_shaders}/Include/clod*.hlsli")
 foreach(_file IN LISTS _rootClod)
     get_filename_component(_name "${_file}" NAME)
@@ -113,6 +123,9 @@ foreach(_file IN LISTS _files)
             continue() # outside the shader tree
         endif()
         _clod_forwarder(_isForwarder _target "${_resolved}")
+        if(_isForwarder AND _target MATCHES "^CLodShaders/")
+            continue() # a forwarder kept at an old path into CLod's module
+        endif()
         if(_isForwarder)
             get_filename_component(_fwdDir "${_resolved}" DIRECTORY)
             _clod_resolve(_forwarded "${_fwdDir}" "${_target}")

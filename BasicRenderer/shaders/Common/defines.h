@@ -4,8 +4,13 @@
 #define AS_GROUP_SIZE AS_THREADS_PER_WAVE
 #define MS_THREAD_GROUP_SIZE 32
 
-// The meshlet sizes (MS_MESHLET_SIZE, MS_MESHLET_MIN_SIZE) and the CLOD_* page-tile constants are CLod's cache format.
-#include "../Include/clod/clodPageFormat.h"
+// The meshlet sizes (MS_MESHLET_SIZE, MS_MESHLET_MIN_SIZE) and the CLOD_* page-tile constants are CLod's cache format
+// (Plugins/ClusterLOD: include/CLod/clodPageFormat.h), through the module's include directory in C++ and its staged shaders in HLSL.
+#ifdef __cplusplus
+#include <CLod/clodPageFormat.h>
+#else
+#include "CLodShaders/CLod/clodPageFormat.h"
+#endif
 
 // How analytic lights are shadowed: ShadowingMode in RenderContext.h, GetRootShadowingMode() in shaders.
 #define SHADOWING_MODE_NONE 0

@@ -9,7 +9,7 @@
 #include "host/clod_material_raster.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "include/oit/oitFragment.hlsli"
-#include "include/clod/clodTransparentSurface.hlsli"
+#include "CLodShaders/include/clodTransparentSurface.hlsli"
 #include "host/oit_shading.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodRasterizationRootConstants.h"
 

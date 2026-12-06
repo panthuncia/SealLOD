@@ -13,7 +13,7 @@
 #include "include/structs.hlsli"
 #include "include/clodVirtualShadowDepth.hlsli"
 #include "host/clod_scene.hlsli"
-#include "include/clod/clodSkinning.hlsli"
+#include "CLodShaders/include/clodSkinning.hlsli"
 #include "include/vertex.hlsli"
 #include "include/materialTextureBinding.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodWorkGraphRootConstants.h"

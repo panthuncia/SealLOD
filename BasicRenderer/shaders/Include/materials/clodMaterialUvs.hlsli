@@ -4,7 +4,7 @@
 // Builds the material's UV cache from the UV sets its texture slots read. The decode and interpolation of each set,
 // UV remap included, is the geometry fetch's (ClodInterpolateUvSet, clod/clodFetch.hlsli).
 
-#include "include/clod/clodFetch.hlsli"
+#include "CLodShaders/include/clodFetch.hlsli"
 
 void AppendClodMaterialUvSample(
     inout MaterialUvCache cache,

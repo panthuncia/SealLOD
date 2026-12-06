@@ -8,7 +8,7 @@
 #include "host/clod_material_displacement.hlsli"
 #include "include/occlusionCulling.hlsli"
 #include "CLodShaders/CLod/RootConstants/clodReyesSplitRootConstants.h"
-#include "include/clod/clodDrawMesh.hlsli"
+#include "CLodShaders/include/clodDrawMesh.hlsli"
 
 static const uint REYES_SPLIT_GROUP_SIZE = 64u;
 static const uint REYES_SPLIT_TELEMETRY_PASS_COUNT = 5u;
