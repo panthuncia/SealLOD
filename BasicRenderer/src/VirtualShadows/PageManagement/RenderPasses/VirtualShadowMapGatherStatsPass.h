@@ -1,6 +1,7 @@
 #pragma once
 
 #include <VSM/VsmServices.h>
+#include <VSM/VsmTypes.h>
 #include <memory>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -18,6 +19,7 @@ struct VirtualShadowMapGatherStatsBindings {
 
 struct VirtualShadowMapGatherStatsFrame {
     uint32_t pageTableResolution = 0;
+    uint32_t activeSliceCount = 0; // the page table slices in use: the clipmaps' and the active local faces'
 };
 
 class VirtualShadowMapGatherStatsPass final : public org::TypedRenderGraphPass<VirtualShadowMapGatherStatsPass,
@@ -25,6 +27,8 @@ class VirtualShadowMapGatherStatsPass final : public org::TypedRenderGraphPass<V
 public:
     VirtualShadowMapGatherStatsPass(
         vsm::Services services,
+        // The VSM's state: the frame's active local light faces.
+        std::shared_ptr<vsm::State> state,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> allocationCountBuffer,
         std::shared_ptr<org::Buffer> allocationIndirectArgsBuffer,
@@ -44,6 +48,7 @@ public:
 
 private:
     vsm::Services m_services;
+    std::shared_ptr<vsm::State> m_state;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_allocationCountBuffer;
     std::shared_ptr<org::Buffer> m_allocationIndirectArgsBuffer;

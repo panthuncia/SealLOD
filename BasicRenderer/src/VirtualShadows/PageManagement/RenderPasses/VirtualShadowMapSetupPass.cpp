@@ -10,21 +10,62 @@
 
 #include <spdlog/spdlog.h>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include <DirectXMath.h>
+
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
+#include <ORGModuleServices/Modules/SceneContracts.h>
+#include <VSM/VsmFrame.h>
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmNames.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
+#include <VSM/VsmWriter.h>
 #include "Render/Runtime/UploadTypes.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
-#include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include "VirtualGeometry/GraphIntegration/CLodViewTables.h"
-#include "VirtualGeometry/GraphIntegration/CLodCamera.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowSetupRootConstants.h"
-#include <BasicRenderer/Pipeline/RendererSettings.h>
 
 namespace {
+
+// A view's camera (the host's, org::modules::scene::Camera) in DirectXMath types, for the setup's math.
+struct ViewCamera {
+    DirectX::XMFLOAT4 positionWorldSpace;
+    DirectX::XMMATRIX view;
+    DirectX::XMMATRIX viewInverse;
+    DirectX::XMMATRIX jitteredProjection;
+    DirectX::XMMATRIX projectionInverse;
+    DirectX::XMMATRIX viewProjection;
+    DirectX::XMMATRIX prevView;
+    DirectX::XMMATRIX prevJitteredProjection;
+    DirectX::XMMATRIX unjitteredProjection;
+    float zNear = 0.0f;
+    float zFar = 0.0f;
+    uint32_t isOrtho = 0u;
+};
+
+DirectX::XMMATRIX LoadMatrix(const org::modules::scene::Float4x4& m)
+{
+    return DirectX::XMLoadFloat4x4(reinterpret_cast<const DirectX::XMFLOAT4X4*>(&m));
+}
+
+ViewCamera AsViewCamera(const org::modules::scene::Camera& camera)
+{
+    ViewCamera result;
+    result.positionWorldSpace = DirectX::XMFLOAT4(
+        camera.positionWorldSpace.x, camera.positionWorldSpace.y, camera.positionWorldSpace.z, camera.positionWorldSpace.w);
+    result.view = LoadMatrix(camera.view);
+    result.viewInverse = LoadMatrix(camera.viewInverse);
+    result.jitteredProjection = LoadMatrix(camera.jitteredProjection);
+    result.projectionInverse = LoadMatrix(camera.projectionInverse);
+    result.viewProjection = LoadMatrix(camera.viewProjection);
+    result.prevView = LoadMatrix(camera.prevView);
+    result.prevJitteredProjection = LoadMatrix(camera.prevJitteredProjection);
+    result.unjitteredProjection = LoadMatrix(camera.unjitteredProjection);
+    result.zNear = camera.zNear;
+    result.zFar = camera.zFar;
+    result.isOrtho = camera.isOrtho;
+    return result;
+}
 
 CLodVirtualShadowResolutionConfig GetVirtualShadowResolutionConfig(const vsm::Services& services)
 {
@@ -234,7 +275,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
     if (frame) {
         for (const auto& view : views) {
             if (!view.primary) continue;
-            const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
+            const ViewCamera viewCamera = AsViewCamera(view.camera);
             compactMainCamera.positionWorldSpace = viewCamera.positionWorldSpace;
             compactMainCamera.viewInverse = viewCamera.viewInverse;
             compactMainCamera.projectionInverse = viewCamera.projectionInverse;
@@ -288,7 +329,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                     continue;
                 }
                 const auto& view = *viewIt;
-                const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
+                const ViewCamera viewCamera = AsViewCamera(view.camera);
 
                 const float orthoWidth = ExtractOrthographicWidth(viewCamera.unjitteredProjection);
                 const float orthoHeight = ExtractOrthographicHeight(viewCamera.unjitteredProjection);
@@ -473,7 +514,7 @@ void VirtualShadowMapSetupPass::Update(const org::UpdateExecutionContext& execut
                 const auto viewIt = std::ranges::find(views, local.viewIds[i], &vsm::FrameView::id);
                 if (viewIt == views.end()) continue;
                 const auto& view = *viewIt;
-                const CameraInfo viewCamera = br::render::AsCameraInfo(view.camera);
+                const ViewCamera viewCamera = AsViewCamera(view.camera);
                 const float lightDistance = DirectX::XMVectorGetX(DirectX::XMVector3Length(DirectX::XMVectorSubtract(
                     DirectX::XMVectorSetW(DirectX::XMLoadFloat4(&viewCamera.positionWorldSpace), 0.0f),
                     DirectX::XMVectorSetW(cameraPosition, 0.0f))));

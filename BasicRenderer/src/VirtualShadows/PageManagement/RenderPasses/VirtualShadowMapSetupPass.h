@@ -10,7 +10,7 @@
 
 #include <DirectXMath.h>
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include <VSM/VsmLayout.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <ORGModuleServices/Modules/RecordHelpers.h>

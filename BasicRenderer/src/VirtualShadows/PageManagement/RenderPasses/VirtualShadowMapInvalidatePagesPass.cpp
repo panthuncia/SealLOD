@@ -4,9 +4,10 @@
 #include <vector>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include <VSM/VsmNames.h>
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
 #include "Render/Runtime/UploadTypes.h"
 #include "Resources/Buffers/Buffer.h"
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"

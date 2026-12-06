@@ -1,10 +1,11 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapExpandPredictedPagesPass.h"
 #include "Render/PassBuilders.h"
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <VSM/VsmNames.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 

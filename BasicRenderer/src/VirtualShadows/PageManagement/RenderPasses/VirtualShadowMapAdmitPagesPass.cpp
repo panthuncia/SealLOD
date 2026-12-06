@@ -2,9 +2,10 @@
 #include "Render/PassBuilders.h"
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
+#include <VSM/VsmNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include <algorithm>
@@ -15,6 +16,7 @@
 
 VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
     vsm::Services services,
+    std::shared_ptr<vsm::State> state,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
     std::vector<std::shared_ptr<org::Buffer>> upgradeInputBuffers,
@@ -24,6 +26,7 @@ VirtualShadowMapAdmitPagesPass::VirtualShadowMapAdmitPagesPass(
     std::shared_ptr<org::Buffer> statsBuffer,
     VirtualShadowUpgradeQueue upgradeQueue)
     : m_services(services)
+    , m_state(std::move(state))
     , m_pageTableTexture(std::move(pageTableTexture))
     , m_dirtyPageFlagsBuffer(std::move(dirtyPageFlagsBuffer))
     , m_upgradeInputBuffers(std::move(upgradeInputBuffers))
@@ -75,6 +78,7 @@ VirtualShadowMapAdmitPagesFrame VirtualShadowMapAdmitPagesPass::Prepare(
         frame.upgrades.push_back({static_cast<uint32_t>(std::distance(m_upgradeInputBuffers.begin(), found)), work.inputCount});
     }
     m_upgradeQueue.Reserve(upgrades, preparation);
+    frame.activeSliceCount = CLodVirtualShadowActiveSliceCount(m_state->Counters().activeLocalFaceCount.load(std::memory_order_relaxed));
     return frame;
 }
 
@@ -104,7 +108,7 @@ void VirtualShadowMapAdmitPagesPass::Record(const VirtualShadowMapAdmitPagesBind
     }
     const uint32_t pageGroups = (frame.pageTableResolution * frame.pageTableResolution + 63u) / 64u;
     // Slice order is admission priority: the sun's clips fine to coarse, then local light faces.
-    const uint32_t sliceCount = CLodVirtualShadowActiveSliceCount();
+    const uint32_t sliceCount = frame.activeSliceCount;
     for (uint32_t phaseIteration = 0; phaseIteration < 2; ++phaseIteration) {
         for (uint32_t clipmapIndex = 0; clipmapIndex < sliceCount; ++clipmapIndex) {
             org::modules::record::MiscConstants c{};

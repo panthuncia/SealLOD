@@ -1,10 +1,11 @@
 #include "VirtualShadows/PageManagement/RenderPasses/VirtualShadowMapAllocatePagesPass.h"
 #include "Render/PassBuilders.h"
 
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <VSM/VsmNames.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowAllocateRootConstants.h"
@@ -43,7 +44,7 @@ VirtualShadowMapAllocatePagesBindings VirtualShadowMapAllocatePagesPass::Declare
     builder.ConstantBuffer(VsmIn::View::FrameConstants);
     org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
-    signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);
+    signature.byteStride = sizeof(vsm::DispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.AllocatePages.Signature";
     return {m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
                 L"CLodVirtualShadowAllocatePagesCSMain", "CLod.VirtualShadow.AllocatePages.PSO")),

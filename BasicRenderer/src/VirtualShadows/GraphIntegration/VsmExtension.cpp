@@ -673,7 +673,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowPreAllocateStatsPassDesc = org::ExternalPassDesc::Compute(
         shadowPreAllocateStatsPassName,
         std::make_shared<VirtualShadowMapGatherStatsPass>(
-            services,
+            services, m_build->SharedState(),
             r.pageTable,
             r.allocationCount,
             r.allocationIndirectArgs,
@@ -708,7 +708,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowGatherStatsPassDesc = org::ExternalPassDesc::Compute(
         shadowGatherStatsPassName,
         std::make_shared<VirtualShadowMapGatherStatsPass>(
-            services,
+            services, m_build->SharedState(),
             r.pageTable,
             r.allocationCount,
             r.allocationIndirectArgs,
@@ -724,7 +724,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     auto shadowAdmitPagesPassDesc = org::ExternalPassDesc::Compute(
         shadowAdmitPagesPassName,
         std::make_shared<VirtualShadowMapAdmitPagesPass>(
-            services,
+            services, m_build->SharedState(),
             r.pageTable,
             r.dirtyPageFlags,
             r.upgradeUploadBuffers,
@@ -769,7 +769,7 @@ void VsmExtension::AppendPrelude(std::vector<org::ExternalPassDesc>& outPasses)
     const std::string shadowDirtyHierarchyPassName = PassName("DirtyHierarchyPass");
     auto shadowDirtyHierarchyPassDesc = org::ExternalPassDesc::Compute(
         shadowDirtyHierarchyPassName,
-        std::make_shared<VirtualShadowMapDirtyHierarchyPass>(services, r.pageTable, r.dirtyPageHierarchy, r.clipmapInfo));
+        std::make_shared<VirtualShadowMapDirtyHierarchyPass>(services, m_build->SharedState(), r.pageTable, r.dirtyPageHierarchy, r.clipmapInfo));
     shadowDirtyHierarchyPassDesc.At(org::ExternalInsertPoint::After(shadowBuildDynamicActiveBlocksPassName));
     outPasses.push_back(std::move(shadowDirtyHierarchyPassDesc));
 }
@@ -831,7 +831,7 @@ void VsmExtension::AppendTail(std::vector<org::ExternalPassDesc>& outPasses, con
     auto shadowClearDirtyBitsPassDesc = org::ExternalPassDesc::Compute(
         shadowClearDirtyBitsPassName,
         std::make_shared<VirtualShadowMapClearDirtyBitsPass>(
-            services,
+            services, m_build->SharedState(),
             r.pageTable,
             r.allocationRequests,
             r.allocationCount,

@@ -2,9 +2,10 @@
 #include "Render/PassBuilders.h"
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
+#include <VSM/VsmNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 
@@ -12,6 +13,7 @@
 
 VirtualShadowMapGatherStatsPass::VirtualShadowMapGatherStatsPass(
     vsm::Services services,
+    std::shared_ptr<vsm::State> state,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::Buffer> allocationCountBuffer,
     std::shared_ptr<org::Buffer> allocationIndirectArgsBuffer,
@@ -21,6 +23,7 @@ VirtualShadowMapGatherStatsPass::VirtualShadowMapGatherStatsPass(
     std::shared_ptr<org::Buffer> statsBuffer,
     bool capturePreAllocateState)
     : m_services(services)
+    , m_state(std::move(state))
     , m_pageTableTexture(std::move(pageTableTexture))
     , m_allocationCountBuffer(std::move(allocationCountBuffer))
     , m_allocationIndirectArgsBuffer(std::move(allocationIndirectArgsBuffer))
@@ -48,7 +51,8 @@ void VirtualShadowMapGatherStatsPass::Initialize() {}
 
 VirtualShadowMapGatherStatsFrame VirtualShadowMapGatherStatsPass::Prepare(
     const VirtualShadowMapGatherStatsBindings&, const org::PassPrepareContext&) const {
-    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution};
+    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution,
+        CLodVirtualShadowActiveSliceCount(m_state->Counters().activeLocalFaceCount.load(std::memory_order_relaxed))};
 }
 
 void VirtualShadowMapGatherStatsPass::ShutdownPass() {}
@@ -64,7 +68,7 @@ void VirtualShadowMapGatherStatsPass::Record(const VirtualShadowMapGatherStatsBi
     constants[CLOD_VIRTUAL_SHADOW_GATHER_STATS_PAGE_METADATA_DESCRIPTOR_INDEX] = recording.Index(bindings.pageMetadata);
     constants[CLOD_VIRTUAL_SHADOW_GATHER_STATS_STATS_DESCRIPTOR_INDEX] = recording.Index(bindings.stats);
     constants[CLOD_VIRTUAL_SHADOW_GATHER_STATS_PAGE_TABLE_RESOLUTION] = frame.pageTableResolution;
-    const uint32_t sliceCount = CLodVirtualShadowActiveSliceCount();
+    const uint32_t sliceCount = frame.activeSliceCount;
     constants[CLOD_VIRTUAL_SHADOW_GATHER_STATS_CLIPMAP_COUNT] = sliceCount;
     constants[CLOD_VIRTUAL_SHADOW_GATHER_STATS_CAPTURE_PRE_ALLOCATE_STATE] = bindings.capturePreAllocateState ? 1u : 0u;
     const uint32_t groups = (frame.pageTableResolution + 7u) / 8u;

@@ -2,19 +2,22 @@
 #include "Render/PassBuilders.h"
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
+#include <VSM/VsmNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowDirtyHierarchyRootConstants.h"
 
 VirtualShadowMapDirtyHierarchyPass::VirtualShadowMapDirtyHierarchyPass(
     vsm::Services services,
+    std::shared_ptr<vsm::State> state,
     std::shared_ptr<org::PixelBuffer> pageTableTexture,
     std::shared_ptr<org::PixelBuffer> dirtyHierarchyTexture,
     std::shared_ptr<org::Buffer> clipmapInfoBuffer)
     : m_services(services)
+    , m_state(std::move(state))
     , m_pageTableTexture(std::move(pageTableTexture))
     , m_dirtyHierarchyTexture(std::move(dirtyHierarchyTexture))
     , m_clipmapInfoBuffer(std::move(clipmapInfoBuffer))
@@ -39,7 +42,8 @@ VirtualShadowMapDirtyHierarchyBindings VirtualShadowMapDirtyHierarchyPass::Decla
 
 VirtualShadowMapDirtyHierarchyFrame VirtualShadowMapDirtyHierarchyPass::Prepare(
     const VirtualShadowMapDirtyHierarchyBindings&, const org::PassPrepareContext&) const {
-    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution};
+    return {vsm::ResolveResolutionConfig(vsm::ReadResolutionSettings(m_services)).pageTableResolution,
+        CLodVirtualShadowActiveSliceCount(m_state->Counters().activeLocalFaceCount.load(std::memory_order_relaxed))};
 }
 
 void VirtualShadowMapDirtyHierarchyPass::Record(const VirtualShadowMapDirtyHierarchyBindings& bindings,
@@ -47,7 +51,7 @@ void VirtualShadowMapDirtyHierarchyPass::Record(const VirtualShadowMapDirtyHiera
     const uint32_t mipCount = static_cast<uint32_t>(bindings.hierarchy.size());
     if (mipCount == 0) return;
     recording.BindComputePipeline(bindings.pipeline);
-    const uint32_t sliceCount = CLodVirtualShadowActiveSliceCount();
+    const uint32_t sliceCount = frame.activeSliceCount;
     for (uint32_t mip = 0; mip < mipCount; ++mip) {
         const bool pageTable = mip == 0; const uint32_t src = pageTable ? frame.pageTableResolution : (std::max)(frame.pageTableResolution >> (mip - 1u), 1u);
         const uint32_t dst = pageTable ? src : (src > 1u ? src >> 1u : 1u);

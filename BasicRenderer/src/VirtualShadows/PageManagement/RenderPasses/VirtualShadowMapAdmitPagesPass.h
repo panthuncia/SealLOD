@@ -1,6 +1,7 @@
 #pragma once
 
 #include <VSM/VsmServices.h>
+#include <VSM/VsmTypes.h>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -27,6 +28,7 @@ struct VirtualShadowMapAdmitPagesFrame {
     };
     std::vector<Upgrade> upgrades;
     uint32_t pageTableResolution = 0;
+    uint32_t activeSliceCount = 0; // the page table slices in use: the clipmaps' and the active local faces'
     // Read each frame, so the settings apply without rebuilding the graph.
     uint32_t normalBudget = 0;
     uint32_t upgradeBudget = 0;
@@ -38,6 +40,8 @@ class VirtualShadowMapAdmitPagesPass final : public org::TypedRenderGraphPass<Vi
 public:
     VirtualShadowMapAdmitPagesPass(
         vsm::Services services,
+        // The VSM's state: the frame's active local light faces.
+        std::shared_ptr<vsm::State> state,
         std::shared_ptr<org::PixelBuffer> pageTableTexture,
         std::shared_ptr<org::Buffer> dirtyPageFlagsBuffer,
         std::vector<std::shared_ptr<org::Buffer>> upgradeInputBuffers,
@@ -55,6 +59,7 @@ public:
 
 private:
     vsm::Services m_services;
+    std::shared_ptr<vsm::State> m_state;
     std::shared_ptr<org::PixelBuffer> m_pageTableTexture;
     std::shared_ptr<org::Buffer> m_dirtyPageFlagsBuffer;
     std::vector<std::shared_ptr<org::Buffer>> m_upgradeInputBuffers;

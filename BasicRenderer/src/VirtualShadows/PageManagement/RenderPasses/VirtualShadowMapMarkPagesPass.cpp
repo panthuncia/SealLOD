@@ -6,9 +6,10 @@
 #include <stdexcept>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
-#include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
+#include <VSM/VsmNames.h>
+#include <VSM/VsmLayout.h>
+#include <VSM/VsmRootConstants.h>
+#include <VSM/VsmSettingNames.h>
 #include "Resources/Buffers/Buffer.h"
 #include "../shaders/PerPassRootConstants/vsmClearUintBufferRootConstants.h"
 #include "../shaders/PerPassRootConstants/clodVirtualShadowMarkBlocksRootConstants.h"
@@ -48,7 +49,7 @@ VirtualShadowMapMarkPagesBindings VirtualShadowMapMarkPagesPass::Declare(org::Pa
     builder->ShaderResource(Vsm::CompactShadowCameras, Vsm::ClipmapInfo);
     org::modules::CommandSignatureDesc signature;
     signature.args = {{.kind = rhi::IndirectArgKind::Dispatch}};
-    signature.byteStride = sizeof(CLodReyesDispatchIndirectCommand);
+    signature.byteStride = sizeof(vsm::DispatchIndirectCommand);
     signature.name = "CLod.VirtualShadow.MarkPages.Signature";
     VirtualShadowMapMarkPagesBindings bindings{
         m_services.Pipelines().DeclarePipeline(org::modules::ComputePipeline(L"Shaders/VirtualShadows/vsmPageManagement.hlsl",
