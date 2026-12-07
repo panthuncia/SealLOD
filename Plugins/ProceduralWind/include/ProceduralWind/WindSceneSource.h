@@ -45,7 +45,7 @@ enum class WindDebugView : std::uint8_t {
 // What a frame's host data tells the wind passes, read on the render thread.
 struct WindHostFrame {
     WindFrameSettings settings;
-    std::uint32_t cameraIndex = 0u;    // the main view's row of the camera buffer (wind.view.v1's WindLoadCamera)
+    std::uint32_t cameraIndex = 0u;    // the main view's row of the camera buffer (wind.view's WindLoadCamera)
     bool depthHistory = false;         // the main view's linear depth holds last frame's depth
     WindDebugView debugView = WindDebugView::None;
     std::uint32_t outputWidth = 0u;    // the debug view's target

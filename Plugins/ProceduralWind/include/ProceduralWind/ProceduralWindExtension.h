@@ -32,11 +32,11 @@ inline constexpr const char* kWindInLinearDepth = "WindIn::LinearDepth";        
 inline constexpr const char* kWindInInstanceDrawRecords = "WindIn::InstanceDrawRecords";   // optional: the instance draw records, declared for ordering
 inline constexpr const char* kWindInPerMeshInstances = "WindIn::PerMeshInstances";         // optional: the per-mesh instances, declared for ordering
 inline constexpr const char* kWindInPresentation = "WindIn::Presentation";                 // the presented colour the debug view draws over
-// What the host's wind.scene.v1 and wind.view.v1 implementations read, in the host's layouts: the passes whose shaders include
+// What the host's wind.scene and wind.view implementations read, in the host's layouts: the passes whose shaders include
 // them declare these.
-inline constexpr const char* kWindInInstanceTransforms = "WindIn::InstanceTransforms";     // the instance transform rows (wind.scene.v1)
-inline constexpr const char* kWindInCameras = "WindIn::Cameras";                           // the camera rows (wind.view.v1)
-inline constexpr const char* kWindInFrame = "WindIn::Frame";                               // optional: the host's per-frame constants (wind.view.v1)
+inline constexpr const char* kWindInInstanceTransforms = "WindIn::InstanceTransforms";     // the instance transform rows (wind.scene)
+inline constexpr const char* kWindInCameras = "WindIn::Cameras";                           // the camera rows (wind.view)
+inline constexpr const char* kWindInFrame = "WindIn::Frame";                               // optional: the host's per-frame constants (wind.view)
 
 // The resources wind owns and registers, which other modules and the host read (its exports). The manifest has no field for
 // them, so they are listed here; a host binds each to its own name. The field (DynamicWindGPU.h) and the visible skeleton
@@ -58,8 +58,8 @@ inline constexpr std::string_view kWindHostShaderPrefix = "WindHost/";
 // The shader interfaces wind's passes include (org::modules::IShaderInterfaceService): the host's HLSL and the defines it adds.
 // The host implements each; without both, wind adds no passes. What that HLSL reads is wind's imports (kWindInInstanceTransforms,
 // kWindInCameras, kWindInFrame), so the host registers no resources for them.
-inline constexpr std::string_view kWindSceneInterface = "wind.scene.v1";
-inline constexpr std::string_view kWindViewInterface = "wind.view.v1";
+inline constexpr std::string_view kWindSceneInterface = "wind.scene";
+inline constexpr std::string_view kWindViewInterface = "wind.view";
 
 // The host setting the transient bone palette's capacity is read from (matrices; clamped to [1024, 1048576]).
 inline constexpr std::string_view kWindTransientBoneCapacitySetting = "proceduralWindTransientBoneCapacity";

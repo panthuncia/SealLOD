@@ -453,7 +453,7 @@ terrain_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/Te
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")
-add_subdirectory("Integrations/Hair")
+add_subdirectory("BasicRenderer/src/Integrations/Hair" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/Hair")
 
 add_subdirectory("CLodCacheTool")
 add_subdirectory("LensCore")

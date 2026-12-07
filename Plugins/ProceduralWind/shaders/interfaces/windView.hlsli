@@ -1,10 +1,10 @@
-#ifndef WIND_INTERFACE_VIEW_V1_HLSLI
-#define WIND_INTERFACE_VIEW_V1_HLSLI
+#ifndef WIND_INTERFACE_VIEW_HLSLI
+#define WIND_INTERFACE_VIEW_HLSLI
 
-// Shader interface wind.view.v1: the host's cameras, for visibility (frustum, screen size, occlusion against the linear
+// Shader interface wind.view: the host's cameras, for visibility (frustum, screen size, occlusion against the linear
 // depth pyramid) and the debug view.
 //
-// The host implements the functions below in WindHost/windView.v1.hlsli. They read wind's imports WindIn::Cameras and
+// The host implements the functions below in WindHost/windView.hlsli. They read wind's imports WindIn::Cameras and
 // (optionally) WindIn::Frame, which a pass whose shader includes this header declares and the host binds to its own resources;
 // the HLSL may name them either way.
 //
@@ -14,6 +14,6 @@
 //     The frame's main camera.
 
 #include "ORGModuleServices/Modules/orgSceneContracts.hlsli"
-#include "WindHost/windView.v1.hlsli"
+#include "WindHost/windView.hlsli"
 
-#endif // WIND_INTERFACE_VIEW_V1_HLSLI
+#endif // WIND_INTERFACE_VIEW_HLSLI

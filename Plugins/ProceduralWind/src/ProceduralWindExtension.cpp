@@ -990,8 +990,8 @@ org::modules::ModulePipeline DeclareWindCompute(const WindSharedResources& resou
         org::modules::ComputePipeline(kWindShaderPath, entry, name, std::move(defines)));
 }
 
-// Declares what the host's interface implementations read on a pass whose shaders include them (scene: wind.scene.v1, view:
-// wind.view.v1): wind's imports, which the host binds to its own resources and its HLSL reads by either name.
+// Declares what the host's interface implementations read on a pass whose shaders include them (scene: wind.scene, view:
+// wind.view): wind's imports, which the host binds to its own resources and its HLSL reads by either name.
 void DeclareWindInterfaces(org::PassBuilder& builder, const WindSharedResources& resources, bool scene, bool view)
 {
     if (scene) builder.ShaderResource(org::ResourceIdentifier{ kWindInInstanceTransforms });
@@ -1300,7 +1300,7 @@ public:
         bindings.depth = builder.ShaderResource(org::ResourceIdentifier{ kWindInLinearDepth }, org::SrvView{UINT32_MAX, 0, 0}).View();
         bindings.hasDepth = true;
         builder.ShaderResource(org::ResourceIdentifier{ kWindInSkinnedPlacements }, org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
-        // The transforms (wind.scene.v1), the cameras and the frame constants (wind.view.v1).
+        // The transforms (wind.scene), the cameras and the frame constants (wind.view).
         DeclareWindInterfaces(builder, *m_resources, true, true);
         m_pipeline = bindings.pipeline;
         m_inverseBind = static_cast<bool>(bindings.views.inverseBind.layout);
@@ -1469,7 +1469,7 @@ public:
         m_declared = m_resources->Declared();
         bindings.diagnostics = b.UnorderedAccess(m_resources->diagnostics).View();
         if (m_resources->instanceDrawRecordsBound) b.ShaderResource(org::ResourceIdentifier{ kWindInInstanceDrawRecords });
-        DeclareWindInterfaces(b, *m_resources, true, false); // the transforms (wind.scene.v1)
+        DeclareWindInterfaces(b, *m_resources, true, false); // the transforms (wind.scene)
         bindings.argumentsBinding = b.IndirectArguments(m_resources->indirectCommands);
         bindings.countBinding = b.IndirectArguments(m_resources->allocationCounters);
         b.PreferQueue(org::QueueKind::Compute);
@@ -1593,7 +1593,7 @@ public:
         } else declaration.ShaderResource(org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
         if (m_resources->instanceDrawRecordsBound) declaration.ShaderResource(org::ResourceIdentifier{ kWindInInstanceDrawRecords });
         if (m_resources->perMeshInstancesBound) declaration.ShaderResource(org::ResourceIdentifier{ kWindInPerMeshInstances });
-        // The transforms (wind.scene.v1), the cameras and the frame constants (wind.view.v1).
+        // The transforms (wind.scene), the cameras and the frame constants (wind.view).
         DeclareWindInterfaces(declaration, *m_resources, true, true);
         bindings.indirectCommands = declaration.IndirectArguments(m_resources->indirectCommands);
         bindings.allocationCounters = declaration.IndirectArguments(m_resources->allocationCounters);
@@ -1631,7 +1631,7 @@ public:
             recording.Index(bindings.forwardSkin),
             recording.Index(bindings.inverseBind),
             recording.Index(bindings.skinningInfo),
-            0u, // was the frame constants' descriptor; the debug shaders read the main camera through wind.view.v1
+            0u, // was the frame constants' descriptor; the debug shaders read the main camera through wind.view
             0u, // was the camera buffer's descriptor
             0u,
             bindings.hasPlacements ? recording.Index(bindings.placements) : 0u,

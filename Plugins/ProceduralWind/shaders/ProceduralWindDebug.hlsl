@@ -1,11 +1,11 @@
 // The procedural wind module's debug views (src/ProceduralWindExtension.cpp, ProceduralWind::DebugActiveSkeletons): the active
 // wind skeletons as lines coloured by LOD, and the skinned placements' bounding spheres. Moved from BasicRenderer's
 // debugSkeleton.hlsl (its wind entry points) unchanged, but for the transforms and the main camera, which come through the
-// shader interfaces wind.scene.v1 and wind.view.v1.
+// shader interfaces wind.scene and wind.view.
 #include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
 #include "ORGModuleServices/Modules/orgSceneContracts.hlsli"
-#include "WindShaders/interfaces/windScene.v1.hlsli"
-#include "WindShaders/interfaces/windView.v1.hlsli"
+#include "WindShaders/interfaces/windScene.hlsli"
+#include "WindShaders/interfaces/windView.hlsli"
 
 struct SkeletonLineVertex
 {
@@ -51,7 +51,7 @@ static const uint kWindForward = UintRootConstant3;
 static const uint kWindInverseBind = UintRootConstant4;
 static const uint kWindSkinInfo = UintRootConstant5;
 // Root constants 6 and 7 (the frame constants' and the camera buffer's descriptors) are unused: the main camera comes
-// through wind.view.v1.
+// through wind.view.
 static const uint kWindTypeId = IndirectCommandSignatureRootConstant0;
 static const uint kInvalidWindBone = 0xffffffffu;
 

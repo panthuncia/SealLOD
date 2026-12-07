@@ -1,7 +1,7 @@
-#ifndef BR_WIND_VIEW_V1_HLSLI
-#define BR_WIND_VIEW_V1_HLSLI
+#ifndef BR_WIND_VIEW_HLSLI
+#define BR_WIND_VIEW_HLSLI
 
-// BasicRenderer's wind.view.v1 (Plugins/ProceduralWind/shaders/interfaces/windView.v1.hlsli): the camera buffer's rows, and
+// BasicRenderer's wind.view (Plugins/ProceduralWind/shaders/interfaces/windView.hlsli): the camera buffer's rows, and
 // the main camera the per-frame constants name. Resources: Builtin::CameraBuffer, Builtin::PerFrameBuffer
 // (BrWindShaderInterfaces.cpp).
 
@@ -20,4 +20,4 @@ OrgCamera WindLoadMainCamera()
     return WindLoadCamera(perFrame.mainCameraIndex);
 }
 
-#endif // BR_WIND_VIEW_V1_HLSLI
+#endif // BR_WIND_VIEW_HLSLI

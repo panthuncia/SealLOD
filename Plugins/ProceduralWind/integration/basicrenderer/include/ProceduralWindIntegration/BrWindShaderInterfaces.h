@@ -1,6 +1,6 @@
 #pragma once
 
-// BasicRenderer's implementations of the procedural wind shader interfaces (wind.scene.v1, wind.view.v1). The module
+// BasicRenderer's implementations of the procedural wind shader interfaces (wind.scene, wind.view). The module
 // documents each in Plugins/ProceduralWind/shaders/interfaces/; the renderer's HLSL for them is in
 // integration/basicrenderer/shaders/, staged into WindShaders/WindHost/ beside the wind shaders (CMakeLists.txt).
 

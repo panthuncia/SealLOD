@@ -1,14 +1,14 @@
-#ifndef BR_HAIR_SHADOW_CASTER_V1_HLSLI
-#define BR_HAIR_SHADOW_CASTER_V1_HLSLI
+#ifndef BR_HAIR_SHADOW_CASTER_HLSLI
+#define BR_HAIR_SHADOW_CASTER_HLSLI
 
-// BasicRenderer's hair.shadowcaster.v1 (Plugins/Hair/shaders/interfaces/hairShadowCaster.v1.hlsli): the virtual shadow
-// map's clipmaps as views, its page lookups, and the depth encoding and atomic write of its writer contract (vsm.writer.v1,
-// VsmShaders/vsmWriter.v1.hlsli). Hair is a deformable caster (kVsmWriterMobilitySkinnedOrDeformable). The descriptors
+// BasicRenderer's hair.shadowcaster (Plugins/Hair/shaders/interfaces/hairShadowCaster.hlsli): the virtual shadow
+// map's clipmaps as views, its page lookups, and the depth encoding and atomic write of its writer contract (vsm.writer,
+// VsmShaders/vsmWriter.hlsli). Hair is a deformable caster (kVsmWriterMobilitySkinnedOrDeformable). The descriptors
 // arrive from the writer's context (vsm::WriterContext, VSM/VsmWriter.h) through hair's root constants, so the interface
 // names no resources.
 
 #include "HairHost/brHairHostCommon.hlsli"
-#include "VsmShaders/vsmWriter.v1.hlsli"
+#include "VsmShaders/vsmWriter.hlsli"
 
 #define HAIR_SHADOW_VIEW_COUNT kVsmClipmapCount
 
@@ -166,4 +166,4 @@ bool HairShadowWriteDepth(uint2 texel, float depth, HairShadowView view, bool dy
     return VsmWriterWriteDepthAtVirtualTexel(page, texel, depth, view, dynamicLayer, pageTable, staticPages, dynamicPages);
 }
 
-#endif // BR_HAIR_SHADOW_CASTER_V1_HLSLI
+#endif // BR_HAIR_SHADOW_CASTER_HLSLI

@@ -1,7 +1,7 @@
-#ifndef BR_HAIR_SURFACE_WRITE_V1_HLSLI
-#define BR_HAIR_SURFACE_WRITE_V1_HLSLI
+#ifndef BR_HAIR_SURFACE_WRITE_HLSLI
+#define BR_HAIR_SURFACE_WRITE_HLSLI
 
-// BasicRenderer's hair.surface.write.v1 (Plugins/Hair/shaders/interfaces/hairSurfaceWrite.v1.hlsli): the canonical surface
+// BasicRenderer's hair.surface.write (Plugins/Hair/shaders/interfaces/hairSurfaceWrite.hlsli): the canonical surface
 // (WriteCanonicalSurfaceSample in canonicalSurface.hlsl) with payload profile 0, so the payload targets are not read for
 // the pixel and are left alone; one SARPSurfaceRecordV1 a pixel, at the pixel's own index, with semantic family and
 // payload profile 0 and no flags (OpenPBR table row 0 supplies what the targets do not carry); and the depth in the three
@@ -44,4 +44,4 @@ void HairSurfaceWriteDepth(uint2 pixel, float linearDepth, float deviceDepth)
     deviceDepthTexture[pixel] = deviceDepth;
 }
 
-#endif // BR_HAIR_SURFACE_WRITE_V1_HLSLI
+#endif // BR_HAIR_SURFACE_WRITE_HLSLI

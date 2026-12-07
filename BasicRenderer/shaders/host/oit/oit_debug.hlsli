@@ -1,7 +1,7 @@
 #ifndef HOST_OIT_DEBUG_HLSLI
 #define HOST_OIT_DEBUG_HLSLI
 
-// The transparency module's host debug interface (oit.debug.v1): where the module's debug views go. The module picks the
+// The transparency module's host debug interface (oit.debug): where the module's debug views go. The module picks the
 // active view (oit::DebugView, which the host carries in each frame's oit::Frame) and computes one normalized value
 // per pixel; the host stores it in its own debug target, in its own format, and displays it. The module's integration pass
 // calls it and declares the debug target, OitIn::DebugTarget, which the host binds to its own resource.

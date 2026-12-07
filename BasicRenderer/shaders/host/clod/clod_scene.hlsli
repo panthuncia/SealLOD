@@ -1,7 +1,7 @@
 #ifndef HOST_CLOD_SCENE_HLSLI
 #define HOST_CLOD_SCENE_HLSLI
 
-// The CLod host scene interface (clod.scene.v1): what CLod's shaders read from the host's scene. CLod includes it from its
+// The CLod host scene interface (clod.scene): what CLod's shaders read from the host's scene. CLod includes it from its
 // scene layer (CLodShaders/include/clodScene.hlsli) after its scene types (CLodShaders/include/clodSceneTypes.hlsli), and
 // reaches everything else about the scene (mesh templates, frame constants, culling views, assembly transforms) through
 // that layer. BasicRenderer's implementation is include/clodHostScene.hlsli.

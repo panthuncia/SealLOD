@@ -1,4 +1,4 @@
-#include "HairIntegration/BrHairShaderInterfaces.h"
+#include "Integrations/Hair/BrHairShaderInterfaces.h"
 
 #include "Hair/HairExtension.h"
 
@@ -59,21 +59,22 @@ bool HasIncludePrefix(std::string_view prefix)
 
 } // namespace
 
-void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::filesystem::path& shaderDir)
+void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::filesystem::path& shaderDir,
+    const std::filesystem::path& hostShaderDir)
 {
     auto* interfaces = host.GetService<org::modules::IShaderInterfaceService>();
     auto* pipelines = host.GetService<org::modules::IModulePipelineService>();
     if (!interfaces || !pipelines) return;
     auto& service = *interfaces;
-    // The renderer's HLSL for the interfaces, staged beside the hair shaders (Integrations/Hair/CMakeLists.txt).
-    org::modules::RegisterModuleShaderRoot(*pipelines, kHairHostShaderPrefix, shaderDir / "HairHost");
+    // The renderer's HLSL for the interfaces (shaders/host/hair/).
+    org::modules::RegisterModuleShaderRoot(*pipelines, kHairHostShaderPrefix, hostShaderDir);
     // The module ABI headers the hair shaders and those files include. A host that ships them (the renderer does) has the
     // prefix registered already, and keeps its own.
     if (!HasIncludePrefix("ORGModuleServices/")) {
         org::modules::RegisterModuleShaderRoot(*pipelines, "ORGModuleServices/", shaderDir / "ORGModuleServices");
     }
 
-    // hair.view.v1, hair.scene.v1 and hair.surface.read.v1 read hair's imports (BrHairBindings.cpp binds them), which hair's
+    // hair.view, hair.scene and hair.surface.read read hair's imports (BrHairBindings.cpp binds them), which hair's
     // passes declare: the registrations give only the files.
     const auto registerFile = [&](std::string_view id, std::string include) {
         ShaderInterface shaderInterface;
@@ -81,16 +82,16 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         shaderInterface.include = std::move(include);
         service.RegisterInterface(std::move(shaderInterface));
     };
-    registerFile(kHairViewInterface, "HairHost/hairView.v1.hlsli");
-    registerFile(kHairSceneInterface, "HairHost/hairScene.v1.hlsli");
-    registerFile(kHairSurfaceReadInterface, "HairHost/hairSurfaceRead.v1.hlsli");
+    registerFile(kHairViewInterface, "HairHost/hairView.hlsli");
+    registerFile(kHairSceneInterface, "HairHost/hairScene.hlsli");
+    registerFile(kHairSurfaceReadInterface, "HairHost/hairSurfaceRead.hlsli");
     {
         // The light lists, grid and environment, and the CLod virtual shadow map's resources, which exist only while that
         // shadow path is active (lighting.hlsli reads them when LIGHTING_NO_VIRTUAL_SHADOW_MAPS is not defined). The camera
         // and the per-frame constants it also reads are hair's view imports, which every hair pass declares.
         ShaderInterface lighting;
         lighting.id = std::string(kHairLightingInterface);
-        lighting.include = "HairHost/hairLighting.v1.hlsli";
+        lighting.include = "HairHost/hairLighting.hlsli";
         lighting.resources = {
             Srv(Builtin::Light::BufferGroup),
             Srv(Builtin::Light::ActiveLightIndices),
@@ -113,7 +114,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
     {
         ShaderInterface surfaceWrite;
         surfaceWrite.id = std::string(kHairSurfaceWriteInterface);
-        surfaceWrite.include = "HairHost/hairSurfaceWrite.v1.hlsli";
+        surfaceWrite.include = "HairHost/hairSurfaceWrite.hlsli";
         surfaceWrite.resources = {
             Uav(Builtin::Surface::BaseColorOpacity),
             Uav(Builtin::Surface::NormalRoughness),
@@ -132,7 +133,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         // The VSM writer's descriptors reach hair through root constants; nothing is named.
         ShaderInterface shadowCaster;
         shadowCaster.id = std::string(kHairShadowCasterInterface);
-        shadowCaster.include = "HairHost/hairShadowCaster.v1.hlsli";
+        shadowCaster.include = "HairHost/hairShadowCaster.hlsli";
         service.RegisterInterface(std::move(shadowCaster));
     }
     {
@@ -140,7 +141,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         // in hairDrag.hlsli; without it hair leaves the term out.
         ShaderInterface wind;
         wind.id = std::string(kHairWindInterface);
-        wind.include = "HairHost/hairWind.v1.hlsli";
+        wind.include = "HairHost/hairWind.hlsli";
         wind.defines = { { "HAIR_HOST_HAS_WIND", "1" } };
         service.RegisterInterface(std::move(wind));
     }

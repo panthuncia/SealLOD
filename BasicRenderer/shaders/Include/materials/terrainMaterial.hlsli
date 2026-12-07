@@ -1,7 +1,7 @@
 #ifndef __BR_TERRAIN_MATERIAL_HLSLI__
 #define __BR_TERRAIN_MATERIAL_HLSLI__
 
-// BasicRenderer's terrain material: the terrain module's terrain.sample.v1 (Plugins/Terrain, TerrainShaders/include/terrain.hlsli)
+// BasicRenderer's terrain material: the terrain module's terrain.sample (Plugins/Terrain, TerrainShaders/include/terrain.hlsli)
 // for a MATERIAL_TERRAIN material, into MaterialInputs. The module returns material parameters and its RVT lookup's debug state
 // (TerrainSurface); MaterialInputs carries both on to shading and the OUTPUT_TERRAIN_* debug views.
 

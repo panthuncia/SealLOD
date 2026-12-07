@@ -1,6 +1,6 @@
-#include "HairIntegration/BrHairExtension.h"
+#include "Integrations/Hair/BrHairExtension.h"
 
-#include "HairIntegration/BrHairSceneSource.h"
+#include "Integrations/Hair/BrHairSceneSource.h"
 
 #include "Render/PassExecutionContext.h"
 

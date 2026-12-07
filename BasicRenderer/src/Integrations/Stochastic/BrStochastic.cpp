@@ -46,7 +46,7 @@ namespace br::render {
 			return hash;
 		}
 
-		// stochastic.lights.v1 (shaders/host/stochastic/stochastic_lights.hlsli): the light table, the per-frame lighting constants, the
+		// stochastic.lights (shaders/host/stochastic/stochastic_lights.hlsli): the light table, the per-frame lighting constants, the
 		// camera (the light grid's slices) and the light grid.
 		void DeclareLights(org::PassBuilder& builder) {
 			builder.ConstantBuffer(Builtin::PerFrameBuffer);
@@ -54,7 +54,7 @@ namespace br::render {
 				Builtin::Light::GridCells, Builtin::Light::GridIndices);
 		}
 
-		// stochastic.surface.v1 (shaders/host/stochastic/stochastic_surface.hlsli): the canonical surface and its OpenPBR shading, as the
+		// stochastic.surface (shaders/host/stochastic/stochastic_surface.hlsli): the canonical surface and its OpenPBR shading, as the
 		// deferred pass declares them.
 		void DeclareSurface(org::PassBuilder& builder) {
 			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, Builtin::PerMaterialOpenPBRDataBuffer,
@@ -91,7 +91,7 @@ namespace br::render {
 
 		options.declareSurface = DeclareSurface;
 		options.declareLights = DeclareLights;
-		// stochastic.visibility.v1 (shaders/host/stochastic/stochastic_visibility.hlsli): CLod's ray tracing scene and what the alpha test of
+		// stochastic.visibility (shaders/host/stochastic/stochastic_visibility.hlsli): CLod's ray tracing scene and what the alpha test of
 		// a ray's candidate hits reads (as the ray traced sun shadow declares).
 		options.declareVisibility = [slabs](org::PassBuilder& builder) {
 			clod::DeclareCLodRayTracing(builder);

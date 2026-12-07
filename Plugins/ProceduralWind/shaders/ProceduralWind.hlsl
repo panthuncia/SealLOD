@@ -1,12 +1,12 @@
 // The procedural wind module's compute passes (src/ProceduralWindExtension.cpp). Everything the passes bind arrives as
 // root-constant descriptors, except what the host gives through the shader interfaces: the per-instance transforms
-// (wind.scene.v1, WindLoadInstanceTransform) and the cameras (wind.view.v1, WindLoadCamera). The skinning instance rows are
+// (wind.scene, WindLoadInstanceTransform) and the cameras (wind.view, WindLoadCamera). The skinning instance rows are
 // the host's, in the layout orgSceneContracts.hlsli names (OrgSkinningInstanceInfo).
 #include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
 #include "ORGModuleServices/Modules/orgSceneContracts.hlsli"
 #include "WindShaders/interfaces/dynamicWindShared.hlsli"
-#include "WindShaders/interfaces/windScene.v1.hlsli"
-#include "WindShaders/interfaces/windView.v1.hlsli"
+#include "WindShaders/interfaces/windScene.hlsli"
+#include "WindShaders/interfaces/windView.hlsli"
 
 // The exact screen extents of a view-space sphere (BasicRenderer's sphere_screen_extents, misc/sphereScreenExtents.hlsli):
 // xyzw = [left, bottom, right, top] in normalized screen coordinates [-1, 1]. The projection is assumed to have z.w = 1 and

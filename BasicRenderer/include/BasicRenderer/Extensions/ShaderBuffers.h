@@ -155,7 +155,7 @@ struct PerObjectCB {
     unsigned int stableSceneIdLo;
     unsigned int stableSceneIdHi;
 };
-// The renderer's clod.scene.v1 implementation (shaders/include/clodHostScene.hlsli) copies these rows into CLod's
+// The renderer's clod.scene implementation (shaders/include/clodHostScene.hlsli) copies these rows into CLod's
 // ClodInstanceTransform.
 
 // A mesh's material record (Builtin::PerMeshBuffer row): its material's table row, evaluation bins and raster bucket.
@@ -172,7 +172,7 @@ using PerMeshInstanceCB = clod::CLodMeshTemplate;
 
 using PerInstanceTransformCB = PerObjectCB;
 
-// A draw (Builtin::InstanceDrawRecordBuffer row, HLSL InstanceDrawRecordBuffer). The renderer's clod.scene.v1 implementation
+// A draw (Builtin::InstanceDrawRecordBuffer row, HLSL InstanceDrawRecordBuffer). The renderer's clod.scene implementation
 // hands CLod the first two fields as its ClodDrawRecord.
 struct InstanceDrawRecordCB {
     uint32_t meshTemplateIndex;

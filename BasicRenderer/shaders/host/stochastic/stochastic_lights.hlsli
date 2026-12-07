@@ -1,7 +1,7 @@
 #ifndef HOST_STOCHASTIC_LIGHTS_HLSLI
 #define HOST_STOCHASTIC_LIGHTS_HLSLI
 
-// BasicRenderer's stochastic.lights.v1: what the stochastic lighting module (Plugins/StochasticLighting) reads of the host's
+// BasicRenderer's stochastic.lights: what the stochastic lighting module (Plugins/StochasticLighting) reads of the host's
 // lights. Its kernels include it from StochasticShaders/include/stochasticCommon.hlsli (STOCHASTIC_USES_LIGHTS), after the
 // module's own definitions (StochasticLightShape, StochasticCandidates, StochasticLuminance).
 //

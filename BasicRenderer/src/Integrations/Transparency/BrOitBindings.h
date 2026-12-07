@@ -12,7 +12,7 @@ namespace clod { struct CLodFrame; }
 namespace br::render {
 
 	// The transparency module's host imports (oit::in, OitResourceNames.h) bound to the renderer's resources: the HDR colour,
-	// the debug target (oit.debug.v1, OitHost/oit_debug.hlsli), the primary linear depth. The module's own resources
+	// the debug target (oit.debug, OitHost/oit_debug.hlsli), the primary linear depth. The module's own resources
 	// (oit::res) are not listed: unmapped names pass through. For the OitAvboit extension and any transparency provider whose
 	// passes declare oit::in names (the sample provider, OitSampleSpheres).
 	org::ModuleBindings MakeBrOitBindings();

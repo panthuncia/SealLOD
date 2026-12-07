@@ -112,14 +112,14 @@ namespace br::render {
 	// HLSL each covers):
 	// The material interfaces all read the material records (Builtin::PerMeshBuffer, clodHostMaterial.hlsli) and the renderer's
 	// per-frame constants (texture tables, displacement fades, resolve and normal spread settings):
-	// - clod.material.v1: ray tracing CLAS build, Reyes raster work build.
-	// - clod.material.raster.v1: compute culling, work graph culling, hardware and software raster, raster bucket histogram and
+	// - clod.material: ray tracing CLAS build, Reyes raster work build.
+	// - clod.material.raster: compute culling, work graph culling, hardware and software raster, raster bucket histogram and
 	//   compaction, Reyes classification; ray traced visibility declares only its reads.
-	// - clod.material.ray.v1: ray tracing TLAS build (with clod.material.v1 and clod.material.raster.v1).
-	// - clod.material.displacement.v1: work graph culling with Reyes, Reyes split, Reyes patch, deep visibility and shadow raster.
-	// - clod.material.displacement.terrain.v1: work graph culling with Reyes, Reyes patch, deep visibility and shadow raster.
+	// - clod.material.ray: ray tracing TLAS build (with clod.material and clod.material.raster).
+	// - clod.material.displacement: work graph culling with Reyes, Reyes split, Reyes patch, deep visibility and shadow raster.
+	// - clod.material.displacement.terrain: work graph culling with Reyes, Reyes patch, deep visibility and shadow raster.
 	// - clod.material.resolve.v2: deep visibility resolve, hardware raster, Reyes split.
-	// - clod.material.resolve.compact.v1: Reyes patch and deep visibility raster.
+	// - clod.material.resolve.compact: Reyes patch and deep visibility raster.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "CLodHost/clod_material.hlsli", {

@@ -1,7 +1,7 @@
-#ifndef BR_HAIR_WIND_V1_HLSLI
-#define BR_HAIR_WIND_V1_HLSLI
+#ifndef BR_HAIR_WIND_HLSLI
+#define BR_HAIR_WIND_HLSLI
 
-// BasicRenderer's hair.wind.v1 (Plugins/Hair/shaders/interfaces/hairWind.v1.hlsli): the ProceduralWind plugin's field,
+// BasicRenderer's hair.wind (Plugins/Hair/shaders/interfaces/hairWind.hlsli): the ProceduralWind plugin's field,
 // through the renderer's consumer-neutral view of it (include/dynamicWindShared.hlsli) and the frame state the plugin
 // publishes by name. The frame state's descriptor reaches hair as a root constant, so the interface names no resources;
 // its define is HAIR_HOST_HAS_WIND (BrHairShaderInterfaces.cpp).
@@ -39,4 +39,4 @@ float HairWindGust(HairWindFrame frame, float frameShare, float phase)
     return DynamicWindGust(windTime, frame.gustStrength, phase);
 }
 
-#endif // BR_HAIR_WIND_V1_HLSLI
+#endif // BR_HAIR_WIND_HLSLI

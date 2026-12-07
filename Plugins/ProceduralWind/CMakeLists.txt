@@ -54,8 +54,8 @@ set(WIND_SHADER_FILES
     "${WIND_SHADER_SOURCE_DIR}/ProceduralWindDebug.hlsl")
 set(WIND_SHADER_INTERFACE_FILES
     "${WIND_SHADER_SOURCE_DIR}/interfaces/dynamicWindShared.hlsli"
-    "${WIND_SHADER_SOURCE_DIR}/interfaces/windScene.v1.hlsli"
-    "${WIND_SHADER_SOURCE_DIR}/interfaces/windView.v1.hlsli")
+    "${WIND_SHADER_SOURCE_DIR}/interfaces/windScene.hlsli"
+    "${WIND_SHADER_SOURCE_DIR}/interfaces/windView.hlsli")
 set(WIND_SHADER_ORG_MODULE_FILES
     "${WIND_ORG_MODULE_SHADER_DIR}/Modules/orgModuleAbi.hlsli"
     "${WIND_ORG_MODULE_SHADER_DIR}/Modules/orgSceneContracts.hlsli")
@@ -110,8 +110,8 @@ set(BR_WIND_SHADER_STAGE_DIR "${CMAKE_BINARY_DIR}/BasicRenderer/WindShaders")
 wind_stage_module_shaders(ProceduralWindPlugin "${BR_WIND_SHADER_STAGE_DIR}")
 set(BR_WIND_HOST_SHADER_FILES
     "${WIND_BR_INTEGRATION_DIR}/shaders/brWindHostCommon.hlsli"
-    "${WIND_BR_INTEGRATION_DIR}/shaders/windScene.v1.hlsli"
-    "${WIND_BR_INTEGRATION_DIR}/shaders/windView.v1.hlsli")
+    "${WIND_BR_INTEGRATION_DIR}/shaders/windScene.hlsli"
+    "${WIND_BR_INTEGRATION_DIR}/shaders/windView.hlsli")
 set(BR_WIND_HOST_SHADER_STAMP "${CMAKE_CURRENT_BINARY_DIR}/BrWindHostShaders.stamp")
 add_custom_command(
     OUTPUT "${BR_WIND_HOST_SHADER_STAMP}"

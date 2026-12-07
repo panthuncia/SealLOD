@@ -2,8 +2,7 @@
 
 // BasicRenderer's side of the hair extension: its frame (MakeBrHairFrame, from UpdateContext) and the adapter
 // that makes hair a writer of the virtual shadow map (BrHairExtension, a vsm::IWriter, which the renderer finds on the
-// extensions it makes). It moves into BasicRenderer when the plugin is extracted; until then it is
-// compiled into HairPlugin (Plugins/Hair/CMakeLists.txt).
+// extensions it makes). Compiled into BrHairIntegration (CMakeLists.txt beside it).
 
 #include "Hair/HairExtension.h"
 

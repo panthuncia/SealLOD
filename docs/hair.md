@@ -13,7 +13,7 @@ Two libraries:
 - `HairModule`: renderer half ([Runtime](#runtime)), an ORG module: it reaches its host only through OpenRenderGraph and
   ORGModuleServices (`org::modules` services, shader interfaces, `ModuleBindings`) and the scene through `IHairSceneSource`.
   `Plugins/Hair/` is self-contained (the ORG-Hair submodule); BasicRenderer's binding of it (scene source, binding
-  table, shadow caster adapter, interface HLSL) is `BrHairIntegration` in [`Integrations/Hair/`](../Integrations/Hair), which
+  table, shadow caster adapter) is `BrHairIntegration` in [`BasicRenderer/src/Integrations/Hair/`](../BasicRenderer/src/Integrations/Hair), with its interface HLSL in [`BasicRenderer/shaders/host/hair/`](../BasicRenderer/shaders/host/hair), which
   the demo links as `BasicRenderer::HairPlugin`. `HairModuleBoundaryAudit` fails if the module includes a host header, names
   a `Builtin::` resource or links a host library. Loads grooms, attaches them to scene entities, uploads them, and every
   frame: selects LOD per cluster for the main view, simulates guides (when `hair.sim` is on) for grooms the view shows,
@@ -863,13 +863,13 @@ inputs; absorption monotonic in melanin; mappings are pbrt's.
 ### Shaders
 
 In [`Plugins/Hair/shaders/`](../Plugins/Hair/shaders); BasicRenderer's build stages them (`hair_stage_module_shaders`) into `HairShaders/` in the renderer's runtime
-root, its interface implementations into `HairShaders/HairHost/`, with `HairGPUTypes.h`, `HairRuntimeGPUTypes.h`, `HairLodShared.h`, `HairBsdfShared.h`, `HairScatterShared.h`,
-`HairVolumeShared.h` (and the later `*Shared.h`) in `HairShaders/Hair/`; compiled at run time. Include by path from the
+root, with `HairGPUTypes.h`, `HairRuntimeGPUTypes.h`, `HairLodShared.h`, `HairBsdfShared.h`, `HairScatterShared.h`,
+`HairVolumeShared.h` (and the later `*Shared.h`) in `HairShaders/Hair/`; compiled at run time. BasicRenderer's implementations of the interfaces are in its `shaders/host/hair/` (the `"HairHost/"` prefix). Include by path from the
 runtime root (`"HairShaders/hairStructs.hlsli"`); the main file is compiled from memory so has no folder. `hairStructs.hlsli`
 includes the type headers; `hairCommon.hlsli` has shared helpers (main camera, root following, point decoding, visibility key,
 `HairGuideIsSimulated`, blending); `hairGuideSkin.hlsli` how a point follows a guide; `hairHit.hlsli` re-finds a pixel's point
 from a key (resolve, composite); `hairShading.hlsli` marks and vertex-colour packing; `hairBsdf.hlsli`,
-`hairVolume.hlsl`/`.hlsli`, `hairShadow.hlsl` (includes the VSM's writer contract `VsmShaders/vsmWriter.v1.hlsli`),
+`hairVolume.hlsl`/`.hlsli`, `hairShadow.hlsl` (includes the VSM's writer contract `VsmShaders/vsmWriter.hlsli`),
 `hairShade.hlsl` (includes `lighting.hlsli`), `hairRasterCulled.hlsl`, and the simulation files
 `hairSimulate.hlsl`, `hairRod.hlsli`, `hairCosserat.hlsli`, `hairGrid.hlsl/.hlsli`, `hairDrag.hlsli`, `hairAir.hlsl/.hlsli`,
 `hairMeshField.hlsl/.hlsli`. `scripts/deploy_demo.ps1` copies the folder. After shader edits run the preprocessor/warm the
@@ -3428,7 +3428,7 @@ S17f's). Tools: `hair_tools/hairS17i`.
 
 ## Build and test
 
-`HairCore`, `HairCoreTests` and `HairModule` are in [`Plugins/Hair/CMakeLists.txt`](../Plugins/Hair/CMakeLists.txt) with explicit source lists: add new files there by hand, and new shaders or shared headers to the staging lists below them. That file also builds the module on its own (as the root of the ORGHair repository, with OpenRenderGraph and ORGModuleServices from `external/` or `ORGHAIR_*_DIR`) and defines `hair_stage_module_shaders(<target> <dir>)`, which hosts call to stage the shaders. `HairModule` links ORG and OMS only; BasicRenderer's `BrHairIntegration` ([`Integrations/Hair/CMakeLists.txt`](../Integrations/Hair/CMakeLists.txt)) links the renderer. From a SARP checkout, in a Visual Studio developer environment (the Ninja presets need it):
+`HairCore`, `HairCoreTests` and `HairModule` are in [`Plugins/Hair/CMakeLists.txt`](../Plugins/Hair/CMakeLists.txt) with explicit source lists: add new files there by hand, and new shaders or shared headers to the staging lists below them. That file also builds the module on its own (as the root of the ORGHair repository, with OpenRenderGraph and ORGModuleServices from `external/` or `ORGHAIR_*_DIR`) and defines `hair_stage_module_shaders(<target> <dir>)`, which hosts call to stage the shaders. `HairModule` links ORG and OMS only; BasicRenderer's `BrHairIntegration` ([`BasicRenderer/src/Integrations/Hair/CMakeLists.txt`](../BasicRenderer/src/Integrations/Hair/CMakeLists.txt)) links the renderer. From a SARP checkout, in a Visual Studio developer environment (the Ninja presets need it):
 
 ```powershell
 cmake --build build\ninja-renderer-host --config RelWithDebInfo --target HairCoreTests HairModule BasicRendererDemo

@@ -1,7 +1,7 @@
-#ifndef BR_HAIR_VIEW_V1_HLSLI
-#define BR_HAIR_VIEW_V1_HLSLI
+#ifndef BR_HAIR_VIEW_HLSLI
+#define BR_HAIR_VIEW_HLSLI
 
-// BasicRenderer's hair.view.v1 (Plugins/Hair/shaders/interfaces/hairView.v1.hlsli): the frame's main camera from the
+// BasicRenderer's hair.view (Plugins/Hair/shaders/interfaces/hairView.hlsli): the frame's main camera from the
 // camera buffer, and the per-frame constants. It reads hair's imports HairIn::Cameras and HairIn::Frame by the names
 // BrHairBindings.cpp binds them to, Builtin::CameraBuffer and Builtin::PerFrameBuffer; hair's passes declare them.
 
@@ -20,4 +20,4 @@ uint HairViewScreenHeight()
     return perFrame.screenResY;
 }
 
-#endif // BR_HAIR_VIEW_V1_HLSLI
+#endif // BR_HAIR_VIEW_HLSLI

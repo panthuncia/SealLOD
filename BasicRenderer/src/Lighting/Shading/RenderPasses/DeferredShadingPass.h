@@ -86,7 +86,7 @@ public:
 				Builtin::Surface::Motion);
 
 			if (m_virtualShadowMaps) {
-				// The VSM's receiver reads (vsm.receiver.v1) under the renderer's names; its statistics and receiver history
+				// The VSM's receiver reads (vsm.receiver) under the renderer's names; its statistics and receiver history
 				// with the telemetry.
 				vsm::DeclareReceiverReads(builder, { .telemetry = m_virtualShadowReceiverTelemetry, .bindings = &br::render::BrVsmBindings() });
 			}

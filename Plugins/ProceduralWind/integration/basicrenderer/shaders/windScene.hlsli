@@ -1,7 +1,7 @@
-#ifndef BR_WIND_SCENE_V1_HLSLI
-#define BR_WIND_SCENE_V1_HLSLI
+#ifndef BR_WIND_SCENE_HLSLI
+#define BR_WIND_SCENE_HLSLI
 
-// BasicRenderer's wind.scene.v1 (Plugins/ProceduralWind/shaders/interfaces/windScene.v1.hlsli): the rows of the per-instance
+// BasicRenderer's wind.scene (Plugins/ProceduralWind/shaders/interfaces/windScene.hlsli): the rows of the per-instance
 // transform buffer the skinned placements name. Resources: Builtin::PerInstanceTransformBuffer (BrWindShaderInterfaces.cpp).
 
 #include "WindHost/brWindHostCommon.hlsli"
@@ -16,4 +16,4 @@ OrgInstanceTransform WindLoadInstanceTransform(uint row)
     return transform;
 }
 
-#endif // BR_WIND_SCENE_V1_HLSLI
+#endif // BR_WIND_SCENE_HLSLI

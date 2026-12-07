@@ -1,4 +1,4 @@
-#include "HairIntegration/BrHairBindings.h"
+#include "Integrations/Hair/BrHairBindings.h"
 
 #include "Hair/HairExtension.h"
 
@@ -20,7 +20,7 @@ org::ModuleBindings MakeBrHairBindings()
         { kHairSceneMotion, std::string(Builtin::Surface::Motion) },
         { kHairProjectedDepth, std::string(Builtin::PrimaryCamera::ProjectedDepthTexture) },
         { kHairPresentation, std::string(Builtin::PresentationColor) },
-        // What BasicRenderer's hair.view.v1, hair.scene.v1 and hair.surface.read.v1 read (shaders/hair*.v1.hlsli).
+        // What BasicRenderer's hair.view, hair.scene and hair.surface.read read (shaders/hair*.hlsli).
         { kHairCameras, std::string(Builtin::CameraBuffer) },
         { kHairFrame, std::string(Builtin::PerFrameBuffer) },
         { kHairInstanceTransforms, std::string(Builtin::PerObjectBuffer) },

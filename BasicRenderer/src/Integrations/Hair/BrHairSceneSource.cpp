@@ -1,4 +1,4 @@
-#include "HairIntegration/BrHairSceneSource.h"
+#include "Integrations/Hair/BrHairSceneSource.h"
 
 #include <BasicRenderer/Assets/Geometry/MeshInstance.h>
 #include <BasicRenderer/Extensions/MeshCollisionProxy.h>

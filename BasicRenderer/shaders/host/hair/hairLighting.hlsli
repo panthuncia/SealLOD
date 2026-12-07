@@ -1,7 +1,7 @@
-#ifndef BR_HAIR_LIGHTING_V1_HLSLI
-#define BR_HAIR_LIGHTING_V1_HLSLI
+#ifndef BR_HAIR_LIGHTING_HLSLI
+#define BR_HAIR_LIGHTING_HLSLI
 
-// BasicRenderer's hair.lighting.v1 (Plugins/Hair/shaders/interfaces/hairLighting.v1.hlsli), made of the renderer's own
+// BasicRenderer's hair.lighting (Plugins/Hair/shaders/interfaces/hairLighting.hlsli), made of the renderer's own
 // pieces: the light model (EvaluateLightAtPoint, LightIncidentRadiance), the occlusion lookup (EvaluateLightOcclusion: the
 // virtual shadow map for the sun and for spot and point lights with faces), the light grid's forward runs and the active
 // light list, and the environment's spherical harmonics. The resources are those lighting.hlsli reads for these functions
@@ -193,4 +193,4 @@ HairEnvironmentSH HairLightingLoadEnvironment()
     return environment;
 }
 
-#endif // BR_HAIR_LIGHTING_V1_HLSLI
+#endif // BR_HAIR_LIGHTING_HLSLI

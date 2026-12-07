@@ -92,8 +92,8 @@ Current callers:
 | Pass | Options |
 |---|---|
 | Deferred (`deferred.hlsl`) | From root, plus the ray traced sun mask as `sunOcclusion` when it runs. In `StochasticRayTraced`, no analytic light: it adds stochastic lighting's result. |
-| AVBOIT shading, deep visibility resolve | `ClodHostMakeShadingOptions` (clod.material.shade.v1, `include/materials/clodHostShade.hlsli`) from the CLod pass's own shading flags (`CLOD_RASTER_SHADING_FLAGS`, `CLOD_DEEP_VISIBILITY_RESOLVE_SHADING_FLAGS`). In `StochasticRayTraced` there is no shadow map, so every light is unshadowed here. |
-| Hair shade | `HairLightingLoadOptions` (hair.lighting.v1) from the shade pass's `HAIR_SHADE_FLAGS`; unshadowed without a shadow map, as above. |
+| AVBOIT shading, deep visibility resolve | `ClodHostMakeShadingOptions` (clod.material.shade, `include/materials/clodHostShade.hlsli`) from the CLod pass's own shading flags (`CLOD_RASTER_SHADING_FLAGS`, `CLOD_DEEP_VISIBILITY_RESOLVE_SHADING_FLAGS`). In `StochasticRayTraced` there is no shadow map, so every light is unshadowed here. |
+| Hair shade | `HairLightingLoadOptions` (hair.lighting) from the shade pass's `HAIR_SHADE_FLAGS`; unshadowed without a shadow map, as above. |
 | Ray traced reflections | Every light; the sun's occlusion from one ray; no shadow map. |
 
 ## The light grid
@@ -249,7 +249,7 @@ wind's reach of the camera, as for the sun's clips. Elsewhere they are cached li
 
 ### Lookup
 
-`EvaluateLightOcclusion` calls `VsmLocalOcclusion` (`VsmShaders/vsmReceiver.v1.hlsli`) for a spot or point light
+`EvaluateLightOcclusion` calls `VsmLocalOcclusion` (`VsmShaders/vsmReceiver.hlsli`) for a spot or point light
 with `shadowViewInfoIndex >= 0`. The lookup:
 
 1. picks the face;
@@ -275,7 +275,7 @@ A caster provider is a writer of the virtual shadow map library (`vsm::IWriter`,
 [`Plugins/VirtualShadows/include/VSM/VsmWriter.h`](../Plugins/VirtualShadows/include/VSM/VsmWriter.h); the older names,
 `IVirtualShadowCasterProvider` in `Extensions/VirtualShadowCasterProvider.h`, remain for outside writers, but neither grass
 nor hair uses them). It is offered the sun's clipmaps and a depth
-write for them (`vsm.writer.v1`: `VsmShaders/vsmWriter.v1.hlsli`, from `Plugins/VirtualShadows/shaders/`), not the faces.
+write for them (`vsm.writer`: `VsmShaders/vsmWriter.hlsli`, from `Plugins/VirtualShadows/shaders/`), not the faces.
 A writer pass declares the slice tables it reads by name (`Vsm::ClipmapInfo`, `Vsm::ViewSlices`, and `Vsm::SliceCameras` for
 a slice's camera) and reads them through `VsmSlicesBuffer()`, `VsmWriterLoadSlice` and `VsmWriterLoadSliceCamera`; no descriptor
 index travels in root constants. The keys a writer hands the VSM with a page (`dependencyKey`, `casterKey` in
@@ -318,7 +318,7 @@ writes into `Vsm::Frame` from the host's `vsm::Frame`; the slice cameras are the
 unjittered projection. BasicRenderer implements the interface in `include/vsmHostView.hlsli` and binds the name in
 `MakeBrVsmBindings`.
 
-**Receivers** (`vsm.receiver.v1`, `VsmShaders/vsmReceiver.v1.hlsli`). A receiver calls `VsmDirectionalOcclusion` with a
+**Receivers** (`vsm.receiver`, `VsmShaders/vsmReceiver.hlsli`). A receiver calls `VsmDirectionalOcclusion` with a
 `VsmReceiverInput` (pixel, world position, view depth, normal) for the sun and `VsmLocalOcclusion` for a light's faces; the
 lookup, SMRT and the adaptive screen trace (`VSM_RECEIVER_SCREEN_TRACE`) read only `Vsm::*` names. Its C++ half is
 `vsm::DeclareReceiverReads` (`VSM/VsmReceiver.h`), which declares those reads through the host's bindings; BasicRenderer's

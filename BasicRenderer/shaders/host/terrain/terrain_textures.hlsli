@@ -1,7 +1,7 @@
 #ifndef HOST_TERRAIN_TEXTURES_HLSLI
 #define HOST_TERRAIN_TEXTURES_HLSLI
 
-// BasicRenderer's terrain.textures.v1: the terrain module's (Plugins/Terrain) layer textures through BasicRenderer's texture
+// BasicRenderer's terrain.textures: the terrain module's (Plugins/Terrain) layer textures through BasicRenderer's texture
 // streaming. Included from TerrainShaders/include/terrainTextures.hlsli.
 //
 //   TerrainHostFeedback                the material's selected-mip debug state (MaterialTextureFeedback)

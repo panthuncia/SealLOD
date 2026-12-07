@@ -1,7 +1,7 @@
 #ifndef HOST_STOCHASTIC_SURFACE_HLSLI
 #define HOST_STOCHASTIC_SURFACE_HLSLI
 
-// BasicRenderer's stochastic.surface.v1: the primary surface and how light reflects from it, for the stochastic lighting module
+// BasicRenderer's stochastic.surface: the primary surface and how light reflects from it, for the stochastic lighting module
 // (Plugins/StochasticLighting). Included from StochasticShaders/include/stochasticCommon.hlsli (STOCHASTIC_USES_SURFACE), after
 // StochasticHost/stochastic_lights.hlsli. The surface is rebuilt from the canonical surface textures exactly as the deferred pass builds
 // it, and a light's contribution is the raster light loop's own (EvaluateDirectLightContribution).

@@ -352,7 +352,7 @@ struct DirectLightingResult
     uint clusterLightCount;
 };
 
-// The VSM debug view (kVsmDebugView*, vsmReceiver.v1.hlsli) an output type shows, kVsmDebugViewNone for any other output.
+// The VSM debug view (kVsmDebugView*, vsmReceiver.hlsli) an output type shows, kVsmDebugViewNone for any other output.
 uint BrVsmDebugView(uint outputType)
 {
     switch (outputType)

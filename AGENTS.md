@@ -49,7 +49,7 @@ builds BasicRenderer's side of them (`CLodBrSupport`: CLod host services, the ca
 BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `Plugins/VirtualShadows/` (the
 ORG-VirtualShadowMaps submodule) holds the virtual shadow map library (`VsmCore`): its writer contract (
 `VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through, and its shaders (`Plugins/VirtualShadows/shaders/`:
-page management, the writer contract `vsmWriter.v1.hlsli` and the receiver lookup `vsmReceiver.v1.hlsli`, which
+page management, the writer contract `vsmWriter.hlsli` and the receiver lookup `vsmReceiver.hlsli`, which
 `shadows.hlsli` only includes; receivers declare its reads with `vsm::DeclareReceiverReads`). They are staged into `VsmShaders/` beside `shaders/` in the
 runtime folder and reached through the `VsmShaders/` include prefix (registered by `PSOManager`); CLod and the renderer
 include them directly, under their `Vsm*` names. The page management passes
@@ -203,7 +203,7 @@ loop and its visibility options, and the shadowing modes a new technique slots i
 lighting.
 
 [docs/hair.md](docs/hair.md) is the reference for the strand-hair proof of concept in `Plugins/Hair/`. Its sections: "Architecture and pipeline" (importers, the builder,
-the runtime module `HairModule` (BasicRenderer's binding: `Integrations/Hair/`) registered by the demo, attachment modes, GPU buffers, the pass list and its ordering rationale, guide-row lending),
+the runtime module `HairModule` (BasicRenderer's binding: `BasicRenderer/src/Integrations/Hair/`) registered by the demo, attachment modes, GPU buffers, the pass list and its ordering rationale, guide-row lending),
 "Data model and the `.groom` file" (schema 6, LOD invariants), "Commands and settings reference" (every `hair.*` command, statistics, debug views),
 "Rendering" (selection, the strand pool, the compute rasterizers, the surface path's resolve, "The layered path" with its density volume, "Shadow casting" into the sun's
 virtual shadow map, the Marschner-style shading model, costs and known limits), and "Simulation" (the default Kirchhoff `rod` solver with its contact, friction, rest-state inverse

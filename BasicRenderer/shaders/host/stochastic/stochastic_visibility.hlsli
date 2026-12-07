@@ -1,7 +1,7 @@
 #ifndef HOST_STOCHASTIC_VISIBILITY_HLSLI
 #define HOST_STOCHASTIC_VISIBILITY_HLSLI
 
-// BasicRenderer's stochastic.visibility.v1: one shadow ray for the stochastic lighting module (Plugins/StochasticLighting),
+// BasicRenderer's stochastic.visibility: one shadow ray for the stochastic lighting module (Plugins/StochasticLighting),
 // through CLod's ray tracing scene. Included from StochasticShaders/include/stochasticCommon.hlsli (STOCHASTIC_USES_VISIBILITY).
 //
 //   bool StochasticHostTraceVisibility(RayDesc ray, float coneSpread)   true where the ray reaches its end unoccluded

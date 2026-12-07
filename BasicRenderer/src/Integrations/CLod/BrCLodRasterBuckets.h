@@ -12,7 +12,7 @@ namespace br::render {
 
 	// The bucket's CLodRasterBucketTrait bits.
 	uint32_t BrCLodRasterBucketTraits(uint32_t hostRasterFlags);
-	// The defines BasicRenderer's clod.material.v1 compiles with for the bucket: its forward-shading bits.
+	// The defines BasicRenderer's clod.material compiles with for the bucket: its forward-shading bits.
 	std::vector<org::modules::PipelineShaderDefine> BrCLodRasterBucketDefines(uint32_t hostRasterFlags);
 
 } // namespace br::render

@@ -1,8 +1,8 @@
-#ifndef BR_HAIR_SURFACE_READ_V1_HLSLI
-#define BR_HAIR_SURFACE_READ_V1_HLSLI
+#ifndef BR_HAIR_SURFACE_READ_HLSLI
+#define BR_HAIR_SURFACE_READ_HLSLI
 
-// BasicRenderer's hair.surface.read.v1 (Plugins/Hair/shaders/interfaces/hairSurfaceRead.v1.hlsli): the targets
-// hairSurfaceWrite.v1.hlsli writes, read. It reads hair's imports (HairIn::LinearDepth at mip 0, ProjectedDepth,
+// BasicRenderer's hair.surface.read (Plugins/Hair/shaders/interfaces/hairSurfaceRead.hlsli): the targets
+// hairSurfaceWrite.hlsli writes, read. It reads hair's imports (HairIn::LinearDepth at mip 0, ProjectedDepth,
 // DeviceDepth, SceneMotion, NormalRoughness) by the names BrHairBindings.cpp binds them to:
 // Builtin::PrimaryCamera::LinearDepthMap, Builtin::PrimaryCamera::ProjectedDepthTexture, Builtin::Surface::DeviceDepth,
 // Builtin::Surface::Motion and Builtin::Surface::NormalRoughness.
@@ -45,4 +45,4 @@ float HairSurfaceReadRoughness(uint2 pixel)
     return normalRoughness[pixel].w;
 }
 
-#endif // BR_HAIR_SURFACE_READ_V1_HLSLI
+#endif // BR_HAIR_SURFACE_READ_HLSLI

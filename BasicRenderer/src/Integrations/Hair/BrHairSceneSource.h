@@ -1,8 +1,8 @@
 #pragma once
 
 // BasicRenderer's side of the hair plugin's scene access (IHairSceneSource): the flecs scene, the renderer's per-entity render
-// state, skeletons and mesh collision proxies. It moves into BasicRenderer when the plugin is extracted; until then it is
-// compiled into HairPlugin (Plugins/Hair/CMakeLists.txt).
+// state, skeletons and mesh collision proxies. Compiled into
+// BrHairIntegration (CMakeLists.txt beside it).
 
 #include "Hair/HairRuntime.h"
 #include "Hair/HairSceneSource.h"

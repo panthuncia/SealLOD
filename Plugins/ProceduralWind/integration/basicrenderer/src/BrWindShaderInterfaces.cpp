@@ -49,13 +49,13 @@ void RegisterBrWindShaderInterfaces(org::modules::IModuleHost& host, const std::
     {
         ShaderInterface scene;
         scene.id = std::string(kWindSceneInterface);
-        scene.include = std::string(kWindHostShaderPrefix) + "windScene.v1.hlsli";
+        scene.include = std::string(kWindHostShaderPrefix) + "windScene.hlsli";
         service->RegisterInterface(std::move(scene));
     }
     {
         ShaderInterface view;
         view.id = std::string(kWindViewInterface);
-        view.include = std::string(kWindHostShaderPrefix) + "windView.v1.hlsli";
+        view.include = std::string(kWindHostShaderPrefix) + "windView.hlsli";
         service->RegisterInterface(std::move(view));
     }
 }
