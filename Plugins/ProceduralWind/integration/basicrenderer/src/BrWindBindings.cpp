@@ -24,6 +24,9 @@ org::ModuleBindings MakeBrWindBindings()
         { kWindInInstanceDrawRecords, std::string(Builtin::InstanceDrawRecordBuffer) },
         { kWindInPerMeshInstances, std::string(Builtin::PerMeshInstanceBuffer) },
         { kWindInPresentation, std::string(Builtin::PresentationColor) },
+        { kWindInInstanceTransforms, std::string(Builtin::PerInstanceTransformBuffer) },
+        { kWindInCameras, std::string(Builtin::CameraBuffer) },
+        { kWindInFrame, std::string(Builtin::PerFrameBuffer) },
         // Exports: the names the renderer's readers used before wind was a module.
         { kWindFieldSlice0, DynamicWindFieldSlice0ResourceName },
         { kWindFieldSlice1, DynamicWindFieldSlice1ResourceName },

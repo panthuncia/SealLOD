@@ -65,15 +65,22 @@ namespace br::render {
 	X(CLodRt::Tlas, Builtin::RayTracing::Tlas) \
 	X(CLodIn::View::Cameras, Builtin::CameraBuffer) \
 	X(CLodIn::View::PrimaryVisibility, Builtin::PrimaryCamera::VisibilityTexture) \
+	X(CLodIn::Scene::DrawRecords, Builtin::InstanceDrawRecordBuffer) \
+	X(CLodIn::Scene::InstanceTransforms, Builtin::PerInstanceTransformBuffer) \
+	X(CLodIn::Scene::SkinnedAssemblyPlacements, Builtin::SkinnedAssemblyPlacements) \
+	X(CLodIn::Deformation::SkinningInstances, Builtin::SkeletonResources::SkinningInstanceInfo) \
+	X(CLodIn::Deformation::BoneTransforms, Builtin::SkeletonResources::BoneTransforms) \
+	X(CLodIn::Deformation::InverseSkinMatrices, Builtin::SkeletonResources::InverseSkinMatrices) \
+	/* Procedural wind's export: not in the generated Builtin table (ProceduralWind's BrWindBindings.h names it). */ \
+	X(CLodIn::Deformation::WindSkeletonMembership, std::string_view{ "Builtin::DynamicWind::VisibleSkeletonMembership" }) \
 \
 	X(CLodIn::Outputs::HDRColor, Builtin::Color::HDRColorTarget) \
 	X(CLodIn::Outputs::ProjectedDepth, Builtin::PrimaryCamera::ProjectedDepthTexture) \
 	X(CLodIn::Outputs::DeviceDepth, Builtin::Surface::DeviceDepth) \
 	X(CLodIn::Outputs::DebugVisualization, Builtin::DebugVisualization)
 
-		// Every constant holds either its logical name (its qualified C++ name: CLod's own resources) or the renderer's name for it
-		// (CLodIn, read only through the renderer's shader interface implementations).
-#define BR_CLOD_CHECK_HOST_NAME(constant, host) 	static_assert((constant) == std::string_view{ #constant } || (constant) == (host), #constant " is neither its logical nor the renderer's name");
+		// Every constant holds its logical name, its qualified C++ name.
+#define BR_CLOD_CHECK_HOST_NAME(constant, host) 	static_assert((constant) == std::string_view{ #constant }, #constant " is not its logical name");
 		BR_CLOD_RESOURCE_NAMES(BR_CLOD_CHECK_HOST_NAME)
 #undef BR_CLOD_CHECK_HOST_NAME
 
@@ -83,8 +90,6 @@ namespace br::render {
 
 		// Not in the generated Builtin table; the renderer's materials register it under this literal.
 		constexpr std::string_view kPerMaterialEvalDataBuffer = "Builtin::PerMaterialEvalDataBuffer";
-		// Not in the generated Builtin table either; procedural wind registers it under this literal.
-		constexpr std::string_view kWindSkeletonMembership = "Builtin::DynamicWind::VisibleSkeletonMembership";
 
 		ShaderInterfaceResource Srv(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource }; }
 		ShaderInterfaceResource Uav(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::UnorderedAccess }; }
@@ -100,14 +105,11 @@ namespace br::render {
 		}
 	} // namespace
 
-	// Each list is what the renderer's implementation of the interface reads (whole resources, the default view). Two interfaces a
-	// pass uses may list the same resource; the pass declares it once. Which pass uses which (CLodShaderInterfaces.h has the HLSL
-	// each covers):
-	// - clod.scene.v1 (include/clodHostScene.hlsli): every pass that reads the scene. The camera buffer is not here: CLod
-	//   imports it by name (CLodIn::View::Cameras).
-	// - clod.deformation.v1 (include/clodHostDeformation.hlsli): every pass that skins.
-	// - clod.deformation.wind.v1: the wind bounds and skin caches' membership buffer, which compute culling and the software
-	//   raster read through a root constant descriptor index when a cache is on.
+	// Each list is what the renderer's implementation of a CLod material interface reads (whole resources, the default view). Two
+	// interfaces a pass uses may list the same resource; the pass declares it once. The scene and skinning data are not here: CLod
+	// imports them (CLodIn::Scene, CLodIn::Deformation, bound in BR_CLOD_RESOURCE_NAMES), and include/clodHostScene.hlsli and
+	// include/clodHostDeformation.hlsli read them by the renderer's names. Which pass uses which (CLodShaderInterfaces.h has the
+	// HLSL each covers):
 	// The material interfaces all read the material records (Builtin::PerMeshBuffer, clodHostMaterial.hlsli) and the renderer's
 	// per-frame constants (texture tables, displacement fades, resolve and normal spread settings):
 	// - clod.material.v1: ray tracing CLAS build, Reyes raster work build.
@@ -120,20 +122,6 @@ namespace br::render {
 	// - clod.material.resolve.compact.v1: Reyes patch and deep visibility raster.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceScene, "host/clod_scene.hlsli", {
-			Srv(Builtin::InstanceDrawRecordBuffer),
-			Srv(Builtin::PerInstanceTransformBuffer),
-			Srv(Builtin::SkinnedAssemblyPlacements),
-		}));
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceDeformation, "host/clod_deformation.hlsli", {
-			Srv(Builtin::SkeletonResources::BoneTransforms),
-			Srv(Builtin::SkeletonResources::InverseSkinMatrices),
-			Srv(Builtin::SkeletonResources::SkinningInstanceInfo),
-			Srv(Builtin::InstanceDrawRecordBuffer),
-		}));
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceDeformationWind, "", {
-			Srv(kWindSkeletonMembership),
-		}));
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "host/clod_material.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
@@ -160,35 +148,18 @@ namespace br::render {
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
-		// The terrain module's frame and material rows (layers, sets, regions, weights), its runtime virtual texture (page table,
-		// atlases, height cache), and the virtual texture's page requests and statistics, which displacement writes.
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialDisplacementTerrain, "host/clod_material_displacement.hlsli", {
-			Srv(Builtin::PerMeshBuffer),
-			Cbv(Builtin::PerFrameBuffer),
-			Srv(Builtin::PerMaterialOpenPBRDataBuffer),
-			Cbv(terrain::res::Frame),
-			Srv(terrain::res::Sets),
-			Srv(terrain::res::Layers),
-			Srv(terrain::res::StochasticLayers),
-			Srv(terrain::res::LayerRefs),
-			Srv(terrain::res::Regions),
-			Srv(terrain::res::WeightBlocks),
-			Srv(terrain::res::RvtInfo),
-			Srv(terrain::res::RvtClipInfos),
-			Srv(terrain::res::RvtPageTable),
-			Srv(terrain::res::RvtPageKeys),
-			Srv(terrain::res::RvtPhysicalPageOwner),
-			Srv(terrain::res::RvtPhysicalPageAtlas),
-			Srv(terrain::res::RvtHeightResidentCache),
-			Srv(terrain::res::RvtHeightAtlas),
-			Srv(terrain::res::RvtAlbedoAtlas),
-			Srv(terrain::res::RvtNormalAtlas),
-			Srv(terrain::res::RvtMaterialAtlas),
-			Uav(terrain::res::RvtRequestMasks),
-			Uav(terrain::res::RvtRequestList),
-			Uav(terrain::res::RvtCounters),
-			Uav(terrain::res::RvtStats),
-		}));
+		// The host's mesh and material rows, and what sampling the terrain module (Plugins/Terrain) reads and writes: its frame,
+		// material rows and runtime virtual texture, from the module itself (terrain::SamplingInterfaceResources).
+		{
+			ShaderInterface terrainDisplacement = MakeInterface(clod::kShaderInterfaceMaterialDisplacementTerrain,
+				"host/clod_material_displacement.hlsli", {
+					Srv(Builtin::PerMeshBuffer),
+					Cbv(Builtin::PerFrameBuffer),
+					Srv(Builtin::PerMaterialOpenPBRDataBuffer),
+				});
+			for (auto& resource : terrain::SamplingInterfaceResources(true)) terrainDisplacement.resources.push_back(std::move(resource));
+			service.RegisterInterface(std::move(terrainDisplacement));
+		}
 		// BR's resolve family (include/materials/clodResolveCommon.hlsli) and utilities.hlsli read these directly.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "host/clod_material_resolve.hlsli", {
 			Srv(Builtin::PerMeshBuffer),

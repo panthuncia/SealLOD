@@ -2,7 +2,6 @@
 
 #include "ProceduralWind/ProceduralWindExtension.h"
 
-#include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
 
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
@@ -16,19 +15,6 @@ namespace br::wind {
 namespace {
 
 using org::modules::ShaderInterface;
-using org::modules::ShaderInterfaceAccess;
-using org::modules::ShaderInterfaceResource;
-
-ShaderInterfaceResource Resource(std::string_view name, ShaderInterfaceAccess access)
-{
-    ShaderInterfaceResource resource;
-    resource.name = std::string(name);
-    resource.access = access;
-    return resource;
-}
-
-ShaderInterfaceResource Srv(std::string_view name) { return Resource(name, ShaderInterfaceAccess::ShaderResource); }
-ShaderInterfaceResource Cbv(std::string_view name) { return Resource(name, ShaderInterfaceAccess::ConstantBuffer); }
 
 bool HasIncludePrefix(std::string_view prefix)
 {
@@ -57,23 +43,18 @@ void RegisterBrWindShaderInterfaces(org::modules::IShaderInterfaceService& servi
         br::RegisterShaderIncludePrefix("ORGModuleServices/", shaderDir / "ORGModuleServices");
     }
 
+    // What the interfaces' HLSL reads is wind's imports, bound in BrWindBindings.cpp (the instance transforms, the cameras and the
+    // frame constants), which the HLSL reads by the renderer's names.
     {
         ShaderInterface scene;
         scene.id = std::string(kWindSceneInterface);
         scene.include = "WindHost/windScene.v1.hlsli";
-        scene.resources = {
-            Srv(Builtin::PerInstanceTransformBuffer),
-        };
         service.RegisterInterface(std::move(scene));
     }
     {
         ShaderInterface view;
         view.id = std::string(kWindViewInterface);
         view.include = "WindHost/windView.v1.hlsli";
-        view.resources = {
-            Srv(Builtin::CameraBuffer),
-            Cbv(Builtin::PerFrameBuffer),
-        };
         service.RegisterInterface(std::move(view));
     }
 }

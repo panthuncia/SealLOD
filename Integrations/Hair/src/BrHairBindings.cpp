@@ -20,6 +20,15 @@ org::ModuleBindings MakeBrHairBindings()
         { kHairSceneMotion, std::string(Builtin::Surface::Motion) },
         { kHairProjectedDepth, std::string(Builtin::PrimaryCamera::ProjectedDepthTexture) },
         { kHairPresentation, std::string(Builtin::PresentationColor) },
+        // What BasicRenderer's hair.view.v1, hair.scene.v1 and hair.surface.read.v1 read (shaders/hair*.v1.hlsli).
+        { kHairCameras, std::string(Builtin::CameraBuffer) },
+        { kHairFrame, std::string(Builtin::PerFrameBuffer) },
+        { kHairInstanceTransforms, std::string(Builtin::PerObjectBuffer) },
+        { kHairSkinningInstances, std::string(Builtin::SkeletonResources::SkinningInstanceInfo) },
+        { kHairBoneMatrices, std::string(Builtin::SkeletonResources::BoneTransforms) },
+        { kHairLinearDepth, std::string(Builtin::PrimaryCamera::LinearDepthMap) },
+        { kHairDeviceDepth, std::string(Builtin::Surface::DeviceDepth) },
+        { kHairNormalRoughness, std::string(Builtin::Surface::NormalRoughness) },
         // The ProceduralWind plugin's field, when it is in the graph.
         { kHairWindFrameState, br::extensions::DynamicWindFrameStateResourceName },
         { kHairWindFieldSlice0, br::extensions::DynamicWindFieldSlice0ResourceName },

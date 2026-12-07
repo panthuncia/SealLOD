@@ -20,8 +20,9 @@
 // Validation builds (CLOD_MESH_IDENTITY_VALIDATION) also call:
 //   uint2 ClodHostDrawMeshIdentity(uint drawRecordIndex)   the mesh identity (lo, hi) the draw was made for, 0 untagged
 //
-// The resources an implementation reads are the host's clod.scene.v1 shader interface list, which every CLod pass that
-// reads the scene declares. Functions may be macros.
+// The resources an implementation reads are CLod's imports CLodIn::View::Cameras and CLodIn::Scene, which every CLod pass that
+// reads the scene declares and the host binds to its own buffers (CLodResourceNames.h). The HLSL may name them either way.
+// Functions may be macros.
 
 #include "include/clodHostScene.hlsli"
 

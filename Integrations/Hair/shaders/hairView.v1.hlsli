@@ -2,8 +2,8 @@
 #define BR_HAIR_VIEW_V1_HLSLI
 
 // BasicRenderer's hair.view.v1 (Plugins/Hair/shaders/interfaces/hairView.v1.hlsli): the frame's main camera from the
-// camera buffer, and the per-frame constants. Resources: Builtin::CameraBuffer, Builtin::PerFrameBuffer
-// (BrHairShaderInterfaces.cpp).
+// camera buffer, and the per-frame constants. It reads hair's imports HairIn::Cameras and HairIn::Frame by the names
+// BrHairBindings.cpp binds them to, Builtin::CameraBuffer and Builtin::PerFrameBuffer; hair's passes declare them.
 
 #include "HairHost/brHairHostCommon.hlsli"
 

@@ -26,8 +26,8 @@
 // Matrix loads return the identity (positions pass through) for a dropped joint or an invalid slot. An implementation
 // may provide any of these as macros. CLod's skinning math on top of them is CLodShaders/include/clodSkinning.hlsli.
 //
-// The resources these read are the host's clod.deformation.v1 shader interface list (C++: the host registers it; CLod's
-// passes that skin declare it).
+// The resources these read are CLod's imports CLodIn::Deformation (and CLodIn::Scene::DrawRecords), which CLod's passes that
+// skin declare and the host binds to its own buffers (CLodResourceNames.h). The HLSL may name them either way.
 
 #include "include/clodHostDeformation.hlsli"
 

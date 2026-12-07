@@ -918,6 +918,7 @@ struct WindSharedResources {
     const org::modules::ShaderInterface* viewInterface = nullptr;
     bool instanceDrawRecordsBound = false;
     bool perMeshInstancesBound = false;
+    bool frameBound = false;          // kWindInFrame is bound
     org::RenderGraph* graph = nullptr;
     std::array<std::shared_ptr<WindStructuredBuffer<std::uint32_t>>, 2> fieldSlices;
 	std::shared_ptr<WindStructuredBuffer<DynamicWindFrameGPU>> frameState;
@@ -989,38 +990,15 @@ org::modules::ModulePipeline DeclareWindCompute(const WindSharedResources& resou
         org::modules::ComputePipeline(kWindShaderPath, entry, name, std::move(defines)));
 }
 
-// Declares the resources the host lists for the interfaces a pass's shaders read (scene: wind.scene.v1, view: wind.view.v1),
-// each once, with its access and mips. An optional one is declared only when the graph has it. Nothing takes a view of them:
-// the host's HLSL names them.
+// Declares what the host's interface implementations read on a pass whose shaders include them (scene: wind.scene.v1, view:
+// wind.view.v1): wind's imports, which the host binds to its own resources and its HLSL reads by either name.
 void DeclareWindInterfaces(org::PassBuilder& builder, const WindSharedResources& resources, bool scene, bool view)
 {
-    std::vector<std::string> declaredNames;
-    const auto declare = [&](const org::modules::ShaderInterface* shaderInterface) {
-        if (!shaderInterface) return;
-        for (const auto& resource : shaderInterface->resources) {
-            const org::ResourceIdentifier identifier{ resource.name };
-            if (resource.optional && (!resources.graph || !resources.graph->RequestResourcePtr(identifier, true))) continue;
-            if (std::ranges::find(declaredNames, resource.name) != declaredNames.end()) continue;
-            declaredNames.push_back(resource.name);
-            switch (resource.access) {
-            case org::modules::ShaderInterfaceAccess::ShaderResource:
-                if (resource.mips) builder.ShaderResource(org::Subresources(identifier, org::Mip{ resource.mips->first, resource.mips->second }));
-                else if (resource.viewType) builder.ShaderResource(identifier, org::SrvView{ *resource.viewType });
-                else builder.ShaderResource(identifier);
-                break;
-            case org::modules::ShaderInterfaceAccess::UnorderedAccess:
-                if (resource.mips) builder.UnorderedAccess(org::Subresources(identifier, org::Mip{ resource.mips->first, resource.mips->second }));
-                else if (resource.viewType) builder.UnorderedAccess(identifier, org::UavView{ *resource.viewType });
-                else builder.UnorderedAccess(identifier);
-                break;
-            case org::modules::ShaderInterfaceAccess::ConstantBuffer:
-                builder.ConstantBuffer(identifier);
-                break;
-            }
-        }
-    };
-    if (scene) declare(resources.sceneInterface);
-    if (view) declare(resources.viewInterface);
+    if (scene) builder.ShaderResource(org::ResourceIdentifier{ kWindInInstanceTransforms });
+    if (view) {
+        builder.ShaderResource(org::ResourceIdentifier{ kWindInCameras });
+        if (resources.frameBound) builder.ConstantBuffer(org::ResourceIdentifier{ kWindInFrame });
+    }
 }
 
 class WindResidencyPass final : public org::TypedRenderGraphPass<WindResidencyPass> {
@@ -1728,6 +1706,9 @@ ProceduralWindExtension::ProceduralWindExtension(std::shared_ptr<ProceduralWindR
         { kWindInInstanceDrawRecords, false, std::nullopt, std::nullopt },
         { kWindInPerMeshInstances, false, std::nullopt, std::nullopt },
         { kWindInPresentation, true, std::nullopt, std::nullopt },
+        { kWindInInstanceTransforms, true, std::nullopt, std::nullopt },
+        { kWindInCameras, true, std::nullopt, std::nullopt },
+        { kWindInFrame, false, std::nullopt, std::nullopt },
     };
     m_manifest.anchorsUsed = { kAnchorBeforeCulling, kAnchorAfterEarlyDepthDownsample, kAnchorBeforeLateCulling,
         kAnchorBeforeShadowCulling, kAnchorAfterTonemap };
@@ -1750,6 +1731,7 @@ void ProceduralWindExtension::GatherStructuralPasses(org::RenderGraph& rg, std::
     resources->viewInterface = viewInterface;
     resources->instanceDrawRecordsBound = rg.IsModuleImportBound(*this, kWindInInstanceDrawRecords);
     resources->perMeshInstancesBound = rg.IsModuleImportBound(*this, kWindInPerMeshInstances);
+    resources->frameBound = rg.IsModuleImportBound(*this, kWindInFrame);
     resources->graph = &rg;
     // The exports (kWindExports). The host's bindings give them its own names.
 	rg.RegisterResource(kWindVisibleSkeletons, resources->visibleSkeletons);

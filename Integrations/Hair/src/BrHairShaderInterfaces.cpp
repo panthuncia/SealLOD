@@ -42,7 +42,6 @@ ShaderInterfaceResource OptionalSrvView(std::string_view name, uint32_t viewType
     return resource;
 }
 ShaderInterfaceResource Uav(std::string_view name) { return Resource(name, ShaderInterfaceAccess::UnorderedAccess); }
-ShaderInterfaceResource Cbv(std::string_view name) { return Resource(name, ShaderInterfaceAccess::ConstantBuffer); }
 ShaderInterfaceResource OptionalCbv(std::string_view name) { return Resource(name, ShaderInterfaceAccess::ConstantBuffer, true); }
 
 // The linear depth map has a mip chain the renderer builds later; hair reads and writes mip 0 only, as it declared before.
@@ -70,36 +69,25 @@ void RegisterBrHairShaderInterfaces(org::modules::IShaderInterfaceService& servi
         br::RegisterShaderIncludePrefix("ORGModuleServices/", shaderDir / "ORGModuleServices");
     }
 
-    {
-        ShaderInterface view;
-        view.id = std::string(kHairViewInterface);
-        view.include = "HairHost/hairView.v1.hlsli";
-        view.resources = {
-            Srv(Builtin::CameraBuffer),
-            Cbv(Builtin::PerFrameBuffer),
-        };
-        service.RegisterInterface(std::move(view));
-    }
-    {
-        ShaderInterface scene;
-        scene.id = std::string(kHairSceneInterface);
-        scene.include = "HairHost/hairScene.v1.hlsli";
-        scene.resources = {
-            Srv(Builtin::PerObjectBuffer),
-            Srv(Builtin::SkeletonResources::SkinningInstanceInfo),
-            Srv(Builtin::SkeletonResources::BoneTransforms),
-        };
-        service.RegisterInterface(std::move(scene));
-    }
+    // hair.view.v1, hair.scene.v1 and hair.surface.read.v1 read hair's imports (BrHairBindings.cpp binds them), which hair's
+    // passes declare: the registrations give only the files.
+    const auto registerFile = [&](std::string_view id, std::string include) {
+        ShaderInterface shaderInterface;
+        shaderInterface.id = std::string(id);
+        shaderInterface.include = std::move(include);
+        service.RegisterInterface(std::move(shaderInterface));
+    };
+    registerFile(kHairViewInterface, "HairHost/hairView.v1.hlsli");
+    registerFile(kHairSceneInterface, "HairHost/hairScene.v1.hlsli");
+    registerFile(kHairSurfaceReadInterface, "HairHost/hairSurfaceRead.v1.hlsli");
     {
         // The light lists, grid and environment, and the CLod virtual shadow map's resources, which exist only while that
-        // shadow path is active (lighting.hlsli reads them when LIGHTING_NO_VIRTUAL_SHADOW_MAPS is not defined).
+        // shadow path is active (lighting.hlsli reads them when LIGHTING_NO_VIRTUAL_SHADOW_MAPS is not defined). The camera
+        // and the per-frame constants it also reads are hair's view imports, which every hair pass declares.
         ShaderInterface lighting;
         lighting.id = std::string(kHairLightingInterface);
         lighting.include = "HairHost/hairLighting.v1.hlsli";
         lighting.resources = {
-            Cbv(Builtin::PerFrameBuffer),
-            Srv(Builtin::CameraBuffer),
             Srv(Builtin::Light::BufferGroup),
             Srv(Builtin::Light::ActiveLightIndices),
             Srv(Builtin::Light::InfoBuffer),
@@ -135,19 +123,6 @@ void RegisterBrHairShaderInterfaces(org::modules::IShaderInterfaceService& servi
             Uav(Builtin::Surface::DeviceDepth),
         };
         service.RegisterInterface(std::move(surfaceWrite));
-    }
-    {
-        ShaderInterface surfaceRead;
-        surfaceRead.id = std::string(kHairSurfaceReadInterface);
-        surfaceRead.include = "HairHost/hairSurfaceRead.v1.hlsli";
-        surfaceRead.resources = {
-            Resource(Builtin::PrimaryCamera::LinearDepthMap, ShaderInterfaceAccess::ShaderResource, false, kMip0),
-            Srv(Builtin::PrimaryCamera::ProjectedDepthTexture),
-            Srv(Builtin::Surface::DeviceDepth),
-            Srv(Builtin::Surface::Motion),
-            Srv(Builtin::Surface::NormalRoughness),
-        };
-        service.RegisterInterface(std::move(surfaceRead));
     }
     {
         // The VSM writer's descriptors reach hair through root constants; nothing is named.
