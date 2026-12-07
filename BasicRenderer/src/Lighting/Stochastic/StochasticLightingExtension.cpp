@@ -11,7 +11,7 @@
 
 namespace br::render {
 
-StochasticLightingExtension::StochasticLightingExtension(std::shared_ptr<ICLodRayTracingScene> rayTracingSystem,
+StochasticLightingExtension::StochasticLightingExtension(std::shared_ptr<clod::ICLodRayTracingScene> rayTracingSystem,
 	std::shared_ptr<org::ResourceGroup> slabs, StochasticLightingOptions options)
 	: m_rayTracingSystem(std::move(rayTracingSystem)), m_slabs(std::move(slabs)), m_options(options) {
 }

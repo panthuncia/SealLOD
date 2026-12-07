@@ -407,6 +407,13 @@ set(CLOD_EVAL_PROVENANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(CLOD_EVAL_RUNTIME_DIR "${CMAKE_BINARY_DIR}/BasicRenderer")
 # The runtime too (CLodRuntime), built from the module against the renderer's libraries and linked by the renderer.
 set(CLOD_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
+# The renderer uses both of CLod's optional parts: its shadow variant and its transparent output.
+if(DEFINED CLOD_WITH_VIRTUAL_SHADOWS AND NOT CLOD_WITH_VIRTUAL_SHADOWS)
+    message(FATAL_ERROR "BasicRenderer needs CLod's virtual shadow map writer: CLOD_WITH_VIRTUAL_SHADOWS must be ON")
+endif()
+if(DEFINED CLOD_WITH_TRANSPARENCY AND NOT CLOD_WITH_TRANSPARENCY)
+    message(FATAL_ERROR "BasicRenderer needs CLod's transparent output: CLOD_WITH_TRANSPARENCY must be ON")
+endif()
 add_subdirectory("Plugins/ClusterLOD")
 # The virtual shadow map library (the ORG-VirtualShadowMaps repository): the writer contract CLod, grass and hair draw through,
 # the page management and its graph extension (VSM/VsmExtension.h), and its shaders.

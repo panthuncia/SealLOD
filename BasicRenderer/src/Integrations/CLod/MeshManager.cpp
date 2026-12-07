@@ -54,7 +54,7 @@ MeshManager::MeshManager() {
 
 	m_perMeshBuffers = org::DynamicBuffer::CreateShared(sizeof(PerMeshCB), 1, "PerMeshBuffers");
 	m_store = std::make_unique<clod::CLodGeometryStore>();
-	m_store->SetDomainEventObserver([this](const br::render::CLodStreamingDomainEvent& event) {
+	m_store->SetDomainEventObserver([this](const clod::CLodStreamingDomainEvent& event) {
 		PublishGeometryResidencyDelta(event);
 	});
 
@@ -890,23 +890,23 @@ std::optional<br::render::ArtifactVersionHandle> MeshManager::GeometryResidencyV
 	return m_geometryResidencyPublication->version;
 }
 
-void MeshManager::PublishGeometryResidencyDelta(const br::render::CLodStreamingDomainEvent& event) {
-	if (event.kind == br::render::CLodStreamingDomainEventKind::SharedMeshAdded) return;
+void MeshManager::PublishGeometryResidencyDelta(const clod::CLodStreamingDomainEvent& event) {
+	if (event.kind == clod::CLodStreamingDomainEventKind::SharedMeshAdded) return;
 	std::lock_guard lock(m_geometryResidencyPublicationMutex);
 	if (!m_geometryResidencyPublication) return;
 
 	br::render::GeometryResidencyDelta delta;
 	switch (event.kind) {
-	case br::render::CLodStreamingDomainEventKind::ActiveRangeAdded:
+	case clod::CLodStreamingDomainEventKind::ActiveRangeAdded:
 		delta.kind = br::render::GeometryResidencyDeltaKind::AddOrReplace;
 		break;
-	case br::render::CLodStreamingDomainEventKind::ActiveRangeRemoved:
+	case clod::CLodStreamingDomainEventKind::ActiveRangeRemoved:
 		delta.kind = br::render::GeometryResidencyDeltaKind::Remove;
 		break;
-	case br::render::CLodStreamingDomainEventKind::FullReset:
+	case clod::CLodStreamingDomainEventKind::FullReset:
 		delta.kind = br::render::GeometryResidencyDeltaKind::Reset;
 		break;
-	case br::render::CLodStreamingDomainEventKind::SharedMeshAdded:
+	case clod::CLodStreamingDomainEventKind::SharedMeshAdded:
 		return;
 	}
 	delta.range.groupsBase = event.groupsBase;

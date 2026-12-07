@@ -8,9 +8,9 @@
 
 namespace org { class ResourceGroup; }
 
-namespace br::render {
+namespace clod { class ICLodRayTracingScene; }
 
-class ICLodRayTracingScene;
+namespace br::render {
 
 struct StochasticLightingOptions {
 	// Brute force over every light in the cluster, averaged over frames: the ground truth the estimator is checked against.
@@ -29,13 +29,13 @@ struct StochasticLightingOptions {
 // ShadowingMode::StochasticRayTraced.
 class StochasticLightingExtension final : public org::IRenderGraphExtension {
 public:
-	StochasticLightingExtension(std::shared_ptr<ICLodRayTracingScene> rayTracingSystem, std::shared_ptr<org::ResourceGroup> slabs,
+	StochasticLightingExtension(std::shared_ptr<clod::ICLodRayTracingScene> rayTracingSystem, std::shared_ptr<org::ResourceGroup> slabs,
 		StochasticLightingOptions options);
 
 	void GatherStructuralPasses(org::RenderGraph& graph, std::vector<org::ExternalPassDesc>& passes) override;
 
 private:
-	std::shared_ptr<ICLodRayTracingScene> m_rayTracingSystem;
+	std::shared_ptr<clod::ICLodRayTracingScene> m_rayTracingSystem;
 	std::shared_ptr<org::ResourceGroup> m_slabs;
 	StochasticLightingOptions m_options;
 };

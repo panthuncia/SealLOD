@@ -658,10 +658,10 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<bool>(ObjectReyesAtlasTelemetryDebugSettingName, false);
     // CLod's settings, as CLod declares them (CLodSettings.h). Here, after path tracing may have replaced the recipe, whose
     // Reyes mode is clodDisableReyesRasterization's default; nothing above reads a CLod setting.
-    br::render::CLodSettingHostDefaults clodHostDefaults;
+    clod::CLodSettingHostDefaults clodHostDefaults;
     clodHostDefaults.reyesRasterizationDisabled =
         m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled;
-    br::render::ForEachCLodSettingDefault(br::render::MakeCLodSettingDeclarations(clodHostDefaults),
+    clod::ForEachCLodSettingDefault(clod::MakeCLodSettingDeclarations(clodHostDefaults),
         [&settingsManager](const std::string& name, const auto& value) {
             settingsManager.registerSetting<std::decay_t<decltype(value)>>(name, value);
         });

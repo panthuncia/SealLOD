@@ -26,9 +26,9 @@ if(NOT CLOD_BR_ROOT)
     message(FATAL_ERROR "CLOD_BR_ROOT is not set")
 endif()
 if(NOT DEFINED CLOD_SHADER_BR_INCLUDE_CEILING)
-    # The one left (2026-12-06, after stage B7) is clodNormalSpread.hlsli's material apply step (include/materials/), in a CLod
-    # header still in BasicRenderer's tree.
-    set(CLOD_SHADER_BR_INCLUDE_CEILING 1)
+    # None since 2026-12-06: clodNormalSpread.hlsli moved into the module, and BasicRenderer's apply step reads it through
+    # ClodFetchNormalSpread.
+    set(CLOD_SHADER_BR_INCLUDE_CEILING 0)
 endif()
 if(NOT DEFINED CLOD_SHADER_HOST_SLOT_CEILING)
     set(CLOD_SHADER_HOST_SLOT_CEILING 0)

@@ -2,14 +2,13 @@
 #define BR_CLOD_HOST_RESOLVE_HLSLI
 
 // BasicRenderer's implementation of the CLod resolve interface (host/clod_material_resolve.hlsli). The surface is BR's shading
-// sample behind a typedef and the functions are macros over BR's existing resolve family (clodResolveCommon.hlsli), so a shader
-// that reaches them compiles exactly the code it did before.
+// sample behind a typedef and the functions are macros over BR's resolve family (clodResolveCommon.hlsli).
 
 #include "include/materials/clodResolveCommon.hlsli"
 
 typedef ClodShadingSample ClodHostSurface;
 
-#define ClodHostResolveSurfaceFromVisKey ResolveClodShadingSampleFromVisKeyWithFace
+#define ClodHostEvaluateSurface ResolveClodShadingSampleFromGeometry
 #define ClodHostSurfaceLinearDepth(s) ((s).linearDepth)
 #define ClodHostForwardSurface LoadAVBOITShadingSample
 

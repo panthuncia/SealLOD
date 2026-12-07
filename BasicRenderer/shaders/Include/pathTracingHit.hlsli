@@ -84,7 +84,7 @@ bool CLodResolvePathHit(
     if (!ClodFetchPathHitCluster(instanceID, instanceIndex, clasSlot, primitive, frontFace, CLOD_PATH_HIT_CLAS_INFO_SRV, geo))
     {
         g_clodPathHitFailure = 1u;
-        g_clodPathHitFailureDetail = geo.md.triangleCount | (ClodHostMaterialDataIndex(geo.md.materialSlot) << 8u);
+        g_clodPathHitFailureDetail = ClodClusterTriangleCount(geo) | (ClodHostMaterialDataIndex(geo.materialSlot) << 8u);
         return false;
     }
 

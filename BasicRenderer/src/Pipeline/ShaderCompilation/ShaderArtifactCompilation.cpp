@@ -57,14 +57,14 @@ void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 	// CLod's variants, from the descriptions its passes request (AVBOIT shading for host flags 0).
 	ShaderInfoBundle info;
 	if (normalized.kind == ShaderVariantKind::ClusterLODSoftwareRaster) {
-		const auto desc = br::render::CLodSoftwareRasterPipelineDesc(normalized.materialRasterFlags, normalized.rasterOutputKind);
+		const auto desc = clod::CLodSoftwareRasterPipelineDesc(normalized.materialRasterFlags, normalized.rasterOutputKind);
 		info.computeShader = ToShaderInfo(desc.shader);
 		PrecompileDescription(desc, info);
 		return;
 	}
 	const auto outputKind = ShaderVariantRasterOutputKind(normalized.kind);
 	if (!outputKind) return;
-	const auto desc = br::render::CLodHardwareRasterPipelineDesc(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
+	const auto desc = clod::CLodHardwareRasterPipelineDesc(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
 		normalized.singleView);
 	if (desc.mesh) info.meshShader = ToShaderInfo(*desc.mesh);
 	if (desc.pixel) info.pixelShader = ToShaderInfo(*desc.pixel);

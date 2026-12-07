@@ -47,7 +47,7 @@ struct StochasticSampleRun {
 
 // What Record bakes: the run without its frame number and parity, and the ray tracing system's views.
 struct StochasticSampleFrame {
-    std::shared_ptr<ICLodRayTracingScene> system;
+    std::shared_ptr<clod::ICLodRayTracingScene> system;
     StochasticSampleRun run{};
     uint32_t tlasSrv = 0u, clasInfoSrv = 0u, instanceRowsSrv = 0u;
     bool operator==(const StochasticSampleFrame&) const = default;
@@ -111,7 +111,7 @@ struct StochasticSampleBindings {
 class StochasticSamplePass
     : public org::TypedRenderGraphPass<StochasticSamplePass, StochasticSampleFrame, StochasticSampleBindings> {
 public:
-    StochasticSamplePass(std::shared_ptr<ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
+    StochasticSamplePass(std::shared_ptr<clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
         std::shared_ptr<StochasticLightingResources> resources, StochasticLightingPassMode mode, bool accumulate,
         StochasticSampleKernel kernel = StochasticSampleKernel::Single, std::shared_ptr<StochasticSampleState> state = nullptr)
         : m_system(std::move(system)), m_slabs(std::move(slabs)), m_resources(std::move(resources))
@@ -165,7 +165,7 @@ public:
         const bool selects = kernel == StochasticSampleKernel::Single || kernel == StochasticSampleKernel::Select;
         const bool shades = kernel == StochasticSampleKernel::Single || kernel == StochasticSampleKernel::Shade;
         if (traces) {
-            DeclareCLodRayTracing(builder);
+            clod::DeclareCLodRayTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
             // What the alpha test of a ray's candidate hits reads (as the ray traced sun shadow declares).
             builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
@@ -489,7 +489,7 @@ private:
         return hash;
     }
 
-    std::shared_ptr<ICLodRayTracingScene> m_system;
+    std::shared_ptr<clod::ICLodRayTracingScene> m_system;
     std::shared_ptr<org::ResourceGroup> m_slabs;
     std::shared_ptr<StochasticLightingResources> m_resources;
     std::shared_ptr<StochasticSampleState> m_state;

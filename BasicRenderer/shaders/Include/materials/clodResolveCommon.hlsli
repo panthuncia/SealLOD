@@ -33,7 +33,7 @@
 #include "include/clodResolveTypes.hlsli"
 #include "include/clodResolveTerrainDerivatives.hlsli"
 #include "include/clodMaterialUvs.hlsli"
-#include "include/clodNormalSpread.hlsli"
+#include "include/materials/clodNormalSpreadApply.hlsli"
 #include "include/clodResolveVoxel.hlsli"
 
 #if defined(VISUTIL_USE_COMPACT_MATERIAL_EVAL)
@@ -52,7 +52,7 @@ bool CLodResolveNeedsWorldDerivatives(uint materialFlags)
     return (materialFlags & derivativeMaterialFlags) != 0u;
 }
 
-// Displaces a Reyes micro-triangle's corners (ClodFetchReyesPatchPositions) by the material's height, when the material has
+// Displaces a Reyes micro-triangle's corners (ClodFetchSurfaceCorners) by the material's height, when the material has
 // geometric displacement.
 void CLodResolveDisplaceReyesPatch(
     ClodGeometrySample geo,
@@ -64,11 +64,6 @@ void CLodResolveDisplaceReyesPatch(
     inout float3 patchPos1,
     inout float3 patchPos2)
 {
-    const ClodResolvedTriangle tri = geo.tri;
-    const float3 sourcePatchBary0 = geo.sourcePatchBary0;
-    const float3 sourcePatchBary1 = geo.sourcePatchBary1;
-    const float3 sourcePatchBary2 = geo.sourcePatchBary2;
-
     if (materialInfo.geometricDisplacementEnabled != 0u)
     {
         ClodCullingCamera reyesCamera = (ClodCullingCamera)0;
@@ -84,24 +79,17 @@ void CLodResolveDisplaceReyesPatch(
         reyesCamera.viewUpWorld = float4(cam.viewInverse._21, cam.viewInverse._22, cam.viewInverse._23, 0.0f);
         reyesCamera.viewForwardWorld = float4(cam.viewInverse._31, cam.viewInverse._32, cam.viewInverse._33, 0.0f);
         reyesCamera.viewProjection = mul(cam.view, cam.projection);
-        const row_major matrix objectToView = mul(geo.obj.model, cam.view);
-        const float patchDepth = max(
-            (-mul(float4(tri.p0, 1.0f), objectToView).z
-            + -mul(float4(tri.p1, 1.0f), objectToView).z
-            + -mul(float4(tri.p2, 1.0f), objectToView).z) / 3.0f,
-            max(cam.zNear, 1.0e-3f));
-        const float2 heightUv0 = DecodeCompressedUV(geo.triIdx.x, materialInfo.heightUvSetIndex, geo.md);
-        const float2 heightUv1 = DecodeCompressedUV(geo.triIdx.y, materialInfo.heightUvSetIndex, geo.md);
-        const float2 heightUv2 = DecodeCompressedUV(geo.triIdx.z, materialInfo.heightUvSetIndex, geo.md);
-        const float3 patchNormal0 = normalize(tri.n0 * sourcePatchBary0.x + tri.n1 * sourcePatchBary0.y + tri.n2 * sourcePatchBary0.z);
-        const float3 patchNormal1 = normalize(tri.n0 * sourcePatchBary1.x + tri.n1 * sourcePatchBary1.y + tri.n2 * sourcePatchBary1.z);
-        const float3 patchNormal2 = normalize(tri.n0 * sourcePatchBary2.x + tri.n1 * sourcePatchBary2.y + tri.n2 * sourcePatchBary2.z);
-        const float2 patchUv0 = heightUv0 * sourcePatchBary0.x + heightUv1 * sourcePatchBary0.y + heightUv2 * sourcePatchBary0.z;
-        const float2 patchUv1 = heightUv0 * sourcePatchBary1.x + heightUv1 * sourcePatchBary1.y + heightUv2 * sourcePatchBary1.z;
-        const float2 patchUv2 = heightUv0 * sourcePatchBary2.x + heightUv1 * sourcePatchBary2.y + heightUv2 * sourcePatchBary2.z;
-        const float3 patchPos0WS = mul(float4(patchPos0, 1.0f), geo.obj.model).xyz;
-        const float3 patchPos1WS = mul(float4(patchPos1, 1.0f), geo.obj.model).xyz;
-        const float3 patchPos2WS = mul(float4(patchPos2, 1.0f), geo.obj.model).xyz;
+        const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, materialInfo.heightUvSetIndex);
+        const float patchDepth = max(corners.sourceViewDepth, max(cam.zNear, 1.0e-3f));
+        const float3 patchNormal0 = corners.normal0OS;
+        const float3 patchNormal1 = corners.normal1OS;
+        const float3 patchNormal2 = corners.normal2OS;
+        const float2 patchUv0 = corners.uv0;
+        const float2 patchUv1 = corners.uv1;
+        const float2 patchUv2 = corners.uv2;
+        const float3 patchPos0WS = corners.position0WS;
+        const float3 patchPos1WS = corners.position1WS;
+        const float3 patchPos2WS = corners.position2WS;
         float2 dUVdx = 0.0f.xx;
         float2 dUVdy = 0.0f.xx;
         const bool useUvDerivatives = ReyesEstimateUvDerivativesFromPatch(
@@ -159,9 +147,6 @@ MaterialInputs ClodEvaluateMaterial(
     materialDebugUvValid = 0.0f;
     materialDebugUvDerivative = 0.0f.xx;
 
-    const MeshletResolveData md = geo.md;
-    const uint3 triIdx = geo.triIdx;
-    const BarycentricDeriv bary = geo.bary;
     const uint2 pixel = geo.pixel;
     const float2 winSize = geo.winSize;
     const float3 posOS = geo.posOS;
@@ -273,7 +258,7 @@ MaterialInputs ClodEvaluateMaterial(
     MaterialUvBindings uvBindings;
     if (needsMaterialUvData)
     {
-        BuildClodMaterialUvData(materialInfo, materialFlags, md, triIdx, bary, uvCache, uvBindings);
+        BuildClodMaterialUvData(materialInfo, materialFlags, geo, uvCache, uvBindings);
     }
 #if !defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
     if (uvCache.count > 0u)
@@ -379,7 +364,7 @@ MaterialInputs ClodEvaluateMaterial(
 #endif
 
     // Stage 6 step 3: a coarse cluster's normal spread widens the material's roughness (clodNormalSpread.hlsli).
-    CLodApplyNormalSpread(md, triIdx, bary.m_lambda, materialInputs);
+    CLodApplyNormalSpread(geo, materialInputs);
 
     geo.dpdxWS = dpdx;
     geo.dpdyWS = dpdy;
@@ -388,24 +373,12 @@ MaterialInputs ClodEvaluateMaterial(
 
 // Path hits resolve in pathTracingHit.hlsli: they have no visibility key, and this path reaches wave ops and Reyes.
 #if !defined(CLOD_RESOLVE_PATH_HIT)
-bool ResolveClodCommonSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool isBackface, out ClodResolvedCommonSample sample)
+// Evaluates the material on a geometry sample ClodFetchVisKey filled under cam, finishing the fetch on the way: the material
+// decides whether world derivatives are needed and how a Reyes patch is displaced and shaded (ClodFetchSurfaceCorners,
+// ClodFetchSurface). Voxel samples come complete.
+bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamera cam, out ClodResolvedCommonSample sample)
 {
     sample = (ClodResolvedCommonSample)0;
-
-    if (vis == 0xFFFFFFFFFFFFFFFF)
-    {
-        return false;
-    }
-
-    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
-    ClodCamera cam = cameras[perFrame.mainCameraIndex];
-
-    ClodGeometrySample geo;
-    if (!ClodFetchVisKey(vis, pixel, isBackface, cam, geo))
-    {
-        return false;
-    }
 #if defined(PSO_CLOD_VOXEL)
     return ResolveClodVoxelCommonSample(geo, sample);
 #else
@@ -416,6 +389,7 @@ bool ResolveClodCommonSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool i
     const bool isReyesPatch = false;
 #endif
 
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     const uint materialDataIndex = ClodHostMaterialDataIndex(geo.materialSlot);
 #if defined(VISUTIL_USE_COMPACT_MATERIAL_EVAL)
     StructuredBuffer<ClodResolveMaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialEvalDataBuffer)];
@@ -462,29 +436,22 @@ bool ResolveClodCommonSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool i
         materialFlags &= ~MATERIAL_NORMAL_MAP;
         materialInfo.materialFlags = materialFlags;
     }
-    float3 evalPos0 = geo.tri.p0;
-    float3 evalPos1 = geo.tri.p1;
-    float3 evalPos2 = geo.tri.p2;
+    float3 evalPos0;
+    float3 evalPos1;
+    float3 evalPos2;
+    ClodFetchSurfaceCorners(geo, evalPos0, evalPos1, evalPos2);
 
     if (isReyesPatch)
     {
-        float3 patchPos0;
-        float3 patchPos1;
-        float3 patchPos2;
-        ClodFetchReyesPatchPositions(geo, patchPos0, patchPos1, patchPos2);
         CLodResolveDisplaceReyesPatch(
             geo,
             cam,
             perFrame,
             materialInfo,
             reyesMaterialInfo,
-            patchPos0,
-            patchPos1,
-            patchPos2);
-
-        evalPos0 = patchPos0;
-        evalPos1 = patchPos1;
-        evalPos2 = patchPos2;
+            evalPos0,
+            evalPos1,
+            evalPos2);
 
         if (materialInfo.geometricDisplacementEnabled != 0u)
         {
@@ -575,6 +542,27 @@ bool ResolveClodCommonSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool i
 #endif // PSO_CLOD_VOXEL
 }
 
+bool ResolveClodCommonSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool isBackface, out ClodResolvedCommonSample sample)
+{
+    sample = (ClodResolvedCommonSample)0;
+
+    if (vis == 0xFFFFFFFFFFFFFFFF)
+    {
+        return false;
+    }
+
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+    ClodCamera cam = cameras[perFrame.mainCameraIndex];
+
+    ClodGeometrySample geo;
+    if (!ClodFetchVisKey(vis, pixel, isBackface, cam, geo))
+    {
+        return false;
+    }
+    return ResolveClodCommonSampleFromGeometry(geo, cam, sample);
+}
+
 bool ResolveClodSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool isBackface, out ClodResolvedSample sample)
 {
     sample = (ClodResolvedSample)0;
@@ -632,6 +620,24 @@ bool ResolveClodShadingSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool 
 {
     ClodResolvedSample resolvedSample;
     if (!ResolveClodSampleFromVisKeyWithFace(vis, pixel, isBackface, resolvedSample))
+    {
+        sample = (ClodShadingSample)0;
+        return false;
+    }
+
+    sample.linearDepth = resolvedSample.linearDepth;
+    sample.positionWS = resolvedSample.positionWS;
+    sample.positionVS = resolvedSample.positionVS;
+    sample.materialFlags = resolvedSample.materialFlags;
+    sample.materialInputs = resolvedSample.materialInputs;
+    return true;
+}
+
+// The shading sample of a geometry sample (ResolveClodCommonSampleFromGeometry): BR's clod.material.resolve.v2 surface.
+bool ResolveClodShadingSampleFromGeometry(inout ClodGeometrySample geo, ClodCamera cam, out ClodShadingSample sample)
+{
+    ClodResolvedCommonSample resolvedSample;
+    if (!ResolveClodCommonSampleFromGeometry(geo, cam, resolvedSample))
     {
         sample = (ClodShadingSample)0;
         return false;

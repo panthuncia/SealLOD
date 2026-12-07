@@ -112,7 +112,7 @@ namespace br::render {
 	// - clod.material.ray.v1: ray tracing TLAS build (with clod.material.v1 and clod.material.raster.v1).
 	// - clod.material.displacement.v1: work graph culling with Reyes, Reyes split, Reyes patch, deep visibility and shadow raster.
 	// - clod.material.displacement.terrain.v1: work graph culling with Reyes, Reyes patch, deep visibility and shadow raster.
-	// - clod.material.resolve.v1: deep visibility resolve, hardware raster, Reyes split.
+	// - clod.material.resolve.v2: deep visibility resolve, hardware raster, Reyes split.
 	// - clod.material.resolve.compact.v1: Reyes patch and deep visibility raster.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{

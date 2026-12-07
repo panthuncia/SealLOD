@@ -42,7 +42,7 @@ std::uint64_t br::diagnostics::RequestActivation(
 
 std::size_t br::diagnostics::ReloadCLodWorkGraphs()
 {
-	return br::render::ReloadCLodWorkGraphs();
+	return clod::ReloadCLodWorkGraphs();
 }
 
 std::string br::diagnostics::DescribeShaderStore()

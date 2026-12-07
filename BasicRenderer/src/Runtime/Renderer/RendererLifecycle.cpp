@@ -138,7 +138,7 @@ void Renderer::Cleanup() {
 	spdlog::info("Stalling pipeline for cleanup");
 	StallPipeline("shutdown");
     // The streaming service outlives the graphs' extension instances; it stops here, before the graphs and their buffers go.
-    if (m_producerPersistentState && m_producerPersistentState->clodStreaming) br::render::DetachCLodStreamingGraph(*m_producerPersistentState->clodStreaming);
+    if (m_producerPersistentState && m_producerPersistentState->clodStreaming) clod::DetachCLodStreamingGraph(*m_producerPersistentState->clodStreaming);
     // It holds the path tracer's accumulation buffer and dispatch arguments, which must go before the allocator does.
     m_pathTraceState.reset();
     // The cross-epoch objects go with the graphs that use them.
@@ -918,7 +918,7 @@ void Renderer::Initialize(
     m_textureJobs = std::make_unique<br::render::TextureJobGraph>(m_orgRuntime, *m_pTextureFactory, m_numFramesInFlight);
     m_pTextureFactory->SetJobUploadService(m_textureJobs->Uploads());
     m_textureJobs->StartSelfTestIfRequested();
-    m_clodRayTracingSystem = br::render::CreateCLodRayTracingSystem();
+    m_clodRayTracingSystem = clod::CreateCLodRayTracingSystem();
     m_pEnvironmentManager->SetBc6hCompressor([factory = m_pTextureFactory.get()](std::shared_ptr<TextureSourceData> source,
         std::string name, std::function<void(std::shared_ptr<TextureSourceData>)> done) {
         return factory->SubmitBC6HCompressionJob(std::move(source), std::move(name), std::move(done));

@@ -21,7 +21,7 @@
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 
 struct RayTracedReflectionsFrameData {
-    std::shared_ptr<br::render::ICLodRayTracingScene> service;
+    std::shared_ptr<clod::ICLodRayTracingScene> service;
     uint32_t width = 0u;
     uint32_t height = 0u;
     float maxDistance = 0.0f;
@@ -102,7 +102,7 @@ public:
         bindings.shadeTerrainPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",
             L"CLodRtReflectionShadeCS", "CLod.RayTracing.ReflectionShadeTerrain.PSO", terrainDefines)));
         bindings.hits = builder.UnorderedAccess(m_hits).View();
-        br::render::DeclareCLodRayTracing(builder);
+        clod::DeclareCLodRayTracing(builder);
         const auto output = builder.UnorderedAccessClear(Builtin::PostProcessing::ScreenSpaceReflections);
         bindings.outputShader = output.View(0);
         bindings.outputCpu = output.View(1);

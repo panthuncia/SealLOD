@@ -1,7 +1,7 @@
 #ifndef HOST_CLOD_MATERIAL_SHADE_HLSLI
 #define HOST_CLOD_MATERIAL_SHADE_HLSLI
 
-// The shade part of the CLod host material interface (clod.material.shade.v1): what a surface clod.material.resolve.v1
+// The shade part of the CLod host material interface (clod.material.shade.v1): what a surface clod.material.resolve.v2
 // evaluated (ClodHostSurface) looks like to light passing through it and to the camera. CLod's transparent passes (AVBOIT's
 // occupancy, capture and shading rasters, the deep visibility resolve) ask it and hand the answers on as plain values; CLod
 // keeps no light loop and no material model of its own.

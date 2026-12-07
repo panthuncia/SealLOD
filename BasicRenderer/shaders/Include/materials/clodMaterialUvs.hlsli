@@ -1,25 +1,22 @@
 #ifndef CLOD_MATERIAL_UVS_HLSLI
 #define CLOD_MATERIAL_UVS_HLSLI
 
-// Builds the material's UV cache from the UV sets its texture slots read. The decode and interpolation of each set,
-// UV remap included, is the geometry fetch's (ClodInterpolateUvSet, clod/clodFetch.hlsli).
+// Builds the material's UV cache from the UV sets its texture slots read. Each set, UV remap included, comes from the
+// geometry fetch (ClodFetchUvSet, CLodShaders/include/clodFetch.hlsli).
 
 #include "CLodShaders/include/clodFetch.hlsli"
 
 void AppendClodMaterialUvSample(
     inout MaterialUvCache cache,
     uint uvSetIndex,
-    uint3 triIdx,
-    MeshletUvDecodeInfo uvInfo,
-    MeshletResolveData md,
-    BarycentricDeriv bary)
+    ClodGeometrySample geo)
 {
     if (cache.count >= MATERIAL_MAX_UNIQUE_UV_SETS)
     {
         return;
     }
 
-    const ClodUvSample uvSample = ClodInterpolateUvSet(md, triIdx, bary, uvSetIndex, uvInfo);
+    const ClodUvSample uvSample = ClodFetchUvSet(geo, uvSetIndex);
 
     MaterialUvSample sample = (MaterialUvSample)0;
     sample.uvSetIndex = uvSetIndex;
@@ -52,9 +49,7 @@ void AppendClodMaterialUvSample(
 void BuildClodMaterialUvData(
     MaterialInfo materialInfo,
     uint materialFlags,
-    MeshletResolveData md,
-    uint3 triIdx,
-    BarycentricDeriv bary,
+    ClodGeometrySample geo,
     out MaterialUvCache cache,
     out MaterialUvBindings bindings)
 {
@@ -86,8 +81,7 @@ void BuildClodMaterialUvData(
         }
 
         const uint cacheIndex = cache.count;
-        const MeshletUvDecodeInfo uvInfo = LoadMeshletUvDecodeInfo(uvSetIndex, md);
-        AppendClodMaterialUvSample(cache, uvSetIndex, triIdx, uvInfo, md, bary);
+        AppendClodMaterialUvSample(cache, uvSetIndex, geo);
         if (cache.count > cacheIndex && uvSetIndex < MATERIAL_MAX_UNIQUE_UV_SETS)
         {
             cacheIndexByUvSet[uvSetIndex] = cacheIndex;
@@ -136,8 +130,7 @@ void BuildClodMaterialUvData(
         }
 
         const uint cacheIndex = cache.count;
-        const MeshletUvDecodeInfo uvInfo = LoadMeshletUvDecodeInfo(uvSetIndex, md);
-        AppendClodMaterialUvSample(cache, uvSetIndex, triIdx, uvInfo, md, bary);
+        AppendClodMaterialUvSample(cache, uvSetIndex, geo);
         if (cache.count > cacheIndex && uvSetIndex < MATERIAL_MAX_UNIQUE_UV_SETS)
         {
             cacheIndexByUvSet[uvSetIndex] = cacheIndex;
@@ -213,9 +206,7 @@ void BuildClodMaterialUvData(
 void BuildClodMaterialUvData(
     MaterialEvalInfo materialInfo,
     uint materialFlags,
-    MeshletResolveData md,
-    uint3 triIdx,
-    BarycentricDeriv bary,
+    ClodGeometrySample geo,
     out MaterialUvCache cache,
     out MaterialUvBindings bindings)
 {
@@ -300,8 +291,7 @@ void BuildClodMaterialUvData(
         }
 #else
         const uint cacheIndex = cache.count;
-        const MeshletUvDecodeInfo uvInfo = LoadMeshletUvDecodeInfo(uvSetIndex, md);
-        AppendClodMaterialUvSample(cache, uvSetIndex, triIdx, uvInfo, md, bary);
+        AppendClodMaterialUvSample(cache, uvSetIndex, geo);
         if (cache.count > cacheIndex && uvSetIndex < MATERIAL_MAX_UNIQUE_UV_SETS)
         {
             CLOD_EVAL_UV_SET_MAP_SET(uvSetIndex, cacheIndex);
@@ -312,7 +302,7 @@ void BuildClodMaterialUvData(
 #if defined(MATERIAL_EVAL_SINGLE_UV_SET)
     if (singleUvSet != MATERIAL_INVALID_UV_CACHE_INDEX)
     {
-        AppendClodMaterialUvSample(cache, singleUvSet, triIdx, LoadMeshletUvDecodeInfo(singleUvSet, md), md, bary);
+        AppendClodMaterialUvSample(cache, singleUvSet, geo);
         CLOD_EVAL_UV_SET_MAP_SET(singleUvSet, 0u);
     }
 #endif
@@ -363,13 +353,12 @@ void BuildClodMaterialUvData(
 #if defined(MATERIAL_EVAL_SINGLE_UV_SET)
         if (cache.count == 0u) // Only OpenPBR textures are bound.
         {
-            AppendClodMaterialUvSample(cache, uvSetIndex, triIdx, LoadMeshletUvDecodeInfo(uvSetIndex, md), md, bary);
+            AppendClodMaterialUvSample(cache, uvSetIndex, geo);
             CLOD_EVAL_UV_SET_MAP_SET(uvSetIndex, 0u);
         }
 #else
         const uint cacheIndex = cache.count;
-        const MeshletUvDecodeInfo uvInfo = LoadMeshletUvDecodeInfo(uvSetIndex, md);
-        AppendClodMaterialUvSample(cache, uvSetIndex, triIdx, uvInfo, md, bary);
+        AppendClodMaterialUvSample(cache, uvSetIndex, geo);
         if (cache.count > cacheIndex && uvSetIndex < MATERIAL_MAX_UNIQUE_UV_SETS)
         {
             CLOD_EVAL_UV_SET_MAP_SET(uvSetIndex, cacheIndex);
