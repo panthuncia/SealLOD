@@ -1,7 +1,7 @@
 #ifndef CLOD_HOST_SCENE_HLSLI
 #define CLOD_HOST_SCENE_HLSLI
 
-// BasicRenderer's implementation of host/clod_scene.hlsli. It reads BasicRenderer's own scene buffers (structs.hlsli) and
+// BasicRenderer's implementation of CLodHost/clod_scene.hlsli. It reads BasicRenderer's own scene buffers (structs.hlsli) and
 // copies the fields CLod reads into CLod's types; the copies compile away. It reads them by BasicRenderer's names, which
 // BrCLodBindings.cpp binds CLod's imports to (CLodIn::View::Cameras, CLodIn::Scene): the cameras, the draw records, the instance
 // transforms and the skinned assembly placements. BasicRenderer's own shaders reach the same loaders, and CLod's scene layer on top, through

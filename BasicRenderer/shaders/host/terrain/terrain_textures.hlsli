@@ -18,7 +18,7 @@
 
 #if defined(TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER)
 #if defined(__UTILITY_HLSL__)
-#error "host/terrain_textures.hlsli: utilities.hlsli was included before the module's request observer was defined"
+#error "TerrainHost/terrain_textures.hlsli: utilities.hlsli was included before the module's request observer was defined"
 #endif
 #define BR_TEXTURE_STREAMING_REQUEST_OBSERVER TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER
 #endif

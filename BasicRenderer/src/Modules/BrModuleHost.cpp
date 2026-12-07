@@ -38,14 +38,14 @@
 
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PipelineState/PipelineLibrary.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/RenderDeviceAccess.h>
+#include "Runtime/Device/RenderDeviceAccess.h"
 #include <BasicRenderer/Extensions/SettingAccess.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
 #include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
-#include <BasicRenderer/Extensions/UpscalerReactiveMask.h>
+#include "PostProcessing/Upscaling/UpscalerReactiveMask.h"
 #include <BasicRenderer/Pipeline/CLodOptions.h>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 
@@ -647,6 +647,16 @@ bool IsService(std::string_view id, uint32_t version) {
 	return id == T::kId && version == T::kVersion;
 }
 
+// The live hosts, for DrawAllModuleHostDebugPanels. A host leaves in its destructor, which waits for a draw in progress.
+struct LiveHosts {
+	std::mutex mutex;
+	std::vector<const BrModuleHost*> hosts;
+};
+LiveHosts& GetLiveHosts() {
+	static LiveHosts live;
+	return live;
+}
+
 } // namespace
 
 org::modules::IFileReadService& GetDirectStorageFileReadService() {
@@ -690,9 +700,23 @@ BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl
 	// Before the host registers its modules' shader interfaces, which serve "ORGModuleServices/" from their own copies only
 	// when the prefix is free.
 	br::RegisterRendererShaderIncludePrefixes();
+	auto& live = GetLiveHosts();
+	std::scoped_lock lock(live.mutex);
+	live.hosts.push_back(this);
 }
 
-BrModuleHost::~BrModuleHost() = default;
+BrModuleHost::~BrModuleHost() {
+	auto& live = GetLiveHosts();
+	std::scoped_lock lock(live.mutex);
+	std::erase(live.hosts, this);
+}
+
+void DrawAllModuleHostDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel) {
+	if (!drawPanel) return;
+	auto& live = GetLiveHosts();
+	std::scoped_lock lock(live.mutex);
+	for (const auto* host : live.hosts) host->DrawDebugPanels(drawPanel);
+}
 
 void* BrModuleHost::QueryService(std::string_view id, uint32_t version) {
 	using namespace org::modules;

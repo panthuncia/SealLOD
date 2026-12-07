@@ -4,8 +4,8 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
 
 struct DebugResolveBindings {
 	br::PipelineState pipeline;

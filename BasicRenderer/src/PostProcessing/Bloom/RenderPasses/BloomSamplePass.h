@@ -1,8 +1,8 @@
 #pragma once
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -10,7 +10,7 @@
 #include "Utilities/Utilities.h"
 #include "../shaders/PerPassRootConstants/bloomSampleRootConstants.h"
 #include <array>
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 
 struct BloomSamplePassInputs {
     unsigned int mipIndex;

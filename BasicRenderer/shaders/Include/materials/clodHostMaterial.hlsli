@@ -1,7 +1,7 @@
 #ifndef BR_CLOD_HOST_MATERIAL_HLSLI
 #define BR_CLOD_HOST_MATERIAL_HLSLI
 
-// BasicRenderer's implementation of the CLod host material interface (host/clod_material.hlsli). CLod hands it an opaque
+// BasicRenderer's implementation of the CLod host material interface (CLodHost/clod_material.hlsli). CLod hands it an opaque
 // material slot and a geometry feature mask (clod/clodMaterialSlot.hlsli); this file is the only CLod-facing code that knows
 // what a slot names in BR.
 //
@@ -58,7 +58,7 @@ uint ClodHostMaterialDataIndex(uint materialSlot)
     return ClodHostLoadMaterialRecord(materialSlot).materialDataIndex;
 }
 
-// The raster material CLod carries for a slot (host/clod_material_raster.hlsli and its ray and displacement siblings take it).
+// The raster material CLod carries for a slot (CLodHost/clod_material_raster.hlsli and its ray and displacement siblings take it).
 // In BR it is the material table row, so the raster-time functions read the row they always read.
 uint ClodHostRasterMaterial(uint materialSlot)
 {

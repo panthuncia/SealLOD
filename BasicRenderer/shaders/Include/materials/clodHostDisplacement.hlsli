@@ -1,7 +1,7 @@
 #ifndef BR_CLOD_HOST_DISPLACEMENT_HLSLI
 #define BR_CLOD_HOST_DISPLACEMENT_HLSLI
 
-// BasicRenderer's implementation of the CLod displacement interface (host/clod_material_displacement.hlsli). BR displaces by
+// BasicRenderer's implementation of the CLod displacement interface (CLodHost/clod_material_displacement.hlsli). BR displaces by
 // material height maps, object triplanar height and terrain heights (the terrain RVT, else the direct terrain sample): the
 // arithmetic is reyesPatchCommon.hlsli's, which these forward to unchanged.
 

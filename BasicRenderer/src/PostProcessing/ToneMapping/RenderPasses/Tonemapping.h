@@ -11,7 +11,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Scene/Scene.h"
 #include "Materials/colorspaces.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "BasicRenderer/Extensions/Buffers/LazyDynamicStructuredBuffer.h"
 
 #ifndef A_CPU
@@ -28,7 +28,7 @@ A_STATIC void LpmSetupOut(AU1 i, inAU4 v)
 }
 #include "../shaders/FidelityFX/ffx_lpm.h"
 #include "../shaders/PerPassRootConstants/tonemapRootConstants.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 
 struct TonemappingBindings {
     br::PipelineState pipeline;

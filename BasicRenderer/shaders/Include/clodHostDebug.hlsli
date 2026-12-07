@@ -1,7 +1,7 @@
 #ifndef CLOD_HOST_DEBUG_HLSLI
 #define CLOD_HOST_DEBUG_HLSLI
 
-// BasicRenderer's implementation of host/clod_debug.hlsli: the debug mode is PerFrameBuffer.outputType, the modes are
+// BasicRenderer's implementation of CLodHost/clod_debug.hlsli: the debug mode is PerFrameBuffer.outputType, the modes are
 // BasicRenderer's OUTPUT_* values, the target is Builtin::DebugVisualization, and the payload helpers are debugPayload.hlsli's.
 // Everything is a macro naming BasicRenderer's own code, so CLod's debug output compiles exactly as BasicRenderer's.
 

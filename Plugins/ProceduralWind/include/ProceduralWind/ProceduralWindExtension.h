@@ -49,6 +49,12 @@ inline constexpr std::array<const char*, 6> kWindExports = {
     kWindVisibleSkeletons, kWindVisibleSkeletonCounter, kWindVisibleSkeletonMembership,
 };
 
+// The prefix wind's shaders are named and included under: its shader root (ProceduralWindExtensionDesc::shaderDirectory).
+inline constexpr std::string_view kWindShaderPrefix = "WindShaders/";
+// The prefix of the host's implementations of wind's shader interfaces: the interface headers include them under it, and the
+// host registers it for the folder its implementations are in.
+inline constexpr std::string_view kWindHostShaderPrefix = "WindHost/";
+
 // The shader interfaces wind's passes include (org::modules::IShaderInterfaceService): the host's HLSL and the defines it adds.
 // The host implements each; without both, wind adds no passes. What that HLSL reads is wind's imports (kWindInInstanceTransforms,
 // kWindInCameras, kWindInFrame), so the host registers no resources for them.

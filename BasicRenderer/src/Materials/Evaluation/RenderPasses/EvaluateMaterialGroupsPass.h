@@ -27,9 +27,9 @@
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
 #include "Resources/Buffers/DynamicBufferBase.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 
 struct EvaluateMaterialGroupsBindings {
     org::DeclaredViewToken visibleClusters, visibleClusterTransformIndices;

@@ -8,10 +8,10 @@
 #include "Camera/Lens/LensManager.h"
 #include "Render/PassBuilders.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/PipelineDescs.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 
 // The physical lens's per-frame focus (lensFocus.hlsl, SARP's docs/lens_simulation.md "Focus and autofocus"). LensFocusPass runs
 // before the path tracer and sets this frame's focus in Builtin::RayTracing::LensFocus: the manual distance, or a step of the

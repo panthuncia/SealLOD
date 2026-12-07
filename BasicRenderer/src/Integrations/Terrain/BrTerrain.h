@@ -9,7 +9,7 @@ struct UpdateContext;
 
 // BasicRenderer's use of the terrain module (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
 // BasicRenderer publishes the material rows (TerrainManager, under terrain::res names), implements terrain.textures.v1 over its
-// texture streaming (shaders/host/terrain_textures.hlsli), makes each frame's terrain::Frame (the primary camera and the terrain settings), and its
+// texture streaming (shaders/host/terrain/terrain_textures.hlsli), makes each frame's terrain::Frame (the primary camera and the terrain settings), and its
 // material evaluation, path tracer and reflections call terrain.sample.v1 (shaders/Include/materials/terrainMaterial.hlsli adapts
 // it to MaterialInputs).
 namespace br::render {

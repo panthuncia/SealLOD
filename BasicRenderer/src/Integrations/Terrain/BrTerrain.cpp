@@ -9,6 +9,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BuiltinResources.h"
+#include "Integrations/BrModuleShaderRoots.h"
 #include "Render/PassBuilders.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/Settings/SettingsManager.h"
@@ -143,6 +144,7 @@ namespace br::render {
 		terrain::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
+		options.shaderDirectory = BrModuleShaderDirectory(terrain::kShaderPrefix);
 		options.persistent = std::move(persistent);
 		options.rvt = rvt;
 		options.rvtConfig = rvt ? options.persistent->rvtShape : BrTerrainRvtConfig();

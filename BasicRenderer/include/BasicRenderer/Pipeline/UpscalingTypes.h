@@ -29,7 +29,7 @@ struct UpscalingInputs {
     org::PixelBuffer* specularAlbedo = nullptr;
     org::PixelBuffer* normalRoughness = nullptr;
     org::PixelBuffer* specularHitDistance = nullptr;
-    // An extension's reactive mask (Extensions/UpscalerReactiveMask.h), or null.
+    // An extension's reactive mask (a module's, through IUpscalerHintsService), or null.
     org::PixelBuffer* reactiveMask = nullptr;
 };
 

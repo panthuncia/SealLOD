@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h"
+#include "Runtime/Settings/SettingsManager.h"
 
 namespace br::render {
 
@@ -14,6 +15,8 @@ std::shared_ptr<const vsm::Frame> MakeBrVsmFrame(const clod::CLodFrame& clodFram
     frame->renderWidth = clodFrame.scalars.renderSize.width;
     frame->renderHeight = clodFrame.scalars.renderSize.height;
     frame->deformationShadowRadius = clodFrame.deformationShadowRadius;
+    static const auto cascades = SettingsManager::GetInstance().getSettingGetter<uint8_t>("numDirectionalLightCascades");
+    frame->directionalClipmapCount = cascades();
     frame->views.reserve(clodFrame.views.size());
     for (const auto& view : clodFrame.views) {
         frame->views.push_back(vsm::FrameView{

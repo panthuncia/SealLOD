@@ -5,13 +5,13 @@
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 #include "Materials/Publication/MaterialStateArtifacts.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
 

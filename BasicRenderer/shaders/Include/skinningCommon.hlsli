@@ -2,7 +2,7 @@
 #define __SKINNING_COMMON_HLSLI__
 
 // BasicRenderer's skinning header: the headers its shaders have always reached through it, then CLod skinning
-// (clod/clodSkinning.hlsli), which reads the renderer's skinning data through host/clod_deformation.hlsli
+// (clod/clodSkinning.hlsli), which reads the renderer's skinning data through CLodHost/clod_deformation.hlsli
 // (BasicRenderer's implementation, with the raw loads: clodHostDeformation.hlsli).
 
 #include "cbuffers.hlsli"

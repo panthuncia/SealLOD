@@ -1,7 +1,7 @@
 #ifndef BR_CLOD_HOST_FORWARD_SURFACE_HLSLI
 #define BR_CLOD_HOST_FORWARD_SURFACE_HLSLI
 
-// BasicRenderer's forward transparent surface (ClodHostForwardSurface, host/clod_material_resolve.hlsli): the material of a
+// BasicRenderer's forward transparent surface (ClodHostForwardSurface, CLodHost/clod_material_resolve.hlsli): the material of a
 // forward-rasterized transparent CLod fragment, evaluated from the interpolated raster outputs instead of a visibility key.
 // Only the forward transparent raster variant (CLOD_AVBOIT_FORWARD_TRANSPARENT) has those outputs. clodHostResolve.hlsli
 // includes this after the resolve family, which supplies everything the body names. The body moved here verbatim and keeps

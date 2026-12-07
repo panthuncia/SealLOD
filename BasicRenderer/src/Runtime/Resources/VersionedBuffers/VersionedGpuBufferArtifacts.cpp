@@ -82,13 +82,29 @@ bool PersistentPublicationsEnabled() {
 
 // These buffers bypass the higher-level factories that normally attach semantic memory ownership. Tag every backing at allocation,
 // including unpublished successors, so active and frame-retired versions keep an attributable category.
+struct UsageHintRegistry {
+    std::mutex mutex;
+    std::vector<std::pair<std::string, std::string>> hints; // (name prefix, hint), longest prefix first
+};
+UsageHintRegistry& UsageHints() {
+    static UsageHintRegistry registry;
+    return registry;
+}
+
 void TagBacking(org::Buffer& buffer, std::string_view name) {
-    const char* hint = nullptr;
-    if (name.starts_with("SARPGrass.Scratch.")) hint = "Grass transient scratch";
-    else if (name.starts_with("SARPGrass.")) hint = "Grass persistent resources";
-    else if (name.starts_with("Published::") || name.starts_with("PublishedIndirect") || name.starts_with("PublishedActive"))
+    std::string hint;
+    {
+        auto& registry = UsageHints();
+        std::scoped_lock lock(registry.mutex);
+        for (const auto& [prefix, usage] : registry.hints) {
+            if (!name.starts_with(prefix)) continue;
+            hint = usage;
+            break;
+        }
+    }
+    if (hint.empty() && (name.starts_with("Published::") || name.starts_with("PublishedIndirect") || name.starts_with("PublishedActive")))
         hint = "Versioned scene publication";
-    if (!hint) return;
+    if (hint.empty()) return;
     org::memory::SetResourceUsageHint(buffer, hint);
     org::memory::SetResourceMemoryIdentifier(buffer, std::string(name));
 }
@@ -251,6 +267,15 @@ std::shared_ptr<VersionedGpuBufferBackingPool> VersionedBufferRuntime::CreatePoo
     std::lock_guard lock(m_poolsMutex);
     m_pools.push_back({ pool, 0u });
     return pool;
+}
+
+void RegisterVersionedBufferUsageHint(std::string namePrefix, std::string usageHint) {
+    if (namePrefix.empty()) return;
+    auto& registry = UsageHints();
+    std::scoped_lock lock(registry.mutex);
+    std::erase_if(registry.hints, [&](const auto& entry) { return entry.first == namePrefix; });
+    registry.hints.emplace_back(std::move(namePrefix), std::move(usageHint));
+    std::ranges::stable_sort(registry.hints, std::greater<>{}, [](const auto& entry) { return entry.first.size(); });
 }
 
 void AcknowledgePublishedVersion(std::shared_ptr<const PublishedGpuBufferVersion>& published,

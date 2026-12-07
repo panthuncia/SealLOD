@@ -14,10 +14,10 @@
 #include "Resources/PixelBuffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include <CLod/Runtime/CLodRayTracing.h>
-#include "BasicRenderer/Extensions/PipelineDescs.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 #include "../shaders/Include/lens/lensGhostLayout.h"
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 

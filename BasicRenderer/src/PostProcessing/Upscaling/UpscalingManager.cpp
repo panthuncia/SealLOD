@@ -203,7 +203,7 @@ namespace {
 
 }
 
-// Extensions/UpscalerReactiveMask.h: the mask the upscaling pass declares and hands to the evaluation.
+// UpscalerReactiveMask.h: the mask the upscaling pass declares and hands to the evaluation.
 namespace {
 std::mutex g_reactiveMaskMutex;
 std::shared_ptr<org::PixelBuffer> g_reactiveMask;
@@ -1150,7 +1150,7 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
     sl::Resource colorOut{};
     sl::Resource depth{};
     sl::Resource mvec{};
-    // An extension's reactive mask (Extensions/UpscalerReactiveMask.h), for Super Resolution on D3D12: how far each pixel
+    // An extension's reactive mask (UpscalerReactiveMask.h), for Super Resolution on D3D12: how far each pixel
     // takes the current frame over its history.
     org::PixelBuffer* pReactiveMask = !rayReconstruction && backend == rhi::Backend::D3D12 ? inputs.reactiveMask : nullptr;
     if (backend == rhi::Backend::Vulkan) {
@@ -1357,7 +1357,7 @@ void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
     dispatchUpscale.depth = fidelityfx_backend::api::GetResource(backend, pDepthTexture, L"UpscaleDepth", FFX_API_RESOURCE_STATE_COMPUTE_READ);
     dispatchUpscale.motionVectors = fidelityfx_backend::api::GetResource(backend, pMotionVectors, L"UpscaleMotionVectors", FFX_API_RESOURCE_STATE_COMPUTE_READ);
     dispatchUpscale.output = fidelityfx_backend::api::GetResource(backend, pUpscaledHDRTarget, L"UpscaleColorOut", FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
-    // An extension's reactive mask (Extensions/UpscalerReactiveMask.h). The transparency and composition mask stays unset.
+    // An extension's reactive mask (UpscalerReactiveMask.h). The transparency and composition mask stays unset.
     if (inputs.reactiveMask) {
         dispatchUpscale.reactive = fidelityfx_backend::api::GetResource(backend, inputs.reactiveMask, L"UpscaleReactiveMask", FFX_API_RESOURCE_STATE_COMPUTE_READ);
     }

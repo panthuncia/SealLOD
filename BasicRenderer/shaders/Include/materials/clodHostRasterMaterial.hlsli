@@ -1,7 +1,7 @@
 #ifndef BR_CLOD_HOST_RASTER_MATERIAL_HLSLI
 #define BR_CLOD_HOST_RASTER_MATERIAL_HLSLI
 
-// BasicRenderer's implementation of the CLod raster-time material interface (host/clod_material_raster.hlsli): the raster
+// BasicRenderer's implementation of the CLod raster-time material interface (CLodHost/clod_material_raster.hlsli): the raster
 // flags, the alpha tests of the hardware and software rasterizers, and the displacement check culling classifies by.
 //
 // In BR a raster material is the material's PerMaterialDataBuffer row (ClodHostRasterMaterial in clodHostMaterial.hlsli).

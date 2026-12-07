@@ -1,4 +1,4 @@
-#include <BasicRenderer/Extensions/RenderDeviceAccess.h>
+#include "Runtime/Device/RenderDeviceAccess.h"
 
 #include "Runtime/Device/DeviceManager.h"
 

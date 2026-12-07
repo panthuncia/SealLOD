@@ -5,10 +5,10 @@
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Integrations/CLod/BrCLodBindings.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/CommandSignatureManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"

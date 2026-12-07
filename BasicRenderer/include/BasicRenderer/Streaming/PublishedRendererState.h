@@ -152,7 +152,7 @@ struct PublishedRendererState {
     PublishedStateFragment drawRecords;
     PublishedStateFragment activeDrawLists;
     PublishedStateFragment indirectWorkloads;
-    PublishedStateFragment grass;
+    PublishedStateFragment plugin;  // an application plugin's (PublishedFragmentKind::Plugin)
     PublishedStateFragment views;
     PublishedStateFragment poses;
     PublishedStateFragment lights;

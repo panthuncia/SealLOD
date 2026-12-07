@@ -2,11 +2,11 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/CommandSignatureManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Materials/Publication/MaterialStateArtifacts.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 
 struct BuildMaterialIndirectCommandBufferBindings {
     br::PipelineState pipeline;

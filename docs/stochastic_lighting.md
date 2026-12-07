@@ -11,7 +11,7 @@ experiments behind the current design are in
 
 The estimator, denoiser and their resources are a module, `Plugins/StochasticLighting/`
 ([README](../Plugins/StochasticLighting/README.md)). It reads BasicRenderer's lights, surface and shadow rays through three
-HLSL interfaces, implemented in `shaders/host/stochastic_{lights,surface,visibility}.hlsli`. BasicRenderer's C++ side is
+HLSL interfaces, implemented in `shaders/host/stochastic/stochastic_{lights,surface,visibility}.hlsli`. BasicRenderer's C++ side is
 `src/Integrations/Stochastic/BrStochastic.cpp`. "Files" below lists both sides.
 
 ## Turning it on
@@ -379,7 +379,7 @@ The `#ifndef`-guarded defines can be changed with `pso.recompile` on `Stochastic
 | `STOCHASTIC_DIRECTIONAL_SHARE` | 0.5 | The directional set's cap ("Directional lights"). |
 | `STOCHASTIC_HIDDEN_SHARE` | 0.2 | The hidden set's cap, and the sun's where the list lacks it. |
 | `STOCHASTIC_HIDDEN_SHARE_UNGUIDED` | 0.5 | The hidden cap's floor where reprojection failed. |
-| `STOCHASTIC_SHADOW_RAY_FLAGS` | first hit, back faces culled | In BasicRenderer's `host/stochastic_visibility.hlsli`. |
+| `STOCHASTIC_SHADOW_RAY_FLAGS` | first hit, back faces culled | In BasicRenderer's `StochasticHost/stochastic_visibility.hlsli`. |
 | `STOCHASTIC_CANDIDATE_COUNT` | 24 | K, the hidden set's drawn entries; 0 takes every entry of the run. |
 | `STOCHASTIC_CHEAP_IMPORTANCE` | 1 | 0 weighs candidates by the full contribution. |
 | `STOCHASTIC_VISIBLE_LIST_CAPACITY` | 32 | At most `STOCHASTIC_VISIBLE_LIST_MAX_CAPACITY` (64); `stochasticLightingRootConstants.h`. Also on `Stochastic.Shade.PSO`. |
@@ -973,9 +973,9 @@ An empty token reaches `RecordingContext::View` as "Foreign or stale declared vi
 | `Plugins/StochasticLighting/include/StochasticLighting/RootConstants/stochasticLightingRootConstants.h` | Root constant slots (with the four host root values for the visibility interface), the flags, the reduced-resolution sampling pattern the estimator and denoiser share, the demodulated domain the guide and denoiser share, the surface history's octahedral normal (`StochasticPackNormal`, `StochasticUnpackNormal`), the light-mixture signature's packing, overlap and block size, and the visibility gradients' slot, flags, cell and buffer layout. |
 | `Plugins/StochasticLighting/shaders/` | The passes' shaders: `stochasticSelect.hlsl`, `stochasticTrace.hlsl` and `stochasticShade.hlsl` (the estimator's three kernels; with visibility gradients, the records, the matched rays and the held gradient), `stochasticReference.hlsl`, `stochasticDenoise.hlsl`, `stochasticGuide.hlsl`. |
 | `Plugins/StochasticLighting/shaders/include/stochasticSplit.hlsli` | What the estimator's kernels pass between them: sample slots, pixel words, the ray list's entries, the shared-exponent radiance packing. |
-| `BasicRenderer/shaders/host/stochastic_lights.hlsli` | BasicRenderer's `stochastic.lights.v1`: its `LightInfo` table, the light model's falloff, the light grid's froxel as the candidates, the directional scan. |
-| `BasicRenderer/shaders/host/stochastic_surface.hlsli` | BasicRenderer's `stochastic.surface.v1`: the canonical surface as the deferred pass rebuilds it, the OpenPBR light loop's contribution, selection's importance and the guide's BRDF knobs (`STOCHASTIC_GUIDE_*`). |
-| `BasicRenderer/shaders/host/stochastic_visibility.hlsli` | BasicRenderer's `stochastic.visibility.v1`: one ray through CLod's ray tracing scene (`STOCHASTIC_SHADOW_RAY_FLAGS`). |
+| `BasicRenderer/shaders/host/stochastic/stochastic_lights.hlsli` | BasicRenderer's `stochastic.lights.v1`: its `LightInfo` table, the light model's falloff, the light grid's froxel as the candidates, the directional scan. |
+| `BasicRenderer/shaders/host/stochastic/stochastic_surface.hlsli` | BasicRenderer's `stochastic.surface.v1`: the canonical surface as the deferred pass rebuilds it, the OpenPBR light loop's contribution, selection's importance and the guide's BRDF knobs (`STOCHASTIC_GUIDE_*`). |
+| `BasicRenderer/shaders/host/stochastic/stochastic_visibility.hlsli` | BasicRenderer's `stochastic.visibility.v1`: one ray through CLod's ray tracing scene (`STOCHASTIC_SHADOW_RAY_FLAGS`). |
 | `BasicRenderer/src/Integrations/Stochastic/BrStochastic.*` | BasicRenderer's use of the module: options from the settings, each frame's `stochastic::Frame` (MakeBrStochasticFrame), what its interfaces read, the TLAS root values, the scene revision, and the bindings of `stochastic::in` to its resources. |
 | `scripts/stochastic_scaling.sh`, `scripts/stochastic_scaling_analysis.py` | The benchmark runner and its analysis ("Running the benchmarks"). |
 | `config/stochastic_scaling.json` | The runner's sampling config: the stochastic passes, deferred shading, the light grid's three passes. |

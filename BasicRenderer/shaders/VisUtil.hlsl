@@ -8,13 +8,13 @@
 #include "include/visibleClusterPacking.hlsli"
 #include "include/materialFlags.hlsli"
 #include "TerrainShaders/include/TerrainGpuTypes.h"
-#include "host/clod_material.hlsli"
+#include "CLodHost/clod_material.hlsli"
 
 static const uint TERRAIN_REGION_BIN_COUNT = 65536u;
 static const uint TERRAIN_INVALID_REGION_BIN = 0xffffffffu;
 
 // The material evaluation bin of a visibility pixel's cluster. CLod resolves the cluster's material slot and geometry
-// features (Reyes patch, voxel); the host's ClodHostMaterialBin (host/clod_material.hlsli) turns them into a bin.
+// features (Reyes patch, voxel); the host's ClodHostMaterialBin (CLodHost/clod_material.hlsli) turns them into a bin.
 uint GetMaterialIdFromCluster(uint clusterIndex,
                               ByteAddressBuffer visibleClusterBuffer,
                               StructuredBuffer<CLodReyesDiceQueueEntry> diceQueue,

@@ -75,6 +75,8 @@ inline void DropCrossEpochAnchors(org::ExternalPassDesc& pass, uint32_t passHost
 	};
 	drop(pass.where->before, true);
 	drop(pass.where->after, false);
+	drop(pass.where->beforeIfPresent, true);
+	drop(pass.where->afterIfPresent, false);
 }
 
 // A frame graph extension with its frame epoch (docs/frame_graph_composition_plan.md, M4). It forwards every call to the
@@ -179,6 +181,8 @@ private:
 		};
 		resolve(pass.where->after);
 		resolve(pass.where->before);
+		resolve(pass.where->afterIfPresent);
+		resolve(pass.where->beforeIfPresent);
 	}
 
 	std::unique_ptr<org::IRenderGraphExtension> m_inner;

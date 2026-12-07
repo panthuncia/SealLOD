@@ -8,9 +8,9 @@
 #include "Render/PassBuilders.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/Buffers/Buffer.h"
-#include "BasicRenderer/Extensions/PipelineDescs.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 #include "../shaders/Include/lens/lensDataLayout.h"
 
 struct LensSelfTestFrameData {

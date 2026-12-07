@@ -429,8 +429,11 @@ add_subdirectory("Plugins/DepthPyramid")
 add_subdirectory("Plugins/StochasticLighting")
 # Terrain texturing (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
 add_subdirectory("Plugins/Terrain")
-# The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
-# "VsmShaders/" include prefix (PSOManager), through which its own shaders reach the writer contract too.
+# The renderer compiles the modules' shaders at run time from a folder per module in its runtime root (beside shaders/), each
+# registered as the module's include prefix (src/Integrations/BrModuleShaderRoots.cpp: br::RegisterRendererShaderIncludePrefixes,
+# and the module again from its options' shaderDirectory). The VSM's come from VsmShaders/ ("VsmShaders/" prefix), through
+# which the renderer's own shaders reach the writer contract too. The renderer's implementations of the modules' HLSL
+# interfaces are in shaders/host/<module>/, registered as each module's host prefix ("CLodHost/", "VsmHost/", ...).
 vsm_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders")
 # The same for the CLod runtime's shaders, from CLodShaders/ ("CLodShaders/" prefix): so far the passes' constant headers.
 clod_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CLodShaders")
@@ -441,10 +444,11 @@ oit_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/OitSha
 cortao_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CortaoShaders")
 # And the depth pyramid's, from DepthPyramidShaders/ ("DepthPyramidShaders/" prefix).
 depth_pyramid_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/DepthPyramidShaders")
-# And stochastic lighting's, from StochasticShaders/ ("StochasticShaders/" prefix). They include the renderer's host/stochastic_*.hlsli.
+# And stochastic lighting's, from StochasticShaders/ ("StochasticShaders/" prefix). They include the renderer's
+# StochasticHost/stochastic_*.hlsli.
 stochastic_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/StochasticShaders")
-# And the terrain module's, from TerrainShaders/ ("TerrainShaders/" prefix). They include the renderer's host/terrain_textures.hlsli,
-# and the renderer's material shaders include its terrain.hlsli.
+# And the terrain module's, from TerrainShaders/ ("TerrainShaders/" prefix). They include the renderer's
+# TerrainHost/terrain_textures.hlsli, and the renderer's material shaders include its terrain.hlsli.
 terrain_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/TerrainShaders")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")

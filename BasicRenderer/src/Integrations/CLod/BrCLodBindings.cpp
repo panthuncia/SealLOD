@@ -122,26 +122,26 @@ namespace br::render {
 	// - clod.material.resolve.compact.v1: Reyes patch and deep visibility raster.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "host/clod_material.hlsli", {
+		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "CLodHost/clod_material.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
 		}));
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRaster, "host/clod_material_raster.hlsli", {
-			Srv(Builtin::PerMeshBuffer),
-			Cbv(Builtin::PerFrameBuffer),
-			Srv(Builtin::PerMaterialDataBuffer),
-			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
-			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
-		}));
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRay, "host/clod_material_ray.hlsli", {
+		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialDisplacement, "host/clod_material_displacement.hlsli", {
+		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRay, "CLodHost/clod_material_ray.hlsli", {
+			Srv(Builtin::PerMeshBuffer),
+			Cbv(Builtin::PerFrameBuffer),
+			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
+			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
+		}));
+		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialDisplacement, "CLodHost/clod_material_displacement.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
@@ -152,7 +152,7 @@ namespace br::render {
 		// material rows and runtime virtual texture, from the module itself (terrain::SamplingInterfaceResources).
 		{
 			ShaderInterface terrainDisplacement = MakeInterface(clod::kShaderInterfaceMaterialDisplacementTerrain,
-				"host/clod_material_displacement.hlsli", {
+				"CLodHost/clod_material_displacement.hlsli", {
 					Srv(Builtin::PerMeshBuffer),
 					Cbv(Builtin::PerFrameBuffer),
 					Srv(Builtin::PerMaterialOpenPBRDataBuffer),
@@ -161,7 +161,7 @@ namespace br::render {
 			service.RegisterInterface(std::move(terrainDisplacement));
 		}
 		// BR's resolve family (include/materials/clodResolveCommon.hlsli) and utilities.hlsli read these directly.
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "host/clod_material_resolve.hlsli", {
+		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "CLodHost/clod_material_resolve.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
@@ -174,7 +174,7 @@ namespace br::render {
 		// energy table, a texture array the lighting samples through a full array view. Not listed, because the passes declare
 		// them under their own contracts: the frame constants and cameras, and the virtual shadow map when shadows are on.
 		{
-			ShaderInterface shade = MakeInterface(clod::kShaderInterfaceMaterialShade, "host/clod_material_shade.hlsli", {
+			ShaderInterface shade = MakeInterface(clod::kShaderInterfaceMaterialShade, "CLodHost/clod_material_shade.hlsli", {
 				Srv(Builtin::Light::BufferGroup),
 				Srv(Builtin::Environment::PrefilteredCubemapsGroup),
 				Srv(Builtin::Environment::InfoBuffer),
@@ -211,6 +211,10 @@ namespace br::render {
 		// The depth pyramid CLod's culling follows: the renderer's (MakeBrDepthPyramidExtension).
 		bindings.anchors.emplace(std::string(clod::kAnchorDepthPyramidPhase1), std::string(kDepthPyramidPhase1PassName));
 		bindings.anchors.emplace(std::string(clod::kAnchorDepthPyramidPhase2), std::string(kDepthPyramidPhase2PassName));
+		// The renderer's passes around CLod's visibility raster.
+		bindings.anchors.emplace(std::string(clod::kAnchorVisibilityClear), "ClearVisibilityBufferPass");
+		bindings.anchors.emplace(std::string(clod::kAnchorVisibilityRead), "MaterialHistogramPass");
+		bindings.anchors.emplace(std::string(clod::kAnchorLighting), "DeferredShadingPass");
 		return bindings;
 	}
 

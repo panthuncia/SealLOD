@@ -13,19 +13,19 @@
 //
 // The raster-time interface takes the raster material, in three files so a shader pulls in only the dependencies it uses:
 //
-// host/clod_material_raster.hlsli: hardware and software raster, culling.
+// CLodHost/clod_material_raster.hlsli: hardware and software raster, culling.
 //   uint ClodHostRasterFlags(uint rasterMaterial)                     CLOD_RASTER_FLAG_* (the per-slot raster flag table)
 //   bool ClodHostHasMeaningfulDisplacement(uint rasterMaterial)       Reyes candidates; ray tracing leaves these to raster
 //   void ClodHostAlphaTest(uint rasterMaterial, float2 uv)            pixel shaders: discards below the cutoff (pixel derivatives)
 //   ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)                       software raster, once per cluster
 //   bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial m, float2 uv, float2 uvDx, float2 uvDy) software raster, per sample
 //
-// host/clod_material_ray.hlsli: ray tracing any-hit, BVH build and micromap demand.
+// CLodHost/clod_material_ray.hlsli: ray tracing any-hit, BVH build and micromap demand.
 //   bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)
 //   uint ClodHostOmmIdentity(uint rasterMaterial)                     the micromaps baked for the material (0: none)
 //   void ClodHostRequestRayAlphaTestMips(uint rasterMaterial)         asks streaming for the mips ray alpha tests sample
 //
-// host/clod_material_displacement.hlsli: Reyes geometric displacement.
+// CLodHost/clod_material_displacement.hlsli: Reyes geometric displacement.
 //   ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMaterial)
 //   bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial m)
 //   float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial m)   bound on the object-space offset

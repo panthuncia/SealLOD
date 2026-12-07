@@ -29,7 +29,7 @@
 
 #include "CLodShaders/include/clodFetch.hlsli"
 // The fetch names its material by an opaque slot; BR's material row for it comes from BR's CLod host material file.
-#include "host/clod_material.hlsli"
+#include "CLodHost/clod_material.hlsli"
 #include "include/clodResolveTypes.hlsli"
 #include "include/clodResolveTerrainDerivatives.hlsli"
 #include "include/clodMaterialUvs.hlsli"

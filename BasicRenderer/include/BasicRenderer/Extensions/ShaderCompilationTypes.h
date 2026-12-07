@@ -72,16 +72,20 @@ namespace br {
 
 // Virtual shader include prefixes, for plugins and modules that ship their own shaders and for HLSL a host supplies to a
 // module. A shader a pipeline names, or an #include below the renderer's shader folders, whose path starts with prefix
-// ("Hair/", "host/") is read from directory instead. Process-wide, and shared with ORGModuleServices programs
+// ("Hair/", "CLodHost/") is read from directory instead. Process-wide, and shared with ORGModuleServices programs
 // (org::services::RegisterShaderIncludePrefix). Register before the pipelines that use it are requested. The shader store
 // records the files actually read, so an edit under directory rebuilds what used it.
 void RegisterShaderIncludePrefix(std::string_view prefix, const std::filesystem::path& directory);
 void UnregisterShaderIncludePrefix(std::string_view prefix);
 
-// The renderer's own prefixes: "VsmShaders/", "CLodShaders/", "OitShaders/", "CortaoShaders/", "DepthPyramidShaders/", "StochasticShaders/" and "ORGModuleServices/", the module ABI headers the renderer
-// stages (beside VsmShaders/), which are the complete set. Modules that stage their own copy of those headers register
-// "ORGModuleServices/" only when nobody has, so the renderer registers first: BrModuleHost's constructor calls this, before a
-// host registers its modules' shader interfaces, and so does the shader compiler's start. Idempotent.
+// The renderer's own prefixes (src/Integrations/BrModuleShaderRoots.cpp): the shader roots of the modules it links (CLod, the
+// VSM, transparency, terrain, stochastic lighting, CORTAO, the depth pyramid), each module's prefix for the renderer's
+// implementations of its HLSL interfaces (shaders/host/<module>/), and "ORGModuleServices/", the module ABI headers the
+// renderer stages (beside VsmShaders/), which are the complete set. The modules register their own roots again when they are
+// set up; registering every prefix before anything compiles keeps the prefix table, which shader store keys cover, the same
+// for the whole run. Modules that stage their own copy of the ABI headers register "ORGModuleServices/" only when nobody has,
+// so the renderer registers first: BrModuleHost's constructor calls this, before a host registers its modules' shader
+// interfaces, and so does the shader compiler's start. A prefix already registered is left as it is.
 void RegisterRendererShaderIncludePrefixes();
 
 } // namespace br

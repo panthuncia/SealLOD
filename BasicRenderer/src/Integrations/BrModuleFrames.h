@@ -13,7 +13,8 @@ struct UpdateContext;
 namespace br::render {
 
 	// The frames of `update`'s frame: CLod's (MakeBrCLodFrame), the VSM's and the transparency module's (from CLod's), the
-	// stochastic lighting module's and the terrain module's. Empty for a null update. Render thread.
+	// stochastic lighting module's and the terrain module's, then the application's (br::RegisterModuleFrameMaker). Empty for
+	// a null update. Render thread.
 	org::modules::HostFrames MakeBrModuleFrames(const std::shared_ptr<const UpdateContext>& update);
 
 } // namespace br::render

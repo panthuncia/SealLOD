@@ -46,7 +46,8 @@ static_assert(std::is_trivially_copyable_v<GraphMutexAggregate>);
 
 inline constexpr std::array<char, 8> kGraphTraceMagic{ 'S', 'A', 'R', 'P', 'G', 'T', 'R', 'C' };
 // Bump when the event layout or the meaning of any event id or payload changes.
-inline constexpr std::uint32_t kGraphTraceFormatVersion = 1;
+// 2: plugin artifact kinds and events (Plugin0.., PluginEvent0..) and their names after the mutex aggregates.
+inline constexpr std::uint32_t kGraphTraceFormatVersion = 2;
 
 struct GraphTraceFileHeader {
     std::array<char, 8> magic = kGraphTraceMagic;
@@ -60,6 +61,21 @@ struct GraphTraceFileHeader {
     std::uint64_t droppedEvents = 0;
 };
 static_assert(std::is_trivially_copyable_v<GraphTraceFileHeader>);
+
+// The names an application plugin gave its artifact kinds and trace events (RegisterPluginArtifactKindName,
+// RegisterPluginTraceEventName). In the file after the mutex aggregates, as strings of a uint32 length and that many bytes:
+// each plugin kind's name, then each plugin event's name, its field count (uint32) and its fields. Empty: unnamed.
+struct PluginTraceNames {
+    struct Event {
+        std::string name;
+        std::vector<std::string> fields;
+    };
+    std::array<std::string, kPluginArtifactKindCount> kinds;
+    std::array<Event, kPluginTraceEventCount> events;
+};
+
+// The names registered now (RendererGraphTrace.cpp).
+PluginTraceNames CurrentPluginTraceNames();
 
 // Followed in the file by its events.
 struct GraphTraceFileThread {

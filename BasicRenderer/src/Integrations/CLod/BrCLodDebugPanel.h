@@ -323,6 +323,12 @@ inline constexpr std::string_view kCLodCullingPanelName = "CLod Culling and Stre
 inline constexpr std::string_view kCLodRasterizationPanelName = "CLod Rasterization and Reyes"; // a collapsing section
 inline constexpr std::string_view kCLodVirtualShadowsPanelName = "Virtual Shadows";             // a collapsing section
 
+// Whether a module panel is one of these: the menu's list of module panels leaves them out.
+inline bool IsCLodDebugPanelName(std::string_view name) {
+    return name == kCLodTelemetryPanelName || name == kCLodCullingPanelName || name == kCLodRasterizationPanelName
+        || name == kCLodVirtualShadowsPanelName;
+}
+
 // Registers the panels with the service CLod uses now, unless they already are (again after the host changed). Any thread.
 // The panels' state is process-wide: it outlives graphs, extensions and registrations.
 void EnsureCLodDebugPanelsRegistered();

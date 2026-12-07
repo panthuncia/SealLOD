@@ -7,8 +7,10 @@
 #include <string>
 #include <string_view>
 
+#include <ORGModuleServices/Modules/HostFrame.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
 
+struct UpdateContext;
 namespace org { class Resource; }
 namespace org::modules { class IFileReadService; class IModulePipelineService; }
 namespace br::diagnostics { class ControlCommandRegistry; }
@@ -62,5 +64,18 @@ private:
 	struct Impl;
 	std::unique_ptr<Impl> m_impl;
 };
+
+// Every live BrModuleHost's panels (DrawDebugPanels), the hosts in the order they were made: BasicRenderer's menu lists them, so
+// an application's modules and plugins show theirs without the menu knowing them. UI thread.
+void DrawAllModuleHostDebugPanels(const std::function<void(const std::string& name, const std::function<void()>& draw)>& drawPanel);
+
+// Puts a module's frame into a frame's module frames (org::modules::HostFrames), from the frame's UpdateContext.
+using ModuleFrameMaker = std::function<void(const UpdateContext& update, org::modules::HostFrames& frames)>;
+
+// Adds a module's frame to every frame's host data, for a module the renderer makes no frame for itself (an application's
+// plugin, hair): `make` runs on the render thread whenever the renderer makes a frame's host data, and for a frame-graph
+// build's expected first frame, after the renderer's own modules' frames. The module's passes read the frame with
+// org::modules::ReadHostFrame. Registered until the returned Registration is destroyed. Any thread.
+[[nodiscard]] org::modules::Registration RegisterModuleFrameMaker(ModuleFrameMaker make);
 
 } // namespace br

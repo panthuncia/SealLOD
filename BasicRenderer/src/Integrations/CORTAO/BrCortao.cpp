@@ -5,6 +5,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BuiltinResources.h"
+#include "Integrations/BrModuleShaderRoots.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 #include "PostProcessing/Upscaling/UpscalingManager.h"
 #include "Render/PassExecutionContext.h"
@@ -35,6 +36,7 @@ namespace br::render {
 		cortao::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
+		options.shaderDirectory = BrModuleShaderDirectory(cortao::kShaderPrefix);
 		options.renderSize = settings.getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 		options.sampleCount = settings.getSettingGetter<uint32_t>(br::ambient_occlusion::CortaoSampleCountSettingName)();
 		options.linearDepth = std::string(Builtin::PrimaryCamera::LinearDepthMap);

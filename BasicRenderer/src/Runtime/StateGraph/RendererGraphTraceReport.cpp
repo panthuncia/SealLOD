@@ -15,15 +15,27 @@ namespace br::render {
 namespace {
 using namespace graph_detail;
 
+// The plugin names of the capture being expanded (ExpandAsyncStateGraphTrace), or null.
+thread_local const PluginTraceNames* t_pluginNames = nullptr;
+
+const PluginTraceNames::Event* PluginEvent(AsyncStateGraphTraceEventID event) {
+    const auto index = static_cast<std::size_t>(event) - static_cast<std::size_t>(AsyncStateGraphTraceEventID::PluginEvent0);
+    if (!t_pluginNames || index >= kPluginTraceEventCount || t_pluginNames->events[index].name.empty()) return nullptr;
+    return &t_pluginNames->events[index];
+}
+
 std::string_view KindName(ArtifactKind kind) {
+    const auto pluginIndex = static_cast<std::size_t>(kind) - static_cast<std::size_t>(ArtifactKind::Plugin0);
+    if (t_pluginNames && pluginIndex < kPluginArtifactKindCount && !t_pluginNames->kinds[pluginIndex].empty())
+        return t_pluginNames->kinds[pluginIndex];
     static constexpr std::string_view names[]{ "Generic", "TextureBinding", "Material",
         "MaterialTable", "MaterialUsageBatch", "Mesh", "MeshTable", "GeometryBufferState",
         "DrawRecordPage", "ActiveDrawList", "ViewLifetime", "IndirectWorkload",
         "StaticTransaction", "StaticScenePage", "StaticScene", "TerrainState",
         "BufferVersion", "FrameManifest", "StaticGroup", "StaticTemplate",
         "StaticTemplateBatch", "StaticVisibility", "StaticAsset", "StaticMaterialVariant",
-        "StaticShaderVariant", "StaticVariant", "TextureImageTable", "GrassCell",
-        "GrassShard", "GrassScratch", "GrassScene", "GeometryResidency", "ViewFamily",
+        "StaticShaderVariant", "StaticVariant", "TextureImageTable", "Plugin0",
+        "Plugin1", "Plugin2", "Plugin3", "GeometryResidency", "ViewFamily",
         "PoseState", "LightTable", "GeometryCoverageGate", "TextureDisplayGate",
         "CLodResidencyStorage", "CLodResidencyCapacityGate", "TextureProcessed",
         "TextureCacheWrite", "TextureResidency" };
@@ -48,6 +60,7 @@ struct ExpandedGraphTraceEvent {
 };
 
 std::string_view TraceEventName(AsyncStateGraphTraceEventID event) {
+    if (const auto* plugin = PluginEvent(event)) return plugin->name;
 #define SARP_TRACE_EVENT_NAME(name) case AsyncStateGraphTraceEventID::name: return #name
     switch (event) {
     SARP_TRACE_EVENT_NAME(TraceStarted); SARP_TRACE_EVENT_NAME(TraceStopped);
@@ -75,11 +88,11 @@ std::string_view TraceEventName(AsyncStateGraphTraceEventID event) {
     SARP_TRACE_EVENT_NAME(ExactWaitRegistered); SARP_TRACE_EVENT_NAME(ExactWaitCancelled);
     SARP_TRACE_EVENT_NAME(DiagnosePhase); SARP_TRACE_EVENT_NAME(ManifestCommitAccepted);
     SARP_TRACE_EVENT_NAME(ManifestCommitUnchanged); SARP_TRACE_EVENT_NAME(ManifestFragmentCommitted);
-    SARP_TRACE_EVENT_NAME(GrassCellIntentAccepted); SARP_TRACE_EVENT_NAME(GrassCompactionShardRequested);
-    SARP_TRACE_EVENT_NAME(GrassDeltaShardRequested); SARP_TRACE_EVENT_NAME(GrassCellCompactionBatched);
-    SARP_TRACE_EVENT_NAME(GrassCellDeltaBatched); SARP_TRACE_EVENT_NAME(GrassShardGpuReady);
-    SARP_TRACE_EVENT_NAME(GrassCellSelected); SARP_TRACE_EVENT_NAME(GrassSceneBatchRequested);
-    SARP_TRACE_EVENT_NAME(GrassScenePublished); SARP_TRACE_EVENT_NAME(StaticGroupDiscovered);
+    SARP_TRACE_EVENT_NAME(PluginEvent0); SARP_TRACE_EVENT_NAME(PluginEvent1);
+    SARP_TRACE_EVENT_NAME(PluginEvent2); SARP_TRACE_EVENT_NAME(PluginEvent3);
+    SARP_TRACE_EVENT_NAME(PluginEvent4); SARP_TRACE_EVENT_NAME(PluginEvent5);
+    SARP_TRACE_EVENT_NAME(PluginEvent6); SARP_TRACE_EVENT_NAME(PluginEvent7);
+    SARP_TRACE_EVENT_NAME(PluginEvent8); SARP_TRACE_EVENT_NAME(StaticGroupDiscovered);
     SARP_TRACE_EVENT_NAME(StaticGroupBatchQueued); SARP_TRACE_EVENT_NAME(StaticGroupPrepared);
     SARP_TRACE_EVENT_NAME(StaticGroupValidated); SARP_TRACE_EVENT_NAME(StaticGroupWorkerSubmitted);
     SARP_TRACE_EVENT_NAME(StaticGroupMaterialized); SARP_TRACE_EVENT_NAME(StaticGroupBridgeApplied);
@@ -152,6 +165,21 @@ std::string TraceDetail(const GraphTraceEvent& event) {
         return known.empty() ? std::format("id={}", v[0]) : std::string(known);
     };
     using E = AsyncStateGraphTraceEventID;
+    if (const auto* plugin = PluginEvent(event.event)) {
+        std::string detail;
+        for (std::size_t field = 0; field < plugin->fields.size() && field < std::size(v); ++field) {
+            std::string_view name = plugin->fields[field];
+            if (name.empty()) continue;
+            if (!detail.empty()) detail += ' ';
+            if (name.ends_with('?')) {
+                name.remove_suffix(1);
+                detail += std::format("{}={}", name, v[field] != 0);
+            } else {
+                detail += std::format("{}={}", name, v[field]);
+            }
+        }
+        return detail;
+    }
     switch (event.event) {
     case E::GraphMutex:
 		return std::format("phase={} wait_us={} hold_us={} hold_cpu_us={}",
@@ -196,19 +224,6 @@ std::string TraceDetail(const GraphTraceEvent& event) {
         return std::format("frame_slot={}", v[0]);
     case E::ManifestFragmentCommitted:
         return std::format("epoch={} frame_slot={} fragment={}", v[0], v[1], v[2]);
-    case E::GrassCellIntentAccepted: return std::format("bytes={} tier={}", v[0], v[1]);
-    case E::GrassCompactionShardRequested: case E::GrassDeltaShardRequested:
-        return std::format("cells={} estimatedBytes={}", v[0], v[1]);
-    case E::GrassCellCompactionBatched: case E::GrassCellDeltaBatched:
-        return std::format("shardPrimary={} shardVariant={}", v[0], v[1]);
-    case E::GrassShardGpuReady:
-        return std::format("selectedCells={} compaction={}", v[0], v[1] != 0);
-    case E::GrassCellSelected:
-        if (v[2]) return "compaction=true";
-        return std::format("shardPrimary={} shardVariant={}", v[0], v[1]);
-    case E::GrassSceneBatchRequested:
-        return std::format("shards={} cells={} scratchCells={}", v[0], v[1], v[2]);
-    case E::GrassScenePublished: return std::format("published={}", v[0] != 0);
     case E::StaticGroupDiscovered:
         return std::format("placements={} world={} cell_x={} cell_y={} residency_class={}",
             v[0], v[1], static_cast<std::int64_t>(v[2]), static_cast<std::int64_t>(v[3]), v[4]);
@@ -314,6 +329,28 @@ AsyncStateGraphTraceReport ExpandAsyncStateGraphTrace(const std::filesystem::pat
     ValidateHeader(header, capture);
     GraphMutexAggregates mutexAggregates{};
     ReadValue(input, mutexAggregates, capture);
+    PluginTraceNames pluginNames;
+    const auto readString = [&] {
+        std::uint32_t length = 0;
+        ReadValue(input, length, capture);
+        std::string text(length, '\0');
+        input.read(text.data(), static_cast<std::streamsize>(length));
+        if (!input) throw std::runtime_error("Truncated graph trace capture: " + capture.string());
+        return text;
+    };
+    for (auto& kind : pluginNames.kinds) kind = readString();
+    for (auto& event : pluginNames.events) {
+        event.name = readString();
+        std::uint32_t fieldCount = 0;
+        ReadValue(input, fieldCount, capture);
+        event.fields.resize(fieldCount);
+        for (auto& field : event.fields) field = readString();
+    }
+    // The names stand for the plugin's kinds and events while this capture is expanded.
+    struct PluginNamesScope {
+        explicit PluginNamesScope(const PluginTraceNames& names) { t_pluginNames = &names; }
+        ~PluginNamesScope() { t_pluginNames = nullptr; }
+    } pluginNamesScope(pluginNames);
 
     std::vector<OrderedRecord> records;
     std::vector<std::string> threadNames;

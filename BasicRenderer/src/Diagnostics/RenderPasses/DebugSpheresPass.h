@@ -11,7 +11,7 @@
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "BasicRenderer/Scene/Scene.h"
 #include "Diagnostics/Scene/DebugSceneSnapshotService.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 
 struct DebugSphereFrameData {
     struct Sphere {

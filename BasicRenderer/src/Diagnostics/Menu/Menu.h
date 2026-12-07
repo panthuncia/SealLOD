@@ -339,15 +339,6 @@ private:
     float m_proceduralWindDisplacementScale = 1.0f;
     std::function<float()> getProceduralWindDisplacementScale;
     std::function<void(float)> setProceduralWindDisplacementScale;
-    float m_proceduralWindGrassDisplacementScale = 1.0f;
-    std::function<float()> getProceduralWindGrassDisplacementScale;
-    std::function<void(float)> setProceduralWindGrassDisplacementScale;
-    float m_proceduralWindGrassOscillationScale = 1.0f;
-    std::function<float()> getProceduralWindGrassOscillationScale;
-    std::function<void(float)> setProceduralWindGrassOscillationScale;
-    float m_proceduralWindGrassFlutterFrequency = 1.0f;
-    std::function<float()> getProceduralWindGrassFlutterFrequency;
-    std::function<void(float)> setProceduralWindGrassFlutterFrequency;
     float m_proceduralWindEffectDistance = 10000.0f;
     std::function<void(float)> setProceduralWindEffectDistance;
     std::function<void(float)> setProceduralWindInnerRadius;

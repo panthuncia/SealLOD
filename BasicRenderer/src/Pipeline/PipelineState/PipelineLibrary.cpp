@@ -658,7 +658,7 @@ size_t PipelineLibrary::PublishRebuilt() {
 
 } // namespace br
 
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 
 namespace br::render {

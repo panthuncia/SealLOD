@@ -1,7 +1,7 @@
 #ifndef HOST_CLOD_MATERIAL_DISPLACEMENT_HLSLI
 #define HOST_CLOD_MATERIAL_DISPLACEMENT_HLSLI
 
-// The displacement part of the CLod host material interface (listed in host/clod_material.hlsli): what Reyes splits, dices and
+// The displacement part of the CLod host material interface (listed in CLodHost/clod_material.hlsli): what Reyes splits, dices and
 // rasterizes displaced patches with.
 //
 // Besides the functions listed there, the host supplies:

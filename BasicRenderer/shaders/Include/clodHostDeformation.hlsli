@@ -1,7 +1,7 @@
 #ifndef CLOD_HOST_DEFORMATION_HLSLI
 #define CLOD_HOST_DEFORMATION_HLSLI
 
-// BasicRenderer's implementation of host/clod_deformation.hlsli: which skinning instance CLod reads for a draw record,
+// BasicRenderer's implementation of CLodHost/clod_deformation.hlsli: which skinning instance CLod reads for a draw record,
 // and how CLod reads that instance's skinning data. Procedural wind gives some skinned instances a transient skeleton at
 // SKINNING_TRANSIENT_SLOT_BASE plus the instance's transform index; every other instance keeps its own slot.
 //

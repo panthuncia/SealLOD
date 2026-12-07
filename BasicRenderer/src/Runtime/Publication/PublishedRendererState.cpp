@@ -330,7 +330,7 @@ PublishedStateFragment& PublishedRendererState::Fragment(PublishedFragmentKind k
     case PublishedFragmentKind::DrawRecords: return drawRecords;
     case PublishedFragmentKind::ActiveDrawLists: return activeDrawLists;
     case PublishedFragmentKind::IndirectWorkloads: return indirectWorkloads;
-    case PublishedFragmentKind::Grass: return grass;
+    case PublishedFragmentKind::Plugin: return plugin;
     case PublishedFragmentKind::Views: return views;
     case PublishedFragmentKind::Poses: return poses;
     case PublishedFragmentKind::Lights: return lights;

@@ -12,13 +12,13 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include <CLod/Runtime/CLodRayTracing.h>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/PixelBuffer.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 
 struct RayTracedReflectionsFrameData {

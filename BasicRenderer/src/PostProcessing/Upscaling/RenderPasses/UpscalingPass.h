@@ -7,7 +7,7 @@
 #include "PostProcessing/Upscaling/UpscalingGenerationService.h"
 #include "Render/PreparedPass.h"
 #include "Interfaces/IDynamicDeclaredResources.h"
-#include "BasicRenderer/Extensions/UpscalerReactiveMask.h"
+#include "PostProcessing/Upscaling/UpscalerReactiveMask.h"
 
 // What the upscaler's SDK takes per run: the camera (matrices, jitter), the frame's number and elapsed time. Update writes them
 // each run, and Record reads them when the pass is recorded at execution, after Update in the same run: a kept recording of
@@ -29,7 +29,7 @@ struct UpscalingFrameData {
     std::shared_ptr<org::PixelBuffer> specularAlbedo;
     std::shared_ptr<org::PixelBuffer> normalRoughness;
     std::shared_ptr<org::PixelBuffer> specularHitDistance;
-    std::shared_ptr<org::PixelBuffer> reactiveMask; // an extension's (Extensions/UpscalerReactiveMask.h), or null
+    std::shared_ptr<org::PixelBuffer> reactiveMask; // an extension's (UpscalerReactiveMask.h), or null
     bool operator==(const UpscalingFrameData&) const = default;
 };
 

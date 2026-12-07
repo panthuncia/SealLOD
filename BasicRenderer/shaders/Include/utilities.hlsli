@@ -197,7 +197,7 @@ void RecordTextureStreamingFeedbackRequestedTopMip(
         return;
     }
 #if defined(BR_TEXTURE_STREAMING_REQUEST_OBSERVER)
-    // Someone wants to know what was asked of streaming (the terrain module's page generation: host/terrain_textures.hlsli).
+    // Someone wants to know what was asked of streaming (the terrain module's page generation: TerrainHost/terrain_textures.hlsli).
     // The resident top mip is 31 while the texture has no image.
     BR_TEXTURE_STREAMING_REQUEST_OBSERVER(streamingTextureID, requestedTopMip,
         streamingInfo.imageDescriptorIndex != 0xffffffffu ? streamingInfo.residentTopMip : 31u);

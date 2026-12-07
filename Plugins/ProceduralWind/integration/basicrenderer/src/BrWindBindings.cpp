@@ -5,6 +5,8 @@
 #include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <BasicRenderer/Extensions/FrameEpochs.h>
 
+#include <CLod/Runtime/CLodAnchors.h>
+
 #include <string>
 
 namespace br::wind {
@@ -35,12 +37,12 @@ org::ModuleBindings MakeBrWindBindings()
         { kWindVisibleSkeletonCounter, DynamicWindVisibleSkeletonCounterResourceName },
         { kWindVisibleSkeletonMembership, DynamicWindVisibleSkeletonMembershipResourceName },
     };
-    // The passes wind placed itself against before it was a module.
+    // The passes wind placed itself against before it was a module. The CLod ones are CLod's exported anchors' passes.
     bindings.anchors = {
-        { "vis.before-culling", "CLodOpaque::HierarchicalCullingPass1" },
+        { "vis.before-culling", std::string(clod::CLodAnchorPassName(clod::kAnchorBeforeCulling)) },
         { "vis.after-early-depth-downsample", "DepthPyramid::Phase1" }, // br::render::kDepthPyramidPhase1PassName
-        { "vis.before-late-culling", "CLodOpaque::HierarchicalCullingPass2" },
-        { "vis.before-shadow-culling", "CLodShadow::HierarchicalCullingPass1" },
+        { "vis.before-late-culling", std::string(clod::CLodAnchorPassName(clod::kAnchorBeforeLateCulling)) },
+        { "vis.before-shadow-culling", std::string(clod::CLodAnchorPassName(clod::kAnchorBeforeShadowCulling)) },
         { "post.after-tonemap", "TonemappingPass" },
     };
     bindings.epochs = {

@@ -17,7 +17,7 @@ namespace br::render {
 org::ModuleBindings MakeBrVsmBindings()
 {
     org::ModuleBindings bindings = MakeBrCLodBindings();
-    // The VSM host view interface (shaders/host/vsm_view.hlsli; BR's implementation is include/vsmHostView.hlsli).
+    // The VSM host view interface (shaders/host/vsm/vsm_view.hlsli; BR's implementation is include/vsmHostView.hlsli).
     bindings.resources[std::string(VsmIn::View::PrimaryLinearDepth)] = std::string(Builtin::PrimaryCamera::LinearDepthMap);
     bindings.anchors[std::string(vsm::kHostAnchorFrameBegin)] = std::string(clod::CLodAnchorPassName(clod::kAnchorStreamingBegin));
     return bindings;

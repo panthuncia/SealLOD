@@ -22,10 +22,10 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include <CLod/Runtime/CLodRayTracing.h>
 #include "Pipeline/PipelineState/RtShaderTable.h"
-#include "BasicRenderer/Extensions/PipelineDescs.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 #include <cstring>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 

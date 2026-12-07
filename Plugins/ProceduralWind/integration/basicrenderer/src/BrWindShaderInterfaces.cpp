@@ -2,8 +2,8 @@
 
 #include "ProceduralWind/ProceduralWindExtension.h"
 
-#include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
-
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 
 #include <string>
@@ -28,19 +28,20 @@ bool HasIncludePrefix(std::string_view prefix)
 
 } // namespace
 
-void RegisterBrWindShaderInterfaces(org::modules::IShaderInterfaceService& service, const std::filesystem::path& shaderDir)
+void RegisterBrWindShaderInterfaces(org::modules::IModuleHost& host, const std::filesystem::path& shaderDir)
 {
+    auto* service = host.GetService<org::modules::IShaderInterfaceService>();
+    auto* pipelines = host.GetService<org::modules::IModulePipelineService>();
+    if (!service || !pipelines) return;
     // The module's shaders and its exported contract. The extension registers the same root for the same directory when its
     // shader directory is given; the renderer's forwarding dynamicWindShared.hlsli needs it even without the extension.
-    if (!HasIncludePrefix("WindShaders/")) {
-        br::RegisterShaderIncludePrefix("WindShaders/", shaderDir);
-    }
+    org::modules::RegisterModuleShaderRoot(*pipelines, kWindShaderPrefix, shaderDir, { "WindIn::", "Wind::" });
     // The renderer's HLSL for the interfaces, staged beside the wind shaders (CMakeLists.txt).
-    br::RegisterShaderIncludePrefix("WindHost/", shaderDir / "WindHost");
-    // The module ABI headers the wind shaders and those files include. The renderer does not ship them; a host that does has
-    // the prefix registered already, and keeps its own.
+    org::modules::RegisterModuleShaderRoot(*pipelines, kWindHostShaderPrefix, shaderDir / "WindHost");
+    // The module ABI headers the wind shaders and those files include. A host that ships them (the renderer does) has the
+    // prefix registered already, and keeps its own.
     if (!HasIncludePrefix("ORGModuleServices/")) {
-        br::RegisterShaderIncludePrefix("ORGModuleServices/", shaderDir / "ORGModuleServices");
+        org::modules::RegisterModuleShaderRoot(*pipelines, "ORGModuleServices/", shaderDir / "ORGModuleServices");
     }
 
     // What the interfaces' HLSL reads is wind's imports, bound in BrWindBindings.cpp (the instance transforms, the cameras and the
@@ -48,14 +49,14 @@ void RegisterBrWindShaderInterfaces(org::modules::IShaderInterfaceService& servi
     {
         ShaderInterface scene;
         scene.id = std::string(kWindSceneInterface);
-        scene.include = "WindHost/windScene.v1.hlsli";
-        service.RegisterInterface(std::move(scene));
+        scene.include = std::string(kWindHostShaderPrefix) + "windScene.v1.hlsli";
+        service->RegisterInterface(std::move(scene));
     }
     {
         ShaderInterface view;
         view.id = std::string(kWindViewInterface);
-        view.include = "WindHost/windView.v1.hlsli";
-        service.RegisterInterface(std::move(view));
+        view.include = std::string(kWindHostShaderPrefix) + "windView.v1.hlsli";
+        service->RegisterInterface(std::move(view));
     }
 }
 

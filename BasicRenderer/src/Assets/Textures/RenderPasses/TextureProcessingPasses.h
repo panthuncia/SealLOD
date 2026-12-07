@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Assets/Textures/TextureFactory.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include <vector>
 

@@ -66,14 +66,17 @@ submodule) is the Hi-Z depth pyramid (`ORGDepthPyramid::DepthPyramid`, `DepthPyr
 `DepthPyramidShaders/`, with BasicRenderer's side in `src/Integrations/DepthPyramid/`. `Plugins/StochasticLighting/` (the
 ORG-StochasticDI submodule) is stochastic direct lighting (`ORGStochasticLighting::StochasticLighting`,
 `stochastic::MakeExtension` in `StochasticLighting/StochasticLighting.h`), staged into `StochasticShaders/`. It reads the host's
-lights, surface and visibility through three HLSL interfaces that BasicRenderer implements in `shaders/host/stochastic_*.hlsli`;
+lights, surface and visibility through three HLSL interfaces that BasicRenderer implements in `shaders/host/stochastic/stochastic_*.hlsli`;
 BasicRenderer's C++ side is `src/Integrations/Stochastic/`. `Plugins/Terrain/` (the ORG-TerrainRVT submodule) is the layered
 terrain material and its runtime virtual texture (`ORGTerrain::Terrain`, `terrain::MakeExtension` in `Terrain/Terrain.h`), staged
 into `TerrainShaders/`. BasicRenderer keeps the material rows (`src/Terrain/Residency/TerrainManager`), implements
-`shaders/host/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
+`shaders/host/terrain/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
 and its C++ side is `src/Integrations/Terrain/`. Each has a boundary audit (`DepthPyramidModuleBoundaryAudit`,
-`StochasticModuleBoundaryAudit`, `TerrainModuleBoundaryAudit`). A new module shader prefix is registered in
-`br::RegisterRendererShaderIncludePrefixes`, which `BrModuleHost` calls before any module registers its own. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
+`StochasticModuleBoundaryAudit`, `TerrainModuleBoundaryAudit`). A module owns its shader prefix
+(`kShaderPrefix`) and, when the host implements HLSL for it, its host prefix (`kHostShaderPrefix`, BR's implementations in
+`shaders/host/<module>/`), and registers its root from its options' `shaderDirectory`. BR still registers every linked module's
+prefixes up front in `br::RegisterRendererShaderIncludePrefixes` (`src/Integrations/BrModuleShaderRoots.cpp`), which `BrModuleHost`
+calls before any module registers its own: store keys cover the whole prefix table, so it must not change mid-run. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 
 Pass code lives in each owning subfeature's `RenderPasses/` directory, alongside CPU

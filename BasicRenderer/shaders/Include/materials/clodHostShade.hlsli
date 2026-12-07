@@ -1,7 +1,7 @@
 #ifndef BR_CLOD_HOST_SHADE_HLSLI
 #define BR_CLOD_HOST_SHADE_HLSLI
 
-// BasicRenderer's implementation of the CLod shade interface (host/clod_material_shade.hlsli). The surface is BR's resolve
+// BasicRenderer's implementation of the CLod shade interface (CLodHost/clod_material_shade.hlsli). The surface is BR's resolve
 // sample (ClodShadingSample, clodHostResolve.hlsli), the options BR's DirectLightingOptions, and the radiance BR's light loop
 // (lightFragmentColor) over the fragment FillFragmentInfoDirect makes of the surface, lit as a transparent surface without
 // screen-space AO.

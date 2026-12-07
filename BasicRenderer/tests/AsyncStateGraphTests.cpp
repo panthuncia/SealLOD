@@ -2784,8 +2784,8 @@ int main() {
     for (std::uint64_t thread = 0; thread < 4; ++thread) {
         traceWriters.emplace_back([&, thread] {
             while (traceWritersRunning.load(std::memory_order_acquire)) {
-                graph.TraceEvent(AsyncStateGraphTraceEventID::GrassCellIntentAccepted,
-                    { ArtifactKind::GrassCell, thread, 0 },
+                graph.TraceEvent(AsyncStateGraphTraceEventID::PluginEvent0,
+                    { ArtifactKind::Plugin0, thread, 0 },
                     traceWriterCalls.fetch_add(1, std::memory_order_relaxed) + 1);
             }
         });

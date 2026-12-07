@@ -19,7 +19,7 @@
 
 // Pipelines described by value, and the handles a pass binds. ORG builds no pipelines: BasicRenderer's PipelineLibrary
 // (src/Pipeline/PipelineState/PipelineLibrary.h) builds these descriptions, and PSOManager builds its permutation caches.
-// A pass declares one with br::render::DeclarePipeline (Extensions/PipelineDescs.h) and binds the handle in Record.
+// A renderer pass declares one with br::render::DeclarePipeline (src/Pipeline/PipelineState/PipelineDescs.h; a module or plugin uses the host's IModulePipelineService) and binds the handle in Record.
 namespace br {
 
 // Devices a pipeline can have a build on: DeviceRegistry ids below this. Hosts have a primary and a peer today.

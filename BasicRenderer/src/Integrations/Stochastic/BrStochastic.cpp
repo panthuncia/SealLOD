@@ -13,6 +13,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
 #include "BuiltinResources.h"
+#include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Render/PassBuilders.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
@@ -45,7 +46,7 @@ namespace br::render {
 			return hash;
 		}
 
-		// stochastic.lights.v1 (shaders/host/stochastic_lights.hlsli): the light table, the per-frame lighting constants, the
+		// stochastic.lights.v1 (shaders/host/stochastic/stochastic_lights.hlsli): the light table, the per-frame lighting constants, the
 		// camera (the light grid's slices) and the light grid.
 		void DeclareLights(org::PassBuilder& builder) {
 			builder.ConstantBuffer(Builtin::PerFrameBuffer);
@@ -53,7 +54,7 @@ namespace br::render {
 				Builtin::Light::GridCells, Builtin::Light::GridIndices);
 		}
 
-		// stochastic.surface.v1 (shaders/host/stochastic_surface.hlsli): the canonical surface and its OpenPBR shading, as the
+		// stochastic.surface.v1 (shaders/host/stochastic/stochastic_surface.hlsli): the canonical surface and its OpenPBR shading, as the
 		// deferred pass declares them.
 		void DeclareSurface(org::PassBuilder& builder) {
 			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, Builtin::PerMaterialOpenPBRDataBuffer,
@@ -74,6 +75,7 @@ namespace br::render {
 		stochastic::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
+		options.shaderDirectory = BrModuleShaderDirectory(stochastic::kShaderPrefix);
 		options.renderSize = [] {
 			const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 			return std::array<uint32_t, 2>{ resolution.x, resolution.y };
@@ -89,7 +91,7 @@ namespace br::render {
 
 		options.declareSurface = DeclareSurface;
 		options.declareLights = DeclareLights;
-		// stochastic.visibility.v1 (shaders/host/stochastic_visibility.hlsli): CLod's ray tracing scene and what the alpha test of
+		// stochastic.visibility.v1 (shaders/host/stochastic/stochastic_visibility.hlsli): CLod's ray tracing scene and what the alpha test of
 		// a ray's candidate hits reads (as the ray traced sun shadow declares).
 		options.declareVisibility = [slabs](org::PassBuilder& builder) {
 			clod::DeclareCLodRayTracing(builder);

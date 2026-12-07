@@ -1685,7 +1685,7 @@ ProceduralWindExtension::ProceduralWindExtension(std::shared_ptr<ProceduralWindR
     // The staged shaders, under "WindShaders/". The named slots its shaders read are its own logical names.
     if (passHost->pipelines && !desc.shaderDirectory.empty()) {
         org::modules::ShaderRootDesc root;
-        root.virtualPrefix = "WindShaders/";
+        root.virtualPrefix = std::string(kWindShaderPrefix);
         root.directory = desc.shaderDirectory;
         root.slotPrefixes = { "WindIn::", "Wind::" };
         if (!passHost->pipelines->RegisterShaderRoot(root)) {
@@ -1750,7 +1750,7 @@ void ProceduralWindExtension::GatherStructuralPasses(org::RenderGraph& rg, std::
 
     auto lateInsertion = org::ExternalInsertPoint::After(kAnchorAfterEarlyDepthDownsample);
     lateInsertion.AlsoBefore(kAnchorBeforeLateCulling);
-    lateInsertion.AlsoBefore(kAnchorBeforeShadowCulling);
+    lateInsertion.AlsoBeforeIfPresent(kAnchorBeforeShadowCulling);  // a build without shadow views has no shadow culling
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::ActivateInstancesPhase2", std::make_shared<WindActivatePass>(resources, true)).At(lateInsertion));
     out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::BuildSimulationCommandsPhase2", std::make_shared<WindBuildCommandsPass>(resources, true)).At(lateInsertion));
 	out.push_back(org::ExternalPassDesc::Compute("ProceduralWind::FinalizeSimulationAllocationsPhase2", std::make_shared<WindFinalizeAllocationsPass>(resources)).At(lateInsertion));

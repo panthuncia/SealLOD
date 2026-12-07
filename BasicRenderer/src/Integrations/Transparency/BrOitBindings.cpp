@@ -27,6 +27,27 @@ namespace br::render {
 		return BrDefaultModuleHost();
 	}
 
+	org::ExternalInsertPoint BrTransparentTailInsertPoint() {
+		auto insertPoint = org::ExternalInsertPoint::After("LightCullingPass");
+		insertPoint.AlsoAfterIfPresent("Vsm::ClearDirtyBitsPass");
+		insertPoint.AlsoBeforeIfPresent("Screen-Space Reflections Pass");
+		insertPoint.AlsoBeforeIfPresent("UpscalingPass");
+		insertPoint.AlsoBeforeIfPresent("luminanceHistogramPass");
+		return insertPoint;
+	}
+
+	org::ExternalInsertPoint BrTransparentCompositeInsertPoint() {
+		org::ExternalInsertPoint insertPoint;
+		insertPoint.AlsoAfterIfPresent("Specular IBL & SSR Composite Pass");
+		insertPoint.AlsoAfterIfPresent("SkyboxPass");
+		insertPoint.AlsoAfterIfPresent("Screen-Space Reflections Pass");
+		insertPoint.AlsoBeforeIfPresent("DebugGridPass");
+		insertPoint.AlsoBeforeIfPresent("UpscalingPass");
+		insertPoint.AlsoBeforeIfPresent("luminanceHistogramPass");
+		insertPoint.AlsoBeforeIfPresent("TonemappingPass");
+		return insertPoint;
+	}
+
 	namespace {
 
 		// BR's debug views (outputType, include/outputTypes.hlsli) that are the transparency module's.

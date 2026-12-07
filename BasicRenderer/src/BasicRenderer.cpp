@@ -40,6 +40,7 @@
 #include <HairIntegration/BrHairSceneSource.h>
 #include <HairIntegration/BrHairShaderInterfaces.h>
 #include <BasicRenderer/Modules/BrModuleHost.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
@@ -71,7 +72,7 @@
 #include <BasicRenderer/StaticImport/StaticImportRuntime.h>
 #include <rhi_interop_dx12.h>
 #include <d3d12sdklayers.h>
-#include <BasicRenderer/Extensions/RenderDeviceAccess.h>
+#include "Runtime/Device/RenderDeviceAccess.h"
 #include <BasicRenderer/Extensions/SettingAccess.h>
 #include <BasicRenderer/Diagnostics/PipelineControl.h>
 #include <streambuf>
@@ -2013,9 +2014,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         // CLod finds its material interfaces (its transparent passes' shading among them) in the host's service once the host is
         // set (CLodShaderInterfaceService).
         br::render::RegisterBrCLodShaderInterfaces(*interfaces);
-        br::hair::RegisterBrHairShaderInterfaces(*interfaces, std::filesystem::current_path() / "HairShaders");
-        br::wind::RegisterBrWindShaderInterfaces(*interfaces, std::filesystem::current_path() / "WindShaders");
     }
+    br::hair::RegisterBrHairShaderInterfaces(moduleHost, std::filesystem::current_path() / "HairShaders");
+    br::wind::RegisterBrWindShaderInterfaces(moduleHost, std::filesystem::current_path() / "WindShaders");
     const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
     // Opt-in: BR_DEMO_CLOD_ALPHA=1 adds CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode).
     br::pipeline::DemoPipelineOptions demoPipelineOptions;

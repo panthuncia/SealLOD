@@ -4,6 +4,8 @@
 #include "Diagnostics/Menu/Menu.h"
 #include "Camera/Lens/LensManager.h"
 #include <CLod/Runtime/CLodRayTracing.h>
+#include <BasicRenderer/Modules/BrModuleHost.h>
+#include "Integrations/CLod/BrCLodDebugPanel.h"
 
 Menu& Menu::GetInstance() {
     static Menu instance;
@@ -496,18 +498,6 @@ void Menu::Initialize(HWND hwnd, rhi::Swapchain swapChain) {
     getProceduralWindDisplacementScale = settingsManager.getSettingGetter<float>(ProceduralWindDisplacementScaleSettingName);
     m_proceduralWindDisplacementScale = getProceduralWindDisplacementScale();
     observerSetting(m_proceduralWindDisplacementScale, ProceduralWindDisplacementScaleSettingName);
-    setProceduralWindGrassDisplacementScale = settingsManager.getSettingSetter<float>(ProceduralWindGrassDisplacementScaleSettingName);
-    getProceduralWindGrassDisplacementScale = settingsManager.getSettingGetter<float>(ProceduralWindGrassDisplacementScaleSettingName);
-    m_proceduralWindGrassDisplacementScale = getProceduralWindGrassDisplacementScale();
-    observerSetting(m_proceduralWindGrassDisplacementScale, ProceduralWindGrassDisplacementScaleSettingName);
-    setProceduralWindGrassOscillationScale = settingsManager.getSettingSetter<float>(ProceduralWindGrassOscillationScaleSettingName);
-    getProceduralWindGrassOscillationScale = settingsManager.getSettingGetter<float>(ProceduralWindGrassOscillationScaleSettingName);
-    m_proceduralWindGrassOscillationScale = getProceduralWindGrassOscillationScale();
-    observerSetting(m_proceduralWindGrassOscillationScale, ProceduralWindGrassOscillationScaleSettingName);
-    setProceduralWindGrassFlutterFrequency = settingsManager.getSettingSetter<float>(ProceduralWindGrassFlutterFrequencySettingName);
-    getProceduralWindGrassFlutterFrequency = settingsManager.getSettingGetter<float>(ProceduralWindGrassFlutterFrequencySettingName);
-    m_proceduralWindGrassFlutterFrequency = getProceduralWindGrassFlutterFrequency();
-    observerSetting(m_proceduralWindGrassFlutterFrequency, ProceduralWindGrassFlutterFrequencySettingName);
     setProceduralWindEffectDistance = settingsManager.getSettingSetter<float>(ProceduralWindOuterRadiusSettingName);
     setProceduralWindInnerRadius = settingsManager.getSettingSetter<float>(ProceduralWindInnerRadiusSettingName);
     m_proceduralWindEffectDistance = settingsManager.getSettingGetter<float>(ProceduralWindOuterRadiusSettingName)();
@@ -1232,30 +1222,17 @@ void Menu::Render(const RenderContext& context, rhi::CommandList commandList) {
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Scales tree bend and torsion before each profile's maximum-angle clamp.");
             }
-            ImGui::SetNextItemWidth(160.0f);
-            if (ImGui::InputFloat("Grass Lean Scale", &m_proceduralWindGrassDisplacementScale, 0.1f, 1.0f, "%.2f")) {
-                m_proceduralWindGrassDisplacementScale = std::clamp(m_proceduralWindGrassDisplacementScale, 0.0f, 100.0f);
-                setProceduralWindGrassDisplacementScale(m_proceduralWindGrassDisplacementScale);
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Scales the sustained DynamicWind lean applied to grass cards.");
-            }
-            ImGui::SetNextItemWidth(160.0f);
-            if (ImGui::InputFloat("Grass Oscillation Scale", &m_proceduralWindGrassOscillationScale, 0.1f, 1.0f, "%.2f")) {
-                m_proceduralWindGrassOscillationScale = std::clamp(m_proceduralWindGrassOscillationScale, 0.0f, 100.0f);
-                setProceduralWindGrassOscillationScale(m_proceduralWindGrassOscillationScale);
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Scales the animated flutter amplitude applied to grass cards.");
-            }
-            ImGui::SetNextItemWidth(160.0f);
-            if (ImGui::InputFloat("Grass Flutter Frequency", &m_proceduralWindGrassFlutterFrequency, 0.1f, 1.0f, "%.2f")) {
-                m_proceduralWindGrassFlutterFrequency = std::clamp(m_proceduralWindGrassFlutterFrequency, 0.0f, 100.0f);
-                setProceduralWindGrassFlutterFrequency(m_proceduralWindGrassFlutterFrequency);
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Scales the frequency of multi-octave grass flutter noise.");
-            }
+        }
+
+        // The application's modules and plugins (every BrModuleHost's panels), CLod's aside: it has its own sections above.
+        if (ImGui::CollapsingHeader("Modules")) {
+            br::DrawAllModuleHostDebugPanels([](const std::string& name, const std::function<void()>& draw) {
+                if (br::render::IsCLodDebugPanelName(name)) return;
+                if (ImGui::TreeNode(name.c_str())) {
+                    draw();
+                    ImGui::TreePop();
+                }
+            });
         }
 
         if (ImGui::CollapsingHeader("Post Processing and Ray Tracing")) {

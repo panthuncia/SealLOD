@@ -127,6 +127,8 @@
 #include <VSM/VsmAtlas.h>
 #include <VSM/VsmServices.h>
 #include "Integrations/BrModuleFrames.h"
+#include "Integrations/BrModuleShaderRoots.h"
+#include <VSM/VsmNames.h>
 #include <OIT/OitAvboitExtension.h>
 #include "Integrations/Transparency/BrOitBindings.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
@@ -2225,11 +2227,28 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     // Recipe extensions may register resources consumed by technique extensions (ProceduralWind visibility is consumed by CLod
     // shadow traversal). Register producers first; structural insertion constraints are resolved only after every extension
     // has been gathered, so this does not require their target passes to have been materialized yet.
+    // Render-graph isolation: BASICRENDERER_DISABLE_EXTENSIONS lists recipe extension ids to leave out, separated by commas.
+    static const std::vector<std::string> disabledExtensions = [] {
+        std::vector<std::string> ids;
+        char* value = nullptr;
+        size_t length = 0;
+        if (_dupenv_s(&value, &length, "BASICRENDERER_DISABLE_EXTENSIONS") == 0 && value) {
+            std::string_view list(value);
+            while (!list.empty()) {
+                const auto comma = list.find(',');
+                const auto item = list.substr(0, comma);
+                if (!item.empty()) ids.emplace_back(item);
+                list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+            }
+        }
+        std::free(value);
+        return ids;
+    }();
     for (const auto& [id, factory] : m_pipelineRecipe.Extensions()) {
         ids.push_back(id);
         epochs[id] = m_pipelineRecipe.ExtensionEpoch(id);
-        if (id == "SARPGrass" && br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BASICRENDERER_DISABLE_SARP_GRASS_EXTENSION")) {
-            spdlog::info("Render-graph isolation: SARPGrass extension disabled");
+        if (std::ranges::find(disabledExtensions, id) != disabledExtensions.end()) {
+            spdlog::info("Render-graph isolation: extension '{}' disabled (BASICRENDERER_DISABLE_EXTENSIONS)", id);
             continue;
         }
         makers[id] = [factory, id]() -> ExtensionPtr {
@@ -2313,6 +2332,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .upgrades = clod::CLodVirtualShadowUpgrades(streaming),
                     .receiverPasses = br::render::BrVsmReceiverPasses(),
                     .host = &br::render::BrVsmModuleHost(),
+                    .shaderDirectory = br::render::BrModuleShaderDirectory(vsm::kShaderPrefix),
                     .state = CLodVirtualShadowDefaultState(),
                     .publishResource = clod::CLodVsmDiagnosticsPublisher(clodContext) });
                 makers["VirtualShadows"] = [virtualShadowMap]() -> ExtensionPtr {
@@ -2367,8 +2387,12 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 if (rayTracingSystem) streamingActiveBranches |= CLOD_BRANCH_TRIANGLE;
             }
 
-            const CLodExtensionOptions variantOptions{
+            // A change to either rebuilds the graph (RendererSettings' observers, the build's VirtualShadowMapsActive).
+            const bool occlusionCulling = SettingsManager::GetInstance().getSettingGetter<bool>("enableOcclusionCulling")();
+            CLodExtensionOptions variantOptions{
                 .enableReyes = options.reyes == br::pipeline::ReyesMode::Enabled,
+                .occlusionCulling = occlusionCulling,
+                .shadeWithVirtualShadowMap = VirtualShadowMapsActive(),
                 .enableVoxelRasterization = voxelRasterizationEnabled,
                 .voxelRasterWorkCapacity = voxelRasterWorkCapacity,
                 .streamingSystem = streaming,
@@ -2381,6 +2405,10 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 .pathTraced = pathTraced,
                 .unifiedRayTracingCulling = unifiedCulling,
                 .buildContext = clodContext };
+            if (id == br::pipeline::TechniqueId::ClusterLodAlpha) {
+                variantOptions.transparentTailInsertPoint = br::render::BrTransparentTailInsertPoint();
+                variantOptions.transparentCompositeInsertPoint = br::render::BrTransparentCompositeInsertPoint();
+            }
             // Each CLod variant is its own extension over the shared CLod pipeline: the core (CLodOpaque), clod-transparency
             // (CLodAlpha) and clod-vsm (CLodShadow).
             makers[extensionId] = [extensionType, maxClusters, variantOptions]() -> ExtensionPtr {
@@ -2394,8 +2422,9 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
 
             if (id == br::pipeline::TechniqueId::ClusterLod && rayTracingSystem && !unifiedCulling) {
                 const uint32_t rayTracingClusters = rayTracingSystem->GetLimits().maxClustersInBvh;
-                const CLodExtensionOptions rayTracingOptions{
+                CLodExtensionOptions rayTracingOptions{
                     .enableReyes = false,
+                    .occlusionCulling = occlusionCulling,
                     .enableVoxelRasterization = false,
                     .voxelRasterWorkCapacity = 0u,
                     .streamingSystem = streaming,
@@ -2407,6 +2436,8 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .scheduleRayTracedVisibility = !pathTraced && m_rayTracedPrimaryVisibilityMode != 0u,
                     .rayTracedVisibilityMode = m_rayTracedPrimaryVisibilityMode == 2u ? 1u : 0u,
                     .buildContext = clodContext };
+                // The path tracer traces the scene: its arguments pass, where it is in the same graph.
+                if (pathTraced) rayTracingOptions.rayTracingSceneInsertPoint.AlsoBeforeIfPresent("PathTraceArgsPass");
                 makers["CLodRayTracing"] = [rayTracingClusters, rayTracingOptions]() -> ExtensionPtr {
                     return clod::MakeCLodExtension(CLodExtensionType::RayTracing, rayTracingClusters, rayTracingOptions);
                 };
@@ -2415,6 +2446,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             // passes go into the core's pass list (CLodCoreExports), where the core emitted them before the split.
             if (id == br::pipeline::TechniqueId::ClusterLod && rayTracingSystem && unifiedCulling) {
                 const CLodExtensionOptions rayTracingOptions{
+                    .occlusionCulling = occlusionCulling,
                     .slabResourceGroup = slabs,
                     .rayTracingSystem = rayTracingSystem,
                     .pathTraced = pathTraced,
@@ -2433,6 +2465,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
         makers["OitAvboit"] = [clodContext]() -> ExtensionPtr {
             oit::OitAvboitOptions options;
             options.host = &br::render::BrOitModuleHost();
+            options.shaderDirectory = br::render::BrModuleShaderDirectory(oit::kShaderPrefix);
             options.renderSize = [] {
                 const auto size = br::render::CLodFrameSource().BuildRenderSize();
                 return DirectX::XMUINT2{ size.width, size.height };
@@ -2441,8 +2474,8 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 return br::render::CLodTryGetEnumSetting<CLodTransparencyMode>(CLodTransparencyModeSettingName).value()
                     == CLodTransparencyMode::AVBOIT;
             };
-            options.tailInsertPoint = clod::CLodTransparentTailInsertPoint();
-            options.compositeInsertPoint = clod::CLodTransparentCompositeInsertPoint();
+            options.tailInsertPoint = br::render::BrTransparentTailInsertPoint();
+            options.compositeInsertPoint = br::render::BrTransparentCompositeInsertPoint();
             // Listed in CLod's diagnostics directory under the alpha variant, as when the variant made them.
             options.publishDiagnostic = [clodContext](const std::shared_ptr<org::Resource>& resource) {
                 clod::PublishCLodVariantResource(clodContext.get(), CLodExtensionType::AlphaBlend, resource);

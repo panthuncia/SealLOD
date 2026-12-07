@@ -678,7 +678,7 @@ would otherwise cull/reproject against half-covered hair).
 
 **Reactive mask** `Hair.ReactiveMask`: `reactive_strength` x the share of the pixel that does not move as its vector says x
 motion difference (reaching 1 at `reactive_pixels`). Handed to the upscaler through
-`br::render::SetUpscalerReactiveMask(texture)` ([`Extensions/UpscalerReactiveMask.h`](../BasicRenderer/include/BasicRenderer/Extensions/UpscalerReactiveMask.h)):
+the host's upscaler hints (`org::modules::IUpscalerHintsService`, which BasicRenderer serves with its private `br::render::SetUpscalerReactiveMask`):
 DLSS SR bias-current-colour hint / FSR reactive mask; null removes it; DLSS-RR and no upscaling ignore it. The runtime sets it
 while layered with `reactive` true and clears it otherwise.
 

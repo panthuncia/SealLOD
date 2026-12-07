@@ -2,7 +2,7 @@
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "ThirdParty/XeGTAO.h"
@@ -10,7 +10,7 @@
 #include <Resources/Buffers/Buffer.h>
 #include "Render/Runtime/IDescriptorService.h"
 #include "Render/Runtime/UploadTypes.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include <array>
 #include <span>
 

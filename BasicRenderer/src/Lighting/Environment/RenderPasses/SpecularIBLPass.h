@@ -4,14 +4,14 @@
 #include <functional>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Scene/Scene.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 
 struct SpecularIBLBindings {
     br::PipelineState pipeline;

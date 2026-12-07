@@ -3,8 +3,8 @@
 #include "Hair/HairExtension.h"
 
 #include <BasicRenderer/Extensions/BuiltinResources.h>
-#include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
-
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 #include <Resources/GloballyIndexedResource.h>
 
@@ -59,14 +59,18 @@ bool HasIncludePrefix(std::string_view prefix)
 
 } // namespace
 
-void RegisterBrHairShaderInterfaces(org::modules::IShaderInterfaceService& service, const std::filesystem::path& shaderDir)
+void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::filesystem::path& shaderDir)
 {
+    auto* interfaces = host.GetService<org::modules::IShaderInterfaceService>();
+    auto* pipelines = host.GetService<org::modules::IModulePipelineService>();
+    if (!interfaces || !pipelines) return;
+    auto& service = *interfaces;
     // The renderer's HLSL for the interfaces, staged beside the hair shaders (Integrations/Hair/CMakeLists.txt).
-    br::RegisterShaderIncludePrefix("HairHost/", shaderDir / "HairHost");
-    // The module ABI headers the hair shaders and those files include. The renderer does not ship them; a host that does
-    // has the prefix registered already, and keeps its own.
+    org::modules::RegisterModuleShaderRoot(*pipelines, kHairHostShaderPrefix, shaderDir / "HairHost");
+    // The module ABI headers the hair shaders and those files include. A host that ships them (the renderer does) has the
+    // prefix registered already, and keeps its own.
     if (!HasIncludePrefix("ORGModuleServices/")) {
-        br::RegisterShaderIncludePrefix("ORGModuleServices/", shaderDir / "ORGModuleServices");
+        org::modules::RegisterModuleShaderRoot(*pipelines, "ORGModuleServices/", shaderDir / "ORGModuleServices");
     }
 
     // hair.view.v1, hair.scene.v1 and hair.surface.read.v1 read hair's imports (BrHairBindings.cpp binds them), which hair's

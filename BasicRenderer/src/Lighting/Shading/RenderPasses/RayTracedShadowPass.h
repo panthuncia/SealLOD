@@ -9,9 +9,9 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "Resources/PixelBuffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
-#include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include <CLod/Runtime/CLodRayTracing.h>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>

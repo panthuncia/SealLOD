@@ -21,7 +21,7 @@
 //                                                                     defined by BR) when CLOD_AVBOIT_FORWARD_TRANSPARENT is
 //                                                                     defined; false: none
 //
-// What the surface looks like to light and to the camera is the shade interface's (host/clod_material_shade.hlsli).
+// What the surface looks like to light and to the camera is the shade interface's (CLodHost/clod_material_shade.hlsli).
 // BasicRenderer's implementation lives with its materials code (include/materials/clodHostResolve.hlsli).
 
 #include "include/materials/clodHostResolve.hlsli"

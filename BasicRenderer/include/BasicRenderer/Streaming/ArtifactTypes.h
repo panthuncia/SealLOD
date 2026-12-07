@@ -56,10 +56,12 @@ enum class ArtifactKind : std::uint16_t {
     StaticShaderVariant,
     StaticVariant,
     TextureImageTable,
-    GrassCell,
-    GrassShard,
-    GrassScratch,
-    GrassScene,
+    // An application plugin's own artifacts (SARP: grass cells, shards, scratch and scene). The renderer gives them no
+    // meaning; the plugin names them for trace reports (RegisterPluginArtifactKindName).
+    Plugin0,
+    Plugin1,
+    Plugin2,
+    Plugin3,
     GeometryResidency,
     ViewFamily,
     PoseState,
@@ -219,9 +221,9 @@ enum class AsyncStateGraphTraceEventID : std::uint16_t {
     ObservationRegistered, ObservationCancelled, KindObservationRegistered,
     ExactWaitRegistered, ExactWaitCancelled, DiagnosePhase,
     ManifestCommitAccepted, ManifestCommitUnchanged, ManifestFragmentCommitted,
-    GrassCellIntentAccepted, GrassCompactionShardRequested, GrassDeltaShardRequested,
-    GrassCellCompactionBatched, GrassCellDeltaBatched, GrassShardGpuReady,
-    GrassCellSelected, GrassSceneBatchRequested, GrassScenePublished,
+    // An application plugin's own events (RegisterPluginTraceEventName names them and their payload fields).
+    PluginEvent0, PluginEvent1, PluginEvent2, PluginEvent3, PluginEvent4, PluginEvent5,
+    PluginEvent6, PluginEvent7, PluginEvent8,
     StaticGroupDiscovered, StaticGroupBatchQueued, StaticGroupPrepared,
     StaticGroupValidated, StaticGroupWorkerSubmitted, StaticGroupMaterialized,
     StaticGroupBridgeApplied,
@@ -230,6 +232,17 @@ enum class AsyncStateGraphTraceEventID : std::uint16_t {
     SchedulerTaskResubmitted,
     Count
 };
+
+inline constexpr std::size_t kPluginArtifactKindCount = 4;
+inline constexpr std::size_t kPluginTraceEventCount = 9;
+
+// Names an application plugin's artifact kind (ArtifactKind::Plugin0..Plugin3) for graph trace reports. A trace capture
+// records the names registered when it stops, so the report tool shows them without the plugin. Any thread.
+void RegisterPluginArtifactKindName(ArtifactKind kind, std::string name);
+// Names an application plugin's trace event (PluginEvent0..PluginEvent8) and its payload words for graph trace reports: the
+// event's detail is "field=value" for each named word, in order. A field whose name ends in '?' prints as true or false.
+// Any thread.
+void RegisterPluginTraceEventName(AsyncStateGraphTraceEventID event, std::string name, std::vector<std::string> payloadFields);
 
 using org::async::AsyncStateGraphTracePayload;
 using AsyncStateGraphTraceConfig = org::async::AsyncStateGraphTraceConfig<kArtifactKindCount>;

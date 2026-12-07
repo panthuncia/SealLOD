@@ -11,7 +11,7 @@ struct UpdateContext;
 
 // BasicRenderer's use of the stochastic lighting module (Plugins/StochasticLighting): MegaLights-style direct lighting for
 // every light, the sun included, in ShadowingMode::StochasticRayTraced. BasicRenderer implements the module's three HLSL
-// interfaces in shaders/host/stochastic_{surface,lights,visibility}.hlsli (its canonical surface and OpenPBR light loop, its
+// interfaces in shaders/host/stochastic/stochastic_{surface,lights,visibility}.hlsli (its canonical surface and OpenPBR light loop, its
 // LightInfo table and light grid, CLod's ray tracing scene) and declares what they read here.
 namespace br::render {
 

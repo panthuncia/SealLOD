@@ -24,8 +24,8 @@
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include "BasicRenderer/Scene/Scene.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
 
 struct SkeletonDebugLine {
     DirectX::XMFLOAT4 startWorld;

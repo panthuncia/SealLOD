@@ -89,6 +89,11 @@ private:
     mutable std::vector<WatchedPool> m_pools;
 };
 
+// Every versioned-buffer backing whose debug name starts with `namePrefix` is tagged with `usageHint` in the memory
+// introspection (an application plugin's buffers: SARP grass's "SARPGrass."). The longest matching prefix wins. Any thread;
+// backings allocated before the call keep their tags.
+void RegisterVersionedBufferUsageHint(std::string namePrefix, std::string usageHint);
+
 // VersionedBufferFamily::Acknowledge for raw pool users: `version` became the published one, and `published` (the version that
 // was) is bound to the runtime's SupersededSafeAt() before it is replaced. Single-threaded per slot.
 void AcknowledgePublishedVersion(std::shared_ptr<const PublishedGpuBufferVersion>& published,

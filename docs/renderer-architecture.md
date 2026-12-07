@@ -63,6 +63,28 @@ and reads them through `shaders/include/dynamicWindShared.hlsli`: `DynamicWindSa
 `DynamicWindSampleRenderer` (renderer space) for the exposure vector, and `DynamicWindGust` for the gust every consumer
 shares, so that foliage and other consumers gust alike. Neither side links the other.
 
+## Recipe extensions (plugins)
+
+An application adds a plugin to the frame with `PipelineRecipe::AddExtension(id, factory, epoch, bindings)` (SARP's grass,
+the demo's hair, ProceduralWind). A plugin reaches the renderer through the application's `br::BrModuleHost`, the same
+`org::modules::IModuleHost` that modules use: pipelines and command signatures (`IModulePipelineService`), settings
+(`ISettingsService`, including its own registered settings), readbacks after the graph (`IReadbackService`) and ImGui panels
+(`IDebugPanelService`). The menu draws every host's panels, other than CLod's own, under "Modules". BasicRenderer's private
+pass helpers are not part of that contract; `ORGModuleServices/Modules/PassRevision.h` and `RecordHelpers.h` are.
+
+The renderer names no plugin. What it keeps for one is anonymous, and the plugin names it:
+
+- **Streaming artifacts and trace events.** `ArtifactKind::Plugin0..3` and `AsyncStateGraphTraceEventID::PluginEvent0..8`
+  (`include/BasicRenderer/Streaming/ArtifactTypes.h`). The plugin gives them names, and its events' payload fields, with
+  `RegisterPluginArtifactKindName` and `RegisterPluginTraceEventName`. A graph trace (format version 2) stores those names,
+  so its report prints them.
+- **Published state.** `PublishedFragmentKind::Plugin` and `PublishedRendererState::plugin`.
+- **Buffer usage.** `RegisterVersionedBufferUsageHint(prefix, hint)` tags the versioned buffers whose names start with the
+  prefix (the longest match wins).
+
+`BASICRENDERER_DISABLE_EXTENSIONS` lists recipe extension ids, separated by commas, to leave out of the graph (render-graph
+isolation).
+
 ## The frame graph
 
 The renderer owns one `org::GraphHost` (`m_frameHost`, set up in `RendererLifecycle.cpp`).

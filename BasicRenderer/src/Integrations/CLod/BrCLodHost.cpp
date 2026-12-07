@@ -14,6 +14,7 @@
 #include <Render/Runtime/IDescriptorService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
+#include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/CLod/BrCLodDebugPanel.h"
 #include "Integrations/CLod/BrCLodFrameSource.h"
@@ -73,6 +74,7 @@ namespace br::render {
 	clod::CLodHostServices MakeBrCLodHostServices(org::modules::IModuleHost* host) {
 		clod::CLodHostServices services;
 		services.moduleHost = host ? host : &BrDefaultModuleHost();
+		services.shaderDirectory = BrModuleShaderDirectory(clod::kShaderPrefix);
 		// The renderer's frame source is process-wide and never destroyed: the pointer owns nothing.
 		services.frameSource = std::shared_ptr<const clod::ICLodFrameSource>(std::shared_ptr<const void>{}, &DefaultBrCLodFrameSource());
 		services.taskRunner = MakeBrCLodTaskRunner();

@@ -1,7 +1,7 @@
 #ifndef BR_CLOD_HOST_RAY_MATERIAL_HLSLI
 #define BR_CLOD_HOST_RAY_MATERIAL_HLSLI
 
-// BasicRenderer's implementation of the CLod ray tracing material interface (host/clod_material_ray.hlsli): the any-hit alpha
+// BasicRenderer's implementation of the CLod ray tracing material interface (CLodHost/clod_material_ray.hlsli): the any-hit alpha
 // test, micromap identities, and the streaming requests that keep ray alpha tests' mips resident.
 //
 // A raster material is BR's PerMaterialDataBuffer row (clodHostMaterial.hlsli). The arithmetic is the code CLod ran before the

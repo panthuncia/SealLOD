@@ -312,7 +312,7 @@ frame graph, is `vsm::DirectionalAtlas` (`VSM/VsmAtlas.h`). Its kernels are `vsm
 (`vsm_stage_module_shaders`) and the renderer registers that folder as the `VsmShaders/` include prefix before it compiles
 anything, since its own shaders reach the writer contract through it too; CLod's writer kernels (moved-instance invalidation, completion) are
 `Plugins/ClusterLOD/shaders/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels read the host's views through their own
-interface, `host/vsm_view.hlsli`: only the primary linear depth (`VsmIn::View::PrimaryLinearDepth`, `VSM/VsmNames.h`).
+interface, `VsmHost/vsm_view.hlsli`: only the primary linear depth (`VsmIn::View::PrimaryLinearDepth`, `VSM/VsmNames.h`).
 The rest of the frame (the posted primary camera, render size, frame index, sun and the receiver settings) the setup pass
 writes into `Vsm::Frame` from the host's `vsm::Frame`; the slice cameras are the VSM's output `Vsm::SliceCameras`, built with the
 unjittered projection. BasicRenderer implements the interface in `include/vsmHostView.hlsli` and binds the name in

@@ -5,6 +5,7 @@
 #include "Render/PassExecutionContext.h"
 
 #include <BasicRenderer/Extensions/RenderContext.h>
+#include <BasicRenderer/Modules/BrModuleHost.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 
 #include <DirectXMath.h>
@@ -15,40 +16,25 @@
 
 namespace br::hair {
 
-namespace {
-
-HairExtensionDesc WithBrFrames(HairExtensionDesc desc)
+std::shared_ptr<const HairFrame> MakeBrHairFrame(const UpdateContext& context)
 {
-    if (!desc.frames) desc.frames = std::make_shared<BrHairFrameSource>();
-    return desc;
-}
+    auto frame = std::make_shared<HairFrame>();
+    HairHostFrame& host = frame->host;
+    host.frameNumber = context.frameNumber;
+    host.outputWidth = context.outputResolution.x;
+    host.outputHeight = context.outputResolution.y;
+    host.imageBasedLighting = (context.globalPSOFlags & PSOFlags::PSO_IMAGE_BASED_LIGHTING) != 0u;
+    host.punctualLights = context.lighting.punctualLightingEnabled;
 
-} // namespace
-
-bool BrHairFrameSource::ReadFrame(const org::IHostExecutionData* hostData, HairHostFrame& out) const
-{
-    const auto* context = hostData ? hostData->Get<UpdateContext>() : nullptr;
-    if (!context) return false;
-    out.frameNumber = context->frameNumber;
-    out.outputWidth = context->outputResolution.x;
-    out.outputHeight = context->outputResolution.y;
-    out.imageBasedLighting = (context->globalPSOFlags & PSOFlags::PSO_IMAGE_BASED_LIGHTING) != 0u;
-    return true;
-}
-
-bool BrHairFrameSource::ReadFrameInputs(const org::IHostExecutionData* hostData, HairFrameInputs& out) const
-{
-    const auto* context = hostData ? hostData->Get<UpdateContext>() : nullptr;
-    if (!context) return false;
-    HairFrameInputs inputs;
-    inputs.frameNumber = context->frameNumber;
-    inputs.renderWidth = context->renderResolution.x;
-    inputs.renderHeight = context->renderResolution.y;
-    const auto& camera = context->primaryCamera.info.positionWorldSpace;
+    HairFrameInputs& inputs = frame->inputs;
+    inputs.frameNumber = context.frameNumber;
+    inputs.renderWidth = context.renderResolution.x;
+    inputs.renderHeight = context.renderResolution.y;
+    const auto& camera = context.primaryCamera.info.positionWorldSpace;
     inputs.cameraPosition = { camera.x, camera.y, camera.z };
-    inputs.deltaSeconds = context->deltaTime;
+    inputs.deltaSeconds = context.deltaTime;
     // The main view, as the select pass's frustum test reads it from the camera buffer.
-    const CameraInfo& main = context->primaryCamera.info;
+    const CameraInfo& main = context.primaryCamera.info;
     DirectX::XMStoreFloat4x4(reinterpret_cast<DirectX::XMFLOAT4X4*>(inputs.mainView.view.data()), main.view);
     for (std::size_t plane = 0u; plane < inputs.mainView.planes.size(); ++plane) {
         const DirectX::XMFLOAT4& source = main.clippingPlanes[plane].plane;
@@ -57,14 +43,16 @@ bool BrHairFrameSource::ReadFrameInputs(const org::IHostExecutionData* hostData,
     inputs.mainView.projectionScaleX = DirectX::XMVectorGetX(main.unjitteredProjection.r[0]);
     inputs.mainView.projectionScaleY = DirectX::XMVectorGetY(main.unjitteredProjection.r[1]);
     // The transform rows this frame binds, as the renderer published them.
-    inputs.objects = BrFrameObjects(*context);
-    out = std::move(inputs);
-    return true;
+    inputs.objects = BrFrameObjects(context);
+    return frame;
 }
 
 BrHairExtension::BrHairExtension(std::shared_ptr<HairRuntime> runtime, org::modules::IModuleHost* host, HairExtensionDesc desc)
-    : HairExtension(runtime, host, WithBrFrames(std::move(desc)))
+    : HairExtension(runtime, host, std::move(desc))
     , m_runtime(std::move(runtime))
+    , m_frames(br::RegisterModuleFrameMaker([](const UpdateContext& context, org::modules::HostFrames& frames) {
+        frames.Put<HairFrame>(MakeBrHairFrame(context));
+    }))
 {}
 
 void BrHairExtension::OnRegistered(const vsm::Registration& registration)

@@ -1,7 +1,7 @@
-#include <BasicRenderer/Extensions/RenderDeviceAccess.h>
+#include <BasicRenderer/Extensions/SettingAccess.h>
 
 int main() {
-    auto device = br::extensions::GetRenderDevice();
-    (void)device;
+    auto type = br::extensions::GetSettingValueType("enableShadows");
+    (void)type;
     return 0;
 }

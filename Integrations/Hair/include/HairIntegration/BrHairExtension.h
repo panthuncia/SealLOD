@@ -1,31 +1,30 @@
 #pragma once
 
-// BasicRenderer's side of the hair extension: its per-frame data (BrHairFrameSource, over UpdateContext) and the adapter
+// BasicRenderer's side of the hair extension: its frame (MakeBrHairFrame, from UpdateContext) and the adapter
 // that makes hair a writer of the virtual shadow map (BrHairExtension, a vsm::IWriter, which the renderer finds on the
 // extensions it makes). It moves into BasicRenderer when the plugin is extracted; until then it is
 // compiled into HairPlugin (Plugins/Hair/CMakeLists.txt).
 
 #include "Hair/HairExtension.h"
 
+#include <ORGModuleServices/Modules/ModuleHost.h>
 #include <VSM/VsmWriter.h>
 
 #include <memory>
 #include <string_view>
 
 namespace org::modules { class IModuleHost; }
+struct UpdateContext;
 
 namespace br::hair {
 
-// Reads BasicRenderer's UpdateContext: the frame, the render and output sizes, the primary camera, the image-based lighting
-// flag and the published transform rows (BrFrameObjects).
-class BrHairFrameSource final : public IHairFrameSource {
-public:
-    bool ReadFrame(const org::IHostExecutionData* hostData, HairHostFrame& out) const override;
-    bool ReadFrameInputs(const org::IHostExecutionData* hostData, HairFrameInputs& out) const override;
-};
+// Hair's frame from BasicRenderer's UpdateContext: the frame, the render and output sizes, the primary camera, the lighting
+// switches and the published transform rows (BrFrameObjects).
+std::shared_ptr<const HairFrame> MakeBrHairFrame(const UpdateContext& context);
 
 // The hair extension as BasicRenderer registers it: HairExtension plus the virtual shadow map's writer interface, which
-// forwards to HairExtension's shadow API. Its frame source is a BrHairFrameSource unless desc names one.
+// forwards to HairExtension's shadow API. While it lives, every frame's host data carries hair's frame (MakeBrHairFrame,
+// through br::RegisterModuleFrameMaker).
 class BrHairExtension final : public HairExtension, public vsm::IWriter {
 public:
     BrHairExtension(std::shared_ptr<HairRuntime> runtime, org::modules::IModuleHost* host, HairExtensionDesc desc);
@@ -40,6 +39,7 @@ public:
 
 private:
     std::shared_ptr<HairRuntime> m_runtime;
+    org::modules::Registration m_frames;
 };
 
 } // namespace br::hair

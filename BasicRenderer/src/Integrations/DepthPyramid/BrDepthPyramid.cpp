@@ -9,6 +9,7 @@
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include "Integrations/BrModuleShaderRoots.h"
 #include "Render/PassExecutionContext.h"
 #include "Resources/PixelBuffer.h"
 
@@ -29,14 +30,15 @@ namespace br::render {
 		depthpyramid::Options options;
 		if (auto* host = clod::CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
+		options.shaderDirectory = BrModuleShaderDirectory(depthpyramid::kShaderPrefix);
 		options.textures = CollectLinearDepthMaps;
 
 		std::vector<depthpyramid::Placement> placements;
 		// Shading's passes read the pyramid's views' linear depth: they run in a later epoch's graph, or after it in a shared one.
 		placements.push_back({ std::string(kDepthPyramidPhase1PassName),
-			clod::CLodDepthPyramidInsertPoint(1u).AlsoBefore("DeferredShadingPass"), "Depth::Pyramid" });
+			clod::CLodDepthPyramidInsertPoint(1u).AlsoBeforeIfPresent("DeferredShadingPass"), "Depth::Pyramid" });
 		placements.push_back({ std::string(kDepthPyramidPhase2PassName),
-			clod::CLodDepthPyramidInsertPoint(2u).AlsoBefore("DeferredShadingPass"), "Depth::Pyramid" });
+			clod::CLodDepthPyramidInsertPoint(2u).AlsoBeforeIfPresent("DeferredShadingPass"), "Depth::Pyramid" });
 		return depthpyramid::MakeExtension(std::move(options), std::move(placements));
 	}
 

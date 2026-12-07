@@ -5,8 +5,8 @@
 #include "Resources/PixelBuffer.h"
 #include "ThirdParty/XeGTAO.h"
 #include "Render/Runtime/IDescriptorService.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
 
 struct GTAOMainFrame {
     uint32_t noiseIndex = 0;

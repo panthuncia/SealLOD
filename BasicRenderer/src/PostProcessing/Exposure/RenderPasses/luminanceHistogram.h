@@ -5,9 +5,9 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Utilities/Utilities.h"
 #include "../shaders/PerPassRootConstants/luminanceHistogramRootConstants.h"
-#include "BasicRenderer/Extensions/RecordHelpers.h"
-#include <BasicRenderer/Extensions/PipelineDescs.h>
-#include "BasicRenderer/Extensions/PassRevision.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
+#include "Pipeline/PassSupport/PassRevision.h"
 
 struct LuminanceHistogramBindings {
     br::PipelineState pipeline;

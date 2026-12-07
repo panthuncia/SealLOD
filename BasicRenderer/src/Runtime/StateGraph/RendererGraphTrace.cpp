@@ -5,12 +5,46 @@
 #include <algorithm>
 #include <atomic>
 #include <fstream>
+#include <mutex>
 #include <thread>
 #include <string_view>
 #include <tbb/concurrent_queue.h>
 #include <tracy/Tracy.hpp>
 
 namespace br::render {
+namespace {
+struct PluginTraceNameRegistry {
+    std::mutex mutex;
+    PluginTraceNames names;
+};
+PluginTraceNameRegistry& PluginNameRegistry() {
+    static PluginTraceNameRegistry registry;
+    return registry;
+}
+} // namespace
+
+void RegisterPluginArtifactKindName(ArtifactKind kind, std::string name) {
+    const auto index = static_cast<std::size_t>(kind) - static_cast<std::size_t>(ArtifactKind::Plugin0);
+    if (index >= kPluginArtifactKindCount) return;
+    auto& registry = PluginNameRegistry();
+    std::scoped_lock lock(registry.mutex);
+    registry.names.kinds[index] = std::move(name);
+}
+
+void RegisterPluginTraceEventName(AsyncStateGraphTraceEventID event, std::string name, std::vector<std::string> payloadFields) {
+    const auto index = static_cast<std::size_t>(event) - static_cast<std::size_t>(AsyncStateGraphTraceEventID::PluginEvent0);
+    if (index >= kPluginTraceEventCount) return;
+    auto& registry = PluginNameRegistry();
+    std::scoped_lock lock(registry.mutex);
+    registry.names.events[index] = { std::move(name), std::move(payloadFields) };
+}
+
+PluginTraceNames CurrentPluginTraceNames() {
+    auto& registry = PluginNameRegistry();
+    std::scoped_lock lock(registry.mutex);
+    return registry.names;
+}
+
 namespace {
 using namespace graph_detail;
 using TaskTraceEvent = org::async::TaskTraceEvent;
@@ -182,6 +216,17 @@ public:
         };
         writeValue(header);
         writeValue(mutexAggregates);
+        const auto writeString = [&](const std::string& text) {
+            writeValue(static_cast<std::uint32_t>(text.size()));
+            output.write(text.data(), static_cast<std::streamsize>(text.size()));
+        };
+        const auto pluginNames = CurrentPluginTraceNames();
+        for (const auto& kind : pluginNames.kinds) writeString(kind);
+        for (const auto& event : pluginNames.events) {
+            writeString(event.name);
+            writeValue(static_cast<std::uint32_t>(event.fields.size()));
+            for (const auto& field : event.fields) writeString(field);
+        }
         for (const auto& traceShard : shards) {
             GraphTraceFileThread threadHeader;
             threadHeader.name = traceShard->name;
