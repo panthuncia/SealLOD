@@ -37,28 +37,18 @@ namespace br::render {
 			return static_cast<oit::DebugView>(outputType - first + 1u);
 		}
 
-		class BrOitFrameSource final : public oit::IFrameSource {
-		public:
-			std::shared_ptr<const oit::Frame> ReadFrame(const org::IHostExecutionData* hostData) const override {
-				const auto clodFrame = ReadCLodFrame(hostData);
-				if (!clodFrame) return nullptr;
-				auto frame = std::make_shared<oit::Frame>();
-				for (const auto& view : clodFrame->views) {
-					if (!view.IsPrimary()) continue;
-					frame->hasPrimaryCamera = true;
-					frame->primaryCamera = view.camera;
-					break;
-				}
-				frame->debugView = BrOitDebugView(clodFrame->debugMode);
-				return frame;
-			}
-		};
-
 	} // namespace
 
-	std::shared_ptr<const oit::IFrameSource> MakeBrOitFrameSource() {
-		static const auto source = std::make_shared<const BrOitFrameSource>();
-		return source;
+	std::shared_ptr<const oit::Frame> MakeBrOitFrame(const clod::CLodFrame& clodFrame) {
+		auto frame = std::make_shared<oit::Frame>();
+		for (const auto& view : clodFrame.views) {
+			if (!view.IsPrimary()) continue;
+			frame->hasPrimaryCamera = true;
+			frame->primaryCamera = view.camera;
+			break;
+		}
+		frame->debugView = BrOitDebugView(clodFrame.debugMode);
+		return frame;
 	}
 
 } // namespace br::render

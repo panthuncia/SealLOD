@@ -126,7 +126,7 @@
 #include "Integrations/VirtualShadows/BrVsmBindings.h"
 #include <VSM/VsmAtlas.h>
 #include <VSM/VsmServices.h>
-#include "Integrations/VirtualShadows/BrVsmFrameSource.h"
+#include "Integrations/BrModuleFrames.h"
 #include <OIT/OitAvboitExtension.h>
 #include "Integrations/Transparency/BrOitBindings.h"
 #include <BasicRenderer/Extensions/VirtualShadowCasterProvider.h>
@@ -1056,6 +1056,7 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     UpdateFrameInterface(in.primaryViewID);
     in.frameInterface = *m_frameInterface;
     in.lastUpdate = MakeBuildUpdateContext(in);
+    in.lastFrames = br::render::MakeBrModuleFrames(in.lastUpdate);
 
     if (m_pipelineRecipe.Contains<BrdfIntegrationTechnique>()) in.brdfLut = EnsureBrdfLut();
     // Post and Overlay share these (M6 step 3): the LPM constants Post's exposure writes, and the bloom texture of the build's
@@ -2309,7 +2310,6 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 virtualShadowMap = clod::MakeVirtualShadowMapBuild(VirtualShadowMapBuildOptions{
                     .writers = visibilityOutputs.virtualShadowCasters,
                     .directionalVsm = directionalVsm,
-                    .frameSource = br::render::MakeBrVsmFrameSource(),
                     .upgrades = clod::CLodVirtualShadowUpgrades(streaming),
                     .receiverPasses = br::render::BrVsmReceiverPasses(),
                     .host = &br::render::BrVsmModuleHost(),
@@ -2433,7 +2433,6 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
         makers["OitAvboit"] = [clodContext]() -> ExtensionPtr {
             oit::OitAvboitOptions options;
             options.host = &br::render::BrOitModuleHost();
-            options.frameSource = br::render::MakeBrOitFrameSource();
             options.renderSize = [] {
                 const auto size = br::render::CLodFrameSource().BuildRenderSize();
                 return DirectX::XMUINT2{ size.width, size.height };

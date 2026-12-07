@@ -158,7 +158,9 @@ public:
 
 private:
 	void ResolveModulePlacement(org::ExternalPassDesc& pass) const {
-		pass.bindingScope = m_scope;
+		// A pass another module made and this one gathered (hair's shadow passes, gathered by the shadow map) keeps the scope it
+		// came with: it declares that module's names. Its placement is this module's, so the resolution below still applies.
+		if (!pass.bindingScope) pass.bindingScope = m_scope;
 		if (!pass.symbolicEpoch.empty()) {
 			if (const auto epoch = m_scope->ResolveEpoch(pass.symbolicEpoch)) {
 				pass.epoch = *epoch;

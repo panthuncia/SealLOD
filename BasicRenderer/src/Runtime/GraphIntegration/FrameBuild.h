@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <flecs.h>
+#include <ORGModuleServices/Modules/HostFrame.h>
 
 #include "BasicRenderer/Extensions/FrameEpochs.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
@@ -158,6 +159,8 @@ struct FrameBuildInputs {
     // whose declarations follow their Update declare from these at Setup (BuildUpdateContext), so the new graph's first frame
     // finds them declared already. Null before any frame or when the views changed since; dropped when the build finishes.
     std::shared_ptr<const UpdateContext> lastUpdate;
+    // The modules' frames of lastUpdate (MakeBrModuleFrames): what their passes declare from at Setup (CLod's build seed).
+    org::modules::HostFrames lastFrames;
 
     std::shared_ptr<org::PixelBuffer> brdfLut;
     // The AMD LPM constants (M6 step 3): Post's exposure writes the tonemapping curve into them and Overlay's tonemapping reads it.

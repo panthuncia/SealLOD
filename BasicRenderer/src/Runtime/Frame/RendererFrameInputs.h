@@ -2,6 +2,7 @@
 
 #include "Render/PassExecutionContext.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
+#include "Integrations/BrModuleFrames.h"
 
 #include <memory>
 #include <stdexcept>
@@ -27,13 +28,14 @@ public:
         if (m_update->frameNumber != m_render->frameNumber ||
             m_update->frameSlot != m_render->frameSlot)
             throw std::invalid_argument("Accepted renderer frame inputs contain mismatched frame identities");
+        m_moduleFrames = MakeBrModuleFrames(m_update);
     }
 
     const void* TryGet(std::type_index type) const noexcept override {
         if (type == std::type_index(typeid(UpdateContext))) return m_update.get();
         if (type == std::type_index(typeid(RenderContext))) return m_render.get();
         if (type == std::type_index(typeid(RendererFrameInputs))) return this;
-        return nullptr;
+        return m_moduleFrames.TryGet(type);
     }
 
     const std::shared_ptr<const UpdateContext>& Update() const noexcept { return m_update; }
@@ -48,6 +50,8 @@ private:
     std::shared_ptr<const UpdateContext> m_update;
     std::shared_ptr<const RenderContext> m_render;
     PrimaryCameraFrameUpload m_primaryCameraUpload{};
+    // Every module's frame of this frame (MakeBrModuleFrames), which their passes read through TryGet.
+    org::modules::HostFrames m_moduleFrames;
 };
 
 } // namespace br::render

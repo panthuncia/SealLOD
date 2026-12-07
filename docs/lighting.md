@@ -296,7 +296,7 @@ invalidates the pages under moved casters; its raster (`vsm::IWriter::GatherRast
 from `vsm.raster.begin`, which ends by reporting whether all its shadow work ran into the VSM's writers-incomplete flag,
 which keeps unfilled pages dirty. The other writers' raster passes follow, then the VSM's tail (fallback pages, dirty
 bits, compose), which is skipped when no writer drew. The VSM reads the host's frame
-through `vsm::IFrameSource` (`VSM/VsmFrame.h`; BasicRenderer's adapter is `Integrations/VirtualShadows/BrVsmFrameSource`),
+as a `vsm::Frame` carried in each frame's host data (`VSM/VsmFrame.h`; BasicRenderer makes it in `Integrations/VirtualShadows/BrVsmFrame`),
 admits page upgrades from a `vsm::UpgradeQueue` (`VSM/VsmUpgrades.h`; CLod streaming's), and orders its first pass after
 the host-bound anchor `vsm.frame-begin` and its last before the host's receiver passes (`BrVsmBindings`). It provides the
 resources receivers read, by the logical names `Vsm::*` (`VSM/VsmNames.h`, bound to `Builtin::Shadows::Vsm*` by
@@ -314,7 +314,7 @@ anything, since its own shaders reach the writer contract through it too; CLod's
 `Plugins/ClusterLOD/shaders/clodVsmWriter.hlsl`, and `clodUtil.hlsl` keeps no VSM code. The VSM kernels read the host's views through their own
 interface, `host/vsm_view.hlsli`: only the primary linear depth (`VsmIn::View::PrimaryLinearDepth`, `VSM/VsmNames.h`).
 The rest of the frame (the posted primary camera, render size, frame index, sun and the receiver settings) the setup pass
-writes into `Vsm::Frame` from `vsm::IFrameSource`; the slice cameras are the VSM's output `Vsm::SliceCameras`, built with the
+writes into `Vsm::Frame` from the host's `vsm::Frame`; the slice cameras are the VSM's output `Vsm::SliceCameras`, built with the
 unjittered projection. BasicRenderer implements the interface in `include/vsmHostView.hlsli` and binds the name in
 `MakeBrVsmBindings`.
 

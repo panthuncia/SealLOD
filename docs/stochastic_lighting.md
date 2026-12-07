@@ -976,7 +976,7 @@ An empty token reaches `RecordingContext::View` as "Foreign or stale declared vi
 | `BasicRenderer/shaders/host/stochastic_lights.hlsli` | BasicRenderer's `stochastic.lights.v1`: its `LightInfo` table, the light model's falloff, the light grid's froxel as the candidates, the directional scan. |
 | `BasicRenderer/shaders/host/stochastic_surface.hlsli` | BasicRenderer's `stochastic.surface.v1`: the canonical surface as the deferred pass rebuilds it, the OpenPBR light loop's contribution, selection's importance and the guide's BRDF knobs (`STOCHASTIC_GUIDE_*`). |
 | `BasicRenderer/shaders/host/stochastic_visibility.hlsli` | BasicRenderer's `stochastic.visibility.v1`: one ray through CLod's ray tracing scene (`STOCHASTIC_SHADOW_RAY_FLAGS`). |
-| `BasicRenderer/src/Integrations/Stochastic/BrStochastic.*` | BasicRenderer's use of the module: options from the settings, the frame source, what its interfaces read, the TLAS root values, the scene revision, and the bindings of `stochastic::in` to its resources. |
+| `BasicRenderer/src/Integrations/Stochastic/BrStochastic.*` | BasicRenderer's use of the module: options from the settings, each frame's `stochastic::Frame` (MakeBrStochasticFrame), what its interfaces read, the TLAS root values, the scene revision, and the bindings of `stochastic::in` to its resources. |
 | `scripts/stochastic_scaling.sh`, `scripts/stochastic_scaling_analysis.py` | The benchmark runner and its analysis ("Running the benchmarks"). |
 | `config/stochastic_scaling.json` | The runner's sampling config: the stochastic passes, deferred shading, the light grid's three passes. |
 | `config/stochastic_sample_nvperf.json` | NVPerf counters for the estimator's passes (`CONFIG=` for the runner). |

@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <mutex>
 #include <utility>
 
 #include "BasicRenderer/Diagnostics/OutputTypes.h"
@@ -44,74 +43,30 @@ namespace br::render {
 			return supported;
 		}
 
-		// Each frame's UpdateContext and the terrain settings, read once a frame however many passes ask.
-		class BrTerrainFrameSource final : public terrain::IFrameSource {
-		public:
-			BrTerrainFrameSource() {
+		// The terrain settings' getters, made once.
+		struct BrTerrainSettings {
+			std::function<bool()> stochastic, stochasticDiffuse, stochasticNormal, stochasticDerivativeNormals, gaussian, parallax,
+				terrainParallax, rvt, forceDirect;
+			std::function<float()> blendCurve, parallaxHeightScale, fadeStart, fadeEnd;
+			std::function<uint32_t()> parallaxMaxSteps, debugView;
+			BrTerrainSettings() {
 				auto& settings = SettingsManager::GetInstance();
-				m_stochastic = settings.getSettingGetter<bool>("enableTerrainStochasticSampling");
-				m_stochasticDiffuse = settings.getSettingGetter<bool>("enableTerrainStochasticDiffuseSampling");
-				m_stochasticNormal = settings.getSettingGetter<bool>("enableTerrainStochasticNormalSampling");
-				m_stochasticDerivativeNormals = settings.getSettingGetter<bool>("enableTerrainStochasticDerivativeNormalSampling");
-				m_blendCurve = settings.getSettingGetter<float>("terrainStochasticBlendCurve");
-				m_gaussian = settings.getSettingGetter<bool>("enableTerrainGaussianStochasticSampling");
-				m_parallax = settings.getSettingGetter<bool>("enableParallaxOcclusionMapping");
-				m_terrainParallax = settings.getSettingGetter<bool>("enableTerrainParallaxOcclusionMapping");
-				m_parallaxHeightScale = settings.getSettingGetter<float>("terrainParallaxHeightScale");
-				m_parallaxMaxSteps = settings.getSettingGetter<uint32_t>("terrainParallaxMaxSteps");
-				m_fadeStart = settings.getSettingGetter<float>("terrainParallaxFadeStartDistance");
-				m_fadeEnd = settings.getSettingGetter<float>("terrainParallaxFadeEndDistance");
-				m_rvt = settings.getSettingGetter<bool>("enableTerrainRvt");
-				m_forceDirect = settings.getSettingGetter<bool>("forceDirectTerrainRvtFallback");
-				m_debugView = settings.getSettingGetter<uint32_t>("terrainRvtDebugView");
+				stochastic = settings.getSettingGetter<bool>("enableTerrainStochasticSampling");
+				stochasticDiffuse = settings.getSettingGetter<bool>("enableTerrainStochasticDiffuseSampling");
+				stochasticNormal = settings.getSettingGetter<bool>("enableTerrainStochasticNormalSampling");
+				stochasticDerivativeNormals = settings.getSettingGetter<bool>("enableTerrainStochasticDerivativeNormalSampling");
+				blendCurve = settings.getSettingGetter<float>("terrainStochasticBlendCurve");
+				gaussian = settings.getSettingGetter<bool>("enableTerrainGaussianStochasticSampling");
+				parallax = settings.getSettingGetter<bool>("enableParallaxOcclusionMapping");
+				terrainParallax = settings.getSettingGetter<bool>("enableTerrainParallaxOcclusionMapping");
+				parallaxHeightScale = settings.getSettingGetter<float>("terrainParallaxHeightScale");
+				parallaxMaxSteps = settings.getSettingGetter<uint32_t>("terrainParallaxMaxSteps");
+				fadeStart = settings.getSettingGetter<float>("terrainParallaxFadeStartDistance");
+				fadeEnd = settings.getSettingGetter<float>("terrainParallaxFadeEndDistance");
+				rvt = settings.getSettingGetter<bool>("enableTerrainRvt");
+				forceDirect = settings.getSettingGetter<bool>("forceDirectTerrainRvtFallback");
+				debugView = settings.getSettingGetter<uint32_t>("terrainRvtDebugView");
 			}
-
-			std::shared_ptr<const terrain::Frame> ReadFrame(const org::IHostExecutionData* hostData) const override {
-				const auto* update = hostData ? hostData->Get<UpdateContext>() : nullptr;
-				if (!update) return nullptr;
-				const uint64_t key = update->frameNumber ^ (uint64_t{ update->stagedRun } << 40);
-				std::scoped_lock lock(m_mutex);
-				if (m_last && m_lastKey == key) return m_last;
-				auto frame = std::make_shared<terrain::Frame>();
-				auto& c = frame->constants;
-				const auto& camera = update->primaryCamera.info.positionWorldSpace;
-				c.cameraPositionWS = { camera.x, camera.y, camera.z };
-				c.frameIndex = static_cast<uint32_t>(update->frameNumber);
-				c.rvtEnabled = m_rvt() ? 1u : 0u;
-				c.rvtForceDirect = m_forceDirect() ? 1u : 0u;
-				c.rvtDebugView = m_debugView();
-				c.rvtTelemetry = IsTerrainRvtTelemetryDebugEnabled() ? 1u : 0u;
-				c.stochasticSampling = m_stochastic() ? 1u : 0u;
-				c.stochasticDiffuse = m_stochasticDiffuse() ? 1u : 0u;
-				c.stochasticNormal = m_stochasticNormal() ? 1u : 0u;
-				c.stochasticDerivativeNormals = m_stochasticDerivativeNormals() ? 1u : 0u;
-				c.gaussianStochastic = m_gaussian() ? 1u : 0u;
-				c.stochasticBlendCurve = m_blendCurve();
-				c.parallax = (m_parallax() && m_terrainParallax()) ? 1u : 0u;
-				c.parallaxHeightScale = m_parallaxHeightScale();
-				c.parallaxMaxSteps = m_parallaxMaxSteps();
-				c.parallaxFadeStart = m_fadeStart();
-				c.parallaxFadeEnd = m_fadeEnd();
-				c.debugGeometricHeight = update->outputType == static_cast<unsigned int>(OutputType::TERRAIN_GEOMETRIC_HEIGHT) ? 1u : 0u;
-				frame->rvt = BrTerrainRvtConfig();
-				// The published terrain's generation: TerrainManager advances it for every SetActiveTerrain and ClearActiveTerrain.
-				if (update->publishedRendererState) {
-					if (const auto terrainState = update->publishedRendererState->terrain.payload.Get<PublishedTerrainState>())
-						frame->contentRevision = terrainState->terrainGeneration;
-				}
-				m_last = std::move(frame);
-				m_lastKey = key;
-				return m_last;
-			}
-
-		private:
-			std::function<bool()> m_stochastic, m_stochasticDiffuse, m_stochasticNormal, m_stochasticDerivativeNormals, m_gaussian,
-				m_parallax, m_terrainParallax, m_rvt, m_forceDirect;
-			std::function<float()> m_blendCurve, m_parallaxHeightScale, m_fadeStart, m_fadeEnd;
-			std::function<uint32_t()> m_parallaxMaxSteps, m_debugView;
-			mutable std::mutex m_mutex;
-			mutable std::shared_ptr<const terrain::Frame> m_last;
-			mutable uint64_t m_lastKey = 0;
 		};
 
 	} // namespace
@@ -151,13 +106,43 @@ namespace br::render {
 		terrain::DeclareSampling(builder, rvt);
 	}
 
+	std::shared_ptr<const terrain::Frame> MakeBrTerrainFrame(const UpdateContext& update) {
+		static const BrTerrainSettings settings;
+		auto frame = std::make_shared<terrain::Frame>();
+		auto& c = frame->constants;
+		const auto& camera = update.primaryCamera.info.positionWorldSpace;
+		c.cameraPositionWS = { camera.x, camera.y, camera.z };
+		c.frameIndex = static_cast<uint32_t>(update.frameNumber);
+		c.rvtEnabled = settings.rvt() ? 1u : 0u;
+		c.rvtForceDirect = settings.forceDirect() ? 1u : 0u;
+		c.rvtDebugView = settings.debugView();
+		c.rvtTelemetry = IsTerrainRvtTelemetryDebugEnabled() ? 1u : 0u;
+		c.stochasticSampling = settings.stochastic() ? 1u : 0u;
+		c.stochasticDiffuse = settings.stochasticDiffuse() ? 1u : 0u;
+		c.stochasticNormal = settings.stochasticNormal() ? 1u : 0u;
+		c.stochasticDerivativeNormals = settings.stochasticDerivativeNormals() ? 1u : 0u;
+		c.gaussianStochastic = settings.gaussian() ? 1u : 0u;
+		c.stochasticBlendCurve = settings.blendCurve();
+		c.parallax = (settings.parallax() && settings.terrainParallax()) ? 1u : 0u;
+		c.parallaxHeightScale = settings.parallaxHeightScale();
+		c.parallaxMaxSteps = settings.parallaxMaxSteps();
+		c.parallaxFadeStart = settings.fadeStart();
+		c.parallaxFadeEnd = settings.fadeEnd();
+		c.debugGeometricHeight = update.outputType == static_cast<unsigned int>(OutputType::TERRAIN_GEOMETRIC_HEIGHT) ? 1u : 0u;
+		frame->rvt = BrTerrainRvtConfig();
+		// The published terrain's generation: TerrainManager advances it for every SetActiveTerrain and ClearActiveTerrain.
+		if (update.publishedRendererState) {
+			if (const auto terrainState = update.publishedRendererState->terrain.payload.Get<PublishedTerrainState>())
+				frame->contentRevision = terrainState->terrainGeneration;
+		}
+		return frame;
+	}
+
 	std::unique_ptr<org::IRenderGraphExtension> MakeBrTerrainExtension(std::shared_ptr<const terrain::Persistent> persistent, bool rvt,
 		org::ExternalInsertPoint insertPoint) {
-		static const auto frameSource = std::make_shared<const BrTerrainFrameSource>();
 		terrain::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
-		options.frameSource = frameSource;
 		options.persistent = std::move(persistent);
 		options.rvt = rvt;
 		options.rvtConfig = rvt ? options.persistent->rvtShape : BrTerrainRvtConfig();

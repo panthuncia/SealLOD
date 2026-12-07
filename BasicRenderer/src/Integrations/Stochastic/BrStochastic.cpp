@@ -24,40 +24,19 @@ namespace br::render {
 
 		static_assert(sizeof(CameraInfo) == sizeof(org::modules::scene::Camera));
 
-		// Each frame's UpdateContext and the per-frame settings.
-		class BrStochasticFrameSource final : public stochastic::IFrameSource {
-		public:
-			BrStochasticFrameSource() {
+		// The per-frame settings' getters, made once.
+		struct BrStochasticSettings {
+			std::function<bool()> guiding, normalize, paired, mixture, gradient;
+			std::function<uint32_t()> samples;
+			BrStochasticSettings() {
 				auto& settings = SettingsManager::GetInstance();
-				m_guiding = settings.getSettingGetter<bool>("stochasticLightingGuiding");
-				m_normalize = settings.getSettingGetter<bool>("stochasticLightingNormalize");
-				m_paired = settings.getSettingGetter<bool>("stochasticLightingPaired");
-				m_mixture = settings.getSettingGetter<bool>("stochasticLightingMixtureConfidence");
-				m_gradient = settings.getSettingGetter<bool>("stochasticLightingVisibilityGradient");
-				m_samples = settings.getSettingGetter<uint32_t>("stochasticLightingSamplesPerPixel");
+				guiding = settings.getSettingGetter<bool>("stochasticLightingGuiding");
+				normalize = settings.getSettingGetter<bool>("stochasticLightingNormalize");
+				paired = settings.getSettingGetter<bool>("stochasticLightingPaired");
+				mixture = settings.getSettingGetter<bool>("stochasticLightingMixtureConfidence");
+				gradient = settings.getSettingGetter<bool>("stochasticLightingVisibilityGradient");
+				samples = settings.getSettingGetter<uint32_t>("stochasticLightingSamplesPerPixel");
 			}
-
-			std::shared_ptr<const stochastic::Frame> ReadFrame(const org::IHostExecutionData* hostData) const override {
-				const auto* update = hostData ? hostData->Get<UpdateContext>() : nullptr;
-				if (!update) return nullptr;
-				auto frame = std::make_shared<stochastic::Frame>();
-				frame->width = update->renderResolution.x;
-				frame->height = update->renderResolution.y;
-				frame->frameNumber = update->frameNumber;
-				if (update->hasPrimaryCamera) std::memcpy(&frame->camera, &update->primaryCamera.info, sizeof(frame->camera));
-				frame->stagedRun = update->stagedRun;
-				frame->guiding = m_guiding();
-				frame->normalize = m_normalize();
-				frame->paired = m_paired();
-				frame->mixtureConfidence = m_mixture();
-				frame->visibilityGradient = m_gradient();
-				frame->samplesPerPixel = m_samples();
-				return frame;
-			}
-
-		private:
-			std::function<bool()> m_guiding, m_normalize, m_paired, m_mixture, m_gradient;
-			std::function<uint32_t()> m_samples;
 		};
 
 		uint64_t Fnv(uint64_t hash, const void* data, size_t size) {
@@ -91,12 +70,10 @@ namespace br::render {
 	std::unique_ptr<org::IRenderGraphExtension> MakeBrStochasticExtension(std::shared_ptr<clod::ICLodRayTracingScene> rayTracing,
 		std::shared_ptr<org::ResourceGroup> slabs) {
 		auto& settings = SettingsManager::GetInstance();
-		static const auto frameSource = std::make_shared<const BrStochasticFrameSource>();
 
 		stochastic::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
-		options.frameSource = frameSource;
 		options.renderSize = [] {
 			const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 			return std::array<uint32_t, 2>{ resolution.x, resolution.y };
@@ -151,6 +128,23 @@ namespace br::render {
 			return hash;
 		};
 		return stochastic::MakeExtension(std::move(options));
+	}
+
+	std::shared_ptr<const stochastic::Frame> MakeBrStochasticFrame(const UpdateContext& update) {
+		static const BrStochasticSettings settings;
+		auto frame = std::make_shared<stochastic::Frame>();
+		frame->width = update.renderResolution.x;
+		frame->height = update.renderResolution.y;
+		frame->frameNumber = update.frameNumber;
+		if (update.hasPrimaryCamera) std::memcpy(&frame->camera, &update.primaryCamera.info, sizeof(frame->camera));
+		frame->stagedRun = update.stagedRun;
+		frame->guiding = settings.guiding();
+		frame->normalize = settings.normalize();
+		frame->paired = settings.paired();
+		frame->mixtureConfidence = settings.mixture();
+		frame->visibilityGradient = settings.gradient();
+		frame->samplesPerPixel = settings.samples();
+		return frame;
 	}
 
 	org::ModuleBindings MakeBrStochasticBindings() {
