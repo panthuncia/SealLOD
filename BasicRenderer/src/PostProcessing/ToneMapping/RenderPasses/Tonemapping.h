@@ -12,7 +12,11 @@
 #include "BasicRenderer/Scene/Scene.h"
 #include "Materials/colorspaces.h"
 #include "BasicRenderer/Extensions/RecordHelpers.h"
+#include "BasicRenderer/Extensions/Buffers/LazyDynamicStructuredBuffer.h"
 
+#ifndef A_CPU
+#define A_CPU
+#endif
 #include "../shaders/FidelityFX/ffx_a.h"
 A_STATIC AF1 fs2S;
 A_STATIC AF1 hdr10S;

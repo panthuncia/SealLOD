@@ -255,7 +255,7 @@ void Renderer::Cleanup() {
     clod::ResetCLodDiagnostics();
     // Cleanup tears down the device. Preserve the state container so a module
     // owner can replay CPU scene metadata, but discard all device-bound state.
-    m_producerPersistentState->InvalidateTerrainRvt();
+    m_producerPersistentState->terrain.reset();
     m_producerPersistentState->directionalVsm.InvalidateGpuState();
     m_producerPersistentState->virtualShadowInvalidations.reset();
     m_producerPersistentState->clodStreaming.reset();

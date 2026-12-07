@@ -57,3 +57,15 @@
 	path = Plugins/CORTAO
 	url = git@github.com:panthuncia/ORG-CORTAO.git
 	branch = main
+[submodule "Plugins/DepthPyramid"]
+	path = Plugins/DepthPyramid
+	url = git@github.com:panthuncia/ORG-DepthPyramid.git
+	branch = main
+[submodule "Plugins/StochasticLighting"]
+	path = Plugins/StochasticLighting
+	url = git@github.com:panthuncia/ORG-StochasticDI.git
+	branch = main
+[submodule "Plugins/Terrain"]
+	path = Plugins/Terrain
+	url = git@github.com:panthuncia/ORG-TerrainRVT.git
+	branch = main

@@ -228,6 +228,9 @@ public:
     // display.
     uint64_t GetPresentedFrames() const { return m_presentShared ? m_presentShared->passed.load(std::memory_order_acquire) : m_totalFramesRendered; }
     org::RenderGraph* GetRenderGraph() { return currentRenderGraph; }
+    // The attached graph of a frame epoch (FrameEpochs.h: kVisibilityEpoch's is GetRenderGraph), whose extensions' resources
+    // only it names (stochastic lighting's guide is the Shading epoch's). Null between graphs.
+    org::RenderGraph* GetFrameEpochRenderGraph(uint32_t frameEpoch);
     // What a steady frame must not do (M8 step 4), counted since the start. Render thread. renderer.revisions reports them as
     // "guards"; the scene benchmark and the settings sweep fail when one rises in a window with no setting change.
     struct FrameGuardCounters {

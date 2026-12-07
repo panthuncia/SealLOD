@@ -1,4 +1,5 @@
 #pragma once
+#include "Integrations/Terrain/BrTerrain.h"
 #include <vector>
 #include <array>
 #include <atomic>
@@ -36,7 +37,7 @@ struct EvaluateMaterialGroupsBindings {
     org::DeclaredViewToken reyesTessTableVertices, reyesTessTableTriangles;
     org::ResourceBindingToken arguments;
     bool hasReyesDiceQueue = false, hasReyesTessTables = false;
-    // Without RVT the material programs still name the Builtin::Terrain::Rvt* slots; they bind as absent.
+    // Without RVT the material programs still name the Terrain::Rvt* slots; they bind as absent.
     bool terrainRvtEnabled = false;
     uint32_t patchVisibilityIndexBase = 0;
 };
@@ -137,12 +138,6 @@ public:
             Builtin::SkeletonResources::SkinningInstanceInfo,
             Builtin::PerMaterialDataBuffer,
             "Builtin::PerMaterialEvalDataBuffer",
-            Builtin::Terrain::Sets,
-            Builtin::Terrain::Layers,
-            Builtin::Terrain::StochasticLayers,
-            Builtin::Terrain::LayerRefs,
-            Builtin::Terrain::Regions,
-            Builtin::Terrain::WeightBlocks,
             Builtin::Material::TextureStreamingMetadataBuffer,
             kMaterialResolvedTextureDescriptorsResource, // ResolveMaterialTextureDescriptorsPass
             Builtin::CLod::GroupChunks,
@@ -167,25 +162,8 @@ public:
 				Builtin::Material::TextureStreamingFeedbackBuffer);
         b->ConstantBuffer(Builtin::PerFrameBuffer);
 
-        if (m_terrainRvtEnabled) {
-            b->ShaderResource(
-                Builtin::Terrain::RvtInfo,
-                Builtin::Terrain::RvtClipInfos,
-                Builtin::Terrain::RvtPageTable,
-                Builtin::Terrain::RvtPageKeys,
-                Builtin::Terrain::RvtPhysicalPageOwner,
-                Builtin::Terrain::RvtPhysicalPageAtlas,
-                Builtin::Terrain::RvtHeightResidentCache,
-                Builtin::Terrain::RvtHeightAtlas,
-                Builtin::Terrain::RvtAlbedoAtlas,
-                Builtin::Terrain::RvtNormalAtlas,
-                Builtin::Terrain::RvtMaterialAtlas);
-            b->UnorderedAccess(
-                    Builtin::Terrain::RvtRequestMasks,
-                    Builtin::Terrain::RvtRequestList,
-                    Builtin::Terrain::RvtCounters,
-                    Builtin::Terrain::RvtStats);
-        }
+        // The terrain module's frame, the material rows and, with the RVT, its pages and requests.
+        br::render::DeclareBrTerrainSampling(*b, m_terrainRvtEnabled);
         bindings.arguments = b->IndirectArguments("Builtin::IndirectCommandBuffers::MaterialEvaluationCommandBuffer");
         return bindings;
     }
@@ -300,7 +278,7 @@ public:
     static void Record(const EvaluateMaterialGroupsBindings& bindings, const MaterialEvaluationFrame& frame,
         org::PassRecordContext& context) {
         if (frame.steps.empty()) return;
-        static constexpr std::string_view kRvtPrefixes[] = {"Builtin::Terrain::Rvt"};
+        static constexpr std::string_view kRvtPrefixes[] = {terrain::kRvtResourcePrefix};
         org::PassRecordContext::BindOptions options{};
         if (!bindings.terrainRvtEnabled) options.absentPrefixes = kRvtPrefixes;
         const auto constants = BuildConstants<uint32_t>(bindings, frame.configuration,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Terrain/Residency/TerrainRows.h"
 #include <array>
 #include <cstdint>
 #include <vector>

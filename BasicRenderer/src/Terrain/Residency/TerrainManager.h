@@ -24,6 +24,7 @@ class PublishedStateResourceResolver;
 namespace org::runtime { class IDescriptorService; class IUploadService; }
 
 #include <BasicRenderer/Scene/TerrainTypes.h>
+#include "Terrain/Residency/TerrainRows.h"
 
 class TerrainManager : public org::IResourceProvider
 {

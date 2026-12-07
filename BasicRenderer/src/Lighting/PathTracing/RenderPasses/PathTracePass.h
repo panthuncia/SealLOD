@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Integrations/Terrain/BrTerrain.h"
 #include <array>
 #include <bit>
 #include <cstdlib>
@@ -288,8 +289,6 @@ public:
             Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms, Builtin::SkeletonResources::SkinningInstanceInfo,
             Builtin::NormalMatrixBuffer, "Builtin::PerMaterialEvalDataBuffer", Builtin::PerMaterialOpenPBRDataBuffer,
             Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices, Builtin::Environment::InfoBuffer,
-            Builtin::Terrain::Sets, Builtin::Terrain::Layers, Builtin::Terrain::StochasticLayers, Builtin::Terrain::LayerRefs,
-            Builtin::Terrain::Regions, Builtin::Terrain::WeightBlocks,
             Builtin::OpenPBR::FuzzLTC, Builtin::OpenPBR::IdealMetalEnergyComplement, Builtin::OpenPBR::IdealMetalAverageEnergyComplement,
             Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement, Builtin::Noise::BlueNoise2D);
         // The physical lens (LensManager), declared whether or not it is on: the graph validates every name a shader uses.
@@ -302,14 +301,8 @@ public:
         clod::DeclareCLodRayTracing(builder);
         if (m_system) m_system->DeclarePixelWatch(builder);
         bindings.terrainRvt = m_terrainRvt;
-        if (m_terrainRvt) {
-            builder.ShaderResource(Builtin::Terrain::RvtInfo, Builtin::Terrain::RvtClipInfos, Builtin::Terrain::RvtPageTable,
-                Builtin::Terrain::RvtPageKeys, Builtin::Terrain::RvtPhysicalPageOwner, Builtin::Terrain::RvtPhysicalPageAtlas,
-                Builtin::Terrain::RvtHeightResidentCache, Builtin::Terrain::RvtHeightAtlas, Builtin::Terrain::RvtAlbedoAtlas,
-                Builtin::Terrain::RvtNormalAtlas, Builtin::Terrain::RvtMaterialAtlas);
-            builder.UnorderedAccess(Builtin::Terrain::RvtRequestMasks, Builtin::Terrain::RvtRequestList,
-                Builtin::Terrain::RvtCounters, Builtin::Terrain::RvtStats);
-        }
+        // The terrain module's frame, the material rows and, with the RVT, its pages and requests.
+        br::render::DeclareBrTerrainSampling(builder, m_terrainRvt);
         bindings.arguments = builder.IndirectArguments(m_state->arguments);
         bindings.output = builder.UnorderedAccess(Builtin::Color::HDRColorTarget).View();
         bindings.baseColor = builder.UnorderedAccess(Builtin::Surface::BaseColorOpacity).View();
@@ -451,7 +444,7 @@ public:
         constants[CLOD_RT_PT_WATCH_BRIGHT] = frame.watchBright;
         frame.system->RecordPixelWatchBegin(recording, bindings.clearPipeline);
         recording.Retain(frame.table);
-        static constexpr std::string_view kRvtPrefixes[] = { "Builtin::Terrain::Rvt" };
+        static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
         org::PassRecordContext::BindOptions options{};
         if (!bindings.terrainRvt) options.absentPrefixes = kRvtPrefixes;
         recording.BindRayTracingPipeline(frame.table->Payload(), options);

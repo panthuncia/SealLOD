@@ -1148,8 +1148,10 @@ private:
                 continue;
             }
             if (target == "stochastic_guide") {
-                // StochasticLightingResources::kGuideResourceName, registered by the stochastic lighting extension with the denoiser.
-                auto texture = graph->RequestResourcePtr(org::ResourceIdentifier{ "Builtin::StochasticLighting::Guide" }, true);
+                // stochastic::res::Guide, registered by the stochastic lighting module with the denoiser in its (the Shading
+                // epoch's) graph.
+                auto* shading = renderer.GetFrameEpochRenderGraph(br::render::kShadingEpoch);
+                auto texture = shading ? shading->RequestResourcePtr(org::ResourceIdentifier{ "Stochastic::Guide" }, true) : nullptr;
                 if (!texture) throw std::runtime_error("stochastic lighting's denoiser is not running (no guide texture)");
                 reads.push_back({ std::move(texture), "DeferredShadingPass", target });
                 continue;

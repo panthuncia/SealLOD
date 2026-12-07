@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Integrations/Terrain/BrTerrain.h"
 #include <bit>
 #include <mutex>
 
@@ -61,8 +62,6 @@ public:
             Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap, Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps,
             Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer,
-            Builtin::Terrain::Sets, Builtin::Terrain::Layers, Builtin::Terrain::StochasticLayers, Builtin::Terrain::LayerRefs,
-            Builtin::Terrain::Regions, Builtin::Terrain::WeightBlocks,
             Builtin::Light::DirectionalLightCascadeBuffer,
             Builtin::PerMaterialOpenPBRDataBuffer, Builtin::OpenPBR::FuzzLTC, Builtin::OpenPBR::IdealMetalEnergyComplement,
             Builtin::OpenPBR::IdealMetalAverageEnergyComplement, Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement, Builtin::Noise::BlueNoise2D);
@@ -71,14 +70,8 @@ public:
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
         // Materials seen in reflections ask for their mips like any others.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
-        if (m_terrainRvt) {
-            builder.ShaderResource(Builtin::Terrain::RvtInfo, Builtin::Terrain::RvtClipInfos, Builtin::Terrain::RvtPageTable,
-                Builtin::Terrain::RvtPageKeys, Builtin::Terrain::RvtPhysicalPageOwner, Builtin::Terrain::RvtPhysicalPageAtlas,
-                Builtin::Terrain::RvtHeightResidentCache, Builtin::Terrain::RvtHeightAtlas, Builtin::Terrain::RvtAlbedoAtlas,
-                Builtin::Terrain::RvtNormalAtlas, Builtin::Terrain::RvtMaterialAtlas);
-            builder.UnorderedAccess(Builtin::Terrain::RvtRequestMasks, Builtin::Terrain::RvtRequestList,
-                Builtin::Terrain::RvtCounters, Builtin::Terrain::RvtStats);
-        }
+        // The terrain module's frame, the material rows and, with the RVT, its pages and requests.
+        br::render::DeclareBrTerrainSampling(builder, m_terrainRvt);
         RayTracedReflectionsBindings bindings{};
         bindings.terrainRvt = m_terrainRvt;
         // What every material could need. Unlike primary evaluation there's one program per surface kind rather than one per
@@ -146,7 +139,7 @@ public:
                 barrier.globals = { &uav, 1u };
                 recording.Commands().Barriers(barrier);
                 // Both shading programs name the RVT's slots (the material one through shared shading code).
-                static constexpr std::string_view kRvtPrefixes[] = { "Builtin::Terrain::Rvt" };
+                static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
                 org::PassRecordContext::BindOptions options{};
                 if (!bindings.terrainRvt) options.absentPrefixes = kRvtPrefixes;
                 recording.BindComputePipeline(bindings.shadePipeline, options);

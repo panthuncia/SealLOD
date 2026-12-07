@@ -27,6 +27,7 @@ class SettingsSnapshot;
 struct CLodStreamingGraphBinding;
 struct PathTraceState;
 namespace vsm { class WriterRegistry; }
+namespace terrain { struct Persistent; }
 struct UpdateContext;
 
 namespace org {
@@ -180,6 +181,10 @@ struct FrameBuildInputs {
     // The directional virtual shadow map's renderer-owned resources when the build makes the shadow variant (null otherwise):
     // the variant binds them in Visibility's graph, and the other epochs' graphs register them for their receivers (M5 step 8).
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
+    // The terrain module's persistent resources as made for this build (EnsureBrTerrainPersistent): every epoch's graph registers
+    // them (DeclareFrameProviders). terrainRvt: the recipe has the RVT, and terrain holds its pages.
+    std::shared_ptr<const terrain::Persistent> terrain;
+    bool terrainRvt = false;
 
     UpscalingMode upscalingMode = UpscalingMode::None;
     std::shared_ptr<UpscalingGenerationService> upscaling;
@@ -243,12 +248,6 @@ struct FrameBuildOutputs {
     std::shared_ptr<PathTraceState> pathTraceState;
     // Visibility: the interface's visibility buffer, when the canonical surface was declared (attached to the primary view).
     std::shared_ptr<org::PixelBuffer> visibilityBuffer;
-    // Visibility. Terrain RVT's persistent resources: a copy of the renderer's on input, with what the build added.
-    std::unordered_map<std::string, std::shared_ptr<org::Resource>> terrainRvtResources;
-    bool terrainRvt = false;
-    // ProducerPersistentState::terrainRvtGeneration when the copy was taken. An invalidation since then (a terrain RVT
-    // setting changed while the build ran) keeps the copy from being published.
-    uint64_t terrainRvtGeneration = 0;
     // Visibility: the virtual shadow casters of this build's graph (SARP grass), registered as their extensions are made. The shadow
     // CLod variant and its setup pass read it. It points at extension instances of this build's graph, so only that graph
     // may use it. Made by MakeFrameBuild, over the renderer's persistent invalidation queue.

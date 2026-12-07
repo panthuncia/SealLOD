@@ -19,7 +19,7 @@
 #include <CLod/Runtime/CLodTelemetry.h>
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
-#include "Terrain/RenderPasses/TerrainRvtPasses.h"
+#include "Integrations/Terrain/BrTerrain.h"
 #include <BasicRenderer/Extensions/ResourceComponent.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include "Runtime/IO/ReadbackCaptureService.h"
@@ -333,8 +333,8 @@ void Renderer::MaybeRequestTerrainRvtTelemetry() {
         return;
     }
 
-    auto statsResource = currentRenderGraph->RequestResourcePtr(Builtin::Terrain::RvtStats, /*allowFailure=*/true);
-    auto countersResource = currentRenderGraph->RequestResourcePtr(Builtin::Terrain::RvtCounters, /*allowFailure=*/true);
+    auto statsResource = currentRenderGraph->RequestResourcePtr(terrain::res::RvtStats, /*allowFailure=*/true);
+    auto countersResource = currentRenderGraph->RequestResourcePtr(terrain::res::RvtCounters, /*allowFailure=*/true);
     if (!statsResource || !countersResource) {
         return;
     }
@@ -345,18 +345,19 @@ void Renderer::MaybeRequestTerrainRvtTelemetry() {
     m_terrainRvtCountersReadbackPending = true;
     spdlog::info("SARP terrain RVT telemetry: frame={} queued stats/counters readback.", requestedFrame);
 
-    const auto pageSize = SettingsManager::GetInstance().getSettingGetter<uint32_t>("terrainRvtPageSize")();
-    const auto borderTexels = SettingsManager::GetInstance().getSettingGetter<uint32_t>("terrainRvtBorderTexels")();
-    const auto atlasPagesWide = TerrainRvt::AtlasPagesWide();
-    const auto atlasPagesHigh = TerrainRvt::AtlasPagesHigh();
-    const auto atlasPoolCount = TerrainRvt::AtlasPoolCount();
-    const auto clipPageTableResolution = TerrainRvt::ClipPageTableResolution();
-    const auto maxTerrainSets = TerrainRvt::MaxTerrainSets();
-    const auto maxClipLevels = TerrainRvt::MaxClipLevels();
-    const auto maxGeneratedPagesPerFrame = TerrainRvt::MaxGeneratedPagesPerFrame();
-    const auto mipCount = SettingsManager::GetInstance().getSettingGetter<uint32_t>("terrainRvtMipCount")();
-    const auto sourceTexelsPerWorld = TerrainRvt::SourceTexelsPerWorld();
-    const auto basePageWorldSize = TerrainRvt::BasePageWorldSize();
+    const terrain::RvtConfig rvt = br::render::BrTerrainRvtConfig();
+    const auto pageSize = rvt.pageSize;
+    const auto borderTexels = rvt.borderTexels;
+    const auto atlasPagesWide = rvt.atlasPagesWide;
+    const auto atlasPagesHigh = rvt.atlasPagesHigh;
+    const auto atlasPoolCount = rvt.atlasPoolCount;
+    const auto clipPageTableResolution = rvt.clipPageTableResolution;
+    const auto maxTerrainSets = rvt.maxTerrainSets;
+    const auto maxClipLevels = rvt.maxClipLevels;
+    const auto maxGeneratedPagesPerFrame = rvt.maxGeneratedPagesPerFrame;
+    const auto mipCount = rvt.mipCount;
+    const auto sourceTexelsPerWorld = rvt.sourceTexelsPerWorld;
+    const auto basePageWorldSize = rvt.BasePageWorldSize();
     const float mip0TexelWorldSize = basePageWorldSize / static_cast<float>((std::max)(pageSize, 1u));
     const auto forcedFallback = SettingsManager::GetInstance().getSettingGetter<bool>("forceDirectTerrainRvtFallback")();
 

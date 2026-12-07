@@ -13,7 +13,7 @@
 #include "include/loadingUtils.hlsli"
 #include "include/vertex.hlsli"
 #include "include/utilities.hlsli"
-#include "include/terrainCommon.hlsli"
+#include "include/materials/terrainMaterial.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 #include "include/visibilityPacking.hlsli"
 #include "include/clodStructs.hlsli"

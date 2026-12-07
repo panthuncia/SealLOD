@@ -35,7 +35,7 @@ org::ModuleBindings MakeBrWindBindings()
     // The passes wind placed itself against before it was a module.
     bindings.anchors = {
         { "vis.before-culling", "CLodOpaque::HierarchicalCullingPass1" },
-        { "vis.after-early-depth-downsample", "CLodOpaque::LinearDepthDownsamplePass1" },
+        { "vis.after-early-depth-downsample", "DepthPyramid::Phase1" }, // br::render::kDepthPyramidPhase1PassName
         { "vis.before-late-culling", "CLodOpaque::HierarchicalCullingPass2" },
         { "vis.before-shadow-culling", "CLodShadow::HierarchicalCullingPass1" },
         { "post.after-tonemap", "TonemappingPass" },

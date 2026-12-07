@@ -157,9 +157,11 @@ else {
 
 # The Agility SDK (D3D12SDKPath .\D3D\), Streamline plugins (NVSL\ beside the exe), USD's plugin info, shader sources
 # (shaders\ and SARPShaders\, which the shader store's records name, the hair plugin's HairShaders\ and the virtual shadow
-# map library's VsmShaders\, the CLod runtime's CLodShaders\, the transparency module's OitShaders\ and CORTAO's CortaoShaders\), built-in and
-# environment textures, and the path tracer's lens prescriptions (lenses\, which LensManager reads beside the exe).
-foreach ($name in 'D3D', 'NVSL', 'usd', 'shaders', 'SARPShaders', 'HairShaders', 'VsmShaders', 'CLodShaders', 'OitShaders', 'CortaoShaders', 'BuiltinTextures', 'textures', 'lenses') { Copy-RuntimeDirectory $name }
+# map library's VsmShaders\, the CLod runtime's CLodShaders\, the transparency module's OitShaders\, CORTAO's CortaoShaders\,
+# the depth pyramid's DepthPyramidShaders\, the stochastic lighting module's StochasticShaders\, the terrain module's
+# TerrainShaders\ and the wind module's WindShaders\), built-in and environment textures, and the path tracer's lens prescriptions (lenses\, which LensManager
+# reads beside the exe).
+foreach ($name in 'D3D', 'NVSL', 'usd', 'shaders', 'SARPShaders', 'HairShaders', 'VsmShaders', 'CLodShaders', 'OitShaders', 'CortaoShaders', 'DepthPyramidShaders', 'StochasticShaders', 'TerrainShaders', 'WindShaders', 'BuiltinTextures', 'textures', 'lenses') { Copy-RuntimeDirectory $name }
 
 # The C# scenario runtime (scripting\, which --script loads beside the exe; nethost.dll is among the DLLs above) and the
 # example scenarios, when the build has scripting (BASICRENDERER_ENABLE_SCRIPTING and a .NET 10 SDK).

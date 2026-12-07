@@ -1,6 +1,8 @@
 #include "Assets/Textures/Pipeline/TexturePipelineStages.h"
 #include "Utilities/Utilities.h"
 
+#include <DepthPyramid/DepthPyramid.h>
+
 #include <wrl.h>
 #include <shobjidl.h>
 #include <stdexcept>
@@ -1397,27 +1399,13 @@ Components::DepthMap CreateDepthMapComponent(unsigned int xRes, unsigned int yRe
 	depthBuffer->SetName("Depth Buffer");
 	org::memory::SetResourceUsageHint(*depthBuffer, "Depth resources");
 
-    org::TextureDescription downsampledDesc;
-    // Pad yres and xres to power of two
-	dims.height = yRes;
-	dims.width = xRes;
-	downsampledDesc.imageDimensions.push_back(dims);
-	downsampledDesc.format = rhi::Format::R32_Float;
-	downsampledDesc.arraySize = arraySize;
-	downsampledDesc.isArray = arraySize > 1;
-	downsampledDesc.hasDSV = false;
-	downsampledDesc.hasSRV = true;
-	downsampledDesc.hasUAV = true;
+    // Linear depth, which the depth pyramid (Plugins/DepthPyramid) reduces in place: its shape is the module's. The clears
+    // (FLT_MAX: nothing drawn) need the render target and non-shader-visible views.
+    org::TextureDescription downsampledDesc = depthpyramid::DescribeTexture(xRes, yRes, arraySize, isCubemap);
 	downsampledDesc.hasNonShaderVisibleUAV = true;
-	downsampledDesc.isCubemap = isCubemap;
-	downsampledDesc.channels = 1;
-	downsampledDesc.srvFormat = rhi::Format::R32_Float;
-	downsampledDesc.uavFormat = rhi::Format::R32_Float;
-	downsampledDesc.generateMipMaps = true;
     downsampledDesc.hasRTV = true;
 	downsampledDesc.rtvFormat = rhi::Format::R32_Float;
     downsampledDesc.clearColor[0] = std::numeric_limits<float>().max();
-	downsampledDesc.padInternalResolution = true;
 
     std::shared_ptr<org::PixelBuffer> linearDepthBuffer = org::PixelBuffer::CreateShared(downsampledDesc);
     linearDepthBuffer->SetName("linear Depth Buffer");

@@ -52,7 +52,7 @@
 #   --shader 'name=PATH'    variant name runs with the shader file PATH copied over the deployed --shader-target (repeatable),
 #                           for A/B of code that defines can't switch; the other variants run the deployed file, which is
 #                           restored on exit. PATH must keep the shader's set of Builtin resources (pso.recompile refuses others)
-#   --shader-target REL     the deployed shader --shader replaces (default shaders/Stochastic/stochasticSelect.hlsl)
+#   --shader-target REL     the deployed shader --shader replaces (default StochasticShaders/stochasticSelect.hlsl)
 #   --repeat n              run the variant list n times in each session, A B A B (profile; default 1)
 #   --samples n             the profile's maximum sample count (default: the config's, 300); fewer for slow scenes
 #   --frames n              live frames per variant (noise, look, pair; default 6; dlss: consecutive frames a set, default 8)
@@ -124,7 +124,7 @@ SCALES="1 4 16 64"; SCALE=1; RANGES=18; RANGE=18; VARIANTS=(); PSO=Stochastic.Se
 EXIT_AFTER=3600; FRAMES=""; REF_FRAMES=8; PER_FRAME_FRAMES=32; REF_GRID=4; SETS=4; SET_GAP=1; NOISY=1; CONVERGE=1500; MAX_WAIT=60; SETTLE=20; TAG="ss_$MODE"; XVARS=""; KEEP=0; DENOISE_LIVE=0; PAIR=0
 VIEW=0; LAYOUT=sweep; STAGES=3; TRIGGER_AFTER=1; FIXED_DT=""; DEBUG_VIEW=""; FLOOR=0; HISTORY=3
 [ "$MODE" = dlssnoise ] && NOISY=0
-PSO_SET=0; declare -A SHADERS=(); SHADER_TARGET=shaders/Stochastic/stochasticSelect.hlsl
+PSO_SET=0; declare -A SHADERS=(); SHADER_TARGET=StochasticShaders/stochasticSelect.hlsl
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--scales) SCALES=$2; shift 2 ;;

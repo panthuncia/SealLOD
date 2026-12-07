@@ -423,6 +423,12 @@ add_subdirectory("Plugins/VirtualShadows")
 add_subdirectory("Plugins/Transparency")
 # CORTAO screen-space ambient occlusion (the ORG-CORTAO repository): its passes, resources and shaders.
 add_subdirectory("Plugins/CORTAO")
+# The depth pyramid (Plugins/DepthPyramid): SPD over the views' linear depth, in place.
+add_subdirectory("Plugins/DepthPyramid")
+# Stochastic direct lighting (Plugins/StochasticLighting): the estimator, guide and denoiser over the host's HLSL interfaces.
+add_subdirectory("Plugins/StochasticLighting")
+# Terrain texturing (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
+add_subdirectory("Plugins/Terrain")
 # The renderer compiles the VSM's shaders at run time from VsmShaders/ in its runtime root (beside shaders/), registered as the
 # "VsmShaders/" include prefix (PSOManager), through which its own shaders reach the writer contract too.
 vsm_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders")
@@ -433,6 +439,13 @@ clod_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CLodS
 oit_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/OitShaders")
 # And CORTAO's, from CortaoShaders/ ("CortaoShaders/" prefix).
 cortao_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/CortaoShaders")
+# And the depth pyramid's, from DepthPyramidShaders/ ("DepthPyramidShaders/" prefix).
+depth_pyramid_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/DepthPyramidShaders")
+# And stochastic lighting's, from StochasticShaders/ ("StochasticShaders/" prefix). They include the renderer's host/stochastic_*.hlsli.
+stochastic_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/StochasticShaders")
+# And the terrain module's, from TerrainShaders/ ("TerrainShaders/" prefix). They include the renderer's host/terrain_textures.hlsli,
+# and the renderer's material shaders include its terrain.hlsli.
+terrain_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/TerrainShaders")
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

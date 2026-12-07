@@ -178,34 +178,7 @@ struct Builtin {
     inline static constexpr std::string_view SpecularAo = "sarp.surface.specular-ao";
   };
   struct Terrain {
-    inline static constexpr std::string_view LayerRefs = "Builtin::Terrain::LayerRefs";
-    inline static constexpr std::string_view Layers = "Builtin::Terrain::Layers";
-    inline static constexpr std::string_view Regions = "Builtin::Terrain::Regions";
-    inline static constexpr std::string_view RvtAlbedoAtlas = "Builtin::Terrain::RvtAlbedoAtlas";
-    inline static constexpr std::string_view RvtClipInfos = "Builtin::Terrain::RvtClipInfos";
-    inline static constexpr std::string_view RvtCounters = "Builtin::Terrain::RvtCounters";
-    inline static constexpr std::string_view RvtEncodeDispatchArgs = "Builtin::Terrain::RvtEncodeDispatchArgs";
-    inline static constexpr std::string_view RvtGenerateDispatchArgs = "Builtin::Terrain::RvtGenerateDispatchArgs";
-    inline static constexpr std::string_view RvtGenerationList = "Builtin::Terrain::RvtGenerationList";
-    inline static constexpr std::string_view RvtHeightAtlas = "Builtin::Terrain::RvtHeightAtlas";
-    inline static constexpr std::string_view RvtHeightResidentCache = "Builtin::Terrain::RvtHeightResidentCache";
-    inline static constexpr std::string_view RvtInfo = "Builtin::Terrain::RvtInfo";
-    inline static constexpr std::string_view RvtMaterialAtlas = "Builtin::Terrain::RvtMaterialAtlas";
-    inline static constexpr std::string_view RvtNormalAtlas = "Builtin::Terrain::RvtNormalAtlas";
-    inline static constexpr std::string_view RvtPageKeys = "Builtin::Terrain::RvtPageKeys";
-    inline static constexpr std::string_view RvtPageTable = "Builtin::Terrain::RvtPageTable";
-    inline static constexpr std::string_view RvtPhysicalPageAtlas = "Builtin::Terrain::RvtPhysicalPageAtlas";
-    inline static constexpr std::string_view RvtPhysicalPageOwner = "Builtin::Terrain::RvtPhysicalPageOwner";
-    inline static constexpr std::string_view RvtRequestList = "Builtin::Terrain::RvtRequestList";
-    inline static constexpr std::string_view RvtRequestMasks = "Builtin::Terrain::RvtRequestMasks";
-    inline static constexpr std::string_view RvtScratchAlbedo = "Builtin::Terrain::RvtScratchAlbedo";
-    inline static constexpr std::string_view RvtScratchMaterial = "Builtin::Terrain::RvtScratchMaterial";
-    inline static constexpr std::string_view RvtScratchNormal = "Builtin::Terrain::RvtScratchNormal";
-    inline static constexpr std::string_view RvtStats = "Builtin::Terrain::RvtStats";
-    inline static constexpr std::string_view Sets = "Builtin::Terrain::Sets";
-    inline static constexpr std::string_view StochasticLayers = "Builtin::Terrain::StochasticLayers";
     inline static constexpr std::string_view TextureGroup = "Builtin::Terrain::TextureGroup";
-    inline static constexpr std::string_view WeightBlocks = "Builtin::Terrain::WeightBlocks";
   };
 };
 

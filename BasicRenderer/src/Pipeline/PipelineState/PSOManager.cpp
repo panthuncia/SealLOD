@@ -64,7 +64,7 @@ namespace {
     // keep after the rewrite, and the ResourceDescriptorIndexN tokens cbuffers.hlsli declares.
     const org::services::slots::ScanOptions& BrslScanOptions()
     {
-        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "VsmIn::", "Oit::", "OitIn::", "Cortao::" } };
+        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "VsmIn::", "Oit::", "OitIn::", "Cortao::", "Stochastic::", "StochasticIn::", "Terrain::" } };
         return options;
     }
 
@@ -827,6 +827,32 @@ namespace {
         }
     }
 
+    // The depth pyramid module's shaders (DepthPyramidShaders/, Plugins/DepthPyramid: depth_pyramid_stage_module_shaders).
+    void RegisterDepthPyramidShaderRoot()
+    {
+        if (!HasShaderIncludePrefix("DepthPyramidShaders/")) {
+            br::RegisterShaderIncludePrefix("DepthPyramidShaders/", br::shaderstore::SourceRoot() / L"DepthPyramidShaders");
+        }
+    }
+
+    // The stochastic lighting module's shaders (StochasticShaders/, Plugins/StochasticLighting: stochastic_stage_module_shaders).
+    // They include the renderer's host/stochastic_*.hlsli from shaders/.
+    void RegisterStochasticShaderRoot()
+    {
+        if (!HasShaderIncludePrefix("StochasticShaders/")) {
+            br::RegisterShaderIncludePrefix("StochasticShaders/", br::shaderstore::SourceRoot() / L"StochasticShaders");
+        }
+    }
+
+    // The terrain module's shaders (TerrainShaders/, Plugins/Terrain: terrain_stage_module_shaders). They include the renderer's
+    // host/terrain_textures.hlsli from shaders/, and the renderer's material shaders include their terrain.hlsli.
+    void RegisterTerrainShaderRoot()
+    {
+        if (!HasShaderIncludePrefix("TerrainShaders/")) {
+            br::RegisterShaderIncludePrefix("TerrainShaders/", br::shaderstore::SourceRoot() / L"TerrainShaders");
+        }
+    }
+
 } // namespace
 
 namespace br {
@@ -836,6 +862,9 @@ void RegisterRendererShaderIncludePrefixes()
     RegisterCLodShaderRoot();
     RegisterTransparencyShaderRoot();
     RegisterCortaoShaderRoot();
+    RegisterDepthPyramidShaderRoot();
+    RegisterStochasticShaderRoot();
+    RegisterTerrainShaderRoot();
 }
 } // namespace br
 

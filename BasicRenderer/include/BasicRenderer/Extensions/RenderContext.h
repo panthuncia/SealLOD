@@ -53,7 +53,7 @@ struct ProceduralWindFrameSettings {
 enum class ShadowingMode : uint32_t {
 	None = 0,
 	VirtualShadowMaps = 1, // The sun and the budgeted local lights through the virtual shadow map.
-	StochasticRayTraced = 2, // The sun through the virtual shadow map; point and spot lights sampled stochastically and traced.
+	StochasticRayTraced = 2, // Every light, the sun included, sampled stochastically and shadowed by traced rays; no shadow map.
 };
 
 // Which screen-space ambient occlusion lighting reads. Shaders read it from GetRootScreenSpaceAOMode() as

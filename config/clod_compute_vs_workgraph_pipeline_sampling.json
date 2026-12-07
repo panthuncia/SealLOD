@@ -38,7 +38,7 @@
     { "id": "sw_offsets1", "name": "CLodOpaque::RasterBucketsPrefixOffsetsPassSW1", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "sw_compact1", "name": "CLodOpaque::RasterBucketsCompactAndArgsPassSW1", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "sw_raster1", "name": "CLodOpaque::SoftwareRasterizeClustersPass1", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "depth_downsample1", "name": "CLodOpaque::LinearDepthDownsamplePass1", "queue": "", "metrics": ["gpu_time"] },
+    { "id": "depth_downsample1", "name": "DepthPyramid::Phase1", "queue": "", "metrics": ["gpu_time"] },
     { "id": "depth_copy1", "name": "CLodOpaque::LinearDepthCopyPass1", "queue": "", "metrics": ["gpu_time"], "required": false },
 
     { "id": "cull2", "name": "CLodOpaque::HierarchicalCullingPass2", "queue": "", "metrics": ["gpu_time"] },
@@ -53,7 +53,7 @@
     { "id": "sw_offsets2", "name": "CLodOpaque::RasterBucketsPrefixOffsetsPassSW2", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "sw_compact2", "name": "CLodOpaque::RasterBucketsCompactAndArgsPassSW2", "queue": "", "metrics": ["gpu_time"], "required": false },
     { "id": "sw_raster2", "name": "CLodOpaque::SoftwareRasterizeClustersPass2", "queue": "", "metrics": ["gpu_time"], "required": false },
-    { "id": "depth_downsample2", "name": "CLodOpaque::LinearDepthDownsamplePass2", "queue": "", "metrics": ["gpu_time"] },
+    { "id": "depth_downsample2", "name": "DepthPyramid::Phase2", "queue": "", "metrics": ["gpu_time"] },
     { "id": "depth_copy2", "name": "CLodOpaque::LinearDepthCopyPass2", "queue": "", "metrics": ["gpu_time"], "required": false }
   ]
 }

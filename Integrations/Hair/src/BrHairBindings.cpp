@@ -33,7 +33,8 @@ org::ModuleBindings MakeBrHairBindings()
         { "vis.before-material-evaluation", "EvaluateMaterialGroupsPass" },
         { "vis.after-material-evaluation", "EvaluateMaterialGroupsPass" },
         { "vis.after-depth-copy", std::string(clod::CLodAnchorPassName(clod::kAnchorAfterDepthCopy)) },
-        { "vis.before-depth-downsample", std::string(clod::CLodAnchorPassName(clod::kAnchorAfterDepthDownsample)) },
+        // The renderer's phase-2 depth pyramid (br::render::kDepthPyramidPhase2PassName), which reduces the depth hair writes.
+        { "vis.before-depth-downsample", "DepthPyramid::Phase2" },
         { "shading.after-lighting", "DeferredShadingPass" },
         { "shading.after-ssr", "Screen-Space Reflections Pass" },
         { "shading.after-ssr-composite", "Specular IBL & SSR Composite Pass" },

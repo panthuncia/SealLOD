@@ -1,3 +1,4 @@
+#include <Terrain/Terrain.h>
 #include "Integrations/CLod/BrCLodBindings.h"
 
 #include <initializer_list>
@@ -9,7 +10,10 @@
 #include "BuiltinResources.h"
 #include "Resources/GloballyIndexedResource.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <CLod/Runtime/CLodAnchors.h>
 #include <CLod/Runtime/CLodShaderInterfaces.h>
+
+#include "Integrations/DepthPyramid/BrDepthPyramid.h"
 
 namespace br::render {
 
@@ -156,33 +160,34 @@ namespace br::render {
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
-		// The terrain material (layers, sets, regions, weights), its runtime virtual texture (page table, atlases, height cache),
-		// and the virtual texture's page requests and statistics, which displacement writes.
+		// The terrain module's frame and material rows (layers, sets, regions, weights), its runtime virtual texture (page table,
+		// atlases, height cache), and the virtual texture's page requests and statistics, which displacement writes.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialDisplacementTerrain, "host/clod_material_displacement.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialOpenPBRDataBuffer),
-			Srv(Builtin::Terrain::Sets),
-			Srv(Builtin::Terrain::Layers),
-			Srv(Builtin::Terrain::StochasticLayers),
-			Srv(Builtin::Terrain::LayerRefs),
-			Srv(Builtin::Terrain::Regions),
-			Srv(Builtin::Terrain::WeightBlocks),
-			Srv(Builtin::Terrain::RvtInfo),
-			Srv(Builtin::Terrain::RvtClipInfos),
-			Srv(Builtin::Terrain::RvtPageTable),
-			Srv(Builtin::Terrain::RvtPageKeys),
-			Srv(Builtin::Terrain::RvtPhysicalPageOwner),
-			Srv(Builtin::Terrain::RvtPhysicalPageAtlas),
-			Srv(Builtin::Terrain::RvtHeightResidentCache),
-			Srv(Builtin::Terrain::RvtHeightAtlas),
-			Srv(Builtin::Terrain::RvtAlbedoAtlas),
-			Srv(Builtin::Terrain::RvtNormalAtlas),
-			Srv(Builtin::Terrain::RvtMaterialAtlas),
-			Uav(Builtin::Terrain::RvtRequestMasks),
-			Uav(Builtin::Terrain::RvtRequestList),
-			Uav(Builtin::Terrain::RvtCounters),
-			Uav(Builtin::Terrain::RvtStats),
+			Cbv(terrain::res::Frame),
+			Srv(terrain::res::Sets),
+			Srv(terrain::res::Layers),
+			Srv(terrain::res::StochasticLayers),
+			Srv(terrain::res::LayerRefs),
+			Srv(terrain::res::Regions),
+			Srv(terrain::res::WeightBlocks),
+			Srv(terrain::res::RvtInfo),
+			Srv(terrain::res::RvtClipInfos),
+			Srv(terrain::res::RvtPageTable),
+			Srv(terrain::res::RvtPageKeys),
+			Srv(terrain::res::RvtPhysicalPageOwner),
+			Srv(terrain::res::RvtPhysicalPageAtlas),
+			Srv(terrain::res::RvtHeightResidentCache),
+			Srv(terrain::res::RvtHeightAtlas),
+			Srv(terrain::res::RvtAlbedoAtlas),
+			Srv(terrain::res::RvtNormalAtlas),
+			Srv(terrain::res::RvtMaterialAtlas),
+			Uav(terrain::res::RvtRequestMasks),
+			Uav(terrain::res::RvtRequestList),
+			Uav(terrain::res::RvtCounters),
+			Uav(terrain::res::RvtStats),
 		}));
 		// BR's resolve family (include/materials/clodResolveCommon.hlsli) and utilities.hlsli read these directly.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "host/clod_material_resolve.hlsli", {
@@ -232,6 +237,9 @@ namespace br::render {
 #define BR_CLOD_BIND(constant, host) bindings.resources.emplace(std::string(#constant), std::string(host));
 		BR_CLOD_RESOURCE_NAMES(BR_CLOD_BIND)
 #undef BR_CLOD_BIND
+		// The depth pyramid CLod's culling follows: the renderer's (MakeBrDepthPyramidExtension).
+		bindings.anchors.emplace(std::string(clod::kAnchorDepthPyramidPhase1), std::string(kDepthPyramidPhase1PassName));
+		bindings.anchors.emplace(std::string(clod::kAnchorDepthPyramidPhase2), std::string(kDepthPyramidPhase2PassName));
 		return bindings;
 	}
 

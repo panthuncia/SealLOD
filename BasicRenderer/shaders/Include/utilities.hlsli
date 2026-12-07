@@ -114,23 +114,6 @@ uint ComputeTextureStreamingRequestedTopMip(TextureStreamingGPUInfo streamingInf
     return min(streamingInfo.totalMipCount - 1u, requestedTopMipBase + localRequestedTopMip);
 }
 
-// A terrain RVT page keeps whatever its source textures had resident when it was generated. Generation notes the texture
-// it was most short of, so the page can ask for that texture again and be re-rendered once it improves.
-// Packed: [31:27] 31 - wanted mip (finer wins under max), [26:22] resident top mip at generation (31: no image yet),
-// [21:0] streaming texture ID. Zero: the page had everything it asked for.
-static const uint kTerrainRvtTextureDeficitIdMask = 0x003FFFFFu;
-uint TerrainRvtPackTextureDeficit(uint streamingTextureID, uint wantedTopMip, uint residentTopMipAtGeneration)
-{
-    return ((31u - min(wantedTopMip, 30u)) << 27) | (min(residentTopMipAtGeneration, 31u) << 22) |
-        (streamingTextureID & kTerrainRvtTextureDeficitIdMask);
-}
-uint TerrainRvtTextureDeficitID(uint deficit) { return deficit & kTerrainRvtTextureDeficitIdMask; }
-uint TerrainRvtTextureDeficitWantedMip(uint deficit) { return 31u - (deficit >> 27); }
-uint TerrainRvtTextureDeficitResidentMip(uint deficit) { return (deficit >> 22) & 0x1Fu; }
-
-#if defined(TERRAIN_RVT_GENERATION)
-static uint g_terrainRvtTextureDeficit = 0u;
-#endif
 
 // Texture streaming feedback (TextureStreamingManager). One buffer holds two kinds of word, interleaved so neither needs
 // its own resource: a streamed texture's requested top mip + 1 at word 2 * streamingTextureID, and a material's
@@ -213,15 +196,11 @@ void RecordTextureStreamingFeedbackRequestedTopMip(
     if ((streamingInfo.flags & kTextureStreamingFlagEnabled) == 0u || streamingInfo.totalMipCount <= 1u) {
         return;
     }
-#if defined(TERRAIN_RVT_GENERATION)
-    {
-        const bool hasImage = streamingInfo.imageDescriptorIndex != 0xffffffffu;
-        if ((!hasImage || requestedTopMip < streamingInfo.residentTopMip) && streamingTextureID <= kTerrainRvtTextureDeficitIdMask)
-        {
-            g_terrainRvtTextureDeficit = max(g_terrainRvtTextureDeficit,
-                TerrainRvtPackTextureDeficit(streamingTextureID, requestedTopMip, hasImage ? streamingInfo.residentTopMip : 31u));
-        }
-    }
+#if defined(BR_TEXTURE_STREAMING_REQUEST_OBSERVER)
+    // Someone wants to know what was asked of streaming (the terrain module's page generation: host/terrain_textures.hlsli).
+    // The resident top mip is 31 while the texture has no image.
+    BR_TEXTURE_STREAMING_REQUEST_OBSERVER(streamingTextureID, requestedTopMip,
+        streamingInfo.imageDescriptorIndex != 0xffffffffu ? streamingInfo.residentTopMip : 31u);
 #endif
     // Stored as mip + 1: zero is what a newly grown backing holds before its reset lands, and must not read as mip 0.
     RecordStreamingFeedbackWord(streamingTextureID * 2u, requestedTopMip + 1u);

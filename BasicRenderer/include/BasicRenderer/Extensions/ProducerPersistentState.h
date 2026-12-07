@@ -11,6 +11,7 @@
 namespace org { class Resource; }
 class CLodStreamingSystem;
 namespace vsm { class InvalidationQueue; }
+namespace terrain { struct Persistent; }
 
 // GPU-persistent producer ownership separated from RenderGraph topology and
 // Renderer instances. A future SARP DLL can retain this object while swapping
@@ -22,11 +23,12 @@ struct ProducerPersistentState {
     std::shared_ptr<CLodStreamingSystem> clodStreaming;
     // Where virtual shadow casters (SARP grass) queue invalidations. Each graph build has its own caster set over it.
     std::shared_ptr<vsm::InvalidationQueue> virtualShadowInvalidations;
-    std::unordered_map<std::string, std::shared_ptr<org::Resource>> terrainRvtResources;
+    // The terrain module's frame buffer and RVT pages (Terrain/Terrain.h): made before each build (EnsureBrTerrainPersistent),
+    // bound by every graph that samples the terrain.
+    std::shared_ptr<terrain::Persistent> terrain;
     DirectionalVsmResources directionalVsm;
 
-    // Counts InvalidateTerrainRvt calls, so a graph build that copied the resources before one does not put them back.
-    uint64_t terrainRvtGeneration = 0;
-
-    void InvalidateTerrainRvt() { terrainRvtResources.clear(); ++terrainRvtGeneration; }
+    // Drops the terrain's GPU objects, the RVT's pages with them: the next build makes them again, empty. Inline, because SARP's
+    // producer (which does not link BasicRenderer) calls it on device loss.
+    void InvalidateTerrainRvt() { terrain.reset(); }
 };

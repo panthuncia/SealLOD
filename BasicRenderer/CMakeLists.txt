@@ -318,12 +318,10 @@ set(SOURCES
     "src/Lighting/Environment/EnvironmentManager.cpp"
     "src/Lighting/Lights/LightManager.cpp"
     "src/Lighting/Lights/LocalShadowSelection.cpp"
-    "src/Lighting/Stochastic/StochasticLightingExtension.cpp"
-    "src/Lighting/Stochastic/StochasticLightingExtension.h"
-    "src/Lighting/Stochastic/StochasticLightingResources.h"
-    "src/Lighting/Stochastic/RenderPasses/StochasticSamplePass.h"
-    "src/Lighting/Stochastic/RenderPasses/StochasticDenoisePass.h"
-    "src/Lighting/Stochastic/RenderPasses/StochasticGuidePass.h"
+    "src/Integrations/Stochastic/BrStochastic.cpp"
+    "src/Integrations/Stochastic/BrStochastic.h"
+    "src/Integrations/Terrain/BrTerrain.cpp"
+    "src/Integrations/Terrain/BrTerrain.h"
     "src/Lighting/Environment/RenderPasses/brdfIntegrationPass.h"
     "src/Lighting/Environment/RenderPasses/EnvironmentConversionPass.h"
     "src/Lighting/Environment/RenderPasses/EnvironmentFilterPass.h"
@@ -356,6 +354,7 @@ set(SOURCES
     "src/Runtime/Settings/RendererSettings.cpp"
     # src/PostProcessing
     "src/Integrations/CORTAO/BrCortao.cpp"
+    "src/Integrations/DepthPyramid/BrDepthPyramid.cpp"
     "src/PostProcessing/FidelityFX/FFXManager.cpp"
     "src/PostProcessing/Reflections/ScreenSpaceReflectionsGenerationService.cpp"
     "src/PostProcessing/Upscaling/UpscalingGenerationService.cpp"
@@ -443,7 +442,7 @@ set(SOURCES
     "src/Runtime/Frame/RenderPasses/PresentPass.h"
     "src/Scene/Views/RenderPasses/PrimaryDepthCopyPass.h"
     "src/Scene/Views/RenderPasses/PrimaryCameraUploadPass.h"
-    "src/PostProcessing/Downsampling/RenderPasses/Downsample.h"
+    "src/Integrations/DepthPyramid/BrDepthPyramid.h"
     "src/Scene/Views/RenderPasses/LinearDepthHistoryCopyPass.h"
     "src/PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
     "src/Integrations/CORTAO/BrCortao.h"
@@ -554,6 +553,12 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ORGClusterLOD::Runtime)
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGTransparency::Avboit)
 # CORTAO screen-space AO (Plugins/CORTAO).
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGCORTAO::CORTAO)
+# The depth pyramid (Plugins/DepthPyramid).
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGDepthPyramid::DepthPyramid)
+# Stochastic direct lighting (Plugins/StochasticLighting).
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGStochasticLighting::StochasticLighting)
+# Terrain texturing (Plugins/Terrain).
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGTerrain::Terrain)
 # The module host's public header (Modules/BrModuleHost.h) names ORGModuleServices' module services.
 target_link_libraries(${PROJECT_NAME} PUBLIC ORGModuleServices::ORGModuleServices)
 # TBB::tbb is USD's bundled legacy TBB; BasicRenderer uses the oneTBB headers, whose import library (tbb12) comes from vcpkg.
@@ -1889,6 +1894,8 @@ PRIVATE
 target_link_libraries(SkeletonArtifactCacheTests PRIVATE ${PROJECT_NAME})
 target_include_directories(SkeletonArtifactCacheTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(PipelineRecipeTests PRIVATE ${PROJECT_NAME})
+# Its material pass headers name the terrain module's sampling declarations (Integrations/Terrain/BrTerrain.h).
+target_link_libraries(PipelineRecipeTests PRIVATE ORGTerrain::Terrain)
 target_link_libraries(RendererShaderStoreTests PRIVATE ${PROJECT_NAME})
 target_include_directories(RendererShaderStoreTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(RendererShaderStoreTests PRIVATE cxx_std_23)

@@ -9,6 +9,11 @@ It is `ShadowingMode::StochasticRayTraced` ([lighting.md](lighting.md) "Shadowin
 experiments behind the current design are in
 [performance/stochastic-lighting-experiments.md](performance/stochastic-lighting-experiments.md).
 
+The estimator, denoiser and their resources are a module, `Plugins/StochasticLighting/`
+([README](../Plugins/StochasticLighting/README.md)). It reads BasicRenderer's lights, surface and shadow rays through three
+HLSL interfaces, implemented in `shaders/host/stochastic_{lights,surface,visibility}.hlsli`. BasicRenderer's C++ side is
+`src/Integrations/Stochastic/BrStochastic.cpp`. "Files" below lists both sides.
+
 ## Turning it on
 
 - Setting `enableStochasticLighting` (menu: Post Processing and Ray Tracing, **Stochastic Lighting**; environment
@@ -60,7 +65,7 @@ radiance alone (every analytic light, the sun included), as x / (1 + x), without
 
 ## Estimator
 
-Three kernels, each its own pass ("Kernel split"): selection (`shaders/Stochastic/stochasticSelect.hlsl`,
+Three kernels, each its own pass ("Kernel split"): selection (`Plugins/StochasticLighting/shaders/stochasticSelect.hlsl`,
 `StochasticSelectPass`), the shadow rays (`stochasticTrace.hlsl`, `StochasticTracePass`) and shading with the visible-list
 build (`stochasticShade.hlsl`, `StochasticShadePass`).
 
@@ -333,7 +338,7 @@ The estimator is three kernels, each its own render-graph pass.
    same 8×8 tiles: the sum of the slots that are visible (their bit is set, or they took no ray), the running average, the
    outputs at either resolution, and the tile's visible list for next frame, built from the visible slots.
 
-**What passes between them** (`shaders/Include/stochasticSplit.hlsli`; buffers in `StochasticLightingResources`):
+**What passes between them** (`Plugins/StochasticLighting/shaders/include/stochasticSplit.hlsli`; buffers in `stochastic::detail::Resources`):
 
 | Buffer | Per | Contents | Written / read |
 |---|---|---|---|
@@ -374,7 +379,7 @@ The `#ifndef`-guarded defines can be changed with `pso.recompile` on `Stochastic
 | `STOCHASTIC_DIRECTIONAL_SHARE` | 0.5 | The directional set's cap ("Directional lights"). |
 | `STOCHASTIC_HIDDEN_SHARE` | 0.2 | The hidden set's cap, and the sun's where the list lacks it. |
 | `STOCHASTIC_HIDDEN_SHARE_UNGUIDED` | 0.5 | The hidden cap's floor where reprojection failed. |
-| `STOCHASTIC_SHADOW_RAY_FLAGS` | first hit, back faces culled | In `stochasticLighting.hlsli`. |
+| `STOCHASTIC_SHADOW_RAY_FLAGS` | first hit, back faces culled | In BasicRenderer's `host/stochastic_visibility.hlsli`. |
 | `STOCHASTIC_CANDIDATE_COUNT` | 24 | K, the hidden set's drawn entries; 0 takes every entry of the run. |
 | `STOCHASTIC_CHEAP_IMPORTANCE` | 1 | 0 weighs candidates by the full contribution. |
 | `STOCHASTIC_VISIBLE_LIST_CAPACITY` | 32 | At most `STOCHASTIC_VISIBLE_LIST_MAX_CAPACITY` (64); `stochasticLightingRootConstants.h`. Also on `Stochastic.Shade.PSO`. |
@@ -391,17 +396,15 @@ with an `llvm.loop.unroll.count` hint, and the driver's unrolled loop computed a
 `STOCHASTIC_DEBUG_PROBE` (pso.recompile, with `stochasticLightingDenoise` off; read back with `capture.hdr` targets
 `stochastic_diffuse` / `stochastic_specular`). Each probe runs in the kernel that has its values, and the kernel that writes it
 marks the pixel so shading leaves it alone: 2 and 4 on `Stochastic.Select.PSO`; 5 on `Stochastic.Select.PSO` and
-`Stochastic.Shade.PSO` (selection passes the reprojected list's length in the pixel word); 1 and 3 on `Stochastic.Select.PSO`
-and `Stochastic.Trace.PSO` (selection gives each sampled pixel with a surface one ray entry and no shadow rays, and the trace
-kernel traces the probe's ray and writes its value). The runner's `--pso` takes the list. The probes write at the sampled
+`Stochastic.Shade.PSO` (selection passes the reprojected list's length in the pixel word). Probes 1 and 3 (a camera ray and a
+ray toward the sun, read straight from BasicRenderer's meshes) went with the module split: the ray tracing scene has its own
+diagnostics (`SARP_RT_PRIMARY_COMPARE`, below). The runner's `--pso` takes the list. The probes write at the sampled
 pixels, so with reduced resolution each value covers its 2×2 block.
 
 | Value | Diffuse | Specular |
 |---|---|---|
-| 1 | A camera ray with every candidate accepted: hit, candidates seen, distance | The same ray through `CLodRtTrace`: hit, distance, the TLAS descriptor |
 | 2 | The pixel's directional share, unlisted share, 1 where reprojection held | 0 |
-| 3 | A ray toward the sun's centre, no culling: hit, distance, the hit material's flags | N·L |
-| 4 | The froxel's opaque light count, the local candidates evaluated (listed and drawn), and (brute force over every active light) the lights in range; in range / count is the culling's tightness, and a count below the lights in range means a dropped light. Works with `pso.recompile` (the pass already binds `Light::ActiveLightIndices`); a graph rebuild (any setting that rebuilds it) drops the override, so recompile after one | 0 |
+| 4 | The candidates' count (the froxel's run) and the local candidates evaluated (listed and drawn). The module no longer counts the lights in range by brute force (it sees only the host's candidates). A graph rebuild (any setting that rebuilds it) drops the override, so recompile after one | 0 |
 | 5 | Guiding's lists: the reprojected list's length (-1 where reprojection failed), this tile's unique visible lights this frame before the capacity cut (on the first wave's pixels, -1 on the others; take the maximum over each tile: 8×8 pixels, 16×16 with reduced resolution), and the capacity | 0 |
 
 After any change to the ray tracing scene build, run the ray traced primary visibility comparison (`SARP_RT_PRIMARY_COMPARE=1`;
@@ -410,12 +413,12 @@ a healthy BVH logs `match=` for nearly every pixel and `rayMissed=` in single di
 
 ## Denoiser
 
-`shaders/Stochastic/stochasticDenoise.hlsl` (`StochasticDenoisePass`). It runs after the estimator unless
+`Plugins/StochasticLighting/shaders/stochasticDenoise.hlsl` (`DenoisePass`). It runs after the estimator unless
 `stochasticLightingDenoise` is off (`SARP_STOCHASTIC_DENOISE=0`; menu: **Stochastic Denoiser**; it rebuilds the graph). It
 never runs with the reference or the accumulation. The estimator then writes its raw output to two noisy textures, and
 the denoiser writes `StochasticLighting::Diffuse` and `::Specular`.
 
-**Pass order** (`StochasticLightingExtension.cpp`, every pass before `DeferredShadingPass`): `StochasticGuidePass` (with the
+**Pass order** (`Plugins/StochasticLighting/src/StochasticLighting.cpp`, every pass before `DeferredShadingPass`): `StochasticGuidePass` (with the
 denoiser only; it dispatches only while `stochasticLightingNormalize` is on), `StochasticSelectPass`, `StochasticTracePass`,
 `StochasticShadePass`, `StochasticDenoiseTemporalPass`, `StochasticDenoiseSpatialPass`. The reference replaces the three
 estimator passes with `StochasticReferencePass` and has no guide or denoiser.
@@ -437,9 +440,9 @@ The estimator's raw radiance carries near-singular samples (a light skimming a s
 history of raw radiance keeps a departed light's spot for tens of frames. So by default (`stochasticLightingNormalize`) the
 denoiser accumulates *what the unshadowed light does not predict*:
 
-1. **The guide** (`StochasticGuidePass`, `shaders/Stochastic/stochasticGuide.hlsl`, `Stochastic.Guide.PSO`): per pixel, full
+1. **The guide** (`StochasticGuidePass`, `Plugins/StochasticLighting/shaders/stochasticGuide.hlsl`, `Stochastic.Guide.PSO`): per pixel, full
    resolution, 8×8 groups, a deterministic prediction G of the unshadowed light in the denoiser's demodulated domain, diffuse and
-   specular luminance (`R32G32_Float`, `Builtin::StochasticLighting::Guide`): r = lum_d(Σ unshadowed diffuse /
+   specular luminance (`R32G32_Float`, `Stochastic::Guide`, `stochastic::res::Guide`): r = lum_d(Σ unshadowed diffuse /
    max(BaseColorOpacity.rgb, 0.02)), g likewise for specular with `SpecularAo`, lum_d the denoiser's weights (0.25, 0.5, 0.25)
    (`StochasticDemodulatedLuminance`, `STOCHASTIC_DEMODULATION_FLOOR`). Where the pixel's froxel holds at most
    `STOCHASTIC_GUIDE_SMALL_FROXEL` (32) lights it is exact: every light of the froxel through the estimator's own contribution
@@ -556,7 +559,7 @@ only if the light or an occluder moved. Noise in the estimate cannot make it fir
 5. **Confidence** (temporal pass). c_v = saturate(1 − `DENOISE_GRADIENT_GAIN` (4) × max(held − `DENOISE_GRADIENT_TOLERANCE` (0.05), 0))
    for the pixel's cell; both lengths are multiplied by c × c_v.
 
-**Buffer** (`StochasticLightingResources::gradient`, uints, denoised graph only, not aliased): per cell of capacity (cells of 4
+**Buffer** (`Resources::gradient`, uints, denoised graph only, not aliased): per cell of capacity (cells of 4
 sampled pixels, the finest supported, so a `pso.recompile` of the cell size needs no rebuild), two record sections by frame parity
 (8 words), the raw gradient (3 words) and two held gradients by parity: 21 words a cell, 5.4 MB at 2560×1600
 (`STOCHASTIC_GRADIENT_WORDS_PER_CELL`, `StochasticGradientCapacity` and the section offsets in `stochasticLightingRootConstants.h`).
@@ -781,7 +784,7 @@ term's walk and the far field compiled in it is 161, with either alone 128.
 
 ## Shading convention
 
-`shaders/Include/stochasticLighting.hlsli`. A sample of light *i* contributes
+`Plugins/StochasticLighting/shaders/include/stochasticCommon.hlsli`. A sample of light *i* contributes
 
     f_i · V / p(i)
 
@@ -800,8 +803,8 @@ alpha test (`CLodRtTrace`). Lights without `shadowCaster` take `V = 1`.
 ## Reference
 
 `stochasticLightingReference` (menu: **Reference**, beside the checkbox; `SARP_STOCHASTIC_REFERENCE=1`) replaces the
-estimator with the reference (`StochasticSamplePass` in `StochasticLightingPassMode::Reference`, registered as
-`StochasticReferencePass`; `shaders/Stochastic/stochasticReference.hlsl`). For every light in the pixel's froxel, the sun
+estimator with the reference (`SamplePass` with `SampleKernel::Reference`, registered as
+`StochasticReferencePass`; `Plugins/StochasticLighting/shaders/stochasticReference.hlsl`). For every light in the pixel's froxel, the sun
 included, it traces one ray to a fresh point on the light's sphere (or direction in its disc), and it keeps a running average per
 pixel (RGBA32F, rgb the mean and a the count) while nothing changes. It restarts when the unjittered camera, the bytes
 of the published light tables, or the BVH's instance count, cluster count or CLAS builds change. The light tables'
@@ -884,7 +887,7 @@ analysis unless `--keep`. `scripts/stochastic_scaling.sh` with no arguments prin
   `pso.recompile`. The profile table's Sample column is the three split passes' sum (Select, Trace and Shade are shown too). A
   variant whose defines change the shader's Builtin resources fails to publish; the runner stops with the demo log's reason.
 - `--shader 'name=PATH'` runs variant `name` with the file PATH copied over the deployed `--shader-target` (default
-  `shaders/Stochastic/stochasticSelect.hlsl`); the deployed file is restored after the run. The file must reference the
+  `StochasticShaders/stochasticSelect.hlsl`); the deployed file is restored after the run. The file must reference the
   same Builtin resources. Each profile's summary is kept as `out/stochastic_scaling/<run>_<variant>.md`, so a run with
   `CONFIG` pointing at an NVPerf config (registers, instructions) keeps one per variant.
 - A variant key `"setting:NAME"` sets a setting instead of a define (`settings.set`), for example
@@ -963,15 +966,17 @@ An empty token reaches `RecordingContext::View` as "Foreign or stale declared vi
 
 | Path | Contents |
 |---|---|
-| `src/Lighting/Stochastic/StochasticLightingExtension.*` | The graph extension that places the passes before `DeferredShadingPass`. |
-| `src/Lighting/Stochastic/StochasticLightingResources.h` | What the passes share across frames: visible lists, surface history, the denoiser's textures, the guide, the signature and the mixture history, the visibility gradients' buffer. |
-| `src/Lighting/Stochastic/RenderPasses/StochasticSamplePass.h` | The pass for the estimator's three kernels (`StochasticSampleKernel`) and the reference (`StochasticLightingPassMode`), with the running average. |
-| `src/Lighting/Stochastic/RenderPasses/StochasticDenoisePass.h` | The denoiser's temporal and spatial passes (`StochasticDenoiseStage`). |
-| `src/Lighting/Stochastic/RenderPasses/StochasticGuidePass.h` | The guide for guide-normalized accumulation (`shaders/Stochastic/stochasticGuide.hlsl`: exact in small froxels, the far-field guide in large ones) and the light-mixture signature. |
-| `shaders/Include/stochasticLighting.hlsli` | Surface reconstruction, unshadowed light evaluation, the shadow ray (`StochasticLightShadowRay`, `StochasticLightShadowRayFrom`). |
-| `shaders/PerPassRootConstants/stochasticLightingRootConstants.h` | Root constant slots (shares the secondary rays' TLAS slots), the flags, the reduced-resolution sampling pattern the estimator and denoiser share, the demodulated domain the guide and denoiser share, the surface history's octahedral normal (`StochasticPackNormal`, `StochasticUnpackNormal`), the light-mixture signature's packing, overlap and block size, and the visibility gradients' slot, flags, cell and buffer layout. |
-| `shaders/Stochastic/` | The passes' shaders: `stochasticSelect.hlsl`, `stochasticTrace.hlsl` and `stochasticShade.hlsl` (the estimator's three kernels; with visibility gradients, the records, the matched rays and the held gradient), `stochasticReference.hlsl`, `stochasticDenoise.hlsl`, `stochasticGuide.hlsl`. |
-| `shaders/Include/stochasticSplit.hlsli` | What the estimator's kernels pass between them: sample slots, pixel words, the ray list's entries, the shared-exponent radiance packing. |
+| `Plugins/StochasticLighting/include/StochasticLighting/StochasticLighting.h` | The module's interface: `stochastic::MakeExtension`, its `Options` and `Frame`, the named inputs (`stochastic::in`) and the guide's name (`stochastic::res::Guide`). [The module's README](Plugins/StochasticLighting/README.md) covers what a host gives. |
+| `Plugins/StochasticLighting/src/StochasticLighting.cpp` | The graph extension, which places the passes at `Options::insertPoint` (BasicRenderer: before `DeferredShadingPass`), and the passes: `GuidePass` (the guide for guide-normalized accumulation and the light-mixture signature), `SamplePass` (the estimator's three kernels and the reference, `SampleKernel`, with the running average) and `DenoisePass` (the denoiser's temporal and spatial passes, `DenoiseStage`). |
+| `Plugins/StochasticLighting/src/StochasticResources.*` | What the passes share across frames: visible lists, surface history, the denoiser's textures, the guide, the signature and the mixture history, the visibility gradients' buffer, and the frame constants. |
+| `Plugins/StochasticLighting/shaders/include/stochasticCommon.hlsli` | What the kernels share: the frame, the named inputs, random numbers, surface reconstruction from linear depth, light shapes and the shadow ray (`StochasticLightShadowRay`, `StochasticLightShadowRayFrom`). It includes the host's interfaces each kernel asks for. |
+| `Plugins/StochasticLighting/include/StochasticLighting/RootConstants/stochasticLightingRootConstants.h` | Root constant slots (with the four host root values for the visibility interface), the flags, the reduced-resolution sampling pattern the estimator and denoiser share, the demodulated domain the guide and denoiser share, the surface history's octahedral normal (`StochasticPackNormal`, `StochasticUnpackNormal`), the light-mixture signature's packing, overlap and block size, and the visibility gradients' slot, flags, cell and buffer layout. |
+| `Plugins/StochasticLighting/shaders/` | The passes' shaders: `stochasticSelect.hlsl`, `stochasticTrace.hlsl` and `stochasticShade.hlsl` (the estimator's three kernels; with visibility gradients, the records, the matched rays and the held gradient), `stochasticReference.hlsl`, `stochasticDenoise.hlsl`, `stochasticGuide.hlsl`. |
+| `Plugins/StochasticLighting/shaders/include/stochasticSplit.hlsli` | What the estimator's kernels pass between them: sample slots, pixel words, the ray list's entries, the shared-exponent radiance packing. |
+| `BasicRenderer/shaders/host/stochastic_lights.hlsli` | BasicRenderer's `stochastic.lights.v1`: its `LightInfo` table, the light model's falloff, the light grid's froxel as the candidates, the directional scan. |
+| `BasicRenderer/shaders/host/stochastic_surface.hlsli` | BasicRenderer's `stochastic.surface.v1`: the canonical surface as the deferred pass rebuilds it, the OpenPBR light loop's contribution, selection's importance and the guide's BRDF knobs (`STOCHASTIC_GUIDE_*`). |
+| `BasicRenderer/shaders/host/stochastic_visibility.hlsli` | BasicRenderer's `stochastic.visibility.v1`: one ray through CLod's ray tracing scene (`STOCHASTIC_SHADOW_RAY_FLAGS`). |
+| `BasicRenderer/src/Integrations/Stochastic/BrStochastic.*` | BasicRenderer's use of the module: options from the settings, the frame source, what its interfaces read, the TLAS root values, the scene revision, and the bindings of `stochastic::in` to its resources. |
 | `scripts/stochastic_scaling.sh`, `scripts/stochastic_scaling_analysis.py` | The benchmark runner and its analysis ("Running the benchmarks"). |
 | `config/stochastic_scaling.json` | The runner's sampling config: the stochastic passes, deferred shading, the light grid's three passes. |
 | `config/stochastic_sample_nvperf.json` | NVPerf counters for the estimator's passes (`CONFIG=` for the runner). |

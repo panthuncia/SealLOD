@@ -8,7 +8,7 @@
 
 #include "include/dynamicSwizzle.hlsli"
 #include "include/materialTextureBinding.hlsli"
-#include "include/terrainCommon.hlsli"
+#include "include/materials/terrainMaterial.hlsli"
 #include "include/clodReyesTransition.hlsli"
 #include "CLodShaders/include/clodScene.hlsli"
 
@@ -122,9 +122,9 @@ bool ReyesEstimateTerrainDerivativesFromPatch(
         position0WS,
         position1WS,
         position2WS,
-        TerrainSkyrimXYFromRendererPosition(position0WS),
-        TerrainSkyrimXYFromRendererPosition(position1WS),
-        TerrainSkyrimXYFromRendererPosition(position2WS),
+        TerrainXYFromWorldPosition(position0WS),
+        TerrainXYFromWorldPosition(position1WS),
+        TerrainXYFromWorldPosition(position2WS),
         dTerrainDx,
         dTerrainDy);
     if (!valid)

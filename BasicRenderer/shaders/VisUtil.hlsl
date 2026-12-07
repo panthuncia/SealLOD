@@ -7,6 +7,7 @@
 #include "include/visibilityPacking.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/materialFlags.hlsli"
+#include "TerrainShaders/include/TerrainGpuTypes.h"
 #include "host/clod_material.hlsli"
 
 static const uint TERRAIN_REGION_BIN_COUNT = 65536u;
@@ -88,7 +89,7 @@ bool TryGetMaterialEvalDataIndexFromCluster(
 
 uint TerrainRegionBinFromPosition(uint terrainSetIndex, float3 positionWS)
 {
-    StructuredBuffer<TerrainSetInfo> terrainSets = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Terrain::Sets)];
+    StructuredBuffer<TerrainSetInfo> terrainSets = ResourceDescriptorHeap[ResourceDescriptorIndex(Terrain::Sets)];
     TerrainSetInfo terrain = terrainSets[terrainSetIndex];
     if (terrain.regionSizeWorld <= 0.0f || terrain.regionCountX == 0u || terrain.regionCountY == 0u)
     {

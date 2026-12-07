@@ -6,6 +6,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 namespace {
 
@@ -45,6 +46,9 @@ void br::assets::RegisterHeadlessStaticImportSettings()
 void br::assets::InitializeShaderArtifactCompiler()
 {
 	PSOManager::GetInstance().initializeShaderCompiler();
+	// CLod's raster pipeline descriptions read its host services, which a headless compiler (the preprocessor) never had
+	// installed by a renderer.
+	br::render::EnsureBrCLodHostServices();
 }
 
 void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)

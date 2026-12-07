@@ -797,7 +797,7 @@ void TestMaterialEvaluationRecording()
     using Kind = DeclaredFrame::Kind;
     constexpr uint64_t stride = sizeof(MaterialEvaluationIndirectCommand);
     // The programs name a declared input, an RVT slot and an optional undeclared slot.
-    const org::PipelineResources reflection{{"Builtin::Test::MaterialInput", "Builtin::Terrain::Rvt::Regions"},
+    const org::PipelineResources reflection{{"Builtin::Test::MaterialInput", "Terrain::RvtPageTable"},
         {"Builtin::Test::MaterialOptional"}};
     for (const bool terrainRvt : {false, true}) {
         DeclaredFrame declared;
@@ -927,7 +927,6 @@ void TestSoftwareRasterRecording()
         bindings.cacheSkin = br::tests::ModulePipelineOf(Pipeline(14));
         bindings.cacheResolve = br::tests::ModulePipelineOf(Pipeline(15));
         bindings.pageTable = declared.Declare();
-        bindings.clipmapInfo = declared.Declare(Kind::ShaderResource);
         bindings.physicalPages = declared.Declare();
         bindings.dynamicPages = declared.Declare();
         bindings.telemetry = declared.Declare();

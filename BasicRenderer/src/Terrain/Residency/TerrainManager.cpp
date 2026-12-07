@@ -1,5 +1,6 @@
 #include <BasicRenderer/Assets/TexturePipeline.h>
 #include "Terrain/Residency/TerrainManager.h"
+#include <Terrain/Terrain.h>
 
 #include <algorithm>
 #include <atomic>
@@ -316,7 +317,7 @@ namespace {
         return result;
     }
 
-    DirectX::XMUINT3 NormalChannelsForTexture(const std::shared_ptr<TextureAsset>& texture)
+    terrain::gpu::uint3 NormalChannelsForTexture(const std::shared_ptr<TextureAsset>& texture)
     {
         if (!texture) {
             return { 0u, 1u, 2u };
@@ -460,12 +461,12 @@ std::unique_ptr<TerrainManager> TerrainManager::CreateUnique()
 
 TerrainManager::TerrainManager()
 {
-    m_sets = DynamicStructuredBuffer<TerrainSetGPU>::CreateShared(1, "Builtin::Terrain::Sets", true);
-    m_layers = DynamicStructuredBuffer<TerrainLayerGPU>::CreateShared(1, "Builtin::Terrain::Layers", true);
-    m_stochasticLayers = DynamicStructuredBuffer<TerrainStochasticLayerGPU>::CreateShared(1, "Builtin::Terrain::StochasticLayers", true);
-    m_layerRefs = DynamicStructuredBuffer<TerrainLayerRefGPU>::CreateShared(1, "Builtin::Terrain::LayerRefs", true);
-    m_regions = DynamicStructuredBuffer<TerrainRegionGPU>::CreateShared(1, "Builtin::Terrain::Regions", true);
-    m_weightBlocks = DynamicStructuredBuffer<std::uint32_t>::CreateShared(1, "Builtin::Terrain::WeightBlocks", true);
+    m_sets = DynamicStructuredBuffer<TerrainSetGPU>::CreateShared(1, std::string(terrain::res::Sets), true);
+    m_layers = DynamicStructuredBuffer<TerrainLayerGPU>::CreateShared(1, std::string(terrain::res::Layers), true);
+    m_stochasticLayers = DynamicStructuredBuffer<TerrainStochasticLayerGPU>::CreateShared(1, std::string(terrain::res::StochasticLayers), true);
+    m_layerRefs = DynamicStructuredBuffer<TerrainLayerRefGPU>::CreateShared(1, std::string(terrain::res::LayerRefs), true);
+    m_regions = DynamicStructuredBuffer<TerrainRegionGPU>::CreateShared(1, std::string(terrain::res::Regions), true);
+    m_weightBlocks = DynamicStructuredBuffer<std::uint32_t>::CreateShared(1, std::string(terrain::res::WeightBlocks), true);
     m_textureGroup = std::make_shared<org::ResourceGroup>("Builtin::Terrain::TextureGroup");
     org::memory::SetResourceUsageHint(*m_sets, "Terrain material buffers");
     org::memory::SetResourceUsageHint(*m_layers, "Terrain material buffers");
@@ -547,12 +548,12 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
         TerrainLayerGPU layer = MakeFallbackLayer();
         if (i < desc.layers.size()) {
             const auto& source = desc.layers[i];
-            layer.fallbackColor = source.fallbackColor;
+            layer.fallbackColor = { source.fallbackColor.x, source.fallbackColor.y, source.fallbackColor.z, source.fallbackColor.w };
             layer.uvScale = source.uvScale;
             layer.flags = source.flags;
             layer.roughnessScale = source.roughnessScale;
             layer.specularLevel = source.specularLevel;
-            layer.glintParameters = source.glintParameters;
+            layer.glintParameters = { source.glintParameters.x, source.glintParameters.y, source.glintParameters.z, source.glintParameters.w };
             if ((source.flags & TERRAIN_LAYER_FLAG_SNOW) != 0u) {
                 ++snowLayerCount;
             }
@@ -1222,12 +1223,12 @@ std::vector<org::ResourceIdentifier> TerrainManager::GetSupportedKeys()
 std::vector<org::ResourceIdentifier> TerrainManager::GetSupportedResolverKeys()
 {
     return {
-		Builtin::Terrain::Sets,
-		Builtin::Terrain::Layers,
-		Builtin::Terrain::StochasticLayers,
-		Builtin::Terrain::LayerRefs,
-		Builtin::Terrain::Regions,
-		Builtin::Terrain::WeightBlocks,
+		std::string(terrain::res::Sets),
+		std::string(terrain::res::Layers),
+		std::string(terrain::res::StochasticLayers),
+		std::string(terrain::res::LayerRefs),
+		std::string(terrain::res::Regions),
+		std::string(terrain::res::WeightBlocks),
 		Builtin::Terrain::TextureGroup
 	};
 }
@@ -1235,12 +1236,12 @@ std::vector<org::ResourceIdentifier> TerrainManager::GetSupportedResolverKeys()
 std::shared_ptr<org::IResourceResolver> TerrainManager::ProvideResolver(org::ResourceIdentifier const& key)
 {
 	const auto text = key.ToString();
-	if (text == Builtin::Terrain::Sets) return m_terrainResolvers[0];
-	if (text == Builtin::Terrain::Layers) return m_terrainResolvers[1];
-	if (text == Builtin::Terrain::StochasticLayers) return m_terrainResolvers[2];
-	if (text == Builtin::Terrain::LayerRefs) return m_terrainResolvers[3];
-	if (text == Builtin::Terrain::Regions) return m_terrainResolvers[4];
-	if (text == Builtin::Terrain::WeightBlocks) return m_terrainResolvers[5];
+	if (text == terrain::res::Sets) return m_terrainResolvers[0];
+	if (text == terrain::res::Layers) return m_terrainResolvers[1];
+	if (text == terrain::res::StochasticLayers) return m_terrainResolvers[2];
+	if (text == terrain::res::LayerRefs) return m_terrainResolvers[3];
+	if (text == terrain::res::Regions) return m_terrainResolvers[4];
+	if (text == terrain::res::WeightBlocks) return m_terrainResolvers[5];
 	if (text == Builtin::Terrain::TextureGroup) return m_terrainResolvers[6];
     return nullptr;
 }

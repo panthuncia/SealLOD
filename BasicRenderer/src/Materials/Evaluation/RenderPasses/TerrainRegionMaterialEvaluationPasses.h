@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Integrations/Terrain/BrTerrain.h"
 #include <bit>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
@@ -128,7 +129,7 @@ public:
             "Builtin::VisUtil::PixelListBuffer",
             Builtin::PrimaryCamera::VisibilityTexture,
             Builtin::CameraBuffer,
-            Builtin::Terrain::Sets);
+            terrain::res::Sets);
         b->UnorderedAccess(
                 "Builtin::VisUtil::TerrainRegionPixelCountBuffer",
                 "Builtin::VisUtil::TerrainRegionActiveListBuffer",
@@ -197,7 +198,6 @@ public:
             "Builtin::VisUtil::PixelListBuffer",
             Builtin::PrimaryCamera::VisibilityTexture,
             Builtin::CameraBuffer,
-            Builtin::Terrain::Sets,
             "Builtin::VisUtil::TerrainRegionOffsetBuffer");
         b->UnorderedAccess(
                 "Builtin::VisUtil::TerrainRegionWriteCursorBuffer",
@@ -330,23 +330,6 @@ public:
             Builtin::SkeletonResources::SkinningInstanceInfo,
             Builtin::PerMaterialDataBuffer,
             "Builtin::PerMaterialEvalDataBuffer",
-            Builtin::Terrain::Sets,
-            Builtin::Terrain::Layers,
-            Builtin::Terrain::StochasticLayers,
-            Builtin::Terrain::LayerRefs,
-            Builtin::Terrain::Regions,
-            Builtin::Terrain::WeightBlocks,
-            Builtin::Terrain::RvtInfo,
-            Builtin::Terrain::RvtClipInfos,
-            Builtin::Terrain::RvtPageTable,
-            Builtin::Terrain::RvtPageKeys,
-            Builtin::Terrain::RvtPhysicalPageOwner,
-            Builtin::Terrain::RvtPhysicalPageAtlas,
-            Builtin::Terrain::RvtHeightResidentCache,
-            Builtin::Terrain::RvtHeightAtlas,
-            Builtin::Terrain::RvtAlbedoAtlas,
-            Builtin::Terrain::RvtNormalAtlas,
-            Builtin::Terrain::RvtMaterialAtlas,
             Builtin::Material::TextureStreamingMetadataBuffer,
             Builtin::CLod::GroupChunks,
             Builtin::CLod::Groups,
@@ -368,12 +351,10 @@ public:
 				Builtin::Surface::Identity,
 				Builtin::Surface::Records,
 				Builtin::DebugVisualization,
-                Builtin::Terrain::RvtRequestMasks,
-                Builtin::Terrain::RvtRequestList,
-                Builtin::Terrain::RvtCounters,
-                Builtin::Terrain::RvtStats,
 				Builtin::Material::TextureStreamingFeedbackBuffer);
         b->ConstantBuffer(Builtin::PerFrameBuffer);
+        // The terrain module's frame, the material rows, and the RVT's pages and requests (region evaluation runs with the RVT).
+        br::render::DeclareBrTerrainSampling(*b, true);
         bindings.arguments = b->IndirectArguments("Builtin::IndirectCommandBuffers::TerrainRegionMaterialEvaluationCommandBuffer");
         bindings.activeCount = b->IndirectArguments("Builtin::VisUtil::TerrainRegionActiveCountBuffer");
         bindings.signature = br::render::DeclareCommandSignature(br::render::TerrainRegionMaterialEvaluationCommandSignature());

@@ -405,13 +405,13 @@ void Renderer::SetSettings() {
         "enableTerrainRvt",
         m_pipelineRecipe.Contains<br::pipeline::TerrainRvtTechnique>());
     settingsManager.registerSetting<bool>("forceDirectTerrainRvtFallback", false);
-    // TerrainRvt::RefreshStalePagesSettingName: re-render RVT pages once a source texture they were short of improves.
+    // terrain::RvtConfig::refreshStalePages (BrTerrainRvtConfig): re-render RVT pages once a source texture they were short of improves.
     // SARP_TERRAIN_RVT_REFRESH=0 starts with it off (the menu switches it at runtime).
     settingsManager.registerSetting<bool>("terrainRvtRefreshStalePages", [] {
         const char* value = std::getenv("SARP_TERRAIN_RVT_REFRESH");
         return !(value && value[0] == '0');
     }());
-    // TerrainRvt::CompressionSettingName: block-compressed RVT atlases. SARP_TERRAIN_RVT_COMPRESSION=0 starts with it off.
+    // terrain::RvtConfig::compression (BrTerrainRvtConfig): block-compressed RVT atlases. SARP_TERRAIN_RVT_COMPRESSION=0 starts with it off.
     settingsManager.registerSetting<bool>("terrainRvtCompression", [] {
         const char* value = std::getenv("SARP_TERRAIN_RVT_COMPRESSION");
         return !(value && value[0] == '0');
@@ -499,9 +499,9 @@ void Renderer::SetSettings() {
     if (ReadTruthyEnvironmentFlag("SARP_RT_SHADOWS")) m_rayTracedShadows = true;
     if (ReadTruthyEnvironmentFlag("SARP_RT_PRIMARY")) m_rayTracedPrimaryVisibilityMode = 1u;
     if (ReadTruthyEnvironmentFlag("SARP_RT_PRIMARY_COMPARE")) m_rayTracedPrimaryVisibilityMode = 2u;
-    // Stochastic direct lighting (docs/stochastic_lighting.md): spot and point lights sampled and shadowed by ray instead of the
-    // virtual shadow map's local faces. Needs the shadow map (for the sun), clustered lighting and cluster ray tracing; the
-    // recipe keeps it while path tracing replaces raster, and it takes effect again when raster comes back.
+    // Stochastic direct lighting (docs/stochastic_lighting.md): every light, the sun included, sampled stochastically and
+    // shadowed by traced rays instead of the virtual shadow map. Needs clustered lighting and cluster ray tracing; the recipe
+    // keeps it while path tracing replaces raster, and it takes effect again when raster comes back.
     if (ReadTruthyEnvironmentFlag("SARP_STOCHASTIC_LIGHTING")) {
         m_pipelineRecipe.Add<br::pipeline::StochasticDirectLightingTechnique>();
     }

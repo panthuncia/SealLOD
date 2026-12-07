@@ -1,0 +1,35 @@
+#pragma once
+
+#include <memory>
+
+#include <Terrain/Terrain.h>
+
+namespace org { class IRenderGraphExtension; class RenderGraph; class RenderPassBuilder; using PassBuilder = RenderPassBuilder; }
+
+// BasicRenderer's use of the terrain module (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
+// BasicRenderer publishes the material rows (TerrainManager, under terrain::res names), implements terrain.textures.v1 over its
+// texture streaming (shaders/host/terrain_textures.hlsli), posts the frame (the primary camera and the terrain settings), and its
+// material evaluation, path tracer and reflections call terrain.sample.v1 (shaders/Include/materials/terrainMaterial.hlsli adapts
+// it to MaterialInputs).
+namespace br::render {
+
+	// The RVT's settings now (terrainRvt*), clamped for this device.
+	terrain::RvtConfig BrTerrainRvtConfig();
+
+	// Render thread, before a build: the frame buffer, and with rvt the RVT's resources for the settings' shape.
+	void EnsureBrTerrainPersistent(terrain::Persistent& persistent, bool rvt);
+
+	// The frame's upload and, with rvt, the RVT's passes at insertPoint: after material binning and before the first pass that
+	// samples the terrain (RendererGraphConstruction computes it from the recipe).
+	std::unique_ptr<org::IRenderGraphExtension> MakeBrTerrainExtension(std::shared_ptr<const terrain::Persistent> persistent, bool rvt,
+		org::ExternalInsertPoint insertPoint);
+
+	// What BasicRenderer's terrain.textures.v1 reads and writes: the per-frame constants, the streaming metadata and the streaming
+	// feedback.
+	void DeclareBrTerrainTextures(org::PassBuilder& builder);
+
+	// On a BasicRenderer pass whose shaders sample the terrain: terrain::DeclareSampling (the material passes declare the texture
+	// interface's resources themselves, as they always read them).
+	void DeclareBrTerrainSampling(org::PassBuilder& builder, bool rvt);
+
+} // namespace br::render

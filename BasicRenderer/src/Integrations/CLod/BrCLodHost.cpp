@@ -23,7 +23,6 @@
 #include "Integrations/CLod/BrCLodRuntime.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include "PostProcessing/Downsampling/RenderPasses/Downsample.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
@@ -84,7 +83,6 @@ namespace br::render {
 		services.rasterBucketDefines = BrCLodRasterBucketDefines;
 		// The renderer's graphs bind ORG's global heaps, which the default service allocates from.
 		services.descriptors = org::runtime::CreateDefaultDescriptorService();
-		services.makeLinearDepthDownsamplePass = [] { return std::make_shared<DownsamplePass>(); };
 		services.pipelineDebugDefines = BrPipelineDebugDefines;
 		// An NVPerf capture holds streaming whole; deterministic sampling holds only new feedback.
 		services.streamingHold = [] {

@@ -17,9 +17,9 @@ void EvaluateTerrainRegionMaterialGroupCS(
     uint count = IndirectCommandSignatureRootConstant3;
     uint dispatchXDimension = IndirectCommandSignatureRootConstant4;
 
-    StructuredBuffer<TerrainSetInfo> terrainSets = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Terrain::Sets)];
-    StructuredBuffer<TerrainRegionInfo> terrainRegions = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Terrain::Regions)];
-    StructuredBuffer<uint> terrainWeightBlocks = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Terrain::WeightBlocks)];
+    StructuredBuffer<TerrainSetInfo> terrainSets = ResourceDescriptorHeap[ResourceDescriptorIndex(Terrain::Sets)];
+    StructuredBuffer<TerrainRegionInfo> terrainRegions = ResourceDescriptorHeap[ResourceDescriptorIndex(Terrain::Regions)];
+    StructuredBuffer<uint> terrainWeightBlocks = ResourceDescriptorHeap[ResourceDescriptorIndex(Terrain::WeightBlocks)];
     TerrainLoadRegionWeightBlocksToShared(terrainSets, terrainRegions, terrainWeightBlocks, terrainSetIndex, regionIndex, groupIndex);
 
     uint idx = dispatchThreadId.y * dispatchXDimension + dispatchThreadId.x;

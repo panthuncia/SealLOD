@@ -1,0 +1,67 @@
+#ifndef HOST_TERRAIN_TEXTURES_HLSLI
+#define HOST_TERRAIN_TEXTURES_HLSLI
+
+// BasicRenderer's terrain.textures.v1: the terrain module's (Plugins/Terrain) layer textures through BasicRenderer's texture
+// streaming. Included from TerrainShaders/include/terrainTextures.hlsli.
+//
+//   TerrainHostFeedback                the material's selected-mip debug state (MaterialTextureFeedback)
+//   TerrainHostSampleGrad              SampleMaterialTexture2DGrad: the resident image, and the wanted mip recorded in the
+//                                      streaming feedback buffer (word 2 * id, utilities.hlsli)
+//   TerrainHostTextureFullSize         the streaming metadata's full mip 0 size
+//   TerrainHostResidentTopMip          the streaming metadata's resident top mip
+//   TerrainHostRequestTopMip           the streaming feedback buffer's word for the texture
+//
+// The module's page generation observes the streamed requests (TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER), through utilities.hlsli's
+// BR_TEXTURE_STREAMING_REQUEST_OBSERVER. Readers declare Builtin::PerFrameBuffer (the selected-mip debug view),
+// Builtin::Material::TextureStreamingMetadataBuffer and, for requests, Builtin::Material::TextureStreamingFeedbackBuffer (BrTerrain's
+// declareTextures, and each consumer pass).
+
+#if defined(TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER)
+#if defined(__UTILITY_HLSL__)
+#error "host/terrain_textures.hlsli: utilities.hlsli was included before the module's request observer was defined"
+#endif
+#define BR_TEXTURE_STREAMING_REQUEST_OBSERVER TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER
+#endif
+
+#include "include/cbuffers.hlsli"
+#include "include/structs.hlsli"
+#include "include/utilities.hlsli"
+
+typedef MaterialTextureFeedback TerrainHostFeedback;
+
+float4 TerrainHostSampleGrad(Texture2D<float4> tex, SamplerState samp, uint streamingId, float2 uv, float2 ddx, float2 ddy,
+    inout TerrainHostFeedback feedback)
+{
+    return SampleMaterialTexture2DGrad(tex, samp, streamingId, uv, ddx, ddy, feedback);
+}
+
+float4 TerrainHostSampleGrad(Texture2D<float4> tex, SamplerState samp, uint streamingId, float2 uv, float2 ddx, float2 ddy)
+{
+    return SampleMaterialTexture2DGrad(tex, samp, streamingId, uv, ddx, ddy);
+}
+
+float2 TerrainHostTextureFullSize(uint streamingId, uint residentWidth, uint residentHeight)
+{
+    return ResolveTextureStreamingTexelScale(LoadTextureStreamingInfo(streamingId), residentWidth, residentHeight);
+}
+
+uint TerrainHostResidentTopMip(uint streamingId)
+{
+    const TextureStreamingGPUInfo streamingInfo = LoadTextureStreamingInfo(streamingId);
+    if ((streamingInfo.flags & kTextureStreamingFlagEnabled) == 0u)
+    {
+        return TERRAIN_HOST_NOT_STREAMED;
+    }
+    return streamingInfo.imageDescriptorIndex != 0xffffffffu ? streamingInfo.residentTopMip : 31u;
+}
+
+void TerrainHostRequestTopMip(uint streamingId, uint mip)
+{
+    RWStructuredBuffer<uint> textureFeedback =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Material::TextureStreamingFeedbackBuffer)];
+    uint previousRequestedTopMip;
+    // Texture words sit at 2 * streamingId, stored as mip + 1; the odd words are material footprints (utilities.hlsli).
+    InterlockedMin(textureFeedback[streamingId * 2u], mip + 1u, previousRequestedTopMip);
+}
+
+#endif // HOST_TERRAIN_TEXTURES_HLSLI

@@ -63,14 +63,14 @@
 #include "Lighting/Environment/RenderPasses/SkyboxRenderPass.h"
 #include "Lighting/PathTracing/RenderPasses/PathTracePass.h"
 #include "Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
-#include "Lighting/Stochastic/StochasticLightingExtension.h"
+#include "Integrations/Stochastic/BrStochastic.h"
 #include "Camera/Lens/RenderPasses/LensSelfTestPass.h"
 #include "Camera/Lens/RenderPasses/LensFocusPass.h"
 #include "Camera/Lens/RenderPasses/LensFlarePasses.h"
 #include "Lighting/Environment/RenderPasses/EnvironmentFilterPass.h"
 #include "Diagnostics/RenderPasses/DebugSpheresPass.h"
 #include "Diagnostics/RenderPasses/DebugSkeletonPass.h"
-#include "PostProcessing/Downsampling/RenderPasses/Downsample.h"
+#include "Integrations/DepthPyramid/BrDepthPyramid.h"
 #include "PostProcessing/ToneMapping/RenderPasses/Tonemapping.h"
 #include "PostProcessing/Upscaling/RenderPasses/UpscalingPass.h"
 #include "PostProcessing/Upscaling/RenderPasses/DilateMotionVectorsPass.h"
@@ -156,6 +156,7 @@
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
+#include "Integrations/Terrain/BrTerrain.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
 
 namespace {
@@ -263,6 +264,11 @@ std::string Renderer::HandleLensControl(const std::string& command, const std::s
     }
     if (!m_lensManager) throw std::runtime_error("the renderer has no lens manager");
     return m_lensManager->HandleControl(command, requestJson);
+}
+
+org::RenderGraph* Renderer::GetFrameEpochRenderGraph(uint32_t frameEpoch) {
+    if (!currentRenderGraph || !m_frameHost || !br::render::IsFrameEpoch(frameEpoch)) return nullptr;
+    return m_frameHost->Graph(br::render::HostEpochOf(frameEpoch));
 }
 
 bool Renderer::StochasticLightingRequested() const {
@@ -1124,8 +1130,15 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
         in.vsmTransformChangedQuery = m_vsmTransformChangedQuery;
     }
 
-    build.Outputs(br::render::kVisibilityEpoch).terrainRvtResources = m_producerPersistentState->terrainRvtResources;
-    build.Outputs(br::render::kVisibilityEpoch).terrainRvtGeneration = m_producerPersistentState->terrainRvtGeneration;
+    // The terrain module's frame buffer and, with the RVT, its pages for the settings' shape (made again when it changed or a
+    // content change invalidated them), copied: the render thread may invalidate them while the build runs.
+    {
+        auto& terrainState = m_producerPersistentState->terrain;
+        if (!terrainState) terrainState = std::make_shared<terrain::Persistent>();
+        in.terrainRvt = m_pipelineRecipe.Contains<br::pipeline::TerrainRvtTechnique>();
+        br::render::EnsureBrTerrainPersistent(*terrainState, in.terrainRvt);
+        in.terrain = std::make_shared<const terrain::Persistent>(*terrainState);
+    }
 
     // What the build reads of the renderer's own state, copied: the render thread keeps changing it while the build runs.
     in.recipe = std::make_shared<const PipelineRecipe>(m_pipelineRecipe);
@@ -1266,9 +1279,6 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
         m_materialEvaluationInputs = out.materialEvaluationInputs;
         if (out.visibilityBuffer)
             m_pViewManager->AttachVisibilityBuffer(build.inputs.primaryViewID, out.visibilityBuffer, build.inputs.frameInterface.visibilityHeadPointers);
-        // Unless a terrain RVT setting invalidated the cache while the build ran: the next build makes it again.
-        if (out.terrainRvt && out.terrainRvtGeneration == m_producerPersistentState->terrainRvtGeneration)
-            m_producerPersistentState->terrainRvtResources = out.terrainRvtResources;
     }
     if (build.Declares(br::render::kShadingEpoch)) m_pathTraceState = build.Outputs(br::render::kShadingEpoch).pathTraceState;
 }
@@ -1559,6 +1569,9 @@ void Renderer::DeclareFrameProviders(org::RenderGraph& graph) {
     // The directional virtual shadow map, which Visibility's shadow variant writes and Shading's receivers (deferred shading, the
     // alpha variant) read: the renderer's objects, so a graph of another epoch binds what Visibility's graph writes even when it
     // is rebuilt alone. Visibility's own graph takes them from the variant.
+    // The terrain module's frame and RVT pages, which Visibility's terrain extension writes and every epoch's samplers read
+    // (material evaluation, CLod's Reyes displacement, reflections, the path tracer).
+    if (in.terrain) terrain::RegisterResources(graph, *in.terrain, in.terrainRvt);
     const uint32_t hostEpoch = graph.PassEpochFilter();
     if (in.directionalVsm && hostEpoch != br::render::kNoFrameEpoch && hostEpoch != br::render::HostEpochOf(br::render::kVisibilityEpoch)) {
         const auto& vsm = *in.directionalVsm;
@@ -1742,13 +1755,11 @@ void Renderer::DeclareVisibilityPasses(const br::render::FramePassDeclaration& d
         break;
     }
     case VisibilityMaterialBinning:
-        RegisterVisUtilResources(&graph, false);
+        RegisterVisUtilResources(&graph);
         BuildVisibilityMaterialBinningPipeline(&graph, materialEvaluationInputs);
         break;
     case TerrainRvt:
-        out.terrainRvt = true;
-        RegisterVisUtilResources(&graph, true, false, &out.terrainRvtResources);
-        BuildTerrainRvtPipeline(&graph);
+        // The terrain module's extension adds the RVT's passes ("Terrain", MakeFrameExtensions).
         break;
     case TerrainRegionMaterialEvaluation:
         BuildTerrainRegionMaterialEvaluationPipeline(&graph, materialEvaluationInputs);
@@ -2047,15 +2058,6 @@ void Renderer::DeclareFramePasses(org::RenderGraph& graph) {
 		probeGraphBuildPhase(("DeclareFramePasses after technique " + std::to_string(static_cast<uint32_t>(entry.id))).c_str());
 	}
     }
-    // Terrain RVT's persistent atlases and tables, which Visibility's RVT passes register and Shading's ray traced passes
-    // (reflections, the path tracer) sample: the same objects in a graph without Visibility. This build's Visibility outputs
-    // hold the renderer's (MakeFrameBuild), with what a Visibility declaration of this build added.
-    if (hostEpoch != br::render::kNoFrameEpoch && hostEpoch != br::render::HostEpochOf(br::render::kVisibilityEpoch)
-        && recipe.Contains<br::pipeline::TerrainRvtTechnique>()) {
-        for (const auto& [name, resource] : frameBuild->Outputs(br::render::kVisibilityEpoch).terrainRvtResources)
-            graph.RegisterResource(name, resource);
-    }
-
     probeGraphBuildPhase("DeclareFramePasses before CompileStructural");
 #if BASICRENDERER_HAS_INTEROP_VALIDATION
     if (DeviceManager::GetInstance().IsMultiRHIEnabled())
@@ -2246,10 +2248,24 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
 
     // The technique extensions, in a fixed order: a technique the recipe lacks has no maker.
     // VirtualShadows (the VSM's page management and its other writers) gathers after CLodShadow, its first writer.
-    for (const char* id : { "CLodOpaque", "CLodRayTracing", "CLodAlpha", "OitAvboit", "CLodShadow", "VirtualShadows", "StochasticLighting" }) {
+    // DepthPyramid (the pyramid over the views' linear depth) gathers after CLodOpaque, whose depth copies it follows.
+    // Terrain (the frame's upload and the RVT's passes) gathers after material binning, before the material evaluation that samples it.
+    for (const char* id : { "CLodOpaque", "DepthPyramid", "CLodRayTracing", "CLodAlpha", "OitAvboit", "CLodShadow", "VirtualShadows", "StochasticLighting", "Terrain" }) {
         ids.push_back(id);
     }
-    epochs["CLodOpaque"] = epochs["CLodRayTracing"] = epochs["CLodShadow"] = epochs["VirtualShadows"] = br::render::kVisibilityEpoch;
+    epochs["CLodOpaque"] = epochs["DepthPyramid"] = epochs["CLodRayTracing"] = epochs["CLodShadow"] = epochs["VirtualShadows"] = epochs["Terrain"] = br::render::kVisibilityEpoch;
+    {
+        // After the material binning that the RVT's passes follow, and before the first pass that samples the terrain: region
+        // evaluation, else material evaluation. A recipe with neither (path tracing) puts them at the end of Visibility.
+        org::ExternalInsertPoint terrainInsert;
+        if (m_pipelineRecipe.Contains<br::pipeline::VisibilityMaterialBinningTechnique>()) terrainInsert.after.push_back("BuildMaterialIndirectCommandBufferPass");
+        if (m_pipelineRecipe.Contains<br::pipeline::TerrainRegionMaterialEvaluationTechnique>()) terrainInsert.before.push_back("TerrainRegionCounterResetPass");
+        if (m_pipelineRecipe.Contains<br::pipeline::MaterialEvaluationTechnique>()) terrainInsert.before.push_back("ResolveMaterialTextureDescriptorsPass");
+        if (terrainInsert.after.empty() && terrainInsert.before.empty()) terrainInsert = org::ExternalInsertPoint::End();
+        makers["Terrain"] = [terrainState = in.terrain, rvt = in.terrainRvt, terrainInsert]() -> ExtensionPtr {
+            return br::render::MakeBrTerrainExtension(terrainState, rvt, terrainInsert);
+        };
+    }
     epochs["CLodAlpha"] = epochs["OitAvboit"] = epochs["StochasticLighting"] = br::render::kShadingEpoch;
     const auto streaming = persistent.clodStreaming;
     const auto slabs = m_pMeshManager ? m_pMeshManager->GetCLodSlabResourceGroup() : nullptr;
@@ -2305,15 +2321,10 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 break;
             case br::pipeline::TechniqueId::StochasticDirectLighting:
                 if (in.stochasticLightingActive) {
-                    // Its options from the build's settings snapshot; it makes its resources in every build.
-                    auto& settings = SettingsManager::GetInstance();
-                    const br::render::StochasticLightingOptions stochasticOptions{
-                        .reference = settings.getSettingGetter<bool>("stochasticLightingReference")(),
-                        .accumulate = settings.getSettingGetter<bool>("stochasticLightingAccumulate")(),
-                        .denoise = settings.getSettingGetter<bool>("stochasticLightingDenoise")(),
-                        .downsample = settings.getSettingGetter<uint32_t>("stochasticLightingDownsample")() };
-                    makers["StochasticLighting"] = [rayTracing = m_clodRayTracingSystem, slabs, stochasticOptions]() -> ExtensionPtr {
-                        return std::make_unique<br::render::StochasticLightingExtension>(rayTracing, slabs, stochasticOptions);
+                    // The stochastic lighting module (Plugins/StochasticLighting), its options from the settings at each graph build;
+                    // it makes its resources in every build.
+                    makers["StochasticLighting"] = [rayTracing = m_clodRayTracingSystem, slabs]() -> ExtensionPtr {
+                        return br::render::MakeBrStochasticExtension(rayTracing, slabs);
                     };
                 }
                 return;
@@ -2375,6 +2386,11 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             makers[extensionId] = [extensionType, maxClusters, variantOptions]() -> ExtensionPtr {
                 return clod::MakeCLodExtension(extensionType, maxClusters, variantOptions);
             };
+            // The depth pyramid after each opaque raster phase (Plugins/DepthPyramid), which CLod's occlusion culling reads.
+            // Path tracing rasterizes nothing.
+            if (id == br::pipeline::TechniqueId::ClusterLod && !pathTraced) {
+                makers["DepthPyramid"] = []() -> ExtensionPtr { return br::render::MakeBrDepthPyramidExtension(); };
+            }
 
             if (id == br::pipeline::TechniqueId::ClusterLod && rayTracingSystem && !unifiedCulling) {
                 const uint32_t rayTracingClusters = rayTracingSystem->GetLimits().maxClustersInBvh;
@@ -2488,13 +2504,14 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
     m_frameHostExtensionIds.clear();
     m_frameHostExtensionEpochs.clear();
     // A module's bindings: the recipe's (PipelineRecipe::AddExtension) when it gives any, else BasicRenderer's CLod bindings for
-    // the CLod extension ids, its transparency bindings (MakeBrOitBindings) for OitAvboit. Empty for the renderer's own and older
+    // the CLod extension ids, its transparency bindings (MakeBrOitBindings) for OitAvboit, and so on per module. Empty for the renderer's own and older
     // extensions.
     const auto bindingsOf = [this](const std::string& id) -> org::ModuleBindings {
         org::ModuleBindings bindings = m_pipelineRecipe.ExtensionBindings(id);
         if (kAttachCLodBindings && bindings.Empty() && br::render::IsBrCLodExtensionId(id)) return br::render::MakeBrCLodBindings();
         if (bindings.Empty() && id == "OitAvboit") return br::render::MakeBrOitBindings();
         if (bindings.Empty() && id == "VirtualShadows") return br::render::MakeBrVsmBindings();
+        if (bindings.Empty() && id == "StochasticLighting") return br::render::MakeBrStochasticBindings();
         return bindings;
     };
     const auto add = [&, this](std::string id, org::GraphHost::ExtensionFactory factory) {

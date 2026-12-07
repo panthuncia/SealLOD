@@ -61,7 +61,18 @@ the AVBOIT extension and its passes (`ORGTransparency::Avboit`, `OIT/OitAvboitEx
 BasicRenderer's side (bindings, shader interfaces, module host, view depth range) is `src/Integrations/Transparency/`;
 `OitModuleBoundaryAudit` keeps host and provider headers out of the module. `Plugins/CORTAO/` (the ORG-CORTAO submodule) is
 CORTAO screen-space AO (`ORGCORTAO::CORTAO`, `cortao::AddPasses` in `CORTAO/Cortao.h`). Its shaders are staged into
-`CortaoShaders/`, and BasicRenderer's side is `src/Integrations/CORTAO/`. A new module shader prefix is registered in
+`CortaoShaders/`, and BasicRenderer's side is `src/Integrations/CORTAO/`. `Plugins/DepthPyramid/` (the ORG-DepthPyramid
+submodule) is the Hi-Z depth pyramid (`ORGDepthPyramid::DepthPyramid`, `DepthPyramid/DepthPyramid.h`), staged into
+`DepthPyramidShaders/`, with BasicRenderer's side in `src/Integrations/DepthPyramid/`. `Plugins/StochasticLighting/` (the
+ORG-StochasticDI submodule) is stochastic direct lighting (`ORGStochasticLighting::StochasticLighting`,
+`stochastic::MakeExtension` in `StochasticLighting/StochasticLighting.h`), staged into `StochasticShaders/`. It reads the host's
+lights, surface and visibility through three HLSL interfaces that BasicRenderer implements in `shaders/host/stochastic_*.hlsli`;
+BasicRenderer's C++ side is `src/Integrations/Stochastic/`. `Plugins/Terrain/` (the ORG-TerrainRVT submodule) is the layered
+terrain material and its runtime virtual texture (`ORGTerrain::Terrain`, `terrain::MakeExtension` in `Terrain/Terrain.h`), staged
+into `TerrainShaders/`. BasicRenderer keeps the material rows (`src/Terrain/Residency/TerrainManager`), implements
+`shaders/host/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
+and its C++ side is `src/Integrations/Terrain/`. Each has a boundary audit (`DepthPyramidModuleBoundaryAudit`,
+`StochasticModuleBoundaryAudit`, `TerrainModuleBoundaryAudit`). A new module shader prefix is registered in
 `br::RegisterRendererShaderIncludePrefixes`, which `BrModuleHost` calls before any module registers its own. `CLodCacheTool/` links the renderer library for its USD importer, but must never create a
 device: it fails at exit if `d3d12.dll` or `dxgi.dll` was loaded.
 
