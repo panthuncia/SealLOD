@@ -843,7 +843,8 @@ void TerrainRvtRefreshStalePagesCS(uint3 tid : SV_DispatchThreadID)
         RWStructuredBuffer<uint> textureFeedback =
             ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Material::TextureStreamingFeedbackBuffer)];
         uint previousRequestedTopMip;
-        InterlockedMin(textureFeedback[textureID], wantedTopMip + 1u, previousRequestedTopMip);
+        // Texture words sit at 2 * streamingTextureID; the odd words are material footprints (utilities.hlsli).
+        InterlockedMin(textureFeedback[textureID * 2u], wantedTopMip + 1u, previousRequestedTopMip);
     }
 
     const bool rerender = UintRootConstant0 != 0u;
