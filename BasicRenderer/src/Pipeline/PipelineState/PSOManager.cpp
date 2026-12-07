@@ -811,7 +811,7 @@ namespace {
     }
 
     // The transparency module's provider-facing shaders (OitShaders/, Plugins/Transparency: oit_stage_module_shaders): the AVBOIT
-    // types structs.hlsli includes, and oit.fragment.v1.
+    // types structs.hlsli includes, and oit.fragment.v2.
     void RegisterTransparencyShaderRoot()
     {
         if (!HasShaderIncludePrefix("OitShaders/")) {

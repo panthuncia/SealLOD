@@ -11,6 +11,9 @@
 //                                                        software raster, 2 = voxel software raster)
 //   CLOD_DEBUG_MODE_ASSEMBLY_VOXEL_INHERITANCE           colour pixels by assembly role (payload: float3 colour)
 //   CLOD_DEBUG_MODE_ASSEMBLY_PARTS                       identify assembly parts (payload: uint id the host hashes to a colour)
+//   CLOD_DEBUG_MODE_TRANSPARENT_NODE_COUNT               deep visibility: fragments per pixel (payload: uint)
+//   CLOD_DEBUG_MODE_TRANSPARENT_DEPTH_COMPLEXITY         deep visibility: their count as a heatmap (payload: float3 colour)
+//   CLOD_DEBUG_MODE_TRANSPARENT_RESOLVED_SAMPLE_COUNT    deep visibility: fragments resolved (payload: uint)
 //
 // Target and payload:
 //   RWTexture2D<uint2> ClodHostDebugTarget()             the debug target, one uint2 payload per pixel
@@ -18,6 +21,7 @@
 //   uint2 ClodHostPackDebugUint(uint v)
 //   uint2 ClodHostPackDebugFloat3(float3 v)
 //   float3 ClodHostDebugHashColor(uint v)                a deterministic colour for an id, in [0, 1]
+//   CLOD_DEBUG_NO_PAYLOAD                                the payload of a pixel the view leaves empty
 
 #include "include/clodHostDebug.hlsli"
 

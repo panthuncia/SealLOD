@@ -488,8 +488,6 @@ set(SOURCES
     "src/Diagnostics/SettingsCommands.cpp"
     "src/Diagnostics/Telemetry/StatisticalSampler.cpp"
     # src/Integrations/Transparency
-    "src/Integrations/Transparency/BrOitShaderInterfaces.h"
-    "src/Integrations/Transparency/BrOitShaderInterfaces.cpp"
     "src/Integrations/Transparency/BrOitBindings.h"
     "src/Integrations/Transparency/BrOitBindings.cpp"
     # src/Utilities

@@ -166,13 +166,14 @@ uint GetRootPerMeshInstanceBufferIndex()
 #endif
 }
 
-// Lighting passes' switches (MiscShadowingMode and the rest in ShaderBuffers.h).
+#endif // !ORG_MODULE_ABI_ROOT_DECLARED
+
+// BasicRenderer's lighting passes' switches (MiscShadowingMode and the rest in ShaderBuffers.h): its own passes' slots, not
+// part of the module ABI, so declared here whichever of the two files came first.
 uint GetRootShadowingMode() { return UintRootConstant24; } // SHADOWING_MODE_* (shaders/Common/defines.h)
 bool GetRootEnablePunctualLights() { return UintRootConstant25 != 0u; }
 uint GetRootScreenSpaceAOMode() { return UintRootConstant26; } // SCREEN_SPACE_AO_MODE_* (shaders/Common/defines.h)
 bool GetRootEnableSkybox() { return UintRootConstant27 != 0u; }
 bool GetRootEnableRayTracedSunShadow() { return UintRootConstant28 != 0u; }
-
-#endif // !ORG_MODULE_ABI_ROOT_DECLARED
 
 #endif // __CBUFFERS_HLSL__

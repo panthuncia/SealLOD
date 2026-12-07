@@ -41,7 +41,6 @@
 #include <HairIntegration/BrHairShaderInterfaces.h>
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include "Integrations/CLod/BrCLodBindings.h"
-#include "Integrations/Transparency/BrOitShaderInterfaces.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
 #include <ProceduralWindIntegration/BrWindBindings.h>
@@ -2009,10 +2008,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
     br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
     if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {
-        // CLod finds its material interfaces, and the transparency shading interface its transparent passes call, in the host's
-        // service once the host is set (CLodShaderInterfaceService).
+        // CLod finds its material interfaces (its transparent passes' shading among them) in the host's service once the host is
+        // set (CLodShaderInterfaceService).
         br::render::RegisterBrCLodShaderInterfaces(*interfaces);
-        br::render::RegisterBrOitShaderInterfaces(*interfaces);
         br::hair::RegisterBrHairShaderInterfaces(*interfaces, std::filesystem::current_path() / "HairShaders");
         br::wind::RegisterBrWindShaderInterfaces(*interfaces, std::filesystem::current_path() / "WindShaders");
     }

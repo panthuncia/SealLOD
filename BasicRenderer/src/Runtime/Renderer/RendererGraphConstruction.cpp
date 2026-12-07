@@ -2417,7 +2417,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
         makers["OitAvboit"] = [clodContext]() -> ExtensionPtr {
             oit::OitAvboitOptions options;
             options.host = &br::render::BrOitModuleHost();
-            options.primaryViewDepthRange = br::render::BrOitPrimaryViewDepthRange;
+            options.frameSource = br::render::MakeBrOitFrameSource();
             options.renderSize = [] {
                 const auto size = br::render::CLodFrameSource().BuildRenderSize();
                 return DirectX::XMUINT2{ size.width, size.height };

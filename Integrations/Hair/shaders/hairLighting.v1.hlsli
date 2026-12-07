@@ -21,12 +21,11 @@ typedef DirectLightingOptions HairLightingOptions;
 typedef DirectLightingResult HairLightingLookups;
 typedef LightGridRange HairLightGridRange;
 
-// The lighting switches as a lighting pass's root constants give them (MiscShadowingMode, MiscEnablePunctualLights).
-// Stochastic lighting has no entry for a receiver that is not a surface, and no shadow map: hair is then lit by every
-// light, unshadowed.
-HairLightingOptions HairLightingLoadOptions()
+// The lighting switches the shade pass passes. Stochastic lighting has no entry for a receiver that is not a surface, and no
+// shadow map: hair is then lit by every light, unshadowed.
+HairLightingOptions HairLightingLoadOptions(bool shadowMaps, bool punctualLights)
 {
-    return DirectLightingOptionsFromRoot();
+    return MakeDirectLightingOptions(punctualLights, shadowMaps ? SHADOWING_MODE_VIRTUAL_SHADOW_MAPS : SHADOWING_MODE_NONE);
 }
 
 bool HairLightingPunctualLightsEnabled(HairLightingOptions options)

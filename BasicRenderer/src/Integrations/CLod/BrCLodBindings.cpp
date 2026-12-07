@@ -7,6 +7,7 @@
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 
 #include "BuiltinResources.h"
+#include "Resources/GloballyIndexedResource.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <CLod/Runtime/CLodShaderInterfaces.h>
 
@@ -192,6 +193,31 @@ namespace br::render {
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
+		// What BR's lightFragmentColor reads (lights and their grid, the environment, the OpenPBR energy tables, blue noise), with
+		// the access the passes have always declared them with: whole resources, the default view, except the OpenPBR dielectric
+		// energy table, a texture array the lighting samples through a full array view. Not listed, because the passes declare
+		// them under their own contracts: the frame constants and cameras, and the virtual shadow map when shadows are on.
+		{
+			ShaderInterface shade = MakeInterface(clod::kShaderInterfaceMaterialShade, "host/clod_material_shade.hlsli", {
+				Srv(Builtin::Light::BufferGroup),
+				Srv(Builtin::Environment::PrefilteredCubemapsGroup),
+				Srv(Builtin::Environment::InfoBuffer),
+				Srv(Builtin::Light::ActiveLightIndices),
+				Srv(Builtin::Light::InfoBuffer),
+				Srv(Builtin::Light::DirectionalLightCascadeBuffer),
+				Srv(Builtin::Light::GridCells),
+				Srv(Builtin::Light::GridIndices),
+				Srv(Builtin::OpenPBR::FuzzLTC),
+				Srv(Builtin::OpenPBR::IdealMetalEnergyComplement),
+				Srv(Builtin::OpenPBR::IdealMetalAverageEnergyComplement),
+				Srv(Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement),
+				Srv(Builtin::Noise::BlueNoise2D),
+			});
+			ShaderInterfaceResource dielectricEnergy = Srv(Builtin::OpenPBR::OpaqueDielectricEnergyComplement);
+			dielectricEnergy.viewType = static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull);
+			shade.resources.push_back(std::move(dielectricEnergy));
+			service.RegisterInterface(std::move(shade));
+		}
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolveCompact, "", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),

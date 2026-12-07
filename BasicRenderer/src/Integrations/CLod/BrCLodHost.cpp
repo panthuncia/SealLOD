@@ -21,7 +21,6 @@
 #include "Integrations/CLod/BrCLodPublishedState.h"
 #include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include "Integrations/CLod/BrCLodRuntime.h"
-#include "Integrations/Transparency/BrOitShaderInterfaces.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "PostProcessing/Downsampling/RenderPasses/Downsample.h"
@@ -57,13 +56,6 @@ namespace br::render {
 			return out;
 		}
 
-		// The lighting slots BasicRenderer's lighting reads (ShaderBuffers.h). Transparent shading never reads screen-space AO.
-		void BrWriteShadingConstants(std::span<uint32_t> misc, const clod::CLodShadingState& state) {
-			misc[MiscShadowingMode] = static_cast<uint32_t>(state.shadows ? clod::CLodShadowingMode::VirtualShadowMaps : clod::CLodShadowingMode::None);
-			misc[MiscEnablePunctualLights] = state.punctualLights ? 1u : 0u;
-			misc[MiscScreenSpaceAOMode] = 0u; // ScreenSpaceAOMode::Off (SCREEN_SPACE_AO_MODE_*)
-		}
-
 		std::mutex g_installMutex;
 
 	} // namespace
@@ -73,7 +65,6 @@ namespace br::render {
 			static br::BrModuleHost own;
 			if (auto* interfaces = own.GetService<modules::IShaderInterfaceService>()) {
 				RegisterBrCLodShaderInterfaces(*interfaces);
-				RegisterBrOitShaderInterfaces(*interfaces);
 			}
 			return own;
 		}();
@@ -95,7 +86,6 @@ namespace br::render {
 		services.descriptors = org::runtime::CreateDefaultDescriptorService();
 		services.makeLinearDepthDownsamplePass = [] { return std::make_shared<DownsamplePass>(); };
 		services.pipelineDebugDefines = BrPipelineDebugDefines;
-		services.writeShadingConstants = BrWriteShadingConstants;
 		// An NVPerf capture holds streaming whole; deterministic sampling holds only new feedback.
 		services.streamingHold = [] {
 			if (telemetry::nvperf::CaptureActive()) return uint32_t{ clod::CLodStreamingHoldService | clod::CLodStreamingHoldReadbacks };
