@@ -9,6 +9,7 @@
 #include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
 #include <CLod/Runtime/CLodGpuTypes.h>
 #include <CLod/Runtime/CLodSceneLayouts.h>
+#include <Materials/MaterialGpuTypes.h>
 
 struct ClippingPlane {
 	DirectX::XMFLOAT4 plane;
@@ -263,7 +264,7 @@ struct PerMaterialCB {
     DirectX::XMUINT2 sourceMaterialId = {};
     unsigned int semanticFamily = 0u;
     unsigned int surfaceFlags = 0u;
-    DirectX::XMFLOAT4 glintParameters = { 1.5f, 0.0f, 0.015f, 2.0f };
+    DirectX::XMFLOAT4 glintParameters = { 1.0e6f, 0.02f, 1.0f, 0.0f }; // PackMaterialGlint (MaterialDescription.h)
     unsigned int glintEnabled = 0u;
     unsigned int diagnosticReason = 0u;
     // CLodOpacityMicromapCache.h's OpacityMicromapIdentity of an alpha-tested material, else 0: the path tracer's
@@ -353,7 +354,7 @@ struct PerMaterialEvalCB {
     DirectX::XMUINT2 sourceMaterialId = {};
     unsigned int semanticFamily = 0u;
     unsigned int surfaceFlags = 0u;
-    DirectX::XMFLOAT4 glintParameters = { 1.5f, 0.0f, 0.015f, 2.0f };
+    DirectX::XMFLOAT4 glintParameters = { 1.0e6f, 0.02f, 1.0f, 0.0f }; // PackMaterialGlint (MaterialDescription.h)
     unsigned int glintEnabled = 0u;
     unsigned int diagnosticReason = 0u;
     DirectX::XMUINT2 padGlint = {};
@@ -466,6 +467,11 @@ struct PerMaterialOpenPBRCB {
     unsigned int fuzzRoughnessStreamingTextureID;
 };
 
+// The slab instance row (docs/material/Slab_Implementation_Plan.md P3.1), a fourth per-slot table beside PerMaterialCB,
+// PerMaterialEvalCB and PerMaterialOpenPBRCB, indexed by the material slot like them: the materials module's
+// materials::gpu::SlabMaterialInfo (Materials/MaterialGpuTypes.h, shared with its HLSL). programId 0 names no program.
+using PerMaterialSlabCB = materials::gpu::SlabMaterialInfo;
+
 struct TextureStreamingGPUInfo {
     unsigned int flags;
     unsigned int totalMipCount;
@@ -559,9 +565,23 @@ struct GTAOInfo {
 struct EnvironmentInfo {
 	unsigned int cubeMapDescriptorIndex;
     unsigned int prefilteredCubemapDescriptorIndex;
-    float sphericalHarmonicsScale;
-    int sphericalHarmonics[27]; // Floats scaled by SH_FLOAT_SCALE
     uint pad[2];
+};
+
+// An environment's diffuse lighting as order-2 spherical harmonics, already convolved with the clamped cosine and multiplied by
+// the basis constants: irradiance(n) = sum of coefficients[i].rgb * P_i(n), with P = (1, y, z, x, xy, yz, 3z^2 - 1, xz,
+// x^2 - y^2). coefficients[0].w is 1 once the environment's SH pass has written them. GPU-written only (EnvironmentSHPass), in
+// Builtin::Environment::IrradianceSHBuffer at the environment's index; the CPU never uploads over them.
+// brightCone bounds the environment's texels brighter than ENVIRONMENT_BRIGHT_LUMINANCE (structs.hlsli), such as a sun disc
+// in the image, which the path tracer samples as a light (pathTracingLights.hlsli): xyz the cone's axis, w 1 - cos of its
+// half-angle, 0 when no texel is that bright. brightCdf is the cumulative distribution the path tracer draws directions in that
+// cone from (environmentBright.hlsli): 32 x 32 cells of a polar grid over the cone, each weighted by its brightest excess
+// luminance times its solid angle, inclusive and normalised. Written by the same pass.
+inline constexpr unsigned int kEnvironmentBrightGrid = 32u;
+struct EnvironmentSH {
+    DirectX::XMFLOAT4 coefficients[9];
+    DirectX::XMFLOAT4 brightCone;
+    float brightCdf[kEnvironmentBrightGrid * kEnvironmentBrightGrid];
 };
 
 struct LPMConstants {
@@ -657,6 +677,7 @@ enum MiscUintRootConstantSlots : uint32_t {
     MiscScreenSpaceAOMode = UintRootConstant26, // ScreenSpaceAOMode (SCREEN_SPACE_AO_MODE_*).
     MiscEnableSkybox = UintRootConstant27, // Deferred pass only.
     MiscEnableRayTracedSunShadow = UintRootConstant28, // Deferred pass only.
+    MiscDeferredTileListBase = UintRootConstant29, // Deferred pass only: where its tile class starts in ::materials::res::Slab::TileList.
 };
 
 enum ResourceDescriptorIndicesRootConstants { // Auto-assigned, do not set manually

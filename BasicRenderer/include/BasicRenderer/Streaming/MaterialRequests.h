@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
+#include <Materials/MaterialBindingSpans.h>
 #include <BasicRenderer/Pipeline/DrawWorkload.h>
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
@@ -29,6 +30,9 @@ struct MaterialUsageBatchEntry {
     PerMaterialCB base{};
     PerMaterialEvalCB evaluation{};
     PerMaterialOpenPBRCB openPbr{};
+    PerMaterialSlabCB slab{};
+    // The binding span's entries, unsorted (P3.3): the OpenPBR coat/fuzz textures and the program textures.
+    std::vector<::materials::MaterialBindingSpanEntry> bindings;
     MaterialCompileFlags compileFlags{};
     std::vector<std::shared_ptr<org::Resource>> retainedTextureResources;
     std::vector<MaterialTextureBindingDependencyDTO> textureBindings;

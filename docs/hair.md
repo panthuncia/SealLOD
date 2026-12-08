@@ -623,7 +623,7 @@ cluster/strand/segment, projects as the rasterizer did, takes the pixel centre's
 | `Builtin::Surface::SpecularAo` | F0 0.04, AO 1 |
 | `Builtin::Surface::Emissive` | 0 |
 | `Builtin::Surface::Motion` | current minus previous NDC position, both unjittered |
-| `Builtin::Surface::Identity`, `Records` | record at the pixel's index: family 0, payload profile 0, no flags, OpenPBR row 0 |
+| `Builtin::Surface::Identity`, `Records`, `SlabHeader` | through the material system's `materials.surface.write` (`MaterialsWriteSurface`, `shaders/Include/slab/surfaceContributor.hlsli`), material path (the placeholder is one slab; slab plan P5b.3): record at the pixel's index, family `SARP_SURFACE_HAIR`, payload profile 0, the slab flag, no material row (`SARP_SURFACE_NO_MATERIAL_TABLE`), slab header Single (one closure, tier 0) |
 | `Builtin::PrimaryCamera::LinearDepthMap` mip 0 | linear view depth (other mips built after) |
 | `Builtin::PrimaryCamera::ProjectedDepthTexture`, `Builtin::Surface::DeviceDepth` | `-M22 + M32/depth` of the unjittered projection |
 
@@ -647,7 +647,7 @@ pool row, one atomic per wave) gathers marked rows into `Hair.ShadeList`; the sh
 use and groups past the GPU-known list length return (no indirect dispatch). The list is also where density-volume marches start.
 
 - The shading point is the vertex on the centreline; one colour across the strand width; shadow edges resolve along a strand only at `segment_pixels` spacing; the tangent is between the two neighbours.
-- **Hair's own light loop** (`HairShadeCS`) built from `EvaluateLightAtPoint`, `LightIncidentRadiance` (`lightModel.hlsli`), `EvaluateLightOcclusion` (`lighting.hlsli`) (the renderer's `EvaluateDirectLighting` returns nothing for a light behind the surface; a fibre has no behind).
+- **Hair's own light loop** (`HairShadeCS`) built from `EvaluateLightAtPoint`, `LightIncidentRadiance` (`lightModel.hlsli`), `EvaluateLightOcclusion` (`lighting.hlsli`) (the renderer's `EvaluateDirectLightingSurface` returns nothing for a light behind the surface; a fibre has no behind).
 - **Response** `HairEvaluateBsdf(tangent, view, light, material, path, lobeMask)` ([`hairBsdf.hlsli`](../Plugins/Hair/shaders/hairBsdf.hlsli)): radiance toward the viewer per unit irradiance on a plane facing the light (cosine included). `path` (`HairLightPath`) = fibres in the way (marched in the density volume) plus the scatter table. **This is how hair shadows itself**; an instance without a volume is lit by every light in full.
 - **Lights** `lights`: `list` (default, every active light with a range test) or `grid` (the light grid's forward run, [lighting.md](lighting.md#the-light-grid); exists only in a recipe with `ClusterLodAlphaTechnique`; in the demo it leaves hair in front of sky/floor unlit in tile-sized blocks). `list` is right everywhere.
 - **Shadows**: looked up at the vertex with the "normal" set to the light direction (receiver offset moves the lookup a few shadow texels toward the light). The VSM only holds pages pixels of the frame depth asked for, and hair is not in that depth: a vertex whose page nothing asked for reads up to 2 coarser clipmaps (`shadow_coarser`), then is lit (`shadow_missing`); also lit when it reads an undrawn texel (`shadow_cleared`). Errors are always toward light, never a false shadow. In stochastic lighting mode there is no shadow map entry for a non-surface receiver: hair is lit unshadowed.

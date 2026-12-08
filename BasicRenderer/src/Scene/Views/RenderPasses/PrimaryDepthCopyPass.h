@@ -25,7 +25,7 @@ public:
 		builder->ShaderResource(Builtin::PrimaryCamera::VisibilityTexture);
 		builder->UnorderedAccess(Builtin::PrimaryCamera::LinearDepthMap);
 		builder->ConstantBuffer(Builtin::PerFrameBuffer);
-		m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/canonicalSurface.hlsl", L"PrimaryDepthCopyCS",
+		m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/primaryDepthCopy.hlsl", L"PrimaryDepthCopyCS",
 			"PrimaryDepthCopyPSO"));
 		return {m_pipeline};
 	}

@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "Materials/TextureStreaming/TextureStreamingPolicy.h"
+#include "Assets/Textures/Streaming/TextureStreamingPolicy.h"
 
 namespace ts = br::texturestreaming;
 

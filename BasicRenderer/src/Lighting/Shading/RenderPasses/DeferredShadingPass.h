@@ -16,11 +16,25 @@
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 #include "Integrations/VirtualShadows/BrVsmBindings.h"
+#include "Lighting/Shading/RenderPasses/SlabTileClassificationPasses.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include <VSM/VsmReceiver.h>
+#include <Materials/ClosureLighting.h>
+#include <Materials/Materials.h>
 
 // The deferred pipeline follows the global PSO flags, so it is chosen per frame.
+// Slab dispatch classification (P4.2): the argument buffer and signature when it is on.
+struct DeferredShadingBindings {
+	br::render::slab_tiles::DeferredDispatch dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
+	org::ResourceBindingToken tileArgs;
+	br::CommandSignatureState signature;
+};
+
 struct DeferredShadingFrame {
 	br::PipelineState pipeline;
+	// Classified dispatch: the complex class's pipeline is `pipeline`; this is the simple tiles' (one closure).
+	br::PipelineState simplePipeline;
+	uint32_t tileCount = 0;
 	ShadowingMode shadowingMode = ShadowingMode::None;
 	bool punctualLights = true;
 	ScreenSpaceAOMode screenSpaceAO = ScreenSpaceAOMode::Off;
@@ -29,16 +43,19 @@ struct DeferredShadingFrame {
 	bool rayTracedSunShadow = false;
 	bool operator==(const DeferredShadingFrame& other) const {
 		return pipeline.PeekPayload() == other.pipeline.PeekPayload() && pipeline.GetGeneration() == other.pipeline.GetGeneration()
+			&& simplePipeline.PeekPayload() == other.simplePipeline.PeekPayload()
+			&& simplePipeline.GetGeneration() == other.simplePipeline.GetGeneration() && tileCount == other.tileCount
 			&& shadowingMode == other.shadowingMode && punctualLights == other.punctualLights && screenSpaceAO == other.screenSpaceAO
 			&& skybox == other.skybox && groupsX == other.groupsX && groupsY == other.groupsY
 			&& rayTracedSunShadow == other.rayTracedSunShadow;
 	}
 };
 
-class DeferredShadingPass : public org::TypedRenderGraphPass<DeferredShadingPass, DeferredShadingFrame> {
+class DeferredShadingPass : public org::TypedRenderGraphPass<DeferredShadingPass, DeferredShadingFrame, DeferredShadingBindings> {
 public:
-	explicit DeferredShadingPass(bool skyboxEnabled = false, bool stochasticLighting = false)
-		: m_skyboxEnabled(skyboxEnabled), m_stochasticLighting(stochasticLighting) {
+	explicit DeferredShadingPass(bool skyboxEnabled = false, bool stochasticLighting = false,
+		br::render::slab_tiles::DeferredDispatch dispatch = br::render::slab_tiles::DeferredDispatch::Grid)
+		: m_skyboxEnabled(skyboxEnabled), m_stochasticLighting(stochasticLighting), m_dispatch(dispatch) {
 		auto& settingsManager = SettingsManager::GetInstance();
 		m_imageBasedLightingEnabled = settingsManager.getSettingGetter<bool>("enableImageBasedLighting")();
 		m_punctualLightingEnabled = settingsManager.getSettingGetter<bool>("enablePunctualLighting")();
@@ -56,30 +73,26 @@ public:
 			!br::runtime::renderer_settings::CLodVirtualShadowFrameTelemetryPath().empty();
 	}
 
-	void Declare(org::PassBuilder& builder) {
+	DeferredShadingBindings Declare(org::PassBuilder& builder) {
+		DeferredShadingBindings bindings;
+		bindings.dispatch = m_dispatch;
+		if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Grid) {
+			bindings.tileArgs = builder.IndirectArguments(::materials::res::Slab::TileArgs);
+			bindings.signature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
+			builder.ShaderResource(::materials::res::Slab::TileList, ::materials::res::Slab::PixelList);
+		}
 		builder.ShaderResource(Builtin::CameraBuffer,
 			Builtin::Environment::PrefilteredCubemapsGroup,
 			Builtin::Light::ActiveLightIndices,
 			Builtin::Light::InfoBuffer,
 			Builtin::Light::DirectionalLightCascadeBuffer,
 			Builtin::Environment::InfoBuffer,
+			Builtin::Environment::IrradianceSHBuffer,
 			Builtin::PerMaterialOpenPBRDataBuffer,
-			Builtin::Surface::BaseColorOpacity,
-			Builtin::Surface::NormalRoughness,
-			Builtin::Surface::SpecularAo,
-			Builtin::Surface::Emissive,
-			Builtin::Surface::Identity,
-			Builtin::Surface::Payload0,
-			Builtin::Surface::Payload1,
-			Builtin::Surface::Records,
 			Builtin::Environment::CurrentCubemap,
-			Builtin::OpenPBR::FuzzLTC,
-			Builtin::OpenPBR::IdealMetalEnergyComplement,
-			Builtin::OpenPBR::IdealMetalAverageEnergyComplement,
-			Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement,
 			Builtin::Noise::BlueNoise2D);
-		builder.ShaderResource(Builtin::OpenPBR::OpaqueDielectricEnergyComplement,
-			org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
+		// The canonical surface and the closure tables (LoadSlabLightingSurface).
+		::materials::DeclareClosureLighting(builder, {});
 		builder.ShaderResource(Subresources(Builtin::PrimaryCamera::LinearDepthMap, org::Mip{ 0, 1 }));
 		builder.UnorderedAccess(Builtin::Color::HDRColorTarget,
 				Builtin::DebugVisualization,
@@ -109,6 +122,7 @@ public:
 
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);
 		builder.PreferQueue(org::QueueKind::Compute);
+		return bindings;
 	}
 
 	void Initialize() {}
@@ -128,9 +142,11 @@ public:
 			| (uint64_t(m_frame.punctualLights) << 16u) | (uint64_t(m_frame.skybox) << 17u)
 			| (uint64_t(m_frame.rayTracedSunShadow) << 18u));
 		out.push_back((uint64_t(m_frame.groupsX) << 32u) | m_frame.groupsY);
+		out.push_back(static_cast<uint64_t>(m_dispatch));
+		if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Grid) br::render::AppendPipelineRevision(out, m_frame.simplePipeline);
 	}
 
-	DeferredShadingFrame Prepare(const org::PassPrepareContext& preparation) {
+	DeferredShadingFrame Prepare(const DeferredShadingBindings&, const org::PassPrepareContext& preparation) {
 		const auto* update = preparation.preparationData->Get<UpdateContext>();
 		const auto* render = preparation.preparationData->Get<RenderContext>();
 		if (!update && !render) throw std::logic_error("DeferredShadingPass requires frame context");
@@ -152,45 +168,72 @@ private:
 		} else {
 			frame.shadowingMode = ShadowingMode::None;
 		}
-		frame.pipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode));
+		using br::render::slab_tiles::DeferredDispatch;
+		// Variants (PSOManager::CreateDeferredPSO): 0 grid, 1 tile list, 2 tile list one-closure, 3 pixel list, 4 grid one-closure.
+		const uint32_t variant = m_dispatch == DeferredDispatch::Tiles ? 1u : m_dispatch == DeferredDispatch::Grid ? 0u : 3u;
+		frame.pipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), variant);
+		if (m_dispatch != DeferredDispatch::Grid) {
+			frame.simplePipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode),
+				m_dispatch == DeferredDispatch::PixelsGrid ? 4u : 2u);
+		}
 		frame.punctualLights = lighting.punctualLightingEnabled;
 		// Until the graph is rebuilt for a changed setting, only what was declared is read.
 		frame.screenSpaceAO = lighting.screenSpaceAOMode == m_screenSpaceAOMode ? m_screenSpaceAOMode : ScreenSpaceAOMode::Off;
 		frame.skybox = m_skyboxEnabled;
 		frame.groupsX = (resolution.x + 7u) / 8u; frame.groupsY = (resolution.y + 7u) / 8u;
+		frame.tileCount = frame.groupsX * frame.groupsY;
 		frame.rayTracedSunShadow = m_rayTracedSunShadow;
 		return frame;
 	}
 
 public:
-	static void Record(const DeferredShadingFrame& frame, org::PassRecordContext& context) {
+	static void Record(const DeferredShadingBindings& bindings, const DeferredShadingFrame& frame, org::PassRecordContext& context) {
 		br::render::MiscConstants constants{};
 		constants[MiscShadowingMode] = static_cast<uint32_t>(frame.shadowingMode);
 		constants[MiscEnablePunctualLights] = frame.punctualLights ? 1u : 0u;
 		constants[MiscScreenSpaceAOMode] = static_cast<uint32_t>(frame.screenSpaceAO);
 		constants[MiscEnableSkybox] = frame.skybox ? 1u : 0u;
 		constants[MiscEnableRayTracedSunShadow] = frame.rayTracedSunShadow ? 1u : 0u;
-		br::render::DispatchCompute(context, frame.pipeline, constants, frame.groupsX, frame.groupsY);
+		using namespace br::render::slab_tiles;
+		if (bindings.dispatch == DeferredDispatch::Grid) {
+			br::render::DispatchCompute(context, frame.pipeline, constants, frame.groupsX, frame.groupsY);
+			return;
+		}
+		// The complex class first (the longer groups start earliest), then the simple tiles.
+		constants[MiscDeferredTileListBase] = 0u;
+		br::render::DispatchComputeIndirect(context, frame.pipeline, constants, bindings.signature, bindings.tileArgs,
+			bindings.dispatch == DeferredDispatch::Tiles ? kComplexTilesArgsOffset : kComplexPixelsArgsOffset);
+		if (bindings.dispatch == DeferredDispatch::PixelsGrid) {
+			br::render::DispatchCompute(context, frame.simplePipeline, constants, frame.groupsX, frame.groupsY);
+			return;
+		}
+		constants[MiscDeferredTileListBase] = frame.tileCount;
+		br::render::DispatchComputeIndirect(context, frame.simplePipeline, constants, bindings.signature, bindings.tileArgs,
+			kSimpleTilesArgsOffset);
 	}
 
 private:
 	// The variant compiled for the frame's shadowing mode (PSOManager::GetDeferredPSO).
-	const br::PipelineState& DeferredPipeline(UINT globalFlags, uint32_t shadowingMode) const {
+	const br::PipelineState& DeferredPipeline(UINT globalFlags, uint32_t shadowingMode, uint32_t variant) const {
 		auto& manager = PSOManager::GetInstance();
 		const auto generation = manager.PipelineCacheGeneration();
-		if (m_cachedPipeline && m_cachedPipelineFlags == globalFlags && m_cachedPipelineShadowingMode == shadowingMode &&
-			m_cachedPipelineGeneration == generation)
-			return *m_cachedPipeline;
-		m_cachedPipeline = &manager.GetDeferredPSO(globalFlags, shadowingMode);
-		m_cachedPipelineFlags = globalFlags;
-		m_cachedPipelineShadowingMode = shadowingMode;
-		m_cachedPipelineGeneration = generation;
-		return *m_cachedPipeline;
+		CachedPipeline& cached = m_cachedPipelines[std::min<uint32_t>(variant, 4u)];
+		if (cached.pipeline && cached.flags == globalFlags && cached.shadowingMode == shadowingMode && cached.generation == generation)
+			return *cached.pipeline;
+		cached.pipeline = &manager.GetDeferredPSO(globalFlags, shadowingMode, variant);
+		cached.flags = globalFlags;
+		cached.shadowingMode = shadowingMode;
+		cached.generation = generation;
+		return *cached.pipeline;
 	}
-	mutable const br::PipelineState* m_cachedPipeline = nullptr;
-	mutable UINT m_cachedPipelineFlags = 0;
-	mutable uint32_t m_cachedPipelineShadowingMode = 0;
-	mutable uint64_t m_cachedPipelineGeneration = 0;
+	struct CachedPipeline {
+		const br::PipelineState* pipeline = nullptr;
+		UINT flags = 0;
+		uint32_t shadowingMode = 0;
+		uint64_t generation = 0;
+	};
+	mutable CachedPipeline m_cachedPipelines[5];
+	br::render::slab_tiles::DeferredDispatch m_dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 
 	bool m_imageBasedLightingEnabled = true;
 	bool m_punctualLightingEnabled = true;

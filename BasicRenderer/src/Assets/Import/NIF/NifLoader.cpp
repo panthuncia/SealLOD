@@ -48,6 +48,7 @@
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "BasicRenderer/Assets/Texture.h"
 #include <BasicRenderer/Assets/CachePaths.h>
+#include <BasicRenderer/Generated/ImportConverterFingerprint.h>
 #include "Utilities/Utilities.h"
 
 namespace NifLoader {
@@ -769,7 +770,13 @@ fs::path AssetManifestPath()
 // whenever that ownership/serialization contract changes so preprocessing
 // cannot hide a stale inline-skeleton assembly behind an otherwise valid NIF
 // payload cache.
-constexpr std::uint32_t kPayloadCacheVersion = 54u;
+// The version says when the format changes. A payload also stores the import converter's fingerprint
+// (br::generated::kImportConverterFingerprint, cmake/SourceFingerprint.cmake): a hash of BRNifly, this file, the USD
+// conversion and the serialized types. A payload written by other converter code is rejected and rebuilt, so a change that
+// writes different values into the same format needs no bump here.
+// 56: the import converter's fingerprint; every field of Material::ToCacheDescription (source fields, program textures, UV
+// transform, the registered closure kind).
+constexpr std::uint32_t kPayloadCacheVersion = 56u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -904,7 +911,7 @@ std::uint64_t ComputeMaterialHash(const MaterialDescription& desc)
     HashBinding(hash, desc.normal);
     HashOpenPBR(hash, desc.openPBR);
     HashPod(hash, desc.glintEnabled);
-    HashPod(hash, desc.glintParameters);
+    HashPod(hash, desc.glint);
     HashBinding(hash, desc.openPBRTextures.coatColor);
     HashBinding(hash, desc.openPBRTextures.coatWeight);
     HashBinding(hash, desc.openPBRTextures.coatRoughness);
@@ -916,6 +923,18 @@ std::uint64_t ComputeMaterialHash(const MaterialDescription& desc)
         HashPod(hash, desc.uvTransform.offset);
         HashPod(hash, desc.uvTransform.scale);
         HashPod(hash, desc.uvTransform.rotation);
+    }
+    // Likewise: program textures and a registered closure kind count only when present.
+    for (const MaterialAdditionalTexture& additional : desc.additionalTextures) {
+        HashPod(hash, additional.role);
+        HashPod(hash, additional.color);
+        HashBinding(hash, additional.binding);
+    }
+    if (!desc.extensionKind.name.empty()) {
+        HashString(hash, desc.extensionKind.name);
+        for (const float parameter : desc.extensionKind.parameters) {
+            HashPod(hash, parameter);
+        }
     }
     return hash;
 }
@@ -1854,8 +1873,9 @@ bool ReadTextureBinding(
     return true;
 }
 
-// MaterialDescription::uvTransform is not serialized: NIF materials never set it (only glTF does), and adding it would
-// invalidate every payload cache. Add it here with a kPayloadCacheVersion bump once a NIF path produces one.
+// Every field of MaterialDescription, so a cached payload lowers as a fresh import does. A field added to
+// MaterialDescription must be added here, to ReadMaterialDescription and to ComputeMaterialHash, with a kPayloadCacheVersion
+// bump.
 void WriteMaterialDescription(BinaryWriter& writer, const MaterialDescription& desc)
 {
     ZoneScopedN("NifLoader::WriteMaterialDescription");
@@ -1895,13 +1915,74 @@ void WriteMaterialDescription(BinaryWriter& writer, const MaterialDescription& d
     WriteTextureBinding(writer, desc.normal, TextureSemantic::Normal, false, NormalMapConvention::OpenGL);
     writer.Pod(desc.openPBR);
     writer.Pod(desc.glintEnabled);
-    writer.Pod(desc.glintParameters);
+    writer.Pod(desc.glint);
     WriteTextureBinding(writer, desc.openPBRTextures.coatColor, TextureSemantic::OpenPBRColor, true);
     WriteTextureBinding(writer, desc.openPBRTextures.coatWeight, TextureSemantic::OpenPBRScalar, false);
     WriteTextureBinding(writer, desc.openPBRTextures.coatRoughness, TextureSemantic::Roughness, false);
     WriteTextureBinding(writer, desc.openPBRTextures.fuzzColor, TextureSemantic::OpenPBRColor, true);
     WriteTextureBinding(writer, desc.openPBRTextures.fuzzWeight, TextureSemantic::OpenPBRScalar, false);
     WriteTextureBinding(writer, desc.openPBRTextures.fuzzRoughness, TextureSemantic::Roughness, false);
+    // Version 56: the source fields material lowering reads, the program textures, the UV transform and the registered
+    // closure kind (the rest of Material::ToCacheDescription).
+    writer.Pod(desc.sourceMaterialIdentity);
+    writer.Pod(desc.semanticFamily);
+    writer.Pod(static_cast<std::uint32_t>(desc.sourceFamily));
+    writer.Pod(desc.surfaceFlags);
+    writer.Pod(desc.diagnosticReason);
+    writer.Pod(desc.resolvedSpecularF0);
+    writer.Pod(desc.legacySpecularColor);
+    writer.Pod(desc.legacySpecularStrength);
+    writer.Pod(desc.sourceGlossiness);
+    writer.Pod(desc.glossToRoughnessConvention);
+    writer.Pod(desc.forceVoxelMaterial);
+    writer.Pod(desc.uvTransform);
+    writer.Pod(static_cast<std::uint32_t>(desc.additionalTextures.size()));
+    for (const MaterialAdditionalTexture& additional : desc.additionalTextures) {
+        writer.Pod(additional.role);
+        writer.Pod(additional.color);
+        WriteTextureBinding(writer, additional.binding,
+            additional.color ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, additional.color);
+    }
+    writer.String(desc.extensionKind.name);
+    writer.PodVector(desc.extensionKind.parameters);
+}
+
+// Version 56's fields (WriteMaterialDescription).
+bool ReadMaterialDescriptionTail(
+    BinaryReader& reader,
+    MaterialDescription& desc,
+    const std::vector<std::string>& textureSearchRoots,
+    bool loadMaterialTextures)
+{
+    std::uint32_t sourceFamily = 0;
+    std::uint32_t additionalCount = 0;
+    if (!reader.Pod(desc.sourceMaterialIdentity) ||
+        !reader.Pod(desc.semanticFamily) ||
+        !reader.Pod(sourceFamily) ||
+        !reader.Pod(desc.surfaceFlags) ||
+        !reader.Pod(desc.diagnosticReason) ||
+        !reader.Pod(desc.resolvedSpecularF0) ||
+        !reader.Pod(desc.legacySpecularColor) ||
+        !reader.Pod(desc.legacySpecularStrength) ||
+        !reader.Pod(desc.sourceGlossiness) ||
+        !reader.Pod(desc.glossToRoughnessConvention) ||
+        !reader.Pod(desc.forceVoxelMaterial) ||
+        !reader.Pod(desc.uvTransform) ||
+        !reader.Pod(additionalCount) || additionalCount > 32u) {
+        return false;
+    }
+    desc.sourceFamily = static_cast<MaterialSourceFamily>(sourceFamily);
+    desc.additionalTextures.assign(additionalCount, {});
+    for (MaterialAdditionalTexture& additional : desc.additionalTextures) {
+        if (!reader.Pod(additional.role) || !reader.Pod(additional.color) ||
+            !ReadTextureBinding(reader, additional.binding,
+                additional.color ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, additional.color,
+                textureSearchRoots, loadMaterialTextures)) {
+            return false;
+        }
+    }
+    return reader.String(desc.extensionKind.name) && reader.PodVector(desc.extensionKind.parameters) &&
+        desc.extensionKind.parameters.size() <= 64u;
 }
 
 bool ReadMaterialDescription(
@@ -1954,13 +2035,14 @@ bool ReadMaterialDescription(
         ReadTextureBinding(reader, desc.normal, TextureSemantic::Normal, false, textureSearchRoots, loadMaterialTextures) &&
         reader.Pod(desc.openPBR) &&
         reader.Pod(desc.glintEnabled) &&
-        reader.Pod(desc.glintParameters) &&
+        reader.Pod(desc.glint) &&
         ReadTextureBinding(reader, desc.openPBRTextures.coatColor, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.openPBRTextures.coatWeight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.openPBRTextures.coatRoughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.openPBRTextures.fuzzColor, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.openPBRTextures.fuzzWeight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.openPBRTextures.fuzzRoughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures);
+        ReadTextureBinding(reader, desc.openPBRTextures.fuzzRoughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures) &&
+        ReadMaterialDescriptionTail(reader, desc, textureSearchRoots, loadMaterialTextures);
 }
 
 void WriteObjectReyesAtlasBakeData(
@@ -2311,8 +2393,10 @@ bool WritePayloadCache(
 
     const std::uint32_t magic = 0x50524153u; // SARP
     const std::uint32_t version = kPayloadCacheVersion;
+    const std::uint64_t converterFingerprint = br::generated::kImportConverterFingerprint;
     writer.Pod(magic);
     writer.Pod(version);
+    writer.Pod(converterFingerprint);
     writer.String(normalizedCacheKey);
     writer.String(pathHash);
     writer.String(contentHash);
@@ -2462,8 +2546,10 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     std::string fileKey;
     std::string filePathHash;
     std::string fileContentHash;
+    std::uint64_t converterFingerprint = 0;
     if (!reader.Pod(magic) || !reader.Pod(version) ||
         magic != 0x50524153u || version != kPayloadCacheVersion ||
+        !reader.Pod(converterFingerprint) || converterFingerprint != br::generated::kImportConverterFingerprint ||
         !reader.String(fileKey) || !reader.String(filePathHash) || !reader.String(fileContentHash) ||
         fileKey != normalizedCacheKey || filePathHash != pathHash ||
         (fileContentHash != contentHash && CacheContentFileKey(fileContentHash) != contentHash)) {
@@ -2549,7 +2635,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
         std::shared_ptr<Mesh> mesh;
         {
             BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh::CreateMesh");
-            auto material = Material::CreateShared(desc);
+            auto material = Material::CreateShared(desc, MaterialSourceFamily::Nif);
             if (desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
                 const auto materialData = material->GetData();
                 spdlog::info(

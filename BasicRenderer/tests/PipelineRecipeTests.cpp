@@ -12,8 +12,13 @@
 #include "Render/RenderGraph/RhiExecution.h"
 #include "Render/ShaderAPI.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
-#include "Materials/Evaluation/RenderPasses/BuildPixelListPass.h"
-#include "Materials/Evaluation/RenderPasses/EvaluateMaterialGroupsPass.h"
+#include "BasicRenderer/Extensions/RenderContext.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Integrations/Materials/Store/MaterialStateArtifacts.h"
+#include <Materials/MaterialEvaluation.h>
+#include <BasicRenderer/Extensions/IndirectCommand.h>
+#include <BasicRenderer/Diagnostics/OutputTypes.h>
+#include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 #include "Runtime/Publication/PersistentRendererPublication.h"
 #include "VirtualGeometry/Culling/RenderPasses/ComputeCullingPass.h"
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterSoftwareRasterizationPass.h"
@@ -698,7 +703,7 @@ void TestInvalidRecipes()
 
 void TestPixelListRecording()
 {
-    // The publication lookup BuildPixelListPass::Prepare turns into the voxel bin.
+    // The publication lookup BasicRenderer's pixel-list frame turns into the voxel bin.
     br::render::PublishedMaterialState material;
     material.activeCompileFlags = {MaterialCompileFlags::MaterialCompileNone, MaterialCompileFlags::MaterialCompileVoxel};
     material.activeCompileFlagSlots = {3, 7};
@@ -710,19 +715,38 @@ void TestPixelListRecording()
     Require(!material.TryGetCompileFlagsSlot(MaterialCompileFlags::MaterialCompileVoxel, bin) && bin == UINT32_MAX,
         "pixel-list absent material slot must keep the sentinel");
 
+    using materials::evaluation::Frame;
+    using materials::evaluation::Pass;
+    using materials::evaluation::PassBindings;
+    using materials::evaluation::PassFrame;
+    using materials::evaluation::Stage;
     for (const bool diceQueue : {true, false}) {
         DeclaredFrame declared;
-        BuildPixelListBindings bindings{Pipeline(5), declared.Declare(DeclaredFrame::Kind::ShaderResource)};
+        PassBindings bindings;
+        bindings.stage = Stage::PixelList;
+        bindings.pipeline = br::tests::ModulePipelineOf(Pipeline(5));
+        const auto visibleClusters = declared.Declare(DeclaredFrame::Kind::ShaderResource);
+        bindings.host.constants.push_back(materials::evaluation::ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, visibleClusters));
+        org::DeclaredViewToken dice{};
         if (diceQueue) {
-            bindings.reyesDiceQueue = declared.Declare(DeclaredFrame::Kind::ShaderResource);
-            bindings.hasReyesDiceQueue = true;
+            dice = declared.Declare(DeclaredFrame::Kind::ShaderResource);
+            bindings.host.constants.push_back(materials::evaluation::ViewConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, dice));
+        } else {
+            bindings.host.constants.push_back(materials::evaluation::ValueConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, UINT32_MAX));
         }
-        bindings.patchVisibilityIndexBase = 31;
+        bindings.host.constants.push_back(materials::evaluation::ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, 31));
+        const auto frameOf = [](uint32_t voxelBin, uint32_t width, uint32_t height) {
+            PassFrame frame;
+            frame.frame.width = width;
+            frame.frame.height = height;
+            frame.frame.constants = {{VISBUF_VOXEL_MATERIAL_BIN_INDEX, voxelBin}};
+            return frame;
+        };
         Trace trace;
         auto context = declared.Context(TraceList(trace));
-        BuildPixelListPass::Record(bindings, {7, 3, 2}, context);
-        BuildPixelListPass::Record(bindings, {17, 6, 5}, context);
-        BuildPixelListPass::Record(bindings, {UINT32_MAX, 0, 0}, context);
+        Pass::Record(bindings, frameOf(7, 24, 16), context);
+        Pass::Record(bindings, frameOf(17, 41, 33), context);
+        Pass::Record(bindings, frameOf(UINT32_MAX, 0, 0), context);
         const auto pushes = trace.MiscPushes(5);
         const auto dispatches = trace.Of(Trace::Kind::Dispatch);
         Require(pushes.size() == 2 && dispatches.size() == 2 && trace.Pipelines() == std::vector<uint32_t>{5, 5},
@@ -731,98 +755,84 @@ void TestPixelListRecording()
             "pixel-list first frame recording");
         Require(pushes[1][VISBUF_VOXEL_MATERIAL_BIN_INDEX] == 17 && dispatches[1].values == std::vector<uint32_t>{6, 5, 1},
             "pixel-list later frame recording");
-        Require(pushes[1][VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(bindings.visibleClusters)
+        Require(pushes[1][VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(visibleClusters)
             && pushes[1][VISBUF_REYES_PATCH_INDEX_BASE] == 31
-            && pushes[1][VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX]
-                == (diceQueue ? DeclaredFrame::Srv(bindings.reyesDiceQueue) : UINT32_MAX),
+            && pushes[1][VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX] == (diceQueue ? DeclaredFrame::Srv(dice) : UINT32_MAX),
             "pixel-list declared views or absent dice queue");
     }
+
+    // The module's own constants: the bins, and the scan's blocks.
+    PassBindings scan;
+    scan.stage = Stage::BlockOffsets;
+    Frame bins;
+    bins.bins = 2049;
+    const auto constants = Pass::BuildConstants(scan, bins, [](const org::DeclaredViewToken&) { return 0u; });
+    Require(constants[0] == 2049 && constants[1] == 3, "block offsets constants lost the bins or the block count");
 }
 
 void TestMaterialCommandSelection()
 {
-    struct SyntheticBindings {
-        uint32_t visibleClusters = 777, visibleClusterTransformIndices = 778;
-        uint32_t reyesDiceQueue = 779, reyesTessTableConfigs = 780, reyesTessTableVertices = 781, reyesTessTableTriangles = 782;
-        bool hasReyesDiceQueue = true, hasReyesTessTables = true;
-        uint32_t patchVisibilityIndexBase = 777;
-    } bindings;
-    EvaluateMaterialGroupsPass::RecordingConfiguration configuration{false,0.25f,3,0.75f};
-    const auto constants = EvaluateMaterialGroupsPass::BuildConstants<uint32_t>(bindings,configuration,
-        [](uint32_t descriptor) { return descriptor+1000; });
-    Require(constants[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] == 1777
-        && constants[VISBUF_REYES_PATCH_INDEX_BASE] == 777 && constants[VISBUF_REYES_USE_NORMAL_MAPS] == 0
-        && constants[VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT] == std::bit_cast<uint32_t>(0.25f)
-        && constants[VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT] == std::bit_cast<uint32_t>(0.75f),
-        "material constants confused descriptors with scalars or lost captured normal configuration");
-    bindings.hasReyesDiceQueue = false; bindings.hasReyesTessTables = false;
-    const auto missing = EvaluateMaterialGroupsPass::BuildConstants<uint32_t>(bindings,configuration,[](uint32_t value) { return value; });
-    Require(missing[VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX] == UINT32_MAX
-        && missing[VISBUF_REYES_TESS_TABLE_TRIANGLES_DESCRIPTOR_INDEX] == UINT32_MAX,
-        "material constants failed to preserve unavailable optional bindings");
     br::render::PublishedMaterialState materials;
     materials.activeCompileFlags = {MaterialCompileNone,MaterialCompileTerrain,MaterialCompileNormalMap,MaterialCompileAlphaTest};
     materials.activeCompileFlagSlots = {3,1,7,2};
     materials.compileFlagSlotsUsed = 8;
-    struct Entry { MaterialCompileFlags key; uint32_t slot; uint64_t offset; };
-    const auto select = [&](bool terrain, OutputType output, uint64_t bytes) {
+    struct Entry { MaterialCompileFlags key; uint32_t slot; };
+    const auto select = [&](bool terrain, OutputType output) {
         std::vector<Entry> entries;
-        EvaluateMaterialGroupsPass::VisitCommands(materials,terrain,output,bytes,
-            [&](MaterialCompileFlags,MaterialCompileFlags key,uint32_t slot,uint64_t offset) {
-                entries.push_back({key,slot,offset});
-            });
+        br::render::VisitMaterialEvaluationPrograms(materials,terrain,output,
+            [&](MaterialCompileFlags,MaterialCompileFlags key,uint32_t slot) { entries.push_back({key,slot}); });
         return entries;
     };
-    constexpr uint64_t stride = sizeof(MaterialEvaluationIndirectCommand);
-    auto selected = select(true,OutputType::COLOR,8*stride);
+    auto selected = select(true,OutputType::COLOR);
     Require(selected.size() == 3 && selected[0].slot == 3 && selected[1].slot == 7 && selected[2].slot == 2,
         "material command selection changed active order or terrain filtering");
-    Require(selected[1].offset == 7*stride && (selected[1].key & MaterialCompileMaterialEvalColorOnly) != 0,
-        "material selection lost slot offset or color program variant");
-    auto bounded = select(false,OutputType::NORMAL,3*stride);
-    Require(bounded.size() == 2 && bounded[0].slot == 1 && bounded[1].slot == 2,
-        "material argument bounds rejected an exact end or accepted out-of-range commands");
-    Require((bounded[0].key & MaterialCompileMaterialEvalColorOnly) == 0,
-        "material non-color selection used color-only program");
+    Require((selected[1].key & MaterialCompileMaterialEvalColorOnly) != 0, "material selection lost the color program variant");
+    auto all = select(false,OutputType::NORMAL);
+    Require(all.size() == 4 && all[1].slot == 1 && (all[1].key & MaterialCompileMaterialEvalColorOnly) == 0,
+        "material non-color selection used color-only program or dropped a slot");
     materials.compileFlagSlotsUsed = 3;
     materials.activeCompileFlagSlots.pop_back();
-    Require(select(false,OutputType::NORMAL,UINT64_MAX).size() == 1,
-        "material selection accepted an unavailable or unused slot");
-    Require(select(false,OutputType::NORMAL,stride-1).empty(),
-        "material selection accepted a truncated argument buffer");
+    Require(select(false,OutputType::NORMAL).size() == 1, "material selection accepted an unavailable or unused slot");
 }
 
 void TestMaterialEvaluationRecording()
 {
     using Kind = DeclaredFrame::Kind;
-    constexpr uint64_t stride = sizeof(MaterialEvaluationIndirectCommand);
+    using materials::evaluation::Pass;
+    using materials::evaluation::PassBindings;
+    using materials::evaluation::PassFrame;
+    using materials::evaluation::Stage;
+    constexpr uint64_t stride = materials::evaluation::kCommandStride;
+    static_assert(sizeof(MaterialEvaluationIndirectCommand) == stride);
+    static constexpr std::string_view kRvt[] = {"Terrain::Rvt"};
     // The programs name a declared input, an RVT slot and an optional undeclared slot.
     const org::PipelineResources reflection{{"Builtin::Test::MaterialInput", "Terrain::RvtPageTable"},
         {"Builtin::Test::MaterialOptional"}};
     for (const bool terrainRvt : {false, true}) {
         DeclaredFrame declared;
-        EvaluateMaterialGroupsBindings bindings{};
-        bindings.visibleClusters = declared.Declare(Kind::ShaderResource);
-        bindings.visibleClusterTransformIndices = declared.Declare(Kind::ShaderResource);
+        PassBindings bindings;
+        bindings.stage = Stage::Evaluate;
+        const auto visibleClusters = declared.Declare(Kind::ShaderResource);
+        bindings.host.constants = {materials::evaluation::ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, visibleClusters),
+            materials::evaluation::ValueConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, UINT32_MAX),
+            materials::evaluation::ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, 777)};
+        if (!terrainRvt) bindings.host.absentPrefixes = kRvt;
         const auto input = declared.Declare(Kind::ShaderResource, "Builtin::Test::MaterialInput");
         const auto arguments = declared.Declare(Kind::ShaderResource);
-        bindings.arguments = arguments.Resource();
-        bindings.patchVisibilityIndexBase = 777;
-        bindings.terrainRvtEnabled = terrainRvt;
-        MaterialEvaluationFrame frame;
-        frame.signature = Signature(4);
-        frame.steps = {{Payload(8, reflection), 2 * stride}, {Payload(9, reflection), 5 * stride}};
-        frame.configuration = {false, 0.25f, 3, 0.75f};
+        bindings.commands = arguments.Resource();
+        bindings.signature = br::tests::ModuleSignatureOf(Signature(4));
+        PassFrame frame;
+        frame.steps = {{br::tests::ModulePipelineOf(Pipeline(8, reflection)), 2}, {br::tests::ModulePipelineOf(Pipeline(9, reflection)), 5}};
+        frame.frame.constants = {{VISBUF_REYES_USE_NORMAL_MAPS, 0u}, {VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT, std::bit_cast<uint32_t>(0.25f)}};
         Trace trace;
         auto context = declared.Context(TraceList(trace));
         if (terrainRvt) {
-            // With RVT enabled its slots are mandatory: an undeclared one fails
-            // before the pass emits anything.
-            Require(Rejects<std::invalid_argument>([&] { EvaluateMaterialGroupsPass::Record(bindings, frame, context); })
-                && trace.events.empty(), "material evaluation bound an undeclared RVT resource");
+            // With RVT enabled its slots are mandatory: an undeclared one fails before the pass emits anything.
+            Require(Rejects<std::invalid_argument>([&] { Pass::Record(bindings, frame, context); }) && trace.events.empty(),
+                "material evaluation bound an undeclared RVT resource");
             continue;
         }
-        EvaluateMaterialGroupsPass::Record(bindings, frame, context);
+        Pass::Record(bindings, frame, context);
         Require(trace.Pipelines() == std::vector<uint32_t>{8, 9}
             && trace.Handles(Trace::Kind::Layout) == std::vector<uint32_t>{58, 59},
             "material evaluation lost a program or its layout");
@@ -832,15 +842,10 @@ void TestMaterialEvaluationRecording()
         const auto pushes = trace.MiscPushes();
         Require(pushes.size() == 2 && pushes[0] == pushes[1], "material steps pushed different constants");
         const auto& constants = pushes[0];
-        Require(constants[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(bindings.visibleClusters)
-            && constants[VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX]
-                == DeclaredFrame::Srv(bindings.visibleClusterTransformIndices)
+        Require(constants[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(visibleClusters)
             && constants[VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX] == UINT32_MAX
-            && constants[VISBUF_REYES_TESS_TABLE_CONFIGS_DESCRIPTOR_INDEX] == UINT32_MAX
             && constants[VISBUF_REYES_PATCH_INDEX_BASE] == 777 && constants[VISBUF_REYES_USE_NORMAL_MAPS] == 0
-            && constants[VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT] == std::bit_cast<uint32_t>(0.25f)
-            && constants[VISBUF_REYES_TERRAIN_NORMAL_MIP_BIAS] == 3
-            && constants[VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT] == std::bit_cast<uint32_t>(0.75f),
+            && constants[VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT] == std::bit_cast<uint32_t>(0.25f),
             "material constants lost declared views or the frame's normal configuration");
         const auto indirect = trace.Of(Trace::Kind::Indirect);
         Require(indirect.size() == 2 && indirect[0].offset == 2 * stride && indirect[1].offset == 5 * stride
@@ -855,7 +860,7 @@ void TestMaterialEvaluationRecording()
 
         Trace empty;
         auto emptyContext = declared.Context(TraceList(empty));
-        EvaluateMaterialGroupsPass::Record(bindings, MaterialEvaluationFrame{}, emptyContext);
+        Pass::Record(bindings, PassFrame{}, emptyContext);
         Require(empty.events.empty(), "material evaluation without active programs recorded commands");
     }
 }

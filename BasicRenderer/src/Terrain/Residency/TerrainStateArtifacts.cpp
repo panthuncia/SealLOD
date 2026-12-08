@@ -5,7 +5,7 @@
 
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
-#include "Materials/TextureStreaming/TextureBindingArtifacts.h"
+#include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Resources/Buffers/Buffer.h"
 #include "Render/Runtime/IUploadService.h"

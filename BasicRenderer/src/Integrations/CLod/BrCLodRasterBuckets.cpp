@@ -36,7 +36,6 @@ std::vector<org::modules::PipelineShaderDefine> BrCLodRasterBucketDefines(uint32
 		{ L"CLOD_FORWARD_GLINT", HasForwardGlint(flags) ? L"1" : L"0" },
 		{ L"CLOD_FORWARD_COAT", HasForwardCoat(flags) ? L"1" : L"0" },
 		{ L"CLOD_FORWARD_FUZZ", HasForwardFuzz(flags) ? L"1" : L"0" },
-		{ L"CLOD_FORWARD_METAL", HasForwardMetal(flags) ? L"1" : L"0" },
 		{ L"CLOD_FORWARD_DIFFUSE_ROUGHNESS", HasForwardDiffuseRoughness(flags) ? L"1" : L"0" },
 		{ L"CLOD_FORWARD_EMISSION", HasForwardEmission(flags) ? L"1" : L"0" },
 	};

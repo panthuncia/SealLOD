@@ -1,0 +1,458 @@
+"""Writes the glTF material fixtures for the slab baselines (docs/material/Slab_Implementation_Plan.md P0.1) beside this script.
+
+    python make_fixtures.py
+
+One model per file, each one mesh with one material, metres, +Y up, so MaterialBaselines.cs can place them and every
+fixture's material identity is its file name. Standard library only; the outputs are committed, as in ../assets.
+
+    dielectric_r{RR}.glb   white dielectric sphere, roughness RR/100     (diffuse, F0 0.04, the roughness sweep)
+    metal_r{RR}.glb        gold metal sphere, roughness RR/100           (metal lobe, energy compensation)
+    red_dielectric.glb     coloured matte dielectric sphere
+    coat_sphere_gltf.glb   red_dielectric under KHR_materials_clearcoat 1, roughness 0.05 (coat_sphere.usda's, traceable: the
+                           path tracer has no assemblies, which USD models are)
+    coat_rough_sphere_gltf.glb  the same with clearcoat roughness 0.4
+    emissive_panel.glb     upright quad, emissive (1, 0.5, 0.2) x KHR_materials_emissive_strength 4
+    coat_bumpy_sphere_gltf.glb  red_dielectric with a strong bump normal map under a clear KHR_materials_clearcoat: the coat
+                           keeps the geometric normal (P5.2), so its reflection stays sharp over the bumpy base
+    ior_one_sphere.glb     white dielectric, KHR_materials_ior 1.0: F0 0, no reflection at any angle (P5.2)
+    ior_diamond_sphere.glb white dielectric, KHR_materials_ior 2.4: F0 0.17
+    specular_off_sphere.glb  white dielectric, KHR_materials_specular specularFactor 0: diffuse only, also at grazing angles
+    specular_tint_sphere.glb  white dielectric, KHR_materials_specular colour (1, 0.3, 0.3): a red-tinted dielectric reflection
+    unlit_panel.glb        upright quad, KHR_materials_unlit, orange (0.9, 0.4, 0.1): its colour regardless of lighting
+    sheen_sphere.glb       red_dielectric with KHR_materials_sheen colour 0.9, roughness 0.5 (the slab fuzz layer, P5b.1)
+    glint_sphere.glb       gold metal, roughness 0.4, BR_materials_glint density 2e7 per UV area, alpha* 0.02 (P5b.2): sparse
+                           glints, about 40 candidate facets in a pixel's footprint 3 m away
+    glint_dense_sphere.glb the same at density 2e12: the dense limit, which renders as metal_r40
+    glint_coat_sphere.glb  glint_sphere under KHR_materials_clearcoat 1, roughness 0.05: glints beneath a coat
+    clay_sphere.glb        orange-tan dielectric (0.8, 0.5, 0.3), roughness 0.5: the base of the registered-kind spheres
+    kind_clay_sphere.glb   clay_sphere with BR_materials_kind EXTERNAL_DIFFUSE, sigma 1 (P5b.5): the example kind registered
+                           from outside the materials module (BR_EXAMPLE_MATERIAL_KINDS=1); a rough diffuse with no specular
+    kind_tinted_sphere.glb the same, sigma 0.3 and tint (0.4, 1, 1); unregistered, both render as clay_sphere
+    transmission_sphere.glb  white dielectric, KHR_materials_transmission 1 + KHR_materials_volume: opaque (P5.2 records it
+                           for Phase 6), never alpha
+    glass_{red,green}.glb  upright BLEND sheets, alpha 0.4, double-sided (AVBOIT chromatic path)
+    masked_card.glb        upright double-sided MASK quad, checker alpha texture, cutoff 0.5 (alpha test everywhere)
+    floor.glb              20 m grey dielectric plane, roughness 0.7
+    furnace.hdr            uniform environment of radiance 1 (white furnace)
+    black.hdr              uniform environment of radiance 0 (sun-only lighting)
+    disc.hdr               black except a 2-degree disc of radiance 2000 at 45 degrees (a sun inside the map)
+    coat_sphere.usda       USD OpenPBR red base under a clear coat (coat_* inputs)
+    fuzz_sphere.usda       USD OpenPBR red base with fuzz (fuzz_* inputs)
+    coat_textured_sphere.usda  coat weight from coat_checker.png (the texture payload path)
+    coat_tinted_sphere.usda    rough amber coat (roughness 0.4, color (0.9, 0.6, 0.3)): coat roughness and tint in deferred
+    preview_coat_sphere.usda  UsdPreviewSurface red under clearcoat 1, clearcoatRoughness 0.05 (P5.3)
+    preview_specular_sphere.usda  UsdPreviewSurface specular workflow: near-black diffuse, specularColor (1, 0.7, 0.3)
+    preview_ior_one_sphere.usda   UsdPreviewSurface grey, ior 1: no reflection
+    preview_transform_panel.usda  upright quad, coat_checker.png through UsdTransform2d (45 degrees, scale 2, translation (0.1, 0))
+    stress_panel.usda      4 x 2.5 m upright quad, coat (textured weight) and fuzz: the fullscreen stress material
+"""
+
+import json
+import math
+import struct
+import zlib
+from pathlib import Path
+
+GLB_MAGIC, CHUNK_JSON, CHUNK_BIN = 0x46546C67, 0x4E4F534A, 0x004E4942
+FLOAT, UINT32 = 5126, 5125
+ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER = 34962, 34963
+ROUGHNESS_SWEEP = (5, 20, 40, 60, 80, 100)
+
+
+def sphere(radius=0.5, segments=64, rings=32):
+    positions, normals, uvs, indices = [], [], [], []
+    for ring in range(rings + 1):
+        theta = math.pi * ring / rings
+        for segment in range(segments + 1):
+            phi = 2.0 * math.pi * segment / segments
+            n = [math.sin(theta) * math.cos(phi), math.cos(theta), math.sin(theta) * math.sin(phi)]
+            positions.append([radius * c for c in n])
+            normals.append(n)
+            uvs.append([segment / segments, ring / rings])
+    stride = segments + 1
+    for ring in range(rings):
+        for segment in range(segments):
+            a, b = ring * stride + segment, (ring + 1) * stride + segment
+            indices += [a, a + 1, b, a + 1, b + 1, b]
+    return positions, normals, uvs, indices
+
+
+def quad(width, height, upright=True):
+    """A quad centred on the origin: upright faces +Z with its bottom edge at y = 0; otherwise flat, facing +Y."""
+    w, h = width / 2.0, height / 2.0
+    if upright:
+        positions = [[-w, 0.0, 0.0], [w, 0.0, 0.0], [w, height, 0.0], [-w, height, 0.0]]
+        normal = [0.0, 0.0, 1.0]
+    else:
+        positions = [[-w, 0.0, h], [w, 0.0, h], [w, 0.0, -h], [-w, 0.0, -h]]
+        normal = [0.0, 1.0, 0.0]
+    uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+    return positions, [normal] * 4, uvs, [0, 1, 2, 0, 2, 3]
+
+
+def checker_png(size=64, cells=8):
+    """RGBA PNG: white, alpha 1 and 0 in a checker."""
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            on = ((x * cells // size) + (y * cells // size)) % 2 == 0
+            row += bytes([235, 235, 235, 255 if on else 0])
+        rows.append(bytes(row))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+
+
+def bumps_normal_png(size=128, cells=6, slope=0.9):
+    """RGBA PNG: a tangent-space normal map (OpenGL, +Y up, as glTF stores them) of a sinusoidal egg-crate height field."""
+    rows = []
+    k = 2.0 * math.pi * cells / size
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            dx = slope * math.cos(k * x) * math.sin(k * y)
+            dy = slope * math.sin(k * x) * math.cos(k * y)
+            n = (-dx, dy, 1.0)
+            length = math.sqrt(sum(c * c for c in n))
+            row += bytes([int(round((c / length * 0.5 + 0.5) * 255)) for c in n]) + b"\xff"
+        rows.append(bytes(row))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+
+
+def write_glb(path, name, mesh, material, image=None, extensions_used=()):
+    positions, normals, uvs, indices = mesh
+    blob = bytearray()
+    views, accessors = [], []
+
+    def add_view(data, target=None):
+        while len(blob) % 4:
+            blob.append(0)
+        view = {"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        views.append(view)
+        blob.extend(data)
+        return len(views) - 1
+
+    def add(values, fmt, kind, target, count):
+        view = add_view(struct.pack("<" + fmt * len(values), *values), target)
+        accessors.append({"bufferView": view, "componentType": {"f": FLOAT, "I": UINT32}[fmt], "count": count, "type": kind})
+        return accessors[-1]
+
+    position = add([c for p in positions for c in p], "f", "VEC3", ARRAY_BUFFER, len(positions))
+    position["min"] = [min(p[i] for p in positions) for i in range(3)]
+    position["max"] = [max(p[i] for p in positions) for i in range(3)]
+    add([c for n in normals for c in n], "f", "VEC3", ARRAY_BUFFER, len(normals))
+    add([c for t in uvs for c in t], "f", "VEC2", ARRAY_BUFFER, len(uvs))
+    add(indices, "I", "SCALAR", ELEMENT_ARRAY_BUFFER, len(indices))
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": name, "mesh": 0}],
+        "meshes": [{"name": name, "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3,
+                                                  "material": 0, "mode": 4}]}],
+        "materials": [{"name": name, **material}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [],
+    }
+    if image is not None:
+        gltf["images"] = [{"bufferView": add_view(image), "mimeType": "image/png"}]
+        gltf["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
+        gltf["textures"] = [{"sampler": 0, "source": 0}]
+    if extensions_used:
+        gltf["extensionsUsed"] = list(extensions_used)
+    while len(blob) % 4:
+        blob.append(0)
+    gltf["buffers"] = [{"byteLength": len(blob)}]
+    text = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    with open(path, "wb") as file:
+        file.write(struct.pack("<III", GLB_MAGIC, 2, 12 + 8 + len(text) + 8 + len(blob)))
+        file.write(struct.pack("<II", len(text), CHUNK_JSON) + text)
+        file.write(struct.pack("<II", len(blob), CHUNK_BIN) + bytes(blob))
+
+
+def write_uniform_hdr(path, radiance, width=1024, height=512):
+    """A Radiance RGBE file, flat scanlines, every texel the same grey. Not smaller: a 64x32 map crashed the renderer's
+    environment BC7 job (copy list Close E_INVALIDARG, 2026-12-07)."""
+    if radiance <= 0.0:
+        texel = bytes([0, 0, 0, 0])
+    else:
+        mantissa, exponent = math.frexp(radiance)  # radiance = mantissa * 2^exponent, mantissa in [0.5, 1)
+        value = int(mantissa * 256.0)
+        texel = bytes([value, value, value, exponent + 128])
+    header = f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n".encode("ascii")
+    with open(path, "wb") as file:
+        file.write(header + texel * (width * height))
+
+
+def write_disc_hdr(path, radiance=2000.0, elevation_degrees=45.0, radius_degrees=2.0, width=1024, height=512):
+    """Black except one disc of constant radiance: a sun inside the environment map, for checking how each path integrates
+    a small bright feature (the sky's sun disc carries two thirds of its irradiance)."""
+    mantissa, exponent = math.frexp(radiance)
+    on = bytes([int(mantissa * 256.0)] * 3 + [exponent + 128])
+    off = bytes([0, 0, 0, 0])
+    el = math.radians(elevation_degrees)
+    centre = (math.cos(el), math.sin(el), 0.0)
+    cos_radius = math.cos(math.radians(radius_degrees))
+    rows = []
+    for y in range(height):
+        theta = math.pi * (y + 0.5) / height  # 0 at the top row: +Y
+        row = bytearray()
+        for x in range(width):
+            phi = 2.0 * math.pi * ((x + 0.5) / width - 0.5)
+            d = (math.sin(theta) * math.cos(phi), math.cos(theta), math.sin(theta) * math.sin(phi))
+            row += on if d[0] * centre[0] + d[1] * centre[1] + d[2] * centre[2] >= cos_radius else off
+        rows.append(bytes(row))
+    header = f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n".encode("ascii")
+    with open(path, "wb") as file:
+        file.write(header + b"".join(rows))
+
+
+def grey_checker_png(size=64, cells=8, on=230, off=40):
+    """Opaque RGB PNG, a grey checker: a texture for one scalar input (read from its red channel)."""
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            value = on if ((x * cells // size) + (y * cells // size)) % 2 == 0 else off
+            row += bytes([value, value, value])
+        rows.append(bytes(row))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+
+
+def usd_value(value):
+    if isinstance(value, (tuple, list)):
+        return "(" + ", ".join(f"{v:g}" for v in value) + ")"
+    return f"{value:g}"
+
+
+def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_open_pbr_surface_surfaceshader", transform=None):
+    """One mesh bound to one OpenPBR surface (ND_open_pbr_surface_surfaceshader), metres, +Y up. `inputs` maps OpenPBR input
+    names to constants; `textured` maps input names to (png file, channel) read through UsdUVTexture on primvar st."""
+    positions, normals, uvs, indices = mesh
+    kinds = {"base_color": "color3f", "coat_color": "color3f", "fuzz_color": "color3f", "specular_color": "color3f",
+             "emission_color": "color3f", "diffuseColor": "color3f", "specularColor": "color3f", "emissiveColor": "color3f",
+             "useSpecularWorkflow": "int"}
+
+    def vec_list(values):
+        return "[" + ", ".join("(" + ", ".join(f"{c:.6g}" for c in v) + ")" for v in values) + "]"
+
+    shader_inputs = [f'                {kinds.get(k, "float")} inputs:{k} = {v if isinstance(v, int) and not isinstance(v, bool) and kinds.get(k) == "int" else usd_value(v)}'
+                     for k, v in inputs.items()]
+    # transform: (rotation degrees, (sx, sy), (tx, ty)) through a UsdTransform2d between the primvar reader and the textures.
+    st_source = "Transform" if transform else "Uv"
+    texture_prims = []
+    for i, (input_name, (file, channel)) in enumerate((textured or {}).items()):
+        shader_inputs.append(f'                {kinds.get(input_name, "float")} inputs:{input_name}.connect = '
+                             f'</{name}/Material/Texture{i}.outputs:{channel}>')
+        texture_prims.append(f'''
+            def Shader "Texture{i}"
+            {{
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @{file}@
+                token inputs:sourceColorSpace = "raw"
+                float2 inputs:st.connect = </{name}/Material/{st_source}.outputs:result>
+                {"float3" if channel == "rgb" else "float"} outputs:{channel}
+            }}''')
+    if texture_prims:
+        texture_prims.append(f'''
+            def Shader "Uv"
+            {{
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }}''')
+    if texture_prims and transform:
+        rotation, scale, translation = transform
+        texture_prims.append(f'''
+            def Shader "Transform"
+            {{
+                uniform token info:id = "UsdTransform2d"
+                float2 inputs:in.connect = </{name}/Material/Uv.outputs:result>
+                float inputs:rotation = {rotation:g}
+                float2 inputs:scale = {usd_value(scale)}
+                float2 inputs:translation = {usd_value(translation)}
+                float2 outputs:result
+            }}''')
+    text = f'''#usda 1.0
+(
+    defaultPrim = "{name}"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "Generated by BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py"
+)
+
+def Xform "{name}" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{{
+    def Mesh "Mesh" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [{", ".join("3" for _ in range(len(indices) // 3))}]
+        int[] faceVertexIndices = [{", ".join(str(i) for i in indices)}]
+        point3f[] points = {vec_list(positions)}
+        normal3f[] normals = {vec_list(normals)} (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = {vec_list([(u, 1.0 - v) for u, v in uvs])} (
+            interpolation = "vertex"
+        )
+        uniform token orientation = "rightHanded"
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </{name}/Material>
+    }}
+
+    def Material "Material"
+    {{
+        token outputs:surface.connect = </{name}/Material/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {{
+            uniform token info:id = "{shader_id}"
+{chr(10).join(shader_inputs)}
+            token outputs:surface
+        }}{"".join(texture_prims)}
+    }}
+}}
+'''
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def pbr(base, roughness, metallic, alpha=1.0):
+    return {"pbrMetallicRoughness": {"baseColorFactor": [*base, alpha], "metallicFactor": metallic, "roughnessFactor": roughness}}
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    written = []
+
+    def emit(file, *args, **kwargs):
+        write_glb(here / file, Path(file).stem, *args, **kwargs)
+        written.append(file)
+
+    ball = sphere()
+    for r in ROUGHNESS_SWEEP:
+        emit(f"dielectric_r{r:02d}.glb", ball, pbr((0.8, 0.8, 0.8), r / 100.0, 0.0))
+        emit(f"metal_r{r:02d}.glb", ball, pbr((1.0, 0.78, 0.34), r / 100.0, 1.0))
+    emit("red_dielectric.glb", ball, pbr((0.7, 0.08, 0.05), 0.5, 0.0))
+    for file, coat_roughness in (("coat_sphere_gltf.glb", 0.05), ("coat_rough_sphere_gltf.glb", 0.4)):
+        coated = pbr((0.7, 0.08, 0.05), 0.5, 0.0)
+        coated["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": coat_roughness}}
+        emit(file, ball, coated, extensions_used=("KHR_materials_clearcoat",))
+    emissive = pbr((0.1, 0.1, 0.1), 0.6, 0.0)
+    emissive["emissiveFactor"] = [1.0, 0.5, 0.2]
+    emissive["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": 4.0}}
+    emit("emissive_panel.glb", quad(1.0, 1.0), emissive, extensions_used=("KHR_materials_emissive_strength",))
+    # glTF KHR_materials_* (P5.2).
+    bumpy = pbr((0.7, 0.08, 0.05), 0.5, 0.0)
+    bumpy["normalTexture"] = {"index": 0, "scale": 1.0}
+    bumpy["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.03}}
+    emit("coat_bumpy_sphere_gltf.glb", ball, bumpy, image=bumps_normal_png(), extensions_used=("KHR_materials_clearcoat",))
+    for file, ior in (("ior_one_sphere.glb", 1.0), ("ior_diamond_sphere.glb", 2.4)):
+        material = pbr((0.8, 0.8, 0.8), 0.15, 0.0)
+        material["extensions"] = {"KHR_materials_ior": {"ior": ior}}
+        emit(file, ball, material, extensions_used=("KHR_materials_ior",))
+    for file, specular in (("specular_off_sphere.glb", {"specularFactor": 0.0}),
+                           ("specular_tint_sphere.glb", {"specularColorFactor": [1.0, 0.3, 0.3]})):
+        material = pbr((0.8, 0.8, 0.8), 0.15, 0.0)
+        material["extensions"] = {"KHR_materials_specular": specular}
+        emit(file, ball, material, extensions_used=("KHR_materials_specular",))
+    unlit = pbr((0.9, 0.4, 0.1), 0.5, 0.0)
+    unlit["extensions"] = {"KHR_materials_unlit": {}}
+    emit("unlit_panel.glb", quad(1.0, 1.0), unlit, extensions_used=("KHR_materials_unlit",))
+    sheen = pbr((0.7, 0.08, 0.05), 0.5, 0.0)
+    sheen["extensions"] = {"KHR_materials_sheen": {"sheenColorFactor": [0.9, 0.9, 0.9], "sheenRoughnessFactor": 0.5}}
+    emit("sheen_sphere.glb", ball, sheen, extensions_used=("KHR_materials_sheen",))
+    # BR_materials_glint (P5b.2).
+    for file, density, coated in (("glint_sphere.glb", 2.0e7, False), ("glint_dense_sphere.glb", 2.0e12, False),
+                                  ("glint_coat_sphere.glb", 2.0e7, True)):
+        glinty = pbr((1.0, 0.78, 0.34), 0.4, 1.0)
+        glinty["extensions"] = {"BR_materials_glint": {"densityFactor": density, "microRoughnessFactor": 0.02, "filterWidth": 1.0}}
+        used = ("BR_materials_glint",)
+        if coated:
+            glinty["extensions"]["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.05}
+            used += ("KHR_materials_clearcoat",)
+        emit(file, ball, glinty, extensions_used=used)
+    # BR_materials_kind (P5b.5): the example registered closure kind.
+    clay = pbr((0.8, 0.5, 0.3), 0.5, 0.0)
+    emit("clay_sphere.glb", ball, clay)
+    for file, parameters in (("kind_clay_sphere.glb", [1.0]), ("kind_tinted_sphere.glb", [0.3, 0.4, 1.0, 1.0])):
+        kind = pbr((0.8, 0.5, 0.3), 0.5, 0.0)
+        kind["extensions"] = {"BR_materials_kind": {"name": "EXTERNAL_DIFFUSE", "parameters": parameters}}
+        emit(file, ball, kind, extensions_used=("BR_materials_kind",))
+    transmissive = pbr((0.8, 0.8, 0.8), 0.05, 0.0)
+    transmissive["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0},
+                                  "KHR_materials_volume": {"thicknessFactor": 1.0, "attenuationDistance": 0.5,
+                                                           "attenuationColor": [0.6, 0.9, 0.7]}}
+    emit("transmission_sphere.glb", ball, transmissive, extensions_used=("KHR_materials_transmission", "KHR_materials_volume"))
+    for colour, base in (("red", (0.9, 0.15, 0.1)), ("green", (0.1, 0.8, 0.2))):
+        glass = pbr(base, 0.1, 0.0, alpha=0.4)
+        glass.update({"alphaMode": "BLEND", "doubleSided": True})
+        emit(f"glass_{colour}.glb", quad(1.2, 1.2), glass)
+    card = pbr((1.0, 1.0, 1.0), 0.6, 0.0)
+    card["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+    card.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
+    emit("masked_card.glb", quad(1.2, 1.2), card, image=checker_png())
+    emit("floor.glb", quad(20.0, 20.0, upright=False), pbr((0.5, 0.5, 0.5), 0.7, 0.0))
+
+    # USD OpenPBR: the layered inputs glTF cannot carry here (the importer reads clearcoat factors, no sheen or coat tint).
+    (here / "coat_checker.png").write_bytes(grey_checker_png())
+    written.append("coat_checker.png")
+    base = {"base_color": (0.7, 0.08, 0.05), "specular_roughness": 0.5}
+    usd = {
+        "coat_sphere.usda": (ball, {**base, "coat_weight": 1.0, "coat_roughness": 0.05, "coat_ior": 1.5, "coat_color": (1, 1, 1)}, None),
+        "fuzz_sphere.usda": (ball, {**base, "fuzz_weight": 1.0, "fuzz_color": (0.9, 0.9, 0.9), "fuzz_roughness": 0.5}, None),
+        "coat_textured_sphere.usda": (ball, {**base, "coat_roughness": 0.05, "coat_ior": 1.5}, {"coat_weight": ("coat_checker.png", "r")}),
+        "coat_tinted_sphere.usda": (ball, {**base, "coat_weight": 1.0, "coat_roughness": 0.4, "coat_ior": 1.5, "coat_color": (0.9, 0.6, 0.3)}, None),
+        # The fullscreen stress material: coat and fuzz together, the coat weight textured.
+        "stress_panel.usda": (quad(4.0, 2.5), {**base, "coat_roughness": 0.1, "coat_ior": 1.5, "fuzz_weight": 0.6,
+                                                 "fuzz_color": (0.9, 0.9, 0.9), "fuzz_roughness": 0.5},
+                              {"coat_weight": ("coat_checker.png", "r")}),
+    }
+    for file, (mesh, inputs, textured) in usd.items():
+        write_openpbr_usda(here / file, Path(file).stem, mesh, inputs, textured)
+        written.append(file)
+    # UsdPreviewSurface inputs beyond metallic/roughness (P5.3).
+    preview = {
+        "preview_coat_sphere.usda": (ball, {"diffuseColor": (0.7, 0.08, 0.05), "roughness": 0.5, "clearcoat": 1.0,
+                                            "clearcoatRoughness": 0.05}, None, None),
+        "preview_specular_sphere.usda": (ball, {"useSpecularWorkflow": 1, "diffuseColor": (0.05, 0.05, 0.05),
+                                                "specularColor": (1.0, 0.7, 0.3), "roughness": 0.2}, None, None),
+        "preview_ior_one_sphere.usda": (ball, {"diffuseColor": (0.8, 0.8, 0.8), "roughness": 0.15, "ior": 1.0}, None, None),
+        "preview_transform_panel.usda": (quad(1.0, 1.0), {"roughness": 0.6}, {"diffuseColor": ("coat_checker.png", "rgb")},
+                                         (45.0, (2.0, 2.0), (0.1, 0.0))),
+    }
+    for file, (mesh, inputs, textured, transform) in preview.items():
+        write_openpbr_usda(here / file, Path(file).stem, mesh, inputs, textured, shader_id="UsdPreviewSurface", transform=transform)
+        written.append(file)
+    for name, radiance in (("furnace.hdr", 1.0), ("black.hdr", 0.0)):
+        write_uniform_hdr(here / name, radiance)
+        written.append(name)
+    write_disc_hdr(here / "disc.hdr")
+    written.append("disc.hdr")
+    for file in written:
+        print(here / file, (here / file).stat().st_size, "bytes")
+
+
+if __name__ == "__main__":
+    main()

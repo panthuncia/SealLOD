@@ -34,7 +34,7 @@
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
 #include "Scene/ECS/RendererECSManager.h"
 #include "Integrations/CLod/MeshManager.h"
-#include "Materials/MaterialManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
 #include "BasicRenderer/Assets/MaterialTextureStreaming.h"
 #include <CLod/Runtime/CLodRayTracing.h>
 #include "Utilities/Utilities.h"
@@ -550,6 +550,7 @@ void Renderer::ExecuteFrameGraph(const org::UpdateExecutionContext& frameContext
                     : MaterialTextureStreamingStats{};
             }
             m_context.environmentWork = m_environmentWorkServices;
+            m_context.environmentRevision = ComputeEnvironmentRevision();
             m_context.clodRayTracingSystem = m_clodRayTracingSystem;
 
             if (m_clodRayTracingSystem && m_clodRayTracingSystem->IsInitialized() && m_pMeshManager) {

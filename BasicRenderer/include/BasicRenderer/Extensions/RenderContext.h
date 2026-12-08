@@ -79,6 +79,7 @@ struct RenderContext {
 	Components::DrawStats drawStats;
 	MaterialTextureStreamingStats materialTextureStreamingStats{};
 	br::render::EnvironmentWorkServices environmentWork;
+	uint64_t environmentRevision = 0; // As UpdateContext::environmentRevision.
 	std::shared_ptr<clod::ICLodRayTracingScene> clodRayTracingSystem;
 	std::shared_ptr<const br::render::PreparedViewFamilyState> viewFamily;
 	std::shared_ptr<const br::render::PublishedLightTableState> lightTables;
@@ -140,6 +141,9 @@ struct UpdateContext {
 	Components::DrawStats drawStats;
 	MaterialTextureStreamingStats materialTextureStreamingStats{};
 	br::render::EnvironmentWorkServices environmentWork;
+	// Changes whenever what the active environment shows may have: another environment, or its conversion or spherical
+	// harmonics (and bright cone) work accepted or submitted. An accumulating reference restarts on it (PathTracePass).
+	uint64_t environmentRevision = 0;
 	// Ordered ray-tracing build/trace service. The typed reflections pass captures
 	// all resource and program ownership before invoking it on a recording worker.
 	std::shared_ptr<clod::ICLodRayTracingScene> clodRayTracingSystem;

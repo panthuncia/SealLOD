@@ -6,7 +6,7 @@
 #include <CLod/Runtime/CLodRasterBucketTraits.h>
 #include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
-#include "Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
+#include "Integrations/Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
 
 namespace {
 void Require(bool condition, const char* message)
@@ -178,6 +178,23 @@ void TestRasterBucketTraits()
 }
 }
 
+// The slab template (docs/material P3.2) is a 3-bit field in the evaluation shader key: it survives the key, is a material
+// feature rather than a geometry variant, and setting it replaces the previous value.
+void TestSlabTemplateField()
+{
+    const MaterialCompileFlags base = static_cast<MaterialCompileFlags>(MaterialCompileNormalMap | MaterialCompileObjectSpaceNormalMap);
+    for (uint32_t id = 0; id < 8; ++id) {
+        const MaterialCompileFlags flags = WithMaterialSlabTemplate(base, id);
+        Require(GetMaterialSlabTemplate(flags) == id, "the slab template must round-trip");
+        Require(GetMaterialSlabTemplate(GetMaterialEvaluationShaderKey(flags)) == id, "the shader key must keep the slab template");
+        Require(GetMaterialCompileGeometryVariant(flags) == MaterialCompileNone, "the slab template is not a geometry variant");
+        Require((static_cast<uint64_t>(flags) & ~static_cast<uint64_t>(MaterialCompileSlabTemplateMask)) == static_cast<uint64_t>(base),
+            "the slab template must not touch other flags");
+    }
+    Require(GetMaterialSlabTemplate(WithMaterialSlabTemplate(WithMaterialSlabTemplate(base, 5u), 1u)) == 1u,
+        "setting the slab template must replace the old one");
+}
+
 int main()
 {
     try {
@@ -185,6 +202,7 @@ int main()
         TestGeometryMaterialSplit();
         TestSlotLifecycle();
         TestRasterBucketTraits();
+        TestSlabTemplateField();
         std::cout << "MaterialEvalVariantTests passed\n";
         return 0;
     }

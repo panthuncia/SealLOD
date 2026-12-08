@@ -64,6 +64,12 @@ namespace br::import
 			case SceneCacheTextureSlot::Opacity: return desc.opacity;
 			case SceneCacheTextureSlot::AO: return desc.aoMap;
 			case SceneCacheTextureSlot::Height: return desc.heightMap;
+			case SceneCacheTextureSlot::CoatColor: return desc.openPBRTextures.coatColor;
+			case SceneCacheTextureSlot::CoatWeight: return desc.openPBRTextures.coatWeight;
+			case SceneCacheTextureSlot::CoatRoughness: return desc.openPBRTextures.coatRoughness;
+			case SceneCacheTextureSlot::FuzzColor: return desc.openPBRTextures.fuzzColor;
+			case SceneCacheTextureSlot::FuzzWeight: return desc.openPBRTextures.fuzzWeight;
+			case SceneCacheTextureSlot::FuzzRoughness: return desc.openPBRTextures.fuzzRoughness;
 			default: return desc.normal;
 			}
 		}
@@ -73,16 +79,52 @@ namespace br::import
 			return SlotOf(const_cast<MaterialDescription&>(desc), slot);
 		}
 
-		constexpr const char* kSlotNames[] = { "baseColor", "metallic", "roughness", "emissive", "opacity", "ao", "height", "normal" };
+		constexpr const char* kSlotNames[] = { "baseColor", "metallic", "roughness", "emissive", "opacity", "ao", "height", "normal",
+			"coatColor", "coatWeight", "coatRoughness", "fuzzColor", "fuzzWeight", "fuzzRoughness" };
 		static_assert(std::size(kSlotNames) == static_cast<size_t>(SceneCacheTextureSlot::Count));
+
+		// Every OpenPBR parameter, by name: the importer's values, whatever lowering later reads of them.
+		template <typename Visit>
+		void VisitOpenPBR(OpenPBRMaterialParameters& p, Visit&& v)
+		{
+			v("baseWeight", &p.baseWeight, 1); v("baseColor", &p.baseColor.x, 3); v("baseDiffuseRoughness", &p.baseDiffuseRoughness, 1);
+			v("baseMetalness", &p.baseMetalness, 1);
+			v("subsurfaceWeight", &p.subsurfaceWeight, 1); v("subsurfaceColor", &p.subsurfaceColor.x, 3);
+			v("subsurfaceRadius", &p.subsurfaceRadius, 1); v("subsurfaceRadiusScale", &p.subsurfaceRadiusScale.x, 3);
+			v("subsurfaceScatterAnisotropy", &p.subsurfaceScatterAnisotropy, 1);
+			v("specularWeight", &p.specularWeight, 1); v("specularColor", &p.specularColor.x, 3); v("specularRoughness", &p.specularRoughness, 1);
+			v("specularRoughnessAnisotropy", &p.specularRoughnessAnisotropy, 1); v("specularIor", &p.specularIor, 1);
+			v("specularAnisotropyRotationCosSin", &p.specularAnisotropyRotationCosSin.x, 2);
+			v("coatWeight", &p.coatWeight, 1); v("coatColor", &p.coatColor.x, 3); v("coatRoughness", &p.coatRoughness, 1);
+			v("coatRoughnessAnisotropy", &p.coatRoughnessAnisotropy, 1); v("coatIor", &p.coatIor, 1); v("coatDarkening", &p.coatDarkening, 1);
+			v("coatAnisotropyRotationCosSin", &p.coatAnisotropyRotationCosSin.x, 2);
+			v("fuzzWeight", &p.fuzzWeight, 1); v("fuzzColor", &p.fuzzColor.x, 3); v("fuzzRoughness", &p.fuzzRoughness, 1);
+			v("transmissionWeight", &p.transmissionWeight, 1); v("transmissionColor", &p.transmissionColor.x, 3);
+			v("transmissionDepth", &p.transmissionDepth, 1); v("transmissionScatter", &p.transmissionScatter.x, 3);
+			v("transmissionScatterAnisotropy", &p.transmissionScatterAnisotropy, 1);
+			v("transmissionDispersionScale", &p.transmissionDispersionScale, 1);
+			v("transmissionDispersionAbbeNumber", &p.transmissionDispersionAbbeNumber, 1);
+			v("thinFilmWeight", &p.thinFilmWeight, 1); v("thinFilmThickness", &p.thinFilmThickness, 1); v("thinFilmIor", &p.thinFilmIor, 1);
+			v("emissionLuminance", &p.emissionLuminance, 1); v("emissionColor", &p.emissionColor.x, 3);
+			v("geometryOpacity", &p.geometryOpacity, 1);
+		}
 
 		json Material(const SceneCacheMaterial& material)
 		{
 			const MaterialDescription& d = material.description;
-			if (d.materialModel != MaterialModel::LegacyPreviewSurface) {
-				throw std::runtime_error("scene cache: material '" + d.name + "' is OpenPBR, which the scene cache cannot hold");
+			if (!d.additionalTextures.empty()) {
+				throw std::runtime_error("scene cache: material '" + d.name + "' binds slab program textures, which the scene cache cannot hold");
 			}
 			json out = json::object();
+			if (d.materialModel == MaterialModel::OpenPBR) {
+				json openPBR = json::object();
+				OpenPBRMaterialParameters p = d.openPBR;
+				VisitOpenPBR(p, [&](const char* name, const float* values, size_t count) {
+					openPBR[name] = count == 1 ? json(values[0]) : Floats(values, count);
+				});
+				openPBR["geometryThinWalled"] = p.geometryThinWalled;
+				out["openPBR"] = std::move(openPBR);
+			}
 			out["source"] = material.sourceMaterial;
 			out["name"] = d.name;
 			out["sourceMaterialIdentity"] = d.sourceMaterialIdentity;
@@ -120,10 +162,15 @@ namespace br::import
 			out["objectSurfaceTexelDensity"] = d.objectSurfaceTexelDensity;
 			out["staticTextureOverrideSourceName"] = d.staticTextureOverrideSourceName;
 			out["blendState"] = static_cast<std::uint32_t>(d.blendState);
-			out["glintParameters"] = Floats(&d.glintParameters.x, 4);
+			out["glint"] = { d.glint.density, d.glint.microRoughness, d.glint.filterWidth };
+			if (!d.extensionKind.name.empty()) {
+				out["extensionKind"] = { { "name", d.extensionKind.name }, { "parameters", d.extensionKind.parameters } };
+			}
 			out["uvTransform"] = { d.uvTransform.offset.x, d.uvTransform.offset.y, d.uvTransform.scale.x, d.uvTransform.scale.y, d.uvTransform.rotation };
 			json slots = json::object();
 			for (size_t slot = 0; slot < material.textures.size(); ++slot) {
+				// The coat/fuzz slots only when bound: they hold nothing else a reader uses.
+				if (slot >= static_cast<size_t>(SceneCacheTextureSlot::CoatColor) && material.textures[slot] < 0) continue;
 				slots[kSlotNames[slot]] = Slot(SlotOf(d, slot), material.textures[slot]);
 			}
 			out["slots"] = std::move(slots);
@@ -171,7 +218,22 @@ namespace br::import
 			d.objectSurfaceTexelDensity = in.value("objectSurfaceTexelDensity", d.objectSurfaceTexelDensity);
 			d.staticTextureOverrideSourceName = in.value("staticTextureOverrideSourceName", std::string());
 			d.blendState = static_cast<BlendState>(in.value("blendState", 0u));
-			ReadFloats(in.at("glintParameters"), &d.glintParameters.x, 4, "glintParameters");
+			ReadFloats(in.at("glint"), &d.glint.density, 3, "glint");
+			if (in.contains("extensionKind")) {
+				const json& kind = in["extensionKind"];
+				d.extensionKind.name = kind.value("name", std::string());
+				d.extensionKind.parameters = kind.value("parameters", std::vector<float>());
+			}
+			if (in.contains("openPBR")) {
+				const json& openPBR = in["openPBR"];
+				d.materialModel = MaterialModel::OpenPBR;
+				VisitOpenPBR(d.openPBR, [&](const char* name, float* values, size_t count) {
+					if (!openPBR.contains(name)) return;
+					if (count == 1) values[0] = openPBR[name].get<float>();
+					else ReadFloats(openPBR[name], values, count, name);
+				});
+				d.openPBR.geometryThinWalled = openPBR.value("geometryThinWalled", false);
+			}
 			float uv[5];
 			ReadFloats(in.at("uvTransform"), uv, 5, "uvTransform");
 			d.uvTransform.offset = { uv[0], uv[1] };
@@ -179,7 +241,7 @@ namespace br::import
 			d.uvTransform.rotation = uv[4];
 			const json& slots = in.at("slots");
 			for (size_t slot = 0; slot < material.textures.size(); ++slot) {
-				ReadSlot(slots.at(kSlotNames[slot]), SlotOf(d, slot), material.textures[slot]);
+				if (slots.contains(kSlotNames[slot])) ReadSlot(slots[kSlotNames[slot]], SlotOf(d, slot), material.textures[slot]);
 			}
 			return material;
 		}
@@ -191,6 +253,7 @@ namespace br::import
 	{
 		json out = json::object();
 		out["sourceIdentifier"] = scene.sourceIdentifier;
+		out["materialVersion"] = kSceneCacheMaterialVersion;
 		if (!scene.notCacheableReason.empty()) out["notCacheableReason"] = scene.notCacheableReason;
 		json images = json::array();
 		for (const auto& image : scene.images) {
@@ -261,6 +324,11 @@ namespace br::import
 			SceneCacheDescription scene;
 			scene.sourceIdentifier = in.at("sourceIdentifier").get<std::string>();
 			scene.notCacheableReason = in.value("notCacheableReason", std::string());
+			const std::uint32_t materialVersion = in.value("materialVersion", 1u);
+			if (materialVersion != kSceneCacheMaterialVersion && scene.notCacheableReason.empty()) {
+				scene.notCacheableReason = "its materials were described by material version " + std::to_string(materialVersion) +
+					", this build describes version " + std::to_string(kSceneCacheMaterialVersion) + " (rebuild it with CLodCacheTool)";
+			}
 			for (const auto& row : in.at("images")) {
 				SceneCacheImage image;
 				const std::string kind = row.at("kind").get<std::string>();

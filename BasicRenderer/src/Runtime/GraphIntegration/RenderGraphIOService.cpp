@@ -1,7 +1,7 @@
 #include "Runtime/GraphIntegration/RenderGraphIOService.h"
 
 #include "Assets/Textures/TextureFactory.h"
-#include "Materials/TextureStreaming/ITextureStreamingFeedbackService.h"
+#include "Assets/Textures/Streaming/ITextureStreamingFeedbackService.h"
 #include "Render/RenderGraph/RenderGraph.h"
 
 namespace br::render {

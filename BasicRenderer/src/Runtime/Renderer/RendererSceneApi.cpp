@@ -1,7 +1,7 @@
 #include <BasicRenderer/Renderer.h>
 #include "BasicRenderer/Scene/Scene.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
-#include "Materials/MaterialManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Diagnostics/Menu/Menu.h"

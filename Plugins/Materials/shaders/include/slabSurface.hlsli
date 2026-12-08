@@ -1,0 +1,657 @@
+#ifndef SLAB_SURFACE_HLSLI
+#define SLAB_SURFACE_HLSLI
+
+// The shared closure lighting API (docs/material/Slab_Implementation_Plan.md P4.0): what every lighting path asks of an
+// evaluated slab surface. The CPU twin is SlabCore's SlabSurfaceModel (SlabCore/SlabSurface.h), formula for formula and
+// documented there; SlabSurfaceGpuTests compares the two on WARP over the same tables, and SlabSurfaceTests checks the CPU
+// model against quadrature.
+//
+// World-space unit directions, L and V pointing away from the surface:
+//   SlabSurfaceEvaluate(s, L, V)           f cos per closure normal, split diffuse/specular
+//   SlabSurfaceDirectionalAlbedo(s, V)     closed-form hemispherical integral of Evaluate (guides, DLSS-RR albedos)
+//   SlabSurfaceSample(s, V, u)             a direction from the lobe mixture, with the mixture's pdf and f cos / pdf
+//   SlabSurfacePdf(s, L, V)                the mixture marginal
+//   SlabSurfaceEmission(s, V)              emission under its cover's view throughput
+//   SlabSurfaceMakeGuide / SlabSurfaceGuideImportance
+//                                          the stochastic importance proxy; integrates to the surface's albedo
+// A surface with covers must pass through SlabSurfaceResolveCovers once after it is built and before any of these: it
+// computes each cover's interreflection from the closures beneath it (SlabCore/SlabCompose.h CoverInterreflection).
+// The includer defines the table loaders (slabTables.hlsli).
+//
+// Closures and covers are of kinds (P5b, SlabCore/SlabKinds.h): a kind id and a payload of three float4 the kind interprets.
+// A distribution variant (glints, P5b.2) modulates one closure's specular D in Evaluate and nowhere else: albedos, the lobe
+// mixture, Pdf and the guide stay the smooth lobe's, so Sample proposes from the smooth lobe and its value carries the glint.
+// This file owns what lies between kinds (the cover transfer, the lobe mixture, the guide) and reaches a kind only through
+// slabKinds.hlsli's dispatch (SlabClosureKind*, SlabCoverKind*). Build closures and covers with the kinds' Make functions
+// (SlabMakeSlabClosure, SlabMakeFuzzClosure, SlabMakeDielectricCover, SlabMakeFuzzCover). Covers nest (a fuzz over a coat):
+// a closure names its innermost cover, a cover the one above it (parent), and a closure sees the product of their transfers.
+
+#include "MaterialsShaders/include/slabTables.hlsli"
+
+#ifndef SLAB_SURFACE_MAX_CLOSURES
+#define SLAB_SURFACE_MAX_CLOSURES 3
+#endif
+#ifndef SLAB_SURFACE_MAX_COVERS
+#define SLAB_SURFACE_MAX_COVERS 2
+#endif
+// Every closure kind has two lobes: the specular answers in the specular channel, the diffuse in the diffuse one.
+#define SLAB_LOBE_SPECULAR 0u
+#define SLAB_LOBE_DIFFUSE 1u
+#define SLAB_SURFACE_LOBES_PER_CLOSURE 2u
+#define SLAB_SURFACE_MAX_LOBES (SLAB_SURFACE_LOBES_PER_CLOSURE * SLAB_SURFACE_MAX_CLOSURES)
+#define SLAB_SURFACE_NO_COVER (-1)
+// The lobe-selection floor: a lobe's probability is at least this fraction of the largest lobe's.
+#define SLAB_SURFACE_LOBE_FLOOR 0.02f
+
+struct SlabSurfaceClosure
+{
+    uint kind;              // SLAB_CLOSURE_KIND_*
+    float4 p0;              // the kind's payload
+    float4 p1;
+    float4 p2;
+    float3 normal;
+    float weight;
+    int cover;              // index into covers, or SLAB_SURFACE_NO_COVER
+};
+
+struct SlabSurfaceCover
+{
+    uint kind;              // SLAB_COVER_KIND_*
+    float4 p0;              // the kind's payload
+    float4 p1;
+    float4 p2;
+    float3 normal;
+    float coverage;
+    float weight;           // the Layer's area: the closures beneath sum to at most this
+    int parent;             // the cover above this one, or SLAB_SURFACE_NO_COVER
+    // Derived by SlabSurfaceResolveCovers: the interreflection g per lobe and for emission from below.
+    float3 diffuseScale;
+    float3 specularScale;
+    float3 emissionScale;
+};
+
+// A distribution variant (P5b.2): a factor on one closure's specular D with mean 1 (ISlabDistributionVariant), so the closure's
+// F, G, albedos, sampler and layering stay its own. A surface holds at most one (variantCount).
+struct SlabSurfaceVariant
+{
+    uint kind;              // SLAB_VARIANT_KIND_*
+    float4 p0;              // the kind's payload
+    float4 p1;
+    float4 p2;
+    uint closure;           // the closure whose specular it modulates
+};
+
+struct SlabSurface
+{
+    SlabSurfaceClosure closures[SLAB_SURFACE_MAX_CLOSURES];
+    uint closureCount;
+    SlabSurfaceCover covers[SLAB_SURFACE_MAX_COVERS];
+    uint coverCount;
+    SlabSurfaceVariant variant;
+    uint variantCount;      // 0 or 1; a zeroed surface has none
+    float3 emission;
+    int emissionCover;
+};
+
+struct SlabSurfaceResponse
+{
+    float3 diffuse;
+    float3 specular;
+};
+
+// What lighting asks of a closure beyond its BSDF (ISlabClosureKind.Shape).
+struct SlabClosureShape
+{
+    float roughness;      // the specular lobe's perceptual roughness, clamped: the guide's shape, the prefiltered level
+    float3 diffuseColor;  // for multi-bounce diffuse AO
+    float3 specularColor; // normal-incidence specular colour, for specular AO
+};
+
+SlabClosureShape SlabClosureShapeDefault()
+{
+    SlabClosureShape shape;
+    shape.roughness = 1.0f;
+    shape.diffuseColor = 0.0f.xxx;
+    shape.specularColor = 0.0f.xxx;
+    return shape;
+}
+
+// A cover's interreflection g (ISlabCoverKind.Interreflection).
+struct SlabCoverScale
+{
+    float3 diffuse;
+    float3 specular;
+    float3 emission;
+};
+
+SlabCoverScale SlabCoverScaleIdentity()
+{
+    SlabCoverScale g;
+    g.diffuse = 1.0f.xxx;
+    g.specular = 1.0f.xxx;
+    g.emission = 1.0f.xxx;
+    return g;
+}
+
+struct SlabSurfaceSampleResult
+{
+    float3 l;
+    float pdf;    // the mixture marginal at l
+    float3 value; // Evaluate(l, V) total / pdf; zero when invalid
+    uint lobe;    // 2 i + SLAB_LOBE_SPECULAR: closure i's specular, 2 i + SLAB_LOBE_DIFFUSE: its diffuse
+    bool valid;
+};
+
+struct SlabSurfaceGuideClosure
+{
+    float3 normal;
+    float roughness;  // perceptual, clamped
+    float3 diffuse;   // directional albedos at V, weight and cover included
+    float3 specular;
+    float inverseEss; // 1 / Ess(mu_v)
+};
+
+struct SlabSurfaceGuide
+{
+    SlabSurfaceGuideClosure closures[SLAB_SURFACE_MAX_CLOSURES];
+    uint closureCount;
+};
+
+struct SlabSurfaceLobes
+{
+    float p[SLAB_SURFACE_MAX_LOBES];
+};
+
+struct SlabFrame
+{
+    float3 t;
+    float3 b;
+    float3 n;
+};
+
+float SlabLuminance(float3 c)
+{
+    return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
+}
+
+// Duff et al. 2017, "Building an Orthonormal Basis, Revisited".
+SlabFrame SlabMakeFrame(float3 n)
+{
+    const float s = n.z >= 0.0f ? 1.0f : -1.0f;
+    const float a = -1.0f / (s + n.z);
+    const float b = n.x * n.y * a;
+    SlabFrame f;
+    f.t = float3(1.0f + s * n.x * n.x * a, s * b, -s * n.x);
+    f.b = float3(b, s + n.y * n.y * a, -n.y);
+    f.n = n;
+    return f;
+}
+
+float3 SlabToLocal(SlabFrame f, float3 d)
+{
+    return float3(dot(d, f.t), dot(d, f.b), dot(d, f.n));
+}
+
+float3 SlabToWorld(SlabFrame f, float3 d)
+{
+    return f.t * d.x + f.b * d.y + f.n * d.z;
+}
+
+// Heitz 2018, "Sampling the GGX Distribution of Visible Normals", listing 1 (SlabCore SampleGgxVisibleNormal).
+float3 SlabSampleGgxVisibleNormal(float3 v, float alpha, float2 u)
+{
+    const float3 vh = normalize(float3(alpha * v.x, alpha * v.y, v.z));
+    const float lensq = vh.x * vh.x + vh.y * vh.y;
+    const float3 t1 = lensq > 0.0f ? float3(-vh.y, vh.x, 0.0f) * rsqrt(lensq) : float3(1.0f, 0.0f, 0.0f);
+    const float3 t2 = cross(vh, t1);
+    const float r = sqrt(u.x);
+    const float phi = 2.0f * SLAB_PI * u.y;
+    const float p1 = r * cos(phi);
+    float p2 = r * sin(phi);
+    const float s = 0.5f * (1.0f + vh.z);
+    p2 = (1.0f - s) * sqrt(max(0.0f, 1.0f - p1 * p1)) + s * p2;
+    const float3 nh = t1 * p1 + t2 * p2 + vh * sqrt(max(0.0f, 1.0f - p1 * p1 - p2 * p2));
+    return normalize(float3(alpha * nh.x, alpha * nh.y, max(0.0f, nh.z)));
+}
+
+float3 SlabSampleCosine(float2 u)
+{
+    const float r = sqrt(u.x);
+    const float phi = 2.0f * SLAB_PI * u.y;
+    return float3(r * cos(phi), r * sin(phi), sqrt(max(0.0f, 1.0f - u.x)));
+}
+
+// The visible-normal GGX reflection density of l for view v (local frame).
+float SlabGgxReflectionPdf(float alpha, float3 l, float3 v)
+{
+    if (v.z <= 0.0f)
+    {
+        return 0.0f;
+    }
+    const float3 sum = l + v;
+    const float len = length(sum);
+    if (len <= 1.0e-12f)
+    {
+        return 0.0f;
+    }
+    const float3 h = sum / len;
+    if (dot(v, h) <= 0.0f || h.z <= 0.0f)
+    {
+        return 0.0f;
+    }
+    const float g1 = 1.0f / (1.0f + SlabSmithLambda(alpha, v.z));
+    return g1 * SlabGgxD(alpha, h) / (4.0f * v.z);
+}
+
+// The index of refraction whose normal-incidence Fresnel is f0, with f0 capped below 1.
+float SlabF0ToIorCapped(float f0)
+{
+    const float s = sqrt(clamp(f0, 0.0f, 0.998f));
+    return (1.0f + s) / (1.0f - s);
+}
+
+#include "MaterialsShaders/include/slabKinds.hlsli"
+
+// Each cover's interreflection g from the closures beneath it, by its kind (SlabCore SlabCompose.h CoverInterreflection
+// for the Dielectric kind, which derives it). A cover sees each closure beneath it by its area within the cover's Layer,
+// through the mean round trip of the covers between them, without their interreflection (SlabCore
+// ResolveCoverInterreflection).
+void SlabSurfaceResolveCovers(inout SlabSurface s)
+{
+    float3 belowDiffuse[SLAB_SURFACE_MAX_COVERS];
+    float3 belowSpecular[SLAB_SURFACE_MAX_COVERS];
+    [unroll]
+    for (uint k = 0; k < SLAB_SURFACE_MAX_COVERS; ++k)
+    {
+        belowDiffuse[k] = 0.0f.xxx;
+        belowSpecular[k] = 0.0f.xxx;
+    }
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        if (i >= s.closureCount || s.closures[i].cover == SLAB_SURFACE_NO_COVER)
+        {
+            continue;
+        }
+        const SlabSurfaceResponse a = SlabClosureKindAverageAlbedo(s.closures[i]);
+        float3 deeper = 1.0f.xxx;
+        int c = s.closures[i].cover;
+        [unroll]
+        for (uint step = 0; step < SLAB_SURFACE_MAX_COVERS; ++step)
+        {
+            if (c == SLAB_SURFACE_NO_COVER)
+            {
+                break;
+            }
+            const SlabSurfaceCover cover = s.covers[c];
+            const float3 share = deeper * (s.closures[i].weight / max(cover.weight, 1.0e-30f));
+            belowDiffuse[c] += a.diffuse * share;
+            belowSpecular[c] += a.specular * share;
+            deeper *= (1.0f - cover.coverage) + SlabCoverKindMeanRoundTrip(cover) * cover.coverage;
+            c = cover.parent;
+        }
+    }
+    [unroll]
+    for (uint j = 0; j < SLAB_SURFACE_MAX_COVERS; ++j)
+    {
+        if (j >= s.coverCount)
+        {
+            break;
+        }
+        const SlabCoverScale g = SlabCoverKindInterreflection(s.covers[j], belowDiffuse[j], belowSpecular[j]);
+        s.covers[j].diffuseScale = g.diffuse;
+        s.covers[j].specularScale = g.specular;
+        s.covers[j].emissionScale = g.emission;
+    }
+}
+
+// The product over a closure's covers of ((1 - C) + C tau(n_c . L) tau(n_c . V) g) for one lobe's g.
+float3 SlabSurfaceCoverChain(SlabSurface s, int cover, float3 l, float3 v, bool diffuse)
+{
+    float3 product = 1.0f.xxx;
+    int k = cover;
+    [loop]
+    for (uint step = 0; step < SLAB_SURFACE_MAX_COVERS; ++step)
+    {
+        if (k == SLAB_SURFACE_NO_COVER)
+        {
+            break;
+        }
+        const SlabSurfaceCover c = s.covers[k];
+        const float3 through = SlabCoverKindTransmission(c, dot(c.normal, l)) * SlabCoverKindTransmission(c, dot(c.normal, v)) * c.coverage;
+        product *= (1.0f - c.coverage) + through * (diffuse ? c.diffuseScale : c.specularScale);
+        k = c.parent;
+    }
+    return product;
+}
+
+// The transfer a closure sees for one light and view, per lobe: its weight times its covers' product.
+SlabSurfaceResponse SlabSurfaceClosureTransfer(SlabSurface s, SlabSurfaceClosure closure, float3 l, float3 v)
+{
+    SlabSurfaceResponse transfer;
+    transfer.diffuse = closure.weight.xxx;
+    transfer.specular = closure.weight.xxx;
+    if (closure.cover != SLAB_SURFACE_NO_COVER)
+    {
+        transfer.diffuse *= SlabSurfaceCoverChain(s, closure.cover, l, v, true);
+        transfer.specular *= SlabSurfaceCoverChain(s, closure.cover, l, v, false);
+    }
+    return transfer;
+}
+
+// The covers' product for one lobe averaged over a 3 x 3 grid of the kind's own sampler for it, each direction weighted by
+// its f cos / pdf (SlabCore kSurfaceAlbedoTransferPoints); the plain mean where no direction sees the lobe.
+float3 SlabSurfaceLobeThroughput(SlabSurface s, SlabSurfaceClosure closure, SlabFrame frame, float3 vl, float3 v, uint lobe)
+{
+    float3 sum = 0.0f.xxx;
+    float3 weights = 0.0f.xxx;
+    float3 plain = 0.0f.xxx;
+    // A loop, not unrolled: nine samples of every kind's sampler, BSDF and the cover chain would multiply the code.
+    [loop]
+    for (uint k = 0; k < 9u; ++k)
+    {
+        const float2 u = (float2(k % 3u, k / 3u) * 2.0f + 1.0f) / 6.0f;
+        const float3 ll = SlabClosureKindSampleLocal(closure, vl, u, lobe);
+        const float3 product = SlabSurfaceCoverChain(s, closure.cover, SlabToWorld(frame, ll), v, lobe == SLAB_LOBE_DIFFUSE);
+        const float pdf = SlabClosureKindPdfLocal(closure, ll, vl, lobe);
+        float3 weight = 0.0f.xxx;
+        if (ll.z > 0.0f && pdf > 0.0f)
+        {
+            const SlabSurfaceResponse f = SlabClosureKindEvaluateLocal(closure, ll, vl);
+            weight = (lobe == SLAB_LOBE_DIFFUSE ? f.diffuse : f.specular) * (ll.z / pdf);
+        }
+        sum += product * weight;
+        weights += weight;
+        plain += product;
+    }
+    return float3(weights.x > 0.0f ? sum.x / weights.x : plain.x / 9.0f, weights.y > 0.0f ? sum.y / weights.y : plain.y / 9.0f,
+        weights.z > 0.0f ? sum.z / weights.z : plain.z / 9.0f);
+}
+
+// The transfer DirectionalAlbedo and MakeGuide apply to each lobe.
+SlabSurfaceResponse SlabSurfaceAlbedoThroughput(SlabSurface s, SlabSurfaceClosure closure, float3 v)
+{
+    SlabSurfaceResponse through;
+    through.diffuse = closure.weight.xxx;
+    through.specular = closure.weight.xxx;
+    if (closure.cover == SLAB_SURFACE_NO_COVER)
+    {
+        return through;
+    }
+    const SlabFrame frame = SlabMakeFrame(closure.normal);
+    const float3 vl = SlabToLocal(frame, v);
+    through.specular *= SlabSurfaceLobeThroughput(s, closure, frame, vl, v, SLAB_LOBE_SPECULAR);
+    through.diffuse *= SlabSurfaceLobeThroughput(s, closure, frame, vl, v, SLAB_LOBE_DIFFUSE);
+    return through;
+}
+
+SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
+{
+    SlabSurfaceResponse sum;
+    sum.diffuse = 0.0f.xxx;
+    sum.specular = 0.0f.xxx;
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        if (i >= s.closureCount)
+        {
+            break;
+        }
+        const SlabSurfaceClosure closure = s.closures[i];
+        const SlabFrame frame = SlabMakeFrame(closure.normal);
+        const float3 ll = SlabToLocal(frame, l);
+        const float3 vl = SlabToLocal(frame, v);
+        if (ll.z <= 0.0f || vl.z <= 0.0f)
+        {
+            continue;
+        }
+        SlabSurfaceResponse r = SlabClosureKindEvaluateLocal(closure, ll, vl);
+        [branch]
+        if (s.variantCount != 0u && s.variant.closure == i)
+        {
+            const float roughness = SlabClosureKindShape(closure).roughness;
+            r.specular *= SlabVariantKindModulation(s.variant, roughness * roughness, normalize(ll + vl));
+        }
+        const SlabSurfaceResponse transfer = SlabSurfaceClosureTransfer(s, closure, l, v);
+        sum.diffuse += r.diffuse * transfer.diffuse * ll.z;
+        sum.specular += r.specular * transfer.specular * ll.z;
+    }
+    return sum;
+}
+
+SlabSurfaceResponse SlabSurfaceDirectionalAlbedo(SlabSurface s, float3 v)
+{
+    SlabSurfaceResponse sum;
+    sum.diffuse = 0.0f.xxx;
+    sum.specular = 0.0f.xxx;
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        if (i >= s.closureCount)
+        {
+            break;
+        }
+        const SlabSurfaceClosure closure = s.closures[i];
+        const float muV = dot(closure.normal, v);
+        if (muV <= 0.0f)
+        {
+            continue;
+        }
+        const SlabSurfaceResponse a = SlabClosureKindAlbedo(closure, muV);
+        const SlabSurfaceResponse through = SlabSurfaceAlbedoThroughput(s, closure, v);
+        sum.diffuse += a.diffuse * through.diffuse;
+        sum.specular += a.specular * through.specular;
+    }
+    return sum;
+}
+
+// Lobe probabilities for Sample and Pdf, SLAB_SURFACE_LOBES_PER_CLOSURE per closure: the albedo's luminance, floored at
+// SLAB_SURFACE_LOBE_FLOOR of the largest, normalized; zero for a lobe its kind calls ineligible and for a closure V cannot see.
+SlabSurfaceLobes SlabSurfaceLobeProbabilities(SlabSurface s, float3 v)
+{
+    SlabSurfaceLobes lobes;
+    bool eligible[SLAB_SURFACE_MAX_LOBES];
+    float largest = 0.0f;
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        const uint specular = SLAB_SURFACE_LOBES_PER_CLOSURE * i + SLAB_LOBE_SPECULAR;
+        const uint diffuse = SLAB_SURFACE_LOBES_PER_CLOSURE * i + SLAB_LOBE_DIFFUSE;
+        lobes.p[specular] = 0.0f;
+        lobes.p[diffuse] = 0.0f;
+        eligible[specular] = false;
+        eligible[diffuse] = false;
+        if (i >= s.closureCount)
+        {
+            continue;
+        }
+        const SlabSurfaceClosure closure = s.closures[i];
+        const float muV = dot(closure.normal, v);
+        if (muV <= 0.0f || closure.weight <= 0.0f)
+        {
+            continue;
+        }
+        const SlabSurfaceResponse a = SlabClosureKindAlbedo(closure, muV);
+        eligible[specular] = SlabClosureKindLobeEligible(closure, SLAB_LOBE_SPECULAR);
+        eligible[diffuse] = SlabClosureKindLobeEligible(closure, SLAB_LOBE_DIFFUSE);
+        lobes.p[specular] = eligible[specular] ? closure.weight * SlabLuminance(a.specular) : 0.0f;
+        lobes.p[diffuse] = eligible[diffuse] ? closure.weight * SlabLuminance(a.diffuse) : 0.0f;
+        largest = max(largest, max(lobes.p[specular], lobes.p[diffuse]));
+    }
+    float total = 0.0f;
+    [unroll]
+    for (uint k = 0; k < SLAB_SURFACE_MAX_LOBES; ++k)
+    {
+        if (eligible[k])
+        {
+            lobes.p[k] = max(lobes.p[k], SLAB_SURFACE_LOBE_FLOOR * largest);
+        }
+        total += lobes.p[k];
+    }
+    const float inverse = total > 0.0f ? 1.0f / total : 0.0f;
+    [unroll]
+    for (uint j = 0; j < SLAB_SURFACE_MAX_LOBES; ++j)
+    {
+        lobes.p[j] *= inverse;
+    }
+    return lobes;
+}
+
+float SlabSurfacePdfWithLobes(SlabSurface s, SlabSurfaceLobes lobes, float3 l, float3 v)
+{
+    float pdf = 0.0f;
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        if (i >= s.closureCount)
+        {
+            break;
+        }
+        const SlabSurfaceClosure closure = s.closures[i];
+        const SlabFrame frame = SlabMakeFrame(closure.normal);
+        const float3 ll = SlabToLocal(frame, l);
+        const float3 vl = SlabToLocal(frame, v);
+        [unroll]
+        for (uint lobe = 0; lobe < SLAB_SURFACE_LOBES_PER_CLOSURE; ++lobe)
+        {
+            const float p = lobes.p[SLAB_SURFACE_LOBES_PER_CLOSURE * i + lobe];
+            if (p > 0.0f)
+            {
+                pdf += p * SlabClosureKindPdfLocal(closure, ll, vl, lobe);
+            }
+        }
+    }
+    return pdf;
+}
+
+float SlabSurfacePdf(SlabSurface s, float3 l, float3 v)
+{
+    return SlabSurfacePdfWithLobes(s, SlabSurfaceLobeProbabilities(s, v), l, v);
+}
+
+// u in [0, 1)^3: u.z picks the lobe, u.xy sample it.
+SlabSurfaceSampleResult SlabSurfaceSample(SlabSurface s, float3 v, float3 u)
+{
+    SlabSurfaceSampleResult result;
+    result.l = 0.0f.xxx;
+    result.pdf = 0.0f;
+    result.value = 0.0f.xxx;
+    result.lobe = 0u;
+    result.valid = false;
+    const SlabSurfaceLobes lobes = SlabSurfaceLobeProbabilities(s, v);
+    uint lobe = SLAB_SURFACE_MAX_LOBES;
+    uint lastNonZero = SLAB_SURFACE_MAX_LOBES;
+    float cumulative = 0.0f;
+    [unroll]
+    for (uint k = 0; k < SLAB_SURFACE_MAX_LOBES; ++k)
+    {
+        cumulative += lobes.p[k];
+        if (lobes.p[k] > 0.0f)
+        {
+            lastNonZero = k;
+            if (lobe == SLAB_SURFACE_MAX_LOBES && u.z < cumulative)
+            {
+                lobe = k;
+            }
+        }
+    }
+    // u.z rounded past the last boundary: the last lobe with probability.
+    lobe = lobe == SLAB_SURFACE_MAX_LOBES ? lastNonZero : lobe;
+    if (lobe == SLAB_SURFACE_MAX_LOBES)
+    {
+        return result;
+    }
+    const SlabSurfaceClosure closure = s.closures[lobe / SLAB_SURFACE_LOBES_PER_CLOSURE];
+    const SlabFrame frame = SlabMakeFrame(closure.normal);
+    const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, lobe % SLAB_SURFACE_LOBES_PER_CLOSURE);
+    result.l = normalize(SlabToWorld(frame, ll));
+    result.lobe = lobe;
+    result.pdf = SlabSurfacePdfWithLobes(s, lobes, result.l, v);
+    result.valid = result.pdf > 0.0f;
+    if (result.valid)
+    {
+        const SlabSurfaceResponse f = SlabSurfaceEvaluate(s, result.l, v);
+        result.value = (f.diffuse + f.specular) / result.pdf;
+    }
+    return result;
+}
+
+float3 SlabSurfaceEmission(SlabSurface s, float3 v)
+{
+    float3 e = s.emission;
+    int k = s.emissionCover;
+    [unroll]
+    for (uint step = 0; step < SLAB_SURFACE_MAX_COVERS; ++step)
+    {
+        if (k == SLAB_SURFACE_NO_COVER)
+        {
+            break;
+        }
+        const SlabSurfaceCover c = s.covers[k];
+        e *= (1.0f - c.coverage) + SlabCoverKindTransmission(c, dot(c.normal, v)) * c.emissionScale * c.coverage;
+        k = c.parent;
+    }
+    return e;
+}
+
+SlabSurfaceGuide SlabSurfaceMakeGuide(SlabSurface s, float3 v)
+{
+    SlabSurfaceGuide guide;
+    guide.closureCount = s.closureCount;
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        SlabSurfaceGuideClosure g;
+        g.normal = float3(0.0f, 0.0f, 1.0f);
+        g.roughness = 1.0f;
+        g.diffuse = 0.0f.xxx;
+        g.specular = 0.0f.xxx;
+        g.inverseEss = 1.0f;
+        if (i < s.closureCount)
+        {
+            const SlabSurfaceClosure closure = s.closures[i];
+            g.normal = closure.normal;
+            g.roughness = SlabClosureKindShape(closure).roughness;
+            const float muV = dot(closure.normal, v);
+            if (muV > 0.0f)
+            {
+                const SlabSurfaceResponse a = SlabClosureKindAlbedo(closure, muV);
+                const SlabSurfaceResponse through = SlabSurfaceAlbedoThroughput(s, closure, v);
+                g.diffuse = a.diffuse * through.diffuse;
+                g.specular = a.specular * through.specular;
+                g.inverseEss = SlabClosureKindGuideInverseEss(closure, muV);
+            }
+        }
+        guide.closures[i] = g;
+    }
+    return guide;
+}
+
+// The importance proxy: per closure, diffuse albedo n.L / pi plus specular albedo D G2 / (4 mu_v Ess), no Fresnel.
+float SlabSurfaceGuideImportance(SlabSurfaceGuide guide, float3 l, float3 v)
+{
+    float importance = 0.0f;
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        if (i >= guide.closureCount)
+        {
+            break;
+        }
+        const SlabSurfaceGuideClosure g = guide.closures[i];
+        const SlabFrame frame = SlabMakeFrame(g.normal);
+        const float3 ll = SlabToLocal(frame, l);
+        const float3 vl = SlabToLocal(frame, v);
+        if (ll.z <= 0.0f || vl.z <= 0.0f)
+        {
+            continue;
+        }
+        const float alpha = g.roughness * g.roughness;
+        const float3 h = normalize(ll + vl);
+        const float shape = SlabGgxD(alpha, h) / (1.0f + SlabSmithLambda(alpha, ll.z) + SlabSmithLambda(alpha, vl.z)) / (4.0f * vl.z);
+        importance += SlabLuminance(g.diffuse) * ll.z * SLAB_INV_PI + SlabLuminance(g.specular) * shape * g.inverseEss;
+    }
+    return importance;
+}
+
+#endif // SLAB_SURFACE_HLSLI

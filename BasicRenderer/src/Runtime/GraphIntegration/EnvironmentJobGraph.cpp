@@ -12,13 +12,13 @@
 namespace br::render {
 
 EnvironmentJobGraph::EnvironmentJobGraph(std::shared_ptr<org::Runtime> runtime, EnvironmentWorkServices work,
-    std::shared_ptr<org::Resource> environmentInfo, uint32_t framesInFlight)
+    std::shared_ptr<org::Resource> environmentSH, uint32_t framesInFlight)
     : m_work(work) {
     org::GraphDesc desc("EnvironmentJobs");
     desc.SetFramesInFlight(framesInFlight);
     // Conversion first: SH and prefiltering of an HDRI environment read the cubemap it writes.
     m_conversion = std::make_shared<EnvironmentConversionPass>(work.conversion);
-    m_sphericalHarmonics = std::make_shared<EnvironmentSHPass>(work.sphericalHarmonics, std::move(environmentInfo));
+    m_sphericalHarmonics = std::make_shared<EnvironmentSHPass>(work.sphericalHarmonics, std::move(environmentSH));
     m_filter = std::make_shared<EnvironmentFilterPass>(work.prefilter);
     desc.Add(org::ExternalPassDesc::Compute("Environment Conversion Pass", m_conversion));
     desc.Add(org::ExternalPassDesc::Compute("Environment Spherical Harmonics Pass", m_sphericalHarmonics));

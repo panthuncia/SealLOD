@@ -56,6 +56,9 @@ inline uint32_t PickForwardUvSetCount(const MaterialDescription& d) {
     includeBinding(d.openPBRTextures.fuzzColor);
     includeBinding(d.openPBRTextures.fuzzWeight);
     includeBinding(d.openPBRTextures.fuzzRoughness);
+    if (d.glintEnabled) {
+        count = (std::max)(count, 1u); // a glint reads UV set 0 where the base colour binds none (GetGlintUvSample)
+    }
     return (std::min)(count, 8u);
 }
 
@@ -132,136 +135,30 @@ inline bool SamplesMultipleUvSets(const MaterialDescription& d) {
     return multiple;
 }
 
-inline TechniqueDescriptor PickTechnique(const MaterialDescription& d) { // TODO: The alpha-test/double-sided logic is wrong here
-    TechniqueDescriptor tech{};
-    tech.rasterFlags = WithForwardUvSetCount(tech.rasterFlags, PickForwardUvSetCount(d));
-    tech.rasterFlags = WithForwardGlint(tech.rasterFlags, d.glintEnabled);
-    tech.rasterFlags = WithForwardCoat(tech.rasterFlags,
-        d.openPBR.coatWeight > 0.0f ||
-        HasMaterialTextureBinding(d.openPBRTextures.coatColor) ||
-        HasMaterialTextureBinding(d.openPBRTextures.coatWeight) ||
-        HasMaterialTextureBinding(d.openPBRTextures.coatRoughness));
-    tech.rasterFlags = WithForwardFuzz(tech.rasterFlags,
-        d.openPBR.fuzzWeight > 0.0f ||
-        HasMaterialTextureBinding(d.openPBRTextures.fuzzColor) ||
-        HasMaterialTextureBinding(d.openPBRTextures.fuzzWeight) ||
-        HasMaterialTextureBinding(d.openPBRTextures.fuzzRoughness));
-    const OpenPBRMaterialParameters canonicalOpenPBR = BuildCanonicalOpenPBRMaterial(d);
-    tech.rasterFlags = WithForwardMetal(tech.rasterFlags,
-        canonicalOpenPBR.baseMetalness > 0.0f || HasMaterialTextureBinding(d.metallic));
-    tech.rasterFlags = WithForwardDiffuseRoughness(
-        tech.rasterFlags,
-        canonicalOpenPBR.baseDiffuseRoughness > 0.0f);
-    tech.rasterFlags = WithForwardEmission(
-        tech.rasterFlags,
-        canonicalOpenPBR.emissionLuminance > 0.0f || HasMaterialTextureBinding(d.emissive));
-    const auto transparency = PickTransparency(d);
-	tech.passes.insert(Engine::Primary::ShadowMapsPass); // All materials cast shadows
-    if (transparency.isTransparent && !transparency.masked) { // OIT transparency
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileBlend;
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileDoubleSided;
-        tech.passes.insert(Engine::Primary::OITAccumulationPass);
-    }
-    else {
-        if (transparency.isTransparent) {
-			tech.compileFlags |= MaterialCompileFlags::MaterialCompileAlphaTest;
-			tech.compileFlags |= MaterialCompileFlags::MaterialCompileDoubleSided;
-			tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsAlphaTest;
-			tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsDoubleSided;
-		}
-		tech.passes.insert(Engine::Primary::GBufferPass);
-    }
-    if (PickDescriptionDoubleSided(d)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileDoubleSided;
-		tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsDoubleSided;
-	}
-	if (HasMaterialTextureBinding(d.baseColor)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileBaseColorTexture;
-	}
-	if (HasMaterialTextureBinding(d.normal)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileNormalMap;
-	}
-	if (HasMaterialTextureBinding(d.aoMap)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileAOTexture;
-	}
-    if (HasMaterialTextureBinding(d.metallic)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileMetallicTexture;
-    }
-    if (HasMaterialTextureBinding(d.roughness)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileRoughnessTexture;
-	}
-	if (HasMaterialTextureBinding(d.emissive)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileEmissiveTexture;
-	}
-    if (HasMaterialTextureBinding(d.opacity)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpacityTexture;
-    }
-	if (HasMaterialHeightBinding(d) || (d.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(d.baseColor))) {
-		if (d.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(d.baseColor)) {
-            tech.compileFlags |= MaterialCompileFlags::MaterialCompileHeightFromBaseAlpha;
-        }
-        if (SupportsObjectReyesGeometricDisplacement(d)) {
-            tech.compileFlags |= MaterialCompileFlags::MaterialCompileGeometricDisplacement;
-            tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement;
-        }
-        else {
-            tech.compileFlags |= MaterialCompileFlags::MaterialCompileParallax;
-        }
-	}
-    if (UsesObjectTriplanarStochastic(d)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileObjectTriplanar;
-    }
-    if (SamplesMultipleUvSets(d)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileMultipleUvSets;
-    }
-    if (UsesObjectSpaceNormalMap(d)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileObjectSpaceNormalMap;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.coatColor)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRCoatColorTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.coatWeight)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRCoatWeightTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.coatRoughness)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRCoatRoughnessTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.fuzzColor)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRFuzzColorTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.fuzzWeight)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRFuzzWeightTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.fuzzRoughness)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRFuzzRoughnessTexture;
-    }
-    if (IsMaterialTextureStreamingEnabledSetting() &&
-        (HasMaterialTextureBinding(d.baseColor) ||
-         HasMaterialTextureBinding(d.normal) ||
-         HasMaterialTextureBinding(d.aoMap) ||
-         HasMaterialTextureBinding(d.heightMap) ||
-         (d.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(d.baseColor)) ||
-         HasMaterialTextureBinding(d.metallic) ||
-         HasMaterialTextureBinding(d.roughness) ||
-         HasMaterialTextureBinding(d.emissive) ||
-         HasMaterialTextureBinding(d.opacity) ||
-         HasMaterialTextureBinding(d.openPBRTextures.coatColor) ||
-         HasMaterialTextureBinding(d.openPBRTextures.coatWeight) ||
-         HasMaterialTextureBinding(d.openPBRTextures.coatRoughness) ||
-         HasMaterialTextureBinding(d.openPBRTextures.fuzzColor) ||
-         HasMaterialTextureBinding(d.openPBRTextures.fuzzWeight) ||
-         HasMaterialTextureBinding(d.openPBRTextures.fuzzRoughness))) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileTextureStreaming;
-    }
-    if (d.forceVoxelMaterial) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileVoxel;
-    }
+// How each live material renders (docs/material/Slab_Implementation_Plan.md P5, P5b.3): every material is a slab; one whose
+// program no material-evaluation template writes renders as one slab of its base (Single). Counted per content family by
+// GetMaterialBackendStats.
+struct MaterialBackendFamilyStats {
+    uint32_t slab = 0;            // rendered as its lowered program
+    uint32_t fallbackSingle = 0;  // no evaluation template writes the program (a mix); rendered as Single
+};
+struct MaterialBackendStats {
+    MaterialBackendFamilyStats families[static_cast<size_t>(MaterialSourceFamily::Count)];
+};
+MaterialBackendStats GetMaterialBackendStats();
 
-    return tech;
-}
+// The technique a description renders with: passes, raster flags and compile flags (the compile flags' slab template
+// included). Defined in Material.cpp, which owns the slab lowering.
+TechniqueDescriptor PickTechnique(const MaterialDescription& d);
 
 class Material {
 public:
+    // An importer's material, tagged with the content family it came from (GetMaterialBackendStats).
+    static std::shared_ptr<Material> CreateShared(const MaterialDescription& desc, MaterialSourceFamily family) {
+        MaterialDescription tagged = desc;
+        tagged.sourceFamily = family;
+        return CreateShared(tagged);
+    }
     static std::shared_ptr<Material> CreateShared(const MaterialDescription& desc) {
         uint32_t materialFlags = 0;
         uint32_t psoFlags = 0;
@@ -391,16 +288,22 @@ public:
         material->m_materialData.diagnosticReason = desc.diagnosticReason;
         material->m_diagnosticReason = desc.diagnosticReason;
         material->m_materialData.glintEnabled = desc.glintEnabled ? 1u : 0u;
-        material->m_materialData.glintParameters = desc.glintParameters;
+        material->m_materialData.glintParameters = PackMaterialGlint(desc.glint);
         material->m_geometricDisplacementOptIn = desc.geometricDisplacementOptIn;
         material->m_materialData.objectSurfaceSamplingMode = static_cast<uint32_t>(desc.objectSurfaceSamplingMode);
         material->m_materialData.objectSurfaceTexelDensity = std::max(desc.objectSurfaceTexelDensity, 1.0e-6f);
         material->m_staticTextureOverrideSourceName = desc.staticTextureOverrideSourceName;
         material->SetUvTransform(desc.uvTransform);
+        material->m_extensionKind = desc.extensionKind;
         material->SetLogicalTextureSourcePaths(desc);
+        material->m_additionalTextures = desc.additionalTextures;
+        material->RecordBackend(desc);
         return material;
     }
     ~Material();
+    // Sets the material's slab row and counts it in GetMaterialBackendStats while it lives (CreateShared from a description
+    // calls it).
+    void RecordBackend(const MaterialDescription& desc);
 
     void SetHeightmap(std::shared_ptr<TextureAsset> heightmap);
     void SetTextureScale(float scale);
@@ -415,12 +318,18 @@ public:
     // the offline bake samples alpha by the untransformed mesh UV.
     void SetUvTransform(const MaterialUvTransform& transform);
     MaterialUvTransform const& GetUvTransform() const { return m_uvTransform; }
+    // Sets the base colour (rgb; the factor's alpha stays) in the material's rows, the OpenPBR row's included. The technique,
+    // compile-flags slot and raster bucket are left alone, so no pipeline is built (Slab_Implementation_Plan.md P1.7). Called on
+    // the material acceptance domain: MaterialManager::EditMaterialBaseColor.
+    void SetBaseColor(DirectX::XMFLOAT3 color);
+    std::string const& GetName() const { return m_name; }
     PSOFlags GetPSOFlags() const { return m_psoFlags; }
     MaterialFlags GetMaterialFlags() const { return static_cast<MaterialFlags>(m_materialData.materialFlags); }
     static std::shared_ptr<Material> GetDefaultMaterial();
     TechniqueDescriptor const& Technique() const { return m_technique; }
     OpenPBRMaterialParameters const& GetOpenPBRMaterial() const { return m_openPBRMaterial; }
     OpenPBRTextureBindings const& GetOpenPBRTextures() const { return m_openPBRTextures; }
+    std::vector<MaterialAdditionalTexture> const& GetAdditionalTextures() const { return m_additionalTextures; }
     bool BrniflyVertexAlpha() const { return m_brniflyVertexAlpha; }
     bool BrniflyZBufferWrite() const { return m_brniflyZBufferWrite; }
     bool BrniflyDecal() const { return m_brniflyDecal; }
@@ -434,6 +343,8 @@ public:
     uint32_t GetMaterialID() const { return m_materialID; }
     uint32_t GetDiagnosticReason() const { return m_diagnosticReason; }
     PerMaterialCB const& GetData() const { return m_materialData; }
+    // The slab instance row, without its program id (BuildSlabMaterialRow).
+    PerMaterialSlabCB const& GetSlabRow() const { return m_slabRow; }
     bool IsObjectReyesAtlasHeightMaterial() const {
         return m_materialData.objectSurfaceSamplingMode == static_cast<uint32_t>(ObjectSurfaceSamplingMode::AtlasBakedHeight);
     }
@@ -487,11 +398,17 @@ private:
     DirectX::XMFLOAT4 m_baseColorFactor;
     DirectX::XMFLOAT4 m_emissiveFactor;
     PerMaterialCB m_materialData = { 0 };
+    PerMaterialSlabCB m_slabRow = {};
     PSOFlags m_psoFlags;
     TechniqueDescriptor m_technique;
     MaterialModel m_materialModel = MaterialModel::LegacyPreviewSurface;
+    MaterialSourceFamily m_sourceFamily = MaterialSourceFamily::Unknown;
+    // RecordBackend's entry: which counters this material holds (kNotRecorded until then).
+    static constexpr uint32_t kNotRecorded = 0xffffffffu;
+    uint32_t m_backendCategory = kNotRecorded;
     OpenPBRMaterialParameters m_openPBRMaterial = {};
     OpenPBRTextureBindings m_openPBRTextures = {};
+    std::vector<MaterialAdditionalTexture> m_additionalTextures;
     bool m_brniflyVertexAlpha = false;
     bool m_brniflyZBufferWrite = true;
     bool m_brniflyDecal = false;
@@ -500,6 +417,7 @@ private:
     bool m_geometricDisplacementOptIn = false;
     std::string m_staticTextureOverrideSourceName;
     MaterialUvTransform m_uvTransform = {};
+    MaterialExtensionKind m_extensionKind = {}; // the base's registered closure kind (P5b.5), kept for the description
     Material(const std::string& name,
         MaterialFlags materialFlags, PSOFlags psoFlags);
 

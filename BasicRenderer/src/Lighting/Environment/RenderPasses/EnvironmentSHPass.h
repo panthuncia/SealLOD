@@ -30,9 +30,9 @@ struct EnvironmentSHFrame {
 class EnvironmentSHPass : public org::TypedRenderGraphPass<EnvironmentSHPass, EnvironmentSHFrame, EnvironmentSHBindings>, public org::IDynamicDeclaredResources {
 public:
 	// Runs in the environment job graph (EnvironmentJobGraph), which has no resource providers: it takes its work
-	// queue and the environment info buffer directly.
-	EnvironmentSHPass(br::render::EnvironmentSHWorkQueue work, std::shared_ptr<org::Resource> environmentInfo)
-		: m_work(std::move(work)), m_environmentInfo(std::move(environmentInfo)) {}
+	// queue and the environment SH buffer (Builtin::Environment::IrradianceSHBuffer) directly.
+	EnvironmentSHPass(br::render::EnvironmentSHWorkQueue work, std::shared_ptr<org::Resource> environmentSH)
+		: m_work(std::move(work)), m_environmentSH(std::move(environmentSH)) {}
 
 	void Initialize() {
 		rhi::SamplerDesc shSamplerDesc = {};
@@ -65,7 +65,7 @@ public:
 			declared.push_back(j);
 		}
 		// The shader finds the buffer by its builtin name.
-		builder.NameUse(Builtin::Environment::InfoBuffer, builder.UnorderedAccess(m_environmentInfo));
+		builder.NameUse(Builtin::Environment::IrradianceSHBuffer, builder.UnorderedAccess(m_environmentSH));
 
 		m_declaredResourcesChanged = false;
 		bindings.declared = std::make_shared<const br::render::EnvironmentSHWorkQueue::Snapshot>(std::move(declared));
@@ -103,8 +103,8 @@ public:
             constants[UintRootConstant2] = job.environmentIndex;
             constants[UintRootConstant3] = context.Index(bindings.sources[job.declared]);
             br::render::PushMiscConstants(context, constants);
-            const uint32_t groups = (job.cubemapResolution + 15) / 16;
-            context.Commands().Dispatch(groups, groups, 6);
+            // One group reduces the whole cube and writes the environment's coefficients (sphericalHarmonics.hlsl).
+            context.Commands().Dispatch(1, 1, 1);
         }
     }
 
@@ -120,7 +120,7 @@ public:
 
 private:
     br::render::EnvironmentSHWorkQueue m_work;
-    std::shared_ptr<org::Resource> m_environmentInfo;
+    std::shared_ptr<org::Resource> m_environmentSH;
     br::render::EnvironmentSHWorkQueue::Snapshot m_pending;
 	bool m_declaredResourcesChanged = true;
 

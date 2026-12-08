@@ -45,7 +45,7 @@
 #include "BasicRenderer/Runtime/Detail/FrameRevisions.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/FrameEpochs.h"
-#include "BasicRenderer/Runtime/Detail/OpenPBRLookupResources.h"
+#include "BasicRenderer/Runtime/Detail/SlabLookupResources.h"
 #include <BasicRenderer/Pipeline/RendererSettings.h>
 #include <BasicRenderer/Pipeline/UpscalingTypes.h>
 #include "BasicRenderer/Scene/SceneRenderBridge.h"
@@ -188,6 +188,13 @@ public:
     void RequestOutputSize(UINT newWidth, UINT newHeight);
     // Rebuilds every pipeline from the shader sources on disk at the next update, then the frame graph (the Reset input does the same).
     void RequestShaderReload() { m_shaderReloadRequested = true; }
+    // Any thread: sets the base colour of every material in use named `name`, without a new pipeline (MaterialManager::
+    // EditMaterialBaseColor). `done` runs on the material acceptance domain with the number of materials changed.
+    void EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done);
+    // Any thread: writes the slab compiler's report (Slab_Implementation_Plan.md P2.7) for every material in use to `path`: each
+    // distinct material lowered, compiled to quality tiers up to `maxClosures`, with its templates, merges, losses, errors and
+    // diagnostics, after a summary. Compilation runs on a worker thread; `done` runs there with the summary (or an error).
+    void WriteSlabReport(std::string path, uint32_t maxClosures, std::function<void(std::string summary)> done);
     // The same as RequestOutputSize (kept for hosts that call it from WM_SIZE).
     void OnResize(UINT newWidth, UINT newHeight) { RequestOutputSize(newWidth, newHeight); }
     void Update(float elapsedSeconds);
@@ -288,8 +295,21 @@ public:
         std::vector<std::byte> surfaceRecords;          // SARPSurfaceRecordV1 rows (32 bytes), as many as pixels
         // identity.x per pixel (width * height): the record a pixel uses. Pixels of a wave with equal records share one.
         std::vector<std::uint32_t> surfaceRecordIndices;
+        // Slab storage per pixel (width * height, plan P3.8): the header word, and Payload0/1 as four halves each (the cover
+        // of a two-closure pixel). Empty when the graph has no slab header.
+        std::vector<std::uint32_t> slabHeaders;
+        std::vector<std::uint64_t> surfacePayload0;
+        std::vector<std::uint64_t> surfacePayload1;
         std::vector<std::string> missingReadbacks;      // optional readbacks that had not arrived when it was handed over
         bool pathTraced = false;  // read after PathTracePass: surface records only, no visibility or clusters
+        // Path traced frames: the primary hits the pixel watch recorded at picked pixels (SARP_RT_PIXEL_WATCH_PICK), which
+        // stand in for visibility keys there. The watch reads back a frame or two behind the surfaces.
+        struct PathTracedHit {
+            uint32_t x = 0, y = 0;
+            uint32_t drawRecord = 0, assemblyTransform = 0, globalGroup = 0, localMeshlet = 0, primitive = 0;
+            uint32_t materialSlot = 0, paletteBase = 0, materialDataIndex = 0;
+        };
+        std::vector<PathTracedHit> pathTracedHits;
     };
     // A pending inspection. A readback of a resource its anchor pass does not touch never arrives, so a caller that can
     // live without the optional ones hands over what has arrived.
@@ -534,7 +554,7 @@ private:
     std::shared_ptr<org::PixelBuffer> m_defaultEnvironmentPrefilteredCubemap = nullptr;
     std::shared_ptr<org::PixelBuffer> m_blueNoiseTexture = nullptr;
     std::shared_ptr<org::PixelBuffer> m_brdfLut;
-    OpenPBRLookupResources m_openPBRLookupResources;
+    SlabLookupResources m_slabLookupResources;
     bool m_warnedUsingFallbackEnvironment = false;
     bool m_warnedNullScene = false;
     bool m_warnedMissingPrimaryCamera = false;
@@ -548,6 +568,7 @@ private:
     br::render::DepthHistoryPublicationService m_depthHistory;
 	std::unique_ptr<EnvironmentManager> m_pEnvironmentManager;
 	br::render::EnvironmentWorkServices m_environmentWorkServices;
+	uint64_t ComputeEnvironmentRevision() const; // UpdateContext::environmentRevision
     std::unique_ptr<MaterialManager> m_pMaterialManager;
 	std::shared_ptr<SkeletonManager> m_pSkeletonManager = nullptr;
     std::unique_ptr<TerrainManager> m_pTerrainManager;

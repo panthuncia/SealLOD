@@ -286,8 +286,11 @@ ArtifactBuildResult BuildTextureResidency(const ArtifactBuildContext& context) {
     try {
         // A miss shows its result before its cache file exists.
         if (gpuImage && topMip == 0) return adopt(std::move(gpuImage));
-        if (data && request.preparation == br::textures::TexturePreparation::LoadOnly) {
-            // Loaded once, as it is: its pixels are not needed after the upload.
+        if (request.preparation == br::textures::TexturePreparation::LoadOnly) {
+            // Loaded as it is, and its pixels are dropped after the upload. Residency can be built again for the same
+            // processed texture (an environment switched away and back asks for its cached textures anew), and then
+            // the source is decoded again: with nothing left to load, the environment failed and stayed blank (BF-13).
+            if (!data) return adopt(UploadWindow(*factory, *texture, request, br::textures::DecodeTextureSource(request)));
             auto result = adopt(UploadWindow(*factory, *texture, request, data));
             std::lock_guard lock(processed->result->mutex);
             processed->result->data.reset();

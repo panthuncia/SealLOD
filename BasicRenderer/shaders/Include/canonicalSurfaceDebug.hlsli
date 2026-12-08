@@ -152,28 +152,15 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
             VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX != 0xFFFFFFFFu;
     }
 
+    // The material's own views go through the module (materials.debug.v1); the geometry and terrain views are the host's.
+    if (MaterialWriteDebugView(pixel, MaterialsHostDebugView(), sample.materialInputs))
+    {
+        return;
+    }
+
     RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
     uint2 payload = uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
     switch (outputType) {
-        case OUTPUT_NORMAL:
-            payload = PackDebugFloat3(sample.materialInputs.normalWS * 0.5 + 0.5);
-            break;
-        case OUTPUT_ALBEDO:
-        case OUTPUT_METALLIC:
-            payload = PackDebugFloat3(sample.materialInputs.metallic.xxx);
-            break;
-        case OUTPUT_ROUGHNESS:
-            payload = PackDebugFloat3(sample.materialInputs.roughness.xxx);
-            break;
-        case OUTPUT_EMISSIVE:
-            payload = PackDebugFloat3(sample.materialInputs.emissive);
-            break;
-        case OUTPUT_AO:
-            payload = PackDebugFloat3(sample.materialInputs.ambientOcclusion.xxx);
-            break;
-        case OUTPUT_TERRAIN_GEOMETRIC_HEIGHT:
-            payload = PackDebugFloat3(sample.materialInputs.geometricHeightDebug.xxx);
-            break;
         case OUTPUT_MESHLETS:
             payload = PackDebugUint(sample.meshletIndex);
             break;
@@ -243,15 +230,6 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
             break;
         case OUTPUT_VOXEL_GEOMETRY_PATH:
             payload = PackDebugFloat3(sample.isVoxelPath ? float3(0.95, 0.15, 0.15) : float3(0.10, 0.95, 0.20));
-            break;
-        case OUTPUT_MATERIAL_SELECTED_MIP:
-            if (sample.materialInputs.selectedMaterialMipLevel != MATERIAL_DEBUG_INVALID_MIP_LEVEL)
-            {
-                payload = PackDebugUint2(sample.materialInputs.selectedMaterialMipLevel, sample.materialInputs.selectedMaterialMipMaxLevel);
-            }
-            break;
-        case OUTPUT_PARALLAX_PIXELS:
-            payload = PackDebugFloat3(sample.materialInputs.parallaxApplied != 0u ? 1.0f.xxx : 0.0f.xxx);
             break;
         case OUTPUT_TERRAIN_RVT_HIT:
             payload = PackDebugFloat3(

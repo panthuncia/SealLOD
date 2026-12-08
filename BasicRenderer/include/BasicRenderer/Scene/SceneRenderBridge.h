@@ -28,7 +28,10 @@ public:
     SceneFrameSnapshot ExportSnapshot(Scene& scene, uint64_t snapshotSequence, uint64_t sourceFrameNumber) const;
     void IngestSnapshot(const SceneFrameSnapshot& snapshot, const SceneIngestionServices& services,
         const SceneIngestionConfiguration& configuration);
-    void Sync(Scene& scene, const SceneIngestionServices& services,
+    // snapshotSequence comes from the same counter as the overlapped path's snapshots: the source store rejects a batch
+    // older than the last, so a synchronous path numbering its own batches ran the store ahead of that counter, and turning
+    // overlap back on failed (BF-16).
+    void Sync(Scene& scene, uint64_t snapshotSequence, const SceneIngestionServices& services,
         const SceneIngestionConfiguration& configuration);
     void Clear(const SceneIngestionServices& services);
 

@@ -3,6 +3,7 @@
 #include <unordered_set>
 
 #include "Pipeline/PipelineState/PSOManager.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 
 namespace {
@@ -30,11 +31,9 @@ struct ShaderVariantRequestHash {
 bool ShaderVariantRequestService::RequestShaderVariant(const ShaderVariantRequest& request) const
 {
 	const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
-	auto& psoManager = PSOManager::GetInstance();
-
 	switch (normalized.kind) {
 	case ShaderVariantKind::MaterialEvaluation:
-		return psoManager.TryGetMaterialEvalPSO(normalized.materialCompileFlags) != nullptr;
+		return br::render::RequestBrMaterialEvaluationProgram(normalized.materialCompileFlags).Ready();
 	case ShaderVariantKind::ClusterLODSoftwareRaster:
 		return clod::CLodRequestSoftwareRasterPipeline(normalized.materialRasterFlags, normalized.rasterOutputKind).Ready();
 	default:

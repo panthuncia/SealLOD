@@ -20,6 +20,8 @@ struct PSInput {
 #include "CLodShaders/include/clodSceneTypes.hlsli"
 
 #include "OitShaders/include/avboitTypes.hlsli"
+// The materials module's rows: SlabMaterialInfo (PerMaterialSlabCB in ShaderBuffers.h), indexed by the material slot.
+#include "MaterialsShaders/include/MaterialGpuTypes.h"
 
 struct ClippingPlane {
     float4 plane;
@@ -509,61 +511,46 @@ struct FragmentInfo {
     float2 pixelCoords;
     float3 fragPosWorldSpace;
     float3 fragPosViewSpace;
-    uint openPBRMaterialDataIndex;
     float3 normalWS;
+    // Closure 0, the slab's base layer (MakeSlabMaterialBase; deferred: as material evaluation stored it).
     float3 diffuseColor;
-    float baseDiffuseRoughness;
-    float specularAlpha;
-    float weightedSpecularIor;
-    float dielectricSpecularWeight;
-    float3 dielectricSpecularF0;
-    float metalSpecularWeight;
-    float3 metalSpecularF0;
-    float3 metalAverageFresnel;
-    float3 albedo;
-    float coatWeight;
-    float3 coatColor;
-    float coatPerceptualRoughness;
-    float coatRoughness;
-    float3 coatF0;
-    float coatIor;
-    float coatDarkening;
-    float fuzzWeight;
-    float3 fuzzColor;
-    float fuzzRoughness;
+    float3 F0;
+    float baseDiffuseRoughness; // EON sigma
+    float coatF0; // A coat's F0, for a surface built from its material (BuildSlabMaterialSurface); deferred reads its stored cover.
+    float coatDarkening; // OpenPBR coat_darkening from the material's row (the dielectric cover's darkening; 1 physical).
     float alpha;
     float diffuseAmbientOcclusion;
     float3 bentNormalWS; // The least occluded direction, from screen-space AO when it has one; normalWS otherwise.
-    float metallic;
     float perceptualRoughnessUnclamped;
     float perceptualRoughness;
-    float roughness;
-    float roughnessUnclamped;
+    float roughness; // GGX alpha: perceptualRoughness squared.
     float3 emissive;
-    //float2 DFG; // Replaced by MaterialX quadratic fit
     float3 viewWS;
     float NdotV;
-    float reflectance;
-    float dielectricF0;
-    float3 F0;
     float3 reflectedWS;
-    uint heightMapIndex;
-    uint heightMapSamplerIndex;
     uint materialFlags;
     uint selectedMaterialMipLevel;
     uint selectedMaterialMipMaxLevel;
     uint parallaxApplied;
-    uint glintEnabled;
     float geometricHeightDebug;
-    float4 glintParameters;
 };
 
 struct EnvironmentInfo {
     uint cubeMapDescriptorIndex;
     uint prefilteredCubemapDescriptorIndex;
-    float sphericalHarmonicsScale;
-    int sphericalHarmonics[27]; // floats scaled by SH_FLOAT_SCALE
     uint pad[2];
+};
+
+// Order-2 SH irradiance, convolved and with the basis constants applied (EnvironmentSH in ShaderBuffers.h).
+// brightCone: the cone that holds every texel above ENVIRONMENT_BRIGHT_LUMINANCE, xyz its axis and w 1 - cos(half-angle), w = 0
+// when there is none (ShaderBuffers.h). brightCdf: the cumulative distribution over the cone's polar grid
+// (environmentBright.hlsli).
+#define ENVIRONMENT_BRIGHT_LUMINANCE 10.0f
+#define ENVIRONMENT_BRIGHT_GRID 32u
+struct EnvironmentSH {
+    float4 coefficients[9];
+    float4 brightCone;
+    float brightCdf[ENVIRONMENT_BRIGHT_GRID * ENVIRONMENT_BRIGHT_GRID];
 };
 
 struct LPMConstants
@@ -581,55 +568,6 @@ struct LPMConstants
 };
 
 static const uint MATERIAL_DEBUG_INVALID_MIP_LEVEL = 0xffffffffu;
-
-struct MaterialInputs
-{
-    float3 albedo;
-    float3 normalWS;
-    float3 emissive;
-    float3 coatColor;
-    float metallic;
-    float roughness;
-    float coatWeight;
-    float coatRoughness;
-    float3 fuzzColor;
-    float fuzzWeight;
-    float fuzzRoughness;
-    float opacity;
-    float ambientOcclusion;
-    uint openPBRMaterialDataIndex;
-    uint selectedMaterialMipLevel;
-    uint selectedMaterialMipMaxLevel;
-    uint parallaxApplied;
-    uint terrainRvtDebugFlags;
-    uint terrainRvtRequestedMip;
-    uint terrainRvtResidentMip;
-    uint terrainRvtPageTableIndex;
-    uint terrainRvtPhysicalPageIndex;
-    uint terrainRvtAtlasPoolIndex;
-    uint terrainRvtOwnerPageTableIndex;
-    uint terrainRvtFallbackReason;
-    uint2 terrainRvtPageCoord;
-    float2 terrainRvtPageUv;
-    float3 terrainRvtAtlasUv;
-    float2 terrainRvtPhysicalTileUv;
-    float3 terrainRvtSampleAlbedo;
-    float3 terrainRvtSampleAlbedoPoint;
-    float3 terrainRvtSampleNormal;
-    float3 terrainRvtSampleMaterial;
-    float terrainRvtHeightScale;
-    float2 terrainRvtLocal;
-    uint terrainRvtTerrainClipCount;
-    float geometricHeightDebug;
-    uint glintEnabled;
-    float4 glintParameters;
-    uint2 sourceObjectId;
-    uint2 sourceMaterialId;
-    uint materialTableIndex;
-    uint semanticFamily;
-    uint surfaceFlags;
-    uint diagnosticReason;
-};
 
 struct SARPSurfaceRecordV1
 {

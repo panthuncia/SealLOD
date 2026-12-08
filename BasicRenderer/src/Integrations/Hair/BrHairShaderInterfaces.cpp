@@ -1,6 +1,7 @@
 #include "Integrations/Hair/BrHairShaderInterfaces.h"
 
 #include "Hair/HairExtension.h"
+#include <Materials/SurfaceContract.h>
 
 #include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -100,6 +101,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
             Srv(Builtin::Light::GridCells),
             Srv(Builtin::Light::GridIndices),
             Srv(Builtin::Environment::InfoBuffer),
+            Srv(Builtin::Environment::IrradianceSHBuffer),
             Srv(Builtin::Noise::BlueNoise2D),
             OptionalSrv(Builtin::Shadows::VsmClipmapInfo),
             OptionalSrv(Builtin::Shadows::VsmPhysicalPageInfo),
@@ -115,18 +117,13 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         ShaderInterface surfaceWrite;
         surfaceWrite.id = std::string(kHairSurfaceWriteInterface);
         surfaceWrite.include = "HairHost/hairSurfaceWrite.hlsli";
-        surfaceWrite.resources = {
-            Uav(Builtin::Surface::BaseColorOpacity),
-            Uav(Builtin::Surface::NormalRoughness),
-            Uav(Builtin::Surface::SpecularAo),
-            Uav(Builtin::Surface::Emissive),
-            Uav(Builtin::Surface::Motion),
-            Uav(Builtin::Surface::Identity),
-            Uav(Builtin::Surface::Records),
+        // The surface through materials.surface.write (surfaceContributor.hlsli), and the depth hair writes itself.
+        surfaceWrite.resources = ::materials::surface::WriteInterfaceResources();
+        surfaceWrite.resources.insert(surfaceWrite.resources.end(), {
             Resource(Builtin::PrimaryCamera::LinearDepthMap, ShaderInterfaceAccess::UnorderedAccess, false, kMip0),
             Uav(Builtin::PrimaryCamera::ProjectedDepthTexture),
             Uav(Builtin::Surface::DeviceDepth),
-        };
+        });
         service.RegisterInterface(std::move(surfaceWrite));
     }
     {

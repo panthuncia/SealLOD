@@ -12,6 +12,7 @@
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PassSupport/PassRevision.h"
+#include <Materials/ClosureLighting.h>
 
 struct SpecularIBLBindings {
     br::PipelineState pipeline;
@@ -33,22 +34,13 @@ public:
     SpecularIBLBindings Declare(org::PassBuilder& builder) {
         builder.ShaderResource(Builtin::PostProcessing::ScreenSpaceReflections,
             Builtin::Environment::InfoBuffer,
+            Builtin::Environment::IrradianceSHBuffer,
             Builtin::PerMaterialOpenPBRDataBuffer,
-            Builtin::Surface::BaseColorOpacity,
-            Builtin::Surface::NormalRoughness,
-            Builtin::Surface::SpecularAo,
-            Builtin::Surface::Emissive,
-            Builtin::Surface::Payload0,
-            Builtin::Surface::Payload1,
-            Builtin::Surface::Identity,
-            Builtin::Surface::Records,
             Builtin::PrimaryCamera::DepthTexture,
-			Builtin::OpenPBR::FuzzLTC,
-			Builtin::OpenPBR::IdealMetalEnergyComplement,
-			Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement,
+            Builtin::Environment::PrefilteredCubemapsGroup,
             Builtin::CameraBuffer);
-        builder.ShaderResource(Builtin::OpenPBR::OpaqueDielectricEnergyComplement,
-            org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
+        // The canonical surface and the closure tables (LoadSlabLightingSurface).
+        ::materials::DeclareClosureLighting(builder, {});
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
 
         builder.UnorderedAccess(Builtin::DebugVisualization);

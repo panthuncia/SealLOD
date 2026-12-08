@@ -20,14 +20,14 @@
 
 #include "../generated/BuiltinResources.h"
 #include "Assets/Textures/TextureFactory.h"
-#include "Materials/MaterialManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include "Materials/TextureStreaming/TextureStreamingManager.h"
+#include "Assets/Textures/Streaming/TextureStreamingManager.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Terrain/Residency/TerrainStateArtifacts.h"
-#include "Materials/TextureStreaming/TextureBindingArtifacts.h"
+#include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Render/Runtime/IUploadService.h"
 #include "Render/Runtime/IDescriptorService.h"
@@ -178,7 +178,10 @@ namespace {
         result.heightScale = 1.0f;
         result.roughnessScale = 1.0f;
         result.specularLevel = 0.04f;
-        result.glintParameters = { 1.5f, 0.0f, 0.015f, 2.0f };
+        {
+            const DirectX::XMFLOAT4 glint = kDefaultPackedMaterialGlint;
+            result.glintParameters = { glint.x, glint.y, glint.z, glint.w };
+        }
         return result;
     }
 
@@ -553,7 +556,8 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
             layer.flags = source.flags;
             layer.roughnessScale = source.roughnessScale;
             layer.specularLevel = source.specularLevel;
-            layer.glintParameters = { source.glintParameters.x, source.glintParameters.y, source.glintParameters.z, source.glintParameters.w };
+            const DirectX::XMFLOAT4 glint = PackMaterialGlint(source.glint);
+            layer.glintParameters = { glint.x, glint.y, glint.z, glint.w };
             if ((source.flags & TERRAIN_LAYER_FLAG_SNOW) != 0u) {
                 ++snowLayerCount;
             }

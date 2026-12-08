@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Integrations/Terrain/BrTerrain.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdlib>
@@ -28,6 +29,7 @@
 #include "Pipeline/PassSupport/PassRevision.h"
 #include <cstring>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
+#include <Materials/ClosureLighting.h>
 
 // The state object, its shader table and the dispatch arguments. The two passes share them: PathTraceArgsPass writes the
 // arguments that PathTracePass launches, and the arguments name the table's records.
@@ -39,7 +41,7 @@ struct PathTraceState {
     // What accumulated samples depend on. Averaging across a change would keep what is no longer there. The settings that
     // change the image are in entry 5, the camera's view and unjittered projection in 6, and pathTracingCameraModelHash
     // (whatever else shapes primary rays, such as a lens) mixed with tableCodeHash in 7.
-    std::array<uint64_t, 8> accumulationScene{};
+    std::array<uint64_t, 13> accumulationScene{};
     // Frames traced since the last restart: the accumulation buffer's alpha once they have executed. Read under mutex.
     uint64_t accumulatedFrames = 0u;
     uint64_t accumulationRestarts = 0u;
@@ -127,8 +129,8 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
         { "PathTraceTerrainRadiance", "PathTraceTerrainClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceTerrainShadow", "", "PathTraceShadowAnyHit" },
     };
-    // pathTrace.lib.hlsl: PathTracePayload, 22 words.
-    state->recipe.maxPayloadBytes = 88u;
+    // pathTrace.lib.hlsl: PathTracePayload, 23 words.
+    state->recipe.maxPayloadBytes = 92u;
     // The BVH's alpha-tested CLAS may carry opacity micromaps (ICLodRayTracingSystem::RequestOpacityMicromaps), where the
     // device has them: a pipeline that allows them can't be created below ray tracing tier 1.2.
     if (DeviceManager::GetInstance().GetRayTracingFeatures().opacityMicromap) {
@@ -229,6 +231,7 @@ struct PathTraceRun {
     uint32_t frame = 0u;
     uint32_t maxBounces = 2u;
     uint32_t flags = 0u;
+    uint32_t sampleLimit = 0u;
 };
 
 // What Record bakes (M6 step 9c: the pass is recorded ahead and kept). The frame number is the per-frame buffer's
@@ -239,6 +242,7 @@ struct PathTraceFrameData {
     std::shared_ptr<const br::render::RtShaderTable> table;
     uint32_t maxBounces = 0u;
     uint32_t flags = 0u;
+    uint32_t sampleLimit = 0u; // pathTracingSampleLimit: accumulation stops there.
     bool hasTlas = false;
     uint32_t tlasSrv = 0u, clasInfoSrv = 0u, instanceRowsSrv = 0u, watchUav = 0u, watchBright = 0u;
     bool operator==(const PathTraceFrameData&) const = default;
@@ -289,12 +293,12 @@ public:
             Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms, Builtin::SkeletonResources::SkinningInstanceInfo,
             Builtin::NormalMatrixBuffer, "Builtin::PerMaterialEvalDataBuffer", Builtin::PerMaterialOpenPBRDataBuffer,
             Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices, Builtin::Environment::InfoBuffer,
-            Builtin::OpenPBR::FuzzLTC, Builtin::OpenPBR::IdealMetalEnergyComplement, Builtin::OpenPBR::IdealMetalAverageEnergyComplement,
-            Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement, Builtin::Noise::BlueNoise2D);
+            Builtin::Environment::IrradianceSHBuffer, // the bright cone (pathTracingLights.hlsli)
+            Builtin::Noise::BlueNoise2D);
+        // Every hit goes through the shared slab closure API (pathTracingBsdf.hlsli): the tables, no surface.
+        ::materials::DeclareClosureLighting(builder, { .surface = false });
         // The physical lens (LensManager), declared whether or not it is on: the graph validates every name a shader uses.
         builder.ShaderResource(Builtin::RayTracing::LensData, Builtin::RayTracing::LensFocus);
-        builder.ShaderResource(Builtin::OpenPBR::OpaqueDielectricEnergyComplement,
-            org::SrvView{ static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull) });
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
         // Primary hits ask for the mips they see. Nothing past them does: see pathTracingHit.hlsli.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
@@ -336,6 +340,7 @@ public:
         out.push_back((uint64_t(frame.hasTlas) << 32u) | frame.instanceRowsSrv);
         out.push_back((uint64_t(frame.tlasSrv) << 32u) | frame.clasInfoSrv);
         out.push_back((uint64_t(frame.watchUav) << 32u) | frame.watchBright);
+        out.push_back(frame.sampleLimit);
     }
 
     PathTraceFrameData Prepare(const PathTraceBindings&, const org::PassPrepareContext&) const { return MakeFrame(); }
@@ -347,6 +352,7 @@ public:
         frame.table = run.table;
         frame.maxBounces = run.maxBounces;
         frame.flags = run.flags;
+        frame.sampleLimit = run.sampleLimit;
         // The restart only matters to the accumulation (pathTrace.lib.hlsl).
         if (!m_accumulation) frame.flags &= ~CLOD_RT_PT_FLAG_RESTART_ACCUMULATION;
         if (frame.system) {
@@ -369,6 +375,7 @@ public:
         frame.frame = static_cast<uint32_t>(context->frameNumber);
         auto& settings = SettingsManager::GetInstance();
         frame.maxBounces = settings.getSettingGetter<uint32_t>("pathTracingMaxBounces")();
+        frame.sampleLimit = settings.getSettingGetter<uint32_t>("pathTracingSampleLimit")();
         const uint32_t reorderMode = settings.getSettingGetter<uint32_t>("pathTracingReorderMode")();
         frame.flags = (reorderMode >= 1u ? CLOD_RT_PT_FLAG_REORDER_SECONDARY : 0u) | (reorderMode >= 2u ? CLOD_RT_PT_FLAG_REORDER_PRIMARY : 0u);
         if (settings.getSettingGetter<bool>("pathTracingSunOnly")()) frame.flags |= CLOD_RT_PT_FLAG_SUN_ONLY;
@@ -389,9 +396,18 @@ public:
             // here too so that accumulatedFrames counts what the buffer's alpha does.
             const uint64_t camera = context->hasPrimaryCamera
                 ? HashCameraMatrices(context->primaryCamera.info.view, context->primaryCamera.info.unjitteredProjection) : 0u;
-            std::array<uint64_t, 8> scene = { stats.instances, stats.clustersInBvh, stats.clasBuildsTotal, stats.clasFreedTotal,
+            // What the samples see besides the camera: the RT scene, texture residency, the environment (its image and the
+            // bright cone the SH pass finds), the lights and the published materials and terrain. Any of them changing
+            // mid-accumulation left a run-dependent number of samples of the old state in the image (BF-30).
+            const auto* published = context->publishedRendererState.get();
+            const auto fragment = [published](br::render::PublishedFragmentKind kind) {
+                return published ? published->Fragment(kind).revision : 0ull;
+            };
+            std::array<uint64_t, 13> scene = { stats.instances, stats.clustersInBvh, stats.clasBuildsTotal, stats.clasFreedTotal,
                 context->materialTextureStreamingStats.totalResidentBytes, (uint64_t(frame.maxBounces) << 32u) | frame.flags,
-                camera, settings.getSettingGetter<uint64_t>("pathTracingCameraModelHash")() };
+                camera, settings.getSettingGetter<uint64_t>("pathTracingCameraModelHash")(), context->environmentRevision,
+                context->lightTables ? HashLightTables(*context->lightTables) : 0ull, fragment(br::render::PublishedFragmentKind::Materials),
+                fragment(br::render::PublishedFragmentKind::TextureImages), fragment(br::render::PublishedFragmentKind::Terrain) };
             // The lens's focus is per frame, outside the lens hash: the GPU restarts the frame it moves (LensFocusRestart), and this
             // word (the manual focus, or the autofocus epoch last read back) keeps accumulatedFrames from counting past that.
             if (m_lens && frame.lens && frame.lens->Active()) scene[7] ^= m_lens->FocusRestartKey() * 0x9E3779B97F4A7C15ull;
@@ -408,6 +424,18 @@ public:
         return frame;
     }
 
+    // The light tables' bytes, not their revision: the light manager republishes them every frame, and a revision that moves
+    // each frame restarted accumulation each frame.
+    static uint64_t HashLightTables(const br::render::PublishedLightTableState& tables) {
+        uint64_t hash = 14695981039346656037ull ^ tables.lightCount;
+        for (const auto& image : tables.tableImages) {
+            hash = (hash ^ (image ? image->size() : 0u)) * 1099511628211ull;
+            if (!image) continue;
+            for (const std::byte value : *image) hash = (hash ^ static_cast<uint8_t>(value)) * 1099511628211ull;
+        }
+        return hash;
+    }
+
     static uint64_t HashCameraMatrices(const DirectX::XMMATRIX& view, const DirectX::XMMATRIX& projection) {
         // FNV-1a over the matrices' bits: any change at all restarts, and an unchanged camera rebuilds the same bits.
         uint64_t hash = 14695981039346656037ull;
@@ -418,6 +446,29 @@ public:
             }
         }
         return hash;
+    }
+
+    // SARP_RT_PIXEL_WATCH_PICK="u,v;u,v" (up to CLOD_RT_WATCH_PICKS, in [0,1) of the render target): the pixels whose primary
+    // hits the pixel watch records as CLOD_RT_WATCH_PICKED_HIT. Read once; CLOD_RT_PT_NO_DESCRIPTOR for none.
+    static const std::array<uint32_t, CLOD_RT_WATCH_PICKS>& PixelWatchPicks() {
+        static const std::array<uint32_t, CLOD_RT_WATCH_PICKS> picks = [] {
+            std::array<uint32_t, CLOD_RT_WATCH_PICKS> result;
+            result.fill(CLOD_RT_PT_NO_DESCRIPTOR);
+            const char* text = std::getenv("SARP_RT_PIXEL_WATCH_PICK");
+            for (uint32_t index = 0u; text && *text != '\0' && index < CLOD_RT_WATCH_PICKS;) {
+                char* end = nullptr;
+                const float u = std::strtof(text, &end);
+                if (end == text || *end != ',') break;
+                const char* next = end + 1;
+                const float v = std::strtof(next, &end);
+                if (end == next) break;
+                const auto quantize = [](float value) { return uint32_t(std::clamp(value, 0.0f, 1.0f) * 65535.0f + 0.5f); };
+                result[index++] = quantize(u) | (quantize(v) << 16u);
+                text = *end == ';' ? end + 1 : end;
+            }
+            return result;
+        }();
+        return picks;
     }
 
     static void Record(const PathTraceBindings& bindings, const PathTraceFrameData& frame, org::PassRecordContext& recording) {
@@ -438,10 +489,17 @@ public:
         constants[CLOD_RT_PT_BASE_COLOR_UAV] = recording.Index(bindings.baseColor);
         constants[CLOD_RT_PT_NORMAL_ROUGHNESS_UAV] = recording.Index(bindings.normalRoughness);
         constants[CLOD_RT_PT_MOTION_UAV] = recording.Index(bindings.motion);
-        constants[CLOD_RT_PT_PROJECTED_DEPTH_UAV] = recording.Index(bindings.projectedDepth);        constants[CLOD_RT_PT_SPECULAR_ALBEDO_UAV] = bindings.hasRayReconstructionGuides ? recording.Index(bindings.specularAlbedo) : CLOD_RT_PT_NO_DESCRIPTOR;
+        constants[CLOD_RT_PT_PROJECTED_DEPTH_UAV] = recording.Index(bindings.projectedDepth);
+        constants[CLOD_RT_PT_SPECULAR_ALBEDO_UAV] = bindings.hasRayReconstructionGuides ? recording.Index(bindings.specularAlbedo) : CLOD_RT_PT_NO_DESCRIPTOR;
         constants[CLOD_RT_PT_SPECULAR_HIT_UAV] = bindings.hasRayReconstructionGuides ? recording.Index(bindings.specularHitDistance) : CLOD_RT_PT_NO_DESCRIPTOR;
         constants[CLOD_RT_PT_WATCH_UAV] = frame.watchUav;
         constants[CLOD_RT_PT_WATCH_BRIGHT] = frame.watchBright;
+        constants[CLOD_RT_PT_SAMPLE_LIMIT] = frame.sampleLimit;
+        const auto& picks = PixelWatchPicks();
+        constants[CLOD_RT_PT_WATCH_PICK0] = picks[0];
+        constants[CLOD_RT_PT_WATCH_PICK1] = picks[1];
+        constants[CLOD_RT_PT_WATCH_PICK2] = picks[2];
+        constants[CLOD_RT_PT_WATCH_PICK3] = picks[3];
         frame.system->RecordPixelWatchBegin(recording, bindings.clearPipeline);
         recording.Retain(frame.table);
         static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };

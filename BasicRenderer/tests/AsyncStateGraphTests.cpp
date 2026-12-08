@@ -1,6 +1,6 @@
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 #include <ORGModuleServices/Async/SuspensionIdentity.h>
-#include "Runtime/Scheduling/GraphSchedulerAdapter.h"
+#include <BasicRenderer/Streaming/GraphSchedulerAdapter.h>
 #include "Runtime/StateGraph/CapacityProvider.h"
 #include "Runtime/StateGraph/RendererGraphTraceFormat.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
@@ -8,12 +8,12 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Render/Runtime/StreamingUploadTypes.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
-#include "Materials/TextureStreaming/TextureImageTableArtifacts.h"
+#include "Assets/Textures/Streaming/TextureImageTableArtifacts.h"
 #include "Runtime/Publication/StaticStateArtifacts.h"
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
 #include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
-#include "Materials/Publication/MaterialStateArtifacts.h"
+#include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include <BasicRenderer/Streaming/PoseState.h>
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"

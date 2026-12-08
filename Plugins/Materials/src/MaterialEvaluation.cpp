@@ -1,0 +1,238 @@
+#include <Materials/MaterialEvaluation.h>
+
+#include <stdexcept>
+#include <utility>
+
+#include <ORGModuleServices/Modules/ModuleHost.h>
+#include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <Materials/Materials.h>
+#include <Materials/SurfaceContract.h>
+
+#include "Render/PassExecutionContext.h"
+#include "Render/PreparedPass.h"
+
+namespace materials::evaluation {
+
+namespace {
+    constexpr std::wstring_view kClassifyShader = L"MaterialsShaders/materialClassify.hlsl";
+    constexpr std::wstring_view kEvaluateShader = L"MaterialsShaders/materialEvaluate.hlsl";
+
+    std::wstring EntryOf(Stage stage) {
+        const std::string_view name = StageName(stage);
+        return std::wstring(name.begin(), name.end());
+    }
+
+    org::modules::IModulePipelineService& PipelineServiceOf(const Options& options) {
+        if (!options.host) throw std::invalid_argument("materials::evaluation: no module host");
+        auto* pipelines = options.host->GetService<org::modules::IModulePipelineService>();
+        if (!pipelines) throw std::invalid_argument("materials::evaluation: the host offers no pipeline service");
+        return *pipelines;
+    }
+
+    // The work groups of a stage's dispatch (all but Evaluate, which is indirect).
+    std::array<uint32_t, 3> GroupsOf(Stage stage, const Frame& frame) {
+        switch (stage) {
+        case Stage::Reset:
+        case Stage::Commands: return { (frame.bins + 63u) / 64u, 1u, 1u };
+        case Stage::Histogram:
+        case Stage::PixelList: return { (frame.width + 7u) / 8u, (frame.height + 7u) / 8u, 1u };
+        case Stage::BlockScan: return { BlockCount(frame.bins), 1u, 1u };
+        case Stage::BlockOffsets: return { 1u, 1u, 1u };
+        case Stage::Evaluate: break;
+        }
+        return { 0u, 0u, 0u };
+    }
+} // namespace
+
+std::string_view StageName(Stage stage) {
+    switch (stage) {
+    case Stage::Reset: return "ClearMaterialCountersCS";
+    case Stage::Histogram: return "MaterialHistogramCS";
+    case Stage::BlockScan: return "BlockScanCS";
+    case Stage::BlockOffsets: return "BlockOffsetsCS";
+    case Stage::PixelList: return "BuildPixelListCS";
+    case Stage::Commands: return "BuildEvaluateIndirectArgsCS";
+    case Stage::Evaluate: return "EvaluateMaterialGroupCS";
+    }
+    return {};
+}
+
+org::modules::ComputePipelineDesc ProgramPipelineDesc(uint64_t key, std::vector<org::modules::PipelineShaderDefine> defines) {
+    auto desc = org::modules::ComputePipeline(std::wstring(kEvaluateShader), EntryOf(Stage::Evaluate),
+        "Materials.Evaluate[" + std::to_string(key) + "]", std::move(defines));
+    desc.shader.target = L"cs_6_6"; // explicit, so a host's precompile of this description matches the build
+    return desc;
+}
+
+ProgramCache::ProgramCache(org::modules::IModulePipelineService& pipelines,
+    std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> programDefines)
+    : m_pipelines(pipelines), m_programDefines(std::move(programDefines)) {
+    if (!m_programDefines) throw std::invalid_argument("materials::evaluation::ProgramCache: no program defines");
+}
+
+org::modules::ModulePipeline ProgramCache::Request(uint64_t key) {
+    std::scoped_lock lock(m_mutex);
+    auto& program = m_programs[key];
+    // A refused request (no pipeline library yet) is asked again on the next use.
+    if (!program) program = m_pipelines.RequestPipeline(ProgramPipelineDesc(key, m_programDefines(key)));
+    return program;
+}
+
+std::shared_ptr<ProgramCache> SharedProgramCache(const Options& options) {
+    static std::mutex mutex;
+    static std::unordered_map<const void*, std::weak_ptr<ProgramCache>> caches;
+    auto& pipelines = PipelineServiceOf(options);
+    std::scoped_lock lock(mutex);
+    auto& entry = caches[&pipelines];
+    if (auto cache = entry.lock()) return cache;
+    auto cache = std::make_shared<ProgramCache>(pipelines, options.programDefines);
+    entry = cache;
+    return cache;
+}
+
+bool PassFrame::operator==(const PassFrame& other) const {
+    if (!(frame == other.frame) || steps.size() != other.steps.size()) return false;
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        if (steps[i].first.Identity() != other.steps[i].first.Identity()
+            || steps[i].first.GetGeneration() != other.steps[i].first.GetGeneration() || steps[i].second != other.steps[i].second)
+            return false;
+    }
+    return true;
+}
+
+Pass::Pass(Options options, Stage stage) : m_options(std::move(options)), m_stage(stage) {
+    m_pipelines = &PipelineServiceOf(m_options);
+    org::modules::RegisterModuleShaderRoot(*m_pipelines, kShaderPrefix, m_options.shaderDirectory, { std::string(kResourcePrefix) });
+    if (!m_options.frame) throw std::invalid_argument("materials::evaluation::Pass: no frame function");
+    if (m_stage == Stage::Evaluate) {
+        if (!m_options.programDefines) throw std::invalid_argument("materials::evaluation::Pass: Evaluate needs program defines");
+        m_programs = SharedProgramCache(m_options);
+    }
+}
+
+PassBindings Pass::Declare(org::PassBuilder& builder) {
+    PassBindings bindings;
+    bindings.stage = m_stage;
+    switch (m_stage) {
+    case Stage::Reset:
+        builder.UnorderedAccess(res::PixelCounts, res::WriteCursors);
+        break;
+    case Stage::Histogram:
+        builder.UnorderedAccess(res::PixelCounts);
+        break;
+    case Stage::BlockScan:
+        builder.ShaderResource(res::PixelCounts);
+        builder.UnorderedAccess(res::Offsets, res::BlockSums);
+        break;
+    case Stage::BlockOffsets:
+        builder.ShaderResource(res::PixelCounts, res::BlockSums);
+        builder.UnorderedAccess(res::Offsets, res::ScannedBlockSums, res::TotalPixelCount);
+        break;
+    case Stage::PixelList:
+        builder.ShaderResource(res::Offsets);
+        builder.UnorderedAccess(res::WriteCursors, res::PixelList);
+        break;
+    case Stage::Commands:
+        builder.ShaderResource(res::PixelCounts, res::Offsets);
+        builder.UnorderedAccess(res::Commands);
+        break;
+    case Stage::Evaluate:
+        builder.ShaderResource(res::PixelList);
+        for (const std::string_view target : surface::TargetNames(surface::kEvaluationWrite)) builder.UnorderedAccess(target);
+        bindings.commands = builder.IndirectArguments(res::Commands);
+        bindings.signature = m_pipelines->DeclareCommandSignature(
+            org::modules::ConstantsDispatchCommandSignature(kCommandConstants, kCommandStride, "MaterialEvaluation"));
+        break;
+    }
+    if (m_options.declare) bindings.host = m_options.declare(builder, m_stage);
+    if (m_stage == Stage::Evaluate) {
+        builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
+    } else {
+        builder.PreferQueue(org::QueueKind::Compute);
+        bindings.pipeline = m_pipelines->DeclarePipeline(org::modules::ComputePipeline(std::wstring(kClassifyShader),
+            EntryOf(m_stage), "Materials." + std::string(StageName(m_stage))));
+    }
+    return bindings;
+}
+
+PassFrame Pass::MakeFrame(const org::IHostExecutionData* hostData) const {
+    PassFrame made;
+    if (!hostData || !m_options.frame(hostData, m_stage, made.frame)) return {};
+    if (m_stage == Stage::Evaluate) {
+        // The programs built so far; one still building is skipped until it lands (the revision sees it land).
+        for (const auto& program : made.frame.programs) {
+            auto pipeline = m_programs->Request(program.key);
+            if (pipeline.Ready()) made.steps.emplace_back(std::move(pipeline), program.bin);
+        }
+        if (made.steps.empty()) return {};
+    }
+    return made;
+}
+
+// Kept recordings: Record uses its bindings and the frame Prepare makes; the run takes that frame from the frame's host data
+// without side effects beyond requesting programs, and the revision names it.
+void Pass::TakeFrameValues(const org::UpdateExecutionContext& execution) {
+    m_taken = MakeFrame(execution.hostData);
+}
+
+void Pass::Revision(std::vector<uint64_t>& out) const {
+    const auto& frame = m_taken.frame;
+    out.push_back(static_cast<uint64_t>(m_stage));
+    out.push_back(frame.bins);
+    out.push_back(frame.width);
+    out.push_back(frame.height);
+    for (const auto& [index, value] : frame.constants) out.push_back((uint64_t{ index } << 32) | value);
+    for (const auto& [pipeline, bin] : m_taken.steps) {
+        org::modules::AppendPipelineRevision(out, pipeline);
+        out.push_back(bin);
+    }
+}
+
+PassFrame Pass::Prepare(const PassBindings&, const org::PassPrepareContext& preparation) const {
+    return MakeFrame(preparation.preparationData);
+}
+
+Constants Pass::BuildConstants(const PassBindings& bindings, const Frame& frame,
+    const std::function<uint32_t(const org::DeclaredViewToken&)>& resolve) {
+    Constants constants{};
+    switch (bindings.stage) {
+    case Stage::Reset:
+    case Stage::BlockScan:
+    case Stage::Commands: constants[0] = frame.bins; break;
+    case Stage::BlockOffsets:
+        constants[0] = frame.bins;
+        constants[1] = BlockCount(frame.bins);
+        break;
+    default: break;
+    }
+    for (const auto& constant : bindings.host.constants) {
+        if (constant.index >= constants.size()) throw std::out_of_range("materials::evaluation: a host constant past the root constants");
+        constants[constant.index] = constant.isView ? resolve(constant.view) : constant.value;
+    }
+    for (const auto& [index, value] : frame.constants) {
+        if (index >= constants.size()) throw std::out_of_range("materials::evaluation: a frame constant past the root constants");
+        constants[index] = value;
+    }
+    return constants;
+}
+
+void Pass::Record(const PassBindings& bindings, const PassFrame& passFrame, org::PassRecordContext& context) {
+    const Frame& frame = passFrame.frame;
+    const auto constants = BuildConstants(bindings, frame, [&](const org::DeclaredViewToken& token) { return context.Index(token); });
+    if (bindings.stage != Stage::Evaluate) {
+        const auto groups = GroupsOf(bindings.stage, frame);
+        org::modules::record::DispatchCompute(context, bindings.pipeline, constants, groups[0], groups[1], groups[2]);
+        return;
+    }
+    if (passFrame.steps.empty()) return;
+    org::PassRecordContext::BindOptions options{};
+    options.absentPrefixes = bindings.host.absentPrefixes;
+    const auto signature = bindings.signature.Primary();
+    for (const auto& [pipeline, bin] : passFrame.steps) {
+        context.BindComputePipeline(pipeline.Bound(), options);
+        org::modules::record::PushMiscConstants(context, constants);
+        context.ExecuteIndirect(signature, bindings.commands, uint64_t{ bin } * kCommandStride);
+    }
+}
+
+} // namespace materials::evaluation

@@ -30,6 +30,9 @@ TerrainSurface TerrainSurfaceFromMaterialInputs(in MaterialInputs inputs)
     surface.parallaxApplied = inputs.parallaxApplied;
     surface.glintEnabled = inputs.glintEnabled;
     surface.glintParameters = inputs.glintParameters;
+    surface.glintUv = inputs.glintUv;
+    surface.glintDUVdx = inputs.glintDUVdx;
+    surface.glintDUVdy = inputs.glintDUVdy;
     surface.geometricHeightDebug = inputs.geometricHeightDebug;
     surface.rvtDebugFlags = inputs.terrainRvtDebugFlags;
     surface.rvtRequestedMip = inputs.terrainRvtRequestedMip;
@@ -59,6 +62,7 @@ void TerrainSurfaceToMaterialInputs(in TerrainSurface surface, inout MaterialInp
 {
     inputs.albedo = surface.albedo;
     inputs.normalWS = surface.normalWS;
+    inputs.coatNormalWS = surface.normalWS;
     inputs.emissive = surface.emissive;
     inputs.metallic = surface.metallic;
     inputs.roughness = surface.roughness;
@@ -67,6 +71,9 @@ void TerrainSurfaceToMaterialInputs(in TerrainSurface surface, inout MaterialInp
     inputs.parallaxApplied = surface.parallaxApplied;
     inputs.glintEnabled = surface.glintEnabled;
     inputs.glintParameters = surface.glintParameters;
+    inputs.glintUv = surface.glintUv;
+    inputs.glintDUVdx = surface.glintDUVdx;
+    inputs.glintDUVdy = surface.glintDUVdy;
     inputs.geometricHeightDebug = surface.geometricHeightDebug;
     inputs.terrainRvtDebugFlags = surface.rvtDebugFlags;
     inputs.terrainRvtRequestedMip = surface.rvtRequestedMip;

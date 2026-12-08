@@ -62,10 +62,19 @@ namespace br::import
 		NormalMapConvention normalConvention = NormalMapConvention::DirectX;
 	};
 
-	// The texture slots of a material, in SceneCacheMaterial::textures order.
+	// The texture slots of a material, in SceneCacheMaterial::textures order: the fixed slots, then the OpenPBR coat/fuzz
+	// textures (MaterialDescription::openPBRTextures).
 	enum class SceneCacheTextureSlot : std::uint8_t {
-		BaseColor, Metallic, Roughness, Emissive, Opacity, AO, Height, Normal, Count
+		BaseColor, Metallic, Roughness, Emissive, Opacity, AO, Height, Normal,
+		CoatColor, CoatWeight, CoatRoughness, FuzzColor, FuzzWeight, FuzzRoughness, Count
 	};
+
+	// The version of the material descriptions a scene section holds. A section of another version loads from its source
+	// instead (SceneCacheFromJson marks it not cacheable), so an importer that reads more of a material never serves a
+	// cache made without it. 2: OpenPBR descriptions, the coat/fuzz slots and the glTF KHR_materials_* lowering
+	// (Slab_Implementation_Plan.md P5.2). 3: glints as slab glint parameters (MaterialGlint, P5b.2). 4: registered closure kinds
+	// (MaterialExtensionKind, P5b.5).
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 4;
 
 	struct SceneCacheMaterial
 	{
@@ -73,7 +82,11 @@ namespace br::import
 		std::uint32_t sourceMaterial = 0;
 		// The material without textures; each slot's texture is an index into SceneCacheDescription::textures, or -1.
 		MaterialDescription description;
-		std::array<std::int32_t, static_cast<size_t>(SceneCacheTextureSlot::Count)> textures{ -1, -1, -1, -1, -1, -1, -1, -1 };
+		std::array<std::int32_t, static_cast<size_t>(SceneCacheTextureSlot::Count)> textures = [] {
+			std::array<std::int32_t, static_cast<size_t>(SceneCacheTextureSlot::Count)> none{};
+			none.fill(-1);
+			return none;
+		}();
 	};
 
 	// One primitive's CLod cache entry and the vertex format its mesh is made with.

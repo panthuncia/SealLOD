@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "Runtime/StateGraph/AsyncStateGraph.h"
-#include "Materials/Publication/MaterialStateArtifacts.h"
+#include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 
 namespace org::runtime { class IUploadService; }

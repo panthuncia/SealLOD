@@ -94,41 +94,43 @@ void ClodHostAlphaTest(uint rasterMaterial, float2 texcoords)
     float2 dTexcoordsDy = ddy(texcoords);
     TransformMaterialUvAndGradients(materialInfo, texcoords, dTexcoordsDx, dTexcoordsDy);
 
-    float4 baseColor = materialInfo.baseColorFactor;
-
+    // One coverage, as the software rasterizer (ClodHostAlphaTestFailed), ray any-hit (ClodHostRayAlphaTransparent) and the
+    // opacity micromap bake compute it: baseColorFactor.a x base colour texture alpha x opacity texture alpha, tested once.
+    // Testing the base colour and opacity textures separately, or skipping the factor when no texture is bound, let a
+    // texel be opaque to the raster and transparent to shadows and rays.
+    float alpha = materialInfo.baseColorFactor.a;
+    bool tested = false;
+#if defined(PSO_ALPHA_TEST) || defined (PSO_BLEND)
+    tested = true;
     if (materialFlags & MATERIAL_BASE_COLOR_TEXTURE)
     {
         SamplerState baseColorSamplerState = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.baseColorSamplerIndex)];
-        float4 sampledColor = SampleAlphaTestMaterialTexture2DGrad(
+        alpha *= SampleAlphaTestMaterialTexture2DGrad(
             materialInfo.baseColorTextureIndex,
             baseColorSamplerState,
             materialInfo.baseColorStreamingTextureID,
             texcoords,
             dTexcoordsDx,
-            dTexcoordsDy);
-#if defined(PSO_ALPHA_TEST) || defined (PSO_BLEND)
-        if (baseColor.a * sampledColor.a < materialInfo.alphaCutoff){
-            discard;
-        }
-#endif // PSO_ALPHA_TEST || PSO_BLEND
+            dTexcoordsDy).a;
     }
+#endif // PSO_ALPHA_TEST || PSO_BLEND
 
     if (materialFlags & MATERIAL_OPACITY_TEXTURE)
     {
+        tested = true;
         SamplerState opacitySamplerState = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.opacitySamplerIndex)];
-        float4 opacitySample = SampleAlphaTestMaterialTexture2DGrad(
+        alpha *= SampleAlphaTestMaterialTexture2DGrad(
             materialInfo.opacityTextureIndex,
             opacitySamplerState,
             materialInfo.opacityStreamingTextureID,
             texcoords,
             dTexcoordsDx,
-            dTexcoordsDy);
-        float opacity = opacitySample.a;
-        baseColor.a *= opacity;
-        if (baseColor.a < materialInfo.alphaCutoff)
-        {
-            discard;
-        }
+            dTexcoordsDy).a;
+    }
+
+    if (tested && alpha < materialInfo.alphaCutoff)
+    {
+        discard;
     }
 }
 

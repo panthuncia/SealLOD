@@ -1,9 +1,13 @@
 #define TERRAIN_REGION_GROUPSHARED_WEIGHTS 1
 #define TERRAIN_REGION_KNOWN_REGION 1
+// Terrain region evaluation writes the surface through the materials module (Materials_Module_Plan.md MM7): BasicRenderer's
+// pixel resolve (MaterialsHost/materials_evaluation.hlsli) and the module's surface write. It reads neither the resolved
+// texture table nor binding spans.
+#define MATERIALS_HOST_NO_EVALUATION_DEFAULTS 1
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/visUtilCommon.hlsli"
-#include "canonicalSurface.hlsl"
+#include "MaterialsShaders/include/materialEvaluation.hlsli"
 
 [shader("compute")]
 [numthreads(MATERIAL_EXECUTION_GROUP_SIZE, 1, 1)]
@@ -31,9 +35,7 @@ void EvaluateTerrainRegionMaterialGroupCS(
     StructuredBuffer<PixelRef> pixelList = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::VisUtil::TerrainRegionPixelListBuffer)];
     PixelRef ref = pixelList[baseOffset + idx];
 
-    uint2 pixel;
-    pixel.x = ref.pixelXY & 0xFFFFu;
-    pixel.y = ref.pixelXY >> 16;
-
-    EvaluateCanonicalSurfaceOptimized(pixel);
+    const uint2 pixel = MaterialPixelRefPixel(ref);
+    Texture2D<uint64_t> visibilityTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PrimaryCamera::VisibilityTexture)];
+    MaterialEvaluatePixel(pixel, visibilityTexture[pixel]);
 }

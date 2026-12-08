@@ -1,0 +1,254 @@
+#include "SlabCore/SlabSurface.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "SlabKindMath.h"
+
+namespace slab {
+
+	using namespace detail;
+
+	LocalFrame MakeLocalFrame(Vec3 n) {
+		const double sign = n.z >= 0.0 ? 1.0 : -1.0;
+		const double a = -1.0 / (sign + n.z);
+		const double b = n.x * n.y * a;
+		LocalFrame f;
+		f.t = { 1.0 + sign * n.x * n.x * a, sign * b, -sign * n.x };
+		f.b = { b, sign + n.y * n.y * a, -n.y };
+		f.n = n;
+		return f;
+	}
+
+	std::vector<CoverScale> ResolveCoverInterreflection(const SlabTables& t, const EvaluatedSurface& surface) {
+		// Every cover above a closure sees it by its area within that cover's Layer, through the mean round trip of the
+		// covers between them (SlabCompose's deeper covers), without their interreflection.
+		std::vector<LobeValues> below(surface.covers.size());
+		for (const SurfaceClosure& closure : surface.closures) {
+			const SurfaceResponse a = KindOf(closure).AverageAlbedo(t, closure);
+			Vec3 deeper = Splat(1.0);
+			for (int k = closure.cover; k != kSurfaceNoCover; k = surface.covers[size_t(k)].parent) {
+				const SurfaceCover& c = surface.covers[size_t(k)];
+				const Vec3 share = deeper * (closure.weight / (std::max)(c.weight, 1.0e-30));
+				below[size_t(k)].diffuse += a.diffuse * share;
+				below[size_t(k)].specular += a.specular * share;
+				deeper = deeper * (Splat(1.0 - c.coverage) + KindOf(c).MeanRoundTrip(t, c) * c.coverage);
+			}
+		}
+		std::vector<CoverScale> scales;
+		for (size_t i = 0; i < surface.covers.size(); ++i) {
+			const SurfaceCover& c = surface.covers[i];
+			scales.push_back(KindOf(c).Interreflection(t, c, below[i].diffuse, below[i].specular));
+		}
+		return scales;
+	}
+
+	SlabSurfaceModel::SlabSurfaceModel(const SlabTables& tables, EvaluatedSurface surface)
+		: m_tables(tables), m_surface(std::move(surface)), m_coverScales(ResolveCoverInterreflection(tables, m_surface)) {
+	}
+
+	Vec3 SlabSurfaceModel::CoverTransmission(const SurfaceCover& cover, double mu) const {
+		return KindOf(cover).Transmission(m_tables, cover, mu);
+	}
+
+	SurfaceResponse SlabSurfaceModel::ClosureTransfer(const SurfaceClosure& closure, Vec3 l, Vec3 v) const {
+		SurfaceResponse transfer{ Splat(closure.weight), Splat(closure.weight) };
+		for (int k = closure.cover; k != kSurfaceNoCover; k = m_surface.covers[size_t(k)].parent) {
+			const SurfaceCover& c = m_surface.covers[size_t(k)];
+			const CoverScale& g = m_coverScales[size_t(k)];
+			const Vec3 through = CoverTransmission(c, Dot(c.normal, l)) * CoverTransmission(c, Dot(c.normal, v)) * c.coverage;
+			transfer.diffuse = transfer.diffuse * (Splat(1.0 - c.coverage) + through * g.diffuse);
+			transfer.specular = transfer.specular * (Splat(1.0 - c.coverage) + through * g.specular);
+		}
+		return transfer;
+	}
+
+	SurfaceResponse SlabSurfaceModel::AlbedoThroughput(const SurfaceClosure& closure, Vec3 v) const {
+		SurfaceResponse through{ Splat(closure.weight), Splat(closure.weight) };
+		if (closure.cover == kSurfaceNoCover) return through;
+		// The transfer with its light half, tau(L), averaged over each lobe at fixed stratified directions of the kind's own
+		// sampler (kSurfaceAlbedoTransferPoints): the product over the covers at each direction, weighted by that sample's
+		// estimate of the lobe's albedo, f cos / pdf, so the mean is the albedo-weighted one the integral takes.
+		const ClosureKindModel& kind = KindOf(closure);
+		const LocalFrame frame = MakeLocalFrame(closure.normal);
+		const Vec3 vl = frame.ToLocal(v);
+		const auto chain = [&](Vec3 l, bool diffuse) {
+			Vec3 product = Splat(1.0);
+			for (int k = closure.cover; k != kSurfaceNoCover; k = m_surface.covers[size_t(k)].parent) {
+				const SurfaceCover& c = m_surface.covers[size_t(k)];
+				const CoverScale& g = m_coverScales[size_t(k)];
+				const Vec3 tau = CoverTransmission(c, Dot(c.normal, l)) * CoverTransmission(c, Dot(c.normal, v)) * c.coverage;
+				product = product * (Splat(1.0 - c.coverage) + tau * (diffuse ? g.diffuse : g.specular));
+			}
+			return product;
+		};
+		const auto average = [&](uint32_t lobe) {
+			Vec3 sum, weights, plain;
+			for (const auto& u : kSurfaceAlbedoTransferPoints) {
+				const Vec3 ll = kind.SampleLocal(m_tables, closure, vl, u[0], u[1], lobe);
+				const Vec3 product = chain(frame.ToWorld(ll), lobe == kDiffuseLobe);
+				const double pdf = kind.PdfLocal(m_tables, closure, ll, vl, lobe);
+				Vec3 weight;
+				if (ll.z > 0.0 && pdf > 0.0) {
+					const SurfaceResponse f = kind.EvaluateLocal(m_tables, closure, ll, vl);
+					weight = (lobe == kDiffuseLobe ? f.diffuse : f.specular) * (ll.z / pdf);
+				}
+				sum += product * weight;
+				weights += weight;
+				plain += product;
+			}
+			// A lobe no sample sees (it reflects nothing there) takes the plain mean.
+			Vec3 mean;
+			for (int i = 0; i < 3; ++i) mean[i] = weights[i] > 0.0 ? sum[i] / weights[i] : plain[i] / double(kSurfaceAlbedoTransferPoints.size());
+			return mean;
+		};
+		through.specular = through.specular * average(kSpecularLobe);
+		through.diffuse = through.diffuse * average(kDiffuseLobe);
+		return through;
+	}
+
+	SurfaceResponse SlabSurfaceModel::Evaluate(Vec3 l, Vec3 v) const {
+		SurfaceResponse sum;
+		for (size_t i = 0; i < m_surface.closures.size(); ++i) {
+			const SurfaceClosure& closure = m_surface.closures[i];
+			const LocalFrame frame = MakeLocalFrame(closure.normal);
+			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
+			if (ll.z <= 0.0 || vl.z <= 0.0) continue;
+			SurfaceResponse r = KindOf(closure).EvaluateLocal(m_tables, closure, ll, vl);
+			for (const SurfaceVariant& d : m_surface.variants) {
+				if (d.closure != i) continue;
+				const double roughness = KindOf(closure).Shape(m_tables, closure).roughness;
+				r.specular = r.specular * KindOf(d).Modulation(d, roughness * roughness, Normalize(ll + vl));
+			}
+			const SurfaceResponse transfer = ClosureTransfer(closure, l, v);
+			sum.diffuse += r.diffuse * transfer.diffuse * ll.z;
+			sum.specular += r.specular * transfer.specular * ll.z;
+		}
+		return sum;
+	}
+
+	SurfaceResponse SlabSurfaceModel::DirectionalAlbedo(Vec3 v) const {
+		SurfaceResponse sum;
+		for (const SurfaceClosure& closure : m_surface.closures) {
+			const double muV = Dot(closure.normal, v);
+			if (muV <= 0.0) continue;
+			const SurfaceResponse a = KindOf(closure).Albedo(m_tables, closure, muV);
+			const SurfaceResponse through = AlbedoThroughput(closure, v);
+			sum.diffuse += a.diffuse * through.diffuse;
+			sum.specular += a.specular * through.specular;
+		}
+		return sum;
+	}
+
+	std::vector<double> SlabSurfaceModel::LobeProbabilities(Vec3 v) const {
+		std::vector<double> p(kLobesPerClosure * m_surface.closures.size(), 0.0);
+		std::vector<bool> eligible(p.size(), false);
+		double largest = 0.0;
+		for (size_t i = 0; i < m_surface.closures.size(); ++i) {
+			const SurfaceClosure& closure = m_surface.closures[i];
+			const double muV = Dot(closure.normal, v);
+			if (muV <= 0.0 || closure.weight <= 0.0) continue;
+			const ClosureKindModel& kind = KindOf(closure);
+			const SurfaceResponse a = kind.Albedo(m_tables, closure, muV);
+			const size_t specular = kLobesPerClosure * i + kSpecularLobe, diffuse = kLobesPerClosure * i + kDiffuseLobe;
+			eligible[specular] = kind.LobeEligible(closure, kSpecularLobe);
+			eligible[diffuse] = kind.LobeEligible(closure, kDiffuseLobe);
+			p[specular] = eligible[specular] ? closure.weight * Luminance(a.specular) : 0.0;
+			p[diffuse] = eligible[diffuse] ? closure.weight * Luminance(a.diffuse) : 0.0;
+			largest = (std::max)({ largest, p[specular], p[diffuse] });
+		}
+		double total = 0.0;
+		for (size_t k = 0; k < p.size(); ++k) {
+			if (eligible[k]) p[k] = (std::max)(p[k], kSurfaceLobeFloor * largest);
+			total += p[k];
+		}
+		if (total <= 0.0) return std::vector<double>(p.size(), 0.0);
+		for (double& value : p) value /= total;
+		return p;
+	}
+
+	double SlabSurfaceModel::Pdf(Vec3 l, Vec3 v) const {
+		const std::vector<double> p = LobeProbabilities(v);
+		double pdf = 0.0;
+		for (size_t i = 0; i < m_surface.closures.size(); ++i) {
+			const SurfaceClosure& closure = m_surface.closures[i];
+			const ClosureKindModel& kind = KindOf(closure);
+			const LocalFrame frame = MakeLocalFrame(closure.normal);
+			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
+			for (uint32_t lobe = 0; lobe < kLobesPerClosure; ++lobe) {
+				const double pk = p[kLobesPerClosure * i + lobe];
+				if (pk > 0.0) pdf += pk * kind.PdfLocal(m_tables, closure, ll, vl, lobe);
+			}
+		}
+		return pdf;
+	}
+
+	SurfaceSample SlabSurfaceModel::Sample(Vec3 v, Vec3 u) const {
+		SurfaceSample s;
+		const std::vector<double> p = LobeProbabilities(v);
+		double cumulative = 0.0;
+		size_t lobe = p.size();
+		for (size_t k = 0; k < p.size(); ++k) {
+			cumulative += p[k];
+			if (p[k] > 0.0 && u.z < cumulative) { lobe = k; break; }
+		}
+		if (lobe == p.size()) {
+			// u.z rounded past the last boundary: the last lobe with probability.
+			for (size_t k = p.size(); k-- > 0;) if (p[k] > 0.0) { lobe = k; break; }
+			if (lobe == p.size()) return s;
+		}
+		const SurfaceClosure& closure = m_surface.closures[lobe / kLobesPerClosure];
+		const LocalFrame frame = MakeLocalFrame(closure.normal);
+		const Vec3 ll = KindOf(closure).SampleLocal(m_tables, closure, frame.ToLocal(v), u.x, u.y, uint32_t(lobe % kLobesPerClosure));
+		s.l = Normalize(frame.ToWorld(ll));
+		s.lobe = uint32_t(lobe);
+		s.pdf = Pdf(s.l, v);
+		s.valid = s.pdf > 0.0;
+		if (s.valid) s.value = Evaluate(s.l, v).Total() * (1.0 / s.pdf);
+		return s;
+	}
+
+	Vec3 SlabSurfaceModel::Emission(Vec3 v) const {
+		Vec3 e = m_surface.emission;
+		for (int k = m_surface.emissionCover; k != kSurfaceNoCover; k = m_surface.covers[size_t(k)].parent) {
+			const SurfaceCover& c = m_surface.covers[size_t(k)];
+			e = e * (Splat(1.0 - c.coverage) + CoverTransmission(c, Dot(c.normal, v)) * m_coverScales[size_t(k)].emission * c.coverage);
+		}
+		return e;
+	}
+
+	SurfaceGuide SlabSurfaceModel::MakeGuide(Vec3 v) const {
+		SurfaceGuide guide;
+		for (const SurfaceClosure& closure : m_surface.closures) {
+			const ClosureKindModel& kind = KindOf(closure);
+			SurfaceGuideClosure g;
+			g.normal = closure.normal;
+			g.roughness = kind.Shape(m_tables, closure).roughness;
+			const double muV = Dot(closure.normal, v);
+			if (muV > 0.0) {
+				const SurfaceResponse a = kind.Albedo(m_tables, closure, muV);
+				const SurfaceResponse through = AlbedoThroughput(closure, v);
+				g.diffuse = a.diffuse * through.diffuse;
+				g.specular = a.specular * through.specular;
+				g.inverseEss = kind.GuideInverseEss(m_tables, closure, muV);
+			}
+			guide.closures.push_back(g);
+		}
+		return guide;
+	}
+
+	double SlabSurfaceModel::GuideImportance(const SurfaceGuide& guide, Vec3 l, Vec3 v) {
+		double importance = 0.0;
+		for (const SurfaceGuideClosure& g : guide.closures) {
+			const LocalFrame frame = MakeLocalFrame(g.normal);
+			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
+			if (ll.z <= 0.0 || vl.z <= 0.0) continue;
+			const double alpha = g.roughness * g.roughness;
+			const Vec3 h = Normalize(ll + vl);
+			const double shape = GgxDLocal(alpha, h) / (1.0 + Lambda(alpha, ll.z) + Lambda(alpha, vl.z)) / (4.0 * vl.z);
+			importance += Luminance(g.diffuse) * ll.z * kInvPi + Luminance(g.specular) * shape * g.inverseEss;
+		}
+		return importance;
+	}
+
+} // namespace slab

@@ -1,0 +1,42 @@
+{
+  "_comment": "docs/material/Slab_Implementation_Plan.md P0.6. Two renders are the same when every metric is within these. From A/A pairs (same configuration captured twice; path tracing: two 256-spp accumulations) of the sky_sun and sun_only baseline sets, 2026-12-07, worst over the sets x 1.5, rounded up. max_abs is left out everywhere (silhouette jitter, fireflies); pathtraced also drops p99_abs and tile_max. surface: base colour, normal/roughness and specular/AO targets (emissive is near zero and its relative metrics are meaningless). Fixture means (material_furnace_check, fixture reports) use fixture_mean_relative.",
+  "deferred": {
+    "mean_abs": 0.0057,
+    "p95_abs": 0.03,
+    "p99_abs": 0.065,
+    "tile_mean": 0.00083,
+    "tile_p95": 0.0035,
+    "tile_max": 0.033,
+    "mean_ratio": 0.00021
+  },
+  "stochastic": {
+    "mean_abs": 0.0058,
+    "p95_abs": 0.03,
+    "p99_abs": 0.07,
+    "tile_mean": 0.0017,
+    "tile_p95": 0.0049,
+    "tile_max": 0.11,
+    "mean_ratio": 0.00052
+  },
+  "pathtraced": {
+    "mean_abs": 0.057,
+    "p95_abs": 0.2,
+    "tile_mean": 0.006,
+    "tile_p95": 0.014,
+    "mean_ratio": 0.00055
+  },
+  "surface": {
+    "mean_abs": 0.012,
+    "p95_abs": 0.026,
+    "p99_abs": 0.058,
+    "tile_mean": 0.011,
+    "tile_p95": 0.031,
+    "tile_max": 1.7,
+    "mean_ratio": 0.0015
+  },
+  "fixture_mean_relative": {
+    "raster": 0.003,
+    "pathtraced": 0.005,
+    "pathtraced_sharp_metal": 0.08
+  }
+}

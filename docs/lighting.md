@@ -53,17 +53,20 @@ the lens flare sources all evaluate lights through it. A change to falloff or co
 
 ## The light loop
 
-`shaders/Include/lighting.hlsli` has one direct-light loop, `EvaluateDirectLighting`. With
+`shaders/Include/lighting.hlsli` has one direct-light loop, `EvaluateDirectLightingSurface`. With
 `PSO_CLUSTERED_LIGHTING` it walks the fragment's froxel in the light grid (below), a contiguous run of light buffer
-indices; otherwise it walks the whole active list. Per light it evaluates occlusion, the light model and
-the OpenPBR BRDF (`EvaluateDirectLightContribution`), and accumulates:
+indices; otherwise it walks the whole active list. Per light it evaluates occlusion, the light model and the surface's slab
+closures (`SlabSurfaceEvaluate`, [material/Slab_Implementation_Plan.md](material/Slab_Implementation_Plan.md) P4.1; every
+surface is a slab since P5b.4), and accumulates:
 
 - `lighting`: the sum raster writes.
 - `diffuse`, `specular`: the same contribution split by lobe (glint counts as specular). The compiler drops them
   where unused.
 
-`lightFragment` (deferred, with debug outputs) and `lightFragmentColor` (forward and ray-hit paths) wrap it with
-image-based lighting and emission.
+`lightFragmentSurface` wraps it with image-based lighting (`EvaluateSlabIBL`) and emission, for deferred (the surface from
+storage, `LoadSlabLightingSurface`) and for forward and ray-hit paths (the surface built from the material,
+`BuildSlabMaterialSurface`). The surface half of the file is compiled only in passes that define `LIGHTING_SLAB_SURFACES`,
+which declare the slab tables.
 
 One loop is not this one: strand hair's layered path lights strand vertices in `Plugins/Hair/shaders/hairShade.hlsl`
 with a loop of its own, because a fibre has no surface normal and takes light from behind. It is built from the same

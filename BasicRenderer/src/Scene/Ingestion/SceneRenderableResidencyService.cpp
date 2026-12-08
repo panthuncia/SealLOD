@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-#include "Materials/MaterialManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"

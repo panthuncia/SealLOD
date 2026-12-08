@@ -318,6 +318,9 @@ set(SOURCES
     "src/Lighting/Environment/EnvironmentManager.cpp"
     "src/Lighting/Lights/LightManager.cpp"
     "src/Lighting/Lights/LocalShadowSelection.cpp"
+    "src/Integrations/Materials/MaterialDescriptionLowering.cpp"
+    "src/Integrations/Materials/MaterialDescriptionLowering.h"
+    "src/Integrations/Materials/Store/MaterialSlabRow.h"
     "src/Integrations/Stochastic/BrStochastic.cpp"
     "src/Integrations/Stochastic/BrStochastic.h"
     "src/Integrations/Terrain/BrTerrain.cpp"
@@ -327,12 +330,12 @@ set(SOURCES
     "src/Lighting/Environment/RenderPasses/EnvironmentFilterPass.h"
     "src/Lighting/Environment/RenderPasses/EnvironmentSHPass.h"
     "src/Lighting/Environment/RenderPasses/SkyboxRenderPass.h"
-    # src/Materials
-    "src/Materials/Material.cpp"
-    "src/Materials/MaterialManager.cpp"
-    "src/Materials/TextureStreaming/MaterialTextureStreaming.cpp"
-    "src/Materials/TextureStreaming/MaterialTextureTransferService.cpp"
-    "src/Materials/TextureStreaming/TextureStreamingManager.cpp"
+    # src/Integrations/Materials (material store, slab registry; module parts until Materials_Module_Plan.md stage 5/8) and src/Assets/Textures/Streaming
+    "src/Integrations/Materials/Store/Material.cpp"
+    "src/Integrations/Materials/Store/MaterialManager.cpp"
+    "src/Assets/Textures/Streaming/MaterialTextureStreaming.cpp"
+    "src/Assets/Textures/Streaming/MaterialTextureTransferService.cpp"
+    "src/Assets/Textures/Streaming/TextureStreamingManager.cpp"
     # src/Menu
     "src/Diagnostics/Menu/Panels/FrameTaskGraphPanel.cpp"
     "src/Diagnostics/Menu/Panels/PassTimingPanel.cpp"
@@ -369,7 +372,6 @@ set(SOURCES
     "src/Runtime/Resources/ResourceManager.cpp"
     "src/Pipeline/ShaderCompilation/RendererShaderStore.h"
     "src/Pipeline/ShaderCompilation/RendererShaderStore.cpp"
-    "src/Runtime/Scheduling/GraphSchedulerAdapter.h"
     "src/Runtime/Scheduling/GraphSchedulerAdapter.cpp"
     # src/Mesh
     "src/Assets/Geometry/Mesh.cpp"
@@ -393,9 +395,10 @@ set(SOURCES
     "src/Integrations/CLod/Publication/GeometryResidencyStateArtifacts.cpp"
     "src/Scene/Objects/IndirectStateArtifacts.cpp"
     "src/Lighting/Lights/LightStateArtifacts.cpp"
-    "src/Materials/Publication/MaterialStateArtifacts.cpp"
+    "src/Integrations/Materials/Evaluation/BrMaterialEvaluation.cpp"
+    "src/Integrations/Materials/Store/MaterialStateArtifacts.cpp"
     "src/Scene/Objects/ObjectBufferStateArtifacts.cpp"
-    "src/Materials/Evaluation/OpenPBRLookupResources.cpp"
+    "src/Integrations/Materials/Slab/SlabLookupResources.cpp"
     "src/Runtime/Publication/PersistentRendererPublication.cpp"
     "src/Animation/Pose/PoseInstanceRegistrationService.cpp"
     "src/Animation/Pose/PoseStateArtifacts.cpp"
@@ -414,14 +417,14 @@ set(SOURCES
     "src/Scene/Ingestion/SceneSourceStateStore.cpp"
     "src/Pipeline/ShaderCompilation/ShaderVariantRequestService.cpp"
     "src/Integrations/CLod/StaticGeometryRequestService.cpp"
-    "src/Materials/Publication/StaticMaterialRequestService.cpp"
+    "src/Integrations/Materials/Store/StaticMaterialRequestService.cpp"
     "src/Scene/Objects/StaticObjectRequestService.cpp"
     "src/Runtime/Publication/StaticStateArtifacts.cpp"
     "src/Scene/Objects/StaticWorkloadRequestService.cpp"
     "src/Runtime/Scheduling/TbbTaskService.cpp"
     "src/Terrain/Residency/TerrainStateArtifacts.cpp"
-    "src/Materials/TextureStreaming/TextureBindingArtifacts.cpp"
-    "src/Materials/TextureStreaming/TextureImageTableArtifacts.cpp"
+    "src/Assets/Textures/Streaming/TextureBindingArtifacts.cpp"
+    "src/Assets/Textures/Streaming/TextureImageTableArtifacts.cpp"
     "src/Runtime/Resources/VersionedBuffers/VersionedGpuBufferArtifacts.cpp"
     "src/Scene/Views/ViewStateArtifacts.cpp"
     # src/Render/GraphExtensions
@@ -436,6 +439,7 @@ set(SOURCES
     "src/Scene/Views/RenderPasses/ClearVisibilityBufferPass.h"
     "src/Diagnostics/RenderPasses/DebugGridPass.h"
     "src/Lighting/Shading/RenderPasses/DeferredShadingPass.h"
+    "src/Lighting/Shading/RenderPasses/SlabTileClassificationPasses.h"
     "src/Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
     "src/Diagnostics/RenderPasses/DebugSpheresPass.h"
     "src/Diagnostics/RenderPasses/DebugSkeletonPass.h"
@@ -529,10 +533,55 @@ if(EXISTS "${BASICRENDERER_REPO_ROOT}/geometry-central/CMakeLists.txt" AND NOT T
 endif()
 
 add_library(${PROJECT_NAME} STATIC ${SOURCES})
+# The import converter's fingerprint (cmake/SourceFingerprint.cmake): the code that turns a NIF or USD file into a cached
+# payload or material manifest. The NIF payload cache and the USD material manifest store it and reject a file written by
+# other code, so a converter change rebuilds them without a hand-bumped version. BRNifly writes the stage the NIF path
+# converts, and NiflyDLL (PyNifly, a runtime DLL) parses the NIF for it, so PyNifly's checked-out commit counts too.
+include("${BASICRENDERER_REPO_ROOT}/cmake/SourceFingerprint.cmake")
+set(_br_import_fingerprint_header "${CMAKE_CURRENT_BINARY_DIR}/generated/BasicRenderer/Generated/ImportConverterFingerprint.h")
+basicrenderer_add_source_fingerprint(BasicRendererImportConverterFingerprint
+    OUTPUT "${_br_import_fingerprint_header}"
+    SYMBOL kImportConverterFingerprint
+    ROOT "${BASICRENDERER_REPO_ROOT}"
+    FILES
+        "${BASICRENDERER_REPO_ROOT}/BRNifly/src/main.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/NIF/NifLoader.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/NIF/BRNiflyClient.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/NifLoader.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/BRNiflyClient.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDAssetAssembly.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDAssetAssembly.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDGeometryConversion.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDGeometryConversion.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDGeometryExtractor.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDImportState.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDLoader.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialCache.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialConversion.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialConversion.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDSkeletonConversion.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDSkeletonConversion.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDStageEntryPoints.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDStageHelpers.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/USDGeometryExtractor.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/USDMaterialCache.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/USD/USDLoader.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/MaterialDescription.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/MaterialGlint.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Geometry/Mesh.h"
+        # Material::ToCacheDescription is what the payload writer serializes.
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Integrations/Materials/Store/Material.cpp"
+    GIT_CHECKOUTS
+        "${BASICRENDERER_REPO_ROOT}/PyNifly")
+add_dependencies(${PROJECT_NAME} BasicRendererImportConverterFingerprint)
+target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # The physical lens's CPU reference (prescriptions, exact tracing, pupil and distortion tables): LensManager builds the
 # path tracer's lens data with it. lenses/ is linked beside the runtime like shaders/ (below); the source directory is the
 # last place LensManager looks.
 target_link_libraries(${PROJECT_NAME} PRIVATE LensCore)
+# The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): its names and lookup tables, and SlabCore, the
+# slab material language Integrations/Materials lowers descriptions to.
+target_link_libraries(${PROJECT_NAME} PRIVATE ORGMaterials::Materials SlabCore)
 target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_LENS_SOURCE_DIR="${BASICRENDERER_REPO_ROOT}/lenses")
 include(${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/AsyncStateGraph.cmake)
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::AsyncStateGraph)
@@ -545,7 +594,9 @@ target_include_directories(BasicRendererHeaders INTERFACE
     # The VSM's public headers (VSM/...): the writer contract BasicRenderer's caster header aliases.
     "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include"
     # The transparency module's contract (OIT/...): the AVBOIT passes and CLod's transparent output use it.
-    "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include")
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include"
+    # The materials module's public headers (Materials/...): the shared GPU row types ShaderBuffers.h aliases, and its names.
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/include")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
 # The VSM library: its writer contract and invalidation queue.
@@ -761,8 +812,46 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Runtime_Detail_SceneRenderableResidencyService.cpp"
     "tests/PublicHeaders/Runtime_Detail_SceneSourceStateStore.cpp"
     "tests/PublicHeaders/Runtime_Detail_FrameTimer.cpp"
-    "tests/PublicHeaders/Runtime_Detail_OpenPBRLookupResources.cpp"
+    "tests/PublicHeaders/Runtime_Detail_SlabLookupResources.cpp"
     "tests/PublicHeaders/Runtime_Detail_MaterialEvaluationBuildInputs.cpp"
+    "tests/PublicHeaders/Assets_CLodPageDecoder.cpp"
+    "tests/PublicHeaders/Assets_CachePack.cpp"
+    "tests/PublicHeaders/Assets_ClusterLODNormalSpread.cpp"
+    "tests/PublicHeaders/Assets_ClusterLODTextureColor.cpp"
+    "tests/PublicHeaders/Assets_ClusterLODTextureDecode.cpp"
+    "tests/PublicHeaders/Assets_ClusterLODUvRemap.cpp"
+    "tests/PublicHeaders/Assets_Import_ClusterLODMergeHierarchy.cpp"
+    "tests/PublicHeaders/Assets_MaterialGlint.cpp"
+    "tests/PublicHeaders/Assets_TexturePipeline.cpp"
+    "tests/PublicHeaders/Assets_VoxelSurfaceTrace.cpp"
+    "tests/PublicHeaders/Diagnostics_CLodPixelPick.cpp"
+    "tests/PublicHeaders/Diagnostics_ExternalUi.cpp"
+    "tests/PublicHeaders/Extensions_DynamicWindField.cpp"
+    "tests/PublicHeaders/Extensions_FrameEpochs.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometry_CLodAnchors.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometry_CLodDiagnostics.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometry_CLodInstances.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometry_CLodSceneInput.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometry_CLodTelemetry.cpp"
+    "tests/PublicHeaders/Extensions_VirtualGeometry_CLodVisKeySpace.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportAdvancedAccess.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportCapacityBroker.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportIdentity.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportMessages.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportPreparation.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportRequests.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportSupport.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticImportWorkScheduler.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StreamingQueues.cpp"
+    "tests/PublicHeaders/StaticImport_ImportedAssetLibrary.cpp"
+    "tests/PublicHeaders/StaticImport_StaticAssetSource.cpp"
+    "tests/PublicHeaders/StaticImport_StaticImportExtension.cpp"
+    "tests/PublicHeaders/StaticImport_StaticImportRuntime.cpp"
+    "tests/PublicHeaders/StaticImport_StaticImportSettings.cpp"
+    "tests/PublicHeaders/StaticImport_StaticImportShared.cpp"
+    "tests/PublicHeaders/StaticImport_StaticSceneRecipe.cpp"
+    "tests/PublicHeaders/StaticImport_StaticStreamCounters.cpp"
+    "tests/PublicHeaders/Streaming_GraphSchedulerAdapter.cpp"
 )
 target_link_libraries(BasicRendererPublicHeaderSmoke PRIVATE ${PROJECT_NAME})
 add_dependencies(BasicRendererPublicHeaderSmoke Generate_BuiltinResources)
@@ -813,6 +902,7 @@ add_executable(PipelineRecipeTests "tests/PipelineRecipeTests.cpp")
 add_executable(RendererShaderStoreTests "tests/RendererShaderStoreTests.cpp")
 add_executable(MaterialEvalVariantTests "tests/MaterialEvalVariantTests.cpp")
 add_executable(MaterialOwnershipGuardTests "tests/MaterialOwnershipGuardTests.cpp")
+add_executable(SlabLoweringTests "tests/SlabLoweringTests.cpp")
 add_executable(VirtualShadowBudgetTests "tests/VirtualShadowBudgetTests.cpp")
 add_executable(BoundedSpscQueueTests "tests/BoundedSpscQueueTests.cpp")
 add_executable(TextureStreamingPolicyTests "tests/TextureStreamingPolicyTests.cpp")
@@ -852,6 +942,42 @@ if(WIN32)
         ORGModuleServices::ORGModuleServices dxgi)
     target_compile_features(GraphJobTests PRIVATE cxx_std_23)
     target_compile_definitions(GraphJobTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    # slabClosureEval.hlsli on WARP against SlabCore's f64 reference (docs/material/Slab_Implementation_Plan.md P1.5).
+    add_executable(SlabGpuTests "tests/SlabGpuTests.cpp" "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/src/MaterialBindingSpans.cpp")
+    target_link_libraries(SlabGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(SlabGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/include")
+    target_compile_features(SlabGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(SlabGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "SLAB_GPU_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_gpu_test.hlsl\""
+        "SLAB_STORAGE_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_storage_test.hlsl\""
+        "SLAB_BINDING_SPAN_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_binding_span_test.hlsl\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    # slabCompose.hlsli on WARP against SlabCore's f64 composition reference (P2.3).
+    add_executable(SlabComposeGpuTests "tests/SlabComposeGpuTests.cpp")
+    target_link_libraries(SlabComposeGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(SlabComposeGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
+    target_compile_features(SlabComposeGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(SlabComposeGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "SLAB_COMPOSE_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_compose_test.hlsl\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    # slabSurface.hlsli (the shared closure lighting API, P4.0) on WARP against SlabCore's SlabSurfaceModel.
+    add_executable(SlabSurfaceGpuTests "tests/SlabSurfaceGpuTests.cpp")
+    target_link_libraries(SlabSurfaceGpuTests PRIVATE SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(SlabSurfaceGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
+    target_compile_features(SlabSurfaceGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(SlabSurfaceGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "SLAB_SURFACE_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_surface_test.hlsl\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    # Every slab kind's HLSL through the generated dispatch on WARP against its SlabCore model, the example kind from outside
+    # the materials module registered (P5b.5).
+    add_executable(SlabKindGenericGpuTests "tests/SlabKindGenericGpuTests.cpp")
+    target_link_libraries(SlabKindGenericGpuTests PRIVATE ORGExampleMaterialKinds::ExampleMaterialKinds SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(SlabKindGenericGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
+    target_compile_features(SlabKindGenericGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(SlabKindGenericGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "SLAB_KIND_GENERIC_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_kind_generic_test.hlsl\""
+        "EXAMPLE_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/shaders\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
 endif()
 target_include_directories(BoundedSpscQueueTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include")
 target_compile_features(BoundedSpscQueueTests PRIVATE cxx_std_23)
@@ -1730,6 +1856,7 @@ PRIVATE
     BasicRenderer::HairPlugin
     BasicRenderer::ProceduralWindPlugin
     ORGTransparency::Samples  # BR_DEMO_OIT_SAMPLE
+    ORGExampleMaterialKinds::ExampleMaterialKinds  # BR_EXAMPLE_MATERIAL_KINDS
     ${BASICRENDERER_SPDLOG_TARGET}
     imgui::imgui
     Pix::headers
@@ -1896,6 +2023,8 @@ target_include_directories(SkeletonArtifactCacheTests PRIVATE "${BASICRENDERER_S
 target_link_libraries(PipelineRecipeTests PRIVATE ${PROJECT_NAME})
 # Its material pass headers name the terrain module's sampling declarations (Integrations/Terrain/BrTerrain.h).
 target_link_libraries(PipelineRecipeTests PRIVATE ORGTerrain::Terrain)
+# The materials module's classification and evaluation passes (Materials/MaterialEvaluation.h).
+target_link_libraries(PipelineRecipeTests PRIVATE ORGMaterials::Materials)
 target_link_libraries(RendererShaderStoreTests PRIVATE ${PROJECT_NAME})
 target_include_directories(RendererShaderStoreTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(RendererShaderStoreTests PRIVATE cxx_std_23)
@@ -1903,6 +2032,10 @@ target_include_directories(PipelineRecipeTests PRIVATE "${BASICRENDERER_SOURCE_R
 target_link_libraries(MaterialEvalVariantTests PRIVATE ${PROJECT_NAME})
 target_include_directories(MaterialEvalVariantTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(MaterialOwnershipGuardTests PRIVATE ${PROJECT_NAME})
+target_link_libraries(SlabLoweringTests PRIVATE ${PROJECT_NAME} SlabCore)
+target_include_directories(SlabLoweringTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
+target_include_directories(SlabLoweringTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_features(SlabLoweringTests PRIVATE cxx_std_23)
 target_include_directories(MaterialOwnershipGuardTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(MaterialOwnershipGuardTests PRIVATE cxx_std_23)
 target_link_libraries(VirtualShadowBudgetTests PRIVATE ${PROJECT_NAME})
@@ -1942,12 +2075,19 @@ add_test(NAME CLodShaderBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodShaderBoundaryAudit.cmake")
+# The materials module's boundary, strict (cmake/MaterialsModuleBoundaryAudit.cmake, docs/material/Materials_Module_Plan.md):
+# no BR include line reaches the module's private parts (src/, SlabCore/src/, its entry shaders), and no module file includes BR.
+add_test(NAME MaterialsModuleBoundaryAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DMATERIALS_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/MaterialsModuleBoundaryAudit.cmake")
 # The transparency module's own boundary (its shaders and C++) is Plugins/Transparency's OitModuleBoundaryAudit.
 add_test(NAME ShaderPreprocessTests COMMAND ShaderPreprocessTests)
 add_test(NAME SkeletonArtifactCacheTests COMMAND SkeletonArtifactCacheTests)
 add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)
 add_test(NAME RendererShaderStoreTests COMMAND RendererShaderStoreTests)
 add_test(NAME MaterialEvalVariantTests COMMAND MaterialEvalVariantTests)
+add_test(NAME SlabLoweringTests COMMAND SlabLoweringTests)
 add_test(NAME MaterialOwnershipGuardTests COMMAND MaterialOwnershipGuardTests)
 add_test(NAME VirtualShadowBudgetTests COMMAND VirtualShadowBudgetTests)
 add_test(NAME BoundedSpscQueueTests COMMAND BoundedSpscQueueTests)
@@ -1960,6 +2100,10 @@ add_test(NAME MergeHierarchyTests COMMAND MergeHierarchyTests)
 add_test(NAME AsyncStateGraphTests COMMAND AsyncStateGraphTests)
 if(WIN32)
     add_test(NAME GraphJobTests COMMAND GraphJobTests)
+    add_test(NAME SlabGpuTests COMMAND SlabGpuTests)
+    add_test(NAME SlabComposeGpuTests COMMAND SlabComposeGpuTests)
+    add_test(NAME SlabSurfaceGpuTests COMMAND SlabSurfaceGpuTests)
+    add_test(NAME SlabKindGenericGpuTests COMMAND SlabKindGenericGpuTests)
 endif()
 add_test(NAME CLodCoordinatorTests COMMAND CLodCoordinatorTests)
 add_test(NAME StatisticalSamplerTests COMMAND StatisticalSamplerTests)
@@ -1973,6 +2117,11 @@ if(WIN32)
         PipelineRecipeTests
         RendererShaderStoreTests
         MaterialEvalVariantTests
+        SlabLoweringTests
+        SlabGpuTests
+        SlabComposeGpuTests
+        SlabSurfaceGpuTests
+        SlabKindGenericGpuTests
         VirtualShadowBudgetTests
         BoundedSpscQueueTests
         TaskSchedulerManagerTests

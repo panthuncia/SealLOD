@@ -1,7 +1,7 @@
 #ifndef CLOD_MATERIAL_UVS_HLSLI
 #define CLOD_MATERIAL_UVS_HLSLI
 
-// Builds the material's UV cache from the UV sets its texture slots read. Each set, UV remap included, comes from the
+// Builds the material's UV cache from the UV sets its texture slots and its glint read. Each set, UV remap included, comes from the
 // geometry fetch (ClodFetchUvSet, CLodShaders/include/clodFetch.hlsli).
 
 #include "CLodShaders/include/clodFetch.hlsli"
@@ -137,6 +137,16 @@ void BuildClodMaterialUvData(
         }
     }
 
+    // A glint reads UV set 0 where the base colour binds none (GetGlintUvSample): it needs no texture.
+    if (materialInfo.glintEnabled != 0u && cacheIndexByUvSet[0u] == MATERIAL_INVALID_UV_CACHE_INDEX)
+    {
+        const uint glintCacheIndex = cache.count;
+        AppendClodMaterialUvSample(cache, 0u, geo);
+        if (cache.count > glintCacheIndex)
+        {
+            cacheIndexByUvSet[0u] = glintCacheIndex;
+        }
+    }
     const uint uv0CacheIndex = cacheIndexByUvSet[0u];
 
     [unroll]
@@ -306,6 +316,21 @@ void BuildClodMaterialUvData(
         CLOD_EVAL_UV_SET_MAP_SET(singleUvSet, 0u);
     }
 #endif
+    // A glint reads UV set 0 where the base colour binds none (GetGlintUvSample): it needs no texture.
+#if defined(MATERIAL_EVAL_SINGLE_UV_SET)
+    const bool glintNeedsUv0 = cache.count == 0u;
+#else
+    const bool glintNeedsUv0 = CLOD_EVAL_UV_SET_MAP_GET(0u) == MATERIAL_INVALID_UV_CACHE_INDEX;
+#endif
+    if (materialInfo.glintEnabled != 0u && glintNeedsUv0)
+    {
+        const uint glintCacheIndex = cache.count;
+        AppendClodMaterialUvSample(cache, 0u, geo);
+        if (cache.count > glintCacheIndex)
+        {
+            CLOD_EVAL_UV_SET_MAP_SET(0u, glintCacheIndex);
+        }
+    }
     const uint uv0CacheIndex = CLOD_EVAL_UV_SET_MAP_GET(0u);
 
 #if defined(PSO_OPENPBR_COAT_COLOR_TEXTURE) || defined(PSO_OPENPBR_COAT_WEIGHT_TEXTURE) || defined(PSO_OPENPBR_COAT_ROUGHNESS_TEXTURE) || defined(PSO_OPENPBR_FUZZ_COLOR_TEXTURE) || defined(PSO_OPENPBR_FUZZ_WEIGHT_TEXTURE) || defined(PSO_OPENPBR_FUZZ_ROUGHNESS_TEXTURE)

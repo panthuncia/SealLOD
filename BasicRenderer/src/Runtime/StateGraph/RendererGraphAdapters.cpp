@@ -1,5 +1,5 @@
 #include "Runtime/StateGraph/RendererGraphAdapters.h"
-#include "Runtime/Scheduling/GraphSchedulerAdapter.h"
+#include <BasicRenderer/Streaming/GraphSchedulerAdapter.h>
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Render/Runtime/StreamingUploadTypes.h"

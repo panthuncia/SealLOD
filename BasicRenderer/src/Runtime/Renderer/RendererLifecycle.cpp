@@ -35,13 +35,14 @@
 #include "Assets/Textures/TextureFactory.h"
 #include "Lighting/Environment/EnvironmentManager.h"
 #include "Lighting/Lights/LightManager.h"
-#include "Materials/MaterialManager.h"
-#include "Materials/TextureStreaming/TextureStreamingManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
+#include "Assets/Textures/Streaming/TextureStreamingManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "Diagnostics/Menu/Menu.h"
 #include "PostProcessing/FidelityFX/FFXManager.h"
 #include "PostProcessing/Upscaling/UpscalingManager.h"
 #include "Scene/Objects/ObjectManager.h"
+#include "Scene/ECS/ECSManager.h"
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Views/ViewManager.h"
 #include "Terrain/Residency/TerrainManager.h"
@@ -51,7 +52,7 @@
 #include "Render/Runtime/UploadPolicyServiceAccess.h"
 #include "Runtime/Publication/PersistentRendererPublication.h"
 #include "Runtime/GraphIntegration/StateProducerRegistrations.h"
-#include "Materials/TextureStreaming/TextureBindingArtifacts.h"
+#include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
@@ -256,6 +257,7 @@ void Renderer::Cleanup() {
     // Cleanup tears down the device. Preserve the state container so a module
     // owner can replay CPU scene metadata, but discard all device-bound state.
     m_producerPersistentState->terrain.reset();
+    m_producerPersistentState->oitAvboit.reset();
     m_producerPersistentState->directionalVsm.InvalidateGpuState();
     m_producerPersistentState->virtualShadowInvalidations.reset();
     m_producerPersistentState->clodStreaming.reset();
@@ -293,7 +295,7 @@ void Renderer::Cleanup() {
     m_lastFrameUpdate.reset();
     m_lastFrameRender.reset();
     m_materialEvaluationInputs = {};
-    m_openPBRLookupResources = {};
+    m_slabLookupResources = {};
     m_blueNoiseTexture.reset();
     m_lpmConstants.reset();
     m_brdfLut.reset();
@@ -323,6 +325,11 @@ void Renderer::Cleanup() {
     PSOManager::GetInstance().Cleanup();
 	FFXManager::GetInstance().Shutdown();
 	UpscalingManager::GetInstance().Shutdown();
+    // The scene world (Scene.cpp creates it on first use) holds the scene's entities, and through their mesh instances the
+    // meshes, materials and textures they draw with. Left to static destruction it outlived the device, and a textured model
+    // that was still in the scene at exit reported a live texture at allocator cleanup. Released here, those resources retire
+    // through the services that are still alive below; the next Scene makes a new world.
+    ECSManager::GetInstance().Cleanup();
     RendererECSManager::GetInstance().FlushDeferredWorldOperations();
     org::TrackedEntityToken::ResetHooks();
     org::Resource::ResetEntityHooks();
@@ -823,7 +830,7 @@ void Renderer::Initialize(
 	m_pEnvironmentManager = EnvironmentManager::CreateUnique(m_orgRuntime->Uploads());
 	m_pEnvironmentManager->SetWorkServices(m_environmentWorkServices);
 	m_environmentJobs = std::make_unique<br::render::EnvironmentJobGraph>(m_orgRuntime, m_environmentWorkServices,
-		m_pEnvironmentManager->ProvideResource(Builtin::Environment::InfoBuffer), m_numFramesInFlight);
+		m_pEnvironmentManager->ProvideResource(Builtin::Environment::IrradianceSHBuffer), m_numFramesInFlight);
     CreateDefaultEnvironmentResources();
     m_pEnvironmentManager->SetRequestReadbackFn([this](std::shared_ptr<org::PixelBuffer> texture, std::wstring outputFile, std::function<void()> callback, bool cubemap) {
         if (!m_pReadbackManager) {

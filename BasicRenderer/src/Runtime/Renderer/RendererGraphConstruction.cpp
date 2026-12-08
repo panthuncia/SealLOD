@@ -47,7 +47,7 @@
 #include "../shaders/PerPassRootConstants/lightCullingRootConstants.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
-#include "Materials/TextureStreaming/TextureImageTableArtifacts.h"
+#include "Assets/Textures/Streaming/TextureImageTableArtifacts.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include <BasicRenderer/Streaming/PoseState.h>
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
@@ -97,8 +97,8 @@
 #include "Runtime/IO/ReadbackCaptureService.h"
 #include "Scene/Views/ViewManager.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
-#include "Materials/MaterialManager.h"
-#include "Materials/TextureStreaming/TextureStreamingManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
+#include "Assets/Textures/Streaming/TextureStreamingManager.h"
 #include "Terrain/Residency/TerrainManager.h"
 #include "Assets/Textures/TextureFactory.h"
 #include "Utilities/MathUtils.h"
@@ -149,8 +149,8 @@
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include "BasicRenderer/Pipeline/MeshDrawWorkload.h"
 #include "Scene/Objects/IndirectStateArtifacts.h"
-#include "Materials/Publication/MaterialStateArtifacts.h"
-#include "Materials/TextureStreaming/TextureBindingArtifacts.h"
+#include "Integrations/Materials/Store/MaterialStateArtifacts.h"
+#include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
@@ -1723,14 +1723,9 @@ void Renderer::DeclareVisibilityPasses(const br::render::FramePassDeclaration& d
         registerEnvironment(Builtin::Environment::CurrentCubemap, in.environmentCubemap);
         registerEnvironment(Builtin::Environment::CurrentPrefilteredCubemap, in.environmentPrefilteredCubemap);
         if (m_blueNoiseTexture) graph.RegisterResource(Builtin::Noise::BlueNoise2D, m_blueNoiseTexture);
-        if (m_openPBRLookupResources.idealDielectricEnergyComplement) graph.RegisterResource(Builtin::OpenPBR::IdealDielectricEnergyComplement, m_openPBRLookupResources.idealDielectricEnergyComplement);
-        if (m_openPBRLookupResources.idealDielectricAverageEnergyComplement) graph.RegisterResource(Builtin::OpenPBR::IdealDielectricAverageEnergyComplement, m_openPBRLookupResources.idealDielectricAverageEnergyComplement);
-        if (m_openPBRLookupResources.idealDielectricReflectionRatio) graph.RegisterResource(Builtin::OpenPBR::IdealDielectricReflectionRatio, m_openPBRLookupResources.idealDielectricReflectionRatio);
-        if (m_openPBRLookupResources.opaqueDielectricEnergyComplement) graph.RegisterResource(Builtin::OpenPBR::OpaqueDielectricEnergyComplement, m_openPBRLookupResources.opaqueDielectricEnergyComplement);
-        if (m_openPBRLookupResources.opaqueDielectricAverageEnergyComplement) graph.RegisterResource(Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement, m_openPBRLookupResources.opaqueDielectricAverageEnergyComplement);
-        if (m_openPBRLookupResources.idealMetalEnergyComplement) graph.RegisterResource(Builtin::OpenPBR::IdealMetalEnergyComplement, m_openPBRLookupResources.idealMetalEnergyComplement);
-        if (m_openPBRLookupResources.idealMetalAverageEnergyComplement) graph.RegisterResource(Builtin::OpenPBR::IdealMetalAverageEnergyComplement, m_openPBRLookupResources.idealMetalAverageEnergyComplement);
-        if (m_openPBRLookupResources.fuzzLTC) graph.RegisterResource(Builtin::OpenPBR::FuzzLTC, m_openPBRLookupResources.fuzzLTC);
+        for (const SlabLookupResources::Table& table : m_slabLookupResources.tables) {
+            if (table.texture) graph.RegisterResource(table.name, table.texture);
+        }
         break;
     }
     case ClusterLod: {
@@ -2462,8 +2457,10 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     // The transparency module's AVBOIT, around CLod's transparent raster (the alpha variant places its AVBOIT raster passes in
     // AVBOIT's phases). It emits passes only in builds whose transparency mode is AVBOIT.
     if (makers.contains("CLodAlpha")) {
-        makers["OitAvboit"] = [clodContext]() -> ExtensionPtr {
+        if (!persistent.oitAvboit) persistent.oitAvboit = std::make_shared<oit::OitAvboitPersistentState>();
+        makers["OitAvboit"] = [clodContext, oitPersistent = persistent.oitAvboit]() -> ExtensionPtr {
             oit::OitAvboitOptions options;
+            options.persistent = oitPersistent;
             options.host = &br::render::BrOitModuleHost();
             options.shaderDirectory = br::render::BrModuleShaderDirectory(oit::kShaderPrefix);
             options.renderSize = [] {

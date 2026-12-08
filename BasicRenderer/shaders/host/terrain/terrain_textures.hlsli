@@ -11,14 +11,14 @@
 //   TerrainHostResidentTopMip          the streaming metadata's resident top mip
 //   TerrainHostRequestTopMip           the streaming feedback buffer's word for the texture
 //
-// The module's page generation observes the streamed requests (TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER), through utilities.hlsli's
+// The module's page generation observes the streamed requests (TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER), through materialTextureStreaming.hlsli's
 // BR_TEXTURE_STREAMING_REQUEST_OBSERVER. Readers declare Builtin::PerFrameBuffer (the selected-mip debug view),
 // Builtin::Material::TextureStreamingMetadataBuffer and, for requests, Builtin::Material::TextureStreamingFeedbackBuffer (BrTerrain's
 // declareTextures, and each consumer pass).
 
 #if defined(TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER)
-#if defined(__UTILITY_HLSL__)
-#error "TerrainHost/terrain_textures.hlsli: utilities.hlsli was included before the module's request observer was defined"
+#if defined(__UTILITY_HLSL__) || defined(BR_MATERIAL_TEXTURE_STREAMING_HLSLI)
+#error "TerrainHost/terrain_textures.hlsli: utilities.hlsli (or materialTextureStreaming.hlsli) was included before the module's request observer was defined"
 #endif
 #define BR_TEXTURE_STREAMING_REQUEST_OBSERVER TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER
 #endif

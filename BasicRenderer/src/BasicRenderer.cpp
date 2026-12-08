@@ -33,6 +33,7 @@
 #endif
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
 #include <BasicRenderer/Diagnostics/SettingsCommands.h>
+#include <ExampleMaterialKinds/ExternalDiffuse.h>
 #include <Hair/HairCommands.h>
 #include <Hair/HairExtension.h>
 #include "Integrations/Hair/BrHairBindings.h"
@@ -84,6 +85,7 @@
 #include <mutex>
 #include <DirectXPackedVector.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
+#include <BasicRenderer/Diagnostics/CLodPixelPick.h>
 #include "Render/Runtime/IStatisticsService.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 
@@ -965,18 +967,33 @@ public:
             // with width, height, format and bytes per pixel, read after <pass> (default DeferredShadingPass). For exact A/B checks.
             if (name.rfind("raw:", 0) == 0 && name.size() > 4u) return;
             if (name != "accumulation" && name != "hdr" && name != "stochastic_diffuse" && name != "stochastic_specular" && name != "stochastic_guide") {
-                throw std::runtime_error("capture.hdr 'target' must be 'accumulation', 'hdr', 'stochastic_diffuse', 'stochastic_specular' or 'stochastic_guide'");
+                throw std::runtime_error("capture.hdr 'target' must be 'accumulation', 'hdr', 'surface', 'stochastic_diffuse', 'stochastic_specular', 'stochastic_guide' or 'raw:<resource>'");
             }
         };
         // "targets": several targets read in the same frame, and "frames": that many consecutive frames. The path then names
         // each file with the placeholders {target} (needed with more than one target) and {frame} (1-based; needed with more
         // than one frame). "luminance": true writes one R32F channel, the Rec. 709 luminance, instead of RGBA32F.
+        // "surface" stands for the material-facing canonical surface targets as raw reads (docs/material/Slab_Implementation_Plan.md
+        // P0.2); scripts/material_image_compare.py reads them through their sidecars.
         std::vector<std::string> targets;
+        const auto addTarget = [&targets](const std::string& name) {
+            if (name != "surface") {
+                targets.push_back(name);
+                return;
+            }
+            for (const std::string_view id : { Builtin::Surface::BaseColorOpacity, Builtin::Surface::NormalRoughness, Builtin::Surface::SpecularAo,
+                     Builtin::Surface::Emissive, Builtin::Surface::Payload0, Builtin::Surface::Payload1, Builtin::Surface::SlabHeader, Builtin::Surface::SlabFuzz, Builtin::Surface::SlabGlint, Builtin::Surface::SlabExt,
+                     // Which pixels a writer covered (slab_storage_decode.py: every one has a header, P5b.3): the identity every
+                     // surface writer writes, and the linear depth the deferred pass lights wherever it is not the far value.
+                     Builtin::Surface::Identity, Builtin::PrimaryCamera::LinearDepthMap }) {
+                targets.push_back("raw:" + std::string(id));
+            }
+        };
         if (document.contains("targets")) {
-            for (const auto& entry : document.at("targets")) targets.push_back(entry.get<std::string>());
+            for (const auto& entry : document.at("targets")) addTarget(entry.get<std::string>());
             if (targets.empty()) throw std::runtime_error("capture.hdr 'targets' must not be empty");
         } else {
-            targets.push_back(target);
+            addTarget(target);
         }
         for (const auto& name : targets) checkTarget(name);
         const std::uint32_t frames = document.value("frames", std::uint32_t{ 1 });
@@ -1011,6 +1028,7 @@ public:
         job->deadline = std::chrono::steady_clock::now()
             + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeoutSeconds));
         if (job->path.has_parent_path()) std::filesystem::create_directories(job->path.parent_path());
+        WriteSidecar(renderer, *job, document);
         std::scoped_lock lock(m_mutex);
         m_jobs.emplace(job->id, job);
         return job->id;
@@ -1126,7 +1144,7 @@ private:
             return;
         }
         // Resolve every target before requesting any, so a frame is read whole or not at all.
-        struct Read { std::shared_ptr<org::Resource> resource; std::string anchor; std::string target; bool raw = false; };
+        struct Read { std::shared_ptr<org::Resource> resource; std::string anchor; std::string target; bool raw = false; std::string identifier; };
         std::vector<Read> reads;
         for (const auto& target : job->targets) {
             if (target.rfind("raw:", 0) == 0) {
@@ -1138,7 +1156,7 @@ private:
                 }
                 auto texture = graph->RequestResourcePtr(org::ResourceIdentifier{ name }, true);
                 if (!texture) throw std::runtime_error("the render graph has no resource " + name);
-                reads.push_back({ std::move(texture), std::move(anchor), target, true });
+                reads.push_back({ std::move(texture), std::move(anchor), target, true, std::move(name) });
                 continue;
             }
             if (target == "stochastic_diffuse" || target == "stochastic_specular") {
@@ -1178,14 +1196,62 @@ private:
             std::string fileTarget = read.target;
             if (read.raw) std::ranges::replace_if(fileTarget, [](char c) { return c == ':' || c == '@' || c == '/' || c == '\\'; }, '_');
             auto path = FilePath(*job, fileTarget, frame);
-            readbacks->RequestReadbackCapture(read.anchor, read.resource.get(), org::RangeSpec{},
-                [job, path = std::move(path), raw = read.raw](br::ReadbackCaptureResult&& result) {
-                    if (raw) OnRawRead(job, path, std::move(result));
-                    else OnFrameRead(job, path, std::move(result));
-                });
+            auto callback = [job, path = std::move(path), raw = read.raw](br::ReadbackCaptureResult&& result) {
+                if (raw) OnRawRead(job, path, std::move(result));
+                else OnFrameRead(job, path, std::move(result));
+            };
+            if (read.raw) {
+                // By identifier: the copy pass finds the resource in the graph it is built into.
+                readbacks->RequestGraphResourceCapture(read.anchor, read.identifier, org::RangeSpec{}, std::move(callback));
+            } else {
+                readbacks->RequestReadbackCapture(read.anchor, read.resource.get(), org::RangeSpec{}, std::move(callback));
+            }
         }
         // Waiting until the last frame's readbacks are requested, so Pump calls this again next frame.
         if (job->issuedFrames == job->frames) job->state = State::Reading;
+    }
+
+    // <path>.capture.json beside the capture (placeholders read "all"): what the frame was rendered with, so a baseline can be
+    // reproduced and two captures can be checked for comparability (docs/material/Slab_Implementation_Plan.md P0.2). The state
+    // is the request's; the capture's frames follow it. "meta" in the request (scenario, repository revisions, GPU and driver,
+    // which the caller knows best) is copied through.
+    static void WriteSidecar(Renderer& renderer, const Job& job, const nlohmann::json& request)
+    {
+        nlohmann::json sidecar{
+            { "job_id", job.id }, { "targets", job.targets }, { "frames", job.frames }, { "spp", job.spp },
+            { "luminance", job.luminance }, { "frames_rendered_at_request", renderer.GetTotalFramesRendered() },
+            { "path_tracing_frames_since_restart", renderer.GetPathTracingAccumulation().framesSinceRestart },
+        };
+        if (const auto meta = request.find("meta"); meta != request.end()) sidecar["meta"] = *meta;
+        if (auto& scene = renderer.GetCurrentScene(); scene && scene->HasUsablePrimaryCamera()) {
+            DirectX::XMFLOAT3 position;
+            DirectX::XMFLOAT4 rotation;
+            auto camera = scene->GetPrimaryCamera();
+            DirectX::XMStoreFloat3(&position, camera.get<Components::Position>().pos);
+            DirectX::XMStoreFloat4(&rotation, DirectX::XMQuaternionNormalize(camera.get<Components::Rotation>().rot));
+            nlohmann::json pose{ { "position", { position.x, position.y, position.z } }, { "rotation", { rotation.x, rotation.y, rotation.z, rotation.w } } };
+            if (const auto* projection = camera.try_get<Components::Camera>()) {
+                pose["fov_deg"] = projection->fov * (180.0f / DirectX::XM_PI);
+                pose["aspect"] = projection->aspect;
+                pose["z_near"] = projection->zNear;
+                pose["z_far"] = projection->zFar;
+            }
+            sidecar["camera"] = std::move(pose);
+        }
+        nlohmann::json settings = nlohmann::json::object();
+        for (const auto& name : br::extensions::ListSettingNames()) {
+            try {
+                settings[name] = br::diagnostics::SettingValueToJson(br::extensions::ReadSettingValue(name));
+            } catch (const std::exception&) {
+                // Callback settings have no value.
+            }
+        }
+        sidecar["settings"] = std::move(settings);
+        std::string path = job.path.string();
+        for (const std::string key : { "{target}", "{frame}" }) {
+            for (auto at = path.find(key); at != std::string::npos; at = path.find(key)) path.replace(at, key.size(), "all");
+        }
+        std::ofstream(path + ".capture.json") << sidecar.dump(2) << '\n';
     }
 
     static std::filesystem::path FilePath(const Job& job, const std::string& target, std::uint32_t frame)
@@ -1239,13 +1305,12 @@ private:
             const auto& layout = result.layouts.front();
             const std::size_t rows = result.height;
             const std::size_t pitch = static_cast<std::size_t>(layout.rowPitch);
-            // The footprint has no row size: take the texel size whose 256-byte-aligned row is the pitch.
-            std::size_t rowBytes = 0;
-            for (std::size_t texel : { std::size_t{ 16 }, std::size_t{ 8 }, std::size_t{ 4 }, std::size_t{ 2 }, std::size_t{ 1 } }) {
-                const std::size_t bytes = static_cast<std::size_t>(result.width) * texel;
-                if (((bytes + 255u) & ~std::size_t{ 255 }) == pitch || bytes == pitch) { rowBytes = bytes; break; }
-            }
-            if (rowBytes == 0) throw std::runtime_error("raw readback: cannot infer the texel size");
+            // The footprint has no row size: the format's texel size gives it. A pitch can hold several texel sizes'
+            // aligned rows (narrow targets), so it is not guessed from the pitch.
+            const std::size_t texel = rhi::FormatByteSize(result.format);
+            if (texel == 0u) throw std::runtime_error("raw readback: format " + std::to_string(static_cast<int>(result.format)) + " has no texel size");
+            const std::size_t rowBytes = static_cast<std::size_t>(result.width) * texel;
+            if (rowBytes > pitch) throw std::runtime_error("raw readback: row wider than its pitch");
             const std::size_t offset = static_cast<std::size_t>(layout.offset);
             if (offset + pitch * (rows - 1u) + rowBytes > result.data.size()) throw std::runtime_error("raw readback footprint does not match its data");
             const auto partial = std::filesystem::path(path.string() + ".partial");
@@ -2009,6 +2074,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Strand hair (Plugins/Hair, docs/hair.md). Its passes feed visibility work, so they are Visibility's.
     // Hair is an ORG module: it reaches the renderer through the module host's services, its shader interfaces (the
     // renderer's HLSL for lighting, surfaces, shadows) and its bindings (logical names and symbolic anchors to the renderer's).
+    // A slab closure kind from outside the materials module (Plugins/ExampleMaterialKinds, P5b.5), registered before the module
+    // host closes kind registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
+    if (const char* kinds = std::getenv("BR_EXAMPLE_MATERIAL_KINDS"); kinds && kinds[0] == '1') {
+        example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
+        spdlog::info("registered the example material kinds (BR_EXAMPLE_MATERIAL_KINDS)");
+    }
     br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
     br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
     if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {
@@ -2178,7 +2249,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
         scene->SetCamera(pos, lookAt, up, fov, aspectRatio, zNear, zFar);
     
-	    auto light = renderer.GetCurrentScene()->CreateDirectionalLightECS(L"light1", XMFLOAT3(1, 1, 1), 10.0, XMFLOAT3(-0.1, -0.5, -0.9));
+        // The demo's sun. Scenarios run on top of it; BASICRENDERER_DEMO_DEFAULT_LIGHT=0 leaves it out, for scenarios that must
+        // own all of the lighting (the material baselines' furnace, docs/scripting.md).
+        if (const char* defaultLight = std::getenv("BASICRENDERER_DEMO_DEFAULT_LIGHT"); !defaultLight || std::string_view(defaultLight) != "0") {
+            renderer.GetCurrentScene()->CreateDirectionalLightECS(L"light1", XMFLOAT3(1, 1, 1), 10.0, XMFLOAT3(-0.1, -0.5, -0.9));
+        }
         //auto light3 = renderer.GetCurrentScene()->CreateSpotLightECS(L"light3", XMFLOAT3(0, 10, 3), XMFLOAT3(1, 1, 1), 2000.0, {0, -1, 0}, .5, .8);
         //auto light1 = renderer.GetCurrentScene()->CreatePointLightECS(L"light1", XMFLOAT3(0, 1, 3), XMFLOAT3(1, 1, 1), 100.0);
         // BASICRENDERER_DEMO_SHADOW_LIGHT=spot|point (or spot-unshadowed|point-unshadowed): a shadow-casting local light beside the camera, aimed where it looks,
@@ -2663,6 +2738,56 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         m_commands.Register("shaders.reload", [&renderer](const br::diagnostics::ControlRequest&) {
             renderer.RequestShaderReload();
             return nlohmann::json{{"requested", true}};
+        });
+        // material.set {name, base_color: [r, g, b]}: sets the base colour of every material in use with that name, through its
+        // rows only; no pipeline, compile-flags slot or raster bucket is created (Slab_Implementation_Plan.md P1.7). The edit is
+        // posted to the material acceptance domain, which logs how many materials it changed.
+        m_commands.Register("material.set", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const std::string name = request.args.value("name", std::string());
+            if (name.empty()) throw std::runtime_error("material.set needs 'name'");
+            const auto& value = request.args.at("base_color");
+            if (!value.is_array() || value.size() != 3) throw std::runtime_error("material.set 'base_color' must be [r, g, b]");
+            const DirectX::XMFLOAT3 color{ value[0].get<float>(), value[1].get<float>(), value[2].get<float>() };
+            renderer.EditMaterialBaseColor(name, color, [name](std::size_t edited) {
+                spdlog::info("material.set: base colour of {} material(s) named '{}' changed", edited, name);
+            });
+            return nlohmann::json{ { "posted", true }, { "name", name } };
+        });
+        // slab.report {path, max_closures}: the slab compiler's report for every material in use (Slab_Implementation_Plan.md
+        // P2.7), written to `path` (default slab_report.txt in the working directory) by a worker; the summary is logged.
+        m_commands.Register("slab.report", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const std::string path = request.args.value("path", std::string("slab_report.txt"));
+            const uint32_t maxClosures = request.args.value("max_closures", 4u);
+            renderer.WriteSlabReport(path, maxClosures, [](std::string summary) { spdlog::info("{}", summary); });
+            return nlohmann::json{ { "posted", true }, { "path", path } };
+        });
+        // material.backend: per content family, how many live materials render as their lowered slab program and how many as Single because
+        // no evaluation template writes their program (GetMaterialBackendStats; Slab_Implementation_Plan.md P5, P5b.4).
+        m_commands.Register("material.backend", [](const br::diagnostics::ControlRequest&) {
+            const MaterialBackendStats stats = GetMaterialBackendStats();
+            nlohmann::json families = nlohmann::json::object();
+            std::string summary;
+            for (size_t index = 0; index < static_cast<size_t>(MaterialSourceFamily::Count); ++index) {
+                const MaterialBackendFamilyStats& f = stats.families[index];
+                if (f.slab + f.fallbackSingle == 0u) continue;
+                const char* name = MaterialSourceFamilyName(static_cast<MaterialSourceFamily>(index));
+                families[name] = { { "slab", f.slab }, { "fallback_single", f.fallbackSingle } };
+                summary += std::format(" {}: slab {}, as Single (no template) {};", name, f.slab, f.fallbackSingle);
+            }
+            spdlog::info("material.backend:{}", summary);
+            return nlohmann::json{ { "families", families } };
+        });
+        m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const uint32_t x = request.args.at("x").get<uint32_t>();
+            const uint32_t y = request.args.at("y").get<uint32_t>();
+            auto pending = renderer.StartCLodInspectionFrame([x, y](Renderer::CLodInspectionFrame&& frame) {
+                const auto pick = br::diagnostics::PickCLodPixel(frame, x, y);
+                std::string missing;
+                for (const auto& name : frame.missingReadbacks) missing += " " + name;
+                spdlog::info("surface.pick:{}\n{}", missing.empty() ? std::string() : " (missing:" + missing + ")", br::diagnostics::FormatCLodPixelPick(pick));
+            });
+            if (!pending) throw std::runtime_error("surface.pick: the frame has no CLod inspection inputs yet");
+            return nlohmann::json{ { "posted", true }, { "x", x }, { "y", y } };
         });
         m_commands.Register("pso.list", [this, &renderer, hwnd](const br::diagnostics::ControlRequest& request) {
             nlohmann::json response = nlohmann::json::object();

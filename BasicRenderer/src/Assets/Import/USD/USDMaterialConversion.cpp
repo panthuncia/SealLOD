@@ -936,6 +936,44 @@ namespace USDLoader {
 			return true;
 		}
 
+		// Recorded, not yet rendered (Phase 6): lowering reports them (LoweringReason::Ignored*) and slab.report lists them,
+		// so a material that needs them is visible as a fallback rather than silently plain.
+		struct Scalar { const char* name; float OpenPBRMaterialParameters::*field; };
+		static constexpr Scalar kRecordedScalars[] = {
+			{ "subsurfaceweight", &OpenPBRMaterialParameters::subsurfaceWeight },
+			{ "subsurfaceradius", &OpenPBRMaterialParameters::subsurfaceRadius },
+			{ "subsurfacescatteranisotropy", &OpenPBRMaterialParameters::subsurfaceScatterAnisotropy },
+			{ "transmissionweight", &OpenPBRMaterialParameters::transmissionWeight },
+			{ "transmissiondepth", &OpenPBRMaterialParameters::transmissionDepth },
+			{ "transmissionscatteranisotropy", &OpenPBRMaterialParameters::transmissionScatterAnisotropy },
+			{ "transmissiondispersionscale", &OpenPBRMaterialParameters::transmissionDispersionScale },
+			{ "transmissiondispersionabbenumber", &OpenPBRMaterialParameters::transmissionDispersionAbbeNumber },
+			{ "thinfilmweight", &OpenPBRMaterialParameters::thinFilmWeight },
+			{ "thinfilmthickness", &OpenPBRMaterialParameters::thinFilmThickness },
+			{ "thinfilmior", &OpenPBRMaterialParameters::thinFilmIor },
+			{ "specularroughnessanisotropy", &OpenPBRMaterialParameters::specularRoughnessAnisotropy },
+			{ "coatroughnessanisotropy", &OpenPBRMaterialParameters::coatRoughnessAnisotropy },
+		};
+		for (const Scalar& scalar : kRecordedScalars) {
+			if (normalized == scalar.name) {
+				if (const auto value = ReadFloatInputValue(input)) result.openPBR.*(scalar.field) = *value;
+				return true;
+			}
+		}
+		struct Color { const char* name; DirectX::XMFLOAT3 OpenPBRMaterialParameters::*field; };
+		static constexpr Color kRecordedColors[] = {
+			{ "subsurfacecolor", &OpenPBRMaterialParameters::subsurfaceColor },
+			{ "subsurfaceradiusscale", &OpenPBRMaterialParameters::subsurfaceRadiusScale },
+			{ "transmissioncolor", &OpenPBRMaterialParameters::transmissionColor },
+			{ "transmissionscatter", &OpenPBRMaterialParameters::transmissionScatter },
+		};
+		for (const Color& color : kRecordedColors) {
+			if (normalized == color.name) {
+				if (const auto value = ReadFloat3InputValue(input)) result.openPBR.*(color.field) = *value;
+				return true;
+			}
+		}
+
 		return false;
 	}
 
@@ -1237,9 +1275,47 @@ namespace USDLoader {
 						surfSources[0].sourceName,
 						&cache);
 					if (resolvedSurf) {
-                        if (TextureAndConstant* textureBinding = FindTextureBinding(result, name)) {
-                            textureBinding->uvSetName = ProcessUVReader(resolvedSurf);
-                        }
+						TfToken stProducerId;
+						resolvedSurf->shader.GetIdAttr().Get(&stProducerId);
+						if (stProducerId == TfToken("UsdTransform2d")) {
+							// UsdTransform2d: st' = R(rotation) S st + translation, rotation in degrees counterclockwise. The
+							// importer stores uv = (s, 1 - t) (USDGeometryExtractor), so in uv space the transform is
+							// R_khr(theta) S uv + o, R_khr the KHR_texture_transform rotation by the same angle and
+							// o = (tx - sin(theta) sy, 1 - ty - cos(theta) sy). One transform per material, as for glTF.
+							float rotationDegrees = 0.0f;
+							GfVec2f scale(1.0f, 1.0f);
+							GfVec2f translation(0.0f, 0.0f);
+							if (auto in = resolvedSurf->shader.GetInput(TfToken("rotation"))) in.Get(&rotationDegrees);
+							if (auto in = resolvedSurf->shader.GetInput(TfToken("scale"))) in.Get(&scale);
+							if (auto in = resolvedSurf->shader.GetInput(TfToken("translation"))) in.Get(&translation);
+							const float theta = rotationDegrees * 3.14159265358979f / 180.0f;
+							MaterialUvTransform transform;
+							transform.rotation = theta;
+							transform.scale = { scale[0], scale[1] };
+							transform.offset = { translation[0] - std::sin(theta) * scale[1], 1.0f - translation[1] - std::cos(theta) * scale[1] };
+							if (result.uvTransform.IsIdentity()) {
+								result.uvTransform = transform;
+							}
+							else if (result.uvTransform.offset.x != transform.offset.x || result.uvTransform.offset.y != transform.offset.y ||
+								result.uvTransform.scale.x != transform.scale.x || result.uvTransform.scale.y != transform.scale.y ||
+								result.uvTransform.rotation != transform.rotation) {
+								spdlog::warn("USD material '{}': textures use different UsdTransform2d values; all use the first",
+									material.GetPrim().GetPath().GetString());
+							}
+							// The UV set is the transform's input.
+							const UsdShadeShader transformShader = resolvedSurf->shader;
+							resolvedSurf.reset();
+							if (auto transformIn = transformShader.GetInput(TfToken("in")); transformIn && transformIn.HasConnectedSource()) {
+								const auto inSources = transformIn.GetConnectedSources();
+								resolvedSurf = ResolveToShaderOutput(
+									pxr::UsdShadeConnectableAPI(inSources[0].source.GetPrim()), inSources[0].sourceName, &cache);
+							}
+						}
+						if (resolvedSurf) {
+							if (TextureAndConstant* textureBinding = FindTextureBinding(result, name)) {
+								textureBinding->uvSetName = ProcessUVReader(resolvedSurf);
+							}
+						}
 					}
 					else {
 						spdlog::warn("Unable to resolve 'st' input for texture shader {}", src.source.GetPrim().GetName().GetString());
@@ -1289,6 +1365,22 @@ namespace USDLoader {
 				tex->Meta().preferSRGB = preferSRGB;
 			}
 			textureBinding->channels = SwizzleToIndices(swizzle);
+			// A connected input takes the texture's value (USD, MaterialX); the shaders multiply the texture by the constant,
+			// which was never read for a connected input and still holds its OpenPBR default (coat and fuzz weight 0, fuzz
+			// roughness 0.5). Make that constant the identity.
+			if (textureBinding == &result.openPBRTextures.coatWeight) {
+				result.openPBR.coatWeight = 1.0f;
+			} else if (textureBinding == &result.openPBRTextures.coatRoughness) {
+				result.openPBR.coatRoughness = 1.0f;
+			} else if (textureBinding == &result.openPBRTextures.fuzzWeight) {
+				result.openPBR.fuzzWeight = 1.0f;
+			} else if (textureBinding == &result.openPBRTextures.fuzzRoughness) {
+				result.openPBR.fuzzRoughness = 1.0f;
+			} else if (textureBinding == &result.openPBRTextures.coatColor) {
+				result.openPBR.coatColor = { 1.0f, 1.0f, 1.0f };
+			} else if (textureBinding == &result.openPBRTextures.fuzzColor) {
+				result.openPBR.fuzzColor = { 1.0f, 1.0f, 1.0f };
+			}
 			if (name == TfToken("diffuseColor") && textureBinding->channels.size() == 3) {
 				textureBinding->channels.push_back(3);
 			}
@@ -1343,6 +1435,10 @@ namespace USDLoader {
 		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzColor, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzWeight, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzRoughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
+		for (auto& additional : result.additionalTextures) {
+			LoadSourcePathTextureBinding(additional.binding, stage,
+				additional.color ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, additional.color, NormalMapConvention::DirectX);
+		}
 
 		if (result.normal.texture) {
 			if (NormalTextureNeedsReconstructedZ(result.normal.texture->Format())) {
@@ -1570,8 +1666,19 @@ namespace USDLoader {
 			result.emissive.factor = 0.0f;
 		}
 
+		// UsdPreviewSurface inputs beyond the metallic/roughness core (Slab_Implementation_Plan.md P5.3), applied after the
+		// loop: the specular workflow, ior and the clearcoat.
+		struct PreviewSpecular {
+			int useSpecularWorkflow = 0;
+			GfVec3f specularColor{ 0.0f, 0.0f, 0.0f };
+			float ior = 1.5f;
+			float clearcoat = 0.0f;
+			float clearcoatRoughness = 0.01f;
+			bool clearcoatTextured = false;
+		} preview;
+
 		for (auto const& input : surfaceShader.GetInputs()) {
-			const auto name = input.GetBaseName();
+			auto name = input.GetBaseName();
 
 			// Read constants if unconnected
 			if (input.GetConnectedSources().empty()) {
@@ -1600,6 +1707,21 @@ namespace USDLoader {
 					GfVec3f c; input.Get(&c);
 					result.emissiveColor = { c[0],c[1],c[2],1.0f };
 				}
+				else if (isPreviewSurface && texName == TfToken("useSpecularWorkflow")) {
+					input.Get(&preview.useSpecularWorkflow);
+				}
+				else if (isPreviewSurface && texName == TfToken("specularColor")) {
+					input.Get(&preview.specularColor);
+				}
+				else if (isPreviewSurface && texName == TfToken("ior")) {
+					input.Get(&preview.ior);
+				}
+				else if (isPreviewSurface && texName == TfToken("clearcoat")) {
+					input.Get(&preview.clearcoat);
+				}
+				else if (isPreviewSurface && texName == TfToken("clearcoatRoughness")) {
+					input.Get(&preview.clearcoatRoughness);
+				}
 				else if (texName == TfToken("opacityThreshold") && input.GetConnectedSources().empty()) {
 					float v; input.Get(&v);
 					result.alphaCutoff = v;
@@ -1610,6 +1732,11 @@ namespace USDLoader {
 						MarkDisplacementEnabled(result, v);
 					}
 				}
+				else if (isOpenPBRSurface) {
+					// OpenPBR inputs this importer does not parse (subsurface, transmission, thin film, anisotropy, ...): the
+					// material renders without them until Phase 6 (Slab_Implementation_Plan.md P5.3), and says so.
+					spdlog::warn("USD material {}: OpenPBR input '{}' is not read", material.GetPrim().GetPath().GetString(), name.GetString());
+				}
 				else {
 					spdlog::debug(
 						"Unknown input '{}' with no connections in {}",
@@ -1617,6 +1744,25 @@ namespace USDLoader {
 						isOpenPBRSurface ? "OpenPBR surface" : "UsdPreviewSurface");
 				}
 				continue;
+			}
+
+			if (isPreviewSurface) {
+				// The clearcoat textures drive OpenPBR's coat weight and roughness; the specular-workflow colour and ior
+				// have no texture slot.
+				if (name == TfToken("clearcoat")) {
+					name = TfToken("baseCoatWeight");
+					preview.clearcoat = 1.0f;
+					preview.clearcoatTextured = true;
+				}
+				else if (name == TfToken("clearcoatRoughness")) {
+					name = TfToken("baseCoatRoughness");
+					preview.clearcoatRoughness = 1.0f;
+				}
+				else if (name == TfToken("specularColor") || name == TfToken("ior") || name == TfToken("useSpecularWorkflow")) {
+					spdlog::warn("USD material {}: a connected UsdPreviewSurface '{}' is not read; its default applies",
+						material.GetPrim().GetPath().GetString(), name.GetString());
+					continue;
+				}
 			}
 
 			// For each connection, normalize to the real producer shader
@@ -1679,6 +1825,35 @@ namespace USDLoader {
 				binding.factor = 1.0f;
 			}
 		});
+
+		if (isPreviewSurface) {
+			// UsdPreviewSurface (OpenUSD's specification and Storm's previewSurface.glslfx): the metallic workflow's
+			// dielectric F0 is ((1 - ior) / (1 + ior))^2; the specular workflow takes specularColor as F0, diffuseColor as the
+			// diffuse, and ignores metallic. F90 follows F0 (SlabF90FromF0) rather than Storm's white.
+			if (preview.useSpecularWorkflow != 0) {
+				result.resolvedSpecularF0 = {
+					std::clamp(preview.specularColor[0], 0.0f, 1.0f),
+					std::clamp(preview.specularColor[1], 0.0f, 1.0f),
+					std::clamp(preview.specularColor[2], 0.0f, 1.0f) };
+				result.metallic.factor = 0.0f;
+				result.metallic.texture = nullptr;
+				result.metallic.sourcePath.clear();
+			}
+			else {
+				const float ior = (std::max)(preview.ior, 1.0f);
+				const float f = (ior - 1.0f) / (ior + 1.0f);
+				result.resolvedSpecularF0 = { f * f, f * f, f * f };
+			}
+			// clearcoat / clearcoatRoughness: an untinted coat of IOR 1.5 (Storm's F0 0.04), OpenPBR's coat.
+			if (preview.clearcoat > 0.0f) {
+				result.openPBR = TranslateLegacyMaterialDescriptionToOpenPBR(result);
+				result.materialModel = MaterialModel::OpenPBR;
+				result.openPBR.coatWeight = std::clamp(preview.clearcoat, 0.0f, 1.0f);
+				result.openPBR.coatRoughness = std::clamp(preview.clearcoatRoughness, 0.0f, 1.0f);
+				result.openPBR.coatIor = 1.5f;
+				result.openPBR.coatColor = { 1.0f, 1.0f, 1.0f };
+			}
+		}
 
         spdlog::debug(
             "USD material '{}' displacement: enabled={}, hasHeightMap={}, scale={}, range=[{}, {}]",
@@ -1824,7 +1999,7 @@ namespace USDLoader {
             return resolvedIt->second;
         }
 
-        auto runtimeMaterial = Material::CreateShared(desc);
+        auto runtimeMaterial = Material::CreateShared(desc, MaterialSourceFamily::Usd);
         loadingCache.resolvedMaterialCache[cacheKey] = runtimeMaterial;
         return runtimeMaterial;
     }

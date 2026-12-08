@@ -492,7 +492,7 @@ namespace USDLoader {
             return resolvedIt->second;
         }
 
-        auto runtimeMaterial = Material::CreateShared(resolvedDesc);
+        auto runtimeMaterial = Material::CreateShared(resolvedDesc, MaterialSourceFamily::Usd);
 		if (resolvedDesc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
 			const auto materialData = runtimeMaterial->GetData();
 			spdlog::info(

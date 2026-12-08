@@ -4,6 +4,10 @@
 #define CLOD_RESOLVE_RAY_HIT 1
 // The shadow map only has pages for what the camera sees; the sun is shadowed by a ray instead.
 #define LIGHTING_NO_VIRTUAL_SHADOW_MAPS 1
+// Every hit is lit through the shared slab closure API (docs/material/Slab_Implementation_Plan.md P4.5), its surface
+// built from the material (BuildSlabMaterialSurface): RayTracedReflectionsPass declares Materials::Slab::*.
+#define LIGHTING_SLAB_SURFACES 1
+#define SLAB_LIGHTING_NO_STORAGE 1
 
 static uint4 g_clodRtPackedCluster;
 static uint g_clodRtHitTransformIndex = 0xFFFFFFFFu;
@@ -95,9 +99,10 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    // lightFragmentColor includes emission.
-    const float3 lit = lightFragmentColor(fragment, camera, perFrame.activeEnvironmentIndex,
-        ResourceDescriptorIndex(Builtin::Environment::InfoBuffer), lightingOptions);
+    // The lit surface, emission included: the material's slab closures.
+    SlabSurface surface;
+    BuildSlabMaterialSurface(fragment, sample.materialInputs, surface);
+    const float3 lit = lightFragmentSurface(fragment, surface, camera, perFrame.activeEnvironmentIndex, lightingOptions).lighting;
     RWTexture2D<float4> output = ResourceDescriptorHeap[CLOD_RT_SEC_OUTPUT_UAV];
     output[id.xy] = float4(lit, 1.0f);
 }

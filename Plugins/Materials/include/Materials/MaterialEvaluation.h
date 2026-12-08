@@ -1,0 +1,179 @@
+#pragma once
+// Material classification and evaluation (docs/material/Materials_Module_Plan.md stage 8 in BasicRenderer): the passes that
+// sort the visibility buffer's pixels by material bin and evaluate each bin's pixels with its program into the surface
+// (SurfaceContract.h's kEvaluationWrite targets). Shaders: MaterialsShaders/materialClassify.hlsl and materialEvaluate.hlsl.
+//
+// The module owns the passes' order of work, their pipelines (through the host's IModulePipelineService), the classification
+// buffers' names and layouts, the command layout and the surface write. The host owns what a pixel is and what a bin means:
+//   - in HLSL, MaterialsHost/materials_classify.hlsli (a pixel's bin) and materials_evaluation.hlsli (a pixel's evaluated
+//     material), with materials_surface.hlsli (the surface targets);
+//   - in C++, Options: the resources its half reads and the constants it binds (declare), and per frame the bins, the
+//     programs and its frame constants (frame). A bin is one of the host's material variants in use; a program is the
+//     evaluation shader compiled with the host's defines for a variant key (programDefines).
+// The host creates the classification buffers (sized by its bin capacity and render resolution) and registers them under
+// res::*; the passes declare them.
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <Materials/Materials.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/ModuleRootAbi.h>
+
+#include "Render/PassBuilders.h"
+#include "RenderPasses/Base/TypedRenderGraphPass.h"
+
+namespace org { struct IHostExecutionData; }
+namespace org::modules { class IModuleHost; }
+
+namespace materials::evaluation {
+
+// The buffers: res::* (Materials.h).
+
+inline constexpr uint32_t kBlockSize = 1024;     // counts a scan block holds (MATERIAL_SCAN_BLOCK)
+inline constexpr uint32_t kMaxBins = kBlockSize * kBlockSize; // what the two-level scan reaches
+inline constexpr uint32_t kPixelRefStride = 12;  // PixelRef: pixel, visibility key
+inline constexpr uint32_t kCommandConstants = 4; // the root constants a command writes
+inline constexpr uint32_t kCommandStride = 28;   // MaterialEvaluationIndirectArgs: 4 constants, 3 dispatch arguments
+inline constexpr uint32_t kExecutionGroupSize = 64;
+
+inline constexpr uint32_t BlockCount(uint32_t bins) { return (bins + kBlockSize - 1u) / kBlockSize; }
+
+// The passes, in the order they run.
+enum class Stage : uint32_t {
+    Reset,        // clears the counts and cursors
+    Histogram,    // counts each bin's pixels
+    BlockScan,    // scan level one
+    BlockOffsets, // scan level two: the bins' offsets and the total
+    PixelList,    // lists each pixel under its bin
+    Commands,     // one evaluation command per bin
+    Evaluate,     // evaluates each active bin's pixels into the surface
+};
+std::string_view StageName(Stage stage); // the entry point's
+
+using Constants = std::array<uint32_t, org::modules::abi::NumMiscUintRootConstants>;
+
+// A root constant the host's half reads (Histogram, PixelList, Evaluate): a declared view's descriptor index, resolved when
+// the pass records, or a value fixed for the declaration.
+struct HostConstant {
+    uint32_t index = 0;
+    org::DeclaredViewToken view{};
+    uint32_t value = 0;
+    bool isView = false;
+};
+inline HostConstant ViewConstant(uint32_t index, org::DeclaredViewToken view) { return {index, view, 0u, true}; }
+inline HostConstant ValueConstant(uint32_t index, uint32_t value) { return {index, {}, value, false}; }
+
+// What the host's declare returns.
+struct HostBindings {
+    std::vector<HostConstant> constants;
+    // Evaluate: name prefixes of slots its programs may name that this declaration binds as absent (a feature the host has
+    // off). Static storage.
+    std::span<const std::string_view> absentPrefixes;
+};
+
+// An evaluation step: a program (the host's variant key) over its bin's command.
+struct Program {
+    uint64_t key = 0;
+    uint32_t bin = 0;
+    bool operator==(const Program&) const = default;
+};
+
+// A stage's work for one frame, from the host's frame.
+struct Frame {
+    uint32_t bins = 0;                 // the bins in use: Reset, BlockScan, BlockOffsets, Commands
+    uint32_t width = 0, height = 0;    // the visibility buffer: Histogram, PixelList
+    std::vector<Program> programs;     // Evaluate, in the host's order
+    // The host's per-frame root constants (index, value): its frame values the pixel resolve reads.
+    std::vector<std::pair<uint32_t, uint32_t>> constants;
+    bool operator==(const Frame&) const = default;
+};
+
+struct Options {
+    // Required. The host's module services: the passes declare and request their pipelines through its IModulePipelineService.
+    org::modules::IModuleHost* host = nullptr;
+    // The folder the host staged the module's shaders in, registered as the module's shader root (kShaderPrefix). Empty: the
+    // host registered it.
+    std::filesystem::path shaderDirectory;
+    // Optional. The host's resources for a stage (its visibility and geometry inputs, its frame constants buffer, the surface
+    // targets' other users' needs) and the root constants they bind. The module declares its own buffers and, for Evaluate,
+    // the surface targets.
+    std::function<HostBindings(org::PassBuilder&, Stage)> declare;
+    // Required. A stage's frame for the frame's host data (null host data: none). False: the stage does nothing this frame.
+    std::function<bool(const org::IHostExecutionData*, Stage, Frame&)> frame;
+    // Required for Evaluate: the defines of program `key`, with the host's own (its geometry fetch's) configuration.
+    std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> programDefines;
+};
+
+// The pipeline of an evaluation program: materialEvaluate.hlsl with the host's defines for `key`. Hosts precompile it from this.
+org::modules::ComputePipelineDesc ProgramPipelineDesc(uint64_t key, std::vector<org::modules::PipelineShaderDefine> defines);
+
+// The evaluation programs of a host: requested on first use (built asynchronously; RequestProgram's handle is not Ready until
+// built), kept while the cache lives. Thread-safe. One per host; the Evaluate pass and the host's variant warm-up share it.
+class ProgramCache {
+public:
+    ProgramCache(org::modules::IModulePipelineService& pipelines,
+        std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> programDefines);
+    org::modules::ModulePipeline Request(uint64_t key);
+
+private:
+    org::modules::IModulePipelineService& m_pipelines;
+    std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> m_programDefines;
+    std::mutex m_mutex;
+    std::unordered_map<uint64_t, org::modules::ModulePipeline> m_programs;
+};
+
+// The program cache Options' host and programDefines make, shared by every pass made with that host. Created on first use.
+std::shared_ptr<ProgramCache> SharedProgramCache(const Options& options);
+
+struct PassBindings {
+    Stage stage = Stage::Reset;
+    org::modules::ModulePipeline pipeline; // all stages but Evaluate
+    org::modules::ModuleCommandSignature signature; // Evaluate
+    org::ResourceBindingToken commands{}; // Evaluate: the commands as indirect arguments
+    HostBindings host;
+};
+
+// What a stage records: the frame, and for Evaluate its programs' pipelines (those built).
+struct PassFrame {
+    Frame frame;
+    std::vector<std::pair<org::modules::ModulePipeline, uint32_t>> steps; // Evaluate: (program, bin)
+    bool operator==(const PassFrame& other) const;
+};
+
+// One stage. The host builds the seven in Stage order (RenderGraph::BuildPass<Pass>(name, options, stage)) where its frame
+// has the visibility buffer and before its readers of the surface. Every stage prefers the compute queue.
+class Pass final : public org::TypedRenderGraphPass<Pass, PassFrame, PassBindings> {
+public:
+    Pass(Options options, Stage stage);
+
+    PassBindings Declare(org::PassBuilder& builder);
+    void TakeFrameValues(const org::UpdateExecutionContext& execution) override;
+    void Revision(std::vector<uint64_t>& out) const;
+    PassFrame Prepare(const PassBindings& bindings, const org::PassPrepareContext& preparation) const;
+    static void Record(const PassBindings& bindings, const PassFrame& frame, org::PassRecordContext& context);
+
+    // The constants a stage records (the module's, the host's declared ones, then its frame's). Exposed for tests.
+    static Constants BuildConstants(const PassBindings& bindings, const Frame& frame,
+        const std::function<uint32_t(const org::DeclaredViewToken&)>& resolve);
+
+private:
+    PassFrame MakeFrame(const org::IHostExecutionData* hostData) const;
+
+    Options m_options;
+    Stage m_stage;
+    org::modules::IModulePipelineService* m_pipelines = nullptr;
+    std::shared_ptr<ProgramCache> m_programs;
+    PassFrame m_taken;
+};
+
+} // namespace materials::evaluation

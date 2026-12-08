@@ -36,11 +36,27 @@
 #include "include/materials/clodNormalSpreadApply.hlsli"
 #include "include/clodResolveVoxel.hlsli"
 
-#if defined(VISUTIL_USE_COMPACT_MATERIAL_EVAL)
-typedef MaterialEvalInfo ClodResolveMaterialInfo;
-#else
-typedef MaterialInfo ClodResolveMaterialInfo;
-#endif
+// The material row evaluation reads (utilities.hlsli's MaterialEvaluationInfo: compact under VISUTIL_USE_COMPACT_MATERIAL_EVAL).
+typedef MaterialEvaluationInfo ClodResolveMaterialInfo;
+
+// The geometry the materials module evaluates a material on (materials.geometry.v1), from CLod's fetch. dpdxWS/dpdyWS are the
+// resolve's world derivatives (terrain may replace the fetch's).
+MaterialGeometrySample ClodMaterialGeometry(ClodGeometrySample geo, float3 dpdxWS, float3 dpdyWS)
+{
+    MaterialGeometrySample sample;
+    sample.positionWS = geo.positionWS;
+    sample.dpdxWS = dpdxWS;
+    sample.dpdyWS = dpdyWS;
+    sample.positionOS = geo.posOS;
+    sample.dpdxOS = geo.dpdxOS;
+    sample.dpdyOS = geo.dpdyOS;
+    sample.normalWS = geo.normalWS;
+    sample.normalOS = geo.normalOS;
+    sample.tangentWS = geo.tangentWS;
+    sample.normalMatrix = geo.normalMatrix;
+    sample.vertexColor = geo.vertexColor;
+    return sample;
+}
 
 // Whether the material reads world-space position derivatives, so the fetch should compute them.
 bool CLodResolveNeedsWorldDerivatives(uint materialFlags)
@@ -219,44 +235,17 @@ MaterialInputs ClodEvaluateMaterial(
     {
 #endif
 #if !defined(PSO_TERRAIN) || defined(CLOD_RESOLVE_PATH_HIT)
-#if defined(VISUTIL_SPECIALIZED_MATERIAL_EVAL)
-    // Object triplanar materials have their own evaluation variant (MaterialCompileObjectTriplanar -> PSO_OBJECT_TRIPLANAR),
-    // so each variant compiles one sampling path. Both in one shader made every material pay the triplanar path's registers:
-    // 18 samples a texture, 82 sample ops for four textures.
-#if defined(PSO_OBJECT_TRIPLANAR)
-    const bool isObjectTriplanarMaterial = true;
-#else
-    const bool isObjectTriplanarMaterial = false;
-#endif
-#else
-    const bool isObjectTriplanarMaterial = (materialFlags & MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) != 0u;
-#endif
-    const bool needsObjectSpaceNormalUv =
-        (materialFlags & MATERIAL_NORMAL_MAP) != 0u && MaterialUsesObjectSpaceNormalMap(materialFlags);
+    // The material is evaluated by the materials module on the geometry the fetch reconstructed (materials.geometry.v1); the
+    // UV sets come from CLod's vertex layout, so the host fills them when the material reads any.
+    const MaterialGeometrySample materialGeometry = ClodMaterialGeometry(geo, dpdx, dpdy);
 #if defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
     const bool needsMaterialDebugUv = false;
 #else
     const bool needsMaterialDebugUv = true;
 #endif
-#if MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS
-#if defined(PSO_BASE_COLOR_TEXTURE) || defined(PSO_OPACITY_TEXTURE) || defined(PSO_METALLIC_TEXTURE) || \
-    defined(PSO_ROUGHNESS_TEXTURE) || defined(PSO_NORMAL_MAP) || defined(PSO_AO_TEXTURE) || \
-    defined(PSO_EMISSIVE_TEXTURE) || defined(PSO_PARALLAX) || defined(PSO_OPENPBR_COAT_TEXTURES) || \
-    defined(PSO_OPENPBR_FUZZ_TEXTURES)
-    const bool hasCompiledMaterialUvConsumer = true;
-#else
-    const bool hasCompiledMaterialUvConsumer = false;
-#endif
-    const bool needsMaterialUvData =
-        needsMaterialDebugUv ||
-        needsObjectSpaceNormalUv ||
-        (!isObjectTriplanarMaterial && hasCompiledMaterialUvConsumer);
-#else
-    const bool needsMaterialUvData = !isObjectTriplanarMaterial || needsObjectSpaceNormalUv || needsMaterialDebugUv;
-#endif
     MaterialUvCache uvCache = (MaterialUvCache)0;
     MaterialUvBindings uvBindings;
-    if (needsMaterialUvData)
+    if (MaterialNeedsUvData(materialInfo, materialFlags, needsMaterialDebugUv))
     {
         BuildClodMaterialUvData(materialInfo, materialFlags, geo, uvCache, uvBindings);
     }
@@ -270,85 +259,7 @@ MaterialInputs ClodEvaluateMaterial(
             length(uvCache.samples[0].dUVdy));
     }
 #endif
-#if defined(VISUTIL_SPECIALIZED_MATERIAL_EVAL)
-    if (isObjectTriplanarMaterial)
-    {
-        SampleObjectTriplanarStochasticMaterial(
-            worldNormal,
-            normalOS,
-            posOS,
-            vertexColor,
-            dpdxOS,
-            dpdyOS,
-            normalMatrix,
-            materialInfo,
-            materialFlags,
-            materialInputs);
-    }
-    else
-    {
-        SampleMaterialEvalFromUvCache(
-            uvCache,
-            uvBindings,
-            worldNormal,
-            worldPosition,
-            vertexColor,
-            materialInfo,
-            materialFlags,
-            dpdx,
-            dpdy,
-            materialInputs);
-    }
-#else
-    if (isObjectTriplanarMaterial)
-    {
-        SampleObjectTriplanarStochasticMaterial(
-            worldNormal,
-            normalOS,
-            posOS,
-            vertexColor,
-            dpdxOS,
-            dpdyOS,
-            normalMatrix,
-            materialInfo,
-            materialFlags,
-            materialInputs);
-    }
-    else
-    {
-        SampleMaterialFromUvCacheRuntimeWithVertexTangent(
-            uvCache,
-            uvBindings,
-            worldNormal,
-            tangentWS,
-            worldPosition,
-            vertexColor,
-            materialInfo,
-            materialFlags,
-            dpdx,
-            dpdy,
-            materialInputs);
-    }
-    #endif
-
-    if (needsObjectSpaceNormalUv)
-    {
-#if defined(PSO_NORMAL_MAP)
-        const MaterialUvSample objectNormalUv = GetBoundUvSample(uvCache, uvBindings, MATERIAL_TEXTURE_SLOT_NORMAL);
-        Texture2D<float4> objectNormalTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialEvalTextureDescriptor(MATERIAL_RESOLVED_TEXTURE_NORMAL, materialInfo.normalTextureIndex, materialInfo.normalStreamingTextureID))];
-        SamplerState objectNormalSamplerState = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.normalSamplerIndex)];
-        const float4 objectNormalSample = SampleMaterialTexture2DGrad(
-            objectNormalTexture,
-            objectNormalSamplerState,
-            materialInfo.normalStreamingTextureID,
-            objectNormalUv.uv,
-            objectNormalUv.dUVdx,
-            objectNormalUv.dUVdy,
-            materialInputs);
-        const float3 objectNormalOS = DecodeMaterialNormalSample(objectNormalSample, materialInfo.normalChannels, materialFlags);
-        materialInputs.normalWS = normalize(mul(objectNormalOS, normalMatrix));
-#endif
-    }
+    MaterialEvaluateAtGeometry(materialGeometry, uvCache, uvBindings, materialInfo, materialFlags, materialInputs);
 
     if (useReyesGeometricNormal)
     {
@@ -522,6 +433,8 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
     // Read after the sampling rather than through materialInfo, which would load them before it.
     materialInputs.sourceMaterialId = materialDataBuffer[materialDataIndex].sourceMaterialId;
     materialInputs.materialTableIndex = materialDataIndex;
+    // The coat keeps the interpolated normal: no coat normal map is imported, and the base's does not bend it.
+    materialInputs.coatNormalWS = normalize(geo.normalWS);
     materialInputs.semanticFamily = materialDataBuffer[materialDataIndex].semanticFamily;
     materialInputs.surfaceFlags = materialDataBuffer[materialDataIndex].surfaceFlags;
     materialInputs.diagnosticReason = materialDataBuffer[materialDataIndex].diagnosticReason;
@@ -535,6 +448,7 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
         sample.normalOS = -sample.normalOS;
 #endif
         sample.materialInputs.normalWS = -sample.materialInputs.normalWS;
+        sample.materialInputs.coatNormalWS = -sample.materialInputs.coatNormalWS;
     }
 #endif
 #undef CLOD_RESOLVE_LATE_MATERIAL_LOAD

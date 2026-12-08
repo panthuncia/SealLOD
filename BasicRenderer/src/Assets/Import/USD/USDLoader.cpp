@@ -567,6 +567,10 @@ namespace USDLoader {
 				&material.openPBRTextures.fuzzRoughness }) {
 				if (binding->texture && seen.insert(binding->texture->PipelineCacheKey()).second) textures.push_back(binding->texture);
 			}
+			for (const auto& additional : material.additionalTextures) {
+				const auto& texture = additional.binding.texture;
+				if (texture && seen.insert(texture->PipelineCacheKey()).second) textures.push_back(texture);
+			}
 		}
 		loadingCache.Clear();
 
@@ -624,7 +628,7 @@ namespace USDLoader {
 					return std::nullopt;
 				}
 				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures);
-				auto material = Material::CreateShared(entry.material);
+				auto material = Material::CreateShared(entry.material, MaterialSourceFamily::Usd);
 				const auto cachedJointCount = prebuilt->assemblySkeletonArtifact.jointCount;
 				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), material);
 				if (!mesh) {

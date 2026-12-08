@@ -581,6 +581,8 @@ void Renderer::SetSettings() {
     };
     // Primary hit plus one bounce, as RTXMG defaults to.
     settingsManager.registerSetting<uint32_t>("pathTracingMaxBounces", pathTracingEnvironmentNumber("SARP_RT_PT_BOUNCES", 2u));
+    // Accumulation stops at this many samples per pixel (0: never), so a capture of N samples holds exactly N.
+    settingsManager.registerSetting<uint32_t>("pathTracingSampleLimit", pathTracingEnvironmentNumber("SARP_RT_PT_SAMPLE_LIMIT", 0u));
     // 0 never, 1 secondary rays, 2 every ray.
     settingsManager.registerSetting<uint32_t>("pathTracingReorderMode", pathTracingEnvironmentNumber("SARP_RT_PT_REORDER", 2u));
     // Averages samples while the camera is still: the reference image, with nothing biased left on.
@@ -685,6 +687,20 @@ void Renderer::SetSettings() {
 
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableShadows", [this](const bool& newValue) {
         if (m_syncingPipelineTopologySettings) {
+            return;
+        }
+        if (m_pathTracing) {
+            // The raster recipe waiting for raster to come back is the one that has it. Editing the path-traced recipe
+            // instead was lost when raster came back, with the setting put back to the old recipe's value (BF-5).
+            if (m_rasterRecipeBeforePathTracing) {
+                if (newValue) {
+                    m_rasterRecipeBeforePathTracing->Add<br::pipeline::ClusterLodShadowTechnique>(
+                        m_rasterRecipeBeforePathTracing->Options<br::pipeline::ClusterLodTechnique>());
+                }
+                else {
+                    m_rasterRecipeBeforePathTracing->Remove<br::pipeline::ClusterLodShadowTechnique>();
+                }
+            }
             return;
         }
         auto recipe = GetPipelineRecipeForMutation();

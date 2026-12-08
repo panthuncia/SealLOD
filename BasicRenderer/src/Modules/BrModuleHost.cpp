@@ -32,6 +32,7 @@
 #include <ORGModuleServices/Modules/ReadbackService.h>
 #include <ORGModuleServices/Modules/SettingsService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
+#include <Materials/SurfaceContract.h>
 #include <ORGModuleServices/Modules/TelemetryService.h>
 #include <ORGModuleServices/Modules/UpscalerHintsService.h>
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
@@ -700,6 +701,10 @@ BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl
 	// Before the host registers its modules' shader interfaces, which serve "ORGModuleServices/" from their own copies only
 	// when the prefix is free.
 	br::RegisterRendererShaderIncludePrefixes();
+	// The materials module's surface contributor interface (Materials/SurfaceContract.h, materials.surface.write): every writer
+	// of the canonical surface outside material evaluation declares it. MaterialsWriteSurface is BasicRenderer's adapter until the
+	// material inputs move into the module (Materials_Module_Plan.md stage 7).
+	::materials::surface::RegisterShaderInterfaces(m_impl->shaderInterfaces, "include/slab/surfaceContributor.hlsli");
 	auto& live = GetLiveHosts();
 	std::scoped_lock lock(live.mutex);
 	live.hosts.push_back(this);

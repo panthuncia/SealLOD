@@ -39,7 +39,8 @@ See [renderer boundaries](docs/renderer-architecture.md) for the ownership contr
 | `Runtime/` | Renderer orchestration, device/resource services, scheduling, state graph, publication, frame support, and settings. |
 | `Scene/`, `Animation/`, `Terrain/` | Ingestion, object/view state, skeletons and pose, and terrain residency. |
 | `Assets/` | Format adapters, geometry representations/processing, textures, and caches. |
-| `Pipeline/`, `Materials/` | Recipes, shader compilation, pipeline state, material evaluation, and texture streaming. |
+| `Pipeline/` | Recipes, shader compilation and pipeline state. |
+| `Integrations/Materials/` | BasicRenderer's side of the materials module ([plan](docs/material/Materials_Module_Plan.md)): description lowering to `slab::SlabGraph`, the material store and row publication with texture gating (`Store/`), the slab table upload (`Slab/`) and the evaluation adapter (`Evaluation/`: options, program defines, the terrain region passes). The model, the evaluation passes and the closure HLSL are the module's (`Plugins/Materials/`). Texture streaming is `Assets/Textures/Streaming/`. |
 | `Lighting/`, `PostProcessing/` | Feature-owned CPU state, integration, and passes. |
 | `Diagnostics/` | Telemetry, debug rendering, and menu implementation. |
 
@@ -71,8 +72,13 @@ BasicRenderer's C++ side is `src/Integrations/Stochastic/`. `Plugins/Terrain/` (
 terrain material and its runtime virtual texture (`ORGTerrain::Terrain`, `terrain::MakeExtension` in `Terrain/Terrain.h`), staged
 into `TerrainShaders/`. BasicRenderer keeps the material rows (`src/Terrain/Residency/TerrainManager`), implements
 `shaders/host/terrain/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
-and its C++ side is `src/Integrations/Terrain/`. Each has a boundary audit (`DepthPyramidModuleBoundaryAudit`,
-`StochasticModuleBoundaryAudit`, `TerrainModuleBoundaryAudit`). A module owns its shader prefix
+and its C++ side is `src/Integrations/Terrain/`. `Plugins/Materials/` (in-tree, not a submodule) is the materials module
+([plan](docs/material/Materials_Module_Plan.md)): SlabCore (`Plugins/Materials/SlabCore/`), the program model, GPU rows, surface
+contract, closure-lighting declarations and the classification/evaluation passes (`ORGMaterials::Materials`, `Materials/*.h`), and
+the closure, surface and material-input HLSL, staged into `MaterialsShaders/`; BR implements its host interfaces in
+`shaders/host/materials/`.
+Each has a boundary audit (`DepthPyramidModuleBoundaryAudit`, `StochasticModuleBoundaryAudit`, `TerrainModuleBoundaryAudit`,
+`MaterialsModuleOwnBoundaryAudit`; BR's side of the materials boundary is the strict `MaterialsModuleBoundaryAudit`). A module owns its shader prefix
 (`kShaderPrefix`) and, when the host implements HLSL for it, its host prefix (`kHostShaderPrefix`, BR's implementations in
 `shaders/host/<module>/`), and registers its root from its options' `shaderDirectory`. BR still registers every linked module's
 prefixes up front in `br::RegisterRendererShaderIncludePrefixes` (`src/Integrations/BrModuleShaderRoots.cpp`), which `BrModuleHost`
@@ -140,6 +146,14 @@ The root `CMakeLists.txt` handles repository configuration. Target definitions a
 explicit renderer source lists are in `BasicRenderer/CMakeLists.txt`. Shared
 first-party dependency discovery is in `cmake/RendererDependencies.cmake`.
 
+**Import cache identity.** NIF payloads (`kPayloadCacheVersion` in `NifLoader.cpp`) and USD material manifests
+(`USDMaterialCache::kManifestVersion`) store a version and a converter fingerprint, `br::generated::kImportConverterFingerprint`.
+The fingerprint is a build-time hash of the import converter's sources (`cmake/SourceFingerprint.cmake`; the file list is
+`BasicRendererImportConverterFingerprint` in `BasicRenderer/CMakeLists.txt`). Bump the version when a layout changes. A
+converter change needs no bump: the fingerprint changes, and the caches are rebuilt. A file added to the conversion belongs
+in that list. A field added to `MaterialDescription` must be written by both serializers (`WriteMaterialDescription` in
+`NifLoader.cpp`, `WriteMaterial` in `USDMaterialCache.cpp`) and by the glTF scene cache (`SceneCache.cpp`).
+
 ## Test
 
 Renderer tests and boundary audits are registered in `BasicRenderer/CMakeLists.txt`.
@@ -151,11 +165,23 @@ ctest -N -C RelWithDebInfo --test-dir build\vs2026-renderer-host
 ctest -C RelWithDebInfo --test-dir build\vs2026-renderer-host --output-on-failure
 ```
 
-The build compiles 149 public-header smoke units without the renderer PCH. The
+The build compiles 207 public-header smoke units (one per header under `include/BasicRenderer`, in
+`BasicRenderer/tests/PublicHeaders`, listed in `BasicRendererPublicHeaderSmoke`) without the renderer PCH. The
 include audit is `python scripts/Audit-RendererBoundaries.py`; its fixtures are
 `python scripts/TestRendererBoundaries.py`. Explicit source-list and header-smoke
 coverage is checked by `python scripts/Audit-RendererBuildInputs.py`. Independent installed first-party
 package consumption is checked by `scripts/Test-InstalledPackages.ps1`.
+
+Those audits run as `RendererBoundaryAudit`, `RendererBoundaryAuditTests` and `RendererBuildInputAudit`.
+A new public header needs a smoke unit; a new renderer `.cpp` needs an explicit entry in
+`BasicRenderer/CMakeLists.txt`, `CLodCore/CMakeLists.txt`, `CLodCacheTool/CMakeLists.txt` or a
+`CMakeLists.txt` under `BasicRenderer/src`; and both must be tracked by git. The boundary audit's reviewed
+exceptions are in [docs/renderer-boundary-policy.json](docs/renderer-boundary-policy.json), each with its
+reason: two renderer/ORG lifecycle includes, the demo (`src/BasicRenderer.cpp`) reaching the private plugin
+integrations, shader store, device and settings singletons, and `CLodCacheTool` reusing the private glTF loader.
+Each needs a public API before it can go. Regenerate
+[docs/renderer-header-inventory.json](docs/renderer-header-inventory.json) with
+`python scripts/Audit-RendererBoundaries.py --write-inventory docs/renderer-header-inventory.json`.
 
 `CLodCacheFormatTests` and `CLodEvalTests` are the tests that run the CLod generator, cache and page
 decoding. To measure a generator change, use `CLodEval`: see
@@ -180,10 +206,10 @@ Be aware of what does and does not exist before you go looking:
 - [TESTING.md](TESTING.md) — sampling harness, named-pipe experiment control, the CLOD
   virtual-shadow CPU benchmark and its request tracing. Detailed and accurate.
 - `docs/` — references for systems as they exist now (listed below).
-- `docs/performance/` — **performance-experiment writeups and measurements** (CLOD compute vs work-graph,
-  VSM rerender, deferred-shading, small-pass and material-evaluation rounds, stochastic lighting, lighting and
-  texture streaming measurements). These are lab notebooks tied to specific experiments, not architecture
-  references.
+- `docs/*-optimization-experiments.md` — **performance-experiment writeups** (culling, deferred shading, software
+  raster). These are lab notebooks tied to specific experiments, not architecture references. Older rounds (CLOD
+  compute vs work-graph, VSM rerender, small-pass and material-evaluation) were removed in 3fd36b6d and live in git
+  history. `docs/performance/` holds the pass optimization workflow.
 - `docs/architecture/` — the SysML model and a subsystem overview.
 
 [docs/performance/pass-optimization-workflow.md](docs/performance/pass-optimization-workflow.md) is the workflow for making a GPU pass faster:

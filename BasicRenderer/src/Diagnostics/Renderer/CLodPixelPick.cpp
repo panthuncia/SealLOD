@@ -16,6 +16,8 @@
 #include <CLod/Runtime/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
 #include <CLod/Runtime/CLodDiagnostics.h>
+#include "SlabCore/SlabKinds.h"
+#include "SlabCore/SlabStorage.h"
 
 namespace br::diagnostics {
 	namespace {
@@ -107,15 +109,69 @@ namespace br::diagnostics {
 			pick.recordDiagnosticReason = words[7];
 		}
 
-		if (frame.visibility.size() < static_cast<std::size_t>(frame.width) * frame.height) {
-			pick.hit = pick.hasRecord && pick.recordObjectId != 0u;
-			pick.error = frame.pathTraced ? "path traced: the frame has surface records but no visibility keys"
-			                              : "the frame has no visibility keys";
-			return pick;
+		if (pixelIndex < frame.slabHeaders.size()) {
+			pick.hasSlabHeader = true;
+			pick.slabHeaderBits = frame.slabHeaders[pixelIndex];
+			const slab::SlabHeader header = slab::DecodeSlabHeader(pick.slabHeaderBits);
+			pick.slabLayoutVersion = header.layoutVersion;
+			pick.slabClosureCount = header.closureCount;
+			pick.slabTemplate = header.programTemplate;
+			pick.slabTier = header.tier;
+			pick.slabBasisCount = header.basisCount;
+			pick.slabMultipleNormals = header.multipleNormals;
+			pick.slabColoredTransmission = header.coloredTransmission;
+			pick.slabFuzz = header.fuzz;
+			pick.slabGlint = header.glint;
+			pick.slabDomain = header.domain;
+			pick.slabExtensionKind = header.extensionKind;
+			pick.slabWritten = header.written;
+			if (slab::SlabHeaderHasCoat(header) && pixelIndex < frame.surfacePayload0.size() &&
+				pixelIndex < frame.surfacePayload1.size()) {
+				std::array<std::uint16_t, 8> halves{};
+				std::memcpy(halves.data(), &frame.surfacePayload0[pixelIndex], 8u);
+				std::memcpy(halves.data() + 4, &frame.surfacePayload1[pixelIndex], 8u);
+				const slab::StoredCover cover = slab::DecodeCover(halves);
+				pick.hasSlabCover = true;
+				pick.coverTransmittance[0] = static_cast<float>(cover.transmittance.x);
+				pick.coverTransmittance[1] = static_cast<float>(cover.transmittance.y);
+				pick.coverTransmittance[2] = static_cast<float>(cover.transmittance.z);
+				pick.coverCoverage = static_cast<float>(cover.coverage);
+				pick.coverF0 = static_cast<float>(cover.f0);
+				pick.baseRoughness = static_cast<float>(cover.baseRoughness);
+				pick.baseNormal[0] = static_cast<float>(cover.baseNormal.x);
+				pick.baseNormal[1] = static_cast<float>(cover.baseNormal.y);
+				pick.baseNormal[2] = static_cast<float>(cover.baseNormal.z);
+			}
 		}
+
 		// CLod decodes the key, its cluster, the cluster's meshes and the palette; the draw record and its template are ours.
 		const clod::CLodVisKeyTables tables = CLodTables(frame);
-		const clod::CLodVisKeyDescription key = clod::DescribeCLodVisKey(frame.visibility[pixelIndex], tables);
+		clod::CLodVisKeyDescription key;
+		if (frame.visibility.size() >= static_cast<std::size_t>(frame.width) * frame.height) {
+			key = clod::DescribeCLodVisKey(frame.visibility[pixelIndex], tables);
+		}
+		else {
+			// Path traced: the hit the pixel watch recorded there, when the pixel was picked (SARP_RT_PIXEL_WATCH_PICK).
+			const auto hit = std::ranges::find_if(frame.pathTracedHits, [&](const auto& candidate) { return candidate.x == x && candidate.y == y; });
+			if (!frame.pathTraced || hit == frame.pathTracedHits.end()) {
+				pick.hit = pick.hasRecord && pick.recordObjectId != 0u;
+				pick.error = !frame.pathTraced ? "the frame has no visibility keys"
+					: "path traced: no visibility keys, and the pixel watch recorded no hit here (SARP_RT_PIXEL_WATCH=1e30 with SARP_RT_PIXEL_WATCH_PICK at this pixel)";
+				return pick;
+			}
+			pick.pathTracedHit = true;
+			pick.pathTracedMaterialSlot = hit->materialSlot;
+			pick.pathTracedMaterialDataIndex = hit->materialDataIndex;
+			key.hit = true;
+			key.triangle = key.keyTriangle = hit->primitive;
+			key.drawRecord = hit->drawRecord;
+			key.localMeshlet = hit->localMeshlet;
+			key.globalGroup = hit->globalGroup;
+			// Ray hits have no side band: their palette index is the slot past the draw's palette base (CLodResolveMaterialSlot).
+			key.hasSideBand = true;
+			key.assemblyTransform = hit->assemblyTransform;
+			key.sideBandPaletteIndex = hit->materialSlot - hit->paletteBase;
+		}
 		pick.hit = key.hit;
 		pick.depth = key.depth;
 		pick.keyCluster = key.keyCluster;
@@ -216,15 +272,43 @@ namespace br::diagnostics {
 				pick.recordObjectId, pick.recordSourceMaterialId, Index(pick.recordMaterialTableIndex), pick.recordSemanticFamilyAndPayload,
 				pick.recordFlags, pick.recordDiagnosticReason);
 		}
-		if (!pick.hit || pick.visibleCluster == kCLodPickInvalid) {
+		if (pick.hasSlabHeader) {
+			if (pick.slabHeaderBits == 0u) {
+				out << "slab: none (background, or a pixel no surface writer wrote)\n";
+			} else {
+				out << std::format("slab: header=0x{:08x} layout={} closures={} template={} tier={} bases={} multipleNormals={} coloredTransmission={} fuzz={} glint={} domain={} written={}\n",
+					pick.slabHeaderBits, pick.slabLayoutVersion, pick.slabClosureCount, pick.slabTemplate, pick.slabTier, pick.slabBasisCount,
+					pick.slabMultipleNormals ? 1 : 0, pick.slabColoredTransmission ? 1 : 0, pick.slabFuzz ? 1 : 0, pick.slabGlint ? 1 : 0, pick.slabDomain ? 1 : 0, pick.slabWritten ? 1 : 0);
+				if (pick.slabExtensionKind != 0u) {
+					std::string_view name = "unregistered";
+					for (const slab::ClosureKindModel* kind : slab::ClosureKinds()) {
+						if (std::uint32_t(kind->Id()) == pick.slabExtensionKind) name = kind->Name();
+					}
+					out << std::format("slab: extension kind {} ({}): closure 0 is that registered kind\n", pick.slabExtensionKind, name);
+				}
+			}
+			if (pick.hasSlabCover) {
+				out << std::format("  cover: T=({:.4f}, {:.4f}, {:.4f}) coverage={:.4f} f0={:.4f} baseRoughness={:.4f} baseNormal=({:.4f}, {:.4f}, {:.4f})\n",
+					pick.coverTransmittance[0], pick.coverTransmittance[1], pick.coverTransmittance[2], pick.coverCoverage, pick.coverF0,
+					pick.baseRoughness, pick.baseNormal[0], pick.baseNormal[1], pick.baseNormal[2]);
+			}
+		}
+		if (!pick.hit || (pick.visibleCluster == kCLodPickInvalid && !pick.pathTracedHit)) {
 			out << (pick.hit ? "" : "no hit: ") << pick.error << "\n";
 			return out.str();
 		}
-		out << std::format("key: depth={} cluster={} triangle={}{}\n", pick.depth, pick.keyCluster, pick.keyTriangle,
-			pick.reyesPatch ? std::format(" (Reyes patch {} -> cluster {}, dice material {}, dice flags 0x{:x})", pick.reyesPatchIndex,
-				pick.visibleCluster, Index(pick.reyesDiceMaterialIndex), pick.reyesDiceFlags) : std::string());
-		out << std::format("cluster {}: draw {} meshlet {} group {} voxel={} sideBand=({}, {})\n", Index(pick.visibleCluster), Index(pick.drawRecord),
-			pick.localMeshlet, Index(pick.globalGroup), pick.voxel ? 1 : 0, Index(pick.assemblyTransform), Index(pick.sideBandPaletteIndex));
+		if (pick.pathTracedHit) {
+			out << std::format("path traced hit: draw {} meshlet {} group {} triangle {} transform {} palette index {} -> slot {} materialData {}\n",
+				Index(pick.drawRecord), pick.localMeshlet, Index(pick.globalGroup), pick.triangle, Index(pick.assemblyTransform),
+				Index(pick.sideBandPaletteIndex), Index(pick.pathTracedMaterialSlot), Index(pick.pathTracedMaterialDataIndex));
+		}
+		else {
+			out << std::format("key: depth={} cluster={} triangle={}{}\n", pick.depth, pick.keyCluster, pick.keyTriangle,
+				pick.reyesPatch ? std::format(" (Reyes patch {} -> cluster {}, dice material {}, dice flags 0x{:x})", pick.reyesPatchIndex,
+					pick.visibleCluster, Index(pick.reyesDiceMaterialIndex), pick.reyesDiceFlags) : std::string());
+			out << std::format("cluster {}: draw {} meshlet {} group {} voxel={} sideBand=({}, {})\n", Index(pick.visibleCluster), Index(pick.drawRecord),
+				pick.localMeshlet, Index(pick.globalGroup), pick.voxel ? 1 : 0, Index(pick.assemblyTransform), Index(pick.sideBandPaletteIndex));
+		}
 		out << std::format("draw: template {} transform {} perMesh {} perMeshMaterial {} palette base={} count={}\n",
 			Index(pick.meshTemplate), Index(pick.instanceTransform), Index(pick.perMesh), Index(pick.perMeshMaterialDataIndex),
 			pick.paletteBase, pick.paletteCount);

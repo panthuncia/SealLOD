@@ -49,6 +49,23 @@ void PathWatchRecord(uint kind, uint bounce, uint flags, uint2 pixel, uint4 hitI
     watch.Store4(offset + 48u, uint4(b.z, c.x, c.y, c.z));
 }
 
+// Whether pixel is one SARP_RT_PIXEL_WATCH_PICK names (CLOD_RT_PT_WATCH_PICK0..3), of a dispatch of size dimensions.
+bool PathWatchIsPicked(uint2 pixel, uint2 dimensions)
+{
+    const uint picks[CLOD_RT_WATCH_PICKS] = { CLOD_RT_PT_WATCH_PICK0, CLOD_RT_PT_WATCH_PICK1, CLOD_RT_PT_WATCH_PICK2, CLOD_RT_PT_WATCH_PICK3 };
+    [unroll]
+    for (uint index = 0u; index < CLOD_RT_WATCH_PICKS; ++index) {
+        if (picks[index] == CLOD_RT_PT_NO_DESCRIPTOR) {
+            continue;
+        }
+        const float2 uv = float2(picks[index] & 0xFFFFu, picks[index] >> 16u) / 65535.0f;
+        if (all(pixel == min(uint2(uv * float2(dimensions)), dimensions - 1u))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void PathWatchCount(uint word)
 {
     RWByteAddressBuffer watch = ResourceDescriptorHeap[CLOD_RT_PT_WATCH_UAV];

@@ -1,0 +1,84 @@
+#include <Materials/MaterialKinds.h>
+
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <system_error>
+
+namespace materials {
+
+namespace {
+
+    std::mutex& RootsMutex()
+    {
+        static std::mutex mutex;
+        return mutex;
+    }
+
+    std::vector<KindShaderRoot>& Roots()
+    {
+        static std::vector<KindShaderRoot> roots;
+        return roots;
+    }
+
+    void AddRoot(KindShaderRoot root)
+    {
+        if (root.prefix.empty()) {
+            return;
+        }
+        std::lock_guard lock(RootsMutex());
+        for (const KindShaderRoot& existing : Roots()) {
+            if (existing.prefix == root.prefix) {
+                return;
+            }
+        }
+        Roots().push_back(std::move(root));
+    }
+
+} // namespace
+
+void RegisterClosureKind(const slab::ClosureKindModel& kind, KindShaderRoot root)
+{
+    slab::RegisterClosureKind(kind);
+    AddRoot(std::move(root));
+}
+
+void RegisterCoverKind(const slab::CoverKindModel& kind, KindShaderRoot root)
+{
+    slab::RegisterCoverKind(kind);
+    AddRoot(std::move(root));
+}
+
+void RegisterVariantKind(const slab::VariantKindModel& kind, KindShaderRoot root)
+{
+    slab::RegisterVariantKind(kind);
+    AddRoot(std::move(root));
+}
+
+std::vector<KindShaderRoot> RegisteredKindShaderRoots()
+{
+    std::lock_guard lock(RootsMutex());
+    return Roots();
+}
+
+bool WriteRegisteredKindsHlsl(const std::filesystem::path& directory)
+{
+    const std::string text = slab::GenerateRegisteredKindsHlsl();
+    const std::filesystem::path path = directory / std::string(kRegisteredKindsFile);
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (in) {
+            const std::string existing((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (existing == text) {
+                return true; // unchanged: keep its timestamp
+            }
+        }
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(directory, ec);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+    return static_cast<bool>(out);
+}
+
+} // namespace materials

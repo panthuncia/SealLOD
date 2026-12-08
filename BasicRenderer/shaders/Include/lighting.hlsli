@@ -16,102 +16,23 @@
 #include "include/IBL.hlsli"
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
+#if defined(LIGHTING_SLAB_SURFACES)
+#include "include/slab/slabLighting.hlsli"
+#endif
 
+// The analytic lights' loop (options, occlusion, the per-light walk) for every pass that lights from them, and, in passes
+// compiled with LIGHTING_SLAB_SURFACES (which declare Materials::Slab::*), the lighting of a slab surface through the shared
+// closure API (slab/slabLighting.hlsli, docs/material/Slab_Implementation_Plan.md P4.1): its direct light, image-based light
+// and emission. Every surface is a slab (P5b.4): the OpenPBR layered BSDF this file used to evaluate is gone; OpenPBR stays
+// as the material's input description (MakeSlabMaterialBase, MaterialDescriptionLowering).
 
-struct LightingParameters {
-    float3 fragPos;
-    float3 viewDir;
-    float3 normal;
-    float3 weightedBaseColor;
-    float3 diffuseColor;
-    float baseDiffuseRoughness;
-    float specularAlpha;
-    float weightedSpecularIor;
-    float dielectricSpecularWeight;
-    float3 dielectricSpecularF0;
-    float metalSpecularWeight;
-    float3 metalAverageFresnel;
-    float3 metalSpecularF0;
-    float metallic;
-    float roughness;
-    float3 F0;
-    float3 coatF0;
-    float coatWeight;
-    float3 coatColor;
-    float coatIor;
-    float coatDarkening;
-    float coatRoughness;
-    float3 fuzzColor;
-    float fuzzWeight;
-    float fuzzRoughness;
-    uint glintEnabled;
-    float4 glintParameters;
+// One light's unshadowed contribution, split by lobe (stochastic lighting's estimator and guide).
+struct DirectLightContribution
+{
+    float3 total;
+    float3 diffuse;
+    float3 specular;
 };
-
-LightingParameters MakeLightingParameters(FragmentInfo fragmentInfo)
-{
-    LightingParameters lightingParameters;
-    lightingParameters.fragPos = fragmentInfo.fragPosWorldSpace.xyz;
-    lightingParameters.viewDir = fragmentInfo.viewWS;
-    lightingParameters.normal = fragmentInfo.normalWS;
-    lightingParameters.weightedBaseColor = fragmentInfo.albedo;
-    lightingParameters.diffuseColor = fragmentInfo.diffuseColor;
-    lightingParameters.baseDiffuseRoughness = fragmentInfo.baseDiffuseRoughness;
-    lightingParameters.specularAlpha = fragmentInfo.specularAlpha;
-    lightingParameters.weightedSpecularIor = fragmentInfo.weightedSpecularIor;
-    lightingParameters.dielectricSpecularWeight = fragmentInfo.dielectricSpecularWeight;
-    lightingParameters.dielectricSpecularF0 = fragmentInfo.dielectricSpecularF0;
-    lightingParameters.metalSpecularWeight = fragmentInfo.metalSpecularWeight;
-    lightingParameters.metalAverageFresnel = fragmentInfo.metalAverageFresnel;
-    lightingParameters.metalSpecularF0 = fragmentInfo.metalSpecularF0;
-    lightingParameters.metallic = fragmentInfo.metallic;
-    lightingParameters.roughness = fragmentInfo.roughness;
-    lightingParameters.F0 = fragmentInfo.F0;
-    lightingParameters.coatF0 = fragmentInfo.coatF0;
-    lightingParameters.coatWeight = fragmentInfo.coatWeight;
-    lightingParameters.coatColor = fragmentInfo.coatColor;
-    lightingParameters.coatIor = fragmentInfo.coatIor;
-    lightingParameters.coatDarkening = fragmentInfo.coatDarkening;
-    lightingParameters.coatRoughness = fragmentInfo.coatRoughness;
-    lightingParameters.fuzzColor = fragmentInfo.fuzzColor;
-    lightingParameters.fuzzWeight = fragmentInfo.fuzzWeight;
-    lightingParameters.fuzzRoughness = fragmentInfo.fuzzRoughness;
-    lightingParameters.glintEnabled = fragmentInfo.glintEnabled;
-    lightingParameters.glintParameters = fragmentInfo.glintParameters;
-    return lightingParameters;
-}
-
-float GlintHash(float3 p)
-{
-    p = frac(p * 0.1031f);
-    p += dot(p, p.yzx + 33.33f);
-    return frac((p.x + p.y) * p.z);
-}
-
-float3 EvaluateGlintContribution(LightFragmentData light, LightingParameters lightingParameters)
-{
-    if (lightingParameters.glintEnabled == 0u)
-    {
-        return 0.0f.xxx;
-    }
-
-    const float screenSpaceScale = max(lightingParameters.glintParameters.x, 0.001f);
-    const float logDensity = clamp(40.0f - lightingParameters.glintParameters.y, 0.0f, 64.0f);
-    const float microfacetRoughness = clamp(lightingParameters.glintParameters.z, 0.001f, 0.25f);
-    const float densityRandomization = max(lightingParameters.glintParameters.w, 0.0f);
-    const float3 halfVector = normalize(light.lightToFrag + lightingParameters.viewDir);
-    const float ndotl = saturate(dot(lightingParameters.normal, light.lightToFrag));
-    const float ndoth = saturate(dot(lightingParameters.normal, halfVector));
-    const float sparkleDensity = exp2(clamp(logDensity - 36.0f, -12.0f, 12.0f));
-    const float3 cell = floor(lightingParameters.fragPos * screenSpaceScale * sparkleDensity);
-    const float noise = GlintHash(cell + floor(halfVector * 127.0f));
-    const float randomThreshold = saturate(0.985f - 0.01f * densityRandomization);
-    const float microMask = smoothstep(randomThreshold, 1.0f, noise);
-    const float exponent = max(2.0f, 2.0f / max(microfacetRoughness * microfacetRoughness, 1.0e-4f));
-    const float glintLobe = pow(ndoth, exponent) * microMask * ndotl;
-    const float3 glintF0 = saturate(lerp(lightingParameters.dielectricSpecularF0, lightingParameters.weightedBaseColor, lightingParameters.metallic));
-    return glintLobe * glintF0 * light.lightColor.rgb * light.intensity * light.attenuation * light.spotAttenuation;
-}
 
 struct LightingOutput { // Lighting + debug info
     float3 lighting;
@@ -125,177 +46,6 @@ struct LightingOutput { // Lighting + debug info
     uint clusterLightCount;
 #endif
 };
-
-// What EvaluateOpenPBRSurfaceBrdf builds from the surface and view alone that is costly to build per light: the base
-// layer's view terms (five of its nine table samples and its analytic directional albedo). A loop over many lights at one
-// surface builds it once (MakeOpenPBRSurfaceBrdfFrame) and calls EvaluateOpenPBRSurfaceBrdfFrame per light;
-// EvaluateOpenPBRSurfaceBrdf builds it per call, the same arithmetic. The coat and fuzz layers' states stay per light: they
-// return at once for a surface without the layer, and holding them across a loop costs ~25 registers.
-struct OpenPBRSurfaceBrdfFrame
-{
-    OpenPBRBaseLayerViewTerms baseView;
-};
-
-OpenPBRSurfaceBrdfFrame MakeOpenPBRSurfaceBrdfFrame(LightingParameters lightingParameters, OpenPBRBaseLayerState baseState)
-{
-    OpenPBRSurfaceBrdfFrame frame;
-    frame.baseView = MakeOpenPBRBaseLayerViewTerms(baseState, lightingParameters.normal, lightingParameters.viewDir);
-    return frame;
-}
-
-float3 EvaluateOpenPBRSurfaceBrdfFrame(
-    LightingParameters lightingParameters,
-    OpenPBRBaseLayerState baseState,
-    OpenPBRSurfaceBrdfFrame frame,
-    float3 lightDir,
-    float normDotView,
-    float normDotLight,
-    out float3 diffuse,
-    out float3 specular)
-{
-#if !defined(CLOD_FORWARD_COAT) || CLOD_FORWARD_COAT
-    const OpenPBRCoatLayerState coatState = MakeOpenPBRCoatLayerState(
-        baseState,
-        lightingParameters.coatColor,
-        lightingParameters.coatWeight,
-        lightingParameters.coatIor,
-        lightingParameters.coatRoughness,
-        lightingParameters.coatDarkening);
-#endif
-#if !defined(CLOD_FORWARD_FUZZ) || CLOD_FORWARD_FUZZ
-    const OpenPBRFuzzLayerState fuzzState = MakeOpenPBRFuzzLayerState(
-        lightingParameters.normal,
-        lightingParameters.viewDir,
-        lightingParameters.fuzzColor,
-        lightingParameters.fuzzWeight,
-        lightingParameters.fuzzRoughness);
-#endif
-    const OpenPBRBaseLayerEvaluation baseEvaluation =
-        EvaluateOpenPBRBaseLayerDirectView(baseState, frame.baseView, lightingParameters.normal, lightingParameters.viewDir, lightDir);
-#if !defined(CLOD_FORWARD_FUZZ) || CLOD_FORWARD_FUZZ
-    const float fuzzLayerScale = OpenPBRFuzzBaseLayerScaleComplete(fuzzState, lightDir);
-#else
-    const float fuzzLayerScale = 1.0f;
-#endif
-#if !defined(CLOD_FORWARD_COAT) || CLOD_FORWARD_COAT
-    const float3 baseLayerScale = OpenPBRCoatBaseLayerScaleComplete(coatState, normDotView, normDotLight);
-#else
-    const float3 baseLayerScale = 1.0f.xxx;
-#endif
-
-    float3 coatFr = 0.0f.xxx;
-#if !defined(CLOD_FORWARD_COAT) || CLOD_FORWARD_COAT
-    if (coatState.presence > 0.0f)
-    {
-        float3 halfwayDir = normalize(lightDir + lightingParameters.viewDir);
-        float normDotHalf = saturate(dot(lightingParameters.normal, halfwayDir));
-        float lightDotHalf = saturate(dot(lightDir, halfwayDir));
-        coatFr = specularLobe(lightingParameters.coatRoughness, lightingParameters.coatF0, halfwayDir, normDotView, normDotLight, normDotHalf, lightDotHalf);
-        coatFr *= mx_ggx_energy_compensation(normDotView, lightingParameters.coatRoughness, lightingParameters.coatF0) * coatState.presence;
-    }
-#endif
-
-#if !defined(CLOD_FORWARD_FUZZ) || CLOD_FORWARD_FUZZ
-    float3 fuzzFr = OpenPBRFuzzSheenBRDF(fuzzState, lightDir);
-#else
-    float3 fuzzFr = 0.0f.xxx;
-#endif
-    float3 baseAttenuation = fuzzLayerScale.xxx * baseLayerScale;
-    diffuse = baseEvaluation.diffuse * baseAttenuation;
-    specular = baseEvaluation.specular * baseAttenuation + coatFr * fuzzLayerScale.xxx + fuzzFr;
-    return (baseEvaluation.diffuse + baseEvaluation.specular) * baseAttenuation + coatFr * fuzzLayerScale.xxx + fuzzFr;
-}
-
-// Direct-lighting BRDF for any light direction, shared by raster and the path tracer. Callers
-// must have rejected NdotL <= 0 and NdotV <= 0. Excludes glint, which is not a physical lobe.
-// The return value is the sum of diffuse and specular, computed separately so raster's
-// floating-point results do not change; diffuse and specular are for callers that need the split.
-float3 EvaluateOpenPBRSurfaceBrdf(
-    LightingParameters lightingParameters,
-    OpenPBRBaseLayerState baseState,
-    float3 lightDir,
-    float normDotView,
-    float normDotLight,
-    out float3 diffuse,
-    out float3 specular)
-{
-    return EvaluateOpenPBRSurfaceBrdfFrame(lightingParameters, baseState, MakeOpenPBRSurfaceBrdfFrame(lightingParameters, baseState),
-        lightDir, normDotView, normDotLight, diffuse, specular);
-}
-
-// One light's unshadowed contribution. total is what raster accumulates, computed exactly as it always has been;
-// diffuse and specular split it by lobe (glint counts as specular) for passes that need them apart.
-struct DirectLightContribution
-{
-    float3 total;
-    float3 diffuse;
-    float3 specular;
-};
-
-// EvaluateDirectLightContribution with the surface's per-view BRDF state built once (MakeOpenPBRSurfaceBrdfFrame), for loops
-// over many lights at one surface (stochastic lighting's guide).
-DirectLightContribution EvaluateDirectLightContributionFrame(
-    LightFragmentData light,
-    LightingParameters lightingParameters,
-    OpenPBRBaseLayerState baseState,
-    OpenPBRSurfaceBrdfFrame frame)
-{
-    DirectLightContribution result = (DirectLightContribution)0;
-    float normDotView = saturate(dot(lightingParameters.normal, lightingParameters.viewDir));
-    float normDotLight = saturate(dot(lightingParameters.normal, light.lightToFrag));
-    // A light at or below the geometric shading horizon has no direct surface
-    // contribution. Besides avoiding needless BRDF work, returning here keeps
-    // the GGX horizon singularity from becoming Inf * 0 when NoL is zero.
-    if (normDotLight <= 0.0f || normDotView <= 0.0f)
-    {
-        return result;
-    }
-    float3 diffuse;
-    float3 specular;
-    float3 BRDF = EvaluateOpenPBRSurfaceBrdfFrame(lightingParameters, baseState, frame, light.lightToFrag, normDotView, normDotLight, diffuse, specular);
-
-    result.total = BRDF * light.lightColor.rgb * light.intensity * light.attenuation * light.spotAttenuation * normDotLight;
-    const float3 irradiance = LightIncidentRadiance(light) * normDotLight;
-    result.diffuse = diffuse * irradiance;
-    result.specular = specular * irradiance;
-#if !defined(CLOD_FORWARD_GLINT) || CLOD_FORWARD_GLINT
-    const float3 glint = EvaluateGlintContribution(light, lightingParameters);
-    result.total += glint;
-    result.specular += glint;
-#endif
-    return result;
-}
-
-DirectLightContribution EvaluateDirectLightContribution(
-    LightFragmentData light,
-    LightingParameters lightingParameters,
-    OpenPBRBaseLayerState baseState)
-{
-    DirectLightContribution result = (DirectLightContribution)0;
-    float normDotView = saturate(dot(lightingParameters.normal, lightingParameters.viewDir));
-    float normDotLight = saturate(dot(lightingParameters.normal, light.lightToFrag));
-    // A light at or below the geometric shading horizon has no direct surface
-    // contribution. Besides avoiding needless BRDF work, returning here keeps
-    // the GGX horizon singularity from becoming Inf * 0 when NoL is zero.
-    if (normDotLight <= 0.0f || normDotView <= 0.0f)
-    {
-        return result;
-    }
-    float3 diffuse;
-    float3 specular;
-    float3 BRDF = EvaluateOpenPBRSurfaceBrdf(lightingParameters, baseState, light.lightToFrag, normDotView, normDotLight, diffuse, specular);
-
-    result.total = BRDF * light.lightColor.rgb * light.intensity * light.attenuation * light.spotAttenuation * normDotLight;
-    const float3 irradiance = LightIncidentRadiance(light) * normDotLight;
-    result.diffuse = diffuse * irradiance;
-    result.specular = specular * irradiance;
-#if !defined(CLOD_FORWARD_GLINT) || CLOD_FORWARD_GLINT
-    const float3 glint = EvaluateGlintContribution(light, lightingParameters);
-    result.total += glint;
-    result.specular += glint;
-#endif
-    return result;
-}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The direct-light loop. Every raster and ray-hit shading path runs this one loop over the analytic lights; what differs
@@ -460,101 +210,6 @@ float EvaluateLightOcclusion(
     return occlusion;
 }
 
-// The base layer's per-fragment state for EvaluateDirectLightContribution, built once per fragment.
-OpenPBRBaseLayerState MakeOpenPBRBaseLayerStateForLighting(LightingParameters lightingParameters)
-{
-    return MakeOpenPBRBaseLayerState(
-        lightingParameters.weightedBaseColor,
-        lightingParameters.diffuseColor,
-        lightingParameters.baseDiffuseRoughness,
-        lightingParameters.specularAlpha,
-        lightingParameters.weightedSpecularIor,
-        lightingParameters.dielectricSpecularF0,
-        lightingParameters.dielectricSpecularWeight,
-        lightingParameters.metalAverageFresnel,
-        lightingParameters.metalSpecularF0,
-        lightingParameters.metalSpecularWeight);
-}
-
-void AccumulateDirectLight(
-    uint lightIndex,
-    FragmentInfo fragmentInfo,
-    Camera mainCamera,
-    LightingParameters lightingParameters,
-    OpenPBRBaseLayerState baseState,
-    DirectLightingOptions options,
-    inout DirectLightingResult result)
-{
-    StructuredBuffer<LightInfo> lights = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::InfoBuffer)];
-    const LightInfo light = lights[lightIndex];
-    if (options.stochasticLights)
-    {
-        return;
-    }
-    const LightFragmentData lightData = EvaluateLightAtPoint(light, fragmentInfo.fragPosWorldSpace.xyz);
-    if (!LightInRange(light, lightData))
-    {
-        return;
-    }
-    // Facing away from the light or the viewer, the contribution is exactly zero (EvaluateDirectLightContribution), so
-    // the shadow lookup is skipped: for the sun that is several virtual shadow map samples. VSM debug views still take it.
-    ConstantBuffer<PerFrameBuffer> facingPerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    if ((dot(lightingParameters.normal, lightData.lightToFrag) <= 0.0f || dot(lightingParameters.normal, lightingParameters.viewDir) <= 0.0f)
-        && BrVsmDebugView(facingPerFrame.outputType) == kVsmDebugViewNone)
-    {
-        return;
-    }
-    const float occlusion = EvaluateLightOcclusion(light, lightIndex, fragmentInfo, mainCamera, options, result);
-    // Full occlusion makes every direct-light term exactly zero.
-    if (occlusion >= 1.0f)
-    {
-        return;
-    }
-    const DirectLightContribution contribution = EvaluateDirectLightContribution(lightData, lightingParameters, baseState);
-    const float visibility = 1.0f - occlusion;
-    result.lighting += visibility * contribution.total;
-    result.diffuse += visibility * contribution.diffuse;
-    result.specular += visibility * contribution.specular;
-}
-
-DirectLightingResult EvaluateDirectLighting(FragmentInfo fragmentInfo, Camera mainCamera, DirectLightingOptions options)
-{
-    DirectLightingResult result = (DirectLightingResult)0;
-    result.hasShadowDebug = false;
-    result.shadowDebug = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
-    // Stochastic lighting shades every analytic light (docs/stochastic_lighting.md); the caller adds its result.
-    if (!options.punctualLights || options.stochasticLights)
-    {
-        return result;
-    }
-
-    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    const LightingParameters lightingParameters = MakeLightingParameters(fragmentInfo);
-    // This state depends only on the material/view inputs, so it is built once, outside the light loop.
-    const OpenPBRBaseLayerState baseState = MakeOpenPBRBaseLayerStateForLighting(lightingParameters);
-
-    // TODO: Parallax shadows will require a forward pass.
-
-#if defined(PSO_CLUSTERED_LIGHTING)
-    // The fragment's froxel in the light grid (lightGrid.hlsli): a contiguous run of light buffer indices. Forward passes
-    // define LIGHT_GRID_FORWARD to read the run that covers the froxel in front of the opaque surface.
-    const LightGridRange lightRange = LightGridLoadRange(fragmentInfo.pixelCoords, fragmentInfo.fragPosViewSpace.z, perFrameBuffer, mainCamera);
-    result.clusterIndex = lightRange.slice;
-    result.clusterLightCount = lightRange.count;
-    for (uint i = 0; i < lightRange.count; i++)
-    {
-        AccumulateDirectLight(LightGridLight(lightRange, i), fragmentInfo, mainCamera, lightingParameters, baseState, options, result);
-    }
-#else
-    StructuredBuffer<unsigned int> activeLightIndices = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::ActiveLightIndices)];
-    for (uint i = 0; i < perFrameBuffer.numLights; i++)
-    {
-        AccumulateDirectLight(activeLightIndices[i], fragmentInfo, mainCamera, lightingParameters, baseState, options, result);
-    }
-#endif
-    return result;
-}
-
 // The VSM debug views' payload for the debugged light's lookup, or DEBUG_SENTINEL when the view is not a VSM one or
 // the light does not reach this pixel.
 uint2 VirtualShadowDebugPayload(DirectLightingResult direct, uint outputType)
@@ -575,128 +230,113 @@ uint2 VirtualShadowDebugPayload(DirectLightingResult direct, uint outputType)
     return PackDebugFloat3(VsmReceiverDebugColor(view, direct.shadowDebug));
 }
 
-// Emission, through the coat and fuzz layers above it where those are compiled in.
-float3 EvaluateFragmentEmission(FragmentInfo fragmentInfo)
-{
-#if !defined(CLOD_FORWARD_EMISSION) || CLOD_FORWARD_EMISSION
-    if (all(fragmentInfo.emissive == 0.0f.xxx))
-    {
-        return 0.0f.xxx;
-    }
-#if (!defined(CLOD_FORWARD_COAT) || CLOD_FORWARD_COAT) || (!defined(CLOD_FORWARD_FUZZ) || CLOD_FORWARD_FUZZ)
-    const OpenPBRBaseLayerState emissiveBaseState = MakeOpenPBRBaseLayerState(
-        fragmentInfo.albedo,
-        fragmentInfo.diffuseColor,
-        fragmentInfo.baseDiffuseRoughness,
-        fragmentInfo.specularAlpha,
-        fragmentInfo.weightedSpecularIor,
-        fragmentInfo.dielectricSpecularF0,
-        fragmentInfo.dielectricSpecularWeight,
-        fragmentInfo.metalAverageFresnel,
-        fragmentInfo.metalSpecularF0,
-        fragmentInfo.metalSpecularWeight);
-    const OpenPBRCoatLayerState emissiveCoatState = MakeOpenPBRCoatLayerState(
-        emissiveBaseState,
-        fragmentInfo.coatColor,
-        fragmentInfo.coatWeight,
-        fragmentInfo.coatIor,
-        fragmentInfo.coatRoughness,
-        fragmentInfo.coatDarkening);
-    return EvaluateOpenPBREmissive(
-        fragmentInfo.emissive,
-        emissiveCoatState,
-        fragmentInfo.fuzzWeight,
-        fragmentInfo.fuzzRoughness,
-        fragmentInfo.NdotV);
-#else
-    return fragmentInfo.emissive;
-#endif
-#else
-    return 0.0f.xxx;
-#endif
-}
-
-#if defined(PSO_IMAGE_BASED_LIGHTING)
-void EvaluateFragmentIBL(
+#if defined(LIGHTING_SLAB_SURFACES)
+void AccumulateDirectLight(
+    uint lightIndex,
     FragmentInfo fragmentInfo,
-    uint activeEnvironmentIndex,
-    uint environmentBufferDescriptorIndex,
-    inout float3 lighting,
-    inout float3 diffuseIBL,
-    inout float3 specularIBL)
+    Camera mainCamera,
+    SlabSurface surface,
+    DirectLightingOptions options,
+    inout DirectLightingResult result)
 {
-    evaluateIBL(lighting,
-                diffuseIBL,
-                specularIBL,
-                fragmentInfo.normalWS,
-                fragmentInfo.bentNormalWS,
-                fragmentInfo.albedo,
-                fragmentInfo.diffuseColor,
-                fragmentInfo.diffuseAmbientOcclusion,
-                fragmentInfo.baseDiffuseRoughness,
-                fragmentInfo.dielectricSpecularF0,
-                fragmentInfo.dielectricSpecularWeight,
-                fragmentInfo.weightedSpecularIor,
-                fragmentInfo.metalAverageFresnel,
-                fragmentInfo.metalSpecularF0,
-                fragmentInfo.metalSpecularWeight,
-                fragmentInfo.reflectedWS,
-                fragmentInfo.roughness,
-                fragmentInfo.perceptualRoughness,
-                fragmentInfo.specularAlpha,
-                fragmentInfo.coatColor,
-                fragmentInfo.coatF0,
-                fragmentInfo.coatWeight,
-                fragmentInfo.coatIor,
-                fragmentInfo.coatDarkening,
-                fragmentInfo.coatRoughness,
-                fragmentInfo.coatPerceptualRoughness,
-                fragmentInfo.fuzzColor,
-                fragmentInfo.fuzzWeight,
-                fragmentInfo.fuzzRoughness,
-                fragmentInfo.NdotV,
-                activeEnvironmentIndex,
-                environmentBufferDescriptorIndex);
-}
-#endif
-
-// Image-based, direct and emitted light at a fragment.
-float3 lightFragmentColor(FragmentInfo fragmentInfo, Camera mainCamera, uint activeEnvironmentIndex, uint environmentBufferDescriptorIndex, DirectLightingOptions options)
-{
-    float3 lighting = float3(0.0, 0.0, 0.0);
-#if defined(PSO_IMAGE_BASED_LIGHTING)
-    float3 unusedDiffuseIBL = 0.0f.xxx;
-    float3 unusedSpecularIBL = 0.0f.xxx;
-    EvaluateFragmentIBL(fragmentInfo, activeEnvironmentIndex, environmentBufferDescriptorIndex, lighting, unusedDiffuseIBL, unusedSpecularIBL);
-#endif
-    lighting += EvaluateDirectLighting(fragmentInfo, mainCamera, options).lighting;
-    return lighting + EvaluateFragmentEmission(fragmentInfo);
+    StructuredBuffer<LightInfo> lights = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::InfoBuffer)];
+    const LightInfo light = lights[lightIndex];
+    if (options.stochasticLights)
+    {
+        return;
+    }
+    const LightFragmentData lightData = EvaluateLightAtPoint(light, fragmentInfo.fragPosWorldSpace.xyz);
+    if (!LightInRange(light, lightData))
+    {
+        return;
+    }
+    // Facing away from the light or the viewer, the contribution is exactly zero, so the shadow lookup is skipped: for the
+    // sun that is several virtual shadow map samples. VSM debug views still take it. The closures have their own normals;
+    // the surface faces the light if any of them does.
+    const bool facing = SlabLightingFacesLight(surface, lightData.lightToFrag, fragmentInfo.viewWS);
+    ConstantBuffer<PerFrameBuffer> facingPerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    if (!facing && BrVsmDebugView(facingPerFrame.outputType) == kVsmDebugViewNone)
+    {
+        return;
+    }
+    // One visibility query per light, shared by every closure: they lie on the same geometric surface (TG 9.3).
+    const float occlusion = EvaluateLightOcclusion(light, lightIndex, fragmentInfo, mainCamera, options, result);
+    // Full occlusion makes every direct-light term exactly zero.
+    if (occlusion >= 1.0f)
+    {
+        return;
+    }
+    // f cos per closure, cover transfer included (SlabSurfaceEvaluate), times the light's incident radiance.
+    const SlabSurfaceResponse response = SlabSurfaceEvaluate(surface, lightData.lightToFrag, fragmentInfo.viewWS);
+    const float3 radiance = (1.0f - occlusion) * LightIncidentRadiance(lightData);
+    result.lighting += (response.diffuse + response.specular) * radiance;
+    result.diffuse += response.diffuse * radiance;
+    result.specular += response.specular * radiance;
 }
 
-// lightFragmentColor, plus what the debug views need.
-LightingOutput lightFragment(FragmentInfo fragmentInfo, Camera mainCamera, uint activeEnvironmentIndex, uint environmentBufferDescriptorIndex, DirectLightingOptions options)
+DirectLightingResult EvaluateDirectLightingSurface(FragmentInfo fragmentInfo, SlabSurface surface, Camera mainCamera, DirectLightingOptions options)
+{
+    DirectLightingResult result = (DirectLightingResult)0;
+    result.hasShadowDebug = false;
+    result.shadowDebug = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
+    // Stochastic lighting shades every analytic light (docs/stochastic_lighting.md); the caller adds its result.
+    if (!options.punctualLights || options.stochasticLights)
+    {
+        return result;
+    }
+
+    ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+#if defined(PSO_CLUSTERED_LIGHTING)
+    // The fragment's froxel in the light grid (lightGrid.hlsli): a contiguous run of light buffer indices. Forward passes
+    // define LIGHT_GRID_FORWARD to read the run that covers the froxel in front of the opaque surface.
+    const LightGridRange lightRange = LightGridLoadRange(fragmentInfo.pixelCoords, fragmentInfo.fragPosViewSpace.z, perFrameBuffer, mainCamera);
+    result.clusterIndex = lightRange.slice;
+    result.clusterLightCount = lightRange.count;
+    for (uint i = 0; i < lightRange.count; i++)
+    {
+        AccumulateDirectLight(LightGridLight(lightRange, i), fragmentInfo, mainCamera, surface, options, result);
+    }
+#else
+    StructuredBuffer<unsigned int> activeLightIndices = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::ActiveLightIndices)];
+    for (uint i = 0; i < perFrameBuffer.numLights; i++)
+    {
+        AccumulateDirectLight(activeLightIndices[i], fragmentInfo, mainCamera, surface, options, result);
+    }
+#endif
+    return result;
+}
+
+// Image-based, direct and emitted light at a slab surface, plus what the debug views need.
+LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, SlabSurface surface, Camera mainCamera, uint activeEnvironmentIndex,
+    DirectLightingOptions options)
 {
     ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     LightingOutput output;
     float3 lighting = float3(0.0, 0.0, 0.0);
 #if defined(PSO_IMAGE_BASED_LIGHTING)
-    float3 debugDiffuse = float3(0, 0, 0);
-    float3 debugSpecular = float3(0, 0, 0);
-    EvaluateFragmentIBL(fragmentInfo, activeEnvironmentIndex, environmentBufferDescriptorIndex, lighting, debugDiffuse, debugSpecular);
-    output.diffuseIBL = debugDiffuse;
-    output.specularIBL = debugSpecular;
+    // Specular IBL here only when no reflection pass composites it (PSO_SPECULAR_IBL; specularIBL.hlsl otherwise).
+#if defined(PSO_SPECULAR_IBL)
+    const bool specularIBL = true;
+#else
+    const bool specularIBL = false;
+#endif
+    const SlabLightingResponse ibl = EvaluateSlabIBL(surface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS,
+        fragmentInfo.diffuseAmbientOcclusion, activeEnvironmentIndex, true, specularIBL, false, 0.0f.xxx);
+    lighting += ibl.diffuse + ibl.specular;
+    output.diffuseIBL = ibl.diffuse;
+    output.specularIBL = ibl.specular;
 #endif
 
-    const DirectLightingResult direct = EvaluateDirectLighting(fragmentInfo, mainCamera, options);
+    const DirectLightingResult direct = EvaluateDirectLightingSurface(fragmentInfo, surface, mainCamera, options);
     lighting += direct.lighting;
     output.shadowDebugPayload = VirtualShadowDebugPayload(direct, perFrameBuffer.outputType);
 #if defined(PSO_CLUSTERED_LIGHTING)
     output.clusterIndex = direct.clusterIndex;
     output.clusterLightCount = direct.clusterLightCount;
 #endif
-
-    output.lighting = lighting + EvaluateFragmentEmission(fragmentInfo);
+    output.lighting = lighting + SlabSurfaceEmission(surface, fragmentInfo.viewWS);
     return output;
 }
+#endif // LIGHTING_SLAB_SURFACES
 
 #endif // __LIGHTING_HLSLI__

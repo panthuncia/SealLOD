@@ -20,6 +20,7 @@
 #include "Resources/PixelBuffer.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
+#include <Materials/ClosureLighting.h>
 
 struct RayTracedReflectionsFrameData {
     std::shared_ptr<clod::ICLodRayTracingScene> service;
@@ -51,22 +52,21 @@ public:
     RayTracedReflectionsBindings Declare(org::PassBuilder& builder) {
         builder.ShaderResource(Builtin::Color::HDRColorTarget,
             Builtin::PrimaryCamera::DepthTexture, Builtin::Surface::NormalRoughness,
-            Builtin::Surface::SpecularAo, Builtin::CameraBuffer,
+            Builtin::Surface::SpecularAo, Builtin::Surface::SlabHeader, Builtin::CameraBuffer,
             Builtin::Environment::CurrentPrefilteredCubemap);
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
         builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
         builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
-            Builtin::Environment::InfoBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, "Builtin::PerMaterialEvalDataBuffer",
+            Builtin::Environment::InfoBuffer, Builtin::Environment::IrradianceSHBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, "Builtin::PerMaterialEvalDataBuffer",
             Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
             Builtin::NormalMatrixBuffer, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
             Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap, Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps,
             Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer,
             Builtin::Light::DirectionalLightCascadeBuffer,
-            Builtin::PerMaterialOpenPBRDataBuffer, Builtin::OpenPBR::FuzzLTC, Builtin::OpenPBR::IdealMetalEnergyComplement,
-            Builtin::OpenPBR::IdealMetalAverageEnergyComplement, Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement, Builtin::Noise::BlueNoise2D);
-        builder.ShaderResource(Builtin::OpenPBR::OpaqueDielectricEnergyComplement,
-            org::SrvView{static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)});
+            Builtin::PerMaterialOpenPBRDataBuffer, Builtin::Noise::BlueNoise2D);
+        // Hits are lit through the shared slab closure API (rayTracedReflectionShade.hlsl): the tables, no surface.
+        ::materials::DeclareClosureLighting(builder, { .surface = false });
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
         // Materials seen in reflections ask for their mips like any others.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);

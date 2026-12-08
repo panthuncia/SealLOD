@@ -49,6 +49,11 @@ namespace br::diagnostics {
 		std::uint32_t assemblyTransform = kCLodPickInvalid;  // side band .x; invalid when not reached through a portal
 		std::uint32_t sideBandPaletteIndex = kCLodPickInvalid;  // side band .y
 		bool hasSideBand = false;
+		// Path traced frames: the pixel watch's primary hit stood in for the key (CLodInspectionFrame::pathTracedHits), and its
+		// palette index (sideBandPaletteIndex) is the hit's slot past the palette base. What the hit shader resolved:
+		bool pathTracedHit = false;
+		std::uint32_t pathTracedMaterialSlot = kCLodPickInvalid;
+		std::uint32_t pathTracedMaterialDataIndex = kCLodPickInvalid;
 
 		// Draw record and mesh template.
 		std::uint32_t meshTemplate = kCLodPickInvalid;
@@ -80,6 +85,18 @@ namespace br::diagnostics {
 		std::uint32_t recordSemanticFamilyAndPayload = 0;
 		std::uint32_t recordFlags = 0;
 		std::uint32_t recordDiagnosticReason = 0;
+
+		// The slab header and, for two closures, the stored cover (SlabCore/SlabStorage.h), when the frame read them.
+		bool hasSlabHeader = false;
+		std::uint32_t slabHeaderBits = 0;  // 0: legacy or background
+		std::uint32_t slabLayoutVersion = 0, slabClosureCount = 0, slabTemplate = 0, slabTier = 0, slabBasisCount = 0;
+		std::uint32_t slabExtensionKind = 0; // layout 6: closure 0's registered kind (16-31), 0 for none
+		bool slabMultipleNormals = false, slabColoredTransmission = false, slabFuzz = false, slabGlint = false, slabDomain = false, slabWritten = false;
+		bool hasSlabCover = false;
+		float coverTransmittance[3] = {};
+		// Payload1's base roughness and normal (layout 2, D6: the cover's own are in V1 NormalRoughness, not read here).
+		float coverCoverage = 0.0f, coverF0 = 0.0f, baseRoughness = 0.0f;
+		float baseNormal[3] = {};
 
 		// CPU objects from g_clodMeshSources, when still alive.
 		std::string drawMeshName, partMeshName;

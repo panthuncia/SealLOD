@@ -16,6 +16,7 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/Import/CLodCache.h>
+#include <BasicRenderer/Generated/ImportConverterFingerprint.h>
 
 namespace USDMaterialCache {
 namespace {
@@ -73,6 +74,7 @@ template <typename Fn> void ForBindings(MaterialDescription& value, Fn&& fn) {
 	fn(value.baseColor); fn(value.metallic); fn(value.roughness); fn(value.emissive); fn(value.opacity); fn(value.aoMap); fn(value.heightMap); fn(value.normal);
 	fn(value.openPBRTextures.coatColor); fn(value.openPBRTextures.coatWeight); fn(value.openPBRTextures.coatRoughness);
 	fn(value.openPBRTextures.fuzzColor); fn(value.openPBRTextures.fuzzWeight); fn(value.openPBRTextures.fuzzRoughness);
+	for (auto& additional : value.additionalTextures) fn(additional.binding);
 }
 
 void WriteMaterial(Writer& out, MaterialDescription value) {
@@ -84,8 +86,18 @@ void WriteMaterial(Writer& out, MaterialDescription value) {
 	out.Pod(value.brniflyDynamicDecal); out.Pod(value.brniflyModelSpaceNormals); out.Pod(value.heightMapFromBaseColorAlpha);
 	out.Pod(value.objectSurfaceSamplingMode); out.Pod(value.objectSurfaceUseTriplanarProjection); out.Pod(value.objectSurfaceUseTripleTapStochastic);
 	out.Pod(value.objectSurfaceTexelDensity); out.String(value.staticTextureOverrideSourceName); out.Pod(value.forceVoxelMaterial); out.Pod(value.blendState);
+	// Version 9: the program textures' roles precede the bindings, so the reader can size them (P3.3).
+	out.Pod(static_cast<std::uint32_t>(value.additionalTextures.size()));
+	for (const auto& additional : value.additionalTextures) { out.Pod(additional.role); out.Pod(additional.color); }
 	ForBindings(value, [&](TextureAndConstant& binding) { WriteBinding(out, binding); });
-	out.Pod(value.openPBR); out.Pod(value.glintEnabled); out.Pod(value.glintParameters); out.Pod(value.uvTransform);
+	out.Pod(value.openPBR); out.Pod(value.glintEnabled); out.Pod(value.glint); out.Pod(value.uvTransform);
+	// Version 8: the source fields material lowering reads (docs/material/Slab_Implementation_Plan.md P3.6), so a manifest
+	// replay lowers to the same slab program as a fresh import.
+	out.Pod(value.sourceMaterialIdentity); out.Pod(value.semanticFamily); out.Pod(value.surfaceFlags); out.Pod(value.diagnosticReason);
+	out.Pod(value.resolvedSpecularF0); out.Pod(value.legacySpecularColor); out.Pod(value.legacySpecularStrength); out.Pod(value.sourceGlossiness);
+	out.Pod(value.glossToRoughnessConvention);
+	// Version 12: the source family and the registered closure kind (P5b.5).
+	out.Pod(value.sourceFamily); out.String(value.extensionKind.name); out.Vector(value.extensionKind.parameters);
 }
 
 bool ReadMaterial(Reader& in, MaterialDescription& value) {
@@ -96,8 +108,18 @@ bool ReadMaterial(Reader& in, MaterialDescription& value) {
 		!in.Pod(value.brniflyDynamicDecal) || !in.Pod(value.brniflyModelSpaceNormals) || !in.Pod(value.heightMapFromBaseColorAlpha) ||
 		!in.Pod(value.objectSurfaceSamplingMode) || !in.Pod(value.objectSurfaceUseTriplanarProjection) || !in.Pod(value.objectSurfaceUseTripleTapStochastic) ||
 		!in.Pod(value.objectSurfaceTexelDensity) || !in.String(value.staticTextureOverrideSourceName) || !in.Pod(value.forceVoxelMaterial) || !in.Pod(value.blendState)) return false;
+	std::uint32_t additionalCount = 0;
+	if (!in.Pod(additionalCount) || additionalCount > 32u) return false;
+	value.additionalTextures.assign(additionalCount, {});
+	for (auto& additional : value.additionalTextures) {
+		if (!in.Pod(additional.role) || !in.Pod(additional.color)) return false;
+	}
 	bool ok = true; ForBindings(value, [&](TextureAndConstant& binding) { ok = ok && ReadBinding(in, binding); });
-	return ok && in.Pod(value.openPBR) && in.Pod(value.glintEnabled) && in.Pod(value.glintParameters) && in.Pod(value.uvTransform);
+	return ok && in.Pod(value.openPBR) && in.Pod(value.glintEnabled) && in.Pod(value.glint) && in.Pod(value.uvTransform) &&
+		in.Pod(value.sourceMaterialIdentity) && in.Pod(value.semanticFamily) && in.Pod(value.surfaceFlags) && in.Pod(value.diagnosticReason) &&
+		in.Pod(value.resolvedSpecularF0) && in.Pod(value.legacySpecularColor) && in.Pod(value.legacySpecularStrength) && in.Pod(value.sourceGlossiness) &&
+		in.Pod(value.glossToRoughnessConvention) && in.Pod(value.sourceFamily) && in.String(value.extensionKind.name) &&
+		in.Vector(value.extensionKind.parameters) && value.extensionKind.parameters.size() <= 64u;
 }
 
 std::filesystem::path ManifestPath(const std::string& sourceIdentifier) {
@@ -196,7 +218,8 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	const std::string canonicalSourceIdentifier = CanonicalSourceIdentifier(sourceIdentifier);
 	std::error_code ec; std::filesystem::create_directories(path.parent_path(), ec);
 	const auto temp = path.string() + ".tmp";
-	Writer out(temp); out.Pod(kMagic); out.Pod(kManifestVersion); out.String(canonicalSourceIdentifier);
+	Writer out(temp); out.Pod(kMagic); out.Pod(kManifestVersion); out.Pod(br::generated::kImportConverterFingerprint);
+	out.String(canonicalSourceIdentifier);
 	const std::uint64_t count = entries.size(); out.Pod(count);
 	for (const auto& entry : entries) {
 		spdlog::info(
@@ -222,8 +245,9 @@ void RemoveAssemblyMaterialManifest(const std::string& sourceIdentifier) {
 
 std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(const std::string& sourceIdentifier) {
 	Reader in(ManifestPath(sourceIdentifier)); if (!in) return std::nullopt;
-	std::uint32_t magic = 0, version = 0; std::string storedSource; std::uint64_t count = 0;
-	if (!in.Pod(magic) || !in.Pod(version) || magic != kMagic || version != kManifestVersion || !in.String(storedSource) ||
+	std::uint32_t magic = 0, version = 0; std::string storedSource; std::uint64_t count = 0, fingerprint = 0;
+	if (!in.Pod(magic) || !in.Pod(version) || magic != kMagic || version != kManifestVersion || !in.Pod(fingerprint) ||
+		fingerprint != br::generated::kImportConverterFingerprint || !in.String(storedSource) ||
 		CanonicalSourceIdentifier(std::move(storedSource)) != CanonicalSourceIdentifier(sourceIdentifier) || !in.Pod(count) || count > 4096) return std::nullopt;
 	std::vector<AssemblyMaterialEntry> entries(static_cast<std::size_t>(count));
 	for (auto& entry : entries) {

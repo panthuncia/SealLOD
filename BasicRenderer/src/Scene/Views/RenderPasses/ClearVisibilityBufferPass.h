@@ -11,7 +11,7 @@
 
 struct ClearVisibilityBindings {
 	struct Clear { org::DeclaredViewToken gpu, cpu; };
-	std::array<Clear, 10> clears;
+	std::array<Clear, 11> clears;
 	org::DeclaredViewToken depth;
 };
 
@@ -33,7 +33,8 @@ public:
 			Builtin::Surface::Payload0,
 			Builtin::Surface::Payload1,
 			Builtin::Surface::Identity,
-			Builtin::DebugVisualization };
+			Builtin::DebugVisualization,
+			Builtin::Surface::SlabHeader };
 		for (size_t i = 0; i < resources.size(); ++i) {
 			auto clear = builder.UnorderedAccessClear(resources[i]);
 			bindings.clears[i] = {clear.View(0), clear.View(1)};
@@ -50,14 +51,14 @@ public:
 	}
 	static void Record(const ClearVisibilityBindings& bindings, org::PassRecordContext& context) {
 		auto& commands = context.Commands();
-		auto clear = [&](const ClearVisibilityBindings::Clear& token, bool integer) {
+		auto clear = [&](const ClearVisibilityBindings::Clear& token, bool integer, uint32_t integerValue = 0xFFFFFFFFu) {
 			rhi::UavClearInfo info{};
 			info.resource = context.Resolve(token.gpu);
 			info.cpuVisible = context.View(token.cpu);
 			info.shaderVisible = context.View(token.gpu);
 			if (integer) {
 				rhi::UavClearUint value{};
-				value.v[0] = value.v[1] = 0xFFFFFFFF;
+				value.v[0] = value.v[1] = integerValue;
 				commands.ClearUavUint(info, value);
 			} else {
 				commands.ClearUavFloat(info, {});
@@ -67,6 +68,9 @@ public:
 		clear(bindings.clears[8], true);
 		for (size_t i = 1; i < 8; ++i) clear(bindings.clears[i], false);
 		clear(bindings.clears[9], true);
+		// 0: no slab header, background (slabStorage.hlsli). Every surface writer writes its pixel's header, a slab's or a
+		// domain's (layout 5, P5b.3), so no covered pixel keeps the clear.
+		clear(bindings.clears[10], true, 0u);
 		commands.ClearDepthStencilView(context.View(bindings.depth), true, false, 1.0f, 0);
 	}
 

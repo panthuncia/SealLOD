@@ -7,6 +7,7 @@
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 
 namespace {
 
@@ -55,7 +56,12 @@ void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 {
 	const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
 	if (normalized.kind == ShaderVariantKind::MaterialEvaluation) {
-		PSOManager::GetInstance().PrecompileMaterialEvalShaderArtifact(normalized.materialCompileFlags);
+		// The materials module's evaluation program for the key, with BasicRenderer's defines (BrMaterialEvaluation.h).
+		const auto key = normalized.materialCompileFlags;
+		const auto desc = materials::evaluation::ProgramPipelineDesc(static_cast<uint64_t>(key), br::render::BrMaterialEvaluationProgramDefines(key));
+		ShaderInfoBundle info;
+		info.computeShader = ToShaderInfo(desc.shader);
+		PrecompileDescription(desc, info);
 		return;
 	}
 	// CLod's variants, from the descriptions its passes request (AVBOIT shading for host flags 0).

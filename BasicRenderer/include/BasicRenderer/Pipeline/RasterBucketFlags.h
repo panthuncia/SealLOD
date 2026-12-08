@@ -21,8 +21,7 @@ enum MaterialRasterFlags : uint32_t {
 	MaterialRasterFlagsForwardCoatKnown = 1 << 13,
 	MaterialRasterFlagsForwardFuzz = 1 << 14,
 	MaterialRasterFlagsForwardFuzzKnown = 1 << 15,
-	MaterialRasterFlagsForwardMetal = 1 << 16,
-	MaterialRasterFlagsForwardMetalKnown = 1 << 17,
+	// Bits 16-17 are free: they selected the legacy forward lighting's metal lobe (P5b.4).
 	MaterialRasterFlagsForwardDiffuseRoughness = 1 << 18,
 	MaterialRasterFlagsForwardDiffuseRoughnessKnown = 1 << 19,
 	MaterialRasterFlagsForwardEmission = 1 << 20,
@@ -88,17 +87,6 @@ inline constexpr MaterialRasterFlags WithForwardFuzz(MaterialRasterFlags flags, 
 
 inline constexpr bool HasForwardFuzz(MaterialRasterFlags flags) {
 	return (flags & MaterialRasterFlagsForwardFuzzKnown) == 0 || (flags & MaterialRasterFlagsForwardFuzz) != 0;
-}
-
-inline constexpr MaterialRasterFlags WithForwardMetal(MaterialRasterFlags flags, bool enabled) {
-	uint32_t value = static_cast<uint32_t>(flags) | static_cast<uint32_t>(MaterialRasterFlagsForwardMetalKnown);
-	if (enabled) value |= static_cast<uint32_t>(MaterialRasterFlagsForwardMetal);
-	else value &= ~static_cast<uint32_t>(MaterialRasterFlagsForwardMetal);
-	return static_cast<MaterialRasterFlags>(value);
-}
-
-inline constexpr bool HasForwardMetal(MaterialRasterFlags flags) {
-	return (flags & MaterialRasterFlagsForwardMetalKnown) == 0 || (flags & MaterialRasterFlagsForwardMetal) != 0;
 }
 
 inline constexpr MaterialRasterFlags WithForwardDiffuseRoughness(MaterialRasterFlags flags, bool enabled) {

@@ -81,11 +81,12 @@ public:
     void Cleanup();
 
 
-    const br::PipelineState* TryGetMaterialEvalPSO(MaterialCompileFlags materialCompileFlags);
 
 
     // shadowingMode is the ShadowingMode the variant is compiled for; the pass passes the mode it sets in the root constants.
-    const br::PipelineState& GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode);
+    // variant: 0 one grid dispatch; 1 the complex tile list; 2 the simple tile list (one closure); 3 the complex pixel list
+    // (SlabTileClassificationPasses.h).
+    const br::PipelineState& GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant = 0);
     // Pipeline cache entries live until Cleanup(); passes may cache references
     // to them keyed on this generation.
     uint64_t PipelineCacheGeneration() const noexcept { return m_asyncPSOGeneration.load(std::memory_order_acquire); }
@@ -136,7 +137,6 @@ public:
 	ShaderBundle CompileShaders(const ShaderInfoBundle& shaderInfoBundle, org::BackendInstanceId backendInstance);
 	// For org::PipelineLibrary's builds. A reload reads the source files again before asking the shader store.
 	ShaderBundle CompileShadersForPipelineLibrary(const ShaderInfoBundle& shaderInfoBundle, org::BackendInstanceId backendInstance, bool bypassCache);
-	void PrecompileMaterialEvalShaderArtifact(MaterialCompileFlags materialCompileFlags);
 	void PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle);
 	ShaderLibraryBundle CompileShaderLibrary(const ShaderLibraryInfo& libraryInfo, const std::vector<DxcDefine>& defines = {});
 
@@ -237,11 +237,9 @@ private:
     };
     std::shared_ptr<LayoutGeneration> m_layoutGeneration = std::make_shared<LayoutGeneration>();
 
-    std::unordered_map<MaterialCompileFlags, br::PipelineState> m_materialEvalPSOCache;
     std::unordered_map<uint64_t, br::PipelineState> m_rayTracingPSOCache;
     std::unordered_map<uint64_t, br::PipelineState> m_onDemandComputePSOCache;
 
-    std::unordered_set<MaterialCompileFlags> m_pendingMaterialEvalPSOs;
     std::unordered_set<uint64_t> m_pendingRayTracingPSOs;
     std::unordered_set<uint64_t> m_pendingOnDemandComputePSOs;
 
@@ -263,9 +261,8 @@ private:
     std::atomic<uint64_t> m_nextLiveJobId = 1;
     std::atomic<uint64_t> m_pipelineEpoch = 1;
 
-    br::PipelineState CreateMaterialEvalPSO(MaterialCompileFlags materialCompileFlags);
 
-    br::PipelineState CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode);
+    br::PipelineState CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant);
     br::PipelineState BuildComputePipeline(const ComputeRecipe& recipe, const br::diagnostics::RecompileOptions* options = nullptr);
     br::PipelineState RegisterComputePipeline(br::PipelineState state, ComputeRecipe recipe);
     br::PipelineState BuildRayTracingPipeline(const RayTracingPipelineRecipe& recipe);

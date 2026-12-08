@@ -79,6 +79,10 @@ private:
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 
 	std::shared_ptr<org::LazyDynamicStructuredBuffer<EnvironmentInfo>> m_environmentInfoBuffer;
+	// Indexed like the info buffer and written by the SH pass alone. It holds kMaxEnvironmentSH from the start: a resize replays
+	// the CPU shadow, which has zeros where the GPU wrote coefficients.
+	static constexpr uint32_t kMaxEnvironmentSH = 64;
+	std::shared_ptr<org::LazyDynamicStructuredBuffer<EnvironmentSH>> m_environmentSHBuffer;
 	std::mutex m_environmentInfoBufferMutex; // Mutex for thread safety
 
 	unsigned int m_skyboxResolution = 2048;

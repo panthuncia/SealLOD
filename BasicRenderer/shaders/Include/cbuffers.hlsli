@@ -175,5 +175,6 @@ bool GetRootEnablePunctualLights() { return UintRootConstant25 != 0u; }
 uint GetRootScreenSpaceAOMode() { return UintRootConstant26; } // SCREEN_SPACE_AO_MODE_* (shaders/Common/defines.h)
 bool GetRootEnableSkybox() { return UintRootConstant27 != 0u; }
 bool GetRootEnableRayTracedSunShadow() { return UintRootConstant28 != 0u; }
+uint GetRootDeferredTileListBase() { return UintRootConstant29; }
 
 #endif // __CBUFFERS_HLSL__

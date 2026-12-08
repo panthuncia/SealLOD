@@ -11,6 +11,72 @@
       "source": "BasicRenderer/BasicRenderer/src/Runtime/Device/DescriptorHeapManager.h",
       "target": "BasicRenderer/OpenRenderGraph/src/include/Managers/Singletons/DescriptorHeapManager.h",
       "reason": "Pre-existing renderer/ORG lifecycle integration. Preserve selected device, fence retirement, and drain timing; do not replace with a new forwarding facade during path cleanup."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodBindings.h",
+      "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/Hair/BrHairBindings.h",
+      "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/Hair/BrHairExtension.h",
+      "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/Hair/BrHairSceneSource.h",
+      "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/Hair/BrHairShaderInterfaces.h",
+      "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/Transparency/BrOitBindings.h",
+      "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Pipeline/ShaderCompilation/RendererShaderStore.h",
+      "reason": "The demo passes br::shaderstore::SourceRoot()/shaders/host/hair to RegisterBrHairShaderInterfaces. The shader store is private; hosts need a public shader source-root query (or the hair integration should resolve its own root) before this can go."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Runtime/Device/DeviceManager.h",
+      "reason": "The demo's pathtracing.get/set command reads GetPathTracingSupported and GetPathTracingUnsupportedReason from the private DeviceManager singleton. Replacing it needs a public device-capability query."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Runtime/Device/RenderDeviceAccess.h",
+      "reason": "The demo's D3D12 validation probes (pipeline-replacement smoke test, ProbeD3D12Validation) take the native device through private br::extensions::GetRenderDevice. Replacing it needs a public device accessor for diagnostics hosts."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
+      "reason": "The demo drives settings (loadModel, loadScript, upscalingMode) through the private SettingsManager singleton. Moving it to the public SettingAccess/SettingsCommands surface touches many demo call sites."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/CLodCacheTool/GltfSceneBuild.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Assets/Import/GlTF/GlTFLoader.h",
+      "reason": "The command-line cache builder reuses the renderer's private glTF scene description and texture-request code (GlTFLoader::DescribeScene, SceneTextureRequests). Exposing them needs a public glTF import API; the tool is in this repository and builds with the renderer's src include path."
     }
   ]
 }

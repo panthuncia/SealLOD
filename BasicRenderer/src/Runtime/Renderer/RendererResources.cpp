@@ -9,7 +9,7 @@
 #include "Runtime/Resources/ResourceManager.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Assets/Textures/TextureFactory.h"
-#include "Materials/MaterialManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
 #include "Lighting/Environment/EnvironmentManager.h"
 #include "PostProcessing/Upscaling/UpscalingManager.h"
 #include "PostProcessing/FidelityFX/FFXManager.h"
@@ -37,7 +37,7 @@ void Renderer::CreateGlobalResources() {
         }
     }
 
-    m_openPBRLookupResources = CreateOpenPBRLookupResources(*m_pTextureFactory);
+    m_slabLookupResources = CreateSlabLookupResources(*m_pTextureFactory);
 }
 
 std::shared_ptr<org::PixelBuffer> Renderer::EnsureBrdfLut() {

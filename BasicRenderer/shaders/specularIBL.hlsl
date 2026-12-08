@@ -4,6 +4,8 @@
 #include "include/IBL.hlsli"
 #include "include/utilities.hlsli"
 #include "include/debugPayload.hlsli"
+// Slab pixels through the shared closure API; SpecularIBLPass declares Materials::Slab::* and the prefiltered cubemaps.
+#include "include/slab/slabLighting.hlsli"
 
 // UintRootConstant0 is screen-space reflection SRV
 // UintRootConstan1 is depth texture SRV
@@ -46,34 +48,25 @@ float4 PSMain(FULLSCREEN_VS_OUTPUT input) : SV_Target
     
     float3 viewDirWS = normalize(mainCamera.positionWorldSpace.xyz - positionWS.xyz);
     
+    // A domain pixel (layout 5, P5b.3) is its contributor's to light: no specular IBL from the generic surface model.
+    if (SlabLightingPixelIsDomain(uint2(input.position.xy)))
+    {
+        return float4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+
     FragmentInfo fragmentInfo;
     GetFragmentInfoCanonicalSurface(input.position.xy, viewDirWS, positionVS, positionWS, GetRootScreenSpaceAOMode(), fragmentInfo);
     
-    float3 specularIBL = evaluateSpecularIBLFromSSR(
-        reflectionColor.rgb,
-        fragmentInfo.normalWS,
-        fragmentInfo.bentNormalWS,
-        fragmentInfo.diffuseAmbientOcclusion,
-        fragmentInfo.albedo,
-        fragmentInfo.dielectricSpecularF0,
-        fragmentInfo.dielectricSpecularWeight,
-        fragmentInfo.weightedSpecularIor,
-        fragmentInfo.metalAverageFresnel,
-        fragmentInfo.metalSpecularF0,
-        fragmentInfo.metalSpecularWeight,
-        fragmentInfo.roughness,
-        fragmentInfo.perceptualRoughness,
-        fragmentInfo.specularAlpha,
-        fragmentInfo.coatColor,
-        fragmentInfo.coatF0,
-        fragmentInfo.coatWeight,
-        fragmentInfo.coatIor,
-        fragmentInfo.coatDarkening,
-        fragmentInfo.coatRoughness,
-        fragmentInfo.fuzzColor,
-        fragmentInfo.fuzzWeight,
-        fragmentInfo.fuzzRoughness,
-        fragmentInfo.NdotV);
+    // A pixel the header does not cover has no closure to reflect.
+    float3 specularIBL = 0.0f.xxx;
+    SlabSurface slabSurface;
+    if (LoadSlabLightingSurface(fragmentInfo, slabSurface))
+    {
+        // The reflection sample was traced for V1 NormalRoughness, the top visible interface (D6): the cover's reflection on a
+        // covered pixel, else closure 0; the other closures take the prefiltered environment (SlabLightingTracedClosure).
+        specularIBL = EvaluateSlabIBL(slabSurface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS, fragmentInfo.diffuseAmbientOcclusion,
+            perFrameBuffer.activeEnvironmentIndex, false, true, true, reflectionColor.rgb).specular;
+    }
 
     if (perFrameBuffer.outputType == OUTPUT_SPECULAR_IBL) {
         RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];

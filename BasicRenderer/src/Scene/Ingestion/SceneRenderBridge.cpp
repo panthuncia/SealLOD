@@ -999,9 +999,9 @@ void SceneRenderBridge::IngestSnapshot(const SceneFrameSnapshot& snapshot,
     criticalIngestion.Commit();
 }
 
-void SceneRenderBridge::Sync(Scene& scene, const SceneIngestionServices& services,
+void SceneRenderBridge::Sync(Scene& scene, uint64_t snapshotSequence, const SceneIngestionServices& services,
     const SceneIngestionConfiguration& configuration) {
-    IngestSnapshot(ExportSnapshot(scene, 0, 0), services, configuration);
+    IngestSnapshot(ExportSnapshot(scene, snapshotSequence, 0), services, configuration);
 }
 
 bool SceneRenderBridge::HasPrimaryCamera() const {

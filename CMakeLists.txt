@@ -429,6 +429,12 @@ add_subdirectory("Plugins/DepthPyramid")
 add_subdirectory("Plugins/StochasticLighting")
 # Terrain texturing (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
 add_subdirectory("Plugins/Terrain")
+# The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): SlabCore (the slab material language's CPU
+# side), the module's names and lookup tables (ORGMaterials::Materials) and the closure and surface shaders.
+add_subdirectory("Plugins/Materials")
+# A slab closure kind defined outside the materials module and registered with it (P5b.5): the generic kind tests' external kind
+# and the demo's BR_EXAMPLE_MATERIAL_KINDS.
+add_subdirectory("Plugins/ExampleMaterialKinds")
 # The renderer compiles the modules' shaders at run time from a folder per module in its runtime root (beside shaders/), each
 # registered as the module's include prefix (src/Integrations/BrModuleShaderRoots.cpp: br::RegisterRendererShaderIncludePrefixes,
 # and the module again from its options' shaderDirectory). The VSM's come from VsmShaders/ ("VsmShaders/" prefix), through
@@ -450,6 +456,17 @@ stochastic_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer
 # And the terrain module's, from TerrainShaders/ ("TerrainShaders/" prefix). They include the renderer's
 # TerrainHost/terrain_textures.hlsli, and the renderer's material shaders include its terrain.hlsli.
 terrain_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/TerrainShaders")
+# And the materials module's, from MaterialsShaders/ ("MaterialsShaders/" prefix): the closure and surface headers the renderer's
+# material evaluation and lighting include. The WARP slab tests compile them from the same staged folder.
+materials_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/MaterialsShaders")
+# The example material kind's HLSL (Plugins/ExampleMaterialKinds), registered as "ExampleKindsShaders/" when the demo registers
+# the kind (BR_EXAMPLE_MATERIAL_KINDS=1).
+example_material_kinds_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleKindsShaders")
+foreach(_slab_gpu_test SlabGpuTests SlabComposeGpuTests SlabSurfaceGpuTests)
+    if(TARGET ${_slab_gpu_test})
+        add_dependencies(${_slab_gpu_test} BasicRenderer_MaterialsShaders)
+    endif()
+endforeach()
 add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")

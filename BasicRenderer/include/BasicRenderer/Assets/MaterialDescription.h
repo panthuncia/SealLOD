@@ -10,6 +10,7 @@
 #include <cctype>
 
 #include "BasicRenderer/Assets/MaterialBlendState.h"
+#include "BasicRenderer/Assets/MaterialGlint.h"
 #include "BasicRenderer/Assets/DefaultedOptional.h"
 
 class TextureAsset;
@@ -18,6 +19,23 @@ enum class MaterialModel : uint32_t {
     LegacyPreviewSurface = 0,
     OpenPBR = 1,
 };
+
+// The content family a description came from (docs/material/Slab_Implementation_Plan.md P5): set by each importer, kept
+// through Material::Describe, and counted per backend (GetMaterialBackendStats). Append only: the values are reported.
+enum class MaterialSourceFamily : uint32_t {
+    Unknown = 0,
+    GlTF = 1,
+    Usd = 2,
+    Nif = 3,          // BRNifly / NIF importer
+    Assimp = 4,
+    SarpProtocol = 5, // SARP's scene protocol materials (MaterialBridge)
+    SarpStatic = 6,   // SARP's static scene (AssetBridge)
+    SarpTerrain = 7,
+    SarpGrass = 8,
+    Count = 9,
+};
+
+const char* MaterialSourceFamilyName(MaterialSourceFamily family);
 
 enum class ObjectSurfaceSamplingMode : uint32_t {
     None = 0,
@@ -46,6 +64,15 @@ struct OpenPBRTextureBindings {
     TextureAndConstant fuzzColor = {};
     TextureAndConstant fuzzWeight = {};
     TextureAndConstant fuzzRoughness = {};
+};
+
+// A texture a slab program binds beyond the fixed slots and the OpenPBR coat/fuzz textures: published in the material's
+// binding span (Slab_Implementation_Plan.md P3.3) under `role`, a value in [8, 32) the program assigns
+// (::materials::kMaterialBindingRoleFirstAdditional). Streamed like every material texture.
+struct MaterialAdditionalTexture {
+    std::uint32_t role = 8;
+    bool color = false; // loaded as colour (sRGB) rather than data
+    TextureAndConstant binding = {};
 };
 
 struct OpenPBRMaterialParameters {
@@ -123,10 +150,20 @@ inline void BuildMaterialUvTransformGpu(const MaterialUvTransform& transform, Di
     offset = transform.offset;
 }
 
+// A registered closure kind for the material's base (P5b.5; Materials/MaterialKinds.h): the kind's name (its SLAB_CLOSURE_KIND_
+// suffix, e.g. "EXTERNAL_DIFFUSE") and constant parameters it encodes into its 16-byte record. Empty name: the base is a Slab
+// closure. A name no module registered lowers as a Slab closure (LoweringReason::UnknownExtensionKind).
+struct MaterialExtensionKind {
+    std::string name;
+    std::vector<float> parameters;
+    bool operator==(const MaterialExtensionKind&) const = default;
+};
+
 struct MaterialDescription {
     MaterialModel materialModel = MaterialModel::LegacyPreviewSurface;
     std::uint64_t sourceMaterialIdentity = 0;
     std::uint32_t semanticFamily = 0;
+    MaterialSourceFamily sourceFamily = MaterialSourceFamily::Unknown;
     std::uint32_t surfaceFlags = 0;
     std::uint32_t diagnosticReason = 0;
     DirectX::XMFLOAT3 resolvedSpecularF0 = { 0.04f, 0.04f, 0.04f };
@@ -169,9 +206,11 @@ struct MaterialDescription {
     TextureAndConstant	normal = {};
     OpenPBRMaterialParameters openPBR = {};
     OpenPBRTextureBindings openPBRTextures = {};
+    std::vector<MaterialAdditionalTexture> additionalTextures = {};
     bool glintEnabled = false;
-    DirectX::XMFLOAT4 glintParameters = { 1.5f, 0.0f, 0.015f, 2.0f };
+    MaterialGlint glint = {};
     MaterialUvTransform uvTransform = {};
+    MaterialExtensionKind extensionKind = {};
 };
 
 inline OpenPBRMaterialParameters TranslateLegacyMaterialDescriptionToOpenPBR(const MaterialDescription& desc) {

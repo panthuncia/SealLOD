@@ -18,6 +18,7 @@
 #include "Render/PassBuilders.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Runtime/Settings/SettingsManager.h"
+#include <Materials/ClosureLighting.h>
 
 namespace br::render {
 
@@ -57,13 +58,9 @@ namespace br::render {
 		// stochastic.surface (shaders/host/stochastic/stochastic_surface.hlsli): the canonical surface and its OpenPBR shading, as the
 		// deferred pass declares them.
 		void DeclareSurface(org::PassBuilder& builder) {
-			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, Builtin::PerMaterialOpenPBRDataBuffer,
-				Builtin::Surface::BaseColorOpacity, Builtin::Surface::NormalRoughness, Builtin::Surface::SpecularAo, Builtin::Surface::Emissive,
-				Builtin::Surface::Identity, Builtin::Surface::Payload0, Builtin::Surface::Payload1, Builtin::Surface::Records,
-				Builtin::OpenPBR::FuzzLTC, Builtin::OpenPBR::IdealMetalEnergyComplement, Builtin::OpenPBR::IdealMetalAverageEnergyComplement,
-				Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement);
-			builder.ShaderResource(Builtin::OpenPBR::OpaqueDielectricEnergyComplement,
-				org::SrvView{ static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull) });
+			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, Builtin::PerMaterialOpenPBRDataBuffer);
+			// The canonical surface and the closure tables: pixels are lit through the shared closure API (stochastic_surface.hlsli).
+			::materials::DeclareClosureLighting(builder, {});
 		}
 
 	} // namespace

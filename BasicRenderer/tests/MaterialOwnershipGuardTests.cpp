@@ -18,7 +18,7 @@
 #include <mutex>
 #include <thread>
 
-#include "Materials/MaterialOwnershipGuards.h"
+#include "Integrations/Materials/Store/MaterialOwnershipGuards.h"
 
 namespace {
 

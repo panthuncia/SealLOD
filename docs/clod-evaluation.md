@@ -239,7 +239,7 @@ at that point against the footprint's leaves.
 Widening never changes selection, so plain and widened compare at exactly the same triangles. `specular.spread_area_fraction`,
 `specular.unmatched_samples` and `specular.coarse_zero_normal_samples` are per mesh. Simplified triangles past 60,000 per mesh are
 sampled at a stride; Bistro takes about 7 minutes per variant. `memory.pages` counts the spread blocks as stream `normal_spread`.
-See [clod-appearance-stage6.md](clod-appearance-stage6.md#step-2-uv-remap-blocks-for-chart-crossing-groups-implemented).
+See [clod-appearance-stage6.md](clod-appearance-stage6.md#step-3-roughness-from-the-normal-spread-a-coarse-surface-hides-implemented).
 
 ### Appearance at runtime cuts
 

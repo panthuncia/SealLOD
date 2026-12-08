@@ -21,7 +21,7 @@ namespace br::render {
 class EnvironmentJobGraph {
 public:
     EnvironmentJobGraph(std::shared_ptr<org::Runtime> runtime, EnvironmentWorkServices work,
-        std::shared_ptr<org::Resource> environmentInfo, uint32_t framesInFlight);
+        std::shared_ptr<org::Resource> environmentSH, uint32_t framesInFlight);
     ~EnvironmentJobGraph();
     EnvironmentJobGraph(const EnvironmentJobGraph&) = delete;
     EnvironmentJobGraph& operator=(const EnvironmentJobGraph&) = delete;

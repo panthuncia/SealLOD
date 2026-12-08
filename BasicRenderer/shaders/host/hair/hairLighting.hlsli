@@ -178,17 +178,16 @@ bool HairLightingOpaqueInsideBox(float3 position, float3 toLight, float exitDist
 #endif
 }
 
-// The renderer keeps the spherical harmonics convolved with the cosine lobe (irradianceSH, IBL.hlsli), scaled to integers.
+// The renderer keeps the spherical harmonics convolved with the cosine lobe (irradianceSH, IBL.hlsli).
 HairEnvironmentSH HairLightingLoadEnvironment()
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    StructuredBuffer<EnvironmentInfo> environments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Environment::InfoBuffer)];
-    const EnvironmentInfo info = environments[perFrame.activeEnvironmentIndex];
+    StructuredBuffer<EnvironmentSH> environments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Environment::IrradianceSHBuffer)];
+    const EnvironmentSH sh = environments[perFrame.activeEnvironmentIndex];
     HairEnvironmentSH environment;
     for (uint i = 0u; i < 9u; ++i)
     {
-        environment.coefficients[i] = float3(info.sphericalHarmonics[3u * i], info.sphericalHarmonics[3u * i + 1u],
-            info.sphericalHarmonics[3u * i + 2u]) * (info.sphericalHarmonicsScale * SH_FLOAT_SCALE_INVERSE);
+        environment.coefficients[i] = sh.coefficients[i].rgb;
     }
     return environment;
 }

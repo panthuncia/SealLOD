@@ -354,7 +354,7 @@ alias plan's required memory is the same with and without them. At full resoluti
 `stochasticLightingSamplesPerPixel` (so a change of it rebuilds the graph, at full resolution only): about 210 MB at the default 2.
 
 **Store, not recompute.** The slots store the estimate rather than recomputing it in shading, which would need the surface
-rebuilt (canonical surface, material, OpenPBR state) and the BRDF evaluated again. The packing rounds the mantissas
+rebuilt (canonical surface, slab storage) and the closures evaluated again. The packing rounds the mantissas
 stochastically with one number per slot, so the stored value's expectation is the estimate's, and its range (2^-20 to 2^20)
 covers the estimator's fireflies. The rays store direction and length and rebuild the origin, which keeps an entry at 12 bytes
 instead of 24.
@@ -471,12 +471,12 @@ undenoised path build no guide pass and bind no guide.
 The rest of this section (demodulation, rectification, the spike limit, the blend, the spatial filter) applies to the ratio in
 the normalized path and to demodulated radiance in the radiance path.
 
-**The guide's per-light term** (`STOCHASTIC_GUIDE_CHEAP_BRDF` 2): GGX D and correlated Smith shared by both specular lobes, each
-with its Schlick Fresnel and the dielectric's energy compensation, and Lambert diffuse with both halves of its energy
-compensation. It leaves out coat, fuzz, glint, EON diffuse roughness and the per-light metal table, so with
-`STOCHASTIC_GUIDE_MID_FALLBACK` 1 a pixel whose material has any of those takes the full BRDF instead (the choice made per pixel,
-outside the light loop). The guide is therefore exact everywhere. The BRDF's view terms are built once per pixel
-(`OpenPBRBaseLayerViewTerms`, `OpenPBRSurfaceBrdfFrame`).
+**The guide's per-light term** is the host's exact contribution: BasicRenderer's is the pixel's slab closure sum
+(`StochasticBrSlabContribution`, the deferred loop's `SlabSurfaceEvaluate`), so the guide is exact everywhere. The host has no
+cheaper term (`StochasticHostGuideFast` is false), so the guide compiles one walk. Until P5b.4 (docs/material
+Slab_Implementation_Plan.md) BasicRenderer also had an OpenPBR "middle term" with a per-pixel fallback
+(`STOCHASTIC_GUIDE_CHEAP_BRDF`, `STOCHASTIC_GUIDE_MID_*`, `STOCHASTIC_GUIDE_PIXEL_BRDF`); it went with the OpenPBR lighting,
+since it never matched a slab pixel.
 
 **The far-field guide** (`STOCHASTIC_GUIDE_FAR_FIELD`, 1). In froxels of more than `STOCHASTIC_GUIDE_SMALL_FROXEL` lights:
 
@@ -755,12 +755,9 @@ The guide's switches (`Stochastic.Guide.PSO`):
 | `STOCHASTIC_GUIDE_SHARE`, `STOCHASTIC_GUIDE_SHARE_MAX_LIGHTS` | 0.125, 64 | A light carrying at least SHARE of the box's point and spot light (at its centre) is exact, fading to 0 at half that; the test (one more walk) only runs in slots of at most MAX lights. 0: off. |
 | `STOCHASTIC_GUIDE_DEPTH_BINS` | 5 | Depth bins per octave that split a froxel's pixels of one group into separate boxes. |
 | `STOCHASTIC_GUIDE_FAR_SPECULAR` | 0 | The far light's specular: 0 smooth (max(N0 · G, 0.05 \|G\|) / π); 1 the virtual light's through the BRDF. |
-| `STOCHASTIC_GUIDE_CHEAP_BRDF` | 2 | The per-light term. 0: the full BRDF. 1: Lambert + GGX D (selection's cheap importance; biased, since Fresnel and masking vary with the normal map). 2: the middle term, exact with the fallback. |
-| `STOCHASTIC_GUIDE_MID_FALLBACK` | 1 | With 2: the per-pixel fallback to the full BRDF. 0: the middle term everywhere: faster, exact only on materials without coat, fuzz, glint, metal or diffuse roughness. |
-| `STOCHASTIC_GUIDE_MID_DIFFUSE`, `STOCHASTIC_GUIDE_MID_LAYERS`, `STOCHASTIC_GUIDE_MID_FAR` | 1, 0, 0 | With 2: the diffuse (0 Lambert × the view's compensation alone; 1 with the light's table; 2 full EON); the coat and fuzz per light inside the middle term; the far field's exact lights through the middle term too. |
 | `STOCHASTIC_GUIDE_SIGNATURE_LOBES` | 2 | The signature's per-light measure with the exact guide. The far-field guide always uses 3, the light's incident radiance. |
 | `STOCHASTIC_GUIDE_NORMAL`, `STOCHASTIC_GUIDE_SHADING_FLOOR` | 0, 0.25 | `STOCHASTIC_GUIDE_FAR_FIELD` 0 only. 1: the guide from the geometric normal (biased: depth normals are noisy at pixel scale). |
-| `STOCHASTIC_GUIDE_PIXEL_BRDF`, `STOCHASTIC_GUIDE_FRAGMENT_ALBEDO`, `STOCHASTIC_GUIDE_SKIP_EMPTY_FAR` | 1, 1, 1 | Exact speed-ups: the BRDF's view terms once per pixel, the albedos from the loaded surface, no far-field machinery in groups without a large froxel. |
+| `STOCHASTIC_GUIDE_FRAGMENT_ALBEDO`, `STOCHASTIC_GUIDE_SKIP_EMPTY_FAR` | 1, 1 | Exact speed-ups: the albedos from the loaded surface, no far-field machinery in groups without a large froxel. |
 
 ### Speed options
 
@@ -768,19 +765,15 @@ Options that trade quality for time, all off by default:
 
 | Option | How to enable | Saves | Cost |
 |---|---|---|---|
-| Guide middle term without the fallback | `STOCHASTIC_GUIDE_MID_FALLBACK` 0 on `Stochastic.Guide.PSO` | 0.14-0.42 ms of the guide (16-1024 lights) | None on content without coat, fuzz, glint, metal or diffuse roughness (all of Zorah); elsewhere an inexact guide, which biases. Never with `stochasticLightingPaired`. |
 | Floor's spatial taps 4 → 2 | `DENOISE_SPATIAL_FLOOR_TAP_COUNT` 2 on `Stochastic.DenoiseSpatial.PSO` | about 0.07 ms | About 2% more pixel noise after DLSS. |
 | Wide spatial kernel 12 → 6 taps | `DENOISE_SPATIAL_TAP_COUNT` 6 on `Stochastic.DenoiseSpatial.PSO` | 0.13-0.17 ms | Converged pixels don't use it; more lag and error behind moving lights. |
 | Share threshold 1/8 → 1/4 | `STOCHASTIC_GUIDE_SHARE` 0.25f on `Stochastic.Guide.PSO` | up to 0.55 ms at 256 lights | More slow noise where the far field is used. |
 | 16 candidates | `STOCHASTIC_CANDIDATE_COUNT` 16u on `Stochastic.Select.PSO` | 0.10-0.15 ms at 256-1024 lights; nothing at 64 or fewer | None measurable at 64 lights; not measured above. |
 | 1 sample per pixel | `stochasticLightingSamplesPerPixel` 1 (`SARP_STOCHASTIC_SAMPLES=1`) | 0.2-0.3 ms at 16-64 lights | A few percent more noise after DLSS (more with more lights); still unbiased. |
 
-The guide's registers (2026-11-21, NVPerf, 2560×1600): 161 a thread at the defaults, 24% occupancy. `STOCHASTIC_GUIDE_CHEAP_BRDF`
-0 (the full BRDF, as exact as 2 with its fallback) or `STOCHASTIC_GUIDE_FAR_FIELD` 0 bring it to 128 (31%). Neither is a speed
-option: with the full BRDF the guide was 9% slower in spite of the occupancy (16 lights 0.93 → 1.03 ms, 256 lights 2.34 → 2.50
-ms, A/B/A/B in one session), so the middle term's cheaper per-light work outweighs the register step, and the far field is a
-feature. Getting the default under 128 would need the peak located (Nsight's per-line live registers): with both the middle
-term's walk and the far field compiled in it is 161, with either alone 128.
+The guide's registers (2026-11-21, NVPerf, 2560×1600, before P5b.4): 161 a thread with the OpenPBR middle term's walk and the
+far field, 128 with either alone. The middle term was 9% faster than the full OpenPBR BRDF per light (16 lights 0.93 vs 1.03
+ms). Since P5b.4 the guide walks the slab contribution only; its cost and registers have not been measured since.
 
 ## Shading convention
 
@@ -789,7 +782,7 @@ term's walk and the far field compiled in it is 161, with either alone 128.
     f_i · V / p(i)
 
 where `f_i` is the light's unshadowed contribution exactly as the deferred loop computes it
-(`EvaluateDirectLightContribution`), and `V` is whether one ray reaches a point drawn uniformly from the solid angle the
+(`SlabSurfaceEvaluate` times the incident radiance), and `V` is whether one ray reaches a point drawn uniformly from the solid angle the
 light's sphere subtends (radius `sourceRadius`, at least 1 cm, the light model's falloff floor). The expected value is
 `f_i` times the visible fraction of the emitter. Lit, unoccluded surfaces therefore match the virtual-shadow-map mode
 exactly, and only shadows differ. As in MegaLights, emission and the BRDF are not integrated over the emitter's area; a
@@ -974,7 +967,7 @@ An empty token reaches `RecordingContext::View` as "Foreign or stale declared vi
 | `Plugins/StochasticLighting/shaders/` | The passes' shaders: `stochasticSelect.hlsl`, `stochasticTrace.hlsl` and `stochasticShade.hlsl` (the estimator's three kernels; with visibility gradients, the records, the matched rays and the held gradient), `stochasticReference.hlsl`, `stochasticDenoise.hlsl`, `stochasticGuide.hlsl`. |
 | `Plugins/StochasticLighting/shaders/include/stochasticSplit.hlsli` | What the estimator's kernels pass between them: sample slots, pixel words, the ray list's entries, the shared-exponent radiance packing. |
 | `BasicRenderer/shaders/host/stochastic/stochastic_lights.hlsli` | BasicRenderer's `stochastic.lights`: its `LightInfo` table, the light model's falloff, the light grid's froxel as the candidates, the directional scan. |
-| `BasicRenderer/shaders/host/stochastic/stochastic_surface.hlsli` | BasicRenderer's `stochastic.surface`: the canonical surface as the deferred pass rebuilds it, the OpenPBR light loop's contribution, selection's importance and the guide's BRDF knobs (`STOCHASTIC_GUIDE_*`). |
+| `BasicRenderer/shaders/host/stochastic/stochastic_surface.hlsli` | BasicRenderer's `stochastic.surface`: the slab surface as the deferred pass rebuilds it, its closure sum per light, selection's importance (the slab guide's mixture) and the guide's exact term. |
 | `BasicRenderer/shaders/host/stochastic/stochastic_visibility.hlsli` | BasicRenderer's `stochastic.visibility`: one ray through CLod's ray tracing scene (`STOCHASTIC_SHADOW_RAY_FLAGS`). |
 | `BasicRenderer/src/Integrations/Stochastic/BrStochastic.*` | BasicRenderer's use of the module: options from the settings, each frame's `stochastic::Frame` (MakeBrStochasticFrame), what its interfaces read, the TLAS root values, the scene revision, and the bindings of `stochastic::in` to its resources. |
 | `scripts/stochastic_scaling.sh`, `scripts/stochastic_scaling_analysis.py` | The benchmark runner and its analysis ("Running the benchmarks"). |

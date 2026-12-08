@@ -64,7 +64,7 @@ namespace {
     // keep after the rewrite, and the ResourceDescriptorIndexN tokens cbuffers.hlsli declares.
     const org::services::slots::ScanOptions& BrslScanOptions()
     {
-        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "VsmIn::", "Oit::", "OitIn::", "Cortao::", "Stochastic::", "StochasticIn::", "Terrain::" } };
+        static const org::services::slots::ScanOptions options{ { "Builtin::", "CLod::", "Vsm::", "CLodRt::", "CLodIn::", "VsmIn::", "Oit::", "OitIn::", "Cortao::", "Stochastic::", "StochasticIn::", "Terrain::", "Materials::" } };
         return options;
     }
 
@@ -101,6 +101,10 @@ namespace {
             { "Builtin::Surface::Identity", "sarp.surface.identity" },
             { "Builtin::Surface::Payload0", "sarp.surface.payload0" },
             { "Builtin::Surface::Payload1", "sarp.surface.payload1" },
+            { "Builtin::Surface::SlabHeader", "br.surface.slab-header" },
+            { "Builtin::Surface::SlabFuzz", "br.surface.slab-fuzz" },
+            { "Builtin::Surface::SlabGlint", "br.surface.slab-glint" },
+            { "Builtin::Surface::SlabExt", "materials.surface.slab-ext" },
             { "Builtin::Surface::Records", "sarp.surface.records" },
         };
         for (const Alias& alias : aliases) {
@@ -812,8 +816,6 @@ void PSOManager::Cleanup() {
     std::scoped_lock lock(m_cacheMutex, m_livePipelineMutex);
     m_asyncPSOGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_deferredPSOCache.clear();
-    m_materialEvalPSOCache.clear();
-    m_pendingMaterialEvalPSOs.clear();
     m_rayTracingPSOCache.clear();
     m_pendingRayTracingPSOs.clear();
     m_onDemandComputePSOCache.clear();
@@ -831,32 +833,21 @@ void PSOManager::Cleanup() {
     pCompiler.Reset();
 }
 
-const br::PipelineState& PSOManager::GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode) {
-    const uint64_t key = static_cast<uint64_t>(psoFlags) | (static_cast<uint64_t>(shadowingMode) << 32u);
+const br::PipelineState& PSOManager::GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant) {
+    const uint64_t key = static_cast<uint64_t>(psoFlags) | (static_cast<uint64_t>(shadowingMode) << 32u) | (static_cast<uint64_t>(variant) << 40u);
     return FindOrCreatePipelineState(m_cacheMutex, m_deferredPSOCache, key, [&]() {
         return RegisterPipeline(
-            CreateDeferredPSO(psoFlags, shadowingMode),
-            "Material.Deferred.flags=" + std::to_string(psoFlags) + ".shadowing=" + std::to_string(shadowingMode),
+            CreateDeferredPSO(psoFlags, shadowingMode, variant),
+            "Material.Deferred.flags=" + std::to_string(psoFlags) + ".shadowing=" + std::to_string(shadowingMode) + ".variant=" + std::to_string(variant),
             "Material.Deferred",
             br::extensions::PipelineKind::Graphics,
-            [this, psoFlags, shadowingMode] {
-                return CreateDeferredPSO(psoFlags, shadowingMode);
+            [this, psoFlags, shadowingMode, variant] {
+                return CreateDeferredPSO(psoFlags, shadowingMode, variant);
             });
     });
 }
 
-const br::PipelineState* PSOManager::TryGetMaterialEvalPSO(MaterialCompileFlags materialCompileFlags) {
-    return TryGetOrRequestPipelineState(
-        &PSOManager::m_materialEvalPSOCache,
-        &PSOManager::m_pendingMaterialEvalPSOs,
-        materialCompileFlags,
-        "PSOManager::CompileMaterialEvalPSO",
-        [this, materialCompileFlags]() {
-            return CreateMaterialEvalPSO(materialCompileFlags);
-        });
-}
-
-br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode)
+br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant)
 {
     auto defines = GetShaderDefines(psoFlags, MaterialCompileFlags::MaterialCompileNone);
     // Each variant is compiled for one shadowing mode, which folds the others out. A shader with every mode compiled in
@@ -874,6 +865,13 @@ br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowin
             defines.push_back({ L"VSM_RECEIVER_TELEMETRY", L"1" });
         }
     }
+    // Slab dispatch classification (P4.2): where the pixel comes from, and whether only one-closure pixels are shaded.
+    // Variants: 0 grid, 1 tile list, 2 tile list one-closure, 3 pixel list, 4 grid one-closure.
+    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0" };
+    defines.push_back({ L"DEFERRED_DISPATCH", dispatchValues[std::min<uint32_t>(variant, 4u)] });
+    if (variant == 2u || variant == 4u) {
+        defines.push_back({ L"DEFERRED_SIMPLE_SURFACES", L"1" });
+    }
     br::PipelineState pso = MakeComputePipeline(
         GetComputeRootSignature().GetHandle(),
         L"shaders/deferred.hlsl",
@@ -882,57 +880,6 @@ br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowin
         "DeferredComputePSO"
     );
     return pso;
-}
-
-br::PipelineState PSOManager::CreateMaterialEvalPSO(MaterialCompileFlags materialCompileFlags)
-{
-    auto shaderDefines = GetShaderDefines(0, materialCompileFlags);
-    shaderDefines.push_back({ L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1" });
-    shaderDefines.push_back({ L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1" });
-    shaderDefines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });
-    shaderDefines.push_back({ L"MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS", L"1" });
-    shaderDefines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });
-    if (materialCompileFlags & MaterialCompileFlags::MaterialCompileDoubleSided) {
-        shaderDefines.push_back({ L"VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE", L"1" });
-    }
-    if ((materialCompileFlags & MaterialCompileFlags::MaterialCompileMultipleUvSets) == 0) {
-        shaderDefines.push_back({ L"MATERIAL_EVAL_SINGLE_UV_SET", L"1" }); // utilities.hlsli, MaterialUvCacheAt.
-    }
-
-    spdlog::info(
-        "PSOManager: creating material eval PSO shaderKey=0x{:X} defines={}",
-        static_cast<uint64_t>(materialCompileFlags),
-        shaderDefines.size());
-
-    return MakeComputePipeline(
-        GetComputeRootSignature().GetHandle(),
-        L"shaders/VisUtilEvaluate.hlsl",
-        L"EvaluateMaterialGroupCS",
-        std::move(shaderDefines),
-        "VisUtil_EvaluateMaterialGroupPSO");
-}
-
-void PSOManager::PrecompileMaterialEvalShaderArtifact(MaterialCompileFlags materialCompileFlags)
-{
-    auto shaderDefines = GetShaderDefines(0, materialCompileFlags);
-    shaderDefines.push_back({ L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1" });
-    shaderDefines.push_back({ L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1" });
-    shaderDefines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });
-    shaderDefines.push_back({ L"MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS", L"1" });
-    shaderDefines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });
-    if (materialCompileFlags & MaterialCompileFlags::MaterialCompileDoubleSided) {
-        shaderDefines.push_back({ L"VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE", L"1" });
-    }
-    if ((materialCompileFlags & MaterialCompileFlags::MaterialCompileMultipleUvSets) == 0) {
-        shaderDefines.push_back({ L"MATERIAL_EVAL_SINGLE_UV_SET", L"1" }); // utilities.hlsli, MaterialUvCacheAt.
-    }
-
-    ShaderInfoBundle shaderInfo;
-    shaderInfo.computeShader = { L"shaders/VisUtilEvaluate.hlsl", L"EvaluateMaterialGroupCS", L"cs_6_6" };
-    shaderInfo.defines = std::move(shaderDefines);
-    // Offline preprocessing has no DeviceManager device, so its runtime backend
-    // is intentionally Null. Produce the default renderer-host artifacts.
-    CompileShadersForBackend(shaderInfo, rhi::Backend::D3D12);
 }
 
 void PSOManager::PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle)
@@ -1422,6 +1369,14 @@ std::vector<DxcDefine> PSOManager::GetShaderDefines(UINT psoFlags, MaterialCompi
         DxcDefine macro;
         macro.Value = L"1";
         macro.Name = L"PSO_OBJECT_SPACE_NORMAL_MAP";
+        defines.insert(defines.begin(), macro);
+    }
+    if (const uint32_t slabTemplate = GetMaterialSlabTemplate(static_cast<MaterialCompileFlags>(materialFlags)); slabTemplate != 0u) {
+        // The template id (slabTemplateIds.hlsli): what the evaluation writes to deferred storage (canonicalSurface.hlsl).
+        static constexpr const wchar_t* kTemplateIds[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7" };
+        DxcDefine macro;
+        macro.Value = kTemplateIds[slabTemplate & 7u];
+        macro.Name = L"PSO_SLAB_TEMPLATE";
         defines.insert(defines.begin(), macro);
     }
     if (materialFlags & MaterialCompileFlags::MaterialCompileObjectTriplanar) {
@@ -2388,7 +2343,6 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
         // Existing cache entries stay intact because their replaceable slots are
         // rebuilt through m_livePipelines below.
         m_asyncPSOGeneration.fetch_add(1, std::memory_order_acq_rel);
-        m_pendingMaterialEvalPSOs.clear();
         m_pendingRayTracingPSOs.clear();
         m_pendingOnDemandComputePSOs.clear();
 

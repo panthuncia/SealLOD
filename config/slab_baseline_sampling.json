@@ -1,0 +1,141 @@
+{
+  "name": "Slab material baselines (docs/material/Slab_Implementation_Plan.md P0.4)",
+  "_comment": "GPU time of the passes a material change touches. Run with MaterialBaselines.cs and SLAB_BASELINE_PROFILE=1, which starts one experiment per lighting path; passes a path lacks are optional. Sized so a whole four-mode run fits in 60 s.",
+  "readiness": {
+    "stable_frames": 30,
+    "settling_frames": 10,
+    "timeout_ms": 20000
+  },
+  "statistics": {
+    "minimum_samples": 30,
+    "maximum_samples": 60,
+    "confidence_level": 0.95,
+    "relative_half_width": 0.02
+  },
+  "output": {
+    "database": "out/slab_baseline_sampling.sqlite",
+    "last_run_summary": "out/slab_baseline_sampling.md"
+  },
+  "metrics": [
+    {
+      "id": "gpu_time",
+      "name": "render_graph_gpu_time",
+      "output_name": "GPU time",
+      "unit": "ms",
+      "source": "render_graph_gpu_time",
+      "relative_half_width": 0.02
+    }
+  ],
+  "passes": [
+    {
+      "id": "build_pixel_list",
+      "name": "BuildPixelListPass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": true,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "material_evaluation",
+      "name": "EvaluateMaterialGroupsPass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": true,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "slab_tile_classify",
+      "name": "SlabTileClassifyPass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "deferred_shading",
+      "name": "DeferredShadingPass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "stochastic_guide",
+      "name": "StochasticGuidePass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "stochastic_select",
+      "name": "StochasticSelectPass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "stochastic_trace",
+      "name": "StochasticTracePass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "stochastic_shade",
+      "name": "StochasticShadePass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "stochastic_denoise_temporal",
+      "name": "StochasticDenoiseTemporalPass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "stochastic_denoise_spatial",
+      "name": "StochasticDenoiseSpatialPass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    },
+    {
+      "id": "path_trace",
+      "name": "PathTracePass",
+      "queue": "Compute",
+      "occurrence": 0,
+      "required": false,
+      "metrics": [
+        "gpu_time"
+      ]
+    }
+  ]
+}

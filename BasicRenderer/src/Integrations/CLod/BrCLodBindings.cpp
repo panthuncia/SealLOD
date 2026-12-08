@@ -14,6 +14,7 @@
 #include <CLod/Runtime/CLodShaderInterfaces.h>
 
 #include "Integrations/DepthPyramid/BrDepthPyramid.h"
+#include <Materials/ClosureLighting.h>
 
 namespace br::render {
 
@@ -178,20 +179,18 @@ namespace br::render {
 				Srv(Builtin::Light::BufferGroup),
 				Srv(Builtin::Environment::PrefilteredCubemapsGroup),
 				Srv(Builtin::Environment::InfoBuffer),
+				Srv(Builtin::Environment::IrradianceSHBuffer),
 				Srv(Builtin::Light::ActiveLightIndices),
 				Srv(Builtin::Light::InfoBuffer),
 				Srv(Builtin::Light::DirectionalLightCascadeBuffer),
 				Srv(Builtin::Light::GridCells),
 				Srv(Builtin::Light::GridIndices),
-				Srv(Builtin::OpenPBR::FuzzLTC),
-				Srv(Builtin::OpenPBR::IdealMetalEnergyComplement),
-				Srv(Builtin::OpenPBR::IdealMetalAverageEnergyComplement),
-				Srv(Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement),
 				Srv(Builtin::Noise::BlueNoise2D),
 			});
-			ShaderInterfaceResource dielectricEnergy = Srv(Builtin::OpenPBR::OpaqueDielectricEnergyComplement);
-			dielectricEnergy.viewType = static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull);
-			shade.resources.push_back(std::move(dielectricEnergy));
+			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables.
+			// Surfaces are built from the material (BuildSlabMaterialSurface), so the slab rows too: a registered kind's record.
+			for (const std::string_view table : ::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));
+			for (const std::string_view row : ::materials::ClosureMaterialRowNames()) shade.resources.push_back(Srv(row));
 			service.RegisterInterface(std::move(shade));
 		}
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolveCompact, "", {

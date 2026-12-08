@@ -1,5 +1,20 @@
 // VSM_RECEIVER_TELEMETRY comes from PSOManager::CreateDeferredPSO, only with SARP_CLOD_VSM_FRAME_TELEMETRY: it
 // reads Builtin::Shadows::VsmReceiverHistory, which exists and is declared (DeferredShadingPass) only then.
+// Every pixel is lit through the shared slab closure API (lighting.hlsli lightFragmentSurface); DeferredShadingPass declares
+// Materials::Slab::*.
+#define LIGHTING_SLAB_SURFACES 1
+// Slab dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the
+// tiles listed in Materials::Slab::TileList from GetRootDeferredTileListBase(), 2 the complex pixels in Materials::Slab::PixelList
+// (the one-closure class over the grid, dispatch mode 3, is DEFERRED_DISPATCH 0 with DEFERRED_SIMPLE_SURFACES).
+// DEFERRED_SIMPLE_SURFACES compiles the one-closure class: slab surfaces hold one closure, no cover and no distribution
+// variant, and complex pixels (SlabHeaderIsComplex, shaded by the other class) are skipped.
+#if !defined(DEFERRED_DISPATCH)
+#define DEFERRED_DISPATCH 0
+#endif
+#if defined(DEFERRED_SIMPLE_SURFACES)
+#define SLAB_SURFACE_MAX_CLOSURES 1
+#define SLAB_LIGHTING_SINGLE_CLOSURE 1
+#endif
 #include "include/vertex.hlsli"
 #include "include/utilities.hlsli"
 #include "include/cbuffers.hlsli"
@@ -21,8 +36,27 @@ uint DeferredShadowingMode()
 #endif
 }
 
+// The pixel this thread shades, or false when it shades none.
+bool DeferredPixel(uint3 dispatchThreadId, uint3 groupId, uint3 groupThreadId, out uint2 pixel)
+{
+#if DEFERRED_DISPATCH == 1
+    StructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileList)];
+    const uint tile = tiles[GetRootDeferredTileListBase() + groupId.x];
+    pixel = uint2(tile & 0xFFFFu, tile >> 16u) * 8u + groupThreadId.xy;
+    return true;
+#elif DEFERRED_DISPATCH == 2
+    StructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::PixelList)];
+    const uint packed = pixels[groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x];
+    pixel = uint2(packed & 0xFFFFu, packed >> 16u);
+    return packed != 0xFFFFFFFFu;
+#else
+    pixel = dispatchThreadId.xy;
+    return true;
+#endif
+}
+
 [numthreads(8, 8, 1)]
-void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
+void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID)
 {
     
     ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
@@ -30,12 +64,30 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     uint screenW = perFrameBuffer.screenResX;
     uint screenH = perFrameBuffer.screenResY;
 
-    if (dispatchThreadId.x >= screenW || dispatchThreadId.y >= screenH)
+    uint2 pixel;
+    if (!DeferredPixel(dispatchThreadId, groupId, groupThreadId, pixel) || pixel.x >= screenW || pixel.y >= screenH)
     {
         return;
     }
-    
-    uint2 pixel = dispatchThreadId.xy;
+    {
+        Texture2D<uint> slabHeaderTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
+        const SlabStorageHeader header = SlabDecodeHeader(slabHeaderTexture[pixel]);
+#if defined(DEFERRED_SIMPLE_SURFACES)
+        if (SlabHeaderIsComplex(header))
+        {
+            return;
+        }
+#endif
+        // A domain pixel (layout 5, P5b.3) is its contributor's to light: generic lighting gives it only its stored emission.
+        // Domain pixels are never complex, so the simple class (or the full-screen dispatch) takes them.
+        if (SlabHeaderIsDomain(header))
+        {
+            Texture2D<float4> emissiveTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
+            RWTexture2D<float4> domainTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
+            domainTarget[pixel] = float4(emissiveTexture[pixel].rgb, 1.0f);
+            return;
+        }
+    }
     float2 uv = (float2(pixel) + 0.5f) / float2(screenW, screenH);
     uv.y = 1.0f - uv.y;
 
@@ -109,7 +161,18 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         Texture2D<float> rayTracedSun = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::RayTracing::SunShadow)];
         lightingOptions.sunOcclusion = rayTracedSun[pixel];
     }
-    LightingOutput lightingOutput = lightFragment(fragmentInfo, mainCamera, perFrameBuffer.activeEnvironmentIndex, ResourceDescriptorIndex(Builtin::Environment::InfoBuffer), lightingOptions);
+    SlabSurface surface;
+    LightingOutput lightingOutput = (LightingOutput)0;
+    if (LoadSlabLightingSurface(fragmentInfo, surface))
+    {
+        lightingOutput = lightFragmentSurface(fragmentInfo, surface, mainCamera, perFrameBuffer.activeEnvironmentIndex, lightingOptions);
+    }
+    else
+    {
+        // No closure to light (a pixel the header does not cover): only what it emits.
+        lightingOutput.lighting = fragmentInfo.emissive;
+        lightingOutput.shadowDebugPayload = uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
+    }
     
     float3 lighting = lightingOutput.lighting;
     float3 stochasticLighting = 0.0f;

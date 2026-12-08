@@ -51,6 +51,7 @@ struct Builtin {
     inline static constexpr std::string_view CurrentCubemap = "Builtin::Environment::CurrentCubemap";
     inline static constexpr std::string_view CurrentPrefilteredCubemap = "Builtin::Environment::CurrentPrefilteredCubemap";
     inline static constexpr std::string_view InfoBuffer = "Builtin::Environment::InfoBuffer";
+    inline static constexpr std::string_view IrradianceSHBuffer = "Builtin::Environment::IrradianceSHBuffer";
     inline static constexpr std::string_view PrefilteredCubemapsGroup = "Builtin::Environment::PrefilteredCubemapsGroup";
     inline static constexpr std::string_view WorkingCubemapGroup = "Builtin::Environment::WorkingCubemapGroup";
     inline static constexpr std::string_view WorkingHDRIGroup = "Builtin::Environment::WorkingHDRIGroup";
@@ -89,16 +90,6 @@ struct Builtin {
     inline static constexpr std::string_view BlueNoise2D = "Builtin::Noise::BlueNoise2D";
   };
   inline static constexpr std::string_view NormalMatrixBuffer = "Builtin::NormalMatrixBuffer";
-  struct OpenPBR {
-    inline static constexpr std::string_view FuzzLTC = "Builtin::OpenPBR::FuzzLTC";
-    inline static constexpr std::string_view IdealDielectricAverageEnergyComplement = "Builtin::OpenPBR::IdealDielectricAverageEnergyComplement";
-    inline static constexpr std::string_view IdealDielectricEnergyComplement = "Builtin::OpenPBR::IdealDielectricEnergyComplement";
-    inline static constexpr std::string_view IdealDielectricReflectionRatio = "Builtin::OpenPBR::IdealDielectricReflectionRatio";
-    inline static constexpr std::string_view IdealMetalAverageEnergyComplement = "Builtin::OpenPBR::IdealMetalAverageEnergyComplement";
-    inline static constexpr std::string_view IdealMetalEnergyComplement = "Builtin::OpenPBR::IdealMetalEnergyComplement";
-    inline static constexpr std::string_view OpaqueDielectricAverageEnergyComplement = "Builtin::OpenPBR::OpaqueDielectricAverageEnergyComplement";
-    inline static constexpr std::string_view OpaqueDielectricEnergyComplement = "Builtin::OpenPBR::OpaqueDielectricEnergyComplement";
-  };
   struct PPLL {
     inline static constexpr std::string_view Counter = "Builtin::PPLL::Counter";
     inline static constexpr std::string_view DataBuffer = "Builtin::PPLL::DataBuffer";
@@ -175,6 +166,10 @@ struct Builtin {
     inline static constexpr std::string_view Payload0 = "sarp.surface.payload0";
     inline static constexpr std::string_view Payload1 = "sarp.surface.payload1";
     inline static constexpr std::string_view Records = "sarp.surface.records";
+    inline static constexpr std::string_view SlabExt = "materials.surface.slab-ext";
+    inline static constexpr std::string_view SlabFuzz = "br.surface.slab-fuzz";
+    inline static constexpr std::string_view SlabGlint = "br.surface.slab-glint";
+    inline static constexpr std::string_view SlabHeader = "br.surface.slab-header";
     inline static constexpr std::string_view SpecularAo = "sarp.surface.specular-ao";
   };
   struct Terrain {

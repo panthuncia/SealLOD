@@ -51,7 +51,8 @@ inline MaterialCompileFlags GetMaterialEvaluationShaderKey(MaterialCompileFlags 
 		MaterialCompileFlags::MaterialCompileMaterialEvalColorOnly |
 		MaterialCompileFlags::MaterialCompileObjectTriplanar |
 		MaterialCompileFlags::MaterialCompileMultipleUvSets |
-		MaterialCompileFlags::MaterialCompileObjectSpaceNormalMap;
+		MaterialCompileFlags::MaterialCompileObjectSpaceNormalMap |
+		MaterialCompileFlags::MaterialCompileSlabTemplateMask;
 	return static_cast<MaterialCompileFlags>(static_cast<std::uint64_t>(flags) & shaderAffectingFlags);
 }
 

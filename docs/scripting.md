@@ -27,6 +27,10 @@ BasicRenderer.exe --script scenarios\SpinningCubes.cs --script-exit --script-fix
 | `--script-exit` | Quit when the scenario ends. The exit code is 0 for passed, 1 for failed or timed out, 2 for compile error, and 3 when the runtime could not start. |
 | `--no-scene-overlap` | Run the scene update synchronously, from the third frame on, so a script's writes reach the very next frame (see [When writes land](#when-writes-land)). |
 
+A scenario runs on top of the demo's scene, which has one light of its own: a directional sun of intensity 10 named
+`light1`, shining along (−0.1, −0.5, −0.9). A scenario cannot reach it. Set `BASICRENDERER_DEMO_DEFAULT_LIGHT=0` to start
+without it when the scenario must own all of the lighting (`Scenarios/Materials/MaterialBaselines.cs` needs it).
+
 In the demo's Scene Explorer, **Load Script** opens a `.cs` file picker and compiles and runs the selected scenario.
 It starts the scripting runtime on demand and replaces any active scenario. F5 reloads the last loaded script.
 The button is disabled in hosts without a script loader.

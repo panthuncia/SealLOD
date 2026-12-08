@@ -130,6 +130,17 @@ public sealed class HairSingle : Scenario
         ctx.Log($"resolve: {resolved} hair pixels resolved, {drawn.GetProperty("pixels_written")} visibility writes, {drawn.GetProperty("strands_selected")} strands drawn");
         ctx.Check(resolved > 0 && resolved <= drawn.GetProperty("pixels_written").GetUInt32(), "the resolve wrote hair pixels, at most one for each visibility write");
         await Capture(ctx, "hair_single");
+        // HAIR_SURFACE_CAPTURE_DIR: also the canonical surface targets (capture.hdr "surface"), for
+        // scripts/slab_storage_decode.py: hair pixels are one slab (the surface path's placeholder), every covered pixel has a
+        // header (slab plan P5b.3).
+        if (Environment.GetEnvironmentVariable("HAIR_SURFACE_CAPTURE_DIR") is { Length: > 0 } surfaceFolder) {
+            System.IO.Directory.CreateDirectory(surfaceFolder);
+            await commands.RunJob("capture.hdr", new {
+                path = System.IO.Path.GetFullPath(System.IO.Path.Combine(surfaceFolder, "{target}.bin")),
+                targets = new[] { "surface", "hdr" },
+            });
+            ctx.Log($"surface captured to {surfaceFolder}");
+        }
 
         ctx.Log($"hair: {stats.GetProperty("assets")} assets, {stats.GetProperty("instances")} instances, {stats.GetProperty("strands")} strands, " +
             $"{stats.GetProperty("bytes_uploaded")} bytes uploaded, {stats.GetProperty("evaluate_dispatches")} evaluate dispatches in {stats.GetProperty("frames")} frames");

@@ -32,12 +32,15 @@ EnvironmentManager::EnvironmentManager(std::shared_ptr<org::runtime::IUploadServ
 	m_reflectionCubemapResolution = SettingsManager::GetInstance().getSettingGetter<uint16_t>("reflectionCubemapResolution")();
 	m_environmentInfoBuffer = org::LazyDynamicStructuredBuffer<EnvironmentInfo>::CreateShared(1, "environmentsBuffer", 0, true);
 	org::memory::SetResourceUsageHint(*m_environmentInfoBuffer, "Environment Info");
+	m_environmentSHBuffer = org::LazyDynamicStructuredBuffer<EnvironmentSH>::CreateShared(kMaxEnvironmentSH, "environmentIrradianceSH", 0, true);
+	org::memory::SetResourceUsageHint(*m_environmentSHBuffer, "Environment Info");
 
 	m_workingEnvironmentCubemapGroup = std::make_shared<org::ResourceGroup>("EnvironmentCubemapGroup");
 	m_workingHDRIGroup = std::make_shared<org::ResourceGroup>("WorkingHDRIGroup");
 	m_environmentPrefilteredCubemapGroup = std::make_shared<org::ResourceGroup>("EnvironmentPrefilteredCubemapGroup");
 
 	m_resources[Builtin::Environment::InfoBuffer] = m_environmentInfoBuffer;
+	m_resources[Builtin::Environment::IrradianceSHBuffer] = m_environmentSHBuffer;
 
 	m_resolvers[Builtin::Environment::PrefilteredCubemapsGroup] =
 		std::make_shared<ResourceGroupResolver>(m_environmentPrefilteredCubemapGroup);
@@ -51,6 +54,14 @@ std::unique_ptr<Environment> EnvironmentManager::CreateEnvironment(std::wstring 
 	auto view = m_environmentInfoBuffer->Add();
 	std::unique_ptr<Environment> env = std::make_unique<Environment>(this, name);
 	env->SetEnvironmentBufferView(view);
+	// No diffuse environment light until the SH pass has run (coefficients[0].w stays 0). A reused index loses the coefficients
+	// of the environment that held it.
+	if (env->GetEnvironmentIndex() < kMaxEnvironmentSH) {
+		m_environmentSHBuffer->UpdateAt(env->GetEnvironmentIndex(), EnvironmentSH{});
+	} else {
+		spdlog::warn("EnvironmentManager: environment {} is past the {} that have diffuse light; it gets none",
+			env->GetEnvironmentIndex(), kMaxEnvironmentSH);
+	}
 
 	org::ImageDimensions dims;
 	dims.height = m_reflectionCubemapResolution;

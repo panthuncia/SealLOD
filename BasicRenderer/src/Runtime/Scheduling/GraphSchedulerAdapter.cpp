@@ -1,4 +1,4 @@
-#include "Runtime/Scheduling/GraphSchedulerAdapter.h"
+#include <BasicRenderer/Streaming/GraphSchedulerAdapter.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 
 namespace br {

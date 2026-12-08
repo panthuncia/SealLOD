@@ -8,6 +8,10 @@
 //
 // Alpha tests use one fixed mip per texture, which opacity micromaps are baked against: see clodRayTracingAlpha.hlsli.
 #define CLOD_RT_FIXED_ALPHA_MIP 1
+// Every hit through the shared slab closure API (pathTracingBsdf.hlsli; PathTracePass declares Materials::Slab::*). Hits have no
+// surface targets: their slab surfaces are built from the material (BuildSlabMaterialSurface), as forward raster builds them.
+#define LIGHTING_SLAB_SURFACES 1
+#define SLAB_LIGHTING_NO_STORAGE 1
 #include "include/pathTracingHit.hlsli"
 #include "include/clodRayTracingHits.hlsli"
 #include "include/pathTracingBsdf.hlsli"
@@ -42,9 +46,8 @@ struct PathTracePayload
     float coneSpread; // Grows with each rough bounce, for the footprint of material samples.
     float alphaConeSpread; // Unused while alpha tests take a fixed mip (CLOD_RT_FIXED_ALPHA_MIP), kept for the cone-mip test.
     uint bounce;
+    float bsdfPdf; // In: the density the ray was sampled with (0 for a camera ray), for a miss's MIS weights. Out: the next ray's.
 };
-
-#define PATH_TRACE_SKY_WITHOUT_SUN_LUMINANCE 10.0f // The brightest pixel away from the sun on the test sky is 3.2.
 
 struct PathTraceShadowPayload
 {
@@ -179,11 +182,37 @@ void PathTraceRayGen()
 
     const uint flags = CLOD_RT_PT_FLAGS;
     const uint2 pixel = DispatchRaysIndex().xy;
-    // The frame number from the per-frame buffer, not CLOD_RT_SEC_FRAME: PathTracePass is recorded ahead and kept (M6 step 9c).
-    PathRng rng = PathRngCreate(pixel, perFrame.frameIndex, 0u);
+    // Accumulating, the pixel's sample number seeds its random numbers, so the Nth accumulated image is the same whichever frame
+    // accumulation started on, and two runs that stop at the same count (CLOD_RT_PT_SAMPLE_LIMIT) agree to the last bit the
+    // scene's own determinism allows. Otherwise the frame number from the per-frame buffer, not CLOD_RT_SEC_FRAME:
+    // PathTracePass is recorded ahead and kept (M6 step 9c).
+    float4 history = 0.0f.xxxx;
+    if ((flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u) {
+        // Alpha counts samples, so a moved camera restarts every pixel without any state on the CPU.
+        RWTexture2D<float4> accumulation = ResourceDescriptorHeap[CLOD_RT_PT_ACCUMULATION_UAV];
+        // The lens's focus moves without a rebuild (LensFocusPass, autofocus): it says when it moved.
+        const bool still = (flags & CLOD_RT_PT_FLAG_RESTART_ACCUMULATION) == 0u
+            && ((flags & CLOD_RT_PT_FLAG_LENS) == 0u || !LensFocusRestart())
+            && all(camera.view[0] == camera.prevView[0]) && all(camera.view[1] == camera.prevView[1])
+            && all(camera.view[2] == camera.prevView[2]) && all(camera.view[3] == camera.prevView[3]);
+        history = still ? accumulation[pixel] : 0.0f.xxxx;
+    }
+    const bool accumulating = (flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u;
+    PathRng rng = PathRngCreate(pixel, accumulating ? 0u : perFrame.frameIndex, accumulating ? uint(history.a) : 0u);
 
-    // Nothing else jitters when accumulating without an upscaler, and every sample must land somewhere new in the pixel.
-    const float2 subpixel = (flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u ? PathRngNext2(rng) : 0.5f.xx;
+    // Accumulating, every sample must land somewhere new in the pixel, and only this offset may move it: the camera's
+    // projectionInverse carries the upscaler's jitter (DLSS stays the upscaler while accumulating), which is indexed by the
+    // global frame number, so sample N landed at a run-dependent point and repeats differed everywhere, the sky included
+    // (BF-30). The jitter is taken back out here, for the pinhole and the lens alike (both read projectionInverse).
+    float2 subpixel = 0.5f.xx;
+    if ((flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u) {
+        subpixel = PathRngNext2(rng);
+        // A translation in NDC: the same at any view point with w != 0 (perspective w is the view depth, orthographic 1).
+        const float4 jittered = mul(float4(0.0f, 0.0f, 1.0f, 1.0f), camera.projection);
+        const float4 plain = mul(float4(0.0f, 0.0f, 1.0f, 1.0f), camera.unjitteredProjection);
+        const float2 jitterNdc = jittered.xy / jittered.w - plain.xy / plain.w;
+        subpixel += float2(jitterNdc.x, -jitterNdc.y) * 0.5f * float2(DispatchRaysDimensions().xy);
+    }
     RayDesc primary;
     float3 primaryWeight = 1.0f.xxx;
     bool lensBlocked = false;
@@ -232,6 +261,7 @@ void PathTraceRayGen()
     uint watchPrimaryFlags = 0u;
     float watchPrimaryThroughput = 0.0f;
     bool watchHitSomething = false;
+    float bsdfPdf = 0.0f;
     for (uint bounce = 0u; bounce < maxBounces; ++bounce) {
         PathTracePayload payload = (PathTracePayload)0;
         payload.rngState = rng.state;
@@ -240,6 +270,7 @@ void PathTraceRayGen()
         payload.coneSpread = coneSpread;
         payload.alphaConeSpread = pixelSpread;
         payload.bounce = bounce;
+        payload.bsdfPdf = bsdfPdf;
 
         const uint twoStateFlag = bounce == 0u ? CLOD_RT_PT_FLAG_OMM_2_STATE_PRIMARY : CLOD_RT_PT_FLAG_OMM_2_STATE_SECONDARY;
         const uint ommFlags = (CLOD_RT_PT_FLAGS & twoStateFlag) != 0u ? RAY_FLAG_FORCE_OMM_2_STATE : 0u;
@@ -254,6 +285,7 @@ void PathTraceRayGen()
 
         rng.state = payload.rngState;
         rng.increment = payload.rngIncrement;
+        bsdfPdf = payload.bsdfPdf;
 
         float3 contribution = payload.emitted;
         bool watchShadowVisible = false;
@@ -362,14 +394,12 @@ void PathTraceRayGen()
 
     RWTexture2D<float4> output = ResourceDescriptorHeap[CLOD_RT_SEC_OUTPUT_UAV];
     if ((flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u) {
-        // Alpha counts samples, so a moved camera restarts every pixel without any state on the CPU.
         RWTexture2D<float4> accumulation = ResourceDescriptorHeap[CLOD_RT_PT_ACCUMULATION_UAV];
-        // The lens's focus moves without a rebuild (LensFocusPass, autofocus): it says when it moved.
-        const bool still = (flags & CLOD_RT_PT_FLAG_RESTART_ACCUMULATION) == 0u
-            && ((flags & CLOD_RT_PT_FLAG_LENS) == 0u || !LensFocusRestart())
-            && all(camera.view[0] == camera.prevView[0]) && all(camera.view[1] == camera.prevView[1])
-            && all(camera.view[2] == camera.prevView[2]) && all(camera.view[3] == camera.prevView[3]);
-        const float4 history = still ? accumulation[pixel] : 0.0f.xxxx;
+        if (CLOD_RT_PT_SAMPLE_LIMIT != 0u && history.a >= float(CLOD_RT_PT_SAMPLE_LIMIT)) {
+            // Full: the image stays as it is (the guides above are still written for whoever reads them).
+            output[pixel] = float4(history.rgb, 1.0f);
+            return;
+        }
         const float samples = history.a + 1.0f;
         const float3 average = lerp(history.rgb, radiance, 1.0f / samples);
         accumulation[pixel] = float4(average, samples);
@@ -384,15 +414,10 @@ void PathTraceRayGen()
 void PathTraceRadianceMiss(inout PathTracePayload payload)
 {
     payload.hitT = -1.0f;
-    payload.emitted = (CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) != 0u ? 0.0f.xxx : PathSampleSky(WorldRayDirection());
-    // The environment image has its own sun, up to 65504 and 59% of its energy, and the directional light already stands for it.
-    // A BSDF ray finding it would count the sun twice, as one-in-thousands samples.
-    if (payload.bounce > 0u) {
-        const float skyLuminance = PathTraceLuminance(payload.emitted);
-        if (skyLuminance > PATH_TRACE_SKY_WITHOUT_SUN_LUMINANCE) {
-            payload.emitted *= PATH_TRACE_SKY_WITHOUT_SUN_LUMINANCE / skyLuminance;
-        }
-    }
+    // The environment as it is, its own sun included, and the sun light's disc: both are also sampled as lights at the hit
+    // before (PathSampleOneLight), and the two strategies are weighted against each other (BF-11).
+    payload.emitted = PathMissRadiance(WorldRayDirection(), payload.bounce > 0u ? payload.bsdfPdf : 0.0f,
+        (CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u);
     if (payload.bounce == 0u) {
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
         StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
@@ -412,18 +437,28 @@ void PathTraceShadowMiss(inout PathTraceShadowPayload payload)
     payload.occluded = 0.0f;
 }
 
-void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, FragmentInfo fragment, float3 worldPosition)
+// The primary hit's guides (DLSS-RR, the denoisers). The slab surface projects to V1 as raster storage does (D6, plan P4.7):
+// NormalRoughness is the top visible interface (the cover's on a covered surface), the albedos its closed-form directional
+// albedo summed over closures (SlabSurfaceDirectionalAlbedo: diffuse into base colour, specular into specular albedo).
+void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, FragmentInfo fragment, float3 worldPosition,
+    SlabSurface slabSurface, float3 viewDirection)
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
     const Camera camera = cameras[perFrame.mainCameraIndex];
 
+    const SlabSurfaceResponse slabAlbedo = SlabSurfaceDirectionalAlbedo(slabSurface, viewDirection);
     RWTexture2D<float4> baseColor = ResourceDescriptorHeap[CLOD_RT_PT_BASE_COLOR_UAV];
-    baseColor[pixel] = float4(hit.materialInputs.albedo * (1.0f - saturate(hit.materialInputs.metallic)), 1.0f);
+    baseColor[pixel] = float4(saturate(slabAlbedo.diffuse), 1.0f);
     RWTexture2D<float4> normalRoughness = ResourceDescriptorHeap[CLOD_RT_PT_NORMAL_ROUGHNESS_UAV];
     const bool flipNormal = !hit.frontFace && (hit.materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
     const float3 materialNormal = normalize(hit.materialInputs.normalWS);
-    normalRoughness[pixel] = float4(flipNormal ? -materialNormal : materialNormal, saturate(hit.materialInputs.roughness));
+    // A covered pixel's guide is the top interface: the cover's normal (the coat's own, BuildSlabMaterialSurface, already on
+    // the viewer's side) and roughness, as deferred storage keeps them (layout 2).
+    const bool covered = SlabLightingHasCoat(slabSurface);
+    const float topRoughness = covered ? SlabCoverKindRoughness(slabSurface.covers[0]) : hit.materialInputs.roughness;
+    const float3 topNormal = covered ? slabSurface.covers[0].normal : (flipNormal ? -materialNormal : materialNormal);
+    normalRoughness[pixel] = float4(topNormal, saturate(topRoughness));
     RWTexture2D<float2> motion = ResourceDescriptorHeap[CLOD_RT_PT_MOTION_UAV];
     if ((CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_LENS) != 0u) {
         // The previous view-space direction from pinhole motion (which carries object motion), then both through the lens.
@@ -444,8 +479,7 @@ void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, FragmentI
 
     if (CLOD_RT_PT_SPECULAR_ALBEDO_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
         RWTexture2D<float4> specularAlbedo = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_ALBEDO_UAV];
-        const float3 f0 = lerp(fragment.dielectricSpecularF0, fragment.metalSpecularF0, saturate(hit.materialInputs.metallic));
-        specularAlbedo[pixel] = float4(saturate(mx_ggx_dir_albedo_analytic(saturate(fragment.NdotV), fragment.specularAlpha, f0, 1.0f.xxx)), 1.0f);
+        specularAlbedo[pixel] = float4(saturate(slabAlbedo.specular), 1.0f);
     }
 }
 
@@ -473,8 +507,13 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     FragmentInfo fragment;
     CLodPathHitFillFragment(hit, position, rayDirection, DispatchRaysIndex().xy, fragment);
 
+    const float3 viewDirection = -rayDirection;
+    // The surface material evaluation would store for this material (slabLighting.hlsli).
+    SlabSurface slabSurface;
+    BuildSlabMaterialSurface(fragment, hit.materialInputs, slabSurface);
+
     if (isPrimary) {
-        PathTraceWritePrimarySurface(DispatchRaysIndex().xy, hit, fragment, position);
+        PathTraceWritePrimarySurface(DispatchRaysIndex().xy, hit, fragment, position, slabSurface, viewDirection);
     }
     else if (payload.bounce == 1u && CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
         RWTexture2D<float> specularHit = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_HIT_UAV];
@@ -485,16 +524,9 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     rng.state = payload.rngState;
     rng.increment = payload.rngIncrement;
 
-    const float3 viewDirection = -rayDirection;
-    const PathBsdfContext context = PathBsdfMakeContext(fragment, hit.geometricNormalWS, viewDirection);
-
+    const PathBsdfContext context = PathBsdfMakeContext(fragment, slabSurface, hit.geometricNormalWS, viewDirection);
     if ((CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u) {
-        const OpenPBRBaseLayerState baseState = MakeOpenPBRBaseLayerState(fragment.albedo, fragment.diffuseColor, fragment.baseDiffuseRoughness,
-            fragment.specularAlpha, fragment.weightedSpecularIor, fragment.dielectricSpecularF0, fragment.dielectricSpecularWeight,
-            fragment.metalAverageFresnel, fragment.metalSpecularF0, fragment.metalSpecularWeight);
-        const OpenPBRCoatLayerState coatState = MakeOpenPBRCoatLayerState(baseState, fragment.coatColor, fragment.coatWeight, fragment.coatIor,
-            fragment.coatRoughness, fragment.coatDarkening);
-        payload.emitted = EvaluateOpenPBREmissive(fragment.emissive, coatState, fragment.fuzzWeight, fragment.fuzzRoughness, fragment.NdotV);
+        payload.emitted = SlabSurfaceEmission(slabSurface, viewDirection);
     }
 
     // Spawn on the side the ray arrived from, far enough to clear float error at this distance from the origin.
@@ -502,12 +534,19 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
     payload.nextOrigin = position + facingNormal * max(0.02f, magnitude * 3e-7f);
 
-    PathLightSample light = PathSampleOneLight(position, fragment.normalWS, rng);
-    if ((CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) != 0u && light.distance < 1e29f) {
+    const bool environmentLit = (CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u;
+    PathLightSample light = PathSampleOneLight(position, environmentLit, rng);
+    if (!environmentLit && light.distance < 1e29f) {
         light.valid = false;
     }
     if (light.valid) {
-        const float3 unoccluded = PathBsdfEval(context, light.direction) * light.radiance / light.pdf;
+        // A light a BSDF ray can also find shares it with that ray (PathMissRadiance), by the balance heuristic. After the
+        // last bounce no BSDF ray is traced, so the light sample takes it all.
+        float misWeight = 1.0f;
+        if (light.lightPdf > 0.0f && payload.bounce + 1u < CLOD_RT_PT_MAX_BOUNCES) {
+            misWeight = light.lightPdf / (light.lightPdf + PathBsdfPdf(context, light.direction));
+        }
+        const float3 unoccluded = PathBsdfEval(context, light.direction) * light.radiance / light.pdf * misWeight;
         if (any(unoccluded > 0.0f)) {
             payload.unoccluded = unoccluded;
             payload.shadowDirection = PathTracePackDirection(light.direction);
@@ -520,11 +559,12 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     float3 weight;
     if (PathBsdfSample(context, rng, nextDirection, pdf, weight)) {
         payload.hitT = t;
+        payload.bsdfPdf = pdf;
         payload.weight = weight;
         payload.nextDirection = PathTracePackDirection(nextDirection);
         payload.coneWidth = coneWidth;
         // The lobe's own spread on top of the ray's. A rough enough lobe has no use for a sharp texture sample.
-        payload.coneSpread += fragment.specularAlpha;
+        payload.coneSpread += fragment.roughness;
     }
     else {
         payload.hitT = -1.0f;
@@ -570,6 +610,31 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
             PathWatchRecord(CLOD_RT_WATCH_BAD_MATERIAL, payload.bounce, bad | (isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u), DispatchRaysIndex().xy, ids,
                 m.openPBRMaterialDataIndex, asuint(m.albedo), asuint(m.emissive),
                 asuint(float3(m.roughness, m.metallic, PathTraceLuminance(payload.hitT >= 0.0f ? payload.weight : payload.unoccluded))));
+        }
+        if (isPrimary && PathWatchIsPicked(DispatchRaysIndex().xy, DispatchRaysDimensions().xy)) {
+            // How the hit found its material, in the fields CLodPixelPick reports for raster (CLOD_RT_WATCH_PICKED_HIT).
+            const uint draw = CLodVisibleClusterInstanceID(g_clodRtPackedCluster);
+            const uint transformIndex = g_clodRtHitTransformIndex;
+            const uint group = CLodVisibleClusterGroupID(g_clodRtPackedCluster);
+            const uint meshlet = CLodVisibleClusterLocalMeshletIndex(g_clodRtPackedCluster);
+            const ClodMeshTemplate meshTemplate = ClodLoadMeshTemplateForDraw(draw);
+            const uint slab = CLodVisibleClusterPageSlabDescriptorIndex(g_clodRtPackedCluster);
+            const uint pageOffset = CLodVisibleClusterPageSlabByteOffset(g_clodRtPackedCluster);
+            const uint descriptorWord = CLodLoadMeshletMaterialSlot(slab, pageOffset, LoadPageHeader(slab, pageOffset).descriptorOffset, meshlet);
+            const uint partSlots = CLodGroupPartHasMaterialSlots(group) ? 1u : 0u;
+            PathWatchRecord(CLOD_RT_WATCH_PICKED_HIT, 0u, isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u, DispatchRaysIndex().xy, ids,
+                ClodHostMaterialDataIndex(g_clodPathHitMaterialSlot), uint3(draw, transformIndex, group),
+                uint3(meshlet, CLodAssemblyMaterialBase(transformIndex), descriptorWord | (partSlots << 31u)),
+                uint3(g_clodPathHitMaterialSlot, meshTemplate.materialSlotBase, meshTemplate.materialSlotCount));
+            // Then the material data rows of the draw's first palette entries, for comparing with raster's record.
+            uint palette[14];
+            [unroll]
+            for (uint k = 0u; k < 14u; ++k) {
+                palette[k] = k < meshTemplate.materialSlotCount ? ClodHostMaterialDataIndex(meshTemplate.materialSlotBase + k) : 0xFFFFFFFFu;
+            }
+            PathWatchRecord(CLOD_RT_WATCH_PICKED_HIT, 0u, CLOD_RT_WATCH_PICKED_PALETTE, DispatchRaysIndex().xy,
+                uint4(palette[0], palette[1], palette[2], palette[3]), palette[4], uint3(palette[5], palette[6], palette[7]),
+                uint3(palette[8], palette[9], palette[10]), uint3(palette[11], palette[12], palette[13]));
         }
         if (isPrimary && isTerrain && PathTraceLuminance(m.albedo) < 0.005f) {
             PathWatchRecord(CLOD_RT_WATCH_DARK_TERRAIN_ALBEDO, 0u, m.terrainRvtFallbackReason & 0xFFFFu, DispatchRaysIndex().xy, ids,

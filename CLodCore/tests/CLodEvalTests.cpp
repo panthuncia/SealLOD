@@ -3102,7 +3102,9 @@ void TestVoxelSurfaceTrace()
 	}
 	const std::span<const XMFLOAT3> needleList(needles);
 	const auto aggregate = CLodCache::TraceVoxelSurface({ &needleList, 1u }, {}, origin, kWidth);
-	CHECK(aggregate.meanSource > 0.01f);
+	// Clearly stopped rays, though few: 4000 slivers stop about 0.9% of the block rays under the ray grid of 2026-11-19
+	// (9bbe3c50; the old grid stopped over 1%). The triangle culling is exact, so this is the grid, not lost hits.
+	CHECK(aggregate.meanSource > 0.005f);
 	CHECK(aggregate.SurfaceLoss() < 0.001f);
 
 	// Coarse enough that a block is wider than the sheet, it is no longer a wall.

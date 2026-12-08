@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -1278,7 +1279,12 @@ struct GltfSceneDescriber {
 
         if (materialNode.contains("emissiveFactor")) {
             const auto emissive = ReadFloat3(materialNode["emissiveFactor"], { 0.0f, 0.0f, 0.0f });
-            desc.emissiveColor = { emissive.x, emissive.y, emissive.z, 1.0f };
+            // KHR_materials_emissive_strength scales the factor past glTF's [0, 1] range (the spec's own definition).
+            float strength = 1.0f;
+            if (materialNode.contains("extensions") && materialNode["extensions"].contains("KHR_materials_emissive_strength")) {
+                strength = materialNode["extensions"]["KHR_materials_emissive_strength"].value("emissiveStrength", 1.0f);
+            }
+            desc.emissiveColor = { emissive.x * strength, emissive.y * strength, emissive.z * strength, 1.0f };
         }
         if (materialNode.contains("emissiveTexture")) {
             const auto& textureInfo = materialNode["emissiveTexture"];
@@ -1293,11 +1299,9 @@ struct GltfSceneDescriber {
         }
         else if (alphaMode == "BLEND") {
             desc.blendState = BlendState::BLEND_STATE_BLEND;
-            desc.opacity.factor = desc.diffuseColor.w;
-            if (slotTexture(Slot::BaseColor) >= 0) {
-                record.textures[static_cast<size_t>(Slot::Opacity)] = slotTexture(Slot::BaseColor);
-                desc.opacity.uvSetIndex = desc.baseColor.uvSetIndex;
-            }
+            // glTF alpha is baseColorFactor.a x the base colour texture's alpha, and every shader path already applies both
+            // (baseColorFactor.a, the base colour sample). Copying them into the opacity slot as well counted the alpha two or
+            // three times (BF-4: an alpha 0.4 sheet composited at 0.064).
         }
         else {
             desc.diffuseColor.w = 1.0f;
@@ -1306,6 +1310,183 @@ struct GltfSceneDescriber {
 
         desc.forceDoubleSided = materialNode.value("doubleSided", false);
         desc.uvTransform = ReadMaterialUvTransform(materialNode, desc.name);
+
+        // KHR_materials_* (Slab_Implementation_Plan.md P5.2), per the Khronos definitions. Factors and the textures the
+        // renderer has slots for; anything else is reported, never silently dropped.
+        const json* extensions = materialNode.contains("extensions") && materialNode["extensions"].is_object() ? &materialNode["extensions"] : nullptr;
+        const auto extension = [&](const char* name) -> const json* {
+            return extensions && extensions->contains(name) && (*extensions)[name].is_object() ? &(*extensions)[name] : nullptr;
+        };
+        std::vector<std::string> notRead;
+        // A texture an extension binds to an OpenPBR slot: one channel (or RGB), its UV set, its own texture record.
+        const auto bindExtensionTexture = [&](const json& info, Slot slot, TextureAndConstant& binding, bool color, TextureSemantic semantic,
+            std::vector<uint32_t> channels) {
+            setSlot(slot, Texture(info.at("index").get<size_t>(), color, semantic, !color));
+            binding.uvSetIndex = ReadTextureUvSetIndex(info);
+            binding.channels = std::move(channels);
+            binding.factor = 1.0f;
+        };
+        const auto toOpenPBR = [&] {
+            if (desc.materialModel == MaterialModel::OpenPBR) return;
+            desc.openPBR = TranslateLegacyMaterialDescriptionToOpenPBR(desc);
+            desc.materialModel = MaterialModel::OpenPBR;
+        };
+
+        const json* unlit = extension("KHR_materials_unlit");
+        if (unlit) {
+            // KHR_materials_unlit: the base colour (factor x texture) is the radiance the surface leaves with, lit by
+            // nothing. It becomes the emission, through the same texture; the surface keeps its alpha but has no diffuse
+            // and no specular (F0 0, so F90 0: SlabF90FromF0). The other properties are ignored, as the extension says.
+            desc.emissiveColor = { desc.diffuseColor.x, desc.diffuseColor.y, desc.diffuseColor.z, 1.0f };
+            desc.emissive.factor = 1.0f;
+            desc.emissive.uvSetIndex = desc.baseColor.uvSetIndex;
+            record.textures[static_cast<size_t>(Slot::Emissive)] = slotTexture(Slot::BaseColor);
+            desc.diffuseColor = { 0.0f, 0.0f, 0.0f, desc.diffuseColor.w };
+            desc.metallic.factor = 0.0f;
+            desc.resolvedSpecularF0 = { 0.0f, 0.0f, 0.0f };
+            record.textures[static_cast<size_t>(Slot::Normal)] = -1;
+            desc.invertNormalGreen = false;
+            record.textures[static_cast<size_t>(Slot::AO)] = -1;
+        }
+
+        // KHR_materials_ior and KHR_materials_specular: the dielectric's F0 = min(F0(ior) x specularColorFactor, 1) x
+        // specularFactor, F0(ior) = ((ior - 1) / (ior + 1))^2. The extension's F90 = specularFactor is not stored: lighting
+        // derives F90 = saturate(50 F0) (SlabF90FromF0), equal to it at 0 and from 0.5 up. Metals keep F0 = base colour.
+        const json* iorExtension = extension("KHR_materials_ior");
+        const json* specular = extension("KHR_materials_specular");
+        if (!unlit && (iorExtension || specular)) {
+            const float ior = (std::max)(iorExtension ? iorExtension->value("ior", 1.5f) : 1.5f, 1.0f);
+            const float f = (ior - 1.0f) / (ior + 1.0f);
+            const float iorF0 = f * f;
+            const float specularFactor = specular ? std::clamp(specular->value("specularFactor", 1.0f), 0.0f, 1.0f) : 1.0f;
+            const DirectX::XMFLOAT3 specularColor = specular && specular->contains("specularColorFactor")
+                ? ReadFloat3((*specular)["specularColorFactor"], { 1.0f, 1.0f, 1.0f })
+                : DirectX::XMFLOAT3{ 1.0f, 1.0f, 1.0f };
+            desc.resolvedSpecularF0 = {
+                (std::min)(iorF0 * (std::max)(specularColor.x, 0.0f), 1.0f) * specularFactor,
+                (std::min)(iorF0 * (std::max)(specularColor.y, 0.0f), 1.0f) * specularFactor,
+                (std::min)(iorF0 * (std::max)(specularColor.z, 0.0f), 1.0f) * specularFactor };
+            if (specular && specular->contains("specularTexture")) notRead.push_back("KHR_materials_specular.specularTexture");
+            if (specular && specular->contains("specularColorTexture")) notRead.push_back("KHR_materials_specular.specularColorTexture");
+        }
+
+        // KHR_materials_clearcoat: OpenPBR's coat (weight clearcoatFactor x clearcoatTexture.r, roughness
+        // clearcoatRoughnessFactor x clearcoatRoughnessTexture.g, the extension's fixed IOR 1.5, untinted), which the slab
+        // backend lowers to a Layer (P4.4). Without clearcoatNormalTexture the coat keeps the geometric normal, unbent by
+        // the base's normal map, as the extension specifies (MaterialInputs::coatNormalWS); that texture is not read yet.
+        if (const json* clearcoat = unlit ? nullptr : extension("KHR_materials_clearcoat")) {
+            const float weight = std::clamp(clearcoat->value("clearcoatFactor", 0.0f), 0.0f, 1.0f);
+            if (weight > 0.0f) {
+                toOpenPBR();
+                desc.openPBR.coatWeight = weight;
+                desc.openPBR.coatRoughness = std::clamp(clearcoat->value("clearcoatRoughnessFactor", 0.0f), 0.0f, 1.0f);
+                desc.openPBR.coatIor = 1.5f;
+                desc.openPBR.coatColor = { 1.0f, 1.0f, 1.0f };
+                if (clearcoat->contains("clearcoatTexture")) {
+                    bindExtensionTexture((*clearcoat)["clearcoatTexture"], Slot::CoatWeight, desc.openPBRTextures.coatWeight, false,
+                        TextureSemantic::OpenPBRScalar, { 0u });
+                }
+                if (clearcoat->contains("clearcoatRoughnessTexture")) {
+                    bindExtensionTexture((*clearcoat)["clearcoatRoughnessTexture"], Slot::CoatRoughness, desc.openPBRTextures.coatRoughness,
+                        false, TextureSemantic::Roughness, { 1u });
+                }
+                if (clearcoat->contains("clearcoatNormalTexture")) notRead.push_back("KHR_materials_clearcoat.clearcoatNormalTexture");
+            }
+        }
+
+        // KHR_materials_sheen: OpenPBR's fuzz (weight 1, colour sheenColorFactor x sheenColorTexture.rgb, roughness
+        // sheenRoughnessFactor x sheenRoughnessTexture.a). A sheen of colour 0 is none. Fuzz renders as the slab's fuzz layer
+        // (P5b.1).
+        if (const json* sheen = unlit ? nullptr : extension("KHR_materials_sheen")) {
+            const DirectX::XMFLOAT3 color = sheen->contains("sheenColorFactor")
+                ? ReadFloat3((*sheen)["sheenColorFactor"], { 0.0f, 0.0f, 0.0f })
+                : DirectX::XMFLOAT3{ 0.0f, 0.0f, 0.0f };
+            if (color.x > 0.0f || color.y > 0.0f || color.z > 0.0f) {
+                toOpenPBR();
+                desc.openPBR.fuzzWeight = 1.0f;
+                desc.openPBR.fuzzColor = color;
+                desc.openPBR.fuzzRoughness = std::clamp(sheen->value("sheenRoughnessFactor", 0.0f), 0.0f, 1.0f);
+                if (sheen->contains("sheenColorTexture")) {
+                    bindExtensionTexture((*sheen)["sheenColorTexture"], Slot::FuzzColor, desc.openPBRTextures.fuzzColor, true,
+                        TextureSemantic::OpenPBRColor, { 0u, 1u, 2u });
+                }
+                if (sheen->contains("sheenRoughnessTexture")) {
+                    bindExtensionTexture((*sheen)["sheenRoughnessTexture"], Slot::FuzzRoughness, desc.openPBRTextures.fuzzRoughness,
+                        false, TextureSemantic::Roughness, { 3u });
+                }
+            }
+        }
+
+        // BR_materials_glint (BasicRenderer's vendor extension): glints, the slab Glint distribution variant of the base's
+        // specular (MaterialGlint; Slab_Implementation_Plan.md P5b.2). densityFactor: candidate facets per unit area of the
+        // base colour's UV set (TEXCOORD_0 when it has no texture), after KHR_texture_transform; microRoughnessFactor: one
+        // facet's lobe width alpha*; filterWidth: the pixel filter's width in pixels. Defaults are MaterialGlint's.
+        if (const json* glint = unlit ? nullptr : extension("BR_materials_glint")) {
+            const MaterialGlint defaults{};
+            desc.glintEnabled = true;
+            desc.glint.density = (std::max)(glint->value("densityFactor", defaults.density), 0.0f);
+            desc.glint.microRoughness = std::clamp(glint->value("microRoughnessFactor", defaults.microRoughness), 1.0e-3f, 1.0f);
+            desc.glint.filterWidth = (std::max)(glint->value("filterWidth", defaults.filterWidth), 1.0e-3f);
+        }
+
+        // BR_materials_kind (BasicRenderer's vendor extension): the base is a closure kind a module registered (P5b.5,
+        // Materials/MaterialKinds.h): name, its SLAB_CLOSURE_KIND_ suffix; parameters, the constants it encodes into its record.
+        // A name nobody registered renders as the plain base (LoweringReason::UnknownExtensionKind).
+        if (const json* kind = unlit ? nullptr : extension("BR_materials_kind")) {
+            desc.extensionKind.name = kind->value("name", std::string());
+            if (kind->contains("parameters") && (*kind)["parameters"].is_array()) {
+                for (const json& value : (*kind)["parameters"]) {
+                    if (value.is_number()) desc.extensionKind.parameters.push_back(value.get<float>());
+                }
+            }
+        }
+
+        // KHR_materials_transmission and KHR_materials_volume: OpenPBR's transmission, recorded for Phase 6 and rendered
+        // opaque until then (LoweringReason::IgnoredTransmission). Transmission is never alpha: the surface keeps its
+        // coverage. Volume's attenuationColor at attenuationDistance is OpenPBR's transmission_color at transmission_depth,
+        // the same absorption sigma_a = -ln(color) / distance in metres (glTF units); infinite distance absorbs nothing.
+        // thicknessFactor 0 is a thin-walled surface. Volume without transmission does nothing, as the extension says.
+        if (const json* transmission = unlit ? nullptr : extension("KHR_materials_transmission")) {
+            const float weight = std::clamp(transmission->value("transmissionFactor", 0.0f), 0.0f, 1.0f);
+            if (weight > 0.0f || transmission->contains("transmissionTexture")) {
+                toOpenPBR();
+                desc.openPBR.transmissionWeight = weight;
+                if (transmission->contains("transmissionTexture")) notRead.push_back("KHR_materials_transmission.transmissionTexture");
+                if (const json* volume = extension("KHR_materials_volume")) {
+                    const float distance = volume->value("attenuationDistance", std::numeric_limits<float>::infinity());
+                    const bool absorbs = std::isfinite(distance) && distance > 0.0f;
+                    desc.openPBR.transmissionColor = absorbs && volume->contains("attenuationColor")
+                        ? ReadFloat3((*volume)["attenuationColor"], { 1.0f, 1.0f, 1.0f })
+                        : DirectX::XMFLOAT3{ 1.0f, 1.0f, 1.0f };
+                    desc.openPBR.transmissionDepth = absorbs ? distance : 0.0f;
+                    desc.openPBR.geometryThinWalled = volume->value("thicknessFactor", 0.0f) <= 0.0f;
+                    if (volume->contains("thicknessTexture")) notRead.push_back("KHR_materials_volume.thicknessTexture");
+                } else {
+                    desc.openPBR.geometryThinWalled = true;
+                }
+                spdlog::info("glTF material '{}': KHR_materials_transmission {} is recorded but renders opaque until the slab backend "
+                    "has transmission (Slab_Implementation_Plan.md Phase 6)", desc.name, weight);
+            }
+        }
+
+        if (extensions) {
+            static constexpr const char* kRead[] = { "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior",
+                "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume",
+                "BR_materials_glint", "BR_materials_kind" };
+            for (const auto& [name, value] : extensions->items()) {
+                if (std::find_if(std::begin(kRead), std::end(kRead), [&](const char* known) { return name == known; }) == std::end(kRead)) {
+                    notRead.push_back(name);
+                }
+                else if (unlit && name != "KHR_materials_unlit" && name != "KHR_materials_emissive_strength") {
+                    notRead.push_back(name + " (ignored under KHR_materials_unlit)");
+                }
+            }
+        }
+        if (!notRead.empty()) {
+            std::string list;
+            for (const auto& item : notRead) list += (list.empty() ? "" : ", ") + item;
+            spdlog::warn("glTF material '{}': not read: {}", desc.name, list);
+        }
 
         const auto index = static_cast<int32_t>(scene.materials.size());
         scene.materials.push_back(std::move(record));
@@ -1412,12 +1593,14 @@ struct GltfSceneRealizer {
         }
 
         MaterialDescription desc = record.description;
-        TextureAndConstant* slots[] = { &desc.baseColor, &desc.metallic, &desc.roughness, &desc.emissive, &desc.opacity, &desc.aoMap, &desc.heightMap, &desc.normal };
+        TextureAndConstant* slots[] = { &desc.baseColor, &desc.metallic, &desc.roughness, &desc.emissive, &desc.opacity, &desc.aoMap, &desc.heightMap, &desc.normal,
+            &desc.openPBRTextures.coatColor, &desc.openPBRTextures.coatWeight, &desc.openPBRTextures.coatRoughness,
+            &desc.openPBRTextures.fuzzColor, &desc.openPBRTextures.fuzzWeight, &desc.openPBRTextures.fuzzRoughness };
         static_assert(std::size(slots) == static_cast<size_t>(br::import::SceneCacheTextureSlot::Count));
         for (size_t slot = 0; slot < record.textures.size(); ++slot) {
             if (record.textures[slot] >= 0) slots[slot]->texture = Texture(static_cast<uint32_t>(record.textures[slot]));
         }
-        material = Material::CreateShared(desc);
+        material = Material::CreateShared(desc, MaterialSourceFamily::GlTF);
         {
             std::lock_guard<std::mutex> lock(g_gltfMaterialCacheMutex);
             g_sharedMaterialCache[sharedCacheKey] = SharedMaterialCacheEntry{ material };

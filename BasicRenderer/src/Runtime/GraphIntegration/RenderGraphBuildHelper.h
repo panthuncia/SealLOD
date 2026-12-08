@@ -9,16 +9,11 @@
 #include "PostProcessing/Bloom/RenderPasses/BloomSamplePass.h"
 #include "PostProcessing/Bloom/RenderPasses/BloomBlendPass.h"
 #include "Scene/Views/RenderPasses/PrimaryDepthCopyPass.h"
-#include "Materials/Evaluation/RenderPasses/BuildPixelListPass.h"
-#include "Materials/Evaluation/RenderPasses/EvaluateMaterialGroupsPass.h"
-#include "Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h"
-#include "Materials/Evaluation/RenderPasses/MaterialHistogramPass.h"
-#include "Materials/Evaluation/RenderPasses/MaterialPixelCounterResetPass.h"
-#include "Materials/Evaluation/RenderPasses/MaterialBlockScanPass.h"
-#include "Materials/Evaluation/RenderPasses/MaterialBlockOffsetsPass.h"
-#include "Materials/Evaluation/RenderPasses/BuildMaterialIndirectCommandBufferPass.h"
-#include "Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Integrations/Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h"
+#include "Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h"
 #include <BasicRenderer/Extensions/IndirectCommand.h>
+#include <Materials/SurfaceContract.h>
 #include "Lighting/Environment/RenderPasses/brdfIntegrationPass.h"
 #include "Integrations/CORTAO/BrCortao.h"
 #include "PostProcessing/AmbientOcclusion/RenderPasses/XeGTAODenoisePass.h"
@@ -95,7 +90,7 @@ inline void RegisterVisUtilResources(org::RenderGraph* graph)
     totalPixelCountBuffer->SetAllowAlias(true);
     totalPixelCountBuffer->SetName("VisUtil::TotalPixelCountBuffer");
     org::memory::SetResourceUsageHint(*totalPixelCountBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TotalPixelCountBuffer", totalPixelCountBuffer);
+    graph->RegisterResource(materials::evaluation::res::TotalPixelCount, totalPixelCountBuffer);
 
 	// PixelRef: packed pixel coordinates followed by the cached 64-bit visibility key.
     struct PixelRefPOD { uint32_t pixelXY; uint32_t visibilityKey[2]; };
@@ -109,7 +104,7 @@ inline void RegisterVisUtilResources(org::RenderGraph* graph)
 	pixelListBuffer->SetAllowAlias(true);
     pixelListBuffer->SetName("VisUtil::PixelListBuffer");
     org::memory::SetResourceUsageHint(*pixelListBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::PixelListBuffer", pixelListBuffer);
+    graph->RegisterResource(materials::evaluation::res::PixelList, pixelListBuffer);
 
     // Per material evaluation table row, the descriptor each texture slot samples this frame (ResolveMaterialTextureDescriptorsPass).
     const uint32_t resolvedTextureRows = std::max(MATERIAL_RESOLVED_TEXTURE_MIN_CAPACITY,
@@ -261,20 +256,26 @@ inline void RegisterVisUtilResources(org::RenderGraph* graph)
 
 }
 
+// The materials module's classification (materials::evaluation): its passes, in order, under the names the graph's anchors and
+// captures use.
 inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs)
 {
-    graph->BuildPass<MaterialUAVResetPass>("MaterialPixelCounterResetPass");
-    TagPassTechnique(graph, "MaterialPixelCounterResetPass", "Primary Visibility::GBuffer Construction::Material Groups");
-    graph->BuildPass<MaterialHistogramPass>("MaterialHistogramPass", inputs);
-    TagPassTechnique(graph, "MaterialHistogramPass", "Primary Visibility::GBuffer Construction::Material Groups");
-    graph->BuildPass<MaterialBlockScanPass>("MaterialBlockScanPass");
-    TagPassTechnique(graph, "MaterialBlockScanPass", "Primary Visibility::GBuffer Construction::Material Groups");
-    graph->BuildPass<MaterialBlockOffsetsPass>("MaterialBlockOffsetsPass");
-    TagPassTechnique(graph, "MaterialBlockOffsetsPass", "Primary Visibility::GBuffer Construction::Material Groups");
-    graph->BuildPass<BuildPixelListPass>("BuildPixelListPass", inputs);
-    TagPassTechnique(graph, "BuildPixelListPass", "Primary Visibility::GBuffer Construction::VisUtil");
-    graph->BuildPass<BuildMaterialIndirectCommandBufferPass>("BuildMaterialIndirectCommandBufferPass");
-    TagPassTechnique(graph, "BuildMaterialIndirectCommandBufferPass", "Primary Visibility::GBuffer Construction::Material Groups");
+    using materials::evaluation::Pass;
+    using materials::evaluation::Stage;
+    const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, false);
+    constexpr std::string_view kMaterialGroups = "Primary Visibility::GBuffer Construction::Material Groups";
+    const struct { const char* name; Stage stage; std::string_view technique; } passes[] = {
+        { "MaterialPixelCounterResetPass", Stage::Reset, kMaterialGroups },
+        { "MaterialHistogramPass", Stage::Histogram, kMaterialGroups },
+        { "MaterialBlockScanPass", Stage::BlockScan, kMaterialGroups },
+        { "MaterialBlockOffsetsPass", Stage::BlockOffsets, kMaterialGroups },
+        { "BuildPixelListPass", Stage::PixelList, "Primary Visibility::GBuffer Construction::VisUtil" },
+        { "BuildMaterialIndirectCommandBufferPass", Stage::Commands, kMaterialGroups },
+    };
+    for (const auto& pass : passes) {
+        graph->BuildPass<Pass>(pass.name, options, pass.stage);
+        TagPassTechnique(graph, pass.name, std::string(pass.technique));
+    }
 }
 
 inline void BuildTerrainRegionMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs)
@@ -306,7 +307,8 @@ inline void BuildResolveMaterialTextureDescriptorsPass(org::RenderGraph* graph)
 inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt)
 {
     BuildResolveMaterialTextureDescriptorsPass(graph);
-    graph->BuildPass<EvaluateMaterialGroupsPass>("EvaluateMaterialGroupsPass", inputs, terrainRvt);
+    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt),
+        materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");
 }
 
@@ -438,7 +440,18 @@ inline void BuildPrimaryPass(org::RenderGraph* graph, Environment* currentEnviro
 	bool gtaoEnabled = SettingsManager::GetInstance().getSettingGetter<bool>("enableGTAO")();
 	// Uses existing GBuffer resources
     const bool renderSkybox = currentEnvironment != nullptr || hasBoundEnvironment;
-    graph->BuildPass<DeferredShadingPass>("DeferredShadingPass", renderSkybox, stochasticLighting);
+    // Slab dispatch classification (P4.2), off by default.
+    const auto dispatch = br::render::slab_tiles::ReadDeferredDispatch();
+    if (dispatch != br::render::slab_tiles::DeferredDispatch::Grid) {
+        br::render::slab_tiles::RegisterResources(graph);
+        graph->BuildPass<br::render::slab_tiles::ResetPass>("SlabTileResetPass");
+        graph->BuildPass<br::render::slab_tiles::ClassifyPass>("SlabTileClassifyPass", dispatch);
+        graph->BuildPass<br::render::slab_tiles::FinalizePass>("SlabTileFinalizePass");
+        for (const char* pass : { "SlabTileResetPass", "SlabTileClassifyPass", "SlabTileFinalizePass" }) {
+            TagPassTechnique(graph, pass, "Lighting::Primary Shading");
+        }
+    }
+    graph->BuildPass<DeferredShadingPass>("DeferredShadingPass", renderSkybox, stochasticLighting, dispatch);
     TagPassTechnique(graph, "DeferredShadingPass", "Lighting::Primary Shading");
 
     // DeferredShading's background branch renders the skybox using the same
@@ -504,47 +517,27 @@ inline void BuildBloomPipeline(org::RenderGraph* graph, std::shared_ptr<org::Pix
     // full-resolution HDR read/modify/write pass.
 }
 
+// The canonical surface's planes and records (the materials module's surface contract, Materials/SurfaceContract.h), at render
+// resolution. BasicRenderer names them through Builtin::Surface, which must stay the module's names (MM8).
+static_assert(Builtin::Surface::BaseColorOpacity == ::materials::surface::BaseColorOpacity);
+static_assert(Builtin::Surface::NormalRoughness == ::materials::surface::NormalRoughness);
+static_assert(Builtin::Surface::SpecularAo == ::materials::surface::SpecularAo);
+static_assert(Builtin::Surface::Emissive == ::materials::surface::Emissive);
+static_assert(Builtin::Surface::Motion == ::materials::surface::Motion);
+static_assert(Builtin::Surface::DeviceDepth == ::materials::surface::DeviceDepth);
+static_assert(Builtin::Surface::Identity == ::materials::surface::Identity);
+static_assert(Builtin::Surface::Payload0 == ::materials::surface::Payload0);
+static_assert(Builtin::Surface::Payload1 == ::materials::surface::Payload1);
+static_assert(Builtin::Surface::Records == ::materials::surface::Records);
+static_assert(Builtin::Surface::SlabHeader == ::materials::surface::SlabHeader);
+static_assert(Builtin::Surface::SlabFuzz == ::materials::surface::SlabFuzz);
+static_assert(Builtin::Surface::SlabGlint == ::materials::surface::SlabGlint);
+static_assert(Builtin::Surface::SlabExt == ::materials::surface::SlabExt);
+
 inline void CreateCanonicalSurfaceResources(const FrameResourceSink& sink)
 {
     const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-    const org::ImageDimensions dimensions{ resolution.x, resolution.y, 0, 0 };
-    const auto createTexture = [&](std::string_view id, const char* name, rhi::Format format) {
-        org::TextureDescription desc;
-        desc.channels = 4;
-        desc.format = format;
-        desc.hasRTV = true;
-        desc.rtvFormat = format;
-        desc.hasSRV = true;
-        desc.srvFormat = format;
-        desc.hasUAV = true;
-        desc.uavFormat = format;
-        desc.hasNonShaderVisibleUAV = true;
-        desc.allowAlias = true;
-        desc.imageDimensions.push_back(dimensions);
-        auto texture = org::PixelBuffer::CreateSharedUnmaterialized(desc);
-        texture->SetName(name);
-        org::memory::SetResourceUsageHint(*texture, "SARP canonical surface contract v1");
-        sink(id, std::move(texture));
-    };
-
-    createTexture(Builtin::Surface::BaseColorOpacity, "SARP Surface Base Color + Opacity", rhi::Format::R8G8B8A8_UNorm);
-    createTexture(Builtin::Surface::NormalRoughness, "SARP Surface Normal + Roughness", rhi::Format::R16G16B16A16_Float);
-    createTexture(Builtin::Surface::SpecularAo, "SARP Surface Specular F0 + AO", rhi::Format::R8G8B8A8_UNorm);
-    createTexture(Builtin::Surface::Emissive, "SARP Surface Emissive", rhi::Format::R16G16B16A16_Float);
-    createTexture(Builtin::Surface::Motion, "SARP Surface Motion", rhi::Format::R16G16_Float);
-    createTexture(Builtin::Surface::DeviceDepth, "SARP Surface Device Depth", rhi::Format::R32_Float);
-    createTexture(Builtin::Surface::Identity, "SARP Surface Identity", rhi::Format::R32G32_UInt);
-    createTexture(Builtin::Surface::Payload0, "SARP Surface Payload 0", rhi::Format::R16G16B16A16_Float);
-    createTexture(Builtin::Surface::Payload1, "SARP Surface Payload 1", rhi::Format::R16G16B16A16_Float);
-
-    // SARPSurfaceRecordV1 is deliberately duplicated as a fixed 32-byte stride here;
-    // the renderer library does not depend on SARP's public module headers.
-    auto records = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        resolution.x * resolution.y, 32u, true, false, false, rhi::HeapType::DeviceLocal);
-    records->SetAllowAlias(true);
-    records->SetName("SARP Surface Records");
-    org::memory::SetResourceUsageHint(*records, "SARP canonical surface contract v1");
-    sink(Builtin::Surface::Records, std::move(records));
+    ::materials::surface::CreateTargets(resolution.x, resolution.y, sink);
 }
 
 inline void CreateCanonicalSurfaceResources(org::RenderGraph* graph)

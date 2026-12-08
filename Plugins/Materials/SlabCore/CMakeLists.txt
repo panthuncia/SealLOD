@@ -1,0 +1,90 @@
+# SlabCore (in the materials module, Plugins/Materials): the slab material language's CPU side: the authored graph, validation, program identity and the
+# double-precision reference model the GPU evaluator is tested against. No renderer, no GPU.
+# See docs/material/Slab_Implementation_Plan.md.
+
+cmake_minimum_required(VERSION 3.16)
+if(NOT DEFINED PROJECT_NAME)
+    # Standalone configure, for quick iteration: cmake -S SlabCore -B <dir>
+    project(SlabCore LANGUAGES CXX)
+    enable_testing()
+endif()
+
+add_library(SlabCore STATIC
+    "include/SlabCore/SlabCompiler.h"
+    "include/SlabCore/SlabCompose.h"
+    "include/SlabCore/SlabGlint.h"
+    "include/SlabCore/SlabGraph.h"
+    "include/SlabCore/SlabKindIds.h"
+    "include/SlabCore/SlabKinds.h"
+    "include/SlabCore/SlabMath.h"
+    "include/SlabCore/SlabProgram.h"
+    "include/SlabCore/SlabReference.h"
+    "include/SlabCore/SlabStorage.h"
+    "include/SlabCore/SlabSurface.h"
+    "include/SlabCore/SlabTables.h"
+    "include/SlabCore/SlabValidate.h"
+    "src/SlabCompiler.cpp"
+    "src/SlabCompose.cpp"
+    "src/SlabGlint.cpp"
+    "src/SlabGraph.cpp"
+    "src/SlabKindMath.h"
+    "src/SlabKinds.cpp"
+    "src/SlabProgram.cpp"
+    "src/SlabReference.cpp"
+    "src/SlabStorage.cpp"
+    "src/SlabSurface.cpp"
+    "src/SlabTables.cpp"
+    "src/SlabValidate.cpp"
+)
+target_include_directories(SlabCore PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
+# OpenPBR's published sheen LTC table (openpbr-bsdf impl/data/openpbr_ltc_data.h), which SlabTables.cpp builds the fuzz table from.
+# BasicRenderer vendors openpbr-bsdf at its root; a standalone build points this at its own copy.
+set(SLABCORE_OPENPBR_BSDF_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../openpbr-bsdf" CACHE PATH "openpbr-bsdf source tree (its impl/data/ LTC table)")
+if(NOT EXISTS "${SLABCORE_OPENPBR_BSDF_DIR}/impl/data/openpbr_ltc_data.h")
+    message(FATAL_ERROR "SlabCore needs openpbr-bsdf's impl/data/openpbr_ltc_data.h: set SLABCORE_OPENPBR_BSDF_DIR")
+endif()
+target_include_directories(SlabCore PRIVATE "${SLABCORE_OPENPBR_BSDF_DIR}")
+
+add_executable(SlabCoreTests "tests/SlabCoreTests.cpp")
+target_link_libraries(SlabCoreTests PRIVATE SlabCore)
+
+add_executable(SlabComposeTests "tests/SlabComposeTests.cpp")
+target_link_libraries(SlabComposeTests PRIVATE SlabCore)
+
+add_executable(SlabCompilerTests "tests/SlabCompilerTests.cpp")
+target_link_libraries(SlabCompilerTests PRIVATE SlabCore)
+
+add_executable(SlabGlintTests "tests/SlabGlintTests.cpp")
+target_link_libraries(SlabGlintTests PRIVATE SlabCore)
+
+add_executable(SlabSurfaceTests "tests/SlabSurfaceTests.cpp")
+target_link_libraries(SlabSurfaceTests PRIVATE SlabCore)
+# The generated kinds file SlabSurfaceTests checks against GenerateKindsHlsl (and rewrites under SLAB_WRITE_KINDS_HLSL=1).
+target_compile_definitions(SlabSurfaceTests PRIVATE
+    "SLAB_KINDS_HLSL_PATH=\"${CMAKE_CURRENT_LIST_DIR}/../shaders/include/slabKinds.hlsli\""
+    "SLAB_REGISTERED_KINDS_HLSL_PATH=\"${CMAKE_CURRENT_LIST_DIR}/../shaders/kinds/slabRegisteredKinds.hlsli\"")
+
+# The f64 reference for scripts (furnace predictions and the like).
+add_executable(SlabReferenceTool "tools/SlabReferenceTool.cpp")
+target_link_libraries(SlabReferenceTool PRIVATE SlabCore)
+
+# The slab tables the renderer uploads, baked by SlabTablesBake into src/SlabTablesBaked.inc (slab::BakedSlabTables). A
+# library of its own, so the bake tool links SlabCore without the file it writes.
+add_library(SlabTablesBaked STATIC "src/SlabTablesBaked.cpp" "src/SlabTablesBaked.inc")
+target_link_libraries(SlabTablesBaked PUBLIC SlabCore)
+add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
+target_link_libraries(SlabTablesBake PRIVATE SlabCore)
+
+foreach(_slab_target SlabCore SlabCoreTests SlabComposeTests SlabCompilerTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
+    set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
+    if(MSVC)
+        target_compile_options(${_slab_target} PRIVATE /Zc:preprocessor /EHsc)
+    endif()
+endforeach()
+
+add_test(NAME SlabCoreTests COMMAND SlabCoreTests)
+add_test(NAME SlabComposeTests COMMAND SlabComposeTests)
+add_test(NAME SlabCompilerTests COMMAND SlabCompilerTests)
+add_test(NAME SlabGlintTests COMMAND SlabGlintTests)
+add_test(NAME SlabSurfaceTests COMMAND SlabSurfaceTests)

@@ -7,7 +7,7 @@
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicTelemetry/Tracy.h>
 #include "Animation/Skeletons/SkeletonManager.h"
-#include "Materials/MaterialManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
 #include "BasicRenderer/Streaming/TaskScheduler.h"
@@ -64,7 +64,7 @@ void Renderer::RunSceneBridgeSyncStage() {
     if (!currentScene) {
         return;
     }
-    m_sceneRenderBridge.Sync(*currentScene, GetSceneIngestionServices(),
+    m_sceneRenderBridge.Sync(*currentScene, m_nextSceneSnapshotSequence++, GetSceneIngestionServices(),
         CaptureSceneIngestionConfiguration());
 }
 
@@ -622,7 +622,7 @@ flecs::entity Renderer::GetValidatedPrimaryRenderCamera(bool attemptResync) {
 
     auto primaryCamera = m_sceneRenderBridge.GetPrimaryCameraEntity();
     if (!m_externalSceneMode && !validateCamera(primaryCamera) && attemptResync && !m_sceneRenderOverlapEnabled) {
-        m_sceneRenderBridge.Sync(*currentScene, GetSceneIngestionServices(),
+        m_sceneRenderBridge.Sync(*currentScene, m_nextSceneSnapshotSequence++, GetSceneIngestionServices(),
             CaptureSceneIngestionConfiguration());
         primaryCamera = m_sceneRenderBridge.GetPrimaryCameraEntity();
     }

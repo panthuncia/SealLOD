@@ -23,7 +23,7 @@
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Runtime/Device/DeviceManager.h"
-#include "Materials/TextureStreaming/MaterialTextureTransferService.h"
+#include "Assets/Textures/Streaming/MaterialTextureTransferService.h"
 #include "Utilities/Utilities.h"
 
 #define A_CPU

@@ -49,7 +49,7 @@
 #include "Runtime/Frame/RendererFrameInputs.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
-#include "Materials/TextureStreaming/TextureImageTableArtifacts.h"
+#include "Assets/Textures/Streaming/TextureImageTableArtifacts.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include <BasicRenderer/Streaming/PoseState.h>
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
@@ -75,8 +75,8 @@
 #include "Runtime/IO/ReadbackCaptureService.h"
 #include "Scene/Views/ViewManager.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
-#include "Materials/MaterialManager.h"
-#include "Materials/TextureStreaming/TextureStreamingManager.h"
+#include "Integrations/Materials/Store/MaterialManager.h"
+#include "Assets/Textures/Streaming/TextureStreamingManager.h"
 #include "Terrain/Residency/TerrainManager.h"
 #include "Assets/Textures/TextureFactory.h"
 #include "Utilities/MathUtils.h"
@@ -111,8 +111,8 @@
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include "BasicRenderer/Pipeline/MeshDrawWorkload.h"
 #include "Scene/Objects/IndirectStateArtifacts.h"
-#include "Materials/Publication/MaterialStateArtifacts.h"
-#include "Materials/TextureStreaming/TextureBindingArtifacts.h"
+#include "Integrations/Materials/Store/MaterialStateArtifacts.h"
+#include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
@@ -124,6 +124,7 @@
 #include "Camera/Lens/LensManager.h"
 #include "Camera/Lens/GhostFlareManager.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
+#include <Materials/Materials.h>
 
 
 void Renderer::Update(float elapsedSeconds) {
@@ -587,6 +588,7 @@ void Renderer::Update(float elapsedSeconds) {
             : MaterialTextureStreamingStats{};
     }
     updateData.environmentWork = m_environmentWorkServices;
+    updateData.environmentRevision = ComputeEnvironmentRevision();
     {
         BT_ZONE_SCOPE("Renderer::Update::CaptureFrameInputs::EnvironmentTelemetry");
         m_environmentWorkServices.PublishTelemetry();
@@ -1221,12 +1223,12 @@ void Renderer::Update(float elapsedSeconds) {
                     capture("visibility-after-phase1-sw", "CLodOpaque::SoftwareRasterizeClustersPass1",
                         Builtin::PrimaryCamera::VisibilityTexture);
                     capture("visibility", "MaterialHistogramPass", Builtin::PrimaryCamera::VisibilityTexture);
-                    capture("material-counts", "BuildMaterialIndirectCommandBufferPass", "Builtin::VisUtil::MaterialPixelCountBuffer");
-                    capture("material-offsets", "BuildMaterialIndirectCommandBufferPass", "Builtin::VisUtil::MaterialOffsetBuffer");
-                    capture("material-args", "BuildMaterialIndirectCommandBufferPass", "Builtin::IndirectCommandBuffers::MaterialEvaluationCommandBuffer");
-                    capture("pixel-list", "BuildPixelListPass", "Builtin::VisUtil::PixelListBuffer");
+                    capture("material-counts", "BuildMaterialIndirectCommandBufferPass", materials::evaluation::res::PixelCounts);
+                    capture("material-offsets", "BuildMaterialIndirectCommandBufferPass", materials::evaluation::res::Offsets);
+                    capture("material-args", "BuildMaterialIndirectCommandBufferPass", materials::evaluation::res::Commands);
+                    capture("pixel-list", "BuildPixelListPass", materials::evaluation::res::PixelList);
                     // Per material, the pixels the list wrote; equal to material-counts when both passes classify alike.
-                    capture("material-cursors", "BuildPixelListPass", "Builtin::VisUtil::MaterialWriteCursorBuffer");
+                    capture("material-cursors", "BuildPixelListPass", materials::evaluation::res::WriteCursors);
                     capture("surface-identity", "EvaluateMaterialGroupsPass", Builtin::Surface::Identity);
                     capture("surface-normal-roughness", "EvaluateMaterialGroupsPass", Builtin::Surface::NormalRoughness);
                     capture("surface-base-color", "EvaluateMaterialGroupsPass", Builtin::Surface::BaseColorOpacity);
@@ -1412,7 +1414,7 @@ void Renderer::Update(float elapsedSeconds) {
                     const auto materialState = published
                         ? published->materials.payload.Get<br::render::PublishedMaterialState>() : nullptr;
                     if (materialState && materialState->baseTable && materialState->evalTable &&
-                        materialState->openPbrTable) {
+                        materialState->openPbrTable && materialState->slabTable && materialState->bindingSpanTable) {
                         auto metadataPath = path;
                         metadataPath += L".meta.txt";
                         std::ofstream metadata(metadataPath, std::ios::trunc);
@@ -1532,6 +1534,8 @@ void Renderer::Update(float elapsedSeconds) {
                         requestTable("base", materialState->baseTable);
                         requestTable("eval", materialState->evalTable);
                         requestTable("openpbr", materialState->openPbrTable);
+                        requestTable("slab", materialState->slabTable);
+                        requestTable("spans", materialState->bindingSpanTable);
                         const auto textureImages = published->textureImages.payload
                             .Get<br::render::PublishedTextureImageTable>();
                         if (textureImages && textureImages->table) {
@@ -1756,4 +1760,18 @@ void Renderer::OnFrameHostRunCompleted(uint64_t hostFrame, const org::runtime::I
         }
         m_completedPassStamps[queue].push_back({ stamp.passIndex, stamp.beginTick, stamp.endTick, stamp.milliseconds });
     }
+}
+
+uint64_t Renderer::ComputeEnvironmentRevision() const {
+    // Order-sensitive mix of the active environment and its work queues' progress.
+    uint64_t hash = 14695981039346656037ull;
+    auto mix = [&hash](uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
+    mix(m_currentEnvironment ? uint64_t(m_currentEnvironment->GetEnvironmentIndex()) + 1u : 0u);
+    mix(reinterpret_cast<uintptr_t>(m_currentEnvironment.get()));
+    const auto conversion = m_environmentWorkServices.conversion.ReadCounters();
+    const auto sh = m_environmentWorkServices.sphericalHarmonics.ReadCounters();
+    for (const uint64_t value : { conversion.accepted, conversion.submitted, conversion.discarded, sh.accepted, sh.submitted, sh.discarded }) {
+        mix(value);
+    }
+    return hash;
 }

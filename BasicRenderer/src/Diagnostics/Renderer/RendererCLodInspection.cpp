@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -17,6 +18,8 @@
 #include "Render/Runtime/IStatisticsService.h"
 #include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
+#include <CLod/Runtime/CLodRayTracing.h>
+#include <CLod/Runtime/CLodResourceNames.h>
 #include "Runtime/Frame/RendererFrameInputs.h"
 #include "Scene/Objects/ObjectManager.h"
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
@@ -122,6 +125,12 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	auto pending = std::make_shared<PendingInspection>();
 	pending->frame.frame = m_totalFramesRendered;
 	pending->frame.pathTraced = pathTraced;
+	if (pathTraced && m_clodRayTracingSystem) {
+		for (const auto& hit : m_clodRayTracingSystem->GetPickedHits()) {
+			pending->frame.pathTracedHits.push_back({ hit.x, hit.y, hit.drawRecord, hit.assemblyTransform, hit.globalGroup, hit.localMeshlet,
+				hit.primitive, hit.materialSlot, hit.paletteBase, hit.materialDataIndex });
+		}
+	}
 	pending->frame.reyesPatchIndexBase = CLodReyesPatchVisibilityIndexBase(m_materialEvaluationInputs.visibleClusterCapacity);
 	pending->done = std::move(done);
 
@@ -209,6 +218,13 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 		? currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Identity) }, true) : nullptr;
 	if (records) pending->waiting.push_back("surface records");
 	if (identity) pending->waiting.push_back("surface identity");
+	// Slab storage (plan P3.8): the header and the payloads that hold a cover. Written by material evaluation, the anchor.
+	auto slabHeader = currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::SlabHeader) }, true);
+	auto payload0 = slabHeader ? currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Payload0) }, true) : nullptr;
+	auto payload1 = slabHeader ? currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Payload1) }, true) : nullptr;
+	if (slabHeader) pending->waiting.push_back("slab header");
+	if (payload0) pending->waiting.push_back("payload0");
+	if (payload1) pending->waiting.push_back("payload1");
 
 	readback->RequestReadbackCapture(anchor, visibility.get(), org::RangeSpec{},
 		[pending](br::ReadbackCaptureResult&& result) {
@@ -237,18 +253,58 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 				pending->Arrived(name);
 			});
 	};
-	readBuffer(m_materialEvaluationInputs.visibleClusters.get(), &CLodInspectionFrame::visibleClusters, "visible clusters");
+	// CLod remakes its visible-cluster buffers with every build, and the capture's new site rebuilds the graph: requested by
+	// object they would name the retired build's buffers (zeros, or memory the new build aliases elsewhere). By identifier
+	// each build copies its own.
+	const auto readGraphBuffer = [&, anchor](std::string_view identifier, std::vector<std::byte> Renderer::CLodInspectionFrame::*target, std::string name) {
+		readback->RequestGraphResourceCapture(anchor, std::string(identifier), org::RangeSpec{},
+			[pending, target, name = std::move(name)](br::ReadbackCaptureResult&& result) {
+				std::scoped_lock lock(pending->mutex);
+				pending->frame.*target = std::move(result.data);
+				pending->Arrived(name);
+			});
+	};
+	readGraphBuffer(CLod::PrimaryVisibleClusters, &CLodInspectionFrame::visibleClusters, "visible clusters");
 	if (sideBand) {
-		readBuffer(sideBand.get(), &CLodInspectionFrame::visibleClusterSideBand, "side band");
+		readGraphBuffer(CLod::PrimaryVisibleClusterSideBand, &CLodInspectionFrame::visibleClusterSideBand, "side band");
 	}
 	if (diceQueue) {
-		readBuffer(diceQueue.get(), &CLodInspectionFrame::reyesDiceQueue, "reyes dice queue");
+		readGraphBuffer(CLod::PrimaryReyesDiceQueue, &CLodInspectionFrame::reyesDiceQueue, "reyes dice queue");
 	}
 	if (records) {
 		readBuffer(records.get(), &CLodInspectionFrame::surfaceRecords, "surface records");
 	}
 	if (identity) {
 		readIdentity(identity.get());
+	}
+	// One texel of `format` per pixel, copied row by row into a tightly packed vector.
+	const auto readPixels = [&, anchor]<typename T>(org::Resource* resource, rhi::Format format, std::vector<T> Renderer::CLodInspectionFrame::*target, std::string name) {
+		readback->RequestReadbackCapture(anchor, resource, org::RangeSpec{}, [pending, format, target, name = std::move(name)](br::ReadbackCaptureResult&& result) {
+			std::scoped_lock lock(pending->mutex);
+			if (result.format == format && !result.layouts.empty() && result.width != 0u && result.height != 0u) {
+				const auto& layout = result.layouts.front();
+				const auto rowPitch = static_cast<std::size_t>(layout.rowPitch);
+				const auto offset = static_cast<std::size_t>(layout.offset);
+				const std::size_t rowBytes = static_cast<std::size_t>(result.width) * sizeof(T);
+				if (offset + rowPitch * (result.height - 1u) + rowBytes <= result.data.size()) {
+					auto& pixels = pending->frame.*target;
+					pixels.resize(static_cast<std::size_t>(result.width) * result.height);
+					for (std::uint32_t row = 0; row < result.height; ++row) {
+						std::memcpy(pixels.data() + static_cast<std::size_t>(row) * result.width, result.data.data() + offset + rowPitch * row, rowBytes);
+					}
+				}
+			}
+			pending->Arrived(name);
+		});
+	};
+	if (slabHeader) {
+		readPixels(slabHeader.get(), rhi::Format::R32_UInt, &CLodInspectionFrame::slabHeaders, "slab header");
+	}
+	if (payload0) {
+		readPixels(payload0.get(), rhi::Format::R16G16B16A16_Float, &CLodInspectionFrame::surfacePayload0, "payload0");
+	}
+	if (payload1) {
+		readPixels(payload1.get(), rhi::Format::R16G16B16A16_Float, &CLodInspectionFrame::surfacePayload1, "payload1");
 	}
 	return pending;
 }

@@ -69,6 +69,8 @@ bool LoadAVBOITShadingSample(VisBufferPSInput input, uint2 pixel, bool isBackfac
     sample.positionWS = worldPosition;
     sample.positionVS = mul(float4(worldPosition, 1.0f), mainCamera.view).xyz;
     sample.materialFlags = materialFlags;
+    // The coat keeps the interpolated normal (MaterialInputs::coatNormalWS), unbent by the base's normal map.
+    materialInputs.coatNormalWS = normalize(worldNormal);
     sample.materialInputs = materialInputs;
     return true;
 }

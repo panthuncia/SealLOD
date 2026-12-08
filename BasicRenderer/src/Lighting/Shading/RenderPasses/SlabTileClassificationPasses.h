@@ -1,0 +1,135 @@
+#pragma once
+
+// Slab deferred dispatch classification (docs/material/Slab_Implementation_Plan.md P4.2; shaders/slabTileClassify.hlsl states
+// the buffers' layout). Reset, classify and finalize run before DeferredShadingPass when BR_SLAB_DEFERRED_DISPATCH selects
+// tiles (1), pixels (2) or pixels over the grid (3, the default); 0 keeps one dispatch over the screen with a branch per
+// pixel. 3 classifies as 2, but shades the simple class over the whole screen in raster order (skipping complex pixels)
+// rather than from the tile list, so it keeps the grid's spatial locality (docs/material/Slab_Implementation_Plan.md P4.2).
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <memory>
+#include <stdexcept>
+
+#include <DirectXMath.h>
+
+#include "BuiltinResources.h"
+#include "RenderPasses/Base/TypedRenderGraphPass.h"
+#include "BasicRenderer/Extensions/RenderContext.h"
+#include "Pipeline/PassSupport/RecordHelpers.h"
+#include "Pipeline/PassSupport/PassRevision.h"
+#include "Runtime/Settings/SettingsManager.h"
+#include <Materials/Materials.h>
+
+namespace br::render::slab_tiles {
+
+	enum class DeferredDispatch : uint32_t { Grid = 0, Tiles = 1, Pixels = 2, PixelsGrid = 3 };
+
+	// Read when the graph is built.
+	inline DeferredDispatch ReadDeferredDispatch() {
+		const char* value = std::getenv("BR_SLAB_DEFERRED_DISPATCH");
+		if (!value) return DeferredDispatch::PixelsGrid;
+		const int mode = std::atoi(value);
+		return mode == 0 ? DeferredDispatch::Grid : mode == 1 ? DeferredDispatch::Tiles : mode == 2 ? DeferredDispatch::Pixels : DeferredDispatch::PixelsGrid;
+	}
+
+	inline constexpr uint32_t kTileSize = 8;
+	inline constexpr uint32_t kArgsUints = 10;
+	// Byte offsets of the three dispatches in ::materials::res::Slab::TileArgs.
+	inline constexpr uint64_t kComplexTilesArgsOffset = 0;
+	inline constexpr uint64_t kSimpleTilesArgsOffset = 12;
+	inline constexpr uint64_t kComplexPixelsArgsOffset = 24;
+
+	inline DirectX::XMUINT2 TileGrid(DirectX::XMUINT2 resolution) {
+		return { (resolution.x + kTileSize - 1) / kTileSize, (resolution.y + kTileSize - 1) / kTileSize };
+	}
+
+	inline std::shared_ptr<org::Buffer> MakeBuffer(uint32_t count, const char* name) {
+		auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(count, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
+		buffer->SetAllowAlias(true);
+		buffer->SetName(name);
+		org::memory::SetResourceUsageHint(*buffer, "Slab Tile Classification");
+		return buffer;
+	}
+
+	inline void RegisterResources(org::RenderGraph* graph) {
+		const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+		const auto grid = TileGrid(resolution);
+		const uint32_t tiles = std::max(grid.x * grid.y, 1u);
+		graph->RegisterResource(::materials::res::Slab::TileArgs, MakeBuffer(kArgsUints, "Slab::TileArgs"));
+		graph->RegisterResource(::materials::res::Slab::TileList, MakeBuffer(2 * tiles, "Slab::TileList"));
+		// Every pixel, rounded up to the 64-pixel groups the list is padded to.
+		graph->RegisterResource(::materials::res::Slab::PixelList, MakeBuffer(tiles * kTileSize * kTileSize + 64, "Slab::PixelList"));
+	}
+
+	struct PipelineBindings {
+		br::PipelineState pipeline;
+	};
+
+	class ResetPass : public org::TypedRenderGraphPass<ResetPass, org::EmptyPassFrameData, PipelineBindings> {
+	public:
+		PipelineBindings Declare(org::PassBuilder& builder) {
+			builder.PreferQueue(org::QueueKind::Compute);
+			builder.UnorderedAccess(::materials::res::Slab::TileArgs);
+			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileResetCS", "SlabTileResetPSO")) };
+		}
+		static void Record(const PipelineBindings& bindings, org::PassRecordContext& context) {
+			br::render::DispatchCompute(context, bindings.pipeline, {}, 1);
+		}
+	};
+
+	struct ClassifyFrame {
+		DeferredDispatch mode = DeferredDispatch::Tiles;
+		uint32_t groupsX = 0, groupsY = 0;
+		bool operator==(const ClassifyFrame&) const = default;
+	};
+
+	class ClassifyPass : public org::TypedRenderGraphPass<ClassifyPass, ClassifyFrame, PipelineBindings> {
+	public:
+		explicit ClassifyPass(DeferredDispatch mode) : m_mode(mode) {}
+		PipelineBindings Declare(org::PassBuilder& builder) {
+			builder.PreferQueue(org::QueueKind::Compute);
+			builder.ShaderResource(Builtin::Surface::SlabHeader);
+			builder.UnorderedAccess(::materials::res::Slab::TileArgs, ::materials::res::Slab::TileList, ::materials::res::Slab::PixelList);
+			builder.ConstantBuffer(Builtin::PerFrameBuffer);
+			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileClassifyCS", "SlabTileClassifyPSO")) };
+		}
+		void TakeFrameValues(const org::UpdateExecutionContext& execution) override {
+			const auto* update = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
+			const auto* render = execution.hostData ? execution.hostData->Get<RenderContext>() : nullptr;
+			if (!update && !render) return;
+			const auto grid = TileGrid(update ? update->renderResolution : render->renderResolution);
+			m_frame = { m_mode, grid.x, grid.y };
+		}
+		void Revision(std::vector<uint64_t>& out) const {
+			out.push_back(static_cast<uint64_t>(m_frame.mode));
+			out.push_back((uint64_t(m_frame.groupsX) << 32u) | m_frame.groupsY);
+		}
+		ClassifyFrame Prepare(const PipelineBindings&, const org::PassPrepareContext&) const { return m_frame; }
+		static void Record(const PipelineBindings& bindings, const ClassifyFrame& frame, org::PassRecordContext& context) {
+			br::render::MiscConstants constants{};
+			// The shader's modes: 1 tiles, 2 pixels (PixelsGrid classifies as pixels).
+			constants[0] = frame.mode == DeferredDispatch::Tiles ? 1u : 2u;
+			constants[1] = frame.groupsX * frame.groupsY;
+			br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
+		}
+
+	private:
+		DeferredDispatch m_mode;
+		ClassifyFrame m_frame{};
+	};
+
+	class FinalizePass : public org::TypedRenderGraphPass<FinalizePass, org::EmptyPassFrameData, PipelineBindings> {
+	public:
+		PipelineBindings Declare(org::PassBuilder& builder) {
+			builder.PreferQueue(org::QueueKind::Compute);
+			builder.UnorderedAccess(::materials::res::Slab::TileArgs, ::materials::res::Slab::PixelList);
+			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileFinalizeCS", "SlabTileFinalizePSO")) };
+		}
+		static void Record(const PipelineBindings& bindings, org::PassRecordContext& context) {
+			br::render::DispatchCompute(context, bindings.pipeline, {}, 1);
+		}
+	};
+
+} // namespace br::render::slab_tiles

@@ -5,6 +5,8 @@
 #include <vector>
 #include <DirectXMath.h>
 
+#include "BasicRenderer/Assets/MaterialGlint.h"
+
 class TextureAsset;
 
 inline constexpr float kDefaultTerrainLayerUvScale = 24.0f / 4096.0f;
@@ -50,7 +52,7 @@ struct TerrainLayerDesc
     float uvScale = kDefaultTerrainLayerUvScale;
     float roughnessScale = 1.0f;
     float specularLevel = 0.04f;
-    DirectX::XMFLOAT4 glintParameters = { 1.5f, 0.0f, 0.015f, 2.0f };
+    MaterialGlint glint = {}; // with TERRAIN_LAYER_FLAG_GLINT
     // Close landscape layer flags copied from Skyrim LTEX metadata. Distant land LOD overlays are not terrain layers.
     std::uint32_t flags = 0u;
 };

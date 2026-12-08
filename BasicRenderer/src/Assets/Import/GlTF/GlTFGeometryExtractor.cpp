@@ -1686,6 +1686,7 @@ bool IsSupportedRequiredExtension(std::string_view extension) {
 		extension == "KHR_mesh_quantization" ||
 		extension == "KHR_texture_basisu" ||
 		extension == "KHR_texture_transform" ||
+		extension == "KHR_materials_clearcoat" ||
 		extension == "KHR_materials_emissive_strength" ||
 		extension == "KHR_materials_unlit";
 }

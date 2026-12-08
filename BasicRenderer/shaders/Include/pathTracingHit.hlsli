@@ -33,6 +33,8 @@ static uint g_clodRtHitTransformIndex = 0xFFFFFFFFu;
 // material in g_clodPathHitFailureDetail), 2 terrain kind mismatch (the material there).
 static uint g_clodPathHitFailure = 0u;
 static uint g_clodPathHitFailureDetail = 0u;
+// The material slot CLodResolvePathHit last resolved, for the pixel watch's picked hits.
+static uint g_clodPathHitMaterialSlot = 0u;
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -88,6 +90,7 @@ bool CLodResolvePathHit(
         return false;
     }
 
+    g_clodPathHitMaterialSlot = geo.materialSlot;
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
     const uint hitMaterialDataIndex = ClodHostMaterialDataIndex(geo.materialSlot);
     MaterialInfo materialInfo = materials[hitMaterialDataIndex];
@@ -121,6 +124,7 @@ bool CLodResolvePathHit(
     hit.materialInputs = (MaterialInputs)0;
     hit.materialInputs.albedo = 0.5f.xxx;
     hit.materialInputs.normalWS = geo.normalWS;
+    hit.materialInputs.coatNormalWS = geo.normalWS;
     hit.materialInputs.roughness = 0.8f;
     hit.materialInputs.opacity = 1.0f;
     hit.materialInputs.ambientOcclusion = 1.0f;
@@ -138,12 +142,13 @@ bool CLodResolvePathHit(
         unusedDebugUv,
         unusedDebugUvValid,
         unusedDebugUvDerivative);
-    hit.materialInputs.glintEnabled = 0u;
+    // The coat keeps the interpolated normal (MaterialInputs::coatNormalWS), unbent by the base's normal map.
+    hit.materialInputs.coatNormalWS = normalize(geo.normalWS);
     hit.materialFlags = materialFlags;
     return true;
 }
 
-// What lightFragmentColor and the BSDF read, for a surface CLodResolvePathHit produced. No GTAO: it's a screen-space input.
+// What the slab surface builder and the BSDF read, for a surface CLodResolvePathHit produced. No GTAO: it's a screen-space input.
 void CLodPathHitFillFragment(CLodPathHitSurface hit, float3 worldPosition, float3 rayDirection, uint2 pixel, out FragmentInfo fragment)
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
