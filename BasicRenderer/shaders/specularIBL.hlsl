@@ -4,8 +4,10 @@
 #include "include/IBL.hlsli"
 #include "include/utilities.hlsli"
 #include "include/debugPayload.hlsli"
-// Slab pixels through the shared closure API; SpecularIBLPass declares Materials::Slab::* and the prefiltered cubemaps.
+// Stored pixels (storage layout 7, any lighting class) through the shared closure API; SpecularIBLPass declares
+// Materials::Slab::*, the surface and the prefiltered cubemaps.
 #include "include/slab/slabLighting.hlsli"
+#include "include/slab/formSurface.hlsli"
 
 // UintRootConstant0 is screen-space reflection SRV
 // UintRootConstan1 is depth texture SRV
@@ -49,7 +51,8 @@ float4 PSMain(FULLSCREEN_VS_OUTPUT input) : SV_Target
     float3 viewDirWS = normalize(mainCamera.positionWorldSpace.xyz - positionWS.xyz);
     
     // A domain pixel (layout 5, P5b.3) is its contributor's to light: no specular IBL from the generic surface model.
-    if (SlabLightingPixelIsDomain(uint2(input.position.xy)))
+    const uint header = FormSurfaceHeader(uint2(input.position.xy));
+    if (MaterialsHeaderIsDomain(header))
     {
         return float4(0.0f, 0.0f, 0.0f, 1.0f);
     }
@@ -59,12 +62,12 @@ float4 PSMain(FULLSCREEN_VS_OUTPUT input) : SV_Target
     
     // A pixel the header does not cover has no closure to reflect.
     float3 specularIBL = 0.0f.xxx;
-    SlabSurface slabSurface;
-    if (LoadSlabLightingSurface(fragmentInfo, slabSurface))
+    FormSurface surface;
+    if (FormSurfaceLoad(fragmentInfo, header, surface))
     {
-        // The reflection sample was traced for V1 NormalRoughness, the top visible interface (D6): the cover's reflection on a
-        // covered pixel, else closure 0; the other closures take the prefiltered environment (SlabLightingTracedClosure).
-        specularIBL = EvaluateSlabIBL(slabSurface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS, fragmentInfo.diffuseAmbientOcclusion,
+        // The reflection sample was traced for V1 NormalRoughness, basis 0, the top visible interface (D6): the coat's
+        // reflection on a coated pixel; the other closures take the prefiltered environment (FormSurfaceTracedClosure).
+        specularIBL = LightingSurfaceIBL(surface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS, fragmentInfo.diffuseAmbientOcclusion,
             perFrameBuffer.activeEnvironmentIndex, false, true, true, reflectionColor.rgb).specular;
     }
 

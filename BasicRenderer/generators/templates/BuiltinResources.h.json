@@ -107,9 +107,9 @@
       "Payload0": "sarp.surface.payload0",
       "Payload1": "sarp.surface.payload1",
       "SlabHeader": "br.surface.slab-header",
-      "SlabFuzz": "br.surface.slab-fuzz",
-      "SlabGlint": "br.surface.slab-glint",
-      "SlabExt": "materials.surface.slab-ext",
+      "RecordOffset": "materials.surface.record-offset",
+      "RecordPool": "materials.surface.record-pool",
+      "RecordCursor": "materials.surface.record-cursor",
       "Records": "sarp.surface.records"
     },
     "PostProcessing": {

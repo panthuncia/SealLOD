@@ -30,17 +30,15 @@ constexpr std::array kTargets{
     // Device depth is the visibility raster's output (CLod writes it), part of the contract but not of the material surface.
     Target{ DeviceDepth, "SARP Surface Device Depth", Format::R32_Float, Group::V1, 0u },
     Target{ Identity, "SARP Surface Identity", Format::R32G32_UInt, Group::V1, kEval | kContrib | kLight },
-    // The payloads hold the coat (cover) of a coated slab pixel; contributors write one-closure slabs and never touch them.
-    Target{ Payload0, "SARP Surface Payload 0", Format::R16G16B16A16_Float, Group::V1, kEval | kLight },
-    Target{ Payload1, "SARP Surface Payload 1", Format::R16G16B16A16_Float, Group::V1, kEval | kLight },
-    // The slab header, on every covered pixel (since layout 5: a slab or a domain header; 0 = background).
+    // The payloads held the coat until layout 7 moved it into the record: part of the V1 contract, unused by the module.
+    Target{ Payload0, "SARP Surface Payload 0", Format::R16G16B16A16_Float, Group::V1, 0u },
+    Target{ Payload1, "SARP Surface Payload 1", Format::R16G16B16A16_Float, Group::V1, 0u },
+    // The header, on every covered pixel (layout 7: simple, complex or domain; 0 = background).
     Target{ SlabHeader, "BR Surface Slab Header", Format::R32_UInt, Group::Slab, kEval | kContrib | kLight },
-    // The fuzz layer's record, written and read only where the header's fuzz bit is set.
-    Target{ SlabFuzz, "BR Surface Slab Fuzz", Format::R32G32_UInt, Group::Slab, kEval | kLight },
-    // The glint context (SlabEncodeGlint), where the header's glint bit is set.
-    Target{ SlabGlint, "BR Surface Slab Glint", Format::R32G32B32A32_UInt, Group::Slab, kEval | kLight },
-    // A registered closure kind's record (layout 6), where the header's extension kind is set.
-    Target{ SlabExt, "Materials Surface Slab Ext", Format::R32G32B32A32_UInt, Group::Slab, kEval | kLight },
+    // A complex pixel's record offset and the record pool (layout 7); contributors write only simple and domain pixels.
+    Target{ RecordOffset, "Materials Surface Record Offset", Format::R32_UInt, Group::Slab, kEval | kLight },
+    Target{ RecordPool, "Materials Surface Record Pool", Format::PoolWords, Group::Slab, kEval | kLight },
+    Target{ RecordCursor, "Materials Surface Record Cursor", Format::Counter, Group::Slab, kEval },
     // SARPSurfaceRecordV1, one per pixel.
     Target{ Records, "SARP Surface Records", Format::Structured, Group::V1, kEval | kContrib | kLight },
 };
@@ -55,7 +53,9 @@ rhi::Format ToRhi(Format format)
     case Format::R32_UInt: return rhi::Format::R32_UInt;
     case Format::R32G32_UInt: return rhi::Format::R32G32_UInt;
     case Format::R32G32B32A32_UInt: return rhi::Format::R32G32B32A32_UInt;
-    case Format::Structured: break;
+    case Format::Structured:
+    case Format::PoolWords:
+    case Format::Counter: break;
     }
     return rhi::Format::Unknown;
 }
@@ -89,6 +89,15 @@ void CreateTargets(uint32_t width, uint32_t height, const ResourceSink& sink)
             records->SetName(std::string(target.debugName));
             org::memory::SetResourceUsageHint(*records, std::string(kUsageHint));
             sink(target.name, std::move(records));
+            continue;
+        }
+        if (target.format == Format::PoolWords || target.format == Format::Counter) {
+            const uint32_t words = target.format == Format::PoolWords ? width * height * kRecordPoolWordsPerPixel : kRecordCursorWords;
+            auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(words, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
+            buffer->SetAllowAlias(true);
+            buffer->SetName(std::string(target.debugName));
+            org::memory::SetResourceUsageHint(*buffer, std::string(kUsageHint));
+            sink(target.name, std::move(buffer));
             continue;
         }
         const rhi::Format format = ToRhi(target.format);

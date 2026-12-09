@@ -76,7 +76,7 @@ bool SlabHeaderHasCoat(SlabStorageHeader h)
     return h.layoutVersion == SLAB_STORAGE_LAYOUT_VERSION && h.closureCount >= (h.fuzz ? 3u : 2u);
 }
 
-// Whether the deferred one-closure class (DEFERRED_SIMPLE_SURFACES, slabTileClassify.hlsl) cannot shade the pixel: it stores
+// Layout 6 only (the renderer reads layout 7 through surfaceHeader.hlsli): whether layout 6's one-closure class could not shade the pixel: it stores
 // more than one closure, a distribution variant (the glint, layout 4) or an extension kind (layout 6), which that class compiles
 // out.
 bool SlabHeaderIsComplex(SlabStorageHeader h)

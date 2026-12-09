@@ -18,6 +18,7 @@
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
+#include <Materials/ClosureLighting.h>
 #include <Materials/SurfaceContract.h>
 #include <Materials/Materials.h>
 
@@ -200,6 +201,7 @@ public:
             materials::evaluation::res::PixelList,
             Builtin::PrimaryCamera::VisibilityTexture,
             Builtin::CameraBuffer,
+            terrain::res::Sets,
             "Builtin::VisUtil::TerrainRegionOffsetBuffer");
         b->UnorderedAccess(
                 "Builtin::VisUtil::TerrainRegionWriteCursorBuffer",
@@ -345,6 +347,8 @@ public:
             ::materials::res::Rows::Slab);
         // Every plane material evaluation writes (the materials module's surface contract).
         for (const std::string_view plane : ::materials::surface::TargetNames(::materials::surface::kEvaluationWrite)) b->UnorderedAccess(plane);
+        // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).
+        for (const std::string_view table : ::materials::ClosureTableNames()) b->ShaderResource(table);
         b->UnorderedAccess(Builtin::DebugVisualization,
 				Builtin::Material::TextureStreamingFeedbackBuffer);
         b->ConstantBuffer(Builtin::PerFrameBuffer);

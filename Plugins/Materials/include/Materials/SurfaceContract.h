@@ -6,9 +6,11 @@
 // Two groups of planes:
 //   - V1, the SARP canonical surface contract (SARP include/SARP/RenderModule/Surface.h): base colour, normal/roughness, F0/AO,
 //     emissive, motion, device depth, identity, the two payloads and the per-pixel records. Their names are SARP's
-//     ("sarp.surface.*") and never change (MM8).
-//   - The slab planes, private to the materials module: the header (slabStorage.hlsli) and the fuzz and glint records. Their names
-//     ("br.surface.slab-*") stay as they are because the capture tools key raw files on them (MM8).
+//     ("sarp.surface.*") and never change (MM8). Layout 7 retired the payloads as coat storage: they stay in the contract,
+//     created, but nothing in the module writes or reads them.
+//   - The module's private planes (layout 7, docs/material/Materials_Storage_Layout.md): the header ("br.surface.slab-header",
+//     a name the capture tools key raw files on), the record offset of a complex pixel and the per-frame record pool with its
+//     allocation cursor.
 //
 // Writers, in frame order: material evaluation (canonicalSurface.hlsl, terrain region evaluation), then surface contributors
 // (MaterialsWriteSurface through the materials.surface.write interface: SARP grass, hair). The lighting passes read the
@@ -41,15 +43,31 @@ inline constexpr std::string_view Payload0 = "sarp.surface.payload0";
 inline constexpr std::string_view Payload1 = "sarp.surface.payload1";
 inline constexpr std::string_view Records = "sarp.surface.records";
 inline constexpr std::string_view SlabHeader = "br.surface.slab-header";
-inline constexpr std::string_view SlabFuzz = "br.surface.slab-fuzz";
-inline constexpr std::string_view SlabGlint = "br.surface.slab-glint";
-// Closure 0's registered kind record (layout 6, P5b.5): the module's own plane, where the header's extension kind is set.
-inline constexpr std::string_view SlabExt = "materials.surface.slab-ext";
+// Layout 7's record storage: a complex pixel's record offset (R32_UInt), the per-frame pool of record words and the pool's
+// allocation cursor (word 0; material evaluation's Reset stage clears it).
+inline constexpr std::string_view RecordOffset = "materials.surface.record-offset";
+inline constexpr std::string_view RecordPool = "materials.surface.record-pool";
+inline constexpr std::string_view RecordCursor = "materials.surface.record-cursor";
 
 // SARPSurfaceRecordV1's size: the records buffer is one 32-byte record per pixel.
 inline constexpr uint32_t kRecordStride = 32u;
+// The record pool's capacity in words per pixel of the render resolution. A coat-and-fuzz pixel's record is 14 words; a
+// wave whose records do not fit stores its complex pixels as their simple projection (materialSurfaceWrite.hlsli).
+inline constexpr uint32_t kRecordPoolWordsPerPixel = 16u;
+inline constexpr uint32_t kRecordCursorWords = 4u;
 
-enum class Format : uint32_t { R8G8B8A8_UNorm, R16G16B16A16_Float, R16G16_Float, R32_Float, R32_UInt, R32G32_UInt, R32G32B32A32_UInt, Structured };
+enum class Format : uint32_t {
+    R8G8B8A8_UNorm,
+    R16G16B16A16_Float,
+    R16G16_Float,
+    R32_Float,
+    R32_UInt,
+    R32G32_UInt,
+    R32G32B32A32_UInt,
+    Structured, // SARPSurfaceRecordV1 per pixel
+    PoolWords,  // uint, kRecordPoolWordsPerPixel per pixel
+    Counter,    // uint, kRecordCursorWords
+};
 
 enum class Group : uint32_t {
     V1,   // SARP's contract
@@ -60,7 +78,7 @@ enum class Group : uint32_t {
 enum Use : uint32_t {
     kEvaluationWrite = 1u << 0,  // material evaluation and terrain region evaluation write it (unordered access)
     kContributorWrite = 1u << 1, // MaterialsWriteSurface writes it (the materials.surface.write interface)
-    kLightingRead = 1u << 2,     // the closure lighting reads it (LoadSlabLightingSurface and the deferred/IBL/stochastic hosts)
+    kLightingRead = 1u << 2,     // the closure lighting reads it (the deferred, IBL and stochastic hosts' surface loads)
 };
 
 struct Target {
@@ -83,7 +101,8 @@ using ResourceSink = std::function<void(std::string_view name, std::shared_ptr<o
 void CreateTargets(uint32_t width, uint32_t height, const ResourceSink& sink);
 
 // The surface contributor interface: what a pass outside material evaluation declares to write the surface through
-// MaterialsWriteSurface (the V1 targets less the payloads, the identity, the records and the slab header).
+// MaterialsWriteSurface (the V1 targets less the payloads, the identity, the records and the slab header; a contributor's pixel
+// is simple or domain, so it has no record).
 inline constexpr std::string_view kWriteInterface = "materials.surface.write";
 std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources();
 

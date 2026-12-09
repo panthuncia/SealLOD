@@ -1,19 +1,23 @@
 // VSM_RECEIVER_TELEMETRY comes from PSOManager::CreateDeferredPSO, only with SARP_CLOD_VSM_FRAME_TELEMETRY: it
 // reads Builtin::Shadows::VsmReceiverHistory, which exists and is declared (DeferredShadingPass) only then.
-// Every pixel is lit through the shared slab closure API (lighting.hlsli lightFragmentSurface); DeferredShadingPass declares
-// Materials::Slab::*.
+// Every pixel is lit through the shared closure API (lighting.hlsli lightFragmentSurface) from its stored surface, storage
+// layout 7 (include/slab/formSurface.hlsli); DeferredShadingPass declares Materials::Slab::* and the surface.
 #define LIGHTING_SLAB_SURFACES 1
-// Slab dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the
-// tiles listed in Materials::Slab::TileList from GetRootDeferredTileListBase(), 2 the complex pixels in Materials::Slab::PixelList
-// (the one-closure class over the grid, dispatch mode 3, is DEFERRED_DISPATCH 0 with DEFERRED_SIMPLE_SURFACES).
-// DEFERRED_SIMPLE_SURFACES compiles the one-closure class: slab surfaces hold one closure, no cover and no distribution
-// variant, and complex pixels (SlabHeaderIsComplex, shaded by the other class) are skipped.
+#define LIGHTING_FORM_SURFACES 1
+// Dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the tiles
+// listed in Materials::Slab::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Materials::Slab::PixelList
+// from GetRootDeferredTileListBase() (the small class's list, then the general class's).
+// DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
+// skipped: the pixel lists shade them), 3 small, 4 general. Undefined, any pixel (the grid and complex-tile dispatches).
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
 #endif
-#if defined(DEFERRED_SIMPLE_SURFACES)
+#if defined(DEFERRED_FORM_CLASS)
+#define FORM_SURFACE_CLASS DEFERRED_FORM_CLASS
+#if DEFERRED_FORM_CLASS == 2
 #define SLAB_SURFACE_MAX_CLOSURES 1
 #define SLAB_LIGHTING_SINGLE_CLOSURE 1
+#endif
 #endif
 #include "include/vertex.hlsli"
 #include "include/utilities.hlsli"
@@ -46,7 +50,7 @@ bool DeferredPixel(uint3 dispatchThreadId, uint3 groupId, uint3 groupThreadId, o
     return true;
 #elif DEFERRED_DISPATCH == 2
     StructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::PixelList)];
-    const uint packed = pixels[groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x];
+    const uint packed = pixels[GetRootDeferredTileListBase() + groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x];
     pixel = uint2(packed & 0xFFFFu, packed >> 16u);
     return packed != 0xFFFFFFFFu;
 #else
@@ -69,18 +73,17 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
     {
         return;
     }
+    const uint header = FormSurfaceHeader(pixel);
     {
-        Texture2D<uint> slabHeaderTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
-        const SlabStorageHeader header = SlabDecodeHeader(slabHeaderTexture[pixel]);
-#if defined(DEFERRED_SIMPLE_SURFACES)
-        if (SlabHeaderIsComplex(header))
+#if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 2
+        if (MaterialsClassifyHeader(header) > MATERIALS_LIGHTING_SIMPLE)
         {
             return;
         }
 #endif
         // A domain pixel (layout 5, P5b.3) is its contributor's to light: generic lighting gives it only its stored emission.
         // Domain pixels are never complex, so the simple class (or the full-screen dispatch) takes them.
-        if (SlabHeaderIsDomain(header))
+        if (MaterialsHeaderIsDomain(header))
         {
             Texture2D<float4> emissiveTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
             RWTexture2D<float4> domainTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
@@ -161,9 +164,9 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         Texture2D<float> rayTracedSun = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::RayTracing::SunShadow)];
         lightingOptions.sunOcclusion = rayTracedSun[pixel];
     }
-    SlabSurface surface;
+    FormSurface surface;
     LightingOutput lightingOutput = (LightingOutput)0;
-    if (LoadSlabLightingSurface(fragmentInfo, surface))
+    if (FormSurfaceLoad(fragmentInfo, header, surface))
     {
         lightingOutput = lightFragmentSurface(fragmentInfo, surface, mainCamera, perFrameBuffer.activeEnvironmentIndex, lightingOptions);
     }

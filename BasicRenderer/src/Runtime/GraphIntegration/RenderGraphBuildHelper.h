@@ -530,9 +530,9 @@ static_assert(Builtin::Surface::Payload0 == ::materials::surface::Payload0);
 static_assert(Builtin::Surface::Payload1 == ::materials::surface::Payload1);
 static_assert(Builtin::Surface::Records == ::materials::surface::Records);
 static_assert(Builtin::Surface::SlabHeader == ::materials::surface::SlabHeader);
-static_assert(Builtin::Surface::SlabFuzz == ::materials::surface::SlabFuzz);
-static_assert(Builtin::Surface::SlabGlint == ::materials::surface::SlabGlint);
-static_assert(Builtin::Surface::SlabExt == ::materials::surface::SlabExt);
+static_assert(Builtin::Surface::RecordOffset == ::materials::surface::RecordOffset);
+static_assert(Builtin::Surface::RecordPool == ::materials::surface::RecordPool);
+static_assert(Builtin::Surface::RecordCursor == ::materials::surface::RecordCursor);
 
 inline void CreateCanonicalSurfaceResources(const FrameResourceSink& sink)
 {

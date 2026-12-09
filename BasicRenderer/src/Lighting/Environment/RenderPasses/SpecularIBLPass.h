@@ -39,7 +39,7 @@ public:
             Builtin::PrimaryCamera::DepthTexture,
             Builtin::Environment::PrefilteredCubemapsGroup,
             Builtin::CameraBuffer);
-        // The canonical surface and the closure tables (LoadSlabLightingSurface).
+        // The stored surface (header, record offset, pool) and the closure tables (FormSurfaceLoad).
         ::materials::DeclareClosureLighting(builder, {});
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
 

@@ -1,10 +1,12 @@
 #include <Materials/MaterialEvaluation.h>
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include <ORGModuleServices/Modules/RecordHelpers.h>
+#include <Materials/ClosureLighting.h>
 #include <Materials/Materials.h>
 #include <Materials/SurfaceContract.h>
 
@@ -32,7 +34,7 @@ namespace {
     // The work groups of a stage's dispatch (all but Evaluate, which is indirect).
     std::array<uint32_t, 3> GroupsOf(Stage stage, const Frame& frame) {
         switch (stage) {
-        case Stage::Reset:
+        case Stage::Reset: return { std::max((frame.bins + 63u) / 64u, 1u), 1u, 1u }; // thread 0 clears the record cursor
         case Stage::Commands: return { (frame.bins + 63u) / 64u, 1u, 1u };
         case Stage::Histogram:
         case Stage::PixelList: return { (frame.width + 7u) / 8u, (frame.height + 7u) / 8u, 1u };
@@ -115,7 +117,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     bindings.stage = m_stage;
     switch (m_stage) {
     case Stage::Reset:
-        builder.UnorderedAccess(res::PixelCounts, res::WriteCursors);
+        builder.UnorderedAccess(res::PixelCounts, res::WriteCursors, surface::RecordCursor);
         break;
     case Stage::Histogram:
         builder.UnorderedAccess(res::PixelCounts);
@@ -139,6 +141,8 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     case Stage::Evaluate:
         builder.ShaderResource(res::PixelList);
         for (const std::string_view target : surface::TargetNames(surface::kEvaluationWrite)) builder.UnorderedAccess(target);
+        // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).
+        for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
         bindings.commands = builder.IndirectArguments(res::Commands);
         bindings.signature = m_pipelines->DeclareCommandSignature(
             org::modules::ConstantsDispatchCommandSignature(kCommandConstants, kCommandStride, "MaterialEvaluation"));

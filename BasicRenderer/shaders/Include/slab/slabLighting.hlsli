@@ -2,13 +2,12 @@
 #define SLAB_LIGHTING_HLSLI
 
 // Slab surfaces in BasicRenderer's lighting passes (docs/material/Slab_Implementation_Plan.md P4.1): the materials module's
-// tables (MaterialsShaders/include/slabTableLoads.hlsli), a deferred pixel's slab surface rebuilt from storage (slabStorage.hlsli),
-// and its image-based light. Lighting goes through the module's closure API (slabSurface.hlsli). This file is BasicRenderer's
-// adapter from its FragmentInfo, MaterialInputs, surface targets and environment to the module's closures (it stays in the host
-// until Materials_Module_Plan.md stages 4 and 7 move the surface loads and material inputs). Only passes that declare the
-// Materials::Slab tables include it, through LIGHTING_SLAB_SURFACES (lighting.hlsli): DeferredShadingPass, SpecularIBLPass, the
-// stochastic host surface and the path tracer. SLAB_LIGHTING_NO_STORAGE leaves out the deferred storage loader (for a pass
-// without the surface targets: the path tracer builds its hits' surfaces with BuildSlabLightingSurface).
+// tables (MaterialsShaders/include/slabTableLoads.hlsli), a material's slab surface built where nothing stored it (forward
+// surfaces and ray hits: BuildSlabMaterialSurface), and its image-based light. Lighting goes through the module's closure API
+// (slabSurface.hlsli). This file is BasicRenderer's adapter from its FragmentInfo, MaterialInputs and environment to the
+// module's closures. Only passes that declare the Materials::Slab tables include it, through LIGHTING_SLAB_SURFACES
+// (lighting.hlsli). A stored pixel (storage layout 7) is read by formSurface.hlsli, which the deferred, specular IBL and
+// stochastic passes include through LIGHTING_FORM_SURFACES; the simple class reuses this file's one-closure SlabSurface.
 //
 // Needs utilities.hlsli (FragmentInfo, the storage decode) and IBL.hlsli before it.
 
@@ -174,68 +173,6 @@ void BuildSlabMaterialSurface(FragmentInfo f, MaterialInputs m, out SlabSurface 
 #endif
 }
 
-#if !defined(SLAB_LIGHTING_NO_STORAGE)
-// Whether a contributor's domain BSDF owns the pixel (layout 5, P5b.3): generic lighting skips it, adding only the stored
-// emission; the contributor lights it.
-bool SlabLightingPixelIsDomain(uint2 pixel)
-{
-    Texture2D<uint> slabHeaderTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
-    return SlabHeaderIsDomain(SlabDecodeHeader(slabHeaderTexture[pixel]));
-}
-
-// A deferred pixel's slab surface (BuildSlabLightingSurface: the coat from the payloads when the header counts it, the fuzz
-// from SlabFuzz and the glint from SlabGlint when their bits are set, closure 0's registered kind from SlabExt when the header
-// names one), or false where the pixel holds no closure: a domain
-// pixel, or a header-0 pixel (background; since P5b.3 every surface writer writes a header).
-bool LoadSlabLightingSurface(FragmentInfo f, out SlabSurface s)
-{
-    s = (SlabSurface)0;
-    const uint2 pixel = uint2(f.pixelCoords);
-    Texture2D<uint> slabHeaderTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
-    const SlabStorageHeader header = SlabDecodeHeader(slabHeaderTexture[pixel]);
-    if (header.layoutVersion != SLAB_STORAGE_LAYOUT_VERSION || header.closureCount == 0u)
-    {
-        return false;
-    }
-    SlabStoredCover stored = (SlabStoredCover)0;
-    bool hasCover = false;
-    SlabStoredFuzz fuzz = (SlabStoredFuzz)0;
-#if !defined(SLAB_LIGHTING_SINGLE_CLOSURE)
-    if (header.fuzz)
-    {
-        Texture2D<uint2> fuzzTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabFuzz)];
-        fuzz = SlabDecodeFuzz(fuzzTexture[pixel]);
-    }
-    // The closures beyond the base: the fuzz's sheen, and the coat's reflection when the count has room for it.
-    if (SlabHeaderHasCoat(header))
-    {
-        Texture2D<float4> normalRoughnessTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::NormalRoughness)];
-        Texture2D<float4> payload0Texture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Payload0)];
-        Texture2D<float4> payload1Texture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Payload1)];
-        stored = SlabDecodeCover(normalRoughnessTexture[pixel], payload0Texture[pixel], payload1Texture[pixel]);
-        hasCover = true;
-    }
-#endif
-    uint4 extensionRecord = 0u.xxxx;
-#if !defined(SLAB_LIGHTING_SINGLE_CLOSURE) && SLAB_REGISTERED_CLOSURE_KIND_COUNT > 0
-    if (header.extensionKind != 0u)
-    {
-        Texture2D<uint4> extTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabExt)];
-        extensionRecord = extTexture[pixel];
-    }
-#endif
-    BuildSlabLightingSurface(f, hasCover, stored, header.fuzz, fuzz, header.extensionKind, extensionRecord, s);
-#if !defined(SLAB_LIGHTING_SINGLE_CLOSURE)
-    if (header.glint)
-    {
-        Texture2D<uint4> glintTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabGlint)];
-        SlabLightingApplyGlint(s, SlabDecodeGlint(glintTexture[pixel]));
-    }
-#endif
-    return true;
-}
-#endif
-
 // Whether any closure faces both the light and the view: otherwise the light's contribution is exactly zero.
 bool SlabLightingFacesLight(SlabSurface s, float3 l, float3 v)
 {
@@ -354,6 +291,28 @@ SlabLightingResponse EvaluateSlabIBL(SlabSurface s, float3 v, float3 bentNormal,
         }
     }
     return result;
+}
+
+// The light loop's surface interface (lighting.hlsli) for a SlabSurface; formSurface.hlsli overloads it for stored pixels.
+bool LightingSurfaceFacesLight(SlabSurface s, float3 l, float3 v)
+{
+    return SlabLightingFacesLight(s, l, v);
+}
+
+SlabSurfaceResponse LightingSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
+{
+    return SlabSurfaceEvaluate(s, l, v);
+}
+
+SlabLightingResponse LightingSurfaceIBL(SlabSurface s, float3 v, float3 bentNormal, float diffuseAO, uint environmentIndex, bool diffuse,
+    bool specular, bool hasTracedSample, float3 tracedSample)
+{
+    return EvaluateSlabIBL(s, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample);
+}
+
+float3 LightingSurfaceEmission(SlabSurface s, float3 v)
+{
+    return SlabSurfaceEmission(s, v);
 }
 
 #endif // SLAB_LIGHTING_HLSLI

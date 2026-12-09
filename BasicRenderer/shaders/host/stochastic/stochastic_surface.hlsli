@@ -5,10 +5,11 @@
 // (Plugins/StochasticLighting). Included from StochasticShaders/include/stochasticCommon.hlsli (STOCHASTIC_USES_SURFACE), after
 // StochasticHost/stochastic_lights.hlsli.
 //
-// The surface is the pixel's slab surface, rebuilt from storage exactly as the deferred pass rebuilds it (LoadSlabLightingSurface,
-// docs/material/Slab_Implementation_Plan.md P4.3), and a light's contribution is the deferred light loop's own: the closure sum
-// SlabSurfaceEvaluate times the incident radiance. Selection's importance is SlabSurfaceMakeGuide's mixture (every contributing
-// closure has support); the guide's per-light term is the exact contribution, so the guide has no faster term
+// The surface is the pixel's stored surface (storage layout 7), loaded exactly as the deferred pass loads it (FormSurfaceLoad,
+// include/slab/formSurface.hlsli; any lighting class, a runtime branch between the simple closure and the general form), and a
+// light's contribution is the deferred light loop's own: LightingSurfaceEvaluate times the incident radiance. Selection's
+// importance is FormSurfaceMakeGuide's mixture (every contributing closure has support); the guide's per-light term is the exact
+// contribution, so the guide has no faster term
 // (StochasticHostGuideFast is false) and no per-pixel context. The demodulation albedos are the DiffuseAlbedo and SpecularAlbedo
 // inputs at the pixel, the slab's summed directional albedos (P4.7); demodulation and remodulation divide and multiply by the
 // same values, so the mean does not depend on them.
@@ -33,9 +34,12 @@
 #ifndef LIGHTING_NO_VIRTUAL_SHADOW_MAPS
 #define LIGHTING_NO_VIRTUAL_SHADOW_MAPS 1
 #endif
-// Slab surfaces (BrStochastic's declareSurface declares Materials::Slab::*).
+// Stored surfaces (BrStochastic's declareSurface declares Materials::Slab::* and the surface).
 #ifndef LIGHTING_SLAB_SURFACES
 #define LIGHTING_SLAB_SURFACES 1
+#endif
+#ifndef LIGHTING_FORM_SURFACES
+#define LIGHTING_FORM_SURFACES 1
 #endif
 
 #include "include/cbuffers.hlsli"
@@ -48,26 +52,23 @@ struct StochasticHostSurface
 {
     FragmentInfo fragment;
     float3 position;
-    SlabSurface slabSurface;
-    SlabSurfaceGuide slabGuide; // SlabSurfaceMakeGuide at the view: the importance proxy, built once per pixel
+    FormSurface formSurface;
+    FormSurfaceGuide formGuide; // FormSurfaceMakeGuide at the view: the importance proxy, built once per pixel
 };
 
 bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS, float3 viewDirWS, out StochasticHostSurface surface)
 {
     surface = (StochasticHostSurface)0;
     // A domain pixel (layout 5, P5b.3) is its contributor's to light: no surface for stochastic lighting, as for background.
-    if (SlabLightingPixelIsDomain(pixel))
+    const uint header = FormSurfaceHeader(pixel);
+    if (MaterialsClassifyHeader(header) < MATERIALS_LIGHTING_SIMPLE)
     {
         return false;
     }
     GetFragmentInfoCanonicalSurface(pixel, viewDirWS, positionVS, positionWS, SCREEN_SPACE_AO_MODE_OFF, surface.fragment);
     surface.position = positionWS;
-    // A pixel the header does not cover has no closure to light.
-    if (!LoadSlabLightingSurface(surface.fragment, surface.slabSurface))
-    {
-        return false;
-    }
-    surface.slabGuide = SlabSurfaceMakeGuide(surface.slabSurface, surface.fragment.viewWS);
+    FormSurfaceLoad(surface.fragment, header, surface.formSurface);
+    surface.formGuide = FormSurfaceMakeGuide(surface.formSurface, surface.fragment.viewWS);
     return true;
 }
 
@@ -90,17 +91,8 @@ StochasticHostSurface StochasticHostSurfaceWithNormal(StochasticHostSurface surf
     result.fragment.NdotV = max(MIN_N_DOT_V, dot(normal, result.fragment.viewWS));
     result.fragment.reflectedWS = reflect(-result.fragment.viewWS, normal);
     // Every closure and cover on the given normal.
-    [unroll]
-    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
-    {
-        result.slabSurface.closures[i].normal = normal;
-    }
-    [unroll]
-    for (uint k = 0; k < SLAB_SURFACE_MAX_COVERS; ++k)
-    {
-        result.slabSurface.covers[k].normal = normal;
-    }
-    result.slabGuide = SlabSurfaceMakeGuide(result.slabSurface, result.fragment.viewWS);
+    result.formSurface = FormSurfaceWithNormal(surface.formSurface, normal);
+    result.formGuide = FormSurfaceMakeGuide(result.formSurface, result.fragment.viewWS);
     return result;
 }
 
@@ -108,7 +100,7 @@ StochasticHostSurface StochasticHostSurfaceWithNormal(StochasticHostSurface surf
 // has it (lighting.hlsli AccumulateDirectLight).
 DirectLightContribution StochasticBrSlabContribution(LightFragmentData data, StochasticHostSurface surface)
 {
-    const SlabSurfaceResponse response = SlabSurfaceEvaluate(surface.slabSurface, data.lightToFrag, surface.fragment.viewWS);
+    const SlabSurfaceResponse response = LightingSurfaceEvaluate(surface.formSurface, data.lightToFrag, surface.fragment.viewWS);
     const float3 radiance = LightIncidentRadiance(data);
     DirectLightContribution result = (DirectLightContribution)0;
     result.diffuse = response.diffuse * radiance;
@@ -132,7 +124,7 @@ bool StochasticHostEvaluateLight(StochasticHostSurface surface, LightInfo light,
     return true;
 }
 
-// The closures' mixture (SlabSurfaceGuideImportance) times the unshadowed radiance: positive wherever any closure's
+// The closures' mixture (FormSurfaceGuideImportance) times the unshadowed radiance: positive wherever any closure's
 // contribution is.
 bool StochasticHostLightImportance(StochasticHostSurface surface, LightInfo light, out float value)
 {
@@ -142,7 +134,7 @@ bool StochasticHostLightImportance(StochasticHostSurface surface, LightInfo ligh
     {
         return false;
     }
-    value = StochasticLuminance(LightIncidentRadiance(data)) * SlabSurfaceGuideImportance(surface.slabGuide, data.lightToFrag, surface.fragment.viewWS);
+    value = StochasticLuminance(LightIncidentRadiance(data)) * FormSurfaceGuideImportance(surface.formGuide, data.lightToFrag, surface.fragment.viewWS);
     return value > 0.0f;
 }
 

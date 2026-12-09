@@ -218,13 +218,10 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 		? currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Identity) }, true) : nullptr;
 	if (records) pending->waiting.push_back("surface records");
 	if (identity) pending->waiting.push_back("surface identity");
-	// Slab storage (plan P3.8): the header and the payloads that hold a cover. Written by material evaluation, the anchor.
+	// Slab storage (plan P3.8): the header. Written by material evaluation, the anchor. Since layout 7 the payloads hold no
+	// cover (it is in the record pool), so they are not read.
 	auto slabHeader = currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::SlabHeader) }, true);
-	auto payload0 = slabHeader ? currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Payload0) }, true) : nullptr;
-	auto payload1 = slabHeader ? currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Payload1) }, true) : nullptr;
 	if (slabHeader) pending->waiting.push_back("slab header");
-	if (payload0) pending->waiting.push_back("payload0");
-	if (payload1) pending->waiting.push_back("payload1");
 
 	readback->RequestReadbackCapture(anchor, visibility.get(), org::RangeSpec{},
 		[pending](br::ReadbackCaptureResult&& result) {
@@ -299,12 +296,6 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	};
 	if (slabHeader) {
 		readPixels(slabHeader.get(), rhi::Format::R32_UInt, &CLodInspectionFrame::slabHeaders, "slab header");
-	}
-	if (payload0) {
-		readPixels(payload0.get(), rhi::Format::R16G16B16A16_Float, &CLodInspectionFrame::surfacePayload0, "payload0");
-	}
-	if (payload1) {
-		readPixels(payload1.get(), rhi::Format::R16G16B16A16_Float, &CLodInspectionFrame::surfacePayload1, "payload1");
 	}
 	return pending;
 }

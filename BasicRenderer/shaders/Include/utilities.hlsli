@@ -527,9 +527,11 @@ void ApplyScreenSpaceAO(uint screenSpaceAOMode, uint2 pixel, float materialAO, f
     }
 }
 
-// The fragment of a deferred pixel: closure 0 as material evaluation stored it (BaseColorOpacity.rgb is its diffuse albedo,
-// SpecularAo.rgb its square-rooted F0, NormalRoughness its normal and roughness, or Payload1's under a cover: layout 2, D6), the EON sigma
-// from the material's OpenPBR row (not stored), the emission. The closures beyond it are LoadSlabLightingSurface's.
+// The fragment of a deferred pixel: the guide targets of storage layout 7 (docs/material/Materials_Storage_Layout.md §2).
+// BaseColorOpacity.rgb is the guide diffuse albedo, SpecularAo.rgb its square-rooted F0, NormalRoughness basis 0 (the top
+// visible interface: a coat's on a coated pixel, D6) and the guide roughness, Emissive.rgb the emission folded at the view and
+// Emissive.a the guide EON sigma. On a simple pixel that is its one closure; a complex pixel's closures are its record's
+// (FormSurfaceLoad, formSurface.hlsli).
 void GetFragmentInfoCanonicalSurface(in uint2 pixelCoordinates, in float3 viewWS, in float3 fragPosViewSpace, in float3 fragPosWorldSpace, in uint screenSpaceAOMode, out FragmentInfo ret) {
     ret = (FragmentInfo)0;
     ret.pixelCoords = pixelCoordinates;
@@ -550,15 +552,7 @@ void GetFragmentInfoCanonicalSurface(in uint2 pixelCoordinates, in float3 viewWS
     float4 normalRoughness = normalRoughnessTexture[pixelCoordinates];
     const float4 specularAo = specularAoTexture[pixelCoordinates];
     const uint2 identity = identityTexture[pixelCoordinates];
-    // Layout 2 (D6): under a cover NormalRoughness is the cover's; closure 0's normal and roughness are in Payload1.
-    Texture2D<uint> slabHeaderTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
-    if (SlabHeaderHasCoat(SlabDecodeHeader(slabHeaderTexture[pixelCoordinates])))
-    {
-        Texture2D<float4> payload0Texture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Payload0)];
-        Texture2D<float4> payload1Texture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Payload1)];
-        const SlabStoredCover cover = SlabDecodeCover(normalRoughness, payload0Texture[pixelCoordinates], payload1Texture[pixelCoordinates]);
-        normalRoughness = float4(cover.baseNormal, cover.baseRoughness);
-    }
+    const float4 emissive = emissiveTexture[pixelCoordinates];
     uint surfaceRecordCount;
     uint surfaceRecordStride;
     records.GetDimensions(surfaceRecordCount, surfaceRecordStride);
@@ -582,15 +576,10 @@ void GetFragmentInfoCanonicalSurface(in uint2 pixelCoordinates, in float3 viewWS
 
     ret.diffuseColor = baseColorOpacity.rgb;
     ret.F0 = specularAo.rgb * specularAo.rgb; // stored square-root encoded (BF-21)
+    // Layout 7 stores no coat darkening: a stored coat is a medium closure, whose cover darkens physically (1).
     ret.coatDarkening = 1.0f;
-    if (identity.x < surfaceRecordCount) {
-        const OpenPBRMaterialInfo row = LoadOpenPBRMaterialInfo(record.materialTableIndex);
-        ret.baseDiffuseRoughness = saturate(row.baseDiffuseRoughness);
-        ret.coatDarkening = saturate(row.coatDarkening); // per material: the stored cover has no room for it
-    } else {
-        ret.baseDiffuseRoughness = saturate(LoadOpenPBRMaterialInfo(record.materialTableIndex).baseDiffuseRoughness);
-    }
-    ret.emissive = emissiveTexture[pixelCoordinates].rgb;
+    ret.baseDiffuseRoughness = saturate(emissive.a);
+    ret.emissive = emissive.rgb;
     ret.materialFlags = record.flags;
 }
 

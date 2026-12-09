@@ -102,9 +102,9 @@ namespace {
             { "Builtin::Surface::Payload0", "sarp.surface.payload0" },
             { "Builtin::Surface::Payload1", "sarp.surface.payload1" },
             { "Builtin::Surface::SlabHeader", "br.surface.slab-header" },
-            { "Builtin::Surface::SlabFuzz", "br.surface.slab-fuzz" },
-            { "Builtin::Surface::SlabGlint", "br.surface.slab-glint" },
-            { "Builtin::Surface::SlabExt", "materials.surface.slab-ext" },
+            { "Builtin::Surface::RecordOffset", "materials.surface.record-offset" },
+            { "Builtin::Surface::RecordPool", "materials.surface.record-pool" },
+            { "Builtin::Surface::RecordCursor", "materials.surface.record-cursor" },
             { "Builtin::Surface::Records", "sarp.surface.records" },
         };
         for (const Alias& alias : aliases) {
@@ -865,12 +865,15 @@ br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowin
             defines.push_back({ L"VSM_RECEIVER_TELEMETRY", L"1" });
         }
     }
-    // Slab dispatch classification (P4.2): where the pixel comes from, and whether only one-closure pixels are shaded.
-    // Variants: 0 grid, 1 tile list, 2 tile list one-closure, 3 pixel list, 4 grid one-closure.
-    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0" };
-    defines.push_back({ L"DEFERRED_DISPATCH", dispatchValues[std::min<uint32_t>(variant, 4u)] });
-    if (variant == 2u || variant == 4u) {
-        defines.push_back({ L"DEFERRED_SIMPLE_SURFACES", L"1" });
+    // Dispatch classification (P4.2): where the pixel comes from, and the lighting class compiled (storage layout 7, plan
+    // §6.3: 2 simple, 3 small, 4 general; none: any pixel). Variants: 0 grid, 1 tile list, 2 tile list simple, 3 pixel list
+    // small, 4 grid simple, 5 pixel list general.
+    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2" };
+    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4" };
+    const uint32_t clamped = std::min<uint32_t>(variant, 5u);
+    defines.push_back({ L"DEFERRED_DISPATCH", dispatchValues[clamped] });
+    if (classValues[clamped]) {
+        defines.push_back({ L"DEFERRED_FORM_CLASS", classValues[clamped] });
     }
     br::PipelineState pso = MakeComputePipeline(
         GetComputeRootSignature().GetHandle(),

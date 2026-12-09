@@ -15,6 +15,7 @@
 #include "MaterialsHost/materials_classify.hlsli"
 #include "MaterialsShaders/include/materialClassification.hlsli"
 #include "MaterialsShaders/include/materialPrefixScan.hlsli"
+#include "MaterialsShaders/include/surfaceTargets.hlsli"
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -26,6 +27,12 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
     {
         pixelCounts[tid.x] = 0u;
         writeCursors[tid.x] = 0u;
+    }
+    // The surface record pool's allocation cursor (layout 7, materialSurfaceWrite.hlsli): the pool is per frame.
+    if (tid.x == 0u)
+    {
+        RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[MaterialsHostSurfaceRecordCursor()];
+        recordCursor[0] = 0u;
     }
 }
 

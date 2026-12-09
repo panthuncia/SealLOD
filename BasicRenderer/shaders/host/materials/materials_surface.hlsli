@@ -1,11 +1,12 @@
 #ifndef HOST_MATERIALS_SURFACE_HLSLI
 #define HOST_MATERIALS_SURFACE_HLSLI
 
-// BasicRenderer's surface targets for the module's surface write (MaterialsShaders/include/materialSurfaceWrite.hlsli): the
+// BasicRenderer's surface targets for the module's surface write (MaterialsShaders/include/surfaceTargets.hlsli): the
 // Builtin::Surface names its graph registers the module's targets under (SurfaceContract.h's names, generated
-// BuiltinResources.h).
+// BuiltinResources.h), and the primary camera's view direction at a pixel.
 
 #include "include/cbuffers.hlsli"
+#include "include/structs.hlsli"
 
 uint MaterialsHostSurfaceTarget(uint target)
 {
@@ -21,25 +22,42 @@ uint MaterialsHostSurfaceTarget(uint target)
         return ResourceDescriptorIndex(Builtin::Surface::Emissive);
     case MATERIAL_SURFACE_TARGET_MOTION:
         return ResourceDescriptorIndex(Builtin::Surface::Motion);
-    case MATERIAL_SURFACE_TARGET_PAYLOAD0:
-        return ResourceDescriptorIndex(Builtin::Surface::Payload0);
-    case MATERIAL_SURFACE_TARGET_PAYLOAD1:
-        return ResourceDescriptorIndex(Builtin::Surface::Payload1);
     case MATERIAL_SURFACE_TARGET_IDENTITY:
         return ResourceDescriptorIndex(Builtin::Surface::Identity);
     case MATERIAL_SURFACE_TARGET_RECORDS:
         return ResourceDescriptorIndex(Builtin::Surface::Records);
     case MATERIAL_SURFACE_TARGET_SLAB_HEADER:
         return ResourceDescriptorIndex(Builtin::Surface::SlabHeader);
-    case MATERIAL_SURFACE_TARGET_SLAB_FUZZ:
-        return ResourceDescriptorIndex(Builtin::Surface::SlabFuzz);
-    case MATERIAL_SURFACE_TARGET_SLAB_GLINT:
-        return ResourceDescriptorIndex(Builtin::Surface::SlabGlint);
-    case MATERIAL_SURFACE_TARGET_SLAB_EXT:
-        return ResourceDescriptorIndex(Builtin::Surface::SlabExt);
+    case MATERIAL_SURFACE_TARGET_RECORD_OFFSET:
+        return ResourceDescriptorIndex(Builtin::Surface::RecordOffset);
+    case MATERIAL_SURFACE_TARGET_RECORD_POOL:
+        return ResourceDescriptorIndex(Builtin::Surface::RecordPool);
+    case MATERIAL_SURFACE_TARGET_RECORD_CURSOR:
+        return ResourceDescriptorIndex(Builtin::Surface::RecordCursor);
     default:
         return 0xFFFFFFFFu;
     }
+}
+
+// The record pool's allocation cursor alone, for a pass that declares only it (the module's counter reset): a call to
+// MaterialsHostSurfaceTarget reaches every target's name, and the pipeline's slot scan would ask for all of them.
+uint MaterialsHostSurfaceRecordCursor()
+{
+    return ResourceDescriptorIndex(Builtin::Surface::RecordCursor);
+}
+
+// The view direction through the pixel's centre, as the deferred pass reconstructs it (no depth needed: the camera's
+// projection has no skew).
+float3 MaterialsHostSurfaceView(uint2 pixel)
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    const Camera camera = cameras[perFrame.mainCameraIndex];
+    float2 uv = (float2(pixel) + 0.5f) / float2(perFrame.screenResX, perFrame.screenResY);
+    uv.y = 1.0f - uv.y;
+    const float2 ndc = uv * 2.0f - 1.0f;
+    const float3 towardViewerVS = -normalize(float3(ndc.x * camera.projectionInverse[0][0], ndc.y * camera.projectionInverse[1][1], -1.0f));
+    return normalize(mul(float4(towardViewerVS, 0.0f), camera.viewInverse).xyz);
 }
 
 #endif // HOST_MATERIALS_SURFACE_HLSLI

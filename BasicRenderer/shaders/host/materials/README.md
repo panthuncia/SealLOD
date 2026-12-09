@@ -11,7 +11,7 @@ The module's shaders (`Plugins/Materials/shaders/`, staged as `MaterialsShaders/
 | `materials_inputs.hlsli` | rows and frame (`materialInputs.hlsli`) | The OpenPBR and slab rows, the frame's camera position and parallax settings, and the row types and helpers the material table publishes |
 | `materials_classify.hlsli` | classification (`materialClassification.hlsli`, `materialClassify.hlsl`) | `MaterialsHostClassifyExtent` and `MaterialsHostClassifyPixel`: a visibility pixel's bin (its cluster's compile-flag slot), skipping empty and external (grass) pixels |
 | `materials_evaluation.hlsli` | evaluation (`materialEvaluation.hlsli`, `materialEvaluate.hlsl`) | `MaterialsHostResolvePixel` (CLod's visibility fetch and the material evaluation over it) and `MaterialsHostFinishPixel` (the debug views) |
-| `materials_surface.hlsli` | the surface write (`materialSurfaceWrite.hlsli`) | `MaterialsHostSurfaceTarget`: the `Builtin::Surface` target of each module target id |
+| `materials_surface.hlsli` | the surface write (`materialSurfaceWrite.hlsli`), the counter reset (`materialClassify.hlsl`) | `MaterialsHostSurfaceTarget`: the `Builtin::Surface` target of each module target id; `MaterialsHostSurfaceRecordCursor`: the record pool cursor alone; `MaterialsHostSurfaceView`: the view direction at a pixel |
 
 `materials.geometry.v1` (`materialGeometry.hlsli`) has no file here: CLod's resolve builds the `MaterialGeometrySample` and
 calls `MaterialEvaluateAtGeometry` itself. The evaluation pass calls `MaterialsHostResolvePixel` rather than a separate geometry

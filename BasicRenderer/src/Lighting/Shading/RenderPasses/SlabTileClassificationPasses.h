@@ -1,10 +1,12 @@
 #pragma once
 
-// Slab deferred dispatch classification (docs/material/Slab_Implementation_Plan.md P4.2; shaders/slabTileClassify.hlsl states
+// Deferred dispatch classification (docs/material/Slab_Implementation_Plan.md P4.2; shaders/slabTileClassify.hlsl states
 // the buffers' layout). Reset, classify and finalize run before DeferredShadingPass when BR_SLAB_DEFERRED_DISPATCH selects
 // tiles (1), pixels (2) or pixels over the grid (3, the default); 0 keeps one dispatch over the screen with a branch per
 // pixel. 3 classifies as 2, but shades the simple class over the whole screen in raster order (skipping complex pixels)
 // rather than from the tile list, so it keeps the grid's spatial locality (docs/material/Slab_Implementation_Plan.md P4.2).
+// Pixels modes list the complex pixels by lighting class (storage layout 7, plan §6.3): small and general, each shaded by its
+// own permutation (docs/material/Materials_Renderer_Storage.md).
 
 #include <algorithm>
 #include <cstdint>
@@ -35,14 +37,21 @@ namespace br::render::slab_tiles {
 	}
 
 	inline constexpr uint32_t kTileSize = 8;
-	inline constexpr uint32_t kArgsUints = 10;
-	// Byte offsets of the three dispatches in ::materials::res::Slab::TileArgs.
+	inline constexpr uint32_t kArgsUints = 14;
+	// Byte offsets of the four dispatches in ::materials::res::Slab::TileArgs.
 	inline constexpr uint64_t kComplexTilesArgsOffset = 0;
 	inline constexpr uint64_t kSimpleTilesArgsOffset = 12;
-	inline constexpr uint64_t kComplexPixelsArgsOffset = 24;
+	inline constexpr uint64_t kSmallPixelsArgsOffset = 24;
+	inline constexpr uint64_t kGeneralPixelsArgsOffset = 40;
 
 	inline DirectX::XMUINT2 TileGrid(DirectX::XMUINT2 resolution) {
 		return { (resolution.x + kTileSize - 1) / kTileSize, (resolution.y + kTileSize - 1) / kTileSize };
+	}
+
+	// Each pixel list holds every pixel, rounded up to the 64-pixel groups it is padded to: the small list from 0, the general
+	// list from this base.
+	inline uint32_t GeneralPixelListBase(uint32_t tiles) {
+		return tiles * kTileSize * kTileSize + 64;
 	}
 
 	inline std::shared_ptr<org::Buffer> MakeBuffer(uint32_t count, const char* name) {
@@ -59,8 +68,8 @@ namespace br::render::slab_tiles {
 		const uint32_t tiles = std::max(grid.x * grid.y, 1u);
 		graph->RegisterResource(::materials::res::Slab::TileArgs, MakeBuffer(kArgsUints, "Slab::TileArgs"));
 		graph->RegisterResource(::materials::res::Slab::TileList, MakeBuffer(2 * tiles, "Slab::TileList"));
-		// Every pixel, rounded up to the 64-pixel groups the list is padded to.
-		graph->RegisterResource(::materials::res::Slab::PixelList, MakeBuffer(tiles * kTileSize * kTileSize + 64, "Slab::PixelList"));
+		// The small and the general pixel lists (GeneralPixelListBase).
+		graph->RegisterResource(::materials::res::Slab::PixelList, MakeBuffer(2 * GeneralPixelListBase(tiles), "Slab::PixelList"));
 	}
 
 	struct PipelineBindings {
@@ -112,6 +121,7 @@ namespace br::render::slab_tiles {
 			// The shader's modes: 1 tiles, 2 pixels (PixelsGrid classifies as pixels).
 			constants[0] = frame.mode == DeferredDispatch::Tiles ? 1u : 2u;
 			constants[1] = frame.groupsX * frame.groupsY;
+			constants[2] = GeneralPixelListBase(frame.groupsX * frame.groupsY);
 			br::render::DispatchCompute(context, bindings.pipeline, constants, frame.groupsX, frame.groupsY);
 		}
 
@@ -120,16 +130,37 @@ namespace br::render::slab_tiles {
 		ClassifyFrame m_frame{};
 	};
 
-	class FinalizePass : public org::TypedRenderGraphPass<FinalizePass, org::EmptyPassFrameData, PipelineBindings> {
+	struct FinalizeFrame {
+		uint32_t generalBase = 0;
+		bool operator==(const FinalizeFrame&) const = default;
+	};
+
+	class FinalizePass : public org::TypedRenderGraphPass<FinalizePass, FinalizeFrame, PipelineBindings> {
 	public:
 		PipelineBindings Declare(org::PassBuilder& builder) {
 			builder.PreferQueue(org::QueueKind::Compute);
 			builder.UnorderedAccess(::materials::res::Slab::TileArgs, ::materials::res::Slab::PixelList);
 			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileFinalizeCS", "SlabTileFinalizePSO")) };
 		}
-		static void Record(const PipelineBindings& bindings, org::PassRecordContext& context) {
-			br::render::DispatchCompute(context, bindings.pipeline, {}, 1);
+		void TakeFrameValues(const org::UpdateExecutionContext& execution) override {
+			const auto* update = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
+			const auto* render = execution.hostData ? execution.hostData->Get<RenderContext>() : nullptr;
+			if (!update && !render) return;
+			const auto grid = TileGrid(update ? update->renderResolution : render->renderResolution);
+			m_frame = { GeneralPixelListBase(grid.x * grid.y) };
 		}
+		void Revision(std::vector<uint64_t>& out) const {
+			out.push_back(m_frame.generalBase);
+		}
+		FinalizeFrame Prepare(const PipelineBindings&, const org::PassPrepareContext&) const { return m_frame; }
+		static void Record(const PipelineBindings& bindings, const FinalizeFrame& frame, org::PassRecordContext& context) {
+			br::render::MiscConstants constants{};
+			constants[0] = frame.generalBase;
+			br::render::DispatchCompute(context, bindings.pipeline, constants, 1);
+		}
+
+	private:
+		FinalizeFrame m_frame{};
 	};
 
 } // namespace br::render::slab_tiles

@@ -12,7 +12,7 @@
 #include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "include/clodRayTracingHits.hlsli"
 #include "include/reflections/rayTracedReflectionHit.hlsli"
-#include "MaterialsShaders/include/slabStorage.hlsli"
+#include "MaterialsShaders/include/surfaceHeader.hlsli"
 
 [numthreads(8, 8, 1)]
 void CLodRtReflectionTraceCS(uint3 id : SV_DispatchThreadID)
@@ -31,7 +31,7 @@ void CLodRtReflectionTraceCS(uint3 id : SV_DispatchThreadID)
     const uint64_t key = visibility[id.xy];
     // A domain pixel (layout 5, P5b.3) is its contributor's to light, and the composite (specularIBL.hlsl) skips it: no trace.
     Texture2D<uint> slabHeaders = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
-    if (key == 0xFFFFFFFFFFFFFFFFull || SlabHeaderIsDomain(SlabDecodeHeader(slabHeaders[id.xy]))) {
+    if (key == 0xFFFFFFFFFFFFFFFFull || MaterialsHeaderIsDomain(slabHeaders[id.xy])) {
         output[id.xy] = 0.0f.xxxx;
         hits[hitIndex] = record;
         return;

@@ -17,8 +17,8 @@
 // splits in preorder, weights relative to the root's, every closure's normal from its basis.
 
 #include "MaterialsShaders/include/surfaceForm.hlsli"
+#include "MaterialsShaders/include/surfaceHeader.hlsli"
 
-#define MATERIALS_RECORD_LAYOUT_VERSION 7u
 #define MATERIALS_RECORD_MAX_CLOSURES 4u
 #define MATERIALS_RECORD_MAX_EXTRA_BASES 3u
 #define MATERIALS_RECORD_BLOCK 32u
@@ -33,52 +33,7 @@
 #define MATERIALS_RECORD_FORM_CLOSURES 4
 #endif
 
-// Header bits (§3).
-#define MATERIALS_HEADER_SIMPLE (1u << 12)
-#define MATERIALS_HEADER_DOMAIN (1u << 13)
-#define MATERIALS_HEADER_OVERLAY (1u << 14)
-#define MATERIALS_HEADER_STATE_SUM (1u << 15)
-#define MATERIALS_HEADER_SLAB (1u << 16)
-#define MATERIALS_HEADER_FUZZ (1u << 17)
-#define MATERIALS_HEADER_REGISTERED (1u << 18)
-#define MATERIALS_HEADER_GLINT (1u << 19)
-#define MATERIALS_HEADER_DIELECTRIC_COVER (1u << 20)
-#define MATERIALS_HEADER_FUZZ_COVER (1u << 21)
-#define MATERIALS_HEADER_OPAQUE_COVER (1u << 22)
-#define MATERIALS_HEADER_WRITTEN (1u << 31)
-
-// Lighting classes (plan §6.3; SlabRecord.h LightingClass).
-#define MATERIALS_LIGHTING_BACKGROUND 0u
-#define MATERIALS_LIGHTING_DOMAIN 1u
-#define MATERIALS_LIGHTING_SIMPLE 2u
-#define MATERIALS_LIGHTING_SMALL 3u
-#define MATERIALS_LIGHTING_GENERAL 4u
-
-uint MaterialsHeaderVersion(uint h) { return h & 0xfu; }
-uint MaterialsHeaderClosures(uint h) { return (h >> 4) & 0x7u; }
-uint MaterialsHeaderCovers(uint h) { return (h >> 7) & 0x7u; }
-uint MaterialsHeaderExtraBases(uint h) { return (h >> 10) & 0x3u; }
-
-uint MaterialsClassifyHeader(uint h)
-{
-    if (h == 0u)
-    {
-        return MATERIALS_LIGHTING_BACKGROUND;
-    }
-    if ((h & MATERIALS_HEADER_DOMAIN) != 0u)
-    {
-        return MATERIALS_LIGHTING_DOMAIN;
-    }
-    if ((h & MATERIALS_HEADER_SIMPLE) != 0u)
-    {
-        return MATERIALS_LIGHTING_SIMPLE;
-    }
-    if (MaterialsHeaderClosures(h) <= 2u && MaterialsHeaderCovers(h) <= 1u && (h & MATERIALS_HEADER_REGISTERED) == 0u && MaterialsHeaderExtraBases(h) <= 1u)
-    {
-        return MATERIALS_LIGHTING_SMALL;
-    }
-    return MATERIALS_LIGHTING_GENERAL;
-}
+// The header's bits and classes are surfaceHeader.hlsli's.
 
 // The offset target's value for record `indexInBin` of a bin of `recordWords`-word records starting at pool word `binBaseWord`
 // (a multiple of 32), and the pool address of a record's word k.

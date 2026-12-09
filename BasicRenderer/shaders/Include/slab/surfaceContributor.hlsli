@@ -7,16 +7,16 @@
 // surface also writes its header (the final-writer rule) and no contributor picks payload profiles or material rows by hand.
 //
 // Resources, all written (the materials module's Materials/SurfaceContract.h, WriteInterfaceResources): Builtin::Surface BaseColorOpacity, NormalRoughness, SpecularAo,
-// Emissive, Motion, Identity, Records and SlabHeader. The payload targets are not written: a contributor's pixel has payload
-// profile 0 and at most one closure, so lighting never reads them for it.
+// Emissive, Motion, Identity, Records and SlabHeader. A contributor's pixel is simple or domain (storage layout 7,
+// docs/material/Materials_Storage_Layout.md), so it has no record offset or record.
 //
 // Two paths:
 //  - SURFACE_CONTRIBUTOR_PATH_SLAB, the material path: the inputs are one slab's (diffuse albedo, RGB F0, perceptual
-//    roughness, normal). The pixel is a one-closure slab (header template Single, tier 0, SURFACE_FLAG_SLAB), lit from those
-//    values alone (GetFragmentInfoCanonicalSurface).
+//    roughness, normal). The pixel is a simple slab (MATERIALS_HEADER_SIMPLE_SLAB, SURFACE_FLAG_SLAB), lit from those values
+//    alone (GetFragmentInfoCanonicalSurface); its EON sigma (Emissive.a) is 0.
 //  - SURFACE_CONTRIBUTOR_PATH_DOMAIN, the domain path: a contributor with its own BSDF writes a guide projection of it in
 //    the same fields, for the readers that need only that (denoisers, upscaler guides, AO), and lights the pixel itself.
-//    Its header has the domain bit (layout 5, SlabMakeDomainHeader): generic lighting (deferred, stochastic, specular IBL)
+//    Its header has the domain bit (MATERIALS_HEADER_DOMAIN_PIXEL): generic lighting (deferred, stochastic, specular IBL)
 //    skips it and adds only the stored emission (P5b.3). Hair's surface path is not a domain writer: its placeholder
 //    material is a slab (hairSurfaceWrite.hlsli); its fibre BSDF lights the layered path, which writes no surface.
 // Neither path names a material row: the record's materialTableIndex is SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW
@@ -24,8 +24,8 @@
 // another material's row (the slot-0 read hair and grass used to make).
 
 #include "include/structs.hlsli"
-#include "MaterialsShaders/include/slabStorage.hlsli"
 #include "MaterialsShaders/include/slabTypes.hlsli"
+#include "MaterialsShaders/include/surfaceHeader.hlsli"
 
 #define SURFACE_CONTRIBUTOR_PATH_SLAB 0u
 #define SURFACE_CONTRIBUTOR_PATH_DOMAIN 1u
@@ -106,13 +106,8 @@ void MaterialsWriteSurface(uint2 pixel, ContributorSurfaceInputs inputs)
     record.diagnosticReason = 0u;
     records[recordIndex] = record;
 
-    // Every surface writer writes a header (P5b.3): a one-closure slab, or the domain's own.
-    SlabStorageHeader header = SlabMakeDomainHeader();
-    if (slab)
-    {
-        header = SlabMakeHeader(1u, SLAB_TEMPLATE_SINGLE, 0u);
-    }
-    slabHeader[pixel] = SlabEncodeHeader(header);
+    // Every surface writer writes a header (P5b.3): a simple slab, or the domain's own.
+    slabHeader[pixel] = slab ? MATERIALS_HEADER_SIMPLE_SLAB : MATERIALS_HEADER_DOMAIN_PIXEL;
 }
 
 #endif // SLAB_SURFACE_CONTRIBUTOR_HLSLI

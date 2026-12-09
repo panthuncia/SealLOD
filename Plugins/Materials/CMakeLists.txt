@@ -99,9 +99,11 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceCompose.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceFit.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceForm.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceHeader.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceKinds.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceLighting.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceRecord.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceTargets.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/include/Materials/MaterialGpuTypes.h")
 # The module's own shaders (its passes' entry points), staged at the root of the shader folder.
 set(MATERIALS_SHADER_FILES

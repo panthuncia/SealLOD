@@ -11,7 +11,7 @@
 
 struct ClearVisibilityBindings {
 	struct Clear { org::DeclaredViewToken gpu, cpu; };
-	std::array<Clear, 11> clears;
+	std::array<Clear, 9> clears;
 	org::DeclaredViewToken depth;
 };
 
@@ -30,8 +30,6 @@ public:
 			Builtin::Surface::SpecularAo,
 			Builtin::Surface::Emissive,
 			Builtin::Surface::Motion,
-			Builtin::Surface::Payload0,
-			Builtin::Surface::Payload1,
 			Builtin::Surface::Identity,
 			Builtin::DebugVisualization,
 			Builtin::Surface::SlabHeader };
@@ -65,12 +63,13 @@ public:
 			}
 		};
 		clear(bindings.clears[0], true);
-		clear(bindings.clears[8], true);
-		for (size_t i = 1; i < 8; ++i) clear(bindings.clears[i], false);
-		clear(bindings.clears[9], true);
-		// 0: no slab header, background (slabStorage.hlsli). Every surface writer writes its pixel's header, a slab's or a
-		// domain's (layout 5, P5b.3), so no covered pixel keeps the clear.
-		clear(bindings.clears[10], true, 0u);
+		clear(bindings.clears[6], true);
+		for (size_t i = 1; i < 6; ++i) clear(bindings.clears[i], false);
+		clear(bindings.clears[7], true);
+		// 0: no header, background (surfaceHeader.hlsli). Every surface writer writes its pixel's header, simple, complex or
+		// domain (layout 7), so no covered pixel keeps the clear. The record offset and pool need no clear: only a complex
+		// header leads a reader to them, and its writer wrote both.
+		clear(bindings.clears[8], true, 0u);
 		commands.ClearDepthStencilView(context.View(bindings.depth), true, false, 1.0f, 0);
 	}
 

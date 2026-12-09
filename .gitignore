@@ -35,3 +35,5 @@ cmake-build-*
 /reports/
 #docs/
 /logs/
+
+__pycache__/

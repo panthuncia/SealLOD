@@ -982,7 +982,7 @@ public:
                 return;
             }
             for (const std::string_view id : { Builtin::Surface::BaseColorOpacity, Builtin::Surface::NormalRoughness, Builtin::Surface::SpecularAo,
-                     Builtin::Surface::Emissive, Builtin::Surface::Payload0, Builtin::Surface::Payload1, Builtin::Surface::SlabHeader, Builtin::Surface::SlabFuzz, Builtin::Surface::SlabGlint, Builtin::Surface::SlabExt,
+                     Builtin::Surface::Emissive, Builtin::Surface::SlabHeader, Builtin::Surface::RecordOffset,
                      // Which pixels a writer covered (slab_storage_decode.py: every one has a header, P5b.3): the identity every
                      // surface writer writes, and the linear depth the deferred pass lights wherever it is not the far value.
                      Builtin::Surface::Identity, Builtin::PrimaryCamera::LinearDepthMap }) {

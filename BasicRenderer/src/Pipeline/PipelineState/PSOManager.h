@@ -84,8 +84,8 @@ public:
 
 
     // shadowingMode is the ShadowingMode the variant is compiled for; the pass passes the mode it sets in the root constants.
-    // variant: 0 one grid dispatch; 1 the complex tile list; 2 the simple tile list (one closure); 3 the complex pixel list
-    // (SlabTileClassificationPasses.h).
+    // variant: 0 one grid dispatch; 1 the complex tile list; 2 the simple tile list; 3 the small pixel list; 4 the grid, simple
+    // class; 5 the general pixel list (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
     const br::PipelineState& GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant = 0);
     // Pipeline cache entries live until Cleanup(); passes may cache references
     // to them keyed on this generation.

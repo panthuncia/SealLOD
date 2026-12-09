@@ -18,6 +18,15 @@
 #include "include/debugPayload.hlsli"
 #if defined(LIGHTING_SLAB_SURFACES)
 #include "include/slab/slabLighting.hlsli"
+// The surface type the light loop takes: a SlabSurface (forward surfaces, ray hits), or with LIGHTING_FORM_SURFACES a stored
+// pixel of storage layout 7 (formSurface.hlsli: the deferred, specular IBL and stochastic passes). Either has
+// LightingSurfaceFacesLight, LightingSurfaceEvaluate, LightingSurfaceIBL and LightingSurfaceEmission.
+#if defined(LIGHTING_FORM_SURFACES)
+#include "include/slab/formSurface.hlsli"
+#define LIGHTING_SURFACE FormSurface
+#else
+#define LIGHTING_SURFACE SlabSurface
+#endif
 #endif
 
 // The analytic lights' loop (options, occlusion, the per-light walk) for every pass that lights from them, and, in passes
@@ -235,7 +244,7 @@ void AccumulateDirectLight(
     uint lightIndex,
     FragmentInfo fragmentInfo,
     Camera mainCamera,
-    SlabSurface surface,
+    LIGHTING_SURFACE surface,
     DirectLightingOptions options,
     inout DirectLightingResult result)
 {
@@ -253,7 +262,7 @@ void AccumulateDirectLight(
     // Facing away from the light or the viewer, the contribution is exactly zero, so the shadow lookup is skipped: for the
     // sun that is several virtual shadow map samples. VSM debug views still take it. The closures have their own normals;
     // the surface faces the light if any of them does.
-    const bool facing = SlabLightingFacesLight(surface, lightData.lightToFrag, fragmentInfo.viewWS);
+    const bool facing = LightingSurfaceFacesLight(surface, lightData.lightToFrag, fragmentInfo.viewWS);
     ConstantBuffer<PerFrameBuffer> facingPerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     if (!facing && BrVsmDebugView(facingPerFrame.outputType) == kVsmDebugViewNone)
     {
@@ -267,14 +276,14 @@ void AccumulateDirectLight(
         return;
     }
     // f cos per closure, cover transfer included (SlabSurfaceEvaluate), times the light's incident radiance.
-    const SlabSurfaceResponse response = SlabSurfaceEvaluate(surface, lightData.lightToFrag, fragmentInfo.viewWS);
+    const SlabSurfaceResponse response = LightingSurfaceEvaluate(surface, lightData.lightToFrag, fragmentInfo.viewWS);
     const float3 radiance = (1.0f - occlusion) * LightIncidentRadiance(lightData);
     result.lighting += (response.diffuse + response.specular) * radiance;
     result.diffuse += response.diffuse * radiance;
     result.specular += response.specular * radiance;
 }
 
-DirectLightingResult EvaluateDirectLightingSurface(FragmentInfo fragmentInfo, SlabSurface surface, Camera mainCamera, DirectLightingOptions options)
+DirectLightingResult EvaluateDirectLightingSurface(FragmentInfo fragmentInfo, LIGHTING_SURFACE surface, Camera mainCamera, DirectLightingOptions options)
 {
     DirectLightingResult result = (DirectLightingResult)0;
     result.hasShadowDebug = false;
@@ -306,8 +315,8 @@ DirectLightingResult EvaluateDirectLightingSurface(FragmentInfo fragmentInfo, Sl
     return result;
 }
 
-// Image-based, direct and emitted light at a slab surface, plus what the debug views need.
-LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, SlabSurface surface, Camera mainCamera, uint activeEnvironmentIndex,
+// Image-based, direct and emitted light at a surface, plus what the debug views need.
+LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, LIGHTING_SURFACE surface, Camera mainCamera, uint activeEnvironmentIndex,
     DirectLightingOptions options)
 {
     ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
@@ -320,7 +329,7 @@ LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, SlabSurface surfa
 #else
     const bool specularIBL = false;
 #endif
-    const SlabLightingResponse ibl = EvaluateSlabIBL(surface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS,
+    const SlabLightingResponse ibl = LightingSurfaceIBL(surface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS,
         fragmentInfo.diffuseAmbientOcclusion, activeEnvironmentIndex, true, specularIBL, false, 0.0f.xxx);
     lighting += ibl.diffuse + ibl.specular;
     output.diffuseIBL = ibl.diffuse;
@@ -334,7 +343,7 @@ LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, SlabSurface surfa
     output.clusterIndex = direct.clusterIndex;
     output.clusterLightCount = direct.clusterLightCount;
 #endif
-    output.lighting = lighting + SlabSurfaceEmission(surface, fragmentInfo.viewWS);
+    output.lighting = lighting + LightingSurfaceEmission(surface, fragmentInfo.viewWS);
     return output;
 }
 #endif // LIGHTING_SLAB_SURFACES
