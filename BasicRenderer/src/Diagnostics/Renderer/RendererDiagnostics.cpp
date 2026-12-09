@@ -26,6 +26,11 @@
 #include "Integrations/Materials/MaterialDescriptionLowering.h"
 #include "SlabCore/SlabCompiler.h"
 
+void Renderer::BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done) {
+    if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
+    m_pMaterialManager->BindMaterialProgram(std::move(binding), std::move(done));
+}
+
 void Renderer::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done) {
     if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
     m_pMaterialManager->EditMaterialBaseColor(std::move(name), color, std::move(done));

@@ -13,17 +13,21 @@
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PassSupport/PassRevision.h"
 #include <Materials/ClosureLighting.h>
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
-// Two draws, one per lighting class (specularIBL.hlsl SPECULAR_IBL_CLASS): the simple pixels with the one-closure surface, the
-// complex ones with the any-class surface. Each discards the other's pixels.
+// One draw per lighting class (specularIBL.hlsl SPECULAR_IBL_CLASS): the simple pixels with the one-closure surface, the
+// complex ones with the any-class surface, and, while a compiled program stores 4-closure pixels, those with the 4-closure
+// surface (docs/material/Materials_Program_Bins.md). Each discards the others' pixels.
 struct SpecularIBLBindings {
     br::PipelineState simplePipeline;
     br::PipelineState complexPipeline;
+    br::PipelineState fourClosurePipeline;
     org::DeclaredViewToken target;
     ScreenSpaceAOMode screenSpaceAO = ScreenSpaceAOMode::Off;
 };
 struct SpecularIBLFrame {
     uint32_t width = 0, height = 0;
+    bool fourClosures = false; // BrMaterialProgramsHaveFourClosures: the third draw runs
     bool operator==(const SpecularIBLFrame&) const = default;
 };
 
@@ -55,13 +59,15 @@ public:
         }
         m_simplePipeline = br::render::DeclarePipeline(PipelineDesc("SpecularIBL.PSO", L"2"));
         m_complexPipeline = br::render::DeclarePipeline(PipelineDesc("SpecularIBL.Complex.PSO", L"4"));
-        return {m_simplePipeline, m_complexPipeline, builder.RenderTarget(org::ResourceIdentifier{Builtin::Color::HDRColorTarget}),
+        m_fourClosurePipeline = br::render::DeclarePipeline(PipelineDesc("SpecularIBL.FourClosures.PSO", L"5"));
+        return {m_simplePipeline, m_complexPipeline, m_fourClosurePipeline, builder.RenderTarget(org::ResourceIdentifier{Builtin::Color::HDRColorTarget}),
             m_screenSpaceAOMode};
     }
     // Kept recordings (M6 step 5): the target's size is the graph's, so only the pipelines' builds name the recording.
     void Revision(std::vector<uint64_t>& out) const {
         br::render::AppendPipelineRevision(out, m_simplePipeline);
         br::render::AppendPipelineRevision(out, m_complexPipeline);
+        br::render::AppendPipelineRevision(out, m_fourClosurePipeline);
     }
 
     void Initialize() {}
@@ -69,17 +75,22 @@ public:
     SpecularIBLFrame Prepare(const SpecularIBLBindings& bindings,
         const org::PassPrepareContext& preparation) const {
         const auto& desc = preparation.Describe(bindings.target);
-        return {desc.texture.width, desc.texture.height};
+        return {desc.texture.width, desc.texture.height, br::render::BrMaterialProgramsHaveFourClosures()};
     }
 
     static void Record(const SpecularIBLBindings& bindings, const SpecularIBLFrame& frame,
         org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
         constants[MiscScreenSpaceAOMode] = static_cast<uint32_t>(bindings.screenSpaceAO);
+        constants[MiscSpecularIblFourClosureDraw] = frame.fourClosures ? 1u : 0u;
         br::render::DrawFullscreen(context, bindings.simplePipeline, constants, br::render::ColorTarget(context, bindings.target),
             frame.width, frame.height);
         br::render::DrawFullscreen(context, bindings.complexPipeline, constants, br::render::ColorTarget(context, bindings.target),
             frame.width, frame.height);
+        if (frame.fourClosures) {
+            br::render::DrawFullscreen(context, bindings.fourClosurePipeline, constants,
+                br::render::ColorTarget(context, bindings.target), frame.width, frame.height);
+        }
     }
 
     void ShutdownPass() {
@@ -91,6 +102,7 @@ private:
     ScreenSpaceAOMode m_screenSpaceAOMode = ScreenSpaceAOMode::Off;
     br::PipelineState m_simplePipeline;
     br::PipelineState m_complexPipeline;
+    br::PipelineState m_fourClosurePipeline;
 
     static br::GraphicsPipelineDesc PipelineDesc(const char* name, const wchar_t* lightingClass) {
         br::GraphicsPipelineDesc desc;

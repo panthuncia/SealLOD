@@ -59,6 +59,16 @@ std::string_view StageName(Stage stage) {
     return {};
 }
 
+std::vector<org::modules::PipelineShaderDefine> ProgramBinDefines(std::string_view includePath, std::string_view ns) {
+    const auto wide = [](std::string_view text) { return std::wstring(text.begin(), text.end()); };
+    return {
+        { L"MATERIALS_EVALUATE_PROGRAM", L"1" },
+        { L"MATERIAL_PROGRAM_FILE", L"\"" + wide(includePath) + L"\"" },
+        { L"MATERIAL_PROGRAM", wide(ns) },
+        { L"MATERIALS_KERNEL_FIT", L"1" },
+    };
+}
+
 org::modules::ComputePipelineDesc ProgramPipelineDesc(uint64_t key, std::vector<org::modules::PipelineShaderDefine> defines) {
     auto desc = org::modules::ComputePipeline(std::wstring(kEvaluateShader), EntryOf(Stage::Evaluate),
         "Materials.Evaluate[" + std::to_string(key) + "]", std::move(defines));
@@ -123,12 +133,13 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         builder.UnorderedAccess(res::PixelCounts);
         break;
     case Stage::BlockScan:
-        builder.ShaderResource(res::PixelCounts);
-        builder.UnorderedAccess(res::Offsets, res::BlockSums);
+        builder.ShaderResource(res::PixelCounts, res::BinRecordWords);
+        builder.UnorderedAccess(res::Offsets, res::BlockSums, res::RecordBases);
         break;
     case Stage::BlockOffsets:
+        // The record bases' level two, and the cursor moved past the bins' records.
         builder.ShaderResource(res::PixelCounts, res::BlockSums);
-        builder.UnorderedAccess(res::Offsets, res::ScannedBlockSums, res::TotalPixelCount);
+        builder.UnorderedAccess(res::Offsets, res::ScannedBlockSums, res::TotalPixelCount, res::RecordBases, surface::RecordCursor);
         break;
     case Stage::PixelList:
         builder.ShaderResource(res::Offsets);
@@ -139,7 +150,8 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         builder.UnorderedAccess(res::Commands);
         break;
     case Stage::Evaluate:
-        builder.ShaderResource(res::PixelList);
+        // A compiled program's bin addresses its records from its base (Materials_Program_Bins.md).
+        builder.ShaderResource(res::PixelList, res::BinRecordWords, res::RecordBases);
         for (const std::string_view target : surface::TargetNames(surface::kEvaluationWrite)) builder.UnorderedAccess(target);
         // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);

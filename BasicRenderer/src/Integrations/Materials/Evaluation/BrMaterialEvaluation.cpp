@@ -22,6 +22,7 @@
 #include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -89,6 +90,8 @@ namespace br::render {
             DeclareClusterConstants(builder, views, bindings);
             builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer,
                 Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer);
+            // A material bound to a compiled program is listed under the program's bin (BrMaterialPrograms.h).
+            builder.ShaderResource(program_res::Bindings);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             return bindings;
         }
@@ -137,6 +140,8 @@ namespace br::render {
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
                 Builtin::SkeletonResources::InverseSkinMatrices, Builtin::PerMaterialOpenPBRDataBuffer, ::materials::res::Rows::Slab,
                 ::materials::res::Rows::BindingSpans); // MATERIAL_EVAL_BINDING_SPANS
+            // Compiled program bins (materials_program_host.hlsli, materials_program_pixel.hlsli).
+            builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans);
             builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             // The terrain module's frame, the material rows and, with the RVT, its pages and requests. Without the RVT the
@@ -160,6 +165,7 @@ namespace br::render {
                 frame.width = resolution.x;
                 frame.height = resolution.y;
                 frame.constants.emplace_back(VISBUF_VOXEL_MATERIAL_BIN_INDEX, voxelBin);
+                frame.constants.emplace_back(kProgramBindingRowsConstant, BrMaterialProgramBindingRows());
                 return true;
             }
             case Stage::Evaluate: {
@@ -187,10 +193,15 @@ namespace br::render {
         const std::function<void(MaterialCompileFlags, MaterialCompileFlags, uint32_t)>& consume) {
         for (std::size_t index = 0; index < materials.activeCompileFlags.size(); ++index) {
             const auto flags = materials.activeCompileFlags[index];
-            if (terrainEvaluation && (flags & MaterialCompileFlags::MaterialCompileTerrain) != 0) continue;
             if (index >= materials.activeCompileFlagSlots.size()) continue;
             const uint32_t slot = materials.activeCompileFlagSlots[index];
             if (slot >= materials.compileFlagSlotsUsed) continue;
+            // A compiled program's bin is its own key (BrMaterialPrograms.h): no variant bits to fold, and never terrain's.
+            if (IsMaterialProgramBinKey(static_cast<uint64_t>(flags))) {
+                consume(flags, flags, slot);
+                continue;
+            }
+            if (terrainEvaluation && (flags & MaterialCompileFlags::MaterialCompileTerrain) != 0) continue;
             auto key = GetMaterialEvaluationShaderKey(flags);
             if (outputType == OutputType::COLOR) key |= MaterialCompileFlags::MaterialCompileMaterialEvalColorOnly;
             consume(flags, key, slot);
@@ -199,6 +210,13 @@ namespace br::render {
 
     std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialCompileFlags shaderKey) {
         std::vector<org::modules::PipelineShaderDefine> defines;
+        if (IsMaterialProgramBinKey(static_cast<uint64_t>(shaderKey))) {
+            // A compiled program's bin: the renderer's base defines and the program's (materials::evaluation::ProgramBinDefines).
+            for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
+                defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
+            for (auto& define : BrMaterialProgramDefines(static_cast<uint64_t>(shaderKey))) defines.push_back(std::move(define));
+            return defines;
+        }
         for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, shaderKey))
             defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
         // The resolve's configuration for material evaluation (clodResolveCommon.hlsli, materialInputs.hlsli).

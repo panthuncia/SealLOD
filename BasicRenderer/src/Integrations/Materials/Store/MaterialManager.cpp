@@ -540,8 +540,9 @@ MaterialManager::MaterialManager() {
 
 	// Per-block arrays for hierarchical scan
 	const uint32_t numBlocks = (initialCompileFlagCapacity + kScanBlockSize - 1u) / kScanBlockSize;
-	m_blockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, numBlocks), "VisUtil::BlockSumsBuffer", true);
-	m_scannedBlockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, numBlocks), "VisUtil::ScannedBlockSumsBuffer", true);
+	// Two sums per block: the pixel counts', then the program bins' record words' (materialClassify.hlsl).
+	m_blockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, 2u * numBlocks), "VisUtil::BlockSumsBuffer", true);
+	m_scannedBlockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, 2u * numBlocks), "VisUtil::ScannedBlockSumsBuffer", true);
 	org::memory::SetResourceUsageHint(*m_blockSumsBuffer, "Material evaluation buffers");
 	org::memory::SetResourceUsageHint(*m_scannedBlockSumsBuffer, "Material evaluation buffers");
 
@@ -555,6 +556,9 @@ MaterialManager::MaterialManager() {
 	m_resources[materials::evaluation::res::BlockSums] = m_blockSumsBuffer;
 	m_resources[materials::evaluation::res::ScannedBlockSums] = m_scannedBlockSumsBuffer;
 	m_resources[materials::evaluation::res::Commands] = m_materialEvaluationCommandBuffer;
+	// The program bins' tables, the per-bin record words and bases, and the record pool with its cursor.
+	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>();
+	m_programTable->AddResources(m_resources);
 	m_materialStartupFallbacks = {
 		std::shared_ptr<org::Resource>(startupBase),
 		std::shared_ptr<org::Resource>(startupEval),
@@ -711,6 +715,18 @@ void MaterialManager::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 
 			++edited;
 		}
 		if (done) done(edited);
+	});
+}
+
+void MaterialManager::BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done) {
+	PostMaterialMutation([this, binding = std::move(binding), done = std::move(done)] {
+		std::vector<uint32_t> rows;
+		for (const auto& [materialID, material] : m_activeMaterialsByID) {
+			if (!material || material->GetName() != binding.material) continue;
+			rows.push_back(GetMaterialSlot(materialID));
+		}
+		std::string error = m_programTable ? m_programTable->Bind(binding, rows) : std::string("no program table");
+		if (done) done(std::move(error));
 	});
 }
 
@@ -2119,9 +2135,11 @@ void MaterialManager::EnsureCompileFlagsBufferCapacity(unsigned int requiredSlot
 	{
 		ZoneScopedN("MaterialManager::EnsureCompileFlagsBufferCapacity::ResizeBlockBuffers");
 		const uint32_t numBlocks = (newCapacity + kScanBlockSize - 1u) / kScanBlockSize;
-		m_blockSumsBuffer->Resize(std::max(1u, numBlocks));
-		m_scannedBlockSumsBuffer->Resize(std::max(1u, numBlocks));
+		// Two sums per block: the pixel counts', then the program bins' record words' (materialClassify.hlsl).
+		m_blockSumsBuffer->Resize(std::max(1u, 2u * numBlocks));
+		m_scannedBlockSumsBuffer->Resize(std::max(1u, 2u * numBlocks));
 	}
+	if (m_programTable) m_programTable->EnsureBinCapacity(newCapacity);
 }
 
 bool MaterialManager::TryGetCompileFlagsSlot(MaterialCompileFlags flags, unsigned int& slot) const {
@@ -2157,6 +2175,18 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 	MaterialAcceptanceScope acceptance;
 	DrainPostedMaterialMutations();
 	BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot");
+	if (m_programTable) {
+		// Program bins: acquired here, before the slots are counted; live once the published state lists them.
+		std::shared_ptr<const br::render::PublishedRendererState> published;
+		if (const auto source = br::render::PublishedStateSource::ProcessSource()) published = source->Load();
+		const auto materialState = published ? published->materials.payload.Get<br::render::PublishedMaterialState>() : nullptr;
+		m_programTable->Commit(
+			[this](MaterialCompileFlags flags) { return AcquireCompileFlagsSlot(flags); },
+			[materialState](MaterialCompileFlags flags) {
+				std::uint32_t slot = 0;
+				return materialState != nullptr && materialState->TryGetCompileFlagsSlot(flags, slot);
+			});
+	}
 	unsigned int compileFlagsSlotsUsed = 0;
 	{
 		RegistryLock registryLock(m_registryMutex);

@@ -17,6 +17,9 @@
 #include "MaterialsShaders/include/materialPrefixScan.hlsli"
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
 
+// Records come in blocks of 32 (surfaceRecord.hlsli MATERIALS_RECORD_BLOCK).
+#define MATERIAL_CLASSIFY_RECORD_BLOCK 32u
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
@@ -28,7 +31,9 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
         pixelCounts[tid.x] = 0u;
         writeCursors[tid.x] = 0u;
     }
-    // The surface record pool's allocation cursor (layout 7, materialSurfaceWrite.hlsli): the pool is per frame.
+    // The surface record pool's allocation cursor (layout 7, materialSurfaceWrite.hlsli): allocation is per frame. Word 0 ends
+    // the frame at the words its pixels asked for, fitted or not; the host reads it back and grows the pool to it
+    // (Materials_Program_Bins.md "Record pool").
     if (tid.x == 0u)
     {
         RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[MaterialsHostSurfaceRecordCursor()];
@@ -60,6 +65,16 @@ void MaterialHistogramCS(uint3 dtid : SV_DispatchThreadID)
     }
 }
 
+// The bins' record words (layout 7 records of compiled programs, Materials_Program_Bins.md): bin b takes
+// ceil(count / 32) blocks of 32 records of BinRecordWords[b] words each.
+uint MaterialBinRecordWords(StructuredBuffer<uint> pixelCounts, StructuredBuffer<uint> recordWords, uint bin)
+{
+    const uint words = recordWords[bin];
+    return words == 0u ? 0u : ((pixelCounts[bin] + MATERIAL_CLASSIFY_RECORD_BLOCK - 1u) / MATERIAL_CLASSIFY_RECORD_BLOCK) * MATERIAL_CLASSIFY_RECORD_BLOCK * words;
+}
+
+// Scan level one, twice: the pixel counts into the list offsets (block sums at [0, blocks)), then the bins' record words
+// into their record bases (block sums at [blocks, 2 blocks)).
 [shader("compute")]
 [numthreads(MATERIAL_SCAN_THREADS, 1, 1)]
 void BlockScanCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_GroupID)
@@ -68,8 +83,25 @@ void BlockScanCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_Grou
     RWStructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Offsets)];
     RWStructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BlockSums)];
     MaterialScanBlocks(pixelCounts, offsets, blockSums, UintRootConstant0, groupId.x, groupThreadId.x);
+
+    StructuredBuffer<uint> recordWords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BinRecordWords)];
+    RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
+    const uint bins = UintRootConstant0;
+    const uint blocks = (bins + MATERIAL_SCAN_BLOCK - 1u) / MATERIAL_SCAN_BLOCK;
+    const uint base = groupId.x * MATERIAL_SCAN_BLOCK;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = groupThreadId.x; i < MATERIAL_SCAN_BLOCK; i += MATERIAL_SCAN_THREADS)
+    {
+        const uint bin = base + i;
+        g_materialScanData[i] = bin < bins ? MaterialBinRecordWords(pixelCounts, recordWords, bin) : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    MaterialScanLoadedBlock(recordBases, blockSums, blocks + groupId.x, bins, groupId.x, groupThreadId.x);
 }
 
+// Scan level two, twice: the list offsets and the pixel total, then the record bases. The bins' records take the pool's first
+// words this frame: one atomic moves the cursor past them (word 0) and keeps where they start (word 1), so writers that
+// allocate per wave (materialSurfaceWrite.hlsli) take the words after them.
 [shader("compute")]
 [numthreads(MATERIAL_SCAN_THREADS, 1, 1)]
 void BlockOffsetsCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_GroupID)
@@ -82,7 +114,31 @@ void BlockOffsetsCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_G
     StructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BlockSums)];
     RWStructuredBuffer<uint> scannedBlockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::ScannedBlockSums)];
     RWStructuredBuffer<uint> total = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::TotalPixelCount)];
-    MaterialScanBlockOffsets(offsets, blockSums, scannedBlockSums, total, UintRootConstant0, UintRootConstant1, groupThreadId.x);
+    const uint bins = UintRootConstant0;
+    const uint blocks = UintRootConstant1;
+    MaterialScanBlockOffsets(offsets, blockSums, scannedBlockSums, total, bins, blocks, groupThreadId.x);
+
+    RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = groupThreadId.x; i < blocks; i += MATERIAL_SCAN_THREADS)
+    {
+        g_materialScanData[i] = blockSums[blocks + i];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    MaterialScanGroupShared(blocks, groupThreadId.x);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint element = groupThreadId.x; element < bins; element += MATERIAL_SCAN_THREADS)
+    {
+        recordBases[element] += g_materialScanResult[element / MATERIAL_SCAN_BLOCK];
+    }
+    if (groupThreadId.x == 0u)
+    {
+        const uint recordTotal = blocks > 0u ? g_materialScanResult[blocks - 1u] + g_materialScanData[blocks - 1u] : 0u;
+        RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[MaterialsHostSurfaceRecordCursor()];
+        uint start;
+        InterlockedAdd(recordCursor[0], recordTotal, start);
+        recordCursor[1] = start;
+    }
 }
 
 // The list, grouped by bin: each bin's pixels from its offset, one cursor atomic per bin per wave.

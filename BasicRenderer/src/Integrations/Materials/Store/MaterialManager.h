@@ -25,6 +25,7 @@
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 namespace org::runtime {
 class IUploadService;
@@ -98,6 +99,10 @@ public:
 	// The descriptions of every material in use (Material::ToCacheDescription), for slab.report. Posted to the acceptance
 	// domain, where `done` runs with them.
 	void CollectActiveMaterialDescriptions(std::function<void(std::vector<MaterialDescription>)> done);
+	// Binds every material in use named binding.material to an instance of a compiled program (Materials_Program_Bins.md):
+	// their pixels are evaluated in the program's bin once its pipeline is built. Posted to the acceptance domain, where `done`
+	// runs with an error, or empty.
+	void BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done);
 
 	std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
 	std::vector<org::ResourceIdentifier> GetSupportedKeys() override;
@@ -159,6 +164,8 @@ private:
 	void EnsureCompileFlagsBufferCapacity(unsigned int requiredSlots);
 	std::vector<std::shared_ptr<org::Resource>> CollectActiveMaterialTextureResources() const;
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;
+	// Compiled program bins, their instances and the record pool (acceptance domain).
+	std::unique_ptr<br::render::BrMaterialProgramTable> m_programTable;
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 5> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;

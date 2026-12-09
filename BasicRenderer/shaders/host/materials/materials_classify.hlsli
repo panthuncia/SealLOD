@@ -6,7 +6,8 @@
 // ClodHostMaterialBin (CLodHost/clod_material.hlsli). SARP grass pixels are shaded by its own pass and are not listed.
 //
 // Root constants (the CLod fetch's, set by the host's half of the pass, Integrations/Materials/Evaluation): the visible
-// clusters, the Reyes dice queue and patch index base, the palette side band and the voxel bin.
+// clusters, the Reyes dice queue and patch index base, the palette side band and the voxel bin; and the rows of the program
+// bindings (Materials::Programs::Bindings, 0 when no material is bound to a compiled program).
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -16,6 +17,9 @@
 #include "include/visibleClusterPacking.hlsli"
 #include "include/materialFlags.hlsli"
 #include "CLodHost/clod_material.hlsli"
+
+// BrMaterialPrograms.h kProgramBindingRowsConstant.
+#define MATERIALS_HOST_PROGRAM_BINDING_ROWS UintRootConstant18
 
 // The material evaluation bin of a visibility pixel's cluster. CLod resolves the cluster's material slot and geometry
 // features (Reyes patch, voxel); ClodHostMaterialBin turns them into a bin.
@@ -45,6 +49,21 @@ uint MaterialsHostClusterBin(uint clusterIndex)
         paletteIndex = sideBand[clusterIndex].y;
     }
     const uint materialSlot = CLodResolveMaterialSlot(instanceData, paletteIndex);
+    // A material bound to a compiled program (Materials_Program_Bins.md) is evaluated in its program's bin. Reyes patches keep
+    // their variant's bin: the program host fetches no displaced patch.
+    if (MATERIALS_HOST_PROGRAM_BINDING_ROWS != 0u && !isReyesPatch)
+    {
+        const uint materialDataIndex = ClodHostMaterialDataIndex(materialSlot);
+        if (materialDataIndex < MATERIALS_HOST_PROGRAM_BINDING_ROWS)
+        {
+            StructuredBuffer<uint2> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
+            const uint2 binding = bindings[materialDataIndex];
+            if (binding.x != 0u)
+            {
+                return binding.y;
+            }
+        }
+    }
     return ClodHostMaterialBin(materialSlot, isReyesPatch ? CLOD_GEOMETRY_FEATURE_REYES_PATCH : 0u);
 }
 

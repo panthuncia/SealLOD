@@ -46,16 +46,21 @@ namespace res {
 // Material classification and evaluation's buffers (MaterialEvaluation.h, materialClassification.hlsli), which the host creates
 // and registers under these names.
 namespace evaluation {
-    // All uint structured buffers but PixelList and Commands.
+    // All uint structured buffers but PixelList and Commands. BlockSums and ScannedBlockSums hold two entries per scan block
+    // (the pixel counts' sums, then the record words').
     namespace res {
         inline constexpr std::string_view PixelCounts = "Materials::Evaluation::PixelCounts";          // per bin
         inline constexpr std::string_view WriteCursors = "Materials::Evaluation::WriteCursors";        // per bin
         inline constexpr std::string_view Offsets = "Materials::Evaluation::Offsets";                  // per bin
-        inline constexpr std::string_view BlockSums = "Materials::Evaluation::BlockSums";              // per scan block
-        inline constexpr std::string_view ScannedBlockSums = "Materials::Evaluation::ScannedBlockSums"; // per scan block
+        inline constexpr std::string_view BlockSums = "Materials::Evaluation::BlockSums";              // two per scan block
+        inline constexpr std::string_view ScannedBlockSums = "Materials::Evaluation::ScannedBlockSums"; // two per scan block
         inline constexpr std::string_view TotalPixelCount = "Materials::Evaluation::TotalPixelCount";  // one
         inline constexpr std::string_view PixelList = "Materials::Evaluation::PixelList";              // kPixelRefStride per pixel
         inline constexpr std::string_view Commands = "Materials::Evaluation::Commands";                // kCommandStride per bin
+        // Compiled program bins (Materials_Program_Bins.md): a bin's record words (0: the bin allocates per wave, or stores no
+        // record), host-written; its record base, the exclusive scan of its records' words (BlockScan, BlockOffsets).
+        inline constexpr std::string_view BinRecordWords = "Materials::Evaluation::BinRecordWords";    // per bin
+        inline constexpr std::string_view RecordBases = "Materials::Evaluation::RecordBases";          // per bin
     } // namespace res
 } // namespace evaluation
 

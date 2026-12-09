@@ -49,11 +49,22 @@ inline constexpr std::string_view RecordCursor = "materials.surface.record-curso
 
 // SARPSurfaceRecordV1's size: the records buffer is one 32-byte record per pixel.
 inline constexpr uint32_t kRecordStride = 32u;
-// The record pool's capacity in words per pixel of the render resolution: OD5's high budget, 96 bytes. A wave takes a block
-// of 32 records of its largest size, so this holds a full screen of records up to 24 words (coat, fuzz and glint on a
-// registered kind is 22). A wave whose records do not fit stores its complex pixels as their simple projection
-// (materialSurfaceWrite.hlsli).
-inline constexpr uint32_t kRecordPoolWordsPerPixel = 24u;
+// The record pool is content-sized (Materials_Program_Bins.md §4): the host owns it and the cursor as persistent buffers, not
+// frame targets, and grows the pool from the words frames asked for (cursor word 0 after the frame: every bin's and every
+// wave's records, whether they fit or not). A simple pixel takes no pool word, so a frame of simple pixels leaves the pool at
+// its initial size. Records that do not fit are stored as their simple projection until the pool has grown.
+//   - kRecordPoolInitialWords: the pool's size before any frame asked for more.
+//   - RecordPoolWordsFor(demand): the size the host grows to for a demand above the current size (half again, so a scene
+//     that grows slowly does not grow the pool every frame), in whole 64 KiB steps.
+inline constexpr uint32_t kRecordPoolInitialWords = 16384u; // 64 KiB
+inline constexpr uint32_t RecordPoolWordsFor(uint64_t demand) {
+    const uint64_t grown = demand + demand / 2u;
+    const uint64_t step = 16384u;
+    const uint64_t words = ((grown + step - 1u) / step) * step;
+    return words > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(words < kRecordPoolInitialWords ? kRecordPoolInitialWords : words);
+}
+// The cursor: word 0 the allocation cursor (Reset clears it; the classification scan moves it past the program bins' records),
+// word 1 where the bins' records start this frame.
 inline constexpr uint32_t kRecordCursorWords = 4u;
 
 enum class Format : uint32_t {
@@ -65,8 +76,8 @@ enum class Format : uint32_t {
     R32G32_UInt,
     R32G32B32A32_UInt,
     Structured, // SARPSurfaceRecordV1 per pixel
-    PoolWords,  // uint, kRecordPoolWordsPerPixel per pixel
-    Counter,    // uint, kRecordCursorWords
+    PoolWords,  // uint words, content-sized (the host's: CreateTargets does not make it)
+    Counter,    // uint, kRecordCursorWords (the host's: CreateTargets does not make it)
 };
 
 enum class Group : uint32_t {
@@ -96,7 +107,8 @@ std::span<const Target> Targets();
 std::vector<std::string_view> TargetNames(uint32_t uses);
 
 // Creates every plane at width x height (render resolution) and the records buffer, unmaterialized and aliasable, and hands each
-// to `sink` under its name. The host registers them with its graph (they are frame resources: recreated on a resize).
+// to `sink` under its name. The host registers them with its graph (they are frame resources: recreated on a resize). The record
+// pool and its cursor are not among them: the host keeps them across frames and sizes the pool from content (above).
 using ResourceSink = std::function<void(std::string_view name, std::shared_ptr<org::Resource> resource)>;
 void CreateTargets(uint32_t width, uint32_t height, const ResourceSink& sink);
 

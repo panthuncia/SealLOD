@@ -1,0 +1,124 @@
+#pragma once
+// Compiled material programs in BasicRenderer (docs/material/Materials_Program_Bins.md): the program table, the bins keyed by
+// compiled program, and the content-sized record pool.
+//
+// A program bin is a compile-flag slot of the MaterialManager's registry under a synthetic key, kMaterialProgramBinFlag with
+// the program's index in this table in the low bits. It is published with the other slots (PublishedMaterialState), so the
+// module's classification sizes, scans and lists it, and the Evaluate pass runs it with the program's defines
+// (BrMaterialProgramDefines: materials::evaluation::ProgramBinDefines). Pixels reach the bin through a binding: a material table
+// row bound to a program instance is listed under the program's bin (shaders/host/materials/materials_classify.hlsli).
+//
+// A binding goes live only when its program's pipeline is built and its bin is published: until then the material renders as it
+// did (its own variant's bin), which is the proxy the overhaul's rule asks for.
+//
+// The table owns, and registers with the MaterialManager's resources:
+//   Materials::Programs::Bindings   uint2 per material table row: (instance row + 1, bin); 0 = not bound
+//   Materials::Programs::Rows       MaterialsInstanceRow per instance
+//   Materials::Programs::Constants  the constant pool, 16 bytes a row
+//   Materials::Programs::Spans      MaterialBindingSpanEntry per binding role of an instance
+//   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
+//   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
+//                                   words frames ask for (the cursor read back after the graph), never shrinks.
+//
+// Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callback runs on
+// the render thread and only stores the demand; BrMaterialProgramDefines and BrMaterialProgramBindingRows are thread-safe.
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <BasicRenderer/Assets/MaterialProgramBinding.h>
+#include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
+#include <Materials/MaterialBindingSpans.h>
+#include <Materials/MaterialInstanceData.h>
+#include <SlabCore/MaterialHlsl.h>
+#include <SlabCore/MaterialProgram.h>
+
+#include "BasicRenderer/Pipeline/DrawWorkload.h"
+#include "Interfaces/IResourceProvider.h"
+
+namespace br::render {
+
+	// The compile-flag bit of a program bin's key; the low 32 bits are the program's index in the table.
+	inline constexpr uint64_t kMaterialProgramBinFlag = 1ull << 63;
+	inline bool IsMaterialProgramBinKey(uint64_t key) { return (key & kMaterialProgramBinFlag) != 0u; }
+	// The root constant the classification reads the binding table's rows from (materials_classify.hlsli, UintRootConstant18).
+	inline constexpr uint32_t kProgramBindingRowsConstant = 18;
+
+	namespace program_res {
+		inline constexpr const char* Bindings = "Materials::Programs::Bindings";
+		inline constexpr const char* Rows = "Materials::Programs::Rows";
+		inline constexpr const char* Constants = "Materials::Programs::Constants";
+		inline constexpr const char* Spans = "Materials::Programs::Spans";
+	} // namespace program_res
+
+	// The evaluation defines of a program bin's key (empty for a key the table does not know).
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key);
+	// The binding table's rows the classification may read (0: no material is bound to a program).
+	uint32_t BrMaterialProgramBindingRows();
+	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).
+	bool BrMaterialProgramsHaveFourClosures();
+
+	class BrMaterialProgramTable {
+	public:
+		using ResourceMap = std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher>;
+		BrMaterialProgramTable();
+		~BrMaterialProgramTable();
+
+		// Registers the table's buffers (above) under their names.
+		void AddResources(ResourceMap& resources) const;
+		// The per-bin buffers hold `bins` bins (the compile-flag buffers' capacity).
+		void EnsureBinCapacity(uint32_t bins);
+
+		// Acceptance domain. Binds the material table rows to an instance of the binding's program: the program's file is written
+		// (once) under the generated program root, the instance packed, the program's bin acquired through `acquireSlot` on the
+		// next Commit. Returns an error, or empty.
+		std::string Bind(const MaterialProgramBinding& binding, const std::vector<uint32_t>& materialRows);
+
+		// Acceptance domain, each snapshot commit, before the compile-flag slots are counted: acquires new programs' bins,
+		// requests their pipelines, makes bindings live whose program is built and whose bin `published` names, uploads what
+		// changed, grows the pool from the last demand read back and asks for the next.
+		void Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot, const std::function<bool(MaterialCompileFlags)>& published);
+
+	private:
+		struct Program;
+		struct PendingBinding {
+			uint32_t program = 0;
+			uint32_t instanceRow = 0;
+			std::vector<uint32_t> materialRows;
+		};
+		void Upload();
+		void RequestDemandReadback();
+
+		std::vector<std::unique_ptr<Program>> m_programs;
+		std::unordered_map<std::string, uint32_t> m_programByKey; // generated file key (hex) -> program index
+		::materials::MaterialInstancePool m_instances;
+		std::vector<PendingBinding> m_pending;
+		std::vector<uint32_t> m_bindingWords; // 2 per material row
+		std::vector<uint32_t> m_binRecordWords;
+		bool m_dirty = false;
+
+		struct Row16 { uint32_t v[4]; };
+		// One binding per material row, read as uint2 (the element size is the view's stride): instance row + 1 (0: none), bin.
+		struct BindingEntry { uint32_t instance = 0, bin = 0; };
+		std::shared_ptr<DynamicStructuredBuffer<BindingEntry>> m_bindings;
+		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialInstanceRow>> m_rows;
+		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_constants;
+		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialBindingSpanEntry>> m_spans;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_binRecordWordsBuffer;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordBases;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordPool;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordCursor;
+
+		// The record words the last frame read back asked for, and whether a readback is in flight.
+		std::shared_ptr<std::atomic<uint64_t>> m_demand;
+		std::shared_ptr<std::atomic<bool>> m_readbackInFlight;
+		uint32_t m_commitsSinceReadback = 0;
+	};
+
+} // namespace br::render

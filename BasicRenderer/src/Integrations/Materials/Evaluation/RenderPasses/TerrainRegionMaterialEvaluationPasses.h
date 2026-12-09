@@ -30,6 +30,8 @@ namespace TerrainRegionMaterialEval
 
     inline bool IsTerrainMaterialFlags(MaterialCompileFlags flags)
     {
+        // A compiled program's bin (bit 63, BrMaterialPrograms.h) carries an index, not flags.
+        if ((static_cast<uint64_t>(flags) >> 63) != 0u) return false;
         return (flags & MaterialCompileFlags::MaterialCompileTerrain) != 0;
     }
 

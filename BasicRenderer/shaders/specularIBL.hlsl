@@ -1,8 +1,14 @@
-// SPECULAR_IBL_CLASS (SpecularIBLPass): two draws, each lighting the pixels of one class and discarding the rest. 2: the simple
-// class, with the one-closure surface (FORM_SURFACE_CLASS 2); 4: the complex classes, with the any-class surface. Each pixel
-// adds once. Undefined: one draw lights every pixel.
+// SPECULAR_IBL_CLASS (SpecularIBLPass): draws that each light the pixels of one class and discard the rest. 2: the simple
+// class, with the one-closure surface (FORM_SURFACE_CLASS 2); 4: the complex classes, with the any-class surface (3 closures);
+// 5: the 4-closure pixels of compiled programs, with the 4-closure surface. The pass draws 5 only while a live program stores
+// such pixels (GetRootSpecularIblFourClosureDraw), and 4 leaves them to it then; otherwise 4 lights them by their simple
+// projection. A 4-closure surface in draw 4 made it 1.7x slower on full-screen complex pixels (docs/material/
+// Materials_Program_Bins.md). Each pixel adds once. Undefined: one draw lights every pixel.
 #if defined(SPECULAR_IBL_CLASS) && SPECULAR_IBL_CLASS == 2
 #define FORM_SURFACE_CLASS 2
+#endif
+#if defined(SPECULAR_IBL_CLASS) && SPECULAR_IBL_CLASS == 5
+#define MATERIALS_FORM_MAX_CLOSURES 4
 #endif
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -20,7 +26,15 @@
 float4 PSMain(FULLSCREEN_VS_OUTPUT input) : SV_Target
 {
 #if defined(SPECULAR_IBL_CLASS)
-    if ((MaterialsClassifyHeader(FormSurfaceHeader(uint2(input.position.xy))) > MATERIALS_LIGHTING_SIMPLE) != (SPECULAR_IBL_CLASS != 2))
+    const uint classHeader = FormSurfaceHeader(uint2(input.position.xy));
+    bool mine = (MaterialsClassifyHeader(classHeader) > MATERIALS_LIGHTING_SIMPLE) == (SPECULAR_IBL_CLASS != 2);
+#if SPECULAR_IBL_CLASS != 2
+    if (GetRootSpecularIblFourClosureDraw() != 0u)
+    {
+        mine = mine && ((MaterialsHeaderClosures(classHeader) > 3u) == (SPECULAR_IBL_CLASS == 5));
+    }
+#endif
+    if (!mine)
     {
         discard;
         return 0.0f.xxxx;

@@ -368,6 +368,30 @@ void GBufferMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             "finalized shader should not contain unresolved descriptor calls");
         }, failureCount);
 
+    RunTest("a namespace-qualified call keeps its definition", []() {
+        // A generated material program's functions live in a namespace and are called qualified (materialKernel.hlsli,
+        // docs/material/Materials_Program_Bins.md); the pruner must reach them.
+        const std::string source = R"(
+namespace mp_test
+{
+    float EvaluateSurface(float x) { return Helper(x); }
+    float Helper(float x) { return x * 2.0f; }
+    float Unused(float x) { return x; }
+}
+
+[numthreads(8, 8, 1)]
+void QualifiedCallCS(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    float value = mp_test::EvaluateSurface(1.0f);
+}
+)";
+
+        PreparedShaderSource prepared = PrepareShaderSourceForEntryPoint(MakeBuffer(source), "QualifiedCallCS");
+        Require(Contains(prepared.sourceBeforeRewrite, "float EvaluateSurface(float x)"), "the qualified call's definition stays");
+        Require(Contains(prepared.sourceBeforeRewrite, "float Helper(float x)"), "what it calls stays");
+        Require(!Contains(prepared.sourceBeforeRewrite, "float Unused(float x)"), "an unreached function is still pruned");
+        }, failureCount);
+
     RunTest("per-frame builtin rewrite resolves descriptor lookup", []() {
         const std::string source = R"(
 [numthreads(8, 8, 1)]

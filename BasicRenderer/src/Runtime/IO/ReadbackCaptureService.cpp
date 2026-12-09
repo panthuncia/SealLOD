@@ -77,8 +77,9 @@ bool RecordCapture(rhi::CommandList& commands, rhi::ResourceHandle source, const
 		result.height = texture->GetHeight();
 		result.depth = 1;
 	} else {
-		const auto* buffer = dynamic_cast<const org::Buffer*>(&resource);
-		request.totalBytes = buffer ? buffer->GetSize() : 0;
+		// Any buffer resource: a plain buffer or a dynamic one (DynamicStructuredBuffer is a BufferBase, not a Buffer).
+		const auto* buffer = dynamic_cast<const org::BufferBase*>(&resource);
+		request.totalBytes = buffer ? buffer->GetBufferSize() : 0;
 		result.desc.kind = ReadbackResourceKind::Buffer;
 	}
 	if (request.totalBytes == 0) return false;

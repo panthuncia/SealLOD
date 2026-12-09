@@ -396,6 +396,7 @@ set(SOURCES
     "src/Scene/Objects/IndirectStateArtifacts.cpp"
     "src/Lighting/Lights/LightStateArtifacts.cpp"
     "src/Integrations/Materials/Evaluation/BrMaterialEvaluation.cpp"
+    "src/Integrations/Materials/Programs/BrMaterialPrograms.cpp"
     "src/Integrations/Materials/Store/MaterialStateArtifacts.cpp"
     "src/Scene/Objects/ObjectBufferStateArtifacts.cpp"
     "src/Integrations/Materials/Slab/SlabLookupResources.cpp"
@@ -878,6 +879,17 @@ if(BASICRENDERER_SCRIPTING_AVAILABLE)
         DESTINATIONS "$<TARGET_FILE_DIR:${BASICRENDERER_DEMO_TARGET}>" "${BASICRENDERER_OUTPUT_ROOT}")
 else()
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_HAS_SCRIPTING=0)
+endif()
+# The demo's material.program command loads MaterialX documents (docs/material/Materials_Program_Bins.md): an importer, so it
+# links the loader; the renderer library does not (OD14). The loader's target is defined after this directory, so link by name.
+if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
+    get_target_property(_demo_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
+    target_link_libraries(${BASICRENDERER_DEMO_TARGET} PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=1
+        "BASICRENDERER_DEMO_MTLX_LIBRARIES=\"${_demo_mtlx_libraries}\""
+        "BASICRENDERER_DEMO_MTLX_BRLIB=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/brlib\"")
+else()
+    target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=0)
 endif()
 add_executable(GraphTraceReport
     "${BASICRENDERER_SOURCE_ROOT}/src/Diagnostics/Telemetry/GraphTraceReport.cpp"

@@ -13,11 +13,11 @@
 //     Layer(Weight(fuzz, w_f), Layer(Weight(coat, C), base))     (absent tops left out)
 // folds its emission at the view (N8) and stores it with MaterialsEncodeTree.
 //
-// Record allocation: one atomic per wave on the pool's cursor (the tail-region mechanism of the storage spike, OD4). The
-// wave's complex lanes share a record size R, the largest of their record sizes, and take records 0..k-1 of the wave's blocks
-// of 32. The pool holds SurfaceContract.h's kRecordPoolWordsPerPixel words per pixel; a wave whose records do not fit stores
-// its complex pixels as their simple projection (closure 0 alone). Per-bin prefix-sum addressing waits for compiled programs
-// with a compile-time R (stage 3).
+// Record allocation: one atomic per wave on the pool's cursor (the tail-region mechanism of the storage spike, OD4), after the
+// compiled program bins' records (the classification scan moved the cursor past them; Materials_Program_Bins.md). The wave's
+// complex lanes share a record size R, the largest of their record sizes, and take records 0..k-1 of the wave's blocks of 32.
+// The pool is content-sized (SurfaceContract.h); a wave whose records do not fit stores its complex pixels as their simple
+// projection (closure 0 alone) until the host has grown it.
 //
 // The host implements MaterialsHostSurfaceTarget and MaterialsHostSurfaceView (surfaceTargets.hlsli). The evaluation passes
 // declare the closure tables (the emission fold reads them).
@@ -40,17 +40,7 @@ void MaterialSurfacePoolStore(uint address, uint value)
 
 #include "MaterialsShaders/include/surfaceRecord.hlsli"
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
-
-// A pixel's record (SARPSurfaceRecordV1's layout, 32 bytes: surface::kRecordStride).
-struct MaterialSurfaceRecord
-{
-    uint2 sourceObjectId;
-    uint2 sourceMaterialId;
-    uint materialTableIndex;
-    uint semanticFamilyAndPayload;
-    uint flags;
-    uint diagnosticReason;
-};
+#include "MaterialsShaders/include/materialSurfaceIdentity.hlsli"
 
 // The transitional surface of a complex pixel as its canonical tree, built directly (no form, nothing indexed at run time).
 // Preorder: the fuzz (if any), the coat (if any), the base last.
@@ -168,15 +158,6 @@ uint MaterialSurfaceRecordWords(bool hasCoat, bool hasFuzz, bool hasGlint, bool 
 
 void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs material)
 {
-    RWTexture2D<float4> baseColorOpacity = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_BASE_COLOR_OPACITY)];
-    RWTexture2D<float4> normalRoughness = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_NORMAL_ROUGHNESS)];
-    RWTexture2D<float4> specularAo = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SPECULAR_AO)];
-    RWTexture2D<float4> emissiveTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_EMISSIVE)];
-    RWTexture2D<float2> motionVectorTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_MOTION)];
-    RWTexture2D<uint2> surfaceIdentity = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_IDENTITY)];
-    RWStructuredBuffer<MaterialSurfaceRecord> surfaceRecords = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORDS)];
-    RWTexture2D<uint> headerTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SLAB_HEADER)];
-
     const SlabMaterialBase base = MakeSlabMaterialBase(material);
     const SlabMaterialInfo slabRow = LoadSlabMaterialInfo(material.openPBRMaterialDataIndex);
 #if defined(PSO_SLAB_TEMPLATE)
@@ -202,6 +183,8 @@ void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs
     float4 guideSpecular = float4(sqrt(saturate(base.f0)), saturate(material.ambientOcclusion));
     float4 guideEmissive = float4(material.emissive, base.diffuseRoughness);
     uint header = MATERIALS_HEADER_SIMPLE_SLAB;
+    bool hasRecord = false;
+    uint recordOffset = 0u;
 
     // The wave's records: one atomic for its complex lanes, R the largest of their bounds.
     const uint bound = complexPixel ? MaterialSurfaceRecordWords(hasCoat, hasFuzz, hasGlint, registered, material.normalWS, material.coatNormalWS) : 0u;
@@ -240,26 +223,14 @@ void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs
             guideSpecular = encoded.specularAo;
             guideEmissive = encoded.emissive;
             header = encoded.header;
-            if (encoded.recordWords > 0u)
-            {
-                RWTexture2D<uint> offsetTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_OFFSET)];
-                offsetTexture[pixel] = offset;
-            }
+            hasRecord = encoded.recordWords > 0u;
+            recordOffset = offset;
         }
         complexPixel = complexPixel && fits;
     }
 
-    baseColorOpacity[pixel] = guideBaseColor;
-    normalRoughness[pixel] = guideNormal;
-    specularAo[pixel] = guideSpecular;
-    emissiveTexture[pixel] = guideEmissive;
-    motionVectorTexture[pixel] = motionVector;
-    headerTexture[pixel] = header;
+    MaterialWriteSurfaceTargets(pixel, guideBaseColor, guideNormal, guideSpecular, guideEmissive, motionVector, header, hasRecord, recordOffset);
 
-    uint width;
-    uint height;
-    surfaceIdentity.GetDimensions(width, height);
-    const uint recordIndex = pixel.y * width + pixel.x;
     const uint coatFlag = material.coatWeight > 0.0f ? (1u << 9u) : 0u;
     const uint fuzzFlag = material.fuzzWeight > 0.0f ? (1u << 10u) : 0u;
     const uint glintFlag = hasGlint ? (1u << 12u) : 0u;
@@ -275,30 +246,7 @@ void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs
     record.semanticFamilyAndPayload = (material.semanticFamily & 0xffffu) | ((payloadProfile & 0xffffu) << 16u);
     record.flags = flags;
     record.diagnosticReason = material.diagnosticReason;
-
-    // One record for the lanes of a wave whose records are equal, kept at the lowest of their pixel indices. The contract
-    // indexes records through identity.x, not by pixel, and a record a pixel was 32 of the 84 bytes material evaluation wrote
-    // a pixel. Each pass of the loop takes the first remaining lane's record and retires the lanes that match it; waves hold
-    // a few distinct records.
-    const uint4 recordLo = uint4(record.sourceObjectId, record.sourceMaterialId);
-    const uint4 recordHi = uint4(record.materialTableIndex, record.semanticFamilyAndPayload, record.flags, record.diagnosticReason);
-    uint sharedRecordIndex = recordIndex;
-    [loop]
-    for (;;)
-    {
-        if (all(WaveReadLaneFirst(recordLo) == recordLo) && all(WaveReadLaneFirst(recordHi) == recordHi))
-        {
-            sharedRecordIndex = WaveActiveMin(recordIndex);
-            break;
-        }
-    }
-    surfaceIdentity[pixel] = uint2(
-        sharedRecordIndex,
-        (material.semanticFamily & 0xffu) | ((payloadProfile & 0xffu) << 8u) | ((flags & 0xffffu) << 16u));
-    if (sharedRecordIndex == recordIndex)
-    {
-        surfaceRecords[recordIndex] = record;
-    }
+    MaterialWriteSurfaceIdentity(pixel, record, material.semanticFamily, payloadProfile);
 }
 
 #endif // MATERIALS_MATERIAL_SURFACE_WRITE_HLSLI

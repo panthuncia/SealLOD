@@ -88,15 +88,8 @@ void CreateTargets(uint32_t width, uint32_t height, const ResourceSink& sink)
             sink(target.name, std::move(records));
             continue;
         }
-        if (target.format == Format::PoolWords || target.format == Format::Counter) {
-            const uint32_t words = target.format == Format::PoolWords ? width * height * kRecordPoolWordsPerPixel : kRecordCursorWords;
-            auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(words, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
-            buffer->SetAllowAlias(true);
-            buffer->SetName(std::string(target.debugName));
-            org::memory::SetResourceUsageHint(*buffer, std::string(kUsageHint));
-            sink(target.name, std::move(buffer));
-            continue;
-        }
+        // The record pool and its cursor are the host's, kept across frames (content-sized: SurfaceContract.h).
+        if (target.format == Format::PoolWords || target.format == Format::Counter) continue;
         const rhi::Format format = ToRhi(target.format);
         org::TextureDescription desc;
         desc.channels = 4;

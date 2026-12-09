@@ -87,6 +87,17 @@
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include <BasicRenderer/Diagnostics/CLodPixelPick.h>
 #include "Render/Runtime/IStatisticsService.h"
+#include <BasicRenderer/Assets/MaterialProgramBinding.h>
+#if BASICRENDERER_DEMO_HAS_MTLX
+#include <Materials/MaterialsMtlx.h>
+#include <SlabCore/MaterialCompiler.h>
+#include <SlabCore/MaterialHlsl.h>
+#include <SlabCore/MaterialProviders.h>
+#include <SlabCore/MaterialReference.h>
+#include <SlabCore/SlabFit.h>
+#include <SlabCore/SlabRecord.h>
+#include <SlabCore/SlabTables.h>
+#endif
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 
 class spdlog_streambuf : public std::streambuf {
@@ -2752,6 +2763,101 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 spdlog::info("material.set: base colour of {} material(s) named '{}' changed", edited, name);
             });
             return nlohmann::json{ { "posted", true }, { "name", name } };
+        });
+        // material.program {material, file, name, expect}: compiles the MaterialX material `name` (default: the document's
+        // first) of `file` and renders every material in use named `material` with it, through a program bin (docs/material/
+        // Materials_Program_Bins.md). Textures the document names are procedural (the fixtures' placeholder files). The demo
+        // loads MaterialX here because it is an importer; the renderer library never links it (OD14). `expect`: a CSV path the
+        // CPU reference's stored surface is written to over an `expect_grid` (default 64) square grid of texture coordinates (header, guide texels), for
+        // checking captured surface targets (Materials_Program_Bins.md, "Validation").
+        m_commands.Register("material.program", [&renderer](const br::diagnostics::ControlRequest& request) {
+#if BASICRENDERER_DEMO_HAS_MTLX
+            const std::string material = request.args.value("material", std::string());
+            const std::string file = request.args.value("file", std::string());
+            const std::string name = request.args.value("name", std::string());
+            if (material.empty() || file.empty()) throw std::runtime_error("material.program needs 'material' and 'file'");
+            static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
+                ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB);
+            if (!libraries) throw std::runtime_error("material.program: cannot load the MaterialX libraries");
+            static const slab::mg::ProviderRegistry providers = [] {
+                slab::mg::ProviderRegistry registry;
+                slab::mg::RegisterHostProviders(registry);
+                return registry;
+            }();
+            const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file);
+            const ::materials::mtlx::LoadedMaterial* source = nullptr;
+            for (const auto& candidate : loaded.materials) {
+                if (name.empty() || candidate.name == name) {
+                    source = &candidate;
+                    break;
+                }
+            }
+            const auto firstError = [](const std::vector<slab::mg::Diagnostic>& diagnostics) {
+                for (const auto& d : diagnostics) {
+                    if (d.severity == slab::mg::Severity::Error) return d.nodeName + ": " + d.message;
+                }
+                return std::string();
+            };
+            if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
+            slab::mg::CompileOptions options;
+            options.tables = &slab::BakedSlabTables();
+            const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
+            if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
+            if (const std::string expect = request.args.value("expect", std::string()); !expect.empty()) {
+                std::ofstream csv(expect, std::ios::trunc);
+                csv << "u,v,header,closures,base_r,base_g,base_b,roughness,spec_r,spec_g,spec_b\n";
+                const slab::mg::GeneratedProgram generated = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
+                const auto fnv = [](std::string_view text) {
+                    uint32_t h = 0x811c9dc5u;
+                    for (const unsigned char c : text) h = (h ^ c) * 0x01000193u;
+                    return h;
+                };
+                const uint32_t kGrid = std::clamp(request.args.value("expect_grid", 64u), 2u, 256u);
+                for (uint32_t j = 0; j < kGrid; ++j) {
+                    for (uint32_t i = 0; i < kGrid; ++i) {
+                        const double u = (i + 0.5) / kGrid, v = (j + 0.5) / kGrid;
+                        slab::mg::ReferenceInputs inputs;
+                        for (const auto& input : generated.inputs) {
+                            if (input.type == slab::mg::BaseType::Vector2) inputs.sample.values[input.name] = slab::mg::Value::Vector2(u, v);
+                        }
+                        // materials_program_host.hlsli's procedural texture (MaterialsCodegenGpuTests' TestTexel).
+                        inputs.texels = [fnv](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+                            const double k = [](double x) { return x - std::floor(x); }(static_cast<double>(static_cast<float>(fnv(q.file) % 997u + 1u) * 0.618034f));
+                            const double tau = 6.28318530718, a = q.uv[0] - std::floor(q.uv[0]), b = q.uv[1] - std::floor(q.uv[1]);
+                            return std::array<double, 4>{ 0.5 + 0.35 * std::sin(tau * (a + k)), 0.5 + 0.35 * std::cos(tau * (b + 0.5 * k)),
+                                0.5 + 0.3 * std::sin(tau * (a + b + 0.25 * k)), 0.6 + 0.3 * std::cos(tau * (a - b + k)) };
+                        };
+                        const auto form = slab::mg::FitForm(*compiled.program, compiled.instance, providers, &slab::BakedSlabTables(), inputs);
+                        if (!form) continue;
+                        slab::RecordSurface surface;
+                        surface.form = slab::ApplyFitPlan(slab::BakedSlabTables(), *form, compiled.program->fits.front().plan);
+                        surface.extras.assign(surface.form.closures.size(), {});
+                        const slab::EncodedSurface e = slab::EncodeSurface(surface);
+                        const auto half = [](uint16_t h) { return DirectX::PackedVector::XMConvertHalfToFloat(h); };
+                        csv << std::format("{},{},{},{},{},{},{},{},{},{},{}\n", u, v, e.header, surface.form.closures.size(),
+                            e.guide.baseColorOpacity[0], e.guide.baseColorOpacity[1], e.guide.baseColorOpacity[2], half(e.guide.normalRoughness[3]),
+                            e.guide.specularAo[0], e.guide.specularAo[1], e.guide.specularAo[2]);
+                    }
+                }
+                spdlog::info("material.program: CPU reference of '{}' written to '{}'", source->name, expect);
+            }
+            br::render::MaterialProgramBinding binding;
+            binding.material = material;
+            binding.program = compiled.program;
+            binding.instance = compiled.instance;
+            binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
+            if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
+            const std::string program = source->name;
+            renderer.BindMaterialProgram(std::move(binding), [material, program](std::string error) {
+                if (error.empty()) spdlog::info("material.program: '{}' bound to '{}'", program, material);
+                else spdlog::error("material.program: '{}' on '{}': {}", program, material, error);
+            });
+            return nlohmann::json{ { "posted", true }, { "material", material }, { "program", program } };
+#else
+            (void)renderer;
+            (void)request;
+            throw std::runtime_error("material.program needs a build with BASICRENDERER_WITH_MATERIALX");
+#endif
         });
         // slab.report {path, max_closures}: the slab compiler's report for every material in use (Slab_Implementation_Plan.md
         // P2.7), written to `path` (default slab_report.txt in the working directory) by a worker; the summary is logged.

@@ -176,5 +176,6 @@ uint GetRootScreenSpaceAOMode() { return UintRootConstant26; } // SCREEN_SPACE_A
 bool GetRootEnableSkybox() { return UintRootConstant27 != 0u; }
 bool GetRootEnableRayTracedSunShadow() { return UintRootConstant28 != 0u; }
 uint GetRootDeferredTileListBase() { return UintRootConstant29; }
+uint GetRootSpecularIblFourClosureDraw() { return UintRootConstant29; } // specularIBL.hlsl
 
 #endif // __CBUFFERS_HLSL__

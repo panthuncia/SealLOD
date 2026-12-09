@@ -36,6 +36,7 @@ struct DeferredShadingFrame {
 	// simple class and the general pixel list (lighting classes, storage layout 7).
 	br::PipelineState simplePipeline;
 	br::PipelineState generalPipeline;
+	br::PipelineState general4Pipeline; // the general class's 4-closure pixels (compiled programs; Materials_Program_Bins.md)
 	uint32_t tileCount = 0;
 	ShadowingMode shadowingMode = ShadowingMode::None;
 	bool punctualLights = true;
@@ -48,7 +49,9 @@ struct DeferredShadingFrame {
 			&& simplePipeline.PeekPayload() == other.simplePipeline.PeekPayload()
 			&& simplePipeline.GetGeneration() == other.simplePipeline.GetGeneration()
 			&& generalPipeline.PeekPayload() == other.generalPipeline.PeekPayload()
-			&& generalPipeline.GetGeneration() == other.generalPipeline.GetGeneration() && tileCount == other.tileCount
+			&& generalPipeline.GetGeneration() == other.generalPipeline.GetGeneration()
+			&& general4Pipeline.PeekPayload() == other.general4Pipeline.PeekPayload()
+			&& general4Pipeline.GetGeneration() == other.general4Pipeline.GetGeneration() && tileCount == other.tileCount
 			&& shadowingMode == other.shadowingMode && punctualLights == other.punctualLights && screenSpaceAO == other.screenSpaceAO
 			&& skybox == other.skybox && groupsX == other.groupsX && groupsY == other.groupsY
 			&& rayTracedSunShadow == other.rayTracedSunShadow;
@@ -149,7 +152,10 @@ public:
 		out.push_back(static_cast<uint64_t>(m_dispatch));
 		if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Grid) {
 			br::render::AppendPipelineRevision(out, m_frame.simplePipeline);
-			if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Tiles) br::render::AppendPipelineRevision(out, m_frame.generalPipeline);
+			if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Tiles) {
+				br::render::AppendPipelineRevision(out, m_frame.generalPipeline);
+				br::render::AppendPipelineRevision(out, m_frame.general4Pipeline);
+			}
 		}
 	}
 
@@ -177,7 +183,7 @@ private:
 		}
 		using br::render::slab_tiles::DeferredDispatch;
 		// Variants (PSOManager::CreateDeferredPSO): 0 grid, 1 tile list, 2 tile list simple, 3 pixel list small, 4 grid simple,
-		// 5 pixel list general.
+		// 5 pixel list general, 6 pixel list general4.
 		const uint32_t variant = m_dispatch == DeferredDispatch::Tiles ? 1u : m_dispatch == DeferredDispatch::Grid ? 0u : 3u;
 		frame.pipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), variant);
 		if (m_dispatch != DeferredDispatch::Grid) {
@@ -186,6 +192,7 @@ private:
 		}
 		if (m_dispatch == DeferredDispatch::Pixels || m_dispatch == DeferredDispatch::PixelsGrid) {
 			frame.generalPipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), 5u);
+			frame.general4Pipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), 6u);
 		}
 		frame.punctualLights = lighting.punctualLightingEnabled;
 		// Until the graph is rebuilt for a changed setting, only what was declared is read.
@@ -210,9 +217,12 @@ public:
 			br::render::DispatchCompute(context, frame.pipeline, constants, frame.groupsX, frame.groupsY);
 			return;
 		}
-		// The complex classes first (the longer groups start earliest): the general pixels, then the small ones (or the complex
-		// tiles); then the simple class.
+		// The complex classes first (the longer groups start earliest): the general4 and general pixels, then the small ones (or
+		// the complex tiles); then the simple class.
 		if (bindings.dispatch != DeferredDispatch::Tiles) {
+			constants[MiscDeferredTileListBase] = 2u * GeneralPixelListBase(frame.tileCount);
+			br::render::DispatchComputeIndirect(context, frame.general4Pipeline, constants, bindings.signature, bindings.tileArgs,
+				kGeneral4PixelsArgsOffset);
 			constants[MiscDeferredTileListBase] = GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.generalPipeline, constants, bindings.signature, bindings.tileArgs,
 				kGeneralPixelsArgsOffset);
@@ -234,7 +244,7 @@ private:
 	const br::PipelineState& DeferredPipeline(UINT globalFlags, uint32_t shadowingMode, uint32_t variant) const {
 		auto& manager = PSOManager::GetInstance();
 		const auto generation = manager.PipelineCacheGeneration();
-		CachedPipeline& cached = m_cachedPipelines[std::min<uint32_t>(variant, 5u)];
+		CachedPipeline& cached = m_cachedPipelines[std::min<uint32_t>(variant, 6u)];
 		if (cached.pipeline && cached.flags == globalFlags && cached.shadowingMode == shadowingMode && cached.generation == generation)
 			return *cached.pipeline;
 		cached.pipeline = &manager.GetDeferredPSO(globalFlags, shadowingMode, variant);
@@ -249,7 +259,7 @@ private:
 		uint32_t shadowingMode = 0;
 		uint64_t generation = 0;
 	};
-	mutable CachedPipeline m_cachedPipelines[6];
+	mutable CachedPipeline m_cachedPipelines[7];
 	br::render::slab_tiles::DeferredDispatch m_dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 
 	bool m_imageBasedLightingEnabled = true;

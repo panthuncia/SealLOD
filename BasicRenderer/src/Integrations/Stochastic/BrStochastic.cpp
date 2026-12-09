@@ -16,6 +16,7 @@
 #include "BuiltinResources.h"
 #include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Render/PassBuilders.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Runtime/Settings/SettingsManager.h"
@@ -90,6 +91,10 @@ namespace br::render {
 		// and take the one-closure surface. BR_STOCHASTIC_SURFACE_CLASSES=0 runs one dispatch with the any-class surface (A/B).
 		const char* surfaceClasses = std::getenv("BR_STOCHASTIC_SURFACE_CLASSES");
 		options.surfaceClasses = !(surfaceClasses && surfaceClasses[0] == '0');
+		// Selection's wide class: compiled programs' 4-closure pixels (StochasticHostSurfaceWide), whose estimate needs every closure;
+		// the complex class holds 3. It runs only while a live program stores such pixels (docs/material/Materials_Program_Bins.md).
+		options.wideSurfaceClass = true;
+		options.wideSurfaceActive = [] { return br::render::BrMaterialProgramsHaveFourClosures(); };
 
 		options.declareSurface = DeclareSurface;
 		options.declareLights = DeclareLights;

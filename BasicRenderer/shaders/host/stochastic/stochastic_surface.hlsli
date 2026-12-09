@@ -18,6 +18,8 @@
 //   bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS, float3 viewDirWS, out surface)
 //   bool StochasticHostSurfaceComplex(uint2 pixel)        the header's lighting class is small or general (surface classes:
 //                                                         STOCHASTIC_SURFACE_CLASS 1 compiles the simple class's surface)
+//   bool StochasticHostSurfaceWide(uint2 pixel)           a complex pixel with 4 closures (a compiled program's; selection's
+//                                                         STOCHASTIC_SURFACE_CLASS 3 compiles the 4-closure surface)
 //   float3 StochasticHostSurfaceNormal(surface)           the shading normal (world space, unit)
 //   void StochasticHostSurfaceAlbedo(surface, out float3 diffuse, out float3 specular)   equal to the DiffuseAlbedo and
 //                                                         SpecularAlbedo inputs (BaseColorOpacity.rgb, SpecularAo.rgb)
@@ -46,6 +48,14 @@
 // The module's simple-class permutation (Options::surfaceClasses) loads the simple class only (formSurface.hlsli).
 #if defined(STOCHASTIC_SURFACE_CLASS) && STOCHASTIC_SURFACE_CLASS == 1 && !defined(FORM_SURFACE_CLASS)
 #define FORM_SURFACE_CLASS 2
+#endif
+// The complex class keeps 3 closures: holding 4 doubled the guide and made selection 1.6x slower on full-screen complex pixels.
+// A compiled program's 4-closure pixels go to selection's wide class (STOCHASTIC_SURFACE_CLASS 3), with 4: selection's surface
+// is the estimate's (f V / p), so a projection there changes the result. The guide takes them in the complex class by their
+// simple projection, which changes only the noise: shading divides by the guide and the denoiser multiplies it back
+// (docs/material/Materials_Program_Bins.md).
+#if defined(STOCHASTIC_SURFACE_CLASS) && STOCHASTIC_SURFACE_CLASS == 3 && !defined(MATERIALS_FORM_MAX_CLOSURES)
+#define MATERIALS_FORM_MAX_CLOSURES 4
 #endif
 
 #include "include/cbuffers.hlsli"
@@ -81,6 +91,11 @@ bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS
 bool StochasticHostSurfaceComplex(uint2 pixel)
 {
     return MaterialsClassifyHeader(FormSurfaceHeader(pixel)) > MATERIALS_LIGHTING_SIMPLE;
+}
+
+bool StochasticHostSurfaceWide(uint2 pixel)
+{
+    return MaterialsHeaderClosures(FormSurfaceHeader(pixel)) > 3u;
 }
 
 float3 StochasticHostSurfaceNormal(StochasticHostSurface surface)

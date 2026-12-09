@@ -67,18 +67,12 @@ void MaterialScanGroupShared(uint count, uint threadId)
     }
 }
 
-// Level one, for work group `blockId` of ceil(count / MATERIAL_SCAN_BLOCK).
-void MaterialScanBlocks(StructuredBuffer<uint> counts, RWStructuredBuffer<uint> offsets, RWStructuredBuffer<uint> blockSums,
-    uint count, uint blockId, uint threadId)
+// Level one over a block already in g_materialScanData (the block's values, zero past the end): its local offsets into
+// `offsets` and its sum into blockSums[blockSumIndex].
+void MaterialScanLoadedBlock(RWStructuredBuffer<uint> offsets, RWStructuredBuffer<uint> blockSums, uint blockSumIndex, uint count,
+    uint blockId, uint threadId)
 {
     const uint base = blockId * MATERIAL_SCAN_BLOCK;
-    for (uint i = threadId; i < MATERIAL_SCAN_BLOCK; i += MATERIAL_SCAN_THREADS)
-    {
-        const uint globalIndex = base + i;
-        g_materialScanData[i] = globalIndex < count ? counts[globalIndex] : 0u;
-    }
-    GroupMemoryBarrierWithGroupSync();
-
     const uint blockCount = count > base ? min(MATERIAL_SCAN_BLOCK, count - base) : 0u;
     MaterialScanGroupShared(blockCount, threadId);
     for (uint i = threadId; i < blockCount; i += MATERIAL_SCAN_THREADS)
@@ -100,8 +94,22 @@ void MaterialScanBlocks(StructuredBuffer<uint> counts, RWStructuredBuffer<uint> 
     GroupMemoryBarrierWithGroupSync();
     if (threadId == 0u && blockId < (count + MATERIAL_SCAN_BLOCK - 1u) / MATERIAL_SCAN_BLOCK)
     {
-        blockSums[blockId] = g_materialScanBlockSum;
+        blockSums[blockSumIndex] = g_materialScanBlockSum;
     }
+}
+
+// Level one, for work group `blockId` of ceil(count / MATERIAL_SCAN_BLOCK).
+void MaterialScanBlocks(StructuredBuffer<uint> counts, RWStructuredBuffer<uint> offsets, RWStructuredBuffer<uint> blockSums,
+    uint count, uint blockId, uint threadId)
+{
+    const uint base = blockId * MATERIAL_SCAN_BLOCK;
+    for (uint i = threadId; i < MATERIAL_SCAN_BLOCK; i += MATERIAL_SCAN_THREADS)
+    {
+        const uint globalIndex = base + i;
+        g_materialScanData[i] = globalIndex < count ? counts[globalIndex] : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    MaterialScanLoadedBlock(offsets, blockSums, blockId, count, blockId, threadId);
 }
 
 // Level two, in one work group (group 0; others return). `blocks` = ceil(count / MATERIAL_SCAN_BLOCK).

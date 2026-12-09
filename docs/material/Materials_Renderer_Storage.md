@@ -13,7 +13,7 @@ Writers:
 | Terrain region evaluation | `TerrainRegionMaterialEvaluationPasses.h`, through the same writer | Same as above. |
 | Contributors (grass, hair) | `shaders/Include/slab/surfaceContributor.hlsli` | `MATERIALS_HEADER_SIMPLE_SLAB` or `MATERIALS_HEADER_DOMAIN_PIXEL`. |
 | Clear | `ClearVisibilityBufferPass.h` | The header clears to 0 (background). The payload clears are gone. |
-| Counter reset | `materialClassify.hlsl` `ClearMaterialCountersCS` | Thread 0 zeroes the record pool cursor. |
+| Counter reset | `materialClassify.hlsl` `ClearMaterialCountersCS` | Thread 0 zeroes the record pool cursor. Since OP4 stage 3 the cursor's end value is read back to size the pool ([Materials_Program_Bins.md](Materials_Program_Bins.md)). |
 
 Readers:
 
@@ -38,7 +38,7 @@ New surface targets (`SurfaceContract.h`, `BuiltinResources.h.json`):
 | Target | Format | Use |
 |---|---|---|
 | `RecordOffset` | R32_UInt texture | A complex pixel's record offset. Written only for complex pixels. |
-| `RecordPool` | uint structured buffer, `kRecordPoolWordsPerPixel` (24 since stage 2b) words per pixel | The per-frame record pool. |
+| `RecordPool` | uint structured buffer. Stage 2b: `kRecordPoolWordsPerPixel` (24) words per pixel. Stage 3: content-sized, grown from the read-back cursor ([Materials_Program_Bins.md](Materials_Program_Bins.md) section 4) | The per-frame record pool. |
 | `RecordCursor` | uint structured buffer, 4 words | The pool's allocation cursor, word 0. |
 
 Shader ids for the targets are in `Plugins/Materials/shaders/include/surfaceTargets.hlsli`. Header bits and classes moved
@@ -346,7 +346,8 @@ absorbed from the store with no stall.
   Record bytes per covered pixel: 0.
 - **Pool memory.** The pool is sized for the screen, not the content: 24 words per pixel, 172 MB at 1711x1048
   (393 MB at 2560x1600). SaveLab touches none of it. OD4 meant the pool to follow the screen's content; a budget from the
-  previous frame's cursor, or a smaller default, would return this memory. Open.
+  previous frame's cursor, or a smaller default, would return this memory. Resolved in OP4 stage 3: the pool follows the
+  read-back cursor and starts at 64 KiB ([Materials_Program_Bins.md](Materials_Program_Bins.md) section 4).
 - The OP0 census reported 31% coverage at this pose and missing near terrain. Every capture today covers 74.5%, with near
   terrain present.
 

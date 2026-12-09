@@ -6,7 +6,8 @@
 // pixel. 3 classifies as 2, but shades the simple class over the whole screen in raster order (skipping complex pixels)
 // rather than from the tile list, so it keeps the grid's spatial locality (docs/material/Slab_Implementation_Plan.md P4.2).
 // Pixels modes list the complex pixels by lighting class (storage layout 7, plan §6.3): small and general, each shaded by its
-// own permutation (docs/material/Materials_Renderer_Storage.md).
+// own permutation (docs/material/Materials_Renderer_Storage.md); the general class's 4-closure pixels (compiled programs) have
+// a third list and permutation (docs/material/Materials_Program_Bins.md).
 
 #include <algorithm>
 #include <cstdint>
@@ -37,19 +38,20 @@ namespace br::render::slab_tiles {
 	}
 
 	inline constexpr uint32_t kTileSize = 8;
-	inline constexpr uint32_t kArgsUints = 14;
-	// Byte offsets of the four dispatches in ::materials::res::Slab::TileArgs.
+	inline constexpr uint32_t kArgsUints = 18;
+	// Byte offsets of the five dispatches in ::materials::res::Slab::TileArgs.
 	inline constexpr uint64_t kComplexTilesArgsOffset = 0;
 	inline constexpr uint64_t kSimpleTilesArgsOffset = 12;
 	inline constexpr uint64_t kSmallPixelsArgsOffset = 24;
 	inline constexpr uint64_t kGeneralPixelsArgsOffset = 40;
+	inline constexpr uint64_t kGeneral4PixelsArgsOffset = 56;
 
 	inline DirectX::XMUINT2 TileGrid(DirectX::XMUINT2 resolution) {
 		return { (resolution.x + kTileSize - 1) / kTileSize, (resolution.y + kTileSize - 1) / kTileSize };
 	}
 
 	// Each pixel list holds every pixel, rounded up to the 64-pixel groups it is padded to: the small list from 0, the general
-	// list from this base.
+	// list from this base, the general4 list from twice it.
 	inline uint32_t GeneralPixelListBase(uint32_t tiles) {
 		return tiles * kTileSize * kTileSize + 64;
 	}
@@ -68,8 +70,8 @@ namespace br::render::slab_tiles {
 		const uint32_t tiles = std::max(grid.x * grid.y, 1u);
 		graph->RegisterResource(::materials::res::Slab::TileArgs, MakeBuffer(kArgsUints, "Slab::TileArgs"));
 		graph->RegisterResource(::materials::res::Slab::TileList, MakeBuffer(2 * tiles, "Slab::TileList"));
-		// The small and the general pixel lists (GeneralPixelListBase).
-		graph->RegisterResource(::materials::res::Slab::PixelList, MakeBuffer(2 * GeneralPixelListBase(tiles), "Slab::PixelList"));
+		// The small, the general and the general4 pixel lists (GeneralPixelListBase).
+		graph->RegisterResource(::materials::res::Slab::PixelList, MakeBuffer(3 * GeneralPixelListBase(tiles), "Slab::PixelList"));
 	}
 
 	struct PipelineBindings {

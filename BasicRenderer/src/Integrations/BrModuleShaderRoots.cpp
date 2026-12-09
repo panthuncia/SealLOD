@@ -4,6 +4,7 @@
 #include <CORTAO/Cortao.h>
 #include <DepthPyramid/DepthPyramid.h>
 #include <Materials/MaterialKinds.h>
+#include <Materials/MaterialProgramSources.h>
 #include <Materials/Materials.h>
 #include <OIT/OitAvboitExtension.h>
 #include <StochasticLighting/StochasticLighting.h>
@@ -71,6 +72,14 @@ namespace br {
 		// The module ABI headers, which the renderer stages beside the VSM's shaders: the complete set. Modules that stage their
 		// own copy register the prefix only when nobody has.
 		RegisterIfFree("ORGModuleServices/", BrModuleShaderDirectory(vsm::kShaderPrefix) / L"ORGModuleServices");
+		// Compiled material programs (Materials_Program_Bins.md): generated files under generated/MaterialsPrograms, written when a
+		// program is bound (BrMaterialProgramTable). The folder is registered up front, empty or not, so the prefix table is fixed.
+		if (!HasShaderIncludePrefix(::materials::kProgramsShaderPrefix)) {
+			const std::filesystem::path programs = br::shaderstore::SourceRoot() / L"generated" / L"MaterialsPrograms";
+			std::error_code error;
+			std::filesystem::create_directories(programs, error);
+			br::RegisterShaderIncludePrefix(::materials::kProgramsShaderPrefix, programs);
+		}
 		// The registered slab kinds (P5b.5, Materials/MaterialKinds.h): registration closes here, before anything compiles, so
 		// every slab consumer sees one set of kinds. With none registered, MaterialsKinds/ is the module's staged stub; with some,
 		// the dispatch generated for them, written under generated/, and each kind's own shader root.

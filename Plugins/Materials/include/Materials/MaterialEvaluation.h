@@ -114,6 +114,13 @@ struct Options {
     std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> programDefines;
 };
 
+// A compiled program's bin (docs/material/Materials_Program_Bins.md): the defines materialEvaluate.hlsl evaluates the program
+// with (MATERIALS_EVALUATE_PROGRAM, MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM, MATERIALS_KERNEL_FIT), from its generated file's
+// include path ("MaterialsPrograms/p_<key>.hlsli", under the host's registered program root) and namespace ("mp_<key>"). A host's
+// programDefines returns these, with its own, for the bin's key. The bin's record words are the program's high-preset record
+// (slab::mg::Program::fits[0].recordBytes / 4), which the host writes to res::BinRecordWords at the bin.
+std::vector<org::modules::PipelineShaderDefine> ProgramBinDefines(std::string_view includePath, std::string_view ns);
+
 // The pipeline of an evaluation program: materialEvaluate.hlsl with the host's defines for `key`. Hosts precompile it from this.
 org::modules::ComputePipelineDesc ProgramPipelineDesc(uint64_t key, std::vector<org::modules::PipelineShaderDefine> defines);
 

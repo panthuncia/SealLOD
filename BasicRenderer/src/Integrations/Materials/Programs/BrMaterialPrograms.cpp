@@ -1,0 +1,267 @@
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+
+#include <algorithm>
+#include <cstring>
+#include <format>
+#include <mutex>
+#include <span>
+
+#include <spdlog/spdlog.h>
+
+#include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
+#include <Materials/MaterialEvaluation.h>
+#include <Materials/MaterialProgramSources.h>
+#include <Materials/Materials.h>
+#include <Materials/SurfaceContract.h>
+
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Pipeline/ShaderCompilation/RendererShaderStore.h"
+#include "Render/MemoryIntrospectionAPI.h"
+
+namespace br::render {
+
+	namespace {
+		// The defines of each program bin's key, by the program's index (thread-safe: pipelines compile off the acceptance domain).
+		struct ProgramDefinesRegistry {
+			std::mutex mutex;
+			std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
+		};
+		ProgramDefinesRegistry& Registry() {
+			static ProgramDefinesRegistry registry;
+			return registry;
+		}
+		std::atomic<uint32_t> g_bindingRows{ 0 };
+		std::atomic<bool> g_fourClosures{ false };
+
+		// The generated program root: files go to <shader source root>/generated/MaterialsPrograms, which the renderer registers as
+		// the MaterialsPrograms/ include prefix (BrModuleShaderRoots.cpp).
+		::materials::MaterialProgramSources& Sources() {
+			static ::materials::MaterialProgramSources sources(br::shaderstore::SourceRoot() / L"generated");
+			return sources;
+		}
+
+		// The procedural texture of a binding's file (materials_program_host.hlsli): MaterialsCodegenGpuTests' FileId, tagged.
+		uint32_t Fnv32(std::string_view text) {
+			uint32_t h = 0x811c9dc5u;
+			for (const unsigned char c : text) {
+				h ^= c;
+				h *= 0x01000193u;
+			}
+			return h;
+		}
+		uint32_t AddressMode(const std::string& mode) { return mode == "clamp" ? 1u : mode == "mirror" ? 2u : mode == "constant" ? 3u : 0u; }
+		constexpr uint32_t kProceduralTexture = 0x80000000u;
+
+		template <class T>
+		std::shared_ptr<DynamicStructuredBuffer<T>> MakeTable(uint32_t capacity, const char* name, bool uav = false) {
+			auto buffer = DynamicStructuredBuffer<T>::CreateShared(capacity, name, uav);
+			org::memory::SetResourceUsageHint(*buffer, "Material programs");
+			return buffer;
+		}
+	} // namespace
+
+	struct BrMaterialProgramTable::Program {
+		uint64_t key = 0;     // the bin's compile-flag key
+		uint32_t recordWords = 0;
+		uint32_t closures = 0; // after the high preset's fit
+		uint32_t bin = UINT32_MAX;
+		bool requested = false;
+		org::modules::ModulePipeline pipeline;
+		std::string name;
+	};
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key) {
+		if (!IsMaterialProgramBinKey(key)) return {};
+		auto& registry = Registry();
+		std::scoped_lock lock(registry.mutex);
+		const uint64_t index = key & 0xFFFFFFFFull;
+		return index < registry.defines.size() ? registry.defines[index] : std::vector<org::modules::PipelineShaderDefine>{};
+	}
+
+	uint32_t BrMaterialProgramBindingRows() { return g_bindingRows.load(std::memory_order_acquire); }
+	bool BrMaterialProgramsHaveFourClosures() { return g_fourClosures.load(std::memory_order_acquire); }
+
+	BrMaterialProgramTable::BrMaterialProgramTable()
+		: m_demand(std::make_shared<std::atomic<uint64_t>>(0u)), m_readbackInFlight(std::make_shared<std::atomic<bool>>(false)) {
+		m_bindings = MakeTable<BindingEntry>(1024u, "Materials::Programs::Bindings");
+		m_rows = MakeTable<::materials::MaterialInstanceRow>(64u, "Materials::Programs::Rows");
+		m_constants = MakeTable<Row16>(1024u, "Materials::Programs::Constants");
+		m_spans = MakeTable<::materials::MaterialBindingSpanEntry>(256u, "Materials::Programs::Spans");
+		m_binRecordWordsBuffer = MakeTable<uint32_t>(256u, "Materials::Evaluation::BinRecordWords");
+		m_recordBases = MakeTable<uint32_t>(256u, "Materials::Evaluation::RecordBases", true);
+		m_recordPool = MakeTable<uint32_t>(::materials::surface::kRecordPoolInitialWords, "Materials Surface Record Pool", true);
+		m_recordCursor = MakeTable<uint32_t>(::materials::surface::kRecordCursorWords, "Materials Surface Record Cursor", true);
+		// Every table starts zeroed: no binding, no bin with records.
+		m_bindings->ReplaceData(std::vector<BindingEntry>(1024u));
+		m_binRecordWords.assign(256u, 0u);
+		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
+		m_rows->ReplaceData(std::vector<::materials::MaterialInstanceRow>(1u));
+		m_constants->ReplaceData(std::vector<Row16>(1u));
+		m_spans->ReplaceData(std::vector<::materials::MaterialBindingSpanEntry>(1u));
+	}
+
+	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
+
+	void BrMaterialProgramTable::AddResources(ResourceMap& resources) const {
+		resources[program_res::Bindings] = m_bindings;
+		resources[program_res::Rows] = m_rows;
+		resources[program_res::Constants] = m_constants;
+		resources[program_res::Spans] = m_spans;
+		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
+		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
+		resources[::materials::surface::RecordPool] = m_recordPool;
+		resources[::materials::surface::RecordCursor] = m_recordCursor;
+	}
+
+	void BrMaterialProgramTable::EnsureBinCapacity(uint32_t bins) {
+		if (bins <= m_binRecordWords.size()) return;
+		m_binRecordWords.resize(bins, 0u);
+		m_recordBases->Resize(bins);
+		m_dirty = true;
+		Upload();
+	}
+
+	std::string BrMaterialProgramTable::Bind(const MaterialProgramBinding& binding, const std::vector<uint32_t>& materialRows) {
+		if (!binding.program || !binding.source.ok) return "the program did not compile or generate";
+		if (!binding.program->fitted || binding.program->fits.empty()) return "the program has no fit plans (the kernel needs them)";
+		if (materialRows.empty()) return "no material in use is named '" + binding.material + "'";
+		const ::materials::MaterialProgramSources::Result written = Sources().Ensure(binding.source);
+		if (!written.ok) return "cannot write the program's file: " + written.error;
+
+		// One table entry per generated program.
+		const std::string fileKey = binding.source.fileName;
+		uint32_t programIndex = 0;
+		if (const auto found = m_programByKey.find(fileKey); found != m_programByKey.end()) {
+			programIndex = found->second;
+		} else {
+			programIndex = static_cast<uint32_t>(m_programs.size());
+			auto program = std::make_unique<Program>();
+			program->key = kMaterialProgramBinFlag | programIndex;
+			// The high preset's record (OD5: at most 96 bytes), in words.
+			program->recordWords = (binding.program->fits.front().recordBytes + 3u) / 4u;
+			program->closures = binding.program->fits.front().plan.after.closures;
+			program->name = binding.material + " (" + fileKey + ")";
+			{
+				auto& registry = Registry();
+				std::scoped_lock lock(registry.mutex);
+				if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
+				registry.defines[programIndex] = ::materials::evaluation::ProgramBinDefines(written.includePath, binding.source.ns);
+			}
+			m_programs.push_back(std::move(program));
+			m_programByKey.emplace(fileKey, programIndex);
+		}
+
+		// The instance: every stream the program reads counts as present, and textures are the procedural fixture textures
+		// (fixture documents name placeholder files; materials_program_host.hlsli).
+		const std::vector<std::string> streams = binding.source.streams;
+		const auto resolve = [](uint32_t, const slab::mg::RoleBinding& role) {
+			::materials::ProgramTextureBinding t;
+			t.descriptorIndex = kProceduralTexture | (Fnv32(role.file) % 997u + 1u);
+			t.samplerIndex = AddressMode(role.uaddressmode) | (AddressMode(role.vaddressmode) << 4u);
+			return t;
+		};
+		uint32_t instanceRow = 0;
+		try {
+			instanceRow = m_instances.Add(programIndex, *binding.program, binding.instance, binding.source, streams, resolve, false);
+		} catch (const std::exception& e) {
+			return e.what();
+		}
+		m_pending.push_back({ programIndex, instanceRow, materialRows });
+		m_dirty = true;
+		spdlog::info("Material programs: '{}' bound to {} material row(s), program {} ({} record words, {} closures after the fit)",
+			binding.material, materialRows.size(), programIndex, m_programs[programIndex]->recordWords,
+			binding.program->fits.front().plan.after.closures);
+		return {};
+	}
+
+	void BrMaterialProgramTable::Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot,
+		const std::function<bool(MaterialCompileFlags)>& published) {
+		// New programs: their bins, their records' size, their pipelines.
+		for (auto& program : m_programs) {
+			const auto flags = static_cast<MaterialCompileFlags>(program->key);
+			if (program->bin == UINT32_MAX) {
+				program->bin = acquireSlot(flags);
+				if (program->bin >= m_binRecordWords.size()) {
+					m_binRecordWords.resize(program->bin + 1u, 0u);
+					m_recordBases->Resize(program->bin + 1u);
+				}
+				m_binRecordWords[program->bin] = program->recordWords;
+				m_dirty = true;
+			}
+			if (!program->requested || !program->pipeline) {
+				program->pipeline = RequestBrMaterialEvaluationProgram(flags);
+				program->requested = true;
+			}
+		}
+		// Bindings whose program is built and whose bin the published state lists.
+		for (auto it = m_pending.begin(); it != m_pending.end();) {
+			const Program& program = *m_programs[it->program];
+			if (!program.pipeline.Ready() || !published(static_cast<MaterialCompileFlags>(program.key))) {
+				++it;
+				continue;
+			}
+			for (const uint32_t row : it->materialRows) {
+				if (2u * row + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * row + 2u, 0u);
+				m_bindingWords[2u * row] = it->instanceRow + 1u;
+				m_bindingWords[2u * row + 1u] = program.bin;
+			}
+			spdlog::info("Material programs: {} live in bin {}", program.name, program.bin);
+			if (program.closures > 3u) g_fourClosures.store(true, std::memory_order_release);
+			it = m_pending.erase(it);
+			m_dirty = true;
+		}
+		Upload();
+
+		// The pool: grown to the demand of the last frame read back.
+		const uint64_t demand = m_demand->load(std::memory_order_acquire);
+		const uint32_t capacity = m_recordPool->Capacity();
+		if (demand > capacity) {
+			const uint32_t words = ::materials::surface::RecordPoolWordsFor(demand);
+			m_recordPool->Resize(words);
+			spdlog::info("Material programs: record pool grown to {} words ({:.2f} MB) for a demand of {} words", words,
+				words * 4.0 / (1024.0 * 1024.0), demand);
+		}
+		// One readback at a time, every 8 commits; one never answered (a shutdown) is given up after 240.
+		++m_commitsSinceReadback;
+		if (m_commitsSinceReadback >= 240u) m_readbackInFlight->store(false, std::memory_order_release);
+		if (m_commitsSinceReadback >= 8u) RequestDemandReadback();
+	}
+
+	void BrMaterialProgramTable::Upload() {
+		if (!m_dirty) return;
+		m_dirty = false;
+		// Rows the classification may read: the binding table's, written whole.
+		const uint32_t rows = static_cast<uint32_t>(m_bindingWords.size() / 2u);
+		if (!m_bindingWords.empty()) {
+			std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
+			for (uint32_t row = 0; row < rows; ++row) entries[row] = { m_bindingWords[2u * row], m_bindingWords[2u * row + 1u] };
+			m_bindings->ReplaceData(std::move(entries));
+		}
+		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
+		if (!m_instances.Rows().empty()) m_rows->ReplaceData(m_instances.Rows());
+		if (!m_instances.Constants().empty()) {
+			std::vector<Row16> constants(m_instances.Constants().size() / 16u);
+			std::memcpy(constants.data(), m_instances.Constants().data(), constants.size() * sizeof(Row16));
+			m_constants->ReplaceData(std::move(constants));
+		}
+		if (!m_instances.Spans().empty()) m_spans->ReplaceData(m_instances.Spans());
+		g_bindingRows.store(rows, std::memory_order_release);
+	}
+
+	void BrMaterialProgramTable::RequestDemandReadback() {
+		auto* service = br::GetReadbackCaptureService();
+		if (!service) return;
+		if (m_readbackInFlight->exchange(true)) return;
+		m_commitsSinceReadback = 0;
+		service->RequestReadbackCaptureAfterGraph(m_recordCursor.get(), {},
+			[demand = m_demand, inFlight = m_readbackInFlight](ReadbackCaptureResult&& result) {
+				if (result.data.size() >= sizeof(uint32_t)) {
+					uint32_t words = 0;  // cursor[0]: the words the frame's program pixels asked for
+					std::memcpy(&words, result.data.data(), sizeof(words));
+					demand->store(words, std::memory_order_release);
+				}
+				inFlight->store(false, std::memory_order_release);
+			});
+	}
+
+} // namespace br::render

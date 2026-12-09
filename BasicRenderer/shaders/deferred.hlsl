@@ -8,11 +8,16 @@
 // listed in Materials::Slab::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Materials::Slab::PixelList
 // from GetRootDeferredTileListBase() (the small class's list, then the general class's).
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
-// skipped: the pixel lists shade them), 3 small, 4 general. Undefined, any pixel (the grid and complex-tile dispatches).
+// skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures. Undefined, any pixel (the grid and complex-tile dispatches).
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
 #endif
-#if defined(DEFERRED_FORM_CLASS)
+#if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 5
+// The general class's 4-closure pixels (compiled programs; docs/material/Materials_Program_Bins.md): the general surface sized
+// for the format's 4 closures.
+#define FORM_SURFACE_CLASS 4
+#define MATERIALS_FORM_MAX_CLOSURES 4
+#elif defined(DEFERRED_FORM_CLASS)
 #define FORM_SURFACE_CLASS DEFERRED_FORM_CLASS
 #if DEFERRED_FORM_CLASS == 2
 #define SLAB_SURFACE_MAX_CLOSURES 1

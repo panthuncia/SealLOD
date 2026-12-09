@@ -13,6 +13,10 @@
 //   Materials::Evaluation::TotalPixelCount  uint: the listed pixels
 //   Materials::Evaluation::PixelList        MaterialPixelRef per listed pixel, grouped by bin
 //   Materials::Evaluation::Commands         MaterialEvaluationIndirectArgs per bin
+//   Materials::Evaluation::BinRecordWords   uint per bin: a compiled program's record words (0 for the other bins; the host's)
+//   Materials::Evaluation::RecordBases      uint per bin: the bin's first record word past the frame's start (exclusive scan of
+//                                           the bins' blocks of 32 records; the start is the record cursor's word 1)
+// (Materials_Program_Bins.md.)
 
 // The work group of a material evaluation dispatch: one pixel a thread.
 #ifndef MATERIAL_EXECUTION_GROUP_SIZE

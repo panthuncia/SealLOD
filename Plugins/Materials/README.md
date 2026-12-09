@@ -36,6 +36,11 @@ surface nodes as MaterialX definitions), `fixtures/mtlx/` (capability fixtures a
 (`MaterialsMtlxValidate`, the primitive-list script, `MaterialsNodeImport.py`). They need MaterialX (`BASICRENDERER_WITH_MATERIALX`); SlabCore and the
 module library never link it.
 
+Compiled programs run in program bins ([Materials_Program_Bins.md](../../docs/material/Materials_Program_Bins.md)): the host
+writes each generated program under its `MaterialsPrograms/` prefix, lists a bin per program, and evaluates it with
+`materials::evaluation::ProgramBinDefines` (`shaders/include/materialProgramEvaluation.hlsli`; the pixel's surface identity
+is `materialSurfaceIdentity.hlsli`). Classification also scans the program bins' record words into per-bin record bases.
+
 `tools/MaterialsNodeImport.py` translates MaterialX's genglsl function bodies to HLSL. It writes three checked-in files:
 `shaders/include/mxStdlib.hlsli` (the library), `shaders/include/mxStdlibDispatch.hlsli` (call any of them by table index)
 and `SlabCore/src/MaterialNodeImport.inc` (the table). Do not edit them by hand: rerun the tool. SlabCore compiles the
