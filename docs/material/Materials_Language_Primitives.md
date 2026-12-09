@@ -59,6 +59,69 @@ primitives "on the order of 80". Measured on v1.39.6:
   nodes) output values, not closures, so they are classed like stdlib nodes: the OpenPBR, glTF and hair library functions
   use them (review of 2026-12-09).
 
+## MaterialsNodeImport
+
+`Plugins/Materials/tools/MaterialsNodeImport.py` imports the function-implemented primitives (plan §4.3, OD17). It reads
+the same `genglsl` implementation tables as this script and takes every primitive node definition implemented by a
+function file: 82 definitions of 35 node names. It translates those functions and every helper they reach to HLSL. It
+writes three checked-in files:
+
+- `shaders/include/mxStdlib.hlsli`: the library, `MaterialsShaders/include/mxStdlib.hlsli` for shaders. Its header lists
+  each node definition with its function and signature.
+- `shaders/include/mxStdlibDispatch.hlsli`: `mx_stdlib_dispatch`, which calls a function by table index on packed 32-bit
+  words. Only the reference and the WARP test use it; generated code calls the functions by name.
+- `SlabCore/src/MaterialNodeImport.inc`: the table (node definition, function, source file, and each parameter's port, type
+  and role), behind `SlabCore/MaterialNodeImport.h`.
+
+`MaterialsNodeImportCheck` fails while any of the three differs from the tool's output. After a MaterialX pin change, rerun
+the tool and review the diff.
+
+**Signatures.** A function takes the node definition's inputs in order, then its outputs as out parameters. The tool
+checks counts and types against the definition and fails on a mismatch. An input whose screen gradients the body needs is
+followed by `<input>_ddx` and `<input>_ddy`. Today that is `texcoord` of `splitlr` and `splittb`, through `mx_aastep`.
+
+**The rewrite.** It is a token rewrite, like MaterialX's Slang generator:
+
+- `vecN`, `ivecN`, `uvecN`, `matN` become `floatN`, `intN`, `uintN`, `floatNxN`. `mix`, `fract`, `inversesqrt`,
+  `floatBitsToInt` become `lerp`, `frac`, `rsqrt`, `asint`. Two-argument `atan` becomes `atan2`.
+- `mod` becomes `mx_mod`, which keeps GLSL's semantics. HLSL `fmod` is never used.
+- A float-to-int cast `int(x)` becomes `mx_int(x)`: D3D's rule (NaN gives 0, out of range clamps), also in C++.
+- `mx_math.glsl`'s `#define` aliases are resolved in place. `mx_inverse` is rejected: no imported body uses it.
+- Matrices keep MaterialX's storage, so constructors keep their arguments. Every product swaps its operands: GLSL `m * v`
+  becomes `mul(v, m)`, `v * m` becomes `mul(m, v)` (language reference §2.5). Only products of two named values are
+  accepted.
+- `dFdx(e)` and `dFdy(e)` of a parameter become the parameters `e_ddx` and `e_ddy`. A caller that passes one of its own
+  parameters (or a component of one) gains them too. Any other use fails the tool.
+- `out` and `inout` become `MX_OUT(T)` and `MX_INOUT(T)`; functions get `MX_INLINE`; constants become `MX_STATIC_CONST`
+  with an `mx_` prefix (`mx_M_PI`, `mx_XYZ_to_RGB`).
+- Float literals get an `f` suffix. A one-argument vector constructor (a splat) becomes a cast. Colour swizzles become
+  `xyzw`. A multi-component swizzle of a name is read through a constructor and assigned per component.
+- Only functions reachable from the node functions are emitted, in GLSL's include order. Licence comments are kept.
+
+**Patches.** Two places change MaterialX's arithmetic, both to make a GLSL-undefined result total (language reference
+§2.3). Each must match its source exactly once, or the tool fails.
+
+- `mx_normalmap_vector2`: a perturbed normal of zero length gives the input normal, not NaN.
+- `mx_aastep`: `mx_smoothstep_float`'s boundary rule, so a zero footprint is a step. GLSL `smoothstep` with equal edges is
+  undefined. For a non-zero footprint the result is MaterialX's.
+
+**CPU twins.** SlabCore compiles the same generated text as C++ (`src/MaterialNodeImport.cpp`), against
+`src/MaterialHlslTypes.h`: HLSL's vector and matrix types and intrinsics, with D3D's NaN rules for `min`, `max`, `clamp`
+and `saturate`, and `lerp`, `smoothstep` and `normalize` as DXC lowers them. That file is compiled with wrapping signed
+arithmetic. The f64 reference calls the twins for every imported node except `smoothstep`, `creatematrix` and
+`transformmatrix`, which it evaluates exactly by its own rules. It passes zero gradients: it has no footprint. The twins
+replaced the hand ports of OP1 (`MaterialStdlibCpu`). Measured against them on 15,200 random evaluations: equal within
+float32 rounding (worst relative 1.3e-5, in `artistic_ior`'s ill-conditioned extinction).
+
+**Checks.** `MaterialsNodeImportGpuTests` (BasicRenderer) runs every function through the dispatch on WARP, 96 samples
+each, and compares with the C++ twin. It also compiles the shader at `cs_6_6`, the renderer's default. Measured
+2026-12-09: floats within 0.58 of `1e-5 + 1e-5·|x|`; integers bit-exact, except `flake2d`/`flake3d`'s `id`, which can
+differ by one (it is computed from a float division). Both sides share their source, so this checks the two compilations,
+not MaterialX. Golden values from MaterialX's own renderer are still out of reach offline (open).
+
+**Not imported:** image and texture nodes, geometric and application nodes, closures and shaders, inline expressions
+(compiler node rules) and the generator's C++ (`transform*`).
+
 ## Primitives to implement
 
 | Node | Types | Upstream implementation (genglsl) |

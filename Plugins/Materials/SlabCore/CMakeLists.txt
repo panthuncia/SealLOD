@@ -13,6 +13,7 @@ add_library(SlabCore STATIC
     "include/SlabCore/MaterialCompiler.h"
     "include/SlabCore/MaterialDerivatives.h"
     "include/SlabCore/MaterialGraph.h"
+    "include/SlabCore/MaterialNodeImport.h"
     "include/SlabCore/MaterialNodeDefs.h"
     "include/SlabCore/MaterialProgram.h"
     "include/SlabCore/MaterialProviders.h"
@@ -40,14 +41,15 @@ add_library(SlabCore STATIC
     "src/MaterialDerivatives.cpp"
     "src/MaterialFitCompile.cpp"
     "src/MaterialGraph.cpp"
+    "src/MaterialHlslTypes.h"
+    "src/MaterialNodeImport.cpp"
+    "src/MaterialNodeImport.inc"
     "src/MaterialNodeDefs.cpp"
     "src/MaterialNodeDefs.inc"
     "src/MaterialProgram.cpp"
     "src/MaterialProviders.cpp"
     "src/MaterialReference.cpp"
     "src/MaterialReport.cpp"
-    "src/MaterialStdlibCpu.cpp"
-    "src/MaterialStdlibCpu.h"
     "src/MaterialTypes.cpp"
     "src/MaterialValidate.cpp"
     "src/SlabCompiler.cpp"
@@ -74,6 +76,17 @@ if(NOT EXISTS "${SLABCORE_OPENPBR_BSDF_DIR}/impl/data/openpbr_ltc_data.h")
     message(FATAL_ERROR "SlabCore needs openpbr-bsdf's impl/data/openpbr_ltc_data.h: set SLABCORE_OPENPBR_BSDF_DIR")
 endif()
 target_include_directories(SlabCore PRIVATE "${SLABCORE_OPENPBR_BSDF_DIR}")
+# The imported MaterialX node functions (OP3; tools/MaterialsNodeImport.py): MaterialNodeImport.cpp compiles the module's generated
+# HLSL library (shaders/include/mxStdlib.hlsli and its dispatch) as C++, the float32 CPU twins. Integer arithmetic in the
+# imported hashes wraps, as HLSL's does.
+target_include_directories(SlabCore PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../shaders/include")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        set_source_files_properties("src/MaterialNodeImport.cpp" PROPERTIES COMPILE_OPTIONS "/clang:-fwrapv")
+    else()
+        set_source_files_properties("src/MaterialNodeImport.cpp" PROPERTIES COMPILE_OPTIONS "-fwrapv")
+    endif()
+endif()
 
 add_executable(SlabCoreTests "tests/SlabCoreTests.cpp")
 target_link_libraries(SlabCoreTests PRIVATE SlabCore)

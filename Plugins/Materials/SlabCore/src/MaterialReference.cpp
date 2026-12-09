@@ -1,12 +1,13 @@
 #include "SlabCore/MaterialReference.h"
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 
-#include "MaterialStdlibCpu.h"
+#include "SlabCore/MaterialNodeImport.h"
 #include "SlabCore/MaterialValidate.h"
 #include "SlabCore/SlabFit.h"
 #include "SlabCore/SlabKinds.h"
@@ -62,10 +63,6 @@ namespace slab::mg {
 
 	namespace {
 
-		using cpu::F2;
-		using cpu::F3;
-		using cpu::F4;
-
 		double Scalar(const Value& v) {
 			if (v.type == BaseType::Integer) {
 				return v.i;
@@ -88,19 +85,6 @@ namespace slab::mg {
 			Value out = Value::Of(type);
 			for (uint32_t k = 0; k < FloatComponents(type); ++k) {
 				out.f[k] = f(k);
-			}
-			return out;
-		}
-		F2 ToF2(const Value& v) { return { static_cast<float>(Component(v, 0)), static_cast<float>(Component(v, 1)) }; }
-		F3 ToF3(const Value& v) { return { static_cast<float>(Component(v, 0)), static_cast<float>(Component(v, 1)), static_cast<float>(Component(v, 2)) }; }
-		F4 ToF4(const Value& v) {
-			return { static_cast<float>(Component(v, 0)), static_cast<float>(Component(v, 1)), static_cast<float>(Component(v, 2)), static_cast<float>(Component(v, 3)) };
-		}
-		template <size_t N>
-		Value FromF(BaseType type, const std::array<float, N>& a) {
-			Value out = Value::Of(type);
-			for (uint32_t k = 0; k < FloatComponents(type) && k < N; ++k) {
-				out.f[k] = a[k];
 			}
 			return out;
 		}
@@ -398,6 +382,57 @@ namespace slab::mg {
 			return Map(type, [&](uint32_t k) { return f(Component(x, k), Component(y, k)); });
 		}
 
+		// Calls the C++ twin of an imported function (MaterialNodeImport.h): the inputs packed as 32-bit words in the function's
+		// parameter order, the outputs unpacked. Gradient parameters are zero: the reference has no screen footprint, so
+		// splitlr's and splittb's antialiased step is a step (mx_aastep as patched by MaterialsNodeImport).
+		bool EvaluateImportedNode(const ImportedFunction& f, const Inputs& in, const NodeDef& def, std::vector<Value>& out, std::string& error) {
+			std::vector<uint32_t> words(f.inWords, 0u);
+			std::vector<uint32_t> results(f.outWords, 0u);
+			uint32_t w = 0;
+			for (const ImportedParam& p : ImportedParams(f)) {
+				if (p.role == ImportedRole::Output) {
+					continue;
+				}
+				const uint32_t n = ImportedTypeWords(p.type);
+				if (p.role == ImportedRole::Input) {
+					const Value& v = in[p.port];
+					if (p.type == ImportedType::Integer) {
+						words[w] = static_cast<uint32_t>(v.type == BaseType::Integer ? v.i : static_cast<int32_t>(Scalar(v)));
+					} else if (p.type == ImportedType::Boolean) {
+						words[w] = Scalar(v) != 0.0 ? 1u : 0u;
+					} else {
+						for (uint32_t k = 0; k < n; ++k) {
+							words[w + k] = std::bit_cast<uint32_t>(static_cast<float>(Component(v, k)));
+						}
+					}
+				}
+				w += n;
+			}
+			if (!EvaluateImported(ImportedFunctionIndex(f), words, results)) {
+				error = def.name + ": the imported function " + std::string(f.function) + " did not evaluate";
+				return false;
+			}
+			w = 0;
+			for (const ImportedParam& p : ImportedParams(f)) {
+				if (p.role != ImportedRole::Output) {
+					continue;
+				}
+				const uint32_t n = ImportedTypeWords(p.type);
+				Value& v = out[def.OutputIndex(p.port)];
+				if (p.type == ImportedType::Integer) {
+					v.i = static_cast<int32_t>(results[w]);
+				} else if (p.type == ImportedType::Boolean) {
+					v.b = results[w] != 0u;
+				} else {
+					for (uint32_t k = 0; k < n && k < v.Components(); ++k) {
+						v.f[k] = static_cast<double>(std::bit_cast<float>(results[w + k]));
+					}
+				}
+				w += n;
+			}
+			return true;
+		}
+
 		// Integer arithmetic wraps as HLSL's does.
 		int32_t Wrap(int64_t v) { return static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint64_t>(v))); }
 
@@ -411,6 +446,10 @@ namespace slab::mg {
 			}
 			Value& r = out.empty() ? out.emplace_back() : out[0];
 			const auto fg = [&] { return std::pair<const Value&, const Value&>(in["fg"], in["bg"]); };
+			// Imported function bodies (mxStdlib.hlsli): their float32 C++ twins, the same source as the HLSL.
+			if (const ImportedFunction* imported = FindImportedFunction(def.name); imported && !imported->referenceF64) {
+				return EvaluateImportedNode(*imported, in, def, out, error);
+			}
 			switch (def.op) {
 			case Op::Constant: r = in["value"]; return true;
 			case Op::Dot: r = in["in"]; return true;
@@ -658,168 +697,6 @@ namespace slab::mg {
 			}
 			case Op::Inside: r = Map(type, [&](uint32_t k) { return Component(in["in"], k) * Component(in["mask"], k); }); return true;
 			case Op::Outside: r = Map(type, [&](uint32_t k) { return Component(in["in"], k) * (1.0 - Component(in["mask"], k)); }); return true;
-			// Imported function bodies: float32 twins.
-			case Op::Burn:
-			case Op::Dodge: {
-				const auto [f, b] = fg();
-				const Value& m = in["mix"];
-				r = Map(type, [&](uint32_t k) {
-					const float F = static_cast<float>(Component(f, k)), B = static_cast<float>(Component(b, k)), M = static_cast<float>(Component(m, k));
-					return static_cast<double>(def.op == Op::Burn ? cpu::Burn(F, B, M) : cpu::Dodge(F, B, M));
-				});
-				return true;
-			}
-			case Op::Disjointover: {
-				const auto [f, b] = fg();
-				r = FromF(type, cpu::Disjointover(ToF4(f), ToF4(b), static_cast<float>(Scalar(in["mix"]))));
-				return true;
-			}
-			case Op::Premult:
-			case Op::Unpremult: {
-				const F4 c = ToF4(in["in"]);
-				const F4 res = def.op == Op::Premult ? F4{ c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3] } : F4{ c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3] };
-				r = FromF(type, res);
-				return true;
-			}
-			case Op::Luminance: {
-				const F4 c = ToF4(in["in"]);
-				const F3 l = ToF3(in["lumacoeffs"]);
-				const float y = c[0] * l[0] + c[1] * l[1] + c[2] * l[2];
-				r = FromF(type, F4{ y, y, y, c[3] });
-				return true;
-			}
-			case Op::Hsvtorgb:
-			case Op::Rgbtohsv: {
-				const F4 c = ToF4(in["in"]);
-				const F3 res = def.op == Op::Hsvtorgb ? cpu::HsvToRgb({ c[0], c[1], c[2] }) : cpu::RgbToHsv({ c[0], c[1], c[2] });
-				r = FromF(type, F4{ res[0], res[1], res[2], c[3] });
-				return true;
-			}
-			case Op::Ramplr:
-			case Op::Ramptb:
-			case Op::Splitlr:
-			case Op::Splittb: {
-				const bool lr = def.op == Op::Ramplr || def.op == Op::Splitlr;
-				const Value& a = lr ? in["valuel"] : in["valueb"];
-				const Value& b = lr ? in["valuer"] : in["valuet"];
-				const F2 uv = ToF2(in["texcoord"]);
-				const float x = lr ? uv[0] : uv[1];
-				float t;
-				if (def.op == Op::Ramplr || def.op == Op::Ramptb) {
-					t = std::clamp(x, 0.0f, 1.0f);
-				} else {
-					// mx_aastep with a zero footprint (the reference has no screen gradients): a step, by mx_smoothstep_float's rule.
-					t = cpu::Smoothstep(x, static_cast<float>(Scalar(in["center"])), static_cast<float>(Scalar(in["center"])));
-				}
-				r = Map(type, [&](uint32_t k) {
-					const float A = static_cast<float>(Component(a, k)), B = static_cast<float>(Component(b, k));
-					return static_cast<double>(A * (1.0f - t) + B * t);
-				});
-				return true;
-			}
-			case Op::Rotate2d: r = FromF(type, cpu::Rotate2d(ToF2(in["in"]), static_cast<float>(Scalar(in["amount"])))); return true;
-			case Op::Rotate3d: r = FromF(type, cpu::Rotate3d(ToF3(in["in"]), static_cast<float>(Scalar(in["amount"])), ToF3(in["axis"]))); return true;
-			case Op::Normalmap: {
-				const Value& s = in["scale"];
-				const F2 scale = s.type == BaseType::Float ? F2{ static_cast<float>(s.f[0]), static_cast<float>(s.f[0]) } : ToF2(s);
-				r = FromF(type, cpu::Normalmap(ToF3(in["in"]), scale, ToF3(in["normal"]), ToF3(in["tangent"]), ToF3(in["bitangent"])));
-				return true;
-			}
-			case Op::Noise2d:
-			case Op::Noise3d:
-			case Op::Fractal2d:
-			case Op::Fractal3d: {
-				const bool is2d = def.op == Op::Noise2d || def.op == Op::Fractal2d;
-				const bool fractal = def.op == Op::Fractal2d || def.op == Op::Fractal3d;
-				const F2 p2 = is2d ? ToF2(in["texcoord"]) : F2{};
-				const F3 p3 = is2d ? F3{} : ToF3(in["position"]);
-				const int32_t octaves = fractal ? in["octaves"].i : 0;
-				const float lac = fractal ? static_cast<float>(Scalar(in["lacunarity"])) : 0.0f;
-				const float dim = fractal ? static_cast<float>(Scalar(in["diminish"])) : 0.0f;
-				const auto f1 = [&](F2 a, F3 b) {
-					return fractal ? (is2d ? cpu::FractalFloat(a, octaves, lac, dim) : cpu::FractalFloat(b, octaves, lac, dim))
-								   : (is2d ? cpu::PerlinFloat(a) : cpu::PerlinFloat(b));
-				};
-				const auto f3 = [&]() {
-					return fractal ? (is2d ? cpu::FractalVec3(p2, octaves, lac, dim) : cpu::FractalVec3(p3, octaves, lac, dim))
-								   : (is2d ? cpu::PerlinVec3(p2) : cpu::PerlinVec3(p3));
-				};
-				F4 value{};
-				const uint32_t n = FloatComponents(type);
-				if (n == 1) {
-					value[0] = f1(p2, p3);
-				} else if (n == 2 && fractal) {
-					// mx_fractal*_noise_vec2: the second component at an offset
-					value[0] = f1(p2, p3);
-					value[1] = is2d ? f1({ p2[0] + 19.0f, p2[1] + 193.0f }, p3) : f1(p2, { p3[0] + 19.0f, p3[1] + 193.0f, p3[2] + 17.0f });
-				} else {
-					const F3 v = f3();
-					value = { v[0], v[1], v[2], 0.0f };
-					if (n == 4) {
-						value[3] = fractal ? (is2d ? f1({ p2[0] + 19.0f, p2[1] + 193.0f }, p3) : f1(p2, { p3[0] + 19.0f, p3[1] + 193.0f, p3[2] + 17.0f }))
-										   : (is2d ? f1({ p2[0] + 19.0f, p2[1] + 73.0f }, p3) : f1(p2, { p3[0] + 19.0f, p3[1] + 73.0f, p3[2] + 29.0f }));
-					}
-				}
-				const F4 amp = ToF4(in["amplitude"]);
-				const float pivot = fractal ? 0.0f : static_cast<float>(Scalar(in["pivot"]));
-				F4 res{};
-				for (uint32_t k = 0; k < n; ++k) {
-					res[k] = value[k] * amp[k] + pivot;
-				}
-				r = FromF(type, res);
-				return true;
-			}
-			case Op::Cellnoise2d: r.f[0] = cpu::CellFloat(ToF2(in["texcoord"])); return true;
-			case Op::Cellnoise3d: r.f[0] = cpu::CellFloat(ToF3(in["position"])); return true;
-			case Op::Worleynoise2d:
-			case Op::Worleynoise3d: {
-				const uint32_t n = FloatComponents(type);
-				const float jitter = static_cast<float>(Scalar(in["jitter"]));
-				const int32_t style = in["style"].i;
-				const F3 res = def.op == Op::Worleynoise2d ? cpu::Worley(ToF2(in["texcoord"]), jitter, style, 0, n)
-														   : cpu::Worley(ToF3(in["position"]), jitter, style, 0, n);
-				r = FromF(type, res);
-				return true;
-			}
-			case Op::Flake2d:
-			case Op::Flake3d: {
-				const F3 p = def.op == Op::Flake2d ? F3{ ToF2(in["texcoord"])[0], ToF2(in["texcoord"])[1], 0.0f } : ToF3(in["position"]);
-				const cpu::Flake f = cpu::FlakeAt(static_cast<float>(Scalar(in["size"])), static_cast<float>(Scalar(in["roughness"])),
-					static_cast<float>(Scalar(in["coverage"])), p, ToF3(in["normal"]), ToF3(in["tangent"]), ToF3(in["bitangent"]));
-				out[def.OutputIndex("id")].i = f.id;
-				out[def.OutputIndex("rand")].f[0] = f.rand;
-				out[def.OutputIndex("presence")].f[0] = f.presence;
-				out[def.OutputIndex("flakenormal")] = FromF(BaseType::Vector3, f.normal);
-				return true;
-			}
-			case Op::Blackbody: r = FromF(type, cpu::Blackbody(static_cast<float>(Scalar(in["temperature"])))); return true;
-			case Op::ArtisticIor: {
-				F3 ior{}, ext{};
-				cpu::ArtisticIor(ToF3(in["reflectivity"]), ToF3(in["edge_color"]), ior, ext);
-				out[def.OutputIndex("ior")] = FromF(BaseType::Color3, ior);
-				out[def.OutputIndex("extinction")] = FromF(BaseType::Color3, ext);
-				return true;
-			}
-			case Op::RoughnessAnisotropy:
-				r = FromF(type, cpu::RoughnessAnisotropy(static_cast<float>(Scalar(in["roughness"])), static_cast<float>(Scalar(in["anisotropy"]))));
-				return true;
-			case Op::RoughnessDual: r = FromF(type, cpu::RoughnessDual(ToF2(in["roughness"]))); return true;
-			case Op::DeonHairAbsorptionFromMelanin:
-				r = FromF(type, cpu::DeonHairAbsorptionFromMelanin(static_cast<float>(Scalar(in["melanin_concentration"])),
-										 static_cast<float>(Scalar(in["melanin_redness"])), ToF3(in["eumelanin_color"]), ToF3(in["pheomelanin_color"])));
-				return true;
-			case Op::ChiangHairAbsorptionFromColor:
-				r = FromF(type, cpu::ChiangHairAbsorptionFromColor(ToF3(in["color"]), static_cast<float>(Scalar(in["azimuthal_roughness"]))));
-				return true;
-			case Op::ChiangHairRoughness: {
-				F2 a{}, b{}, c{};
-				cpu::ChiangHairRoughness(static_cast<float>(Scalar(in["longitudinal"])), static_cast<float>(Scalar(in["azimuthal"])),
-					static_cast<float>(Scalar(in["scale_TT"])), static_cast<float>(Scalar(in["scale_TRT"])), a, b, c);
-				out[def.OutputIndex("roughness_R")] = FromF(BaseType::Vector2, a);
-				out[def.OutputIndex("roughness_TT")] = FromF(BaseType::Vector2, b);
-				out[def.OutputIndex("roughness_TRT")] = FromF(BaseType::Vector2, c);
-				return true;
-			}
 			default: break;
 			}
 			error = std::string("the reference does not evaluate ") + def.name;

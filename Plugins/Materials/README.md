@@ -33,8 +33,15 @@ What a host may include: `include/Materials/` (C++), `SlabCore/include/` (the sl
 
 The overhaul ([Materials_Overhaul_Plan.md](../../docs/material/Materials_Overhaul_Plan.md)) adds `libraries/brlib/` (our
 surface nodes as MaterialX definitions), `fixtures/mtlx/` (capability fixtures as MaterialX documents) and `tools/`
-(`MaterialsMtlxValidate`, the primitive-list script). They need MaterialX (`BASICRENDERER_WITH_MATERIALX`); SlabCore and the
+(`MaterialsMtlxValidate`, the primitive-list script, `MaterialsNodeImport.py`). They need MaterialX (`BASICRENDERER_WITH_MATERIALX`); SlabCore and the
 module library never link it.
+
+`tools/MaterialsNodeImport.py` translates MaterialX's genglsl function bodies to HLSL. It writes three checked-in files:
+`shaders/include/mxStdlib.hlsli` (the library), `shaders/include/mxStdlibDispatch.hlsli` (call any of them by table index)
+and `SlabCore/src/MaterialNodeImport.inc` (the table). Do not edit them by hand: rerun the tool. SlabCore compiles the
+same HLSL as C++ (`SlabCore/include/SlabCore/MaterialNodeImport.h`); the reference uses it. `MaterialsNodeImportCheck`
+fails while the files differ from the tool's output. `MaterialsNodeImportGpuTests` (BasicRenderer, WARP) compares the GPU
+with the C++ twin. See [Materials_Language_Primitives.md](../../docs/material/Materials_Language_Primitives.md).
 
 The MaterialX loader is target `ORGMaterialsMtlx` (`include/Materials/MaterialsMtlx.h`, `src/mtlx/`): it reads a document over
 MaterialX's libraries and brlib and builds one `slab::mg::MaterialGraph` per material

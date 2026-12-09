@@ -978,6 +978,16 @@ if(WIN32)
         "SLAB_KIND_GENERIC_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_kind_generic_test.hlsl\""
         "EXAMPLE_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/shaders\""
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    # The imported MaterialX node functions (mxStdlib.hlsli, Materials_Overhaul_Plan.md §4.3) on WARP against their C++ twins in
+    # SlabCore, every function through the generated dispatch; also compiled at cs_6_6. Reads the staged MaterialsShaders/
+    # (the root CMakeLists makes it depend on the staging).
+    add_executable(MaterialsNodeImportGpuTests "tests/MaterialsNodeImportGpuTests.cpp")
+    target_link_libraries(MaterialsNodeImportGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(MaterialsNodeImportGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
+    target_compile_features(MaterialsNodeImportGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(MaterialsNodeImportGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "MX_STDLIB_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/mx_stdlib_test.hlsl\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
 endif()
 target_include_directories(BoundedSpscQueueTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include")
 target_compile_features(BoundedSpscQueueTests PRIVATE cxx_std_23)
@@ -2104,6 +2114,7 @@ if(WIN32)
     add_test(NAME SlabComposeGpuTests COMMAND SlabComposeGpuTests)
     add_test(NAME SlabSurfaceGpuTests COMMAND SlabSurfaceGpuTests)
     add_test(NAME SlabKindGenericGpuTests COMMAND SlabKindGenericGpuTests)
+    add_test(NAME MaterialsNodeImportGpuTests COMMAND MaterialsNodeImportGpuTests)
 endif()
 add_test(NAME CLodCoordinatorTests COMMAND CLodCoordinatorTests)
 add_test(NAME StatisticalSamplerTests COMMAND StatisticalSamplerTests)
@@ -2122,6 +2133,7 @@ if(WIN32)
         SlabComposeGpuTests
         SlabSurfaceGpuTests
         SlabKindGenericGpuTests
+        MaterialsNodeImportGpuTests
         VirtualShadowBudgetTests
         BoundedSpscQueueTests
         TaskSchedulerManagerTests

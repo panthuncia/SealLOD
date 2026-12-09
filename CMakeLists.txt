@@ -466,6 +466,9 @@ terrain_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/Te
 # And the materials module's, from MaterialsShaders/ ("MaterialsShaders/" prefix): the closure and surface headers the renderer's
 # material evaluation and lighting include. The WARP slab tests compile them from the same staged folder.
 materials_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/MaterialsShaders")
+if(TARGET MaterialsNodeImportGpuTests)
+    add_dependencies(MaterialsNodeImportGpuTests BasicRenderer_MaterialsShaders)
+endif()
 # The example material kind's HLSL (Plugins/ExampleMaterialKinds), registered as "ExampleKindsShaders/" when the demo registers
 # the kind (BR_EXAMPLE_MATERIAL_KINDS=1).
 example_material_kinds_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleKindsShaders")

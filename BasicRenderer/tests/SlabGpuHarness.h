@@ -39,9 +39,10 @@ namespace slab_gpu_test {
 	}
 
 	// Compiles entry point CSMain as cs_6_0 at -O3, with includeDirectory on the include path and each define (NAME=VALUE).
-	// instructionCount, when given, receives the DXIL instruction count (disassembly lines that compute or call).
+	// instructionCount, when given, receives the DXIL instruction count (disassembly lines that compute or call). target
+	// overrides the profile (MaterialsNodeImportGpuTests also compiles at the renderer's default, cs_6_6).
 	inline std::vector<uint8_t> CompileComputeShader(const wchar_t* path, const std::vector<std::wstring>& includeDirectories,
-		const std::vector<std::wstring>& defines = {}, uint32_t* instructionCount = nullptr);
+		const std::vector<std::wstring>& defines = {}, uint32_t* instructionCount = nullptr, const wchar_t* target = L"cs_6_0");
 
 	inline std::vector<uint8_t> CompileComputeShader(const wchar_t* path, const wchar_t* includeDirectory, const std::vector<std::wstring>& defines = {},
 		uint32_t* instructionCount = nullptr) {
@@ -51,7 +52,7 @@ namespace slab_gpu_test {
 	// As above, with several include directories, searched in order (SlabKindGenericGpuTests puts its generated registered
 	// kinds' dispatch ahead of the runtime directory's stub).
 	inline std::vector<uint8_t> CompileComputeShader(const wchar_t* path, const std::vector<std::wstring>& includeDirectories,
-		const std::vector<std::wstring>& defines, uint32_t* instructionCount) {
+		const std::vector<std::wstring>& defines, uint32_t* instructionCount, const wchar_t* target) {
 		HMODULE dxc = LoadLibraryW(L"dxcompiler.dll");
 		Require(dxc != nullptr, "dxcompiler.dll not found (the test runs from the renderer's runtime directory)");
 		auto create = reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(dxc, "DxcCreateInstance"));
@@ -64,7 +65,7 @@ namespace slab_gpu_test {
 		Check(utils->CreateDefaultIncludeHandler(&includes), "include handler");
 		ComPtr<IDxcBlobEncoding> source;
 		Check(utils->LoadFile(path, nullptr, &source), "load shader");
-		std::vector<const wchar_t*> arguments = { path, L"-T", L"cs_6_0", L"-E", L"CSMain", L"-O3" };
+		std::vector<const wchar_t*> arguments = { path, L"-T", target, L"-E", L"CSMain", L"-O3" };
 		for (const std::wstring& directory : includeDirectories) {
 			arguments.push_back(L"-I");
 			arguments.push_back(directory.c_str());
