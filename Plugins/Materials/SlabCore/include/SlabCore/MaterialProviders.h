@@ -1,0 +1,158 @@
+#pragma once
+
+// External-value providers and the link (plan §3.3; Materials_Overhaul_OP0_Findings.md items 4 and 5;
+// docs/material/Materials_Graph_IR.md §6). A provider is registered under a name with its type, space, version, domain,
+// stages, requirements, determinism and fallback. Link binds each external declaration of a graph to a provider, states
+// what happens where none fits (the declaration's default, its marker, or the proxy), records the names it could not bind
+// (a later registration under one of them invalidates the program, findings item 4), and collects the requirements of each
+// slice.
+
+#include <array>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "SlabCore/MaterialGraph.h"
+
+namespace slab::mg {
+
+	enum class ProviderShape : uint8_t {
+		Host = 0,       // a value the host computes per sample or per draw (geometric nodes, material.*, instance.*)
+		Function,       // an HLSL function (a custom node's implementation, or a declared value a function computes)
+		ResourceView,   // a texture or buffer another pass produces, read through a view registration
+		GeometryStream, // a mesh vertex stream (geompropvalue)
+	};
+	enum class ProviderDomain : uint8_t {
+		Surface = 0, // any visible or hit sample
+		Field,       // any world position
+		Screen,      // primary visibility only: never coverage or displacement
+	};
+	// Findings item 5: where a material's dynamic values live.
+	enum class SlotClass : uint8_t {
+		None = 0,
+		PerFrameDynamic, // material.*: one value per material per frame
+		PerInstance,     // instance.*: one value per instance
+	};
+	const char* ProviderShapeName(ProviderShape shape);
+	const char* ProviderDomainName(ProviderDomain domain);
+
+	// Sample requirements: what a slice needs from its consumer (plan §4.1 stage 5).
+	enum RequirementBits : uint32_t {
+		kRequirePosition = 1u << 0,
+		kRequireNormal = 1u << 1,
+		kRequireTangent = 1u << 2,
+		kRequireTexcoord = 1u << 3,
+		kRequireColor = 1u << 4,
+		kRequireView = 1u << 5,        // view direction (world)
+		kRequireViewTangent = 1u << 6, // view direction in the tangent frame
+		kRequireTime = 1u << 7,
+		kRequireInstance = 1u << 8,
+		kRequireScreen = 1u << 9,
+		kRequireGradients = 1u << 10,
+	};
+	// "position", "normal", "tangent", "texcoord", "color", "view", "view_tangent", "time", "instance", "screen", "gradients".
+	std::optional<uint32_t> ParseRequirement(std::string_view name);
+
+	struct RequirementSet {
+		uint32_t bits = 0;
+		std::vector<std::string> streams; // named vertex streams (uv1, color0, a geompropvalue's name), sorted, unique
+		void Add(const RequirementSet& other);
+		void AddStream(const std::string& stream);
+		bool operator==(const RequirementSet&) const = default;
+	};
+
+	// The values one reference sample reads by name (MaterialReference.h): geometric values, streams, material.* and
+	// instance.* values, field values. Space matrices are named "matrix.<from>_to_<to>" (object_to_world, ...).
+	struct SampleInputs {
+		std::map<std::string, Value, std::less<>> values;
+		const Value* Find(std::string_view name) const {
+			const auto it = values.find(name);
+			return it == values.end() ? nullptr : &it->second;
+		}
+	};
+
+	struct ProviderRegistration {
+		std::string name; // exact, or a prefix pattern "material.*"
+		ValueType type;   // with its space
+		bool anyType = false; // takes the declaration's type (material.*, instance.*, geomcolor's streams)
+		ColorSpace colorSpace = kWorkingColorSpace; // the space its colour values are in
+		uint32_t version = 1;                       // enters program identity
+		ProviderShape shape = ProviderShape::Host;
+		ProviderDomain domain = ProviderDomain::Surface;
+		uint32_t stages = kSliceAll;
+		RequirementSet requirements;
+		bool deterministic = true;      // same inputs, same value within a frame
+		bool timeDependent = false;     // changes from frame to frame without a material edit
+		bool footprintFiltered = false; // filters over the sample footprint itself
+		bool providesGradient = false;  // returns its own screen gradients
+		bool previousFrame = false;     // reads the previous frame's resource (temporal)
+		SlotClass slotClass = SlotClass::None;
+		std::string fallbackResource; // ResourceView: what a sample reads when the producer did not run (required)
+		std::vector<std::string> resources;
+		std::string hlslFile; // Function: the implementation
+		std::string hlslFunction;
+		// The CPU twin the reference calls; empty: the reference reads SampleInputs under the declaration's name.
+		std::function<bool(std::string_view name, const SampleInputs& sample, Value& out)> cpuTwin;
+	};
+
+	class ProviderRegistry {
+	public:
+		// Registers a provider. Diagnostics: ProviderInvalid (no name, no type, a view without fallback, a function without an
+		// implementation), ProviderDuplicate (the name is taken). A rejected registration changes nothing.
+		std::vector<Diagnostic> Register(ProviderRegistration registration);
+		// The exact registration, else the longest matching prefix pattern.
+		std::shared_ptr<const ProviderRegistration> Find(std::string_view name) const;
+		std::vector<std::string> Names() const;
+		uint64_t Generation() const { return m_generation; } // increments on every registration
+
+	private:
+		std::vector<std::shared_ptr<const ProviderRegistration>> m_providers;
+		uint64_t m_generation = 0;
+	};
+
+	// Whether a registration name (exact or "prefix.*") matches a declaration name.
+	bool ProviderNameMatches(std::string_view registration, std::string_view name);
+
+	// The host's built-in providers: the geometric and application nodes' canonical names (GeometricName: Pobject, Pworld,
+	// Nworld, Tworld, Tworld1, Bworld, uv0..uv3, color0..color1, time, frame), material.* (per-frame dynamic) and instance.*
+	// (per instance).
+	void RegisterHostProviders(ProviderRegistry& registry);
+
+	enum class BindingState : uint8_t {
+		Unread = 0, // no slice reads the declaration
+		Bound,      // the provider supplies it
+		Missing,    // no provider: the default (or marker; or proxy for required)
+		Rejected,   // a provider exists but does not fit (type, space, stage, domain): the default
+		Deferred,   // a geometry stream: bound at instance registration, the default if the mesh lacks it
+	};
+	const char* BindingStateName(BindingState state);
+
+	struct Binding {
+		uint32_t decl = kInvalid;
+		std::array<BindingState, kSliceCount> slice{}; // per Slice
+		std::shared_ptr<const ProviderRegistration> provider; // null unless some slice is Bound
+		ColorSpace sourceColorSpace = kWorkingColorSpace; // what the link decodes the provider's colours from
+		bool marker = false; // the debug view marks the default
+		BindingState State(Slice s) const { return slice[static_cast<uint32_t>(s)]; }
+	};
+
+	struct LinkResult {
+		std::vector<Binding> bindings; // per declaration
+		std::vector<std::shared_ptr<const ProviderRegistration>> customProviders; // per custom definition: the registered function, or null
+		std::vector<std::string> unboundNames; // sorted, unique: names whose registration invalidates this program
+		std::array<RequirementSet, kSliceCount> requirements;
+		std::vector<std::pair<std::string, uint32_t>> boundVersions; // provider name, version: part of program identity
+		std::vector<Diagnostic> diagnostics;
+		bool proxy = false; // the material renders as its proxy (a required value is missing, a custom node is unresolved)
+		bool HasErrors() const { return slab::mg::HasErrors(diagnostics); }
+		// Whether a registration under `registrationName` (exact or a pattern) would change this link.
+		bool InvalidatedBy(std::string_view registrationName) const;
+	};
+
+	LinkResult Link(const MaterialGraph& graph, const ProviderRegistry& registry);
+
+} // namespace slab::mg

@@ -1,0 +1,1299 @@
+#include "SlabCore/MaterialGraph.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <deque>
+#include <mutex>
+#include <sstream>
+#include <stdexcept>
+
+namespace slab::mg {
+
+	namespace {
+
+		[[noreturn]] void Fail(const std::string& message) { throw std::invalid_argument(message); }
+
+		// --- Kind schemas -----------------------------------------------------------------------------------------------
+
+		struct KindRegistry {
+			std::mutex mutex;
+			std::deque<KindSchema> schemas; // stable references: GetKindSchema hands them out
+		};
+
+		KindSchema SchemaFromNodeDef(std::string_view nodedef, ClosureKind kind, std::initializer_list<std::pair<std::string_view, KindInputRole>> roles) {
+			const NodeDefId id = FindNodeDef(nodedef);
+			if (id == kInvalid) {
+				Fail("brlib has no node definition " + std::string(nodedef));
+			}
+			const NodeDef& def = GetNodeDef(id);
+			KindSchema schema;
+			schema.node = def.node;
+			schema.nodedef = def.name;
+			schema.kind = kind;
+			for (const NodeDefInput& in : def.inputs) {
+				KindSchemaInput input;
+				input.name = in.name;
+				input.type = { in.type, in.name == "normal" ? Space::World : Space::None };
+				input.defaultValue = in.defaultValue;
+				input.isStatic = in.uniform;
+				input.geometricNormal = in.defaultGeomprop == "Nworld";
+				bool found = false;
+				for (const auto& [name, role] : roles) {
+					if (name == in.name) {
+						input.role = role;
+						found = true;
+					}
+				}
+				if (!found) {
+					Fail("kind schema " + schema.node + ": no role for input " + in.name);
+				}
+				schema.inputs.push_back(std::move(input));
+			}
+			return schema;
+		}
+
+		KindRegistry& Kinds() {
+			static KindRegistry registry;
+			static std::once_flag once;
+			std::call_once(once, [] {
+				KindRegistry& r = registry;
+				r.schemas.push_back(SchemaFromNodeDef("ND_br_slab", ClosureKind::Slab,
+					{ { "diffuse_albedo", KindInputRole::DiffuseAlbedo }, { "f0", KindInputRole::F0 }, { "f90", KindInputRole::F90 },
+						{ "roughness", KindInputRole::Roughness }, { "diffuse_roughness", KindInputRole::DiffuseRoughness },
+						{ "emission", KindInputRole::Emission }, { "medium", KindInputRole::Medium },
+						{ "medium_transmittance", KindInputRole::MediumTransmittance }, { "medium_distance", KindInputRole::MediumDistance },
+						{ "glint", KindInputRole::Glint }, { "glint_density", KindInputRole::GlintDensity },
+						{ "glint_micro_roughness", KindInputRole::GlintMicroRoughness }, { "glint_filter_width", KindInputRole::GlintFilterWidth },
+						{ "normal", KindInputRole::Normal } }));
+				r.schemas.push_back(SchemaFromNodeDef("ND_br_fuzz", ClosureKind::Fuzz,
+					{ { "color", KindInputRole::DiffuseAlbedo }, { "roughness", KindInputRole::Roughness }, { "normal", KindInputRole::Normal } }));
+			});
+			return registry;
+		}
+
+		std::string SpaceSuffix(Space space) {
+			std::string s = SpaceName(space);
+			return s;
+		}
+
+		bool IsVectorType(BaseType t) { return t == BaseType::Vector2 || t == BaseType::Vector3 || t == BaseType::Vector4; }
+
+		// Element-wise and selecting operations: their output carries the common space of their same-typed vector operands.
+		bool PropagatesSpace(Op op) {
+			switch (op) {
+			case Op::Add:
+			case Op::Subtract:
+			case Op::Multiply:
+			case Op::Divide:
+			case Op::Mix:
+			case Op::Min:
+			case Op::Max:
+			case Op::Clamp:
+			case Op::Normalize:
+			case Op::Invert:
+			case Op::Absval:
+			case Op::Crossproduct:
+			case Op::Ifgreater:
+			case Op::Ifgreatereq:
+			case Op::Ifequal:
+			case Op::Dot:
+			case Op::Rotate3d:
+			case Op::Dotproduct: return true;
+			default: return false;
+			}
+		}
+
+		std::string LiteralString(const MaterialGraph& graph, const GraphBody& body, NodeId node, std::string_view input) {
+			const uint32_t k = InputIndexOf(graph, body, node, input);
+			if (k == kInvalid) {
+				return {};
+			}
+			const Input& in = body.inputs[body.nodes[node].firstInput + k];
+			if (in.source != InputSource::Literal || in.literal >= graph.literals.size()) {
+				return {};
+			}
+			return graph.literals[in.literal].s;
+		}
+
+		int32_t LiteralInteger(const MaterialGraph& graph, const GraphBody& body, NodeId node, std::string_view input) {
+			const uint32_t k = InputIndexOf(graph, body, node, input);
+			if (k == kInvalid) {
+				return 0;
+			}
+			const Input& in = body.inputs[body.nodes[node].firstInput + k];
+			if (in.source != InputSource::Literal || in.literal >= graph.literals.size()) {
+				return 0;
+			}
+			return graph.literals[in.literal].i;
+		}
+
+	} // namespace
+
+	// --- Names ----------------------------------------------------------------------------------------------------------
+
+	const char* NodeClassName(NodeClass cls) {
+		switch (cls) {
+		case NodeClass::Value: return "value";
+		case NodeClass::External: return "external";
+		case NodeClass::Closure: return "closure";
+		case NodeClass::Mix: return "mix";
+		case NodeClass::Weight: return "weight";
+		case NodeClass::Layer: return "layer";
+		case NodeClass::Call: return "call";
+		case NodeClass::Custom: return "custom";
+		case NodeClass::Parameter: return "parameter";
+		}
+		return "?";
+	}
+
+	const char* MissingPolicyName(MissingPolicy policy) {
+		switch (policy) {
+		case MissingPolicy::Default: return "default";
+		case MissingPolicy::Marker: return "marker";
+		case MissingPolicy::Required: return "required";
+		}
+		return "default";
+	}
+
+	const char* SliceName(Slice slice) {
+		switch (slice) {
+		case Slice::Coverage: return "coverage";
+		case Slice::Displacement: return "displacement";
+		case Slice::Surface: return "surface";
+		}
+		return "?";
+	}
+
+	std::optional<uint32_t> ParseStages(std::string_view text) {
+		uint32_t mask = 0;
+		size_t start = 0;
+		while (start <= text.size()) {
+			size_t end = text.find(',', start);
+			if (end == std::string_view::npos) {
+				end = text.size();
+			}
+			std::string_view t = text.substr(start, end - start);
+			while (!t.empty() && t.front() == ' ') {
+				t.remove_prefix(1);
+			}
+			while (!t.empty() && t.back() == ' ') {
+				t.remove_suffix(1);
+			}
+			if (t == "all") {
+				mask |= kSliceAll;
+			} else if (t == "coverage") {
+				mask |= kSliceCoverage;
+			} else if (t == "displacement") {
+				mask |= kSliceDisplacement;
+			} else if (t == "surface" || t == "surfacelite") {
+				mask |= kSliceSurface;
+			} else if (!t.empty()) {
+				return std::nullopt;
+			}
+			start = end + 1;
+		}
+		return mask;
+	}
+
+	const char* AlphaModeName(AlphaMode mode) {
+		switch (mode) {
+		case AlphaMode::Opaque: return "opaque";
+		case AlphaMode::Mask: return "mask";
+		case AlphaMode::Blend: return "blend";
+		}
+		return "opaque";
+	}
+
+	std::string GeometricName(Op op, Space space, int32_t index) {
+		const std::string suffix = SpaceSuffix(space);
+		const std::string idx = index > 0 ? std::to_string(index) : std::string();
+		switch (op) {
+		case Op::Position: return "P" + suffix;
+		case Op::Normal: return "N" + suffix;
+		case Op::Tangent: return "T" + suffix + idx;
+		case Op::Bitangent: return "B" + suffix + idx;
+		case Op::Texcoord: return "uv" + std::to_string(index);
+		case Op::Geomcolor: return "color" + std::to_string(index);
+		case Op::Time: return "time";
+		case Op::Frame: return "frame";
+		default: return OpName(op);
+		}
+	}
+
+	std::string CanonicalGeompropName(std::string_view geomprop) {
+		const auto digitsAfter = [&](std::string_view prefix) -> std::optional<std::string> {
+			if (geomprop.size() > prefix.size() && geomprop.substr(0, prefix.size()) == prefix) {
+				const std::string_view rest = geomprop.substr(prefix.size());
+				if (std::all_of(rest.begin(), rest.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+					return std::string(rest);
+				}
+			}
+			return std::nullopt;
+		};
+		if (auto n = digitsAfter("UV")) {
+			return "uv" + *n;
+		}
+		if (auto n = digitsAfter("TEXCOORD_")) {
+			return "uv" + *n;
+		}
+		if (auto n = digitsAfter("COLOR_")) {
+			return "color" + *n;
+		}
+		return std::string(geomprop);
+	}
+
+	// --- Kind schemas ---------------------------------------------------------------------------------------------------
+
+	uint32_t KindSchema::InputIndex(std::string_view input) const {
+		for (uint32_t k = 0; k < inputs.size(); ++k) {
+			if (inputs[k].name == input) {
+				return k;
+			}
+		}
+		return kInvalid;
+	}
+
+	KindSchemaId RegisterKindSchema(KindSchema schema) {
+		KindRegistry& r = Kinds();
+		std::lock_guard lock(r.mutex);
+		for (const KindSchema& s : r.schemas) {
+			if (s.node == schema.node || s.kind == schema.kind) {
+				Fail("kind schema " + schema.node + ": its node name or kind id is already registered");
+			}
+		}
+		for (const KindSchemaInput& in : schema.inputs) {
+			if (in.type.base == BaseType::Invalid || in.name.empty()) {
+				Fail("kind schema " + schema.node + ": an input without a name or type");
+			}
+		}
+		r.schemas.push_back(std::move(schema));
+		return static_cast<KindSchemaId>(r.schemas.size() - 1);
+	}
+
+	const KindSchema& GetKindSchema(KindSchemaId id) {
+		KindRegistry& r = Kinds();
+		std::lock_guard lock(r.mutex);
+		if (id >= r.schemas.size()) {
+			throw std::out_of_range("GetKindSchema: invalid id");
+		}
+		return r.schemas[id];
+	}
+
+	KindSchemaId FindKindSchema(std::string_view node) {
+		KindRegistry& r = Kinds();
+		std::lock_guard lock(r.mutex);
+		for (uint32_t k = 0; k < r.schemas.size(); ++k) {
+			if (r.schemas[k].node == node) {
+				return k;
+			}
+		}
+		return kInvalid;
+	}
+
+	uint32_t KindSchemaCount() {
+		KindRegistry& r = Kinds();
+		std::lock_guard lock(r.mutex);
+		return static_cast<uint32_t>(r.schemas.size());
+	}
+
+	// --- Graph queries --------------------------------------------------------------------------------------------------
+
+	ValueType MaterialGraph::OutputType(const GraphBody& b, Port port) const {
+		if (port.node >= b.nodes.size() || port.output >= b.nodes[port.node].outputCount) {
+			return {};
+		}
+		return b.outputTypes[b.nodes[port.node].firstOutput + port.output];
+	}
+
+	ValueType MaterialGraph::InputType(const GraphBody& b, const Input& input) const {
+		if (input.source == InputSource::Connection) {
+			return OutputType(b, input.port);
+		}
+		if (input.literal < literals.size()) {
+			return { literals[input.literal].type, Space::None };
+		}
+		return {};
+	}
+
+	std::vector<std::string> InputNamesOf(const MaterialGraph& graph, const GraphBody& body, NodeId node) {
+		std::vector<std::string> names;
+		const Node& n = body.nodes[node];
+		switch (n.cls) {
+		case NodeClass::Value:
+		case NodeClass::External:
+		case NodeClass::Mix:
+		case NodeClass::Weight:
+		case NodeClass::Layer:
+			if (n.def < NodeDefs().size()) {
+				for (const NodeDefInput& in : GetNodeDef(n.def).inputs) {
+					names.push_back(in.name);
+				}
+			}
+			break;
+		case NodeClass::Closure:
+			if (n.def < KindSchemaCount()) {
+				for (const KindSchemaInput& in : GetKindSchema(n.def).inputs) {
+					names.push_back(in.name);
+				}
+			}
+			break;
+		case NodeClass::Call:
+			if (n.def < graph.functions.size()) {
+				for (const FunctionParameter& p : graph.functions[n.def].parameters) {
+					names.push_back(p.name);
+				}
+			}
+			break;
+		case NodeClass::Custom:
+			if (n.def < graph.customDefs.size()) {
+				for (const FunctionParameter& p : graph.customDefs[n.def].inputs) {
+					names.push_back(p.name);
+				}
+			}
+			break;
+		case NodeClass::Parameter: break;
+		}
+		return names;
+	}
+
+	uint32_t InputIndexOf(const MaterialGraph& graph, const GraphBody& body, NodeId node, std::string_view input) {
+		const std::vector<std::string> names = InputNamesOf(graph, body, node);
+		for (uint32_t k = 0; k < names.size(); ++k) {
+			if (names[k] == input) {
+				return k;
+			}
+		}
+		return kInvalid;
+	}
+
+	std::vector<ValueType> DeclaredOutputTypes(const MaterialGraph& graph, const GraphBody& body, NodeId node) {
+		std::vector<ValueType> out;
+		const Node& n = body.nodes[node];
+		switch (n.cls) {
+		case NodeClass::Value:
+		case NodeClass::External:
+		case NodeClass::Mix:
+		case NodeClass::Weight:
+		case NodeClass::Layer:
+			if (n.def < NodeDefs().size()) {
+				for (const NodeDefOutput& o : GetNodeDef(n.def).outputs) {
+					out.push_back({ o.type, Space::None });
+				}
+			}
+			break;
+		case NodeClass::Closure: out.push_back({ BaseType::Surface, Space::None }); break;
+		case NodeClass::Call:
+			if (n.def < graph.functions.size()) {
+				for (const FunctionOutput& o : graph.functions[n.def].outputs) {
+					out.push_back(o.type);
+				}
+			}
+			break;
+		case NodeClass::Custom:
+			if (n.def < graph.customDefs.size()) {
+				for (const FunctionOutput& o : graph.customDefs[n.def].outputs) {
+					out.push_back(o.type);
+				}
+			}
+			break;
+		case NodeClass::Parameter:
+			// The type is the parameter's; a body under construction keeps it in its own output slot.
+			if (n.outputCount == 1) {
+				out.push_back(body.outputTypes[n.firstOutput]);
+			}
+			break;
+		}
+		return out;
+	}
+
+	bool InferOutputTypes(const MaterialGraph& graph, const GraphBody& body, NodeId node, std::vector<ValueType>& types, std::string& error) {
+		types = DeclaredOutputTypes(graph, body, node);
+		const Node& n = body.nodes[node];
+		if (n.cls == NodeClass::Call || n.cls == NodeClass::Custom || n.cls == NodeClass::Parameter || n.cls == NodeClass::Closure) {
+			return true;
+		}
+		if (n.def >= NodeDefs().size()) {
+			return true;
+		}
+		const NodeDef& def = GetNodeDef(n.def);
+		const std::span<const Input> inputs = graph.InputsOf(body, node);
+		const auto spaceOfInput = [&](std::string_view name) -> Space {
+			const uint32_t k = def.InputIndex(name);
+			return k == kInvalid || k >= inputs.size() ? Space::None : graph.InputType(body, inputs[k]).space;
+		};
+		const auto staticSpace = [&](std::string_view name) -> Space {
+			const std::string s = LiteralString(graph, body, node, name);
+			const std::optional<Space> space = ParseSpace(s);
+			return space ? *space : Space::None;
+		};
+		switch (def.op) {
+		case Op::Position:
+		case Op::Normal:
+		case Op::Tangent:
+		case Op::Bitangent: types[0].space = staticSpace("space"); return true;
+		case Op::BrExternal:
+			if (IsVectorType(types[0].base) && def.InputIndex("space") != kInvalid) {
+				types[0].space = staticSpace("space");
+			}
+			return true;
+		case Op::Transformpoint:
+		case Op::Transformvector:
+		case Op::Transformnormal: {
+			const Space from = staticSpace("fromspace");
+			const Space in = spaceOfInput("in");
+			if (in != Space::None && in != from) {
+				error = std::string("input is in ") + SpaceName(in) + " space, transform is from " + SpaceName(from);
+				types[0].space = staticSpace("tospace");
+				return false;
+			}
+			types[0].space = staticSpace("tospace");
+			return true;
+		}
+		case Op::Normalmap: {
+			const Space ns = spaceOfInput("normal");
+			const Space ts = spaceOfInput("tangent");
+			const Space bs = spaceOfInput("bitangent");
+			Space common = ns;
+			for (Space s : { ts, bs }) {
+				if (s == Space::None) {
+					continue;
+				}
+				if (common == Space::None) {
+					common = s;
+				} else if (s != common) {
+					error = "normal, tangent and bitangent are in different spaces";
+					types[0].space = common;
+					return false;
+				}
+			}
+			types[0].space = common;
+			return true;
+		}
+		default: break;
+		}
+		if (!PropagatesSpace(def.op) || types.empty()) {
+			return true;
+		}
+		Space common = Space::None;
+		for (uint32_t k = 0; k < def.inputs.size() && k < inputs.size(); ++k) {
+			const ValueType t = graph.InputType(body, inputs[k]);
+			if (!IsVectorType(t.base) || t.space == Space::None) {
+				continue;
+			}
+			if (common == Space::None) {
+				common = t.space;
+			} else if (t.space != common) {
+				error = std::string("operands in ") + SpaceName(common) + " and " + SpaceName(t.space) + " space";
+				return false;
+			}
+		}
+		if (IsVectorType(types[0].base)) {
+			types[0].space = common;
+		}
+		return true;
+	}
+
+	// --- Diagnostics ----------------------------------------------------------------------------------------------------
+
+	const char* DiagnosticCodeName(DiagnosticCode code) {
+		switch (code) {
+		case DiagnosticCode::InvalidReference: return "InvalidReference";
+		case DiagnosticCode::InputCount: return "InputCount";
+		case DiagnosticCode::TypeMismatch: return "TypeMismatch";
+		case DiagnosticCode::UniformConnected: return "UniformConnected";
+		case DiagnosticCode::SpaceMismatch: return "SpaceMismatch";
+		case DiagnosticCode::UnknownNode: return "UnknownNode";
+		case DiagnosticCode::KindSchema: return "KindSchema";
+		case DiagnosticCode::ParameterStructure: return "ParameterStructure";
+		case DiagnosticCode::BadOutput: return "BadOutput";
+		case DiagnosticCode::BadExternal: return "BadExternal";
+		case DiagnosticCode::StageViolation: return "StageViolation";
+		case DiagnosticCode::ImpureCoordinate: return "ImpureCoordinate";
+		case DiagnosticCode::NotImplemented: return "NotImplemented";
+		case DiagnosticCode::MissingProvider: return "MissingProvider";
+		case DiagnosticCode::RequiredMissing: return "RequiredMissing";
+		case DiagnosticCode::ProviderTypeMismatch: return "ProviderTypeMismatch";
+		case DiagnosticCode::ProviderSpaceMismatch: return "ProviderSpaceMismatch";
+		case DiagnosticCode::ProviderStageExcluded: return "ProviderStageExcluded";
+		case DiagnosticCode::ColorConversion: return "ColorConversion";
+		case DiagnosticCode::CustomUnresolved: return "CustomUnresolved";
+		case DiagnosticCode::DeferredStream: return "DeferredStream";
+		case DiagnosticCode::ProviderInvalid: return "ProviderInvalid";
+		case DiagnosticCode::ProviderDuplicate: return "ProviderDuplicate";
+		case DiagnosticCode::ReferenceValue: return "ReferenceValue";
+		}
+		return "?";
+	}
+
+	bool HasErrors(std::span<const Diagnostic> diagnostics) {
+		return std::any_of(diagnostics.begin(), diagnostics.end(), [](const Diagnostic& d) { return d.severity == Severity::Error; });
+	}
+
+	std::string FormatDiagnostic(const Diagnostic& d) {
+		std::string out = d.severity == Severity::Error ? "error" : (d.severity == Severity::Warning ? "warning" : "note");
+		out += " ";
+		out += DiagnosticCodeName(d.code);
+		if (d.function != kInvalid) {
+			out += " [function " + std::to_string(d.function) + "]";
+		}
+		if (d.node != kInvalid) {
+			out += " node " + std::to_string(d.node);
+		}
+		if (!d.nodeName.empty()) {
+			out += " '" + d.nodeName + "'";
+		}
+		if (d.input != kInvalid) {
+			out += " input " + std::to_string(d.input);
+		}
+		out += ": " + d.message;
+		return out;
+	}
+
+	std::string FormatDiagnostics(std::span<const Diagnostic> diagnostics) {
+		std::string out;
+		for (const Diagnostic& d : diagnostics) {
+			out += FormatDiagnostic(d);
+			out += "\n";
+		}
+		return out;
+	}
+
+	// --- Builder --------------------------------------------------------------------------------------------------------
+
+	MaterialGraphBuilder::MaterialGraphBuilder(std::string name) { m_graph.name = std::move(name); }
+
+	uint32_t MaterialGraphBuilder::AddLiteral(slab::mg::Value v) {
+		m_graph.literals.push_back(std::move(v));
+		return static_cast<uint32_t>(m_graph.literals.size() - 1);
+	}
+
+	BaseType MaterialGraphBuilder::ArgType(const Arg& arg) const {
+		if (const Port* p = std::get_if<Port>(&arg.value)) {
+			return m_graph.OutputType(*p).base;
+		}
+		if (const slab::mg::Value* v = std::get_if<slab::mg::Value>(&arg.value)) {
+			return v->type;
+		}
+		return BaseType::Invalid; // a number: broadcast once the definition is known
+	}
+
+	MaterialGraphBuilder::ResolvedArg MaterialGraphBuilder::ResolveArg(const Arg& arg, BaseType inputType) const {
+		ResolvedArg r;
+		if (const Port* p = std::get_if<Port>(&arg.value)) {
+			if (!p->Valid()) {
+				// An unset operand: the type's empty value (the empty surface for surfaces).
+				r.literal = slab::mg::Value::Of(inputType);
+				return r;
+			}
+			r.connected = true;
+			r.port = *p;
+			return r;
+		}
+		if (const slab::mg::Value* v = std::get_if<slab::mg::Value>(&arg.value)) {
+			r.literal = *v;
+			return r;
+		}
+		const double x = std::get<double>(arg.value);
+		if (IsFloatValued(inputType)) {
+			r.literal = slab::mg::Value::Splat(inputType, x);
+		} else if (inputType == BaseType::Integer) {
+			r.literal = slab::mg::Value::Integer(static_cast<int32_t>(x));
+		} else if (inputType == BaseType::Boolean) {
+			r.literal = slab::mg::Value::Boolean(x != 0.0);
+		} else {
+			Fail(std::string("argument ") + std::string(arg.name) + ": a number for an input of type " + TypeName(inputType));
+		}
+		return r;
+	}
+
+	NodeId MaterialGraphBuilder::Append(NodeClass cls, uint32_t def, std::string name, std::vector<Input> inputs, std::vector<ValueType> outputs,
+		ColorSpace colorSpace, uint32_t external) {
+		GraphBody& b = m_graph.body;
+		slab::mg::Node n;
+		n.cls = cls;
+		n.def = def;
+		n.name = std::move(name);
+		n.firstInput = static_cast<uint32_t>(b.inputs.size());
+		n.inputCount = static_cast<uint32_t>(inputs.size());
+		n.firstOutput = static_cast<uint32_t>(b.outputTypes.size());
+		n.outputCount = static_cast<uint32_t>(outputs.size());
+		n.colorSpace = colorSpace;
+		n.external = external;
+		b.inputs.insert(b.inputs.end(), inputs.begin(), inputs.end());
+		b.outputTypes.insert(b.outputTypes.end(), outputs.begin(), outputs.end());
+		const NodeId id = static_cast<NodeId>(b.nodes.size());
+		b.nodes.push_back(std::move(n));
+		if (b.nodes[id].name.empty()) {
+			b.nodes[id].name = std::string(NodeClassName(cls)) + "_" + std::to_string(id);
+		}
+		std::vector<ValueType> inferred;
+		std::string error;
+		InferOutputTypes(m_graph, b, id, inferred, error); // conflicts are reported by validation
+		for (uint32_t k = 0; k < inferred.size() && k < b.nodes[id].outputCount; ++k) {
+			b.outputTypes[b.nodes[id].firstOutput + k] = inferred[k];
+		}
+		return id;
+	}
+
+	Port MaterialGraphBuilder::Geomprop(std::string_view geomprop) {
+		for (const auto& [name, port] : m_geomprops) {
+			if (name == geomprop) {
+				return port;
+			}
+		}
+		const GeompropSource source = ParseDefaultGeomprop(geomprop);
+		if (source.op == Op::Unknown) {
+			Fail("unknown defaultgeomprop " + std::string(geomprop));
+		}
+		NodeId node = kInvalid;
+		const std::string label = std::string("geomprop_") + std::string(geomprop);
+		if (source.op == Op::Texcoord) {
+			node = Node("texcoord", BaseType::Vector2, { Arg("index", slab::mg::Value::Integer(source.index)) }, label);
+		} else {
+			node = Node(OpName(source.op), BaseType::Vector3, { Arg("space", slab::mg::Value::String(SpaceName(source.space))) }, label);
+		}
+		const Port port{ node, 0 };
+		m_geomprops.emplace_back(std::string(geomprop), port);
+		return port;
+	}
+
+	NodeId MaterialGraphBuilder::AppendDef(NodeClass cls, NodeDefId defId, std::span<const Arg> args, std::string name, ColorSpace colorSpace) {
+		const NodeDef& def = GetNodeDef(defId);
+		for (const Arg& arg : args) {
+			if (def.InputIndex(arg.name) == kInvalid) {
+				Fail(def.name + ": no input " + std::string(arg.name) + (name.empty() ? "" : " (node " + name + ")"));
+			}
+		}
+		std::vector<Input> inputs;
+		for (const NodeDefInput& in : def.inputs) {
+			const Arg* given = nullptr;
+			for (const Arg& arg : args) {
+				if (arg.name == in.name) {
+					given = &arg;
+				}
+			}
+			Input input;
+			if (given) {
+				const ResolvedArg r = ResolveArg(*given, in.type);
+				if (r.connected) {
+					input.source = InputSource::Connection;
+					input.port = r.port;
+				} else {
+					input.literal = AddLiteral(r.literal);
+				}
+			} else if (!in.defaultGeomprop.empty()) {
+				const Port p = Geomprop(in.defaultGeomprop);
+				input.source = InputSource::Connection;
+				input.port = p;
+			} else {
+				input.literal = AddLiteral(in.defaultValue);
+			}
+			inputs.push_back(input);
+		}
+		std::vector<ValueType> outputs;
+		for (const NodeDefOutput& o : def.outputs) {
+			outputs.push_back({ o.type, Space::None });
+		}
+
+		uint32_t external = kInvalid;
+		if (cls == NodeClass::External) {
+			ExternalDecl decl;
+			decl.type = outputs.empty() ? ValueType{} : outputs[0];
+			decl.colorSpace = colorSpace;
+			decl.function = kInvalid;
+			decl.node = static_cast<NodeId>(m_graph.body.nodes.size());
+			const auto literalOf = [&](std::string_view input) -> const slab::mg::Value* {
+				const uint32_t k = def.InputIndex(input);
+				if (k == kInvalid || inputs[k].source != InputSource::Literal) {
+					return nullptr;
+				}
+				return &m_graph.literals[inputs[k].literal];
+			};
+			switch (def.op) {
+			case Op::BrExternal: {
+				decl.origin = ExternalOrigin::Declared;
+				const slab::mg::Value* n = literalOf("name");
+				decl.name = n ? n->s : std::string();
+				const slab::mg::Value* missing = literalOf("missing");
+				const std::string policy = missing ? missing->s : std::string("default");
+				decl.missing = policy == "required" ? MissingPolicy::Required : (policy == "marker" ? MissingPolicy::Marker : MissingPolicy::Default);
+				if (const slab::mg::Value* s = literalOf("space")) {
+					const std::optional<Space> space = ParseSpace(s->s);
+					decl.type.space = space ? *space : Space::None;
+				}
+				break;
+			}
+			case Op::Geompropvalue:
+			case Op::Geompropvalueuniform: {
+				decl.origin = ExternalOrigin::GeomProp;
+				const slab::mg::Value* g = literalOf("geomprop");
+				decl.name = CanonicalGeompropName(g ? g->s : std::string());
+				break;
+			}
+			default: {
+				decl.origin = ExternalOrigin::Geometric;
+				Space space = Space::None;
+				if (const slab::mg::Value* s = literalOf("space")) {
+					const std::optional<Space> parsed = ParseSpace(s->s);
+					space = parsed ? *parsed : Space::None;
+				}
+				const slab::mg::Value* index = literalOf("index");
+				decl.name = GeometricName(def.op, space, index ? index->i : 0);
+				decl.type.space = space;
+				decl.fallback = slab::mg::Value::Of(decl.type.base);
+				break;
+			}
+			}
+			m_graph.externals.push_back(std::move(decl));
+			external = static_cast<uint32_t>(m_graph.externals.size() - 1);
+		}
+		return Append(cls, defId, std::move(name), std::move(inputs), std::move(outputs), colorSpace, external);
+	}
+
+	NodeId MaterialGraphBuilder::Node(std::string_view node, BaseType outputType, std::span<const Arg> args, std::string name) {
+		std::vector<InputTypeQuery> query;
+		for (const Arg& arg : args) {
+			const BaseType t = ArgType(arg);
+			if (t != BaseType::Invalid) {
+				query.push_back({ arg.name, t });
+			}
+		}
+		std::vector<BaseType> outputs;
+		if (outputType != BaseType::Invalid) {
+			outputs.push_back(outputType);
+		}
+		const NodeDefId def = ResolveNodeDef(node, outputs, query);
+		if (def == kInvalid) {
+			std::string message = "no definition of " + std::string(node) + " with output " + TypeName(outputType) + " and inputs";
+			for (const InputTypeQuery& q : query) {
+				message += " " + std::string(q.name) + ":" + TypeName(q.type);
+			}
+			if (!name.empty()) {
+				message += " (node " + name + ")";
+			}
+			Fail(message);
+		}
+		return NodeByDef(def, args, std::move(name));
+	}
+
+	NodeId MaterialGraphBuilder::NodeByDef(NodeDefId def, std::span<const Arg> args, std::string name, ColorSpace colorSpace) {
+		const NodeDef& d = GetNodeDef(def);
+		NodeClass cls = NodeClass::Value;
+		switch (d.op) {
+		case Op::BrMix: cls = NodeClass::Mix; break;
+		case Op::BrWeight: cls = NodeClass::Weight; break;
+		case Op::BrLayer: cls = NodeClass::Layer; break;
+		case Op::BrExternal: cls = NodeClass::External; break;
+		case Op::BrSlab:
+		case Op::BrFuzz: return Closure(d.node, args, std::move(name));
+		case Op::BrMaterial: Fail("br_material is the graph's outputs (MaterialOutputs), not a node");
+		default:
+			if (d.cls == NodeDefClass::Provider) {
+				cls = NodeClass::External;
+			}
+			break;
+		}
+		return AppendDef(cls, def, args, std::move(name), colorSpace);
+	}
+
+	Port MaterialGraphBuilder::Constant(slab::mg::Value v, std::string name) {
+		const BaseType type = v.type;
+		const Arg arg("value", std::move(v));
+		return { Node("constant", type, std::span<const Arg>(&arg, 1), std::move(name)), 0 };
+	}
+
+	NodeId MaterialGraphBuilder::External(std::string declName, ValueType type, std::variant<Port, slab::mg::Value> defaultValue, MissingPolicy missing,
+		ColorSpace colorSpace, std::string name) {
+		const BaseType outputs[] = { type.base };
+		const NodeDefId def = ResolveNodeDef("br_external", outputs, {});
+		if (def == kInvalid) {
+			Fail(std::string("br_external has no definition of type ") + TypeName(type.base));
+		}
+		std::vector<Arg> args;
+		args.emplace_back("name", slab::mg::Value::String(declName));
+		args.emplace_back("missing", slab::mg::Value::String(MissingPolicyName(missing)));
+		if (const Port* p = std::get_if<Port>(&defaultValue)) {
+			args.emplace_back("default", *p);
+		} else {
+			args.emplace_back("default", std::get<slab::mg::Value>(defaultValue));
+		}
+		if (GetNodeDef(def).InputIndex("space") != kInvalid) {
+			args.emplace_back("space", slab::mg::Value::String(SpaceName(type.space)));
+		}
+		return AppendDef(NodeClass::External, def, args, name.empty() ? declName : std::move(name), colorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::GeomProp(std::string geomprop, BaseType type, std::variant<Port, slab::mg::Value> defaultValue, ColorSpace colorSpace,
+		std::string name) {
+		const BaseType outputs[] = { type };
+		const NodeDefId def = ResolveNodeDef("geompropvalue", outputs, {});
+		if (def == kInvalid) {
+			Fail(std::string("geompropvalue has no definition of type ") + TypeName(type));
+		}
+		std::vector<Arg> args;
+		args.emplace_back("geomprop", slab::mg::Value::String(geomprop));
+		if (const Port* p = std::get_if<Port>(&defaultValue)) {
+			args.emplace_back("default", *p);
+		} else {
+			args.emplace_back("default", std::get<slab::mg::Value>(defaultValue));
+		}
+		return AppendDef(NodeClass::External, def, args, name.empty() ? geomprop : std::move(name), colorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::Closure(std::string_view kindNode, std::span<const Arg> args, std::string name) {
+		const KindSchemaId id = FindKindSchema(kindNode);
+		if (id == kInvalid) {
+			Fail("no closure kind schema for node " + std::string(kindNode));
+		}
+		const KindSchema& schema = GetKindSchema(id);
+		for (const Arg& arg : args) {
+			if (schema.InputIndex(arg.name) == kInvalid) {
+				Fail(schema.node + ": no input " + std::string(arg.name));
+			}
+		}
+		std::vector<Input> inputs;
+		for (const KindSchemaInput& in : schema.inputs) {
+			const Arg* given = nullptr;
+			for (const Arg& arg : args) {
+				if (arg.name == in.name) {
+					given = &arg;
+				}
+			}
+			Input input;
+			if (given) {
+				const ResolvedArg r = ResolveArg(*given, in.type.base);
+				if (r.connected) {
+					input.source = InputSource::Connection;
+					input.port = r.port;
+				} else {
+					input.literal = AddLiteral(r.literal);
+				}
+			} else if (in.geometricNormal) {
+				input.source = InputSource::Connection;
+				input.port = Geomprop("Nworld");
+			} else {
+				input.literal = AddLiteral(in.defaultValue);
+			}
+			inputs.push_back(input);
+		}
+		return Append(NodeClass::Closure, id, std::move(name), std::move(inputs), { { BaseType::Surface, Space::None } }, kWorkingColorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::Mix(Port bg, Port fg, std::variant<Port, double> mix, MixMode mode, std::string name) {
+		std::vector<Arg> args;
+		args.emplace_back("fg", fg);
+		args.emplace_back("bg", bg);
+		if (const Port* p = std::get_if<Port>(&mix)) {
+			args.emplace_back("mix", *p);
+		} else {
+			args.emplace_back("mix", std::get<double>(mix));
+		}
+		args.emplace_back("mode", slab::mg::Value::String(mode == MixMode::Parameter ? "parameter" : "exact"));
+		return AppendDef(NodeClass::Mix, FindNodeDef("ND_br_mix"), args, std::move(name), kWorkingColorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::Weight(Port in, std::variant<Port, double> weight, std::string name) {
+		std::vector<Arg> args;
+		args.emplace_back("in", in);
+		if (const Port* p = std::get_if<Port>(&weight)) {
+			args.emplace_back("weight", *p);
+		} else {
+			args.emplace_back("weight", std::get<double>(weight));
+		}
+		return AppendDef(NodeClass::Weight, FindNodeDef("ND_br_weight"), args, std::move(name), kWorkingColorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::Layer(Port top, Port base, std::variant<Port, double> thickness, std::variant<Port, double> darkening, std::string name) {
+		std::vector<Arg> args;
+		args.emplace_back("top", top);
+		args.emplace_back("base", base);
+		if (const Port* p = std::get_if<Port>(&thickness)) {
+			args.emplace_back("thickness", *p);
+		} else {
+			args.emplace_back("thickness", std::get<double>(thickness));
+		}
+		if (const Port* p = std::get_if<Port>(&darkening)) {
+			args.emplace_back("darkening", *p);
+		} else {
+			args.emplace_back("darkening", std::get<double>(darkening));
+		}
+		return AppendDef(NodeClass::Layer, FindNodeDef("ND_br_layer"), args, std::move(name), kWorkingColorSpace);
+	}
+
+	Port MaterialGraphBuilder::Parameter(std::string paramName, ValueType type, slab::mg::Value defaultValue, bool uniform) {
+		const uint32_t index = static_cast<uint32_t>(m_parameters.size());
+		m_parameters.push_back({ paramName, type, std::move(defaultValue), uniform });
+		return { Append(NodeClass::Parameter, index, std::move(paramName), {}, { type }, kWorkingColorSpace), 0 };
+	}
+
+	uint32_t MaterialGraphBuilder::AddFunction(std::string defName, std::string node, MaterialGraphBuilder&& body,
+		std::vector<std::pair<std::string, Port>> outputs) {
+		MaterialGraph source = std::move(body.m_graph);
+		const uint32_t literalBase = static_cast<uint32_t>(m_graph.literals.size());
+		const uint32_t functionBase = static_cast<uint32_t>(m_graph.functions.size());
+		const uint32_t customBase = static_cast<uint32_t>(m_graph.customDefs.size());
+		const uint32_t externalBase = static_cast<uint32_t>(m_graph.externals.size());
+		const uint32_t newFunction = functionBase + static_cast<uint32_t>(source.functions.size());
+		const auto remapBody = [&](GraphBody& b) {
+			for (Input& in : b.inputs) {
+				if (in.source == InputSource::Literal && in.literal != kInvalid) {
+					in.literal += literalBase;
+				}
+			}
+			for (slab::mg::Node& n : b.nodes) {
+				if (n.cls == NodeClass::Call) {
+					n.def += functionBase;
+				} else if (n.cls == NodeClass::Custom) {
+					n.def += customBase;
+				}
+				if (n.external != kInvalid) {
+					n.external += externalBase;
+				}
+			}
+		};
+		for (GraphFunction& f : source.functions) {
+			remapBody(f.body);
+		}
+		remapBody(source.body);
+		for (slab::mg::Value& v : source.literals) {
+			m_graph.literals.push_back(std::move(v));
+		}
+		for (ExternalDecl& e : source.externals) {
+			e.function = e.function == kInvalid ? newFunction : e.function + functionBase;
+			m_graph.externals.push_back(std::move(e));
+		}
+		for (GraphFunction& f : source.functions) {
+			m_graph.functions.push_back(std::move(f));
+		}
+		for (CustomNodeDef& c : source.customDefs) {
+			m_graph.customDefs.push_back(std::move(c));
+		}
+		GraphFunction f;
+		f.name = std::move(defName);
+		f.node = std::move(node);
+		f.parameters = std::move(body.m_parameters);
+		for (auto& [outName, port] : outputs) {
+			FunctionOutput o;
+			o.name = outName;
+			o.port = port;
+			o.type = source.OutputType(source.body, port);
+			f.outputs.push_back(std::move(o));
+		}
+		f.body = std::move(source.body);
+		m_graph.functions.push_back(std::move(f));
+		return newFunction;
+	}
+
+	NodeId MaterialGraphBuilder::Call(uint32_t function, std::span<const Arg> args, std::string name) {
+		if (function >= m_graph.functions.size()) {
+			Fail("Call: no function " + std::to_string(function));
+		}
+		const GraphFunction& f = m_graph.functions[function];
+		std::vector<Input> inputs;
+		for (const Arg& arg : args) {
+			if (std::none_of(f.parameters.begin(), f.parameters.end(), [&](const FunctionParameter& p) { return p.name == arg.name; })) {
+				Fail(f.name + ": no parameter " + std::string(arg.name));
+			}
+		}
+		for (const FunctionParameter& p : f.parameters) {
+			const Arg* given = nullptr;
+			for (const Arg& arg : args) {
+				if (arg.name == p.name) {
+					given = &arg;
+				}
+			}
+			Input input;
+			if (given) {
+				const ResolvedArg r = ResolveArg(*given, p.type.base);
+				if (r.connected) {
+					input.source = InputSource::Connection;
+					input.port = r.port;
+				} else {
+					input.literal = AddLiteral(r.literal);
+				}
+			} else {
+				input.literal = AddLiteral(p.defaultValue);
+			}
+			inputs.push_back(input);
+		}
+		std::vector<ValueType> outputs;
+		for (const FunctionOutput& o : f.outputs) {
+			outputs.push_back(o.type);
+		}
+		return Append(NodeClass::Call, function, std::move(name), std::move(inputs), std::move(outputs), kWorkingColorSpace);
+	}
+
+	uint32_t MaterialGraphBuilder::AddCustomDef(CustomNodeDef def) {
+		m_graph.customDefs.push_back(std::move(def));
+		return static_cast<uint32_t>(m_graph.customDefs.size() - 1);
+	}
+
+	NodeId MaterialGraphBuilder::Custom(uint32_t defIndex, std::span<const Arg> args, std::string name) {
+		if (defIndex >= m_graph.customDefs.size()) {
+			Fail("Custom: no custom definition " + std::to_string(defIndex));
+		}
+		const CustomNodeDef& def = m_graph.customDefs[defIndex];
+		for (const Arg& arg : args) {
+			if (std::none_of(def.inputs.begin(), def.inputs.end(), [&](const FunctionParameter& p) { return p.name == arg.name; })) {
+				Fail(def.name + ": no input " + std::string(arg.name));
+			}
+		}
+		std::vector<Input> inputs;
+		for (const FunctionParameter& p : def.inputs) {
+			const Arg* given = nullptr;
+			for (const Arg& arg : args) {
+				if (arg.name == p.name) {
+					given = &arg;
+				}
+			}
+			Input input;
+			if (given) {
+				const ResolvedArg r = ResolveArg(*given, p.type.base);
+				if (r.connected) {
+					input.source = InputSource::Connection;
+					input.port = r.port;
+				} else {
+					input.literal = AddLiteral(r.literal);
+				}
+			} else {
+				input.literal = AddLiteral(p.defaultValue);
+			}
+			inputs.push_back(input);
+		}
+		std::vector<ValueType> outputs;
+		for (const FunctionOutput& o : def.outputs) {
+			outputs.push_back(o.type);
+		}
+		return Append(NodeClass::Custom, defIndex, std::move(name), std::move(inputs), std::move(outputs), kWorkingColorSpace);
+	}
+
+	// --- Slices ---------------------------------------------------------------------------------------------------------
+
+	namespace {
+		bool IsSurfaceOperandInput(NodeClass cls, std::string_view input) {
+			switch (cls) {
+			case NodeClass::Mix: return input == "fg" || input == "bg";
+			case NodeClass::Weight: return input == "in";
+			case NodeClass::Layer: return input == "top" || input == "base";
+			default: return false;
+			}
+		}
+
+		// Coordinate inputs of a node (language reference §3.1): an image node's texcoord, splitlr/splittb's texcoord,
+		// heighttonormal's input, a custom node's passthrough or provided-rule inputs.
+		bool IsCoordinateInput(const MaterialGraph& graph, const GraphBody& body, NodeId node, uint32_t k, const std::string& name) {
+			const slab::mg::Node& n = body.nodes[node];
+			if (n.cls == NodeClass::Value && n.def < NodeDefs().size()) {
+				const NodeDef& def = GetNodeDef(n.def);
+				if (def.cls == NodeDefClass::Texture) {
+					return name == "texcoord" || (def.op == Op::Heighttonormal && name == "in");
+				}
+				return (def.op == Op::Splitlr || def.op == Op::Splittb) && name == "texcoord";
+			}
+			if (n.cls == NodeClass::Custom && n.def < graph.customDefs.size()) {
+				const CustomNodeDef& c = graph.customDefs[n.def];
+				if (c.derivative == DerivativeRule::Passthrough) {
+					return name == c.derivativeInput;
+				}
+				if (c.derivative == DerivativeRule::Provided) {
+					return k < c.inputs.size() && IsFloatValued(c.inputs[k].type.base);
+				}
+			}
+			return false;
+		}
+
+		// Backward propagation over one body. masks: slices per node (seeded); coverageSurface: surface nodes whose root
+		// coverage the coverage slice reads; coordinate: coordinate-subgraph flags (seeded inside). Calls collect seeds for
+		// their functions.
+		void Propagate(const MaterialGraph& graph, const GraphBody& body, std::vector<uint32_t>& masks, std::vector<bool>& coverageSurface,
+			std::vector<bool>& coordinate, std::vector<uint32_t>& functionSeeds, std::vector<bool>& functionCoordinateSeeds) {
+			for (size_t i = body.nodes.size(); i-- > 0;) {
+				const NodeId id = static_cast<NodeId>(i);
+				const slab::mg::Node& n = body.nodes[id];
+				if (coverageSurface[id] && (n.cls == NodeClass::External || n.cls == NodeClass::Call || n.cls == NodeClass::Custom)) {
+					masks[id] |= kSliceCoverage; // a field surface or a function's surface: its whole cone, conservatively
+				}
+				if (n.cls == NodeClass::Call && n.def < graph.functions.size()) {
+					functionSeeds[n.def] |= masks[id];
+					if (coordinate[id]) {
+						functionCoordinateSeeds[n.def] = true;
+					}
+				}
+				const std::vector<std::string> names = InputNamesOf(graph, body, id);
+				for (uint32_t k = 0; k < n.inputCount; ++k) {
+					const Input& in = body.inputs[n.firstInput + k];
+					if (in.source != InputSource::Connection || in.port.node >= id) {
+						continue;
+					}
+					const NodeId src = in.port.node;
+					masks[src] |= masks[id];
+					const std::string& name = k < names.size() ? names[k] : std::string();
+					if (coverageSurface[id]) {
+						if (IsSurfaceOperandInput(n.cls, name)) {
+							coverageSurface[src] = true;
+						} else if ((n.cls == NodeClass::Mix && name == "mix") || (n.cls == NodeClass::Weight && name == "weight")) {
+							masks[src] |= kSliceCoverage;
+						}
+					}
+					if (coordinate[id] || IsCoordinateInput(graph, body, id, k, name)) {
+						coordinate[src] = true;
+					}
+				}
+			}
+		}
+	} // namespace
+
+	SliceAnalysis AnalyzeSlices(const MaterialGraph& graph) {
+		SliceAnalysis a;
+		const size_t count = graph.body.nodes.size();
+		a.nodeSlices.assign(count, 0u);
+		a.coordinate.assign(count, false);
+		std::vector<bool> coverageSurface(count, false);
+		const auto seed = [&](Port p, uint32_t mask) {
+			if (p.Valid() && p.node < count) {
+				a.nodeSlices[p.node] |= mask;
+			}
+		};
+		const MaterialOutputs& o = graph.outputs;
+		seed(o.surface, kSliceSurface);
+		seed(o.occlusion, kSliceSurface);
+		for (const BlendExport& e : o.blend) {
+			seed(e.port, kSliceSurface);
+		}
+		seed(o.displacement, kSliceDisplacement);
+		seed(o.alphaCutoff, kSliceCoverage);
+		if (o.coverage.Valid()) {
+			seed(o.coverage, kSliceCoverage);
+		} else if (o.surface.Valid() && o.surface.node < count) {
+			coverageSurface[o.surface.node] = true;
+		}
+
+		const size_t functions = graph.functions.size();
+		std::vector<uint32_t> functionSeeds(functions, 0u);
+		std::vector<bool> functionCoordinateSeeds(functions, false);
+		Propagate(graph, graph.body, a.nodeSlices, coverageSurface, a.coordinate, functionSeeds, functionCoordinateSeeds);
+
+		a.functionSlices.resize(functions);
+		a.functionCoordinate.resize(functions);
+		// Functions only call earlier-defined functions or each other acyclically; iterate to a fixed point.
+		bool changed = true;
+		std::vector<uint32_t> applied(functions, 0xffffffffu);
+		std::vector<bool> appliedCoordinate(functions, false);
+		while (changed) {
+			changed = false;
+			for (size_t f = 0; f < functions; ++f) {
+				if (applied[f] == functionSeeds[f] && appliedCoordinate[f] == functionCoordinateSeeds[f]) {
+					continue;
+				}
+				applied[f] = functionSeeds[f];
+				appliedCoordinate[f] = functionCoordinateSeeds[f];
+				changed = true;
+				const GraphBody& body = graph.functions[f].body;
+				std::vector<uint32_t> masks(body.nodes.size(), 0u);
+				std::vector<bool> cover(body.nodes.size(), false);
+				std::vector<bool> coord(body.nodes.size(), false);
+				for (const FunctionOutput& out : graph.functions[f].outputs) {
+					if (out.port.Valid() && out.port.node < body.nodes.size()) {
+						masks[out.port.node] |= functionSeeds[f];
+						if (functionCoordinateSeeds[f]) {
+							coord[out.port.node] = true;
+						}
+					}
+				}
+				std::vector<uint32_t> nestedSeeds(functions, 0u);
+				std::vector<bool> nestedCoordinate(functions, false);
+				Propagate(graph, body, masks, cover, coord, nestedSeeds, nestedCoordinate);
+				a.functionSlices[f] = std::move(masks);
+				a.functionCoordinate[f] = std::move(coord);
+				for (size_t g = 0; g < functions; ++g) {
+					functionSeeds[g] |= nestedSeeds[g];
+					functionCoordinateSeeds[g] = functionCoordinateSeeds[g] || nestedCoordinate[g];
+				}
+			}
+		}
+		for (size_t f = 0; f < functions; ++f) {
+			if (a.functionSlices[f].empty()) {
+				a.functionSlices[f].assign(graph.functions[f].body.nodes.size(), 0u);
+				a.functionCoordinate[f].assign(graph.functions[f].body.nodes.size(), false);
+			}
+		}
+		return a;
+	}
+
+	// --- Dump -----------------------------------------------------------------------------------------------------------
+
+	namespace {
+		void DumpBody(const MaterialGraph& graph, const GraphBody& body, std::ostringstream& out, const char* indent) {
+			for (NodeId id = 0; id < body.nodes.size(); ++id) {
+				const slab::mg::Node& n = body.nodes[id];
+				out << indent << id << " " << NodeClassName(n.cls) << " ";
+				switch (n.cls) {
+				case NodeClass::Value:
+				case NodeClass::External:
+				case NodeClass::Mix:
+				case NodeClass::Weight:
+				case NodeClass::Layer: out << (n.def < NodeDefs().size() ? GetNodeDef(n.def).name : std::string("?")); break;
+				case NodeClass::Closure: out << (n.def < KindSchemaCount() ? GetKindSchema(n.def).node : std::string("?")); break;
+				case NodeClass::Call: out << (n.def < graph.functions.size() ? graph.functions[n.def].name : std::string("?")); break;
+				case NodeClass::Custom: out << (n.def < graph.customDefs.size() ? graph.customDefs[n.def].name : std::string("?")); break;
+				case NodeClass::Parameter: out << "#" << n.def; break;
+				}
+				out << " '" << n.name << "' ->";
+				for (uint32_t k = 0; k < n.outputCount; ++k) {
+					out << " " << FormatType(body.outputTypes[n.firstOutput + k]);
+				}
+				if (n.external != kInvalid) {
+					out << " [decl " << n.external << "]";
+				}
+				if (n.colorSpace != kWorkingColorSpace) {
+					out << " [" << ColorSpaceName(n.colorSpace) << "]";
+				}
+				out << "\n";
+				const std::vector<std::string> names = InputNamesOf(graph, body, id);
+				for (uint32_t k = 0; k < n.inputCount; ++k) {
+					const Input& in = body.inputs[n.firstInput + k];
+					out << indent << "    " << (k < names.size() ? names[k] : std::string("?")) << " = ";
+					if (in.source == InputSource::Connection) {
+						out << "node " << in.port.node << "." << in.port.output;
+					} else if (in.literal < graph.literals.size()) {
+						out << TypeName(graph.literals[in.literal].type) << " \"" << FormatValue(graph.literals[in.literal]) << "\"";
+					}
+					out << "\n";
+				}
+			}
+		}
+	} // namespace
+
+	std::string DumpMaterialGraph(const MaterialGraph& graph) {
+		std::ostringstream out;
+		out << "material " << graph.name << "\n";
+		DumpBody(graph, graph.body, out, "  ");
+		for (size_t i = 0; i < graph.externals.size(); ++i) {
+			const ExternalDecl& e = graph.externals[i];
+			out << "  decl " << i << " '" << e.name << "' " << FormatType(e.type) << " missing=" << MissingPolicyName(e.missing) << " node "
+				<< e.node << (e.function == kInvalid ? "" : " in function " + std::to_string(e.function)) << "\n";
+		}
+		for (size_t f = 0; f < graph.functions.size(); ++f) {
+			const GraphFunction& fn = graph.functions[f];
+			out << "  function " << f << " " << fn.name << " (" << fn.node << ")\n";
+			for (const FunctionParameter& p : fn.parameters) {
+				out << "    param " << p.name << " " << FormatType(p.type) << "\n";
+			}
+			DumpBody(graph, fn.body, out, "      ");
+			for (const FunctionOutput& o : fn.outputs) {
+				out << "    output " << o.name << " = node " << o.port.node << "." << o.port.output << "\n";
+			}
+		}
+		const MaterialOutputs& o = graph.outputs;
+		const auto port = [](Port p) { return p.Valid() ? "node " + std::to_string(p.node) + "." + std::to_string(p.output) : std::string("unset"); };
+		out << "  outputs surface=" << port(o.surface) << " coverage=" << port(o.coverage) << " alpha=" << AlphaModeName(o.alphaMode)
+			<< " cutoff=" << port(o.alphaCutoff) << " twoSided=" << (o.twoSided ? "true" : "false") << " displacement=" << port(o.displacement)
+			<< " occlusion=" << port(o.occlusion);
+		for (const BlendExport& e : o.blend) {
+			out << " blend." << e.name << "=" << port(e.port);
+		}
+		out << "\n";
+		return out.str();
+	}
+
+} // namespace slab::mg

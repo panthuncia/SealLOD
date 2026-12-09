@@ -10,6 +10,12 @@ if(NOT DEFINED PROJECT_NAME)
 endif()
 
 add_library(SlabCore STATIC
+    "include/SlabCore/MaterialGraph.h"
+    "include/SlabCore/MaterialNodeDefs.h"
+    "include/SlabCore/MaterialProviders.h"
+    "include/SlabCore/MaterialReference.h"
+    "include/SlabCore/MaterialTypes.h"
+    "include/SlabCore/MaterialValidate.h"
     "include/SlabCore/SlabCompiler.h"
     "include/SlabCore/SlabCompose.h"
     "include/SlabCore/SlabFit.h"
@@ -26,6 +32,15 @@ add_library(SlabCore STATIC
     "include/SlabCore/SlabSurface.h"
     "include/SlabCore/SlabTables.h"
     "include/SlabCore/SlabValidate.h"
+    "src/MaterialGraph.cpp"
+    "src/MaterialNodeDefs.cpp"
+    "src/MaterialNodeDefs.inc"
+    "src/MaterialProviders.cpp"
+    "src/MaterialReference.cpp"
+    "src/MaterialStdlibCpu.cpp"
+    "src/MaterialStdlibCpu.h"
+    "src/MaterialTypes.cpp"
+    "src/MaterialValidate.cpp"
     "src/SlabCompiler.cpp"
     "src/SlabCompose.cpp"
     "src/SlabFit.cpp"
@@ -81,6 +96,13 @@ target_compile_definitions(SlabSurfaceTests PRIVATE
     "SLAB_KINDS_HLSL_PATH=\"${CMAKE_CURRENT_LIST_DIR}/../shaders/include/slabKinds.hlsli\""
     "SLAB_REGISTERED_KINDS_HLSL_PATH=\"${CMAKE_CURRENT_LIST_DIR}/../shaders/kinds/slabRegisteredKinds.hlsli\"")
 
+# The material graph IR (Materials_Overhaul_Plan.md OP1; docs/material/Materials_Graph_IR.md): construction, validation and
+# the provider link; the reference interpreter, which links the baked tables for Parameter-mode mixes (the fit's merge).
+add_executable(MaterialGraphTests "tests/MaterialGraphTests.cpp")
+target_link_libraries(MaterialGraphTests PRIVATE SlabCore)
+add_executable(MaterialReferenceTests "tests/MaterialReferenceTests.cpp")
+target_link_libraries(MaterialReferenceTests PRIVATE SlabCore SlabTablesBaked)
+
 # The f64 reference for scripts (furnace predictions and the like).
 add_executable(SlabReferenceTool "tools/SlabReferenceTool.cpp")
 target_link_libraries(SlabReferenceTool PRIVATE SlabCore)
@@ -92,7 +114,7 @@ target_link_libraries(SlabTablesBaked PUBLIC SlabCore)
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)
 
-foreach(_slab_target SlabCore SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
+foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
     set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
     if(MSVC)
@@ -108,3 +130,5 @@ add_test(NAME SlabFitTests COMMAND SlabFitTests)
 add_test(NAME SlabRecordTests COMMAND SlabRecordTests)
 add_test(NAME SlabGlintTests COMMAND SlabGlintTests)
 add_test(NAME SlabSurfaceTests COMMAND SlabSurfaceTests)
+add_test(NAME MaterialGraphTests COMMAND MaterialGraphTests)
+add_test(NAME MaterialReferenceTests COMMAND MaterialReferenceTests)

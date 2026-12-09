@@ -1,0 +1,1596 @@
+#include "SlabCore/MaterialReference.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+#include "MaterialStdlibCpu.h"
+#include "SlabCore/MaterialValidate.h"
+#include "SlabCore/SlabFit.h"
+#include "SlabCore/SlabKinds.h"
+#include "SlabCore/SlabValidate.h"
+
+namespace slab::mg {
+
+	// --- Numeric rules (language reference §2.3) ------------------------------------------------------------------------
+
+	namespace rules {
+		double Divide(double a, double b) { return b == 0.0 ? 0.0 : a / b; }
+		double Sqrt(double x) { return std::sqrt(std::max(x, 0.0)); }
+		double Power(double x, double y) {
+			const double base = std::max(x, 0.0);
+			if (base == 0.0) {
+				return y == 0.0 ? 1.0 : (y < 0.0 ? 0.0 : 0.0);
+			}
+			return std::pow(base, y);
+		}
+		double Ln(double x) { return std::log(std::max(x, static_cast<double>(FLT_MIN))); }
+		double Modulo(double a, double b) { return b == 0.0 ? 0.0 : a - b * std::floor(a / b); }
+		double Clamp(double x, double low, double high) { return std::min(std::max(x, low), high); }
+		double Smoothstep(double x, double low, double high) {
+			if (x >= high) {
+				return 1.0;
+			}
+			if (x <= low) {
+				return 0.0;
+			}
+			const double t = std::clamp((x - low) / (high - low), 0.0, 1.0);
+			return t * t * (3.0 - 2.0 * t);
+		}
+		double Remap(double x, double inLow, double inHigh, double outLow, double outHigh) {
+			return outLow + Divide((x - inLow) * (outHigh - outLow), inHigh - inLow);
+		}
+		double Asin(double x) { return std::asin(std::clamp(x, -1.0, 1.0)); }
+		double Acos(double x) { return std::acos(std::clamp(x, -1.0, 1.0)); }
+		double Atan2(double y, double x) { return (y == 0.0 && x == 0.0) ? 0.0 : std::atan2(y, x); }
+		double Round(double x) { return std::nearbyint(x); }
+		int32_t ToInteger(double x) {
+			if (std::isnan(x)) {
+				return 0;
+			}
+			if (x >= 2147483647.0) {
+				return std::numeric_limits<int32_t>::max();
+			}
+			if (x <= -2147483648.0) {
+				return std::numeric_limits<int32_t>::min();
+			}
+			return static_cast<int32_t>(x);
+		}
+	} // namespace rules
+
+	namespace {
+
+		using cpu::F2;
+		using cpu::F3;
+		using cpu::F4;
+
+		double Scalar(const Value& v) {
+			if (v.type == BaseType::Integer) {
+				return v.i;
+			}
+			if (v.type == BaseType::Boolean) {
+				return v.b ? 1.0 : 0.0;
+			}
+			return v.f[0];
+		}
+		// Component k of a, a scalar operand broadcast.
+		double Component(const Value& a, uint32_t k) {
+			const uint32_t n = a.Components();
+			if (n == 0) {
+				return Scalar(a);
+			}
+			return n == 1 ? a.f[0] : a.f[k];
+		}
+		template <typename F>
+		Value Map(BaseType type, F f) {
+			Value out = Value::Of(type);
+			for (uint32_t k = 0; k < FloatComponents(type); ++k) {
+				out.f[k] = f(k);
+			}
+			return out;
+		}
+		F2 ToF2(const Value& v) { return { static_cast<float>(Component(v, 0)), static_cast<float>(Component(v, 1)) }; }
+		F3 ToF3(const Value& v) { return { static_cast<float>(Component(v, 0)), static_cast<float>(Component(v, 1)), static_cast<float>(Component(v, 2)) }; }
+		F4 ToF4(const Value& v) {
+			return { static_cast<float>(Component(v, 0)), static_cast<float>(Component(v, 1)), static_cast<float>(Component(v, 2)), static_cast<float>(Component(v, 3)) };
+		}
+		template <size_t N>
+		Value FromF(BaseType type, const std::array<float, N>& a) {
+			Value out = Value::Of(type);
+			for (uint32_t k = 0; k < FloatComponents(type) && k < N; ++k) {
+				out.f[k] = a[k];
+			}
+			return out;
+		}
+		Vec3 ToVec3(const Value& v) { return { Component(v, 0), Component(v, 1), Component(v, 2) }; }
+		Value FromVec3(BaseType type, Vec3 v) {
+			Value out = Value::Of(type);
+			out.f[0] = v.x;
+			out.f[1] = v.y;
+			out.f[2] = v.z;
+			return out;
+		}
+
+		// --- Matrices: row-major, row vectors (language reference §2.5) ---
+
+		uint32_t MatrixSize(BaseType t) { return t == BaseType::Matrix44 ? 4u : 3u; }
+
+		Value MatMul(const Value& a, const Value& b) {
+			const uint32_t n = MatrixSize(a.type);
+			Value out = Value::Of(a.type);
+			for (uint32_t r = 0; r < n; ++r) {
+				for (uint32_t c = 0; c < n; ++c) {
+					double s = 0.0;
+					for (uint32_t k = 0; k < n; ++k) {
+						s += a.f[r * n + k] * b.f[k * n + c];
+					}
+					out.f[r * n + c] = s;
+				}
+			}
+			return out;
+		}
+
+		Value Transpose(const Value& a) {
+			const uint32_t n = MatrixSize(a.type);
+			Value out = Value::Of(a.type);
+			for (uint32_t r = 0; r < n; ++r) {
+				for (uint32_t c = 0; c < n; ++c) {
+					out.f[c * n + r] = a.f[r * n + c];
+				}
+			}
+			return out;
+		}
+
+		double Determinant(const Value& a) {
+			const uint32_t n = MatrixSize(a.type);
+			std::array<double, 16> m = a.f;
+			double det = 1.0;
+			for (uint32_t c = 0; c < n; ++c) {
+				uint32_t pivot = c;
+				for (uint32_t r = c + 1; r < n; ++r) {
+					if (std::abs(m[r * n + c]) > std::abs(m[pivot * n + c])) {
+						pivot = r;
+					}
+				}
+				if (m[pivot * n + c] == 0.0) {
+					return 0.0;
+				}
+				if (pivot != c) {
+					for (uint32_t k = 0; k < n; ++k) {
+						std::swap(m[pivot * n + k], m[c * n + k]);
+					}
+					det = -det;
+				}
+				det *= m[c * n + c];
+				for (uint32_t r = c + 1; r < n; ++r) {
+					const double f = m[r * n + c] / m[c * n + c];
+					for (uint32_t k = c; k < n; ++k) {
+						m[r * n + k] -= f * m[c * n + k];
+					}
+				}
+			}
+			return det;
+		}
+
+		// The inverse; the zero matrix when singular (§2.3).
+		Value Inverse(const Value& a) {
+			const uint32_t n = MatrixSize(a.type);
+			std::array<double, 16> m = a.f;
+			Value inv = Value::Identity(a.type);
+			for (uint32_t c = 0; c < n; ++c) {
+				uint32_t pivot = c;
+				for (uint32_t r = c + 1; r < n; ++r) {
+					if (std::abs(m[r * n + c]) > std::abs(m[pivot * n + c])) {
+						pivot = r;
+					}
+				}
+				if (m[pivot * n + c] == 0.0) {
+					return Value::Of(a.type);
+				}
+				for (uint32_t k = 0; k < n; ++k) {
+					std::swap(m[pivot * n + k], m[c * n + k]);
+					std::swap(inv.f[pivot * n + k], inv.f[c * n + k]);
+				}
+				const double d = m[c * n + c];
+				for (uint32_t k = 0; k < n; ++k) {
+					m[c * n + k] /= d;
+					inv.f[c * n + k] /= d;
+				}
+				for (uint32_t r = 0; r < n; ++r) {
+					if (r == c) {
+						continue;
+					}
+					const double f = m[r * n + c];
+					for (uint32_t k = 0; k < n; ++k) {
+						m[r * n + k] -= f * m[c * n + k];
+						inv.f[r * n + k] -= f * inv.f[c * n + k];
+					}
+				}
+			}
+			return inv;
+		}
+
+		// v·M for a row vector of length n (n = the matrix size), or (v, 1)·M dropping the last component when v is one shorter.
+		std::array<double, 4> RowTimes(const std::array<double, 4>& v, uint32_t length, const Value& m) {
+			const uint32_t n = MatrixSize(m.type);
+			std::array<double, 4> in{};
+			for (uint32_t k = 0; k < n; ++k) {
+				in[k] = k < length ? v[k] : 1.0;
+			}
+			std::array<double, 4> out{};
+			for (uint32_t c = 0; c < n; ++c) {
+				double s = 0.0;
+				for (uint32_t k = 0; k < n; ++k) {
+					s += in[k] * m.f[k * n + c];
+				}
+				out[c] = s;
+			}
+			return out;
+		}
+
+		// --- Geometric spaces for transforms ---
+
+		struct Warnings {
+			std::vector<std::string>* out = nullptr;
+			void Add(std::string s) const {
+				if (out) {
+					out->push_back(std::move(s));
+				}
+			}
+		};
+
+		Value SampleMatrix(const SampleInputs* sample, const std::string& name, bool& found) {
+			const Value* m = sample ? sample->Find(name) : nullptr;
+			found = m && m->type == BaseType::Matrix44;
+			return found ? *m : Value::Identity(BaseType::Matrix44);
+		}
+
+		Vec3 SampleVec3(const SampleInputs* sample, const char* name, Vec3 fallback) {
+			const Value* v = sample ? sample->Find(name) : nullptr;
+			return v && v->Components() >= 3 ? ToVec3(*v) : fallback;
+		}
+
+		enum class TransformKind { Point, Vector, Normal };
+
+		Vec3 Mul3(Vec3 v, const Value& m, bool translate) {
+			const std::array<double, 4> r = RowTimes({ v.x, v.y, v.z, 1.0 }, translate ? 3u : 4u, m);
+			if (!translate) {
+				// a direction: (v, 0)·M
+				const std::array<double, 4> d = RowTimes({ v.x, v.y, v.z, 0.0 }, 4u, m);
+				return { d[0], d[1], d[2] };
+			}
+			return { r[0], r[1], r[2] };
+		}
+
+		Vec3 ToWorld(Space from, Vec3 v, TransformKind kind, const SampleInputs* sample, const Warnings& w) {
+			switch (from) {
+			case Space::World:
+			case Space::None: return v;
+			case Space::Tangent: {
+				const Vec3 t = SampleVec3(sample, "Tworld", { 1.0, 0.0, 0.0 });
+				const Vec3 b = SampleVec3(sample, "Bworld", { 0.0, 1.0, 0.0 });
+				const Vec3 n = SampleVec3(sample, "Nworld", { 0.0, 0.0, 1.0 });
+				return t * Splat(v.x) + b * Splat(v.y) + n * Splat(v.z);
+			}
+			case Space::Object:
+			case Space::Model: {
+				bool found = false;
+				const std::string name = std::string("matrix.") + SpaceName(from) + "_to_world";
+				const Value m = SampleMatrix(sample, name, found);
+				if (!found) {
+					w.Add("no " + name + " in the sample: identity");
+				}
+				if (kind == TransformKind::Normal) {
+					return Mul3(v, Transpose(Inverse(m)), false);
+				}
+				return Mul3(v, m, kind == TransformKind::Point);
+			}
+			}
+			return v;
+		}
+
+		Vec3 FromWorld(Space to, Vec3 v, TransformKind kind, const SampleInputs* sample, const Warnings& w) {
+			switch (to) {
+			case Space::World:
+			case Space::None: return v;
+			case Space::Tangent: {
+				const Vec3 t = SampleVec3(sample, "Tworld", { 1.0, 0.0, 0.0 });
+				const Vec3 b = SampleVec3(sample, "Bworld", { 0.0, 1.0, 0.0 });
+				const Vec3 n = SampleVec3(sample, "Nworld", { 0.0, 0.0, 1.0 });
+				return { Dot(v, t), Dot(v, b), Dot(v, n) };
+			}
+			case Space::Object:
+			case Space::Model: {
+				bool found = false;
+				const std::string name = std::string("matrix.") + SpaceName(to) + "_to_world";
+				const Value m = SampleMatrix(sample, name, found);
+				if (!found) {
+					w.Add("no " + name + " in the sample: identity");
+				}
+				if (kind == TransformKind::Normal) {
+					return Mul3(v, Transpose(m), false); // n·((M^-1)^-1)^T
+				}
+				return Mul3(v, Inverse(m), kind == TransformKind::Point);
+			}
+			}
+			return v;
+		}
+
+		Value Convert(const Value& in, BaseType to) {
+			Value out = Value::Of(to);
+			const uint32_t inN = in.Components();
+			const uint32_t outN = FloatComponents(to);
+			if (to == BaseType::Boolean) {
+				out.b = Scalar(in) != 0.0;
+				return out;
+			}
+			if (to == BaseType::Integer) {
+				out.i = in.type == BaseType::Boolean ? (in.b ? 1 : 0) : rules::ToInteger(Scalar(in));
+				return out;
+			}
+			if (inN <= 1) {
+				const double s = Scalar(in);
+				for (uint32_t k = 0; k < outN; ++k) {
+					out.f[k] = s;
+				}
+				return out;
+			}
+			for (uint32_t k = 0; k < outN; ++k) {
+				out.f[k] = k < inN ? in.f[k] : (k == 3 ? 1.0 : 0.0);
+			}
+			return out;
+		}
+
+		bool IsColor(BaseType t) { return t == BaseType::Color3 || t == BaseType::Color4; }
+
+		Value Decode(Value v, ColorSpace space) {
+			if (!IsColor(v.type) || IsIdentityColorSpace(space)) {
+				return v;
+			}
+			const std::array<double, 3> rgb = DecodeToWorking(space, { v.f[0], v.f[1], v.f[2] });
+			v.f[0] = rgb[0];
+			v.f[1] = rgb[1];
+			v.f[2] = rgb[2];
+			return v;
+		}
+
+		// Leading components of a value as a type (a provider's stream into a declaration).
+		Value Reshape(const Value& in, BaseType to) {
+			if (in.type == to) {
+				return in;
+			}
+			if (IsFloatValued(to) && IsFloatValued(in.type)) {
+				Value out = Value::Of(to);
+				for (uint32_t k = 0; k < FloatComponents(to); ++k) {
+					out.f[k] = k < in.Components() ? in.f[k] : (k == 3 ? 1.0 : 0.0);
+				}
+				return out;
+			}
+			return Convert(in, to);
+		}
+
+		// --- Value nodes ---
+
+		struct Inputs {
+			const NodeDef& def;
+			std::span<const Value> values;
+			const Value& operator[](std::string_view name) const {
+				const uint32_t k = def.InputIndex(name);
+				if (k == kInvalid || k >= values.size()) {
+					throw std::invalid_argument(def.name + ": no input " + std::string(name));
+				}
+				return values[k];
+			}
+			bool Has(std::string_view name) const { return def.InputIndex(name) != kInvalid; }
+		};
+
+		template <typename F>
+		Value Unary(const Inputs& in, BaseType type, F f) {
+			const Value& a = in["in"];
+			return Map(type, [&](uint32_t k) { return f(Component(a, k)); });
+		}
+		template <typename F>
+		Value Binary(const Inputs& in, BaseType type, F f, const char* a = "in1", const char* b = "in2") {
+			const Value& x = in[a];
+			const Value& y = in[b];
+			return Map(type, [&](uint32_t k) { return f(Component(x, k), Component(y, k)); });
+		}
+
+		// Integer arithmetic wraps as HLSL's does.
+		int32_t Wrap(int64_t v) { return static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint64_t>(v))); }
+
+		bool EvaluatePrimitiveImpl(const NodeDef& def, std::span<const Value> values, const SampleInputs* sample, std::vector<Value>& out,
+			std::string& error, const Warnings& warnings) {
+			const Inputs in{ def, values };
+			const BaseType type = def.outputs.empty() ? BaseType::Invalid : def.outputs[0].type;
+			out.assign(def.outputs.size(), Value());
+			for (size_t k = 0; k < def.outputs.size(); ++k) {
+				out[k] = Value::Of(def.outputs[k].type);
+			}
+			Value& r = out.empty() ? out.emplace_back() : out[0];
+			const auto fg = [&] { return std::pair<const Value&, const Value&>(in["fg"], in["bg"]); };
+			switch (def.op) {
+			case Op::Constant: r = in["value"]; return true;
+			case Op::Dot: r = in["in"]; return true;
+			case Op::Absval: r = Unary(in, type, [](double x) { return std::abs(x); }); return true;
+			case Op::Ceil:
+			case Op::Floor:
+			case Op::Round: {
+				const auto f = [&](double x) { return def.op == Op::Ceil ? std::ceil(x) : def.op == Op::Floor ? std::floor(x) : rules::Round(x); };
+				if (type == BaseType::Integer) {
+					r.i = rules::ToInteger(f(Scalar(in["in"])));
+				} else {
+					r = Unary(in, type, f);
+				}
+				return true;
+			}
+			case Op::Fract: r = Unary(in, type, [](double x) { return x - std::floor(x); }); return true;
+			case Op::Sign: r = Unary(in, type, [](double x) { return x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0); }); return true;
+			case Op::Sin: r = Unary(in, type, [](double x) { return std::sin(x); }); return true;
+			case Op::Cos: r = Unary(in, type, [](double x) { return std::cos(x); }); return true;
+			case Op::Tan: r = Unary(in, type, [](double x) { return std::tan(x); }); return true;
+			case Op::Asin: r = Unary(in, type, rules::Asin); return true;
+			case Op::Acos: r = Unary(in, type, rules::Acos); return true;
+			case Op::Exp: r = Unary(in, type, [](double x) { return std::exp(x); }); return true;
+			case Op::Ln: r = Unary(in, type, rules::Ln); return true;
+			case Op::Sqrt: r = Unary(in, type, rules::Sqrt); return true;
+			case Op::Atan2: r = Binary(in, type, rules::Atan2, "iny", "inx"); return true;
+			case Op::Add:
+			case Op::Subtract:
+			case Op::Multiply:
+			case Op::Divide: {
+				const Value& a = in["in1"];
+				const Value& b = in["in2"];
+				if (type == BaseType::Integer) {
+					const int64_t x = a.i, y = b.i;
+					r.i = def.op == Op::Add ? Wrap(x + y) : def.op == Op::Subtract ? Wrap(x - y) : def.op == Op::Multiply ? Wrap(x * y)
+						: (y == 0 ? 0 : Wrap(x / y));
+					return true;
+				}
+				if (IsMatrix(type) && IsMatrix(b.type)) {
+					if (def.op == Op::Multiply) {
+						r = MatMul(a, b);
+						return true;
+					}
+					if (def.op == Op::Divide) {
+						r = MatMul(a, Inverse(b));
+						return true;
+					}
+				}
+				switch (def.op) {
+				case Op::Add: r = Map(type, [&](uint32_t k) { return Component(a, k) + Component(b, k); }); break;
+				case Op::Subtract: r = Map(type, [&](uint32_t k) { return Component(a, k) - Component(b, k); }); break;
+				case Op::Multiply: r = Map(type, [&](uint32_t k) { return Component(a, k) * Component(b, k); }); break;
+				default: r = Map(type, [&](uint32_t k) { return rules::Divide(Component(a, k), Component(b, k)); }); break;
+				}
+				return true;
+			}
+			case Op::Modulo: r = Binary(in, type, rules::Modulo); return true;
+			case Op::Power: r = Binary(in, type, rules::Power); return true;
+			case Op::Min: r = Binary(in, type, [](double a, double b) { return b < a ? b : a; }); return true;
+			case Op::Max: r = Binary(in, type, [](double a, double b) { return b > a ? b : a; }); return true;
+			case Op::Invert: r = Binary(in, type, [](double x, double amount) { return amount - x; }, "in", "amount"); return true;
+			case Op::Clamp: {
+				const Value &x = in["in"], &lo = in["low"], &hi = in["high"];
+				r = Map(type, [&](uint32_t k) { return rules::Clamp(Component(x, k), Component(lo, k), Component(hi, k)); });
+				return true;
+			}
+			case Op::Smoothstep: {
+				const Value &x = in["in"], &lo = in["low"], &hi = in["high"];
+				r = Map(type, [&](uint32_t k) { return rules::Smoothstep(Component(x, k), Component(lo, k), Component(hi, k)); });
+				return true;
+			}
+			case Op::Remap: {
+				const Value &x = in["in"], &il = in["inlow"], &ih = in["inhigh"], &ol = in["outlow"], &oh = in["outhigh"];
+				r = Map(type, [&](uint32_t k) { return rules::Remap(Component(x, k), Component(il, k), Component(ih, k), Component(ol, k), Component(oh, k)); });
+				return true;
+			}
+			case Op::Mix: {
+				const auto [f, b] = fg();
+				const Value& m = in["mix"];
+				r = Map(type, [&](uint32_t k) { return Component(b, k) * (1.0 - Component(m, k)) + Component(f, k) * Component(m, k); });
+				return true;
+			}
+			case Op::Dotproduct: {
+				const Value &a = in["in1"], &b = in["in2"];
+				double s = 0.0;
+				for (uint32_t k = 0; k < a.Components(); ++k) {
+					s += a.f[k] * b.f[k];
+				}
+				r.f[0] = s;
+				return true;
+			}
+			case Op::Crossproduct: r = FromVec3(type, Cross(ToVec3(in["in1"]), ToVec3(in["in2"]))); return true;
+			case Op::Magnitude: {
+				const Value& a = in["in"];
+				double s = 0.0;
+				for (uint32_t k = 0; k < a.Components(); ++k) {
+					s += a.f[k] * a.f[k];
+				}
+				r.f[0] = std::sqrt(s);
+				return true;
+			}
+			case Op::Normalize: {
+				const Value& a = in["in"];
+				double s = 0.0;
+				for (uint32_t k = 0; k < a.Components(); ++k) {
+					s += a.f[k] * a.f[k];
+				}
+				const double l = std::sqrt(s);
+				r = Map(type, [&](uint32_t k) { return l == 0.0 ? 0.0 : a.f[k] / l; });
+				return true;
+			}
+			case Op::Combine2:
+			case Op::Combine3:
+			case Op::Combine4: {
+				uint32_t k = 0;
+				for (const Value& v : values) {
+					const uint32_t n = std::max(v.Components(), 1u);
+					for (uint32_t c = 0; c < n && k < FloatComponents(type); ++c) {
+						r.f[k++] = Component(v, c);
+					}
+				}
+				return true;
+			}
+			case Op::Extract: {
+				const Value& a = in["in"];
+				const int32_t index = in["index"].i;
+				r.f[0] = index >= 0 && static_cast<uint32_t>(index) < a.Components() ? a.f[index] : 0.0;
+				return true;
+			}
+			case Op::Convert: r = Convert(in["in"], type); return true;
+			case Op::And: r.b = in["in1"].b && in["in2"].b; return true;
+			case Op::Or: r.b = in["in1"].b || in["in2"].b; return true;
+			case Op::Not: r.b = !in["in"].b; return true;
+			case Op::Ifgreater:
+			case Op::Ifgreatereq:
+			case Op::Ifequal: {
+				const Value &a = in["value1"], &b = in["value2"];
+				bool c = false;
+				if (def.op == Op::Ifequal) {
+					c = true;
+					const uint32_t n = std::max(a.Components(), 1u);
+					for (uint32_t k = 0; k < n; ++k) {
+						c = c && Component(a, k) == Component(b, k);
+					}
+					if (a.type == BaseType::Boolean) {
+						c = a.b == b.b;
+					}
+				} else {
+					c = def.op == Op::Ifgreater ? Scalar(a) > Scalar(b) : Scalar(a) >= Scalar(b);
+				}
+				if (in.Has("in1")) {
+					r = c ? in["in1"] : in["in2"];
+				} else {
+					r.b = c;
+				}
+				return true;
+			}
+			case Op::Creatematrix: {
+				const uint32_t n = MatrixSize(type);
+				const char* names[] = { "in1", "in2", "in3", "in4" };
+				for (uint32_t row = 0; row < n; ++row) {
+					if (!in.Has(names[row])) {
+						continue;
+					}
+					const Value& v = in[names[row]];
+					for (uint32_t c = 0; c < n; ++c) {
+						r.f[row * n + c] = c < v.Components() ? v.f[c] : (c == 3 && row == 3 ? 1.0 : 0.0);
+					}
+				}
+				return true;
+			}
+			case Op::Transpose: r = Transpose(in["in"]); return true;
+			case Op::Determinant: r.f[0] = Determinant(in["in"]); return true;
+			case Op::Invertmatrix: r = Inverse(in["in"]); return true;
+			case Op::Transformmatrix: {
+				const Value& v = in["in"];
+				const Value& m = in["mat"];
+				std::array<double, 4> a{};
+				for (uint32_t k = 0; k < v.Components(); ++k) {
+					a[k] = v.f[k];
+				}
+				const std::array<double, 4> res = RowTimes(a, v.Components(), m);
+				for (uint32_t k = 0; k < FloatComponents(type); ++k) {
+					r.f[k] = res[k];
+				}
+				return true;
+			}
+			case Op::Transformpoint:
+			case Op::Transformvector:
+			case Op::Transformnormal: {
+				const std::optional<Space> from = ParseSpace(in["fromspace"].s);
+				const std::optional<Space> to = ParseSpace(in["tospace"].s);
+				if (!from || !to) {
+					error = "unknown space " + in["fromspace"].s + " or " + in["tospace"].s;
+					return false;
+				}
+				const TransformKind kind = def.op == Op::Transformpoint ? TransformKind::Point
+					: def.op == Op::Transformvector                     ? TransformKind::Vector
+																		: TransformKind::Normal;
+				Vec3 v = ToVec3(in["in"]);
+				if (*from != *to) {
+					v = FromWorld(*to, ToWorld(*from, v, kind, sample, warnings), kind, sample, warnings);
+				}
+				if (kind == TransformKind::Normal) {
+					const double l = std::sqrt(Dot(v, v));
+					v = l == 0.0 ? v : v * Splat(1.0 / l);
+				}
+				r = FromVec3(type, v);
+				return true;
+			}
+			// Compositing node rules (inline genglsl expressions): f64.
+			case Op::Plus:
+			case Op::Minus:
+			case Op::Difference:
+			case Op::Screen: {
+				const auto [f, b] = fg();
+				const Value& m = in["mix"];
+				r = Map(type, [&](uint32_t k) {
+					const double F = Component(f, k), B = Component(b, k), M = Component(m, k);
+					const double blend = def.op == Op::Plus ? B + F : def.op == Op::Minus ? B - F : def.op == Op::Difference ? std::abs(B - F)
+						: 1.0 - (1.0 - F) * (1.0 - B);
+					return M * blend + (1.0 - M) * B;
+				});
+				return true;
+			}
+			case Op::Over:
+			case Op::In:
+			case Op::Out:
+			case Op::Mask:
+			case Op::Matte: {
+				const auto [f, b] = fg();
+				const double m = Scalar(in["mix"]);
+				Value blend = Value::Of(type);
+				for (uint32_t k = 0; k < 4; ++k) {
+					switch (def.op) {
+					case Op::Over: blend.f[k] = f.f[k] + b.f[k] * (1.0 - f.f[3]); break;
+					case Op::In: blend.f[k] = f.f[k] * b.f[3]; break;
+					case Op::Out: blend.f[k] = f.f[k] * (1.0 - b.f[3]); break;
+					case Op::Mask: blend.f[k] = b.f[k] * f.f[3]; break;
+					default: blend.f[k] = k < 3 ? f.f[k] * f.f[3] + b.f[k] * (1.0 - f.f[3]) : f.f[3] + b.f[3] * (1.0 - f.f[3]); break;
+					}
+				}
+				r = Map(type, [&](uint32_t k) { return blend.f[k] * m + b.f[k] * (1.0 - m); });
+				return true;
+			}
+			case Op::Inside: r = Map(type, [&](uint32_t k) { return Component(in["in"], k) * Component(in["mask"], k); }); return true;
+			case Op::Outside: r = Map(type, [&](uint32_t k) { return Component(in["in"], k) * (1.0 - Component(in["mask"], k)); }); return true;
+			// Imported function bodies: float32 twins.
+			case Op::Burn:
+			case Op::Dodge: {
+				const auto [f, b] = fg();
+				const Value& m = in["mix"];
+				r = Map(type, [&](uint32_t k) {
+					const float F = static_cast<float>(Component(f, k)), B = static_cast<float>(Component(b, k)), M = static_cast<float>(Component(m, k));
+					return static_cast<double>(def.op == Op::Burn ? cpu::Burn(F, B, M) : cpu::Dodge(F, B, M));
+				});
+				return true;
+			}
+			case Op::Disjointover: {
+				const auto [f, b] = fg();
+				r = FromF(type, cpu::Disjointover(ToF4(f), ToF4(b), static_cast<float>(Scalar(in["mix"]))));
+				return true;
+			}
+			case Op::Premult:
+			case Op::Unpremult: {
+				const F4 c = ToF4(in["in"]);
+				const F4 res = def.op == Op::Premult ? F4{ c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3] } : F4{ c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3] };
+				r = FromF(type, res);
+				return true;
+			}
+			case Op::Luminance: {
+				const F4 c = ToF4(in["in"]);
+				const F3 l = ToF3(in["lumacoeffs"]);
+				const float y = c[0] * l[0] + c[1] * l[1] + c[2] * l[2];
+				r = FromF(type, F4{ y, y, y, c[3] });
+				return true;
+			}
+			case Op::Hsvtorgb:
+			case Op::Rgbtohsv: {
+				const F4 c = ToF4(in["in"]);
+				const F3 res = def.op == Op::Hsvtorgb ? cpu::HsvToRgb({ c[0], c[1], c[2] }) : cpu::RgbToHsv({ c[0], c[1], c[2] });
+				r = FromF(type, F4{ res[0], res[1], res[2], c[3] });
+				return true;
+			}
+			case Op::Ramplr:
+			case Op::Ramptb:
+			case Op::Splitlr:
+			case Op::Splittb: {
+				const bool lr = def.op == Op::Ramplr || def.op == Op::Splitlr;
+				const Value& a = lr ? in["valuel"] : in["valueb"];
+				const Value& b = lr ? in["valuer"] : in["valuet"];
+				const F2 uv = ToF2(in["texcoord"]);
+				const float x = lr ? uv[0] : uv[1];
+				float t;
+				if (def.op == Op::Ramplr || def.op == Op::Ramptb) {
+					t = std::clamp(x, 0.0f, 1.0f);
+				} else {
+					// mx_aastep with a zero footprint (the reference has no screen gradients): a step, by mx_smoothstep_float's rule.
+					t = cpu::Smoothstep(x, static_cast<float>(Scalar(in["center"])), static_cast<float>(Scalar(in["center"])));
+				}
+				r = Map(type, [&](uint32_t k) {
+					const float A = static_cast<float>(Component(a, k)), B = static_cast<float>(Component(b, k));
+					return static_cast<double>(A * (1.0f - t) + B * t);
+				});
+				return true;
+			}
+			case Op::Rotate2d: r = FromF(type, cpu::Rotate2d(ToF2(in["in"]), static_cast<float>(Scalar(in["amount"])))); return true;
+			case Op::Rotate3d: r = FromF(type, cpu::Rotate3d(ToF3(in["in"]), static_cast<float>(Scalar(in["amount"])), ToF3(in["axis"]))); return true;
+			case Op::Normalmap: {
+				const Value& s = in["scale"];
+				const F2 scale = s.type == BaseType::Float ? F2{ static_cast<float>(s.f[0]), static_cast<float>(s.f[0]) } : ToF2(s);
+				r = FromF(type, cpu::Normalmap(ToF3(in["in"]), scale, ToF3(in["normal"]), ToF3(in["tangent"]), ToF3(in["bitangent"])));
+				return true;
+			}
+			case Op::Noise2d:
+			case Op::Noise3d:
+			case Op::Fractal2d:
+			case Op::Fractal3d: {
+				const bool is2d = def.op == Op::Noise2d || def.op == Op::Fractal2d;
+				const bool fractal = def.op == Op::Fractal2d || def.op == Op::Fractal3d;
+				const F2 p2 = is2d ? ToF2(in["texcoord"]) : F2{};
+				const F3 p3 = is2d ? F3{} : ToF3(in["position"]);
+				const int32_t octaves = fractal ? in["octaves"].i : 0;
+				const float lac = fractal ? static_cast<float>(Scalar(in["lacunarity"])) : 0.0f;
+				const float dim = fractal ? static_cast<float>(Scalar(in["diminish"])) : 0.0f;
+				const auto f1 = [&](F2 a, F3 b) {
+					return fractal ? (is2d ? cpu::FractalFloat(a, octaves, lac, dim) : cpu::FractalFloat(b, octaves, lac, dim))
+								   : (is2d ? cpu::PerlinFloat(a) : cpu::PerlinFloat(b));
+				};
+				const auto f3 = [&]() {
+					return fractal ? (is2d ? cpu::FractalVec3(p2, octaves, lac, dim) : cpu::FractalVec3(p3, octaves, lac, dim))
+								   : (is2d ? cpu::PerlinVec3(p2) : cpu::PerlinVec3(p3));
+				};
+				F4 value{};
+				const uint32_t n = FloatComponents(type);
+				if (n == 1) {
+					value[0] = f1(p2, p3);
+				} else if (n == 2 && fractal) {
+					// mx_fractal*_noise_vec2: the second component at an offset
+					value[0] = f1(p2, p3);
+					value[1] = is2d ? f1({ p2[0] + 19.0f, p2[1] + 193.0f }, p3) : f1(p2, { p3[0] + 19.0f, p3[1] + 193.0f, p3[2] + 17.0f });
+				} else {
+					const F3 v = f3();
+					value = { v[0], v[1], v[2], 0.0f };
+					if (n == 4) {
+						value[3] = fractal ? (is2d ? f1({ p2[0] + 19.0f, p2[1] + 193.0f }, p3) : f1(p2, { p3[0] + 19.0f, p3[1] + 193.0f, p3[2] + 17.0f }))
+										   : (is2d ? f1({ p2[0] + 19.0f, p2[1] + 73.0f }, p3) : f1(p2, { p3[0] + 19.0f, p3[1] + 73.0f, p3[2] + 29.0f }));
+					}
+				}
+				const F4 amp = ToF4(in["amplitude"]);
+				const float pivot = fractal ? 0.0f : static_cast<float>(Scalar(in["pivot"]));
+				F4 res{};
+				for (uint32_t k = 0; k < n; ++k) {
+					res[k] = value[k] * amp[k] + pivot;
+				}
+				r = FromF(type, res);
+				return true;
+			}
+			case Op::Cellnoise2d: r.f[0] = cpu::CellFloat(ToF2(in["texcoord"])); return true;
+			case Op::Cellnoise3d: r.f[0] = cpu::CellFloat(ToF3(in["position"])); return true;
+			case Op::Worleynoise2d:
+			case Op::Worleynoise3d: {
+				const uint32_t n = FloatComponents(type);
+				const float jitter = static_cast<float>(Scalar(in["jitter"]));
+				const int32_t style = in["style"].i;
+				const F3 res = def.op == Op::Worleynoise2d ? cpu::Worley(ToF2(in["texcoord"]), jitter, style, 0, n)
+														   : cpu::Worley(ToF3(in["position"]), jitter, style, 0, n);
+				r = FromF(type, res);
+				return true;
+			}
+			case Op::Flake2d:
+			case Op::Flake3d: {
+				const F3 p = def.op == Op::Flake2d ? F3{ ToF2(in["texcoord"])[0], ToF2(in["texcoord"])[1], 0.0f } : ToF3(in["position"]);
+				const cpu::Flake f = cpu::FlakeAt(static_cast<float>(Scalar(in["size"])), static_cast<float>(Scalar(in["roughness"])),
+					static_cast<float>(Scalar(in["coverage"])), p, ToF3(in["normal"]), ToF3(in["tangent"]), ToF3(in["bitangent"]));
+				out[def.OutputIndex("id")].i = f.id;
+				out[def.OutputIndex("rand")].f[0] = f.rand;
+				out[def.OutputIndex("presence")].f[0] = f.presence;
+				out[def.OutputIndex("flakenormal")] = FromF(BaseType::Vector3, f.normal);
+				return true;
+			}
+			case Op::Blackbody: r = FromF(type, cpu::Blackbody(static_cast<float>(Scalar(in["temperature"])))); return true;
+			case Op::ArtisticIor: {
+				F3 ior{}, ext{};
+				cpu::ArtisticIor(ToF3(in["reflectivity"]), ToF3(in["edge_color"]), ior, ext);
+				out[def.OutputIndex("ior")] = FromF(BaseType::Color3, ior);
+				out[def.OutputIndex("extinction")] = FromF(BaseType::Color3, ext);
+				return true;
+			}
+			case Op::RoughnessAnisotropy:
+				r = FromF(type, cpu::RoughnessAnisotropy(static_cast<float>(Scalar(in["roughness"])), static_cast<float>(Scalar(in["anisotropy"]))));
+				return true;
+			case Op::RoughnessDual: r = FromF(type, cpu::RoughnessDual(ToF2(in["roughness"]))); return true;
+			case Op::DeonHairAbsorptionFromMelanin:
+				r = FromF(type, cpu::DeonHairAbsorptionFromMelanin(static_cast<float>(Scalar(in["melanin_concentration"])),
+										 static_cast<float>(Scalar(in["melanin_redness"])), ToF3(in["eumelanin_color"]), ToF3(in["pheomelanin_color"])));
+				return true;
+			case Op::ChiangHairAbsorptionFromColor:
+				r = FromF(type, cpu::ChiangHairAbsorptionFromColor(ToF3(in["color"]), static_cast<float>(Scalar(in["azimuthal_roughness"]))));
+				return true;
+			case Op::ChiangHairRoughness: {
+				F2 a{}, b{}, c{};
+				cpu::ChiangHairRoughness(static_cast<float>(Scalar(in["longitudinal"])), static_cast<float>(Scalar(in["azimuthal"])),
+					static_cast<float>(Scalar(in["scale_TT"])), static_cast<float>(Scalar(in["scale_TRT"])), a, b, c);
+				out[def.OutputIndex("roughness_R")] = FromF(BaseType::Vector2, a);
+				out[def.OutputIndex("roughness_TT")] = FromF(BaseType::Vector2, b);
+				out[def.OutputIndex("roughness_TRT")] = FromF(BaseType::Vector2, c);
+				return true;
+			}
+			default: break;
+			}
+			error = std::string("the reference does not evaluate ") + def.name;
+			return false;
+		}
+
+		// --- Surfaces ---
+
+		enum class SurfKind : uint8_t { Closure, Mix, ParamMix, Weight, Layer };
+
+		struct SurfNode {
+			SurfKind kind = SurfKind::Closure;
+			ReferenceClosure closure;
+			KindSchemaId schema = kInvalid;
+			std::vector<double> record; // a registered kind's record inputs, flattened
+			uint32_t a = 0, b = 0;      // handles: 0 is the empty surface. Mix: a = bg, b = fg. Layer: a = top, b = base.
+			double w = 0.0;             // mix or weight; Layer: thickness
+			uint64_t wId = 0;           // identity of w (0: unique)
+			double darkening = 1.0;
+		};
+
+		uint32_t HandleOf(const Value& v) { return v.type == BaseType::Surface ? static_cast<uint32_t>(v.i) : 0u; }
+		Value SurfaceValue(uint32_t handle) {
+			Value v = Value::EmptySurface();
+			v.i = static_cast<int32_t>(handle);
+			return v;
+		}
+
+	} // namespace
+
+	std::optional<std::vector<Value>> EvaluateValueNode(NodeDefId def, std::span<const Value> inputs, const SampleInputs* sample, std::string& error) {
+		if (def >= NodeDefs().size()) {
+			error = "no node definition";
+			return std::nullopt;
+		}
+		const NodeDef& d = GetNodeDef(def);
+		if (inputs.size() != d.inputs.size()) {
+			error = d.name + ": wrong input count";
+			return std::nullopt;
+		}
+		std::vector<Value> out;
+		try {
+			if (!EvaluatePrimitiveImpl(d, inputs, sample, out, error, Warnings{})) {
+				return std::nullopt;
+			}
+		} catch (const std::exception& e) {
+			error = e.what();
+			return std::nullopt;
+		}
+		return out;
+	}
+
+	// --- The interpreter ------------------------------------------------------------------------------------------------
+
+	struct MaterialReference::Impl {
+		struct Result {
+			std::vector<Value> values;
+			std::vector<uint64_t> ids;
+		};
+		struct Frame {
+			uint32_t function = kInvalid;
+			Slice slice = Slice::Surface;
+			std::vector<Value> args;
+			std::vector<uint64_t> argIds;
+			std::vector<std::optional<Result>> memo;
+		};
+
+		const MaterialGraph& graph;
+		const LinkResult& link;
+		ReferenceInputs inputs;
+		const SlabTables* tables;
+		std::vector<Diagnostic> diagnostics;
+		std::vector<std::string> markers;
+		std::vector<SurfNode> arena{ SurfNode{} }; // handle 0: the empty surface
+		uint64_t nextId = 1;
+		std::array<Frame, kSliceCount> roots;
+
+		Impl(const MaterialGraph& g, const LinkResult& l, ReferenceInputs in, const SlabTables* t) : graph(g), link(l), inputs(std::move(in)), tables(t) {
+			for (uint32_t s = 0; s < kSliceCount; ++s) {
+				roots[s].slice = static_cast<Slice>(s);
+				roots[s].memo.resize(graph.body.nodes.size());
+			}
+		}
+
+		void Report(Severity severity, DiagnosticCode code, const Frame& frame, NodeId node, std::string message) {
+			Diagnostic d;
+			d.severity = severity;
+			d.code = code;
+			d.function = frame.function;
+			d.node = node;
+			const GraphBody& body = graph.Body(frame.function);
+			if (node != kInvalid && node < body.nodes.size()) {
+				d.nodeName = body.nodes[node].name;
+			}
+			d.message = std::move(message);
+			// One report per node and message: a frame re-evaluated per slice reports once.
+			for (const Diagnostic& e : diagnostics) {
+				if (e.code == d.code && e.function == d.function && e.node == d.node && e.message == d.message) {
+					return;
+				}
+			}
+			diagnostics.push_back(std::move(d));
+		}
+
+		const Result& Eval(Frame& frame, NodeId id) {
+			if (frame.memo[id]) {
+				return *frame.memo[id];
+			}
+			Result r = Compute(frame, id);
+			frame.memo[id] = std::move(r);
+			return *frame.memo[id];
+		}
+
+		// A node's input values and identities.
+		void Gather(Frame& frame, NodeId id, std::vector<Value>& values, std::vector<uint64_t>& ids) {
+			const GraphBody& body = graph.Body(frame.function);
+			const std::span<const Input> in = graph.InputsOf(body, id);
+			values.resize(in.size());
+			ids.resize(in.size());
+			for (size_t k = 0; k < in.size(); ++k) {
+				if (in[k].source == InputSource::Connection) {
+					const Result& src = Eval(frame, in[k].port.node);
+					values[k] = src.values[in[k].port.output];
+					ids[k] = src.ids[in[k].port.output];
+				} else {
+					values[k] = graph.literals[in[k].literal];
+					ids[k] = nextId++;
+				}
+			}
+		}
+
+		Result Fresh(std::vector<Value> values) {
+			Result r;
+			r.ids.resize(values.size());
+			for (uint64_t& id : r.ids) {
+				id = nextId++;
+			}
+			r.values = std::move(values);
+			return r;
+		}
+
+		Result Compute(Frame& frame, NodeId id) {
+			const GraphBody& body = graph.Body(frame.function);
+			const Node& n = body.nodes[id];
+			std::vector<Value> in;
+			std::vector<uint64_t> inIds;
+			if (n.cls == NodeClass::Parameter) {
+				Result r;
+				r.values.push_back(frame.args[n.def]);
+				r.ids.push_back(frame.argIds[n.def]);
+				return r;
+			}
+			Gather(frame, id, in, inIds);
+			switch (n.cls) {
+			case NodeClass::Value: return ValueNode(frame, id, in, inIds);
+			case NodeClass::External: return External(frame, id, in, inIds);
+			case NodeClass::Closure: return Fresh({ SurfaceValue(MakeClosure(frame, id, in)) });
+			case NodeClass::Mix: {
+				SurfNode s;
+				const NodeDef& def = GetNodeDef(n.def);
+				const uint32_t m = def.InputIndex("mix");
+				s.kind = in[def.InputIndex("mode")].s == "parameter" ? SurfKind::ParamMix : SurfKind::Mix;
+				s.a = HandleOf(in[def.InputIndex("bg")]);
+				s.b = HandleOf(in[def.InputIndex("fg")]);
+				s.w = Weight01(frame, id, in[m].f[0]);
+				s.wId = inIds[m];
+				return Fresh({ SurfaceValue(Push(std::move(s))) });
+			}
+			case NodeClass::Weight: {
+				SurfNode s;
+				const NodeDef& def = GetNodeDef(n.def);
+				s.kind = SurfKind::Weight;
+				s.a = HandleOf(in[def.InputIndex("in")]);
+				const uint32_t w = def.InputIndex("weight");
+				s.w = Weight01(frame, id, in[w].f[0]);
+				s.wId = inIds[w];
+				return Fresh({ SurfaceValue(Push(std::move(s))) });
+			}
+			case NodeClass::Layer: {
+				SurfNode s;
+				const NodeDef& def = GetNodeDef(n.def);
+				s.kind = SurfKind::Layer;
+				s.a = HandleOf(in[def.InputIndex("top")]);
+				s.b = HandleOf(in[def.InputIndex("base")]);
+				const uint32_t t = def.InputIndex("thickness");
+				s.w = std::isfinite(in[t].f[0]) ? std::max(in[t].f[0], 0.0) : 0.0;
+				s.wId = inIds[t];
+				s.darkening = in[def.InputIndex("darkening")].f[0];
+				if (s.darkening != 1.0) {
+					Report(Severity::Warning, DiagnosticCode::NotImplemented, frame, id, "darkening other than 1: the normal form composes with darkening 1");
+				}
+				return Fresh({ SurfaceValue(Push(std::move(s))) });
+			}
+			case NodeClass::Call: {
+				const GraphFunction& f = graph.functions[n.def];
+				Frame inner;
+				inner.function = n.def;
+				inner.slice = frame.slice;
+				inner.args = in;
+				inner.argIds = inIds;
+				inner.memo.resize(f.body.nodes.size());
+				Result r;
+				for (const FunctionOutput& o : f.outputs) {
+					const Result& v = Eval(inner, o.port.node);
+					r.values.push_back(v.values[o.port.output]);
+					r.ids.push_back(v.ids[o.port.output]);
+				}
+				return r;
+			}
+			case NodeClass::Custom: {
+				const CustomNodeDef& def = graph.customDefs[n.def];
+				auto it = inputs.customOutputs.find(n.name);
+				if (it == inputs.customOutputs.end()) {
+					it = inputs.customOutputs.find(def.name);
+				}
+				std::vector<Value> out;
+				for (const FunctionOutput& o : def.outputs) {
+					out.push_back(Value::Of(o.type.base));
+				}
+				if (it == inputs.customOutputs.end() || it->second.size() != out.size()) {
+					Report(Severity::Error, DiagnosticCode::ReferenceValue, frame, id, "no CPU twin for custom node " + def.name + " in the inputs: zeros");
+				} else {
+					out = it->second;
+				}
+				return Fresh(std::move(out));
+			}
+			case NodeClass::Parameter: break;
+			}
+			return Fresh({});
+		}
+
+		double Weight01(Frame& frame, NodeId id, double w) {
+			if (!std::isfinite(w)) {
+				Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "a non-finite weight: 0");
+				return 0.0;
+			}
+			return std::clamp(w, 0.0, 1.0);
+		}
+
+		uint32_t Push(SurfNode s) {
+			arena.push_back(std::move(s));
+			return static_cast<uint32_t>(arena.size() - 1);
+		}
+
+		Result ValueNode(Frame& frame, NodeId id, const std::vector<Value>& in, const std::vector<uint64_t>& inIds) {
+			const Node& n = graph.Body(frame.function).nodes[id];
+			const NodeDef& def = GetNodeDef(n.def);
+			if (def.op == Op::Image) {
+				return Fresh({ Image(frame, id, def, in) });
+			}
+			if (def.cls == NodeDefClass::Texture) {
+				Report(Severity::Warning, DiagnosticCode::NotImplemented, frame, id, def.node + " is not in the reference yet: its default");
+				const uint32_t k = def.InputIndex("default");
+				return Fresh({ k != kInvalid ? in[k] : Value::Of(def.outputs[0].type) });
+			}
+			std::vector<Value> out;
+			std::string error;
+			std::vector<std::string> warnings;
+			bool ok = false;
+			try {
+				ok = EvaluatePrimitiveImpl(def, in, &inputs.sample, out, error, Warnings{ &warnings });
+			} catch (const std::exception& e) {
+				error = e.what();
+			}
+			for (const std::string& w : warnings) {
+				Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, w);
+			}
+			if (!ok) {
+				Report(Severity::Error, DiagnosticCode::NotImplemented, frame, id, error);
+				out.clear();
+				for (const NodeDefOutput& o : def.outputs) {
+					out.push_back(Value::Of(o.type));
+				}
+			}
+			if (def.op == Op::Dot && !inIds.empty()) {
+				Result r;
+				r.values = std::move(out);
+				r.ids = { inIds[def.InputIndex("in")] }; // a no-op keeps its value's identity
+				return r;
+			}
+			return Fresh(std::move(out));
+		}
+
+		Value Image(Frame& frame, NodeId id, const NodeDef& def, const std::vector<Value>& in) {
+			const Node& n = graph.Body(frame.function).nodes[id];
+			const Inputs args{ def, in };
+			const Value& fallback = args["default"];
+			const BaseType type = def.outputs[0].type;
+			double u = args["texcoord"].f[0];
+			double v = args["texcoord"].f[1];
+			bool outside = false;
+			const auto address = [&](double x, const std::string& mode) {
+				if (mode == "clamp") {
+					return std::clamp(x, 0.0, 1.0);
+				}
+				if (mode == "mirror") {
+					const double t = x - 2.0 * std::floor(x / 2.0);
+					return t > 1.0 ? 2.0 - t : t;
+				}
+				if (mode == "constant") {
+					outside = outside || x < 0.0 || x > 1.0;
+					return x;
+				}
+				return x - std::floor(x); // periodic
+			};
+			u = address(u, args["uaddressmode"].s);
+			v = address(v, args["vaddressmode"].s);
+			if (outside) {
+				return fallback;
+			}
+			TextureQuery q;
+			q.file = args["file"].s;
+			q.colorSpace = n.colorSpace;
+			q.uv = { u, 1.0 - v };
+			q.node = n.name;
+			const std::optional<std::array<double, 4>> texel = inputs.texels ? inputs.texels(q) : std::nullopt;
+			if (!texel) {
+				return fallback;
+			}
+			Value out = Value::Of(type);
+			for (uint32_t k = 0; k < FloatComponents(type); ++k) {
+				out.f[k] = (*texel)[k];
+			}
+			return Decode(out, n.colorSpace);
+		}
+
+		Result External(Frame& frame, NodeId id, const std::vector<Value>& in, const std::vector<uint64_t>& inIds) {
+			const Node& n = graph.Body(frame.function).nodes[id];
+			const ExternalDecl& decl = graph.externals[n.external];
+			const NodeDef& def = GetNodeDef(n.def);
+			const uint32_t defaultIndex = def.InputIndex("default");
+			const Value fallback = defaultIndex != kInvalid ? in[defaultIndex] : decl.fallback;
+			const Binding* binding = n.external < link.bindings.size() ? &link.bindings[n.external] : nullptr;
+			const BindingState state = binding ? binding->State(frame.slice) : BindingState::Missing;
+			const auto useDefault = [&]() {
+				if (binding && binding->marker) {
+					markers.push_back(decl.name);
+				}
+				Result r;
+				r.values.push_back(fallback);
+				r.ids.push_back(defaultIndex != kInvalid ? inIds[defaultIndex] : nextId++);
+				return r;
+			};
+			if (decl.type.base == BaseType::Surface) {
+				if (state != BindingState::Bound) {
+					return useDefault();
+				}
+				const auto it = inputs.fieldSurfaces.find(decl.name);
+				if (it == inputs.fieldSurfaces.end()) {
+					Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "no field surface " + decl.name + " in the inputs: its default");
+					return useDefault();
+				}
+				SurfNode s;
+				s.closure.node = n.name;
+				s.closure.parameters = it->second;
+				s.schema = FindKindSchema("br_slab");
+				return Fresh({ SurfaceValue(Push(std::move(s))) });
+			}
+			const Value* sampled = nullptr;
+			Value computed;
+			ColorSpace space = decl.colorSpace;
+			if (state == BindingState::Bound) {
+				space = binding->sourceColorSpace;
+				if (binding->provider && binding->provider->cpuTwin) {
+					if (binding->provider->cpuTwin(decl.name, inputs.sample, computed)) {
+						sampled = &computed;
+					}
+				} else {
+					sampled = inputs.sample.Find(decl.name);
+				}
+				if (!sampled && decl.origin == ExternalOrigin::Geometric) {
+					// The reference's default sample: the origin, UV (0, 0), the tangent frame (T, B, N) = (x, y, z), time 0.
+					computed = GeometricDefault(decl);
+					sampled = &computed;
+					Report(Severity::Note, DiagnosticCode::ReferenceValue, frame, id, "the sample has no " + decl.name + ": the default sample's");
+				} else if (!sampled) {
+					Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "the sample has no value for " + decl.name + ": its default");
+				}
+			} else if (state == BindingState::Deferred) {
+				sampled = inputs.sample.Find(decl.name); // the mesh has the stream, or not
+			}
+			if (!sampled) {
+				return useDefault();
+			}
+			return Fresh({ Decode(Reshape(*sampled, decl.type.base), space) });
+		}
+
+		static Value GeometricDefault(const ExternalDecl& decl) {
+			Value v = Value::Of(decl.type.base);
+			if (!decl.name.empty() && v.Components() >= 3) {
+				const char c = decl.name[0];
+				v.f[c == 'T' ? 0 : (c == 'B' ? 1 : 2)] = (c == 'T' || c == 'B' || c == 'N') ? 1.0 : 0.0;
+			}
+			return v;
+		}
+
+		// --- Closures ---
+
+		uint32_t MakeClosure(Frame& frame, NodeId id, const std::vector<Value>& in) {
+			const Node& n = graph.Body(frame.function).nodes[id];
+			const KindSchema& schema = GetKindSchema(n.def);
+			SurfNode s;
+			s.schema = n.def;
+			s.closure.node = n.name;
+			SlabParameters& p = s.closure.parameters;
+			p.kind = schema.kind;
+			bool hasMedium = false;
+			std::vector<std::pair<uint32_t, std::vector<double>>> record;
+			for (uint32_t k = 0; k < schema.inputs.size(); ++k) {
+				const KindSchemaInput& si = schema.inputs[k];
+				Value v = in[k];
+				// Finiteness at the closure boundary (language reference §2.4).
+				bool replaced = false;
+				for (uint32_t c = 0; c < v.Components(); ++c) {
+					if (!std::isfinite(v.f[c])) {
+						v.f[c] = c < si.defaultValue.Components() ? si.defaultValue.f[c] : 0.0;
+						replaced = true;
+					}
+				}
+				if (replaced) {
+					Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "input " + si.name + " is not finite: its default");
+				}
+				switch (si.role) {
+				case KindInputRole::DiffuseAlbedo: p.diffuseAlbedo = ToVec3(v); break;
+				case KindInputRole::F0: p.f0 = ToVec3(v); break;
+				case KindInputRole::F90: p.f90 = ToVec3(v); break;
+				case KindInputRole::Roughness: p.roughness = v.f[0]; break;
+				case KindInputRole::DiffuseRoughness: p.diffuseRoughness = v.f[0]; break;
+				case KindInputRole::Emission: p.emission = ToVec3(v); break;
+				case KindInputRole::Medium: hasMedium = v.b; break;
+				case KindInputRole::MediumTransmittance: p.mediumTransmittance = ToVec3(v); break;
+				case KindInputRole::MediumDistance: p.mediumDistance = v.f[0]; break;
+				case KindInputRole::Glint: s.closure.glint = v.b; break;
+				case KindInputRole::GlintDensity: s.closure.glintDensity = v.f[0]; break;
+				case KindInputRole::GlintMicroRoughness: s.closure.glintMicroRoughness = v.f[0]; break;
+				case KindInputRole::GlintFilterWidth: s.closure.glintFilterWidth = v.f[0]; break;
+				case KindInputRole::Normal: {
+					Vec3 nn = ToVec3(v);
+					const double l = std::sqrt(Dot(nn, nn));
+					if (l < 1e-6) {
+						nn = SampleVec3(&inputs.sample, "Nworld", { 0.0, 0.0, 1.0 });
+					} else {
+						nn = nn * Splat(1.0 / l);
+					}
+					s.closure.normal = nn;
+					break;
+				}
+				case KindInputRole::Record: {
+					std::vector<double> comps;
+					const uint32_t count = std::max(v.Components(), 1u);
+					for (uint32_t c = 0; c < count; ++c) {
+						comps.push_back(Component(v, c));
+					}
+					record.emplace_back(si.recordIndex, std::move(comps));
+					break;
+				}
+				}
+			}
+			p.hasMedium = hasMedium && schema.kind == ClosureKind::Slab;
+			if (!p.hasMedium) {
+				p.mediumTransmittance = Splat(1.0);
+			}
+			std::stable_sort(record.begin(), record.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+			for (const auto& [index, comps] : record) {
+				s.record.insert(s.record.end(), comps.begin(), comps.end());
+			}
+			if (IsRegisteredKindId(static_cast<uint32_t>(schema.kind))) {
+				p.kindRecord = KindOf(schema.kind).EncodeRecord(s.record);
+			}
+			return Push(std::move(s));
+		}
+
+		// --- Parameter mode (plan §3.5; the fit's merge, SlabFit.h) ---
+
+		uint32_t Resolve(Frame& frame, uint32_t h, double crossing) {
+			if (h != 0 && arena[h].kind == SurfKind::ParamMix) {
+				const SurfNode s = arena[h];
+				return Blend(frame, s.a, s.b, s.w, crossing);
+			}
+			return h;
+		}
+
+		uint32_t ExactFallback(uint32_t bg, uint32_t fg, double m) {
+			SurfNode s;
+			s.kind = SurfKind::Mix;
+			s.a = bg;
+			s.b = fg;
+			s.w = m;
+			return Push(std::move(s));
+		}
+
+		uint32_t Blend(Frame& frame, uint32_t bgIn, uint32_t fgIn, double m, double crossing) {
+			if (m <= 0.0) {
+				return Resolve(frame, bgIn, crossing);
+			}
+			if (m >= 1.0) {
+				return Resolve(frame, fgIn, crossing);
+			}
+			const uint32_t bg = Resolve(frame, bgIn, crossing);
+			const uint32_t fg = Resolve(frame, fgIn, crossing);
+			if (bg == 0 && fg == 0) {
+				return 0;
+			}
+			const auto mismatch = [&](const char* what) {
+				Report(Severity::Error, DiagnosticCode::ParameterStructure, frame, kInvalid,
+					std::string("a parameter-mode mix over different structures (") + what + "): mixed exactly");
+				return ExactFallback(bg, fg, m);
+			};
+			if (bg == 0 || fg == 0) {
+				return mismatch("one side empty");
+			}
+			const SurfNode A = arena[bg];
+			const SurfNode B = arena[fg];
+			if (A.kind != B.kind) {
+				return mismatch("operator");
+			}
+			const auto lerp = [m](double a, double b) { return a * (1.0 - m) + b * m; };
+			SurfNode s;
+			s.kind = A.kind;
+			switch (A.kind) {
+			case SurfKind::Closure: {
+				if (A.schema != B.schema || A.closure.parameters.kind != B.closure.parameters.kind) {
+					return mismatch("closure kind");
+				}
+				s = A;
+				const ClosureKind kind = A.closure.parameters.kind;
+				if (kind == ClosureKind::Slab || kind == ClosureKind::Fuzz) {
+					if (!tables) {
+						Report(Severity::Error, DiagnosticCode::ReferenceValue, frame, kInvalid, "a parameter-mode mix needs the slab tables: mixed exactly");
+						return ExactFallback(bg, fg, m);
+					}
+					NormalFormClosure a, b;
+					a.parameters = A.closure.parameters;
+					a.weight = 1.0 - m;
+					a.crossing = crossing;
+					b.parameters = B.closure.parameters;
+					b.weight = m;
+					b.crossing = crossing;
+					const NormalFormClosure merged = MergeClosures(*tables, a, b);
+					s.closure.parameters = merged.parameters;
+				} else {
+					SlabParameters& p = s.closure.parameters;
+					const SlabParameters &pa = A.closure.parameters, &pb = B.closure.parameters;
+					const auto lv = [&](Vec3 x, Vec3 y) { return Vec3{ lerp(x.x, y.x), lerp(x.y, y.y), lerp(x.z, y.z) }; };
+					p.diffuseAlbedo = lv(pa.diffuseAlbedo, pb.diffuseAlbedo);
+					p.f0 = lv(pa.f0, pb.f0);
+					p.f90 = lv(pa.f90, pb.f90);
+					p.roughness = lerp(pa.roughness, pb.roughness);
+					p.diffuseRoughness = lerp(pa.diffuseRoughness, pb.diffuseRoughness);
+					p.emission = lv(pa.emission, pb.emission);
+					for (size_t k = 0; k < s.record.size() && k < B.record.size(); ++k) {
+						s.record[k] = lerp(A.record[k], B.record[k]);
+					}
+					p.kindRecord = KindOf(kind).EncodeRecord(s.record);
+				}
+				const Vec3 nrm = A.closure.normal * Splat(1.0 - m) + B.closure.normal * Splat(m);
+				const double l = std::sqrt(Dot(nrm, nrm));
+				s.closure.normal = l > 1e-6 ? nrm * Splat(1.0 / l) : A.closure.normal;
+				s.closure.glintDensity = lerp(A.closure.glintDensity, B.closure.glintDensity);
+				s.closure.glintMicroRoughness = lerp(A.closure.glintMicroRoughness, B.closure.glintMicroRoughness);
+				s.closure.glintFilterWidth = lerp(A.closure.glintFilterWidth, B.closure.glintFilterWidth);
+				s.closure.node = A.closure.node + "|" + B.closure.node;
+				return Push(std::move(s));
+			}
+			case SurfKind::Mix:
+			case SurfKind::Weight: {
+				s.w = lerp(A.w, B.w);
+				s.wId = A.wId == B.wId ? A.wId : nextId++;
+				s.a = Blend(frame, A.a, B.a, m, crossing);
+				if (A.kind == SurfKind::Mix) {
+					s.b = Blend(frame, A.b, B.b, m, crossing);
+				}
+				return Push(std::move(s));
+			}
+			case SurfKind::Layer: {
+				s.w = lerp(A.w, B.w);
+				s.wId = A.wId == B.wId ? A.wId : nextId++;
+				s.darkening = lerp(A.darkening, B.darkening);
+				s.a = Blend(frame, A.a, B.a, m, s.w);
+				s.b = Blend(frame, A.b, B.b, m, crossing);
+				return Push(std::move(s));
+			}
+			case SurfKind::ParamMix: break; // resolved above
+			}
+			return mismatch("operator");
+		}
+
+		// --- Lowering to a constant SlabGraph ---
+
+		struct Lowering {
+			SlabGraphBuilder b;
+			std::map<uint64_t, ValueId> constants; // shared weights stay shared (N6)
+			NodeId standIn = kInvalidId;
+			std::vector<ReferenceClosure> closures;
+		};
+
+		ValueId WeightConstant(Lowering& L, double w, uint64_t id) {
+			if (id != 0) {
+				const auto it = L.constants.find(id);
+				if (it != L.constants.end()) {
+					return it->second;
+				}
+			}
+			const ValueId v = L.b.Constant(w);
+			if (id != 0) {
+				L.constants.emplace(id, v);
+			}
+			return v;
+		}
+
+		// The empty surface where the tree needs a node: a zero-weight slab (coverage 0, no response).
+		NodeId StandIn(Lowering& L) {
+			if (L.standIn == kInvalidId) {
+				L.standIn = L.b.Weight(L.b.Slab(L.b.DefaultSlabDesc(), "empty"), L.b.Constant(0.0), "empty");
+			}
+			return L.standIn;
+		}
+
+		NodeId LowerClosure(Lowering& L, const SurfNode& s) {
+			const SlabParameters& p = s.closure.parameters;
+			SlabDesc d = L.b.DefaultSlabDesc();
+			d.kind = p.kind;
+			d.kindRecord = p.kindRecord;
+			d.diffuseAlbedo = L.b.Constant(p.diffuseAlbedo.x, p.diffuseAlbedo.y, p.diffuseAlbedo.z);
+			d.roughness = L.b.Constant(p.roughness);
+			if (p.kind != ClosureKind::Fuzz) {
+				d.f0 = L.b.Constant(p.f0.x, p.f0.y, p.f0.z);
+				d.f90 = L.b.Constant(p.f90.x, p.f90.y, p.f90.z);
+				d.diffuseRoughness = L.b.Constant(p.diffuseRoughness);
+				d.emission = L.b.Constant(p.emission.x, p.emission.y, p.emission.z);
+				if (p.hasMedium) {
+					d.mediumTransmittance = L.b.Constant(p.mediumTransmittance.x, p.mediumTransmittance.y, p.mediumTransmittance.z);
+					d.mediumDistance = L.b.Constant(p.mediumDistance);
+				}
+			}
+			L.closures.push_back(s.closure);
+			return L.b.Slab(d, s.closure.node);
+		}
+
+		// kInvalidId: the empty surface.
+		NodeId Lower(Frame& frame, Lowering& L, uint32_t h, double crossing) {
+			if (h == 0) {
+				return kInvalidId;
+			}
+			if (arena[h].kind == SurfKind::ParamMix) {
+				return Lower(frame, L, Resolve(frame, h, crossing), crossing);
+			}
+			const SurfNode s = arena[h];
+			switch (s.kind) {
+			case SurfKind::Closure: return LowerClosure(L, s);
+			case SurfKind::Mix: {
+				const NodeId bg = Lower(frame, L, s.a, crossing);
+				const NodeId fg = Lower(frame, L, s.b, crossing);
+				if (bg == kInvalidId && fg == kInvalidId) {
+					return kInvalidId;
+				}
+				const ValueId w = WeightConstant(L, s.w, s.wId);
+				if (bg == kInvalidId) {
+					return L.b.Weight(fg, w); // (1 - m) empty + m fg
+				}
+				return L.b.Mix(bg, fg == kInvalidId ? StandIn(L) : fg, w);
+			}
+			case SurfKind::Weight: {
+				const NodeId a = Lower(frame, L, s.a, crossing);
+				return a == kInvalidId ? kInvalidId : L.b.Weight(a, WeightConstant(L, s.w, s.wId));
+			}
+			case SurfKind::Layer: {
+				const NodeId top = Lower(frame, L, s.a, s.w);
+				const NodeId base = Lower(frame, L, s.b, crossing);
+				if (top == kInvalidId) {
+					return base;
+				}
+				return L.b.Layer(top, base == kInvalidId ? StandIn(L) : base, WeightConstant(L, s.w, s.wId));
+			}
+			case SurfKind::ParamMix: break;
+			}
+			return kInvalidId;
+		}
+
+		ReferenceMaterial Material() {
+			ReferenceMaterial out;
+			out.diagnostics = link.diagnostics;
+			out.proxy = link.proxy;
+			const std::vector<Diagnostic> validation = ValidateGraph(graph);
+			out.diagnostics.insert(out.diagnostics.end(), validation.begin(), validation.end());
+			if (HasErrors(validation)) {
+				out.proxy = true;
+				return out;
+			}
+			const MaterialOutputs& o = graph.outputs;
+			Frame& surface = roots[static_cast<uint32_t>(Slice::Surface)];
+			Frame& coverage = roots[static_cast<uint32_t>(Slice::Coverage)];
+			Frame& displacement = roots[static_cast<uint32_t>(Slice::Displacement)];
+			const uint32_t root = o.surface.Valid() ? HandleOf(Eval(surface, o.surface.node).values[o.surface.output]) : 0u;
+
+			Lowering L;
+			NodeId lowered = Lower(surface, L, root, -1.0);
+			if (lowered == kInvalidId) {
+				lowered = StandIn(L);
+			}
+			L.b.SetRoot(lowered);
+			slab::VisibilityPolicy visibility;
+			visibility.alphaMode = static_cast<slab::AlphaMode>(o.alphaMode);
+			out.alphaMode = o.alphaMode;
+			out.twoSided = o.twoSided;
+			visibility.twoSided = o.twoSided;
+			if (o.alphaCutoff.Valid()) {
+				out.alphaCutoff = Eval(coverage, o.alphaCutoff.node).values[o.alphaCutoff.output].f[0];
+			}
+			visibility.alphaCutoff = out.alphaCutoff;
+			L.b.SetVisibility(visibility);
+			if (o.occlusion.Valid()) {
+				const double occ = Eval(surface, o.occlusion.node).values[o.occlusion.output].f[0];
+				out.occlusion = std::isfinite(occ) ? occ : 1.0;
+				L.b.SetAmbientOcclusion(L.b.Constant(out.occlusion));
+			}
+			out.lowered = L.b.Build();
+			out.closures = std::move(L.closures);
+			const std::vector<slab::Diagnostic> slabDiagnostics = slab::Validate(out.lowered);
+			if (slab::HasErrors(slabDiagnostics)) {
+				Diagnostic d;
+				d.code = DiagnosticCode::KindSchema;
+				d.message = "the surface does not lower to a valid slab graph:\n" + slab::FormatDiagnostics(out.lowered, slabDiagnostics);
+				out.diagnostics.push_back(std::move(d));
+				out.proxy = true;
+			} else {
+				const TexelSampler none = [](const SlabGraph&, const slab::ValueNode&) { return std::array<double, 4>{}; };
+				out.form = FlattenSurface(out.lowered, none);
+				out.rootStatistics = NormalFormStatistics(out.form);
+			}
+			if (o.coverage.Valid()) {
+				const double c = Eval(coverage, o.coverage.node).values[o.coverage.output].f[0];
+				out.coverage = std::isfinite(c) ? c : 1.0;
+			} else {
+				out.coverage = out.rootStatistics.coverage;
+			}
+			if (o.displacement.Valid()) {
+				Value d = Eval(displacement, o.displacement.node).values[o.displacement.output];
+				for (uint32_t c = 0; c < d.Components(); ++c) {
+					d.f[c] = std::isfinite(d.f[c]) ? d.f[c] : 0.0;
+				}
+				out.displacement = d;
+			}
+			for (const BlendExport& e : o.blend) {
+				if (e.port.Valid()) {
+					out.blend.emplace_back(e.name, Eval(surface, e.port.node).values[e.port.output]);
+				}
+			}
+			std::sort(markers.begin(), markers.end());
+			markers.erase(std::unique(markers.begin(), markers.end()), markers.end());
+			out.markers = markers;
+			out.diagnostics.insert(out.diagnostics.end(), diagnostics.begin(), diagnostics.end());
+			return out;
+		}
+	};
+
+	MaterialReference::MaterialReference(const MaterialGraph& graph, const LinkResult& link, ReferenceInputs inputs, const SlabTables* tables)
+		: m_impl(new Impl(graph, link, std::move(inputs), tables)) {}
+
+	MaterialReference::~MaterialReference() { delete m_impl; }
+
+	Value MaterialReference::Evaluate(Port port, Slice slice) {
+		Impl::Frame& frame = m_impl->roots[static_cast<uint32_t>(slice)];
+		if (!port.Valid() || port.node >= frame.memo.size()) {
+			return {};
+		}
+		return m_impl->Eval(frame, port.node).values[port.output];
+	}
+
+	ReferenceMaterial MaterialReference::EvaluateMaterial() { return m_impl->Material(); }
+
+	const std::vector<Diagnostic>& MaterialReference::Diagnostics() const { return m_impl->diagnostics; }
+
+} // namespace slab::mg
