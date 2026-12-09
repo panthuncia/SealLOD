@@ -54,8 +54,15 @@ namespace slab {
 	inline constexpr uint32_t kMaxSurfaceNodes = 64;
 	inline constexpr uint32_t kMaxValueNodes = 1024;
 
+	struct ValidateOptions {
+		// The render path's placement rules: a Fuzz slab only on a Layer's top, a registered kind only on the base. The material
+		// language and its normal form have neither rule (docs/material/Materials_Graph_IR.md §9), so the f64 reference turns
+		// them off; the renderer's storage still needs them until OP4.
+		bool renderPlacement = true;
+	};
+
 	// All structural errors and warnings. An empty result, or one with only warnings, means later stages may run.
-	std::vector<Diagnostic> Validate(const SlabGraph& graph);
+	std::vector<Diagnostic> Validate(const SlabGraph& graph, const ValidateOptions& options = {});
 
 	bool HasErrors(const std::vector<Diagnostic>& diagnostics);
 

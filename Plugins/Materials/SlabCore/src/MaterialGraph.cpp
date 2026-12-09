@@ -480,8 +480,13 @@ namespace slab::mg {
 			if (!IsVectorType(t.base) || t.space == Space::None) {
 				continue;
 			}
+			const bool objectFrame = (common == Space::Object || common == Space::Model) && (t.space == Space::Object || t.space == Space::Model);
 			if (common == Space::None) {
 				common = t.space;
+			} else if (objectFrame) {
+				// Model space is the undeformed object frame (language reference §1.5): the same axes as object space, so their
+				// operands combine (Pobject - Pmodel is the deformation), in object space.
+				common = t.space == common ? common : Space::Object;
 			} else if (t.space != common) {
 				error = std::string("operands in ") + SpaceName(common) + " and " + SpaceName(t.space) + " space";
 				return false;
@@ -521,6 +526,11 @@ namespace slab::mg {
 		case DiagnosticCode::ProviderInvalid: return "ProviderInvalid";
 		case DiagnosticCode::ProviderDuplicate: return "ProviderDuplicate";
 		case DiagnosticCode::ReferenceValue: return "ReferenceValue";
+		case DiagnosticCode::LoadFailed: return "LoadFailed";
+		case DiagnosticCode::UnknownColorSpace: return "UnknownColorSpace";
+		case DiagnosticCode::UnknownVersion: return "UnknownVersion";
+		case DiagnosticCode::ImageUnresolved: return "ImageUnresolved";
+		case DiagnosticCode::UnitConversion: return "UnitConversion";
 		}
 		return "?";
 	}

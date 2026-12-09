@@ -36,6 +36,12 @@ surface nodes as MaterialX definitions), `fixtures/mtlx/` (capability fixtures a
 (`MaterialsMtlxValidate`, the primitive-list script). They need MaterialX (`BASICRENDERER_WITH_MATERIALX`); SlabCore and the
 module library never link it.
 
+The MaterialX loader is target `ORGMaterialsMtlx` (`include/Materials/MaterialsMtlx.h`, `src/mtlx/`): it reads a document over
+MaterialX's libraries and brlib and builds one `slab::mg::MaterialGraph` per material
+([Materials_Graph_IR.md](../../docs/material/Materials_Graph_IR.md) §10). Import side only, also MaterialX-only: nothing the
+renderer links includes it. Its tests are `MaterialsMtlxLoadTests` (the fixtures and the loader's rules) and
+`MaterialsMtlxTestSuite` (MaterialX's `TestSuite/stdlib`, loaded and evaluated as value graphs).
+
 ## Building on its own
 
 The module configures without a host, like the other ORG modules. OpenRenderGraph and ORGModuleServices come from source trees

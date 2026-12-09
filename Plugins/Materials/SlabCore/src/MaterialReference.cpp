@@ -1242,6 +1242,29 @@ namespace slab::mg {
 				if (replaced) {
 					Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "input " + si.name + " is not finite: its default");
 				}
+				// The kind's ranges (language reference §2.4: range clamps are the kind's job, not the value language's). A colour
+				// converted from a wider gamut can leave [0, 1] with no error anywhere upstream.
+				double low = -std::numeric_limits<double>::infinity(), high = std::numeric_limits<double>::infinity();
+				switch (si.role) {
+				case KindInputRole::DiffuseAlbedo:
+				case KindInputRole::F0:
+				case KindInputRole::F90:
+				case KindInputRole::Roughness:
+				case KindInputRole::DiffuseRoughness:
+				case KindInputRole::MediumTransmittance: low = 0.0, high = 1.0; break;
+				case KindInputRole::Emission: low = 0.0; break;
+				case KindInputRole::MediumDistance: low = 1.0e-9; break;
+				default: break;
+				}
+				bool clamped = false;
+				for (uint32_t c = 0; c < v.Components(); ++c) {
+					const double x = std::clamp(v.f[c], low, high);
+					clamped |= x != v.f[c];
+					v.f[c] = x;
+				}
+				if (clamped) {
+					Report(Severity::Note, DiagnosticCode::ReferenceValue, frame, id, "input " + si.name + " outside the kind's range: clamped");
+				}
 				switch (si.role) {
 				case KindInputRole::DiffuseAlbedo: p.diffuseAlbedo = ToVec3(v); break;
 				case KindInputRole::F0: p.f0 = ToVec3(v); break;
@@ -1538,7 +1561,11 @@ namespace slab::mg {
 			}
 			out.lowered = L.b.Build();
 			out.closures = std::move(L.closures);
-			const std::vector<slab::Diagnostic> slabDiagnostics = slab::Validate(out.lowered);
+			// The render path's placement rules (a Fuzz only on a Layer's top, a registered kind only on the base) are not the
+			// language's: the normal form takes any closure kind anywhere a closure may be (Materials_Graph_IR.md §9).
+			slab::ValidateOptions slabOptions;
+			slabOptions.renderPlacement = false;
+			const std::vector<slab::Diagnostic> slabDiagnostics = slab::Validate(out.lowered, slabOptions);
 			if (slab::HasErrors(slabDiagnostics)) {
 				Diagnostic d;
 				d.code = DiagnosticCode::KindSchema;

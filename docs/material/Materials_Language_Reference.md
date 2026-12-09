@@ -326,6 +326,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 | `power` | `x = 0, y = 0` | `1` | `exp2(0·log2 0)` = NaN | `pow_zero_zero` |
 | `ln` | `x ≤ 0` | `ln(max(x, FLT_MIN))` (≈ −87.34 at 0) | −inf or NaN (accepted `(0, +inf)`) | `ln_zero` |
 | `normalize` | length 0 | the zero vector | NaN | `normalize_zero` |
+| `normalmap` | the perturbed vector has length 0 (a texel that decodes to zero, e.g. 0.5 grey) | the input `normal`, normalized | NaN | `definition_using_definitions` (MaterialX test suite) |
 | `magnitude`, `distance` | — | as MaterialX | — | — |
 | `clamp` | `low > high` | `min(max(x, low), high)` (`high` wins) | GLSL undefined | `clamp_inverted` |
 | `smoothstep` | `low ≥ high` | MaterialX's `mx_smoothstep_float`: `x ≥ high` → 1, else `x ≤ low` → 0 | same | `smoothstep_degenerate` = 1 |

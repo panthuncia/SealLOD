@@ -735,11 +735,55 @@ namespace {
 		for (size_t k = 0; k < 3; ++k) {
 			RequireNear(weights[k], expected[k], 1e-12, "mix3 weights");
 		}
-		// As the fixture has it, with a Fuzz and a registered kind under Mixes: today's slab graph places a Fuzz only on a Layer's
-		// top and a registered kind only on the base, so the reference reports the material (open item: OP2 normal form).
-		for (const auto& [fuzz, registered] : { std::pair{ true, false }, std::pair{ false, true } }) {
-			const ReferenceMaterial r = Evaluate(mix3(fuzz, registered), in, true);
-			Require(r.proxy && HasErrors(r.diagnostics), "a kind outside its slab-graph placement is not reported");
+		// As the fixture has it, with a Fuzz and a registered kind under Mixes. The language and its normal form place any kind
+		// anywhere a closure may be (Materials_Graph_IR.md §9); SlabGraph's render-path placement rules do not apply here. The
+		// form is the three closures with the same weights, and a Mix is the weighted sum of its sides' closures (no cover).
+		for (const auto& [fuzz, registered] : { std::pair{ true, false }, std::pair{ false, true }, std::pair{ true, true } }) {
+			const ReferenceMaterial r = Evaluate(mix3(fuzz, registered), in);
+			Require(!r.proxy && r.form.closures.size() == 3, "mix3 with kinds: not three closures");
+			std::vector<std::pair<double, ClosureKind>> got;
+			for (const NormalFormClosure& c : r.form.closures) {
+				Require(c.crossing < 0.0, "mix3 with kinds: a closure under a cover");
+				got.emplace_back(c.weight, c.parameters.kind);
+			}
+			std::sort(got.begin(), got.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+			// Sorted weights: felt 0.12, metal 0.28, clay 0.6.
+			Require(got[0].second == (fuzz ? ClosureKind::Fuzz : ClosureKind::Slab), "mix3: the felt's kind");
+			Require(got[2].second == (registered ? static_cast<ClosureKind>(16) : ClosureKind::Slab), "mix3: the clay's kind");
+			for (size_t k = 0; k < 3; ++k) {
+				RequireNear(got[k].first, expected[k], 1e-12, "mix3 weights with kinds");
+			}
+			// The response is the weighted sum of one-closure forms.
+			const NormalFormModel whole(r.form);
+			for (Vec3 l : Directions()) {
+				const Vec3 v = DirectionFromCosine(0.7);
+				Vec3 sum = Splat(0.0);
+				for (const NormalFormClosure& c : r.form.closures) {
+					NormalForm one;
+					NormalFormClosure single = c;
+					single.weight = 1.0;
+					single.path.clear();
+					one.closures.push_back(single);
+					sum = sum + NormalFormModel(one).Evaluate(l, v) * c.weight;
+				}
+				Require(MaxRelative(whole.Evaluate(l, v), sum) < 1e-9, "mix3 with kinds: not the weighted sum of its closures");
+			}
+		}
+
+		// layer_over_mix.mtlx as the fixture has it: a coat (dielectric cover) and a Fuzz mixed on a Layer's top over one slab.
+		// Three closures, one cover group whose two covers are exclusive, the base not duplicated.
+		{
+			B lb;
+			const NodeId topMask = lb.Node("image", BaseType::Float, { Arg("file", Value::Filename("textures/coat_fuzz_mask.png")) }, "mask");
+			const NodeId coat = Coat(lb, 0.04, 0.05, { 0.9, 0.7, 0.5 }, 5.0e-4);
+			const NodeId dust = lb.Closure("br_fuzz", { Arg("color", Value::Color3(0.7, 0.7, 0.65)), Arg("roughness", 0.8) }, "dust");
+			const NodeId top = lb.Mix(B::Out(coat), B::Out(dust), B::Out(topMask), MixMode::Exact, "top");
+			const NodeId wood = Dielectric(lb, { 0.45, 0.25, 0.1 }, 0.6, "wood");
+			lb.Outputs().surface = B::Out(lb.Layer(B::Out(top), B::Out(wood), 5.0e-4, 1.0, "varnished"));
+			const ReferenceMaterial r = Evaluate(lb.Build(), in);
+			const NormalFormCounts counts = CountNormalForm(r.form);
+			Require(counts.closures == 3 && counts.groups == 1 && counts.coverReferences == 2,
+				Fmt("layer over mix (fixture): %.0f closures, %.0f groups, %.0f cover references", counts.closures, counts.groups, counts.coverReferences));
 		}
 
 		// layer_over_mix.mtlx's shape with a Slab second cover: three closures, one cover group whose two covers are exclusive.

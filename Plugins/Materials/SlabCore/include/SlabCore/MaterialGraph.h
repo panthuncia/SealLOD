@@ -325,6 +325,12 @@ namespace slab::mg {
 		ProviderDuplicate,
 		// Reference.
 		ReferenceValue,        // a value the reference had to replace (non-finite at the closure boundary, a fixture missing)
+		// Loading a document (Plugins/Materials' MaterialX loader, MaterialsMtlx.h).
+		LoadFailed,        // the document does not read, or a material cannot be mapped: the proxy
+		UnknownColorSpace, // a colour space name outside the specification's table: the proxy (language reference §1.3)
+		UnknownVersion,    // a node or shader version the pinned library does not have: the proxy (§1.7)
+		ImageUnresolved,   // a texture name that cannot resolve (UDIM, a sequence, an unknown host attribute): the image's default (§1.6)
+		UnitConversion,    // a unit that does not convert (unknown unit or unit type): the value as written
 	};
 	const char* DiagnosticCodeName(DiagnosticCode code);
 
@@ -406,6 +412,10 @@ namespace slab::mg {
 			return Custom(def, std::span<const Arg>(args.begin(), args.size()), std::move(name));
 		}
 
+		// The geometric node that supplies a defaultgeomprop ("UV0", "Nworld", ...), created once per property per body. Throws for
+		// a name ParseDefaultGeomprop does not know.
+		Port Geomprop(std::string_view geomprop);
+
 		MaterialOutputs& Outputs() { return m_graph.outputs; }
 		void SetBranch(NodeId node, bool branch) { m_graph.body.nodes[node].branch = branch; }
 
@@ -422,8 +432,6 @@ namespace slab::mg {
 		ResolvedArg ResolveArg(const Arg& arg, BaseType inputType) const;
 		BaseType ArgType(const Arg& arg) const;
 		uint32_t AddLiteral(slab::mg::Value v);
-		// The geometric node that supplies a defaultgeomprop, created once per property.
-		Port Geomprop(std::string_view geomprop);
 		// Appends a node with its inputs (in definition order) and its declared output types; infers spaces.
 		NodeId Append(NodeClass cls, uint32_t def, std::string name, std::vector<Input> inputs, std::vector<ValueType> outputs, ColorSpace colorSpace,
 			uint32_t external = kInvalid);

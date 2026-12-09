@@ -467,6 +467,11 @@ namespace slab::mg::cpu {
 	F3 Normalmap(F3 value, F2 scale, F3 n, F3 t, F3 b) {
 		value = Dot(value, value) == 0.0f ? F3{ 0.0f, 0.0f, 1.0f } : F3{ value[0] * 2.0f - 1.0f, value[1] * 2.0f - 1.0f, value[2] * 2.0f - 1.0f };
 		const F3 v = Add(Add(Scale(t, value[0] * scale[0]), Scale(b, value[1] * scale[1])), Scale(n, value[2]));
+		// Total (Materials_Language_Reference.md §2.3): a perturbation that cancels (e.g. a 0.5 grey texel) gives the
+		// unperturbed normal, not NaN. MaterialX's GLSL normalizes unguarded here.
+		if (!(Dot(v, v) >= 1e-12f)) {
+			return Normalize(n);
+		}
 		return Normalize(v);
 	}
 

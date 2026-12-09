@@ -160,7 +160,7 @@ namespace slab {
 		void ValidateFuzzPlacement(const SlabGraph& graph, Reporter& report);
 		void ValidateRegisteredKindPlacement(const SlabGraph& graph, Reporter& report);
 
-		void ValidateNodes(const SlabGraph& graph, Reporter& report) {
+		void ValidateNodes(const SlabGraph& graph, Reporter& report, bool placement) {
 			if (graph.nodes.size() > kMaxSurfaceNodes) {
 				report.Error(DiagnosticCode::TooManyNodes, DiagnosticSubject::Graph, kInvalidId,
 					"surface graph has " + std::to_string(graph.nodes.size()) + " nodes; the limit is " + std::to_string(kMaxSurfaceNodes));
@@ -218,8 +218,10 @@ namespace slab {
 					report.Warning(DiagnosticCode::UnreachableNode, DiagnosticSubject::SurfaceNode, i, "node is not reachable from the root");
 				}
 			}
-			ValidateFuzzPlacement(graph, report);
-			ValidateRegisteredKindPlacement(graph, report);
+			if (placement) {
+				ValidateFuzzPlacement(graph, report);
+				ValidateRegisteredKindPlacement(graph, report);
+			}
 		}
 
 		// A fuzz slab is a cover over what lies beneath it: it lies only on a Layer's top, under at most one Weight there.
@@ -298,12 +300,12 @@ namespace slab {
 
 	} // namespace
 
-	std::vector<Diagnostic> Validate(const SlabGraph& graph) {
+	std::vector<Diagnostic> Validate(const SlabGraph& graph, const ValidateOptions& options) {
 		std::vector<Diagnostic> diagnostics;
 		Reporter report(diagnostics);
 		ValidateValues(graph, report);
 		ValidateSlabs(graph, report);
-		ValidateNodes(graph, report);
+		ValidateNodes(graph, report, options.renderPlacement);
 		if (graph.ambientOcclusion != kInvalidId) {
 			CheckInput(graph, report, DiagnosticSubject::Graph, kInvalidId, "ambient occlusion", graph.ambientOcclusion, false, 0.0, 1.0);
 		}

@@ -1,0 +1,103 @@
+#pragma once
+
+// The MaterialX loader (target ORGMaterialsMtlx; docs/material/Materials_Graph_IR.md §10, Materials_Language_Reference.md §1):
+// reads a MaterialX document over MaterialX's stdlib, pbrlib and bxdf and brlib, and builds one slab::mg::MaterialGraph per
+// material. Import side only: it links MaterialX, and nothing the renderer links includes this header (plan §3.0, OD14).
+//
+// What the loader does, in the order a node meets it:
+//   - The document upgrades on read (MaterialX's upgradeVersion), so a 1.38 document loads as its 1.39 form.
+//   - A node resolves to the node definition MaterialX picks (its version, else the default version). A definition with a row
+//     in the IR's node table (MaterialNodeDefs.h) becomes that node. One implemented by a node graph is expanded in place
+//     (MaterialX's flattening, done here with each instance's own interface and tokens). A document-defined definition whose
+//     output is brsurface is a registered closure kind: its schema goes to RegisterKindSchema. One with a brhlsl
+//     implementation is a custom node (CustomNodeDef, with brpure, brderivative, brrequires and brstages).
+//   - The standard surface shaders (open_pbr_surface, standard_surface, gltf_pbr, UsdPreviewSurface) are recognised at the
+//     shader node, by definition and version, and mapped to small brlib graphs built here. Those are stand-ins: the real
+//     library functions are OP9's.
+//   - Constants: colours convert to the working space (lin_rec709) from their active colour space; values with a unit convert
+//     to the unit the definition declares, else to the scene unit (meter; degree for angles). A texture or geometric property
+//     with a unit gets a multiply after its fetch. An unknown colour space is an error.
+//   - Filenames: fileprefix and interface tokens resolve at load; {name} host attributes from LoadOptions::hostAttributes.
+//     UDIMs, image sequences, a non-empty layer and unknown host attributes leave the image unresolvable: the node becomes its
+//     `default` input, with a warning (MaterialX's rule).
+//   - The result is validated (ValidateGraph). A material with an error renders as its proxy.
+
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "SlabCore/MaterialGraph.h"
+#include "SlabCore/SlabKindIds.h"
+
+namespace materials::mtlx {
+
+	// MaterialX's data libraries (targets, stdlib, pbrlib, bxdf) and brlib, read once. A load attaches them to its document as
+	// its data library, so library elements keep their own scope (colour space, file prefix) and are not copied.
+	class Libraries {
+	public:
+		// mtlxLibraries: MaterialX's libraries/ folder. brlib: Plugins/Materials/libraries/brlib. Throws std::runtime_error when
+		// a folder does not load.
+		static std::shared_ptr<const Libraries> Load(const std::filesystem::path& mtlxLibraries, const std::filesystem::path& brlib);
+		~Libraries();
+		size_t NodeDefCount() const;
+
+		struct Impl;
+		const Impl& Get() const { return *m_impl; }
+
+	private:
+		explicit Libraries(std::unique_ptr<Impl> impl);
+		std::unique_ptr<Impl> m_impl;
+	};
+
+	struct LoadOptions {
+		// Host attributes: {name} in a filename (language reference §1.6).
+		std::map<std::string, std::string, std::less<>> hostAttributes;
+		// The closure kind id of a document-defined kind node (a nodedef whose output is brsurface). Unset: the kind registered
+		// under the node's name without "br_", upper-case (br_external_diffuse: EXTERNAL_DIFFUSE; slab::FindClosureKind).
+		std::function<std::optional<slab::ClosureKind>(std::string_view node)> kindId;
+		// Also load every top-level node graph without a definition as a value graph (its outputs as ports): numeric fixtures and
+		// MaterialX's test suite.
+		bool valueGraphs = false;
+	};
+
+	struct LoadedMaterial {
+		std::string name; // the material node's name
+		slab::mg::MaterialGraph graph;
+		std::vector<slab::mg::Diagnostic> diagnostics; // loading, then validation
+		bool proxy = false;                            // an error: the material renders as its proxy
+	};
+
+	// A node graph's outputs as root-body ports of one graph (no surface).
+	struct LoadedValueGraph {
+		std::string name;
+		slab::mg::MaterialGraph graph;
+		std::vector<std::pair<std::string, slab::mg::Port>> outputs; // the outputs that loaded
+		std::vector<std::string> skipped;                             // outputs that did not, with the reason in diagnostics
+		std::vector<slab::mg::Diagnostic> diagnostics;
+	};
+
+	struct LoadResult {
+		std::vector<LoadedMaterial> materials;    // br_material and surfacematerial nodes, in document order
+		std::vector<LoadedValueGraph> valueGraphs; // LoadOptions::valueGraphs
+		std::vector<slab::mg::Diagnostic> diagnostics; // the document: read errors, MaterialX's validate()
+		bool HasErrors() const;
+		const LoadedMaterial* Find(std::string_view material) const;
+	};
+
+	LoadResult LoadFile(const Libraries& libraries, const std::filesystem::path& document, const LoadOptions& options = {});
+	LoadResult LoadString(const Libraries& libraries, std::string_view xml, const LoadOptions& options = {});
+
+	// The scene units the loader converts to (language reference §1.4).
+	inline constexpr std::string_view kSceneDistanceUnit = "meter";
+	inline constexpr std::string_view kSceneAngleUnit = "degree";
+	// The coat thickness and medium distance the standard-surface stand-ins use (meters): a coat's colour is its transmittance at
+	// one crossing.
+	inline constexpr double kStandInCoatThickness = 1.0e-4;
+
+} // namespace materials::mtlx

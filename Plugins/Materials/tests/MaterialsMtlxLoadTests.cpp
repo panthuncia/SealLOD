@@ -1,0 +1,795 @@
+// The MaterialX loader's tests (include/Materials/MaterialsMtlx.h; docs/material/Materials_Graph_IR.md §10; plan OP1):
+//   - every fixture loads, validates, links against a test provider set and evaluates in the f64 reference without error;
+//   - the mapping rules of Materials_Language_Reference.md §1, one check per row: input classes, UV orientation, colour spaces,
+//     units, geometric properties, filenames (tokens, prefixes, host attributes, UDIM, sequences), versions and the 1.38 upgrade;
+//   - kinds, custom nodes and the standard-surface stand-ins;
+//   - the invalid documents' rejections.
+// With --testsuite <MaterialX TestSuite/stdlib>, it instead loads MaterialX's own stdlib test documents and evaluates every value
+// output they declare (plan OP1 exit gate, "primitive nodes agree with MaterialX's test documents": no golden values offline, so
+// this checks that each loads and evaluates to a finite value).
+//
+//   MaterialsMtlxLoadTests --mtlx-libraries <dir> --brlib <dir> --invalid <dir> <fixture.mtlx>...
+//   MaterialsMtlxLoadTests --mtlx-libraries <dir> --brlib <dir> --testsuite <dir>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "Materials/MaterialsMtlx.h"
+#include "SlabCore/MaterialProviders.h"
+#include "SlabCore/MaterialReference.h"
+#include "SlabCore/MaterialValidate.h"
+#include "SlabCore/SlabKinds.h"
+#include "SlabCore/SlabTables.h"
+
+using namespace slab;
+using namespace slab::mg;
+namespace mtlx = materials::mtlx;
+using mg::AlphaMode;
+using mg::ColorSpace;
+using mg::Diagnostic;
+using mg::DiagnosticCode;
+using mg::NodeId;
+using mg::Severity;
+using mg::Value;
+
+namespace {
+
+	void Require(bool condition, const std::string& message) {
+		if (!condition) {
+			throw std::runtime_error(message);
+		}
+	}
+	void RequireNear(double got, double expected, double tolerance, const std::string& what) {
+		Require(std::abs(got - expected) <= tolerance, what + ": " + std::to_string(got) + ", expected " + std::to_string(expected));
+	}
+
+	struct Arguments {
+		std::string mtlxLibraries;
+		std::string brlib;
+		std::string invalid;
+		std::string testsuite;
+		std::vector<std::string> fixtures;
+	} g_args;
+
+	const mtlx::Libraries& Libs() {
+		static const std::shared_ptr<const mtlx::Libraries> libs = mtlx::Libraries::Load(g_args.mtlxLibraries, g_args.brlib);
+		return *libs;
+	}
+
+	std::string FixturePath(std::string_view name) {
+		for (const std::string& f : g_args.fixtures) {
+			if (std::filesystem::path(f).filename() == name) {
+				return f;
+			}
+		}
+		throw std::runtime_error("fixture not given: " + std::string(name));
+	}
+
+	// EXTERNAL_DIFFUSE (kind id 16) as mix3_kinds.mtlx declares it: here a Lambertian lobe whose albedo is the base's diffuse
+	// albedo (the example module's own model is Plugins/ExampleMaterialKinds; this test does not depend on it). Record: sigma.
+	class ExternalDiffuseStandIn final : public ClosureKindModel {
+	public:
+		ClosureKind Id() const override { return static_cast<ClosureKind>(16); }
+		std::string_view Name() const override { return "EXTERNAL_DIFFUSE"; }
+		std::string_view HlslType() const override { return "ExternalDiffuse"; }
+		std::string_view HlslInclude() const override { return "externalDiffuse.hlsli"; }
+		SurfaceResponse EvaluateLocal(const SlabTables&, const SurfaceClosure& c, Vec3 l, Vec3 v) const override {
+			SurfaceResponse r;
+			if (l.z > 0.0 && v.z > 0.0) {
+				r.diffuse = AlbedoOf(c) * (1.0 / kPi);
+			}
+			return r;
+		}
+		SurfaceResponse Albedo(const SlabTables&, const SurfaceClosure& c, double) const override { return { AlbedoOf(c), Splat(0.0) }; }
+		SurfaceResponse AverageAlbedo(const SlabTables&, const SurfaceClosure& c) const override { return { AlbedoOf(c), Splat(0.0) }; }
+		bool LobeEligible(const SurfaceClosure&, uint32_t lobe) const override { return lobe == kDiffuseLobe; }
+		Vec3 SampleLocal(const SlabTables&, const SurfaceClosure&, Vec3, double u0, double u1, uint32_t) const override {
+			const double r = std::sqrt(u0), phi = 2.0 * kPi * u1;
+			return { r * std::cos(phi), r * std::sin(phi), std::sqrt(std::max(0.0, 1.0 - u0)) };
+		}
+		double PdfLocal(const SlabTables&, const SurfaceClosure&, Vec3 l, Vec3, uint32_t) const override { return l.z > 0.0 ? l.z / kPi : 0.0; }
+		ClosureShape Shape(const SlabTables&, const SurfaceClosure& c) const override { return { 1.0, AlbedoOf(c), Splat(0.0) }; }
+		double GuideInverseEss(const SlabTables&, const SurfaceClosure&, double) const override { return 1.0; }
+		std::array<uint32_t, 4> EncodeRecord(std::span<const double> p) const override {
+			return { std::bit_cast<uint32_t>(static_cast<float>(p.empty() ? 0.0 : p[0])), 0u, 0u, 0u };
+		}
+		SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>&) const override {
+			const Vec3 albedo = SlabClosureParameters(base).diffuseAlbedo;
+			SurfaceClosure c;
+			c.kind = Id();
+			c.payload[0] = albedo.x;
+			c.payload[1] = albedo.y;
+			c.payload[2] = albedo.z;
+			c.normal = base.normal;
+			c.weight = base.weight;
+			c.cover = base.cover;
+			return c;
+		}
+		std::vector<SurfaceClosure> ExampleClosures() const override { return {}; }
+
+	private:
+		static constexpr double kPi = 3.14159265358979323846;
+		static Vec3 AlbedoOf(const SurfaceClosure& c) { return { c.payload[0], c.payload[1], c.payload[2] }; }
+	};
+
+	void RegisterTestKind() {
+		static const ExternalDiffuseStandIn kind;
+		if (!FindClosureKind(kind.Name())) {
+			RegisterClosureKind(kind);
+		}
+	}
+
+	// The host's providers and the fixtures' declared names.
+	const ProviderRegistry& Providers() {
+		static const ProviderRegistry registry = [] {
+			ProviderRegistry r;
+			RegisterHostProviders(r);
+			const auto add = [&](const char* name, BaseType type, ProviderDomain domain = ProviderDomain::Surface) {
+				ProviderRegistration p;
+				p.name = name;
+				p.type = { type, Space::None };
+				p.domain = domain;
+				const std::vector<Diagnostic> d = r.Register(std::move(p));
+				Require(!HasErrors(d), FormatDiagnostics(d));
+			};
+			add("paint.color", BaseType::Color3);
+			add("terrain.height", BaseType::Float, ProviderDomain::Field);
+			add("terrain.layerWeights", BaseType::Vector4, ProviderDomain::Field);
+			add("weather.wetness", BaseType::Float, ProviderDomain::Field);
+			return r;
+		}();
+		return registry;
+	}
+
+	struct TexelLog {
+		std::vector<TextureQuery> queries;
+	};
+
+	ReferenceInputs Inputs(TexelLog* log = nullptr, std::array<double, 4> texel = { 0.5, 0.5, 0.5, 1.0 }) {
+		ReferenceInputs in;
+		in.sample.values["uv0"] = Value::Vector2(0.25, 0.8);
+		in.texels = [log, texel](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+			if (log) {
+				log->queries.push_back(q);
+			}
+			return texel;
+		};
+		// The custom nodes' CPU twins (fixture values: no registration supplies one).
+		in.customOutputs["ND_fixture_brick"] = { Value::Color3(0.55, 0.2, 0.12), Value::Float(0.25) };
+		in.customOutputs["ND_fixture_pom"] = { Value::Vector2(0.3, 0.6), Value::Float(0.1) };
+		return in;
+	}
+
+	std::string Report(const std::vector<Diagnostic>& d, const MaterialGraph* g = nullptr) {
+		return "\n" + FormatDiagnostics(d) + (g ? DumpMaterialGraph(*g) : std::string());
+	}
+
+	mtlx::LoadResult Load(std::string_view fixture, const mtlx::LoadOptions& options = {}) { return mtlx::LoadFile(Libs(), FixturePath(fixture), options); }
+
+	const mtlx::LoadedMaterial& Material(const mtlx::LoadResult& r, std::string_view name, bool allowProxy = false) {
+		const mtlx::LoadedMaterial* m = r.Find(name);
+		Require(m != nullptr, "no material " + std::string(name));
+		Require(allowProxy || !m->proxy, std::string(name) + " does not load:" + Report(m->diagnostics));
+		return *m;
+	}
+
+	ReferenceMaterial Evaluate(const MaterialGraph& g, ReferenceInputs in = Inputs(), bool allowErrors = false) {
+		const LinkResult link = Link(g, Providers());
+		Require(allowErrors || !link.HasErrors(), g.name + " does not link:" + Report(link.diagnostics, &g));
+		MaterialReference ref(g, link, std::move(in), &BakedSlabTables());
+		ReferenceMaterial m = ref.EvaluateMaterial();
+		Require(allowErrors || (!HasErrors(m.diagnostics) && !m.proxy), g.name + ": reference errors:" + Report(m.diagnostics, &g));
+		return m;
+	}
+
+	NodeId FindNode(const MaterialGraph& g, std::string_view name) {
+		for (NodeId n = 0; n < g.body.nodes.size(); ++n) {
+			if (g.body.nodes[n].name == name) {
+				return n;
+			}
+		}
+		throw std::runtime_error("no node " + std::string(name) + " in " + g.name + "\n" + DumpMaterialGraph(g));
+	}
+
+	const Value& LiteralOf(const MaterialGraph& g, NodeId node, std::string_view input) {
+		const uint32_t k = InputIndexOf(g, g.body, node, input);
+		Require(k != kInvalid, "no input " + std::string(input));
+		const Input& in = g.InputsOf(g.body, node)[k];
+		Require(in.source == InputSource::Literal, std::string(input) + " of " + g.body.nodes[node].name + " is connected");
+		return g.literals[in.literal];
+	}
+
+	Port PortOfInput(const MaterialGraph& g, NodeId node, std::string_view input) {
+		const uint32_t k = InputIndexOf(g, g.body, node, input);
+		Require(k != kInvalid, "no input " + std::string(input));
+		const Input& in = g.InputsOf(g.body, node)[k];
+		Require(in.source == InputSource::Connection, std::string(input) + " of " + g.body.nodes[node].name + " is not connected");
+		return in.port;
+	}
+
+	bool HasCode(const std::vector<Diagnostic>& d, DiagnosticCode code, Severity severity) {
+		return std::any_of(d.begin(), d.end(), [&](const Diagnostic& x) { return x.code == code && x.severity == severity; });
+	}
+
+	bool IsFinite(const Value& v) {
+		for (uint32_t c = 0; c < v.Components(); ++c) {
+			if (!std::isfinite(v.f[c])) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// A value graph's outputs are read by no slice (it has no material outputs), so a link would leave its declarations unread
+	// and at their defaults. As blend exports, the surface slice reads them.
+	MaterialGraph ReadAll(const mtlx::LoadedValueGraph& v) {
+		MaterialGraph g = v.graph;
+		for (const auto& [name, port] : v.outputs) {
+			g.outputs.blend.push_back({ "value." + name, port });
+		}
+		return g;
+	}
+
+	// --- Every fixture ---
+
+	void TestAllFixtures() {
+		Require(g_args.fixtures.size() == 26, "expected the 26 fixtures, got " + std::to_string(g_args.fixtures.size()));
+		for (const std::string& path : g_args.fixtures) {
+			mtlx::LoadOptions options;
+			options.hostAttributes["texturesRoot"] = "C:/textures";
+			options.valueGraphs = true;
+			const mtlx::LoadResult r = mtlx::LoadFile(Libs(), path, options);
+			const std::string name = std::filesystem::path(path).filename().string();
+			Require(!HasErrors(r.diagnostics), name + ":" + Report(r.diagnostics));
+			Require(!r.materials.empty(), name + ": no materials");
+			for (const mtlx::LoadedMaterial& m : r.materials) {
+				Require(!m.proxy, name + " " + m.name + ":" + Report(m.diagnostics, &m.graph));
+				const ReferenceMaterial ref = Evaluate(m.graph);
+				Require(!ref.form.closures.empty(), name + " " + m.name + ": no closures");
+				Require(std::isfinite(ref.coverage), name + " " + m.name + ": coverage not finite");
+			}
+			// Every node graph output evaluates too (numeric_edges.mtlx is mostly outputs no material reads).
+			for (const mtlx::LoadedValueGraph& v : r.valueGraphs) {
+				Require(v.skipped.empty() && !HasErrors(v.diagnostics), name + " " + v.name + ":" + Report(v.diagnostics, &v.graph));
+				const MaterialGraph read = ReadAll(v);
+				const LinkResult link = Link(read, Providers());
+				MaterialReference ref(read, link, Inputs(), &BakedSlabTables());
+				for (const auto& [output, port] : v.outputs) {
+					(void)ref.Evaluate(port);
+				}
+			}
+		}
+	}
+
+	// --- Mapping rows (language reference §1) ---
+
+	void TestInputClasses() {
+		const mtlx::LoadResult r = Load("mapping_input_classes.mtlx");
+		const MaterialGraph& g = Material(r, "M_mapping_input_classes").graph;
+		// static: texcoord index, vaddressmode constant, br_mix mode (uniform rows); the switch selector is a literal.
+		const NodeId uv1 = FindNode(g, "NG_classes/uv1");
+		Require(LiteralOf(g, uv1, "index").i == 1, "texcoord index");
+		const NodeId image = FindNode(g, "NG_classes/albedo_tex");
+		const NodeDef& imageDef = GetNodeDef(g.body.nodes[image].def);
+		Require(imageDef.inputs[imageDef.InputIndex("vaddressmode")].uniform && LiteralOf(g, image, "vaddressmode").s == "constant", "vaddressmode");
+		// binding: the file and the sampler strings.
+		Require(LiteralOf(g, image, "file").type == BaseType::Filename && LiteralOf(g, image, "file").s == "textures/classes_albedo.png", "file binding");
+		Require(LiteralOf(g, image, "uaddressmode").s == "clamp" && LiteralOf(g, image, "filtertype").s == "closest", "sampler strings");
+		// material constants: fractal2d octaves (a non-uniform integer), the multiply factor, br_slab roughness through the graph.
+		const NodeId grime = FindNode(g, "NG_classes/grime");
+		const NodeDef& fractal = GetNodeDef(g.body.nodes[grime].def);
+		Require(!fractal.inputs[fractal.InputIndex("octaves")].uniform && LiteralOf(g, grime, "octaves").i == 4, "octaves");
+		const Value& factor = LiteralOf(g, FindNode(g, "NG_classes/albedo_scaled"), "in2");
+		RequireNear(factor.f[1], 0.85, 1e-12, "multiply factor (lin_rec709 document: unconverted)");
+		// UsdUVTexture's uniform scale and bias reach its implementation as literals (slots, not static).
+		bool scaleFound = false;
+		for (const Value& v : g.literals) {
+			scaleFound |= v.type == BaseType::Color4 && v.f[0] == 0.5 && v.f[3] == 1.0;
+		}
+		Require(scaleFound, "UsdUVTexture scale literal");
+		// per-frame dynamic and per-instance: by the provider the link binds.
+		const LinkResult link = Link(g, Providers());
+		Require(!link.HasErrors(), Report(link.diagnostics));
+		std::map<std::string, SlotClass> slots;
+		for (const Binding& b : link.bindings) {
+			if (b.provider) {
+				slots[g.externals[b.decl].name] = b.provider->slotClass;
+			}
+		}
+		Require(slots["material.uvOffset"] == SlotClass::PerFrameDynamic, "material.uvOffset is not per-frame dynamic");
+		Require(slots["instance.tint"] == SlotClass::PerInstance, "instance.tint is not per-instance");
+		Require(LiteralOf(g, FindNode(g, "patchy"), "mode").s == "exact", "br_mix mode");
+	}
+
+	void TestUvOrientation() {
+		const mtlx::LoadResult r = Load("mapping_uv_orientation.mtlx");
+		const MaterialGraph& g = Material(r, "M_mapping_uv_orientation").graph;
+		TexelLog log;
+		ReferenceInputs in = Inputs(&log);
+		in.sample.values["uv1"] = Value::Vector2(0.6, 0.1);
+		const LinkResult link = Link(g, Providers());
+		MaterialReference ref(g, link, std::move(in), &BakedSlabTables());
+		// ramptb: valuet at v = 1 (the image's top): at v = 0.8 the value is 0.8.
+		RequireNear(ref.Evaluate({ FindNode(g, "NG_orientation/top_weight"), 0 }).f[0], 0.8, 1e-6, "ramptb");
+		ref.Evaluate({ FindNode(g, "NG_orientation/direct"), 0 });
+		ref.Evaluate({ FindNode(g, "NG_orientation/n_dx"), 0 });
+		ref.Evaluate({ FindNode(g, "NG_orientation/placed_tex"), 0 });
+		const auto query = [&](std::string_view node) -> const TextureQuery& {
+			for (const TextureQuery& q : log.queries) {
+				if (q.node == node) {
+					return q;
+				}
+			}
+			throw std::runtime_error("no sample by " + std::string(node));
+		};
+		// A texcoord into an image reads at (u, 1 - v): MaterialX's (0.25, 0.8) is the D3D texel row 0.2.
+		const TextureQuery& direct = query("NG_orientation/direct");
+		RequireNear(direct.uv[0], 0.25, 1e-12, "direct u");
+		RequireNear(direct.uv[1], 0.2, 1e-12, "direct v flipped");
+		const TextureQuery& dx = query("NG_orientation/n_dx");
+		RequireNear(dx.uv[1], 0.9, 1e-12, "UV set 1 flipped");
+		// place2d (expanded into its implementation), MaterialX's SRT order about the pivot (0.5, 0.5):
+		// ((0.25, 0.8) - pivot) / (2, 1) = (-0.125, 0.3); rotate2d by 90 degrees (x, y) -> (y, -x) = (0.3, 0.125); minus the
+		// offset (0.1, 0), plus the pivot: (0.7, 0.625). The sample reads at (u, 1 - v) = (0.7, 0.375).
+		const TextureQuery& placed = query("NG_orientation/placed_tex");
+		RequireNear(placed.uv[0], 0.7, 1e-6, "place2d u");
+		RequireNear(placed.uv[1], 0.375, 1e-6, "place2d v");
+		// gltf_image with KHR_texture_transform (offset (0.25, 0), rotation 30 degrees, scale 2) defined in glTF's top-left space.
+		// glTF's own rule on the D3D coordinate (0.25, 0.2): offset + R(rotation) (scale uv), R = [[c, s], [-s, c]]:
+		// (0.25 + c 0.5 + s 0.4, -s 0.5 + c 0.4) = (0.8830127, 0.0964102). The MaterialX implementation (pivot (0, 1), the
+		// negated v offset) must land on the same texel.
+		const ReferenceMaterial m = ref.EvaluateMaterial();
+		Require(!HasErrors(m.diagnostics), Report(m.diagnostics));
+		const double c = std::cos(30.0 * 3.14159265358979323846 / 180.0), s = 0.5;
+		const TextureQuery& gltf = query("NG_orientation/gltf_tex/image");
+		RequireNear(gltf.uv[0], 0.25 + c * 0.5 + s * 0.4, 1e-6, "gltf_image u");
+		RequireNear(gltf.uv[1], -s * 0.5 + c * 0.4, 1e-6, "gltf_image v");
+	}
+
+	void TestColorSpaces() {
+		const mtlx::LoadResult r = Load("mapping_colorspaces.mtlx");
+		const MaterialGraph& g = Material(r, "M_mapping_colorspaces").graph;
+		const auto cs = [&](std::string_view node) { return g.body.nodes[FindNode(g, node)].colorSpace; };
+		Require(cs("NG_colorspaces/tex_srgb") == mg::ColorSpace::SrgbRec709, "srgb texture");
+		Require(cs("NG_colorspaces/tex_srgb_old") == mg::ColorSpace::SrgbRec709, "srgb_texture alias");
+		Require(cs("NG_colorspaces/tex_ap1") == mg::ColorSpace::LinAp1, "ap1 texture");
+		Require(cs("NG_colorspaces/tex_g22") == mg::ColorSpace::G22Rec709, "g22 texture");
+		Require(cs("NG_colorspaces/tex_data") == mg::ColorSpace::Data, "data texture");
+		Require(cs("NG_colorspaces/vcolor") == mg::ColorSpace::SrgbRec709, "geomcolor colour space");
+		Require(cs("NG_colorspaces/paint") == mg::ColorSpace::LinAp1, "br_external colour space");
+		// Constants converted at load: an explicit lin_ap1 value, and one in the node graph's scope (srgb).
+		const auto near3 = [&](const Value& v, std::array<double, 3> e, const std::string& what) {
+			for (int c = 0; c < 3; ++c) {
+				RequireNear(v.f[c], e[c], 1e-12, what);
+			}
+		};
+		near3(LiteralOf(g, FindNode(g, "NG_colorspaces/m1"), "in2"), DecodeToWorking(mg::ColorSpace::LinAp1, { 0.8, 0.7, 0.6 }), "ap1 constant");
+		near3(LiteralOf(g, FindNode(g, "NG_colorspaces/m2"), "in2"), DecodeToWorking(mg::ColorSpace::SrgbRec709, { 0.5, 0.5, 0.5 }), "scope rule");
+		near3(LiteralOf(g, FindNode(g, "NG_colorspaces/paint"), "default"), DecodeToWorking(mg::ColorSpace::LinAp1, { 0.2, 0.3, 0.4 }), "external default");
+		near3(LiteralOf(g, FindNode(g, "painted"), "emission"), DecodeToWorking(mg::ColorSpace::LinAp1, { 0.1, 0.05, 0.0 }), "emission");
+		Require(std::abs(DecodeToWorking(mg::ColorSpace::SrgbRec709, { 0.5, 0.5, 0.5 })[0] - 0.5) > 0.1, "srgb decode is the identity");
+
+		// An unknown colour space is a load error for the material.
+		const mtlx::LoadResult bad = mtlx::LoadString(Libs(), R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <br_slab name="s" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.5, 0.5, 0.5" colorspace="not_a_space" />
+  </br_slab>
+  <br_material name="M" type="material"><input name="surface" type="brsurface" nodename="s" /></br_material>
+</materialx>)");
+		const mtlx::LoadedMaterial& m = Material(bad, "M", true);
+		Require(m.proxy && HasCode(m.diagnostics, DiagnosticCode::UnknownColorSpace, Severity::Error), "unknown colour space accepted:" + Report(m.diagnostics));
+	}
+
+	void TestUnits() {
+		const mtlx::LoadResult r = Load("mapping_units.mtlx");
+		const MaterialGraph& g = Material(r, "M_mapping_units").graph;
+		RequireNear(LiteralOf(g, FindNode(g, "coated"), "thickness").f[0], 0.0002, 1e-15, "layer thickness in mm");
+		RequireNear(LiteralOf(g, FindNode(g, "varnish"), "medium_distance").f[0], 0.0005, 1e-15, "medium distance in mm");
+		RequireNear(LiteralOf(g, FindNode(g, "NG_units/extra"), "value").f[0], 0.6096, 1e-12, "feet");
+		// Radians into place2d's rotate, declared in degrees: converted to the definition's unit, not a scene unit.
+		// (place2d expands into its implementation: the rotation is its rotate2d's amount.)
+		RequireNear(LiteralOf(g, FindNode(g, "NG_units/placed/N_applyrot"), "amount").f[0], 90.0, 1e-5, "radians to degrees");
+		// The centimetre texture and the centimetre stream: a multiply by 0.01 after each fetch.
+		ReferenceInputs in = Inputs(nullptr, { 0.5, 0.5, 0.5, 1.0 });
+		in.sample.values["height_cm"] = Value::Float(10.0);
+		const ReferenceMaterial m = Evaluate(g, std::move(in));
+		Require(m.displacement.has_value(), "no displacement");
+		RequireNear(m.displacement->f[0], 0.5 * 0.01 * 0.6096 + 10.0 * 0.01, 1e-12, "displacement in meters");
+	}
+
+	void TestGeomprops() {
+		const mtlx::LoadResult r = Load("mapping_geomprops.mtlx");
+		const MaterialGraph& g = Material(r, "M_mapping_geomprops").graph;
+		std::set<std::string> names;
+		for (const ExternalDecl& e : g.externals) {
+			names.insert(e.name);
+		}
+		// texcoord index 1 and the geompropdef "uv1": one name; the glTF alias; USD's st; colour sets; spaces; time, frame.
+		for (const char* n : { "uv1", "uv2", "st", "color0", "color1", "Pobject", "Pmodel", "Nworld", "time", "frame" }) {
+			Require(names.count(n), std::string("no declaration ") + n);
+		}
+		const NodeId c0 = FindNode(g, "NG_geomprops/vcolor0");
+		RequireNear(LiteralOf(g, c0, "default").f[0], 1.0, 0.0, "color0 default white");
+		Evaluate(g);
+	}
+
+	void TestFilenames() {
+		TexelLog log;
+		{
+			mtlx::LoadOptions options;
+			options.hostAttributes["texturesRoot"] = "C:/tex";
+			const mtlx::LoadResult r = Load("mapping_filenames.mtlx", options);
+			const mtlx::LoadedMaterial& m = Material(r, "M_mapping_filenames");
+			// UDIM and the sequence: unresolvable, the image's default, a warning each.
+			size_t unresolved = 0;
+			for (const Diagnostic& d : m.diagnostics) {
+				unresolved += d.code == DiagnosticCode::ImageUnresolved && d.severity == Severity::Warning;
+			}
+			Require(unresolved == 2, "expected two unresolved images:" + Report(m.diagnostics));
+			const ReferenceMaterial ref = Evaluate(m.graph, Inputs(&log, { 1.0, 1.0, 1.0, 1.0 }));
+			std::set<std::string> files;
+			for (const TextureQuery& q : log.queries) {
+				files.insert(q.file);
+			}
+			// The token from the instance (blue, over the definition's red) under the implementation's fileprefix; the host attribute.
+			Require(files == std::set<std::string>{ "textures/brick_blue.png", "C:/tex/moss.png" }, "resolved files: " + [&] {
+				std::string s;
+				for (const std::string& f : files) {
+					s += f + " ";
+				}
+				return s;
+			}());
+			// The UDIM image's default (1, 0, 1) times white textures: the albedo is magenta; the sequence's default is black.
+			const NormalFormClosure& c = ref.form.closures.at(0);
+			RequireNear(c.parameters.diffuseAlbedo.x, 1.0, 1e-12, "UDIM default r");
+			RequireNear(c.parameters.diffuseAlbedo.y, 0.0, 1e-12, "UDIM default g");
+		}
+		{
+			// Without the host attribute, that image takes its default as well.
+			const mtlx::LoadResult r = Load("mapping_filenames.mtlx");
+			const mtlx::LoadedMaterial& m = Material(r, "M_mapping_filenames");
+			size_t unresolved = 0;
+			for (const Diagnostic& d : m.diagnostics) {
+				unresolved += d.code == DiagnosticCode::ImageUnresolved;
+			}
+			Require(unresolved == 3, "an unknown host attribute resolves:" + Report(m.diagnostics));
+		}
+	}
+
+	void TestVersions() {
+		const mtlx::LoadResult r = Load("mapping_versions.mtlx");
+		const MaterialGraph& g = Material(r, "M_mapping_versions").graph;
+		std::set<std::string> files;
+		for (const Value& v : g.literals) {
+			if (v.type == BaseType::Filename) {
+				files.insert(v.s);
+			}
+		}
+		Require(files.count("textures/versions_a.png") && files.count("textures/versions_b.png"), "both UsdUVTexture versions");
+		Evaluate(g);
+		// A version the pinned library does not have: a load error naming it, for a value node and for a shader node.
+		for (const char* node : { R"(<UsdUVTexture name="t" type="multioutput" version="9.9"><input name="file" type="filename" value="a.png" /></UsdUVTexture>
+  <br_slab name="s" type="brsurface"><input name="diffuse_albedo" type="color3" nodename="t" output="rgb" /></br_slab>
+  <br_material name="M" type="material"><input name="surface" type="brsurface" nodename="s" /></br_material>)",
+				 R"(<gltf_pbr name="s" type="surfaceshader" version="9.9" />
+  <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s" /></surfacematerial>)" }) {
+			const mtlx::LoadResult bad = mtlx::LoadString(Libs(), std::string("<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  ") + node + "\n</materialx>");
+			const mtlx::LoadedMaterial& m = Material(bad, "M", true);
+			Require(m.proxy && HasCode(m.diagnostics, DiagnosticCode::UnknownVersion, Severity::Error), "an unknown version loads:" + Report(m.diagnostics));
+		}
+	}
+
+	void TestUpgrade138() {
+		const mtlx::LoadResult r = Load("mapping_upgrade_138.mtlx");
+		const MaterialGraph& g = Material(r, "M_mapping_upgrade_138").graph;
+		// The swizzle became an extract (1.39), and normalmap lost its space input.
+		Require(GetNodeDef(g.body.nodes[FindNode(g, "NG_upgrade/rough")].def).op == Op::Extract, "swizzle not upgraded to extract");
+		// The same material written in 1.39 loads to the same graph.
+		const mtlx::LoadResult same = mtlx::LoadString(Libs(), R"(<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709_scene">
+  <nodegraph name="NG_upgrade">
+    <texcoord name="uv" type="vector2" />
+    <image name="orm" type="color3">
+      <input name="file" type="filename" value="textures/upgrade_orm.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <extract name="rough" type="float">
+      <input name="in" type="color3" nodename="orm" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <image name="nmap_tex" type="vector3">
+      <input name="file" type="filename" value="textures/upgrade_normal.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <normalmap name="nmap" type="vector3">
+      <input name="in" type="vector3" nodename="nmap_tex" />
+    </normalmap>
+    <output name="roughness" type="float" nodename="rough" />
+    <output name="normal" type="vector3" nodename="nmap" />
+  </nodegraph>
+  <standard_surface name="shader" type="surfaceshader">
+    <input name="specular_roughness" type="float" nodegraph="NG_upgrade" output="roughness" />
+    <input name="normal" type="vector3" nodegraph="NG_upgrade" output="normal" />
+  </standard_surface>
+  <surfacematerial name="M_mapping_upgrade_138" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="shader" />
+  </surfacematerial>
+</materialx>)");
+		const MaterialGraph& g139 = Material(same, "M_mapping_upgrade_138").graph;
+		Require(DumpMaterialGraph(g) == DumpMaterialGraph(g139), "the 1.38 document differs from its 1.39 form:\n" + DumpMaterialGraph(g) + "\n---\n" + DumpMaterialGraph(g139));
+	}
+
+	// --- Kinds, custom nodes, standard surfaces ---
+
+	void TestKindsAndCustomNodes() {
+		{
+			const mtlx::LoadResult r = Load("mix3_kinds.mtlx");
+			const MaterialGraph& g = Material(r, "M_mix3_kinds").graph;
+			const KindSchemaId id = FindKindSchema("br_external_diffuse");
+			Require(id != kInvalid && GetKindSchema(id).kind == static_cast<ClosureKind>(16), "the document's kind schema is not registered");
+			Require(GetKindSchema(id).inputs[GetKindSchema(id).InputIndex("albedo")].role == KindInputRole::DiffuseAlbedo, "albedo role");
+			const ReferenceMaterial m = Evaluate(g);
+			std::multiset<uint32_t> kinds;
+			for (const NormalFormClosure& c : m.form.closures) {
+				kinds.insert(static_cast<uint32_t>(c.parameters.kind));
+			}
+			Require(kinds == std::multiset<uint32_t>{ 0u, 1u, 16u }, "mix3 kinds: Slab, Fuzz and the registered kind");
+			// Loading again reuses the registered schema.
+			Require(!Material(Load("mix3_kinds.mtlx"), "M_mix3_kinds", true).proxy, "a second load");
+		}
+		{
+			const mtlx::LoadResult r = Load("custom_node.mtlx");
+			const MaterialGraph& g = Material(r, "M_custom_node").graph;
+			Require(g.customDefs.size() == 1, "one custom definition");
+			const CustomNodeDef& d = g.customDefs[0];
+			Require(d.hlslFile == "FixtureShaders/fixtureBrick.hlsli" && d.hlslFunction == "FixtureBrick" && d.outputs.size() == 2, "brick definition");
+			// Its unset texcoord reads UV set 0 (the definition's defaultgeomprop).
+			const NodeId bricks = FindNode(g, "bricks");
+			const NodeId uv = PortOfInput(g, bricks, "texcoord").node;
+			Require(GetNodeDef(g.body.nodes[uv].def).op == Op::Texcoord, "custom texcoord is not UV0");
+		}
+		{
+			const mtlx::LoadResult r = Load("pom_texture_handle.mtlx");
+			const MaterialGraph& g = Material(r, "M_pom_texture_handle").graph;
+			const CustomNodeDef& d = g.customDefs.at(0);
+			Require(d.pure && d.derivative == DerivativeRule::Passthrough && d.derivativeInput == "texcoord", "brpure, brderivative");
+			Require(d.requirements == std::vector<std::string>{ "view_tangent" } && d.stages == kSliceSurface, "brrequires, brstages");
+			const NodeId pom = FindNode(g, "NG_pom/pom");
+			Require(LiteralOf(g, pom, "heightmap").s == "textures/pom_height.png" && LiteralOf(g, pom, "steps").i == 24, "pom arguments");
+		}
+	}
+
+	void TestStandardSurfaces() {
+		const auto closures = [](std::string_view fixture, std::string_view material) {
+			const mtlx::LoadResult r = Load(fixture);
+			const ReferenceMaterial m = Evaluate(Material(r, material).graph);
+			return m;
+		};
+		{
+			const ReferenceMaterial m = closures("std_open_pbr_surface.mtlx", "M_open_pbr_surface");
+			Require(m.form.closures.size() == 3, "open_pbr: base, coat, fuzz"); // coat 0.3, fuzz 0.2
+		}
+		{
+			const ReferenceMaterial m = closures("std_standard_surface.mtlx", "M_standard_surface");
+			Require(m.form.closures.size() == 3, "standard_surface: base, coat, sheen");
+		}
+		{
+			const mtlx::LoadResult r = Load("std_gltf_pbr.mtlx");
+			const MaterialGraph& g = Material(r, "M_gltf_pbr").graph;
+			Require(g.outputs.occlusion.Valid() && g.outputs.alphaMode == mg::AlphaMode::Opaque, "gltf_pbr outputs");
+			Require(Evaluate(g).form.closures.size() == 3, "gltf_pbr: base, clearcoat, sheen");
+		}
+		{
+			const mtlx::LoadResult r = Load("std_usd_preview_surface.mtlx");
+			const MaterialGraph& g = Material(r, "M_usd_preview_surface").graph;
+			Require(g.outputs.alphaMode == mg::AlphaMode::Mask && g.outputs.coverage.Valid() && g.outputs.alphaCutoff.Valid(), "UsdPreviewSurface opacity threshold");
+			const ReferenceMaterial m = Evaluate(g);
+			RequireNear(m.alphaCutoff, 0.5, 1e-12, "cutoff");
+			RequireNear(m.coverage, 1.0, 1e-12, "coverage: the texture's alpha");
+			Require(m.form.closures.size() == 2, "UsdPreviewSurface: base, clearcoat");
+		}
+	}
+
+	// --- Invalid documents ---
+
+	void TestInvalid() {
+		const std::filesystem::path dir = g_args.invalid;
+		{
+			const mtlx::LoadResult r = mtlx::LoadFile(Libs(), dir / "unknown_node.mtlx");
+			const mtlx::LoadedMaterial& m = Material(r, "M_unknown_node", true);
+			Require(m.proxy && HasCode(m.diagnostics, DiagnosticCode::UnknownNode, Severity::Error), "a misspelt node loads:" + Report(m.diagnostics));
+		}
+		{
+			const mtlx::LoadResult r = mtlx::LoadFile(Libs(), dir / "type_mismatch.mtlx");
+			Require(HasErrors(r.diagnostics), "MaterialX's validate() accepts type_mismatch.mtlx");
+			const mtlx::LoadedMaterial& m = Material(r, "M_type_mismatch", true);
+			Require(m.proxy && HasErrors(m.diagnostics), "type_mismatch.mtlx loads:" + Report(m.diagnostics));
+		}
+		{
+			// A colour where a surface is expected (the second half of type_mismatch.mtlx alone).
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <constant name="red" type="color3"><input name="value" type="color3" value="1.0, 0.0, 0.0" /></constant>
+  <br_slab name="a" type="brsurface" />
+  <br_mix name="m" type="brsurface">
+    <input name="bg" type="brsurface" nodename="a" />
+    <input name="fg" type="brsurface" nodename="red" />
+  </br_mix>
+  <br_material name="M" type="material"><input name="surface" type="brsurface" nodename="m" /></br_material>
+</materialx>)");
+			const mtlx::LoadedMaterial& m = Material(r, "M", true);
+			Require(m.proxy && HasCode(m.diagnostics, DiagnosticCode::TypeMismatch, Severity::Error), "a colour into a surface input loads:" + Report(m.diagnostics));
+		}
+		{
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), "<materialx version=\"1.39\"><br_slab");
+			Require(HasCode(r.diagnostics, DiagnosticCode::LoadFailed, Severity::Error) && r.materials.empty(), "malformed XML");
+		}
+		{
+			// A shader node that is not a standard surface (a hand-built BSDF graph is OP9's translation).
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <oren_nayar_diffuse_bsdf name="d" type="BSDF" />
+  <surface name="s" type="surfaceshader"><input name="bsdf" type="BSDF" nodename="d" /></surface>
+  <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s" /></surfacematerial>
+</materialx>)");
+			const mtlx::LoadedMaterial& m = Material(r, "M", true);
+			Require(m.proxy && HasCode(m.diagnostics, DiagnosticCode::LoadFailed, Severity::Error), "an unmapped shader loads");
+		}
+	}
+
+	// --- MaterialX's test suite ---
+
+	// Non-finite outputs with a known cause. layered_normal_map_output: a (0.5, 0.5, 0.5) texel decodes to the zero vector, and
+	// normalmap's imported body normalises it without a guard (MaterialX's GLSL does the same). Open: normalmap is not total.
+	bool IsKnownNonFinite(std::string_view id) {
+		(void)id;
+		return false; // normalmap is total (language reference §2.3); no output is known to be non-finite
+	}
+
+	int RunTestSuite() {
+		const auto start = std::chrono::steady_clock::now();
+		size_t documents = 0, outputs = 0, evaluated = 0, notLoaded = 0, nonFinite = 0, referenceErrors = 0;
+		std::map<std::string, size_t> reasons;
+		std::vector<std::string> failures, known;
+		std::vector<std::filesystem::path> files;
+		for (const auto& e : std::filesystem::recursive_directory_iterator(g_args.testsuite)) {
+			if (e.path().extension() == ".mtlx") {
+				files.push_back(e.path());
+			}
+		}
+		std::sort(files.begin(), files.end());
+		for (const std::filesystem::path& file : files) {
+			mtlx::LoadOptions options;
+			options.valueGraphs = true;
+			const mtlx::LoadResult r = mtlx::LoadFile(Libs(), file, options);
+			++documents;
+			for (const mtlx::LoadedValueGraph& v : r.valueGraphs) {
+				outputs += v.outputs.size();
+				for (const Diagnostic& d : v.diagnostics) {
+					if (d.severity == Severity::Error) {
+						++notLoaded;
+						std::string reason = d.message.substr(0, d.message.find(" is not a primitive"));
+						reasons[std::string(DiagnosticCodeName(d.code)) + ": " + reason]++;
+					}
+				}
+				if (v.outputs.empty()) {
+					continue;
+				}
+				const MaterialGraph read = ReadAll(v);
+				const LinkResult link = Link(read, Providers());
+				MaterialReference ref(read, link, Inputs(), &BakedSlabTables());
+				for (const auto& [name, port] : v.outputs) {
+					try {
+						const Value value = ref.Evaluate(port);
+						++evaluated;
+						if (!IsFinite(value)) {
+							++nonFinite;
+							const std::string id = file.filename().string() + " " + v.name + "/" + name;
+							if (IsKnownNonFinite(id)) {
+								known.push_back(id + ": not finite " + FormatValue(value));
+							} else {
+								failures.push_back(id + ": not finite " + FormatValue(value));
+							}
+						}
+					} catch (const std::exception& e) {
+						failures.push_back(file.filename().string() + " " + v.name + "/" + name + ": " + e.what());
+					}
+				}
+				if (HasErrors(ref.Diagnostics())) {
+					++referenceErrors;
+					failures.push_back(file.filename().string() + " " + v.name + ": reference errors" + Report(ref.Diagnostics()));
+				}
+			}
+		}
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		std::printf("MaterialX stdlib test suite: %zu documents, %zu value outputs loaded, %zu evaluated, %zu non-finite, %zu graphs with "
+					"reference errors, %zu load errors (%.1f s)\n",
+			documents, outputs, evaluated, nonFinite, referenceErrors, notLoaded, seconds);
+		std::printf("Load errors by reason:\n");
+		for (const auto& [reason, count] : reasons) {
+			std::printf("  %4zu  %s\n", count, reason.c_str());
+		}
+		for (const std::string& k : known) {
+			std::printf("KNOWN %s\n", k.c_str());
+		}
+		for (const std::string& f : failures) {
+			std::printf("FAIL %s\n", f.c_str());
+		}
+		return failures.empty() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+
+	struct TestCase {
+		const char* name;
+		void (*fn)();
+	};
+
+} // namespace
+
+int main(int argc, char** argv) {
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	for (int i = 1; i < argc; ++i) {
+		const std::string a = argv[i];
+		if (a == "--mtlx-libraries" && i + 1 < argc) {
+			g_args.mtlxLibraries = argv[++i];
+		} else if (a == "--brlib" && i + 1 < argc) {
+			g_args.brlib = argv[++i];
+		} else if (a == "--invalid" && i + 1 < argc) {
+			g_args.invalid = argv[++i];
+		} else if (a == "--testsuite" && i + 1 < argc) {
+			g_args.testsuite = argv[++i];
+		} else {
+			g_args.fixtures.push_back(a);
+		}
+	}
+	if (g_args.mtlxLibraries.empty() || g_args.brlib.empty()) {
+		std::fprintf(stderr, "usage: MaterialsMtlxLoadTests --mtlx-libraries <dir> --brlib <dir> (--invalid <dir> <fixture.mtlx>... | --testsuite <dir>)\n");
+		return 2;
+	}
+	try {
+		RegisterTestKind();
+		if (!g_args.testsuite.empty()) {
+			return RunTestSuite();
+		}
+	} catch (const std::exception& e) {
+		std::printf("FAIL setup: %s\n", e.what());
+		return EXIT_FAILURE;
+	}
+	const TestCase tests[] = {
+		{ "AllFixtures", TestAllFixtures },
+		{ "InputClasses", TestInputClasses },
+		{ "UvOrientation", TestUvOrientation },
+		{ "ColorSpaces", TestColorSpaces },
+		{ "Units", TestUnits },
+		{ "Geomprops", TestGeomprops },
+		{ "Filenames", TestFilenames },
+		{ "Versions", TestVersions },
+		{ "Upgrade138", TestUpgrade138 },
+		{ "KindsAndCustomNodes", TestKindsAndCustomNodes },
+		{ "StandardSurfaces", TestStandardSurfaces },
+		{ "Invalid", TestInvalid },
+	};
+	int failures = 0;
+	for (const TestCase& test : tests) {
+		try {
+			test.fn();
+			std::printf("PASS %s\n", test.name);
+		} catch (const std::exception& e) {
+			std::printf("FAIL %s: %s\n", test.name, e.what());
+			++failures;
+		}
+	}
+	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

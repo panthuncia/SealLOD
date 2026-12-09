@@ -199,6 +199,32 @@ if(TARGET MaterialXFormat)
             COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/invalid/${_invalid}.mtlx")
         set_tests_properties(MaterialsMtlxRejects_${_invalid} PROPERTIES WILL_FAIL TRUE)
     endforeach()
+
+    # The loader (docs/material/Materials_Graph_IR.md §10): a MaterialX document to one MaterialGraph per material. Import side:
+    # it links MaterialX; SlabCore and ORGMaterials do not.
+    add_library(ORGMaterialsMtlx STATIC
+        include/Materials/MaterialsMtlx.h
+        src/mtlx/MaterialsMtlxLoader.cpp)
+    add_library(ORGMaterials::MaterialsMtlx ALIAS ORGMaterialsMtlx)
+    target_include_directories(ORGMaterialsMtlx PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(ORGMaterialsMtlx PUBLIC SlabCore PRIVATE MaterialXFormat)
+    set_target_properties(ORGMaterialsMtlx PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    # Every fixture loads, validates, links and evaluates in the reference; the mapping rows; the invalid documents. With
+    # --testsuite: MaterialX's own stdlib test documents, every value output evaluated.
+    add_executable(MaterialsMtlxLoadTests tests/MaterialsMtlxLoadTests.cpp)
+    target_link_libraries(MaterialsMtlxLoadTests PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    set_target_properties(MaterialsMtlxLoadTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests)
+        target_compile_definitions(${_target} PRIVATE NOMINMAX)
+        if(MSVC)
+            target_compile_options(${_target} PRIVATE /Zc:preprocessor /EHsc)
+        endif()
+    endforeach()
+    add_test(NAME MaterialsMtlxLoadTests
+        COMMAND MaterialsMtlxLoadTests ${_materials_mtlx_args} --invalid "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/invalid" ${MATERIALS_MTLX_FIXTURES})
+    get_filename_component(_materials_mtlx_root "${_materials_mtlx_libraries}" DIRECTORY)
+    add_test(NAME MaterialsMtlxTestSuite
+        COMMAND MaterialsMtlxLoadTests ${_materials_mtlx_args} --testsuite "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
 endif()
 foreach(_target SlabCore ORGMaterials)
     get_target_property(_links ${_target} LINK_LIBRARIES)
