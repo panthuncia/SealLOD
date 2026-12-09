@@ -1,0 +1,67 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: a field surface input (Overhaul plan §10, §3.5 surface inputs, §7.2 a).
+    A rock mixes towards the terrain's own surface ("terrain.surface", registered by the terrain module, Field domain) by a
+    mask from world height and a slope term. The compiler inlines the terrain program's kernel (or a sample of its cache)
+    and optimises the pair as one program. Without the provider the declaration's default applies: a plain soil slab.
+  -->
+  <nodegraph name="NG_blend_weight">
+    <position name="p_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </position>
+    <extract name="height" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <br_external name="terrain_height" type="float">
+      <input name="name" type="string" value="terrain.height" />
+      <input name="default" type="float" value="-1000.0" />
+    </br_external>
+    <subtract name="above" type="float">
+      <input name="in1" type="float" nodename="height" />
+      <input name="in2" type="float" nodename="terrain_height" />
+    </subtract>
+    <normal name="n_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </normal>
+    <extract name="n_up" type="float">
+      <input name="in" type="vector3" nodename="n_world" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <smoothstep name="near_ground" type="float">
+      <input name="in" type="float" nodename="above" />
+      <input name="low" type="float" value="0.5" />
+      <input name="high" type="float" value="0.0" />
+    </smoothstep>
+    <multiply name="weight" type="float">
+      <input name="in1" type="float" nodename="near_ground" />
+      <input name="in2" type="float" nodename="n_up" />
+    </multiply>
+    <clamp name="weight01" type="float">
+      <input name="in" type="float" nodename="weight" />
+    </clamp>
+    <output name="out" type="float" nodename="weight01" />
+  </nodegraph>
+
+  <br_slab name="soil_default" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.3, 0.22, 0.15" />
+    <input name="roughness" type="float" value="0.9" />
+  </br_slab>
+  <br_external name="terrain" type="brsurface">
+    <input name="name" type="string" value="terrain.surface" />
+    <input name="default" type="brsurface" nodename="soil_default" />
+  </br_external>
+  <br_slab name="rock" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.42, 0.4, 0.38" />
+    <input name="roughness" type="float" value="0.7" />
+  </br_slab>
+  <br_mix name="rock_in_terrain" type="brsurface">
+    <input name="bg" type="brsurface" nodename="rock" />
+    <input name="fg" type="brsurface" nodename="terrain" />
+    <input name="mix" type="float" nodegraph="NG_blend_weight" output="out" />
+  </br_mix>
+  <br_material name="M_field_surface" type="material">
+    <input name="surface" type="brsurface" nodename="rock_in_terrain" />
+  </br_material>
+</materialx>

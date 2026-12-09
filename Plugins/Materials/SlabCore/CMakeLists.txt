@@ -12,12 +12,15 @@ endif()
 add_library(SlabCore STATIC
     "include/SlabCore/SlabCompiler.h"
     "include/SlabCore/SlabCompose.h"
+    "include/SlabCore/SlabFit.h"
     "include/SlabCore/SlabGlint.h"
     "include/SlabCore/SlabGraph.h"
     "include/SlabCore/SlabKindIds.h"
     "include/SlabCore/SlabKinds.h"
     "include/SlabCore/SlabMath.h"
+    "include/SlabCore/SlabNormalForm.h"
     "include/SlabCore/SlabProgram.h"
+    "include/SlabCore/SlabRecord.h"
     "include/SlabCore/SlabReference.h"
     "include/SlabCore/SlabStorage.h"
     "include/SlabCore/SlabSurface.h"
@@ -25,11 +28,14 @@ add_library(SlabCore STATIC
     "include/SlabCore/SlabValidate.h"
     "src/SlabCompiler.cpp"
     "src/SlabCompose.cpp"
+    "src/SlabFit.cpp"
     "src/SlabGlint.cpp"
     "src/SlabGraph.cpp"
     "src/SlabKindMath.h"
     "src/SlabKinds.cpp"
+    "src/SlabNormalForm.cpp"
     "src/SlabProgram.cpp"
+    "src/SlabRecord.cpp"
     "src/SlabReference.cpp"
     "src/SlabStorage.cpp"
     "src/SlabSurface.cpp"
@@ -54,6 +60,17 @@ target_link_libraries(SlabComposeTests PRIVATE SlabCore)
 add_executable(SlabCompilerTests "tests/SlabCompilerTests.cpp")
 target_link_libraries(SlabCompilerTests PRIVATE SlabCore)
 
+add_executable(SlabNormalFormTests "tests/SlabNormalFormTests.cpp")
+target_link_libraries(SlabNormalFormTests PRIVATE SlabCore)
+
+# Links the baked tables: the fit reads the same tables the GPU does.
+add_executable(SlabFitTests "tests/SlabFitTests.cpp")
+target_link_libraries(SlabFitTests PRIVATE SlabCore SlabTablesBaked)
+
+# Storage layout 7: the record encoder and decoder (docs/material/Materials_Storage_Layout.md).
+add_executable(SlabRecordTests "tests/SlabRecordTests.cpp")
+target_link_libraries(SlabRecordTests PRIVATE SlabCore)
+
 add_executable(SlabGlintTests "tests/SlabGlintTests.cpp")
 target_link_libraries(SlabGlintTests PRIVATE SlabCore)
 
@@ -75,7 +92,7 @@ target_link_libraries(SlabTablesBaked PUBLIC SlabCore)
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)
 
-foreach(_slab_target SlabCore SlabCoreTests SlabComposeTests SlabCompilerTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
+foreach(_slab_target SlabCore SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
     set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
     if(MSVC)
@@ -86,5 +103,8 @@ endforeach()
 add_test(NAME SlabCoreTests COMMAND SlabCoreTests)
 add_test(NAME SlabComposeTests COMMAND SlabComposeTests)
 add_test(NAME SlabCompilerTests COMMAND SlabCompilerTests)
+add_test(NAME SlabNormalFormTests COMMAND SlabNormalFormTests)
+add_test(NAME SlabFitTests COMMAND SlabFitTests)
+add_test(NAME SlabRecordTests COMMAND SlabRecordTests)
 add_test(NAME SlabGlintTests COMMAND SlabGlintTests)
 add_test(NAME SlabSurfaceTests COMMAND SlabSurfaceTests)

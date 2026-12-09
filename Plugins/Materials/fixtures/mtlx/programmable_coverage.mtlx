@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: programmable coverage, class 3 (Overhaul plan §10, §5.4).
+    Coverage dissolves over time with world height: coverage = step(threshold, noise(world position) + height band), where
+    the threshold moves with time. It depends on time and world position, so it cannot be baked (class 2) and runs as a
+    generated coverage function in raster, shadows and any-hit.
+  -->
+  <nodegraph name="NG_dissolve">
+    <position name="p_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </position>
+    <noise3d name="n" type="float">
+      <input name="amplitude" type="float" value="0.5" />
+      <input name="pivot" type="float" value="0.5" />
+      <input name="position" type="vector3" nodename="p_world" />
+    </noise3d>
+    <extract name="height" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <multiply name="height_band" type="float">
+      <input name="in1" type="float" nodename="height" />
+      <input name="in2" type="float" value="0.1" />
+    </multiply>
+    <add name="field" type="float">
+      <input name="in1" type="float" nodename="n" />
+      <input name="in2" type="float" nodename="height_band" />
+    </add>
+    <time name="t" type="float" />
+    <sin name="t_wave" type="float">
+      <input name="in" type="float" nodename="t" />
+    </sin>
+    <remap name="threshold" type="float">
+      <input name="in" type="float" nodename="t_wave" />
+      <input name="inlow" type="float" value="-1.0" />
+      <input name="inhigh" type="float" value="1.0" />
+    </remap>
+    <ifgreater name="keep" type="float">
+      <input name="value1" type="float" nodename="field" />
+      <input name="value2" type="float" nodename="threshold" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <output name="coverage" type="float" nodename="keep" />
+  </nodegraph>
+
+  <br_slab name="hull" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.2, 0.25, 0.3" />
+    <input name="f0" type="color3" value="0.5, 0.5, 0.5" />
+    <input name="roughness" type="float" value="0.35" />
+  </br_slab>
+  <br_material name="M_programmable_coverage" type="material">
+    <input name="surface" type="brsurface" nodename="hull" />
+    <input name="coverage" type="float" nodegraph="NG_dissolve" output="coverage" />
+    <input name="alpha_mode" type="string" value="mask" />
+    <input name="alpha_cutoff" type="float" value="0.5" />
+  </br_material>
+</materialx>

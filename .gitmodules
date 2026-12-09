@@ -69,3 +69,6 @@
 	path = Plugins/Terrain
 	url = git@github.com:panthuncia/ORG-TerrainRVT.git
 	branch = main
+[submodule "ThirdParty/MaterialX"]
+	path = ThirdParty/MaterialX
+	url = https://github.com/AcademySoftwareFoundation/MaterialX.git

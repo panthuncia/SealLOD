@@ -1,0 +1,666 @@
+// Storage layout 7 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
+// the guide targets, the record and the pool addressing, encoded and decoded on the CPU. Checks every precision bound the doc
+// states, that a simple pixel's texels are today's, and that a decoded record lights within tolerance of the normal form it
+// came from (NormalFormModel). Prints the bound table and the record sizes the doc quotes. CPU only, about a second.
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "SlabCore/SlabGraph.h"
+#include "SlabCore/SlabNormalForm.h"
+#include "SlabCore/SlabRecord.h"
+#include "SlabCore/SlabStorage.h"
+
+using namespace slab;
+
+namespace {
+
+	void Require(bool condition, const std::string& message) {
+		if (!condition) {
+			throw std::runtime_error(message);
+		}
+	}
+
+	std::string Fmt(const char* format, double a, double b = 0.0, double c = 0.0) {
+		char buffer[256];
+		std::snprintf(buffer, sizeof(buffer), format, a, b, c);
+		return buffer;
+	}
+
+	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.
+	struct Bound {
+		double limit = 0.0;
+		double worst = 0.0;
+		std::string what;
+	};
+	std::map<std::string, Bound>& Bounds() {
+		static std::map<std::string, Bound> bounds;
+		return bounds;
+	}
+	void Within(const std::string& key, double error, double limit, const std::string& what) {
+		Bound& b = Bounds()[key];
+		b.limit = limit;
+		b.what = what;
+		b.worst = (std::max)(b.worst, error);
+		Require(error <= limit, key + ": error " + Fmt("%.3g", error) + " past its bound " + Fmt("%.3g", limit) + " (" + what + ")");
+	}
+
+	constexpr double kLinear10 = 0.5 / 1023.0 + 1.0e-12;
+	constexpr double kUnorm16 = 0.5 / 65535.0 + 1.0e-12;
+	constexpr double kUnorm8 = 0.5 / 255.0 + 1.0e-12;
+	// sqrt-space unorm: |dc| <= 2 sqrt(c) ds + ds^2, ds = 0.5 / (2^b - 1).
+	double SqrtBound(double c, double steps) {
+		const double ds = 0.5 / steps;
+		return 2.0 * std::sqrt((std::max)(c, 0.0)) * ds + ds * ds + 1.0e-12;
+	}
+	double HalfBound(double v) { return std::abs(v) * std::ldexp(1.0, -11) + std::ldexp(1.0, -25); }
+	double Angle(Vec3 a, Vec3 b) { return std::acos(std::clamp(Dot(Normalize(a), Normalize(b)), -1.0, 1.0)); }
+
+	void WithinRgb(const std::string& key, Vec3 a, Vec3 b, double limitX, double limitY, double limitZ, const std::string& what) {
+		Within(key, (std::max)({ std::abs(a.x - b.x) / limitX, std::abs(a.y - b.y) / limitY, std::abs(a.z - b.z) / limitZ }), 1.0, what);
+	}
+	void WithinSqrt10(const std::string& key, Vec3 decoded, Vec3 original) {
+		WithinRgb(key, decoded, original, SqrtBound(original.x, 1023.0), SqrtBound(original.y, 1023.0), SqrtBound(original.z, 1023.0),
+			"sqrt-space unorm10: 2 sqrt(c) / 2046 + 1 / 2046^2 (ratio to the bound)");
+	}
+
+	const TexelSampler kNoTextures = [](const SlabGraph&, const ValueNode&) { return std::array<double, 4>{}; };
+
+	struct Builder {
+		SlabGraphBuilder b;
+
+		NodeId Dielectric(Vec3 albedo, double roughness, double diffuseRoughness = 0.0, Vec3 f90 = Splat(1.0)) {
+			SlabDesc d = b.DefaultSlabDesc();
+			d.diffuseAlbedo = b.Constant(albedo.x, albedo.y, albedo.z);
+			d.roughness = b.Constant(roughness);
+			d.diffuseRoughness = b.Constant(diffuseRoughness);
+			d.f90 = b.Constant(f90.x, f90.y, f90.z);
+			return b.Slab(d, "dielectric");
+		}
+		NodeId Metal(Vec3 f0, double roughness) {
+			SlabDesc d = b.DefaultSlabDesc();
+			d.diffuseAlbedo = b.Constant(0.0, 0.0, 0.0);
+			d.f0 = b.Constant(f0.x, f0.y, f0.z);
+			d.roughness = b.Constant(roughness);
+			return b.Slab(d, "metal");
+		}
+		NodeId Coat(double f0, double roughness, Vec3 tint, double distance) {
+			SlabDesc d = b.DefaultSlabDesc();
+			d.diffuseAlbedo = b.Constant(0.0, 0.0, 0.0);
+			d.f0 = b.Constant(f0, f0, f0);
+			d.roughness = b.Constant(roughness);
+			d.mediumTransmittance = b.Constant(tint.x, tint.y, tint.z);
+			d.mediumDistance = b.Constant(distance);
+			return b.Slab(d, "coat");
+		}
+		NodeId Fuzz(Vec3 color, double roughness) {
+			SlabDesc d = b.DefaultSlabDesc();
+			d.kind = ClosureKind::Fuzz;
+			d.diffuseAlbedo = b.Constant(color.x, color.y, color.z);
+			d.roughness = b.Constant(roughness);
+			return b.Slab(d, "fuzz");
+		}
+		ValueId C(double v) { return b.Constant(v); }
+		NormalForm Flatten(NodeId root) {
+			b.SetRoot(root);
+			return FlattenSurface(b.Build(), kNoTextures);
+		}
+	};
+
+	std::vector<std::pair<Vec3, Vec3>> Pairs() {
+		std::vector<std::pair<Vec3, Vec3>> out;
+		for (double tv : { 0.05, 0.45, 0.85, 1.2, 1.45 }) {
+			for (double pv : { 0.0, 2.2 }) {
+				const Vec3 v = DirectionFromAngles(tv, pv);
+				for (double tl : { 0.05, 0.5, 0.95, 1.3, 1.5 }) {
+					for (double pl : { 0.4, 1.9, 3.4, 4.9 }) {
+						out.push_back({ DirectionFromAngles(tl, pl), v });
+					}
+				}
+				out.push_back({ { -v.x, -v.y, v.z }, v });
+			}
+		}
+		return out;
+	}
+
+	// --- Fixtures -----------------------------------------------------------------------------------------------------------
+
+	struct Fixture {
+		std::string name;
+		NormalForm form;
+	};
+
+	std::vector<Fixture> Fixtures() {
+		std::vector<Fixture> out;
+		{
+			Builder t;
+			out.push_back({ "single slab (simple)", t.Flatten(t.Dielectric({ 0.7, 0.4, 0.2 }, 0.4, 0.3, Splat(1.0))) });
+		}
+		{
+			Builder t;
+			out.push_back({ "single slab, F90 0.6 (not simple)", t.Flatten(t.Dielectric({ 0.7, 0.4, 0.2 }, 0.4, 0.3, { 0.6, 0.5, 0.4 })) });
+		}
+		{
+			Builder t;
+			const NodeId coat = t.Coat(0.05, 0.1, { 0.8, 0.6, 0.4 }, 1.0e-3);
+			const NodeId base = t.Dielectric({ 0.7, 0.4, 0.2 }, 0.5, 0.5);
+			out.push_back({ "coat over slab", t.Flatten(t.b.Layer(coat, base, t.C(1.0e-3))) });
+		}
+		{
+			Builder t;
+			out.push_back({ "Mix(dielectric, metal)", t.Flatten(t.b.Mix(t.Dielectric({ 0.7, 0.4, 0.2 }, 0.45), t.Metal({ 0.95, 0.64, 0.54 }, 0.2), t.C(0.3))) });
+		}
+		{
+			Builder t;
+			const NodeId fuzz = t.b.Weight(t.Fuzz({ 0.9, 0.3, 0.3 }, 0.6), t.C(0.6));
+			const NodeId coat = t.Coat(0.04, 0.15, { 0.9, 0.9, 0.7 }, 1.0e-3);
+			const NodeId base = t.Dielectric({ 0.2, 0.5, 0.7 }, 0.6);
+			out.push_back({ "Layer(Mix(W(fuzz), coat), slab)", t.Flatten(t.b.Layer(t.b.Mix(fuzz, coat, t.C(0.4)), base, t.C(1.0e-3))) });
+		}
+		{
+			Builder t;
+			const NodeId a = t.Dielectric({ 0.8, 0.8, 0.8 }, 0.3);
+			const NodeId b = t.Metal({ 0.95, 0.64, 0.54 }, 0.15);
+			const NodeId c = t.Dielectric({ 0.1, 0.4, 0.1 }, 0.8, 0.9);
+			out.push_back({ "three-way Mix", t.Flatten(t.b.Mix(t.b.Mix(a, b, t.C(0.4)), c, t.C(0.3))) });
+		}
+		{
+			Builder t;
+			const NodeId coat = t.Coat(0.05, 0.08, { 1.0, 1.0, 1.0 }, 1.0e-3);
+			const NodeId white = t.Dielectric({ 0.95, 0.95, 0.95 }, 0.5);
+			const NodeId dark = t.Metal({ 0.05, 0.05, 0.05 }, 0.3);
+			out.push_back({ "Layer(coat, Mix(white, dark metal))", t.Flatten(t.b.Layer(coat, t.b.Mix(white, dark, t.C(0.5)), t.C(1.0e-3))) });
+		}
+		{
+			Builder t;
+			const NodeId c1 = t.Coat(0.04, 0.05, { 0.9, 0.9, 0.9 }, 1.0e-3);
+			const NodeId c2 = t.Coat(0.08, 0.3, { 0.6, 0.8, 0.9 }, 1.0e-3);
+			const NodeId base = t.Dielectric({ 0.8, 0.5, 0.3 }, 0.5);
+			out.push_back({ "Layer(Layer(c1, c2), slab)", t.Flatten(t.b.Layer(t.b.Layer(c1, c2, t.C(5.0e-4)), base, t.C(2.0e-3))) });
+		}
+		{
+			Builder t;
+			const NodeId c1 = t.Coat(0.04, 0.05, { 0.9, 0.9, 0.9 }, 1.0e-3);
+			const NodeId c2 = t.Coat(0.08, 0.3, { 0.6, 0.8, 0.9 }, 1.0e-3);
+			const NodeId c3 = t.Coat(0.05, 0.6, { 0.9, 0.6, 0.6 }, 1.0e-3);
+			const NodeId base = t.Dielectric({ 0.8, 0.5, 0.3 }, 0.5);
+			const NodeId top = t.b.Mix(t.b.Layer(c1, c2, t.C(5.0e-4)), c3, t.C(0.35));
+			out.push_back({ "Layer(Mix(Layer(c1, c2), c3), slab)", t.Flatten(t.b.Layer(top, base, t.C(2.0e-3))) });
+		}
+		{
+			Builder t;
+			const NodeId coat = t.Coat(0.05, 0.1, { 0.7, 0.8, 1.0 }, 1.0e-3);
+			const NodeId base = t.Dielectric({ 0.9, 0.9, 0.9 }, 0.5);
+			out.push_back({ "Layer(Weight(coat, 0.35), slab)", t.Flatten(t.b.Layer(t.b.Weight(coat, t.C(0.35)), base, t.C(1.0e-3))) });
+		}
+		{
+			Builder t;
+			const NodeId varnish = t.Coat(0.05, 0.08, { 1.0, 1.0, 1.0 }, 1.0e-3);
+			const NodeId decal = t.Dielectric({ 0.05, 0.05, 0.05 }, 0.4);
+			const NodeId wood = t.Dielectric({ 0.9, 0.8, 0.7 }, 0.6);
+			const NodeId inner = t.b.Layer(t.b.Weight(decal, t.C(0.5)), wood, t.C(1.0e-4));
+			out.push_back({ "Layer(varnish, Layer(W(decal, 0.5), wood))", t.Flatten(t.b.Layer(varnish, inner, t.C(1.0e-3))) });
+		}
+		{
+			Builder t;
+			const NodeId fuzz = t.b.Weight(t.Fuzz({ 0.5, 0.6, 0.9 }, 0.4), t.C(0.8));
+			const NodeId coat = t.Coat(0.04, 0.12, { 0.95, 0.9, 0.8 }, 1.0e-3);
+			const NodeId a = t.Dielectric({ 0.6, 0.3, 0.2 }, 0.55, 0.4);
+			const NodeId b = t.Metal({ 0.9, 0.85, 0.6 }, 0.25);
+			const NodeId body = t.b.Layer(coat, t.b.Mix(a, b, t.C(0.3)), t.C(1.0e-3));
+			out.push_back({ "Layer(W(fuzz), Layer(coat, Mix(a, b))): 4 closures, 2 covers", t.Flatten(t.b.Layer(fuzz, body, t.C(1.0e-3))) });
+		}
+		{
+			// Weight at the root: storage normalizes it away (the coverage output decided the pixel).
+			Builder t;
+			const NodeId coat = t.Coat(0.05, 0.2, { 0.9, 0.9, 0.9 }, 1.0e-3);
+			const NodeId base = t.Dielectric({ 0.3, 0.6, 0.3 }, 0.7);
+			out.push_back({ "Weight(Layer(coat, slab), 0.4) at the root", t.Flatten(t.b.Weight(t.b.Layer(coat, base, t.C(1.0e-3)), t.C(0.4))) });
+		}
+		return out;
+	}
+
+	double RootWeight(const NormalForm& form) {
+		const RecordSurface canonical = CanonicalSurface(RecordSurface{ form });
+		return form.closures.empty() ? 0.0 : form.closures[0].weight / (std::max)(canonical.form.closures[0].weight, 1.0e-300);
+	}
+
+	// --- Tests ----------------------------------------------------------------------------------------------------------------
+
+	void TestHeader() {
+		std::mt19937 rng(7);
+		for (int k = 0; k < 2000; ++k) {
+			RecordHeader h;
+			h.closureCount = rng() % 5;
+			h.coverCount = rng() % 4;
+			h.extraBases = rng() % 4;
+			const auto b = [&]() { return (rng() & 1u) != 0; };
+			h.simple = b();
+			h.domain = b();
+			h.overlay = b();
+			h.stateSum = b();
+			h.slabClosure = b();
+			h.fuzzClosure = b();
+			h.registeredClosure = b();
+			h.glint = b();
+			h.dielectricCover = b();
+			h.fuzzCover = b();
+			h.opaqueCover = b();
+			h.written = b();
+			const RecordHeader d = DecodeRecordHeader(EncodeRecordHeader(h));
+			Require(EncodeRecordHeader(d) == EncodeRecordHeader(h) && d.closureCount == h.closureCount && d.coverCount == h.coverCount
+					&& d.extraBases == h.extraBases && d.simple == h.simple && d.domain == h.domain && d.overlay == h.overlay && d.stateSum == h.stateSum
+					&& d.glint == h.glint && d.registeredClosure == h.registeredClosure && d.written == h.written,
+				"header round trip");
+			Require((EncodeRecordHeader(h) & 0x7f800000u) == 0u, "reserved header bits 23-30 must be 0");
+		}
+		// Bit positions, as the doc's table states them.
+		RecordHeader simple;
+		simple.closureCount = 1;
+		simple.simple = true;
+		simple.slabClosure = true;
+		Require(EncodeRecordHeader(simple) == 0x80011017u, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
+		Require(ClassifyHeader(0u) == LightingClass::Background, "0 is background");
+		Require(ClassifyHeader(EncodeRecordHeader(simple)) == LightingClass::Simple, "simple class");
+		RecordHeader domain;
+		domain.domain = true;
+		Require(ClassifyHeader(EncodeRecordHeader(domain)) == LightingClass::Domain, "domain class");
+		RecordHeader small;
+		small.closureCount = 2;
+		small.coverCount = 1;
+		small.extraBases = 1;
+		small.slabClosure = true;
+		small.glint = true;
+		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::Small, "small class");
+		small.registeredClosure = true;
+		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::General, "a registered kind is general");
+		small.registeredClosure = false;
+		small.closureCount = 3;
+		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::General, "three closures are general");
+		// Layout 6 headers carry version 6: a layout 7 reader rejects them.
+		Require(DecodeRecordHeader(EncodeSlabHeader(SlabHeader{ 6, 1 })).layoutVersion == 6u, "layout 6 header version");
+	}
+
+	// Today's simple-pixel texels (materialSurfaceWrite.hlsli MaterialWriteSurfaceSample), with layout 7's Emissive.a.
+	GuideTexels TodaysTexels(const SlabParameters& p, Vec3 normal, double opacity, double occlusion, Vec3 emission, double diffuseRoughness) {
+		const auto u8 = [](double v) { return uint8_t(std::lround(std::clamp(v, 0.0, 1.0) * 255.0)); };
+		const auto h = [](double v) { return FloatToHalf(float(v)); };
+		GuideTexels g;
+		g.baseColorOpacity = { u8(p.diffuseAlbedo.x), u8(p.diffuseAlbedo.y), u8(p.diffuseAlbedo.z), u8(opacity) };
+		g.normalRoughness = { h(normal.x), h(normal.y), h(normal.z), h(std::clamp(p.roughness, 0.0, 1.0)) };
+		g.specularAo = { u8(std::sqrt(p.f0.x)), u8(std::sqrt(p.f0.y)), u8(std::sqrt(p.f0.z)), u8(occlusion) };
+		g.emissive = { h(emission.x), h(emission.y), h(emission.z), h(diffuseRoughness) };
+		return g;
+	}
+
+	void TestSimplePixel() {
+		std::mt19937 rng(11);
+		std::uniform_real_distribution<double> u(0.0, 1.0);
+		for (int k = 0; k < 2000; ++k) {
+			RecordSurface s;
+			NormalFormClosure c;
+			c.weight = 1.0;
+			c.parameters.diffuseAlbedo = { u(rng), u(rng), u(rng) };
+			c.parameters.f0 = { u(rng), u(rng), u(rng) };
+			if (k % 3 == 0) {
+				c.parameters.f0 = Splat(0.04);
+			}
+			c.parameters.f90 = F90FromF0(c.parameters.f0);
+			c.parameters.roughness = u(rng);
+			c.parameters.diffuseRoughness = k % 2 == 0 ? 0.0 : u(rng);
+			s.form.closures.push_back(c);
+			s.form.occlusion = u(rng);
+			s.emission = { 4.0 * u(rng), u(rng), 100.0 * u(rng) };
+			s.coverage = u(rng);
+			const Vec3 normal = Normalize({ 2.0 * u(rng) - 1.0, 2.0 * u(rng) - 1.0, 2.0 * u(rng) - 1.0 });
+			s.extras.push_back({ normal });
+			Require(IsSimpleSurface(s), "a derived-F90 slab is simple");
+			const EncodedSurface e = EncodeSurface(s);
+			Require(e.record.empty() && DecodeRecordHeader(e.header).simple, "a simple pixel has no record");
+			const GuideTexels today = TodaysTexels(c.parameters, normal, s.coverage, s.form.occlusion, s.emission, c.parameters.diffuseRoughness);
+			Require(e.guide.baseColorOpacity == today.baseColorOpacity && e.guide.normalRoughness == today.normalRoughness
+					&& e.guide.specularAo == today.specularAo && e.guide.emissive == today.emissive,
+				"a simple pixel's texels are today's (Emissive.a aside)");
+
+			const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+			const SlabParameters& q = d.form.closures[0].parameters;
+			const SlabParameters& p = c.parameters;
+			WithinRgb("simple: diffuse albedo", q.diffuseAlbedo, p.diffuseAlbedo, kUnorm8, kUnorm8, kUnorm8, "unorm8: 1/510 (ratio)");
+			WithinRgb("simple: F0", q.f0, p.f0, SqrtBound(p.f0.x, 255.0), SqrtBound(p.f0.y, 255.0), SqrtBound(p.f0.z, 255.0),
+				"sqrt unorm8: 2 sqrt(F0) / 510 + 1 / 510^2 (ratio)");
+			Within("simple: roughness", std::abs(q.roughness - p.roughness) / HalfBound(p.roughness), 1.0, "half: 2^-11 relative (ratio)");
+			Within("simple: diffuse roughness", std::abs(q.diffuseRoughness - p.diffuseRoughness) / HalfBound(p.diffuseRoughness), 1.0, "half: 2^-11 relative (ratio)");
+			Within("simple: normal (rad)", Angle(d.extras[0].normal, normal), 1.0e-3, "half xyz, renormalized");
+			Require(q.f90.x == F90FromF0(q.f0).x && q.f90.y == F90FromF0(q.f0).y && q.f90.z == F90FromF0(q.f0).z, "a simple pixel's F90 is derived");
+			Within("emission (half)", std::abs(d.emission.z - s.emission.z) / HalfBound(s.emission.z), 1.0, "half: 2^-11 relative (ratio)");
+		}
+	}
+
+	// A random slab closure, a fuzz, or a registered kind.
+	void TestRecordFields() {
+		std::mt19937 rng(23);
+		std::uniform_real_distribution<double> u(0.0, 1.0);
+		for (int k = 0; k < 3000; ++k) {
+			// Mix(a, Layer(coat or fuzz, b)): three closures, every field random.
+			const auto slab = [&](bool medium) {
+				NormalFormClosure c;
+				SlabParameters& p = c.parameters;
+				p.diffuseAlbedo = medium ? Splat(0.0) : Vec3{ u(rng), u(rng), u(rng) };
+				p.f0 = { u(rng), u(rng), u(rng) };
+				p.f90 = { u(rng), u(rng), u(rng) };
+				p.roughness = std::pow(u(rng), 2.0);
+				p.diffuseRoughness = u(rng);
+				p.hasMedium = medium;
+				p.mediumTransmittance = { u(rng), u(rng), u(rng) };
+				p.mediumDistance = 1.0e-3;
+				return c;
+			};
+			RecordSurface s;
+			const double m = u(rng);
+			const double topF = k % 4 == 0 ? 1.0 : u(rng);
+			s.form.splits = { { SplitKind::Mix, 1.0 }, { SplitKind::Layer, m } };
+			NormalFormClosure a = slab(false);
+			a.weight = 1.0 - m;
+			a.path = { { 0, 0 } };
+			NormalFormClosure top = slab(true);
+			if (k % 3 == 1) {
+				top = NormalFormClosure{};
+				top.parameters.kind = ClosureKind::Fuzz;
+				top.parameters.diffuseAlbedo = { u(rng), u(rng), u(rng) };
+				top.parameters.roughness = u(rng);
+			}
+			top.weight = m * topF;
+			top.crossing = 2.0e-3;
+			top.path = { { 0, 1 }, { 1, 0 } };
+			NormalFormClosure b = slab(false);
+			if (k % 5 == 2) {
+				b.parameters.kind = static_cast<ClosureKind>(16 + rng() % 16);
+				b.parameters.kindRecord = { uint32_t(rng()), uint32_t(rng()), uint32_t(rng()), uint32_t(rng()) };
+			}
+			b.weight = m;
+			b.path = { { 0, 1 }, { 1, 1 } };
+			s.form.closures = { a, top, b };
+			const auto randomNormal = [&]() { return Normalize({ 2.0 * u(rng) - 1.0, 2.0 * u(rng) - 1.0, 2.0 * u(rng) - 1.0 }); };
+			s.extras.resize(3);
+			s.extras[0].normal = randomNormal();
+			s.extras[1].normal = randomNormal();
+			s.extras[2].normal = k % 2 == 0 ? s.extras[0].normal : randomNormal();
+			if (top.parameters.kind != ClosureKind::Fuzz && k % 2 == 1) {
+				// Glint on the coat: random context, strength.
+				s.extras[1].glint = true;
+				GlintContext& g = s.extras[1].glintContext;
+				g.cell = { uint32_t(rng() % kGlintPeriodCells), uint32_t(rng() % kGlintPeriodCells) };
+				g.fraction = { u(rng) * 0.999, u(rng) * 0.999 };
+				g.level = rng() % 17;
+				g.blend = u(rng);
+				g.sigma = { 0.5 + u(rng), 0.2 * u(rng), 0.5 + u(rng) };
+				g.microRoughness = 0.01 + 0.2 * u(rng);
+				s.extras[1].glintStrength = u(rng);
+			}
+			const EncodedSurface e = EncodeSurface(s);
+			Require(RecordWordCount(e.header, e.record) == e.record.size(), "RecordWordCount reads the whole record");
+			const RecordSurface o = CanonicalSurface(s);
+			const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+			Require(d.form.closures.size() == 3 && d.form.splits.size() == 2, "shape round trip");
+			for (size_t i = 0; i < 3; ++i) {
+				const NormalFormClosure& oc = o.form.closures[i];
+				const NormalFormClosure& dc = d.form.closures[i];
+				Require(oc.parameters.kind == dc.parameters.kind, "kind round trip");
+				Require(oc.path.size() == dc.path.size(), "path round trip");
+				for (size_t st = 0; st < oc.path.size(); ++st) {
+					Require(oc.path[st].split == dc.path[st].split && oc.path[st].side == dc.path[st].side, "path step round trip");
+				}
+				Within("record: weight", std::abs(oc.weight - dc.weight) / (kUnorm16 * double(oc.path.size()) + 1.6e-5), 1.0,
+					"product of unorm16 fractions: depth / 131070, +1 ulp at a Mix (ratio)");
+				const Vec3 guideNormal = Normalize({ HalfToFloat(e.guide.normalRoughness[0]), HalfToFloat(e.guide.normalRoughness[1]),
+					HalfToFloat(e.guide.normalRoughness[2]) });
+				if (Dot(d.extras[i].normal, guideNormal) > 1.0 - 1.0e-12) {
+					Within("record: basis 0 normal (rad)", Angle(o.extras[i].normal, d.extras[i].normal), 1.0e-3, "half xyz, renormalized");
+				} else {
+					Within("record: extra basis normal (rad)", Angle(o.extras[i].normal, d.extras[i].normal), 1.0e-4, "octahedral snorm16");
+				}
+				const SlabParameters& op = oc.parameters;
+				const SlabParameters& dp = dc.parameters;
+				if (op.kind == ClosureKind::Fuzz) {
+					WithinSqrt10("record: fuzz colour", dp.diffuseAlbedo, op.diffuseAlbedo);
+					Within("record: fuzz roughness", std::abs(dp.roughness - op.roughness), kUnorm16, "unorm16: 1/131070");
+					continue;
+				}
+				if (op.hasMedium) {
+					const Vec3 t = {
+						std::pow(op.mediumTransmittance.x, oc.crossing / op.mediumDistance),
+						std::pow(op.mediumTransmittance.y, oc.crossing / op.mediumDistance),
+						std::pow(op.mediumTransmittance.z, oc.crossing / op.mediumDistance),
+					};
+					WithinRgb("record: cover T(1)", dp.mediumTransmittance, t, kLinear10, kLinear10, kLinear10, "linear unorm10: 1/2046 (ratio)");
+				} else {
+					WithinSqrt10("record: diffuse albedo", dp.diffuseAlbedo, op.diffuseAlbedo);
+				}
+				WithinSqrt10("record: F0", dp.f0, op.f0);
+				WithinRgb("record: F90", dp.f90, op.f90, kLinear10, kLinear10, kLinear10, "linear unorm10: 1/2046 (ratio)");
+				Within("record: roughness", std::abs(dp.roughness - op.roughness), kUnorm16, "unorm16: 1/131070");
+				if (!op.hasMedium) {
+					Within("record: diffuse roughness", std::abs(dp.diffuseRoughness - op.diffuseRoughness), kUnorm16, "unorm16: 1/131070");
+				}
+				Require(dp.kindRecord == op.kindRecord, "registered kind record round trip");
+				Require(d.extras[i].glint == o.extras[i].glint, "variant bit round trip");
+				if (o.extras[i].glint) {
+					const GlintContext& og = o.extras[i].glintContext;
+					const GlintContext& dg = d.extras[i].glintContext;
+					Require(og.level == dg.level, "glint level");
+					Within("glint: fraction", (std::max)(std::abs(og.fraction[0] - dg.fraction[0]), std::abs(og.fraction[1] - dg.fraction[1])),
+						0.5 / 2048.0 + 1.0e-12, "11 bits: 1/4096");
+					Within("glint: blend", std::abs(og.blend - dg.blend), kUnorm8, "unorm8: 1/510");
+					Within("glint: strength", std::abs(o.extras[i].glintStrength - d.extras[i].glintStrength), 0.5 / 63.0 + 1.0e-12, "unorm6: 1/126");
+				}
+			}
+		}
+	}
+
+	struct LightRow {
+		std::string name;
+		uint32_t closures = 0;
+		uint32_t covers = 0;
+		uint32_t words = 0;
+		bool simple = false;
+		LightingClass cls = LightingClass::Simple;
+		double error = 0.0;
+	};
+
+	// The decoded record against the form, both lit by NormalFormModel (N4, ChainStates), over 210 direction pairs.
+	std::vector<LightRow> TestLighting() {
+		std::vector<LightRow> rows;
+		const auto pairs = Pairs();
+		for (const Fixture& f : Fixtures()) {
+			RecordSurface s{ f.form };
+			const double root = RootWeight(f.form);
+			const EncodedSurface e = EncodeSurface(s);
+			const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+			const NormalFormModel original(f.form);
+			const NormalFormModel decoded(d.form);
+			double worst = 0.0;
+			for (const auto& [l, v] : pairs) {
+				const Vec3 a = decoded.Evaluate(l, v) * root;
+				const Vec3 b = original.Evaluate(l, v);
+				const auto rel = [](double x, double y) { return std::abs(x - y) / (std::max)(std::abs(y), 1.0e-3); };
+				worst = (std::max)({ worst, rel(a.x, b.x), rel(a.y, b.y), rel(a.z, b.z) });
+			}
+			const RecordHeader h = DecodeRecordHeader(e.header);
+			rows.push_back({ f.name, h.closureCount, h.coverCount, static_cast<uint32_t>(e.record.size()), h.simple, ClassifyHeader(e.header), worst });
+			Within("lighting: decoded against the form", worst, 1.0e-2, "max |a - b| / max(|b|, 1e-3) over 210 pairs");
+		}
+		return rows;
+	}
+
+	// The guide projection keeps today's meanings on today's surfaces (layout 2, D6): a coat over a base shows the coat's normal
+	// and roughness and the base's colours; a fuzz lies on the interface beneath it.
+	void TestGuideMeanings() {
+		Builder t;
+		const NodeId fuzz = t.b.Weight(t.Fuzz({ 0.9, 0.9, 0.9 }, 0.3), t.C(0.5));
+		const NodeId coat = t.Coat(0.04, 0.12, { 1.0, 1.0, 1.0 }, 1.0e-3);
+		const NodeId base = t.Dielectric({ 0.6, 0.2, 0.1 }, 0.7, 0.25);
+		RecordSurface s{ t.Flatten(t.b.Layer(fuzz, t.b.Layer(coat, base, t.C(1.0e-3)), t.C(1.0e-3))) };
+		s.extras.resize(3);
+		// Canonical order: fuzz, coat, base. Give the coat a geometric normal and the base a mapped one.
+		const Vec3 coatNormal = Normalize({ 0.1, 0.0, 1.0 });
+		const Vec3 baseNormal = Normalize({ -0.3, 0.2, 1.0 });
+		for (size_t i = 0; i < 3; ++i) {
+			const ClosureKind k = s.form.closures[i].parameters.kind;
+			s.extras[i].normal = k == ClosureKind::Fuzz || s.form.closures[i].parameters.hasMedium ? coatNormal : baseNormal;
+		}
+		const EncodedSurface e = EncodeSurface(s);
+		const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+		Require(Angle(d.extras[1].normal, coatNormal) < 1.0e-3, "basis 0 is the coat's normal");
+		Require(DecodeRecordHeader(e.header).extraBases == 1u, "two normals: one extra basis");
+		Require(std::abs(HalfToFloat(e.guide.normalRoughness[3]) - 0.12) < 1.0e-3, "guide roughness is the coat's");
+		Require(e.guide.baseColorOpacity[0] == uint8_t(std::lround(0.6 * 255.0)), "guide diffuse is the base's");
+		Require(e.guide.specularAo[0] == uint8_t(std::lround(0.2 * 255.0)), "guide F0 is the base's (0.04)");
+		Require(std::abs(HalfToFloat(e.guide.emissive[3]) - 0.25) < 1.0e-3, "guide diffuse roughness is the base's");
+		const RecordHeader h = DecodeRecordHeader(e.header);
+		Require(h.coverCount == 2 && h.fuzzCover && h.dielectricCover && !h.opaqueCover && h.stateSum, "covers and state-sum bit");
+	}
+
+	void TestRejections() {
+		const auto throws = [](const RecordSurface& s) {
+			try {
+				EncodeSurface(s);
+			} catch (const std::invalid_argument&) {
+				return true;
+			}
+			return false;
+		};
+		RecordSurface five;
+		// Mix chain of five closures.
+		for (uint32_t i = 0; i < 5; ++i) {
+			NormalFormClosure c;
+			c.weight = 0.2;
+			for (uint32_t s = 0; s < (std::min)(i + 1, 4u); ++s) {
+				c.path.push_back({ s, uint8_t(s == i ? 0 : 1) });
+			}
+			five.form.closures.push_back(c);
+		}
+		for (uint32_t s = 0; s < 4; ++s) {
+			five.form.splits.push_back({ SplitKind::Mix, 1.0 - 0.2 * s });
+		}
+		Require(throws(five), "five closures are rejected");
+		RecordSurface bases = five;
+		bases.form.closures.resize(4);
+		bases.form.closures[3].path.pop_back();
+		bases.form.splits.resize(3);
+		bases.extras.resize(4);
+		Require(!throws(bases), "four closures, one normal, encode");
+		for (size_t i = 0; i < 4; ++i) {
+			bases.extras[i].normal = Normalize({ 0.1 * double(i), 0.0, 1.0 });
+		}
+		Require(!throws(bases), "four normals: three extra bases encode");
+		Require(Bounds().size() > 0, "bounds recorded");
+	}
+
+	// Pool addressing (OD4): bins of different record sizes, bases from a scan of whole blocks; word k of a block's 32 records
+	// is one contiguous run; every record word has its own address.
+	void TestPoolAddressing() {
+		struct Bin {
+			uint32_t count;
+			uint32_t words;
+		};
+		const std::vector<Bin> bins{ { 1, 5 }, { 31, 8 }, { 32, 20 }, { 33, 12 }, { 100, 3 }, { 0, 24 }, { 65, 1 } };
+		uint32_t base = 0;
+		std::set<uint32_t> used;
+		for (const Bin& bin : bins) {
+			Require(base % kRecordBlockRecords == 0, "bin bases are aligned to 32 words and 32 records");
+			for (uint32_t i = 0; i < bin.count; ++i) {
+				const uint32_t offset = RecordOffset(base, i, bin.words);
+				for (uint32_t k = 0; k < bin.words; ++k) {
+					const uint32_t address = RecordWordAddress(offset, k);
+					Require(address >= base && address < base + BinWords(bin.count, bin.words), "inside its bin");
+					Require(used.insert(address).second, "every record word has its own address");
+					// Word-major: word k of record i sits beside word k of record i + 1 within a block.
+					if ((i & 31u) != 31u && i + 1 < bin.count) {
+						Require(RecordWordAddress(RecordOffset(base, i + 1, bin.words), k) == address + 1, "word-major block");
+					}
+				}
+			}
+			base += BinWords(bin.count, bin.words);
+		}
+	}
+
+	// Record sizes for the OD5 budgets (Materials_Storage_Layout.md §7). Shapes are written as fit outputs would be.
+	struct SizeCase {
+		const char* budget;
+		const char* shape;
+		uint32_t closures;
+		uint32_t slab;
+		uint32_t fuzz;
+		uint32_t registered;
+		uint32_t extraBases;
+		uint32_t glints;
+	};
+	uint32_t RecordBytes(const SizeCase& c) {
+		const uint32_t words = c.closures + c.slab * kRecordSlabWords + c.fuzz * kRecordFuzzWords + c.registered * kRecordRegisteredWords
+			+ c.extraBases * kRecordBasisWords + c.glints * kRecordGlintWords;
+		return words * 4u;
+	}
+
+	void PrintSizes() {
+		const SizeCase cases[] = {
+			{ "any", "simple: one Slab, derived F90, no variant", 0, 0, 0, 0, 0, 0 },
+			{ "1/0", "one Slab, free F90", 1, 1, 0, 0, 0, 0 },
+			{ "1/0", "one Slab + glint", 1, 1, 0, 0, 0, 1 },
+			{ "1/0", "one registered kind", 1, 0, 0, 1, 0, 0 },
+			{ "1/0", "worst: registered kind + glint", 1, 0, 0, 1, 0, 1 },
+			{ "2/1", "Mix(slab, slab), one normal", 2, 2, 0, 0, 0, 0 },
+			{ "2/1", "coat over slab (coat normal unbent: 2 normals)", 2, 2, 0, 0, 1, 0 },
+			{ "2/1", "fuzz over slab", 2, 1, 1, 0, 0, 0 },
+			{ "2/1", "coat over slab + glint", 2, 2, 0, 0, 1, 1 },
+			{ "2/1", "worst: 2 registered + 1 extra basis + 2 glints", 2, 0, 0, 2, 1, 2 },
+			{ "4/2", "coat over Mix(a, b), 2 normals", 3, 3, 0, 0, 1, 0 },
+			{ "4/2", "fuzz over coat over Mix(a, b), 2 normals", 4, 3, 1, 0, 1, 0 },
+			{ "4/2", "four Slabs, one normal", 4, 4, 0, 0, 0, 0 },
+			{ "4/2", "four Slabs, 2 normals", 4, 4, 0, 0, 1, 0 },
+			{ "4/2", "four Slabs, 4 normals", 4, 4, 0, 0, 3, 0 },
+			{ "4/2", "four Slabs, 2 normals, one glint", 4, 4, 0, 0, 1, 1 },
+			{ "4/2", "worst built-in: four Slabs, 4 normals, 4 glints", 4, 4, 0, 0, 3, 4 },
+			{ "4/2", "worst: four registered, 4 normals, 4 glints", 4, 0, 0, 4, 3, 4 },
+		};
+		std::printf("\n| Budget | Shape | Record bytes |\n|---|---|---|\n");
+		for (const SizeCase& c : cases) {
+			std::printf("| %s | %s | %u |\n", c.budget, c.shape, RecordBytes(c));
+		}
+	}
+
+} // namespace
+
+int main() {
+	try {
+		TestHeader();
+		TestSimplePixel();
+		TestRecordFields();
+		const std::vector<LightRow> rows = TestLighting();
+		TestGuideMeanings();
+		TestRejections();
+		TestPoolAddressing();
+
+		std::printf("| Field | Bound | Worst measured | Encoding |\n|---|---|---|---|\n");
+		for (const auto& [key, b] : Bounds()) {
+			std::printf("| %s | %.3g | %.3g | %s |\n", key.c_str(), b.limit, b.worst, b.what.c_str());
+		}
+		static const char* kClass[] = { "background", "domain", "simple", "small", "general" };
+		std::printf("\n| Fixture | Closures | Covers | Record bytes | Class | Lighting error |\n|---|---|---|---|---|---|\n");
+		for (const LightRow& r : rows) {
+			std::printf("| %s | %u | %u | %u | %s | %.2g |\n", r.name.c_str(), r.closures, r.covers, r.words * 4u, kClass[static_cast<int>(r.cls)], r.error);
+		}
+		PrintSizes();
+		std::printf("\nSlabRecordTests: all passed\n");
+		return 0;
+	} catch (const std::exception& e) {
+		std::printf("SlabRecordTests FAILED: %s\n", e.what());
+		return 1;
+	}
+}

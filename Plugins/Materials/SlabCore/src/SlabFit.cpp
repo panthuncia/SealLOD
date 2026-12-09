@@ -1,0 +1,1006 @@
+#include "SlabCore/SlabFit.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <sstream>
+#include <tuple>
+#include <utility>
+
+#include "SlabCore/SlabCompose.h"
+#include "SlabCore/SlabKinds.h"
+#include "SlabKindMath.h"
+
+namespace slab {
+
+	namespace {
+
+		using detail::SpecularAlbedo;
+
+		FuzzParameters FuzzOf(const SlabParameters& p) { return { Clamp01(p.diffuseAlbedo), std::clamp(p.roughness, 0.0, 1.0) }; }
+
+		bool Transmits(const SlabParameters& p) { return p.hasMedium || p.kind == ClosureKind::Fuzz; }
+
+		Vec3 SpecularAverage(const SlabTables& t, const SlabParameters& p) {
+			return LookupSpecularAverage(t, Clamp01(p.f0), Clamp01(p.f90), p.roughness);
+		}
+
+		// The coefficients of LookupSpecularAverage = F0 A + F90 B + F0^2 C + F0 F90 D at one roughness.
+		struct SpecularMoments {
+			double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+		};
+		SpecularMoments MomentsOf(const SlabTables& t, double roughness) {
+			const auto e = [&](double f0, double f90) { return LookupSpecularAverage(t, Splat(f0), Splat(f90), roughness).x; };
+			SpecularMoments m;
+			const double e10 = e(1.0, 0.0);
+			m.a = 4.0 * e(0.5, 0.0) - e10;
+			m.c = e10 - m.a;
+			m.b = e(0.0, 1.0);
+			m.d = e(1.0, 1.0) - m.a - m.b - m.c;
+			return m;
+		}
+
+		// A closure as the kinds see it (SlabNormalForm.cpp KindClosureOf).
+		SurfaceClosure KindClosure(const SlabParameters& p) {
+			if (p.kind == ClosureKind::Fuzz) {
+				return MakeFuzzClosure(FuzzOf(p));
+			}
+			return KindOf(p.kind).FromBase(MakeSlabClosure(p), p.kindRecord);
+		}
+
+		LobeValues AverageLobes(const SlabTables& t, const SlabParameters& p) {
+			if (p.kind == ClosureKind::Slab) {
+				return AverageLobeAlbedo(p, SpecularAverage(t, p));
+			}
+			const SurfaceClosure k = KindClosure(p);
+			const SurfaceResponse r = KindOf(k).AverageAlbedo(t, k);
+			return { r.diffuse, r.specular };
+		}
+
+		LobeValues DirectionalLobes(const SlabTables& t, const SlabParameters& p, double mu) {
+			const SurfaceClosure k = p.kind == ClosureKind::Slab ? MakeSlabClosure(p) : KindClosure(p);
+			const SurfaceResponse r = KindOf(k).Albedo(t, k, mu);
+			return { r.diffuse, r.specular };
+		}
+
+		// Gives a closure the medium flag and the leaf transmittance T (what LeafTransmittanceOf then reads), by crossing its
+		// medium over the distance it is crossed (1 m where it is crossed over none).
+		void SetTransmittance(NormalFormClosure& c, bool hasMedium, Vec3 transmittance) {
+			c.parameters.hasMedium = hasMedium;
+			if (!hasMedium) {
+				return;
+			}
+			const double d = c.crossing > 0.0 ? c.crossing : 1.0;
+			c.crossing = d;
+			c.parameters.mediumDistance = d;
+			c.parameters.mediumTransmittance = Clamp01(transmittance);
+		}
+
+		double Mean(double a, double b, double wa, double wb, double s) { return (a * wa + b * wb) / s; }
+		Vec3 Mean(Vec3 a, Vec3 b, double wa, double wb, double s) { return (a * wa + b * wb) * (1.0 / s); }
+
+		// Sets the specular average per channel to `target` (A F0 + B F90 + C F0^2 + D F0 F90) with F90 as the free parameter, so
+		// F0 (normal incidence) is kept. Where F90 would leave [0, 1], F90 is clamped and F0 solved instead (within [0, 1]).
+		// Continuous in the target and in F0.
+		void MatchSpecular(const SlabTables& t, SlabParameters& p, Vec3 target) {
+			const SpecularMoments m = MomentsOf(t, p.roughness);
+			for (int i = 0; i < 3; ++i) {
+				const double goal = std::clamp(target[i], 0.0, 1.0);
+				const double f0 = std::clamp(p.f0[i], 0.0, 1.0);
+				const double denominator = m.b + f0 * m.d;
+				double f90 = denominator > 1.0e-12 ? (goal - f0 * m.a - f0 * f0 * m.c) / denominator : std::clamp(p.f90[i], 0.0, 1.0);
+				double g0 = f0;
+				if (f90 < 0.0 || f90 > 1.0) {
+					// C F0^2 + (A + D F90) F0 + B F90 - goal = 0 at the clamped F90.
+					f90 = std::clamp(f90, 0.0, 1.0);
+					const double qa = m.c, qb = m.a + m.d * f90, qc = m.b * f90 - goal;
+					g0 = qa > 1.0e-12 ? (-qb + std::sqrt((std::max)(qb * qb - 4.0 * qa * qc, 0.0))) / (2.0 * qa) : (qb > 1.0e-12 ? -qc / qb : f0);
+					g0 = std::clamp(g0, 0.0, 1.0);
+				}
+				p.f0[i] = g0;
+				p.f90[i] = f90;
+			}
+		}
+
+		// Sets the diffuse average per channel to `target` by the diffuse albedo (monotone in rho: bisection on [0, 1]).
+		void MatchDiffuse(SlabParameters& p, Vec3 specularAverage, Vec3 target) {
+			for (int i = 0; i < 3; ++i) {
+				double lo = 0.0, hi = 1.0;
+				for (int it = 0; it < 48; ++it) {
+					const double mid = 0.5 * (lo + hi);
+					SlabParameters q = p;
+					q.diffuseAlbedo[i] = mid;
+					(AverageLobeAlbedo(q, specularAverage).diffuse[i] > target[i] ? hi : lo) = mid;
+				}
+				p.diffuseAlbedo[i] = 0.5 * (lo + hi);
+			}
+		}
+
+		void MatchAverages(const SlabTables& t, SlabParameters& p, const LobeValues& target) {
+			MatchSpecular(t, p, target.specular);
+			MatchDiffuse(p, SpecularAverage(t, p), target.diffuse);
+		}
+
+		SlabParameters MergeSlabParameters(const SlabTables& t, const SlabParameters& a, const SlabParameters& b, double wa, double wb) {
+			const double s = wa + wb;
+			SlabParameters p = a;
+			p.kind = ClosureKind::Slab;
+			p.kindRecord = {};
+			p.diffuseAlbedo = Mean(a.diffuseAlbedo, b.diffuseAlbedo, wa, wb, s);
+			p.f0 = Mean(a.f0, b.f0, wa, wb, s);
+			p.f90 = Mean(a.f90, b.f90, wa, wb, s);
+			p.diffuseRoughness = Mean(a.diffuseRoughness, b.diffuseRoughness, wa, wb, s);
+			p.emission = Mean(a.emission, b.emission, wa, wb, s);
+			const auto r4 = [](double r) { return r * r * r * r; };
+			p.roughness = std::sqrt(std::sqrt(Mean(r4(a.roughness), r4(b.roughness), wa, wb, s)));
+			const LobeValues la = AverageLobes(t, a);
+			const LobeValues lb = AverageLobes(t, b);
+			MatchAverages(t, p, { Mean(la.diffuse, lb.diffuse, wa, wb, s), Mean(la.specular, lb.specular, wa, wb, s) });
+			return p;
+		}
+
+		SlabParameters MergeFuzzParameters(const SlabTables& t, const SlabParameters& a, const SlabParameters& b, double wa, double wb) {
+			const double s = wa + wb;
+			SlabParameters p = a;
+			p.diffuseAlbedo = Mean(Clamp01(a.diffuseAlbedo), Clamp01(b.diffuseAlbedo), wa, wb, s);
+			// The roughness whose normal-incidence reflectance R(1) is the area mean of the inputs' (the cover's tau(1) = 1 - R(1), so
+			// U is kept), found in the inputs' roughness interval (R is continuous there; SlabFitTests checks it is monotone).
+			const double ra = std::clamp(a.roughness, 0.0, 1.0), rb = std::clamp(b.roughness, 0.0, 1.0);
+			const auto reflectance = [&](double r) { return LookupFuzz(t, r, 1.0).reflectance; };
+			const double goal = Mean(reflectance(ra), reflectance(rb), wa, wb, s);
+			double lo = (std::min)(ra, rb), hi = (std::max)(ra, rb);
+			const bool rising = reflectance(hi) >= reflectance(lo);
+			for (int it = 0; it < 60 && hi - lo > 1.0e-15; ++it) {
+				const double mid = 0.5 * (lo + hi);
+				((reflectance(mid) < goal) == rising ? lo : hi) = mid;
+			}
+			p.roughness = 0.5 * (lo + hi);
+			const Vec3 target = Mean(AverageLobes(t, a).specular, AverageLobes(t, b).specular, wa, wb, s);
+			// The colour that gives the inputs' mean average albedo at that roughness (the average is linear in the colour).
+			const double average = LookupFuzzAverage(t, p.roughness);
+			for (int i = 0; i < 3; ++i) {
+				p.diffuseAlbedo[i] = average > 1.0e-12 ? std::clamp(target[i] / average, 0.0, 1.0) : p.diffuseAlbedo[i];
+			}
+			return p;
+		}
+
+		// The surface form read as a binary tree whose nodes keep their ids while the fit rewrites it: closures 0..C-1, splits
+		// C.., then the Mix splits a Sink adds. tables == nullptr is the shape mode the planner runs: structure only.
+		struct FitTree {
+			struct Node {
+				int8_t kind = -1; // -1 a closure, else SplitKind
+				int parent = -1;
+				uint8_t side = 0;
+				std::array<int, 2> child{ -1, -1 };
+				double weight = 0.0;
+				bool alive = true;
+				NormalFormClosure closure; // closures only; its path is rebuilt by ToForm
+			};
+			std::vector<Node> nodes;
+			int root = -1;
+			const SlabTables* tables = nullptr;
+			FoldRoughness foldRoughness = FoldRoughness::EnergyWeighted;
+
+			static FitTree From(const NormalForm& form, const SlabTables* tables) {
+				FitTree t;
+				t.tables = tables;
+				const size_t c = form.closures.size();
+				t.nodes.resize(c + form.splits.size());
+				for (size_t s = 0; s < form.splits.size(); ++s) {
+					t.nodes[c + s].kind = static_cast<int8_t>(form.splits[s].kind);
+					t.nodes[c + s].weight = form.splits[s].weight;
+				}
+				for (size_t i = 0; i < c; ++i) {
+					const NormalFormClosure& closure = form.closures[i];
+					t.nodes[i].closure = closure;
+					t.nodes[i].closure.path.clear();
+					t.nodes[i].weight = closure.weight;
+					for (size_t k = 0; k < closure.path.size(); ++k) {
+						const int node = static_cast<int>(c + closure.path[k].split);
+						const int next = k + 1 < closure.path.size() ? static_cast<int>(c + closure.path[k + 1].split) : static_cast<int>(i);
+						t.nodes[node].child[closure.path[k].side] = next;
+						t.nodes[next].parent = node;
+						t.nodes[next].side = closure.path[k].side;
+					}
+				}
+				if (c > 0) {
+					t.root = form.closures[0].path.empty() ? 0 : static_cast<int>(c + form.closures[0].path[0].split);
+				}
+				return t;
+			}
+
+			NormalForm ToForm(double occlusion) const {
+				NormalForm form;
+				form.occlusion = occlusion;
+				std::vector<int> splitId(nodes.size(), -1);
+				for (size_t i = 0; i < nodes.size(); ++i) {
+					if (!nodes[i].alive || nodes[i].kind >= 0) {
+						continue;
+					}
+					std::vector<int> chain;
+					for (int n = static_cast<int>(i); nodes[n].parent >= 0; n = nodes[n].parent) {
+						chain.push_back(n);
+					}
+					NormalFormClosure c = nodes[i].closure;
+					c.weight = nodes[i].weight;
+					c.path.clear();
+					for (size_t k = chain.size(); k-- > 0;) {
+						const int split = nodes[chain[k]].parent;
+						if (splitId[split] < 0) {
+							splitId[split] = static_cast<int>(form.splits.size());
+							form.splits.push_back({ static_cast<SplitKind>(nodes[split].kind), nodes[split].weight });
+						}
+						c.path.push_back({ static_cast<uint32_t>(splitId[split]), nodes[chain[k]].side });
+					}
+					form.closures.push_back(std::move(c));
+				}
+				return form;
+			}
+
+			bool IsLeaf(int n) const { return nodes[n].kind < 0; }
+			bool IsMix(int n) const { return n >= 0 && nodes[n].kind == static_cast<int8_t>(SplitKind::Mix); }
+			bool IsLayer(int n) const { return n >= 0 && nodes[n].kind == static_cast<int8_t>(SplitKind::Layer); }
+
+			int Depth(int n) const {
+				int d = 0;
+				for (; nodes[n].parent >= 0; n = nodes[n].parent) {
+					++d;
+				}
+				return d;
+			}
+
+			// The highest node reached from n through Mix parents: the cluster n belongs to.
+			int ClusterTop(int n) const {
+				while (IsMix(nodes[n].parent)) {
+					n = nodes[n].parent;
+				}
+				return n;
+			}
+
+			// The members of the cluster at r: leaves and Layer units reached through Mix nodes.
+			void Members(int r, std::vector<int>& leaves, std::vector<int>& layers) const {
+				if (IsMix(r)) {
+					Members(nodes[r].child[0], leaves, layers);
+					Members(nodes[r].child[1], leaves, layers);
+				} else if (IsLeaf(r)) {
+					leaves.push_back(r);
+				} else {
+					layers.push_back(r);
+				}
+			}
+
+			// Whether closure n lies in some Layer's top.
+			bool IsCover(int n) const {
+				for (; nodes[n].parent >= 0; n = nodes[n].parent) {
+					if (IsLayer(nodes[n].parent) && nodes[n].side == 0) {
+						return true;
+					}
+				}
+				return false;
+			}
+
+			void AddToAncestors(int n, int top, double amount) {
+				for (int a = nodes[n].parent; a >= 0; a = nodes[a].parent) {
+					nodes[a].weight = (std::max)(nodes[a].weight + amount, 0.0);
+					if (a == top) {
+						break;
+					}
+				}
+			}
+
+			// m takes n's place under n's parent.
+			void Replace(int n, int m) {
+				const int p = nodes[n].parent;
+				nodes[m].parent = p;
+				nodes[m].side = nodes[n].side;
+				if (p < 0) {
+					root = m;
+				} else {
+					nodes[p].child[nodes[n].side] = m;
+				}
+			}
+
+			// Removes leaf n, its parent split taken over by n's sibling.
+			void Splice(int n) {
+				const int p = nodes[n].parent;
+				const int sibling = nodes[p].child[1 - nodes[n].side];
+				Replace(p, sibling);
+				nodes[p].alive = false;
+				nodes[n].alive = false;
+			}
+
+			void Merge(int i, int j) {
+				const int top = ClusterTop(i);
+				const double wj = nodes[j].weight;
+				if (tables != nullptr) {
+					NormalFormClosure a = nodes[i].closure;
+					NormalFormClosure b = nodes[j].closure;
+					a.weight = nodes[i].weight;
+					b.weight = wj;
+					nodes[i].closure = MergeClosures(*tables, a, b);
+				}
+				AddToAncestors(j, top, -wj);
+				AddToAncestors(i, top, wj);
+				nodes[i].weight += wj;
+				Splice(j);
+			}
+
+			// Layer(t, Layer(T, B)) -> Layer(Layer(t, T), B): the node ids keep their roles (L the inner, L2 the outer).
+			void Rotate(int l) {
+				const int l2 = nodes[l].child[1];
+				const int inner = nodes[l2].child[0];
+				const double w = nodes[l].weight;
+				Replace(l, l2);
+				nodes[l2].child[0] = l;
+				nodes[l].parent = l2;
+				nodes[l].side = 0;
+				nodes[l].child[1] = inner;
+				nodes[inner].parent = l;
+				nodes[inner].side = 1;
+				nodes[l2].weight = w;
+				nodes[l].weight = w;
+			}
+
+			void Fold(int l) {
+				if (IsLayer(nodes[l].child[1])) {
+					Rotate(l);
+				}
+				const int t = nodes[l].child[0];
+				const int x = nodes[l].child[1];
+				std::vector<int> leaves, layers;
+				Members(x, leaves, layers);
+				const double w = nodes[l].weight;
+				double presence = 0.0;
+				for (int k : leaves) {
+					presence += w > 0.0 ? nodes[k].weight / w : 0.0;
+				}
+				presence = (std::min)(presence, 1.0);
+				const double share = 1.0 / static_cast<double>(leaves.size());
+				for (int k : leaves) {
+					double added = nodes[t].weight * (1.0 - presence) * share;
+					if (tables != nullptr) {
+						NormalFormClosure top = nodes[t].closure;
+						top.weight = nodes[t].weight;
+						NormalFormClosure base = nodes[k].closure;
+						base.weight = nodes[k].weight;
+						nodes[k].closure = FoldCover(*tables, top, base, w, presence, share, foldRoughness);
+						added = nodes[k].closure.weight - nodes[k].weight;
+					}
+					if (k != x) {
+						AddToAncestors(k, x, added);
+					}
+					nodes[k].weight += added;
+				}
+				Replace(l, x);
+				nodes[l].alive = false;
+				nodes[t].alive = false;
+			}
+
+			void Sink(int s, int l) {
+				const int top = ClusterTop(s);
+				const double ws = nodes[s].weight;
+				AddToAncestors(s, top, -ws);
+				AddToAncestors(l, top, ws);
+				Splice(s);
+				nodes[s].alive = true; // Splice retired it; it moves
+				Node m;
+				m.kind = static_cast<int8_t>(SplitKind::Mix);
+				const int id = static_cast<int>(nodes.size());
+				const int bottom = nodes[l].child[1];
+				m.parent = l;
+				m.side = 1;
+				m.child = { bottom, s };
+				m.weight = nodes[bottom].weight + ws;
+				nodes.push_back(m);
+				nodes[bottom].parent = id;
+				nodes[bottom].side = 0;
+				nodes[s].parent = id;
+				nodes[s].side = 1;
+				nodes[l].child[1] = id;
+				nodes[l].weight += ws;
+			}
+
+			void Apply(const FitOp& op) {
+				switch (op.kind) {
+				case FitOpKind::Merge: Merge(static_cast<int>(op.first), static_cast<int>(op.second)); break;
+				case FitOpKind::Fold: Fold(static_cast<int>(op.first)); break;
+				case FitOpKind::Sink: Sink(static_cast<int>(op.first), static_cast<int>(op.second)); break;
+				}
+			}
+
+			FitCounts Counts() const {
+				FitCounts c;
+				uint32_t splits = 0;
+				bool simple = true;
+				for (size_t n = 0; n < nodes.size(); ++n) {
+					if (!nodes[n].alive) {
+						continue;
+					}
+					if (IsLeaf(static_cast<int>(n))) {
+						++c.closures;
+						c.covers += IsCover(static_cast<int>(n)) ? 1u : 0u;
+						simple = simple && nodes[n].closure.parameters.kind == ClosureKind::Slab;
+					} else {
+						++splits;
+					}
+				}
+				simple = simple && c.closures <= 1;
+				c.recordBytes = simple ? 0u : kFitHeaderBytes + c.closures * (kFitClosureBytes + kFitPathBytes) + splits * kFitSplitBytes;
+				return c;
+			}
+
+			// A Layer whose top is one closure and whose bottom is a cluster of closures, or a Layer whose top is such a
+			// cluster (after the rotation).
+			bool Foldable(int l) const {
+				if (!IsLayer(l) || !IsLeaf(nodes[l].child[0])) {
+					return false;
+				}
+				int x = nodes[l].child[1];
+				if (IsLayer(x)) {
+					x = nodes[x].child[0];
+				}
+				std::vector<int> leaves, layers;
+				Members(x, leaves, layers);
+				return layers.empty() && !leaves.empty();
+			}
+			// The closures a fold of l changes.
+			std::vector<int> FoldBases(int l) const {
+				int x = nodes[l].child[1];
+				if (IsLayer(x)) {
+					x = nodes[x].child[0];
+				}
+				std::vector<int> leaves, layers;
+				Members(x, leaves, layers);
+				return leaves;
+			}
+		};
+
+		int Distance(const FitTree& t, int a, int b) {
+			std::vector<int> pa;
+			for (int n = a; n >= 0; n = t.nodes[n].parent) {
+				pa.push_back(n);
+			}
+			int d = 0;
+			for (int n = b; n >= 0; n = t.nodes[n].parent, ++d) {
+				const auto it = std::find(pa.begin(), pa.end(), n);
+				if (it != pa.end()) {
+					return d + static_cast<int>(it - pa.begin());
+				}
+			}
+			return d + static_cast<int>(pa.size());
+		}
+
+		struct Candidate {
+			FitOp op;
+			int reduces = 0; // over-budget dimensions it reduces
+			int depth = 0;
+			int distance = 0;
+			auto Key() const { return std::make_tuple(-reduces, op.cost, -depth, distance, op.first, op.second); }
+		};
+
+		uint32_t MergeCost(const SlabParameters& a, const SlabParameters& b) {
+			if (a.kind != b.kind) {
+				return 3;
+			}
+			return a.hasMedium == b.hasMedium ? 0u : 1u;
+		}
+
+		// The generic heuristic (Materials_Fit.md §4): the operation that reduces the most over-budget dimensions, then the
+		// cheapest class, then the deepest, then the nearest pair, then the lowest ids. Only operations that reduce a dimension
+		// that is over budget.
+		std::vector<Candidate> GenericCandidates(const FitTree& t, const FitBudget& budget) {
+			const FitCounts c = t.Counts();
+			const int closuresOver = c.closures > budget.closures ? 1 : 0;
+			const int bytesOver = c.recordBytes > budget.recordBytes ? 1 : 0;
+			const int coversOver = c.covers > budget.covers ? 1 : 0;
+			const bool coversOnly = coversOver && !closuresOver && !bytesOver;
+			std::vector<Candidate> out;
+			for (size_t n = 0; n < t.nodes.size(); ++n) {
+				const int r = static_cast<int>(n);
+				if (!t.nodes[r].alive || t.IsLeaf(r)) {
+					continue;
+				}
+				if (t.IsMix(r) && !t.IsMix(t.nodes[r].parent)) {
+					std::vector<int> leaves, layers;
+					t.Members(r, leaves, layers);
+					for (size_t i = 0; i < leaves.size(); ++i) {
+						for (size_t j = i + 1; j < leaves.size(); ++j) {
+							const int a = (std::min)(leaves[i], leaves[j]);
+							const int b = (std::max)(leaves[i], leaves[j]);
+							if (coversOnly && !t.IsCover(a)) {
+								continue;
+							}
+							Candidate k;
+							k.op = { FitOpKind::Merge, static_cast<uint32_t>(a), static_cast<uint32_t>(b),
+								MergeCost(t.nodes[a].closure.parameters, t.nodes[b].closure.parameters) };
+							k.reduces = closuresOver + bytesOver + (coversOver && t.IsCover(a) ? 1 : 0);
+							k.depth = t.Depth(r);
+							k.distance = Distance(t, a, b);
+							out.push_back(k);
+						}
+					}
+				}
+				if (t.Foldable(r)) {
+					Candidate k;
+					k.op = { FitOpKind::Fold, static_cast<uint32_t>(r), 0, 2 };
+					k.reduces = closuresOver + bytesOver + coversOver;
+					k.depth = t.Depth(r);
+					out.push_back(k);
+				}
+			}
+			std::sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) { return a.Key() < b.Key(); });
+			return out;
+		}
+
+		void FinishGeneric(FitTree& t, const FitBudget& budget, FitPlan& plan) {
+			for (int guard = 0; guard < 256 && !t.Counts().Within(budget); ++guard) {
+				const std::vector<Candidate> c = GenericCandidates(t, budget);
+				if (c.empty()) {
+					break;
+				}
+				plan.ops.push_back(c.front().op);
+				t.Apply(c.front().op);
+			}
+		}
+
+		NormalForm CopyScaled(const NormalForm& source, double scale, const NormalFormStep* prefix, uint32_t splitOffset, double crossing) {
+			NormalForm out;
+			for (const NormalFormSplit& s : source.splits) {
+				out.splits.push_back({ s.kind, s.weight * scale });
+			}
+			for (const NormalFormClosure& c : source.closures) {
+				NormalFormClosure copy = c;
+				copy.weight *= scale;
+				copy.path.clear();
+				if (prefix != nullptr) {
+					copy.path.push_back(*prefix);
+				}
+				for (const NormalFormStep& step : c.path) {
+					copy.path.push_back({ step.split + splitOffset, step.side });
+				}
+				if (copy.crossing < 0.0 && crossing >= 0.0) {
+					copy.crossing = crossing;
+				}
+				out.closures.push_back(std::move(copy));
+			}
+			return out;
+		}
+
+		void AppendForm(NormalForm& out, const NormalForm& part) {
+			out.splits.insert(out.splits.end(), part.splits.begin(), part.splits.end());
+			out.closures.insert(out.closures.end(), part.closures.begin(), part.closures.end());
+		}
+
+		// --- Structural flattening -----------------------------------------------------------------------------------------
+
+		void EmitStructure(const SlabGraph& g, const std::vector<SlabParameters>& slabs, const TexelSampler& sampler, NodeId id, double w,
+			double crossing, std::vector<NormalFormStep>& path, NormalForm& out) {
+			const SurfaceNode& n = g.nodes[id];
+			const auto weightOf = [&](ValueId v) { return v == kInvalidId ? 1.0 : std::clamp(EvaluateValue(g, v, sampler)[0], 0.0, 1.0); };
+			switch (n.kind) {
+			case NodeKind::Slab: {
+				NormalFormClosure c;
+				c.parameters = slabs[n.slab];
+				if (c.parameters.hasMedium) {
+					c.parameters.diffuseAlbedo = Splat(0.0);
+				}
+				if (c.parameters.kind == ClosureKind::Fuzz) {
+					c.parameters.emission = Splat(0.0);
+				}
+				c.weight = w;
+				c.crossing = crossing;
+				c.path = path;
+				out.closures.push_back(std::move(c));
+				break;
+			}
+			case NodeKind::Weight:
+				EmitStructure(g, slabs, sampler, n.a, w * weightOf(n.weight), crossing, path, out);
+				break;
+			case NodeKind::Mix:
+			case NodeKind::Layer: {
+				const bool mix = n.kind == NodeKind::Mix;
+				out.splits.push_back({ mix ? SplitKind::Mix : SplitKind::Layer, w });
+				const uint32_t s = static_cast<uint32_t>(out.splits.size() - 1);
+				const double m = mix ? weightOf(n.weight) : 0.0;
+				const double thickness = n.thickness == kInvalidId ? 0.0 : (std::max)(EvaluateValue(g, n.thickness, sampler)[0], 0.0);
+				path.push_back({ s, 0 });
+				EmitStructure(g, slabs, sampler, n.a, mix ? w * (1.0 - m) : w, mix ? crossing : thickness, path, out);
+				path.back().side = 1;
+				EmitStructure(g, slabs, sampler, n.b, mix ? w * m : w, crossing, path, out);
+				path.pop_back();
+				break;
+			}
+			}
+		}
+
+	} // namespace
+
+	Vec3 LeafTransmittanceOf(const SlabTables& tables, const NormalFormClosure& c) {
+		const SlabParameters& p = c.parameters;
+		if (p.kind == ClosureKind::Fuzz) {
+			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(p), 1.0);
+			return KindOf(fuzz).Transmission(tables, fuzz, 1.0);
+		}
+		if (!p.hasMedium) {
+			return Splat(0.0);
+		}
+		if (c.crossing <= 0.0) {
+			return Splat(1.0);
+		}
+		return detail::PowVec(Clamp01(p.mediumTransmittance), c.crossing / (std::max)(p.mediumDistance, 1.0e-12));
+	}
+
+	NormalFormClosure ToSlab(const SlabTables& tables, const NormalFormClosure& c) {
+		if (c.parameters.kind == ClosureKind::Slab) {
+			return c;
+		}
+		const SurfaceClosure k = KindClosure(c.parameters);
+		const ClosureKindModel& model = KindOf(k);
+		const double roughness = std::clamp(model.Shape(tables, k).roughness, tables.minRoughness, 1.0);
+		const SurfaceResponse normal = model.Albedo(tables, k, 1.0);
+		const Vec3 average = model.AverageAlbedo(tables, k).specular;
+		const GgxAlbedoTerms g1 = LookupGgx(tables, roughness, 1.0);
+		const double ess = (std::max)(g1.a + g1.b, 1.0e-6);
+		const double k1 = (1.0 - ess) / ess;
+		const SpecularMoments m = MomentsOf(tables, roughness);
+
+		NormalFormClosure out = c;
+		SlabParameters& p = out.parameters;
+		p = SlabParameters{};
+		p.kind = ClosureKind::Slab;
+		p.roughness = roughness;
+		p.diffuseRoughness = 0.0;
+		p.emission = c.parameters.emission;
+		for (int i = 0; i < 3; ++i) {
+			const double s1 = std::clamp(normal.specular[i], 0.0, 1.0);
+			const double savg = std::clamp(average[i], 0.0, 1.0);
+			double f0 = s1, f90 = s1;
+			for (int it = 0; it < 24; ++it) {
+				// (1 + f0 k1)(f0 a1 + f90 b1) = s1
+				const double qa = k1 * g1.a;
+				const double qb = g1.a + k1 * f90 * g1.b;
+				const double qc = f90 * g1.b - s1;
+				f0 = qa > 1.0e-12 ? (-qb + std::sqrt((std::max)(qb * qb - 4.0 * qa * qc, 0.0))) / (2.0 * qa) : (qb > 1.0e-12 ? -qc / qb : 0.0);
+				f0 = std::clamp(f0, 0.0, 1.0);
+				// f0 A + f90 B + f0^2 C + f0 f90 D = savg
+				const double denominator = m.b + f0 * m.d;
+				f90 = denominator > 1.0e-12 ? std::clamp((savg - f0 * m.a - f0 * f0 * m.c) / denominator, 0.0, 1.0) : f0;
+			}
+			p.f0[i] = f0;
+			p.f90[i] = f90;
+		}
+		const Vec3 spec1 = SpecularAlbedo(Clamp01(p.f0), Clamp01(p.f90), g1);
+		const double fon1 = LookupFon(tables, 0.0, 1.0);
+		for (int i = 0; i < 3; ++i) {
+			p.diffuseAlbedo[i] = std::clamp(normal.diffuse[i] / (std::max)(fon1 * (1.0 - spec1[i]), 1.0e-6), 0.0, 1.0);
+		}
+		if (c.parameters.kind == ClosureKind::Fuzz) {
+			SetTransmittance(out, true, Splat(1.0));
+		} else if (c.parameters.hasMedium) {
+			SetTransmittance(out, true, LeafTransmittanceOf(tables, c));
+		}
+		return out;
+	}
+
+	NormalFormClosure MergeClosures(const SlabTables& tables, const NormalFormClosure& a, const NormalFormClosure& b) {
+		const double wa = (std::max)(a.weight, 0.0);
+		const double wb = (std::max)(b.weight, 0.0);
+		if (wb <= 0.0) {
+			NormalFormClosure out = a;
+			out.weight = wa;
+			return out;
+		}
+		if (wa <= 0.0) {
+			NormalFormClosure out = b;
+			out.weight = wb;
+			out.path = a.path;
+			return out;
+		}
+		const double s = wa + wb;
+		NormalFormClosure out = a;
+		out.weight = s;
+		out.crossing = (std::max)(a.crossing, b.crossing);
+		const ClosureKind ka = a.parameters.kind;
+		const ClosureKind kb = b.parameters.kind;
+		if (ka == ClosureKind::Fuzz && kb == ClosureKind::Fuzz) {
+			out.parameters = MergeFuzzParameters(tables, a.parameters, b.parameters, wa, wb);
+			return out;
+		}
+		const NormalFormClosure sa = ToSlab(tables, a);
+		const NormalFormClosure sb = ToSlab(tables, b);
+		out.parameters = MergeSlabParameters(tables, sa.parameters, sb.parameters, wa, wb);
+		// The leaf transmittance of the originals, area-weighted, so U is kept.
+		const Vec3 transmittance = Mean(LeafTransmittanceOf(tables, a), LeafTransmittanceOf(tables, b), wa, wb, s);
+		SetTransmittance(out, sa.parameters.hasMedium || sb.parameters.hasMedium, transmittance);
+		return out;
+	}
+
+	NormalFormClosure FoldCover(const SlabTables& tables, const NormalFormClosure& top, const NormalFormClosure& base, double layerWeight,
+		double basePresence, double baseShare, FoldRoughness roughness) {
+		if (top.weight <= 0.0 || layerWeight <= 0.0) {
+			return base;
+		}
+		const double ft = std::clamp(top.weight / layerWeight, 0.0, 1.0);
+		const double coatMass = ft * base.weight;
+		const double baseMass = (1.0 - ft) * base.weight;
+		const double topMass = top.weight * (1.0 - std::clamp(basePresence, 0.0, 1.0)) * baseShare;
+
+		const Vec3 tTop = LeafTransmittanceOf(tables, top);
+		const Vec3 tBase = LeafTransmittanceOf(tables, base);
+		const NormalFormClosure st = ToSlab(tables, top);
+		const NormalFormClosure sb = ToSlab(tables, base);
+
+		// t over b: the layer fit.
+		CoverSummary summary;
+		summary.coverage = 1.0;
+		summary.weight = top.weight;
+		if (top.parameters.kind == ClosureKind::Fuzz) {
+			summary.kind = CoverKind::Fuzz;
+			summary.transmittance = Splat(1.0);
+			summary.top.kind = ClosureKind::Fuzz;
+			summary.top.diffuseAlbedo = top.parameters.diffuseAlbedo;
+			summary.top.roughness = top.parameters.roughness;
+			summary.top.f0 = Splat(0.0);
+			summary.top.f90 = Splat(0.0);
+		} else {
+			summary.transmittance = top.parameters.hasMedium ? tTop : Splat(0.0);
+			summary.top.diffuseAlbedo = Splat(0.0);
+			summary.top.f0 = top.parameters.f0;
+			summary.top.f90 = top.parameters.f90;
+			summary.top.roughness = top.parameters.roughness;
+		}
+		const CoverModel cover(summary);
+		const Vec3 tau = cover.Transmission(1.0);
+		const Vec3 twice = tau * tau;
+		const LobeValues below = AverageLobes(tables, base.parameters);
+		const CoverScale g = cover.Interreflection(below.diffuse, below.specular);
+
+		NormalFormClosure coat = base;
+		coat.path = base.path;
+		SlabParameters& p = coat.parameters;
+		const SlabParameters& pt = st.parameters;
+		const SlabParameters& pb = sb.parameters;
+		p = pb;
+		p.diffuseAlbedo = Clamp01(pt.diffuseAlbedo + pb.diffuseAlbedo * twice * g.diffuse);
+		p.f0 = Clamp01(pt.f0 + pb.f0 * twice * g.specular);
+		p.f90 = Clamp01(pt.f90 + pb.f90 * twice * g.specular);
+		p.emission = pt.emission + pb.emission * tau;
+		if (MaxComponent(tau) <= 0.0) {
+			p = pt; // an opaque top hides the base
+		} else if (roughness == FoldRoughness::Top) {
+			p.roughness = pt.roughness;
+		} else {
+			const double et = detail::Luminance(SpecularAlbedo(Clamp01(pt.f0), Clamp01(pt.f90), LookupGgx(tables, pt.roughness, 1.0)));
+			const double eb = detail::Luminance(SpecularAlbedo(Clamp01(pb.f0), Clamp01(pb.f90), LookupGgx(tables, pb.roughness, 1.0)) * twice * g.specular);
+			const auto r4 = [](double r) { return r * r * r * r; };
+			const double sum = et + eb;
+			p.roughness = sum > 1.0e-12 ? std::sqrt(std::sqrt((et * r4(pt.roughness) + eb * r4(pb.roughness)) / sum)) : pt.roughness;
+		}
+		if (MaxComponent(tau) > 0.0) {
+			// The layered averages, by quadrature over the view (weight 2 mu dmu): the top's own; the base's specular lobe through
+			// tau(mu)^2 (it reflects near the mirror direction, so light crosses at the view's angle both ways); the base's diffuse
+			// lobe through tau(mu) on the way out and the cosine-weighted mean of tau on the way in. Each with the cover's g.
+			constexpr int kSteps = 32;
+			Vec3 meanTau, specular, diffuse;
+			for (int k = 0; k < kSteps; ++k) {
+				const double mu = (k + 0.5) / kSteps;
+				const double weight = 2.0 * mu / kSteps;
+				const Vec3 tm = cover.Transmission(mu);
+				const LobeValues b = DirectionalLobes(tables, base.parameters, mu);
+				meanTau += tm * weight;
+				specular += tm * tm * b.specular * weight;
+				diffuse += tm * b.diffuse * weight;
+			}
+			const LobeValues topAverage = AverageLobes(tables, pt);
+			MatchAverages(tables, p, { diffuse * meanTau * g.diffuse, topAverage.specular + specular * g.specular });
+		}
+		const bool both = Transmits(top.parameters) && Transmits(base.parameters);
+		coat.crossing = base.crossing;
+		SetTransmittance(coat, both, tTop * tBase);
+		coat.weight = coatMass;
+
+		NormalFormClosure baseAlone = sb;
+		baseAlone.crossing = base.crossing;
+		SetTransmittance(baseAlone, Transmits(base.parameters), tBase);
+		baseAlone.weight = baseMass;
+
+		NormalFormClosure topAlone = st;
+		topAlone.crossing = base.crossing;
+		SetTransmittance(topAlone, Transmits(top.parameters), tTop);
+		topAlone.weight = topMass;
+
+		NormalFormClosure out = MergeClosures(tables, MergeClosures(tables, coat, baseAlone), topAlone);
+		out.path = base.path;
+		return out;
+	}
+
+	MergedNormal MergeNormals(Vec3 na, Vec3 nb, double wa, double wb, double alpha2) {
+		if (wb <= 0.0) {
+			return { na, alpha2 };
+		}
+		if (wa <= 0.0) {
+			return { nb, alpha2 };
+		}
+		const Vec3 sum = na * wa + nb * wb;
+		const double length = Length(sum) / (wa + wb);
+		if (length <= 1.0e-9) {
+			return { na, 1.0 };
+		}
+		return { sum * (1.0 / (length * (wa + wb))), (std::min)(alpha2 + 2.0 * (1.0 - length) / length, 1.0) };
+	}
+
+	GlintFit MergeGlint(const GlintFit& a, const GlintFit& b, double wa, double wb) {
+		if (wb <= 0.0) {
+			return a;
+		}
+		if (wa <= 0.0) {
+			return b;
+		}
+		GlintFit out;
+		out.present = a.present || b.present;
+		if (!out.present) {
+			return out;
+		}
+		out.context = a.present ? a.context : b.context;
+		out.strength = ((a.present ? a.strength : 0.0) * wa + (b.present ? b.strength : 0.0) * wb) / (wa + wb);
+		return out;
+	}
+
+	FitCounts CountFit(const NormalForm& form) { return FitTree::From(form, nullptr).Counts(); }
+
+	std::string FitPlan::Describe() const {
+		std::ostringstream s;
+		const char* names[] = { "merge", "fold", "sink" };
+		for (size_t i = 0; i < ops.size(); ++i) {
+			const FitOp& op = ops[i];
+			s << (i ? "; " : "") << names[static_cast<int>(op.kind)] << ' ' << op.first;
+			if (op.kind != FitOpKind::Fold) {
+				s << ',' << op.second;
+			}
+		}
+		if (ops.empty()) {
+			s << "none";
+		}
+		return s.str();
+	}
+
+	FitPlan PlanFit(const NormalForm& shape, const FitBudget& budget) {
+		FitTree t = FitTree::From(shape, nullptr);
+		FitPlan plan;
+		plan.before = t.Counts();
+		FinishGeneric(t, budget, plan);
+		plan.after = t.Counts();
+		plan.withinBudget = plan.after.Within(budget);
+		return plan;
+	}
+
+	std::vector<FitOp> FitCandidates(const NormalForm& shape, const std::vector<FitOp>& prefix, const FitBudget& budget, FitCounts* counts) {
+		FitTree t = FitTree::From(shape, nullptr);
+		for (const FitOp& op : prefix) {
+			t.Apply(op);
+		}
+		if (counts != nullptr) {
+			*counts = t.Counts();
+		}
+		std::vector<FitOp> out;
+		for (const Candidate& c : GenericCandidates(t, budget)) {
+			out.push_back(c.op);
+		}
+		return out;
+	}
+
+	NormalForm ComposeOverlay(const NormalForm& program, const NormalForm& source, OverlayOperator op, double weight, double thickness) {
+		NormalForm out;
+		if (op == OverlayOperator::MixOver) {
+			const double w = std::clamp(weight, 0.0, 1.0);
+			out.occlusion = program.occlusion * (1.0 - w) + source.occlusion * w;
+			out.splits.push_back({ SplitKind::Mix, 1.0 });
+			const NormalFormStep a{ 0, 0 };
+			const NormalFormStep b{ 0, 1 };
+			AppendForm(out, CopyScaled(program, 1.0 - w, &a, 1, -1.0));
+			AppendForm(out, CopyScaled(source, w, &b, 1 + static_cast<uint32_t>(program.splits.size()), -1.0));
+			return out;
+		}
+		const double c = std::clamp(weight, 0.0, 1.0);
+		out.occlusion = program.occlusion;
+		out.splits.push_back({ SplitKind::Layer, 1.0 });
+		const NormalFormStep t{ 0, 0 };
+		const NormalFormStep b{ 0, 1 };
+		AppendForm(out, CopyScaled(source, c, &t, 1, (std::max)(thickness, 0.0)));
+		AppendForm(out, CopyScaled(program, 1.0, &b, 1 + static_cast<uint32_t>(source.splits.size()), -1.0));
+		return out;
+	}
+
+	FitPlan PlanOverlayFit(const NormalForm& programShape, const NormalForm& sourceShape, OverlayOperator op, const FitBudget& budget) {
+		const NormalForm composed = ComposeOverlay(programShape, sourceShape, op, 0.5, 0.0);
+		FitTree t = FitTree::From(composed, nullptr);
+		FitPlan plan;
+		plan.before = t.Counts();
+		const size_t p = programShape.closures.size();
+		const size_t s = sourceShape.closures.size();
+		const auto isSource = [&](int n) {
+			const size_t id = static_cast<size_t>(n);
+			return op == OverlayOperator::MixOver ? (id >= p && id < p + s) : id < s;
+		};
+
+		if (op == OverlayOperator::MixOver) {
+			for (int guard = 0; guard < 256 && !t.Counts().Within(budget); ++guard) {
+				std::vector<Candidate> candidates;
+				for (size_t n = 0; n < t.nodes.size(); ++n) {
+					const int src = static_cast<int>(n);
+					if (!t.nodes[src].alive || !t.IsLeaf(src) || !isSource(src) || !t.IsMix(t.nodes[src].parent)) {
+						continue;
+					}
+					std::vector<int> leaves, layers;
+					const int top = t.ClusterTop(src);
+					t.Members(top, leaves, layers);
+					for (int k : leaves) {
+						if (isSource(k) || t.nodes[k].closure.parameters.kind != t.nodes[src].closure.parameters.kind) {
+							continue;
+						}
+						Candidate c;
+						c.op = { FitOpKind::Merge, static_cast<uint32_t>(k), static_cast<uint32_t>(src),
+							MergeCost(t.nodes[k].closure.parameters, t.nodes[src].closure.parameters) };
+						c.distance = Distance(t, k, src);
+						candidates.push_back(c);
+					}
+					for (int l : layers) {
+						Candidate c;
+						c.op = { FitOpKind::Sink, static_cast<uint32_t>(src), static_cast<uint32_t>(l), 2 };
+						c.distance = Distance(t, l, src);
+						candidates.push_back(c);
+					}
+				}
+				if (candidates.empty()) {
+					break;
+				}
+				std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.Key() < b.Key(); });
+				plan.ops.push_back(candidates.front().op);
+				t.Apply(candidates.front().op);
+			}
+		} else if (!t.Counts().Within(budget) && s == 1 && t.Foldable(t.root)) {
+			for (int k : t.FoldBases(t.root)) {
+				if (t.nodes[k].closure.parameters.kind != ClosureKind::Slab) {
+					plan.endpointExact = false; // ToSlab of the base is not the base as the coverage goes to 0
+				}
+			}
+			const FitOp fold{ FitOpKind::Fold, static_cast<uint32_t>(t.root), 0, 2 };
+			plan.ops.push_back(fold);
+			t.Apply(fold);
+		}
+		if (!t.Counts().Within(budget)) {
+			plan.endpointExact = false;
+			FinishGeneric(t, budget, plan);
+		}
+		plan.after = t.Counts();
+		plan.withinBudget = plan.after.Within(budget);
+		return plan;
+	}
+
+	NormalForm ApplyFitPlan(const SlabTables& tables, const NormalForm& form, const FitPlan& plan, const FitPlanOptions& options) {
+		FitTree t = FitTree::From(form, &tables);
+		t.foldRoughness = options.foldRoughness;
+		for (const FitOp& op : plan.ops) {
+			t.Apply(op);
+		}
+		return t.ToForm(form.occlusion);
+	}
+
+	NormalForm FlattenStructure(const SlabGraph& graph, const TexelSampler& sampler) {
+		NormalForm form;
+		if (graph.ambientOcclusion != kInvalidId) {
+			form.occlusion = std::clamp(EvaluateValue(graph, graph.ambientOcclusion, sampler)[0], 0.0, 1.0);
+		}
+		if (graph.root >= graph.nodes.size()) {
+			return form;
+		}
+		std::vector<SlabParameters> slabs;
+		for (uint32_t i = 0; i < graph.slabs.size(); ++i) {
+			slabs.push_back(ResolveSlabParameters(graph, i, sampler));
+		}
+		std::vector<NormalFormStep> path;
+		EmitStructure(graph, slabs, sampler, graph.root, 1.0, -1.0, path, form);
+		return form;
+	}
+
+} // namespace slab

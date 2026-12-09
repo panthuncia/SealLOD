@@ -31,6 +31,11 @@ What a host may include: `include/Materials/` (C++), `SlabCore/include/` (the sl
 `shaders/include/` through `MaterialsShaders/include/`. Everything else (`src/`, `tests/`, `cmake/`, `SlabCore/src/`,
 `SlabCore/tests/`, `SlabCore/tools/`, the entry shaders `shaders/*.hlsl`) is private.
 
+The overhaul ([Materials_Overhaul_Plan.md](../../docs/material/Materials_Overhaul_Plan.md)) adds `libraries/brlib/` (our
+surface nodes as MaterialX definitions), `fixtures/mtlx/` (capability fixtures as MaterialX documents) and `tools/`
+(`MaterialsMtlxValidate`, the primitive-list script). They need MaterialX (`BASICRENDERER_WITH_MATERIALX`); SlabCore and the
+module library never link it.
+
 ## Building on its own
 
 The module configures without a host, like the other ORG modules. OpenRenderGraph and ORGModuleServices come from source trees

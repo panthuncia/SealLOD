@@ -1,0 +1,104 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: an over-budget surface (Overhaul plan §10, §6.4, OD5).
+    Seven closures (four opaque Slabs, two medium Slabs on a top, one Fuzz on a top) and three covers in two nested Layers: over the high
+    budget of 4 closures and 2 covers. The fit must merge same-kind closures under the same chain first (the two rusts),
+    fold a cover, then project across kinds, and report each step and its directional-albedo error.
+  -->
+  <nodegraph name="NG_masks">
+    <texcoord name="uv" type="vector2" />
+    <image name="masks" type="vector4">
+      <input name="file" type="filename" value="textures/over_budget_masks.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <extract name="m0" type="float">
+      <input name="in" type="vector4" nodename="masks" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="m1" type="float">
+      <input name="in" type="vector4" nodename="masks" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="m2" type="float">
+      <input name="in" type="vector4" nodename="masks" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <extract name="m3" type="float">
+      <input name="in" type="vector4" nodename="masks" />
+      <input name="index" type="integer" value="3" />
+    </extract>
+    <output name="rust" type="float" nodename="m0" />
+    <output name="rust2" type="float" nodename="m1" />
+    <output name="paint" type="float" nodename="m2" />
+    <output name="dust" type="float" nodename="m3" />
+  </nodegraph>
+
+  <br_slab name="steel" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.56, 0.57, 0.58" />
+    <input name="roughness" type="float" value="0.25" />
+  </br_slab>
+  <br_slab name="rust" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.4, 0.15, 0.05" />
+    <input name="roughness" type="float" value="0.85" />
+  </br_slab>
+  <br_slab name="rust_dark" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.2, 0.08, 0.03" />
+    <input name="roughness" type="float" value="0.9" />
+  </br_slab>
+  <br_mix name="rusts" type="brsurface">
+    <input name="bg" type="brsurface" nodename="rust" />
+    <input name="fg" type="brsurface" nodename="rust_dark" />
+    <input name="mix" type="float" nodegraph="NG_masks" output="rust2" />
+  </br_mix>
+  <br_mix name="metal" type="brsurface">
+    <input name="bg" type="brsurface" nodename="steel" />
+    <input name="fg" type="brsurface" nodename="rusts" />
+    <input name="mix" type="float" nodegraph="NG_masks" output="rust" />
+  </br_mix>
+  <br_slab name="paint" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.1, 0.3, 0.6" />
+    <input name="roughness" type="float" value="0.4" />
+  </br_slab>
+  <br_mix name="painted" type="brsurface">
+    <input name="bg" type="brsurface" nodename="metal" />
+    <input name="fg" type="brsurface" nodename="paint" />
+    <input name="mix" type="float" nodegraph="NG_masks" output="paint" />
+  </br_mix>
+  <br_slab name="lacquer" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="0.1" />
+    <input name="medium" type="boolean" value="true" />
+    <input name="medium_transmittance" type="color3" value="0.95, 0.9, 0.8" />
+  </br_slab>
+  <br_slab name="wax" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="0.3" />
+    <input name="medium" type="boolean" value="true" />
+    <input name="medium_transmittance" type="color3" value="0.98, 0.97, 0.9" />
+  </br_slab>
+  <br_mix name="finishes" type="brsurface">
+    <input name="bg" type="brsurface" nodename="lacquer" />
+    <input name="fg" type="brsurface" nodename="wax" />
+    <input name="mix" type="float" value="0.3" />
+  </br_mix>
+  <br_layer name="finished" type="brsurface">
+    <input name="top" type="brsurface" nodename="finishes" />
+    <input name="base" type="brsurface" nodename="painted" />
+  </br_layer>
+  <br_fuzz name="dust" type="brsurface">
+    <input name="color" type="color3" value="0.6, 0.58, 0.55" />
+  </br_fuzz>
+  <br_weight name="dust_cover" type="brsurface">
+    <input name="in" type="brsurface" nodename="dust" />
+    <input name="weight" type="float" nodegraph="NG_masks" output="dust" />
+  </br_weight>
+  <br_layer name="dusty" type="brsurface">
+    <input name="top" type="brsurface" nodename="dust_cover" />
+    <input name="base" type="brsurface" nodename="finished" />
+  </br_layer>
+  <br_material name="M_over_budget" type="material">
+    <input name="surface" type="brsurface" nodename="dusty" />
+  </br_material>
+</materialx>

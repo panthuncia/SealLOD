@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: a three-way Mix of three different closure kinds (Overhaul plan §10, §3.5, §6.1).
+    Slab, Fuzz and a registered kind (EXTERNAL_DIFFUSE, Plugins/ExampleMaterialKinds), mixed by two texture masks. The
+    normal form holds three closures with area weights (1 - m1)(1 - m2), m1 (1 - m2) and m2, under no cover.
+  -->
+
+  <!-- A registered closure kind publishes its node definition with its registration (§8). -->
+  <nodedef name="ND_br_external_diffuse" node="br_external_diffuse" nodegroup="pbr" doc="EXTERNAL_DIFFUSE (kind id 16): Fujii Oren-Nayar diffuse.">
+    <input name="albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="sigma" type="float" value="0.3" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+
+  <nodegraph name="NG_masks">
+    <texcoord name="uv" type="vector2" />
+    <image name="mask_tex" type="vector3">
+      <input name="file" type="filename" value="textures/mix3_masks.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <extract name="m1" type="float">
+      <input name="in" type="vector3" nodename="mask_tex" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="m2" type="float">
+      <input name="in" type="vector3" nodename="mask_tex" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <output name="mask1" type="float" nodename="m1" />
+    <output name="mask2" type="float" nodename="m2" />
+  </nodegraph>
+
+  <br_slab name="painted_metal" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.95, 0.64, 0.54" />
+    <input name="roughness" type="float" value="0.3" />
+  </br_slab>
+  <br_fuzz name="felt" type="brsurface">
+    <input name="color" type="color3" value="0.6, 0.1, 0.1" />
+    <input name="roughness" type="float" value="0.7" />
+  </br_fuzz>
+  <br_external_diffuse name="clay" type="brsurface">
+    <input name="albedo" type="color3" value="0.55, 0.4, 0.3" />
+    <input name="sigma" type="float" value="0.6" />
+  </br_external_diffuse>
+
+  <br_mix name="metal_felt" type="brsurface">
+    <input name="bg" type="brsurface" nodename="painted_metal" />
+    <input name="fg" type="brsurface" nodename="felt" />
+    <input name="mix" type="float" nodegraph="NG_masks" output="mask1" />
+  </br_mix>
+  <br_mix name="all_three" type="brsurface">
+    <input name="bg" type="brsurface" nodename="metal_felt" />
+    <input name="fg" type="brsurface" nodename="clay" />
+    <input name="mix" type="float" nodegraph="NG_masks" output="mask2" />
+  </br_mix>
+
+  <br_material name="M_mix3_kinds" type="material">
+    <input name="surface" type="brsurface" nodename="all_three" />
+  </br_material>
+</materialx>

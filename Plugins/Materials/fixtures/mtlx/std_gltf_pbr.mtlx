@@ -1,0 +1,54 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: gltf_pbr, MaterialX libraries only (Overhaul plan §3.0, §9; the library function GltfMetallicRoughness). The
+    packed occlusion-roughness-metallic texture of glTF, a normal map, alpha with a cutoff, clearcoat and sheen.
+  -->
+  <nodegraph name="NG_inputs">
+    <texcoord name="uv" type="vector2" />
+    <image name="base_color_value" type="color3">
+      <input name="file" type="filename" value="textures/helmet_albedo.png" colorspace="srgb_texture" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <image name="orm" type="vector3">
+      <input name="file" type="filename" value="textures/helmet_orm.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <extract name="occlusion_value" type="float">
+      <input name="in" type="vector3" nodename="orm" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="roughness_value" type="float">
+      <input name="in" type="vector3" nodename="orm" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="metallic_value" type="float">
+      <input name="in" type="vector3" nodename="orm" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <image name="nmap" type="vector3">
+      <input name="file" type="filename" value="textures/helmet_normal.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <normalmap name="normal_value" type="vector3">
+      <input name="in" type="vector3" nodename="nmap" />
+    </normalmap>
+    <output name="base_color" type="color3" nodename="base_color_value" />
+    <output name="occlusion" type="float" nodename="occlusion_value" />
+    <output name="roughness" type="float" nodename="roughness_value" />
+    <output name="metallic" type="float" nodename="metallic_value" />
+    <output name="normal" type="vector3" nodename="normal_value" />
+  </nodegraph>
+  <gltf_pbr name="helmet" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_inputs" output="base_color" />
+    <input name="occlusion" type="float" nodegraph="NG_inputs" output="occlusion" />
+    <input name="roughness" type="float" nodegraph="NG_inputs" output="roughness" />
+    <input name="metallic" type="float" nodegraph="NG_inputs" output="metallic" />
+    <input name="normal" type="vector3" nodegraph="NG_inputs" output="normal" />
+    <input name="clearcoat" type="float" value="0.2" />
+    <input name="sheen_color" type="color3" value="0.1, 0.1, 0.1" />
+  </gltf_pbr>
+  <surfacematerial name="M_gltf_pbr" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="helmet" />
+  </surfacematerial>
+</materialx>

@@ -1,0 +1,585 @@
+# Material language reference: MaterialX mapping, numeric semantics, derivatives
+
+Written 2026-12-08 in OP0 for [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md) §16 items 12, 13 and 8. It is the
+part of the language reference that says what a MaterialX document means here: which values are program and which are
+data, which conventions are converted at import, what each operator returns at its edges, and how gradients are formed.
+
+Conventions:
+
+- **Normative** marks a rule the compiler, the f64 reference, the HLSL backend and the importers must follow. Changing one
+  is a plan change.
+- **Open** marks a point this document could not settle, with what is missing.
+- "MaterialX" means the pinned submodule `ThirdParty/MaterialX` (v1.39.6): its specification documents
+  (`documents/Specification/`) and its data libraries (`libraries/`). Where they disagree, the specification wins, except
+  where a rule below says the implementation is the reference.
+- Fixtures are under [`Plugins/Materials/fixtures/mtlx/`](../../Plugins/Materials/fixtures/mtlx/README.md). The ones named
+  "new" were added with this document. All pass `MaterialsMtlxValidate`.
+
+It must stay consistent with three OP0 findings ([Materials_Overhaul_OP0_Findings.md](Materials_Overhaul_OP0_Findings.md)):
+slot classes (item 5), feedback per coordinate base (item 11) and generated programs as content-named files (item 4).
+
+---
+
+## 1. MaterialX mapping (§16 item 12)
+
+### 1.1 Program, binding and slot classes
+
+Every input of every node instance ends in exactly one class. The class decides where its value lives.
+
+| Class | Lives in | Changes | Enters program identity |
+|---|---|---|---|
+| **static** | the generated code | only by recompiling | yes |
+| **binding** | the instance's binding span entry (descriptor, sampler, streaming id) | on load or edit | no, only its role |
+| **material constant** | the instance's constant block (journaled, §5.2) | on load or edit | no, only its slot |
+| **per-frame dynamic** | the per-frame dynamic record (findings item 5) | every frame its controller runs | no |
+| **per-instance** | the per-instance material record (findings item 5) | when the object changes | no |
+
+**Normative.** The class of an input is decided in this order:
+
+1. **Connected** to a node output: no class of its own; it is that node's value.
+2. **Connected to a `br_external`** whose name binds to the materials module's dynamic provider (`material.*`): per-frame
+   dynamic, with the external's `default` as a material constant used when the record is absent. Bound to the instance-data
+   provider (`instance.*`): per-instance, the same way. Any other provider: the provider's own class (§3.3 of the plan).
+   The class follows the provider bound at link, not the document.
+3. **`filename`**: binding. It becomes a binding role of the program; the texture's identity is instance data.
+4. **Sampler-state strings** (`uaddressmode`, `vaddressmode`, `filtertype` of `image`, `tiledimage`, `gltf_image` and the
+   others that forward to them, `UsdUVTexture`'s `wrapS`, `wrapT`): binding. They select the sampler index in the span
+   entry, which `MaterialBindingSpanEntry` already holds. Exception: the address mode `constant` (and USD's `black`) is
+   static, because it is code: outside [0, 1] the node returns its `default`, sampled with a clamp sampler.
+5. **`uniform="true"` of type `string`, `boolean` or `integer`**: static. These select streams, spaces, swizzles and
+   structure (`texcoord` and `geomcolor` `index`, `space`, `geomprop`, `extract` `index`, `triplanarprojection` `upaxis`,
+   brlib's `medium`, `glint`, `mode`, `missing`, `name`, `alpha_mode`, `two_sided`).
+6. **`uniform="true"` of a numeric type** (`float`, colours, vectors, matrices; e.g. `UsdUVTexture` `scale` and `bias`):
+   material constant. MaterialX's `uniform` restricts connections (no per-sample value), not editability.
+7. **Anything else unconnected**, including non-uniform integers (`fractal2d` `octaves`, `ramp` `num_intervals`,
+   `place2d` `operationorder`) and conditional selectors (`switch` `which`, `ifgreater` operands): material constant,
+   unless plan §4.1 stage 3's endpoint rule makes it static (an exact value that removes a closure, a layer or a fetch).
+   For a selector, that is the case when an unselected side holds a fetch or a closure.
+
+Consequences:
+
+- Static inputs are the only document values that select code. A document edit that touches no static input and no
+  connection is a data edit.
+- A loop bound that is a material constant (`octaves`) compiles to a loop with a run-time count. One that is static (a
+  uniform integer, as the POM fixture's `steps`) compiles to a constant count.
+- **Plan change (brlib).** `br_material`'s `alpha_cutoff` is `uniform="true"` today. By rule 6 it is a material constant
+  anyway, but `uniform` forbids connecting it to a `br_external`, and Skyrim animates alpha-test thresholds (findings
+  item 5). Drop `uniform` from `alpha_cutoff` in both `br_material` definitions. The README's sentence "uniform on inputs
+  that select structure" then holds exactly.
+
+Fixture (new): `mapping_input_classes.mtlx`, one input of each class, with the expected class in its header.
+
+### 1.2 Texture coordinates and orientation
+
+MaterialX 1.39.6 fixes the convention in the specification and, since PR 3001, in its own loaders: texture coordinate
+(0, 0) is the image's **lower-left** corner and v grows upwards (`StandardNodes.md`, `image`). Every render target
+compensates for its own image origin. glTF's `gltf_image` encodes the same rule: its `place2d` pivots at (0, 1) and
+negates the v offset, translating `KHR_texture_transform` (defined top-left) into MaterialX space.
+
+Our content stores UVs the D3D way (top-left origin, v down): glTF UVs are used as stored, Assimp imports with
+`aiProcess_FlipUVs`, NIF UVs are DirectX. Texture memory is top row first.
+
+**Normative.**
+
+- **Inside a graph, coordinates follow MaterialX.** Procedural nodes depend on orientation (`ramptb`, `splittb`, every
+  noise, `place2d` rotation sense), so they would differ from MaterialX's reference otherwise.
+- **The `texcoord` provider returns `(u, 1 − v)`** for a stream stored top-left. Every mesh stream declares its origin; all
+  of today's are top-left. USD meshes: see Open.
+- **Every 2D sample reads at `(u, 1 − v)`**, with its v gradients negated.
+- **The compiler cancels an adjacent pair**: `texcoord` feeding a sample directly, or through nodes that do not read v
+  (swizzles keeping v as is, a `multiply` by 1 on v is not one). The common program is then unchanged from today.
+  Through an affine chain, the pair may be folded into the chain (`F·T·F` is affine); that is an optimisation, not a
+  rule, and is left to OP3's measurements.
+- **Coverage class 1** runs in D3D space. Its affine transform is converted on the CPU when the class-1 record is written:
+  `T_d3d = F·T_mx·F`, with `F(u, v) = (u, 1 − v)`. A flip is affine with determinant ±1, so it adds no coordinate base and
+  a log2 footprint offset of 0 (findings item 11).
+- **Library transforms are written in MaterialX space.** The glTF library function uses `gltf_image`'s semantics
+  (pivot (0, 1)). The Skyrim library expresses a NIF UV offset and scale `uv' = uv·s + o` (D3D space) as
+  `v' = v·s_v + (1 − s_v − o_v)`, computed in the graph from the slots, so the slots keep the NIF's own values.
+- **Tangent frame.** `tangent` (index n) is ∂P/∂u of UV set n. `bitangent` is the direction of increasing MaterialX v,
+  that is the image's up. The host's stored frame (MikkTSpace on top-left UVs) has its bitangent towards increasing
+  D3D v, so the provider negates it.
+- **Normal maps.** MaterialX's `normalmap` takes an OpenGL-convention map (green towards image up). glTF maps decode as
+  stored, so the importer's current green flip (`GlTFLoader.cpp`, `invertNormalGreen = true`) goes away. DirectX maps
+  (Skyrim, today's native convention) invert green in the library function before `normalmap` (`g' = 1 − g`). The two
+  flips (bitangent, green) cancel for DirectX content, so the generated decode does what today's does.
+- **UV sets beyond 0** have no stored frame. `tangent` and `bitangent` with index > 0 are computed by the host per
+  triangle from its positions and that set's UVs, which every consumer has (raster, visibility buffer, ray hits).
+
+Fixture (new): `mapping_uv_orientation.mtlx`. A test texture with a red top row and a green left column; checks the direct
+pair, `ramptb`, `place2d` with a pivot and rotation, `gltf_image` with a transform, an OpenGL and a DirectX normal map, and
+UV set 1's tangent frame. The existing `std_gltf_pbr.mtlx` and `std_usd_preview_surface.mtlx` exercise it through the
+standard shaders.
+
+Open:
+- USD meshes: `st` is lower-left by USD convention. Whether BasicRenderer's USD importer flips it at load was not traced.
+  If it does not, its streams declare a lower-left origin and the provider skips the flip.
+- The sign derivation of the stored bitangent for glTF tangents (`tangent.w`) must be checked against today's renderer
+  output in OP1 (today's path is known correct, so it is the oracle).
+
+### 1.3 Colour spaces
+
+The rendering colour space is `lin_rec709_scene`. MaterialX says documents name their working space on `<materialx>` and
+any input may override it; scopes nest (nodegraph, node). The application converts. `data` (and its alias `none`) means
+no conversion. Since 1.39.6 an unknown colour space is an error in MaterialX's generators.
+
+MaterialXCore has no colour transforms (they are in MaterialXGenShader, which we do not build), so the loader carries a
+table of transfer functions and primaries matrices for the spaces of the specification's table and the deprecated names.
+
+**Normative.**
+
+| Where the colour space applies | Handling | Class |
+|---|---|---|
+| A colour value (constant, unconnected input, `br_external` default) | Converted at load, in f64, then rounded to float. The slot holds the converted value. An editor writes values in the document's space; the edit API converts. | material constant |
+| A texture in `srgb_rec709_scene` or `srgb_texture` | An sRGB view; the hardware decodes. No code. | binding |
+| A texture in `lin_rec709_scene`, `lin_rec709` or `data` | Nothing. | binding |
+| A texture in any other linear space | A 3×3 matrix after the sample. | static |
+| A texture in a gamma or other encoded space (`g22_*`, `g18_*`, `g24_*`, `srgb_ap1_scene`, `srgb_p3d65_scene`) | The transfer function, then the matrix if the primaries differ. | static |
+| `geomcolor`, `geompropvalue` with a `colorspace` | Its default is `data` (MaterialX). Otherwise as a texture in that space: decode code after the fetch. | static |
+| `br_external` with a `colorspace` | The provider registers the space of its value. If it differs, the link inserts the conversion. | static |
+| An unknown colour space name | Load error for the material (renders as proxy) with a diagnostic, as MaterialX 1.39.6 does. | — |
+
+The colour space of a texture is part of its binding role (it decides the view format), so two instances whose textures
+differ only between `srgb` and linear still share a program. A material whose texture changes to an encoded space other
+than sRGB recompiles.
+
+Fixture (new): `mapping_colorspaces.mtlx`, one input per row, including the scope rule (a nodegraph-level space) and the
+deprecated `srgb_texture`.
+
+Open: Skyrim vertex colours. Whether today's shaders treat NIF vertex colours as sRGB or linear was not checked. The
+Skyrim library sets the `geomcolor` colour space to match today's output.
+
+### 1.4 Units
+
+**Normative.**
+
+- The scene distance unit is the **meter**. brlib's distances are meters (README).
+- A value with a `unit` is converted at load to the scene unit of its `unittype`, or, when the node definition declares a
+  `unit` on that input, to that unit (MaterialX: `place2d`'s `rotate` is in degrees, so a value given in radians becomes
+  degrees, not a scene unit). The slot holds the converted value.
+- A `filename` input with a `unit` means the texture's values are in that unit. The loader inserts a multiply by the
+  scale after the sample. The scale is a compiler literal (static), so it is absent when the unit is already the target.
+- A `geompropdef` with a unit: the same, after the stream fetch.
+- MaterialX's validator requires the `unittype` on the input that carries a `unit`, even where the node definition
+  declares it (found writing the fixture). Importers that write documents must emit both.
+
+Fixture (new): `mapping_units.mtlx`: millimeters on a Layer thickness and a medium distance, feet on a constant, a
+centimeter texture, radians into `place2d`, a centimeter geomprop.
+
+Open: SARP's world scale. Skyrim units (about 1/70 m) must reach materials as meters through SARP's world transform.
+Whether every SARP position is in meters by the time it reaches `position` was not checked.
+
+### 1.5 Geometric properties, mesh streams and providers
+
+MaterialX's geometric nodes and `geompropvalue` are satisfied by host fetch and geometry-stream providers (plan §3.3).
+
+**Normative.** Each mesh carries a stream name table, filled by its importer. A name resolves in that table first, then as
+a canonical name. Canonical names:
+
+| MaterialX source | Resolves to | Missing |
+|---|---|---|
+| `texcoord` index n; geomprop `UV0`; a `geompropdef` with `geomprop="texcoord" index="n"`; canonical `uv<n>` | UV set n | `texcoord`: zero (MaterialX default) |
+| `geomcolor` index n; canonical `color<n>` | colour set n (RGBA; `color3` takes RGB, `float` takes R) | zero (MaterialX) |
+| `geompropvalue "color<n>"` with a default | colour set n | its default (importers use this, with white, where a missing colour must not black out the albedo) |
+| `tangent`, `bitangent` index n; geomprops `Tworld`, `Bworld`, `Tobject`, `Bobject` | the tangent frame of UV set n (§1.2) | MaterialX's node defaults |
+| `normal`; `Nworld`, `Nobject` | host fetch: interpolated shading normal, normalised, facing the viewer for two-sided materials | — |
+| `position`; `Pworld`, `Pobject` | host fetch | — |
+| `position` / `normal` in `model` space | the undeformed (bind-pose) position or normal; equal to `object` for rigid meshes, a host requirement for skinned and morphed ones | — |
+| glTF attribute names `TEXCOORD_<n>`, `COLOR_<n>` | aliases the glTF importer adds | as above |
+| USD primvar names (`st`, `displayColor`, …) | the names the USD importer registers, plus the canonical alias of the set it chose | as above |
+| Any other name | a named mesh stream (plan §3.3, geometry stream provider) | the node's default |
+| `time` | absolute time in seconds, a per-frame host value | — |
+| `frame` | the frame number, a per-frame host value | — |
+
+- **Type.** A stream whose component count or format does not match the node's type is treated as missing at instance
+  registration, with the default and one diagnostic per material and mesh pair. This is the instance-registration row of
+  plan §3.3; a geometry stream's type is only known there.
+- **Requirements.** Each resolved name adds its fetch to the program's requirement mask (plan §3.3), so an unread UV set
+  or colour set is not fetched.
+- **Finding.** `geomcolor` has no `default` input; MaterialX says a missing colour is zero. `vertex_color_routing.mtlx`'s
+  README line says "missing streams take the defaults": for its `geomcolor` that default is black, not white. The fixture
+  is valid; its expected missing-case output should say black albedo and moss weight 0.
+
+Fixtures: `vertex_color_routing.mtlx` (existing: `geomcolor`, a named stream). New: `mapping_geomprops.mtlx`: UV set 1 by
+index and by `geompropdef`, `UsdPrimvarReader` `st`, a glTF alias, `color0` with a white default, colour set 1, object and
+model position, world normal, `time`, `frame`.
+
+Open:
+- `PerFrameBuffer` has no absolute time (findings item 5). The host must add it. A float in seconds loses millisecond
+  precision after about 4.6 hours (2^14 s); the wrap period and what animations may assume across a wrap are not set.
+- Which stream names SARP's NIF path will register (vertex alpha as `color0.a` is assumed) belongs to OP9.
+
+### 1.6 Filenames: prefixes and substitutions
+
+**Normative.**
+
+| Feature (MaterialX §"Filename Substitutions") | Handling |
+|---|---|
+| `fileprefix` | Resolved at load. |
+| Interface tokens `[name]` | Substituted at flattening. Tokens are uniform strings, so this is per document. Supported. |
+| Host attributes `{name}` | Resolved from a host substitution table at load. An unknown name makes the image unresolvable. |
+| `<UDIM>`, `<UVTILE>` | Not supported. The image is unresolvable. |
+| `{frame}`, `{0Nframe}`, `framerange`, `frameoffset`, `frameendaction` | Image sequences are not supported. The image is unresolvable. |
+| `layer` | Supported only empty (the default layer). Otherwise unresolvable. |
+| An unresolvable image | MaterialX's own rule: the node returns its `default` input. The loader reports it. No proxy, no load error. |
+
+UDIMs and sequences are not in any content we import today (glTF, NIF). Open: UDIM support. The natural form is a texture
+array binding (tiles of one size) and a tile-to-layer table in the constant block, sampled as `(frac(uv), layer)` with
+the coordinate's own gradients. Not scheduled.
+
+Fixture (new): `mapping_filenames.mtlx`: an interface token set on the instance, `fileprefix`, a host attribute, `<UDIM>`
+and a frame sequence. MaterialX accepts all of it, so the rejection cases are an OP1 loader test, not a validator test.
+
+### 1.7 Node versions and the pin
+
+**Normative.**
+
+- **Document versions.** Documents older than 1.39 load through MaterialX's own `upgradeVersion()` (on by default in
+  `readFromXmlFile`). The compiler sees only the upgraded, flattened document. A 1.38 document and its 1.39 equivalent
+  must give the same program hash.
+- **Node versions.** A node instance with a `version` resolves to that exact node definition. One without resolves to the
+  definition marked `isdefaultversion`. A version the pinned library does not have is a load error (proxy and diagnostic).
+- **Shader nodes mapped to library functions** (`open_pbr_surface`, `standard_surface`, `gltf_pbr`, `UsdPreviewSurface`,
+  plan §3.0) are recognised by (node, version). An unrecognised version is a load error naming it; it is not silently
+  treated as another version.
+- **Upgrading the pin** is one reviewed change that:
+  1. bumps the submodule to a release tag;
+  2. regenerates `mxStdlib.hlsli` (its test fails until the diff is checked in, plan §4.3), the primitive list
+     ([Materials_Language_Primitives.md](Materials_Language_Primitives.md), by its script) and the golden values (OP1);
+  3. reviews the CHANGELOG for semantic changes to nodes we implement as rules (they are ours, so they do not change by
+     themselves) and to default versions;
+  4. lets program identity change: the MaterialX version and the hash of the imported library enter the compiler version
+     of plan §4.1 stage 4, so every program re-keys and caches rebuild (principle 5).
+- A new default version changes what unversioned documents mean. That is MaterialX's semantics and is accepted; the
+  review in step 3 lists such nodes.
+
+Fixtures (new): `mapping_versions.mtlx` (`UsdUVTexture` default and 2.2, `gltf_pbr` 2.0.1 named explicitly);
+`mapping_upgrade_138.mtlx` (a 1.38 document with `swizzle` and `normalmap`'s removed `space` input; it validates, so the
+upgrade ran).
+
+### 1.8 Rows and fixtures
+
+| Row | Fixture | Status |
+|---|---|---|
+| Input classes | `mapping_input_classes.mtlx` | new |
+| Coordinate origin, tangent frame, normal-map convention | `mapping_uv_orientation.mtlx`; `std_gltf_pbr.mtlx`, `std_usd_preview_surface.mtlx` | new; existing |
+| Colour spaces | `mapping_colorspaces.mtlx` | new |
+| Units | `mapping_units.mtlx` | new |
+| Geometric properties and streams | `mapping_geomprops.mtlx`; `vertex_color_routing.mtlx` | new; existing |
+| Prefixes, tokens, UDIM, sequences | `mapping_filenames.mtlx` | new |
+| Node versions; document upgrade | `mapping_versions.mtlx`; `mapping_upgrade_138.mtlx` | new |
+
+For the coordinator: add the new documents of this section and of §2 and §3 to `MATERIALS_MTLX_FIXTURES` in
+`Plugins/Materials/CMakeLists.txt`. Their README lines are written.
+
+---
+
+## 2. Numeric semantics (§16 item 13)
+
+### 2.1 Types and precision
+
+**Normative.**
+
+| Type | Generated HLSL | f64 reference | CPU twin of an imported function |
+|---|---|---|---|
+| `float`, colours, vectors, matrices | 32-bit `float` | `double` | 32-bit `float` |
+| `integer` | 32-bit `int`, two's-complement wrap | `int32_t` with wrapping arithmetic (no signed-overflow UB) | `int` |
+| `boolean` | `bool` | `bool` | `bool` |
+
+- **No `half` in value evaluation.** Values are float everywhere: coordinates tiled 100× would lose whole texels in half
+  (ULP 0.0625 at 100), and the compiler cannot prove ranges. Half and other packed formats appear only in storage (guide
+  targets and records, §16 item 7), encoded by kinds. Open: an opt-in half path for colour-only subgraphs, if OP3 shows
+  register pressure that it would relieve.
+- **CPU twins of imported functions are float32**, not f64. MaterialX's noise hashes float bit patterns
+  (`floatBitsToInt`), which only float32 reproduces. The f64 reference calls these twins and widens the result.
+- **Denormals** may flush to zero in generated code (DXIL's default). Tests keep inputs out of the denormal range.
+- **Constant folding** (static parameters, compiler literals) evaluates in f64 with the rules below and rounds once to
+  float. Instance slots never fold.
+
+### 2.2 The rule
+
+**Normative.**
+
+1. **Where MaterialX defines a result, it is the rule**: the specification first, then its `genglsl` implementation where
+   the specification is silent (e.g. `smoothstep`'s boundaries).
+2. **Where MaterialX leaves a result undefined** (an input outside "Accepted Values", or GLSL undefined behaviour), the
+   result here is a total, finite function, given in §2.3. This refines MaterialX; it does not contradict it.
+3. **The exceptions kept from `SlabGraph`** (§2.3) contradict MaterialX's de facto GPU behaviour where that behaviour is
+   NaN or infinity. They are kept because a single non-finite pixel poisons storage, denoiser history and TAA.
+4. **Node rules are ours, imported bodies are not.** Every operation the compiler emits for an inline node rule follows
+   §2.3 (a `/` inside `remap` is a guarded divide). Code inside an imported function body keeps MaterialX's arithmetic
+   unchanged, since it is MaterialX's reference behaviour, except for the rewrites in §2.5.
+5. **Overflow is not guarded in value nodes.** A finite input can still overflow (`exp(100)`). Finiteness is enforced at
+   the closure boundary (§2.4).
+
+### 2.3 Operator table
+
+`ulp` and `FLT_MIN` are float32's. Rows marked *exception* differ from MaterialX's GLSL output for the same inputs.
+
+| Operator | Edge | Result here | MaterialX | Fixture case (`numeric_edges.mtlx`) |
+|---|---|---|---|---|
+| `divide` (scalar, vector, colour) | `b = 0` | `0`, per component | `a/0`: ±inf or NaN | `div_zero`, `div_zero_vec` — *exception, from `SlabGraph::Divide`* |
+| `divide` (matrix), `invertmatrix` | singular (`det = 0`) | zero matrix | inverse of a singular matrix | `invert_singular` — *exception* |
+| `sqrt` | `x < 0` | `sqrt(max(x, 0))` | NaN (accepted values `[0, +inf)`) | `sqrt_neg` — *exception, from `SlabGraph::Sqrt`* |
+| `power` | `x < 0` | `pow(max(x, 0), y)` (so `(−2)² = 0`) | `pow`: NaN for `x < 0` on GPUs | `pow_neg_base` — *exception, from `SlabGraph::Pow`*; signed powers use `safepower` (`safepow_neg` = −8) |
+| `power` | `x = 0, y < 0` | `0` (the reciprocal of 0, by the divide rule) | +inf | `pow_zero_neg` — *exception* |
+| `power` | `x = 0, y = 0` | `1` | `exp2(0·log2 0)` = NaN | `pow_zero_zero` |
+| `ln` | `x ≤ 0` | `ln(max(x, FLT_MIN))` (≈ −87.34 at 0) | −inf or NaN (accepted `(0, +inf)`) | `ln_zero` |
+| `normalize` | length 0 | the zero vector | NaN | `normalize_zero` |
+| `magnitude`, `distance` | — | as MaterialX | — | — |
+| `clamp` | `low > high` | `min(max(x, low), high)` (`high` wins) | GLSL undefined | `clamp_inverted` |
+| `smoothstep` | `low ≥ high` | MaterialX's `mx_smoothstep_float`: `x ≥ high` → 1, else `x ≤ low` → 0 | same | `smoothstep_degenerate` = 1 |
+| `remap` | `inlow = inhigh` | `outlow` (guarded divide) | ±inf or NaN | `remap_degenerate` = 2 |
+| `modulo` | any | GLSL `mod`: `a − b·floor(a/b)`; the sign of `b` (non-negative for `b > 0`). **Never HLSL `fmod`**, which truncates. | same | `mod_negative` = 0.75 |
+| `modulo` | `b = 0` | `0` | NaN (accepted `b ≠ 0`) | `mod_zero` |
+| `fract` | — | `x − floor(x)` (HLSL `frac` is the same) | same | — |
+| `asin`, `acos` | `|x| > 1` | input clamped to [−1, 1] | NaN | `acos_out_of_range` = 0 |
+| `atan2` | `(0, 0)` | `0` | GLSL undefined | `atan2_origin` |
+| `round` | halfway | to even (`round(2.5) = 2`); the f64 reference uses `nearbyint` under round-to-nearest, not `std::round` | GLSL: implementation-defined; HLSL `round` is to even | `round_half` = 2 |
+| float → `integer` (`floor`, `ceil`, `round` integer variants, `convert`) | NaN, out of range | D3D's rule: NaN → 0, out of range clamps to `INT_MIN`/`INT_MAX` | GLSL undefined | `floor_to_int_huge` = 2147483647 |
+| `exp`, `tan`, any overflow | result beyond float | unguarded (±inf); the closure boundary makes it finite | same | `exp_overflow` |
+| comparisons, `ifequal` | — | exact float comparison | same | — |
+| `min`, `max` with equal operands | — | `in1` | — | — |
+
+Costs: each guard is one compare and select, emitted only where the operand is not a compiler-known safe value (a
+non-zero literal divisor, a literal exponent ≥ 0, a value proven ≥ 0). The common program (texture × constant into a
+slab) has none.
+
+### 2.4 Finiteness at the closure boundary
+
+**Normative.**
+
+- Instance constants are checked on the CPU when written: a non-finite slot value is rejected by the edit API and replaced
+  by the input's default at load, with a diagnostic.
+- The compiler marks each value **finite-safe** when it is built only from finite-safe operations on finite-safe operands.
+  Safe operands: slots, literals, samples of UNORM, SNORM, sRGB and BC formats, and host values the host declares finite
+  (UVs, positions, normals). Safe operations: every row of §2.3 except overflow-capable ones (`exp`, `tan`, `power` with
+  a non-literal exponent, `divide` by a value not bounded away from 0, imported functions, providers that do not declare
+  finite output, float-format texture samples).
+- Every value that reaches a closure or cover input, `coverage`, `displacement`, `occlusion`, emission or a `blend.*`
+  export and is not finite-safe passes one `isfinite` select per component; a non-finite component becomes that input's
+  schema default. Range clamps (roughness, albedo ≤ 1) are the kind's job (its schema), not the value language's.
+- A closure normal input of length below `1e-6` (after the `normalize` rule gives zero) is replaced by the geometric
+  normal by the kind's input decode.
+
+Open: whether float-format textures (EXR displacement, HDR emission) are common enough that their `isfinite` selects
+matter. Probably not; measured in OP3.
+
+### 2.5 Agreement between the three implementations
+
+**Normative.**
+
+- **Matrices.** MaterialX writes matrices row-major and transforms row vectors: `transformmatrix(v, M) = v·M`, with the
+  translation in the last row of a `matrix44` (`(v, 1)·M` for a `vector3`). The generated HLSL builds `float3x3`/`float4x4`
+  from the document's row-major values and emits `mul(v, M)`. `MaterialsNodeImport` must rewrite GLSL matrix products
+  for that storage: GLSL `m * v` becomes `mul(v, m)`, `v * m` becomes `mul(m, v)`, `m1 * m2` becomes `mul(m2, m1)`
+  (`mx_matrix_mul` in `genglsl/lib/mx_math.glsl`; MaterialX's Slang generator notes its borrowed GLSL has transposed
+  matrices). The f64 reference follows the same convention.
+- **Token rewrites with a semantic trap**: `mod` → a GLSL-semantics `mx_mod` helper, never `fmod`; `atan(y, x)` →
+  `atan2(y, x)`; `fract` → `frac`; `mix` → `lerp`; `floatBitsToInt` → `asint`; `inversesqrt` → `rsqrt`.
+- **Derivative intrinsics** in imported bodies are rewritten (§3.7): `mx_aastep` (used by `splitlr`, `splittb`) calls
+  `dFdx`/`dFdy`; `mx_hextile` and `mx_heighttonormal_vector3` do too, but those are ours (rewritten, not imported).
+- **Tolerances.** T1 and T2 compare the f64 reference with WARP output per fixture and node. Starting values: arithmetic
+  and inline rules within `4 ulp(|ref|) + 1e-7`; transcendental intrinsics within `2e-6·|ref| + 1e-6`; imported functions
+  (float twin against WARP) within `1e-6` absolute, with integer hash intermediates bit-exact; edge cases of §2.3 exact.
+  Open: these are starting values; OP1 sets them from WARP measurements, and T3 (hardware) compares raster against the
+  path tracer on the same GPU instead.
+
+---
+
+## 3. Derivatives (§16 item 8)
+
+### 3.1 Model
+
+**Normative.**
+
+- Gradients are **screen-space forward-mode duals**: a differentiated value `x` carries `(x, ∂x/∂X, ∂x/∂Y)`, where `X`, `Y`
+  are the sample's footprint axes (one pixel in screen space for pixel consumers; the cone's axes for rays, §3.2).
+- **Only coordinate subgraphs carry gradients.** A coordinate subgraph is the backward cone of:
+  - the coordinate input of every gradient-filtered sample (an explicit-level or explicit-bias-only sample needs none);
+  - every custom-node or provider input that declares it needs a gradient (e.g. the POM node's `texcoord`);
+  - the coordinate inputs of `splitlr`, `splittb` (their antialiased step, §3.7) and of `heighttonormal`.
+  Everything else is evaluated without duals.
+- **Gradients are analytic in every consumer**, including forward pixel shaders. No generated code uses `ddx`/`ddy` on a
+  computed value. So a sample inside a `branch` is valid (no quad divergence), compute and ray consumers need no quad,
+  and forward, deferred and path-traced pixels see the same mip for the same footprint (principle 2).
+
+### 3.2 Seeds
+
+**Normative.** Seeds are the gradients of the host-fetched inputs. Every consumer derives them the same way: from
+barycentric derivatives, as the host fetch already does (`BarycentricDeriv`, `clodFetch.hlsli`).
+
+| Consumer | Barycentric derivatives from |
+|---|---|
+| Visibility buffer (compute) | The pixel's screen-space derivatives of the triangle, as today. |
+| Forward pixel shader | The same analytic form from the triangle (or `ddx_fine`/`ddy_fine` of the interpolated barycentrics, equal within tolerance). Only seeds; nothing downstream uses hardware derivatives. |
+| Ray consumers (path tracer, deferred hit shading, CLod ray hits) | The ray cone: a footprint on the triangle's plane, `coneWidth` across the ray and `coneWidth / max(|cos θ|, 0.05)` along it, as `CLodPathHitBarycentrics` (`clodFetchPathHit.hlsli`) does. The cone is the camera pixel's at primary hits and spreads per bounce as the path tracer does today. The per-edge form in `clodFetch.hlsli` (`g_clodRtConeWidth / length(edge)`) is replaced by this one. |
+
+From barycentric derivatives:
+
+- **Interpolated streams** (UVs, colours, normals, positions, tangents): `∂a/∂X = Σᵢ aᵢ ∂λᵢ/∂X` over the triangle's
+  vertices. The provider does this; a material never sees barycentrics.
+- **Field inputs** (world position and anything a provider computes from it): from `∂P/∂X`, `∂P/∂Y`.
+- **Screen inputs** (`Screen` domain): `∂(screen uv)/∂X = (1/width, 0)`; primary visibility only.
+- **Constant within the sample** (slots, per-frame and per-instance values, `time`, `frame`, instance matrices): zero.
+- **Resource-view providers**: a value read from a view carries no gradient unless the provider declares one; their
+  standard addressings (a UV set, world-planar, screen) take their coordinate's gradient as above.
+
+### 3.3 Rules per primitive class
+
+**Normative.** Rules for the primitive classes of [Materials_Language_Primitives.md](Materials_Language_Primitives.md).
+Flattened nodes have no rule of their own: they are differentiated through their expansion.
+
+| Class | Nodes | Rule |
+|---|---|---|
+| Constant | `constant`, unconnected inputs, `dot` (pass-through) | zero; `dot` passes its input's |
+| Linear and construction | `add`, `subtract`, `invert`, `combine*`, `separate*`, `extract`, `convert` (float types), `place2d` (flattened), `dotproduct`, `crossproduct`, `transformmatrix`, `transformpoint`/`vector`/`normal` (constant matrices) | linear; products of two varying operands by the product rule |
+| Products and quotients | `multiply`, `divide`, `mix` (varying weight), `remap`, `modulo`, `magnitude`, `distance`, `normalize` | product and quotient rules. Every quotient in a gradient uses the guarded divide (§2.3), so where the value's divisor is 0 the gradient term is 0. `modulo`: `da − floor(a/b)·db`. |
+| Smooth elementary | `sin`, `cos`, `tan`, `asin`, `acos`, `atan2`, `exp`, `ln`, `sqrt`, `power`, `safepower`, `smoothstep` | chain rule on the totalised function of §2.3: zero where an input is clamped (`sqrt` and `ln` below their domain, `asin`/`acos` outside [−1, 1], `power`'s base below 0); the chain rule's own divisions guarded (`d sqrt(x) = dx / (2 sqrt x)` is 0 at `x = 0`) |
+| Piecewise linear | `absval` (`sign(a)·da`), `min`/`max` (the selected operand's; `in1` on ties), `clamp` (`da` strictly inside, else the bound's gradient), `fract` (`da`) | as stated. `fract` passes the gradient through its jumps: tiled coordinates filter without seam spikes, unlike hardware quad derivatives. |
+| Piecewise constant | `floor`, `ceil`, `round`, `sign`, comparisons, `and`/`or`/`not`, every integer or boolean output | zero |
+| Selection | `ifgreater`, `ifgreatereq`, `ifequal`, `switch` | the gradient of the selected input; the condition contributes none |
+| Texture sample | `image` and every sampling node (ours) | **none**: §3.4 |
+| Imported function without a hand rule | the 28 function-implemented primitives (noise family, `cellnoise*`, `worley*`, `fractal*`, ramps, splits, `burn`/`dodge`, HSV, `luminance`, `premult`/`unpremult`, `rotate2d`/`3d`, `creatematrix`, `flake*`, `disjointover`, `normalmap`, `smoothstep_float`) | three-point evaluation (§3.6) |
+
+A hand rule may replace three-point evaluation for an imported function (linear ones first: `rotate2d`, `rotate3d`,
+`luminance`, `creatematrix`, the `transformmatrix` functions, `ramplr`/`ramptb`, `smoothstep_float`), once a test checks
+it against finite differences (OP2). Open: analytic gradients of Perlin and fractal noise, if OP3 shows three-point
+evaluation of noise in coordinate subgraphs is costly (`computed_uvs.mtlx` triples its noise).
+
+### 3.4 Through a texture sample (dependent reads)
+
+**Normative.**
+
+- **A sample's result carries no gradient** unless its node provides one. So a dependent read (`uv + k·tex(…)`, flow
+  maps, distortion, parallax offset from a height sample) filters with the gradient of its non-texture terms only.
+  This is a stated approximation: it ignores the texel-to-texel variation of the inner texture, which is what makes
+  hardware quad derivatives produce mip pops and seams on such content.
+- **A node that needs the gradient of a value computed from samples** (`heighttonormal`, and `bump` through it) gets it by
+  three-point evaluation of that input's subgraph, samples included (§3.6). That is "the node provides one". It costs
+  the subgraph twice more; the compiler reports it.
+- A sample inside a coordinate subgraph is itself evaluated once per three-point point only when a gradient-demanding
+  node needs it; forward mode never re-samples.
+
+Fixture (new): `derivative_rules.mtlx` (flow-map distortion, `fract` tiling, an integer cell path, a conditional on world
+position, `heighttonormal` from a sampled height). `computed_uvs.mtlx` (existing) covers affine, trigonometric and noise
+rules.
+
+### 3.5 Conditionals and `branch`
+
+**Normative.**
+
+- A conditional selects the gradient with the value. The condition carries none (it is piecewise constant).
+- Both sides are evaluated, duals included, unless the compiler marks the node `branch` (plan §3.2). Then the duals of
+  each side are computed inside that side. Because gradients are analytic (§3.1), a gradient-filtered sample inside a
+  branch side is valid in every consumer.
+- At the switch point the gradient is discontinuous. Nothing smooths it; the hardware behaves the same.
+
+### 3.6 Integer, boolean and matrix values
+
+**Normative.**
+
+- `integer` and `boolean` values carry no gradient, and the compiler allocates none. Conversions from float drop it;
+  conversions to float start from zero.
+- Matrix values carry a gradient only when they vary within a sample's footprint (a matrix computed from varying values,
+  a provider's). Matrix products then use the product rule per element. Instance, per-frame and space-transform matrices
+  are constant: zero.
+
+### 3.7 Imported functions and custom nodes
+
+**Normative.**
+
+- **Rule kinds.** Every function-like node has one:
+
+  | Rule | Meaning | Who may use it |
+  |---|---|---|
+  | `analytic` | a hand rule in the compiler | primitives (§3.3) |
+  | `none` | outputs carry no gradient (like a sample) | custom nodes, providers |
+  | `passthrough:<input>` | each vector output of the input's type takes that input's gradient | custom nodes (the POM node) |
+  | `provided` | the function returns its outputs' gradients; it receives its inputs as duals | custom nodes, providers |
+  | `finite` | three-point evaluation | the default for imported functions and for pure custom nodes without a rule |
+
+- **Three-point evaluation.** With the inputs at the sample `x₀`, the compiler evaluates the function three times: at
+  `x₀`, at `x₀ + ∂x/∂X` and at `x₀ + ∂x/∂Y`, offsetting every input that carries a gradient by its own seed and leaving
+  integer, boolean and gradient-free inputs alone. The output gradients are the forward differences. The step is one
+  footprint, not an infinitesimal: the result is the secant over the footprint, which is what filtering wants and what a
+  quad derivative measures. All outputs of a multi-output node come from the same three evaluations. The cost (three
+  calls) is in the program report.
+- **Purity is required for `finite`.** A pure node's results depend only on its arguments and on resources it declared
+  read-only and stable within the frame. It writes nothing (no UAV, no feedback), and uses no wave, quad or derivative
+  intrinsics and no per-sample state not passed as an argument. MaterialX's imported pattern functions are pure. A
+  custom node that is impure has rule `none` or `provided`; an impure node with neither, inside a coordinate subgraph, is
+  a compile error (the material renders as proxy, with a diagnostic).
+- **Derivative intrinsics in imported bodies.** `MaterialsNodeImport` rewrites `dFdx(e)`, `dFdy(e)` and `fwidth(e)` into
+  extra parameters that receive the forward-mode gradients of `e`. Today this concerns `mx_aastep` only, so `splitlr` and
+  `splittb` take their texcoord as a coordinate (§3.1). Generated and custom code never calls `ddx`/`ddy`: they are not
+  defined in compute.
+- **Registration in a document.** A custom node defined in a document (not registered from C++) carries its registration
+  as attributes on its `brhlsl` `implementation`: `brpure`, `brderivative` (one of the rules above), `brrequires`,
+  `brstages`. MaterialX accepts custom attributes. The C++ registration has the same fields. Absent attributes: impure,
+  no stated rule, no requirements, all stages; so a coordinate-subgraph use fails until the author states purity.
+
+### 3.8 Iterative techniques and texture handles
+
+MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping and similar marches cannot be subgraphs.
+
+**Normative.**
+
+- **Iterative techniques are custom nodes** that take the textures they march as **texture handles**: inputs of type
+  `filename` (uniform, as MaterialX requires). A handle is a binding role of the program like an `image`'s `file`. The
+  instance layout carries it in the binding span. The generated call passes the span entry as a `MaterialsTexture2D`
+  value (descriptor index, sampler index, streaming id); the node samples through the module's helpers, never through a
+  raw descriptor.
+- A handle is uniform, so it cannot be selected per sample. A per-sample choice between textures is an array texture and
+  an index value (plan §3.2). Handle types beyond 2D (array, 3D, cube) need brlib types (brlib README, Open).
+- **Gradients.** An iterative node receives its coordinate as a dual and declares how its output coordinate is
+  differentiated. For POM the rule is `passthrough:texcoord`: the marched coordinate takes the input's gradient, which
+  is the usual practice and avoids mip pops along the march. Its internal height reads use `SampleGrad` with the input's
+  gradients or an explicit level.
+- **Feedback.** Samples inside a custom node report through the explicit-level path: the texture's own word, as
+  findings item 11 states. The samples that read at the node's output coordinate are their own coordinate base (a
+  dependent read), with the passed-through gradient.
+- **Loop bounds** that are uniform integers are static (§1.1 rule 5), so the march count is a compile-time constant.
+- **Stages.** A march that needs the view direction declares the requirement (`view_tangent`) and the stage `surface`.
+  It cannot feed coverage or displacement unless it declares those stages and its requirements are available there.
+
+Fixture (new): `pom_texture_handle.mtlx`: `fixture_pom` with a `filename` height map, a uniform `steps`, the four
+registration attributes, and two samples at its output coordinate. `custom_node.mtlx` (existing) is the procedural case
+without handles.
+
+### 3.9 Consistency with the other OP0 rules
+
+- **Feedback (findings item 11).** A coordinate base is a coordinate subgraph root with its own gradient: an affine
+  function of a UV set or projection shares its base (log2 offset from the CPU), anything else is a new base. The v flip
+  of §1.2 is affine and shares the base. Dependent reads, iterative nodes and three-point nodes in coordinates make new
+  bases, and their gradients come from this section at no extra cost.
+- **Slot classes (findings item 5).** Per-frame and per-instance values are constant within a sample: zero gradient.
+  An animated UV offset therefore does not blur the texture.
+- **Generated programs (findings item 4).** Derivative code is part of the generated program file, so a change to a rule
+  is a compiler version change (plan §4.1 stage 4).
+
+---
+
+## 4. Changes to the plan
+
+| Section | Change |
+|---|---|
+| §3.2 Textures | Addressing modes and filtering (except MaterialX's `constant`) are binding data (the span entry's sampler), not program structure. |
+| §3.3 | Per-frame and per-instance classes are reached by provider name spaces: `material.*` (dynamic) and `instance.*` (per-instance). |
+| §4.1 stage 3 | Class rules of §1.1, in particular: MaterialX `uniform` numbers are slots; uniform strings, booleans and integers are static. |
+| §4.1 stage 4 | Program identity includes the MaterialX version and the hash of the imported node library. |
+| §4.1 stage 6 | Seeds come from barycentric derivatives in every consumer; rays use `CLodPathHitBarycentrics`' anisotropic cone form; gradients are analytic everywhere, including forward pixel shaders. Rule kinds `analytic`, `none`, `passthrough`, `provided`, `finite`. Three-point evaluation is a one-footprint forward difference. |
+| §4.3 | `MaterialsNodeImport` must rewrite matrix products for row-major storage, `mod` to GLSL semantics, and derivative intrinsics into parameters (`mx_aastep`: `splitlr`, `splittb`). CPU twins are float32. |
+| §5.4 class 1 | Its affine transform is converted from MaterialX to D3D UV space on the CPU (§1.2). |
+| §9 importers | glTF stops flipping normal-map green; Skyrim's library inverts green and converts NIF UV transforms to MaterialX space; mesh streams declare their UV origin and a name table. |
+| brlib | Drop `uniform` from `br_material` `alpha_cutoff` (both definitions). Document-defined custom nodes carry `brpure`, `brderivative`, `brrequires`, `brstages` on their `brhlsl` implementation. |
+| §10 | Add the fixtures of §1.8, `numeric_edges.mtlx`, `derivative_rules.mtlx` and `pom_texture_handle.mtlx` to the set and to `MATERIALS_MTLX_FIXTURES`. |
+
+## 5. Open
+
+- USD importer's UV origin (§1.2); glTF bitangent sign against today's output (§1.2).
+- Skyrim vertex colour space (§1.3); SARP world scale in meters (§1.4).
+- Absolute time in `PerFrameBuffer`, and its wrap period (§1.5).
+- UDIM support (§1.6).
+- Half precision for colour-only subgraphs (§2.1); `isfinite` cost on float textures (§2.4); numeric tolerances (§2.5).
+- Analytic noise gradients (§3.3).

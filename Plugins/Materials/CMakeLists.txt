@@ -143,3 +143,66 @@ endforeach()
 # The boundary: nothing here includes a host's headers or names a host resource.
 add_test(NAME MaterialsModuleOwnBoundaryAudit
     COMMAND "${CMAKE_COMMAND}" "-DMATERIALS_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_LIST_DIR}/cmake/MaterialsModuleOwnBoundaryAudit.cmake")
+
+# MaterialX, import side only (docs/material/Materials_Overhaul_Plan.md §3.0, OD14): brlib (libraries/brlib/), the surface node
+# library as MaterialX node definitions, the fixture documents (fixtures/mtlx/) and MaterialsMtlxValidate, which loads MaterialX's
+# data libraries, brlib and a document and runs MaterialX's validate(). Needs the MaterialXFormat target, which a host provides
+# (BasicRenderer: BASICRENDERER_WITH_MATERIALX, cmake/MaterialX.cmake); without it these are skipped. SlabCore and ORGMaterials
+# never link MaterialX: the check below fails the configure if either names it.
+set(MATERIALS_BRLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libraries/brlib")
+set(MATERIALS_BRLIB_FILES "${MATERIALS_BRLIB_DIR}/brlib_defs.mtlx")
+if(TARGET MaterialXFormat)
+    get_target_property(_materials_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
+    add_executable(MaterialsMtlxValidate tools/MaterialsMtlxValidate.cpp)
+    target_link_libraries(MaterialsMtlxValidate PRIVATE MaterialXFormat)
+    target_sources(MaterialsMtlxValidate PRIVATE ${MATERIALS_BRLIB_FILES})
+    set_source_files_properties(${MATERIALS_BRLIB_FILES} PROPERTIES HEADER_FILE_ONLY ON)
+    set_target_properties(MaterialsMtlxValidate PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    if(MSVC)
+        target_compile_options(MaterialsMtlxValidate PRIVATE /EHsc)
+    endif()
+
+    # The fixture set (fixtures/mtlx/README.md): one capability per document, and the standard surface shaders.
+    set(MATERIALS_MTLX_FIXTURES
+        mix3_kinds.mtlx
+        layer_over_mix.mtlx
+        computed_uvs.mtlx
+        vertex_color_routing.mtlx
+        blended_normal.mtlx
+        programmable_coverage.mtlx
+        custom_node.mtlx
+        field_surface.mtlx
+        over_budget.mtlx
+        runtime_mixover.mtlx
+        runtime_layerover.mtlx
+        std_open_pbr_surface.mtlx
+        std_standard_surface.mtlx
+        std_gltf_pbr.mtlx
+        std_usd_preview_surface.mtlx
+        mapping_input_classes.mtlx
+        mapping_uv_orientation.mtlx
+        mapping_colorspaces.mtlx
+        mapping_units.mtlx
+        mapping_geomprops.mtlx
+        mapping_filenames.mtlx
+        mapping_versions.mtlx
+        mapping_upgrade_138.mtlx
+        numeric_edges.mtlx
+        derivative_rules.mtlx
+        pom_texture_handle.mtlx)
+    list(TRANSFORM MATERIALS_MTLX_FIXTURES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/")
+    set(_materials_mtlx_args --mtlx-libraries "${_materials_mtlx_libraries}" --brlib "${MATERIALS_BRLIB_DIR}")
+    add_test(NAME MaterialsMtlxFixtureTests COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})
+    # The validator must reject broken documents, or the test above proves nothing: one test per document, each expected to fail.
+    foreach(_invalid unknown_node type_mismatch)
+        add_test(NAME MaterialsMtlxRejects_${_invalid}
+            COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/invalid/${_invalid}.mtlx")
+        set_tests_properties(MaterialsMtlxRejects_${_invalid} PROPERTIES WILL_FAIL TRUE)
+    endforeach()
+endif()
+foreach(_target SlabCore ORGMaterials)
+    get_target_property(_links ${_target} LINK_LIBRARIES)
+    if(_links MATCHES "MaterialX")
+        message(FATAL_ERROR "${_target} links MaterialX (${_links}); MaterialX is an import-side dependency only (OD14)")
+    endif()
+endforeach()

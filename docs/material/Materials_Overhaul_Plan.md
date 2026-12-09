@@ -1,0 +1,795 @@
+# Material system overhaul: a compiled graph language with run-time composition
+
+Proposed 2026-12-08. Status: proposal, nothing started. It answers [Materials_System_Gaps.md](Materials_System_Gaps.md)
+(the "gaps doc") and replaces the paused [reuse plan](Materials_Reuse_Plan.md). It builds on the parts of the
+[slab plan](Slab_Implementation_Plan.md) that hold up: the operator semantics (its §4.3), the closure and cover kind
+contract (Phase 5b) and the closure lighting API. The decisions in §13 need an answer before OP1 starts.
+
+IDs: phases are `OP0`–`OP9`, work items `OP3.2`, decisions `OD1`–`OD19`. "TG" is the
+[slab technical guide](Slab_Technical_Guide.md).
+
+## 1. Goal and principles
+
+Replace the fixed OpenPBR-shaped evaluation path with a material **language** that the render path actually runs. A
+material is a graph of any structure. A compiler turns it into GPU code for every consumer. Its inputs may be constants,
+textures, geometry attributes, host values or other modules' outputs. Two materials can be combined in one pixel at run
+time without having been compiled together.
+
+Principles, in priority order where they conflict:
+
+1. **Run-time performance first.** Everything a program does not use is absent from its shader. The common pixel (one
+   opaque slab) costs no more bytes and no more time than today. Generality is paid for only by the pixels that use it.
+2. **One semantics, every consumer.** Deferred, forward/AVBOIT, inline ray hits and the path tracer run the same generated
+   program and light the same surface form. The path tracer is therefore a reference for any graph.
+3. **Program and data are separate.** Structure selects code. Constants and textures are instance data in a layout the
+   compiler derives. An edit changes data, never code.
+4. **Composition is physical or declared.** The only ways to combine surfaces are area mixture (`Mix`), coverage (`Weight`)
+   and ordered layering (`Layer`), at compile time and at run time alike. Any cheaper form (blending parameters, merging
+   closures) is a named approximation of one of those, applied by a rule the compiler or the fit states and reports.
+5. **No backwards compatibility.** Rows, flags, storage layouts, cache formats and SARP's surface contract change freely.
+   Caches are rebuilt. Each phase lands part of the final design; none adds an adapter that a later phase removes.
+6. **Open at every level.** Inputs, value nodes, closure kinds, cover kinds and overlay sources are registered, not
+   enumerated in the module.
+
+Out of scope: rough spatial refraction, spectral rendering, screen-space subsurface, and non-energy-conserving closure
+algebra (MaterialX/MDL `add` of BSDFs). Emission is the only additive term.
+
+## 2. Design in brief
+
+```text
+ Authoring: MaterialGraph (builder API, text form, standard library: OpenPBR, glTF, Skyrim shader types, terrain)
+        │
+        ▼
+ Compiler (CPU, no renderer dependency)
+   validate → inline functions → canonicalize (CSE, fold, constants to slots) → program identity
+   → slices {Coverage, Displacement, Surface, SurfaceLite} → derivatives for coordinates → budget fit → HLSL per slice
+        │                                   │
+        │  Program (immutable, hashed)      │  Instance (constant block + texture span, in the program's layout)
+        ▼                                   ▼
+ Program registry, generated shader root, shader store        Instance rows, constant pool, binding spans
+        │
+        ▼
+ Evaluation kernel, one per (program, consumer):
+   host fetch of the declared inputs → generated values → closures and covers (normal form)
+   → run-time composition with overlay sources → fit to budget → { registers | guide targets + record }
+        │
+        ├─ visibility buffer: bins keyed by program            ├─ forward / AVBOIT: registers
+        ├─ inline ray hits: hit buffer, then the same bins      └─ path tracer: hit group per program (SER)
+        ▼
+ Storage: guide targets (every pixel) + 4-byte header + a record in a per-frame pool (complex pixels only)
+        ▼
+ Lighting: closure API over the normal form, specialised per tile class
+```
+
+Three ideas carry the design:
+
+- **Generated code per program, data-driven surface form.** Everything specific to a material is straight-line generated
+  HLSL. What it produces is one fixed, general form, the *normal form* (§6): a list of weighted closures, each under a
+  chain of covers. Storage, lighting and run-time composition only ever see that form, so none of them is specialised
+  per material.
+- **The normal form is closed under the operators.** Mixing two normal-form surfaces is a rescale and a concatenation.
+  Layering one over another adds a cover to a chain. That is what makes run-time blending of arbitrary materials
+  possible without compiling pairs (§7).
+- **Slices.** One graph yields several entry points. Visibility, displacement and shading each get only the part of the
+  graph they need, and the simplest forms of each stay on today's data-driven fast paths.
+
+### What is kept, changed and deleted
+
+| Kept | Changed | Deleted |
+|---|---|---|
+| Operator semantics (slab plan §4.3), cover interreflection, mask correlation | `SlabGraph` grows into `MaterialGraph`: typed values, open inputs, functions, closure nodes of any kind | `materialInputs.hlsli` and the `MaterialInputs` struct |
+| Closure and cover kind contract, generated dispatch, CPU twins | Kinds take per-pixel inputs from the graph and declare storage, merge and projection | `MaterialInfo`, `OpenPBRMaterialInfo`, `MaterialEvalInfo` rows |
+| Closure lighting API (`slabSurface.hlsli`), tile classification | Lighting decodes the generic record, not base + coat + fuzz | `MaterialCompileFlags`, compile-flag slots, `PSO_*` material defines |
+| Binding spans, texture streaming feedback | Spans become the only texture carrier, laid out by the compiler | Templates (`ProgramTemplate`, `slabTemplates.hlsli`), fixed tiers 1/2/4 |
+| CPU f64 reference, `SlabCompose` | Reference interprets the whole language, with input fixtures | Feature planes (`slab-fuzz`, `slab-glint`, `slab-ext`), the payload cover layout |
+| Guide targets for SSR, AO, denoisers, upscaler | Defined by the module as the projection of any surface | `MaterialDescription` as the render path's input (it becomes an importer convenience) |
+| RVT | It is the cache of the terrain program's surface | Terrain's parallel evaluation and overwrite path |
+
+## 3. The language
+
+### 3.0 Relationship to MaterialX and MDL
+
+The language is not designed from nothing, and it is not MaterialX or MDL used outright (OD13). It has three parts
+with three different answers:
+
+| Part | Source | Why |
+|---|---|---|
+| **Value nodes**: types, node names, signatures, semantics | **MaterialX's standard library**, adopted as is | It is the vocabulary OpenPBR, USD and glTF's procedural-texture extension already use. Every node has a written definition and reference implementations to test against. Inventing another set gains nothing. |
+| **Surface nodes**: closures and the operators | **Ours** (`Mix`, `Weight`, `Layer`, registered kinds), published as a MaterialX node library | MaterialX's BSDF nodes and MDL's distribution functions describe a material for a renderer that evaluates it per light, in place. Neither has coverage, thickness, a closure budget or a storable form. Those are what this renderer's performance rests on. |
+| **Compiled form**: canonical graph, program/instance split, slices, derivatives, code generation | **Ours**, with MaterialX's node function bodies imported (§4.3) | MaterialX's shader generation emits one whole forward shader per material and has no HLSL target. MDL's compiler hands evaluation to its own BSDF runtime. Neither produces closures as data, slices, or structural program identity. |
+
+Consequences:
+
+- **The authoring and interchange format is a MaterialX document.** Value graphs use the standard library. Surfaces use
+  a custom library, `brlib`, that defines our closure kinds, operators and external-value nodes as MaterialX node
+  definitions. Custom node definitions are MaterialX's own extension mechanism, so MaterialX-aware editors can author
+  these materials. There is no second, invented text format.
+- **`MaterialGraph` is the in-memory compiled-side IR**: compact, typed, id-indexed as `SlabGraph` is now. A MaterialX
+  document loads into it mechanically: node for node in the value graph, after MaterialX's own flattening of
+  node-graph-defined nodes. Most standard-library definitions are per-type inline expressions or functions; only 200
+  of 654 value-node definitions are graphs. The compiler implements 96 primitive node names, most of them one-line
+  inline rules, and gets 48 more by flattening ([Materials_Language_Primitives.md](Materials_Language_Primitives.md)).
+- **The MaterialX library is an import-side dependency only** (document model, flattening, unit and colour-space
+  resolution). It links into importers, tools and the preprocessor, not into SlabCore or the renderer's hot path. The
+  vendored USD build has no MaterialX support, so this is a new dependency: a submodule pinned to a release tag
+  (v1.39.6 at the time of writing), building only `MaterialXCore` and `MaterialXFormat` (OD14). The GitHub releases
+  show prebuilt archives for Linux and macOS but none for Windows, and the submodule also supplies the `libraries/`
+  data the loader and the import tool of §4.3 read.
+- **Standard surface shaders map to library functions.** `open_pbr_surface`, `standard_surface`, `gltf_pbr` and
+  `UsdPreviewSurface` are recognised at the shader-node level and become our library graphs (§9), not translations of
+  their BSDF node graphs. Unreal's MaterialX importer takes the same approach into Substrate.
+- **Hand-built MaterialX BSDF graphs are translated where the meaning carries**: `mix` to `Mix`; `layer` to `Layer` at
+  full coverage; a dielectric over a diffuse base to one `Slab` closure; `sheen_bsdf` to `Fuzz`. `add` and `multiply`
+  of BSDFs have no energy-conserving meaning here and are rejected with a diagnostic (OD12).
+- **MDL is not a core.** An MDL importer is possible later through the MDL SDK's distilling to a target model. It is not
+  scheduled and nothing in the design depends on it.
+
+The standard library's reference implementations are test oracles: each primitive node's HLSL and f64 twin are checked
+against MaterialX's own test documents (OP1).
+
+### 3.1 Types
+
+MaterialX's: `float`, `integer`, `boolean`, `color3/4`, `vector2/3/4`, `matrix33/44`, `filename` (a texture). Directions
+carry a **space** (MaterialX's `object`, `world`, `tangent`, `model`) and colours a colour space, so a transform is a
+checked node and not a convention. Added by `brlib`: typed texture handles beyond 2D (array, 3D, cube) and `surface`,
+the result of a closure node or a surface operator.
+
+### 3.2 Value nodes
+
+- **Operators.** The MaterialX standard library: arithmetic, min/max/abs/sign, dot/cross/normalize/length, remap,
+  smoothstep, comparisons and `ifgreater`/`switch`, swizzle and construction, colour-space conversion, space
+  transforms, trigonometry, exp/log, the noise family, ramps and compositing. A conditional evaluates both sides unless
+  the compiler marks it `branch` (the unselected side is expensive and the condition coherent), which emits an `if`.
+- **Textures.** `Sample(texture, coords, addressing)`. Coordinates are a value, so parallax, flow, distortion, triplanar
+  and object-space addressing are ordinary subgraphs. Addressing gives filtering, LOD mode (derivative, bias, explicit
+  level) and an array index that may be a value.
+- **Normals are values.** `NormalMap` decodes a sample into a tangent-space direction. `BlendNormals`, `HeightToNormal`
+  and `TransformSpace` are nodes. A closure takes a direction value as its normal. The compiler shares equal normal
+  expressions and builds the basis table from them.
+- **External values** (§3.3) and **functions** (§3.4).
+
+### 3.3 External values
+
+An external value is anything the graph reads but does not compute: a geometry attribute, a host value, another
+module's data, or the output of a shader someone else wrote.
+
+**In the graph, an external value is only a declaration.** The node states what the material needs and what to use
+when it is absent. It says nothing about who supplies it:
+
+| Declared by the node | Example |
+|---|---|
+| Name | `snow.depth` |
+| Type, with space or colour space | `float`; `vector3` in `world` |
+| Default | `0.0` (instance data, so editable) |
+| On missing | `default` (the usual case), `marker` (debug colour), or `required` (the material renders as its proxy, §4.2) |
+
+In MaterialX terms: a geometry-bound value is the standard `geompropvalue` node, which already has exactly this shape
+(a named property and a `default` input). The built-ins are the standard geometric nodes (`position`, `normal`,
+`tangent`, `texcoord`, `geomcolor`, `time`, `frame`). Any other source is `brlib`'s `external` node, with the same
+fields.
+
+**A provider satisfies a declaration.** The host and modules register providers with the materials module. A provider
+takes one of three shapes, by where its value comes from. A material cannot tell them apart.
+
+| Shape | The value is | What the provider author writes | Examples |
+|---|---|---|---|
+| **Function** | computed inside the material's own evaluation | An HLSL function and its node definition (a MaterialX `nodedef` with an `implementation` naming the file and function). This is a custom node, §3.4. | A procedural noise, a pattern generator |
+| **Resource view** | produced by another pass into a texture or buffer, then read by the material | The producing pass, and a *view* registration: the frame-graph resource, its encoding, and how a sample addresses it. Standard addressings (a UV set, a world-planar transform, screen position, instance index) need no HLSL: the module generates the accessor. A custom addressing supplies an accessor function. | A simulated snow-depth map, a flow field, per-instance buffers, terrain layer weights, an RVT |
+| **Geometry stream** | carried by the mesh | Nothing in the materials module. The mesh declares a named stream and the host's fetch returns it. | Vertex colour, a baked curvature channel, a procedurally generated per-vertex mask |
+
+So a user with their own procedural shader chooses by where it should run. If it is cheap and pure, it is a Function
+provider and runs inline. If it is expensive, stateful or simulated, it runs as its own pass, writes a resource, and
+registers a view.
+
+**The provider contract.** Every provider registration states the following. The module checks what it can at
+registration and the generic provider tests check the rest.
+
+| Term | Obligation |
+|---|---|
+| Name, type, space, version | Match the declarations that will bind to it. The version (and the HLSL's content) enters program identity, so a change recompiles and re-caches what uses it. |
+| Accessor | `bool Name(in MaterialSample s, out T value)`, plus gradient outputs when it claims derivatives. Returns false when it has no value for this sample. Reads resources only through the bindings it declared. |
+| Requirements | What the host must fetch for it: UV set *n*, tangent frame, previous position, instance data. |
+| Resources and latency | The frame-graph resources it reads, and whether they are this frame's or the previous frame's. The evaluation pass declares those reads, so the frame graph orders the producer before material evaluation, or reports the cycle. |
+| Domain | Where it has values: `Surface` (any visible or hit sample), `Field` (any world position), `Screen` (primary visibility only). |
+| Stages | Which slices may read it. A view produced after visibility cannot feed coverage or displacement. |
+| Determinism | The same sample gives the same value in every consumer within a frame. Time dependence is declared. Raster, deferred ray hits and the path tracer must agree. |
+| Footprint | Whether it band-limits to the sample's footprint (pixel or ray cone). One that does not is flagged as an aliasing source in the report. |
+| Fallback binding | A resource view always binds something. When its resource does not exist this frame, the provider binds its declared fallback resource and clears its availability bit. |
+| CPU twin | Optional (OD11). Without one, tests supply fixture values and the value is checked raster against path tracer. |
+
+A program's requirement set is the union over its providers. It is a compile-time constant of that program's shaders,
+so the host's fetch is a function of the mask (`MaterialsHostFetch(sample, kRequirements)`) and everything not required
+compiles out. This replaces the fetch that `MaterialCompileFlags` steers today. Vertex colour, terrain layer weights,
+RVT samples, wind and instance data stop being special paths.
+
+**Missing values are detected at four points**, each as early and as cheaply as it can be:
+
+| When | What can be missing | Detected by | Result |
+|---|---|---|---|
+| **Compile (link)** | No provider is registered under the name; type or space mismatch; the provider's domain or stages exclude the slice or consumer | The compiler, binding declarations to the registry | The declaration compiles to its default. A diagnostic names the material, the input and the reason. A type mismatch is an error. The program records the unbound name, so registering a provider later (a module loads) invalidates and recompiles exactly those programs. |
+| **Instance registration** | The mesh this material is drawn on lacks a declared stream | The host, comparing the program's requirement set with the mesh's streams, on the CPU | A presence bit in the instance row is cleared; the generated code takes the default on that bit (a branch that is constant per draw). One diagnostic per material and mesh pair. |
+| **Frame** | A view's resource was not produced this frame | The provider's availability bit, published with its bindings | The fallback resource is read. The count of frames and providers is telemetry. No shader changes. |
+| **Sample** | Outside the view's region, a non-resident page, a domain the consumer cannot reach | The accessor returning false | The default, per sample. A debug view shows such pixels (and the `marker` policy shows them always); a counter rides the existing feedback path. |
+
+Nothing is detected by reading garbage: every path ends in the declaration's default. `required` turns the first two
+rows into "render the proxy and report" for materials that are meaningless without the value.
+
+### 3.4 Functions and custom nodes
+
+- **Graph functions** are MaterialX node graphs with typed interfaces, held in libraries and inlined by the compiler.
+  The standard library (§9) is written in them.
+- **Custom nodes** are the Function providers of §3.3: a node definition and an HLSL implementation. A registration
+  also gives purity, the stages it may run in, its requirements and a derivative rule. A node without a CPU twin is
+  checked by raster-against-path-tracer agreement only, and the report says so.
+
+### 3.5 Surface nodes
+
+- **Closure nodes.** `Closure(kind, inputs…)`. The kind's registration declares its named inputs, so the `Slab` kind is
+  one closure node among several and its parameter set is not special. A kind grows by feature (anisotropy, second
+  lobe, thin film, subsurface, transmission) under feature bits that the record size follows. The existing `SlabDesc`
+  fields become the `Slab` kind's schema.
+- **Operators.** `Mix(a, b, w, mode)`, `Weight(a, w)`, `Layer(top, bottom, thickness)`, with the semantics of slab plan
+  §4.3. `Mix` gains a mode:
+  - `Exact` keeps both sides' closures;
+  - `Parameter` blends the two sides' closure inputs before the closures are built, when both sides have the same
+    closure structure. It costs one side's closures. It is the declared approximation terrain layers and most
+    mask-driven blends want, and it is the same merge rule the budget fit uses (§6.4).
+- **Surface inputs.** A registered input may have type `Surface` (a *field surface*, §7.2), so a graph can name another
+  module's surface as an operand.
+
+### 3.6 Outputs
+
+A graph has named outputs. Each is compiled only into the slices that need it.
+
+| Output | Type | Consumers |
+|---|---|---|
+| `surface` | `Surface` | All shading |
+| `coverage` | scalar, with the alpha mode and cutoff | Raster alpha test, any-hit, OMM baking, shadows. Defaults to the root coverage of `surface`. |
+| `displacement` | scalar or vector | CLod displacement, Reyes |
+| `occlusion` | scalar | Lighting occlusion |
+| `blend.*` | any | Exports the run-time composition reads, e.g. `blend.height` (§7.3) |
+
+## 4. The compiler
+
+SlabCore becomes the compiler library. It stays free of renderer dependencies.
+
+### 4.1 Stages
+
+1. **Validate** types, spaces, stage rules (a coverage slice may not read a `Screen` input) and kind schemas.
+2. **Inline** functions. **Canonicalise:** common subexpressions, constant folding, commutative operands sorted, texture
+   bindings that name the same texture merged.
+3. **Split program from instance.** Every constant becomes a slot unless it is an exact endpoint that removes a closure, a layer or a fetch (the
+   census found the broader endpoint rule the largest multiplier of program count). Every
+   texture becomes a binding role. The compiler packs slots into a constant block (16-byte aligned, scalars packed) and
+   assigns span roles. A parameter marked `static` stays in the program and specialises it.
+4. **Identity.** Program hash = canonical structure + static parameters + registered node and kind versions + compiler
+   and layout versions. Programs are reference counted and their bin slots reclaimed.
+5. **Slice** the graph per output (§3.6). Each slice has its own requirement set, so a coverage slice does not fetch a
+   tangent frame because the surface slice needs one.
+6. **Derivatives.** Texture sampling in compute and in ray hits needs gradients for every coordinate expression. The
+   compiler differentiates the subgraph feeding each `Sample` in forward mode (a value with its two screen gradients),
+   seeded by the inputs' declared derivatives, and emits `SampleGrad`. Only coordinate subgraphs carry gradients. Ray
+   consumers seed from the ray cone. A custom node without a derivative rule is differentiated by evaluating it at
+   three points, or rejected in a coordinate subgraph if it is impure.
+7. **Budget fit.** The surface tree is reduced until it meets a closure and cover budget (§6.4), by the existing
+   simplifier generalised from templates to any tree. `SurfaceLite` is the same graph fitted to one closure, for
+   consumers that want a cheap answer (far reflections, deep path bounces). Each fit records what it merged and its
+   directional-albedo error against the f64 reference.
+8. **Emit** one HLSL function per slice and the program's metadata: requirement masks, constant layout, span roles,
+   record size, closure and cover counts, kinds used, coverage class (§5.4).
+
+### 4.2 Shader count and compile time
+
+Programs are deduplicated by structure, not by material. Because constants are slots, two materials that differ only
+in values or textures share a program. Content lowered through one library function (every Skyrim lighting-shader
+material of one type) yields one program per feature combination that is structurally present.
+
+Controls, in the order they are applied:
+
+- **Canonicalisation**, so trivially different graphs hash equal.
+- **Coalescing.** A program whose structure is a subset of another's can run on the larger program with neutral
+  instance data (weight 0, white texture). "Subset" is defined per family: programs from one library function that
+  differ only in which optional inputs are connected, sharing one constant layout ([Materials_Fit.md](Materials_Fit.md) §9). The registry coalesces a program whose visible pixel count stays under a
+  threshold (8,192 pixels to start; the census puts break-even at about 20k to 110k pixels against about 11 µs per
+  near-empty bin), or whenever the larger program is already compiled and the smaller is not. A program with no visible
+  pixels costs nothing (its steps dispatch zero groups), so it is never coalesced for frame time; slot reclamation is
+  about memory and slot count. This is today's fixed path turned into a tunable fallback instead of the only form.
+- **Offline compilation.** SARP's preprocessor compiles the program set of the content it processes, through the
+  compile manifest it already replays. A warm run compiles nothing.
+- **Proxy while compiling.** A program not yet compiled renders through its coalesced parent, or else as a constant
+  slab the compiler precomputed from the instance's mean values. No frame waits on a compile.
+
+Generated sources go to a module shader root registered before any compile, like the generated kind dispatch today.
+The shader store keys them by content.
+
+### 4.3 Code generation target
+
+Investigated 2026-12-08 against MaterialX's main branch and its 1.39.5 and 1.39.6 release notes.
+
+**What MaterialX has.** A Slang generator (`MaterialXGenSlang`) shipped in 1.39.5. There is still no HLSL generator.
+The Slang generator is the same hardware generator as GLSL and MSL (`MaterialXGenHw`):
+
+- it emits one vertex and one fragment entry point per material, with inputs published as uniforms and a light count;
+- BSDF nodes are functions evaluated per light direction (`mx_dielectric_bsdf(ClosureData closureData, …, inout BSDF
+  bsdf)`, where `BSDF` is `{ response, throughput }` and `closureData` carries `V`, `L` and a closure type of
+  reflection, transmission or indirect);
+- it has almost no Slang sources of its own. Its node implementations are the GLSL files, rewritten by token
+  replacement after emission (`vec3` to `float3`, `mix` to `lerp`, `fract` to `frac`), with a note that the borrowed
+  GLSL has its matrices transposed. `stdlib/genslang` holds two helper files and 31 implementation entries, mostly
+  geometric nodes; the image nodes point at `../genglsl/*.glsl`.
+
+MaterialX's stated direction is that Slang may later become the single source from which GLSL, HLSL, MSL and WGSL are
+produced, and that Slang's automatic differentiation is a goal. Neither exists today. The one helper file read has no
+`[Differentiable]` annotations; the rest of the repository was not searched.
+
+**Options.**
+
+| Option | Verdict |
+|---|---|
+| Use MaterialX's Slang (or any) generator for whole materials | No. It evaluates BSDFs in place per light inside a forward shader. There are no closures as data, no slices, no program/instance identity, and no deferred or ray form. |
+| Emit Slang from our compiler and compile kernels with Slang | No. Slang is linked today only for reflection in the debug UI; every shader goes through DXC, the BRSL preprocessing, the shader store and the HLSL kind interfaces. A kernel includes host and module HLSL, so all of that would have to pass a second front end. The gain would be automatic differentiation, which MaterialX's sources do not yet support, and we need gradients only for coordinate subgraphs. |
+| **Emit HLSL from our compiler; import MaterialX's node function bodies at build time** | **Yes** (OD17). |
+| Emit HLSL and hand-write every node | Workable, but it re-derives the noise, hex-tile, colour and ramp functions whose exact output is what makes a MaterialX document portable. |
+
+**The chosen form.**
+
+- Our compiler emits HLSL for DXC. Nothing from MaterialX runs at shader-compile time or at run time.
+- A build tool, `MaterialsNodeImport`, reads MaterialX's implementation tables for the hardware target and translates
+  the pattern-node sources to HLSL with the same kind of token rewrite MaterialX's own Slang generator applies. Inline
+  expressions become node rules in the compiler. Function files become one generated library,
+  `MaterialsShaders/mxStdlib.hlsli`, with a table of node definition, function and signature.
+- The generated library is checked in, and a test fails while it differs from the tool's output, as
+  `slabKinds.hlsli` is handled today. Upgrading the MaterialX pin is then a reviewed diff.
+- **Not imported:** image and texture nodes (ours: binding spans, explicit gradients, streaming feedback), geometric
+  nodes (providers, §3.3), and every BSDF, EDF, VDF, light and surface-shader implementation.
+- **CPU twins of imported functions** come from compiling the same generated source as C++ against a small header of
+  HLSL vector types, the shared C++/HLSL pattern `HairBsdfShared.h` already uses. That is the same source on both
+  sides, so it is not an independent check. Independence comes from golden values baked once per node by MaterialX's
+  own renderer (OP1; a developer script, not a build step).
+- **Derivatives** stay in our compiler (§4.1 stage 6): a rule per primitive, and three-point evaluation for imported
+  functions that have none.
+
+If MaterialX later ships native Slang node libraries, only the import tool's input changes. Slang syntax is close
+enough to HLSL that the output library keeps its form.
+
+**No interpreter is planned** (OD2). Every consumer can be binned by program (§5.3), so an interpreter would be a
+second backend to keep bit-compatible, for no consumer that needs it.
+
+## 5. Evaluation
+
+### 5.1 The kernel
+
+For program P and a consumer, the generated kernel is:
+
+```text
+inputs   = HostFetch(sample, P.requirements)            // host, specialised by mask
+values   = P_Surface(inputs, instanceConstants, span)   // generated
+surface  = closures and covers in normal form           // generated, straight-line
+surface  = Compose(surface, overlays(sample))           // generic, §7; compiled out when no source is registered
+surface  = Fit(surface, budget)                         // generic; a no-op when P alone fits
+out      = registers | WriteGuide + WriteRecord         // per consumer
+```
+
+Only the second and third lines differ between programs. The module owns the kernel, the host implements `HostFetch`
+and the input accessors, and a material never sees the host's row types. That removes gaps G1, G2 and G5 at the root.
+
+### 5.2 Instance data
+
+A material instance row is `{ program id, constant block offset, binding span offset, flags }`. Constant blocks live in
+one pooled buffer, sized by the program. Rows, blocks and spans publish as one atomic set under the existing
+journaling rules. Kinds and custom nodes read their parameters from the same block: there is no separate kind record.
+
+### 5.3 Consumers
+
+| Consumer | How it reaches program P |
+|---|---|
+| Visibility buffer | The existing chain (histogram, pixel list, indirect arguments), with bins keyed by `(program, geometry variant)` in place of compile-flag slots. One dispatch per active bin. |
+| Forward / AVBOIT | Draws are already per material. The pixel shader is P's kernel with register output. The medium's RGB transmittance reaches AVBOIT from the root's `U = C·T`. |
+| Inline ray queries (RT reflections, CLod ray hits) | **Deferred hit shading.** The trace pass writes a hit record (instance, primitive, barycentrics, ray cone). Hits then go through the visibility buffer's binning and the same kernels. This removes the all-features shader that branches on run-time flags. |
+| Path tracer | A hit group per program in the shader table. `HitObject` and thread reordering, which the path tracer already uses, sort by program. Deep bounces may select `SurfaceLite`. |
+| Terrain regions, RVT pages | The terrain program's kernel with a `Field` context (§7.2). |
+| Contributors (grass, hair surface) | They register a program and call its kernel with their own fetch, or write a registered domain closure (§8). |
+
+### 5.4 Coverage
+
+Arbitrary coverage code in the rasterisers is the most expensive thing a graph could ask for. The compiler classifies
+each program's coverage slice:
+
+| Class | Form | Raster and any-hit |
+|---|---|---|
+| 0 Opaque | constant 1 | Nothing |
+| 1 Canonical | one texture channel × constant against a cutoff, static UV | Today's data-driven test. No per-program code, no raster bins. |
+| 2 Bakeable | depends only on UV-space static inputs | The preprocessor evaluates the slice into a mask texture. It then runs as class 1. OMMs bake from the same mask. |
+| 3 Programmable | anything else (time, world position, instance data) | A generated coverage function. Raster bins by coverage program; ray paths use an any-hit per coverage program, or a deferred test for inline queries. |
+
+Classes 0 to 2 must cover all imported content. Class 3 exists so the language is complete, and its cost is reported
+per program.
+
+### 5.5 Displacement
+
+The displacement slice compiles to a function the CLod host calls through its displacement interface, binned by
+displacement program. Programs with equal displacement slices share one. It may read only `Surface`-domain inputs
+available before visibility.
+
+## 6. The normal form and its storage
+
+### 6.1 Normal form
+
+Any tree of `Mix`, `Weight` and `Layer` over closures flattens, without approximation beyond those of slab plan §4.3, to:
+
+- **closures**: kind, payload, normal (an index into the basis table), area weight, and the index of the innermost
+  cover group above it;
+- **cover groups**: one per `Layer`, each a list of covers that are exclusive alternatives with area fractions summing
+  to 1, and a parent group. A cover has a kind, payload, normal and coverage;
+- **root**: coverage, RGB transmittance, emission, occlusion, bases, and an outermost cover group (empty unless a
+  run-time `LayerOver` set it).
+
+Flattening, with a context of area weight `w` and innermost group `g`:
+
+- `Closure`: emit it with `(w, g)`.
+- `Weight(A, u)`: flatten `A` with `(w·u, g)`.
+- `Mix(A, B, m)`: flatten `A` with `(w·(1 − m), g)` and `B` with `(w·m, g)`.
+- `Layer(T, B, d)`: flatten `T` with `(w, g)` for its own reflection. Build a group `h` with parent `g`, holding one
+  cover per leaf of `T`, with that leaf's area fraction within `T` and its coverage. Flatten `B` with `(w, h)`.
+
+Light-time attenuation of a closure is the product over its chain of groups of
+`Σᵢ aᵢ · ((1 − Cᵢ) + Cᵢ·τᵢ(L)·τᵢ(V)·gᵢ)`. A `Mix` inside a top therefore does not duplicate what lies beneath: the
+bottom's closures see the area-weighted sum of the alternatives' factors, which is exact because the factor is linear
+in area. Groups at different levels are independent, since the bottom is the same under every alternative, so the
+product of sums equals the sum over paths. Closure count is the number of closure leaves and cover count the number of
+top leaves. A node shared through two parents is still two instances.
+
+`slabSurface.hlsli` lights chains of single covers today. Groups, emitting the whole form and storing it are new. The
+flattening is normative only once OP1 has checked it against `SlabCompose`'s enumerated-path reference (§16, item 1).
+
+**Superseded by [Materials_Normal_Form.md](Materials_Normal_Form.md) (OP0, 2026-12-08).** The product of per-group sums
+with a fixed `g` is wrong once interreflection is in: 39% for a Layer over a Mix (today's `slabSurface.hlsli` has the
+same error) and 34% for a partial cover beneath another on one chain. The normative rule (N4) sums over the joint states
+of a closure's chain; it reduces to the product above when no top on the chain is partial. The form keeps a split table
+(each Mix and Layer with its weight) and per-closure paths, not flat cover lists. Emission stays per closure, attenuated
+at the sample's V and folded into the root after Compose (N8). `MixOver` adds a root Mix split; it is not a plain
+concatenation. All fixture cases match the extended enumerated-path reference to below 1e-12, except a covered lobe
+over a random context (Jensen gap, 1.1% worst).
+
+### 6.2 Storage
+
+- **Guide targets, every pixel.** Top-interface normal and roughness, diffuse albedo, specular albedo and occlusion,
+  emission, motion, identity. They are the module-defined projection of any surface, computed from the kinds' `Shape`
+  and albedo. SSR, AO, denoisers and the upscaler read only these. Size as today (36 B).
+- **Header, 4 B.** Closure and cover counts, kinds-present bits for classification, flags (domain, simple), layout
+  version.
+- **Simple pixel.** One isotropic `Slab` closure with no cover is fully recoverable from the guide targets, as closure
+  0 is today. It has no record. Bytes and decode cost are unchanged.
+- **Record, complex pixels only.** A packed word stream: closures then covers, each `kind id + payload` at the size its
+  kind declares (the `Slab` closure and the dielectric cover at 16 B each). The header's bits say what follows, so
+  decode reads no more than the pixel has.
+
+Where records live (OD4, measured in OP0, [Materials_Overhaul_Storage.md](Materials_Overhaul_Storage.md)): a
+**per-frame record pool**, not a fixed set of per-pixel planes. A program's record size is a compile-time constant.
+Each bin's pixel list is in wave-arrival order (one atomic per bin per wave, each wave one 8x4 block), so a pixel's record
+address is `binBase + indexInBin × recordSize`, with bin bases from a byte-weighted scan of the bin counts and no
+further atomic. Records are stored in **blocks of 32**, word-major inside a block (word *k* of all 32 records together),
+and bin bases are aligned to 32 records; record-major writes measured twice as slow. A second target holds the 4-byte
+offset for complex pixels. Memory follows what is on screen, not resolution × worst case: SaveLab's pool is at most
+about 18 MB where an 80 B per-pixel array would be 143 MB. Any number of closures is storable up to the budget, and a
+new kind needs no new plane. Pixels with overlays (§7) take the budget cap as their size. Terrain regions address
+records the same way from their own region list. Contributors that write outside the bins allocate from a tail region
+with one atomic per wave (compiled in the spike, not yet run).
+
+Measured and rejected: Substrate's adaptive layout, a texture array sized to a per-pixel byte cap. Reads cost the same
+as the pool (linear in bytes: 80 B on every covered pixel adds 0.25 ms to SaveLab's deferred pass), writes are no
+faster than the blocked pool, and its memory is resolution × cap.
+
+The bit-level layout (layout 7) is [Materials_Storage_Layout.md](Materials_Storage_Layout.md): guide targets keep their
+formats, with `Emissive.a` now carrying the diffuse roughness; a simple pixel is one Slab closure with
+F90 = saturate(50·F0) and no variant; the record is a shape word, one presence word per split, then payloads (Slab 16 B,
+Fuzz 8 B, registered kind 32 B, extra normal 4 B, glint 16 B). Covers have no payload of their own. The V1 payload planes,
+`SlabFuzz`, `SlabGlint` and `slab-ext` retire at the cutover.
+
+Not chosen: re-evaluating the material at lighting time from the visibility buffer. Stochastic lighting, reflections
+and the denoisers read the surface in several passes, so each would re-run texture sampling.
+
+### 6.3 Classification and lighting
+
+Tile classification reads the headers as now, into classes that specialise the lighting shaders: `simple`,
+`small` (up to 2 closures and 1 cover, built-in kinds) and `general` (the budget, any kinds present in the tile). The
+kind dispatch stays generated. A class is a permutation, so register pressure in the general class does not reach the
+simple one.
+
+### 6.4 Budget and fit
+
+A quality setting gives the per-pixel budget: closures, covers and record bytes (OD5; Substrate exposes the same pair,
+closures per pixel and bytes per pixel). The fit reduces a surface to it and is one algorithm on the CPU (compile time)
+and the GPU (run-time composition):
+
+1. merge two closures of the same kind under the same cover chain, by the kind's `Merge(a, b, wa, wb)` (area-weighted
+   albedos, roughness in α² space, normals averaged with the lost variance widening roughness);
+2. fold a cover into what lies beneath it by the layer fit already defined (`SlabCompiler.h`);
+3. merge closures of different kinds by projecting each to a `Slab` closure first (`ToSlab`, which preserves the
+   directional albedo and the diffuse/specular split at normal incidence), then as in 1.
+
+Every kind must implement `Merge` and `ToSlab`. So any surface reduces to one slab, and the fit always terminates.
+
+Specified in [Materials_Fit.md](Materials_Fit.md) (OP0): merges work within a Mix cluster, match the averaged albedos
+after blending, folds use quadrature, and a plan is a list of operations chosen from shape alone. Overlay plans are
+source-first so both blend endpoints stay exact.
+
+## 7. Run-time composition
+
+The requirement: two materials that were not compiled together share a pixel. A mesh blends into the terrain it sits
+in; a decal or a weather deposit lies over whatever is there.
+
+### 7.1 Semantics
+
+Run-time composition offers exactly the compile-time operators, applied to normal-form surfaces:
+
+- **`MixOver(base, other, w)`**: `other` occupies area fraction `w` of the pixel. Physically, soil, sand or snow covers
+  part of the mesh at a scale below the pixel. Base closure weights scale by `1 − w`, the other's by `w`, and the lists
+  and cover chains concatenate. This is exact in the sense that compile-time `Mix` is exact: lighting is linear in
+  area weight.
+- **`LayerOver(base, top, coverage, thickness)`**: `top` is a deposit over the base: a water film, dust, frost, a
+  varnish decal. The top's cover summary becomes the outermost cover of every base closure.
+
+There is no run-time parameter interpolation as an operator. Parameter blending happens only inside the fit, by the
+kinds' own `Merge`.
+
+What is guaranteed for any pair of materials, including ones never meant to blend:
+
+| Property | Why it holds |
+|---|---|
+| Energy is conserved | A mixture is a convex combination of energy-conserving closures; covers only attenuate; `Merge` and `ToSlab` are required to keep directional albedo at or below their inputs' weighted mean plus a tested bound. |
+| Endpoints are exact | `w = 0` returns the base untouched and `w = 1` the other. Both are branches, not arithmetic. |
+| Coverage, alpha and emission are preserved | The fit never touches them (as at compile time). |
+| The result is continuous in `w` | Which closures merge is decided from the two programs' shapes and the budget, never from weight values, so a moving blend cannot pop. |
+| Raster and path tracer agree | Composition lives in the shared kernel, and world-domain sources exist at ray hits. |
+
+What is not guaranteed, and reported instead: that a merged pair looks like its unmerged mixture (the fit's error is
+measured per kind pair in tests, not per material pair), mask correlation between the two materials (assumed
+independent), and interreflection between a run-time top and a base beyond the cover model.
+
+### 7.2 Mechanisms
+
+Three ways for a second material to reach a pixel, from cheapest to most general.
+
+**(a) Static reference in the graph.** A graph names another surface as an operand:
+`Mix(rock, Input("terrain.surface"), w)`. The input is a **field surface**: a program whose requirements can all be
+met from a world position (`Field` domain), registered by its module. The compiler inlines its kernel, or a sample of
+its cache, and optimises the pair as one program. The pairing is authored, and the count is programs × the few fields
+each names. Use it when a material is designed to blend.
+
+**(b) Overlay sources, composed in the kernel.** A module registers an overlay source: for a sample, it yields an
+operator, a weight policy and a normal-form surface. The kernel's `Compose` step applies the registered sources after
+the program's own closures are built. Programs are not recompiled per source. A material instance or object opts in
+by flag, and pixels without the flag skip the step on a coherent branch. Sources have a domain: `Field` sources (the
+terrain, a snow or wetness field) work in every consumer; `Screen` sources (accumulated decals) work at primary
+visibility only and say so.
+
+**(c) Caches as surfaces.** A field program may publish a cache of its evaluated surface, and the RVT is one: the
+terrain program fitted to one slab, stored as albedo, normal, roughness and F0, and height. A field surface or overlay
+source may sample the cache instead of running the program. A source that can write into a cache (a road mesh
+splatting into the RVT) blends in the other direction, mesh onto terrain, without touching the terrain's visibility.
+
+### 7.3 Mesh and terrain, worked through
+
+1. **Terrain is a program.** Its layers are instances of layer functions from the library, combined by
+   `Mix(…, Parameter)` with weights from the `terrain.layerWeights` input and texture arrays indexed by layer. It yields
+   one closure per layer structure, normally one. Layers of a different kind (a wet-mud closure, snow glints) mix
+   `Exact` and cost closures only where present. It exports `blend.height`. `TerrainSurfaceToMaterialInputs` and the
+   overwrite path go away.
+2. **The RVT caches it** (c). Region evaluation and page encoding call the terrain kernel in a `Field` context.
+3. **The terrain module registers a `Field` overlay source** (b): at a world position it returns the cached terrain
+   surface, the terrain height and its normal.
+4. **A mesh instance flagged to blend** runs its own program unchanged. `Compose` then computes the weight from the
+   source's policy. The default is a height blend: distance above the terrain, offset by the mesh's `blend.height`
+   export when it has one and by the terrain's, so the deposit fills the mesh's crevices first. That is the physical
+   picture of loose material collecting around an object. It then applies `MixOver`.
+5. **The fit** brings the pixel to budget. Within budget the mesh keeps its own closures and normals, and the terrain's
+   closure its own, so the seam shows two materials side by side, not a blend of their parameters. Over budget, the
+   terrain closure merges with the nearest mesh closure by `Merge`.
+6. **Geometry.** The blend also wants the mesh's shading normal to approach the terrain's near contact. That is a
+   property of the source's surface (its closure carries the terrain normal), so it needs no extra mechanism.
+
+Cost: one flag test per pixel of opted-in instances; where the weight is non-zero, one cache sample and one extra
+closure. Meshes that do not opt in pay nothing, and no shader is compiled per pair.
+
+Decals use the same step with a `Screen` source: a pass after visibility accumulates decal programs into a per-pixel
+overlay (one fitted slab, coverage and operator), and `Compose` applies it. Wetness is a `Field` source with
+`LayerOver` and a thin water slab. Porous darkening of the base is a modification of the base's inputs, not a
+composition, and belongs in the material's graph as an input (`weather.wetness`).
+
+## 8. Extension points
+
+| Extension | Registers | Notes |
+|---|---|---|
+| Input | §3.3 | Host and modules. Includes `Surface`-typed field inputs. |
+| Custom node | §3.4 | HLSL function, optional CPU twin. |
+| Closure kind | Input schema, HLSL implementation of `ISlabClosureKind`, encode/decode with a declared size, `Merge`, `ToSlab`, CPU twin | Per-pixel inputs from the graph. Any number per pixel within the budget. |
+| Cover kind | The same for `ISlabCoverKind`, plus the cover summary of a top | Storable; nests. |
+| Distribution variant | As today, stored in its closure's payload under a feature bit | Glints lose their private plane. |
+| Overlay source | §7.2 (b) | Domain, weight policy, surface. |
+| Contributor | A program and its own fetch, or a domain closure with a registered evaluator | `RegisterSurfaceContributor` finally exists, because the kernel is the entry point. Grass can write a coat or a fuzz by registering a program that has one. |
+
+The generic kind tests (GPU against CPU, furnace, sampling, layering) gain `Merge` and `ToSlab` checks: albedo bound,
+endpoints, symmetry.
+
+## 9. Authoring and content
+
+- **MaterialX documents are the authoring and interchange form** (§3.0): the standard library for values, `brlib` for
+  surfaces and external values. `MaterialGraph` is what they load into, and it also has a builder API (C++, and the C#
+  scenario bindings) for importers and tests. Caches store the compiled side (program hash and instance block), not
+  documents.
+- **Standard library** of graph functions: `OpenPBRSurface`, `GltfMetallicRoughness` and the `KHR_materials_*`
+  extensions, `TerrainLayer`, triplanar and parallax addressing, normal blending.
+- **Importers produce graphs.** glTF, USD and NIF call library functions. `MaterialDescription` survives only as an
+  argument struct to `OpenPBRSurface`, if the importers find it convenient (OD10).
+- **SARP.** A Skyrim library with one function per lighting-shader type (default, environment map, glow, parallax,
+  multilayer parallax, skin, hair, eye, tree, LOD, land). Vertex colour and vertex alpha become inputs and multilayer
+  parallax a real `Layer`. `AssetBridge` and the protocol path call it. The static path lowers offline: caches store
+  the graph's program hash and the instance block, and the preprocessor compiles the program set (OD9). The surface
+  contract in `Surface.h` becomes the guide targets plus the kernel entry point, changed with BasicRenderer in one
+  commit.
+- **USD and glTF** materials that carry MaterialX graphs (UsdMtlx networks, `KHR_texture_procedurals`) load through the
+  same path as `.mtlx` files.
+
+## 10. Validation
+
+The gate that the slab plan lacked: **fixtures the fixed path could not render.** OP0 defines a fixture set authored as
+graphs, each exercising one capability: a three-way `Mix` of different kinds, a `Layer` over a `Mix`, computed UVs with
+derivatives, vertex-colour routing, a blended normal, a programmable coverage, a custom node, a field surface, a
+run-time `MixOver` and `LayerOver`, an over-budget surface. Each later gate lists which fixtures must pass in which
+consumers.
+
+| Tier | What it checks |
+|---|---|
+| T1 CPU | Compiler stages, canonical identity, layouts, the fit, the f64 reference over the whole language with input fixtures |
+| T2 WARP | Generated HLSL against the reference per fixture and slice; record encode/decode; `Compose` and `Fit` against their CPU twins; kind generic tests |
+| T3 in-app | Each fixture in deferred, stochastic, forward and path tracer; raster against accumulated path tracing within the Phase 0 tolerances of the slab plan |
+| T4 SARP | Scene benchmark: counts exact; program count, bin count, bytes per pixel and pass times from the statistical profiler |
+
+Performance gates, measured on the SARP SaveLab scene and the BasicRenderer fixtures: simple-pixel bytes equal to
+today; material evaluation and deferred lighting times no worse than today's fixed path on the same content (the
+generated programs do strictly less per pixel, so worse means a binning or storage cost to find); warm load compiles
+no shader.
+
+"Within noise of the fixed path" remains a gate only at the cutover (OP5), for content both paths can render.
+
+## 11. Phases
+
+Each phase ends in a gate with recorded evidence. Work inside a phase may be parallel.
+
+| Phase | Work | Exit gate |
+|---|---|---|
+| **OP0** Decisions and fixtures | Settle §13 and every item of §16. Vendor MaterialX (import side). Write `brlib`: node definitions for the closure kinds, operators and `external`. List the standard-library primitives to implement and those obtained by flattening. Author the fixture set as MaterialX documents. Record today's timings and bytes as the baseline. | Fixtures load in MaterialX's own validator against stdlib + `brlib`; primitive list reviewed; baseline recorded. |
+| **OP1** Language and reference | `MaterialGraph` and the MaterialX loader, type and space checking, the primitive value nodes, the provider registry and the declaration-to-provider link with its diagnostics, functions, closure nodes by kind schema. The f64 reference interprets all of it, including `Mix` modes and the normal form. | T1: every fixture evaluates on the CPU; primitive nodes agree with MaterialX's test documents; missing-provider and type-mismatch cases give the stated diagnostics and defaults; operator tests ported from `SlabCompose`. |
+| **OP2** Compiler | Canonicalisation, program/instance split and layouts, identity, slicing, coordinate derivatives, coverage classification, the generalised fit with `Merge`/`ToSlab`, reports. | T1: identity is stable under reordering and value edits; layouts round-trip; derivative tests against finite differences; fit error table per kind pair. |
+| **OP3** HLSL backend and kernel | Code generation per slice, the generated shader root, the kernel with `HostFetch` by requirement mask, the host's input accessors, instance rows and the constant pool, binding spans by compiler role. Headless only. | T2: every fixture's generated code matches the reference on WARP, per slice. |
+| **OP4** Normal-form storage and lighting | Guide projection, header, record format, the pool, generic decode, classification classes, deferred, stochastic and IBL over the generic surface. Visibility-buffer bins by program, so fixture materials run their kernels in-app. `Compose` and `Fit` on the GPU with a synthetic overlay source. The one transitional piece of the plan: the old evaluation's writer (`materialSurfaceWrite.hlsli`) emits the new guide targets and records, so existing content keeps rendering beside the new bins until OP5 deletes it. | T2 round trips; T3 multi-closure fixtures lit in deferred and stochastic; simple-pixel bytes and deferred time at baseline; existing content unchanged within tolerance. |
+| **OP5** Cutover | Forward/AVBOIT, deferred hit shading for inline rays, path-tracer hit groups, proxy and coalescing, importers through the library, contributors through the kernel. Delete what §2 lists, including the old evaluation and its writer. | T3: all fixtures in all consumers; raster against path tracer; T4 green with the performance gates; warm load compiles nothing. |
+| **OP6** Visibility and displacement | Coverage classes 1 to 3, mask baking and OMMs from compiled coverage, raster bins and any-hit for class 3, displacement slices. | Programmable-coverage and displacement fixtures in raster, shadows and rays; imported content is all class 0 to 2. |
+| **OP7** Run-time composition | Overlay source registration, weight policies and `blend.*` exports, terrain as a program, the RVT as its cache, the terrain overlay source and mesh blending, decal accumulation. | The §7.1 properties as tests (energy, endpoints, continuity under an animated weight, raster against path tracer); a SARP scene with blended meshes inside the performance gates. |
+| **OP8** Open extension | Kind registration with schemas and storage from outside the module, cover and variant kinds stored, providers of all three shapes from another module, contributor registration for grass and hair. | The external example kind used per pixel in a `Mix`; an example module that supplies one value as a function, one as a resource view written by its own compute pass, and one as a mesh stream, each with its four missing cases exercised; grass with a coat. |
+| **OP9** Content | The Skyrim library and SARP's lowering, offline program sets in the preprocessor, cache formats, glTF and USD extensions through the library. | SARP statics and protocol materials render through library graphs; cache trees verified as the preprocessing doc describes. |
+
+Optical extensions (anisotropy, haze lobe, thin scattering medium, subsurface) follow as kind features, each with the
+per-feature template of slab plan Phase 6. They no longer need storage or compiler work of their own.
+
+Module portability (the reuse plan's R5, R6 and R10) is not a phase. The kernel and input registry give the boundary
+the reuse plan wanted, and its proof (a second host) can follow OP5 at any time.
+
+## 12. Substrate as a reference
+
+| Substrate (public documentation, SIGGRAPH 2023) | Here |
+|---|---|
+| Slabs with horizontal, vertical and coverage operators | Same operators, kept from the slab plan. No `Add`. |
+| Parameter blending as an option on a horizontal blend | `Mix(…, Parameter)`, and the same rule inside the fit. |
+| Closures per pixel and bytes per pixel as project budgets, with compile-time simplification | Per-quality budget; the same fit also runs on the GPU for run-time composition. |
+| Adaptive GBuffer with simple, single and complex tiles | Header plus record; `simple`, `small`, `general` classes. Records in a pool addressed from the visibility bins, which a visibility-buffer renderer can do and a rasterised GBuffer cannot. |
+| Blendable GBuffer: one closure, fixed size | The `SurfaceLite` slice and the simple pixel. |
+| Material graph compiled to HLSL per material, analytic derivatives for Nanite | Per program by structure, with instance data separated; forward-mode derivatives for coordinates only. |
+| DBuffer decals blending parameters | `Screen` overlay source composed by `MixOver`/`LayerOver`. |
+| RVT for landscape, sampled by meshes to blend | The RVT as the terrain program's surface cache; blending as surface composition, not parameter reads. |
+
+## 13. Decisions needed
+
+| ID | Decision | Recommendation |
+|---|---|---|
+| OD1 | GPU program form | Generated HLSL per program for every consumer. |
+| OD2 | Interpreter for the long tail | None. Coalescing and proxies cover uncompiled and rare programs. Revisit only if OP5 measures a bin-count cost coalescing cannot remove. |
+| OD3 | Deferred surface: stored closures or re-evaluation | Stored, in normal form. |
+| OD4 | Record placement | Per-frame pool addressed from the visibility bins, in word-major blocks of 32 records. Measured against a texture array in OP0 (§6.2). |
+| OD5 | Default budget | High 4 closures, 2 covers, 96 B record; medium 2 and 1, 48 B; low `SurfaceLite` (1 and 0), 36 B. Set in OP0 from the fit error table and the record formula of [Materials_Storage_Layout.md](Materials_Storage_Layout.md): 4n + 16 per Slab + 8 per Fuzz + 32 per registered kind + 4 per extra normal + 16 per glint. |
+| OD6 | Guide targets | Keep today's formats and meanings (top interface), owned by the module. SARP's contract becomes these. |
+| OD7 | Inline ray consumers | Deferred hit shading through the visibility bins. |
+| OD8 | Run-time composition | Operators on the normal form in the kernel (§7.2 b), plus static field references (a) and caches (c). No pair compilation, no parameter-lerp operator. |
+| OD9 | Where content lowers to graphs | Offline for static content (cache holds program hash and instance block); at load for protocol materials, against a precompiled program set. |
+| OD10 | `MaterialDescription` | Demoted to an argument of a library function. Importers may build graphs directly. |
+| OD11 | CPU twins | Required for built-in nodes and kinds. Optional for registered ones, which are then checked against the path tracer and reported as such. |
+| OD12 | Surface algebra | `Mix`, `Weight`, `Layer` only. |
+| OD13 | Language basis | MaterialX's standard library as the value-node vocabulary and MaterialX documents as the authoring form; our own surface nodes as a MaterialX library (`brlib`); our own compiled IR and code generation. Not MaterialX's shader generation, not MDL. |
+| OD14 | MaterialX dependency | A submodule pinned to a release tag, building `MaterialXCore` and `MaterialXFormat` only, import side only (importers, tools, preprocessor). Never in SlabCore's compile or run-time path. Not a binary dependency: no Windows archives were visible on the release page. |
+| OD15 | External values | One declaration node with a default and a missing policy; three provider shapes (function, resource view, geometry stream) behind one accessor contract (§3.3). |
+| OD16 | Default missing policy | `default`, silently in release, with diagnostics at link and instance registration and a debug view for sample-time misses. `required` is opt-in per declaration. |
+| OD17 | Code generation | Our compiler emits HLSL for DXC. MaterialX's pattern-node function bodies are imported at build time into a checked-in generated library (§4.3). MaterialX's generators and Slang are not on the generation path. |
+| OD18 | Cover groups | The normal form holds exclusive cover alternatives per layer (§6.1), so a `Mix` in a top costs covers, not copies of the bottom. |
+| OD19 | Overlay sources have a static shape | A source declares the closures and covers its surface can have (typically one slab). The fit plan for (program, source) is then computed at compile time and the GPU only executes it (§16, item 9). |
+
+## 14. Risks
+
+| Risk | Where | Mitigation |
+|---|---|---|
+| Many small bins make evaluation dispatch-bound | OP5 | Measured low in OP0: SaveLab yields about 11 programs, the top two carry 83% of pixels, a near-empty bin costs about 11 µs, an empty one nothing. Coalescing by pixel threshold; bin count and steps under 64 pixels in the T4 report from the first cutover run. |
+| Record pool writes are slow when record-major | OP4 | Measured in OP0: the blocked word-major layout brings them to or below the texture array's. Read locality measured equal to the array (risk retired). |
+| Generated shader count and compile time | OP3, OP9 | Structural identity, offline program sets, proxy rendering, counts in `slab.report`. |
+| Derivative code inflates coordinate-heavy programs | OP2 | Gradients only for coordinate subgraphs; cost reported per program. |
+| Run-time `Fit` register pressure in every kernel | OP4, OP7 | `Compose` and `Fit` compile out of kernels with no overlay source and no over-budget program; the over-budget case is a compile-time fit. |
+| Class 3 coverage spreads through content | OP6 | Baking to class 2 by default; class counts reported; importers never emit class 3. |
+| The big cutover (OP5) hides regressions | OP5 | OP3 and OP4 are complete and tested headless first; cutover compares against the fixed path on content both render. |
+| Corrections mask regressions, as in the slab plan | All | Differences from baseline are attributed, against the f64 reference or the path tracer. |
+
+## 15. Coverage of the gaps doc
+
+| Gaps doc | Answered by |
+|---|---|
+| §5.1 compiler with a GPU target | §4, §5.1, §5.3 |
+| §5.2 program-derived instance layouts | §4.1 stage 3, §5.2 |
+| §5.3 open value inputs | §3.3 |
+| §5.4 custom nodes and functions | §3.4 |
+| §5.5 general composition at run time | §6.1, §7 |
+| §5.6 closure storage | §6.2 |
+| §5.7 compiled visibility, displacement, transmission | §3.6, §5.3 (AVBOIT), §5.4, §5.5 |
+| §5.8 extension at every level | §8 |
+| §5.9 a reference | §10; the path tracer runs the same kernels |
+| §5.10 authoring above `MaterialDescription` | §9 |
+| §6 code generation or interpreter | OD1, OD2 |
+| §6 storage contract | OD3, OD4, OD5 |
+| §6 host and run-time inputs with a generic fetch | §3.3: requirement masks |
+| §6 `MaterialDescription`, `AssetBridge`, caches | OD9, OD10 |
+| §6 which tests replace "within noise" | §10: the fixture set |
+| §6 V1 targets | OD6 |
+
+## 16. To settle in OP0, before implementation
+
+A review of this plan on 2026-12-08 found the items below underspecified. Items 1 to 4 can change the design and come
+first. Each ends OP0 as a section of the language reference, a measurement, or an amended section here.
+
+| # | Item | Why it matters | How to settle it |
+|---|---|---|---|
+| 1 | **Normal-form specification.** The flattening of §6.1 with cover groups, interreflection `g` inside a group, mask correlation between a top's weight and a bottom's, and worst-case counts. | Kinds, storage, the fit and run-time composition all rest on it. Today's lighting handles single-cover chains only. | Write it as a normative section with the equations; prove it against `SlabCompose`'s enumerated paths on the multi-closure fixtures before any GPU work. |
+| 2 | **Program census.** How many distinct programs real content produces under the proposed canonicalisation, and how visible pixels distribute over them. | OD1, OD2 and coalescing assume a few dozen programs carry almost every pixel. The bin dispatch cost per program is unmeasured. | Run the existing lowering and a canonical hash over the SARP SaveLab statics and the glTF and USD fixtures; histogram pixels per program from a capture. Measure the cost of one near-empty bin in today's evaluation chain. |
+| 3 | **Storage spike.** Record pool against a texture array, with synthetic records in today's renderer. | The deferred pass is DRAM-bound, and the pool's locality is the plan's least proven performance claim. Record sizes freeze in OP2. | A throwaway branch: write 16 to 80 B records for a chosen fraction of pixels both ways and time deferred and stochastic reads with the statistical profiler. Also confirm the pixel-list order the address computation assumes, and how contributors and terrain regions get addresses. |
+| 4 | **Programs created at run time.** Generated sources appear when a material streams in, but the shader store's keys cover the include-prefix table, which must not change mid-run, and the kind dispatch is generated before anything compiles. | Decides whether run-time code generation is a file under a fixed root, a virtual source, or restricted to the preprocessor. | Read the shader store and `PSOManager` paths for generated includes; decide the form and the async compile and proxy hand-off; state what a registry change (a new provider or kind mid-run) invalidates. |
+| 5 | **Animated and per-object parameters.** Skyrim content animates UV offsets, alpha and emissive through controllers, and objects may override material values. | The instance layout (§4.1 stage 3) assumes edits are rare. A per-frame rewrite of constant blocks through the journal may be too slow, and per-object values need a home that is not the material's block. | Inventory what SARP animates today and how it publishes it. Define slot classes: material constant, per-frame dynamic (a separately published small buffer), per-instance (instance data provider). |
+| 6 | **Ray consumer inventory.** Every pass that traces, whether it needs coverage only or a full surface, and whether it uses inline queries or hit shaders. | Deferred hit shading (OD7) restructures each inline consumer. Programmable coverage (class 3) cannot run inside an inline query loop. | A table of consumers from the code (reflections, CLod ray hits, shadow and stochastic visibility rays, the path tracer). Rule for class 3 in inline queries: a baked approximation, or a generated switch over the few class-3 programs present. |
+| 7 | **Bit-level storage layout.** Guide target formats, header bits, per-kind record layouts, and exactly which `Slab` closure is "simple". | The simple pixel must be recoverable from the guide targets alone, and the current targets may not hold F90 or diffuse roughness. | Write the layout section with precision bounds, as `SlabStorage.h` documents today's. Follows item 3. |
+| 8 | **Derivative rules.** Gradients through a texture sample (dependent reads), through `branch`, and for integer and boolean values; iterative techniques. | Dependent UVs (parallax, distortion) need a stated approximation. MaterialX graphs have no loops, so parallax occlusion mapping cannot be a subgraph. | Rule: a sample's result carries no gradient unless its node provides one, so a dependent read filters with the gradients of its non-texture terms. Iterative techniques are custom nodes that take a texture handle, which means handles are values the instance layout must carry through to node arguments. |
+| 9 | **Fit plans.** The merge order for a program over budget and for each (program, overlay source) pair, and the `Merge` and `ToSlab` mathematics for the existing kinds (`Slab`, `Fuzz`, the glint variant, the dielectric and fuzz covers). | Continuity in the blend weight (§7.1) requires the plan to be shape-only. The kinds' merge rules do not exist yet. | Specify the plan as compile-time data. Derive each kind's rules with their albedo bounds in the reference first (OP2's fit error table then measures them). |
+| 10 | **Coalescing rule.** What "a subset of another program" means. | General graph subsumption is not tractable or needed. | Define it on optional inputs: two programs coalesce when they come from the same graph with different sets of optional inputs connected, and the absent ones have neutral defaults. Library functions declare which inputs are optional. |
+| 11 | **Texture streaming feedback.** What generated code reports for each sample, with computed coordinates, explicit levels and array indices. | Streaming is per material and per fixed slot today (`materials.textures`). | Extend the feedback contract to span roles; state the cost per sample and whether coverage-slice samples report. |
+| 12 | **MaterialX mapping details.** Which inputs are `uniform` (program) and which are instance data; texture coordinate origin (1.39.6 unified it across targets); colour-space and unit attributes; `geompropvalue` names to mesh streams; tokens and UDIMs; node versions and the upgrade policy for the pin. | These decide whether a document from another tool renders the same here. | A mapping table in the language reference, with one fixture per row. |
+| 13 | **Numeric semantics.** Precision of values (float or half per type), division by zero, NaN and negative-base rules where the current graph and MaterialX differ. | The f64 reference, the generated HLSL and imported functions must agree at the edges. | State MaterialX's behaviour as the rule and list the exceptions kept from `SlabGraph` (for example `Divide` returning 0). |
+| 14 | **Debug outputs.** The mip, parallax and RVT debug fields that live in `MaterialInputs` today. | They disappear with the struct. | Named debug taps: a compile variant of a program that routes a chosen value to the debug target. Decide whether that is a program variant or a separate slice. |
+| 15 | **Performance fixtures.** | The fixture set of §10 checks capability, not cost. | Add a heavy graph, a many-program scene and a blended-terrain scene to the baseline, each with a budget. |
+| 16 | **Program selection in the path tracer.** CLod picks a material per cluster (descriptor word 15 and the portal base, through an unbounded palette), and DXR picks a hit group per instance and geometry. A per-program hit group cannot be reached through those offsets alone. | §5.3's "hit group per program" needs a mechanism. | Settled (findings doc): after `HitObject::TraceRay`, look up the cluster's program, call `HitObject::SetShaderTableIndex` (present in the vendored DXC; path tracing is `lib_6_10`), `MaybeReorderThread` on the program, `Invoke`. The state object is rebuilt in the background when programs change (no `AddToStateObject` in the RHI). Not yet run on hardware. |
+| 17 | **Budget arithmetic.** OD5's 80 B record does not hold 4 closures and 2 covers at 16 B each (96 B), before per-closure area weights, normal indices, the basis table and the cover groups' fractions and parents. | The budget presets and the fit error table rest on real record sizes. | Size the record's fixed parts in item 7, then set OD5 from them. |
+| 18 | **Emission under covers.** The root holds one emission, but a bottom's emission is attenuated by the covers above it. | The normal form must say where that attenuation happens. | In item 1: per-closure emission attenuated at light time, or folded into the root at normal incidence when flattening. |
+| 19 | **History reads.** Records live in a per-frame pool. A temporal pass that reads last frame's surface would need the previous pool. | Decides whether the pool is double-buffered. | Inventory temporal readers with item 6. Proposed rule: history reads use the guide targets only. |
+| 20 | **Coverage class 1 with UV transforms.** Imported alpha-tested content commonly carries an affine UV transform (`KHR_texture_transform`, Skyrim UV offset and scale). | Without it, most such content falls to class 2 and is baked. | Admit an affine transform from instance constants in class 1. |
+
+Items 16 to 20 were added in the review of 2026-12-08.
+
+## 17. Status
+
+| Phase / item | State | Notes |
+|---|---|---|
+| §13 decisions | Accepted as recommended, 2026-12-08 | OD5's numbers set 2026-12-09 from items 7 and 17. |
+| Items 4, 5, 6, 11, 14, 16, 19 | Settled 2026-12-08 | [Materials_Overhaul_OP0_Findings.md](Materials_Overhaul_OP0_Findings.md) has the rules and its "Changes to the plan" table. Open: `SetShaderTableIndex` on hardware; a census of the controllers in SaveLab content. |
+| OP0 MaterialX, `brlib`, fixtures | Done 2026-12-08 | Submodule `ThirdParty/MaterialX` v1.39.6, built by `cmake/MaterialX.cmake` (Core and Format only, option `BASICRENDERER_WITH_MATERIALX`; MaterialX's own CMake is not used). `brlib` names are `br`-prefixed (`brsurface`, `br_mix` with MaterialX's `bg`/`fg`/`mix`, `br_weight`, `br_layer`, `br_external`, `br_slab`, `br_fuzz`, `br_material`); covers have no nodes, they are what a Layer's top makes; glints are a `br_slab` feature; only `blend_height` is exported so far. 15 fixtures pass `MaterialsMtlxFixtureTests` (stricter than `validate()`: every node must resolve), two rejection tests. For §4.3: the import must also translate `genglsl/lib/mx_math.glsl`; `transform*` nodes become compiler rules; `hextilednormalmap` and `heighttonormal` belong to our texture work. |
+| Items 1, 18 (normal form) | Done 2026-12-08 | [Materials_Normal_Form.md](Materials_Normal_Form.md) rules N1-N11; `SlabNormalForm.h/.cpp` and `SlabNormalFormTests` (15 tests) in SlabCore. Changes §6.1 (note there), §7.1 (MixOver as a root split; order Compose, fold emission, Fit), §6.4 and item 9 (merges on Mix siblings re-resolve `g`; fit error measured against enumerated paths), item 7 (record carries the split table and paths). Open: per-closure occlusion under MixOver, complementary masks, GPU form of the state sum (OP4), per-closure normals. |
+| Item 2 (census) | Done 2026-12-08 | [Materials_Overhaul_Census.md](Materials_Overhaul_Census.md). Programs: SaveLab 11 (lower bound: host-side changes after load not counted), Bistro 7, Zorah 5, USD trees 2, fixtures 11. One SaveLab frame: 1,044 materials, base+normal 64.9% of pixels, masked foliage 18.1%, terrain 8.6%. OD1 and OD2 hold. Changed §4.1 stage 3 (endpoint rule narrowed), §4.2 (threshold), §14. Tools in the scratchpad. |
+| Items 8, 12, 13 (language reference) | Done 2026-12-08 | [Materials_Language_Reference.md](Materials_Language_Reference.md): input classes (connected, provider-bound, binding, static, material constant); MaterialX UV origin inside graphs with the flip at `texcoord` and sample, cancelled by the compiler; colour spaces and units resolved at load or as static decode; no UDIM or sequences; float32 values, `SlabGraph`'s total-and-finite exceptions kept and extended; analytic forward-mode derivatives in every consumer, a sample's result has none, three-point only for pure nodes. 11 fixtures added (26 total, all valid). For §4.3: the importer must turn `dFdx`/`dFdy` in `mx_aastep` into gradient parameters, rewrite matrix products for row-major and keep GLSL `mod`. `br_material.alpha_cutoff` is no longer `uniform` (Skyrim animates it). Trap: MaterialX's `geomcolor` returns 0 when missing, so importers wanting white use `geompropvalue "color0"` with a default. The reference's §4 lists further plan edits, to apply when OP1 starts. |
+| Items 9, 10 (fit, coalescing) | Done 2026-12-08 | [Materials_Fit.md](Materials_Fit.md); `SlabFit.h/.cpp`, `SlabFitTests` (about 22 s). Coverage and U exact in every row. Albedo error: opaque merges in a Mix 0.002-0.10; two different covers 0.25-0.64; folds 0.2-0.5. Plans identical across weights; continuity tested. OD5: 4/2 fits every fixture with no operation; keep 1 cover at medium; bytes wait on item 17. Open: fold roughness default, fuzz+coat merges, `Merge`/`ToSlab` for registered kinds, GPU encoding of plans, whether an inexact coalescing should use the proxy. |
+| Items 3, 15, baseline | Done 2026-12-09 | [Materials_Overhaul_Storage.md](Materials_Overhaul_Storage.md). Baseline (statistical profiler): SaveLab stochastic 1711x1048 eval 1.02-1.04 ms, deferred 0.278 ms; demo 2560x1600 eval 0.65 ms (fixtures), 1.74 ms (stress panel); about 43.8 B written per covered pixel. OD4: pool in blocks of 32 (§6.2). Performance fixtures defined (heavy graph, many programs, blended terrain) with budgets. Spike patch in the scratchpad (`storage_spike.patch`), reverted from the tree. Open: a terrain-heavy SaveLab baseline (the region pass did not run), the contributor tail path unmeasured. |
+| Primitive list review | Done 2026-12-09 | The pbrlib value helpers (`artistic_ior`, `blackbody`, the roughness and hair absorption helpers) output values, not closures: reclassified as primitives (96 primitive names, 48 flattened, 28 excluded). `geompropvalueuniform` (filename, string) resolves at instance registration as a binding, not as static code, so per-mesh values do not split programs. Noise, `splitlr`/`splittb` and `normalmap` carry derivative and provider requirements (language reference §3). |
+| Items 7, 17 (layout, OD5 bytes) | Done 2026-12-09 | [Materials_Storage_Layout.md](Materials_Storage_Layout.md); `SlabRecord.h/.cpp`, `SlabRecordTests`. Simple-pixel texels bit-identical to today apart from `Emissive.a`; decoded records light within 0.41% (limit 1%). OD5 set (§13). Fit gains two last-resort operations (drop the variant, then `ToSlab`), so any cap of 20 B or more is reachable. Coated pixels cost 32 B more than today (SaveLab has none). §6.3: the small class also needs no registered kind and at most one extra basis. Open: GPU twin (OP4), compact 8 B grey-coat payload, more than 4 closures. |
+| OP0 | Done 2026-12-09, except the terrain-heavy baseline | Exit gate met: fixtures validate against stdlib and `brlib`, primitive list reviewed, baseline recorded. The terrain-heavy SaveLab baseline is due before OP4's storage work. Each OP0 document's "changes to the plan" sections not yet folded into the plan text are applied when the phase that uses them starts. |
+| OP1 | Not started | |

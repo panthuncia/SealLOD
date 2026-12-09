@@ -1,0 +1,81 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709_scene">
+  <!--
+    Fixture: colour spaces (Materials_Language_Reference.md §1.3). The rendering space is lin_rec709_scene.
+    Expected handling:
+      srgb_rec709_scene texture, and the deprecated alias srgb_texture: an sRGB view (hardware decode), no code.
+      lin_ap1_scene texture: a static 3x3 matrix after the sample.
+      g22_rec709_scene texture: a static power 2.2 after the sample.
+      data texture: nothing.
+      color3 value in lin_ap1_scene: converted on the CPU at load; the slot holds the converted value.
+      geomcolor declared srgb_rec709_scene: a static sRGB decode after the fetch.
+      br_external color3 declared lin_ap1_scene: the link inserts a static conversion if the provider's space differs.
+    The scope rule is exercised too: the nodegraph declares srgb_rec709_scene, so the unannotated constant tint is sRGB.
+  -->
+  <nodegraph name="NG_colorspaces" colorspace="srgb_rec709_scene">
+    <texcoord name="uv" type="vector2" />
+    <image name="tex_srgb" type="color3">
+      <input name="file" type="filename" value="textures/cs_srgb.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <image name="tex_srgb_old" type="color3">
+      <input name="file" type="filename" value="textures/cs_srgb_old.png" colorspace="srgb_texture" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <image name="tex_ap1" type="color3">
+      <input name="file" type="filename" value="textures/cs_acescg.exr" colorspace="lin_ap1_scene" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <image name="tex_g22" type="color3">
+      <input name="file" type="filename" value="textures/cs_gamma22.png" colorspace="g22_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <image name="tex_data" type="color3">
+      <input name="file" type="filename" value="textures/cs_mask.png" colorspace="data" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <geomcolor name="vcolor" type="color3" colorspace="srgb_rec709_scene" />
+    <br_external name="paint" type="color3" colorspace="lin_ap1_scene">
+      <input name="name" type="string" value="paint.color" />
+      <input name="default" type="color3" value="0.2, 0.3, 0.4" />
+    </br_external>
+    <multiply name="m1" type="color3">
+      <input name="in1" type="color3" nodename="tex_srgb" />
+      <input name="in2" type="color3" value="0.8, 0.7, 0.6" colorspace="lin_ap1_scene" />
+    </multiply>
+    <multiply name="m2" type="color3">
+      <input name="in1" type="color3" nodename="tex_srgb_old" />
+      <input name="in2" type="color3" value="0.5, 0.5, 0.5" />
+    </multiply>
+    <add name="a1" type="color3">
+      <input name="in1" type="color3" nodename="m1" />
+      <input name="in2" type="color3" nodename="m2" />
+    </add>
+    <add name="a2" type="color3">
+      <input name="in1" type="color3" nodename="a1" />
+      <input name="in2" type="color3" nodename="tex_ap1" />
+    </add>
+    <multiply name="a3" type="color3">
+      <input name="in1" type="color3" nodename="a2" />
+      <input name="in2" type="color3" nodename="tex_g22" />
+    </multiply>
+    <multiply name="a4" type="color3">
+      <input name="in1" type="color3" nodename="a3" />
+      <input name="in2" type="color3" nodename="vcolor" />
+    </multiply>
+    <mix name="a5" type="color3">
+      <input name="bg" type="color3" nodename="a4" />
+      <input name="fg" type="color3" nodename="paint" />
+      <input name="mix" type="color3" nodename="tex_data" />
+    </mix>
+    <output name="albedo" type="color3" nodename="a5" />
+  </nodegraph>
+
+  <br_slab name="painted" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_colorspaces" output="albedo" />
+    <input name="emission" type="color3" value="0.1, 0.05, 0.0" colorspace="lin_ap1_scene" />
+  </br_slab>
+  <br_material name="M_mapping_colorspaces" type="material">
+    <input name="surface" type="brsurface" nodename="painted" />
+  </br_material>
+</materialx>

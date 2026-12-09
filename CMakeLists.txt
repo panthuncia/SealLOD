@@ -161,6 +161,7 @@ set(BASICRHI_ENABLE_VULKAN ON CACHE BOOL "Build the Vulkan backend BasicRenderer
 set(OPENRENDERGRAPH_ENABLE_MEMORY_UI ON CACHE BOOL "Build the OpenRenderGraph memory widget used by BasicRenderer." FORCE)
 set(OPENRENDERGRAPH_ENABLE_SCHEDULE_UI ON CACHE BOOL "Build the persistent schedule inspector used by BasicRenderer." FORCE)
 option(BASICRENDERER_BUILD_BRNIFLY "Build the GPL-separated BRNifly NIF middleware executable" ON)
+option(BASICRENDERER_WITH_MATERIALX "Build MaterialX (MaterialXCore, MaterialXFormat; ThirdParty/MaterialX) for import-side tools" ON)
 set(BASICRENDERER_VULKAN_INCLUDE_DIR "" CACHE PATH "Preferred Vulkan SDK include directory. Leave empty to auto-detect a Vulkan SDK with VK_EXT_descriptor_heap.")
 
 function(basicrenderer_detect_vulkan_headers out_var)
@@ -389,6 +390,12 @@ if(BASICRHI_ENABLE_RESHAPE)
 endif()
 
 add_subdirectory("ThirdParty")
+# MaterialX's document model and XML reader, import side only: the materials module's tools link it, SlabCore and the renderer
+# never do (cmake/MaterialX.cmake; docs/material/Materials_Overhaul_Plan.md, OD14).
+if(BASICRENDERER_WITH_MATERIALX)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/MaterialX.cmake")
+    basicrenderer_add_materialx("${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/MaterialX")
+endif()
 set(ORG_MODULE_SERVICES_ENABLE_DXC ON CACHE BOOL "" FORCE)
 set(ORG_MODULE_SERVICES_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RendererDependencies.cmake")

@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: open_pbr_surface, MaterialX libraries only (Overhaul plan §3.0, §9; mapped at the shader node to the library
+    function OpenPBRSurface). Textured base colour, roughness and normal; a coat, fuzz and emission so every part of the
+    mapping is exercised.
+  -->
+  <nodegraph name="NG_inputs">
+    <texcoord name="uv" type="vector2" />
+    <image name="base_color_value" type="color3">
+      <input name="file" type="filename" value="textures/leather_albedo.png" colorspace="srgb_texture" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <image name="roughness_value" type="float">
+      <input name="file" type="filename" value="textures/leather_roughness.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <image name="nmap" type="vector3">
+      <input name="file" type="filename" value="textures/leather_normal.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <normalmap name="normal_value" type="vector3">
+      <input name="in" type="vector3" nodename="nmap" />
+    </normalmap>
+    <output name="base_color" type="color3" nodename="base_color_value" />
+    <output name="roughness" type="float" nodename="roughness_value" />
+    <output name="normal" type="vector3" nodename="normal_value" />
+  </nodegraph>
+  <open_pbr_surface name="leather" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_inputs" output="base_color" />
+    <input name="specular_roughness" type="float" nodegraph="NG_inputs" output="roughness" />
+    <input name="coat_weight" type="float" value="0.3" />
+    <input name="coat_roughness" type="float" value="0.1" />
+    <input name="fuzz_weight" type="float" value="0.2" />
+    <input name="fuzz_color" type="color3" value="0.8, 0.7, 0.6" />
+    <input name="emission_luminance" type="float" value="0.0" />
+    <input name="geometry_normal" type="vector3" nodegraph="NG_inputs" output="normal" />
+  </open_pbr_surface>
+  <surfacematerial name="M_open_pbr_surface" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="leather" />
+  </surfacematerial>
+</materialx>

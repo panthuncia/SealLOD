@@ -1,0 +1,393 @@
+# Storage layout 7: guide targets, header and record
+
+Status: normative for OP4, 2026-12-09. It settles [overhaul plan](Materials_Overhaul_Plan.md) §16 items 7 and 17 and
+gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It stores the
+[normal form](Materials_Normal_Form.md) (its terms: closure, split, path, presence fraction `f`, top, cover) in the
+per-frame record pool of [the storage spike](Materials_Overhaul_Storage.md) (OD4).
+
+The CPU encoder and decoder are `Plugins/Materials/SlabCore/{include/SlabCore/SlabRecord.h, src/SlabRecord.cpp}`. The
+proof is `SlabRecordTests` (SlabCore's standalone build, about 0.1 s). It checks every bound in section 6 and prints the
+tables of sections 6 and 7. The GPU twin (`slabStorage.hlsli`) is OP4's; it must match this text bit for bit.
+
+Layout 7 replaces layout 6 (`SlabStorage.h`) at the OP5 cutover. The two are never mixed in one frame.
+
+## 1. What a covered pixel stores
+
+| Part | Where | Who has it |
+|---|---|---|
+| Guide targets | V1 targets, formats unchanged | Every covered pixel |
+| Header | `br.surface.slab-header`, R32_UInt | Every covered pixel. 0 is background. |
+| Record offset | `materials.surface.record-offset`, R32_UInt (new) | Complex pixels only (header not simple, not domain) |
+| Record | `materials.surface.record-pool`, a structured buffer of uint (new) | Complex pixels only |
+
+A **simple** pixel stores exactly what it stores today: the guide targets and the header. A **complex** pixel adds 4 B
+of offset and its record. A **domain** pixel (a contributor's own BSDF) stores the guide targets and the header.
+
+Retired at layout 7: Payload0 and Payload1 (the coat), `br.surface.slab-fuzz`, `br.surface.slab-glint` and
+`materials.surface.slab-ext`. Their contents move into the record. The material table lookup for EON sigma
+(`LoadOpenPBRMaterialInfo(...).baseDiffuseRoughness`) also goes: the guide's `Emissive.a` carries it (section 2).
+
+## 2. Guide targets (OD6)
+
+### 2.1 Formats and meanings
+
+The formats are today's. The module owns the meanings. Every reader that is not the closure lighting (SSR, AO, the
+denoisers, the upscaler, history reads) reads only these.
+
+| Target | Format | Channels | Meaning |
+|---|---|---|---|
+| BaseColorOpacity | R8G8B8A8_UNorm | rgb, a | Guide diffuse albedo (linear). Coverage `C` as the coverage output wrote it. |
+| NormalRoughness | R16G16B16A16_Float | xyz, w | **Basis 0**: the guide normal (unit, world space). Guide perceptual roughness. |
+| SpecularAo | R8G8B8A8_UNorm | rgb, a | `sqrt(F0)` of the guide specular (BF-21). Root occlusion. |
+| Emissive | R16G16B16A16_Float | rgb, a | Root emission, folded at the sample's `V` (normal form N8). **Guide EON diffuse roughness** (new in layout 7; was 0 and unread). |
+| Motion, Identity, Records | unchanged | | unchanged |
+
+### 2.2 The projection
+
+The guide of any surface is computed from its form after the fit, with weights normalized to the root (section 4.3).
+Fuzz closures are left out of every guide quantity (a fuzz lies on the interface beneath it, as today).
+
+- **Base closures** are the non-Fuzz closures that lie in no `Layer`'s top.
+- **Top-interface closures** are the non-Fuzz closures that lie beneath no `Layer` whose top holds a non-Fuzz closure.
+- Diffuse albedo, F0 and EON sigma: the base closures' values, weighted by their area weights `w_i`. A medium closure's
+  diffuse albedo is 0.
+- Normal: the normal of the top-interface closure with the largest `w_i` (ties: the first in preorder). This is basis 0.
+- Roughness: `(Σ w_i r_i⁴ / Σ w_i)^(1/4)` over the top-interface closures (α² averaged, as the fit merges).
+- With no top-interface closure (only fuzz): closure 0's normal and roughness 1.
+
+On today's surfaces this gives today's meanings (layout 2, D6): a coated pixel shows the coat's normal and roughness and
+the base's colours; a fuzz pixel shows the interface beneath the fuzz. `SlabRecordTests` checks it on a fuzz over a coat
+over a base.
+
+### 2.3 The simple pixel
+
+A pixel is **simple** when its form, after the fit and the root normalization, is:
+
+- exactly one closure, of kind `Slab`;
+- with `F90 = saturate(50 F0)` per channel (`SlabF90FromF0`, within 1e-6);
+- with no distribution variant (no glint);
+- isotropic (layout 7 has no tangent; a future anisotropic feature makes a closure non-simple).
+
+Anything else is allowed: coloured F0 (a specular tint folds into F0), any diffuse roughness (it is in `Emissive.a`), any
+emission, any normal. A medium flag does not matter: a lone medium slab has no diffuse lobe, and its transmittance only
+matters to forward consumers, which do not read storage.
+
+Its closure is read from the guide targets alone: diffuse = BaseColorOpacity.rgb, F0 = SpecularAo.rgb², F90 =
+`saturate(50 F0)`, roughness = NormalRoughness.w, EON sigma = Emissive.a, normal = NormalRoughness.xyz, weight 1.
+
+Why this restriction:
+
+- Today's targets hold no F90 and no specular tint beyond F0. Every slab today derives F90 from F0
+  (`slabLighting.hlsli`), so every pixel that is simple today stays simple.
+- Today's targets hold no diffuse roughness either; lighting reads it from the material's OpenPBR row through the
+  identity record. The overhaul removes that row, and `Emissive.a` was written 0 and read by nobody. So it carries EON
+  sigma at no byte cost.
+- A program whose closure has a connected F90 is never simple. The compiler decides this statically; the CPU encoder
+  tests the values.
+
+A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` writes today, except `Emissive.a`.
+`SlabRecordTests` checks this on 2000 random closures.
+
+## 3. Header (R32_UInt)
+
+| Bits | Field | Notes |
+|---|---|---|
+| 0-3 | layout version | 7. 0 with all other bits 0 is background. |
+| 4-6 | closure count `n` | 0-4 (0 only for domain pixels). Layout 7 stores at most 4 closures. |
+| 7-9 | cover count | Closures that lie in some `Layer`'s top (OD5's "covers"). |
+| 10-11 | extra bases | Bases stored in the record beyond basis 0, 0-3. |
+| 12 | simple | One Slab closure in the guide targets; no record, no offset. |
+| 13 | domain | A contributor's own BSDF lights the pixel (layout 5's meaning). |
+| 14 | overlay | Composed at run time; the record has the budget cap's size. Informational. |
+| 15 | state sum | Some node inside a top (the top's root included) has `f < 1`. Clear: N5's product form is exact for every closure. |
+| 16 | kind: Slab closure | Any closure of kind Slab. |
+| 17 | kind: Fuzz closure | |
+| 18 | kind: registered closure | Any closure of kind 16-31. |
+| 19 | variant: glint | Any closure carries a glint. |
+| 20 | cover: dielectric | A medium closure lies in a top. |
+| 21 | cover: fuzz | A Fuzz closure lies in a top. |
+| 22 | cover: opaque | An opaque closure lies in a top (it transmits nothing). |
+| 23-30 | reserved | 0. |
+| 31 | written | As today. |
+
+A simple slab's header is `0x80011017`.
+
+**Classification** (plan §6.3), per pixel, from the header alone:
+
+| Class | Rule |
+|---|---|
+| background | header 0 |
+| domain | bit 13 |
+| simple | bit 12 |
+| small | `n ≤ 2`, covers ≤ 1, no registered kind, extra bases ≤ 1 |
+| general | everything else |
+
+A tile's class is the largest of its pixels'. The OR of bits 15-22 over a tile selects the lighting permutation within
+the class (for example, a small tile without bit 19 compiles out the glint). Glints are a built-in variant, so they are
+allowed in small.
+
+## 4. Record
+
+### 4.1 Addressing (OD4)
+
+A record is a whole number of 32-bit words. Records live in blocks of 32, word-major: word `k` of the 32 records of a
+block is one contiguous run of 32 words.
+
+- A program's record size `R` (words) is a compile-time constant. An overlay pixel's is the budget cap's.
+- A bin's base `B` (in words) is a byte-weighted exclusive scan over the bins of `ceil(count / 32) · 32 · R`. It is a
+  multiple of 32, so blocks are aligned.
+- The record of the pixel at index `i` in its bin has offset `O = B + (i & ~31) · R + (i & 31)`. The offset target
+  holds `O`.
+- **Word `k` of the record is at pool word `O + 32 k`.** A reader needs only `O`; it never needs `R`.
+- A contributor in the tail region allocates one block per wave with one atomic; the same formula holds with `i` its
+  lane.
+
+`SlabRecordTests` checks the formula on bins of sizes 1 to 100 and record sizes 1 to 24 words: every word has its own
+address inside its bin, and word `k` of neighbouring records is adjacent.
+
+### 4.2 Order
+
+| Part | Words |
+|---|---|
+| Shape word | 1 |
+| Fraction words | `n − 1`, one per split in preorder |
+| Closure payloads | per closure in preorder, at its kind's size (section 5) |
+| Extra bases | header bits 10-11, 1 word each |
+| Variants | one glint payload (4 words) per closure whose payload has the variant bit, in closure order |
+
+So the structure is `n` words, and the record is `n + Σ payload + extra bases + 4 · glints` words. A reader knows each
+part's position after reading the shape word and the closure payloads' first words.
+
+### 4.3 Structure
+
+**Canonical order.** Closures and splits are numbered in preorder of the surface tree: a split before its side 0, side 0
+before side 1. The encoder reorders the form so; the decoder returns that order.
+
+**Root normalization.** Weights are stored relative to the root. A deferred pixel is opaque: the coverage output has
+already decided it, and BaseColorOpacity.a carries `C`. So the stored root has weight 1 and the decoded form lights as
+the original divided by the root's own weight (N4 is linear in the weights and its probabilities use only fractions).
+
+**Shape word.**
+
+| Bits | Field |
+|---|---|
+| 0-9 | Tree code, preorder, read from bit 0. A split is `1` then its kind bit (0 `Mix`, 1 `Layer`). A closure is `0`. `n` closures take `3n − 2` bits. Unused bits are 0. |
+| 10-29 | Closure `i`'s kind id at bits `10 + 5i`, 5 bits (built-in 0-15, registered 16-31). |
+| 30-31 | Reserved, 0. |
+
+Paths are not stored: they follow from the tree code. The split count is always `n − 1`, because pruning (N3) removes
+every split with an empty side.
+
+**Fraction words.** Word `1 + s` holds split `s`'s two children's presence fractions `f`: side 0 in bits 0-15, side 1 in
+bits 16-31, unorm16. A child's `f` is its area weight over the split's. At a `Mix` the encoder keeps
+`q0 + q1 ≤ 65535`. Weights follow as products: `w(node) = Π f` along its path. This also gives every split's weight,
+which N4 needs.
+
+## 5. Payloads
+
+Covers have no payload. A cover is the interface of its closure (normal form §2): a medium Slab closure in a top is a
+dielectric cover, a Fuzz closure a fuzz cover, an opaque closure a cover that transmits nothing.
+
+### 5.1 Slab closure (4 words, 16 B)
+
+| Word | Bits | Field | Encoding |
+|---|---|---|---|
+| 0 | 0-29 | Opaque: diffuse albedo rgb. Medium: `T(1)` rgb, the medium's normal-incidence transmittance over the closure's crossing distance. | Opaque: 10-bit unorm of `sqrt(c)` per channel. Medium: 10-bit linear unorm. r bits 0-9, g 10-19, b 20-29. |
+| 0 | 30 | medium | |
+| 0 | 31 | variant: a glint payload follows (section 4.2) | |
+| 1 | 0-29 | F0 rgb | 10-bit unorm of `sqrt(F0)` |
+| 1 | 30-31 | basis index (0 = guide normal, 1-3 = extra bases in order) | |
+| 2 | 0-29 | F90 rgb | 10-bit linear unorm |
+| 2 | 30-31 | reserved, 0 | |
+| 3 | 0-15 | perceptual roughness | unorm16 |
+| 3 | 16-31 | Opaque: EON sigma. Medium: cover darkening (1 = physical; the only value the form makes). | unorm16 |
+
+A medium closure has no diffuse lobe, so its diffuse fields carry its cover's data. Storing `T(1)` rather than the
+medium and the crossing distance is exact for lighting: N4 uses only `T(1)` (normal form §2, "cover leaf"). The decoder
+returns a medium of transmittance `T(1)` over distance 1, crossed over 1 when the closure is in a top.
+
+### 5.2 Fuzz closure (2 words, 8 B)
+
+| Word | Bits | Field | Encoding |
+|---|---|---|---|
+| 0 | 0-29 | colour rgb | 10-bit unorm of `sqrt(c)` |
+| 0 | 30-31 | reserved, 0 (a fuzz is never a medium and has no specular lobe for a variant) | |
+| 1 | 0-15 | fuzz roughness | unorm16 |
+| 1 | 16-17 | basis index | |
+| 1 | 18-31 | reserved, 0 | |
+
+### 5.3 Registered closure kind (8 words, 32 B)
+
+A Slab payload (the base the kind is built from, `ClosureKindModel::FromBase`), then the kind's 16-byte record
+(`EncodeRecord`) unchanged. The kind id is in the shape word. A registered kind that needs more than 16 bytes needs a
+declared size per kind (open).
+
+### 5.4 Extra basis (1 word, 4 B)
+
+The octahedral encoding of the unit normal (`OctEncode`, as `slabStorage.hlsli`), x in bits 0-15 and y in bits 16-31,
+snorm16 (`round(v · 32767)`).
+
+### 5.5 Glint variant (4 words, 16 B)
+
+`EncodeGlint` (`SlabGlint.h`) unchanged, plus the glint strength `s` (Materials_Fit.md §2: `S' = 1 + s(S − 1)`) as a
+6-bit unorm in word 1 bits 26-31, which `EncodeGlint` leaves free. `s = 1` is the full glint.
+
+## 6. Precision bounds
+
+Rounded to nearest. "Bound" is the analytic bound; `SlabRecordTests` checks every field against it over 2000 simple and
+3000 complex random surfaces (each with a Mix, a Layer, a medium or fuzz top, random normals, registered kinds and
+glints), and records the worst value. Ratios are error over the bound at that value.
+
+| Field | Encoding | Bound | Worst measured |
+|---|---|---|---|
+| Simple diffuse albedo | unorm8 | 1/510 | at the bound |
+| Simple F0 | unorm8 of `sqrt` | `2√F0 / 510 + 1/510²` (F0 = 0.04 is exact) | at the bound |
+| Simple roughness, EON sigma | half | 2^-11 relative | 0.97 of it |
+| Simple normal, basis 0 | half xyz, renormalized | 1e-3 rad | 3.7e-4 rad |
+| Emission | half | 2^-11 relative | 0.97 of it |
+| Record diffuse albedo, F0, fuzz colour | 10-bit unorm of `sqrt` | `2√c / 2046 + 1/2046²` (F0 = 0.04: 2.0e-4, 0.49%) | at the bound |
+| Record cover `T(1)`, F90 | 10-bit linear unorm | 1/2046 = 4.9e-4 | at the bound |
+| Record roughness, EON sigma, fuzz roughness | unorm16 | 1/131070 = 7.6e-6 | at the bound |
+| Presence fraction | unorm16 | 7.6e-6 | |
+| Closure weight | product of fractions | depth × 7.6e-6, plus 1.5e-5 at a clamped Mix | 0.39 of it |
+| Extra basis normal | octahedral snorm16 | 1e-4 rad | 6.4e-5 rad |
+| Glint fraction, blend, strength | 11 bits, unorm8, unorm6 | 1/4096, 1/510, 1/126 | at the bound |
+| Registered kind record, kinds, shape, paths, flags | bits | exact | exact |
+
+Against today's layout 6: the record's F0 is four times finer than the guide's `sqrt` unorm8 (0.05: 0.44% against
+1.75%), but more than ten times coarser than layout 6's half cover F0 (0.04: 0.49% against 0.04%). The cover's `T(1)` is as fine as
+layout 6's half near 1 (4.9e-4). Roughness is finer than half everywhere above 0.03.
+
+**Lighting.** Each fixture is flattened, encoded, decoded, and both forms are lit by `NormalFormModel` (N4) over 210 light
+and view pairs, mirror directions included. The error is `max |a − b| / max(|b|, 1e-3)`. The test requires 1%.
+
+| Fixture | Closures | Covers | Record bytes | Class | Error |
+|---|---|---|---|---|---|
+| single slab | 1 | 0 | 0 | simple | 0.0030 |
+| single slab, F90 0.6 | 1 | 0 | 20 | small | 0.0029 |
+| coat over slab | 2 | 1 | 40 | small | 0.0041 |
+| Mix(dielectric, metal) | 2 | 0 | 40 | small | 0.0022 |
+| Layer(Mix(W(fuzz), coat), slab) | 3 | 2 | 52 | general | 0.0039 |
+| three-way Mix | 3 | 0 | 60 | general | 0.0016 |
+| Layer(coat, Mix(white, dark metal)) | 3 | 1 | 60 | general | 0.0022 |
+| Layer(Layer(c1, c2), slab) | 3 | 2 | 60 | general | 0.0039 |
+| Layer(Mix(Layer(c1, c2), c3), slab) | 4 | 3 | 80 | general | 0.0039 |
+| Layer(Weight(coat, 0.35), slab) | 2 | 1 | 40 | small | 0.0021 |
+| Layer(varnish, Layer(W(decal, 0.5), wood)) | 3 | 2 | 60 | general | 0.0025 |
+| Layer(W(fuzz), Layer(coat, Mix(a, b))) | 4 | 2 | 72 | general | 0.0039 |
+| Weight(Layer(coat, slab), 0.4) at the root | 2 | 1 | 40 | small | 0.0022 |
+
+The worst rows are coats: their F0 of 0.04 rounds by 0.49% in `sqrt` unorm10, and the mirror direction is almost all
+coat reflection. (The fixtures use one normal; normals do not enter `NormalFormModel`.)
+
+## 7. Budget arithmetic (§16 item 17) and OD5
+
+Record bytes = `4n` (structure) + 16 per Slab closure + 8 per Fuzz + 32 per registered kind + 4 per extra basis + 16 per
+glint. A complex pixel adds 4 B of offset. The header is not part of the record (it is the existing header target).
+This replaces Materials_Fit.md §8's provisional model (4 B header, 16 B per closure, 2 B per split, 1 B path per closure).
+
+| Budget | Shape | Record bytes |
+|---|---|---|
+| any | simple: one Slab, derived F90, no variant | 0 |
+| 1/0 | one Slab, free F90 | 20 |
+| 1/0 | one Slab + glint | 36 |
+| 1/0 | one registered kind | 36 |
+| 1/0 | worst: registered kind + glint | 52 |
+| 2/1 | fuzz over slab | 32 |
+| 2/1 | Mix(slab, slab), one normal | 40 |
+| 2/1 | coat over slab, two normals (today's coat keeps the geometric normal) | 44 |
+| 2/1 | coat over slab + glint | 60 |
+| 2/1 | worst: 2 registered, 1 extra basis, 2 glints | 108 |
+| 4/2 | coat over Mix(a, b), two normals | 64 |
+| 4/2 | fuzz over coat over Mix(a, b), two normals | 76 |
+| 4/2 | four Slabs, one normal | 80 |
+| 4/2 | four Slabs, two normals | 84 |
+| 4/2 | four Slabs, four normals (four terrain layers, each with its normal map) | 92 |
+| 4/2 | four Slabs, two normals, one glint | 100 |
+| 4/2 | worst built-in: four Slabs, four normals, four glints | 156 |
+| 4/2 | worst: four registered, four normals, four glints | 220 |
+
+The plan's worry (item 17) was 96 B for 4 closures and 2 covers before any fixed part. Covers cost nothing here, because
+a cover is its closure's interface. So 4 closures cost 80 B with one normal.
+
+**OD5, recommended:**
+
+| Setting | Closures / covers | Record cap | What it holds without a fit |
+|---|---|---|---|
+| High | 4 / 2 | **96 B** | Any 4 built-in closures with up to 4 normals (92), or with 1 normal and a glint (96). Four blended terrain layers with their own normal maps. |
+| Medium | 2 / 1 | **48 B** | A coat over a base with two normals (44); two blended layers with two normals (44); one slab with a glint (36). |
+| Low | 1 / 0 (`SurfaceLite`) | **36 B** | One slab with a glint, or one registered kind. |
+
+Why not 80 B at high: today's coat keeps the geometric normal while the base is normal-mapped, so any coated 4-closure
+surface needs 84 B, and four terrain layers with their own normal maps need 92 B. Both would be fitted at "high". The
+cost of 16 more bytes falls only on pixels that use them, and on overlay pixels (which take the cap): at the measured
+slope (80 B on all of SaveLab's covered pixels: +0.25 ms deferred), 16 B on every covered pixel is about 0.05 ms.
+
+The closure and cover numbers stay (Materials_Fit.md §8 supports them).
+
+**The fit and the byte cap.** The fit's `reduces` counts bytes with this formula. When closures are at 1 and the record is
+still over the cap, two shape-only operations remain, in this order: drop the variant (strength to 0, which is the
+smooth lobe), then `ToSlab` a registered kind. So every cap of at least 20 B is reachable, and a cap of 36 B keeps a glint
+or a registered kind at low.
+
+**Per-pixel totals.** A simple pixel writes what it writes today (about 43.8 B in SaveLab, storage spike §2). A complex
+pixel adds 4 B of offset and its record. A coated pixel today writes 16 B of payloads; at layout 7 it writes 4 + 44 =
+48 B (two normals), so coats cost 32 B more per pixel than today. SaveLab has no coats.
+
+## 8. Decisions and why
+
+1. **The record is self-contained.** It holds every closure, closure 0 included. The guide targets are a projection, not
+   closure 0. Only basis 0 (the guide normal), emission, occlusion and coverage come from the guide. Why: a guide that
+   doubled as closure 0 cannot also be a projection of a Mix, and run-time composition would have to special-case it.
+   Cost: one closure more than a "closure 0 in the guide" scheme on complex pixels (16 B).
+2. **No cover payloads.** Normal form N2: a cover is its closure's interface. A medium closure's `T(1)` lives in its
+   unused diffuse field. Why: the plan counted 16 B per cover; this saves all of it.
+3. **The tree code replaces paths.** `3n − 2` bits for the whole split table and every path, against the normal form's
+   suggestion of 2-bit split indices and side bits per step (up to 36 bits for 4 closures).
+4. **Presence fractions, not absolute weights.** N4 reads `f`; absolute weights lose relative precision deep in the tree.
+   unorm16 keeps every weight within 4e-5.
+5. **Basis 0 is the guide normal.** The usual surface has one normal and pays no basis bytes. Two normals (a coat over a
+   mapped base) cost 4 B.
+6. **EON sigma in `Emissive.a`.** It frees the simple pixel from the material row without a byte. Contributors write 0
+   there today, which reads as sigma 0.
+7. **Root normalization.** Deferred pixels are opaque; coverage goes to BaseColorOpacity.a and the coverage output.
+8. **Colour encodings.** Albedo, F0 and fuzz colour in `sqrt` space (dark values keep relative precision); `T(1)` and
+   F90 linear (they sit near 1, where `sqrt` is coarser).
+9. **At most 4 closures in layout 7.** One shape word holds the tree code and four kinds. A budget above 4 needs a second
+   shape word and a layout bump.
+
+## 9. Changes to the overhaul plan
+
+The coordinator folds these in.
+
+- **§6.2, guide targets.** "Size as today (36 B)" stands. Add: `Emissive.a` carries the guide EON sigma; basis 0 is
+  NormalRoughness.xyz; the projection rule of §2.2 here.
+- **§6.2, header.** Replace the bullet with section 3's table (counts, kinds-present bits 16-22, flags simple, domain,
+  overlay, state sum; layout version 7).
+- **§6.2, simple pixel.** "One isotropic Slab closure with no cover" becomes section 2.3's rule: one Slab closure, F90
+  derived from F0, no variant. Today's targets hold neither F90 nor diffuse roughness; F90 is a restriction, diffuse
+  roughness moves into `Emissive.a`.
+- **§6.2, record.** "Closures then covers, each kind id + payload" becomes: structure (shape word and fractions), closure
+  payloads, extra bases, variants. Covers have no payload. The `Slab` closure is 16 B, the dielectric cover 0 B. The
+  offset target holds the word address of word 0; word `k` is at `O + 32k`.
+- **§6.2.** Payload0, Payload1, SlabFuzz, SlabGlint and SlabExt are retired at the cutover. SARP's V1 contract loses the
+  payload profile `SLAB_CLOSURE` (OD6 follow-up for SARP).
+- **§6.3.** The small class also requires no registered kind and at most one extra basis. Glints are allowed in small.
+- **§6.4 / Materials_Fit.md §4 and §8.** The fit's byte model is section 7's formula. Add the two last-resort shape
+  operations (drop variant, `ToSlab` of a registered kind).
+- **OD5.** 4 closures, 2 covers, 96 B at high; 2, 1, 48 B at medium; `SurfaceLite` (1, 0) with 36 B at low.
+- **§16 items 7 and 17.** Settled by this document.
+- **§14.** Add: coated pixels cost 32 B more than today (section 7). Mitigation if it shows in a coat-heavy scene: the
+  compact interface payload below.
+
+## 10. Open
+
+- The GPU twin and its tests (OP4). The CPU code is the reference for it.
+- A compact `Slab` interface payload (8 B: `T(1)`, scalar F0 and F90, roughness) for medium closures whose F0 and F90 are
+  grey. It would bring a coat over a base from 44 B to 36 B. Not measured; it needs a feature bit in the shape word's
+  reserved bits.
+- Coat darkening: the field exists (section 5.1), but the normal form has no darkening, so it is always 1.
+- Registered kinds with records other than 16 B; registered cover and variant kinds (none stored today).
+- Tangents for anisotropic kinds: a basis is a normal only.
+- More than 4 closures (a second shape word).
+- Per-closure occlusion (normal form N7) would need a field; there is none.

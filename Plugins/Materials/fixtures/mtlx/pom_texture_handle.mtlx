@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709_scene">
+  <!--
+    Fixture: an iterative technique as a custom node that takes a texture handle (Materials_Language_Reference.md §3.8).
+    Parallax occlusion mapping marches a height map, which a loop-free MaterialX graph cannot express. fixture_pom's
+    heightmap input is a filename: a binding role in the instance's span, passed to the HLSL function as a texture handle
+    value. steps is a uniform integer, so it is static and the march's loop bound is a compile-time constant.
+    The implementation's br* attributes are the registration a document-defined custom node carries:
+      brpure="true"                       same arguments, same result; no writes.
+      brderivative="passthrough:texcoord" its output coordinate takes the gradient of its texcoord input.
+      brrequires="view_tangent"           the host fetch must provide the tangent-space view direction.
+      brstages="surface"                  not in coverage or displacement slices.
+    Albedo and normal samples then read at the marched coordinate with the input's gradients (no mip pops at the steps).
+  -->
+  <nodedef name="ND_fixture_pom" node="fixture_pom" nodegroup="texture2d" doc="Parallax occlusion mapping: the coordinate where the view ray meets the height field.">
+    <input name="heightmap" type="filename" value="" uniform="true" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <input name="height_scale" type="float" value="0.03" unittype="distance" unit="meter" />
+    <input name="steps" type="integer" value="16" uniform="true" uimin="1" uimax="64" />
+    <output name="texcoord_out" type="vector2" />
+    <output name="depth" type="float" />
+  </nodedef>
+  <implementation name="IM_fixture_pom_brhlsl" nodedef="ND_fixture_pom" target="brhlsl" file="FixtureShaders/fixturePom.hlsli"
+    function="FixturePom" brpure="true" brderivative="passthrough:texcoord" brrequires="view_tangent" brstages="surface" />
+
+  <nodegraph name="NG_pom">
+    <texcoord name="uv" type="vector2" />
+    <fixture_pom name="pom" type="multioutput">
+      <input name="heightmap" type="filename" value="textures/pom_height.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="steps" type="integer" value="24" />
+    </fixture_pom>
+    <image name="albedo_tex" type="color3">
+      <input name="file" type="filename" value="textures/pom_albedo.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="pom" output="texcoord_out" />
+    </image>
+    <image name="normal_tex" type="vector3">
+      <input name="file" type="filename" value="textures/pom_normal.png" />
+      <input name="texcoord" type="vector2" nodename="pom" output="texcoord_out" />
+    </image>
+    <normalmap name="nmap" type="vector3">
+      <input name="in" type="vector3" nodename="normal_tex" />
+    </normalmap>
+    <output name="albedo" type="color3" nodename="albedo_tex" />
+    <output name="normal" type="vector3" nodename="nmap" />
+  </nodegraph>
+
+  <br_slab name="cobbles" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_pom" output="albedo" />
+    <input name="normal" type="vector3" nodegraph="NG_pom" output="normal" />
+  </br_slab>
+  <br_material name="M_pom_texture_handle" type="material">
+    <input name="surface" type="brsurface" nodename="cobbles" />
+  </br_material>
+</materialx>
