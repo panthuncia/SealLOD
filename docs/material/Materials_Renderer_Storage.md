@@ -273,3 +273,140 @@ Both are the cost of the normal form's lighting, not of local memory.
 **Images.** The material baseline scenes against the stage 2 captures (`demo_s2`): means within 0.1%. The largest tile
 differences are VSM penumbra noise, the same as between two stage 2 captures. The glint scene's deferred view differs by
 mean_abs 0.008 (sparkles).
+
+## 9. SARP validation
+
+Stages 2 and 2b on SARP SaveLab, 2026-12-09, with the deployed host (built 16:16, preprocessed 16:28). Ten launches,
+each under 60 s. Times are GPU ms from the statistical profiler (25 to 30 samples per row).
+
+### Method
+
+- Scene: MO2 profile `SaveLab`, radius 20, fov 70, 1711x1048, grass off. Two poses, both at
+  `--pos -17514.22,8938.78,3701.70 --yaw 82.319`:
+  - **OP0 pose**: pitch -16.536 (the census pose; mountains over a valley floor).
+  - **Terrain pose**: pitch -50. Terrain is 54.9% of the frame. No sky.
+- Modes: stochastic (`SARP_STOCHASTIC_LIGHTING=1`, `SARP_RT_PATH_TRACING=0`), raster deferred and the path tracer.
+- Driver: `sarp_val.py` on `scripts/sarp_control.py`, with `scripts\sarp_mo2_scene_benchmark.cmd`. It waits for
+  `static_index_ready` 1 and zero pending placements, CLod requests, shader compile tasks and snapshots for 2 s. Then it
+  runs a step list: `frame.capture` (with `SARP_FRAME_CAPTURE_LIT=1`), `profile.run`, `settings.set`.
+- Captures are checked by `analyze.py`: header values and layout version, lighting classes by pixel count, terrain share
+  (family 2 in the identity record's word 5), record offsets of complex pixels, and NaN, Inf, negative, black and
+  outlier 16x16 tiles in the lit HDR target.
+- The scripts are in the session scratchpad (`op4v\`). They are temporary.
+
+### Traps
+
+- **Raster without stochastic lighting removes the device** (DXGI_ERROR_DEVICE_HUNG a few seconds after the first frame).
+  This is the known VSM culling hang, older than this work. Raster deferred was measured by starting stochastic, then
+  setting `enableShadows` false and then `enableStochasticLighting` false over the control pipe.
+- **The profiler stalls when a configured pass leaves the graph.** The pass's statistics stay registered with an old
+  sample serial. Every later sample then fails the serial check and is dropped silently. A run never ends. This happens
+  after turning off stochastic lighting with the stochastic passes configured, and after turning off
+  `enableTerrainRegionMaterialEvaluation` with its pass configured. Frames keep coming (64 per second after the region
+  toggle), so the renderer does not hang. This explains the earlier report that the run "hung" after toggling the region
+  pass off. Configure only passes that exist after every toggle in the launch.
+- The first launch after the preprocess was not ready within 42 s (pipe after 20 s, 23,580 placements still pending, 930
+  throttled assets, shader compile tasks 0 at every poll). Its shader store absorbed 82 variants (dependency check from
+  `materialClassify.hlsl`) and compiled 4 inside an 8.2 s pipeline build. Every later launch was ready at 7 to 12 s.
+
+### Warm loads
+
+| Launch | Mode | Ready (s from launch) | Shader compile tasks seen | Store at start |
+|---|---|---|---|---|
+| 1 (first after preprocess) | stochastic | not within 42 | 0 | 60 hits, 82 absorbed, 4 compiled |
+| 2 | stochastic | 12.4 | 0 | 202 hits |
+| 3 | raster deferred | device removed (VSM hang) | 0 | |
+| 4-6 | stochastic, then toggles | 8.0, 7.1, 7.4 | 0 | 202 hits |
+| 7 | path tracer | 7.3 | 1 | 109 hits, 12 absorbed |
+| 8 | stochastic, terrain pose | 7.2 | 0 | 202 hits |
+| 9 | stochastic | 7.4 | 0 | 202 hits |
+| 10 | stochastic, `BR_STOCHASTIC_SURFACE_CLASSES=0` | 11.8 | 0 | 2 absorbed |
+
+The terrain Reyes evaluation variant that took about 100 s to compile in stage 2 is a store hit now. No shader compile
+blocks readiness. Toggles compile what the preprocess does not warm: turning shadows off compiled 3 variants and stalled
+the frame 11.7 s in `DeferredShadingPass` the first time (a store hit afterwards). The region pass's variants were
+absorbed from the store with no stall.
+
+### Surface storage
+
+| Capture | Covered px | Headers | Classes | Terrain of covered | Complex px |
+|---|---|---|---|---|---|
+| OP0 pose, stochastic | 1,336,452 (74.5%) | one: `0x80011017` | simple 100% | 47.5% | 0 |
+| OP0 pose, raster deferred | 1,336,985 (74.6%) | one: `0x80011017` | simple 100% | 47.5% | 0 |
+| Terrain pose, region pass off | 1,793,128 (100%) | one: `0x80011017` | simple 100% | 54.9% | 0 |
+| Terrain pose, region pass on | 1,793,128 (100%) | one: `0x80011017` | simple 100% | 54.9% | 0 |
+
+- `0x80011017` is `MATERIALS_HEADER_SIMPLE_SLAB`: layout 7, one closure, simple, slab, written. No header of another
+  layout, no covered pixel with header 0 and no uncovered pixel with a header.
+- The terrain region writer stores the same header as the main bins.
+- SaveLab has no small or general pixels, so `RecordOffset` and the pool are not written. The pool cursor is not captured,
+  so overflow is not visible. With no complex pixels it is zero by construction.
+- Bytes written per covered pixel: the guide targets, motion, identity and header, 40 B, plus the 32 B identity records
+  (0.070 unique per covered pixel, about 2.2 B). About 42 B in all (OP0: 43.8 B, with 0.119 records per covered pixel).
+  Record bytes per covered pixel: 0.
+- **Pool memory.** The pool is sized for the screen, not the content: 24 words per pixel, 172 MB at 1711x1048
+  (393 MB at 2560x1600). SaveLab touches none of it. OD4 meant the pool to follow the screen's content; a budget from the
+  previous frame's cursor, or a smaller default, would return this memory. Open.
+- The OP0 census reported 31% coverage at this pose and missing near terrain. Every capture today covers 74.5%, with near
+  terrain present.
+
+### Images
+
+- No NaN, Inf or negative values in the lit HDR or upscaled targets. No all-black or outlier 16x16 tiles. 196 to 785 black
+  covered pixels per capture; layout 6 captures from the stage 2 run have 463 to 1,261.
+- Stochastic against the path tracer at the OP0 pose, mean luma: sky rows 1.000, middle rows 1.016, lower rows 1.098, the
+  whole frame 1.020. The path tracer's geometry differs (some mountain meshes and rocks are not the same), so a per-pixel
+  comparison means little. The lower band includes those meshes.
+- Terrain pose, region pass on against off: terrain pixels are 14% brighter in the lit target with the region pass;
+  other pixels 1.7%. Base colour agrees (mean difference under 0.006). Per-pixel normals differ a lot (mean |d| about 0.3
+  per channel against 0.08 elsewhere) though their means agree: the terrain's high-frequency normal detail is sampled
+  differently by the two paths. No layout 6 capture with the region pass exists, so whether this is new is open.
+
+### Timings at the OP0 pose (stochastic)
+
+| Pass | OP0 baseline (2026-12-08) | Layout 6, stage 2 session (4 runs) | Layout 7, stage 2b (launches 2, 6, 9) | Stage 2b, split off (launch 10) |
+|---|---|---|---|---|
+| BuildPixelList | 0.051-0.057 | 0.049-0.050 | 0.055-0.063 | 0.055 |
+| EvaluateMaterialGroups | 1.021-1.040 | 0.982-1.002 | 0.980-1.058 | 1.007-1.011 |
+| SlabTileClassify | about 0.04 | 0.033-0.036 | 0.036-0.040 | 0.039-0.040 |
+| DeferredShading | 0.278-0.279 | 0.267-0.275 | 0.206-0.215 | 0.214-0.215 |
+| Stochastic guide | 0.66-0.67 | 0.655-0.662 | 0.375-0.391 | 0.557-0.562 |
+| Stochastic select | 0.43-0.45 | 0.446-0.461 | 0.283-0.291 | 0.399-0.402 |
+| Stochastic trace | 0.27 | 0.243-0.255 | 0.256-0.261 | 0.250-0.252 |
+| Stochastic shade | 0.08 | 0.085-0.093 | 0.086-0.091 | 0.091-0.092 |
+| Denoise temporal | 0.542 | 0.557-0.585 | 0.663-0.675 | 0.669-0.672 |
+| Denoise spatial | 0.375 | 0.381-0.392 | 0.389-0.431 | 0.422-0.426 |
+
+- **Gate met.** Evaluation is within the launch-to-launch drift (launch 9: 0.980-1.001; launch 2: 1.035-1.058).
+  Deferred is 22% faster (the simple permutation). Guide and select are 41% and 37% faster (the class split; without it,
+  15% and 12% faster). Guide, select, deferred and the denoisers together: 1.99 ms against 2.36 for layout 6.
+- **Denoise temporal is 0.1 ms (17%) above the layout 6 runs.** The denoiser and its inputs did not change in stages 2
+  and 2b, and turning the class split off does not move it. The scene at the pose has more statics resident than in
+  the stage 2 session's captures (620k object pixels against 323k), which may account for it. Not attributed to
+  materials; open.
+- Raster deferred (shadows off; no earlier baseline): evaluation 1.034-1.057, deferred 0.334-0.341, tile classification
+  0.041-0.042. The path tracer: `PathTracePass` 11.38.
+
+### Terrain baseline for OP7 (terrain pose, stochastic)
+
+The region pass is off by default in SARP. It is turned on with `enableTerrainRegionMaterialEvaluation` (no compile
+stall). One launch: off, then on twice.
+
+| Pass | Region pass off | Region pass on (two runs) |
+|---|---|---|
+| EvaluateTerrainRegionMaterialGroups | - | 3.113 / 3.092 |
+| EvaluateMaterialGroups | 1.220 | 0.496 / 0.496 |
+| Region + main evaluation | 1.220 | 3.609 / 3.588 |
+| BuildPixelList | 0.071 | 0.069 / 0.065 |
+| SlabTileClassify | 0.039 | 0.038 / 0.038 |
+| DeferredShading | 0.250 | 0.250 / 0.248 |
+| Stochastic guide / select | 0.465 / 0.366 | 0.456 / 0.360, 0.456 / 0.357 |
+| Stochastic trace / shade | 0.308 / 0.112 | 0.301 / 0.115, 0.300 / 0.112 |
+| Denoise temporal / spatial | 0.859 / 0.594 | 0.854 / 0.590, 0.851 / 0.594 |
+
+- 985,000 terrain pixels. In the main bins they cost about 0.72 ms (0.73 ns per pixel). The region pass costs 3.1 ms
+  (3.1 ns per pixel), 4.3 times as much.
+- The 4.5 ms reported before was a layout 6 run at the same pose whose capture had 1.49 million terrain pixels (83%; fewer
+  statics resident). That is 3.0 ns per pixel: the region pass's cost per pixel did not change with layout 7.
+- This is the "Blended-terrain scene" stand-in of Materials_Overhaul_Storage.md §3: terrain above 50% of the frame and the
+  region pass non-zero. OP7's budget compares against the "on" column.
