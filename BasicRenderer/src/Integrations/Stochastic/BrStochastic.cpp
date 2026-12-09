@@ -1,6 +1,7 @@
 #include "Integrations/Stochastic/BrStochastic.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mutex>
@@ -85,6 +86,10 @@ namespace br::render {
 		options.downsample = settings.getSettingGetter<uint32_t>("stochasticLightingDownsample")();
 		// At full resolution the setting sizes the estimator's buffers (a change of it rebuilds the graph: RendererSettings).
 		options.samplesPerPixel = settings.getSettingGetter<uint32_t>("stochasticLightingSamplesPerPixel")();
+		// The guide and selection per lighting class (stochastic_surface.hlsli StochasticHostSurfaceComplex): most pixels are simple
+		// and take the one-closure surface. BR_STOCHASTIC_SURFACE_CLASSES=0 runs one dispatch with the any-class surface (A/B).
+		const char* surfaceClasses = std::getenv("BR_STOCHASTIC_SURFACE_CLASSES");
+		options.surfaceClasses = !(surfaceClasses && surfaceClasses[0] == '0');
 
 		options.declareSurface = DeclareSurface;
 		options.declareLights = DeclareLights;

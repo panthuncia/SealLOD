@@ -14,8 +14,11 @@
 #include "Pipeline/PassSupport/PassRevision.h"
 #include <Materials/ClosureLighting.h>
 
+// Two draws, one per lighting class (specularIBL.hlsl SPECULAR_IBL_CLASS): the simple pixels with the one-closure surface, the
+// complex ones with the any-class surface. Each discards the other's pixels.
 struct SpecularIBLBindings {
-    br::PipelineState pipeline;
+    br::PipelineState simplePipeline;
+    br::PipelineState complexPipeline;
     org::DeclaredViewToken target;
     ScreenSpaceAOMode screenSpaceAO = ScreenSpaceAOMode::Off;
 };
@@ -50,11 +53,16 @@ public:
         } else if (m_screenSpaceAOMode == ScreenSpaceAOMode::CORTAO) {
             builder.ShaderResource(cortao::res::OutputAO);
         }
-        m_pipeline = br::render::DeclarePipeline(PipelineDesc());
-        return {m_pipeline, builder.RenderTarget(org::ResourceIdentifier{Builtin::Color::HDRColorTarget}), m_screenSpaceAOMode};
+        m_simplePipeline = br::render::DeclarePipeline(PipelineDesc("SpecularIBL.PSO", L"2"));
+        m_complexPipeline = br::render::DeclarePipeline(PipelineDesc("SpecularIBL.Complex.PSO", L"4"));
+        return {m_simplePipeline, m_complexPipeline, builder.RenderTarget(org::ResourceIdentifier{Builtin::Color::HDRColorTarget}),
+            m_screenSpaceAOMode};
     }
-    // Kept recordings (M6 step 5): the target's size is the graph's, so only the pipeline's build names the recording.
-    void Revision(std::vector<uint64_t>& out) const { br::render::AppendPipelineRevision(out, m_pipeline); }
+    // Kept recordings (M6 step 5): the target's size is the graph's, so only the pipelines' builds name the recording.
+    void Revision(std::vector<uint64_t>& out) const {
+        br::render::AppendPipelineRevision(out, m_simplePipeline);
+        br::render::AppendPipelineRevision(out, m_complexPipeline);
+    }
 
     void Initialize() {}
 
@@ -68,7 +76,9 @@ public:
         org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
         constants[MiscScreenSpaceAOMode] = static_cast<uint32_t>(bindings.screenSpaceAO);
-        br::render::DrawFullscreen(context, bindings.pipeline, constants, br::render::ColorTarget(context, bindings.target),
+        br::render::DrawFullscreen(context, bindings.simplePipeline, constants, br::render::ColorTarget(context, bindings.target),
+            frame.width, frame.height);
+        br::render::DrawFullscreen(context, bindings.complexPipeline, constants, br::render::ColorTarget(context, bindings.target),
             frame.width, frame.height);
     }
 
@@ -79,11 +89,13 @@ public:
 private:
 
     ScreenSpaceAOMode m_screenSpaceAOMode = ScreenSpaceAOMode::Off;
-    br::PipelineState m_pipeline;
+    br::PipelineState m_simplePipeline;
+    br::PipelineState m_complexPipeline;
 
-    static br::GraphicsPipelineDesc PipelineDesc() {
+    static br::GraphicsPipelineDesc PipelineDesc(const char* name, const wchar_t* lightingClass) {
         br::GraphicsPipelineDesc desc;
-        desc.name = "SpecularIBL.PSO";
+        desc.name = name;
+        desc.defines.push_back({L"SPECULAR_IBL_CLASS", lightingClass});
         desc.vertex = {L"shaders/fullscreenVS.hlsli", L"FullscreenVSMain", L"vs_6_6"};
         desc.pixel = {L"shaders/specularIBL.hlsl",   L"PSMain",           L"ps_6_6"};
 

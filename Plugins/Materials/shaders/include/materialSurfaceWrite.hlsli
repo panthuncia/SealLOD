@@ -9,12 +9,12 @@
 //
 // This is the transitional writer: until the compiled kernel replaces it (OP5), the surface comes from the material's OpenPBR
 // inputs as before. A pixel with no coat, fuzz, glint or registered kind is simple: its targets are written directly, with
-// header MATERIALS_HEADER_SIMPLE_SLAB. Any other pixel builds its normal form,
+// header MATERIALS_HEADER_SIMPLE_SLAB. Any other pixel builds its canonical tree directly (MaterialSurfaceTree),
 //     Layer(Weight(fuzz, w_f), Layer(Weight(coat, C), base))     (absent tops left out)
-// folds its emission at the view (N8) and stores it with MaterialsEncodeSurface.
+// folds its emission at the view (N8) and stores it with MaterialsEncodeTree.
 //
 // Record allocation: one atomic per wave on the pool's cursor (the tail-region mechanism of the storage spike, OD4). The
-// wave's complex lanes share a record size R, the largest of their word bounds, and take records 0..k-1 of the wave's blocks
+// wave's complex lanes share a record size R, the largest of their record sizes, and take records 0..k-1 of the wave's blocks
 // of 32. The pool holds SurfaceContract.h's kRecordPoolWordsPerPixel words per pixel; a wave whose records do not fit stores
 // its complex pixels as their simple projection (closure 0 alone). Per-bin prefix-sum addressing waits for compiled programs
 // with a compile-time R (stage 3).
@@ -22,8 +22,8 @@
 // The host implements MaterialsHostSurfaceTarget and MaterialsHostSurfaceView (surfaceTargets.hlsli). The evaluation passes
 // declare the closure tables (the emission fold reads them).
 
-// The transitional form holds at most 3 closures (base, coat, fuzz): its form and encoder are sized for 3, not the format's 4
-// (a smaller form keeps the encoder's arrays small; Materials_Renderer_Storage.md §5).
+// The transitional surface holds at most 3 closures (base, coat, fuzz): its tree and encoder are sized for 3, not the format's 4
+// (fewer slots and term slots; Materials_Renderer_Storage.md §5).
 #if !defined(MATERIALS_FORM_MAX_CLOSURES)
 #define MATERIALS_FORM_MAX_CLOSURES 3
 #endif
@@ -52,18 +52,18 @@ struct MaterialSurfaceRecord
     uint diagnosticReason;
 };
 
-// The transitional form of a complex pixel (closure ids: 0 base, then the coat, then the fuzz; splits after them).
-MaterialsForm MaterialSurfaceForm(MaterialInputs material, SlabMaterialBase base, SlabMaterialInfo slabRow, bool hasCoat, bool hasFuzz, bool hasGlint)
+// The transitional surface of a complex pixel as its canonical tree, built directly (no form, nothing indexed at run time).
+// Preorder: the fuzz (if any), the coat (if any), the base last.
+MaterialsTree MaterialSurfaceTree(MaterialInputs material, SlabMaterialBase base, SlabMaterialInfo slabRow, bool hasCoat, bool hasFuzz, bool hasGlint)
 {
-    MaterialsForm f = MaterialsFormEmpty();
+    MaterialsTree t = MaterialsTreeEmpty();
     const uint n = 1u + (hasCoat ? 1u : 0u) + (hasFuzz ? 1u : 0u);
-    f.closureCount = n;
-    f.nodeCount = 2u * n - 1u;
-    f.coverage = saturate(material.opacity);
-    f.occlusion = saturate(material.ambientOcclusion);
+    t.count = n;
+    t.coverage = saturate(material.opacity);
+    t.occlusion = saturate(material.ambientOcclusion);
 
-    // Closure 0, the base: as forward and ray hits build it (MakeSlabMaterialBase); a registered kind (P5b.5) takes its record
-    // from the slab row.
+    // The base: as forward and ray hits build it (MakeSlabMaterialBase); a registered kind (P5b.5) takes its record from the
+    // slab row.
     MaterialsClosure c = MaterialsDefaultClosure();
     c.kind = slabRow.extensionKind;
     c.diffuseAlbedo = base.diffuseAlbedo;
@@ -74,81 +74,94 @@ MaterialsForm MaterialSurfaceForm(MaterialInputs material, SlabMaterialBase base
     c.normal = normalize(material.normalWS);
     c.emission = material.emissive;
     c.record = asfloat(uint4(slabRow.extensionRecord[0], slabRow.extensionRecord[1], slabRow.extensionRecord[2], slabRow.extensionRecord[3]));
+    uint4 glintWords = 0u.xxxx;
     if (hasGlint)
     {
         // The glint (P5b.2) at the pixel's UV footprint, the visibility buffer's gradients; full strength.
         c.flags |= MATERIALS_CLOSURE_GLINT;
-        f.glintWords[0] = SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(material.glintParameters), material.glintUv,
+        glintWords = SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(material.glintParameters), material.glintUv,
             material.glintDUVdx, material.glintDUVdy));
-        f.glintStrength[0] = 1.0f;
     }
-    f.closures[0] = c;
-    f.alive[0] = true;
-    f.weight[0] = 1.0f;
-    int root = 0;
-    uint closure = 1u;
-    uint split = n;
 
-    if (hasCoat)
+    // The coat: a medium slab, T(1) = sqrt(coat_color) for one passage (OpenPBR's coat_color is the round trip;
+    // MaterialDescriptionLowering), F0 from coat_ior, its own roughness and normal, present with coverage coat_weight.
+    MaterialsClosure coat = MaterialsDefaultClosure();
+    coat.flags = MATERIALS_CLOSURE_MEDIUM;
+    coat.diffuseAlbedo = 0.0f.xxx;
+    coat.mediumTransmittance = sqrt(saturate(material.coatColor));
+    coat.mediumDistance = 1.0f;
+    coat.crossing = 1.0f;
+    coat.f0 = base.coatF0.xxx;
+    coat.f90 = MaterialsF90FromF0(coat.f0);
+    coat.roughness = saturate(material.coatRoughness);
+    coat.normal = normalize(material.coatNormalWS);
+
+    // The fuzz layer (P5b.1), present with weight fuzz_weight, on the top interface beneath it.
+    MaterialsClosure fuzz = MaterialsDefaultClosure();
+    fuzz.kind = 1u;
+    fuzz.diffuseAlbedo = saturate(material.fuzzColor);
+    fuzz.roughness = saturate(material.fuzzRoughness);
+    fuzz.normal = hasCoat ? coat.normal : c.normal;
+    fuzz.crossing = 1.0f;
+    fuzz.emission = 0.0f.xxx;
+
+    // Closures, weights and the Layers: Layer(fuzz, Layer(coat, base)), absent tops left out. Every split's weight is 1.
+    const float coatWeight = saturate(material.coatWeight);
+    const float fuzzWeight = saturate(material.fuzzWeight);
+    if (n == 1u)
     {
-        // The coat: a medium slab, T(1) = sqrt(coat_color) for one passage (OpenPBR's coat_color is the round trip;
-        // MaterialDescriptionLowering), F0 from coat_ior, its own roughness and normal, present with coverage coat_weight.
-        MaterialsClosure coat = MaterialsDefaultClosure();
-        coat.flags = MATERIALS_CLOSURE_MEDIUM;
-        coat.diffuseAlbedo = 0.0f.xxx;
-        coat.mediumTransmittance = sqrt(saturate(material.coatColor));
-        coat.mediumDistance = 1.0f;
-        coat.crossing = 1.0f;
-        coat.f0 = base.coatF0.xxx;
-        coat.f90 = MaterialsF90FromF0(coat.f0);
-        coat.roughness = saturate(material.coatRoughness);
-        coat.normal = normalize(material.coatNormalWS);
-        f.closures[closure] = coat;
-        f.alive[closure] = true;
-        f.weight[closure] = saturate(material.coatWeight);
-        f.kind[split] = (int)MATERIALS_SPLIT_LAYER;
-        f.alive[split] = true;
-        f.weight[split] = 1.0f;
-        MaterialsFormLink(f, (int)split, 0u, (int)closure);
-        MaterialsFormLink(f, (int)split, 1u, root);
-        root = (int)split;
-        ++closure;
-        ++split;
+        t.closures[0] = c;
+        t.glintWords[0] = glintWords;
+        t.weight[0] = 1.0f;
     }
-    if (hasFuzz)
+    else if (n == 2u)
     {
-        // The fuzz layer (P5b.1), present with weight fuzz_weight, on the top interface beneath it.
-        MaterialsClosure fuzz = MaterialsDefaultClosure();
-        fuzz.kind = 1u;
-        fuzz.diffuseAlbedo = saturate(material.fuzzColor);
-        fuzz.roughness = saturate(material.fuzzRoughness);
-        fuzz.normal = hasCoat ? f.closures[1].normal : c.normal;
-        fuzz.crossing = 1.0f;
-        fuzz.emission = 0.0f.xxx;
-        f.closures[closure] = fuzz;
-        f.alive[closure] = true;
-        f.weight[closure] = saturate(material.fuzzWeight);
-        f.kind[split] = (int)MATERIALS_SPLIT_LAYER;
-        f.alive[split] = true;
-        f.weight[split] = 1.0f;
-        MaterialsFormLink(f, (int)split, 0u, (int)closure);
-        MaterialsFormLink(f, (int)split, 1u, root);
-        root = (int)split;
+        if (hasFuzz)
+        {
+            t.closures[0] = fuzz;
+        }
+        else
+        {
+            t.closures[0] = coat;
+        }
+        t.closures[1] = c;
+        t.glintWords[1] = glintWords;
+        t.weight[0] = hasFuzz ? fuzzWeight : coatWeight;
+        t.weight[1] = 1.0f;
+        t.weight[MaterialsTreeSlot(0u, 1u)] = 1.0f;
+        MaterialsTreeSetSplit(t, 0u, 1u, 0u, true);
     }
-    f.root = root;
-    return f;
+#if MATERIALS_TREE_CLOSURES > 2
+    else
+    {
+        t.closures[0] = fuzz;
+        t.closures[1] = coat;
+        t.closures[2] = c;
+        t.glintWords[2] = glintWords;
+        t.weight[0] = fuzzWeight;
+        t.weight[1] = coatWeight;
+        t.weight[2] = 1.0f;
+        t.weight[MaterialsTreeSlot(0u, 2u)] = 1.0f;
+        t.weight[MaterialsTreeSlot(1u, 2u)] = 1.0f;
+        MaterialsTreeSetSplit(t, 0u, 2u, 0u, true);
+        MaterialsTreeSetSplit(t, 1u, 2u, 1u, true);
+    }
+#endif
+    return t;
 }
 
-// An upper bound on the record words MaterialsEncodeSurface writes for the transitional form (Materials_Storage_Layout.md §4):
-// the shape word, a fraction word per split, the payloads, the extra bases and the glint.
-uint MaterialSurfaceRecordBound(bool hasCoat, bool hasFuzz, bool hasGlint, bool registered)
+// The record words MaterialsEncodeTree writes for the transitional tree (Materials_Storage_Layout.md §4): the shape word, a
+// fraction word per split, the payloads, the extra bases and the glint. The fuzz shares the normal of the interface beneath
+// it and the guide closure is the coat when there is one, so the only extra basis is the base's normal when it differs from the
+// coat's (the encoder's 1e-6 rule, counted with a margin so the size is never short).
+uint MaterialSurfaceRecordWords(bool hasCoat, bool hasFuzz, bool hasGlint, bool registered, float3 normal, float3 coatNormal)
 {
     const uint n = 1u + (hasCoat ? 1u : 0u) + (hasFuzz ? 1u : 0u);
     uint words = 1u + (n - 1u);
     words += registered ? MATERIALS_RECORD_REGISTERED_WORDS : MATERIALS_RECORD_SLAB_WORDS;
     words += hasCoat ? MATERIALS_RECORD_SLAB_WORDS : 0u;
     words += hasFuzz ? MATERIALS_RECORD_FUZZ_WORDS : 0u;
-    words += min(n - 1u, MATERIALS_RECORD_MAX_EXTRA_BASES);
+    words += hasCoat && dot(normalize(coatNormal), normalize(normal)) < 1.0f - 0.5e-6f ? 1u : 0u; // a margin over the encoder's test
     words += hasGlint ? MATERIALS_RECORD_GLINT_WORDS : 0u;
     return words;
 }
@@ -191,7 +204,7 @@ void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs
     uint header = MATERIALS_HEADER_SIMPLE_SLAB;
 
     // The wave's records: one atomic for its complex lanes, R the largest of their bounds.
-    const uint bound = complexPixel ? MaterialSurfaceRecordBound(hasCoat, hasFuzz, hasGlint, registered) : 0u;
+    const uint bound = complexPixel ? MaterialSurfaceRecordWords(hasCoat, hasFuzz, hasGlint, registered, material.normalWS, material.coatNormalWS) : 0u;
     const uint complexLanes = WaveActiveCountBits(complexPixel);
     [branch]
     if (complexLanes > 0u)
@@ -215,17 +228,13 @@ void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs
         if (complexPixel && fits)
         {
             const uint offset = MaterialsRecordOffset(waveBase, WavePrefixCountBits(complexPixel), recordWords);
-            MaterialsForm form = MaterialSurfaceForm(material, base, slabRow, hasCoat, hasFuzz, hasGlint);
+            MaterialsTree tree = MaterialSurfaceTree(material, base, slabRow, hasCoat, hasFuzz, hasGlint);
             [branch]
             if (any(material.emissive != 0.0f))
             {
-                MaterialsFormFoldEmission(form, MaterialsHostSurfaceView(pixel));
+                MaterialsTreeFoldEmission(tree, MaterialsHostSurfaceView(pixel));
             }
-            else
-            {
-                form.emission = 0.0f.xxx;
-            }
-            const MaterialsEncodedSurface encoded = MaterialsEncodeSurface(form, offset);
+            const MaterialsEncodedSurface encoded = MaterialsEncodeTree(tree, offset);
             guideBaseColor = encoded.baseColorOpacity;
             guideNormal = encoded.normalRoughness;
             guideSpecular = encoded.specularAo;

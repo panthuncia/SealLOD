@@ -16,6 +16,8 @@
 //
 //   StochasticHostSurface                                 FragmentInfo, the slab surface and its importance proxy
 //   bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS, float3 viewDirWS, out surface)
+//   bool StochasticHostSurfaceComplex(uint2 pixel)        the header's lighting class is small or general (surface classes:
+//                                                         STOCHASTIC_SURFACE_CLASS 1 compiles the simple class's surface)
 //   float3 StochasticHostSurfaceNormal(surface)           the shading normal (world space, unit)
 //   void StochasticHostSurfaceAlbedo(surface, out float3 diffuse, out float3 specular)   equal to the DiffuseAlbedo and
 //                                                         SpecularAlbedo inputs (BaseColorOpacity.rgb, SpecularAo.rgb)
@@ -40,6 +42,10 @@
 #endif
 #ifndef LIGHTING_FORM_SURFACES
 #define LIGHTING_FORM_SURFACES 1
+#endif
+// The module's simple-class permutation (Options::surfaceClasses) loads the simple class only (formSurface.hlsli).
+#if defined(STOCHASTIC_SURFACE_CLASS) && STOCHASTIC_SURFACE_CLASS == 1 && !defined(FORM_SURFACE_CLASS)
+#define FORM_SURFACE_CLASS 2
 #endif
 
 #include "include/cbuffers.hlsli"
@@ -70,6 +76,11 @@ bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS
     FormSurfaceLoad(surface.fragment, header, surface.formSurface);
     surface.formGuide = FormSurfaceMakeGuide(surface.formSurface, surface.fragment.viewWS);
     return true;
+}
+
+bool StochasticHostSurfaceComplex(uint2 pixel)
+{
+    return MaterialsClassifyHeader(FormSurfaceHeader(pixel)) > MATERIALS_LIGHTING_SIMPLE;
 }
 
 float3 StochasticHostSurfaceNormal(StochasticHostSurface surface)

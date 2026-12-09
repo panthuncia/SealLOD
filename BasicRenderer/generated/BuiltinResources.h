@@ -163,8 +163,6 @@ struct Builtin {
     inline static constexpr std::string_view Identity = "sarp.surface.identity";
     inline static constexpr std::string_view Motion = "sarp.surface.motion";
     inline static constexpr std::string_view NormalRoughness = "sarp.surface.normal-roughness";
-    inline static constexpr std::string_view Payload0 = "sarp.surface.payload0";
-    inline static constexpr std::string_view Payload1 = "sarp.surface.payload1";
     inline static constexpr std::string_view RecordCursor = "materials.surface.record-cursor";
     inline static constexpr std::string_view RecordOffset = "materials.surface.record-offset";
     inline static constexpr std::string_view RecordPool = "materials.surface.record-pool";

@@ -39,8 +39,6 @@ inline constexpr std::string_view Emissive = "sarp.surface.emissive";
 inline constexpr std::string_view Motion = "sarp.surface.motion";
 inline constexpr std::string_view DeviceDepth = "sarp.surface.device-depth";
 inline constexpr std::string_view Identity = "sarp.surface.identity";
-inline constexpr std::string_view Payload0 = "sarp.surface.payload0";
-inline constexpr std::string_view Payload1 = "sarp.surface.payload1";
 inline constexpr std::string_view Records = "sarp.surface.records";
 inline constexpr std::string_view SlabHeader = "br.surface.slab-header";
 // Layout 7's record storage: a complex pixel's record offset (R32_UInt), the per-frame pool of record words and the pool's
@@ -51,9 +49,11 @@ inline constexpr std::string_view RecordCursor = "materials.surface.record-curso
 
 // SARPSurfaceRecordV1's size: the records buffer is one 32-byte record per pixel.
 inline constexpr uint32_t kRecordStride = 32u;
-// The record pool's capacity in words per pixel of the render resolution. A coat-and-fuzz pixel's record is 14 words; a
-// wave whose records do not fit stores its complex pixels as their simple projection (materialSurfaceWrite.hlsli).
-inline constexpr uint32_t kRecordPoolWordsPerPixel = 16u;
+// The record pool's capacity in words per pixel of the render resolution: OD5's high budget, 96 bytes. A wave takes a block
+// of 32 records of its largest size, so this holds a full screen of records up to 24 words (coat, fuzz and glint on a
+// registered kind is 22). A wave whose records do not fit stores its complex pixels as their simple projection
+// (materialSurfaceWrite.hlsli).
+inline constexpr uint32_t kRecordPoolWordsPerPixel = 24u;
 inline constexpr uint32_t kRecordCursorWords = 4u;
 
 enum class Format : uint32_t {

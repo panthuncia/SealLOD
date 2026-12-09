@@ -16,8 +16,7 @@
 #include <CLod/Runtime/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
 #include <CLod/Runtime/CLodDiagnostics.h>
-#include "SlabCore/SlabKinds.h"
-#include "SlabCore/SlabStorage.h"
+#include "SlabCore/SlabRecord.h"
 
 namespace br::diagnostics {
 	namespace {
@@ -112,36 +111,24 @@ namespace br::diagnostics {
 		if (pixelIndex < frame.slabHeaders.size()) {
 			pick.hasSlabHeader = true;
 			pick.slabHeaderBits = frame.slabHeaders[pixelIndex];
-			const slab::SlabHeader header = slab::DecodeSlabHeader(pick.slabHeaderBits);
+			const slab::RecordHeader header = slab::DecodeRecordHeader(pick.slabHeaderBits);
 			pick.slabLayoutVersion = header.layoutVersion;
 			pick.slabClosureCount = header.closureCount;
-			pick.slabTemplate = header.programTemplate;
-			pick.slabTier = header.tier;
-			pick.slabBasisCount = header.basisCount;
-			pick.slabMultipleNormals = header.multipleNormals;
-			pick.slabColoredTransmission = header.coloredTransmission;
-			pick.slabFuzz = header.fuzz;
-			pick.slabGlint = header.glint;
+			pick.slabCoverCount = header.coverCount;
+			pick.slabExtraBases = header.extraBases;
+			pick.slabLightingClass = static_cast<std::uint32_t>(slab::ClassifyHeader(pick.slabHeaderBits));
+			pick.slabSimple = header.simple;
 			pick.slabDomain = header.domain;
-			pick.slabExtensionKind = header.extensionKind;
+			pick.slabOverlay = header.overlay;
+			pick.slabStateSum = header.stateSum;
 			pick.slabWritten = header.written;
-			if (slab::SlabHeaderHasCoat(header) && pixelIndex < frame.surfacePayload0.size() &&
-				pixelIndex < frame.surfacePayload1.size()) {
-				std::array<std::uint16_t, 8> halves{};
-				std::memcpy(halves.data(), &frame.surfacePayload0[pixelIndex], 8u);
-				std::memcpy(halves.data() + 4, &frame.surfacePayload1[pixelIndex], 8u);
-				const slab::StoredCover cover = slab::DecodeCover(halves);
-				pick.hasSlabCover = true;
-				pick.coverTransmittance[0] = static_cast<float>(cover.transmittance.x);
-				pick.coverTransmittance[1] = static_cast<float>(cover.transmittance.y);
-				pick.coverTransmittance[2] = static_cast<float>(cover.transmittance.z);
-				pick.coverCoverage = static_cast<float>(cover.coverage);
-				pick.coverF0 = static_cast<float>(cover.f0);
-				pick.baseRoughness = static_cast<float>(cover.baseRoughness);
-				pick.baseNormal[0] = static_cast<float>(cover.baseNormal.x);
-				pick.baseNormal[1] = static_cast<float>(cover.baseNormal.y);
-				pick.baseNormal[2] = static_cast<float>(cover.baseNormal.z);
-			}
+			pick.slabSlabClosure = header.slabClosure;
+			pick.slabFuzz = header.fuzzClosure;
+			pick.slabRegistered = header.registeredClosure;
+			pick.slabGlint = header.glint;
+			pick.slabDielectricCover = header.dielectricCover;
+			pick.slabFuzzCover = header.fuzzCover;
+			pick.slabOpaqueCover = header.opaqueCover;
 		}
 
 		// CLod decodes the key, its cluster, the cluster's meshes and the palette; the draw record and its template are ours.
@@ -276,21 +263,14 @@ namespace br::diagnostics {
 			if (pick.slabHeaderBits == 0u) {
 				out << "slab: none (background, or a pixel no surface writer wrote)\n";
 			} else {
-				out << std::format("slab: header=0x{:08x} layout={} closures={} template={} tier={} bases={} multipleNormals={} coloredTransmission={} fuzz={} glint={} domain={} written={}\n",
-					pick.slabHeaderBits, pick.slabLayoutVersion, pick.slabClosureCount, pick.slabTemplate, pick.slabTier, pick.slabBasisCount,
-					pick.slabMultipleNormals ? 1 : 0, pick.slabColoredTransmission ? 1 : 0, pick.slabFuzz ? 1 : 0, pick.slabGlint ? 1 : 0, pick.slabDomain ? 1 : 0, pick.slabWritten ? 1 : 0);
-				if (pick.slabExtensionKind != 0u) {
-					std::string_view name = "unregistered";
-					for (const slab::ClosureKindModel* kind : slab::ClosureKinds()) {
-						if (std::uint32_t(kind->Id()) == pick.slabExtensionKind) name = kind->Name();
-					}
-					out << std::format("slab: extension kind {} ({}): closure 0 is that registered kind\n", pick.slabExtensionKind, name);
-				}
-			}
-			if (pick.hasSlabCover) {
-				out << std::format("  cover: T=({:.4f}, {:.4f}, {:.4f}) coverage={:.4f} f0={:.4f} baseRoughness={:.4f} baseNormal=({:.4f}, {:.4f}, {:.4f})\n",
-					pick.coverTransmittance[0], pick.coverTransmittance[1], pick.coverTransmittance[2], pick.coverCoverage, pick.coverF0,
-					pick.baseRoughness, pick.baseNormal[0], pick.baseNormal[1], pick.baseNormal[2]);
+				static constexpr const char* kClasses[] = { "background", "domain", "simple", "small", "general" };
+				out << std::format("slab: header=0x{:08x} layout={} class={} closures={} covers={} extraBases={} simple={} domain={} overlay={} stateSum={} written={}\n",
+					pick.slabHeaderBits, pick.slabLayoutVersion, pick.slabLightingClass < 5u ? kClasses[pick.slabLightingClass] : "?",
+					pick.slabClosureCount, pick.slabCoverCount, pick.slabExtraBases, pick.slabSimple ? 1 : 0, pick.slabDomain ? 1 : 0,
+					pick.slabOverlay ? 1 : 0, pick.slabStateSum ? 1 : 0, pick.slabWritten ? 1 : 0);
+				out << std::format("  kinds: slab={} fuzz={} registered={} glint={}; covers: dielectric={} fuzz={} opaque={}\n",
+					pick.slabSlabClosure ? 1 : 0, pick.slabFuzz ? 1 : 0, pick.slabRegistered ? 1 : 0, pick.slabGlint ? 1 : 0,
+					pick.slabDielectricCover ? 1 : 0, pick.slabFuzzCover ? 1 : 0, pick.slabOpaqueCover ? 1 : 0);
 			}
 		}
 		if (!pick.hit || (pick.visibleCluster == kCLodPickInvalid && !pick.pathTracedHit)) {

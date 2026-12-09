@@ -526,8 +526,6 @@ static_assert(Builtin::Surface::Emissive == ::materials::surface::Emissive);
 static_assert(Builtin::Surface::Motion == ::materials::surface::Motion);
 static_assert(Builtin::Surface::DeviceDepth == ::materials::surface::DeviceDepth);
 static_assert(Builtin::Surface::Identity == ::materials::surface::Identity);
-static_assert(Builtin::Surface::Payload0 == ::materials::surface::Payload0);
-static_assert(Builtin::Surface::Payload1 == ::materials::surface::Payload1);
 static_assert(Builtin::Surface::Records == ::materials::surface::Records);
 static_assert(Builtin::Surface::SlabHeader == ::materials::surface::SlabHeader);
 static_assert(Builtin::Surface::RecordOffset == ::materials::surface::RecordOffset);

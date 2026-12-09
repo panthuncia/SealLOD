@@ -12,23 +12,22 @@
 // with E(n) = [no leaf of n in S] and f the presence fractions. g_c is c's interface as a cover (SlabNormalForm.cpp LeafCover)
 // interreflecting with the albedo beneath it, conditioned on S and on i present (SlabNormalForm.cpp Context::Beneath).
 //
-// The per-pixel part runs once (MaterialsLightingPrepare): every (closure, state) term with P and the view-side product
-// P prod tau_c(V) g_c per lobe. Per light (MaterialsLightingEvaluate): each closure's BSDF through the kind dispatch
-// (slabKinds.hlsli), each cover leaf's tau(L), and one product per term. 4 closures give at most 15 terms.
+// The per-pixel part runs once (MaterialsLightingPrepare, over a canonical tree): every (closure, state) term with P and the
+// view-side product P prod tau_c(V) g_c per lobe. Per light (MaterialsLightingEvaluate): each closure's BSDF through the kind
+// dispatch (slabKinds.hlsli), each cover leaf's tau(L), and one product per term. 4 closures give at most 15 terms.
 //
-// MaterialsFormEmissionAt(form, V) is N8's attenuated emission for any form size: the kernel folds it before the fit.
+// Two versions of the sums: over MaterialsTree (storage and lighting; every array indexed by a constant, so in registers,
+// Materials_Renderer_Storage.md §8) and over MaterialsForm by node id (MaterialsFormEmissionAt, for the kernel's forms of any
+// size, which N8 folds before the fit).
 //
-// The includer defines the table loaders (slabTables.hlsli). Class specializations size the form: simple pixels use
+// The includer defines the table loaders (slabTables.hlsli). Class specializations size the tree: simple pixels use
 // MaterialsLightingSimple alone; small ones (2 closures, 1 cover) compile with MATERIALS_FORM_MAX_CLOSURES 2.
 
 #include "MaterialsShaders/include/surfaceForm.hlsli"
 #include "MaterialsShaders/include/surfaceKinds.hlsli"
 
-#if MATERIALS_FORM_MAX_CLOSURES < 4
-#define MATERIALS_LIGHTING_MAX_CLOSURES MATERIALS_FORM_MAX_CLOSURES
-#else
-#define MATERIALS_LIGHTING_MAX_CLOSURES 4
-#endif
+// Lighting takes a canonical tree (MaterialsTree): MATERIALS_TREE_CLOSURES closures, at most 4.
+#define MATERIALS_LIGHTING_MAX_CLOSURES MATERIALS_TREE_CLOSURES
 #define MATERIALS_LIGHTING_MAX_TERMS ((1 << MATERIALS_LIGHTING_MAX_CLOSURES) - 1)
 
 // --- The state sum's per-form data ----------------------------------------------------------------------------------------
@@ -339,94 +338,398 @@ void MaterialsFormFoldEmission(inout MaterialsForm f, float3 v)
     }
 }
 
+// --- The state sum over a canonical tree --------------------------------------------------------------------------------
+// The same sums over MaterialsTree (surfaceForm.hlsli): nodes are ranges, visited children first by length, so every array is
+// indexed by a constant and stays in registers. Storage and lighting use these; the node-id versions above serve the kernel's
+// forms (MaterialsFormEmissionAt), whose size and ids a plan sets.
+
+struct MaterialsTreeChain
+{
+    float fraction[MATERIALS_TREE_SLOTS]; // P(node present | parent present): 1 at the root
+    uint mixSiblings[MATERIALS_TREE_SLOTS]; // the parent's closures when the parent is a Mix, else 0
+    float3 albedoDiffuse[MATERIALS_TREE_CLOSURES]; // each closure's average lobe albedos
+    float3 albedoSpecular[MATERIALS_TREE_CLOSURES];
+    float3 roundTrip[MATERIALS_TREE_CLOSURES];     // its interface's mean round trip
+};
+
+MaterialsTreeChain MaterialsTreeChainPrepare(MaterialsTree t)
+{
+    MaterialsTreeChain d = (MaterialsTreeChain)0;
+    [unroll]
+    for (uint lo = 0; lo < MATERIALS_TREE_CLOSURES; ++lo)
+    {
+        [unroll]
+        for (uint hi = lo; hi < MATERIALS_TREE_CLOSURES; ++hi)
+        {
+            const uint slot = MaterialsTreeSlot(lo, hi);
+            const MaterialsTreeParent p = MaterialsTreeParentOf(t, lo, hi);
+            d.fraction[slot] = !p.found ? 1.0f : (p.weight > 0.0f ? saturate(t.weight[slot] / p.weight) : 0.0f);
+            d.mixSiblings[slot] = p.found && !p.layer ? p.mask : 0u;
+        }
+    }
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        if (i >= t.count)
+        {
+            continue;
+        }
+        const SlabSurfaceResponse a = SlabClosureKindAverageAlbedo(MaterialsKindClosure(t.closures[i], 1.0f));
+        d.albedoDiffuse[i] = a.diffuse;
+        d.albedoSpecular[i] = a.specular;
+        d.roundTrip[i] = SlabCoverKindMeanRoundTrip(MaterialsLeafCover(t.closures[i], 1.0f));
+    }
+    return d;
+}
+
+// The closures in the tops of closure i's chain: the first children of the Layers i lies in the second child of. They precede
+// i in preorder, so a state of i's tops is a subset of closures 0..i-1.
+uint MaterialsTreeTops(MaterialsTree t, uint i)
+{
+    uint tops = 0u;
+    [unroll]
+    for (uint a = 0; a < MATERIALS_TREE_CLOSURES; ++a)
+    {
+        [unroll]
+        for (uint b = a + 1u; b < MATERIALS_TREE_CLOSURES; ++b)
+        {
+            const uint m = MaterialsTreeSplitAt(t, a, b);
+            tops |= MaterialsTreeExists(t, a, b) && MaterialsTreeIsLayer(t, a, b) && a <= i && i <= b && i > m ? MaterialsTreeRangeMask(a, m) : 0u;
+        }
+    }
+    return tops;
+}
+
+// P(S): the product over closure i's chain of Q(top) (MaterialsChainProbability).
+float MaterialsTreeProbability(MaterialsTree t, MaterialsTreeChain d, uint i, uint present)
+{
+    float q[MATERIALS_TREE_SLOTS];
+    float qp[MATERIALS_TREE_SLOTS];
+    [unroll]
+    for (uint len = 0; len < MATERIALS_TREE_CLOSURES; ++len)
+    {
+        [unroll]
+        for (uint lo = 0; lo + len < MATERIALS_TREE_CLOSURES; ++lo)
+        {
+            const uint hi = lo + len;
+            const uint slot = MaterialsTreeSlot(lo, hi);
+            const float e = (MaterialsTreeRangeMask(lo, hi) & present) == 0u ? 1.0f : 0.0f;
+            float p = 1.0f - e;
+            if (len > 0u)
+            {
+                const uint m = MaterialsTreeSplitAt(t, lo, hi);
+                float qa = 0.0f, qb = 0.0f, qpa = 0.0f, qpb = 0.0f, fa = 0.0f, fb = 0.0f;
+                MATERIALS_TREE_CHILDREN(q, lo, hi, m, qa, qb)
+                MATERIALS_TREE_CHILDREN(qp, lo, hi, m, qpa, qpb)
+                MATERIALS_TREE_CHILDREN(d.fraction, lo, hi, m, fa, fb)
+                const float ea = (MaterialsTreeRangeMask(lo, m) & present) == 0u ? 1.0f : 0.0f;
+                const float eb = (MaterialsTreeRangeMask(m + 1u, hi) & present) == 0u ? 1.0f : 0.0f;
+                p = MaterialsTreeIsLayer(t, lo, hi) ? qa * qb : fa * qpa * eb + fb * qpb * ea + max(1.0f - fa - fb, 0.0f) * ea * eb;
+            }
+            const float fn = d.fraction[slot];
+            qp[slot] = p;
+            q[slot] = (1.0f - fn) * e + fn * p;
+        }
+    }
+    float probability = 1.0f;
+    [unroll]
+    for (uint a = 0; a < MATERIALS_TREE_CLOSURES; ++a)
+    {
+        [unroll]
+        for (uint b = a + 1u; b < MATERIALS_TREE_CLOSURES; ++b)
+        {
+            const uint m = MaterialsTreeSplitAt(t, a, b);
+            float top = 1.0f;
+            float unused = 1.0f;
+            MATERIALS_TREE_CHILDREN(q, a, b, m, top, unused)
+            probability *= MaterialsTreeExists(t, a, b) && MaterialsTreeIsLayer(t, a, b) && a <= i && i <= b && i > m ? top : 1.0f;
+        }
+    }
+    return probability;
+}
+
+// g of every present top leaf in state S for closure i (MaterialsChainInterreflection): what lies beneath each, given the
+// state and i present.
+void MaterialsTreeInterreflection(MaterialsTree t, MaterialsTreeChain d, uint i, uint tops, uint present,
+    out SlabCoverScale g[MATERIALS_TREE_CLOSURES])
+{
+    // Each node's presence: 1 on i's path, 0 for a Mix sibling of it, by S inside the tops, else its fraction.
+    float marked[MATERIALS_TREE_SLOTS];
+    [unroll]
+    for (uint lo = 0; lo < MATERIALS_TREE_CLOSURES; ++lo)
+    {
+        [unroll]
+        for (uint hi = lo; hi < MATERIALS_TREE_CLOSURES; ++hi)
+        {
+            const uint slot = MaterialsTreeSlot(lo, hi);
+            const uint mask = MaterialsTreeRangeMask(lo, hi);
+            const bool onPath = lo <= i && i <= hi;
+            float f = onPath ? 1.0f : (((d.mixSiblings[slot] >> i) & 1u) != 0u ? 0.0f : d.fraction[slot]);
+            f = (mask & ~tops) == 0u ? ((mask & present) != 0u ? 1.0f : 0.0f) : f;
+            marked[slot] = f;
+        }
+    }
+    // Reflected albedo and mean round trip of every node given it present, then the presence-weighted forms (RF, RTF).
+    float3 rfDiffuse[MATERIALS_TREE_SLOTS];
+    float3 rfSpecular[MATERIALS_TREE_SLOTS];
+    float3 rtf[MATERIALS_TREE_SLOTS];
+    float3 rt[MATERIALS_TREE_SLOTS];
+    [unroll]
+    for (uint len = 0; len < MATERIALS_TREE_CLOSURES; ++len)
+    {
+        [unroll]
+        for (uint lo = 0; lo + len < MATERIALS_TREE_CLOSURES; ++lo)
+        {
+            const uint hi = lo + len;
+            const uint slot = MaterialsTreeSlot(lo, hi);
+            float3 rd;
+            float3 rs;
+            if (len == 0u)
+            {
+                rd = d.albedoDiffuse[lo];
+                rs = d.albedoSpecular[lo];
+                rt[slot] = d.roundTrip[lo];
+            }
+            else
+            {
+                const uint m = MaterialsTreeSplitAt(t, lo, hi);
+                float3 rda = 0.0f.xxx, rdb = 0.0f.xxx, rsa = 0.0f.xxx, rsb = 0.0f.xxx, rtfa = 1.0f.xxx, rtfb = 1.0f.xxx, rta = 1.0f.xxx, rtb = 1.0f.xxx;
+                float fa = 0.0f, fb = 0.0f;
+                MATERIALS_TREE_CHILDREN(rfDiffuse, lo, hi, m, rda, rdb)
+                MATERIALS_TREE_CHILDREN(rfSpecular, lo, hi, m, rsa, rsb)
+                MATERIALS_TREE_CHILDREN(rtf, lo, hi, m, rtfa, rtfb)
+                MATERIALS_TREE_CHILDREN(rt, lo, hi, m, rta, rtb)
+                MATERIALS_TREE_CHILDREN(marked, lo, hi, m, fa, fb)
+                if (MaterialsTreeIsLayer(t, lo, hi))
+                {
+                    rd = rda + rdb * rtfa;
+                    rs = rsa + rsb * rtfa;
+                    rt[slot] = rtfa * rtfb;
+                }
+                else
+                {
+                    rd = rda + rdb;
+                    rs = rsa + rsb;
+                    rt[slot] = rta * fa + rtb * fb + (1.0f - fa - fb);
+                }
+            }
+            const float fm = marked[slot];
+            rfDiffuse[slot] = fm > 0.0f ? rd * fm : 0.0f.xxx;
+            rfSpecular[slot] = fm > 0.0f ? rs * fm : 0.0f.xxx;
+            rtf[slot] = fm > 0.0f ? (1.0f - fm) + rt[slot] * fm : 1.0f.xxx;
+        }
+    }
+    [unroll]
+    for (uint c = 0; c < MATERIALS_TREE_CLOSURES; ++c)
+    {
+        g[c] = SlabCoverScaleIdentity();
+        if ((present & (1u << c)) == 0u)
+        {
+            continue;
+        }
+        // Beneath(c) = sum over the Layers c lies in the top of, inner first, of mult * RF(bottom), mult the product of
+        // RTF(bottom) below.
+        float3 belowDiffuse = 0.0f.xxx;
+        float3 belowSpecular = 0.0f.xxx;
+        float3 mult = 1.0f.xxx;
+        [unroll]
+        for (uint len = 1; len < MATERIALS_TREE_CLOSURES; ++len)
+        {
+            [unroll]
+            for (uint a = 0; a + len < MATERIALS_TREE_CLOSURES; ++a)
+            {
+                const uint b = a + len;
+                if (a > c || c > b || !MaterialsTreeExists(t, a, b) || !MaterialsTreeIsLayer(t, a, b))
+                {
+                    continue;
+                }
+                const uint m = MaterialsTreeSplitAt(t, a, b);
+                float3 unused = 0.0f.xxx, bottomDiffuse = 0.0f.xxx, bottomSpecular = 0.0f.xxx, bottomRtf = 1.0f.xxx;
+                MATERIALS_TREE_CHILDREN(rfDiffuse, a, b, m, unused, bottomDiffuse)
+                MATERIALS_TREE_CHILDREN(rfSpecular, a, b, m, unused, bottomSpecular)
+                MATERIALS_TREE_CHILDREN(rtf, a, b, m, unused, bottomRtf)
+                if (c <= m)
+                {
+                    belowDiffuse += mult * bottomDiffuse;
+                    belowSpecular += mult * bottomSpecular;
+                    mult *= bottomRtf;
+                }
+            }
+        }
+        g[c] = SlabCoverKindInterreflection(MaterialsLeafCover(t.closures[c], 1.0f), belowDiffuse, belowSpecular);
+    }
+}
+
+// N8 for a canonical tree (MaterialsFormEmissionAt).
+float3 MaterialsTreeEmissionAt(MaterialsTree t, float3 v)
+{
+    if (t.count == 0u)
+    {
+        return 0.0f.xxx;
+    }
+    const MaterialsTreeChain d = MaterialsTreeChainPrepare(t);
+    float3 tauV[MATERIALS_TREE_CLOSURES];
+    [unroll]
+    for (uint c = 0; c < MATERIALS_TREE_CLOSURES; ++c)
+    {
+        tauV[c] = c < t.count ? SlabCoverKindTransmission(MaterialsLeafCover(t.closures[c], 1.0f), dot(t.closures[c].normal, v)) : 0.0f.xxx;
+    }
+    // One loop over (closure i, state S) pairs, as MaterialsLightingPrepare's term slots: j + 1 = 2^i + S.
+    float3 sum = 0.0f.xxx;
+    [loop]
+    for (uint j = 0; j < (1u << MATERIALS_TREE_CLOSURES) - 1u; ++j)
+    {
+        const uint i = firstbithigh(j + 1u);
+        const uint state = j + 1u - (1u << i);
+        if (i >= t.count)
+        {
+            break;
+        }
+        float3 e = t.closures[0].emission;
+        float w = t.weight[0];
+        [unroll]
+        for (uint k = 1; k < MATERIALS_TREE_CLOSURES; ++k)
+        {
+            e = i == k ? t.closures[k].emission : e;
+            w = i == k ? t.weight[k] : w;
+        }
+        const uint tops = MaterialsTreeTops(t, i);
+        if (!(w > 0.0f) || all(e == 0.0f) || (state & ~tops) != 0u)
+        {
+            continue;
+        }
+        const float probability = MaterialsTreeProbability(t, d, i, state);
+        if (!(probability > 0.0f))
+        {
+            continue;
+        }
+        SlabCoverScale g[MATERIALS_TREE_CLOSURES];
+        MaterialsTreeInterreflection(t, d, i, tops, state, g);
+        float3 product = probability.xxx;
+        [unroll]
+        for (uint c = 0; c < MATERIALS_TREE_CLOSURES; ++c)
+        {
+            product *= (state & (1u << c)) != 0u ? tauV[c] * g[c].emission : 1.0f.xxx;
+        }
+        sum += w * product * e;
+    }
+    return sum;
+}
+
+// N8's fold for a canonical tree (MaterialsFormFoldEmission).
+void MaterialsTreeFoldEmission(inout MaterialsTree t, float3 v)
+{
+    t.emission += MaterialsTreeEmissionAt(t, v);
+    [unroll]
+    for (uint c = 0; c < MATERIALS_TREE_CLOSURES; ++c)
+    {
+        t.closures[c].emission = 0.0f.xxx;
+    }
+}
+
 // --- Lighting --------------------------------------------------------------------------------------------------------------
 
+// Term slot j holds closure i = firstbithigh(j + 1) in state S = j + 1 - 2^i, a subset of closures 0..i-1 (MaterialsTreeTops):
+// closure i owns slots 2^i - 1 .. 2^(i+1) - 2. A slot whose state is not one of i's (or has P(S) = 0) holds 0. Every slot's
+// closure and state are constants, so a light's sum indexes nothing at run time.
 struct MaterialsLightingSurface
 {
     SlabSurfaceClosure closures[MATERIALS_LIGHTING_MAX_CLOSURES]; // weight 0: absent
     SlabSurfaceCover covers[MATERIALS_LIGHTING_MAX_CLOSURES];     // each closure's interface as a cover
     uint glint;                                                   // closure mask with a glint variant
-    SlabSurfaceVariant variants[MATERIALS_LIGHTING_MAX_CLOSURES];
+    uint4 glintWords[MATERIALS_LIGHTING_MAX_CLOSURES];            // its context as storage holds it (decoded per light)
     float glintStrength[MATERIALS_LIGHTING_MAX_CLOSURES];
     uint coverMask; // closures some term's state holds: their tau(L) is needed per light
-    uint termCount;
-    uint termClosure[MATERIALS_LIGHTING_MAX_TERMS];
-    uint termState[MATERIALS_LIGHTING_MAX_TERMS];
     float3 termDiffuse[MATERIALS_LIGHTING_MAX_TERMS];  // P(S) prod tau_c(V) g_c, diffuse
     float3 termSpecular[MATERIALS_LIGHTING_MAX_TERMS]; // the same with the specular g
 };
 
-// The per-pixel part. The form's closures are nodes 0..closureCount-1, at most MATERIALS_LIGHTING_MAX_CLOSURES (a decoded form).
-MaterialsLightingSurface MaterialsLightingPrepare(MaterialsForm f, float3 v)
+// The per-pixel part, for a canonical tree (MaterialsDecodeTree).
+MaterialsLightingSurface MaterialsLightingPrepare(MaterialsTree t, float3 v)
 {
     MaterialsLightingSurface s = (MaterialsLightingSurface)0;
-    const MaterialsChainData d = MaterialsChainPrepare(f);
+    const MaterialsTreeChain d = MaterialsTreeChainPrepare(t);
     float3 tauV[MATERIALS_LIGHTING_MAX_CLOSURES];
     [unroll]
     for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
-        const bool alive = c < f.closureCount && f.alive[c];
-        const float w = alive ? f.weight[c] : 0.0f;
-        s.closures[c] = MaterialsKindClosure(f.closures[c], w);
-        s.covers[c] = MaterialsLeafCover(f.closures[c], w);
-        s.glintStrength[c] = f.glintStrength[c];
-        if (alive && (f.closures[c].flags & MATERIALS_CLOSURE_GLINT) != 0u && f.closures[c].kind != 1u)
-        {
-            s.glint |= 1u << c;
-            s.variants[c] = SlabMakeGlintVariant(SlabDecodeGlint(f.glintWords[c]), c);
-        }
+        const bool alive = c < t.count;
+        const float w = alive ? t.weight[c] : 0.0f;
+        s.closures[c] = MaterialsKindClosure(t.closures[c], w);
+        s.covers[c] = MaterialsLeafCover(t.closures[c], w);
+        s.glintWords[c] = t.glintWords[c];
+        s.glintStrength[c] = t.glintStrength[c];
+        s.glint |= alive && (t.closures[c].flags & MATERIALS_CLOSURE_GLINT) != 0u && t.closures[c].kind != 1u ? 1u << c : 0u;
         tauV[c] = SlabCoverKindTransmission(s.covers[c], dot(s.covers[c].normal, v));
     }
     [loop]
-    for (uint i = 0; i < f.closureCount; ++i)
+    for (uint j = 0; j < MATERIALS_LIGHTING_MAX_TERMS; ++j)
     {
-        if (i >= MATERIALS_LIGHTING_MAX_CLOSURES || !f.alive[i] || !(f.weight[i] > 0.0f))
+        const uint i = firstbithigh(j + 1u);
+        const uint state = j + 1u - (1u << i);
+        if (i >= t.count)
+        {
+            break;
+        }
+        float w = t.weight[0];
+        [unroll]
+        for (uint k = 1; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+        {
+            w = i == k ? t.weight[k] : w;
+        }
+        const uint tops = MaterialsTreeTops(t, i);
+        if (!(w > 0.0f) || (state & ~tops) != 0u)
         {
             continue;
         }
-        const uint tops = MaterialsChainTops(f, d, (int)i);
-        uint present = tops;
-        [loop]
-        for (uint k = 0; k < (1u << MATERIALS_LIGHTING_MAX_CLOSURES); ++k)
+        const float probability = MaterialsTreeProbability(t, d, i, state);
+        if (!(probability > 0.0f))
         {
-            const float probability = MaterialsChainProbability(f, d, (int)i, present);
-            if (probability > 0.0f && s.termCount < MATERIALS_LIGHTING_MAX_TERMS)
-            {
-                SlabCoverScale g[MATERIALS_FORM_MAX_CLOSURES];
-                MaterialsChainInterreflection(f, d, (int)i, tops, present, g);
-                float3 dv = probability.xxx;
-                float3 sv = probability.xxx;
-                [unroll]
-                for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
-                {
-                    if ((present & (1u << c)) != 0u)
-                    {
-                        dv *= tauV[c] * g[c].diffuse;
-                        sv *= tauV[c] * g[c].specular;
-                    }
-                }
-                s.termClosure[s.termCount] = i;
-                s.termState[s.termCount] = present;
-                s.termDiffuse[s.termCount] = dv;
-                s.termSpecular[s.termCount] = sv;
-                s.coverMask |= present;
-                ++s.termCount;
-            }
-            if (present == 0u)
-            {
-                break;
-            }
-            present = (present - 1u) & tops;
+            continue;
         }
+        SlabCoverScale g[MATERIALS_TREE_CLOSURES];
+        MaterialsTreeInterreflection(t, d, i, tops, state, g);
+        float3 dv = probability.xxx;
+        float3 sv = probability.xxx;
+        [unroll]
+        for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+        {
+            if ((state & (1u << c)) != 0u)
+            {
+                dv *= tauV[c] * g[c].diffuse;
+                sv *= tauV[c] * g[c].specular;
+            }
+        }
+        [unroll]
+        for (uint slot = 0; slot < MATERIALS_LIGHTING_MAX_TERMS; ++slot)
+        {
+            s.termDiffuse[slot] = slot == j ? dv : s.termDiffuse[slot];
+            s.termSpecular[slot] = slot == j ? sv : s.termSpecular[slot];
+        }
+        s.coverMask |= state;
     }
     return s;
 }
 
+// Closure i for a run-time i, as a select.
+SlabSurfaceClosure MaterialsLightingClosureAt(MaterialsLightingSurface s, uint i)
+{
+    SlabSurfaceClosure c = s.closures[0];
+    [unroll]
+    for (uint k = 1; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+    {
+        if (i == k)
+        {
+            c = s.closures[k];
+        }
+    }
+    return c;
+}
+
 // One closure's BSDF times the cosine, in its own frame, without its glint variant (MaterialsLightingGlint applies it).
-SlabSurfaceResponse MaterialsLightingClosure(MaterialsLightingSurface s, uint i, float3 l, float3 v)
+SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 l, float3 v)
 {
     SlabSurfaceResponse r = (SlabSurfaceResponse)0;
-    const SlabSurfaceClosure closure = s.closures[i];
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 ll = SlabToLocal(frame, l);
     const float3 vl = SlabToLocal(frame, v);
@@ -441,10 +744,18 @@ SlabSurfaceResponse MaterialsLightingClosure(MaterialsLightingSurface s, uint i,
 }
 
 // The glint factor on closure i's specular: 1 + strength (S(h) - 1). One call site for every closure: the glint variant is
-// some 5000 DXIL instructions, so a per-closure unrolled call would multiply it by the closure count.
+// some 5000 DXIL instructions, so a per-closure unrolled call would multiply it by the closure count. Its inputs are selected.
 float MaterialsLightingGlint(MaterialsLightingSurface s, uint i, float3 l, float3 v)
 {
-    const SlabSurfaceClosure closure = s.closures[i];
+    const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, i);
+    uint4 words = s.glintWords[0];
+    float strength = s.glintStrength[0];
+    [unroll]
+    for (uint k = 1; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+    {
+        words = i == k ? s.glintWords[k] : words;
+        strength = i == k ? s.glintStrength[k] : strength;
+    }
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 ll = SlabToLocal(frame, l);
     const float3 vl = SlabToLocal(frame, v);
@@ -453,21 +764,57 @@ float MaterialsLightingGlint(MaterialsLightingSurface s, uint i, float3 l, float
         return 1.0f;
     }
     const float roughness = SlabClosureKindShape(closure).roughness;
-    const float modulation = SlabVariantKindModulation(s.variants[i], roughness * roughness, normalize(ll + vl));
-    return 1.0f + s.glintStrength[i] * (modulation - 1.0f);
+    const float modulation = SlabVariantKindModulation(SlabMakeGlintVariant(SlabDecodeGlint(words), i), roughness * roughness, normalize(ll + vl));
+    return 1.0f + strength * (modulation - 1.0f);
+}
+
+// Every cover's tau(l) that some term needs (1 for the rest).
+void MaterialsLightingCoverTransmission(MaterialsLightingSurface s, float3 l, out float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES])
+{
+    [unroll]
+    for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+    {
+        tauL[c] = (s.coverMask & (1u << c)) != 0u ? SlabCoverKindTransmission(s.covers[c], dot(s.covers[c].normal, l)) : 1.0f.xxx;
+    }
+}
+
+// Closure i's attenuation A_i per lobe for light from l (its terms times every present cover's tau(l)), times its weight: the
+// factor MaterialsLightingEvaluate puts on its BSDF. Constant i, or a run-time one (a select per term).
+SlabSurfaceResponse MaterialsLightingTransfer(MaterialsLightingSurface s, uint i, float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES])
+{
+    SlabSurfaceResponse r = (SlabSurfaceResponse)0;
+    [unroll]
+    for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+    {
+        [unroll]
+        for (uint state = 0; state < (1u << k); ++state)
+        {
+            const uint slot = (1u << k) - 1u + state;
+            float3 through = 1.0f.xxx;
+            [unroll]
+            for (uint c = 0; c < k; ++c)
+            {
+                through *= (state & (1u << c)) != 0u ? tauL[c] : 1.0f.xxx;
+            }
+            r.diffuse += k == i ? s.termDiffuse[slot] * through : 0.0f.xxx;
+            r.specular += k == i ? s.termSpecular[slot] * through : 0.0f.xxx;
+        }
+    }
+    const float w = MaterialsLightingClosureAt(s, i).weight;
+    r.diffuse *= w;
+    r.specular *= w;
+    return r;
 }
 
 // f cos for one light, per lobe, every closure's attenuation A_i applied (N4).
 SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3 l, float3 v)
 {
     float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
-    SlabSurfaceResponse f[MATERIALS_LIGHTING_MAX_CLOSURES];
+    MaterialsLightingCoverTransmission(s, l, tauL);
     float glint[MATERIALS_LIGHTING_MAX_CLOSURES];
     [unroll]
     for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
-        tauL[c] = (s.coverMask & (1u << c)) != 0u ? SlabCoverKindTransmission(s.covers[c], dot(s.covers[c].normal, l)) : 1.0f.xxx;
-        f[c] = MaterialsLightingClosure(s, c, l, v);
         glint[c] = 1.0f;
     }
     uint glints = s.glint;
@@ -476,26 +823,21 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
     {
         const uint c = firstbitlow(glints);
         glints &= glints - 1u;
-        glint[c] = MaterialsLightingGlint(s, c, l, v);
+        const float factor = MaterialsLightingGlint(s, c, l, v);
+        [unroll]
+        for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+        {
+            glint[k] = k == c ? factor : glint[k];
+        }
     }
     SlabSurfaceResponse sum = (SlabSurfaceResponse)0;
     [unroll]
-    for (uint t = 0; t < MATERIALS_LIGHTING_MAX_TERMS; ++t)
+    for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
     {
-        if (t >= s.termCount)
-        {
-            break;
-        }
-        float3 through = 1.0f.xxx;
-        [unroll]
-        for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
-        {
-            through *= (s.termState[t] & (1u << c)) != 0u ? tauL[c] : 1.0f.xxx;
-        }
-        const uint i = s.termClosure[t];
-        const float w = s.closures[i].weight;
-        sum.diffuse += f[i].diffuse * s.termDiffuse[t] * through * w;
-        sum.specular += f[i].specular * glint[i] * s.termSpecular[t] * through * w;
+        const SlabSurfaceResponse f = MaterialsLightingClosure(s.closures[i], l, v);
+        const SlabSurfaceResponse a = MaterialsLightingTransfer(s, i, tauL);
+        sum.diffuse += f.diffuse * a.diffuse;
+        sum.specular += f.specular * glint[i] * a.specular;
     }
     return sum;
 }

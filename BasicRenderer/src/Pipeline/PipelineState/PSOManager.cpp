@@ -99,8 +99,6 @@ namespace {
             { "Builtin::Surface::Motion", "sarp.surface.motion" },
             { "Builtin::Surface::DeviceDepth", "sarp.surface.device-depth" },
             { "Builtin::Surface::Identity", "sarp.surface.identity" },
-            { "Builtin::Surface::Payload0", "sarp.surface.payload0" },
-            { "Builtin::Surface::Payload1", "sarp.surface.payload1" },
             { "Builtin::Surface::SlabHeader", "br.surface.slab-header" },
             { "Builtin::Surface::RecordOffset", "materials.surface.record-offset" },
             { "Builtin::Surface::RecordPool", "materials.surface.record-pool" },

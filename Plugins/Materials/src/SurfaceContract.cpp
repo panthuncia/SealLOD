@@ -30,9 +30,6 @@ constexpr std::array kTargets{
     // Device depth is the visibility raster's output (CLod writes it), part of the contract but not of the material surface.
     Target{ DeviceDepth, "SARP Surface Device Depth", Format::R32_Float, Group::V1, 0u },
     Target{ Identity, "SARP Surface Identity", Format::R32G32_UInt, Group::V1, kEval | kContrib | kLight },
-    // The payloads held the coat until layout 7 moved it into the record: part of the V1 contract, unused by the module.
-    Target{ Payload0, "SARP Surface Payload 0", Format::R16G16B16A16_Float, Group::V1, 0u },
-    Target{ Payload1, "SARP Surface Payload 1", Format::R16G16B16A16_Float, Group::V1, 0u },
     // The header, on every covered pixel (layout 7: simple, complex or domain; 0 = background).
     Target{ SlabHeader, "BR Surface Slab Header", Format::R32_UInt, Group::Slab, kEval | kContrib | kLight },
     // A complex pixel's record offset and the record pool (layout 7); contributors write only simple and domain pixels.

@@ -1,3 +1,9 @@
+// SPECULAR_IBL_CLASS (SpecularIBLPass): two draws, each lighting the pixels of one class and discarding the rest. 2: the simple
+// class, with the one-closure surface (FORM_SURFACE_CLASS 2); 4: the complex classes, with the any-class surface. Each pixel
+// adds once. Undefined: one draw lights every pixel.
+#if defined(SPECULAR_IBL_CLASS) && SPECULAR_IBL_CLASS == 2
+#define FORM_SURFACE_CLASS 2
+#endif
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "fullscreenVS.hlsli"
@@ -13,6 +19,13 @@
 // UintRootConstan1 is depth texture SRV
 float4 PSMain(FULLSCREEN_VS_OUTPUT input) : SV_Target
 {
+#if defined(SPECULAR_IBL_CLASS)
+    if ((MaterialsClassifyHeader(FormSurfaceHeader(uint2(input.position.xy))) > MATERIALS_LIGHTING_SIMPLE) != (SPECULAR_IBL_CLASS != 2))
+    {
+        discard;
+        return 0.0f.xxxx;
+    }
+#endif
     float2 texCoord = input.uv;
     
     ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
@@ -66,7 +79,7 @@ float4 PSMain(FULLSCREEN_VS_OUTPUT input) : SV_Target
     if (FormSurfaceLoad(fragmentInfo, header, surface))
     {
         // The reflection sample was traced for V1 NormalRoughness, basis 0, the top visible interface (D6): the coat's
-        // reflection on a coated pixel; the other closures take the prefiltered environment (FormSurfaceTracedClosure).
+        // reflection on a coated pixel; the other closures take the prefiltered environment (MaterialsTreeGuideClosure).
         specularIBL = LightingSurfaceIBL(surface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS, fragmentInfo.diffuseAmbientOcclusion,
             perFrameBuffer.activeEnvironmentIndex, false, true, true, reflectionColor.rgb).specular;
     }

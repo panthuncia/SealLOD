@@ -104,8 +104,6 @@
       "DilatedMotion": "sarp.surface.motion-dilated",
       "DeviceDepth": "sarp.surface.device-depth",
       "Identity": "sarp.surface.identity",
-      "Payload0": "sarp.surface.payload0",
-      "Payload1": "sarp.surface.payload1",
       "SlabHeader": "br.surface.slab-header",
       "RecordOffset": "materials.surface.record-offset",
       "RecordPool": "materials.surface.record-pool",

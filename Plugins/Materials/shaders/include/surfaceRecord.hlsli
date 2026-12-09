@@ -12,9 +12,10 @@
 //         MATERIALS_RECORD_POOL_STORE(address, value)   (encoder)
 //         MATERIALS_RECORD_POOL_LOAD(address)           (decoder; a uint)
 //
-// The form the encoder takes is fitted (at most 4 closures, 3 extra normals) and carries its folded emission
-// (MaterialsFormFoldEmission). Closures of zero weight are pruned first. The decoder returns the canonical form: closures and
-// splits in preorder, weights relative to the root's, every closure's normal from its basis.
+// The encoder takes a canonical tree (MaterialsTree, surfaceForm.hlsli: pruned, closures in preorder) that carries its folded
+// emission (MaterialsTreeFoldEmission), or a fitted form (at most 4 closures, 3 extra normals), which it converts. The decoder
+// returns the canonical tree (MaterialsDecodeTree), or that tree as a form with the CPU's node ids (MaterialsDecodeSurface).
+// Both keep every array in registers (Materials_Renderer_Storage.md §8).
 
 #include "MaterialsShaders/include/surfaceForm.hlsli"
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
@@ -26,12 +27,8 @@
 #define MATERIALS_RECORD_FUZZ_WORDS 2u
 #define MATERIALS_RECORD_REGISTERED_WORDS 8u
 #define MATERIALS_RECORD_GLINT_WORDS 4u
-// The closures a decoded form can hold: layout 7's 4, or fewer where the includer sizes the form for a lighting class.
-#if MATERIALS_FORM_MAX_CLOSURES < 4
-#define MATERIALS_RECORD_FORM_CLOSURES MATERIALS_FORM_MAX_CLOSURES
-#else
-#define MATERIALS_RECORD_FORM_CLOSURES 4
-#endif
+// A decoded tree holds MATERIALS_TREE_CLOSURES closures (surfaceForm.hlsli): layout 7's 4, or fewer where the includer sizes
+// the form for a lighting class.
 
 // The header's bits and classes are surfaceHeader.hlsli's.
 
@@ -119,121 +116,22 @@ struct MaterialsEncodedSurface
     uint recordWords; // 0 for a simple pixel
 };
 
-// The preorder of the alive tree: closure and split node ids in canonical order, and the shape word's tree code (a split: 1
-// then its kind bit; a closure: 0).
-void MaterialsFormPreorder(MaterialsForm f, out int closures[MATERIALS_RECORD_MAX_CLOSURES], out int splits[MATERIALS_RECORD_MAX_CLOSURES],
-    out uint closureCount, out uint splitCount, out uint treeCode)
-{
-    closureCount = 0u;
-    splitCount = 0u;
-    treeCode = 0u;
-    uint bit = 0u;
-    [unroll]
-    for (uint k = 0; k < MATERIALS_RECORD_MAX_CLOSURES; ++k)
-    {
-        closures[k] = 0;
-        splits[k] = 0;
-    }
-    if (f.root < 0)
-    {
-        return;
-    }
-    int stack[MATERIALS_FORM_MAX_NODES];
-    uint top = 0u;
-    stack[top++] = f.root;
-    [loop]
-    for (uint step = 0; step < MATERIALS_FORM_MAX_NODES && top > 0u; ++step)
-    {
-        const int n = stack[--top];
-        if (MaterialsFormIsLeaf(f, n))
-        {
-            if (closureCount < MATERIALS_RECORD_MAX_CLOSURES)
-            {
-                closures[closureCount] = n;
-            }
-            ++closureCount;
-            ++bit;
-        }
-        else
-        {
-            treeCode |= (1u | (MaterialsFormIsLayer(f, n) ? 2u : 0u)) << bit;
-            bit += 2u;
-            if (splitCount < MATERIALS_RECORD_MAX_CLOSURES)
-            {
-                splits[splitCount] = n;
-            }
-            ++splitCount;
-            stack[top++] = f.child1[n];
-            stack[top++] = f.child0[n];
-        }
-    }
-}
-
-// Writes the record words through MATERIALS_RECORD_POOL_STORE at `offset` and returns the guide values and the header. The
-// form is pruned of zero weights first; a form with no closure left stores a black simple pixel.
+// Writes a canonical tree's record words through MATERIALS_RECORD_POOL_STORE at `offset` and returns the guide values and the
+// header. The tree is pruned (MaterialsTreeFromForm, or a writer that builds it directly); one with no closure stores a black
+// simple pixel. Every loop runs over constant closure indices or tree ranges, so no array leaves registers.
 #ifdef MATERIALS_RECORD_POOL_STORE
-MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
+MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
 {
-    MaterialsFormPrune(f);
-    int order[MATERIALS_RECORD_MAX_CLOSURES];
-    int splitOrder[MATERIALS_RECORD_MAX_CLOSURES];
-    uint n;
-    uint splitCount;
-    uint shape;
-    MaterialsFormPreorder(f, order, splitOrder, n, splitCount, shape);
-    n = min(n, MATERIALS_RECORD_MAX_CLOSURES);
+    const uint n = t.count;
 
     // The guide's closure sets (§2.2): base closures lie in no top; top-interface closures are the non-Fuzz closures beneath no
-    // Layer whose top holds a non-Fuzz closure. topHasInterface: a node mask of such Layers.
-    uint topHasInterface = 0u;
-    uint inTop = 0u;   // closure positions in some top
-    uint beneath = 0u; // closure positions beneath a Layer with an interface in its top
-    [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
-    {
-        if (i >= n || f.closures[order[i]].kind == 1u)
-        {
-            continue;
-        }
-        int c = order[i];
-        [loop]
-        for (uint k = 0; k < MATERIALS_FORM_MAX_NODES; ++k)
-        {
-            const int p = f.parent[c];
-            if (p < 0)
-            {
-                break;
-            }
-            topHasInterface |= f.side[c] == 0u ? 1u << (uint)p : 0u;
-            c = p;
-        }
-    }
-    [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
-    {
-        if (i >= n)
-        {
-            continue;
-        }
-        int c = order[i];
-        [loop]
-        for (uint k = 0; k < MATERIALS_FORM_MAX_NODES; ++k)
-        {
-            const int p = f.parent[c];
-            if (p < 0)
-            {
-                break;
-            }
-            if (MaterialsFormIsLayer(f, p))
-            {
-                inTop |= f.side[c] == 0u ? 1u << i : 0u;
-                beneath |= f.side[c] == 1u && (topHasInterface & (1u << (uint)p)) != 0u ? 1u << i : 0u;
-            }
-            c = p;
-        }
-    }
+    // Layer whose top holds a non-Fuzz closure.
+    const uint interfaces = MaterialsTreeInterfaces(t);
+    uint inTop;
+    uint beneath;
+    MaterialsTreeLayerMasks(t, interfaces, inTop, beneath);
 
-    const float rootWeight = f.root >= 0 ? f.weight[f.root] : 0.0f;
+    const float rootWeight = MaterialsTreeRootWeight(t);
     const float scale = rootWeight > 0.0f ? 1.0f / rootWeight : 0.0f;
 
     // Guide values and the basis table: basis 0 is the heaviest top-interface closure's normal.
@@ -245,37 +143,25 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
     float topWeight = 0.0f;
     int guideClosure = -1;
     float guideWeight = -1.0f;
+    // Selects, no branches, and fields read in place: written with a closure copy and `continue`, DXC left this loop rolled in
+    // material evaluation, and the tree's closure fields and weights went to local memory.
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
-        if (i >= n)
-        {
-            continue;
-        }
-        const MaterialsClosure c = f.closures[order[i]];
-        const float w = f.weight[order[i]] * scale;
-        if (c.kind == 1u)
-        {
-            continue;
-        }
-        if ((inTop & (1u << i)) == 0u)
-        {
-            diffuse += c.diffuseAlbedo * w;
-            f0 += c.f0 * w;
-            sigma += c.diffuseRoughness * w;
-            baseWeight += w;
-        }
-        if ((beneath & (1u << i)) == 0u)
-        {
-            const float r = saturate(c.roughness);
-            r4 += r * r * r * r * w;
-            topWeight += w;
-            if (w > guideWeight)
-            {
-                guideWeight = w;
-                guideClosure = (int)i;
-            }
-        }
+        const float w = t.weight[i] * scale;
+        const bool interfaceClosure = i < n && t.closures[i].kind != 1u;
+        const bool base = interfaceClosure && (inTop & (1u << i)) == 0u;
+        const bool top = interfaceClosure && (beneath & (1u << i)) == 0u;
+        diffuse += base ? t.closures[i].diffuseAlbedo * w : 0.0f.xxx;
+        f0 += base ? t.closures[i].f0 * w : 0.0f.xxx;
+        sigma += base ? t.closures[i].diffuseRoughness * w : 0.0f;
+        baseWeight += base ? w : 0.0f;
+        const float r = saturate(t.closures[i].roughness);
+        r4 += top ? r * r * r * r * w : 0.0f;
+        topWeight += top ? w : 0.0f;
+        const bool heavier = top && w > guideWeight;
+        guideClosure = heavier ? (int)i : guideClosure;
+        guideWeight = heavier ? w : guideWeight;
     }
     if (baseWeight > 0.0f)
     {
@@ -286,18 +172,23 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
     const float guideRoughness = topWeight > 0.0f ? sqrt(sqrt(r4 / topWeight)) : 1.0f;
 
     float3 bases[MATERIALS_RECORD_MAX_EXTRA_BASES + 1];
-    bases[0] = n > 0u ? normalize(f.closures[order[guideClosure >= 0 ? guideClosure : 0]].normal) : float3(0.0f, 0.0f, 1.0f);
-    uint basisCount = 1u;
-    uint basisOf[MATERIALS_RECORD_MAX_CLOSURES];
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
+    for (uint b = 0; b <= MATERIALS_RECORD_MAX_EXTRA_BASES; ++b)
+    {
+        bases[b] = 0.0f.xxx;
+    }
+    bases[0] = n > 0u ? normalize(MaterialsTreeNormal(t, guideClosure >= 0 ? (uint)guideClosure : 0u)) : float3(0.0f, 0.0f, 1.0f);
+    uint basisCount = 1u;
+    uint basisOf[MATERIALS_TREE_CLOSURES];
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
         basisOf[i] = 0u;
         if (i >= n)
         {
             continue;
         }
-        const float3 normal = normalize(f.closures[order[i]].normal);
+        const float3 normal = normalize(t.closures[i].normal);
         uint best = 0u;
         float bestDot = -2.0f;
         [unroll]
@@ -315,21 +206,25 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
         if (bestDot < 1.0f - 1.0e-6f && basisCount <= MATERIALS_RECORD_MAX_EXTRA_BASES)
         {
             best = basisCount;
-            bases[basisCount] = normal;
+            [unroll]
+            for (uint b = 1; b <= MATERIALS_RECORD_MAX_EXTRA_BASES; ++b)
+            {
+                bases[b] = b == basisCount ? normal : bases[b];
+            }
             ++basisCount;
         }
         basisOf[i] = best;
     }
 
     MaterialsEncodedSurface result;
-    result.baseColorOpacity = float4(saturate(diffuse), saturate(f.coverage));
+    result.baseColorOpacity = float4(saturate(diffuse), saturate(t.coverage));
     result.normalRoughness = float4(bases[0], saturate(guideRoughness));
-    result.specularAo = float4(sqrt(saturate(f0)), saturate(f.occlusion));
-    result.emissive = float4(f.emission, saturate(sigma));
+    result.specularAo = float4(sqrt(saturate(f0)), saturate(t.occlusion));
+    result.emissive = float4(t.emission, saturate(sigma));
     result.recordWords = 0u;
 
-    uint header = MATERIALS_RECORD_LAYOUT_VERSION | MATERIALS_HEADER_WRITTEN | (f.overlay ? MATERIALS_HEADER_OVERLAY : 0u);
-    const MaterialsClosure first = f.closures[order[0]];
+    uint header = MATERIALS_RECORD_LAYOUT_VERSION | MATERIALS_HEADER_WRITTEN | (t.overlay ? MATERIALS_HEADER_OVERLAY : 0u);
+    const MaterialsClosure first = t.closures[0];
     const float3 f90Error = abs(first.f90 - MaterialsF90FromF0(first.f0));
     const bool simple = n == 1u && first.kind == 0u && (first.flags & MATERIALS_CLOSURE_GLINT) == 0u && max(f90Error.x, max(f90Error.y, f90Error.z)) <= 1.0e-6f;
     if (n == 0u || simple)
@@ -345,75 +240,100 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
     header |= n << 4;
     header |= (basisCount - 1u) << 10;
 
-    // Shape word: the tree code (from the preorder walk), then the kinds at 10 + 5 i.
+    // The shape word's tree code: the preorder (a split: 1 then its kind bit; a closure: 0). A node's preorder rank counts the
+    // nodes that contain it or end before it starts; its bit, that rank plus the splits among them (2 bits each). The
+    // fraction words follow in the splits' preorder, then the state-sum flag: a node inside a Layer's top partially present.
+    uint shape = 0u;
+    uint partial = 0u; // slot mask: quantized fraction below 1
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
+    for (uint lo = 0; lo < MATERIALS_TREE_CLOSURES; ++lo)
     {
-        if (i < n)
-        {
-            shape |= (f.closures[order[i]].kind & 0x1fu) << (10u + 5u * i);
-        }
-    }
-    uint word = 0u;
-    MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), shape);
-
-    // Presence fractions, one word per split in preorder; the state-sum flag: a node inside a Layer's top partially present.
-    uint partial = 0u; // node mask: quantized fraction below 1
-    [unroll]
-    for (uint s = 0; s + 1u < MATERIALS_RECORD_MAX_CLOSURES; ++s)
-    {
-        if (s >= splitCount)
-        {
-            continue;
-        }
-        const int node = splitOrder[s];
-        const int a = f.child0[node];
-        const int b = f.child1[node];
-        const uint qa = MaterialsUnorm(MaterialsFormFraction(f, a), 16u);
-        uint qb = MaterialsUnorm(MaterialsFormFraction(f, b), 16u);
-        if (MaterialsFormIsMix(f, node))
-        {
-            qb = min(qb, 65535u - qa);
-        }
-        partial |= (qa < 65535u ? 1u << (uint)a : 0u) | (qb < 65535u ? 1u << (uint)b : 0u);
-        MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), qa | (qb << 16));
-    }
-    bool stateSum = false;
-    [unroll]
-    for (uint s = 0; s + 1u < MATERIALS_RECORD_MAX_CLOSURES; ++s)
-    {
-        if (s >= splitCount || !MaterialsFormIsLayer(f, splitOrder[s]))
-        {
-            continue;
-        }
-        // Any node of the top's subtree (its root included) partially present.
-        const int topNode = f.child0[splitOrder[s]];
         [unroll]
-        for (uint m = 0; m < MATERIALS_FORM_MAX_NODES; ++m)
+        for (uint hi = lo; hi < MATERIALS_TREE_CLOSURES; ++hi)
         {
-            if ((partial & (1u << m)) == 0u)
+            if (!MaterialsTreeExists(t, lo, hi))
             {
                 continue;
             }
-            int a = (int)m;
-            [loop]
-            for (uint k = 0; k < MATERIALS_FORM_MAX_NODES && a >= 0; ++k)
+            uint before = 0u;
+            uint splitsBefore = 0u;
+            [unroll]
+            for (uint a = 0; a < MATERIALS_TREE_CLOSURES; ++a)
             {
-                stateSum = stateSum || a == topNode;
-                a = f.parent[a];
+                [unroll]
+                for (uint b = a; b < MATERIALS_TREE_CLOSURES; ++b)
+                {
+                    const bool contains = a <= lo && b >= hi && (a != lo || b != hi);
+                    const bool counted = MaterialsTreeExists(t, a, b) && (contains || b < lo);
+                    before += counted ? 1u : 0u;
+                    splitsBefore += counted && a != b ? 1u : 0u;
+                }
+            }
+            if (lo == hi)
+            {
+                continue;
+            }
+            shape |= (1u | (MaterialsTreeIsLayer(t, lo, hi) ? 2u : 0u)) << (before + splitsBefore);
+            const uint m = MaterialsTreeSplitAt(t, lo, hi);
+            float wa = 0.0f;
+            float wb = 0.0f;
+            MATERIALS_TREE_CHILDREN(t.weight, lo, hi, m, wa, wb)
+            const float w = t.weight[MaterialsTreeSlot(lo, hi)];
+            const uint qa = MaterialsUnorm(w > 0.0f ? saturate(wa / w) : 0.0f, 16u);
+            uint qb = MaterialsUnorm(w > 0.0f ? saturate(wb / w) : 0.0f, 16u);
+            if (!MaterialsTreeIsLayer(t, lo, hi))
+            {
+                qb = min(qb, 65535u - qa);
+            }
+            partial |= (qa < 65535u ? 1u << MaterialsTreeSlot(lo, m) : 0u) | (qb < 65535u ? 1u << MaterialsTreeSlot(m + 1u, hi) : 0u);
+            MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, 1u + splitsBefore), qa | (qb << 16));
+        }
+    }
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        if (i < n)
+        {
+            shape |= (t.closures[i].kind & 0x1fu) << (10u + 5u * i);
+        }
+    }
+    MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, 0u), shape);
+    uint word = n; // the shape word and n - 1 fraction words
+
+    bool stateSum = false;
+    [unroll]
+    for (uint a = 0; a < MATERIALS_TREE_CLOSURES; ++a)
+    {
+        [unroll]
+        for (uint b = a + 1u; b < MATERIALS_TREE_CLOSURES; ++b)
+        {
+            if (!MaterialsTreeExists(t, a, b) || !MaterialsTreeIsLayer(t, a, b))
+            {
+                continue;
+            }
+            // Any node of the top's subtree (its root included) partially present.
+            const uint m = MaterialsTreeSplitAt(t, a, b);
+            [unroll]
+            for (uint lo = a; lo <= b; ++lo)
+            {
+                [unroll]
+                for (uint hi = lo; hi <= b; ++hi)
+                {
+                    stateSum = stateSum || (hi <= m && MaterialsTreeExists(t, lo, hi) && ((partial >> MaterialsTreeSlot(lo, hi)) & 1u) != 0u);
+                }
             }
         }
     }
 
     uint covers = 0u;
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
         if (i >= n)
         {
             continue;
         }
-        const MaterialsClosure c = f.closures[order[i]];
+        const MaterialsClosure c = t.closures[i];
         const bool medium = (c.flags & MATERIALS_CLOSURE_MEDIUM) != 0u;
         header |= c.kind == 0u ? MATERIALS_HEADER_SLAB : (c.kind == 1u ? MATERIALS_HEADER_FUZZ : 0u);
         header |= MaterialsKindIsRegistered(c.kind) ? MATERIALS_HEADER_REGISTERED : 0u;
@@ -429,13 +349,13 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
 
     // Payloads in preorder.
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
         if (i >= n)
         {
             continue;
         }
-        const MaterialsClosure c = f.closures[order[i]];
+        const MaterialsClosure c = t.closures[i];
         if (c.kind == 1u)
         {
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), MaterialsPackRgb10(c.diffuseAlbedo, true));
@@ -471,19 +391,15 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
         }
     }
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_MAX_CLOSURES; ++i)
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
-        if (i >= n)
+        const MaterialsClosure c = t.closures[i];
+        if (i >= n || c.kind == 1u || (c.flags & MATERIALS_CLOSURE_GLINT) == 0u)
         {
             continue;
         }
-        const MaterialsClosure c = f.closures[order[i]];
-        if (c.kind == 1u || (c.flags & MATERIALS_CLOSURE_GLINT) == 0u)
-        {
-            continue;
-        }
-        uint4 g = f.glintWords[order[i]];
-        g.y = (g.y & ~(63u << 26)) | (MaterialsUnorm(f.glintStrength[order[i]], 6u) << 26);
+        uint4 g = t.glintWords[i];
+        g.y = (g.y & ~(63u << 26)) | (MaterialsUnorm(t.glintStrength[i], 6u) << 26);
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.x);
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.y);
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.z);
@@ -493,23 +409,30 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
     result.recordWords = word;
     return result;
 }
+
+// A fitted form (at most 4 closures alive): its canonical tree (pruned, MaterialsTreeFromForm), encoded.
+MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
+{
+    return MaterialsEncodeTree(MaterialsTreeFromForm(f), offset);
+}
 #endif // MATERIALS_RECORD_POOL_STORE
 
 // --- Decoder ---------------------------------------------------------------------------------------------------------------
 
-// The form a pixel stores: guide values as the targets return them, the record read at `offset` (complex pixels). Returns an
-// empty form (root NONE) for background and domain pixels; their emission, coverage and occlusion are still read.
+// The canonical tree a pixel stores: guide values as the targets return them, the record read at `offset` (complex pixels).
+// Returns an empty tree (count 0) for background and domain pixels; their emission, coverage and occlusion are still read.
+// The tree code is parsed per token, each token at a constant index, so the result stays in registers.
 #ifdef MATERIALS_RECORD_POOL_LOAD
-MaterialsForm MaterialsDecodeSurface(uint header, float4 baseColorOpacity, float4 normalRoughness, float4 specularAo, float4 emissive, uint offset)
+MaterialsTree MaterialsDecodeTree(uint header, float4 baseColorOpacity, float4 normalRoughness, float4 specularAo, float4 emissive, uint offset)
 {
-    MaterialsForm f = MaterialsFormEmpty();
-    f.emission = emissive.rgb;
-    f.coverage = baseColorOpacity.a;
-    f.occlusion = specularAo.a;
-    f.overlay = (header & MATERIALS_HEADER_OVERLAY) != 0u;
+    MaterialsTree t = MaterialsTreeEmpty();
+    t.emission = emissive.rgb;
+    t.coverage = baseColorOpacity.a;
+    t.occlusion = specularAo.a;
+    t.overlay = (header & MATERIALS_HEADER_OVERLAY) != 0u;
     if (header == 0u || (header & MATERIALS_HEADER_DOMAIN) != 0u)
     {
-        return f;
+        return t;
     }
     const float l = length(normalRoughness.xyz);
     const float3 basis0 = l > 0.0f ? normalRoughness.xyz / l : float3(0.0f, 0.0f, 1.0f);
@@ -523,87 +446,136 @@ MaterialsForm MaterialsDecodeSurface(uint header, float4 baseColorOpacity, float
         c.roughness = normalRoughness.w;
         c.diffuseRoughness = emissive.w;
         c.normal = basis0;
-        f.closures[0] = c;
-        f.closureCount = 1u;
-        f.nodeCount = 1u;
-        f.weight[0] = 1.0f;
-        f.alive[0] = true;
-        f.root = 0;
-        return f;
+        t.closures[0] = c;
+        t.count = 1u;
+        t.weight[0] = 1.0f;
+        return t;
     }
 
-    const uint n = clamp(MaterialsHeaderClosures(header), 1u, (uint)MATERIALS_RECORD_FORM_CLOSURES);
-    f.closureCount = n;
-    f.nodeCount = 2u * n - 1u;
+    const uint n = clamp(MaterialsHeaderClosures(header), 1u, (uint)MATERIALS_TREE_CLOSURES);
+    t.count = n;
     const uint shape = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 0u));
 
-    // The tree code: a stack of splits whose children are still to come.
-    int stack[MATERIALS_RECORD_FORM_CLOSURES];
-    uint top = 0u;
+    // The tree code's tokens in preorder (2n - 1 of them): which are splits, their kinds, the closures before each.
+#define MATERIALS_RECORD_TOKENS (2 * MATERIALS_TREE_CLOSURES - 1)
+    uint tokenSplit = 0u;
+    uint tokenLayer = 0u;
+    uint leafBefore[MATERIALS_RECORD_TOKENS];
     uint bit = 0u;
-    uint nextClosure = 0u;
-    uint nextSplit = 0u;
-    [loop]
-    for (uint step = 0; step < 2u * MATERIALS_RECORD_FORM_CLOSURES - 1u; ++step)
+    uint leaves = 0u;
+    uint splitsSeen = 0u;
+    [unroll]
+    for (uint k = 0; k < MATERIALS_RECORD_TOKENS; ++k)
     {
-        if (step >= 2u * n - 1u)
-        {
-            break;
-        }
-        int node;
-        const bool split = ((shape >> bit) & 1u) != 0u && nextSplit + 1u < n;
+        leafBefore[k] = min(leaves, n - 1u);
+        const bool active = k + 1u < 2u * n;
+        const bool split = active && ((shape >> bit) & 1u) != 0u && splitsSeen + 1u < n;
         if (split)
         {
-            node = (int)(n + nextSplit++);
-            f.kind[node] = (int)((shape >> (bit + 1u)) & 1u);
+            tokenSplit |= 1u << k;
+            tokenLayer |= ((shape >> (bit + 1u)) & 1u) << k;
             bit += 2u;
+            ++splitsSeen;
         }
-        else
+        else if (active)
         {
-            node = (int)min(nextClosure++, n - 1u);
             bit += 1u;
-        }
-        f.alive[node] = true;
-        if (top == 0u)
-        {
-            f.root = node;
-        }
-        else
-        {
-            const int p = stack[top - 1u];
-            const uint side = f.child0[p] < 0 ? 0u : 1u;
-            MaterialsFormLink(f, p, side, node);
-            if (side == 1u)
-            {
-                --top;
-            }
-        }
-        if (split)
-        {
-            stack[top++] = node;
+            ++leaves;
         }
     }
-
-    // Fractions to weights, splits in preorder (a split's parent precedes it).
-    f.weight[f.root] = 1.0f;
+    // Each split's range and point: its subtree ends where the tokens' open slots reach 0, its first child where they reach 1.
+    // Its fractions are the record's word 1 + (its rank among splits).
+    float2 fractions[MATERIALS_TREE_SLOTS];
     [unroll]
-    for (uint s = 0; s + 1u < MATERIALS_RECORD_FORM_CLOSURES; ++s)
+    for (uint s = 0; s < MATERIALS_TREE_SLOTS; ++s)
     {
-        if (s + 1u >= n)
+        fractions[s] = 0.0f.xx;
+    }
+    [unroll]
+    for (uint k = 0; k < MATERIALS_RECORD_TOKENS; ++k)
+    {
+        if (((tokenSplit >> k) & 1u) == 0u)
         {
             continue;
         }
-        const int node = (int)(n + s);
-        const uint w = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 1u + s));
-        f.weight[f.child0[node]] = f.weight[node] * MaterialsFromUnorm(w, 16u);
-        f.weight[f.child1[node]] = f.weight[node] * MaterialsFromUnorm(w >> 16, 16u);
+        const uint lo = leafBefore[k];
+        uint m = lo;
+        uint hi = lo;
+        int open = 1;
+        bool firstDone = false;
+        bool done = false;
+        [unroll]
+        for (uint u = k; u < MATERIALS_RECORD_TOKENS; ++u)
+        {
+            if (!done)
+            {
+                open += ((tokenSplit >> u) & 1u) != 0u ? 1 : -1;
+                if (!firstDone && u > k && open == 1)
+                {
+                    firstDone = true;
+                    m = leafBefore[u];
+                }
+                if (open == 0)
+                {
+                    done = true;
+                    hi = leafBefore[u];
+                }
+            }
+        }
+        if (hi <= lo || m >= hi)
+        {
+            continue; // a malformed code
+        }
+        MaterialsTreeSetSplit(t, lo, hi, m, ((tokenLayer >> k) & 1u) != 0u);
+        const uint w = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 1u + countbits(tokenSplit & ((1u << k) - 1u))));
+        const float2 q = float2(MaterialsFromUnorm(w, 16u), MaterialsFromUnorm(w >> 16, 16u));
+        const uint slot = MaterialsTreeSlot(lo, hi);
+        [unroll]
+        for (uint s = MATERIALS_TREE_CLOSURES; s < MATERIALS_TREE_SLOTS; ++s)
+        {
+            fractions[s] = s == slot ? q : fractions[s];
+        }
+    }
+    // Fractions to weights, parents (longer ranges) first.
+    [unroll]
+    for (uint hi = 0; hi < MATERIALS_TREE_CLOSURES; ++hi)
+    {
+        t.weight[MaterialsTreeSlot(0u, hi)] = hi + 1u == n ? 1.0f : 0.0f;
+    }
+    [unroll]
+    for (uint len = MATERIALS_TREE_CLOSURES - 1u; len >= 1u; --len)
+    {
+        [unroll]
+        for (uint a = 0; a + len < MATERIALS_TREE_CLOSURES; ++a)
+        {
+            const uint b = a + len;
+            if (!MaterialsTreeExists(t, a, b))
+            {
+                continue;
+            }
+            const uint m = MaterialsTreeSplitAt(t, a, b);
+            const float w = t.weight[MaterialsTreeSlot(a, b)];
+            const float2 q = fractions[MaterialsTreeSlot(a, b)];
+            [unroll]
+            for (uint at = a; at < b; ++at)
+            {
+                if (m == at)
+                {
+                    t.weight[MaterialsTreeSlot(a, at)] = w * q.x;
+                    t.weight[MaterialsTreeSlot(at + 1u, b)] = w * q.y;
+                }
+            }
+        }
     }
 
     // Payloads.
+    uint inTop;
+    uint beneath;
+    MaterialsTreeLayerMasks(t, ~0u, inTop, beneath);
     uint at = n;
-    uint basisOf[MATERIALS_RECORD_FORM_CLOSURES];
+    uint basisOf[MATERIALS_TREE_CLOSURES];
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_FORM_CLOSURES; ++i)
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
         basisOf[i] = 0u;
         if (i >= n)
@@ -612,9 +584,9 @@ MaterialsForm MaterialsDecodeSurface(uint header, float4 baseColorOpacity, float
         }
         MaterialsClosure c = MaterialsDefaultClosure();
         c.kind = (shape >> (10u + 5u * i)) & 0x1fu;
-        c.weight = f.weight[i];
+        c.weight = t.weight[i];
         c.emission = 0.0f.xxx;
-        c.crossing = MaterialsFormInTop(f, (int)i) ? 1.0f : -1.0f;
+        c.crossing = (inTop & (1u << i)) != 0u ? 1.0f : -1.0f;
         if (c.kind == 1u)
         {
             const uint w1 = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 1u));
@@ -649,7 +621,7 @@ MaterialsForm MaterialsDecodeSurface(uint header, float4 baseColorOpacity, float
                 at += 4u;
             }
         }
-        f.closures[i] = c;
+        t.closures[i] = c;
     }
     float3 bases[MATERIALS_RECORD_MAX_EXTRA_BASES + 1];
     bases[0] = basis0;
@@ -665,14 +637,21 @@ MaterialsForm MaterialsDecodeSurface(uint header, float4 baseColorOpacity, float
         }
     }
     [unroll]
-    for (uint i = 0; i < MATERIALS_RECORD_FORM_CLOSURES; ++i)
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
         if (i >= n)
         {
             continue;
         }
-        f.closures[i].normal = bases[min(basisOf[i], extraBases)];
-        if ((f.closures[i].flags & MATERIALS_CLOSURE_GLINT) != 0u)
+        const uint basis = min(basisOf[i], extraBases);
+        float3 normal = bases[0];
+        [unroll]
+        for (uint b = 1; b <= MATERIALS_RECORD_MAX_EXTRA_BASES; ++b)
+        {
+            normal = basis == b ? bases[b] : normal;
+        }
+        t.closures[i].normal = normal;
+        if ((t.closures[i].flags & MATERIALS_CLOSURE_GLINT) != 0u)
         {
             uint4 g;
             g.x = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at));
@@ -680,11 +659,18 @@ MaterialsForm MaterialsDecodeSurface(uint header, float4 baseColorOpacity, float
             g.z = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 2u));
             g.w = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 3u));
             at += MATERIALS_RECORD_GLINT_WORDS;
-            f.glintStrength[i] = MaterialsFromUnorm(g.y >> 26, 6u);
-            f.glintWords[i] = g;
+            t.glintStrength[i] = MaterialsFromUnorm(g.y >> 26, 6u);
+            t.glintWords[i] = g;
         }
     }
-    return f;
+    return t;
+}
+
+// The form a pixel stores, with the CPU's canonical node ids (MaterialsFormFromTree): closures and splits in preorder, weights
+// relative to the root's, every closure's normal from its basis. Lighting takes the tree (MaterialsDecodeTree).
+MaterialsForm MaterialsDecodeSurface(uint header, float4 baseColorOpacity, float4 normalRoughness, float4 specularAo, float4 emissive, uint offset)
+{
+    return MaterialsFormFromTree(MaterialsDecodeTree(header, baseColorOpacity, normalRoughness, specularAo, emissive, offset));
 }
 #endif // MATERIALS_RECORD_POOL_LOAD
 

@@ -295,11 +295,8 @@ public:
         std::vector<std::byte> surfaceRecords;          // SARPSurfaceRecordV1 rows (32 bytes), as many as pixels
         // identity.x per pixel (width * height): the record a pixel uses. Pixels of a wave with equal records share one.
         std::vector<std::uint32_t> surfaceRecordIndices;
-        // Slab storage per pixel (width * height, plan P3.8): the header word, and Payload0/1 as four halves each (the cover
-        // of a two-closure pixel). Empty when the graph has no slab header.
+        // The layout-7 header word per pixel (width * height). Empty when the graph has no header target.
         std::vector<std::uint32_t> slabHeaders;
-        std::vector<std::uint64_t> surfacePayload0;
-        std::vector<std::uint64_t> surfacePayload1;
         std::vector<std::string> missingReadbacks;      // optional readbacks that had not arrived when it was handed over
         bool pathTraced = false;  // read after PathTracePass: surface records only, no visibility or clusters
         // Path traced frames: the primary hits the pixel watch recorded at picked pixels (SARP_RT_PIXEL_WATCH_PICK), which

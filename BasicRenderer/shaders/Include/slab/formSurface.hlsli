@@ -5,12 +5,12 @@
 // docs/material/Materials_Storage_Layout.md). The header picks the pixel's lighting class (surfaceHeader.hlsli):
 //   - simple: one Slab closure from the guide targets, as the fragment holds them (GetFragmentInfoCanonicalSurface). Lit by
 //     the closure alone (MaterialsLightingSimple), exactly as layout 6 lit a one-closure slab.
-//   - small, general: the record decoded into its normal form (MaterialsDecodeSurface), every closure's normal turned toward
+//   - small, general: the record decoded into its canonical tree (MaterialsDecodeTree), every closure's normal turned toward
 //     the view as the fragment's is, and lit through the module's generic surface lighting (MaterialsLightingPrepare once,
-//     MaterialsLightingEvaluate per light: surfaceLighting.hlsli).
+//     MaterialsLightingEvaluate per light: surfaceLighting.hlsli). Every local array is indexed by a constant or a select.
 // Emission is the stored root emission, folded at the view when it was written (normal form N8): no cover attenuates it here.
 //
-// FORM_SURFACE_CLASS compiles one class (a permutation per class, plan §6.3): 2 simple only, 3 small (the form sized for 2
+// FORM_SURFACE_CLASS compiles one class (a permutation per class, plan §6.3): 2 simple only, 3 small (the tree sized for 2
 // closures), 4 general. Undefined, the surface takes any pixel: a runtime branch between the simple closure and the general
 // form (the stochastic host, specular IBL and the unclassified deferred dispatches).
 //
@@ -32,8 +32,8 @@
 #define MATERIALS_FORM_MAX_CLOSURES 2
 #endif
 // The general class and the any-class surface hold 3 closures while the transitional writer stores at most 3 (base, coat,
-// fuzz: materialSurfaceWrite.hlsli). Sizing them for the format's 4 doubled the stochastic guide on simple pixels and cost the
-// general class 60% more (Materials_Renderer_Storage.md §5). A pixel with more closures than the surface holds is lit by its
+// fuzz: materialSurfaceWrite.hlsli). Sizing them for the format's 4 doubles the term slots (15 against 7) and costs the
+// general class more (Materials_Renderer_Storage.md §5). A pixel with more closures than the surface holds is lit by its
 // simple projection (FormSurfaceLoad). Compiled programs (stage 3) lift this with a 4-closure permutation.
 #if !defined(MATERIALS_FORM_MAX_CLOSURES)
 #define MATERIALS_FORM_MAX_CLOSURES 3
@@ -61,7 +61,7 @@ struct FormSurface
     uint lightingClass;             // MATERIALS_LIGHTING_*: simple, small or general once loaded
     SlabSurfaceClosure simple;      // the simple class's closure
 #if FORM_SURFACE_COMPLEX
-    MaterialsLightingSurface lit;   // the complex classes' prepared form
+    MaterialsLightingSurface lit;   // the complex classes' prepared tree
     uint baseMask;                  // closures in no top: their diffuse irradiance bends toward the bent normal
     uint traced;                    // the closure the traced reflection sample stands for
 #endif
@@ -83,52 +83,6 @@ bool FormSurfaceIsComplex(FormSurface s)
 #endif
 }
 
-#if FORM_SURFACE_COMPLEX
-// The top-interface closure with the largest weight (ties: the first in preorder), the one NormalRoughness holds (basis 0,
-// Materials_Storage_Layout.md §2.2): non-Fuzz, beneath no Layer whose top holds a non-Fuzz closure. The reflection sample was
-// traced for it (D6).
-uint FormSurfaceTracedClosure(MaterialsForm f)
-{
-    int best = -1;
-    float bestWeight = -1.0f;
-    [loop]
-    for (uint i = 0; i < f.closureCount; ++i)
-    {
-        if (!f.alive[i] || f.closures[i].kind == 1u)
-        {
-            continue;
-        }
-        bool beneath = false;
-        int n = (int)i;
-        [loop]
-        for (uint k = 0; k < MATERIALS_FORM_MAX_NODES; ++k)
-        {
-            const int p = f.parent[n];
-            if (p < 0)
-            {
-                break;
-            }
-            if (MaterialsFormIsLayer(f, p) && f.side[n] == 1u)
-            {
-                const uint top = MaterialsFormLeafMask(f, f.child0[p]);
-                [unroll]
-                for (uint c = 0; c < MATERIALS_FORM_MAX_CLOSURES; ++c)
-                {
-                    beneath = beneath || ((top & (1u << c)) != 0u && f.closures[c].kind != 1u);
-                }
-            }
-            n = p;
-        }
-        if (!beneath && f.weight[i] > bestWeight)
-        {
-            bestWeight = f.weight[i];
-            best = (int)i;
-        }
-    }
-    return best < 0 ? 0u : (uint)best;
-}
-#endif
-
 // The pixel's surface from its header and the fragment GetFragmentInfoCanonicalSurface read; false for a background or
 // domain pixel (no closure to light).
 bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
@@ -142,7 +96,7 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
     }
 #if FORM_SURFACE_COMPLEX
     [branch]
-    if (s.lightingClass > MATERIALS_LIGHTING_SIMPLE && MaterialsHeaderClosures(header) <= MATERIALS_FORM_MAX_CLOSURES)
+    if (s.lightingClass > MATERIALS_LIGHTING_SIMPLE && MaterialsHeaderClosures(header) <= MATERIALS_TREE_CLOSURES)
     {
         const uint2 pixel = uint2(f.pixelCoords);
         Texture2D<float4> baseColorOpacity = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::BaseColorOpacity)];
@@ -150,17 +104,18 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
         Texture2D<float4> specularAo = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SpecularAo)];
         Texture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
         Texture2D<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::RecordOffset)];
-        MaterialsForm form = MaterialsDecodeSurface(header, baseColorOpacity[pixel], normalRoughness[pixel], specularAo[pixel], emissive[pixel],
+        MaterialsTree tree = MaterialsDecodeTree(header, baseColorOpacity[pixel], normalRoughness[pixel], specularAo[pixel], emissive[pixel],
             offsets[pixel]);
         // Every closure's normal toward the view, as the fragment's (and layout 6's cover normal) is turned.
         [unroll]
-        for (uint i = 0; i < MATERIALS_FORM_MAX_CLOSURES; ++i)
+        for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
         {
-            form.closures[i].normal = SlabLightingFaceView(form.closures[i].normal, f.viewWS);
-            s.baseMask |= i < form.closureCount && form.closures[i].crossing < 0.0f && form.closures[i].kind != 1u ? 1u << i : 0u;
+            tree.closures[i].normal = SlabLightingFaceView(tree.closures[i].normal, f.viewWS);
+            s.baseMask |= i < tree.count && tree.closures[i].crossing < 0.0f && tree.closures[i].kind != 1u ? 1u << i : 0u;
         }
-        s.traced = FormSurfaceTracedClosure(form);
-        s.lit = MaterialsLightingPrepare(form, f.viewWS);
+        // The reflection sample was traced for the closure NormalRoughness holds (D6).
+        s.traced = (uint)max(MaterialsTreeGuideClosure(tree), 0);
+        s.lit = MaterialsLightingPrepare(tree, f.viewWS);
         return true;
     }
     s.lightingClass = MATERIALS_LIGHTING_SIMPLE;
@@ -188,49 +143,17 @@ FormSurface FormSurfaceWithNormal(FormSurface s, float3 normal)
 }
 
 #if FORM_SURFACE_COMPLEX
-// Closure i's transfer for light from l, per lobe: its terms' view-side products times every present cover's tau(l), times
-// its weight (MaterialsLightingEvaluate's factor on the BSDF).
-SlabSurfaceResponse FormSurfaceTransfer(MaterialsLightingSurface s, uint i, float3 l)
-{
-    float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
-    [unroll]
-    for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
-    {
-        tauL[c] = (s.coverMask & (1u << c)) != 0u ? SlabCoverKindTransmission(s.covers[c], dot(s.covers[c].normal, l)) : 1.0f.xxx;
-    }
-    SlabSurfaceResponse r = (SlabSurfaceResponse)0;
-    [unroll]
-    for (uint t = 0; t < MATERIALS_LIGHTING_MAX_TERMS; ++t)
-    {
-        if (t >= s.termCount)
-        {
-            break;
-        }
-        if (s.termClosure[t] != i)
-        {
-            continue;
-        }
-        float3 through = 1.0f.xxx;
-        [unroll]
-        for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
-        {
-            through *= (s.termState[t] & (1u << c)) != 0u ? tauL[c] : 1.0f.xxx;
-        }
-        r.diffuse += s.termDiffuse[t] * through;
-        r.specular += s.termSpecular[t] * through;
-    }
-    r.diffuse *= s.closures[i].weight;
-    r.specular *= s.closures[i].weight;
-    return r;
-}
-
-// Closure i's transfer for the split sum: the specular lobe's at its reflection direction, the diffuse lobe's at its normal.
+// Closure i's transfer for the split sum (MaterialsLightingTransfer): the specular lobe's at its reflection direction, the
+// diffuse lobe's at its normal. A run-time i selects.
 SlabSurfaceResponse FormSurfaceAlbedoTransfer(MaterialsLightingSurface s, uint i, float3 v)
 {
-    const float3 n = s.closures[i].normal;
+    const float3 n = MaterialsLightingClosureAt(s, i).normal;
+    float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
     SlabSurfaceResponse r;
-    r.specular = FormSurfaceTransfer(s, i, reflect(-v, n)).specular;
-    r.diffuse = FormSurfaceTransfer(s, i, n).diffuse;
+    MaterialsLightingCoverTransmission(s, reflect(-v, n), tauL);
+    r.specular = MaterialsLightingTransfer(s, i, tauL).specular;
+    MaterialsLightingCoverTransmission(s, n, tauL);
+    r.diffuse = MaterialsLightingTransfer(s, i, tauL).diffuse;
     return r;
 }
 #endif
@@ -325,14 +248,16 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     [branch]
     if (FormSurfaceIsComplex(s))
     {
+        // One call site in a loop (the closure body is large); the closure's inputs are selected.
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            if (!(s.lit.closures[i].weight > 0.0f))
+            const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s.lit, i);
+            if (!(closure.weight > 0.0f))
             {
                 continue;
             }
-            FormSurfaceClosureIBL(s.lit.closures[i], FormSurfaceAlbedoTransfer(s.lit, i, v), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
+            FormSurfaceClosureIBL(closure, FormSurfaceAlbedoTransfer(s.lit, i, v), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
                 bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, result);
         }
         return result;
@@ -383,7 +308,15 @@ FormSurfaceGuide FormSurfaceMakeGuide(FormSurface s, float3 v)
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            guide.closures[i] = FormSurfaceGuideClosure(s.lit.closures[i], FormSurfaceAlbedoTransfer(s.lit, i, v), v);
+            const SlabSurfaceGuideClosure g = FormSurfaceGuideClosure(MaterialsLightingClosureAt(s.lit, i), FormSurfaceAlbedoTransfer(s.lit, i, v), v);
+            [unroll]
+            for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+            {
+                if (i == k)
+                {
+                    guide.closures[k] = g;
+                }
+            }
         }
         return guide;
     }

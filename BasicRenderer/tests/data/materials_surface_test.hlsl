@@ -55,7 +55,7 @@ MaterialsForm ReadForm(StructuredBuffer<uint> b, uint at)
     f.coverage = asfloat(b[at + 4u]);
     f.occlusion = asfloat(b[at + 5u]);
     f.emission = ReadFloat3(b, at + 6u);
-    [loop]
+    [unroll]
     for (uint n = 0; n < MATERIALS_FORM_MAX_NODES; ++n)
     {
         const uint o = at + FORM_HEAD + FORM_NODE * n;
@@ -67,7 +67,7 @@ MaterialsForm ReadForm(StructuredBuffer<uint> b, uint at)
         f.kind[n] = asint(b[o + 5u]);
         f.alive[n] = b[o + 6u] != 0u;
     }
-    [loop]
+    [unroll]
     for (uint i = 0; i < MATERIALS_FORM_MAX_CLOSURES; ++i)
     {
         const uint o = at + FORM_HEAD + FORM_NODE * MATERIALS_FORM_MAX_NODES + FORM_CLOSURE * i;
@@ -115,7 +115,7 @@ void WriteForm(uint at, MaterialsForm f)
     results[at + 4u] = asuint(f.coverage);
     results[at + 5u] = asuint(f.occlusion);
     Write3(at + 6u, f.emission);
-    [loop]
+    [unroll]
     for (uint n = 0; n < MATERIALS_FORM_MAX_NODES; ++n)
     {
         const uint o = at + FORM_HEAD + FORM_NODE * n;
@@ -127,7 +127,7 @@ void WriteForm(uint at, MaterialsForm f)
         results[o + 5u] = asuint(f.kind[n]);
         results[o + 6u] = f.alive[n] ? 1u : 0u;
     }
-    [loop]
+    [unroll]
     for (uint i = 0; i < MATERIALS_FORM_MAX_CLOSURES; ++i)
     {
         const uint o = at + FORM_HEAD + FORM_NODE * MATERIALS_FORM_MAX_NODES + FORM_CLOSURE * i;
@@ -170,6 +170,13 @@ void WriteEncoded(uint at, MaterialsEncodedSurface e)
 MaterialsForm ReadStored(uint at)
 {
     return MaterialsDecodeSurface(cases[at], ReadFloat4(cases, at + 1u), ReadFloat4(cases, at + 5u), ReadFloat4(cases, at + 9u), ReadFloat4(cases, at + 13u),
+        cases[at + 17u]);
+}
+
+// The same stored pixel as the canonical tree lighting takes.
+MaterialsTree ReadStoredTree(uint at)
+{
+    return MaterialsDecodeTree(cases[at], ReadFloat4(cases, at + 1u), ReadFloat4(cases, at + 5u), ReadFloat4(cases, at + 9u), ReadFloat4(cases, at + 13u),
         cases[at + 17u]);
 }
 
@@ -267,7 +274,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     const uint pairs = SecondWords() / 8u;
-    const MaterialsForm f = ReadStored(i * 18u);
+    const MaterialsTree f = ReadStoredTree(i * 18u);
     [loop]
     for (uint p = 0; p < pairs; ++p)
     {
@@ -279,19 +286,21 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         Write3((i * pairs + p) * 6u + 3u, r.specular);
     }
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_EMISSION
-    // second: views as float4; output per case and view: the emission (3 words).
-    const uint n = CaseCount();
-    if (i >= n)
+    // second: views as float4; one thread per (case, view), the count of those pairs; output per pair: the emission by node id,
+    // or with MATERIALS_SURFACE_TEST_EMISSION_TREE by the canonical tree (meaningful for pruned forms of at most 4 closures).
+    // Two dispatches: one shader holding both runs past WARP's time limit, each alone takes seconds.
+    if (i >= CaseCount())
     {
         return;
     }
     const uint views = SecondWords() / 4u;
-    const MaterialsForm f = ReadForm(cases, i * FORM_WORDS);
-    [loop]
-    for (uint p = 0; p < views; ++p)
-    {
-        Write3((i * views + p) * 3u, MaterialsFormEmissionAt(f, ReadFloat3(second, p * 4u)));
-    }
+    const MaterialsForm f = ReadForm(cases, (i / views) * FORM_WORDS);
+    const float3 v = ReadFloat3(second, (i % views) * 4u);
+#ifdef MATERIALS_SURFACE_TEST_EMISSION_TREE
+    Write3(i * 3u, MaterialsTreeEmissionAt(MaterialsTreeFromForm(f), v));
+#else
+    Write3(i * 3u, MaterialsFormEmissionAt(f, v));
+#endif
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_MERGE
     // cases: target forms; second: source forms (closure 0 of each); aux: the weight per case. Output: the target form.
     if (i >= CaseCount())
@@ -315,7 +324,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         sum.specular += r.specular;
     }
 #else
-    const MaterialsLightingSurface s = MaterialsLightingPrepare(ReadStored(0u), v);
+    const MaterialsLightingSurface s = MaterialsLightingPrepare(ReadStoredTree(0u), v);
     [unroll]
     for (uint p = 0; p < MATERIALS_SURFACE_TEST_LIGHTS; ++p)
     {

@@ -1267,20 +1267,38 @@ namespace {
 			views.insert(views.end(), {F(d[1].x), F(d[1].y), F(d[1].z), 0u});
 		}
 		const uint32_t m = static_cast<uint32_t>(emitting.size());
-		const std::vector<uint32_t> eo = Run(Shader(kEmission), forms, {}, views, m * pairs * 3, m);
-		Worst emission;
+		const std::vector<uint32_t> eo = Run(Shader(kEmission), forms, {}, views, m * pairs * 3, m * pairs);
+		const std::vector<uint32_t> et = Run(Shader(kEmission, {L"MATERIALS_SURFACE_TEST_EMISSION_TREE=1"}), forms, {}, views, m * pairs * 3, m * pairs);
+		// Node-id sums on every form; the canonical tree's (MaterialsTreeEmissionAt) on pruned forms of at most 4 closures.
+		Worst emission, treeEmission;
+		uint32_t treeForms = 0;
 		for (uint32_t i = 0; i < m; ++i) {
-			const NormalFormModel model(emitting[i].second.form);
+			const NormalForm &form = emitting[i].second.form;
+			const NormalFormModel model(form);
+			bool tree = form.closures.size() <= 4;
+			for (const NormalFormClosure &c : form.closures) {
+				tree = tree && c.weight > 0.0;
+			}
+			treeForms += tree ? 1u : 0u;
 			for (uint32_t p = 0; p < pairs; ++p) {
 				const Vec3 expect = model.Emission(Directions()[p][1]);
+				const double scale = (std::max)({expect.x, expect.y, expect.z}) + 0.02;
 				const uint32_t *w = eo.data() + (i * pairs + p) * 3;
-				emission.Add(Diff(Vec3{D(w[0]), D(w[1]), D(w[2])}, expect) / ((std::max)({expect.x, expect.y, expect.z}) + 0.02), emitting[i].first);
+				const uint32_t *wt = et.data() + (i * pairs + p) * 3;
+				emission.Add(Diff(Vec3{D(w[0]), D(w[1]), D(w[2])}, expect) / scale, emitting[i].first);
+				if (tree) {
+					treeEmission.Add(Diff(Vec3{D(wt[0]), D(wt[1]), D(wt[2])}, expect) / scale, emitting[i].first);
+				}
 			}
 		}
-		std::printf("emission (N8): %u forms x %u views, within %.3g relative of NormalFormModel::Emission (%s)\n", m, pairs, emission.value,
-					emission.where.c_str());
+		std::printf("emission (N8): %u forms x %u views, within %.3g relative of NormalFormModel::Emission (%s); canonical tree, %u forms: "
+					"within %.3g (%s)\n",
+					m, pairs, emission.value, emission.where.c_str(), treeForms, treeEmission.value, treeEmission.where.c_str());
 		if (emission.value > 3.0e-2) {
 			Fail(std::format("emission: GPU vs NormalFormModel {:.3g} ({})", emission.value, emission.where));
+		}
+		if (treeForms == 0 || treeEmission.value > 3.0e-2) {
+			Fail(std::format("emission: canonical tree vs NormalFormModel {:.3g} over {} forms ({})", treeEmission.value, treeForms, treeEmission.where));
 		}
 	}
 

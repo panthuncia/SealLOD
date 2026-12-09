@@ -86,17 +86,15 @@ namespace br::diagnostics {
 		std::uint32_t recordFlags = 0;
 		std::uint32_t recordDiagnosticReason = 0;
 
-		// The slab header and, for two closures, the stored cover (SlabCore/SlabStorage.h), when the frame read them.
+		// The layout-7 header (SlabCore/SlabRecord.h RecordHeader) and its lighting class, when the frame read it. The record
+		// itself is in the per-frame pool, which the pick does not read.
 		bool hasSlabHeader = false;
-		std::uint32_t slabHeaderBits = 0;  // 0: legacy or background
-		std::uint32_t slabLayoutVersion = 0, slabClosureCount = 0, slabTemplate = 0, slabTier = 0, slabBasisCount = 0;
-		std::uint32_t slabExtensionKind = 0; // layout 6: closure 0's registered kind (16-31), 0 for none
-		bool slabMultipleNormals = false, slabColoredTransmission = false, slabFuzz = false, slabGlint = false, slabDomain = false, slabWritten = false;
-		bool hasSlabCover = false;
-		float coverTransmittance[3] = {};
-		// Payload1's base roughness and normal (layout 2, D6: the cover's own are in V1 NormalRoughness, not read here).
-		float coverCoverage = 0.0f, coverF0 = 0.0f, baseRoughness = 0.0f;
-		float baseNormal[3] = {};
+		std::uint32_t slabHeaderBits = 0;  // 0: background
+		std::uint32_t slabLayoutVersion = 0, slabClosureCount = 0, slabCoverCount = 0, slabExtraBases = 0;
+		std::uint32_t slabLightingClass = 0; // slab::LightingClass
+		bool slabSimple = false, slabDomain = false, slabOverlay = false, slabStateSum = false, slabWritten = false;
+		bool slabSlabClosure = false, slabFuzz = false, slabRegistered = false, slabGlint = false;
+		bool slabDielectricCover = false, slabFuzzCover = false, slabOpaqueCover = false;
 
 		// CPU objects from g_clodMeshSources, when still alive.
 		std::string drawMeshName, partMeshName;

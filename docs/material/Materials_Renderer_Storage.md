@@ -26,10 +26,10 @@ Readers:
 | Tile classification | `shaders/slabTileClassify.hlsl` | Classes from the header (`MaterialsClassifyHeader`). |
 | Fragment loader | `shaders/Include/utilities.hlsli` `GetFragmentInfoCanonicalSurface` | Guide targets only. EON sigma is `Emissive.a`. |
 | Captures | `BasicRenderer.cpp` (`surface` raw list), SARP `apps/RendererHost/FrameCapture.cpp` | The payloads are replaced by `RecordOffset`. The pool is a buffer and is not captured. |
-| Pick tool | `RendererCLodInspection.cpp` | No longer reads the payloads. It still decodes the header as layout 6 (open item). |
+| Pick tool | `RendererCLodInspection.cpp` | No longer reads the payloads. Decodes the header as layout 7 since stage 2b. |
 
-Retired: `Payload0`/`Payload1` as cover storage, `SlabFuzz`, `SlabGlint`, `SlabExt`. The payload targets still exist with no
-uses. Their removal is left to the stage that drops them from `SurfaceContract`.
+Retired: `Payload0`/`Payload1` as cover storage, `SlabFuzz`, `SlabGlint`, `SlabExt`. Stage 2b removed the payload targets
+from `SurfaceContract` and from SARP's producer (section 8).
 
 ## 2. Storage changes
 
@@ -38,7 +38,7 @@ New surface targets (`SurfaceContract.h`, `BuiltinResources.h.json`):
 | Target | Format | Use |
 |---|---|---|
 | `RecordOffset` | R32_UInt texture | A complex pixel's record offset. Written only for complex pixels. |
-| `RecordPool` | uint structured buffer, `kRecordPoolWordsPerPixel` (16) words per pixel | The per-frame record pool. |
+| `RecordPool` | uint structured buffer, `kRecordPoolWordsPerPixel` (24 since stage 2b) words per pixel | The per-frame record pool. |
 | `RecordCursor` | uint structured buffer, 4 words | The pool's allocation cursor, word 0. |
 
 Shader ids for the targets are in `Plugins/Materials/shaders/include/surfaceTargets.hlsli`. Header bits and classes moved
@@ -186,17 +186,90 @@ manifest) first.
 ## 6. Open items
 
 - SARP SaveLab census and terrain runs: after a preprocess.
-- Split stochastic lighting by class (a simple permutation and a complex one). Section 5 measures the gain.
-- The general class's lighting and the encoder: dynamic indexing into local memory.
-- A pixel of coat, fuzz and glint needs 19 words; the pool holds 16 per pixel. A screen of them stores the simple
-  projection. Size the pool from the census, or give glints their own words.
-- The pick tool still decodes the header as layout 6.
-- The payload targets have no uses and can be removed from `SurfaceContract`.
 - Terrain region evaluation is slow (4.5 ms in the SaveLab terrain view, before this stage). The run hung after toggling
   it off again.
+- Stage 2b leaves complex-pixel evaluation at 2.2x and the guide at 2.6x layout 6 (section 8).
+
+Closed by stage 2b (section 8): the class split, dynamic indexing, the pool size, the pick tool and the payload targets.
 
 ## 7. Where stage 3 starts
 
 - Every writer stores layout 7, and every reader reads it through `FormSurface`.
 - Records are allocated per wave with one atomic. Compiled programs give a compile-time R, which allows per-bin prefix sums.
 - The closure cap is 3 (section 3). A compiled program with 4 closures needs a 4-closure general permutation.
+
+## 8. Stage 2b: performance
+
+**Lighting and encoder in registers.** The general lighting now works on the canonical tree (`MaterialsTree`), not the
+form:
+
+- `MaterialsTreeFromForm` finds ancestors by pointer doubling over constant node indices. Its split pass is branch-free
+  bitmask work.
+- `MaterialsFormFromTree` writes node arrays by select.
+- `MaterialsTreeEmissionAt` loops over term slots like `MaterialsLightingPrepare`.
+- `FormSurface` decodes the tree (`MaterialsDecodeTree`) and lights it directly. `FormSurfaceTracedClosure` and
+  `FormSurfaceTransfer` are gone.
+- The writer builds the tree directly (`MaterialSurfaceTree`: fuzz, coat, base in preorder). It never builds a form.
+
+DXC trap: in `MaterialsEncodeTree`'s guide loop, a closure struct copy plus `continue` inside `[unroll]` left the loop
+rolled in material evaluation, though not in the WARP test. Rolled, the struct went to local memory. The loop now
+selects and reads fields in place. `?:` cannot select structs; use `if`.
+
+Allocas in the DXIL (`BR_SHADER_DUMP_DIR`, then recompiled offline):
+
+| Shader | Stage 2 | Stage 2b |
+|---|---|---|
+| material evaluation | 9 to 10 | 0 to 1 (the module's `[8 x i32]` cache-slot table, older than layout 7) |
+| deferred, each class | general: yes | 0 |
+| stochastic guide, simple and complex | yes | 0 |
+| stochastic select | yes | 1 (the module's `[4 x float]` weights, older than layout 7) |
+
+**Class split.** Stochastic guide and select run twice: a simple permutation (`STOCHASTIC_SURFACE_CLASS` 1, the
+`FORM_SURFACE_CLASS` 2 surface) and a complex one (2), named `.Complex.PSO`. The guide splits per 8x8 group: a group
+with any complex pixel runs the complex permutation. Select splits per pixel. Each group or pixel runs once, so the result
+equals one dispatch. `BR_STOCHASTIC_SURFACE_CLASSES=0` turns it off (`StochasticLighting::Options::surfaceClasses`).
+Specular IBL draws twice the same way (`SPECULAR_IBL_CLASS` 2 and 4); each draw discards the other class's pixels and
+the blend adds. DXIL size: guide 6.2k (simple) against 39k (complex) instructions, select 12k against 69k.
+
+**Pool.** `kRecordPoolWordsPerPixel` is 24 (OD5's high budget, 96 B). Coat, fuzz, glint and a registered kind need 22.
+The writer reserves the exact size (`MaterialSurfaceRecordWords`). The coat's extra basis counts only when the normals
+differ by more than the encoder's test plus a margin. A screen of coat, fuzz and glint now stores its records.
+
+**Cleanups.** The pick tool decodes layout 7 (`CLodPixelPick`): cover count, extra bases, lighting class, kinds and cover
+flags. `Payload0`/`Payload1` are gone from `SurfaceContract`, the built-in resources, the PSO aliases and SARP's
+producer (`ProducerCore.cpp`). SARP's public `RenderModuleAPI.h` keeps the macros, marked retired.
+
+**Results.** Same bench as section 5. Layout 6, stage 2 and stage 2b ran in one session; stage 2b is the warm rerun.
+
+| Pass | Layout 6 | Stage 2 | Stage 2b | 2b, split off |
+|---|---|---|---|---|
+| fixtures: deferred (deferred_vsm) | 4.131 | 3.828 | 3.866 | 3.788 |
+| fixtures: evaluation | 0.683 | 0.677 | 0.673 | 0.674 |
+| fixtures: deferred (stochastic) | 0.500 | 0.358 | 0.357 | 0.357 |
+| fixtures: guide | 1.389 | 1.421 | 0.802 | 1.147 |
+| fixtures: select | 0.894 | 0.979 | 0.546 | 0.811 |
+| fixtures: shade | 0.167 | 0.179 | 0.182 | 0.184 |
+| stress: evaluation | 1.765 | 9.710 | 3.944 | 3.826 |
+| stress: deferred (deferred_vsm) | 18.356 | 24.109 | 8.963 | 8.846 |
+| stress: deferred (stochastic) | 13.314 | 22.959 | 7.976 | 7.995 |
+| stress: guide | 2.527 | 21.721 | 6.604 | 6.430 |
+| stress: select | 5.505 | 6.127 | 3.102 | 3.106 |
+| stress: shade | 0.172 | 0.187 | 0.206 | 0.216 |
+
+Simple pixels: every pass is at or below layout 6. Guide plus select is 1.35 ms against 2.28. Complex pixels: deferred
+and select are about half of layout 6. Evaluation plus all lighting passes: deferred_vsm 12.9 ms against 20.1, stochastic
+21.9 against 23.3. The split costs nothing on a screen of complex pixels.
+
+Two passes stay above 1.3x on complex pixels:
+
+- Evaluation, 2.2x (+2.2 ms). Layout 6 wrote 24 B of planes per coat and fuzz pixel. Layout 7 writes a 15-word record
+  (60 B), `RecordOffset` and a per-wave pool atomic. The encoder also computes the per-closure guide values that layout 6
+  never stored. The extra bytes are about 0.4 ms at this resolution; the rest is the encoder's arithmetic.
+- Guide, 2.6x (+4.1 ms). It lights three closures with chain-state transmission per light. Layout 6 lit one cover
+  approximation (section 4).
+
+Both are the cost of the normal form's lighting, not of local memory.
+
+**Images.** The material baseline scenes against the stage 2 captures (`demo_s2`): means within 0.1%. The largest tile
+differences are VSM penumbra noise, the same as between two stage 2 captures. The glint scene's deferred view differs by
+mean_abs 0.008 (sparkles).
