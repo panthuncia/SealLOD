@@ -214,7 +214,12 @@ if(TARGET MaterialXFormat)
     add_executable(MaterialsMtlxLoadTests tests/MaterialsMtlxLoadTests.cpp)
     target_link_libraries(MaterialsMtlxLoadTests PRIVATE ORGMaterialsMtlx SlabTablesBaked)
     set_target_properties(MaterialsMtlxLoadTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests)
+    # The compiler on the fixtures and MaterialX's test suite (docs/material/Materials_Compiler.md): every material and value
+    # graph compiles, and its program with its instance data evaluates as the source does.
+    add_executable(MaterialCompilerFixtureTests tests/MaterialCompilerFixtureTests.cpp)
+    target_link_libraries(MaterialCompilerFixtureTests PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    set_target_properties(MaterialCompilerFixtureTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests)
         target_compile_definitions(${_target} PRIVATE NOMINMAX)
         if(MSVC)
             target_compile_options(${_target} PRIVATE /Zc:preprocessor /EHsc)
@@ -225,6 +230,9 @@ if(TARGET MaterialXFormat)
     get_filename_component(_materials_mtlx_root "${_materials_mtlx_libraries}" DIRECTORY)
     add_test(NAME MaterialsMtlxTestSuite
         COMMAND MaterialsMtlxLoadTests ${_materials_mtlx_args} --testsuite "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
+    add_test(NAME MaterialCompilerFixtureTests COMMAND MaterialCompilerFixtureTests ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})
+    add_test(NAME MaterialCompilerTestSuite
+        COMMAND MaterialCompilerFixtureTests ${_materials_mtlx_args} --testsuite "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
 endif()
 foreach(_target SlabCore ORGMaterials)
     get_target_property(_links ${_target} LINK_LIBRARIES)

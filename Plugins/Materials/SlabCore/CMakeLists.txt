@@ -10,8 +10,10 @@ if(NOT DEFINED PROJECT_NAME)
 endif()
 
 add_library(SlabCore STATIC
+    "include/SlabCore/MaterialCompiler.h"
     "include/SlabCore/MaterialGraph.h"
     "include/SlabCore/MaterialNodeDefs.h"
+    "include/SlabCore/MaterialProgram.h"
     "include/SlabCore/MaterialProviders.h"
     "include/SlabCore/MaterialReference.h"
     "include/SlabCore/MaterialTypes.h"
@@ -32,9 +34,11 @@ add_library(SlabCore STATIC
     "include/SlabCore/SlabSurface.h"
     "include/SlabCore/SlabTables.h"
     "include/SlabCore/SlabValidate.h"
+    "src/MaterialCompiler.cpp"
     "src/MaterialGraph.cpp"
     "src/MaterialNodeDefs.cpp"
     "src/MaterialNodeDefs.inc"
+    "src/MaterialProgram.cpp"
     "src/MaterialProviders.cpp"
     "src/MaterialReference.cpp"
     "src/MaterialStdlibCpu.cpp"
@@ -102,6 +106,11 @@ add_executable(MaterialGraphTests "tests/MaterialGraphTests.cpp")
 target_link_libraries(MaterialGraphTests PRIVATE SlabCore)
 add_executable(MaterialReferenceTests "tests/MaterialReferenceTests.cpp")
 target_link_libraries(MaterialReferenceTests PRIVATE SlabCore SlabTablesBaked)
+# The compiler's front half (OP2 stage 1; docs/material/Materials_Compiler.md): identity, layouts, instances, slices, coverage
+# classes, families and the compile-evaluate check on purpose-built graphs. The fixtures and MaterialX's test suite run in
+# MaterialCompilerFixtureTests (Plugins/Materials), which links the loader.
+add_executable(MaterialCompilerTests "tests/MaterialCompilerTests.cpp")
+target_link_libraries(MaterialCompilerTests PRIVATE SlabCore SlabTablesBaked)
 
 # The f64 reference for scripts (furnace predictions and the like).
 add_executable(SlabReferenceTool "tools/SlabReferenceTool.cpp")
@@ -114,7 +123,7 @@ target_link_libraries(SlabTablesBaked PUBLIC SlabCore)
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)
 
-foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
+foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
     set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
     if(MSVC)
@@ -132,3 +141,4 @@ add_test(NAME SlabGlintTests COMMAND SlabGlintTests)
 add_test(NAME SlabSurfaceTests COMMAND SlabSurfaceTests)
 add_test(NAME MaterialGraphTests COMMAND MaterialGraphTests)
 add_test(NAME MaterialReferenceTests COMMAND MaterialReferenceTests)
+add_test(NAME MaterialCompilerTests COMMAND MaterialCompilerTests)

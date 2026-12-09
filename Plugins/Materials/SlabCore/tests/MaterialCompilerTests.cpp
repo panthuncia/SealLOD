@@ -1,0 +1,654 @@
+// The material compiler's front half (Materials_Overhaul_Plan.md §4.1 stages 1-5, §5.4, §17 OP2; docs/material/
+// Materials_Compiler.md): program identity under reordering, renaming and value edits and its change under structural edits,
+// constant layouts and their round trip, instance rebuilds, slices' requirement sets, coverage classes on purpose-built graphs,
+// coalescing families, and the compile-evaluate check (the program with its instance data evaluates as the source does) on
+// exact and binary32 instance values. The fixtures and MaterialX's test suite run in MaterialCompilerFixtureTests. CPU only.
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialProgram.h"
+#include "SlabCore/MaterialProviders.h"
+#include "SlabCore/MaterialReference.h"
+#include "SlabCore/SlabTables.h"
+
+using namespace slab;
+using namespace slab::mg;
+using mg::NodeId;
+using mg::Value;
+
+namespace {
+
+	void Require(bool condition, const std::string &message) {
+		if (!condition) {
+			throw std::runtime_error(message);
+		}
+	}
+
+	using B = MaterialGraphBuilder;
+
+	ProviderRegistry &Host() {
+		static ProviderRegistry registry = [] {
+			ProviderRegistry r;
+			RegisterHostProviders(r);
+			return r;
+		}();
+		return registry;
+	}
+
+	// A texel that depends on the file and the coordinate; an empty name is the neutral white.
+	ReferenceInputs Inputs() {
+		ReferenceInputs in;
+		in.sample.values["uv0"] = Value::Vector2(0.25, 0.8);
+		in.sample.values["uv1"] = Value::Vector2(0.6, 0.1);
+		in.sample.values["Pobject"] = Value::Vector3(0.3, -0.2, 0.9);
+		in.sample.values["Pworld"] = Value::Vector3(1.3, 0.2, -0.4);
+		in.sample.values["time"] = Value::Float(2.5);
+		in.sample.values["material.uvScale"] = Value::Vector2(2.0, 3.0);
+		in.sample.values["material.fade"] = Value::Float(0.7);
+		in.sample.values["instance.tint"] = Value::Color3(0.9, 0.5, 0.2);
+		in.texels = [](const TextureQuery &q) -> std::optional<std::array<double, 4>> {
+			if (q.file.empty()) {
+				return std::array<double, 4>{1.0, 1.0, 1.0, 1.0};
+			}
+			const double k = 0.137 * static_cast<double>(q.file.size() % 7);
+			const auto frac = [](double x) { return x - std::floor(x); };
+			return std::array<double, 4>{frac(0.3 + k + 0.5 * q.uv[0]), frac(0.6 + 0.7 * q.uv[1] + k), 0.25 + 0.5 * q.uv[0] * q.uv[1],
+										 frac(0.4 + 0.5 * q.uv[0] + k)};
+		};
+		return in;
+	}
+
+	CompileResult Compile(const MaterialGraph &g, const CompileOptions &options = {}) {
+		CompileResult r = CompileMaterial(g, Host(), options);
+		Require(r.Ok(), g.name + ": does not compile:\n" + FormatDiagnostics(r.diagnostics));
+		return r;
+	}
+
+	// The compile-evaluate check at f64 (tight) and at the block's binary32 values (loose).
+	void RequireEquivalent(const MaterialGraph &g, const CompileResult &r, const std::string &what) {
+		EquivalenceOptions exact;
+		exact.tables = &BakedSlabTables();
+		const EquivalenceReport e = CheckEquivalence(g, *r.program, r.instance, Host(), Inputs(), exact);
+		Require(e.equal, what + ": the program does not evaluate as the source (exact): " + e.mismatch + "\n" + DescribeProgram(*r.program));
+		Require(e.compared > 0, what + ": nothing compared");
+		EquivalenceOptions block = exact;
+		block.values = InstanceValues::Block;
+		block.tolerance = 2e-5;
+		const EquivalenceReport b = CheckEquivalence(g, *r.program, r.instance, Host(), Inputs(), block);
+		Require(b.equal, what + ": the program does not evaluate as the source (block): " + b.mismatch);
+	}
+
+	// --- Layouts ---
+
+	void TestLayouts() {
+		const std::vector<BaseType> types{BaseType::Float,	  BaseType::Color3,	 BaseType::Float,	BaseType::Vector2,
+										  BaseType::Matrix33, BaseType::Integer, BaseType::Vector4, BaseType::Boolean};
+		uint32_t size = 0;
+		const std::vector<uint32_t> offsets = PackConstantLayout(types, size);
+		// float 0; color3 fills row 0; float opens row 1; vector2 at 20; matrix33 rows 2-4; integer at 28 (row 1's last word);
+		// vector4 row 5; every row is full, so the boolean opens row 6.
+		Require(offsets[0] == 0 && offsets[1] == 4 && offsets[2] == 16 && offsets[3] == 20 && offsets[4] == 32 && offsets[5] == 28 && offsets[6] == 80,
+				"PackConstantLayout offsets");
+		Require(offsets[7] == 96 && size == 112, "PackConstantLayout: the boolean or the size");
+		for (size_t k = 0; k < types.size(); ++k) {
+			const uint32_t s = ConstantSlotSize(types[k]);
+			Require(offsets[k] % 4 == 0, "a slot is not word aligned");
+			if (types[k] != BaseType::Matrix33) {
+				Require(offsets[k] / 16 == (offsets[k] + s - 1) / 16, "a slot straddles a 16-byte row");
+			}
+		}
+		ConstantLayout layout;
+		layout.size = size;
+		std::vector<Value> values{
+			Value::Float(0.5),	 Value::Color3(0.25, -1.5, 3.0), Value::Float(-0.125), Value::Vector2(7.0, 8.0), Value::Identity(BaseType::Matrix33),
+			Value::Integer(-42), Value::Vector4(1, 2, 3, 4),	 Value::Boolean(true)};
+		values[4].f[1] = 0.75;
+		values[4].f[7] = -2.0;
+		for (size_t k = 0; k < types.size(); ++k) {
+			ConstantSlot slot;
+			slot.type = types[k];
+			slot.offset = offsets[k];
+			slot.size = ConstantSlotSize(types[k]);
+			layout.slots.push_back(slot);
+		}
+		const std::vector<uint8_t> block = EncodeConstantBlock(layout, values);
+		Require(block.size() == size, "the block's size");
+		const std::vector<Value> back = DecodeConstantBlock(layout, block);
+		for (size_t k = 0; k < values.size(); ++k) {
+			Require(back[k] == values[k], std::string("the block does not round-trip a ") + TypeName(types[k]));
+		}
+		// Binary32 rounding is what the block holds.
+		const std::vector<uint8_t> rounded =
+			EncodeConstantBlock(layout, std::vector<Value>{Value::Float(0.1), values[1], values[2], values[3], values[4], values[5], values[6], values[7]});
+		Require(DecodeConstantBlock(layout, rounded)[0].f[0] == static_cast<double>(0.1f), "binary32 rounding");
+	}
+
+	// --- Identity ---
+
+	// albedo = image(file) * tint, roughness from a second texture's red channel, a coat over a base. `order` permutes the
+	// builder's insertion order, `suffix` renames every node, `v` scales the values.
+	MaterialGraph Textured(int order, const std::string &suffix, double v, const std::string &file = "albedo.png", const std::string &file2 = "rough.png") {
+		B b("textured" + suffix);
+		NodeId tex = kInvalid, rough = kInvalid, r = kInvalid, tint = kInvalid;
+		const auto texture = [&] {
+			tex = b.NodeByDef(FindNodeDef("ND_image_color3"), std::vector<Arg>{Arg("file", Value::Filename(file))}, "tex" + suffix, mg::ColorSpace::SrgbRec709);
+		};
+		const auto roughness = [&] {
+			rough = b.Node("image", BaseType::Vector3, {Arg("file", Value::Filename(file2))}, "rtex" + suffix);
+			r = b.Node("extract", BaseType::Float, {Arg("in", B::Out(rough)), Arg("index", Value::Integer(0))}, "r" + suffix);
+		};
+		if (order == 0) {
+			texture();
+			roughness();
+		} else {
+			roughness();
+			texture();
+		}
+		tint = b.Node("multiply", BaseType::Color3, {Arg("in1", B::Out(tex)), Arg("in2", Value::Color3(0.9 * v, 0.8 * v, 0.7 * v))}, "tint" + suffix);
+		NodeId base = kInvalid, coat = kInvalid;
+		const auto mkBase = [&] { base = b.Closure("br_slab", {Arg("diffuse_albedo", B::Out(tint)), Arg("roughness", B::Out(r))}, "base" + suffix); };
+		const auto mkCoat = [&] {
+			coat = b.Closure("br_slab",
+							 {Arg("diffuse_albedo", Value::Color3(0, 0, 0)), Arg("f0", Value::Color3(0.04, 0.04, 0.04)), Arg("roughness", 0.1 * v),
+							  Arg("medium", Value::Boolean(true)), Arg("medium_transmittance", Value::Color3(0.9, 0.85, 0.8)), Arg("medium_distance", 0.5)},
+							 "coat" + suffix);
+		};
+		if (order == 0) {
+			mkBase();
+			mkCoat();
+		} else {
+			mkCoat();
+			mkBase();
+		}
+		b.Outputs().surface = B::Out(b.Layer(B::Out(coat), B::Out(base), 1.0e-3 * v, 1.0, "layer" + suffix));
+		return b.Build();
+	}
+
+	void TestIdentity() {
+		const MaterialGraph a = Textured(0, "", 1.0);
+		const CompileResult ra = Compile(a);
+		RequireEquivalent(a, ra, "textured");
+		const ProgramHash h = ra.program->hash;
+		{
+			// The check sees a wrong instance: a slot value or a texture changed.
+			EquivalenceOptions o;
+			o.tables = &BakedSlabTables();
+			for (int which = 0; which < 2; ++which) {
+				Instance wrong = ra.instance;
+				if (which == 0) {
+					Require(!wrong.values.empty(), "no material constants");
+					for (Value &v : wrong.values) {
+						if (IsFloatValued(v.type)) {
+							v.f[0] += 0.05;
+						}
+					}
+				} else {
+					wrong.bindings.at(0).file += "x";
+				}
+				const EquivalenceReport e = CheckEquivalence(a, *ra.program, wrong, Host(), Inputs(), o);
+				Require(!e.equal, "the compile-evaluate check misses a wrong instance (" + std::to_string(which) + ", compared " + std::to_string(e.compared) +
+									  ", worst " + std::to_string(e.worst) + ")");
+			}
+		}
+		if (std::getenv("MATERIAL_COMPILER_DESCRIBE")) {
+			std::printf("%s", DescribeProgram(*ra.program).c_str());
+		}
+		// Reordered, renamed, other values, other texture names: the same program.
+		for (const MaterialGraph &g : {Textured(1, "", 1.0), Textured(0, "_renamed", 1.0), Textured(1, "_x", 0.6, "other.png", "other_rough.png")}) {
+			const CompileResult r = Compile(g);
+			Require(r.program->hash == h,
+					g.name + ": a different program for a reorder, rename or value edit\n" + DescribeProgram(*ra.program) + DescribeProgram(*r.program));
+			RequireEquivalent(g, r, g.name);
+			std::vector<Diagnostic> d;
+			const std::optional<Instance> inst = RebuildInstance(*ra.program, g, Host(), {}, &d);
+			Require(inst.has_value(), g.name + ": RebuildInstance fails for a value edit");
+			Require(inst->bindings == r.instance.bindings && inst->block == r.instance.block, g.name + ": the rebuilt instance differs");
+			// The source graph and the shared program with the rebuilt instance agree.
+			EquivalenceOptions o;
+			o.tables = &BakedSlabTables();
+			Require(CheckEquivalence(g, *ra.program, *inst, Host(), Inputs(), o).equal, g.name + ": the rebuilt instance on the shared program");
+		}
+		// The two textures named alike: one role, a different program (the sharing pattern is structure).
+		// sRGB on the albedo and not on the roughness: one file read at two colour spaces is two roles (two views), so naming
+		// both textures alike is a value edit.
+		const CompileResult same = Compile(Textured(0, "", 1.0, "same.png", "same.png"));
+		Require(ra.program->roles.size() == 2 && same.program->roles.size() == 2, "a texture read at two colour spaces shares a role");
+		Require(same.program->hash == h, "one file at two colour spaces changes the program");
+		{
+			// A structural edit: the tint as an add.
+			B b("structural");
+			const NodeId tex =
+				b.NodeByDef(FindNodeDef("ND_image_color3"), std::vector<Arg>{Arg("file", Value::Filename("albedo.png"))}, "tex", mg::ColorSpace::SrgbRec709);
+			const NodeId rough = b.Node("image", BaseType::Vector3, {Arg("file", Value::Filename("rough.png"))}, "rtex");
+			const NodeId r = b.Node("extract", BaseType::Float, {Arg("in", B::Out(rough)), Arg("index", Value::Integer(0))}, "r");
+			const NodeId tint = b.Node("add", BaseType::Color3, {Arg("in1", B::Out(tex)), Arg("in2", Value::Color3(0.9, 0.8, 0.7))}, "tint");
+			const NodeId base = b.Closure("br_slab", {Arg("diffuse_albedo", B::Out(tint)), Arg("roughness", B::Out(r))}, "base");
+			const NodeId coat =
+				b.Closure("br_slab",
+						  {Arg("diffuse_albedo", Value::Color3(0, 0, 0)), Arg("f0", Value::Color3(0.04, 0.04, 0.04)), Arg("roughness", 0.1),
+						   Arg("medium", Value::Boolean(true)), Arg("medium_transmittance", Value::Color3(0.9, 0.85, 0.8)), Arg("medium_distance", 0.5)},
+						  "coat");
+			b.Outputs().surface = B::Out(b.Layer(B::Out(coat), B::Out(base), 1.0e-3));
+			const MaterialGraph g = b.Build();
+			const CompileResult r2 = Compile(g);
+			Require(r2.program->hash != h, "a structural edit keeps the program");
+			std::vector<Diagnostic> d;
+			Require(!RebuildInstance(*ra.program, g, Host(), {}, &d).has_value() && !d.empty(), "RebuildInstance accepts a structural edit");
+			RequireEquivalent(g, r2, "structural");
+		}
+		// Commutative operands: the tint's operands swapped is the same program.
+		{
+			B b("swapped");
+			const NodeId rough = b.Node("image", BaseType::Vector3, {Arg("file", Value::Filename("rough.png"))}, "rtex");
+			const NodeId r = b.Node("extract", BaseType::Float, {Arg("in", B::Out(rough)), Arg("index", Value::Integer(0))}, "r");
+			const NodeId tex =
+				b.NodeByDef(FindNodeDef("ND_image_color3"), std::vector<Arg>{Arg("file", Value::Filename("albedo.png"))}, "tex", mg::ColorSpace::SrgbRec709);
+			const NodeId tint = b.Node("multiply", BaseType::Color3, {Arg("in1", Value::Color3(0.9, 0.8, 0.7)), Arg("in2", B::Out(tex))}, "tint");
+			const NodeId coat =
+				b.Closure("br_slab",
+						  {Arg("diffuse_albedo", Value::Color3(0, 0, 0)), Arg("f0", Value::Color3(0.04, 0.04, 0.04)), Arg("roughness", 0.1),
+						   Arg("medium", Value::Boolean(true)), Arg("medium_transmittance", Value::Color3(0.9, 0.85, 0.8)), Arg("medium_distance", 0.5)},
+						  "coat");
+			const NodeId base = b.Closure("br_slab", {Arg("diffuse_albedo", B::Out(tint)), Arg("roughness", B::Out(r))}, "base");
+			b.Outputs().surface = B::Out(b.Layer(B::Out(coat), B::Out(base), 1.0e-3));
+			const MaterialGraph g = b.Build();
+			const CompileResult r2 = Compile(g);
+			Require(r2.program->hash == h, "swapped commutative operands change the program\n" + DescribeProgram(*ra.program) + DescribeProgram(*r2.program));
+			RequireEquivalent(g, r2, "swapped");
+		}
+	}
+
+	// --- Endpoints, masks, functions ---
+
+	MaterialGraph MixOf(double m, MixMode mode = MixMode::Exact) {
+		B b("mix");
+		const NodeId tex = b.Node("image", BaseType::Color3, {Arg("file", Value::Filename("felt.png"))}, "felt_tex");
+		const NodeId metal =
+			b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0, 0, 0)), Arg("f0", Value::Color3(0.95, 0.64, 0.54)), Arg("roughness", 0.3)}, "metal");
+		const NodeId felt = b.Closure("br_slab", {Arg("diffuse_albedo", B::Out(tex)), Arg("roughness", 0.7)}, "felt");
+		b.Outputs().surface = B::Out(b.Mix(B::Out(metal), B::Out(felt), m, mode, "mix"));
+		return b.Build();
+	}
+
+	void TestEndpoints() {
+		const CompileResult half = Compile(MixOf(0.5));
+		const CompileResult third = Compile(MixOf(0.3));
+		const CompileResult zero = Compile(MixOf(0.0));
+		const CompileResult one = Compile(MixOf(1.0));
+		Require(half.program->hash == third.program->hash, "an interior value edit changes the program");
+		Require(zero.program->hash != half.program->hash && one.program->hash != half.program->hash && zero.program->hash != one.program->hash,
+				"an endpoint that removes a closure does not change the program");
+		Require(zero.program->surface.closures == 1 && zero.program->roles.empty(), "mix 0 keeps the felt or its texture");
+		Require(one.program->surface.closures == 1 && one.program->roles.size() == 1, "mix 1 keeps the metal");
+		Require(half.program->surface.closures == 2 && half.program->surface.mixes == 1, "mix 0.5's shape");
+		Require(zero.program->statistics.endpoints >= 1, "the endpoint is not counted");
+		for (const auto &[m, r] : {std::pair{0.5, &half}, std::pair{0.0, &zero}, std::pair{1.0, &one}}) {
+			RequireEquivalent(MixOf(m), *r, "mix " + std::to_string(m));
+		}
+		// Parameter-mode mixes keep their sides: the reference's parameter blend reads both.
+		const MaterialGraph pz = MixOf(0.0, MixMode::Parameter);
+		RequireEquivalent(pz, Compile(pz), "parameter mix 0");
+		// A float mix whose dropped side is a texture: an endpoint. A dropped side of constants only: a slot (no new program).
+		const auto valueMix = [](double m, bool texture) {
+			B b("vmix");
+			const Port other = texture ? B::Out(b.Node("image", BaseType::Float, {Arg("file", Value::Filename("r.png"))}, "rt")) : b.Float(0.8);
+			const NodeId mixed = b.Node("mix", BaseType::Float, {Arg("bg", 0.2), Arg("fg", other), Arg("mix", m)}, "vm");
+			b.Outputs().surface = B::Out(b.Closure("br_slab", {Arg("roughness", B::Out(mixed))}, "s"));
+			return b.Build();
+		};
+		Require(Compile(valueMix(0.0, true)).program->hash != Compile(valueMix(0.4, true)).program->hash, "a value mix dropping a texture is not an endpoint");
+		Require(Compile(valueMix(0.0, true)).program->roles.empty(), "the dropped texture keeps a role");
+		Require(Compile(valueMix(0.0, false)).program->hash == Compile(valueMix(0.4, false)).program->hash, "a value mix of constants is an endpoint");
+		for (double m : {0.0, 0.4, 1.0}) {
+			for (bool t : {false, true}) {
+				const MaterialGraph g = valueMix(m, t);
+				RequireEquivalent(g, Compile(g), "value mix");
+			}
+		}
+		// A zero weight removes its closure.
+		const auto weighted = [](double w) {
+			B b("weighted");
+			const NodeId a = b.Closure("br_slab", {Arg("roughness", 0.4)}, "a");
+			const NodeId c = b.Closure("br_slab", {Arg("roughness", 0.8)}, "c");
+			b.Outputs().surface = B::Out(b.Layer(B::Out(b.Weight(B::Out(a), w)), B::Out(c), 1.0e-3));
+			return b.Build();
+		};
+		Require(Compile(weighted(0.0)).program->surface.closures == 1, "weight 0 keeps its closure");
+		Require(Compile(weighted(0.3)).program->hash == Compile(weighted(0.9)).program->hash, "a weight edit changes the program");
+		RequireEquivalent(weighted(0.0), Compile(weighted(0.0)), "weight 0");
+		RequireEquivalent(weighted(0.3), Compile(weighted(0.3)), "weight 0.3");
+	}
+
+	void TestMaskIdentity() {
+		// N6: one mask read by two weights stays one value; two equal masks stay two. The programs differ, and each evaluates as
+		// its source.
+		const auto layered = [](bool shared, double w1, double w2) {
+			B b(shared ? "shared" : "independent");
+			const NodeId x = b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0.7, 0.2, 0.1)), Arg("roughness", 0.5)}, "x");
+			const NodeId y = b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0.1, 0.3, 0.8)), Arg("roughness", 0.2)}, "y");
+			NodeId root = kInvalid;
+			if (shared) {
+				const Port m = b.Float(w1);
+				root = b.Layer(B::Out(b.Weight(B::Out(x), m)), B::Out(b.Weight(B::Out(y), m)), 1.0e-3);
+			} else {
+				root = b.Layer(B::Out(b.Weight(B::Out(x), w1)), B::Out(b.Weight(B::Out(y), w2)), 1.0e-3);
+			}
+			b.Outputs().surface = B::Out(root);
+			b.Outputs().alphaMode = mg::AlphaMode::Blend;
+			return b.Build();
+		};
+		const CompileResult s = Compile(layered(true, 0.5, 0.5));
+		const CompileResult i = Compile(layered(false, 0.5, 0.5));
+		Require(s.program->hash != i.program->hash, "a shared mask and two equal masks compile to one program");
+		Require(s.program->Constants().slots.size() + 1 == i.program->Constants().slots.size(), "the shared mask is not one slot");
+		RequireEquivalent(layered(true, 0.5, 0.5), s, "shared mask");
+		RequireEquivalent(layered(false, 0.5, 0.5), i, "independent masks");
+		RequireEquivalent(layered(false, 0.3, 0.6), Compile(layered(false, 0.3, 0.6)), "independent masks, different");
+		// Two image nodes of one texture weighting two closures: one role (the sharing pattern is structure), but two masks (the
+		// reference gives each node its own identity, so they are pinned apart).
+		const auto texmask = [](const std::string &file2) {
+			B b("texmask");
+			const NodeId t = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("mask.png"))}, "t1");
+			const NodeId t2 = b.Node("image", BaseType::Float, {Arg("file", Value::Filename(file2))}, "t2");
+			const NodeId x = b.Closure("br_slab", {Arg("roughness", 0.5)}, "x");
+			const NodeId y = b.Closure("br_slab", {Arg("roughness", 0.2)}, "y");
+			b.Outputs().surface = B::Out(b.Layer(B::Out(b.Weight(B::Out(x), B::Out(t))), B::Out(b.Weight(B::Out(y), B::Out(t2))), 1.0e-3));
+			return b.Build();
+		};
+		const MaterialGraph g = texmask("mask.png");
+		const CompileResult r = Compile(g);
+		Require(r.program->roles.size() == 1, "one texture, not one role");
+		Require(r.program->surface.closures == 2, "the masks' closures");
+		RequireEquivalent(g, r, "texture mask read twice");
+		const MaterialGraph g2 = texmask("other.png");
+		const CompileResult r2 = Compile(g2);
+		Require(r2.program->roles.size() == 2 && r2.program->hash != r.program->hash, "sharing one texture does not change the program");
+		Require(!RebuildInstance(*r.program, g2, Host()).has_value(), "RebuildInstance across a change in texture sharing");
+		RequireEquivalent(g2, r2, "two mask textures");
+	}
+
+	void TestFunctions() {
+		// A function called twice with different arguments, a dot node, and a constant expression that folds.
+		B fb;
+		const Port x = fb.Parameter("x", {BaseType::Float, Space::None}, Value::Float(0.0));
+		const Port k = fb.Parameter("k", {BaseType::Float, Space::None}, Value::Float(2.0));
+		const NodeId sq = fb.Node("multiply", BaseType::Float, {Arg("in1", x), Arg("in2", x)});
+		const NodeId scaled = fb.Node("multiply", BaseType::Float, {Arg("in1", B::Out(sq)), Arg("in2", k)});
+		const NodeId through = fb.Node("dot", BaseType::Float, {Arg("in", B::Out(scaled))});
+		B b("functions");
+		const uint32_t fn = b.AddFunction("ND_scaled_square", "scaled_square", std::move(fb), {{"out", B::Out(through)}});
+		const NodeId t = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("height.png"))}, "h");
+		const NodeId c1 = b.Call(fn, {Arg("x", B::Out(t)), Arg("k", 0.5)}, "c1");
+		const NodeId folded = b.Node("add", BaseType::Float, {Arg("in1", 0.25), Arg("in2", 0.25)}, "folded");
+		const NodeId c2 = b.Call(fn, {Arg("x", B::Out(folded)), Arg("k", 0.8)}, "c2");
+		const NodeId s = b.Closure("br_slab", {Arg("roughness", B::Out(c1)), Arg("diffuse_roughness", B::Out(c2))}, "s");
+		b.Outputs().surface = B::Out(s);
+		const MaterialGraph g = b.Build();
+		const CompileResult r = Compile(g);
+		Require(r.program->statistics.inlinedCalls == 2 && r.functions.size() == 1, "two calls of one function");
+		for (const Node &n : r.program->canonical.body.nodes) {
+			Require(n.cls != NodeClass::Call && n.cls != NodeClass::Parameter, "a call or parameter survives inlining");
+		}
+		RequireEquivalent(g, r, "functions");
+	}
+
+	// --- Slices ---
+
+	void TestSlices() {
+		B b("slices");
+		const NodeId uv = b.Node("texcoord", BaseType::Vector2, {}, "uv");
+		const NodeId mask = b.Node("image", BaseType::Color4, {Arg("file", Value::Filename("leaf.png")), Arg("texcoord", B::Out(uv))}, "leaf");
+		const NodeId alpha = b.Node("extract", BaseType::Float, {Arg("in", B::Out(mask)), Arg("index", Value::Integer(3))}, "alpha");
+		const NodeId pos = b.Node("position", BaseType::Vector3, {Arg("space", Value::String("object"))}, "pos");
+		const NodeId py = b.Node("extract", BaseType::Float, {Arg("in", B::Out(pos)), Arg("index", Value::Integer(1))}, "py");
+		const NodeId disp = b.Node("multiply", BaseType::Float, {Arg("in1", B::Out(py)), Arg("in2", 0.02)}, "disp");
+		const NodeId n = b.Node("normal", BaseType::Vector3, {Arg("space", Value::String("world"))}, "n");
+		const NodeId ao = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("ao.png"))}, "ao");
+		const auto channel = [&](int32_t c) { return B::Out(b.Node("extract", BaseType::Float, {Arg("in", B::Out(mask)), Arg("index", Value::Integer(c))})); };
+		const NodeId rgb = b.Node("combine3", BaseType::Color3, {Arg("in1", channel(0)), Arg("in2", channel(1)), Arg("in3", channel(2))}, "rgb");
+		const NodeId s = b.Closure("br_slab", {Arg("diffuse_albedo", B::Out(rgb)), Arg("normal", B::Out(n))}, "s");
+		b.Outputs().surface = B::Out(s);
+		b.Outputs().coverage = B::Out(alpha);
+		b.Outputs().alphaMode = mg::AlphaMode::Mask;
+		b.Outputs().alphaCutoff = b.Float(0.5);
+		b.Outputs().displacement = B::Out(disp);
+		b.Outputs().occlusion = B::Out(ao);
+		b.Outputs().blend.push_back({"height", B::Out(py)});
+		const MaterialGraph g = b.Build();
+		const CompileResult r = Compile(g);
+		const Program &p = *r.program;
+		const ProgramSlice *surface = p.FindSlice("surface");
+		const ProgramSlice *coverage = p.FindSlice("coverage");
+		const ProgramSlice *displacement = p.FindSlice("displacement");
+		const ProgramSlice *occlusion = p.FindSlice("occlusion");
+		const ProgramSlice *height = p.FindSlice("blend.height");
+		Require(surface && coverage && displacement && occlusion && height, "a slice is missing\n" + DescribeProgram(p));
+		Require(surface->present && coverage->present && displacement->present && occlusion->present && height->present, "a slice is not present");
+		const uint32_t cb = coverage->requirements.bits;
+		Require((cb & kRequireTexcoord) && (cb & kRequireGradients) && !(cb & kRequirePosition) && !(cb & kRequireNormal),
+				"the coverage slice's requirements\n" + DescribeProgram(p));
+		Require(coverage->roles.size() == 1 && coverage->samples == 1, "the coverage slice reads one texture");
+		const uint32_t db = displacement->requirements.bits;
+		Require((db & kRequirePosition) && !(db & kRequireTexcoord) && displacement->roles.empty(),
+				"the displacement slice's requirements\n" + DescribeProgram(p));
+		Require((surface->requirements.bits & kRequireNormal) && (surface->requirements.bits & kRequireTexcoord), "the surface slice's requirements");
+		Require(occlusion->roles.size() == 1 && !(occlusion->requirements.bits & kRequirePosition), "the occlusion slice");
+		Require((height->requirements.bits & kRequirePosition) && height->roles.empty(), "the blend slice");
+		Require(p.roles.size() == 2, "leaf and ao: two roles");
+		Require(p.coverage.cls == CoverageClass::Canonical && p.coverage.channel == 3 && !p.coverage.transformed && !p.coverage.factor,
+				"the leaf's coverage class");
+		RequireEquivalent(g, r, "slices");
+	}
+
+	// --- Coverage classes ---
+
+	MaterialGraph CoverageGraph(const std::string &which) {
+		B b("coverage_" + which);
+		const NodeId s = b.Closure("br_slab", {Arg("roughness", 0.5)}, "s");
+		b.Outputs().surface = B::Out(s);
+		b.Outputs().alphaMode = mg::AlphaMode::Mask;
+		b.Outputs().alphaCutoff = b.Float(0.5);
+		const NodeId uv = b.Node("texcoord", BaseType::Vector2, {}, "uv");
+		if (which == "opaque_mode") {
+			b.Outputs().alphaMode = mg::AlphaMode::Opaque;
+			b.Outputs().coverage = B::Out(b.Node("image", BaseType::Float, {Arg("file", Value::Filename("a.png"))}, "a"));
+		} else if (which == "closure") {
+			// Mask mode, nothing reduces coverage.
+		} else if (which == "factor") {
+			const NodeId t = b.Node("image", BaseType::Color4, {Arg("file", Value::Filename("a.png")), Arg("texcoord", B::Out(uv))}, "a");
+			const NodeId ch = b.Node("extract", BaseType::Float, {Arg("in", B::Out(t)), Arg("index", Value::Integer(3))}, "ch");
+			b.Outputs().coverage = B::Out(b.Node("multiply", BaseType::Float, {Arg("in1", B::Out(ch)), Arg("in2", 0.8)}, "f"));
+		} else if (which == "dynamic_transform") {
+			const NodeId scale = b.External("material.uvScale", {BaseType::Vector2, Space::None}, Value::Vector2(1.0, 1.0));
+			const NodeId tuv = b.Node("multiply", BaseType::Vector2, {Arg("in1", B::Out(uv)), Arg("in2", B::Out(scale))}, "tuv");
+			const NodeId ouv = b.Node("add", BaseType::Vector2, {Arg("in1", B::Out(tuv)), Arg("in2", Value::Vector2(0.1, 0.2))}, "ouv");
+			b.Outputs().coverage = B::Out(b.Node("image", BaseType::Float, {Arg("file", Value::Filename("a.png")), Arg("texcoord", B::Out(ouv))}, "a"));
+		} else if (which == "uniform_weight") {
+			b.Outputs().surface = B::Out(b.Weight(B::Out(s), 0.6));
+		} else if (which == "per_frame") {
+			const NodeId fade = b.External("material.fade", {BaseType::Float, Space::None}, Value::Float(1.0));
+			b.Outputs().surface = B::Out(b.Weight(B::Out(s), B::Out(fade)));
+		} else if (which == "two_textures") {
+			const NodeId t1 = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("a.png"))}, "a");
+			const NodeId t2 = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("bb.png"))}, "b");
+			b.Outputs().coverage = B::Out(b.Node("multiply", BaseType::Float, {Arg("in1", B::Out(t1)), Arg("in2", B::Out(t2))}, "m"));
+		} else if (which == "noise") {
+			b.Outputs().coverage = B::Out(b.Node("noise2d", BaseType::Float, {Arg("texcoord", B::Out(uv))}, "n"));
+		} else if (which == "position") {
+			const NodeId pos = b.Node("position", BaseType::Vector3, {Arg("space", Value::String("object"))}, "pos");
+			b.Outputs().coverage = B::Out(b.Node("extract", BaseType::Float, {Arg("in", B::Out(pos)), Arg("index", Value::Integer(0))}, "px"));
+		} else if (which == "time") {
+			const NodeId t = b.Node("time", BaseType::Float, {}, "t");
+			b.Outputs().coverage = B::Out(b.Node("sin", BaseType::Float, {Arg("in", B::Out(t))}, "st"));
+		} else if (which == "uv1") {
+			const NodeId uv1 = b.Node("texcoord", BaseType::Vector2, {Arg("index", Value::Integer(1))}, "uv1");
+			b.Outputs().coverage = B::Out(b.Node("image", BaseType::Float, {Arg("file", Value::Filename("a.png")), Arg("texcoord", B::Out(uv1))}, "a"));
+		} else if (which == "texture_mix") {
+			// Two closures mixed by a texture: the root coverage is not one weight, but it is UV-space.
+			const NodeId t = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("a.png"))}, "a");
+			const NodeId s2 = b.Closure("br_slab", {Arg("roughness", 0.2)}, "s2");
+			b.Outputs().surface = B::Out(b.Mix(B::Out(b.Weight(B::Out(s), B::Out(t))), B::Out(b.Weight(B::Out(s2), 0.5)), 0.5));
+		}
+		return b.Build();
+	}
+
+	void TestCoverageClasses() {
+		const struct {
+			const char *graph;
+			CoverageClass cls;
+		} cases[] = {
+			{"opaque_mode", CoverageClass::Opaque},
+			{"closure", CoverageClass::Opaque},
+			{"factor", CoverageClass::Canonical},
+			{"dynamic_transform", CoverageClass::Canonical},
+			{"uniform_weight", CoverageClass::Canonical},
+			{"per_frame", CoverageClass::Canonical},
+			{"uv1", CoverageClass::Canonical},
+			{"two_textures", CoverageClass::Bakeable},
+			{"noise", CoverageClass::Bakeable},
+			{"texture_mix", CoverageClass::Bakeable},
+			{"position", CoverageClass::Programmable},
+			{"time", CoverageClass::Programmable},
+		};
+		for (const auto &c : cases) {
+			const MaterialGraph g = CoverageGraph(c.graph);
+			const CompileResult r = Compile(g);
+			Require(r.program->coverage.cls == c.cls, std::string(c.graph) + ": coverage class " + CoverageClassName(r.program->coverage.cls) + ", expected " +
+														  CoverageClassName(c.cls) + "\n" + DescribeProgram(*r.program));
+			RequireEquivalent(g, r, c.graph);
+		}
+		const CompileResult f = Compile(CoverageGraph("factor"));
+		Require(f.program->coverage.channel == 3 && f.program->coverage.factor && f.program->coverage.role == 0 && f.program->coverage.uvSet == 0,
+				"factor's details");
+		const CompileResult d = Compile(CoverageGraph("dynamic_transform"));
+		Require(d.program->coverage.transformed && (d.program->coverage.constantClasses & (1u << uint32_t(ConstantClass::PerFrameDynamic))),
+				"the dynamic transform's details");
+		Require(Compile(CoverageGraph("per_frame")).program->coverage.constantClasses & (1u << uint32_t(ConstantClass::PerFrameDynamic)), "per-frame factor");
+		Require(Compile(CoverageGraph("uv1")).program->coverage.uvSet == 1, "uv1's set");
+	}
+
+	// --- Dynamic values and slot classes ---
+
+	void TestSlotClasses() {
+		B b("classes");
+		const NodeId tint = b.External("instance.tint", {BaseType::Color3, Space::None}, Value::Color3(1, 1, 1));
+		const NodeId fade = b.External("material.fade", {BaseType::Float, Space::None}, Value::Float(1.0));
+		const NodeId albedo = b.Node("multiply", BaseType::Color3, {Arg("in1", B::Out(tint)), Arg("in2", Value::Color3(0.5, 0.4, 0.3))}, "albedo");
+		const NodeId s = b.Closure("br_slab", {Arg("diffuse_albedo", B::Out(albedo)), Arg("roughness", B::Out(fade)), Arg("diffuse_roughness", 0.25)}, "s");
+		b.Outputs().surface = B::Out(s);
+		const MaterialGraph g = b.Build();
+		const CompileResult r = Compile(g);
+		const Program &p = *r.program;
+		Require(p.Constants(ConstantClass::PerInstance).slots.size() == 1 && p.Constants(ConstantClass::PerInstance).slots[0].name == "instance.tint",
+				"the per-instance slot\n" + DescribeProgram(p));
+		Require(p.Constants(ConstantClass::PerFrameDynamic).slots.size() == 1 && p.Constants(ConstantClass::PerFrameDynamic).slots[0].name == "material.fade",
+				"the per-frame slot");
+		Require(p.Constants().size % 16 == 0 && !p.Constants().slots.empty(), "the material block");
+		RequireEquivalent(g, r, "slot classes");
+	}
+
+	// --- Families ---
+
+	MaterialGraph FamilyMember(const std::string &normalFile, const std::string &albedoFile, double rough) {
+		B fb;
+		const Port albedo = fb.Parameter("albedo_file", {BaseType::Filename, Space::None}, Value::Filename(""), true);
+		const Port normal = fb.Parameter("detail_file", {BaseType::Filename, Space::None}, Value::Filename(""), true);
+		const Port r = fb.Parameter("roughness", {BaseType::Float, Space::None}, Value::Float(0.5));
+		const NodeId at = fb.Node("image", BaseType::Color3, {Arg("file", albedo)}, "albedo_tex");
+		const NodeId dt = fb.Node("image", BaseType::Float, {Arg("file", normal)}, "detail_tex");
+		const NodeId rr = fb.Node("multiply", BaseType::Float, {Arg("in1", r), Arg("in2", B::Out(dt))}, "rr");
+		const NodeId s = fb.Closure("br_slab", {Arg("diffuse_albedo", B::Out(at)), Arg("roughness", B::Out(rr))}, "s");
+		B b("member");
+		const uint32_t fn = b.AddFunction("ND_lib_surface", "lib_surface", std::move(fb), {{"out", B::Out(s)}});
+		b.Outputs().surface =
+			B::Out(b.Call(fn, {Arg("albedo_file", Value::Filename(albedoFile)), Arg("detail_file", Value::Filename(normalFile)), Arg("roughness", rough)}));
+		return b.Build();
+	}
+
+	void TestFamilies() {
+		CompileOptions options;
+		FamilySpec spec;
+		spec.function = "ND_lib_surface";
+		spec.optional.push_back({"albedo_file", Value::Filename(""), {1.0, 1.0, 1.0, 1.0}});
+		spec.optional.push_back({"detail_file", Value::Filename(""), {1.0, 1.0, 1.0, 1.0}});
+		options.families.push_back(spec);
+		const MaterialGraph full = FamilyMember("detail.png", "albedo.png", 0.4);
+		const MaterialGraph noDetail = FamilyMember("", "albedo.png", 0.4);
+		const MaterialGraph none = FamilyMember("", "", 0.7);
+		const CompileResult rf = Compile(full, options);
+		const CompileResult rd = Compile(noDetail, options);
+		const CompileResult rn = Compile(none, options);
+		for (const CompileResult *r : {&rf, &rd, &rn}) {
+			Require(r->program->family.valid, "not in the family\n" + DescribeProgram(*r->program) + FormatDiagnostics(r->diagnostics));
+			Require(r->program->family.id == rf.program->family.id, "one family, several ids");
+			Require(r->program->family.maximal == rf.program->hash, "the maximal program is not the full member's");
+			Require(r->instance.familyBlock.size() == rf.program->family.blockSize && r->instance.familyBindings.size() == rf.program->roles.size(),
+					"the family block or bindings");
+		}
+		Require(rf.program->family.presentMask == 3 && rd.program->family.presentMask == 1 && rn.program->family.presentMask == 0, "present masks");
+		Require(rd.program->hash != rf.program->hash && rn.program->hash != rd.program->hash, "absent inputs do not specialise");
+		Require(rd.program->roles.size() == 1 && rn.program->roles.empty(), "an absent texture keeps a role");
+		// The absent texture in the family's binding table is the neutral texel.
+		Require(rd.instance.familyBindings[rd.program->family.roleCount - 1].neutral || rd.instance.familyBindings[0].neutral, "no neutral binding");
+		// The family layout: every member's slot sits where the maximal program's slot of the same source sits.
+		Require(rd.program->Constants().size <= rf.program->Constants().size, "a member's block is larger than the family's");
+		RequireEquivalent(full, rf, "family full");
+		RequireEquivalent(noDetail, rd, "family without detail");
+		RequireEquivalent(none, rn, "family without textures");
+		// Without the spec: no family; the empty filenames are bindings (no specialisation).
+		const CompileResult plain = Compile(noDetail);
+		Require(!plain.program->family.valid && plain.program->hash == Compile(full).program->hash, "without a family spec, an empty filename specialises");
+	}
+
+	// --- Validation and diagnostics ---
+
+	void TestInvalid() {
+		B b("invalid");
+		const NodeId s = b.Closure("br_slab", {Arg("roughness", 0.5)}, "s");
+		b.Outputs().surface = B::Out(s);
+		b.Outputs().displacement = B::Out(s); // a surface where a float belongs
+		const CompileResult r = CompileMaterial(b.Build(), Host());
+		Require(!r.Ok() && HasErrors(r.diagnostics), "an invalid graph compiles");
+	}
+
+	struct TestCase {
+		const char *name;
+		void (*run)();
+	};
+
+} // namespace
+
+int main() {
+	const TestCase tests[] = {
+		{"layouts", TestLayouts},
+		{"identity", TestIdentity},
+		{"endpoints", TestEndpoints},
+		{"mask identity", TestMaskIdentity},
+		{"functions", TestFunctions},
+		{"slices", TestSlices},
+		{"coverage classes", TestCoverageClasses},
+		{"slot classes", TestSlotClasses},
+		{"families", TestFamilies},
+		{"invalid", TestInvalid},
+	};
+	int failed = 0;
+	for (const TestCase &t : tests) {
+		try {
+			t.run();
+			std::printf("[pass] %s\n", t.name);
+		} catch (const std::exception &e) {
+			std::printf("[FAIL] %s: %s\n", t.name, e.what());
+			++failed;
+		}
+	}
+	std::printf("%d of %zu failed\n", failed, std::size(tests));
+	return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
