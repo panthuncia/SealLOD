@@ -30,12 +30,13 @@
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
+#include "SlabCore/SlabFit.h"
 
 namespace slab::mg {
 
 	// Bumped when the generated code changes for the same program (enters every file's key).
-	// 1: OP3 stage 2.
-	inline constexpr uint32_t kHlslGeneratorVersion = 1;
+	// 1: OP3 stage 2. 2: OP4 stage 1 (fit and overlay plans, merge targets, form capacity macros).
+	inline constexpr uint32_t kHlslGeneratorVersion = 2;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
@@ -100,6 +101,14 @@ namespace slab::mg {
 		uint32_t selects = 0; // splits added to choose between a field surface and its default (weights 0 or 1)
 	};
 
+	// One overlay plan the kernel may run (Program::overlayFits, with the preset as an index into GeneratedProgram::fitPresets).
+	struct HlslOverlayPlan {
+		std::string source;
+		OverlayOperator op = OverlayOperator::MixOver;
+		uint32_t preset = 0;
+		FitPlan plan;
+	};
+
 	struct HlslOptions {
 		// Ignored for now; reserved for debug taps (findings item 14).
 		bool debugTaps = false;
@@ -118,6 +127,15 @@ namespace slab::mg {
 		std::vector<std::string> streams; // geometry streams, in presence-bit order
 		std::vector<HlslSample> samples;
 		HlslSurfaceLayout surface;
+		// The fit plans the file holds (kFitOps): one per preset in Program::fits order, then SurfaceLite's; none when the
+		// program is not fitted. fitReplanned: the generated form is not Program::fitShape, so the presets were planned again on
+		// it (and the overlay plans dropped); a warning says so.
+		std::vector<std::string> fitPresets;
+		std::vector<FitPlan> fitPlans;
+		std::vector<HlslOverlayPlan> overlayPlans;
+		bool fitReplanned = false;
+		uint32_t formSinks = 0;	   // the most Sink ops of one fit plan: the kernel's extra form nodes
+		uint32_t overlaySinks = 0; // the same over the overlay plans
 		std::vector<std::string> blends; // blend export names, in EvaluateBlend's index order
 		std::vector<BaseType> blendTypes;
 		// Requirement masks (RequirementBits) per function: surface, coverage, displacement, occlusion; the union.

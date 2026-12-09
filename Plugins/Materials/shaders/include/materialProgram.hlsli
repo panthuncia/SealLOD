@@ -39,6 +39,7 @@
 
 #include "MaterialsShaders/include/slabBindingSpan.hlsli"
 #include "MaterialsShaders/include/slabTables.hlsli"
+#include "MaterialsShaders/include/materialClosure.hlsli"
 #include "MaterialsShaders/include/mxStdlib.hlsli"
 
 // Requirement bits (SlabCore MaterialProviders.h RequirementBits).
@@ -63,10 +64,6 @@
 #define MATERIALS_CONSTANT_PER_FRAME 1u
 #define MATERIALS_CONSTANT_PER_INSTANCE 2u
 
-// Closure flags.
-#define MATERIALS_CLOSURE_MEDIUM 0x1u
-#define MATERIALS_CLOSURE_GLINT 0x2u
-
 // A span entry's address-mode bits (packedRole 24-25, Materials/MaterialInstanceData.h): MaterialX's "constant" mode per axis,
 // where a coordinate outside [0, 1] reads the image node's default (the sampler cannot express it).
 #define MATERIALS_SPAN_CONSTANT_U 0x01000000u
@@ -74,13 +71,6 @@
 
 // MaterialsHostSampleRole's sampleId for a sample a custom node's function takes (not one of the program's samples).
 #define MATERIALS_SAMPLE_CUSTOM 0xFFFFFFFFu
-
-// A fuzz lobe below this LTC aInv is absent (slabClosureFuzz.hlsli SLAB_FUZZ_MIN_AINV, slabCoverFuzz.hlsli Transmission).
-#define MATERIALS_FUZZ_MIN_AINV 1.0e-4f
-
-// Split kinds (SlabCore SlabNormalForm.h SplitKind).
-#define MATERIALS_SPLIT_MIX 0u
-#define MATERIALS_SPLIT_LAYER 1u
 
 // A material instance row (plan §5.2; Materials/MaterialInstanceData.h InstanceRow): 16 bytes.
 struct MaterialsInstanceRow
@@ -91,48 +81,6 @@ struct MaterialsInstanceRow
     uint flags;          // bits 0-23: geometry stream presence (bit k: the program's stream k is present); 24-31: MATERIALS_ROW_*
 };
 #define MATERIALS_ROW_PROXY 0x80000000u // the instance renders as its proxy (a required value is missing)
-
-// One closure of the normal form in registers: the kind's inputs after the closure boundary's rules (finite, the kind's
-// ranges, the normal's fallback), its area weight and its crossing distance. Storage encodes it (layout 7) in OP4.
-struct MaterialsClosure
-{
-    uint kind;                  // ClosureKind id: 0 Slab, 1 Fuzz, 16-31 registered
-    uint flags;                 // MATERIALS_CLOSURE_*
-    float weight;               // area weight from the root
-    float crossing;             // the thickness of the nearest Layer whose top holds it; < 0 in no top
-    float3 normal;              // world, unit
-    float3 diffuseAlbedo;       // Fuzz: its colour
-    float3 f0;
-    float3 f90;
-    float roughness;            // perceptual; Fuzz: its roughness
-    float diffuseRoughness;
-    float3 emission;
-    float3 mediumTransmittance; // at normal incidence through mediumDistance; 1 without a medium
-    float mediumDistance;
-    float4 glint;               // density, micro roughness, filter width
-    float4 record;              // a registered kind's record inputs, in record order
-};
-
-MaterialsClosure MaterialsDefaultClosure()
-{
-    MaterialsClosure c;
-    c.kind = 0u;
-    c.flags = 0u;
-    c.weight = 0.0f;
-    c.crossing = -1.0f;
-    c.normal = float3(0.0f, 0.0f, 1.0f);
-    c.diffuseAlbedo = 0.8f.xxx;
-    c.f0 = 0.04f.xxx;
-    c.f90 = 1.0f.xxx;
-    c.roughness = 0.5f;
-    c.diffuseRoughness = 0.0f;
-    c.emission = 0.0f.xxx;
-    c.mediumTransmittance = 1.0f.xxx;
-    c.mediumDistance = 1.0f;
-    c.glint = 0.0f.xxxx;
-    c.record = 0.0f.xxxx;
-    return c;
-}
 
 #include "MaterialsHost/materials_program_host.hlsli"
 
@@ -347,39 +295,6 @@ float3 MaterialsBlendNormal(float3 a, float3 b, float m)
     const float3 n = a * (1.0f - m) + b * m;
     const float l = sqrt(dot(n, n));
     return l > 1.0e-6f ? n * (1.0f / l) : a;
-}
-
-// The form's structural rules for a closure slot (SlabNormalForm.cpp Emit): a medium slab has no diffuse lobe, a fuzz no
-// emission.
-void MaterialsApplyFormRules(inout MaterialsClosure c)
-{
-    if ((c.flags & MATERIALS_CLOSURE_MEDIUM) != 0u)
-    {
-        c.diffuseAlbedo = 0.0f.xxx;
-    }
-    if (c.kind == 1u)
-    {
-        c.emission = 0.0f.xxx;
-    }
-}
-
-// One-way normal-incidence transmittance of a leaf given it is present (N7; SlabCore SlabNormalForm.cpp LeafTransmittance).
-float3 MaterialsLeafTransmittance(MaterialsClosure c)
-{
-    if (c.kind == 1u)
-    {
-        const float4 ltc = SlabLookupFuzz(saturate(c.roughness), 1.0f);
-        return (ltc.x > MATERIALS_FUZZ_MIN_AINV ? 1.0f - ltc.z : 1.0f).xxx;
-    }
-    if ((c.flags & MATERIALS_CLOSURE_MEDIUM) == 0u)
-    {
-        return 0.0f.xxx;
-    }
-    if (c.crossing <= 0.0f)
-    {
-        return 1.0f.xxx;
-    }
-    return pow(c.mediumTransmittance, c.crossing / max(c.mediumDistance, 1.0e-12f));
 }
 
 #endif // MATERIALS_MATERIAL_PROGRAM_HLSLI

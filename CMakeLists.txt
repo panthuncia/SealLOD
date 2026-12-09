@@ -509,6 +509,39 @@ if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
         endif()
     endforeach()
 endif()
+# OP4 stage 1 of the materials overhaul (docs/material/Materials_Surface_Gpu.md): the GPU surface files (storage layout 7, the
+# fit, run-time composition, the generic lighting) on WARP against SlabCore, on random forms and the fixture materials' surfaces.
+if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
+    get_property(_materials_surface_fixtures GLOBAL PROPERTY MATERIALS_MTLX_FIXTURES)
+    get_property(_materials_surface_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
+    add_executable(MaterialsSurfaceGpuTests "BasicRenderer/tests/MaterialsSurfaceGpuTests.cpp")
+    target_link_libraries(MaterialsSurfaceGpuTests PRIVATE ORGMaterialsMtlx SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(MaterialsSurfaceGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include")
+    target_compile_features(MaterialsSurfaceGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(MaterialsSurfaceGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "MATERIALS_SURFACE_TEST_SHADER=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/materials_surface_test.hlsl\""
+        "MATERIALS_SURFACE_KERNEL_SHADER=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/materials_surface_kernel_test.hlsl\""
+        "MATERIALS_CODEGEN_DATA_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/MaterialsCodegen\""
+        "MATERIALS_SURFACE_OUTPUT_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer/MaterialsSurfaceTest\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    if(MSVC)
+        target_compile_options(MaterialsSurfaceGpuTests PRIVATE /Zc:preprocessor /EHsc)
+    endif()
+    add_dependencies(MaterialsSurfaceGpuTests BasicRenderer_MaterialsShaders)
+    # One ctest per part (each under 60 s; WARP's JIT of the large modes dominates).
+    foreach(_materials_surface_part record fit compose lighting emission cost kernel)
+        set(_materials_surface_test "MaterialsSurfaceGpuTests.${_materials_surface_part}")
+        add_test(NAME ${_materials_surface_test} COMMAND MaterialsSurfaceGpuTests --only ${_materials_surface_part}
+            ${_materials_surface_args} ${_materials_surface_fixtures})
+        if(BASICRENDERER_TEST_RUNTIME_DIR)
+            set_tests_properties(${_materials_surface_test} PROPERTIES WORKING_DIRECTORY "${BASICRENDERER_TEST_RUNTIME_DIR}"
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
+        else()
+            set_tests_properties(${_materials_surface_test} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/BasicRenderer")
+        endif()
+    endforeach()
+endif()
 # The example material kind's HLSL (Plugins/ExampleMaterialKinds), registered as "ExampleKindsShaders/" when the demo registers
 # the kind (BR_EXAMPLE_MATERIAL_KINDS=1).
 example_material_kinds_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleKindsShaders")

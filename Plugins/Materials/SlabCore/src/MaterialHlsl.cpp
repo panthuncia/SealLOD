@@ -1837,6 +1837,54 @@ namespace slab::mg {
 			return s && s->present ? s->requirements.bits : 0u;
 		}
 
+		// The generated surface's shape as a NormalForm (weights 1, no parameters but the kind): what the kernel's form is.
+		NormalForm SlotShape(const HlslSurfaceLayout &layout) {
+			NormalForm f;
+			for (const HlslClosureSlot &slot : layout.closures) {
+				NormalFormClosure c;
+				c.parameters.kind = slot.kind;
+				c.weight = 1.0;
+				for (const HlslPathStep &step : slot.path) {
+					c.path.push_back({step.split, step.side});
+				}
+				f.closures.push_back(std::move(c));
+			}
+			for (SplitKind k : layout.splits) {
+				f.splits.push_back({k, 1.0});
+			}
+			return f;
+		}
+
+		// Whether the plans made for `fitShape` name the generated form's nodes: the same closures (kinds, paths) and splits.
+		bool SameFitShape(const NormalForm &a, const NormalForm &b) {
+			if (a.closures.size() != b.closures.size() || a.splits.size() != b.splits.size()) {
+				return false;
+			}
+			for (size_t s = 0; s < a.splits.size(); ++s) {
+				if (a.splits[s].kind != b.splits[s].kind) {
+					return false;
+				}
+			}
+			for (size_t i = 0; i < a.closures.size(); ++i) {
+				const NormalFormClosure &x = a.closures[i], &y = b.closures[i];
+				if (x.parameters.kind != y.parameters.kind || x.path.size() != y.path.size()) {
+					return false;
+				}
+				for (size_t k = 0; k < x.path.size(); ++k) {
+					if (x.path[k].split != y.path[k].split || x.path[k].side != y.path[k].side) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		uint32_t FitOpWord(const FitOp &op) { return static_cast<uint32_t>(op.kind) | (op.first << 8) | (op.second << 16); }
+
+		uint32_t SinkCount(const FitPlan &plan) {
+			return static_cast<uint32_t>(std::count_if(plan.ops.begin(), plan.ops.end(), [](const FitOp &op) { return op.kind == FitOpKind::Sink; }));
+		}
+
 	} // namespace
 
 	GeneratedProgram GenerateProgramHlsl(const Program &program, const ProviderRegistry &registry, const HlslOptions &) {
@@ -1904,8 +1952,40 @@ namespace slab::mg {
 			functions += Signature("Surface", "EvaluateSurface") + "\t\tSurface o = (Surface)0;\n" + fn.Text() + "\t\treturn o;\n\t}\n\n";
 		}
 
-		// SurfaceLite: the surface slice; its one-closure fit is the kernel's (MATERIALS_KERNEL_FIT, OP4).
+		// SurfaceLite: the surface slice; its one-closure fit is the kernel's (materialKernel.hlsli, plan kFitPresetCount).
 		functions += Signature("Surface", "EvaluateSurfaceLite") + "\t\treturn EvaluateSurface(s, row);\n\t}\n\n";
+
+		// The fit plans the kernel runs. The compiler's are made for fitShape; the generated form must have that shape for
+		// their node ids to hold. Where it does not (a field surface's select, a slot the compile pruned), the presets are
+		// planned again on the generated shape, without fitShape's normal and glint annotations, and the overlay plans dropped.
+		if (program.fitted) {
+			const NormalForm slots = SlotShape(out.surface);
+			const bool same = SameFitShape(slots, program.fitShape);
+			if (!same) {
+				gen.Report(Severity::Warning, kInvalid,
+						   std::format("the generated surface ({} closures, {} splits) is not the fit's shape ({} closures, {} splits): the presets are "
+									   "planned again on the generated shape and the overlay plans dropped",
+									   slots.closures.size(), slots.splits.size(), program.fitShape.closures.size(), program.fitShape.splits.size()));
+			}
+			out.fitReplanned = !same;
+			for (const ProgramFit &pf : program.fits) {
+				out.fitPresets.push_back(pf.preset);
+				out.fitPlans.push_back(same ? pf.plan : PlanFit(slots, pf.budget));
+			}
+			out.fitPlans.push_back(same ? program.surfaceLite.plan : PlanFit(slots, kSurfaceLiteBudget));
+			if (same) {
+				for (const ProgramOverlayFit &of : program.overlayFits) {
+					const auto preset = std::find(out.fitPresets.begin(), out.fitPresets.end(), of.preset);
+					out.overlayPlans.push_back({of.source, of.op, static_cast<uint32_t>(preset - out.fitPresets.begin()), of.plan});
+				}
+			}
+			for (const FitPlan &plan : out.fitPlans) {
+				out.formSinks = std::max(out.formSinks, SinkCount(plan));
+			}
+			for (const HlslOverlayPlan &plan : out.overlayPlans) {
+				out.overlaySinks = std::max(out.overlaySinks, SinkCount(plan.plan));
+			}
+		}
 
 		// Coverage: the coverage output, else the root coverage from the surface's weights alone.
 		{
@@ -1998,6 +2078,9 @@ namespace slab::mg {
 		for (const string &inc : gen.includes) {
 			s += "#include \"" + inc + "\"\n";
 		}
+		// The kernel's form capacity (materialKernel.hlsli; preprocessor values, since the surface files size arrays and test them).
+		s += std::format("\n#define {}_FORM_CLOSURES {}\n#define {}_FORM_SINKS {}\n#define {}_OVERLAY_SINKS {}\n", out.ns, std::max(closures, 1u), out.ns,
+						 out.formSinks, out.ns, out.overlaySinks);
 		s += "\nnamespace " + out.ns + "\n{\n";
 		const auto constant = [&](const char *name, uint64_t value) { s += std::format("\tstatic const uint {} = 0x{:x}u;\n", name, value); };
 		constant("kRequirementsSurface", out.requirementsSurface);
@@ -2046,6 +2129,55 @@ namespace slab::mg {
 		s += "\t// Closure i's path: kClosurePaths[i * max(kMaxPath, 1) + k] = split << 1 | side, root first.\n";
 		array("kClosurePaths", paths);
 		array("kSplitKinds", splitKinds);
+		{
+			std::vector<uint32_t> targets;
+			for (const HlslMerge &m : out.surface.merges) {
+				targets.push_back(m.target);
+			}
+			s += "\t// Merge m's target closure slot (Surface::mergeSources[m] waits for the kernel's fit step).\n";
+			array("kMergeTargets", targets);
+		}
+
+		// The fit plans (OP4; Materials_Surface_Gpu.md §4): op words kind | first << 8 | second << 16 on the generated form's node ids.
+		std::vector<uint32_t> planStart{0}, ops;
+		const auto addPlan = [&](const FitPlan &plan) {
+			for (const FitOp &op : plan.ops) {
+				ops.push_back(FitOpWord(op));
+			}
+			planStart.push_back(static_cast<uint32_t>(ops.size()));
+		};
+		s += "\n\t// Fit plans: plan p's ops are kFitOps[kFitPlanStart[p] .. kFitPlanStart[p + 1]); p < kFitPresetCount is a budget preset\n";
+		s += "\t// (";
+		for (size_t p = 0; p < out.fitPresets.size(); ++p) {
+			s += std::format("{}{} {}", p ? ", " : "", p, out.fitPresets[p]);
+		}
+		s += std::format("{}), p = kFitPresetCount is SurfaceLite's (one closure). The node ids: closure i is i, split s is kClosureCount + s.\n",
+						 out.fitPresets.empty() ? "none" : "");
+		for (const FitPlan &plan : out.fitPlans) {
+			addPlan(plan);
+		}
+		constant("kFitPresetCount", out.fitPresets.size());
+		constant("kFitPlanCount", out.fitPlans.size()); // kFitPresetCount + 1, or 0 for a program that is not fitted
+		array("kFitPlanStart", planStart);
+		array("kFitOps", ops);
+		std::vector<uint32_t> overlayStart{0}, overlayOps, overlayOperators, overlaySources, overlayPresets;
+		for (const HlslOverlayPlan &plan : out.overlayPlans) {
+			for (const FitOp &op : plan.plan.ops) {
+				overlayOps.push_back(FitOpWord(op));
+			}
+			overlayStart.push_back(static_cast<uint32_t>(overlayOps.size()));
+			overlayOperators.push_back(static_cast<uint32_t>(plan.op));
+			overlaySources.push_back(HlslInputId(plan.source));
+			overlayPresets.push_back(plan.preset);
+		}
+		s += "\t// Overlay plans (PlanOverlayFit on the composed form): source id (FNV-1a 32 of its name), operator (0 MixOver, 1 LayerOver),\n";
+		s += "\t// preset index; ops as above on ComposeOverlay's node ids.\n";
+		constant("kOverlayPlanCount", out.overlayPlans.size());
+		array("kOverlaySources", overlaySources);
+		array("kOverlayOperators", overlayOperators);
+		array("kOverlayPresets", overlayPresets);
+		array("kOverlayPlanStart", overlayStart);
+		array("kOverlayOps", overlayOps);
 		s += "\n\t// The in-register normal form (Materials_Normal_Form.md). Merges: a Parameter-mode Mix of two Slab or Fuzz closures whose\n";
 		s += "\t// merge (SlabFit.h MergeClosures) is the kernel's fit step: the closure keeps its own parameters, the source and weight wait here.\n";
 		s += "\tstruct Surface\n\t{\n";

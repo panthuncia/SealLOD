@@ -1,0 +1,1355 @@
+// OP4 stage 1 of the materials overhaul (Materials_Overhaul_Plan.md §11 OP4; docs/material/Materials_Surface_Gpu.md): the GPU
+// surface files (surfaceRecord, surfaceFit, surfaceCompose, surfaceLighting .hlsli) on WARP against their SlabCore twins, on
+// random forms and on every fixture material's surface:
+//   record    CPU-encoded pixels decoded on the GPU (values, structure) and re-encoded (the same bits); GPU-encoded forms decoded
+//             on the CPU (the same pixel as the CPU encoder's)
+//   fit       GPU plans applied against SlabFit ApplyFitPlan, per preset and on random plans
+//   compose   MixOver and LayerOver with a synthetic overlay source then the overlay plan, against ComposeOverlay, MixOver,
+//             LayerOver; the endpoints exact, the plan continuous in the weight
+//   lighting  the N4 state sum over decoded records against NormalFormModel (ChainStates) over many directions, Layer over Mix
+//             included; N8 emission against NormalFormModel::Emission
+//   cost      the DXIL instruction counts of the lighting classes (simple, small, general): printed
+//
+//   MaterialsSurfaceGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>...
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <future>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "SlabGpuHarness.h"
+
+#include "Materials/MaterialsMtlx.h"
+#include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialHlsl.h"
+#include "SlabCore/MaterialProgram.h"
+#include "SlabCore/MaterialProviders.h"
+#include "SlabCore/SlabFit.h"
+#include "SlabCore/SlabKinds.h"
+#include "SlabCore/SlabNormalForm.h"
+#include "SlabCore/SlabRecord.h"
+#include "SlabCore/SlabStorage.h"
+#include "SlabCore/SlabTables.h"
+
+using namespace slab_gpu_test;
+using namespace slab;
+using namespace slab::mg;
+namespace mtlx = materials::mtlx;
+
+namespace {
+
+	struct Arguments {
+		std::string mtlxLibraries;
+		std::string brlib;
+		std::vector<std::string> fixtures;
+	} g_args;
+
+	// The shader's form capacity (every mode but the cost one): MATERIALS_FORM_MAX_CLOSURES, MATERIALS_FORM_MAX_SINKS.
+	constexpr uint32_t kMaxClosures = 8;
+	constexpr uint32_t kMaxSinks = 4;
+	constexpr uint32_t kMaxNodes = 2 * kMaxClosures - 1 + kMaxSinks;
+	constexpr uint32_t kFormHead = 9, kFormNode = 7, kFormClosure = 38;
+	constexpr uint32_t kFormWords = kFormHead + kFormNode * kMaxNodes + kFormClosure * kMaxClosures;
+	constexpr uint32_t kStoredWords = 18; // header, 16 guide floats, record offset / record words
+	constexpr uint32_t kRecordCap = 64;
+	constexpr uint32_t kOpsPerCase = 16;
+
+	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8 };
+
+	std::vector<std::string> g_failures;
+	void Fail(std::string message) {
+		if (g_failures.size() < 40) {
+			std::printf("  FAIL %s\n", message.c_str());
+		}
+		g_failures.push_back(std::move(message));
+	}
+
+	template <class T> std::vector<uint8_t> Bytes(const std::vector<T> &v) {
+		std::vector<uint8_t> b(v.size() * sizeof(T));
+		if (!b.empty()) {
+			std::memcpy(b.data(), v.data(), b.size());
+		}
+		return b;
+	}
+
+	std::vector<uint8_t> Shader(Mode mode, std::vector<std::wstring> defines = {}, uint32_t *instructions = nullptr) {
+		defines.push_back(L"MATERIALS_SURFACE_TEST=" + std::to_wstring(static_cast<uint32_t>(mode)));
+		if (const char *extra = std::getenv("MATERIALS_SURFACE_DEFINE")) {
+			defines.push_back(std::wstring(extra, extra + std::strlen(extra)));
+		}
+		if (mode != kCost) {
+			defines.push_back(L"MATERIALS_FORM_MAX_CLOSURES=" + std::to_wstring(kMaxClosures));
+			defines.push_back(L"MATERIALS_FORM_MAX_SINKS=" + std::to_wstring(kMaxSinks));
+		}
+		const auto start = std::chrono::steady_clock::now();
+		std::vector<uint8_t> shader =
+			CompileComputeShader(MATERIALS_SURFACE_TEST_SHADER, std::vector<std::wstring>{SLAB_GPU_TEST_INCLUDE_DIR}, defines, instructions, L"cs_6_0");
+		if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
+			std::printf("  (DXC %.1f s for mode %u)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), static_cast<uint32_t>(mode));
+		}
+		return shader;
+	}
+
+	// Runs a mode: t0 cases, t1 aux, t2 second, t3 the counts (cases, words in second), t4-t7 the baked tables. Root SRVs carry
+	// no size, so GetDimensions is undefined on them: the shader takes the counts from t3.
+	std::vector<uint32_t> Run(const std::vector<uint8_t> &shader, const std::vector<uint32_t> &cases, const std::vector<uint32_t> &aux,
+							  const std::vector<uint32_t> &second, size_t outputWords, uint32_t threads) {
+		const auto start = std::chrono::steady_clock::now();
+		const SlabTables &t = BakedSlabTables();
+		const auto nonEmpty = [](const std::vector<uint32_t> &v) { return v.empty() ? std::vector<uint32_t>{0u} : v; };
+		const std::vector<uint8_t> bytes = RunOnWarp(shader,
+			{Bytes(nonEmpty(cases)), Bytes(nonEmpty(aux)), Bytes(nonEmpty(second)),
+			 Bytes(std::vector<uint32_t>{threads, static_cast<uint32_t>(second.size())}), Bytes(t.ggx), Bytes(t.fon),
+			 Bytes(t.average), Bytes(t.fuzz)},
+			outputWords * 4, (threads + 63) / 64);
+		std::vector<uint32_t> out(outputWords);
+		std::memcpy(out.data(), bytes.data(), outputWords * 4);
+		if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
+			std::printf("  (WARP %.1f s for %u threads)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), threads);
+		}
+		return out;
+	}
+
+	uint32_t F(double v) { return std::bit_cast<uint32_t>(static_cast<float>(v)); }
+	double D(uint32_t w) { return static_cast<double>(std::bit_cast<float>(w)); }
+	double Round(double v) { return static_cast<double>(static_cast<float>(v)); }
+	Vec3 Round(Vec3 v) { return {Round(v.x), Round(v.y), Round(v.z)}; }
+
+	// --- Forms as the shader's words ----------------------------------------------------------------------------------------
+
+	RecordSurface Rounded(RecordSurface s) {
+		for (NormalFormClosure &c : s.form.closures) {
+			c.weight = Round(c.weight);
+			c.crossing = Round(c.crossing);
+			SlabParameters &p = c.parameters;
+			p.diffuseAlbedo = Round(p.diffuseAlbedo);
+			p.f0 = Round(p.f0);
+			p.f90 = Round(p.f90);
+			p.roughness = Round(p.roughness);
+			p.diffuseRoughness = Round(p.diffuseRoughness);
+			p.emission = Round(p.emission);
+			p.mediumTransmittance = Round(p.mediumTransmittance);
+			p.mediumDistance = Round(p.mediumDistance);
+		}
+		for (NormalFormSplit &s2 : s.form.splits) {
+			s2.weight = Round(s2.weight);
+		}
+		for (RecordClosureExtras &e : s.extras) {
+			e.normal = Round(e.normal);
+			e.glintStrength = Round(e.glintStrength);
+		}
+		s.emission = Round(s.emission);
+		s.coverage = Round(s.coverage);
+		s.form.occlusion = Round(s.form.occlusion);
+		return s;
+	}
+
+	void PutForm(std::vector<uint32_t> &out, const RecordSurface &s) {
+		const size_t at = out.size();
+		out.resize(at + kFormWords, 0u);
+		uint32_t *w = out.data() + at;
+		const NormalForm &form = s.form;
+		const uint32_t c = static_cast<uint32_t>(form.closures.size());
+		const uint32_t nodes = c + static_cast<uint32_t>(form.splits.size());
+		if (c > kMaxClosures) {
+			throw std::runtime_error("PutForm: too many closures");
+		}
+		std::vector<int> parent(kMaxNodes, -1), child0(kMaxNodes, -1), child1(kMaxNodes, -1), kind(kMaxNodes, -1);
+		std::vector<uint32_t> side(kMaxNodes, 0);
+		std::vector<double> weight(kMaxNodes, 0.0);
+		for (uint32_t sp = 0; sp < form.splits.size(); ++sp) {
+			kind[c + sp] = static_cast<int>(form.splits[sp].kind);
+			weight[c + sp] = form.splits[sp].weight;
+		}
+		for (uint32_t i = 0; i < c; ++i) {
+			const NormalFormClosure &cl = form.closures[i];
+			weight[i] = cl.weight;
+			for (size_t k = 0; k < cl.path.size(); ++k) {
+				const int node = static_cast<int>(c + cl.path[k].split);
+				const int next = k + 1 < cl.path.size() ? static_cast<int>(c + cl.path[k + 1].split) : static_cast<int>(i);
+				(cl.path[k].side == 0 ? child0 : child1)[node] = next;
+				parent[next] = node;
+				side[next] = cl.path[k].side;
+			}
+		}
+		const int root = c == 0 ? -1 : (form.closures[0].path.empty() ? 0 : static_cast<int>(c + form.closures[0].path[0].split));
+		w[0] = c;
+		w[1] = nodes;
+		w[2] = static_cast<uint32_t>(root);
+		w[3] = s.overlay ? 1u : 0u;
+		w[4] = F(s.coverage);
+		w[5] = F(form.occlusion);
+		w[6] = F(s.emission.x), w[7] = F(s.emission.y), w[8] = F(s.emission.z);
+		for (uint32_t n = 0; n < kMaxNodes; ++n) {
+			uint32_t *o = w + kFormHead + kFormNode * n;
+			o[0] = static_cast<uint32_t>(parent[n]);
+			o[1] = side[n];
+			o[2] = static_cast<uint32_t>(child0[n]);
+			o[3] = static_cast<uint32_t>(child1[n]);
+			o[4] = F(weight[n]);
+			o[5] = static_cast<uint32_t>(kind[n]);
+			o[6] = n < nodes ? 1u : 0u;
+		}
+		for (uint32_t i = 0; i < kMaxClosures; ++i) {
+			uint32_t *o = w + kFormHead + kFormNode * kMaxNodes + kFormClosure * i;
+			SlabParameters p;
+			double cw = 0.0, crossing = -1.0;
+			Vec3 normal{0.0, 0.0, 1.0};
+			RecordClosureExtras e;
+			if (i < c) {
+				p = form.closures[i].parameters;
+				cw = form.closures[i].weight;
+				crossing = form.closures[i].crossing;
+				if (!s.extras.empty()) {
+					e = s.extras[i];
+					normal = e.normal;
+				}
+			}
+			const auto put3 = [&](uint32_t k, Vec3 v) { o[k] = F(v.x), o[k + 1] = F(v.y), o[k + 2] = F(v.z); };
+			o[0] = static_cast<uint32_t>(p.kind);
+			o[1] = (p.hasMedium ? 1u : 0u) | (e.glint ? 2u : 0u);
+			o[2] = F(cw);
+			o[3] = F(crossing);
+			put3(4, normal);
+			put3(7, p.diffuseAlbedo);
+			put3(10, p.f0);
+			put3(13, p.f90);
+			o[16] = F(p.roughness);
+			o[17] = F(p.diffuseRoughness);
+			put3(18, p.emission);
+			put3(21, p.mediumTransmittance);
+			o[24] = F(p.mediumDistance);
+			for (uint32_t k = 0; k < 4; ++k) {
+				o[25 + k] = 0u;
+				o[29 + k] = p.kindRecord[k];
+			}
+			const std::array<uint32_t, 4> g = e.glint ? EncodeGlint(e.glintContext) : std::array<uint32_t, 4>{};
+			for (uint32_t k = 0; k < 4; ++k) {
+				o[33 + k] = g[k];
+			}
+			o[37] = F(e.glintStrength);
+		}
+	}
+
+	// The GPU's form, read back as SlabFit.cpp's ToForm reads its tree: alive closures in id order, splits by first use.
+	RecordSurface GetForm(const uint32_t *w) {
+		RecordSurface s;
+		const uint32_t c = w[0];
+		const int root = static_cast<int>(w[2]);
+		s.overlay = w[3] != 0;
+		s.coverage = D(w[4]);
+		s.form.occlusion = D(w[5]);
+		s.emission = {D(w[6]), D(w[7]), D(w[8])};
+		const auto node = [&](uint32_t n) { return w + kFormHead + kFormNode * n; };
+		std::vector<int> splitId(kMaxNodes, -1);
+		for (uint32_t i = 0; i < c && root >= 0; ++i) {
+			if (node(i)[6] == 0) {
+				continue;
+			}
+			const uint32_t *o = w + kFormHead + kFormNode * kMaxNodes + kFormClosure * i;
+			NormalFormClosure cl;
+			SlabParameters &p = cl.parameters;
+			p.kind = static_cast<ClosureKind>(o[0]);
+			p.hasMedium = (o[1] & 1u) != 0;
+			cl.weight = D(node(i)[4]);
+			cl.crossing = D(o[3]);
+			const auto get3 = [&](uint32_t k) { return Vec3{D(o[k]), D(o[k + 1]), D(o[k + 2])}; };
+			p.diffuseAlbedo = get3(7);
+			p.f0 = get3(10);
+			p.f90 = get3(13);
+			p.roughness = D(o[16]);
+			p.diffuseRoughness = D(o[17]);
+			p.emission = get3(18);
+			p.mediumTransmittance = get3(21);
+			p.mediumDistance = D(o[24]);
+			for (uint32_t k = 0; k < 4; ++k) {
+				p.kindRecord[k] = o[29 + k];
+			}
+			RecordClosureExtras e;
+			e.normal = get3(4);
+			e.glint = (o[1] & 2u) != 0;
+			e.glintContext = DecodeGlint({o[33], o[34], o[35], o[36]});
+			e.glintStrength = D(o[37]);
+			std::vector<int> chain;
+			for (int n = static_cast<int>(i); static_cast<int>(node(n)[0]) >= 0; n = static_cast<int>(node(n)[0])) {
+				chain.push_back(n);
+			}
+			for (size_t k = chain.size(); k-- > 0;) {
+				const int split = static_cast<int>(node(chain[k])[0]);
+				if (splitId[split] < 0) {
+					splitId[split] = static_cast<int>(s.form.splits.size());
+					s.form.splits.push_back({static_cast<SplitKind>(node(split)[5]), D(node(split)[4])});
+				}
+				cl.path.push_back({static_cast<uint32_t>(splitId[split]), static_cast<uint8_t>(node(chain[k])[1])});
+			}
+			s.form.closures.push_back(cl);
+			s.extras.push_back(e);
+		}
+		return s;
+	}
+
+	// --- Comparisons -------------------------------------------------------------------------------------------------------
+
+	struct Worst {
+		double value = 0.0;
+		std::string where;
+		void Add(double e, const std::string &w) {
+			if (e > value) {
+				value = e;
+				where = w;
+			}
+		}
+	};
+	double Diff(Vec3 a, Vec3 b) { return (std::max)({std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.z - b.z)}); }
+
+	bool SameStructure(const NormalForm &a, const NormalForm &b) {
+		if (a.closures.size() != b.closures.size() || a.splits.size() != b.splits.size()) {
+			return false;
+		}
+		for (size_t s = 0; s < a.splits.size(); ++s) {
+			if (a.splits[s].kind != b.splits[s].kind) {
+				return false;
+			}
+		}
+		for (size_t i = 0; i < a.closures.size(); ++i) {
+			const auto &pa = a.closures[i].path, &pb = b.closures[i].path;
+			if (pa.size() != pb.size() || a.closures[i].parameters.kind != b.closures[i].parameters.kind) {
+				return false;
+			}
+			for (size_t k = 0; k < pa.size(); ++k) {
+				if (pa[k].split != pb[k].split || pa[k].side != pb[k].side) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	// Parameters and weights of two forms of one structure: the largest difference.
+	double FormDifference(const NormalForm &a, const NormalForm &b, bool media = true) {
+		double e = 0.0;
+		for (size_t s = 0; s < a.splits.size(); ++s) {
+			e = (std::max)(e, std::abs(a.splits[s].weight - b.splits[s].weight));
+		}
+		for (size_t i = 0; i < a.closures.size(); ++i) {
+			const SlabParameters &p = a.closures[i].parameters, &q = b.closures[i].parameters;
+			e = (std::max)({e, std::abs(a.closures[i].weight - b.closures[i].weight), Diff(p.diffuseAlbedo, q.diffuseAlbedo), Diff(p.f0, q.f0),
+							Diff(p.f90, q.f90), std::abs(p.roughness - q.roughness), std::abs(p.diffuseRoughness - q.diffuseRoughness)});
+			if (media && p.hasMedium && q.hasMedium) {
+				e = (std::max)(e, Diff(LeafTransmittanceOf(BakedSlabTables(), a.closures[i]), LeafTransmittanceOf(BakedSlabTables(), b.closures[i])));
+			}
+			if (media && p.hasMedium != q.hasMedium) {
+				e = (std::max)(e, 1.0);
+			}
+		}
+		return e;
+	}
+
+	void Print(const char *what, const NormalForm &f) {
+		std::printf("    %s: %zu closures, %zu splits\n", what, f.closures.size(), f.splits.size());
+		for (const NormalFormSplit &s : f.splits) {
+			std::printf("      split %s w=%.5f\n", s.kind == SplitKind::Mix ? "Mix" : "Layer", s.weight);
+		}
+		for (const NormalFormClosure &c : f.closures) {
+			const SlabParameters &p = c.parameters;
+			std::printf("      kind %u w=%.5f x=%.3f med=%d T=(%.4f %.4f %.4f)/%.3f rho=(%.4f %.4f %.4f) f0=(%.4f %.4f %.4f) f90=(%.4f %.4f %.4f) r=%.4f s=%.3f path", static_cast<uint32_t>(p.kind),
+						c.weight, c.crossing, p.hasMedium ? 1 : 0, p.mediumTransmittance.x, p.mediumTransmittance.y, p.mediumTransmittance.z, p.mediumDistance,
+						p.diffuseAlbedo.x, p.diffuseAlbedo.y, p.diffuseAlbedo.z, p.f0.x, p.f0.y, p.f0.z, p.f90.x, p.f90.y, p.f90.z, p.roughness, p.diffuseRoughness);
+			for (const NormalFormStep &st : c.path) {
+				std::printf(" %u.%u", st.split, st.side);
+			}
+			std::printf("\n");
+		}
+	}
+
+	const std::array<std::array<Vec3, 2>, 24> &Directions() {
+		static const std::array<std::array<Vec3, 2>, 24> dirs = [] {
+			std::array<std::array<Vec3, 2>, 24> d{};
+			std::mt19937 rng(7);
+			std::uniform_real_distribution<double> u(0.0, 1.0);
+			const auto hemi = [&](double minZ) {
+				const double z = minZ + (1.0 - minZ) * u(rng), phi = 6.283185307179586 * u(rng), r = std::sqrt(1.0 - z * z);
+				return Vec3{r * std::cos(phi), r * std::sin(phi), z};
+			};
+			d[0] = {Vec3{0.0, 0.0, 1.0}, Vec3{0.0, 0.0, 1.0}};
+			for (size_t k = 1; k < d.size(); ++k) {
+				d[k] = {Round(hemi(0.05)), Round(hemi(0.05))};
+				d[k][0] = Round(Normalize(d[k][0]));
+				d[k][1] = Round(Normalize(d[k][1]));
+			}
+			return d;
+		}();
+		return dirs;
+	}
+
+	// Two forms' responses over the directions: the largest difference relative to the response (+ a floor).
+	// `count` limits the pairs (the first is normal incidence): NormalFormModel on 8-closure forms costs milliseconds per pair.
+	double ResponseDifference(const NormalForm &a, const NormalForm &b, size_t count = 24) {
+		const NormalFormModel ma(a), mb(b);
+		double e = 0.0;
+		for (size_t k = 0; k < count && k < Directions().size(); ++k) {
+			const auto &d = Directions()[k];
+			const Vec3 x = ma.Evaluate(d[0], d[1]) * d[0].z, y = mb.Evaluate(d[0], d[1]) * d[0].z;
+			e = (std::max)(e, Diff(x, y) / ((std::max)({std::abs(y.x), std::abs(y.y), std::abs(y.z)}) + 0.02));
+		}
+		return e;
+	}
+
+	// --- Random forms ---------------------------------------------------------------------------------------------------
+
+	struct Rng {
+		std::mt19937 g;
+		explicit Rng(uint32_t seed) : g(seed) {}
+		double U(double lo = 0.0, double hi = 1.0) { return std::uniform_real_distribution<double>(lo, hi)(g); }
+		uint32_t I(uint32_t n) { return std::uniform_int_distribution<uint32_t>(0, n - 1)(g); }
+		Vec3 C(double lo = 0.0, double hi = 1.0) { return {U(lo, hi), U(lo, hi), U(lo, hi)}; }
+	};
+
+	struct RandomOptions {
+		bool fuzz = true;
+		bool media = true;
+		bool glints = false;
+		bool normals = false;  // distinct normals (else every closure on +z)
+		bool emission = false;
+		bool fullTops = false; // tops at full presence (product form)
+	};
+
+	SlabParameters RandomParameters(Rng &r, const RandomOptions &o, bool inTop) {
+		SlabParameters p;
+		const uint32_t pick = r.I(10);
+		if (o.fuzz && pick < 2) {
+			p.kind = ClosureKind::Fuzz;
+			p.diffuseAlbedo = r.C(0.1, 1.0);
+			p.roughness = r.U(0.1, 1.0);
+			p.f0 = Splat(0.0);
+			p.f90 = Splat(0.0);
+			p.emission = Splat(0.0);
+			return p;
+		}
+		p.roughness = r.U(0.08, 1.0);
+		p.diffuseRoughness = r.U(0.0, 1.0);
+		p.f0 = r.I(3) == 0 ? r.C(0.3, 1.0) : Splat(r.U(0.02, 0.08));
+		p.f90 = r.I(2) == 0 ? F90FromF0(p.f0) : r.C(0.5, 1.0);
+		p.diffuseAlbedo = r.C(0.0, 0.95);
+		if (o.media && (inTop ? r.I(3) != 0 : r.I(6) == 0)) {
+			p.hasMedium = true;
+			p.diffuseAlbedo = Splat(0.0);
+			p.mediumTransmittance = r.C(0.2, 1.0);
+			p.mediumDistance = r.U(0.5, 2.0);
+		}
+		if (o.emission && r.I(2) == 0) {
+			p.emission = r.C(0.0, 2.0);
+		}
+		return p;
+	}
+
+	void EmitRandom(Rng &r, const RandomOptions &o, uint32_t count, double w, double crossing, std::vector<NormalFormStep> &path, RecordSurface &s) {
+		if (count == 1) {
+			NormalFormClosure c;
+			c.parameters = RandomParameters(r, o, crossing >= 0.0);
+			c.weight = w;
+			c.crossing = crossing;
+			c.path = path;
+			s.form.closures.push_back(c);
+			RecordClosureExtras e;
+			if (o.normals) {
+				const Vec3 n{r.U(-0.4, 0.4), r.U(-0.4, 0.4), 1.0};
+				e.normal = r.I(2) == 0 ? Vec3{0.0, 0.0, 1.0} : Normalize(n);
+			}
+			if (o.glints && c.parameters.kind != ClosureKind::Fuzz && r.I(3) == 0) {
+				e.glint = true;
+				e.glintContext.cell = {r.I(30000), r.I(30000)};
+				e.glintContext.fraction = {r.U(0.0, 0.99), r.U(0.0, 0.99)};
+				e.glintContext.level = r.I(12);
+				e.glintContext.blend = r.U();
+				e.glintContext.sigma = {r.U(0.5, 2.0), r.U(-0.2, 0.2), r.U(0.5, 2.0)};
+				e.glintContext.microRoughness = r.U(0.01, 0.3);
+				e.glintStrength = r.U(0.2, 1.0);
+			}
+			s.extras.push_back(e);
+			return;
+		}
+		const bool layer = r.I(2) == 0;
+		const uint32_t a = 1 + r.I(count - 1);
+		s.form.splits.push_back({layer ? SplitKind::Layer : SplitKind::Mix, w});
+		const uint32_t sp = static_cast<uint32_t>(s.form.splits.size() - 1);
+		if (layer) {
+			const double c = o.fullTops || r.I(3) == 0 ? 1.0 : r.U(0.2, 1.0);
+			const double thickness = r.U(0.0, 2.0);
+			path.push_back({sp, 0});
+			EmitRandom(r, o, a, w * c, thickness, path, s);
+			path.back().side = 1;
+			EmitRandom(r, o, count - a, w, crossing, path, s);
+		} else {
+			const double m = r.U(0.05, 0.95);
+			const double keep = r.I(4) == 0 ? r.U(0.5, 1.0) : 1.0; // a Mix whose sides do not fill it
+			path.push_back({sp, 0});
+			EmitRandom(r, o, a, w * (1.0 - m) * keep, crossing, path, s);
+			path.back().side = 1;
+			EmitRandom(r, o, count - a, w * m * keep, crossing, path, s);
+		}
+		path.pop_back();
+	}
+
+	// Weights on a 2^-12 grid, splits recomputed bottom up (a Mix holds at least its sides, a Layer the larger): every sum the
+	// fit takes is then exact in float and double alike, so the two take the same branches at presence 1.
+	void DyadicWeights(NormalForm &form) {
+		const auto q = [](double w) { return (std::max)(std::round(w * 4096.0), 1.0) / 4096.0; };
+		const size_t c = form.closures.size();
+		std::vector<std::array<double, 2>> sides(form.splits.size(), {0.0, 0.0});
+		for (NormalFormClosure &cl : form.closures) {
+			cl.weight = q(cl.weight);
+		}
+		for (size_t s = form.splits.size(); s-- > 0;) {
+			sides[s] = {0.0, 0.0};
+			for (size_t i = 0; i < c; ++i) {
+				const auto &path = form.closures[i].path;
+				for (size_t k = 0; k < path.size(); ++k) {
+					if (path[k].split != s) {
+						continue;
+					}
+					const double w = k + 1 < path.size() ? form.splits[path[k + 1].split].weight : form.closures[i].weight;
+					sides[s][path[k].side] = w;
+				}
+			}
+			const double sum = sides[s][0] + sides[s][1];
+			form.splits[s].weight =
+				form.splits[s].kind == SplitKind::Mix ? (std::max)(q(form.splits[s].weight), sum) : (std::max)(sides[s][0], sides[s][1]);
+		}
+	}
+
+	RecordSurface RandomSurface(Rng &r, const RandomOptions &o, uint32_t count) {
+		RecordSurface s;
+		std::vector<NormalFormStep> path;
+		EmitRandom(r, o, count, 1.0, -1.0, path, s);
+		DyadicWeights(s.form);
+		s.form.occlusion = r.U(0.5, 1.0);
+		s.emission = r.C(0.0, 0.5);
+		s.coverage = 1.0;
+		return Rounded(s);
+	}
+
+	// Layer(clear coat, Mix(white diffuse, dark metal)): the case the mean-field rule gets wrong.
+	RecordSurface CoatOverMix(double coatCoverage, double mix) {
+		RecordSurface s;
+		s.form.splits = {{SplitKind::Layer, 1.0}, {SplitKind::Mix, 1.0}};
+		NormalFormClosure coat, white, metal;
+		coat.parameters.hasMedium = true;
+		coat.parameters.diffuseAlbedo = Splat(0.0);
+		coat.parameters.f0 = Splat(0.04);
+		coat.parameters.f90 = Splat(1.0);
+		coat.parameters.roughness = 0.15;
+		coat.parameters.mediumTransmittance = {0.9, 0.85, 0.7};
+		coat.weight = coatCoverage;
+		coat.crossing = 0.5;
+		coat.path = {{0, 0}};
+		white.parameters.diffuseAlbedo = Splat(0.95);
+		white.parameters.f0 = Splat(0.04);
+		white.parameters.f90 = Splat(1.0);
+		white.parameters.roughness = 0.6;
+		white.weight = 1.0 - mix;
+		white.path = {{0, 1}, {1, 0}};
+		metal.parameters.diffuseAlbedo = Splat(0.0);
+		metal.parameters.f0 = {0.2, 0.2, 0.25};
+		metal.parameters.f90 = Splat(1.0);
+		metal.parameters.roughness = 0.3;
+		metal.weight = mix;
+		metal.path = {{0, 1}, {1, 1}};
+		s.form.closures = {coat, white, metal};
+		s.extras.assign(3, {});
+		return Rounded(s);
+	}
+
+	// --- Fixtures ---------------------------------------------------------------------------------------------------------
+
+	const ProviderRegistry &Providers() {
+		static const ProviderRegistry registry = [] {
+			ProviderRegistry r;
+			RegisterHostProviders(r);
+			const auto add = [&](const char *name, BaseType type, ProviderDomain domain = ProviderDomain::Surface) {
+				ProviderRegistration p;
+				p.name = name;
+				p.type = {type, Space::None};
+				p.domain = domain;
+				r.Register(std::move(p));
+			};
+			add("paint.color", BaseType::Color3);
+			add("terrain.height", BaseType::Float, ProviderDomain::Field);
+			add("terrain.layerWeights", BaseType::Vector4, ProviderDomain::Field);
+			add("weather.wetness", BaseType::Float, ProviderDomain::Field);
+			ProviderRegistration st;
+			st.name = "st";
+			st.type = {BaseType::Vector2, Space::None};
+			st.requirements.bits = kRequireTexcoord;
+			r.Register(std::move(st));
+			return r;
+		}();
+		return registry;
+	}
+
+	struct Fixture {
+		std::string name;
+		std::shared_ptr<const Program> program;
+		NormalForm form; // FitForm at the default inputs: fitShape's structure
+		bool registered = false;
+	};
+
+	RecordSurface OverlaySource(bool fuzz);
+
+	// The overlay sources the fixtures are compiled with (their programs then hold overlay plans for the kernel part).
+	std::vector<OverlayShape> OverlayShapes() {
+		return {{"wet", OverlayOperator::MixOver, OverlaySource(false).form}, {"moss", OverlayOperator::LayerOver, OverlaySource(true).form}};
+	}
+
+	std::vector<Fixture> LoadFixtures() {
+		std::vector<Fixture> out;
+		const std::shared_ptr<const mtlx::Libraries> libs = mtlx::Libraries::Load(g_args.mtlxLibraries, g_args.brlib);
+		for (const std::string &path : g_args.fixtures) {
+			mtlx::LoadOptions options;
+			options.hostAttributes["texturesRoot"] = "C:/textures";
+			const mtlx::LoadResult r = mtlx::LoadFile(*libs, path, options);
+			for (const mtlx::LoadedMaterial &m : r.materials) {
+				CompileOptions co;
+				co.tables = &BakedSlabTables();
+				co.overlays = OverlayShapes();
+				const CompileResult c = CompileMaterial(m.graph, Providers(), co);
+				if (!c.Ok() || !c.program->fitted) {
+					continue;
+				}
+				const std::optional<NormalForm> form = FitForm(*c.program, c.instance, Providers(), &BakedSlabTables(), std::nullopt);
+				if (!form || form->closures.empty()) {
+					continue;
+				}
+				Fixture f;
+				f.name = std::filesystem::path(path).filename().string() + " " + m.name;
+				f.program = c.program;
+				f.form = *form;
+				for (const NormalFormClosure &cl : form->closures) {
+					f.registered = f.registered || IsRegisteredKindId(static_cast<uint32_t>(cl.parameters.kind));
+				}
+				out.push_back(std::move(f));
+			}
+		}
+		return out;
+	}
+
+	RecordSurface AsSurface(const NormalForm &form) {
+		RecordSurface s;
+		s.form = form;
+		s.extras.assign(form.closures.size(), {});
+		for (size_t i = 0; i < form.closures.size(); ++i) {
+			s.extras[i].glint = form.closures[i].variant && form.closures[i].parameters.kind != ClosureKind::Fuzz;
+		}
+		s.emission = Splat(0.0);
+		return Rounded(s);
+	}
+
+	// --- Record tests ---------------------------------------------------------------------------------------------------
+
+	void PutStored(std::vector<uint32_t> &cases, std::vector<uint32_t> &pool, const EncodedSurface &e, uint32_t index) {
+		cases.push_back(e.header);
+		const GuideTexels &g = e.guide;
+		for (int k = 0; k < 4; ++k) cases.push_back(F(g.baseColorOpacity[k] / 255.0));
+		for (int k = 0; k < 4; ++k) cases.push_back(F(HalfToFloat(g.normalRoughness[k])));
+		for (int k = 0; k < 4; ++k) cases.push_back(F(g.specularAo[k] / 255.0));
+		for (int k = 0; k < 4; ++k) cases.push_back(F(HalfToFloat(g.emissive[k])));
+		const uint32_t offset = RecordOffset(0, index, kRecordCap);
+		cases.push_back(offset);
+		pool.resize((std::max)(pool.size(), static_cast<size_t>(BinWords(index + 1, kRecordCap))), 0u);
+		for (size_t k = 0; k < e.record.size(); ++k) {
+			pool[RecordWordAddress(offset, static_cast<uint32_t>(k))] = static_cast<uint32_t>(e.record[k]);
+		}
+	}
+
+	// The GPU encoder's pixel as the targets would hold it.
+	EncodedSurface GetEncoded(const uint32_t *w, const std::vector<uint32_t> &pool, uint32_t index) {
+		EncodedSurface e;
+		e.header = w[0];
+		const auto u8 = [](uint32_t x) { return static_cast<uint8_t>(std::lround(std::clamp(D(x), 0.0, 1.0) * 255.0)); };
+		for (int k = 0; k < 4; ++k) {
+			e.guide.baseColorOpacity[k] = u8(w[1 + k]);
+			e.guide.normalRoughness[k] = FloatToHalf(std::bit_cast<float>(w[5 + k]));
+			e.guide.specularAo[k] = u8(w[9 + k]);
+			e.guide.emissive[k] = FloatToHalf(std::bit_cast<float>(w[13 + k]));
+		}
+		const uint32_t offset = RecordOffset(0, index, kRecordCap);
+		for (uint32_t k = 0; k < w[17]; ++k) {
+			e.record.push_back(pool[RecordWordAddress(offset, k)]);
+		}
+		return e;
+	}
+
+	double SurfaceDifference(const RecordSurface &a, const RecordSurface &b) {
+		double e = FormDifference(a.form, b.form) + Diff(a.emission, b.emission) / 64.0;
+		for (size_t i = 0; i < a.extras.size() && i < b.extras.size(); ++i) {
+			e = (std::max)(e, Diff(a.extras[i].normal, b.extras[i].normal));
+			if (a.extras[i].glint != b.extras[i].glint) {
+				e = (std::max)(e, 1.0);
+			}
+			if (a.extras[i].glint) {
+				e = (std::max)(e, EncodeGlint(a.extras[i].glintContext) == EncodeGlint(b.extras[i].glintContext) ? 0.0 : 1.0);
+				e = (std::max)(e, std::abs(a.extras[i].glintStrength - b.extras[i].glintStrength));
+			}
+		}
+		return e;
+	}
+
+	std::vector<RecordSurface> RecordSurfaces(const std::vector<Fixture> &fixtures) {
+		std::vector<RecordSurface> out;
+		Rng r(11);
+		RandomOptions o;
+		o.glints = true;
+		o.normals = true;
+		const char *limit = std::getenv("MATERIALS_SURFACE_COUNT");
+		const uint32_t count = limit ? static_cast<uint32_t>(std::atoi(limit)) : 400u;
+		for (uint32_t k = 0; k < count; ++k) {
+			out.push_back(RandomSurface(r, o, 1 + r.I(4)));
+		}
+		for (const Fixture &f : fixtures) {
+			if (limit) {
+				break;
+			}
+			NormalForm form = f.form;
+			if (form.closures.size() > kRecordMaxClosures) {
+				form = ApplyFitPlan(BakedSlabTables(), form, f.program->fits.front().plan);
+			}
+			// Storage prunes zero weights (N3): the GPU encoder does it itself, the CPU's EncodeSurface takes a pruned form.
+			std::vector<bool> zero;
+			for (const NormalFormClosure &c : form.closures) {
+				zero.push_back(!(c.weight > 0.0));
+			}
+			if (std::find(zero.begin(), zero.end(), true) != zero.end() && std::find(zero.begin(), zero.end(), false) != zero.end()) {
+				form = PruneClosures(form, zero);
+			}
+			if (form.closures.size() <= kRecordMaxClosures) {
+				out.push_back(AsSurface(form));
+			}
+		}
+		return out;
+	}
+
+	void TestRecord(const std::vector<Fixture> &fixtures) {
+		const std::vector<RecordSurface> surfaces = RecordSurfaces(fixtures);
+		const uint32_t n = static_cast<uint32_t>(surfaces.size());
+		// CPU encode, GPU decode and re-encode.
+		std::vector<uint32_t> cases, pool;
+		std::vector<EncodedSurface> cpu;
+		for (uint32_t i = 0; i < n; ++i) {
+			cpu.push_back(EncodeSurface(surfaces[i]));
+			PutStored(cases, pool, cpu.back(), i);
+		}
+		const uint32_t stride = kFormWords + kStoredWords;
+		const std::vector<uint32_t> out = Run(Shader(kDecode), cases, pool, {}, n * stride + BinWords(n, kRecordCap), n);
+		const std::vector<uint32_t> outPool(out.begin() + n * stride, out.end());
+		Worst decode, guide;
+		uint32_t bitExact = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const RecordSurface expect = DecodeSurface(cpu[i].header, cpu[i].guide, cpu[i].record);
+			const RecordSurface got = GetForm(out.data() + i * stride);
+			if (!SameStructure(expect.form, got.form)) {
+				Fail(std::format("record {}: the GPU decodes another structure", i));
+				continue;
+			}
+			decode.Add(SurfaceDifference(got, expect), std::to_string(i));
+			const EncodedSurface again = GetEncoded(out.data() + i * stride + kFormWords, outPool, i);
+			if (again.header != cpu[i].header) {
+				Fail(std::format("record {}: re-encoded header {:08x}, CPU {:08x}", i, again.header, cpu[i].header));
+			}
+			if (again.record == cpu[i].record) {
+				++bitExact;
+			} else {
+				// The re-encoding of a decoded record may move a normal's octahedral code by one; anything else is a failure.
+				const RecordSurface twice = DecodeSurface(again.header, again.guide, again.record);
+				if (!SameStructure(twice.form, expect.form) || SurfaceDifference(twice, expect) > 1.0e-4) {
+					Fail(std::format("record {}: re-encoded record differs ({} vs {} words)", i, again.record.size(), cpu[i].record.size()));
+				}
+			}
+			for (int k = 0; k < 4; ++k) {
+				guide.Add(std::abs(int(again.guide.baseColorOpacity[k]) - int(cpu[i].guide.baseColorOpacity[k])) / 255.0, std::to_string(i));
+				guide.Add(std::abs(int(again.guide.specularAo[k]) - int(cpu[i].guide.specularAo[k])) / 255.0, std::to_string(i));
+			}
+		}
+		std::printf("record decode: %u pixels, decoded values within %.2g (%s), re-encoded records bit-exact %u/%u, guide within %.3g\n", n, decode.value,
+					decode.where.c_str(), bitExact, n, guide.value);
+		if (decode.value > 1.0e-5) {
+			Fail(std::format("record decode: GPU values differ from the CPU decoder's by {:.3g} (case {})", decode.value, decode.where));
+		}
+		if (guide.value > 2.5 / 255.0) {
+			Fail(std::format("record decode: the re-encoded guide moved by {:.3g}", guide.value));
+		}
+
+		// GPU encode, CPU decode.
+		std::vector<uint32_t> forms;
+		for (const RecordSurface &s : surfaces) {
+			PutForm(forms, s);
+		}
+		const std::vector<uint32_t> enc = Run(Shader(kEncode), forms, {}, {}, n * kStoredWords + BinWords(n, kRecordCap), n);
+		const std::vector<uint32_t> encPool(enc.begin() + n * kStoredWords, enc.end());
+		Worst encode;
+		uint32_t headers = 0, words = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const EncodedSurface got = GetEncoded(enc.data() + i * kStoredWords, encPool, i);
+			headers += got.header == cpu[i].header ? 1u : 0u;
+			words += got.record == cpu[i].record ? 1u : 0u;
+			if (got.header != cpu[i].header) {
+				Fail(std::format("encode {}: header {:08x}, CPU {:08x}", i, got.header, cpu[i].header));
+				continue;
+			}
+			const RecordSurface a = DecodeSurface(got.header, got.guide, got.record);
+			const RecordSurface b = DecodeSurface(cpu[i].header, cpu[i].guide, cpu[i].record);
+			if (!SameStructure(a.form, b.form)) {
+				Fail(std::format("encode {}: another structure", i));
+				continue;
+			}
+			encode.Add(SurfaceDifference(a, b), std::to_string(i));
+		}
+		std::printf("record encode: %u pixels, headers equal %u/%u, records bit-equal %u/%u, decoded values within %.3g (%s)\n", n, headers, n, words, n,
+					encode.value, encode.where.c_str());
+		// One quantum of the coarsest field (10-bit sqrt space near 1: 2/1023) where float and double round differently.
+		if (encode.value > 2.5e-3) {
+			Fail(std::format("record encode: decoded values differ by {:.3g} (case {})", encode.value, encode.where));
+		}
+	}
+
+	// --- Fit -------------------------------------------------------------------------------------------------------------
+
+	struct FitCase {
+		std::string name;
+		RecordSurface surface;
+		FitPlan plan;
+	};
+
+	void PutOps(std::vector<uint32_t> &aux, const FitPlan &plan) {
+		aux.push_back(static_cast<uint32_t>(plan.ops.size()));
+		for (uint32_t k = 0; k < kOpsPerCase; ++k) {
+			const FitOp op = k < plan.ops.size() ? plan.ops[k] : FitOp{};
+			aux.push_back(static_cast<uint32_t>(op.kind) | (op.first << 8) | (op.second << 16));
+		}
+	}
+
+	NormalForm WithoutAnnotations(NormalForm f) {
+		for (NormalFormClosure &c : f.closures) {
+			c.basis = 0;
+			c.variant = false;
+		}
+		return f;
+	}
+
+	void TestFit(const std::vector<Fixture> &fixtures) {
+		std::vector<FitCase> cases;
+		Rng r(23);
+		RandomOptions o;
+		const FitBudget budgets[] = {{4, 2, 96}, {2, 1, 48}, {1, 0, 36}, {3, 1, 0xffffffffu}, {2, 0, 64}};
+		for (uint32_t k = 0; k < 140; ++k) {
+			RecordSurface s = RandomSurface(r, o, 2 + r.I(6));
+			const FitPlan plan = PlanFit(s.form, budgets[k % std::size(budgets)]);
+			if (plan.ops.empty() || plan.ops.size() > kOpsPerCase) {
+				continue;
+			}
+			cases.push_back({"random " + std::to_string(k), s, plan});
+		}
+		uint32_t fixturePlans = 0;
+		for (const Fixture &f : fixtures) {
+			if (f.registered) {
+				continue;
+			}
+			std::vector<const ProgramFit *> fits;
+			for (const ProgramFit &pf : f.program->fits) {
+				fits.push_back(&pf);
+			}
+			fits.push_back(&f.program->surfaceLite);
+			for (const ProgramFit *pf : fits) {
+				if (pf->plan.ops.empty()) {
+					continue;
+				}
+				cases.push_back({f.name + " " + pf->preset, AsSurface(f.form), pf->plan});
+				++fixturePlans;
+			}
+		}
+		std::vector<uint32_t> forms, aux;
+		for (const FitCase &c : cases) {
+			PutForm(forms, c.surface);
+			PutOps(aux, c.plan);
+		}
+		const uint32_t n = static_cast<uint32_t>(cases.size());
+		const std::vector<uint32_t> out = Run(Shader(kFit), forms, aux, {}, n * kFormWords, n);
+		Worst params, response;
+		for (uint32_t i = 0; i < n; ++i) {
+			const NormalForm expect = ApplyFitPlan(BakedSlabTables(), WithoutAnnotations(cases[i].surface.form), cases[i].plan);
+			const RecordSurface got = GetForm(out.data() + i * kFormWords);
+			if (!SameStructure(expect, got.form)) {
+				Fail(std::format("fit {}: the GPU's fitted structure differs ({} closures vs {})", cases[i].name, got.form.closures.size(), expect.closures.size()));
+				continue;
+			}
+			const double fe = FormDifference(got.form, expect);
+			// The response (NormalFormModel, milliseconds per form) on the fixtures and every third random case.
+			const double re = i % 3 == 0 || cases[i].name.rfind("random", 0) != 0 ? ResponseDifference(got.form, expect, 8) : 0.0;
+			if (re > 5.0e-2 && std::getenv("MATERIALS_SURFACE_DEBUG") && response.value <= 5.0e-2) {
+				std::printf("  fit %s: %s\n", cases[i].name.c_str(), cases[i].plan.Describe().c_str());
+				Print("input", cases[i].surface.form);
+				Print("cpu", expect);
+				Print("gpu", got.form);
+			}
+			params.Add(fe, cases[i].name + " " + cases[i].plan.Describe());
+			response.Add(re, cases[i].name);
+		}
+		std::printf("fit: %u plans (%u fixture presets), parameters within %.3g (%s), response within %.3g relative (%s)\n", n, fixturePlans, params.value,
+					params.where.c_str(), response.value, response.where.c_str());
+		if (params.value > 1.0e-2 || response.value > 1.0e-2) {
+			Fail(std::format("fit: GPU vs ApplyFitPlan parameters {:.3g}, response {:.3g}", params.value, response.value));
+		}
+	}
+
+	// The pending Parameter-mode merge (MaterialsFitPendingMerge) against MaterialReference's: MergeClosures at weights 1 - m
+	// and m, the target's crossing; the target keeps its weight, crossing, normal and glint.
+	void TestPendingMerge() {
+		Rng r(41);
+		RandomOptions o;
+		std::vector<uint32_t> targets, sources, weights;
+		std::vector<std::pair<NormalFormClosure, NormalFormClosure>> pairs;
+		std::vector<double> ms;
+		const double fixed[] = {0.0, 1.0, 0.5};
+		for (uint32_t k = 0; k < 192; ++k) {
+			RecordSurface a = RandomSurface(r, o, 1), b = RandomSurface(r, o, 1);
+			// Same kind (a Parameter-mode Mix of two Slab or two Fuzz closures).
+			b.form.closures[0].parameters.kind = a.form.closures[0].parameters.kind;
+			if (a.form.closures[0].parameters.kind == ClosureKind::Fuzz) {
+				b = a;
+				b.form.closures[0].parameters.diffuseAlbedo = Round(r.C());
+				b.form.closures[0].parameters.roughness = Round(r.U(0.1, 1.0));
+			}
+			const double m = k < std::size(fixed) * 8 ? fixed[k % std::size(fixed)] : Round(r.U());
+			PutForm(targets, a);
+			PutForm(sources, b);
+			weights.push_back(F(m));
+			pairs.push_back({a.form.closures[0], b.form.closures[0]});
+			ms.push_back(m);
+		}
+		const uint32_t n = static_cast<uint32_t>(pairs.size());
+		const std::vector<uint32_t> out = Run(Shader(kMerge), targets, weights, sources, n * kFormWords, n);
+		Worst worst;
+		for (uint32_t i = 0; i < n; ++i) {
+			NormalFormClosure a = pairs[i].first, b = pairs[i].second;
+			a.weight = 1.0 - ms[i];
+			b.weight = ms[i];
+			b.crossing = a.crossing;
+			NormalForm expect;
+			expect.closures = {pairs[i].first};
+			expect.closures[0].parameters = MergeClosures(BakedSlabTables(), a, b).parameters;
+			if (expect.closures[0].parameters.hasMedium) {
+				expect.closures[0].parameters.diffuseAlbedo = Splat(0.0); // the form rule (a medium slab has no diffuse lobe)
+			}
+			NormalForm got = GetForm(out.data() + i * kFormWords).form;
+			got.splits.clear();
+			if (std::getenv("MATERIALS_SURFACE_DEBUG") && FormDifference(got, expect) > 1.0e-3 && worst.value <= 1.0e-3) {
+				NormalForm fa, fb;
+				fa.closures = {pairs[i].first};
+				fb.closures = {pairs[i].second};
+				std::printf("  merge %u m=%g\n", i, ms[i]);
+				Print("target", fa);
+				Print("source", fb);
+				Print("cpu", expect);
+				Print("gpu", got);
+			}
+			worst.Add(FormDifference(got, expect), std::format("{} m={}", i, ms[i]));
+		}
+		std::printf("pending merges: %u pairs, parameters within %.3g of MergeClosures (%s)\n", n, worst.value, worst.where.c_str());
+		if (worst.value > 1.0e-3) {
+			Fail(std::format("pending merge: GPU vs MergeClosures {:.3g} ({})", worst.value, worst.where));
+		}
+	}
+
+	// --- The kernel ----------------------------------------------------------------------------------------------------------
+
+	// Every fixture program's generated file through materialKernel.hlsli's fitted kernel (MATERIALS_KERNEL_FIT, with and
+	// without MATERIALS_KERNEL_COMPOSE): a compile check and the DXIL instruction counts. Running it is stage 2's (the host).
+	void TestKernel(const std::vector<Fixture> &fixtures) {
+		const std::filesystem::path root = std::filesystem::path(MATERIALS_SURFACE_OUTPUT_DIR);
+		std::filesystem::create_directories(root / "MaterialsPrograms");
+		struct Job {
+			std::string name;
+			GeneratedProgram generated;
+			uint32_t fit = 0, compose = 0;
+			std::string error;
+		};
+		std::vector<Job> jobs;
+		uint32_t replanned = 0, overlayPlans = 0, plans = 0;
+		for (const Fixture &f : fixtures) {
+			if (f.registered) {
+				continue;
+			}
+			Job j;
+			j.name = f.name;
+			j.generated = GenerateProgramHlsl(*f.program, Providers());
+			if (!j.generated.ok) {
+				Fail("kernel " + f.name + ": the generator failed");
+				continue;
+			}
+			replanned += j.generated.fitReplanned ? 1u : 0u;
+			overlayPlans += static_cast<uint32_t>(j.generated.overlayPlans.size());
+			plans += static_cast<uint32_t>(j.generated.fitPlans.size());
+			std::ofstream(root / "MaterialsPrograms" / j.generated.fileName, std::ios::binary) << j.generated.source;
+			jobs.push_back(std::move(j));
+		}
+		const auto wide = [](const std::string &x) { return std::wstring(x.begin(), x.end()); };
+		const std::vector<std::wstring> includes = {SLAB_GPU_TEST_INCLUDE_DIR, MATERIALS_CODEGEN_DATA_DIR, root.wstring()};
+		std::vector<std::future<void>> work;
+		for (Job &j : jobs) {
+			work.push_back(std::async(std::launch::async, [&] {
+				try {
+					std::vector<std::wstring> defines = {L"MATERIAL_PROGRAM_FILE=\"" + wide(j.generated.includePath) + L"\"",
+														 L"MATERIAL_PROGRAM=" + wide(j.generated.ns), L"MATERIALS_KERNEL_FIT=1"};
+					CompileComputeShader(MATERIALS_SURFACE_KERNEL_SHADER, includes, defines, &j.fit, L"cs_6_2");
+					defines.push_back(L"MATERIALS_KERNEL_COMPOSE=1");
+					defines.push_back(std::format(L"MATERIALS_SURFACE_WET_ID=0x{:08x}u", HlslInputId("wet")));
+					defines.push_back(std::format(L"MATERIALS_SURFACE_MOSS_ID=0x{:08x}u", HlslInputId("moss")));
+					CompileComputeShader(MATERIALS_SURFACE_KERNEL_SHADER, includes, defines, &j.compose, L"cs_6_2");
+				} catch (const std::exception &e) {
+					j.error = e.what();
+				}
+			}));
+		}
+		for (auto &w : work) {
+			w.get();
+		}
+		uint32_t maxFit = 0, maxCompose = 0;
+		std::string maxFitName, maxComposeName;
+		for (const Job &j : jobs) {
+			if (!j.error.empty()) {
+				Fail("kernel " + j.name + ": " + j.error.substr(0, 600));
+				continue;
+			}
+			if (j.fit > maxFit) {
+				maxFit = j.fit;
+				maxFitName = j.name;
+			}
+			if (j.compose > maxCompose) {
+				maxCompose = j.compose;
+				maxComposeName = j.name;
+			}
+			if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
+				std::printf("  kernel %s: %u closures, fit %u, compose %u instructions\n", j.name.c_str(),
+							static_cast<uint32_t>(j.generated.surface.closures.size()), j.fit, j.compose);
+			}
+		}
+		std::printf("kernel: %zu programs compiled (%u fit plans, %u overlay plans, %u replanned on the generated shape); DXIL instructions at most "
+					"%u fitted (%s), %u composed (%s)\n",
+					jobs.size(), plans, overlayPlans, replanned, maxFit, maxFitName.c_str(), maxCompose, maxComposeName.c_str());
+	}
+
+	// --- Compose ---------------------------------------------------------------------------------------------------------
+
+	// The synthetic overlay source: one closure, a dielectric slab or a fuzz.
+	RecordSurface OverlaySource(bool fuzz) {
+		RecordSurface s;
+		NormalFormClosure c;
+		if (fuzz) {
+			c.parameters.kind = ClosureKind::Fuzz;
+			c.parameters.diffuseAlbedo = {0.6, 0.5, 0.4};
+			c.parameters.roughness = 0.6;
+			c.parameters.f0 = Splat(0.0);
+			c.parameters.f90 = Splat(0.0);
+		} else {
+			c.parameters.diffuseAlbedo = {0.3, 0.32, 0.35}; // wet grime
+			c.parameters.f0 = Splat(0.04);
+			c.parameters.f90 = Splat(1.0);
+			c.parameters.roughness = 0.25;
+			c.parameters.hasMedium = false;
+		}
+		c.weight = 1.0;
+		s.form.closures = {c};
+		s.extras.assign(1, {});
+		return Rounded(s);
+	}
+
+	void TestCompose(const std::vector<Fixture> &fixtures) {
+		struct Case {
+			std::string name;
+			RecordSurface program, source;
+			OverlayOperator op;
+			double weight, thickness;
+			FitPlan programPlan, overlayPlan;
+			bool endpointExact;
+		};
+		std::vector<Case> cases;
+		const double weights[] = {0.0, 1.0e-4, 0.5, 1.0 - 1.0e-4, 1.0};
+		const BudgetPreset presets[] = {{"high", {4, 2, 96}}, {"medium", {2, 1, 48}}};
+		uint32_t fixtureIndex = 0;
+		for (const Fixture &f : fixtures) {
+			if (f.registered || f.form.closures.size() + 1 > kMaxClosures) {
+				continue;
+			}
+			// The source kind alternates over the fixtures (WARP time: each case composes and fits up to 8 closures).
+			++fixtureIndex;
+			for (const bool fuzz : {(fixtureIndex & 1u) != 0u}) {
+				const RecordSurface source = OverlaySource(fuzz);
+				for (const OverlayOperator op : {OverlayOperator::MixOver, OverlayOperator::LayerOver}) {
+					for (const BudgetPreset &preset : presets) {
+						const FitPlan programPlan = PlanFit(f.form, preset.budget);
+						const FitPlan overlayPlan = PlanOverlayFit(f.form, source.form, op, preset.budget);
+						if (programPlan.ops.size() > kOpsPerCase || overlayPlan.ops.size() > kOpsPerCase) {
+							continue;
+						}
+						for (double w : weights) {
+							cases.push_back({std::format("{} {} {} {} w={}", f.name, fuzz ? "fuzz" : "slab", op == OverlayOperator::MixOver ? "MixOver" : "LayerOver",
+														 preset.name, w),
+											 AsSurface(f.form), source, op, w, 0.3, programPlan, overlayPlan, overlayPlan.endpointExact});
+						}
+					}
+				}
+			}
+		}
+		std::vector<uint32_t> programs, sources, aux;
+		for (const Case &c : cases) {
+			PutForm(programs, c.program);
+			PutForm(sources, c.source);
+			aux.push_back(static_cast<uint32_t>(c.op));
+			aux.push_back(F(c.weight));
+			aux.push_back(F(c.thickness));
+			PutOps(aux, c.programPlan);
+			PutOps(aux, c.overlayPlan);
+		}
+		const uint32_t n = static_cast<uint32_t>(cases.size());
+		const std::vector<uint32_t> out = Run(Shader(kCompose), programs, aux, sources, n * kFormWords, n);
+		Worst params, endpoints, continuity;
+		uint32_t exactPlans = 0, inexactPlans = 0;
+		std::vector<NormalForm> got(n), cpu(n);
+		for (uint32_t i = 0; i < n; ++i) {
+			const Case &c = cases[i];
+			const NormalForm program = WithoutAnnotations(c.program.form);
+			NormalForm expect;
+			const bool both = c.weight > 0.0 && !(c.op == OverlayOperator::MixOver && c.weight >= 1.0);
+			if (!both) {
+				// The runtime operators' branches (N10, N11): the side left whole, fitted with its own plan.
+				const NormalForm whole = c.op == OverlayOperator::MixOver ? MixOver(program, c.source.form, c.weight)
+																		  : LayerOver(program, c.source.form, c.weight, c.thickness);
+				expect = c.weight <= 0.0 ? ApplyFitPlan(BakedSlabTables(), whole, c.programPlan) : whole;
+			} else {
+				expect = ApplyFitPlan(BakedSlabTables(), ComposeOverlay(program, c.source.form, c.op, c.weight, c.thickness), c.overlayPlan);
+			}
+			cpu[i] = expect;
+			got[i] = GetForm(out.data() + i * kFormWords).form;
+			if (!SameStructure(expect, got[i])) {
+				Fail(std::format("compose {}: another structure ({} closures vs {})", c.name, got[i].closures.size(), expect.closures.size()));
+				continue;
+			}
+			const double e = FormDifference(got[i], expect);
+			(both ? params : endpoints).Add(e, c.name);
+		}
+		// Continuity at the endpoints: w = 1e-4 against w = 0 (and 1 - 1e-4 against 1 for MixOver), where the plan says it is exact.
+		// The GPU's jump is judged against the CPU's own jump there (a CPU plan may jump; the GPU must not add to it).
+		Worst cpuJump;
+		constexpr uint32_t kWeights = static_cast<uint32_t>(std::size(weights));
+		for (uint32_t i = 0; i + kWeights - 1 < n; i += kWeights) {
+			if (!cases[i].endpointExact) {
+				++inexactPlans;
+				continue;
+			}
+			++exactPlans;
+			const auto jump = [&](uint32_t a, uint32_t b, const std::string &where) {
+				const double reference = ResponseDifference(cpu[a], cpu[b]);
+				cpuJump.Add(reference, where);
+				continuity.Add((std::max)(0.0, ResponseDifference(got[a], got[b]) - reference), where);
+			};
+			jump(i + 1, i, cases[i].name);
+			if (cases[i].op == OverlayOperator::MixOver) {
+				jump(i + kWeights - 2, i + kWeights - 1, cases[i].name + " (w = 1)");
+			}
+		}
+		std::printf("compose: the CPU's own largest endpoint jump on endpoint-exact plans %.3g (%s)\n", cpuJump.value, cpuJump.where.c_str());
+		std::printf("compose: %u cases, endpoints within %.3g, interior within %.3g (%s), GPU jump beyond the CPU's at the endpoints %.3g over %u endpoint-exact plans "
+					"(%u plans are not)\n",
+					n, endpoints.value, params.value, params.where.c_str(), continuity.value, exactPlans, inexactPlans);
+		if (endpoints.value > 1.0e-4) {
+			Fail(std::format("compose: endpoints differ by {:.3g} ({})", endpoints.value, endpoints.where));
+		}
+		if (params.value > 1.0e-2) {
+			Fail(std::format("compose: interior differs by {:.3g} ({})", params.value, params.where));
+		}
+		if (continuity.value > 2.0e-2) {
+			Fail(std::format("compose: not continuous at an endpoint: {:.3g} ({})", continuity.value, continuity.where));
+		}
+	}
+
+	// --- Lighting ----------------------------------------------------------------------------------------------------------
+
+	void TestLighting(const std::vector<Fixture> &fixtures) {
+		std::vector<std::pair<std::string, RecordSurface>> surfaces;
+		Rng r(31);
+		RandomOptions o;
+		for (uint32_t k = 0; k < 160; ++k) {
+			o.fullTops = k % 4 == 0;
+			surfaces.push_back({"random " + std::to_string(k), RandomSurface(r, o, 1 + r.I(4))});
+		}
+		for (double c : {1.0, 0.6}) {
+			for (double m : {0.2, 0.5, 0.8}) {
+				surfaces.push_back({std::format("coat over mix c={} m={}", c, m), CoatOverMix(c, m)});
+			}
+		}
+		for (const Fixture &f : fixtures) {
+			if (f.registered) {
+				continue;
+			}
+			const NormalForm form = f.form.closures.size() > kRecordMaxClosures ? ApplyFitPlan(BakedSlabTables(), f.form, f.program->fits.front().plan) : f.form;
+			RecordSurface s = AsSurface(form);
+			for (RecordClosureExtras &e : s.extras) {
+				e.glint = false; // NormalFormModel has no glints
+			}
+			surfaces.push_back({f.name, s});
+		}
+		std::vector<uint32_t> cases, pool, dirs;
+		std::vector<RecordSurface> decoded;
+		for (uint32_t i = 0; i < surfaces.size(); ++i) {
+			const EncodedSurface e = EncodeSurface(surfaces[i].second);
+			PutStored(cases, pool, e, i);
+			decoded.push_back(DecodeSurface(e.header, e.guide, e.record));
+		}
+		for (const auto &d : Directions()) {
+			for (const Vec3 &v : d) {
+				dirs.insert(dirs.end(), {F(v.x), F(v.y), F(v.z), 0u});
+			}
+		}
+		const uint32_t n = static_cast<uint32_t>(surfaces.size());
+		const uint32_t pairs = static_cast<uint32_t>(Directions().size());
+		const std::vector<uint32_t> out = Run(Shader(kLight), cases, pool, dirs, n * pairs * 6, n);
+		const auto cpuStart = std::chrono::steady_clock::now();
+		Worst worst;
+		uint32_t stateSums = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const NormalFormModel model(decoded[i].form);
+			stateSums += (DecodeRecordHeader(EncodeSurface(surfaces[i].second).header).stateSum) ? 1u : 0u;
+			for (uint32_t p = 0; p < pairs; ++p) {
+				const auto &d = Directions()[p];
+				const Vec3 expect = model.Evaluate(d[0], d[1]) * d[0].z;
+				const uint32_t *w = out.data() + (i * pairs + p) * 6;
+				const Vec3 got = Vec3{D(w[0]), D(w[1]), D(w[2])} + Vec3{D(w[3]), D(w[4]), D(w[5])};
+				const double scale = (std::max)({expect.x, expect.y, expect.z}) + 0.02;
+				worst.Add(Diff(got, expect) / scale, std::format("{} pair {}", surfaces[i].first, p));
+			}
+		}
+		if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
+			std::printf("  (CPU lighting %.1f s)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - cpuStart).count());
+		}
+		std::printf("lighting: %u surfaces (%u with the state-sum flag) x %u direction pairs, within %.3g relative (+0.02 floor) of NormalFormModel (%s)\n", n,
+					stateSums, pairs, worst.value, worst.where.c_str());
+		if (worst.value > 3.0e-2) {
+			Fail(std::format("lighting: GPU vs NormalFormModel {:.3g} ({})", worst.value, worst.where));
+		}
+	}
+
+	// N8: emission at V.
+	void TestEmission() {
+		const uint32_t pairs = static_cast<uint32_t>(Directions().size());
+		std::vector<std::pair<std::string, RecordSurface>> emitting;
+		Rng re(37);
+		RandomOptions oe;
+		oe.emission = true;
+		for (uint32_t k = 0; k < 120; ++k) {
+			emitting.push_back({"random " + std::to_string(k), RandomSurface(re, oe, 1 + re.I(6))});
+		}
+		std::vector<uint32_t> forms, views;
+		for (const auto &s : emitting) {
+			PutForm(forms, s.second);
+		}
+		for (const auto &d : Directions()) {
+			views.insert(views.end(), {F(d[1].x), F(d[1].y), F(d[1].z), 0u});
+		}
+		const uint32_t m = static_cast<uint32_t>(emitting.size());
+		const std::vector<uint32_t> eo = Run(Shader(kEmission), forms, {}, views, m * pairs * 3, m);
+		Worst emission;
+		for (uint32_t i = 0; i < m; ++i) {
+			const NormalFormModel model(emitting[i].second.form);
+			for (uint32_t p = 0; p < pairs; ++p) {
+				const Vec3 expect = model.Emission(Directions()[p][1]);
+				const uint32_t *w = eo.data() + (i * pairs + p) * 3;
+				emission.Add(Diff(Vec3{D(w[0]), D(w[1]), D(w[2])}, expect) / ((std::max)({expect.x, expect.y, expect.z}) + 0.02), emitting[i].first);
+			}
+		}
+		std::printf("emission (N8): %u forms x %u views, within %.3g relative of NormalFormModel::Emission (%s)\n", m, pairs, emission.value,
+					emission.where.c_str());
+		if (emission.value > 3.0e-2) {
+			Fail(std::format("emission: GPU vs NormalFormModel {:.3g} ({})", emission.value, emission.where));
+		}
+	}
+
+	// --- Cost --------------------------------------------------------------------------------------------------------------
+
+	void ReportCost() {
+		struct Variant {
+			const char *name;
+			std::vector<std::wstring> defines;
+		};
+		const Variant variants[] = {{"simple", {L"MATERIALS_SURFACE_TEST_SIMPLE=1"}},
+									{"small", {L"MATERIALS_FORM_MAX_CLOSURES=2"}},
+									{"general", {L"MATERIALS_FORM_MAX_CLOSURES=4"}}};
+		std::printf("cost (DXIL instructions, cs_6_0): ");
+		for (const Variant &v : variants) {
+			uint32_t one = 0, two = 0;
+			std::vector<std::wstring> d1 = v.defines, d2 = v.defines;
+			d1.push_back(L"MATERIALS_SURFACE_TEST_LIGHTS=1");
+			d2.push_back(L"MATERIALS_SURFACE_TEST_LIGHTS=2");
+			Shader(kCost, d1, &one);
+			Shader(kCost, d2, &two);
+			std::printf("%s: %u with one light, +%u per light; ", v.name, one, two - one);
+		}
+		std::printf("\n");
+	}
+
+} // namespace
+
+int main(int argc, char **argv) {
+	const char *only = std::getenv("MATERIALS_SURFACE_TESTS");
+	for (int i = 1; i < argc; ++i) {
+		const std::string a = argv[i];
+		if (a == "--only" && i + 1 < argc) {
+			only = argv[++i];
+		} else if (a == "--mtlx-libraries" && i + 1 < argc) {
+			g_args.mtlxLibraries = argv[++i];
+		} else if (a == "--brlib" && i + 1 < argc) {
+			g_args.brlib = argv[++i];
+		} else {
+			g_args.fixtures.push_back(a);
+		}
+	}
+	const auto start = std::chrono::steady_clock::now();
+	try {
+		const std::vector<Fixture> fixtures = g_args.mtlxLibraries.empty() ? std::vector<Fixture>{} : LoadFixtures();
+		std::printf("fixtures: %zu materials with a fitted surface\n", fixtures.size());
+		// --only (or MATERIALS_SURFACE_TESTS) record,fit,compose,lighting,cost runs a subset; ctest runs one per test, each well
+		// under 60 s.
+		const auto run = [&](const char *name) {
+			if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
+				std::printf("  (%.1f s before %s)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), name);
+			}
+			return only == nullptr || std::strstr(only, name) != nullptr;
+		};
+		if (run("record")) TestRecord(fixtures);
+		if (run("fit")) {
+			TestFit(fixtures);
+			TestPendingMerge();
+		}
+		if (run("compose")) TestCompose(fixtures);
+		if (run("lighting")) TestLighting(fixtures);
+		if (run("emission")) TestEmission();
+		if (run("cost")) ReportCost();
+		if (run("kernel")) TestKernel(fixtures);
+	} catch (const std::exception &e) {
+		std::fprintf(stderr, "MaterialsSurfaceGpuTests: %s\n", e.what());
+		return EXIT_FAILURE;
+	}
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	std::printf("MaterialsSurfaceGpuTests: %zu failures (%.1f s)\n", g_failures.size(), seconds);
+	return g_failures.empty() ? EXIT_SUCCESS : EXIT_FAILURE;
+}

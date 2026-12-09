@@ -9,7 +9,7 @@ fixture's generated code against the f64 reference. Nothing in the renderer call
 |---|---|
 | `SlabCore/include/SlabCore/MaterialHlsl.h`, `src/MaterialHlsl.cpp` | `GenerateProgramHlsl`, `GeneratedProgram`, the content key (§2-3) |
 | `shaders/include/materialProgram.hlsli` | What generated files build on: instance row, `MaterialsClosure`, numeric rules, the host interface (§6) |
-| `shaders/include/materialKernel.hlsli` | The kernel skeleton: fetch, values, compose and fit compiled out (§6) |
+| `shaders/include/materialKernel.hlsli` | The kernel: fetch, values; the fitted kernel (form, compose, emission fold, fit) behind `MATERIALS_KERNEL_FIT` (§6; Materials_Surface_Gpu.md §7) |
 | `include/Materials/MaterialProgramSources.h`, `src/MaterialProgramSources.cpp` | Writes `MaterialsPrograms/p_<key>.hlsli` once (§4) |
 | `include/Materials/MaterialInstanceData.h`, `src/MaterialInstanceData.cpp` | Rows, constant pool, binding spans (§5) |
 | `BasicRenderer/tests/MaterialsCodegenGpuTests.cpp` | Gate T2 (§7); targets `MaterialsCodegenGpuTests`, `MaterialsCodegenTestSuiteGpuTests` |
@@ -49,6 +49,10 @@ then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `ma
   `kSampleCount`, `kStreamCount`, `kRoleCount`, `kConstantBlockSize`, `kClosureCount`, `kSplitCount`, `kMergeCount`,
   `kBlendCount`, `kAlphaMode`, `kTwoSided`, `kCoverageClass`, `kDisplacementComponents`, `kMaxPath`.
 - Arrays: `kClosureKinds`, `kClosurePathLength`, `kClosurePaths` (`split << 1 | side`, root first) and `kSplitKinds`.
+- The fit (generator 2, Materials_Surface_Gpu.md §4): `kMergeTargets`; `kFitPresetCount`, `kFitPlanCount`,
+  `kFitPlanStart`, `kFitOps` (each preset's plan, then SurfaceLite's); `kOverlayPlanCount`, `kOverlaySources`,
+  `kOverlayOperators`, `kOverlayPresets`, `kOverlayPlanStart`, `kOverlayOps`. Before the namespace, the macros
+  `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS` and `_OVERLAY_SINKS` size the kernel's form.
 - `struct Surface`: closures, merge sources and weights, split weights, `coverage` (C), `occupied` (U) and `occlusion`.
 
 **Functions, one per slice (plan §4.1 stage 5).** Each takes `(MaterialsHostSample s, MaterialsInstanceRow row)`:
@@ -158,7 +162,9 @@ reference does.
 `MaterialsEvaluateKernel(input, row)`:
 - `MaterialsHostFetch(input, row, kRequirementsSurface)` fetches only what the requirement mask names.
 - `EvaluateSurface` runs next.
-- Compose (OP7) and Fit (OP4) are `#if` blocks that stop with `#error` while those stages do not exist.
+- It returns the generated `Surface` as is. `MaterialsEvaluateFittedKernel(input, row, v, preset)` (with
+  `MATERIALS_KERNEL_FIT=1`) turns it into a fitted `MaterialsForm`: merges, compose (`MATERIALS_KERNEL_COMPOSE=1`), N8's
+  emission fold, then the preset's plan. Materials_Surface_Gpu.md §7 has the details.
 
 `MaterialsEvaluateCoverageKernel` is the visibility test for masked programs: coverage ≥ cutoff.
 

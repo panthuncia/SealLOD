@@ -1,0 +1,595 @@
+#ifndef MATERIALS_SURFACE_FIT_HLSLI
+#define MATERIALS_SURFACE_FIT_HLSLI
+
+// The budget fit on the GPU (docs/material/Materials_Fit.md; Materials_Surface_Gpu.md §4): SlabCore's SlabFit.cpp formula for
+// formula, over the slab tables, on a MaterialsForm. The compiler plans; this file applies a plan: a list of ops, each
+//     MATERIALS_FIT_OP(kind, first, second) = kind | first << 8 | second << 16
+// with kind one of MATERIALS_FIT_MERGE, _FOLD, _SINK, _DROP_VARIANT, _TO_SLAB and node ids as SlabFit.h FitOp has them. The
+// generated program file holds its plans as such arrays (MaterialHlsl.h); MaterialsFitApplyOp runs one op.
+//
+// Where the CPU fit has no normals (its forms carry a basis id), the GPU merges them: two closures of one normal keep it; two
+// of different normals take the weighted mean direction and widen the roughness by its shortening (SlabFit.h MergeNormals,
+// Toksvig), before the averages are matched. A fold keeps the base's normal. Glints merge as SlabFit.h MergeGlint.
+//
+// Also here: the pending Parameter-mode merges of the generated surface (MaterialsFitPendingMerge), the generic fit
+// operations' closure math (MaterialsFitMergeClosures, MaterialsFitToSlab, MaterialsFitFoldCover). MatchDiffuse is closed form:
+// the average diffuse albedo is rho F (1 - s) / (1 - rho (1 - F)), so rho = t / ((1 - s) F + t (1 - F)).
+
+#include "MaterialsShaders/include/surfaceForm.hlsli"
+#include "MaterialsShaders/include/surfaceKinds.hlsli"
+
+#define MATERIALS_FIT_MERGE 0u
+#define MATERIALS_FIT_FOLD 1u
+#define MATERIALS_FIT_SINK 2u
+#define MATERIALS_FIT_DROP_VARIANT 3u
+#define MATERIALS_FIT_TO_SLAB 4u
+#define MATERIALS_FIT_OP(kind, first, second) ((kind) | ((first) << 8) | ((second) << 16))
+
+// The fit's quadrature and iteration counts (SlabFit.cpp FoldCover, ToSlab; MergeFuzzParameters bisects to float precision).
+#define MATERIALS_FIT_FOLD_STEPS 32
+#define MATERIALS_FIT_TO_SLAB_ITERATIONS 24
+#define MATERIALS_FIT_FUZZ_BISECTIONS 24
+
+// --- Closure math ---------------------------------------------------------------------------------------------------------
+
+SlabSurfaceClosure MaterialsFitKindClosure(MaterialsClosure c) { return MaterialsKindClosure(c, 1.0f); }
+SlabSurfaceResponse MaterialsFitAverageLobes(MaterialsClosure c) { return SlabClosureKindAverageAlbedo(MaterialsFitKindClosure(c)); }
+SlabSurfaceResponse MaterialsFitDirectionalLobes(MaterialsClosure c, float mu) { return SlabClosureKindAlbedo(MaterialsFitKindClosure(c), mu); }
+
+bool MaterialsFitHasMedium(MaterialsClosure c) { return (c.flags & MATERIALS_CLOSURE_MEDIUM) != 0u; }
+bool MaterialsFitTransmits(MaterialsClosure c) { return MaterialsFitHasMedium(c) || c.kind == 1u; }
+
+float3 MaterialsFitSpecularAverage(MaterialsClosure c) { return SlabSpecularAverage(saturate(c.f0), saturate(c.f90), c.roughness); }
+
+// LookupSpecularAverage = F0 A + F90 B + F0^2 C + F0 F90 D: the table row at the roughness.
+float4 MaterialsFitMoments(float roughness)
+{
+    uint r0;
+    float tr;
+    SlabTableCell(SlabClampRoughness(roughness), SLAB_MIN_ROUGHNESS, 1.0f, SLAB_TABLE_ROUGHNESS, r0, tr);
+    return lerp(SLAB_TABLE_AVERAGE(r0), SLAB_TABLE_AVERAGE(r0 + 1u), tr);
+}
+
+float3 MaterialsFitSpecularAlbedo(float3 f0, float3 f90, SlabGgxAlbedo g)
+{
+    SlabClosure c;
+    c.diffuseAlbedo = 0.0f.xxx;
+    c.f0 = f0;
+    c.f90 = f90;
+    c.alpha = 0.0f;
+    c.diffuseRoughness = 0.0f;
+    return SlabSpecularAlbedo(c, g);
+}
+
+// SlabFit.cpp SetTransmittance: the medium flag and the leaf transmittance T, crossed over the closure's crossing (1 m where
+// it is crossed over none).
+void MaterialsFitSetTransmittance(inout MaterialsClosure c, bool medium, float3 transmittance)
+{
+    c.flags = medium ? (c.flags | MATERIALS_CLOSURE_MEDIUM) : (c.flags & ~MATERIALS_CLOSURE_MEDIUM);
+    if (!medium)
+    {
+        return;
+    }
+    const float d = c.crossing > 0.0f ? c.crossing : 1.0f;
+    c.crossing = d;
+    c.mediumDistance = d;
+    c.mediumTransmittance = saturate(transmittance);
+}
+
+// SlabFit.cpp MatchSpecular: the specular average to `target` per channel with F90 free; where F90 leaves [0, 1] it is
+// clamped and F0 solved.
+void MaterialsFitMatchSpecular(inout MaterialsClosure c, float3 target)
+{
+    const float4 m = MaterialsFitMoments(c.roughness);
+    [unroll]
+    for (uint i = 0; i < 3u; ++i)
+    {
+        const float goal = saturate(target[i]);
+        const float f0 = saturate(c.f0[i]);
+        const float denominator = m.y + f0 * m.w;
+        float f90 = denominator > 1.0e-12f ? (goal - f0 * m.x - f0 * f0 * m.z) / denominator : saturate(c.f90[i]);
+        float g0 = f0;
+        if (f90 < 0.0f || f90 > 1.0f)
+        {
+            f90 = saturate(f90);
+            const float qa = m.z;
+            const float qb = m.x + m.w * f90;
+            const float qc = m.y * f90 - goal;
+            g0 = qa > 1.0e-12f ? (-qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f))) / (2.0f * qa) : (qb > 1.0e-12f ? -qc / qb : f0);
+            g0 = saturate(g0);
+        }
+        c.f0[i] = g0;
+        c.f90[i] = f90;
+    }
+}
+
+// SlabFit.cpp MatchDiffuse in closed form (the CPU bisects the same monotone function).
+void MaterialsFitMatchDiffuse(inout MaterialsClosure c, float3 specularAverage, float3 target)
+{
+    const float fon = SlabFonAverage(saturate(c.diffuseRoughness));
+    const float3 s = saturate(specularAverage);
+    const float3 t = max(target, 0.0f);
+    const float3 denominator = (1.0f - s) * fon + t * (1.0f - fon);
+    c.diffuseAlbedo = select(t > 0.0f, saturate(t / max(denominator, 1.0e-30f)), 0.0f.xxx);
+}
+
+void MaterialsFitMatchAverages(inout MaterialsClosure c, float3 diffuse, float3 specular)
+{
+    MaterialsFitMatchSpecular(c, specular);
+    MaterialsFitMatchDiffuse(c, MaterialsFitSpecularAverage(c), diffuse);
+}
+
+// SlabFit.cpp MergeSlabParameters, the roughness widened by `widen` in alpha^2 (two normals' spread; 0 for one normal).
+MaterialsClosure MaterialsFitMergeSlabParameters(MaterialsClosure a, MaterialsClosure b, float wa, float wb, float widen)
+{
+    const float s = wa + wb;
+    MaterialsClosure p = a;
+    p.kind = 0u;
+    p.record = 0.0f.xxxx;
+    p.diffuseAlbedo = (a.diffuseAlbedo * wa + b.diffuseAlbedo * wb) / s;
+    p.f0 = (a.f0 * wa + b.f0 * wb) / s;
+    p.f90 = (a.f90 * wa + b.f90 * wb) / s;
+    p.diffuseRoughness = (a.diffuseRoughness * wa + b.diffuseRoughness * wb) / s;
+    p.emission = (a.emission * wa + b.emission * wb) / s;
+    const float ra = a.roughness * a.roughness;
+    const float rb = b.roughness * b.roughness;
+    const float alpha2 = (ra * ra * wa + rb * rb * wb) / s;
+    p.roughness = sqrt(sqrt(widen > 0.0f ? min(alpha2 + widen, 1.0f) : alpha2));
+    const SlabSurfaceResponse la = MaterialsFitAverageLobes(a);
+    const SlabSurfaceResponse lb = MaterialsFitAverageLobes(b);
+    MaterialsFitMatchAverages(p, (la.diffuse * wa + lb.diffuse * wb) / s, (la.specular * wa + lb.specular * wb) / s);
+    return p;
+}
+
+// SlabFit.cpp MergeFuzzParameters.
+MaterialsClosure MaterialsFitMergeFuzzParameters(MaterialsClosure a, MaterialsClosure b, float wa, float wb)
+{
+    const float s = wa + wb;
+    MaterialsClosure p = a;
+    p.diffuseAlbedo = (saturate(a.diffuseAlbedo) * wa + saturate(b.diffuseAlbedo) * wb) / s;
+    const float ra = saturate(a.roughness);
+    const float rb = saturate(b.roughness);
+    const float goal = (SlabLookupFuzz(ra, 1.0f).z * wa + SlabLookupFuzz(rb, 1.0f).z * wb) / s;
+    float lo = min(ra, rb);
+    float hi = max(ra, rb);
+    const bool rising = SlabLookupFuzz(hi, 1.0f).z >= SlabLookupFuzz(lo, 1.0f).z;
+    [loop]
+    for (uint it = 0; it < MATERIALS_FIT_FUZZ_BISECTIONS; ++it)
+    {
+        const float mid = 0.5f * (lo + hi);
+        if ((SlabLookupFuzz(mid, 1.0f).z < goal) == rising)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    p.roughness = 0.5f * (lo + hi);
+    const float3 target = (MaterialsFitAverageLobes(a).specular * wa + MaterialsFitAverageLobes(b).specular * wb) / s;
+    const float average = SlabFuzzAverage(p.roughness);
+    p.diffuseAlbedo = average > 1.0e-12f ? saturate(target / average) : p.diffuseAlbedo;
+    return p;
+}
+
+// SlabFit.cpp ToSlab: a closure of another kind as the Slab matching its normal-incidence albedos and specular average.
+MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
+{
+    if (c.kind == 0u)
+    {
+        return c;
+    }
+    const SlabSurfaceClosure k = MaterialsFitKindClosure(c);
+    const float roughness = clamp(SlabClosureKindShape(k).roughness, SLAB_MIN_ROUGHNESS, 1.0f);
+    const SlabSurfaceResponse normal = SlabClosureKindAlbedo(k, 1.0f);
+    const float3 average = SlabClosureKindAverageAlbedo(k).specular;
+    const SlabGgxAlbedo g1 = SlabLookupGgx(roughness, 1.0f);
+    const float ess = max(g1.a + g1.b, 1.0e-6f);
+    const float k1 = (1.0f - ess) / ess;
+    const float4 m = MaterialsFitMoments(roughness);
+
+    MaterialsClosure result = c;
+    result.kind = 0u;
+    result.flags = c.flags & ~MATERIALS_CLOSURE_MEDIUM;
+    result.record = 0.0f.xxxx;
+    result.roughness = roughness;
+    result.diffuseRoughness = 0.0f;
+    result.mediumTransmittance = 1.0f.xxx;
+    result.mediumDistance = 1.0f;
+    const float3 s1 = saturate(normal.specular);
+    const float3 savg = saturate(average);
+    float3 f0 = s1;
+    float3 f90 = s1;
+    [loop]
+    for (uint it = 0; it < MATERIALS_FIT_TO_SLAB_ITERATIONS; ++it)
+    {
+        // (1 + f0 k1)(f0 a1 + f90 b1) = s1
+        const float qa = k1 * g1.a;
+        const float3 qb = g1.a + k1 * f90 * g1.b;
+        const float3 qc = f90 * g1.b - s1;
+        f0 = qa > 1.0e-12f ? (-qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f))) / (2.0f * qa) : select(qb > 1.0e-12f, -qc / max(qb, 1.0e-30f), 0.0f.xxx);
+        f0 = saturate(f0);
+        // f0 A + f90 B + f0^2 C + f0 f90 D = savg
+        const float3 denominator = m.y + f0 * m.w;
+        f90 = select(denominator > 1.0e-12f, saturate((savg - f0 * m.x - f0 * f0 * m.z) / max(denominator, 1.0e-30f)), f0);
+    }
+    result.f0 = f0;
+    result.f90 = f90;
+    const float3 spec1 = MaterialsFitSpecularAlbedo(saturate(f0), saturate(f90), g1);
+    const float fon1 = SlabLookupFon(0.0f, 1.0f);
+    result.diffuseAlbedo = saturate(normal.diffuse / max(fon1 * (1.0f - spec1), 1.0e-6f));
+    if (c.kind == 1u)
+    {
+        MaterialsFitSetTransmittance(result, true, 1.0f.xxx);
+    }
+    else if (MaterialsFitHasMedium(c))
+    {
+        MaterialsFitSetTransmittance(result, true, MaterialsLeafTransmittance(c));
+    }
+    return result;
+}
+
+// SlabFit.cpp MergeClosures (weights in .weight); `widen` as MaterialsFitMergeSlabParameters.
+MaterialsClosure MaterialsFitMergeClosures(MaterialsClosure a, MaterialsClosure b, float widen)
+{
+    const float wa = max(a.weight, 0.0f);
+    const float wb = max(b.weight, 0.0f);
+    if (wb <= 0.0f)
+    {
+        MaterialsClosure result = a;
+        result.weight = wa;
+        return result;
+    }
+    if (wa <= 0.0f)
+    {
+        MaterialsClosure result = b;
+        result.weight = wb;
+        return result;
+    }
+    const float s = wa + wb;
+    MaterialsClosure result = a;
+    result.weight = s;
+    result.crossing = max(a.crossing, b.crossing);
+    if (a.kind == 1u && b.kind == 1u)
+    {
+        const MaterialsClosure p = MaterialsFitMergeFuzzParameters(a, b, wa, wb);
+        result.diffuseAlbedo = p.diffuseAlbedo;
+        result.roughness = p.roughness;
+        return result;
+    }
+    const MaterialsClosure sa = MaterialsFitToSlab(a);
+    const MaterialsClosure sb = MaterialsFitToSlab(b);
+    const MaterialsClosure p = MaterialsFitMergeSlabParameters(sa, sb, wa, wb, widen);
+    result.kind = 0u;
+    result.record = 0.0f.xxxx;
+    result.flags = (result.flags & ~MATERIALS_CLOSURE_MEDIUM) | (p.flags & MATERIALS_CLOSURE_MEDIUM);
+    result.diffuseAlbedo = p.diffuseAlbedo;
+    result.f0 = p.f0;
+    result.f90 = p.f90;
+    result.roughness = p.roughness;
+    result.diffuseRoughness = p.diffuseRoughness;
+    result.emission = p.emission;
+    result.mediumTransmittance = p.mediumTransmittance;
+    result.mediumDistance = p.mediumDistance;
+    const float3 transmittance = (MaterialsLeafTransmittance(a) * wa + MaterialsLeafTransmittance(b) * wb) / s;
+    MaterialsFitSetTransmittance(result, MaterialsFitHasMedium(sa) || MaterialsFitHasMedium(sb), transmittance);
+    return result;
+}
+
+// SlabFit.cpp FoldCover with FoldRoughness::EnergyWeighted: `top` over `base`, the Layer of weight layerWeight, the base's
+// cluster present basePresence of it and this base's share of the top's uncovered remainder baseShare.
+MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure base, float layerWeight, float basePresence, float baseShare)
+{
+    if (top.weight <= 0.0f || layerWeight <= 0.0f)
+    {
+        return base;
+    }
+    const float ft = saturate(top.weight / layerWeight);
+    const float coatMass = ft * base.weight;
+    const float baseMass = (1.0f - ft) * base.weight;
+    const float topMass = top.weight * (1.0f - saturate(basePresence)) * baseShare;
+
+    const float3 tTop = MaterialsLeafTransmittance(top);
+    const float3 tBase = MaterialsLeafTransmittance(base);
+    const MaterialsClosure st = MaterialsFitToSlab(top);
+    const MaterialsClosure sb = MaterialsFitToSlab(base);
+
+    // The top as a cover (the leaf cover of the normal form: a fuzz, else its interface over its medium).
+    SlabSurfaceCover cover;
+    if (top.kind == 1u)
+    {
+        cover = SlabMakeFuzzCover(saturate(top.diffuseAlbedo), saturate(top.roughness), top.normal, 1.0f, 1.0f, SLAB_SURFACE_NO_COVER);
+    }
+    else
+    {
+        cover = SlabMakeDielectricCover(MaterialsFitHasMedium(top) ? tTop : 0.0f.xxx, top.roughness, top.f0, top.f90, top.normal, 1.0f, 1.0f, 1.0f);
+    }
+    const float3 tau = SlabCoverKindTransmission(cover, 1.0f);
+    const float3 twice = tau * tau;
+    const SlabSurfaceResponse below = MaterialsFitAverageLobes(base);
+    const SlabCoverScale g = SlabCoverKindInterreflection(cover, below.diffuse, below.specular);
+
+    MaterialsClosure coat = sb;
+    coat.normal = base.normal;
+    coat.diffuseAlbedo = saturate(st.diffuseAlbedo + sb.diffuseAlbedo * twice * g.diffuse);
+    coat.f0 = saturate(st.f0 + sb.f0 * twice * g.specular);
+    coat.f90 = saturate(st.f90 + sb.f90 * twice * g.specular);
+    coat.emission = st.emission + sb.emission * tau;
+    const bool opaqueTop = max(tau.x, max(tau.y, tau.z)) <= 0.0f;
+    if (opaqueTop)
+    {
+        coat = st; // an opaque top hides the base
+        coat.normal = base.normal;
+    }
+    else
+    {
+        const float et = SlabLuminance(MaterialsFitSpecularAlbedo(saturate(st.f0), saturate(st.f90), SlabLookupGgx(st.roughness, 1.0f)));
+        const float eb = SlabLuminance(MaterialsFitSpecularAlbedo(saturate(sb.f0), saturate(sb.f90), SlabLookupGgx(sb.roughness, 1.0f)) * twice * g.specular);
+        const float rt = st.roughness * st.roughness;
+        const float rb = sb.roughness * sb.roughness;
+        const float sum = et + eb;
+        coat.roughness = sum > 1.0e-12f ? sqrt(sqrt((et * rt * rt + eb * rb * rb) / sum)) : st.roughness;
+
+        // The layered averages by quadrature over the view (weight 2 mu dmu).
+        float3 meanTau = 0.0f.xxx;
+        float3 specular = 0.0f.xxx;
+        float3 diffuse = 0.0f.xxx;
+        [loop]
+        for (uint k = 0; k < MATERIALS_FIT_FOLD_STEPS; ++k)
+        {
+            const float mu = ((float)k + 0.5f) / (float)MATERIALS_FIT_FOLD_STEPS;
+            const float weight = 2.0f * mu / (float)MATERIALS_FIT_FOLD_STEPS;
+            const float3 tm = SlabCoverKindTransmission(cover, mu);
+            const SlabSurfaceResponse b = MaterialsFitDirectionalLobes(base, mu);
+            meanTau += tm * weight;
+            specular += tm * tm * b.specular * weight;
+            diffuse += tm * b.diffuse * weight;
+        }
+        const SlabSurfaceResponse topAverage = MaterialsFitAverageLobes(st);
+        MaterialsFitMatchAverages(coat, diffuse * meanTau * g.diffuse, topAverage.specular + specular * g.specular);
+    }
+    coat.crossing = base.crossing;
+    MaterialsFitSetTransmittance(coat, MaterialsFitTransmits(top) && MaterialsFitTransmits(base), tTop * tBase);
+    coat.weight = coatMass;
+
+    MaterialsClosure baseAlone = sb;
+    baseAlone.crossing = base.crossing;
+    MaterialsFitSetTransmittance(baseAlone, MaterialsFitTransmits(base), tBase);
+    baseAlone.weight = baseMass;
+
+    MaterialsClosure topAlone = st;
+    topAlone.normal = base.normal;
+    topAlone.crossing = base.crossing;
+    MaterialsFitSetTransmittance(topAlone, MaterialsFitTransmits(top), tTop);
+    topAlone.weight = topMass;
+
+    MaterialsClosure result = MaterialsFitMergeClosures(MaterialsFitMergeClosures(coat, baseAlone, 0.0f), topAlone, 0.0f);
+    result.normal = base.normal;
+    return result;
+}
+
+// A pending Parameter-mode merge of the generated surface (MaterialHlsl.h HlslMerge): `target` keeps its own parameters until
+// here; `source` is the other side, m its blend weight. The generated code already blended the normal and the glint.
+void MaterialsFitPendingMerge(inout MaterialsClosure target, MaterialsClosure source, float m)
+{
+    if (m >= 1.0f)
+    {
+        target.diffuseAlbedo = source.diffuseAlbedo;
+        target.f0 = source.f0;
+        target.f90 = source.f90;
+        target.roughness = source.roughness;
+        target.diffuseRoughness = source.diffuseRoughness;
+        target.emission = source.emission;
+        target.mediumTransmittance = source.mediumTransmittance;
+        target.mediumDistance = source.mediumDistance;
+        target.flags = (target.flags & ~MATERIALS_CLOSURE_MEDIUM) | (source.flags & MATERIALS_CLOSURE_MEDIUM);
+    }
+    else if (m > 0.0f)
+    {
+        MaterialsClosure x = target;
+        x.weight = 1.0f - m;
+        MaterialsClosure y = source;
+        y.weight = m;
+        y.crossing = target.crossing;
+        const MaterialsClosure merged = MaterialsFitMergeClosures(x, y, 0.0f);
+        const float crossing = target.crossing;
+        const float weight = target.weight;
+        const float3 normal = target.normal;
+        const float4 glint = target.glint;
+        const uint glintFlag = target.flags & MATERIALS_CLOSURE_GLINT;
+        target = merged;
+        target.crossing = crossing;
+        target.weight = weight;
+        target.normal = normal;
+        target.glint = glint;
+        target.flags = (target.flags & ~MATERIALS_CLOSURE_GLINT) | glintFlag;
+    }
+    MaterialsApplyFormRules(target);
+}
+
+// --- Tree operations (SlabFit.cpp FitTree) -----------------------------------------------------------------------------------
+
+void MaterialsFitMerge(inout MaterialsForm f, int i, int j)
+{
+    const int top = MaterialsFormClusterTop(f, i);
+    const float wi = f.weight[i];
+    const float wj = f.weight[j];
+    MaterialsClosure a = f.closures[i];
+    MaterialsClosure b = f.closures[j];
+    a.weight = wi;
+    b.weight = wj;
+    // Normals (SlabFit.h MergeNormals): one stays one; two take the weighted mean, the roughness widened by its shortening.
+    float3 normal = a.normal;
+    float widen = 0.0f;
+    if (wi <= 0.0f)
+    {
+        normal = b.normal;
+    }
+    else if (wj > 0.0f && dot(a.normal, b.normal) < 1.0f - 1.0e-6f)
+    {
+        const float3 sum = a.normal * wi + b.normal * wj;
+        const float length01 = length(sum) / (wi + wj);
+        if (length01 <= 1.0e-9f)
+        {
+            widen = 1.0f;
+        }
+        else
+        {
+            normal = normalize(sum);
+            widen = 2.0f * (1.0f - length01) / length01;
+        }
+    }
+    MaterialsClosure merged = MaterialsFitMergeClosures(a, b, widen);
+    merged.normal = normal;
+    // Glints (SlabFit.h MergeGlint): kept if either has one, the strength area-weighted.
+    const bool ga = (a.flags & MATERIALS_CLOSURE_GLINT) != 0u;
+    const bool gb = (b.flags & MATERIALS_CLOSURE_GLINT) != 0u;
+    merged.flags = (merged.flags & ~MATERIALS_CLOSURE_GLINT) | (ga || gb ? MATERIALS_CLOSURE_GLINT : 0u);
+    if ((ga || gb) && wi > 0.0f && wj > 0.0f)
+    {
+        f.glintWords[i] = ga ? f.glintWords[i] : f.glintWords[j];
+        f.glintStrength[i] = ((ga ? f.glintStrength[i] : 0.0f) * wi + (gb ? f.glintStrength[j] : 0.0f) * wj) / (wi + wj);
+    }
+    else if (wi <= 0.0f)
+    {
+        f.glintWords[i] = f.glintWords[j];
+        f.glintStrength[i] = f.glintStrength[j];
+    }
+    f.closures[i] = merged;
+    MaterialsFormAddToAncestors(f, j, top, -wj);
+    MaterialsFormAddToAncestors(f, i, top, wj);
+    f.weight[i] += wj;
+    MaterialsFormSplice(f, j);
+}
+
+// Layer(t, Layer(T, B)) -> Layer(Layer(t, T), B), the node ids keeping their roles.
+void MaterialsFitRotate(inout MaterialsForm f, int l)
+{
+    const int l2 = f.child1[l];
+    const int inner = f.child0[l2];
+    const float w = f.weight[l];
+    MaterialsFormReplace(f, l, l2);
+    f.child0[l2] = l;
+    f.parent[l] = l2;
+    f.side[l] = 0u;
+    f.child1[l] = inner;
+    f.parent[inner] = l;
+    f.side[inner] = 1u;
+    f.weight[l2] = w;
+    f.weight[l] = w;
+}
+
+void MaterialsFitFold(inout MaterialsForm f, int l)
+{
+    if (MaterialsFormIsLayer(f, f.child1[l]))
+    {
+        MaterialsFitRotate(f, l);
+    }
+    const int t = f.child0[l];
+    const int x = f.child1[l];
+    uint leaves;
+    uint layers;
+    MaterialsFormMembers(f, x, leaves, layers);
+    const float w = f.weight[l];
+    float presence = 0.0f;
+    [loop]
+    for (uint k = 0; k < f.closureCount; ++k)
+    {
+        presence += (leaves & (1u << k)) != 0u && w > 0.0f ? f.weight[k] / w : 0.0f;
+    }
+    presence = min(presence, 1.0f);
+    const float share = 1.0f / (float)max(countbits(leaves), 1u);
+    MaterialsClosure top = f.closures[t];
+    top.weight = f.weight[t];
+    const bool topGlint = (top.flags & MATERIALS_CLOSURE_GLINT) != 0u;
+    [loop]
+    for (uint k = 0; k < f.closureCount; ++k)
+    {
+        if ((leaves & (1u << k)) == 0u)
+        {
+            continue;
+        }
+        MaterialsClosure base = f.closures[k];
+        base.weight = f.weight[k];
+        const bool baseGlint = (base.flags & MATERIALS_CLOSURE_GLINT) != 0u;
+        MaterialsClosure folded = MaterialsFitFoldCover(top, base, w, presence, share);
+        folded.normal = base.normal;
+        folded.flags = (folded.flags & ~MATERIALS_CLOSURE_GLINT) | (baseGlint || topGlint ? MATERIALS_CLOSURE_GLINT : 0u);
+        if (!baseGlint && topGlint)
+        {
+            f.glintWords[k] = f.glintWords[t];
+            f.glintStrength[k] = f.glintStrength[t];
+        }
+        const float added = folded.weight - f.weight[k];
+        f.closures[k] = folded;
+        if ((int)k != x)
+        {
+            MaterialsFormAddToAncestors(f, (int)k, x, added);
+        }
+        f.weight[k] += added;
+    }
+    MaterialsFormReplace(f, l, x);
+    f.alive[l] = false;
+    f.alive[t] = false;
+}
+
+void MaterialsFitSink(inout MaterialsForm f, int s, int l)
+{
+    const int top = MaterialsFormClusterTop(f, s);
+    const float ws = f.weight[s];
+    MaterialsFormAddToAncestors(f, s, top, -ws);
+    MaterialsFormAddToAncestors(f, l, top, ws);
+    MaterialsFormSplice(f, s);
+    f.alive[s] = true;
+    const int m = (int)min(f.nodeCount, (uint)MATERIALS_FORM_MAX_NODES - 1u);
+    f.nodeCount = (uint)m + 1u;
+    const int bottom = f.child1[l];
+    f.kind[m] = (int)MATERIALS_SPLIT_MIX;
+    f.alive[m] = true;
+    f.parent[m] = l;
+    f.side[m] = 1u;
+    f.child0[m] = bottom;
+    f.child1[m] = s;
+    f.weight[m] = f.weight[bottom] + ws;
+    f.parent[bottom] = m;
+    f.side[bottom] = 0u;
+    f.parent[s] = m;
+    f.side[s] = 1u;
+    f.child1[l] = m;
+    f.weight[l] += ws;
+}
+
+void MaterialsFitApplyOp(inout MaterialsForm f, uint op)
+{
+    const uint kind = op & 0xffu;
+    const int first = (int)((op >> 8) & 0xffu);
+    const int second = (int)((op >> 16) & 0xffu);
+    if (kind == MATERIALS_FIT_MERGE)
+    {
+        MaterialsFitMerge(f, first, second);
+    }
+    else if (kind == MATERIALS_FIT_FOLD)
+    {
+        MaterialsFitFold(f, first);
+    }
+    else if (kind == MATERIALS_FIT_SINK)
+    {
+        MaterialsFitSink(f, first, second);
+    }
+    else if (kind == MATERIALS_FIT_DROP_VARIANT)
+    {
+        f.closures[first].flags &= ~MATERIALS_CLOSURE_GLINT;
+    }
+    else if (kind == MATERIALS_FIT_TO_SLAB)
+    {
+        MaterialsClosure c = f.closures[first];
+        c.weight = f.weight[first];
+        const float3 normal = c.normal;
+        c = MaterialsFitToSlab(c);
+        c.normal = normal;
+        f.closures[first] = c;
+    }
+}
+
+#endif // MATERIALS_SURFACE_FIT_HLSLI
