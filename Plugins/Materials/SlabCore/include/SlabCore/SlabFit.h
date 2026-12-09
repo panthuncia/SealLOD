@@ -86,13 +86,11 @@ namespace slab {
 
 	// --- Shapes, budgets and plans ---------------------------------------------------------------------------------------
 
-	// The provisional record size model (plan §16 items 7 and 17 own the real one): a simple pixel (one Slab closure, no
-	// split) has no record; otherwise a 4-byte header, kFitClosureBytes per closure, and per split a kind bit and a 15-bit
-	// weight, plus a path byte per closure.
-	inline constexpr uint32_t kFitHeaderBytes = 4;
-	inline constexpr uint32_t kFitClosureBytes = 16;
-	inline constexpr uint32_t kFitSplitBytes = 2;
-	inline constexpr uint32_t kFitPathBytes = 1;
+	// The record size is storage layout 7's (Materials_Storage_Layout.md §7): 4n (the shape word and n - 1 fraction words) + 16 per
+	// Slab + 8 per Fuzz + 32 per registered kind + 4 per extra basis (distinct NormalFormClosure::basis beyond the first) + 16
+	// per variant. One Slab closure without a variant counts as the simple pixel: no record (the fit cannot see whether F90 is
+	// derived; every budget's cap is at least 20 B, so that does not change a plan).
+	uint32_t FitRecordBytes(const NormalForm& form);
 
 	struct FitBudget {
 		uint32_t closures = 4;
@@ -113,7 +111,12 @@ namespace slab {
 		Fold = 1,  // first is a Layer whose top is one closure: the top folds into every base leaf; a Layer bottom is
 		           // rotated first (Layer(t, Layer(T, B)) = Layer(Layer(t, T), B)) and t folds into T
 		Sink = 2,  // first is a closure and second a Layer of the same Mix cluster: the closure moves into the Layer's bottom
+		// The two last resorts of the byte cap (Materials_Storage_Layout.md §7), in this order, only while the record is over
+		// its cap: drop first's variant (glint strength 0: the smooth lobe), then ToSlab a registered kind's closure.
+		DropVariant = 3,
+		ToSlab = 4,
 	};
+	const char* FitOpKindName(FitOpKind kind);
 
 	// Node ids are the split tree's: closure i is node i, split s is node (closures + s), in the form the plan was made for.
 	// A Sink adds one Mix split, with the next free id.
@@ -163,6 +166,11 @@ namespace slab {
 	// Flattens like FlattenSurface but keeps closures and splits of weight 0, so the result's shape is the program's and does
 	// not depend on weight values (no Shannon expansion: the graph must not read one weight value from two co-present
 	// operators).
-	NormalForm FlattenStructure(const SlabGraph& graph, const TexelSampler& sampler);
+	// closureNodes (optional) receives, per closure of the result, the graph's slab node it came from.
+	NormalForm FlattenStructure(const SlabGraph& graph, const TexelSampler& sampler, std::vector<NodeId>* closureNodes = nullptr);
+
+	// The form without the closures marked in `remove` (each with its parent split, which its sibling takes over; absolute
+	// weights are kept). For stand-ins of the empty surface, which storage prunes (normal form N3).
+	NormalForm PruneClosures(const NormalForm& form, const std::vector<bool>& remove);
 
 } // namespace slab

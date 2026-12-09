@@ -11,11 +11,13 @@ endif()
 
 add_library(SlabCore STATIC
     "include/SlabCore/MaterialCompiler.h"
+    "include/SlabCore/MaterialDerivatives.h"
     "include/SlabCore/MaterialGraph.h"
     "include/SlabCore/MaterialNodeDefs.h"
     "include/SlabCore/MaterialProgram.h"
     "include/SlabCore/MaterialProviders.h"
     "include/SlabCore/MaterialReference.h"
+    "include/SlabCore/MaterialReport.h"
     "include/SlabCore/MaterialTypes.h"
     "include/SlabCore/MaterialValidate.h"
     "include/SlabCore/SlabCompiler.h"
@@ -35,12 +37,15 @@ add_library(SlabCore STATIC
     "include/SlabCore/SlabTables.h"
     "include/SlabCore/SlabValidate.h"
     "src/MaterialCompiler.cpp"
+    "src/MaterialDerivatives.cpp"
+    "src/MaterialFitCompile.cpp"
     "src/MaterialGraph.cpp"
     "src/MaterialNodeDefs.cpp"
     "src/MaterialNodeDefs.inc"
     "src/MaterialProgram.cpp"
     "src/MaterialProviders.cpp"
     "src/MaterialReference.cpp"
+    "src/MaterialReport.cpp"
     "src/MaterialStdlibCpu.cpp"
     "src/MaterialStdlibCpu.h"
     "src/MaterialTypes.cpp"
@@ -111,6 +116,12 @@ target_link_libraries(MaterialReferenceTests PRIVATE SlabCore SlabTablesBaked)
 # MaterialCompilerFixtureTests (Plugins/Materials), which links the loader.
 add_executable(MaterialCompilerTests "tests/MaterialCompilerTests.cpp")
 target_link_libraries(MaterialCompilerTests PRIVATE SlabCore SlabTablesBaked)
+# OP2 stage 2: forward-mode derivatives against central finite differences, and the compiler's budget fit (plans per preset,
+# SurfaceLite, overlay plans, the fit error table per kind pair, the report).
+add_executable(MaterialDerivativeTests "tests/MaterialDerivativeTests.cpp")
+target_link_libraries(MaterialDerivativeTests PRIVATE SlabCore SlabTablesBaked)
+add_executable(MaterialFitCompileTests "tests/MaterialFitCompileTests.cpp")
+target_link_libraries(MaterialFitCompileTests PRIVATE SlabCore SlabTablesBaked)
 
 # The f64 reference for scripts (furnace predictions and the like).
 add_executable(SlabReferenceTool "tools/SlabReferenceTool.cpp")
@@ -123,7 +134,7 @@ target_link_libraries(SlabTablesBaked PUBLIC SlabCore)
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)
 
-foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
+foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests MaterialDerivativeTests MaterialFitCompileTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
     set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
     if(MSVC)
@@ -142,3 +153,5 @@ add_test(NAME SlabSurfaceTests COMMAND SlabSurfaceTests)
 add_test(NAME MaterialGraphTests COMMAND MaterialGraphTests)
 add_test(NAME MaterialReferenceTests COMMAND MaterialReferenceTests)
 add_test(NAME MaterialCompilerTests COMMAND MaterialCompilerTests)
+add_test(NAME MaterialDerivativeTests COMMAND MaterialDerivativeTests)
+add_test(NAME MaterialFitCompileTests COMMAND MaterialFitCompileTests)

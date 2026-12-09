@@ -268,6 +268,10 @@ namespace slab::mg {
 		std::string name;
 		GraphBody body;
 		std::vector<Value> literals; // shared by the root and every function body
+		// Numeric literals the compiler keeps static on an input that would make them slots (a fold of static values, a
+		// declaration's fallback). The compiler's canonical graph lists them, so recompiling it gives the same program. Builders
+		// and loaders leave it empty.
+		std::vector<uint32_t> staticLiterals;
 		std::vector<ExternalDecl> externals;
 		std::vector<GraphFunction> functions;
 		std::vector<CustomNodeDef> customDefs;

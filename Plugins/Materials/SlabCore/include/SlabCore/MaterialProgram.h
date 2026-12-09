@@ -21,13 +21,16 @@
 #include <string>
 #include <vector>
 
+#include "SlabCore/MaterialDerivatives.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialProviders.h"
+#include "SlabCore/SlabFit.h"
 
 namespace slab::mg {
 
 	// Bumped when the compiler's canonical form or identity serialisation changes (every program hash changes with it).
-	inline constexpr uint32_t kMaterialCompilerVersion = 1;
+	// 2: OP2 stage 2 (derivative plans, budget fits in the identity, static numerics marked in the canonical graph).
+	inline constexpr uint32_t kMaterialCompilerVersion = 2;
 	// Bumped when PackConstantLayout or the block encoding changes.
 	inline constexpr uint32_t kConstantLayoutVersion = 1;
 
@@ -102,12 +105,14 @@ namespace slab::mg {
 	// Per-output slices (plan §3.6, §4.1 stage 5). Coverage, Displacement and Surface are the IR's slices (SliceBits); Occlusion
 	// and each blend export are outputs read by the shading slice, listed separately so a consumer that wants only one of them
 	// (AO, the run-time composition's blend weights) knows what it needs.
-	enum class SliceOutput : uint8_t { Surface = 0, Coverage, Displacement, Occlusion, Blend };
+	// SurfaceLite is the Surface slice fitted to one closure (plan §4.1 stage 7): it reads what Surface reads; its fit is
+	// Program::surfaceLite.
+	enum class SliceOutput : uint8_t { Surface = 0, Coverage, Displacement, Occlusion, Blend, SurfaceLite };
 	const char *SliceOutputName(SliceOutput output);
 
 	struct ProgramSlice {
 		SliceOutput output = SliceOutput::Surface;
-		std::string name;						// "surface", "coverage", "displacement", "occlusion", "blend.<name>"
+		std::string name;						// "surface", "surfacelite", "coverage", "displacement", "occlusion", "blend.<name>"
 		bool present = false;					// the output exists (and the slice has something to evaluate)
 		RequirementSet requirements;			// what the consumer must fetch for this slice alone
 		std::vector<std::string> providers;		// bound provider names, sorted
@@ -171,6 +176,43 @@ namespace slab::mg {
 		uint32_t roleCount = 0;	  // the maximal program's role count
 	};
 
+	// --- The budget fit (plan §4.1 stage 7, §6.4; Materials_Fit.md; Materials_Storage_Layout.md §7) ----------------------------
+
+	// A quality setting's per-pixel budget (OD5). The presets are a compiler option; their numbers enter program identity, since
+	// the plans they give are code the kernel runs.
+	struct BudgetPreset {
+		std::string name;
+		FitBudget budget;
+	};
+	// OD5: high 4 closures, 2 covers, 96 B; medium 2, 1, 48 B; low (SurfaceLite) 1, 0, 36 B.
+	inline std::vector<BudgetPreset> DefaultBudgetPresets() {
+		return {{"high", {4, 2, 96}}, {"medium", {2, 1, 48}}, {"low", {1, 0, 36}}};
+	}
+	// The SurfaceLite slice's budget: one closure, no cover, the low cap.
+	inline constexpr FitBudget kSurfaceLiteBudget{1, 0, 36};
+
+	// One preset's plan for the program's surface. Shape-only: the same for every instance of the program.
+	struct ProgramFit {
+		std::string preset;
+		FitBudget budget;
+		FitPlan plan;			  // empty when the surface fits; plan.before / plan.after count the fit's shape
+		uint32_t recordBytes = 0; // a complex pixel's record after the fit (the surface's own when the plan is empty)
+	};
+
+	// An overlay source's declared shape (OD19): the closures and covers its surface can have, typically one slab.
+	struct OverlayShape {
+		std::string name;
+		OverlayOperator op = OverlayOperator::MixOver;
+		NormalForm shape; // weights are ignored
+	};
+	// One (program, overlay source, preset) plan. plan.endpointExact: both run-time endpoints are reproduced exactly.
+	struct ProgramOverlayFit {
+		std::string source;
+		std::string preset;
+		OverlayOperator op = OverlayOperator::MixOver;
+		FitPlan plan;
+	};
+
 	struct CompileStatistics {
 		uint32_t sourceNodes = 0; // root body plus every inlined function body
 		uint32_t inlinedCalls = 0;
@@ -189,6 +231,16 @@ namespace slab::mg {
 		CoverageInfo coverage;
 		SurfaceShape surface;
 		ProgramFamily family;
+		// Stage 6: coordinate derivatives (MaterialDerivatives.h), the data the HLSL backend emits.
+		DerivativePlan derivatives;
+		// Stage 7: the surface as the fit sees it (FlattenStructure of the program, empty-surface stand-ins pruned, normals and
+		// glint variants annotated; its weights are those of the compile that made it and mean nothing), the plan per preset,
+		// SurfaceLite's and the overlay plans. A surface the reference cannot lower has none (a diagnostic says so).
+		NormalForm fitShape;
+		bool fitted = false;
+		std::vector<ProgramFit> fits;
+		ProgramFit surfaceLite;
+		std::vector<ProgramOverlayFit> overlayFits;
 		AlphaMode alphaMode = AlphaMode::Opaque;
 		bool twoSided = false;
 		std::vector<std::pair<std::string, uint32_t>> providerVersions; // bound providers: part of the identity
@@ -197,6 +249,7 @@ namespace slab::mg {
 
 		const ConstantLayout &Constants(ConstantClass cls = ConstantClass::MaterialConstant) const { return layouts[static_cast<uint32_t>(cls)]; }
 		const ProgramSlice *FindSlice(std::string_view name) const;
+		const ProgramFit *FindFit(std::string_view preset) const;
 	};
 
 	struct Instance {

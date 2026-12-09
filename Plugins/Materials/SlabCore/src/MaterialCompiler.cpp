@@ -336,6 +336,11 @@ namespace slab::mg {
 				return out;
 			}
 
+			// A numeric literal the source's canonical form kept static (MaterialGraph::staticLiterals).
+			bool MarkedStatic(uint32_t literal) const {
+				return std::find(g.staticLiterals.begin(), g.staticLiterals.end(), literal) != g.staticLiterals.end();
+			}
+
 			uint32_t Push(WNode n) {
 				nodes.push_back(std::move(n));
 				return static_cast<uint32_t>(nodes.size() - 1);
@@ -407,6 +412,9 @@ namespace slab::mg {
 							WLit lit;
 							lit.value = v;
 							lit.cls = Classify(info[k].type, info[k].uniform, false, info[k].name, false, v);
+							if (lit.cls == LitClass::Slot && MarkedStatic(inputs[k].literal)) {
+								lit.cls = LitClass::Static;
+							}
 							lit.token = Hasher(uid).U(k).Get();
 							if (familyCall && k < plan->modes.size() && plan->optional[k] >= 0) {
 								const FamilyOptionalInput &opt = plan->spec->optional[plan->optional[k]];
@@ -462,6 +470,9 @@ namespace slab::mg {
 							WLit lit;
 							lit.value = v;
 							lit.cls = Classify(in.type, in.uniform, k < info.size() && info[k].kindStatic, in.name, texture, v);
+							if (lit.cls == LitClass::Slot && MarkedStatic(inputs[k].literal)) {
+								lit.cls = LitClass::Static;
+							}
 							lit.token = Hasher(uid).U(k).Get();
 							in.ref = WRef::Literal(std::move(lit));
 						}
@@ -1291,6 +1302,9 @@ namespace slab::mg {
 							switch (l.cls) {
 							case LitClass::Static:
 								cg.literals.push_back(l.value);
+								if (IsFloatValued(l.value.type) || l.value.type == BaseType::Integer || l.value.type == BaseType::Boolean) {
+									cg.staticLiterals.push_back(input.literal); // so a recompile of the canonical graph keeps it static
+								}
 								break;
 							case LitClass::Slot: {
 								Value zero = Value::Of(l.value.type);
@@ -1473,6 +1487,7 @@ namespace slab::mg {
 				BuildSlices(p, slices, link, literalSlot, literalRole);
 				ClassifyCoverage(p, slices, link);
 				ShapeSurface(p);
+				p.derivatives = AnalyzeDerivatives(cg, &link);
 
 				e.structure = StructureHash(p, link, literalSlot, literalRole);
 				e.instance.values = std::move(slotValues);
@@ -1608,6 +1623,8 @@ namespace slab::mg {
 				std::vector<Spec> specs;
 				const MaterialOutputs &o = cg.outputs;
 				specs.push_back({SliceOutput::Surface, "surface", Slice::Surface, Cone(cg, o.surface), o.surface.Valid()});
+				// SurfaceLite: the same graph fitted to one closure (Program::surfaceLite), so it reads what the surface reads.
+				specs.push_back({SliceOutput::SurfaceLite, "surfacelite", Slice::Surface, Cone(cg, o.surface), o.surface.Valid()});
 				const std::vector<bool> coverage = bySlice(kSliceCoverage);
 				specs.push_back({SliceOutput::Coverage, "coverage", Slice::Coverage, coverage,
 								 o.alphaMode != AlphaMode::Opaque || std::find(coverage.begin(), coverage.end(), true) != coverage.end()});
@@ -1696,6 +1713,29 @@ namespace slab::mg {
 				std::string why;	   // why not bakeable
 			};
 
+			// The UV set a declaration reads, or -1: uvN by name, or a bound alias (USD's `st`): a host vector2 provider that requires a
+			// texcoord. Its set is its stream's (uvN), else 0.
+			static int32_t TexcoordSet(const ExternalDecl &decl, const Binding *b) {
+				const auto parse = [](const std::string &name) -> int32_t {
+					if (name.size() >= 3 && name.rfind("uv", 0) == 0 && std::all_of(name.begin() + 2, name.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+						return std::atoi(name.c_str() + 2);
+					}
+					return -1;
+				};
+				if (const int32_t set = parse(decl.name); set >= 0) {
+					return set;
+				}
+				if (b && b->provider && b->provider->shape == ProviderShape::Host && b->provider->type.base == BaseType::Vector2 &&
+					(b->provider->requirements.bits & kRequireTexcoord) && b->provider->slotClass == SlotClass::None) {
+					const std::vector<std::string> &streams = b->provider->requirements.streams;
+					if (streams.empty()) {
+						return 0;
+					}
+					return streams.size() == 1 ? parse(streams[0]) : -1;
+				}
+				return -1;
+			}
+
 			static Dep LiteralDep(const Value &v, bool slot) {
 				Dep d;
 				d.uniform = true;
@@ -1745,11 +1785,10 @@ namespace slab::mg {
 				case NodeClass::External: {
 					const ExternalDecl &decl = cg.externals[n.external];
 					const Binding *b = n.external < link.bindings.size() ? &link.bindings[n.external] : nullptr;
-					const bool texcoord = decl.name.size() >= 3 && decl.name.rfind("uv", 0) == 0 &&
-										  std::all_of(decl.name.begin() + 2, decl.name.end(), [](char c) { return c >= '0' && c <= '9'; });
-					if (texcoord) {
+					const int32_t uvSet = TexcoordSet(decl, b);
+					if (uvSet >= 0) {
 						d.affine = true;
-						d.uvSet = std::atoi(decl.name.c_str() + 2);
+						d.uvSet = uvSet;
 						d.bakeable = true;
 					} else if (b && b->provider && b->provider->slotClass != SlotClass::None && !b->provider->timeDependent) {
 						d.uniform = true;
@@ -2186,8 +2225,26 @@ namespace slab::mg {
 			return r;
 		}
 
-		uint64_t FinalHash(uint64_t structure, const Program &p) {
+		uint64_t FinalHash(uint64_t structure, const Program &p, const CompileOptions &options) {
 			Hasher h(structure);
+			// The fit's presets and the overlay shapes: the plans they give are code the kernel runs (plan §5.1's Fit step).
+			h.U(0xF17).U(options.budgets.size());
+			for (const BudgetPreset &b : options.budgets) {
+				h.Str(b.name).U(b.budget.closures).U(b.budget.covers).U(b.budget.recordBytes);
+			}
+			h.U(options.overlays.size());
+			for (const OverlayShape &o : options.overlays) {
+				h.Str(o.name).U(static_cast<uint64_t>(o.op)).U(o.shape.closures.size()).U(o.shape.splits.size());
+				for (const NormalFormSplit &sp : o.shape.splits) {
+					h.U(static_cast<uint64_t>(sp.kind));
+				}
+				for (const NormalFormClosure &c : o.shape.closures) {
+					h.U(static_cast<uint64_t>(c.parameters.kind)).U(c.parameters.hasMedium ? 1 : 0).U(c.basis).U(c.variant ? 1 : 0).U(c.path.size());
+					for (const NormalFormStep &st : c.path) {
+						h.U(st.split).U(st.side);
+					}
+				}
+			}
 			for (const ConstantLayout &l : p.layouts) {
 				h.U(0xB0).U(l.size).U(l.slots.size());
 				for (const ConstantSlot &s : l.slots) {
@@ -2345,7 +2402,7 @@ namespace slab::mg {
 			// The family id names the function, its version and the maximal program's structure; the maximal program is then a
 			// member like any other (every optional input present, its own role numbering), so a member with every input present
 			// compiles to exactly the maximal program.
-			family.id = Hasher(0xFA).Str(family.function).U(family.version).U(FinalHash(maxFront.emitted.structure, maximal)).Get();
+			family.id = Hasher(0xFA).Str(family.function).U(family.version).U(FinalHash(maxFront.emitted.structure, maximal, options)).Get();
 			family.blockSize = maximal.Constants().size;
 			family.roleCount = static_cast<uint32_t>(maximal.roles.size());
 			maximal.family = family;
@@ -2354,7 +2411,7 @@ namespace slab::mg {
 			for (uint32_t r = 0; r < maximal.roles.size(); ++r) {
 				maximal.roles[r].familyRole = r;
 			}
-			maximal.hash.value = FinalHash(maxFront.emitted.structure, maximal);
+			maximal.hash.value = FinalHash(maxFront.emitted.structure, maximal, options);
 			family.maximal = maximal.hash;
 			if (ApplyFamilyLayout(*program, instance, front.emitted.roleTokens, maximal, maxFront.emitted.roleTokens)) {
 				family.valid = true;
@@ -2369,8 +2426,18 @@ namespace slab::mg {
 				family = {};
 			}
 		}
-		program->hash.value = FinalHash(front.emitted.structure, *program);
+		// Stage 6's plan reports an impure node whose gradient is read; validation rejects those first, so this is a backstop.
+		result.diagnostics.insert(result.diagnostics.end(), program->derivatives.diagnostics.begin(), program->derivatives.diagnostics.end());
+		if (HasErrors(program->derivatives.diagnostics)) {
+			result.proxy = true;
+		}
+		// Stage 7: the budget fit (shape-only plans; their presets are in the hash below).
+		FitProgram(*program, instance, registry, options, result.diagnostics);
+		program->hash.value = FinalHash(front.emitted.structure, *program, options);
 		instance.program = program->hash;
+		if (options.tables && program->fitted) {
+			result.fitErrors = MeasureFitErrors(*program, instance, registry, *options.tables, options.fitInputs);
+		}
 		result.program = std::move(program);
 		result.instance = std::move(instance);
 		return result;

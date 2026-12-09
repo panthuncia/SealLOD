@@ -219,7 +219,11 @@ if(TARGET MaterialXFormat)
     add_executable(MaterialCompilerFixtureTests tests/MaterialCompilerFixtureTests.cpp)
     target_link_libraries(MaterialCompilerFixtureTests PRIVATE ORGMaterialsMtlx SlabTablesBaked)
     set_target_properties(MaterialCompilerFixtureTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests)
+    # Compiles documents and prints each program's report, as text or JSON (docs/material/Materials_Compiler.md §10).
+    add_executable(MaterialsCompileReport tools/MaterialsCompileReport.cpp)
+    target_link_libraries(MaterialsCompileReport PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    set_target_properties(MaterialsCompileReport PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests MaterialsCompileReport)
         target_compile_definitions(${_target} PRIVATE NOMINMAX)
         if(MSVC)
             target_compile_options(${_target} PRIVATE /Zc:preprocessor /EHsc)
@@ -231,6 +235,8 @@ if(TARGET MaterialXFormat)
     add_test(NAME MaterialsMtlxTestSuite
         COMMAND MaterialsMtlxLoadTests ${_materials_mtlx_args} --testsuite "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
     add_test(NAME MaterialCompilerFixtureTests COMMAND MaterialCompilerFixtureTests ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})
+    add_test(NAME MaterialsCompileReportSmoke
+        COMMAND MaterialsCompileReport ${_materials_mtlx_args} --json "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/over_budget.mtlx")
     add_test(NAME MaterialCompilerTestSuite
         COMMAND MaterialCompilerFixtureTests ${_materials_mtlx_args} --testsuite "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
 endif()

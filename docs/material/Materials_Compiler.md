@@ -1,16 +1,22 @@
 # The material compiler (front half)
 
-OP2 stage 1 of Materials_Overhaul_Plan.md: plan §4.1 stages 1-5 and the coverage classes of §5.4. The compiler turns a
-`MaterialGraph` (Materials_Graph_IR.md) into a shared **program** and a per-material **instance**. It lives in SlabCore
-and stays renderer-free. Nothing in the renderer calls it yet. Derivatives, the budget fit, reports (stage 2) and code
-generation (OP3) come later.
+OP2 of Materials_Overhaul_Plan.md: plan §4.1 stages 1-8 without HLSL emission, the coverage classes of §5.4, and the
+budget fit of §6.4. The compiler turns a `MaterialGraph` (Materials_Graph_IR.md) into a shared **program** and a
+per-material **instance**. It lives in SlabCore and stays renderer-free. Nothing in the renderer calls it yet. Stage 1
+built §1-7; stage 2 added derivatives (§8), the budget fit (§9) and reports (§10). Code generation is OP3.
 
 | File | Contents |
 |---|---|
-| `SlabCore/include/SlabCore/MaterialProgram.h`, `src/MaterialProgram.cpp` | `Program`, `Instance`, constant layouts and their packing, `InstantiateProgram`, `DescribeProgram` |
+| `SlabCore/include/SlabCore/MaterialProgram.h`, `src/MaterialProgram.cpp` | `Program`, `Instance`, constant layouts and their packing, `InstantiateProgram`, `DescribeProgram`, budget presets |
 | `SlabCore/include/SlabCore/MaterialCompiler.h`, `src/MaterialCompiler.cpp` | `CompileMaterial`, `RebuildInstance`, families, `CheckEquivalence` |
+| `SlabCore/include/SlabCore/MaterialDerivatives.h`, `src/MaterialDerivatives.cpp` | The derivative plan and the CPU gradient evaluator (§8) |
+| `SlabCore/src/MaterialFitCompile.cpp` | `FitProgram`, `FitForm`, `MeasureFitErrors` (§9) |
+| `SlabCore/include/SlabCore/MaterialReport.h`, `src/MaterialReport.cpp` | The report as text and JSON (§10) |
 | `SlabCore/tests/MaterialCompilerTests.cpp` | Purpose-built graphs (target `MaterialCompilerTests`) |
+| `SlabCore/tests/MaterialDerivativeTests.cpp` | Hand rules and the evaluator against finite differences (target `MaterialDerivativeTests`) |
+| `SlabCore/tests/MaterialFitCompileTests.cpp` | Fits per preset, the kind-pair error table, last resorts, overlays, the report (target `MaterialFitCompileTests`) |
 | `Plugins/Materials/tests/MaterialCompilerFixtureTests.cpp` | The 26 fixtures and MaterialX's stdlib test suite (targets `MaterialCompilerFixtureTests`, `MaterialCompilerTestSuite`) |
+| `Plugins/Materials/tools/MaterialsCompileReport.cpp` | Loads `.mtlx` documents, compiles, prints reports (§10) |
 
 ## 1. Use
 
@@ -33,7 +39,8 @@ node) still compile; `proxy` says the material renders as its proxy.
    `Default` policy and no marker, becomes its default (its `default` input, else the declaration's fallback). Marker,
    required and stage-mixed declarations stay as external nodes.
 3. **Classify literals** (language reference §1.1). Every unconnected input is one of:
-   - *static*: surface literals, strings, uniform integers and booleans, kind-static inputs, `constant` address modes;
+   - *static*: surface literals, strings, uniform integers and booleans, kind-static inputs, `constant` address modes,
+     and numeric literals the input graph marks static (`MaterialGraph::staticLiterals`, below);
    - *binding*: filenames, texture handles, the sampler strings `uaddressmode`, `vaddressmode` (unless `constant`) and
      `filtertype`;
    - *slot*: every other number (floats, vectors, colours, matrices, non-uniform integers and booleans).
@@ -66,8 +73,12 @@ node) still compile; `proxy` says the material renders as its proxy.
      occlusion, blend exports by name). Commutative operands are visited in the order of their structural hashes. The
      order, and with it every index, does not depend on the source graph's order or names.
 6. **Emit.** The canonical `MaterialGraph`: slot literals zeroed and binding strings emptied (the template),
-   declarations re-created for the canonical nodes, spaces re-inferred. Then slots, roles, layouts, slices, the coverage
-   class, the surface shape and the identity.
+   declarations re-created for the canonical nodes, spaces re-inferred. Every numeric static literal is listed in
+   `staticLiterals`, so a recompile of the canonical graph keeps it static (a declaration's fallback, a fold of uniform
+   values on a non-uniform input). Then slots, roles, layouts, slices (`surface`, `surfacelite`, `coverage`,
+   `displacement`, `occlusion`), the coverage class, the surface shape, the derivative plan (§8) and the identity.
+7. **Fit** (§9). The surface as a normal-form shape, a plan per budget preset, SurfaceLite's plan and the overlay plans.
+   With `CompileOptions::tables`, each fit's error at the instance.
 
 ## 3. Program and instance
 
@@ -155,22 +166,144 @@ same inputs and compares what a consumer sees: proxy, coverage, cutoff, occlusio
 blend exports, the surface's response (`NormalFormModel::Evaluate` at 16 x 16 direction pairs) and emission. The
 tolerance is relative, |a - b| <= t (1 + |b|). With `InstanceValues::Block` the program reads the block's binary32 values.
 
-Results (2026-12-09):
+Results (2026-12-09, after stage 2):
 
 - `MaterialCompilerTests` (10 cases, under 1 s): layouts and their round trip; identity under reorder, rename, value and
   texture-name edits, and its change under a structural edit, a texture-sharing change and an endpoint crossed;
   commutative operands; mask identity (N6); functions called twice; slices' requirement sets; coverage classes on 12
   purpose-built graphs; slot classes; families; the check catching a wrong slot value and a wrong texture.
-- `MaterialCompilerFixtureTests` (about 2.5 s): 26 fixtures, 28 materials, **28 distinct programs** (no two fixture
-  materials share a structure). Coverage: 26 class 0, 2 class 3 (`M_programmable_coverage` reads `Pworld`, as built;
-  `M_usd_preview_surface` reads the `st` stream, see §9). Every material is equivalent at f64 and within 1.2e-7 at
-  binary32, rebuilds its own instance, and its canonical graph recompiles to the same program, also with every slot value
-  moved. 26 value graphs (outputs as blend exports, on a stand-in closure) are equivalent too.
+- `MaterialCompilerFixtureTests` (about 3.5 s): 26 fixtures, 28 materials, **28 distinct programs** (no two fixture
+  materials share a structure). Coverage: 26 class 0, 1 class 2 (`M_usd_preview_surface`: with `st` registered as an
+  alias of UV set 0 its coverage is UV-space, but not one channel times a factor), 1 class 3 (`M_programmable_coverage`
+  reads `Pworld`, as built). Every material is equivalent at f64 and within 1.2e-7 at binary32, rebuilds its own
+  instance, and its canonical graph recompiles to the same program, also with every slot value moved; **no program
+  respecialises** on the recompile (the test requires 0). Every material is fitted at every preset and SurfaceLite within
+  budget, with coverage and U kept; the test prints record bytes and the albedo error per preset. 26 value graphs (outputs
+  as blend exports, on a stand-in closure) are equivalent too.
 - `MaterialCompilerTestSuite` (about 1 s): 79 documents, 478 value graphs, 477 compiled and equivalent (294 distinct
   programs), 1 skipped for a load error. Outputs of types a blend export cannot carry (integer, boolean, matrix, string,
-  4-vectors: 206) are not compared.
+  4-vectors: 206) are not compared. No program respecialises.
+- `MaterialDerivativeTests` (under 1 s) and `MaterialFitCompileTests` (about 1.5 s): §8 and §9.
 
-## 8. Decisions
+## 8. Derivatives (plan §4.1 stage 6; language reference §3)
+
+`AnalyzeDerivatives(graph)` makes the plan the HLSL backend emits; `Program::derivatives` holds it for the canonical graph.
+
+- **Rules per node** (`GradientRule`): `Zero` (literals, piecewise-constant nodes such as `floor`, `ceil`, `round`,
+  `sign` and the logic nodes, integer and boolean outputs), `Analytic` (a hand rule, `PrimitiveTangent`), `Finite`
+  (three-point evaluation), `Seed` (an external value: host-fetched gradients), `None` (texture samples, custom nodes with
+  rule none), `Passthrough` and `Provided` (custom nodes' stated rules).
+- **Hand rules** cover 323 definitions: the arithmetic and unary math nodes, `min`, `max`, `clamp`, `smoothstep`,
+  `remap`, `mix`, `invert`, the vector nodes (`dotproduct`, `crossproduct`, `magnitude`, `normalize`), `combine*`,
+  `extract`, `convert`, the conditionals (the selected side's gradient), `transpose`, `transformmatrix`,
+  `transformpoint`, `transformvector`, and the compositing nodes (`plus` ... `outside`). Everything else with a float
+  output is `Finite`: the noise family, `rotate2d`, `rotate3d`, `transformnormal` (it normalises), `determinant`,
+  `invertmatrix`.
+- **Consumers** (`GradientConsumer`): a texture's `texcoord` (`Sample`), `splitlr` and `splittb`'s `texcoord`
+  (`Split`), a custom node's passthrough or provided inputs (`Custom`), and `heighttonormal`'s `in`
+  (`HeightToNormal`: three-point evaluation of the whole input subgraph, samples included; counted in
+  `threePointSubgraphs`, not propagated as duals).
+- **Duals.** A node carries a dual (value plus d/dX, d/dY) when it lies in a consumer's backward cone *and* a seed
+  reaches it through gradient-passing inputs. A sample's result, a selection's condition (`value1`, `value2`) and a
+  node that reads only sample results and literals carry none. `seeds` lists the external declarations whose gradient
+  is read.
+- **Impure custom nodes.** An impure node without a stated rule (or with rule `finite`) whose gradient is read is an
+  `ImpureCoordinate` error. Validation reports it too; the plan's diagnostic is appended to the compile's, and the
+  material compiles as its proxy.
+
+`EvaluateGradients` is the CPU evaluator: values from the f64 reference, gradients forward over the plan. Seeds come from
+`GradientInputs::seeds` by declaration name, only when the declaration is bound and the sample has its value; otherwise
+an external takes its `default` port's gradient. Three-point nodes use `f(x + dx) - f(x)` per direction; custom nodes
+use CPU twins from `GradientInputs`.
+
+`MaterialDerivativeTests` checks:
+
+- every hand-rule definition against central differences at 16 random points (floats in [0.2, 0.9], random index and
+  space strings). A point where differences at h and h/2 disagree is a kink and is skipped. 5164 points compared, 4
+  skipped; the worst relative error is 2.6e-7;
+- a chain (`sin`, `divide`, `dotproduct`, `normalize`) against central differences of the seeds, to 1e-6;
+- a dependent read: the second sample's coordinate has exactly the UV's gradient;
+- `ifgreater` with and without the branch flag, on both sides of the condition;
+- three-point nodes (`rotate2d`, `noise2d`) against the explicit secant, to 1e-12;
+- `splitlr` and `heighttonormal` consumers;
+- custom nodes: impure without a rule fails to compile; `none`, `passthrough`, `provided` and pure `finite` give the
+  expected gradients.
+
+## 9. The budget fit (plan §4.1 stage 7, §6.4)
+
+`FitProgram` runs at the end of `CompileMaterial`.
+
+1. **The shape.** `FitForm` instantiates the program, evaluates the reference at a sample (`CompileOptions::fitInputs`;
+   default: geometric defaults and every texel 0.5), lowers the surface and flattens it with `FlattenStructure`, which
+   keeps zero weights. Each closure is traced back to its canonical node: surface nodes are renamed `c<id>` before
+   evaluation, and the lowered slab's source label names it. The reference's stand-in for the empty surface is pruned
+   (`PruneClosures`, normal form N3). Two annotations feed the record size: `basis` (closures that read one normal port,
+   or one literal normal, share a basis; a field surface has its own) and `variant` (a glint).
+2. **Plans.** `PlanFit(shape, budget)` per preset in `CompileOptions::budgets` (OD5 by default: `high` 4/2/96 B,
+   `medium` 2/1/48 B, `low` 1/0/36 B), and SurfaceLite at `kSurfaceLiteBudget` (1/0/36 B: one closure, no cover). The
+   plans read only the shape, so a weight edit gives the same plans (tested).
+3. **Record bytes** are storage layout 7's (`FitRecordBytes`): 4n + 16 per Slab + 8 per Fuzz + 32 per registered kind +
+   4 per extra basis + 16 per variant. One Slab without a variant is the simple pixel (0 B). `ProgramFit::recordBytes`
+   counts a fitted single Slab as 20 B (a merge makes F90 free), and an unfitted one as 0 B only when `maySimple`.
+4. **Last resorts.** `FitOpKind::DropVariant` (cost 4) and `FitOpKind::ToSlab` of a registered kind (cost 5) are
+   candidates only while the record is over its byte cap and nothing else reduces anything. Tested: a glinting slab
+   (36 B) under a 24 B cap drops the variant; a registered kind (36 B) under 24 B becomes a Slab.
+5. **Overlays** (OD19). For each `CompileOptions::overlays` source shape and each preset, `PlanOverlayFit`. The plan
+   reports `endpointExact`.
+6. **Errors.** With `CompileOptions::tables`, `MeasureFitErrors` applies each plan at the instance and compares with the
+   unfitted form: directional albedo at mu = 1, 0.8, 0.5, 0.25, 0.1 (grid 32), the largest absolute difference and the
+   largest gain over channels, plus root coverage and the occupied transmittance U at normal incidence. The unfitted
+   form is the reference because it equals the enumerated-path reference to 1e-12 except a covered lobe over a random
+   context (Materials_Normal_Form.md).
+
+Presets and overlay shapes enter program identity (`FinalHash`). The plans do not: they follow from the structure.
+
+Kind-pair table (`MaterialFitCompileTests`; `Mix` at w 0.4, `Layer` with thickness 1e-3; a pair fits high and medium
+exactly, so these are the `low` and SurfaceLite errors, max |albedo - reference|):
+
+| Pair | Mix | Layer a over b | Layer b over a |
+|---|---|---|---|
+| dielectric, dielectric | 0.000 | 0.000 | |
+| dielectric, metal | 0.014 | 0.000 | 0.000 |
+| dielectric, coat | 0.153 | 0.000 | 0.332 |
+| dielectric, fuzz | 0.136 | 0.000 | 0.132 |
+| metal, metal | 0.000 | 0.000 | |
+| metal, coat | 0.092 | 0.000 | 0.186 |
+| metal, fuzz | 0.091 | 0.000 | 0.173 |
+| coat, coat | 0.000 | 0.100 | |
+| coat, fuzz | 0.401 | 0.487 | 0.411 |
+| fuzz, fuzz | 0.000 | 0.332 | |
+
+An opaque top hides its base, so folding it is exact. The large errors are grazing directions: the leaf rules match
+albedo at normal incidence and on average, not per direction. The magnitudes agree with SlabFitTests' own table. A
+four-closure, three-cover graph errs 0.095 at high, 0.090 at medium and 0.325 at low. Coverage and U are kept to 1e-9
+in every case.
+
+Fixtures (record bytes and albedo error at high / medium / low): `M_over_budget` 72 B 0.021 / 32 B 0.145 / 20 B 0.230;
+`M_layer_over_mix` 52 B exact / 40 B 0.344 / 20 B 0.376; `M_open_pbr_surface` 56 B exact / 36 B 0.083 / 20 B 0.155;
+`M_standard_surface` 52 B exact / 32 B 0.158 / 20 B 0.190; `M_gltf_pbr` 56 B exact / 36 B 0.070 / 20 B 0.070.
+Single-closure fixtures need no fit.
+
+## 10. Reports (plan §4.1 stage 8's metadata)
+
+`ProgramReportText(program, result)` and `ProgramReportJson(program, result)` build one tree and render it as indented
+text or JSON. Sections: program (hash, versions), structure (canonical nodes by class, samples, custom nodes, compile
+statistics), outputs, slices (requirement mask and names, streams, providers, nodes, samples, slots, roles, dynamic
+values), layouts per slot class, roles, coverage class and reason, surface shape, derivatives (consumers, dual nodes by
+rule, three-point nodes, seeds), the fit per preset and SurfaceLite (budget, plan and ops, counts before and after,
+record bytes, error), overlay plans with `endpointExact`, the family, and the diagnostics' counts.
+
+`MaterialsCompileReport` (Plugins/Materials/tools) prints them:
+
+```
+MaterialsCompileReport --mtlx-libraries <MaterialX>/libraries --brlib <brlib> [--json] [--material <name>]
+                       [--host name=value]... <document.mtlx>...
+```
+
+It compiles with the host providers and the baked slab tables. `MaterialsCompileReportSmoke` runs it on
+`over_budget.mtlx` with `--json`.
+
+## 11. Decisions
 
 1. **Texture sharing is structure.** Roles merge by file, sampler strings and colour space. Naming two textures alike
    changes the program. Otherwise a role count would vary within one program.
@@ -193,20 +326,36 @@ Results (2026-12-09):
 12. **Families are explicit** (a `FamilySpec`), with absent arguments static and the layout from the maximal program.
 13. **Unbound names and inlined function versions are not identity** (§4).
 14. **A 64-bit hash.** Collisions are not handled. The program store (OP3) can compare canonical graphs on a hit.
+15. **Duals need a seed.** A node in a consumer's cone that no seed reaches carries no dual. This keeps the plan the set of
+    nodes whose gradient can be nonzero.
+16. **Three-point evaluation is a forward difference** with the gradient as the step (language reference §3.4), so it is
+    first order: within O(|dx|^2) of the true gradient, exactly the secant.
+17. **Fit errors are measured against the unfitted normal form,** not the enumerated paths, at one sample. The enumerated
+    reference is SlabFitTests' job; the form equals it to 1e-12 bar one documented case.
+18. **The fit's shape comes from the reference at one sample.** Exact mixes keep both sides at weight 0, so the shape does
+    not depend on values. A parameter-mode mix of like structures is one closure, as at run time.
+19. **Budget presets and overlay shapes are identity;** plans are not (they follow from the structure).
+20. **Static numerics are marked in the IR** (`MaterialGraph::staticLiterals`) instead of re-derived, so a canonical graph
+    is a fixed point on the first recompile.
+21. **A texcoord alias is a UV set.** A bound host `vector2` provider that requires a texcoord and has no slot class
+    (USD's `st`) counts as UV set N for its stream `uvN`, or set 0 with no stream. The host registers the alias.
 
-## 9. Open items
+## 12. Open items
 
-- **Stage 2 starts here:** derivatives (coordinate subgraphs are known from `AnalyzeSlices`; image samples already put
-  `gradients` in the requirement set), the budget fit (`SurfaceShape::exceedsRecord` marks what needs it; the canonical
-  graph is the input), and reports (`DescribeProgram` is the seed). The plan's program reference counting and bin slot
-  reclamation need a program store; none exists yet.
-- **Static numerics in the canonical graph.** The IR cannot mark a numeric literal static. A declaration's fallback or a
-  fold of uniform values on a non-uniform input comes back as a slot when the canonical graph is recompiled (one program
-  in the test suite). One more round reaches a fixed point. An IR flag would remove it if the store ever recompiles
-  canonical graphs.
-- **USD `st`.** The language reference maps `st` to the UV set the USD importer registers. The test registry has no such
-  alias, so the fixture reads a named stream (class 3). With the alias registered as a texcoord provider, the classifier
-  should see a UV set; it does not yet look at provider aliases.
+- **OP3 starts here:** HLSL emission from the canonical graph, the derivative plan (`Program::derivatives`: emit duals for
+  `dual` nodes, SampleGrad at `Sample` consumers, three-point calls for `Finite` nodes and `HeightToNormal`) and the fit
+  plans (`Program::fits`, `surfaceLite`, `overlayFits`). The plan's program reference counting and bin slot reclamation
+  need a program store; none exists yet.
+- **SurfaceShape over-counts parameter-mode mixes.** Stage 1's `SurfaceShape` counts both sides (e.g. 2 closures, 40 B);
+  the fit's shape sees one closure (20 B). The fit's numbers are the right ones. Not fixed: deciding "like structures"
+  at compile time needs the reference's blend rule.
+- **The fit needs the reference to lower the surface.** A surface that does not lower (a validation error in the
+  lowered graph) has no plans, with a warning. None of the fixtures or tests hits it.
+- **Per-closure normals and the glint lattice** are shape annotations only (`basis`, `variant`); the fit's merges do not
+  apply `MergeNormals` or `MergeGlint` to values yet (SlabFit's note).
+- **Hand rules are not exposed for custom HLSL.** A `provided` custom node's gradient twin is the test's; OP3 decides the
+  HLSL signature.
+- **The USD importer** must register `st` (and other aliases) as texcoord providers; the fixture test does it by hand.
 - **Class 1 transforms on the CPU.** The preprocessor and the visibility pass need the affine UV transform as data. The
   compiler records that one exists, not its matrix.
 - **Layer with an empty base** is not folded (the reference keeps it).
@@ -214,7 +363,7 @@ Results (2026-12-09):
   are exact identities of the math (white times x). Specs with other neutrals need a check of their own.
 - **Value graph outputs** of non-exportable types are not compared.
 
-## 10. Changes to the plan
+## 13. Changes to the plan
 
 - §4.1 stage 3: the endpoint rule as in decision 5; slots per occurrence (decision 10); roles per texture view (decisions
   1, 2).
@@ -222,3 +371,9 @@ Results (2026-12-09):
   dependencies (decision 13).
 - §5.4: class 1 admits a uniform coverage without a texture, and factors, transforms and cutoffs from any slot class;
   class 2 excludes per-frame and per-instance values.
+- §4.1 stage 6: duals are the intersection of the consumers' backward cones and the seeds' forward cones (decision 15).
+- §4.1 stage 7, §6.4: the record size is storage layout 7's (`FitRecordBytes`), with DropVariant and ToSlab as the byte
+  cap's last resorts; SurfaceLite is the 1/0/36 B fit; presets and overlay shapes enter identity, plans do not (decision
+  19); errors are against the unfitted normal form (decision 17).
+- §4.1 stage 8: the report is text and JSON from one tree; `MaterialsCompileReport` is the tool. The compiler version is
+  2.

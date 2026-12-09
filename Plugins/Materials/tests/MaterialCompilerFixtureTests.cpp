@@ -119,6 +119,13 @@ namespace {
 			add("terrain.height", BaseType::Float, ProviderDomain::Field);
 			add("terrain.layerWeights", BaseType::Vector4, ProviderDomain::Field);
 			add("weather.wetness", BaseType::Float, ProviderDomain::Field);
+			// USD's `st`: an alias of UV set 0 (a host vector2 that requires a texcoord, no stream of its own). The coverage
+			// classifier reads it as UV set 0.
+			ProviderRegistration st;
+			st.name = "st";
+			st.type = {BaseType::Vector2, Space::None};
+			st.requirements.bits = kRequireTexcoord;
+			r.Register(std::move(st));
 			return r;
 		}();
 		return registry;
@@ -129,6 +136,7 @@ namespace {
 		ReferenceInputs in;
 		in.sample.values["uv0"] = Value::Vector2(0.25, 0.8);
 		in.sample.values["uv1"] = Value::Vector2(0.6, 0.15);
+		in.sample.values["st"] = Value::Vector2(0.25, 0.8);
 		in.sample.values["paint.color"] = Value::Color3(0.7, 0.2, 0.3);
 		in.sample.values["terrain.height"] = Value::Float(0.35);
 		in.sample.values["terrain.layerWeights"] = Value::Vector4(0.1, 0.5, 0.3, 0.1);
@@ -192,7 +200,9 @@ namespace {
 
 	// Compiles and checks one graph; returns an empty string when it passes, else the failure.
 	std::string Check(const MaterialGraph &g, CompileResult &r, double &worstBlock) {
-		r = CompileMaterial(g, Providers());
+		CompileOptions options;
+		options.tables = &BakedSlabTables();
+		r = CompileMaterial(g, Providers(), options);
 		if (!r.Ok()) {
 			return "does not compile:\n" + FormatDiagnostics(r.diagnostics);
 		}
@@ -214,10 +224,33 @@ namespace {
 		if (!again || again->block != r.instance.block || again->bindings != r.instance.bindings) {
 			return "does not rebuild its own instance";
 		}
-		// Recompiling the canonical graph gives the same program, unless a static numeric value (a declaration's fallback, a fold
-		// of uniform values) sits on a non-uniform input: the IR cannot mark a numeric literal static, so the recompile reads it as
-		// a slot (counted in g_respecialised). That program is a fixed point: its canonical graph, with its values or with every
-		// float slot moved (a value edit), compiles to it again, and each evaluates as its source.
+		// The budget fit: a plan per preset within its budget, SurfaceLite one closure, coverage and U kept at the instance.
+		const Program &p = *r.program;
+		if (p.canonical.outputs.surface.Valid()) {
+			if (!p.fitted) {
+				return "not fitted:\n" + FormatDiagnostics(r.diagnostics);
+			}
+			for (const ProgramFit &f : p.fits) {
+				if (!f.plan.withinBudget || f.recordBytes > f.budget.recordBytes) {
+					return "the " + f.preset + " fit is over budget: " + f.plan.Describe();
+				}
+			}
+			if (!p.surfaceLite.plan.withinBudget || p.surfaceLite.plan.after.closures > 1 || p.surfaceLite.plan.after.covers > 0) {
+				return "SurfaceLite is not one closure: " + p.surfaceLite.plan.Describe();
+			}
+			if (r.fitErrors.size() != p.fits.size() + 1) {
+				return "the fit errors were not measured";
+			}
+			for (const FitError &e : r.fitErrors) {
+				if (e.coverageError > 1e-9 || e.transmittanceError > 1e-9) {
+					return "the " + e.preset + " fit changes coverage or U";
+				}
+			}
+		}
+		// Recompiling the canonical graph gives the same program. Static numeric values (a declaration's fallback, a fold of
+		// uniform values) are marked in the canonical graph (MaterialGraph::staticLiterals), so the recompile keeps them static;
+		// a program that recompiles with more slots is counted in g_respecialised, which must stay 0. Its canonical graph, with
+		// its values or with every float slot moved (a value edit), compiles to it again, and each evaluates as its source.
 		std::shared_ptr<const Program> fixed = r.program;
 		Instance fixedInstance = r.instance;
 		for (int round = 0; round < 3; ++round) {
@@ -287,11 +320,24 @@ namespace {
 				if (m.name == "M_programmable_coverage" && p.coverage.cls != CoverageClass::Programmable) {
 					failures.push_back(m.name + ": coverage class " + CoverageClassName(p.coverage.cls) + ", expected 3");
 				}
+				if (m.name == "M_usd_preview_surface" && p.coverage.cls == CoverageClass::Programmable) {
+					failures.push_back(m.name + ": `st` is UV set 0, so its coverage is not programmable: " + p.coverage.reason);
+				}
 				classes[CoverageClassName(p.coverage.cls)]++;
 				std::printf("  %-34s %s  nodes %3u  slots %2zu (%3u B)  roles %u  closures %u  record %3u B  coverage %s%s%s\n", m.name.c_str(),
 							p.hash.Hex().c_str(), p.statistics.canonicalNodes, p.Constants().slots.size(), p.Constants().size,
 							static_cast<uint32_t>(p.roles.size()), p.surface.closures, p.surface.recordBytes, CoverageClassName(p.coverage.cls),
 							p.coverage.reason.empty() ? "" : ": ", p.coverage.reason.c_str());
+				std::printf("  %-34s fit:", "");
+				for (const FitError &e : c.fitErrors) {
+					const ProgramFit *f = e.preset == "surfacelite" ? &p.surfaceLite : p.FindFit(e.preset);
+					if (e.exact) {
+						std::printf("  %s %u B exact", e.preset.c_str(), f ? f->recordBytes : 0u);
+					} else {
+						std::printf("  %s %u B err %.3f", e.preset.c_str(), f ? f->recordBytes : 0u, e.albedoError);
+					}
+				}
+				std::printf("\n");
 				if (std::getenv("MATERIAL_COMPILER_DESCRIBE")) {
 					std::printf("%s", DescribeProgram(p).c_str());
 				}
@@ -323,6 +369,9 @@ namespace {
 				}
 				std::printf("\n");
 			}
+		}
+		if (g_respecialised != 0) {
+			failures.push_back(std::to_string(g_respecialised) + " programs respecialised on recompiling (a static literal came back as a slot)");
 		}
 		for (const std::string &f : failures) {
 			std::printf("FAIL %s\n", f.c_str());

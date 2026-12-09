@@ -41,6 +41,8 @@ namespace slab::mg {
 			return "occlusion";
 		case SliceOutput::Blend:
 			return "blend";
+		case SliceOutput::SurfaceLite:
+			return "surfacelite";
 		}
 		return "?";
 	}
@@ -197,6 +199,15 @@ namespace slab::mg {
 		return nullptr;
 	}
 
+	const ProgramFit *Program::FindFit(std::string_view preset) const {
+		for (const ProgramFit &f : fits) {
+			if (f.preset == preset) {
+				return &f;
+			}
+		}
+		return nullptr;
+	}
+
 	MaterialGraph InstantiateProgram(const Program &program, const Instance &instance, InstanceValues which) {
 		if (instance.program != program.hash) {
 			throw std::invalid_argument("InstantiateProgram: the instance is of program " + instance.program.Hex() + ", not " + program.hash.Hex());
@@ -271,6 +282,24 @@ namespace slab::mg {
 				out << " " << st;
 			}
 			out << ", slots " << sl.slots.size() << ", roles " << sl.roles.size() << "\n";
+		}
+		if (p.derivatives.dualNodes > 0 || !p.derivatives.consumers.empty()) {
+			out << "  derivatives: consumers " << p.derivatives.consumers.size() << ", dual nodes " << p.derivatives.dualNodes << ", three-point "
+				<< p.derivatives.finiteNodes << ", subgraphs " << p.derivatives.threePointSubgraphs << ", seeds";
+			for (const std::string &seed : p.derivatives.seeds) {
+				out << " " << seed;
+			}
+			out << "\n";
+		}
+		for (const ProgramFit &f : p.fits) {
+			out << "  fit " << f.preset << " (" << f.budget.closures << "/" << f.budget.covers << "/" << f.budget.recordBytes << " B): " << f.plan.Describe()
+				<< ", record " << f.recordBytes << " B" << (f.plan.withinBudget ? "" : ", over budget") << "\n";
+		}
+		if (p.fitted) {
+			out << "  fit surfacelite: " << p.surfaceLite.plan.Describe() << ", record " << p.surfaceLite.recordBytes << " B\n";
+		}
+		for (const ProgramOverlayFit &o : p.overlayFits) {
+			out << "  overlay " << o.source << " " << o.preset << ": " << o.plan.Describe() << (o.plan.endpointExact ? "" : ", endpoints inexact") << "\n";
 		}
 		if (p.family.valid) {
 			out << "  family " << p.family.function << "@" << p.family.version << " id " << std::hex << p.family.id << std::dec << " mask 0x" << std::hex

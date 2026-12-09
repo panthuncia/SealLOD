@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <sstream>
 #include <tuple>
 #include <utility>
 
 #include "SlabCore/SlabCompose.h"
 #include "SlabCore/SlabKinds.h"
+#include "SlabCore/SlabRecord.h"
 #include "SlabKindMath.h"
 
 namespace slab {
@@ -164,6 +166,13 @@ namespace slab {
 			return p;
 		}
 
+		uint32_t KindPayloadWords(ClosureKind kind) {
+			if (kind == ClosureKind::Slab) {
+				return kRecordSlabWords;
+			}
+			return kind == ClosureKind::Fuzz ? kRecordFuzzWords : kRecordRegisteredWords;
+		}
+
 		// The surface form read as a binary tree whose nodes keep their ids while the fit rewrites it: closures 0..C-1, splits
 		// C.., then the Mix splits a Sink adds. tables == nullptr is the shape mode the planner runs: structure only.
 		struct FitTree {
@@ -309,16 +318,35 @@ namespace slab {
 				nodes[n].alive = false;
 			}
 
+			// A basis id no alive closure uses: a merged normal is a new direction.
+			uint32_t FreshBasis() const {
+				uint32_t next = 0;
+				for (const Node& n : nodes) {
+					if (n.alive && n.kind < 0) {
+						next = (std::max)(next, n.closure.basis + 1);
+					}
+				}
+				return next;
+			}
+
 			void Merge(int i, int j) {
 				const int top = ClusterTop(i);
 				const double wj = nodes[j].weight;
+				// The shape annotations: one normal stays one; two become their (new) average. A glint is kept if either has one.
+				const uint32_t basis = nodes[i].closure.basis == nodes[j].closure.basis ? nodes[i].closure.basis : FreshBasis();
+				const bool variant = nodes[i].closure.variant || nodes[j].closure.variant;
+				const bool slab = nodes[i].closure.parameters.kind != nodes[j].closure.parameters.kind;
 				if (tables != nullptr) {
 					NormalFormClosure a = nodes[i].closure;
 					NormalFormClosure b = nodes[j].closure;
 					a.weight = nodes[i].weight;
 					b.weight = wj;
 					nodes[i].closure = MergeClosures(*tables, a, b);
+				} else if (slab) {
+					nodes[i].closure.parameters.kind = ClosureKind::Slab; // different kinds merge as Slab
 				}
+				nodes[i].closure.basis = basis;
+				nodes[i].closure.variant = variant;
 				AddToAncestors(j, top, -wj);
 				AddToAncestors(i, top, wj);
 				nodes[i].weight += wj;
@@ -357,6 +385,9 @@ namespace slab {
 				presence = (std::min)(presence, 1.0);
 				const double share = 1.0 / static_cast<double>(leaves.size());
 				for (int k : leaves) {
+					nodes[k].closure.variant = nodes[k].closure.variant || nodes[t].closure.variant;
+					const uint32_t basis = nodes[k].closure.basis;
+					const bool variant = nodes[k].closure.variant;
 					double added = nodes[t].weight * (1.0 - presence) * share;
 					if (tables != nullptr) {
 						NormalFormClosure top = nodes[t].closure;
@@ -364,7 +395,11 @@ namespace slab {
 						NormalFormClosure base = nodes[k].closure;
 						base.weight = nodes[k].weight;
 						nodes[k].closure = FoldCover(*tables, top, base, w, presence, share, foldRoughness);
+						nodes[k].closure.basis = basis;
+						nodes[k].closure.variant = variant;
 						added = nodes[k].closure.weight - nodes[k].weight;
+					} else if (nodes[t].closure.parameters.kind != nodes[k].closure.parameters.kind) {
+						nodes[k].closure.parameters.kind = ClosureKind::Slab; // a fold merges through ToSlab
 					}
 					if (k != x) {
 						AddToAncestors(k, x, added);
@@ -405,27 +440,45 @@ namespace slab {
 				case FitOpKind::Merge: Merge(static_cast<int>(op.first), static_cast<int>(op.second)); break;
 				case FitOpKind::Fold: Fold(static_cast<int>(op.first)); break;
 				case FitOpKind::Sink: Sink(static_cast<int>(op.first), static_cast<int>(op.second)); break;
+				case FitOpKind::DropVariant: nodes[op.first].closure.variant = false; break;
+				case FitOpKind::ToSlab: {
+					Node& n = nodes[op.first];
+					if (tables != nullptr) {
+						NormalFormClosure c = n.closure;
+						c.weight = n.weight;
+						const uint32_t basis = c.basis;
+						const bool variant = c.variant;
+						n.closure = slab::ToSlab(*tables, c);
+						n.closure.basis = basis;
+						n.closure.variant = variant;
+					} else {
+						n.closure.parameters.kind = ClosureKind::Slab;
+					}
+					break;
+				}
 				}
 			}
 
 			FitCounts Counts() const {
 				FitCounts c;
-				uint32_t splits = 0;
-				bool simple = true;
+				uint32_t payload = 0, variants = 0;
+				bool slab = true;
+				std::set<uint32_t> bases;
 				for (size_t n = 0; n < nodes.size(); ++n) {
-					if (!nodes[n].alive) {
+					if (!nodes[n].alive || !IsLeaf(static_cast<int>(n))) {
 						continue;
 					}
-					if (IsLeaf(static_cast<int>(n))) {
-						++c.closures;
-						c.covers += IsCover(static_cast<int>(n)) ? 1u : 0u;
-						simple = simple && nodes[n].closure.parameters.kind == ClosureKind::Slab;
-					} else {
-						++splits;
-					}
+					const NormalFormClosure& closure = nodes[n].closure;
+					++c.closures;
+					c.covers += IsCover(static_cast<int>(n)) ? 1u : 0u;
+					payload += 4u * KindPayloadWords(closure.parameters.kind);
+					variants += closure.variant ? 1u : 0u;
+					slab = slab && closure.parameters.kind == ClosureKind::Slab;
+					bases.insert(closure.basis);
 				}
-				simple = simple && c.closures <= 1;
-				c.recordBytes = simple ? 0u : kFitHeaderBytes + c.closures * (kFitClosureBytes + kFitPathBytes) + splits * kFitSplitBytes;
+				const bool simple = c.closures == 1 && slab && variants == 0;
+				c.recordBytes = c.closures == 0 || simple ? 0u
+					: 4u * c.closures + payload + 4u * kRecordBasisWords * static_cast<uint32_t>(bases.size() - 1) + 4u * kRecordGlintWords * variants;
 				return c;
 			}
 
@@ -528,6 +581,24 @@ namespace slab {
 					out.push_back(k);
 				}
 			}
+			// The byte cap's last resorts (Materials_Storage_Layout.md §7): only once no merge or fold is left to reduce the bytes.
+			if (bytesOver && std::none_of(out.begin(), out.end(), [](const Candidate& k) { return k.reduces > 0; })) {
+				for (size_t n = 0; n < t.nodes.size(); ++n) {
+					if (!t.nodes[n].alive || !t.IsLeaf(static_cast<int>(n))) {
+						continue;
+					}
+					const NormalFormClosure& closure = t.nodes[n].closure;
+					Candidate k;
+					k.reduces = 1;
+					if (closure.variant) {
+						k.op = { FitOpKind::DropVariant, static_cast<uint32_t>(n), 0, 4 };
+						out.push_back(k);
+					} else if (IsRegisteredKindId(static_cast<uint32_t>(closure.parameters.kind))) {
+						k.op = { FitOpKind::ToSlab, static_cast<uint32_t>(n), 0, 5 };
+						out.push_back(k);
+					}
+				}
+			}
 			std::sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) { return a.Key() < b.Key(); });
 			return out;
 		}
@@ -574,7 +645,7 @@ namespace slab {
 		// --- Structural flattening -----------------------------------------------------------------------------------------
 
 		void EmitStructure(const SlabGraph& g, const std::vector<SlabParameters>& slabs, const TexelSampler& sampler, NodeId id, double w,
-			double crossing, std::vector<NormalFormStep>& path, NormalForm& out) {
+			double crossing, std::vector<NormalFormStep>& path, NormalForm& out, std::vector<NodeId>* closureNodes) {
 			const SurfaceNode& n = g.nodes[id];
 			const auto weightOf = [&](ValueId v) { return v == kInvalidId ? 1.0 : std::clamp(EvaluateValue(g, v, sampler)[0], 0.0, 1.0); };
 			switch (n.kind) {
@@ -591,10 +662,13 @@ namespace slab {
 				c.crossing = crossing;
 				c.path = path;
 				out.closures.push_back(std::move(c));
+				if (closureNodes != nullptr) {
+					closureNodes->push_back(id);
+				}
 				break;
 			}
 			case NodeKind::Weight:
-				EmitStructure(g, slabs, sampler, n.a, w * weightOf(n.weight), crossing, path, out);
+				EmitStructure(g, slabs, sampler, n.a, w * weightOf(n.weight), crossing, path, out, closureNodes);
 				break;
 			case NodeKind::Mix:
 			case NodeKind::Layer: {
@@ -604,9 +678,9 @@ namespace slab {
 				const double m = mix ? weightOf(n.weight) : 0.0;
 				const double thickness = n.thickness == kInvalidId ? 0.0 : (std::max)(EvaluateValue(g, n.thickness, sampler)[0], 0.0);
 				path.push_back({ s, 0 });
-				EmitStructure(g, slabs, sampler, n.a, mix ? w * (1.0 - m) : w, mix ? crossing : thickness, path, out);
+				EmitStructure(g, slabs, sampler, n.a, mix ? w * (1.0 - m) : w, mix ? crossing : thickness, path, out, closureNodes);
 				path.back().side = 1;
-				EmitStructure(g, slabs, sampler, n.b, mix ? w * m : w, crossing, path, out);
+				EmitStructure(g, slabs, sampler, n.b, mix ? w * m : w, crossing, path, out, closureNodes);
 				path.pop_back();
 				break;
 			}
@@ -848,13 +922,25 @@ namespace slab {
 
 	FitCounts CountFit(const NormalForm& form) { return FitTree::From(form, nullptr).Counts(); }
 
+	uint32_t FitRecordBytes(const NormalForm& form) { return CountFit(form).recordBytes; }
+
+	const char* FitOpKindName(FitOpKind kind) {
+		switch (kind) {
+		case FitOpKind::Merge: return "merge";
+		case FitOpKind::Fold: return "fold";
+		case FitOpKind::Sink: return "sink";
+		case FitOpKind::DropVariant: return "dropvariant";
+		case FitOpKind::ToSlab: return "toslab";
+		}
+		return "?";
+	}
+
 	std::string FitPlan::Describe() const {
 		std::ostringstream s;
-		const char* names[] = { "merge", "fold", "sink" };
 		for (size_t i = 0; i < ops.size(); ++i) {
 			const FitOp& op = ops[i];
-			s << (i ? "; " : "") << names[static_cast<int>(op.kind)] << ' ' << op.first;
-			if (op.kind != FitOpKind::Fold) {
+			s << (i ? "; " : "") << FitOpKindName(op.kind) << ' ' << op.first;
+			if (op.kind == FitOpKind::Merge || op.kind == FitOpKind::Sink) {
 				s << ',' << op.second;
 			}
 		}
@@ -986,7 +1072,7 @@ namespace slab {
 		return t.ToForm(form.occlusion);
 	}
 
-	NormalForm FlattenStructure(const SlabGraph& graph, const TexelSampler& sampler) {
+	NormalForm FlattenStructure(const SlabGraph& graph, const TexelSampler& sampler, std::vector<NodeId>* closureNodes) {
 		NormalForm form;
 		if (graph.ambientOcclusion != kInvalidId) {
 			form.occlusion = std::clamp(EvaluateValue(graph, graph.ambientOcclusion, sampler)[0], 0.0, 1.0);
@@ -999,8 +1085,21 @@ namespace slab {
 			slabs.push_back(ResolveSlabParameters(graph, i, sampler));
 		}
 		std::vector<NormalFormStep> path;
-		EmitStructure(graph, slabs, sampler, graph.root, 1.0, -1.0, path, form);
+		EmitStructure(graph, slabs, sampler, graph.root, 1.0, -1.0, path, form, closureNodes);
 		return form;
+	}
+
+	NormalForm PruneClosures(const NormalForm& form, const std::vector<bool>& remove) {
+		FitTree t = FitTree::From(form, nullptr);
+		size_t alive = form.closures.size();
+		for (size_t i = 0; i < form.closures.size() && i < remove.size(); ++i) {
+			if (!remove[i] || alive <= 1) {
+				continue;
+			}
+			t.Splice(static_cast<int>(i));
+			--alive;
+		}
+		return t.ToForm(form.occlusion);
 	}
 
 } // namespace slab

@@ -4,8 +4,9 @@
 // the description): validate and link, inline functions, canonicalise (pass-throughs, unbound declarations to their
 // defaults, endpoint folding, constant folding, common subexpressions with mask identity kept, commutative operands sorted,
 // texture bindings merged), split program from instance (slots per slot class, binding roles, family layouts), identity,
-// slices and their requirement sets, the coverage class and the surface's shape. Derivatives, the budget fit, reports and code
-// generation are later stages (OP2 stage 2, OP3).
+// slices and their requirement sets, the coverage class and the surface's shape; then (OP2 stage 2) coordinate derivatives
+// (MaterialDerivatives.h), the budget fit per preset with SurfaceLite and the overlay plans, and the fits' errors. Reports are
+// MaterialReport.h; code generation is OP3.
 //
 // The compiler is renderer-free. It reads the provider registry (MaterialProviders.h) for the link and the kind registry
 // (SlabKinds.h) for kind ids; nothing else.
@@ -45,6 +46,28 @@ namespace slab::mg {
 
 	struct CompileOptions {
 		std::vector<FamilySpec> families;
+		// The budget fit (stage 7): the presets (OD5 by default) and the overlay sources' declared shapes (OD19). Both enter
+		// program identity.
+		std::vector<BudgetPreset> budgets = DefaultBudgetPresets();
+		std::vector<OverlayShape> overlays;
+		// Measures each fit's error at the compiled instance (CompileResult::fitErrors). Needs the slab tables; null: plans only.
+		const SlabTables *tables = nullptr;
+		// The sample the errors are measured at. Unset: the default sample (geometric values at their defaults) with every texel
+		// 0.5, so texture-driven weights sit inside their range.
+		std::optional<ReferenceInputs> fitInputs;
+	};
+
+	// One fit's error at an instance (plan §4.1 stage 7): the fitted form against the unfitted one, which the normal form's
+	// enumerated-path check makes the reference (Materials_Normal_Form.md: equal below 1e-12 except a covered lobe over a random
+	// context). Directional albedo at mu = 1, 0.8, 0.5, 0.25, 0.1, per channel.
+	struct FitError {
+		std::string preset; // a BudgetPreset's name, or "surfacelite"
+		bool measured = false;
+		bool exact = false;			  // the plan is empty: nothing to measure
+		double albedoError = 0.0;	  // the largest |fitted - reference|
+		double albedoGain = 0.0;	  // the largest fitted - reference (energy added)
+		double coverageError = 0.0;	  // root coverage: the fit keeps it exactly
+		double transmittanceError = 0.0; // occupied transmittance U at normal incidence: kept exactly
 	};
 
 	struct CompileResult {
@@ -57,6 +80,8 @@ namespace slab::mg {
 		// inlined (name@version; their bodies are in the canonical structure, so they are not identity themselves).
 		std::vector<std::string> unboundNames;
 		std::vector<std::string> functions;
+		// Per preset, then SurfaceLite (CompileOptions::tables set and the program fitted).
+		std::vector<FitError> fitErrors;
 		bool Ok() const { return program != nullptr; }
 	};
 
@@ -67,6 +92,20 @@ namespace slab::mg {
 	// change in which textures are shared) or does not compile.
 	std::optional<Instance> RebuildInstance(const Program &program, const MaterialGraph &graph, const ProviderRegistry &registry,
 											const CompileOptions &options = {}, std::vector<Diagnostic> *diagnostics = nullptr);
+
+	// Stage 7 on a compiled program: its fit shape, a plan per preset, SurfaceLite's and the overlay plans. CompileMaterial calls
+	// it; it is public so a tool can re-plan for other presets. Diagnostics: a surface the reference cannot lower (no plans).
+	void FitProgram(Program &program, const Instance &instance, const ProviderRegistry &registry, const CompileOptions &options,
+					std::vector<Diagnostic> &diagnostics);
+
+	// The fits' errors at an instance and a sample (per preset, then "surfacelite"). Empty when the program has no fit shape.
+	std::vector<FitError> MeasureFitErrors(const Program &program, const Instance &instance, const ProviderRegistry &registry, const SlabTables &tables,
+										   const std::optional<ReferenceInputs> &inputs = std::nullopt);
+
+	// The fit's form of a program at an instance and a sample: the shape with the instance's weights and parameters (what the fit
+	// plans apply to). nullopt when the reference cannot lower the surface.
+	std::optional<NormalForm> FitForm(const Program &program, const Instance &instance, const ProviderRegistry &registry, const SlabTables *tables,
+									  const std::optional<ReferenceInputs> &inputs = std::nullopt, std::vector<Diagnostic> *diagnostics = nullptr);
 
 	// --- The compile-evaluate check (§4.1, T1) ----------------------------------------------------------------------------
 
