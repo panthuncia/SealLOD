@@ -599,6 +599,13 @@ namespace slab::mg {
 			case Op::Extract: {
 				const Value &a = in.V("in");
 				const int32_t index = in.V("index").i;
+				if (IsMatrix(a.type)) {
+					const uint32_t n = a.type == BaseType::Matrix33 ? 3u : 4u;
+					for (uint32_t c = 0; c < n; ++c) {
+						r.f[c] = index >= 0 && static_cast<uint32_t>(index) < n ? T(in.D("in"), static_cast<uint32_t>(index) * n + c) : 0.0;
+					}
+					break;
+				}
 				r.f[0] = index >= 0 && static_cast<uint32_t>(index) < a.Components() ? T(in.D("in"), static_cast<uint32_t>(index)) : 0.0;
 				break;
 			}

@@ -15,6 +15,10 @@
 
 namespace slab::mg {
 
+	// Finiteness at a boundary (language reference §2.4) is float's: a value beyond FLT_MAX is +-inf in the generated code
+	// (exp(100) overflows there, §2.3), so the reference treats it as non-finite too, or the two disagree at every boundary.
+	inline bool FiniteInFloat(double x) { return std::isfinite(x) && std::abs(x) <= static_cast<double>(FLT_MAX); }
+
 	// --- Numeric rules (language reference §2.3) ------------------------------------------------------------------------
 
 	namespace rules {
@@ -576,6 +580,14 @@ namespace slab::mg {
 			case Op::Extract: {
 				const Value& a = in["in"];
 				const int32_t index = in["index"].i;
+				if (IsMatrix(a.type)) {
+					// A matrix gives its row `index` (MaterialX writes matrices row-major; genglsl's `in[index]`).
+					const uint32_t n = a.type == BaseType::Matrix33 ? 3u : 4u;
+					for (uint32_t c = 0; c < n; ++c) {
+						r.f[c] = index >= 0 && static_cast<uint32_t>(index) < n ? a.f[static_cast<uint32_t>(index) * n + c] : 0.0;
+					}
+					return true;
+				}
 				r.f[0] = index >= 0 && static_cast<uint32_t>(index) < a.Components() ? a.f[index] : 0.0;
 				return true;
 			}
@@ -882,7 +894,7 @@ namespace slab::mg {
 				s.a = HandleOf(in[def.InputIndex("top")]);
 				s.b = HandleOf(in[def.InputIndex("base")]);
 				const uint32_t t = def.InputIndex("thickness");
-				s.w = std::isfinite(in[t].f[0]) ? std::max(in[t].f[0], 0.0) : 0.0;
+				s.w = FiniteInFloat(in[t].f[0]) ? std::max(in[t].f[0], 0.0) : 0.0;
 				s.wId = inIds[t];
 				s.darkening = in[def.InputIndex("darkening")].f[0];
 				if (s.darkening != 1.0) {
@@ -929,7 +941,7 @@ namespace slab::mg {
 		}
 
 		double Weight01(Frame& frame, NodeId id, double w) {
-			if (!std::isfinite(w)) {
+			if (!FiniteInFloat(w)) {
 				Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "a non-finite weight: 0");
 				return 0.0;
 			}
@@ -1111,7 +1123,7 @@ namespace slab::mg {
 				// Finiteness at the closure boundary (language reference §2.4).
 				bool replaced = false;
 				for (uint32_t c = 0; c < v.Components(); ++c) {
-					if (!std::isfinite(v.f[c])) {
+					if (!FiniteInFloat(v.f[c])) {
 						v.f[c] = c < si.defaultValue.Components() ? si.defaultValue.f[c] : 0.0;
 						replaced = true;
 					}
@@ -1433,7 +1445,7 @@ namespace slab::mg {
 			L.b.SetVisibility(visibility);
 			if (o.occlusion.Valid()) {
 				const double occ = Eval(surface, o.occlusion.node).values[o.occlusion.output].f[0];
-				out.occlusion = std::isfinite(occ) ? occ : 1.0;
+				out.occlusion = FiniteInFloat(occ) ? occ : 1.0;
 				L.b.SetAmbientOcclusion(L.b.Constant(out.occlusion));
 			}
 			out.lowered = L.b.Build();
@@ -1456,20 +1468,25 @@ namespace slab::mg {
 			}
 			if (o.coverage.Valid()) {
 				const double c = Eval(coverage, o.coverage.node).values[o.coverage.output].f[0];
-				out.coverage = std::isfinite(c) ? c : 1.0;
+				out.coverage = FiniteInFloat(c) ? c : 1.0;
 			} else {
 				out.coverage = out.rootStatistics.coverage;
 			}
 			if (o.displacement.Valid()) {
 				Value d = Eval(displacement, o.displacement.node).values[o.displacement.output];
 				for (uint32_t c = 0; c < d.Components(); ++c) {
-					d.f[c] = std::isfinite(d.f[c]) ? d.f[c] : 0.0;
+					d.f[c] = FiniteInFloat(d.f[c]) ? d.f[c] : 0.0;
 				}
 				out.displacement = d;
 			}
 			for (const BlendExport& e : o.blend) {
 				if (e.port.Valid()) {
-					out.blend.emplace_back(e.name, Eval(surface, e.port.node).values[e.port.output]);
+					// A blend export is a boundary value too (language reference §2.4): a non-finite component is 0.
+					Value v = Eval(surface, e.port.node).values[e.port.output];
+					for (uint32_t c = 0; c < v.Components(); ++c) {
+						v.f[c] = FiniteInFloat(v.f[c]) ? v.f[c] : 0.0;
+					}
+					out.blend.emplace_back(e.name, v);
 				}
 			}
 			std::sort(markers.begin(), markers.end());

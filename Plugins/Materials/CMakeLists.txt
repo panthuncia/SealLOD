@@ -31,14 +31,18 @@ add_library(ORGMaterials STATIC
     include/Materials/ClosureLighting.h
     include/Materials/MaterialBindingSpans.h
     include/Materials/MaterialEvaluation.h
+    include/Materials/MaterialInstanceData.h
     include/Materials/MaterialKinds.h
+    include/Materials/MaterialProgramSources.h
     include/Materials/MaterialPrograms.h
     include/Materials/Materials.h
     include/Materials/SlabProgramRegistry.h
     include/Materials/SurfaceContract.h
     src/MaterialBindingSpans.cpp
     src/MaterialEvaluation.cpp
+    src/MaterialInstanceData.cpp
     src/MaterialKinds.cpp
+    src/MaterialProgramSources.cpp
     src/MaterialPrograms.cpp
     src/Materials.cpp
     src/SlabProgramRegistry.cpp
@@ -66,7 +70,9 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialEvaluation.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialGeometry.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialInputs.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialKernel.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialPrefixScan.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialProgram.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurface.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialTextures.hlsli"
@@ -195,6 +201,9 @@ if(TARGET MaterialXFormat)
     list(TRANSFORM MATERIALS_MTLX_FIXTURES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/")
     set(_materials_mtlx_args --mtlx-libraries "${_materials_mtlx_libraries}" --brlib "${MATERIALS_BRLIB_DIR}")
     add_test(NAME MaterialsMtlxFixtureTests COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})
+    # For hosts' GPU tests of the generated code (BasicRenderer's MaterialsCodegenGpuTests): the fixtures and the loader's arguments.
+    set_property(GLOBAL PROPERTY MATERIALS_MTLX_FIXTURES ${MATERIALS_MTLX_FIXTURES})
+    set_property(GLOBAL PROPERTY MATERIALS_MTLX_ARGS ${_materials_mtlx_args})
     # The validator must reject broken documents, or the test above proves nothing: one test per document, each expected to fail.
     foreach(_invalid unknown_node type_mismatch)
         add_test(NAME MaterialsMtlxRejects_${_invalid}
@@ -234,6 +243,7 @@ if(TARGET MaterialXFormat)
     add_test(NAME MaterialsMtlxLoadTests
         COMMAND MaterialsMtlxLoadTests ${_materials_mtlx_args} --invalid "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/invalid" ${MATERIALS_MTLX_FIXTURES})
     get_filename_component(_materials_mtlx_root "${_materials_mtlx_libraries}" DIRECTORY)
+    set_property(GLOBAL PROPERTY MATERIALS_MTLX_TESTSUITE "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
     add_test(NAME MaterialsMtlxTestSuite
         COMMAND MaterialsMtlxLoadTests ${_materials_mtlx_args} --testsuite "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
     add_test(NAME MaterialCompilerFixtureTests COMMAND MaterialCompilerFixtureTests ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})

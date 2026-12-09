@@ -469,6 +469,46 @@ materials_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/
 if(TARGET MaterialsNodeImportGpuTests)
     add_dependencies(MaterialsNodeImportGpuTests BasicRenderer_MaterialsShaders)
 endif()
+# Gate T2 of the materials overhaul (docs/material/Materials_Codegen.md): every fixture material's generated HLSL on WARP against
+# the f64 reference, per slice. Needs the MaterialX loader (ORGMaterialsMtlx) and the WARP harness the slab GPU tests use; it
+# compiles the module's program-source and instance-data sources itself (no graph-facing library), and writes the generated
+# programs under its own include root in the build tree.
+if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
+    find_package(DirectX-Headers CONFIG REQUIRED)
+    get_property(_materials_codegen_fixtures GLOBAL PROPERTY MATERIALS_MTLX_FIXTURES)
+    get_property(_materials_codegen_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
+    add_executable(MaterialsCodegenGpuTests
+        "BasicRenderer/tests/MaterialsCodegenGpuTests.cpp"
+        "Plugins/Materials/src/MaterialInstanceData.cpp"
+        "Plugins/Materials/src/MaterialProgramSources.cpp")
+    target_link_libraries(MaterialsCodegenGpuTests PRIVATE ORGMaterialsMtlx SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(MaterialsCodegenGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include")
+    target_compile_features(MaterialsCodegenGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(MaterialsCodegenGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "MATERIALS_CODEGEN_TEST_SHADER=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/materials_codegen_test.hlsl\""
+        "MATERIALS_CODEGEN_DATA_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/MaterialsCodegen\""
+        "MATERIALS_CODEGEN_OUTPUT_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer/MaterialsCodegenTest\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    if(MSVC)
+        target_compile_options(MaterialsCodegenGpuTests PRIVATE /Zc:preprocessor /EHsc)
+    endif()
+    add_dependencies(MaterialsCodegenGpuTests BasicRenderer_MaterialsShaders)
+    add_test(NAME MaterialsCodegenGpuTests COMMAND MaterialsCodegenGpuTests ${_materials_codegen_args} ${_materials_codegen_fixtures})
+    # Every value graph of MaterialX's stdlib test suite as blend exports (about 480 cases, under 10 s on WARP).
+    get_property(_materials_codegen_testsuite GLOBAL PROPERTY MATERIALS_MTLX_TESTSUITE)
+    add_test(NAME MaterialsCodegenTestSuiteGpuTests
+        COMMAND MaterialsCodegenGpuTests ${_materials_codegen_args} --testsuite "${_materials_codegen_testsuite}" --testsuite-runs 100000)
+    foreach(_materials_codegen_test MaterialsCodegenGpuTests MaterialsCodegenTestSuiteGpuTests)
+        if(BASICRENDERER_TEST_RUNTIME_DIR)
+            set_tests_properties(${_materials_codegen_test} PROPERTIES
+                WORKING_DIRECTORY "${BASICRENDERER_TEST_RUNTIME_DIR}"
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
+        else()
+            set_tests_properties(${_materials_codegen_test} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/BasicRenderer")
+        endif()
+    endforeach()
+endif()
 # The example material kind's HLSL (Plugins/ExampleMaterialKinds), registered as "ExampleKindsShaders/" when the demo registers
 # the kind (BR_EXAMPLE_MATERIAL_KINDS=1).
 example_material_kinds_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleKindsShaders")

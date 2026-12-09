@@ -1,0 +1,2065 @@
+#include "SlabCore/MaterialHlsl.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <format>
+#include <functional>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+#include "SlabCore/MaterialDerivatives.h"
+#include "SlabCore/MaterialNodeImport.h"
+#include "SlabCore/SlabKinds.h"
+
+namespace slab::mg {
+
+	namespace {
+
+		using std::string;
+
+		constexpr const char *kSwizzle = "xyzw";
+
+		uint64_t Fnv64(uint64_t h, const void *data, size_t size) {
+			const auto *p = static_cast<const uint8_t *>(data);
+			for (size_t i = 0; i < size; ++i) {
+				h = (h ^ p[i]) * 1099511628211ull;
+			}
+			return h;
+		}
+
+		string Hex16(uint64_t v) {
+			static const char *kDigits = "0123456789abcdef";
+			string s(16, '0');
+			for (int i = 0; i < 16; ++i) {
+				s[15 - i] = kDigits[(v >> (4 * i)) & 0xf];
+			}
+			return s;
+		}
+
+		bool IsColorType(BaseType t) { return t == BaseType::Color3 || t == BaseType::Color4; }
+
+		// The HLSL type of a value; empty for types that are static (strings, handles) or structure (surfaces).
+		const char *HlslType(BaseType t) {
+			switch (t) {
+			case BaseType::Boolean: return "bool";
+			case BaseType::Integer: return "int";
+			case BaseType::Float: return "float";
+			case BaseType::Vector2: return "float2";
+			case BaseType::Color3:
+			case BaseType::Vector3: return "float3";
+			case BaseType::Color4:
+			case BaseType::Vector4: return "float4";
+			case BaseType::Matrix33: return "float3x3";
+			case BaseType::Matrix44: return "float4x4";
+			default: return "";
+			}
+		}
+		bool Emitted(BaseType t) { return HlslType(t)[0] != 0; }
+		bool IsFloatVector(BaseType t) { return IsFloatValued(t) && !IsMatrix(t); }
+		uint32_t VectorSize(BaseType t) { return IsFloatVector(t) ? FloatComponents(t) : 1u; }
+
+		string FloatLiteral(double x) {
+			const float f = static_cast<float>(x);
+			if (std::isnan(f)) {
+				return "asfloat(0x7fc00000u)";
+			}
+			if (std::isinf(f)) {
+				return f > 0.0f ? "asfloat(0x7f800000u)" : "asfloat(0xff800000u)";
+			}
+			char buffer[64];
+			std::snprintf(buffer, sizeof(buffer), "%.9g", static_cast<double>(f));
+			string s = buffer;
+			if (s.find_first_of(".e") == string::npos) {
+				s += ".0";
+			}
+			s += "f";
+			return s[0] == '-' ? "(" + s + ")" : s;
+		}
+
+		string IntLiteral(int32_t i) {
+			if (i == INT32_MIN) {
+				return "int(0x80000000u)";
+			}
+			return i < 0 ? "(" + std::to_string(i) + ")" : std::to_string(i);
+		}
+
+		string Zero(BaseType t) {
+			switch (t) {
+			case BaseType::Boolean: return "false";
+			case BaseType::Integer: return "0";
+			case BaseType::Float: return "0.0f";
+			default: return Emitted(t) ? std::format("(({})0.0f)", HlslType(t)) : "0";
+			}
+		}
+
+		// A literal's text in its own type.
+		string LiteralText(const Value &v) {
+			switch (v.type) {
+			case BaseType::Boolean: return v.b ? "true" : "false";
+			case BaseType::Integer: return IntLiteral(v.i);
+			case BaseType::Float: return FloatLiteral(v.f[0]);
+			default: break;
+			}
+			const uint32_t n = FloatComponents(v.type);
+			if (n == 0) {
+				return "0";
+			}
+			string s = string(HlslType(v.type)) + "(";
+			for (uint32_t k = 0; k < n; ++k) {
+				s += (k ? ", " : "") + FloatLiteral(v.f[k]);
+			}
+			return s + ")";
+		}
+
+		// A value of type `from` read as `to` by the reference's Component rule: a scalar broadcasts, a vector's missing
+		// components are 0, extra ones are dropped; a scalar of a vector is its first component.
+		string Bcast(const string &e, BaseType from, BaseType to) {
+			if (from == to || string(HlslType(from)) == HlslType(to) || !Emitted(to)) {
+				return e;
+			}
+			const bool fromScalar = from == BaseType::Float || from == BaseType::Integer || from == BaseType::Boolean;
+			const auto scalarOf = [&]() -> string {
+				if (from == BaseType::Boolean) {
+					return "(" + e + " ? 1.0f : 0.0f)";
+				}
+				if (from == BaseType::Integer) {
+					return "float(" + e + ")";
+				}
+				if (from == BaseType::Float) {
+					return e;
+				}
+				return "(" + e + ").x";
+			};
+			switch (to) {
+			case BaseType::Float: return scalarOf();
+			case BaseType::Integer: return from == BaseType::Boolean ? "(" + e + " ? 1 : 0)" : "MaterialsToInt(" + scalarOf() + ")";
+			case BaseType::Boolean: return "(" + scalarOf() + " != 0.0f)";
+			default: break;
+			}
+			if (IsMatrix(to) || IsMatrix(from)) {
+				return e;
+			}
+			const uint32_t n = FloatComponents(to);
+			if (fromScalar) {
+				return std::format("(({})({}))", HlslType(to), scalarOf());
+			}
+			const uint32_t m = FloatComponents(from);
+			if (m >= n) {
+				return "(" + e + ")." + string(kSwizzle, n);
+			}
+			string s = string(HlslType(to)) + "(" + e;
+			for (uint32_t k = m; k < n; ++k) {
+				s += ", 0.0f";
+			}
+			return s + ")";
+		}
+
+		// The value of a slot from its 16-byte rows ("q" names a row variable per row: rowVar(r)).
+		string SlotRead(BaseType type, uint32_t offset, const std::function<string(uint32_t)> &rowVar) {
+			const uint32_t r = offset / 16, c = (offset % 16) / 4;
+			const string row = rowVar(r);
+			switch (type) {
+			case BaseType::Boolean: return std::format("({}.{} != 0u)", row, kSwizzle[c]);
+			case BaseType::Integer: return std::format("asint({}.{})", row, kSwizzle[c]);
+			case BaseType::Matrix33:
+				return std::format("float3x3(asfloat({}.xyz), asfloat({}.xyz), asfloat({}.xyz))", row, rowVar(r + 1), rowVar(r + 2));
+			case BaseType::Matrix44: return std::format("float4x4(asfloat({}), asfloat({}), asfloat({}), asfloat({}))", row, rowVar(r + 1), rowVar(r + 2), rowVar(r + 3));
+			default: break;
+			}
+			const uint32_t n = FloatComponents(type);
+			return std::format("asfloat({}.{})", row, string(kSwizzle + c, n));
+		}
+
+		// Decoding a colour from `space` to the working space (MaterialTypes.cpp DecodeToWorking): a transfer function and a
+		// matrix. The matrix's columns are the decoded basis vectors (every transfer maps 0 to 0 and 1 to 1).
+		string DecodeColor(const string &e, BaseType type, ColorSpace space) {
+			if (!IsColorType(type) || IsIdentityColorSpace(space)) {
+				return e;
+			}
+			const string rgb = type == BaseType::Color4 ? "(" + e + ").xyz" : e;
+			string t;
+			switch (space) {
+			case ColorSpace::SrgbRec709:
+			case ColorSpace::SrgbAp1:
+			case ColorSpace::SrgbP3D65: t = "MaterialsSrgbDecode(" + rgb + ")"; break;
+			case ColorSpace::G24Rec709: t = "MaterialsGammaDecode(" + rgb + ", 2.4f)"; break;
+			case ColorSpace::G22Rec709:
+			case ColorSpace::G22Ap1: t = "MaterialsGammaDecode(" + rgb + ", 2.2f)"; break;
+			case ColorSpace::G18Rec709: t = "MaterialsGammaDecode(" + rgb + ", 1.8f)"; break;
+			case ColorSpace::G22AdobeRgb: t = "MaterialsGammaDecode(" + rgb + ", " + FloatLiteral(563.0 / 256.0) + ")"; break;
+			default: t = rgb; break;
+			}
+			std::array<std::array<double, 3>, 3> columns{};
+			bool identity = true;
+			for (int i = 0; i < 3; ++i) {
+				std::array<double, 3> e3{};
+				e3[i] = 1.0;
+				columns[i] = DecodeToWorking(space, e3);
+				for (int r = 0; r < 3; ++r) {
+					identity = identity && std::abs(columns[i][r] - (r == i ? 1.0 : 0.0)) < 1e-12;
+				}
+			}
+			string out = t;
+			if (!identity) {
+				string m = "float3x3(";
+				for (int r = 0; r < 3; ++r) {
+					for (int c = 0; c < 3; ++c) {
+						m += (r || c ? ", " : "") + FloatLiteral(columns[c][r]);
+					}
+				}
+				out = "mul(" + m + "), " + t + ")";
+			}
+			return type == BaseType::Color4 ? "float4(" + out + ", (" + e + ").w)" : out;
+		}
+
+		// A float4 a host returned, read as `type` (MaterialReference.cpp Reshape: leading components).
+		string FromFloat4(const string &q, BaseType type) {
+			switch (type) {
+			case BaseType::Boolean: return "(" + q + ".x != 0.0f)";
+			case BaseType::Integer: return "MaterialsToInt(" + q + ".x)";
+			default: break;
+			}
+			const uint32_t n = FloatComponents(type);
+			return n == 4 ? q : q + "." + string(kSwizzle, n);
+		}
+
+		// --- The surface as the generated code builds it ---
+
+		struct STree {
+			enum class K { Closure, Field, Merged, Mix, Weight, Layer } k = K::Closure;
+			NodeId node = kInvalid;
+			int a = -1, b = -1;	 // Mix: a bg (side 0), b fg (side 1). Weight: a. Layer: a top, b base (may be -1)
+			string w;			 // Mix, Weight: the weight variable; Layer: the thickness variable
+			string wid;			 // the weight's identity (shared weights: Materials_Normal_Form.md N6)
+			bool inverted = false; // Weight: reads 1 - w (a Mix whose fg side is empty)
+			string var;			 // leaves: the closure variable
+			ClosureKind kind = ClosureKind::Slab;
+			uint32_t schema = kInvalid;
+			string label;
+			string source; // Merged pending: the other closure's variable
+			string m;	   // Merged pending: the mix weight
+			bool pending = false;
+		};
+
+		struct Flattened {
+			struct Leaf {
+				int tree = -1;
+				string weight;
+				string crossing;
+				std::vector<HlslPathStep> path;
+			};
+			std::vector<Leaf> leaves;
+			std::vector<std::pair<SplitKind, string>> splits; // kind, weight variable
+		};
+
+	} // namespace
+
+	uint64_t ProgramSourceKey(const ProgramHash &program) {
+		uint64_t h = 1469598103934665603ull;
+		const char tag[] = "materials-hlsl";
+		h = Fnv64(h, tag, sizeof(tag) - 1);
+		h = Fnv64(h, &program.value, sizeof(program.value));
+		h = Fnv64(h, &kHlslGeneratorVersion, sizeof(kHlslGeneratorVersion));
+		return h;
+	}
+
+	std::string ProgramSourceFileName(const ProgramHash &program) { return "p_" + Hex16(ProgramSourceKey(program)) + ".hlsli"; }
+
+	uint32_t HlslInputId(std::string_view name) {
+		uint32_t h = 2166136261u;
+		for (char c : name) {
+			h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
+		}
+		return h;
+	}
+
+	namespace {
+
+		struct Gen {
+			const Program &program;
+			const MaterialGraph &g;
+			LinkResult link;
+			const DerivativePlan &plan;
+			GeneratedProgram &out;
+			std::map<uint32_t, uint32_t> slotOfLiteral; // material-constant slot holding a literal
+			std::map<uint32_t, uint32_t> roleOfLiteral; // file literal -> binding role
+			std::map<string, uint32_t> inputSlots;
+			std::map<string, uint32_t> matrixSlots;
+			std::map<NodeId, uint32_t> sampleIds;
+			std::vector<string> includes;
+			int unique = 0;
+
+			Gen(const Program &p, const ProviderRegistry &registry, GeneratedProgram &o)
+				: program(p), g(p.canonical), link(Link(p.canonical, registry)), plan(p.derivatives), out(o) {
+				const ConstantLayout &layout = p.Constants();
+				for (uint32_t s = 0; s < layout.slots.size(); ++s) {
+					for (uint32_t l : layout.slots[s].literals) {
+						slotOfLiteral[l] = s;
+					}
+				}
+				for (uint32_t r = 0; r < p.roles.size(); ++r) {
+					for (const RoleUse &u : p.roles[r].uses) {
+						if (u.field == RoleUse::Field::File) {
+							roleOfLiteral[u.literal] = r;
+						}
+					}
+				}
+				std::set<string> streams;
+				for (uint32_t d = 0; d < g.externals.size() && d < link.bindings.size(); ++d) {
+					for (BindingState s : link.bindings[d].slice) {
+						if (s == BindingState::Deferred) {
+							streams.insert(g.externals[d].name);
+						}
+					}
+				}
+				out.streams.assign(streams.begin(), streams.end());
+				if (out.streams.size() > 24) {
+					// The instance row has 24 presence bits (materialProgram.hlsli MaterialsInstanceRow::flags).
+					Report(Severity::Warning, kInvalid,
+						   std::format("{} geometry streams: those past the 24th are never present (their defaults)", out.streams.size()));
+				}
+			}
+
+			void Report(Severity severity, NodeId node, string message) {
+				Diagnostic d;
+				d.severity = severity;
+				d.code = DiagnosticCode::NotImplemented;
+				d.node = node;
+				if (node != kInvalid && node < g.body.nodes.size()) {
+					d.nodeName = g.body.nodes[node].name;
+				}
+				d.message = std::move(message);
+				for (const Diagnostic &e : out.diagnostics) {
+					if (e.node == d.node && e.message == d.message) {
+						return;
+					}
+				}
+				out.diagnostics.push_back(std::move(d));
+			}
+
+			uint32_t Input(const string &name, HlslInputSource source, BaseType type, bool gradient, bool implicit) {
+				const string key = std::to_string(static_cast<int>(source)) + "|" + name;
+				const auto it = inputSlots.find(key);
+				if (it != inputSlots.end()) {
+					out.inputs[it->second].gradient = out.inputs[it->second].gradient || gradient;
+					out.inputs[it->second].implicit = out.inputs[it->second].implicit && implicit;
+					return it->second;
+				}
+				HlslInput in;
+				in.name = name;
+				in.source = source;
+				in.id = HlslInputId(name);
+				in.type = type;
+				in.gradient = gradient;
+				in.implicit = implicit;
+				if (source == HlslInputSource::Stream) {
+					in.stream = static_cast<uint32_t>(std::find(out.streams.begin(), out.streams.end(), name) - out.streams.begin());
+				}
+				out.inputs.push_back(in);
+				const uint32_t slot = static_cast<uint32_t>(out.inputs.size() - 1);
+				inputSlots[key] = slot;
+				return slot;
+			}
+
+			uint32_t Matrix(const string &name) {
+				const auto it = matrixSlots.find(name);
+				if (it != matrixSlots.end()) {
+					return it->second;
+				}
+				out.matrices.push_back({name, HlslInputId(name)});
+				const uint32_t slot = static_cast<uint32_t>(out.matrices.size() - 1);
+				matrixSlots[name] = slot;
+				return slot;
+			}
+
+			uint32_t Sample(NodeId node, uint32_t role, bool gradients) {
+				const auto it = sampleIds.find(node);
+				if (it != sampleIds.end()) {
+					return it->second;
+				}
+				out.samples.push_back({node, role, gradients});
+				const uint32_t id = static_cast<uint32_t>(out.samples.size() - 1);
+				sampleIds[node] = id;
+				return id;
+			}
+
+			void Include(const string &file) {
+				if (!file.empty() && std::find(includes.begin(), includes.end(), file) == includes.end()) {
+					includes.push_back(file);
+				}
+			}
+
+			string Unique(const char *prefix) { return prefix + std::to_string(unique++); }
+		};
+
+		// One generated function: values in one slice, emitted on demand in dependency order.
+		class Fn {
+		  public:
+			Fn(Gen &gen, Slice slice, bool weightsOnly) : m_gen(gen), m_g(gen.g), m_slice(slice), m_weightsOnly(weightsOnly) {
+				const size_t n = m_g.body.nodes.size();
+				m_val.resize(n);
+				m_grad.resize(n);
+				m_done.assign(n, false);
+				m_tree.assign(n, -2);
+			}
+
+			string body;
+
+			// The prelude (constant rows) and the body.
+			string Text() const {
+				string s;
+				for (uint32_t r : m_rows) {
+					s += std::format("\t\tconst uint4 k{} = MaterialsConstantRow(row, {}u);\n", r, r * 16);
+				}
+				return s + body;
+			}
+
+			void Line(const string &s) { body += "\t\t" + s + "\n"; }
+
+			// The value of a port (a variable or an expression).
+			string Port(slab::mg::Port p) {
+				Emit(p.node);
+				return p.output < m_val[p.node].size() ? m_val[p.node][p.output] : string("0");
+			}
+			// Its gradient along a screen axis; empty when it carries none.
+			string Grad(slab::mg::Port p, int axis) {
+				Emit(p.node);
+				return p.output < m_grad[p.node].size() ? m_grad[p.node][p.output][axis] : string();
+			}
+
+			BaseType PortType(slab::mg::Port p) const { return m_g.OutputType(p).base; }
+
+			// --- Inputs ---
+
+			const Input &In(NodeId n, uint32_t k) const { return m_g.InputsOf(m_g.body, n)[k]; }
+			BaseType InType(NodeId n, uint32_t k) const {
+				const Input &in = In(n, k);
+				return in.source == InputSource::Connection ? PortType(in.port) : m_g.literals[in.literal].type;
+			}
+
+			// An input's value in its own type.
+			string Raw(NodeId n, uint32_t k) {
+				const Input &in = In(n, k);
+				if (in.source == InputSource::Connection) {
+					return Port(in.port);
+				}
+				const auto slot = m_gen.slotOfLiteral.find(in.literal);
+				if (slot != m_gen.slotOfLiteral.end()) {
+					const ConstantSlot &s = m_gen.program.Constants().slots[slot->second];
+					return SlotRead(s.type, s.offset, [this](uint32_t r) {
+						m_rows.insert(r);
+						return "k" + std::to_string(r);
+					});
+				}
+				return LiteralText(m_g.literals[in.literal]);
+			}
+			string RawGrad(NodeId n, uint32_t k, int axis) {
+				const Input &in = In(n, k);
+				return in.source == InputSource::Connection ? Grad(in.port, axis) : string();
+			}
+
+			// A static string input (a file, a space, a mode): the literal, through constant and dot nodes.
+			std::optional<string> StaticString(NodeId n, uint32_t k) const {
+				const Input &in = In(n, k);
+				if (in.source == InputSource::Literal) {
+					return m_g.literals[in.literal].s;
+				}
+				const Node &src = m_g.body.nodes[in.port.node];
+				if (src.cls == NodeClass::Value && src.inputCount > 0) {
+					const Op op = GetNodeDef(src.def).op;
+					if (op == Op::Constant || op == Op::Dot) {
+						return StaticString(in.port.node, 0);
+					}
+				}
+				return std::nullopt;
+			}
+			// The literal index behind a file input (for its role).
+			uint32_t FileLiteral(NodeId n, uint32_t k) const {
+				const Input &in = In(n, k);
+				if (in.source == InputSource::Literal) {
+					return in.literal;
+				}
+				const Node &src = m_g.body.nodes[in.port.node];
+				if (src.cls == NodeClass::Value && src.inputCount > 0) {
+					const Op op = GetNodeDef(src.def).op;
+					if (op == Op::Constant || op == Op::Dot) {
+						return FileLiteral(in.port.node, 0);
+					}
+				}
+				return kInvalid;
+			}
+
+			// --- Implicit inputs (rules read them: a closure normal's fallback, the tangent frame) ---
+
+			string Implicit(const string &name, const string &fallback) {
+				const auto it = m_implicit.find(name);
+				if (it != m_implicit.end()) {
+					return it->second;
+				}
+				const uint32_t slot = m_gen.Input(name, HlslInputSource::Host, BaseType::Vector3, false, true);
+				const string var = m_gen.Unique("i");
+				Line(std::format("float3 {} = {};", var, fallback));
+				Line(std::format("{{ float4 q, qx, qy; if (MaterialsHostInput(s, MATERIALS_INPUT_HOST, 0x{:08x}u, {}u, q, qx, qy)) {{ {} = q.xyz; }} }}", HlslInputId(name),
+								 slot, var));
+				m_implicit[name] = var;
+				return var;
+			}
+
+			string SpaceMatrix(const string &name) {
+				const auto it = m_implicit.find(name);
+				if (it != m_implicit.end()) {
+					return it->second;
+				}
+				const uint32_t slot = m_gen.Matrix(name);
+				const string var = m_gen.Unique("mtx");
+				Line(std::format("const float4x4 {} = MaterialsHostSpaceMatrix(s, 0x{:08x}u, {}u);", var, HlslInputId(name), slot));
+				m_implicit[name] = var;
+				return var;
+			}
+
+			// --- Nodes ---
+
+			void Emit(NodeId n) {
+				if (m_done[n]) {
+					return;
+				}
+				m_done[n] = true;
+				const Node &node = m_g.body.nodes[n];
+				m_val[n].assign(node.outputCount, string("0"));
+				m_grad[n].assign(node.outputCount, {string(), string()});
+				switch (node.cls) {
+				case NodeClass::Value: EmitValue(n); break;
+				case NodeClass::External: EmitExternal(n); break;
+				case NodeClass::Custom: EmitCustom(n); break;
+				case NodeClass::Closure:
+				case NodeClass::Mix:
+				case NodeClass::Weight:
+				case NodeClass::Layer: break; // surfaces: Tree()
+				default: m_gen.Report(Severity::Error, n, std::string("a ") + NodeClassName(node.cls) + " node in a canonical graph"); break;
+				}
+			}
+
+			BaseType OutType(NodeId n, uint32_t o) const {
+				const Node &node = m_g.body.nodes[n];
+				return m_g.body.outputTypes[node.firstOutput + o].base;
+			}
+
+			// Declares a node's single output.
+			void Define(NodeId n, uint32_t o, const string &expr) {
+				const BaseType t = OutType(n, o);
+				if (!Emitted(t)) {
+					return;
+				}
+				const string var = Var(n, o);
+				Line(std::format("const {} {} = {};", HlslType(t), var, expr));
+				m_val[n][o] = var;
+			}
+			string Var(NodeId n, uint32_t o) const {
+				return m_g.body.nodes[n].outputCount == 1 ? "v" + std::to_string(n) : "v" + std::to_string(n) + "_" + std::to_string(o);
+			}
+			string GradVar(NodeId n, uint32_t o, int axis) const { return Var(n, o) + (axis == 0 ? "dx" : "dy"); }
+			void DefineGrad(NodeId n, uint32_t o, int axis, const string &expr) {
+				const BaseType t = OutType(n, o);
+				const string var = GradVar(n, o, axis);
+				Line(std::format("const {} {} = {};", HlslType(t), var, expr));
+				m_grad[n][o][axis] = var;
+			}
+			bool Dual(NodeId n) const { return n < m_gen.plan.dual.size() && m_gen.plan.dual[n]; }
+			GradientRule Rule(NodeId n) const { return n < m_gen.plan.rules.size() ? m_gen.plan.rules[n] : GradientRule::Zero; }
+
+			// Input k as `type`, with every float input offset by its gradient along `axis` (three-point) when axis >= 0.
+			using RawFn = std::function<string(uint32_t)>;
+			RawFn Plain(NodeId n) {
+				return [this, n](uint32_t k) { return Raw(n, k); };
+			}
+			RawFn Offset(NodeId n, int axis) {
+				return [this, n, axis](uint32_t k) {
+					const string v = Raw(n, k);
+					const string d = RawGrad(n, k, axis);
+					return d.empty() ? v : "(" + v + " + " + d + ")";
+				};
+			}
+
+			void EmitValue(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				const NodeDef &def = GetNodeDef(node.def);
+				if (node.outputCount == 0 || !Emitted(OutType(n, 0))) {
+					return; // strings, handles and surfaces are static or structure
+				}
+				if (def.op == Op::Image) {
+					EmitImage(n, def);
+					return;
+				}
+				if (def.cls == NodeDefClass::Texture) {
+					// Not sampled yet (hextiled images, heighttonormal): the default, as the reference does.
+					m_gen.Report(Severity::Warning, n, def.node + " is not implemented: its default");
+					const uint32_t k = def.InputIndex("default");
+					Define(n, 0, k != kInvalid ? Bcast(Raw(n, k), InType(n, k), OutType(n, 0)) : Zero(OutType(n, 0)));
+					return;
+				}
+				if (def.cls != NodeDefClass::Primitive) {
+					m_gen.Report(Severity::Error, n, def.name + " is not a primitive");
+					return;
+				}
+				std::vector<string> outs;
+				if (!Evaluate(n, def, Plain(n), outs, "")) {
+					return;
+				}
+				for (uint32_t o = 0; o < outs.size() && o < node.outputCount; ++o) {
+					Define(n, o, outs[o]);
+				}
+				if (!Dual(n)) {
+					return;
+				}
+				for (int axis = 0; axis < 2; ++axis) {
+					std::vector<string> t;
+					if (Rule(n) == GradientRule::Analytic && Tangent(n, def, axis, t)) {
+						for (uint32_t o = 0; o < t.size(); ++o) {
+							if (IsFloatValued(OutType(n, o))) {
+								DefineGrad(n, o, axis, t[o]);
+							}
+						}
+						continue;
+					}
+					// Three-point: f(x + dx) - f(x).
+					std::vector<string> shifted;
+					if (!Evaluate(n, def, Offset(n, axis), shifted, axis == 0 ? "px" : "py")) {
+						return;
+					}
+					for (uint32_t o = 0; o < shifted.size() && o < node.outputCount; ++o) {
+						const BaseType ot = OutType(n, o);
+						if (IsFloatValued(ot)) {
+							DefineGrad(n, o, axis, std::format("({}){} - {}", HlslType(ot), shifted[o], m_val[n][o]));
+						}
+					}
+				}
+			}
+
+			// A primitive's outputs from its inputs (raw(k): input k in its own type). Statements (calls) go to the body; the
+			// results are expressions. suffix names the call temporaries of a three-point evaluation.
+			bool Evaluate(NodeId n, const NodeDef &def, const RawFn &raw, std::vector<string> &outs, const string &suffix) {
+				const BaseType T = OutType(n, 0);
+				const ImportedFunction *imported = FindImportedFunction(def.name);
+				if (imported && !imported->referenceF64) {
+					return CallImported(n, def, *imported, raw, outs, suffix);
+				}
+				const auto in = [&](const char *name) {
+					const uint32_t k = def.InputIndex(name);
+					if (k == kInvalid) {
+						throw std::invalid_argument(def.name + ": no input " + name);
+					}
+					return k;
+				};
+				const auto C = [&](const char *name, BaseType as) {
+					const uint32_t k = in(name);
+					return Bcast(raw(k), InType(n, k), as);
+				};
+				const auto A = [&](const char *name) { return C(name, T); };
+				const auto S = [&](const char *name) { return C(name, BaseType::Float); };
+				const string t = HlslType(T);
+				string r;
+				switch (def.op) {
+				case Op::Constant: r = A("value"); break;
+				case Op::Dot: r = A("in"); break;
+				case Op::Absval: r = "abs(" + A("in") + ")"; break;
+				case Op::Ceil:
+				case Op::Floor:
+				case Op::Round: {
+					const char *f = def.op == Op::Ceil ? "ceil" : def.op == Op::Floor ? "floor" : "round";
+					if (T == BaseType::Integer) {
+						r = std::format("MaterialsToInt({}({}))", f, S("in"));
+					} else {
+						r = std::format("{}({})", f, A("in"));
+					}
+					break;
+				}
+				case Op::Fract: r = "MaterialsFract(" + A("in") + ")"; break;
+				case Op::Sign: r = "MaterialsSign(" + A("in") + ")"; break;
+				case Op::Sin: r = "sin(" + A("in") + ")"; break;
+				case Op::Cos: r = "cos(" + A("in") + ")"; break;
+				case Op::Tan: r = "tan(" + A("in") + ")"; break;
+				case Op::Asin: r = "MaterialsAsin(" + A("in") + ")"; break;
+				case Op::Acos: r = "MaterialsAcos(" + A("in") + ")"; break;
+				case Op::Exp: r = "exp(" + A("in") + ")"; break;
+				case Op::Ln: r = "MaterialsLn(" + A("in") + ")"; break;
+				case Op::Sqrt: r = "MaterialsSqrt(" + A("in") + ")"; break;
+				case Op::Atan2: r = std::format("MaterialsAtan2({}, {})", A("iny"), A("inx")); break;
+				case Op::Add:
+				case Op::Subtract:
+				case Op::Multiply:
+				case Op::Divide: {
+					const uint32_t ka = in("in1"), kb = in("in2");
+					const BaseType tb = InType(n, kb);
+					if (T == BaseType::Integer) {
+						const string a = C("in1", T), b = C("in2", T);
+						r = def.op == Op::Add ? "(" + a + " + " + b + ")" : def.op == Op::Subtract ? "(" + a + " - " + b + ")"
+							: def.op == Op::Multiply						 ? "(" + a + " * " + b + ")"
+																			 : "MaterialsDivide(" + a + ", " + b + ")";
+						break;
+					}
+					if (IsMatrix(T) && IsMatrix(tb) && (def.op == Op::Multiply || def.op == Op::Divide)) {
+						r = def.op == Op::Multiply ? std::format("mul({}, {})", raw(ka), raw(kb)) : std::format("mul({}, MaterialsInverse({}))", raw(ka), raw(kb));
+						break;
+					}
+					const string a = IsMatrix(T) ? raw(ka) : A("in1");
+					const string b = IsMatrix(T) ? raw(kb) : A("in2");
+					switch (def.op) {
+					case Op::Add: r = "(" + a + " + " + b + ")"; break;
+					case Op::Subtract: r = "(" + a + " - " + b + ")"; break;
+					case Op::Multiply: r = "(" + a + " * " + b + ")"; break;
+					default: r = IsMatrix(T) ? "(" + a + " / " + b + ")" : "MaterialsDivide(" + a + ", " + b + ")"; break;
+					}
+					break;
+				}
+				case Op::Modulo: r = std::format("MaterialsModulo({}, {})", A("in1"), A("in2")); break;
+				case Op::Power: r = std::format("MaterialsPower({}, {})", A("in1"), A("in2")); break;
+				case Op::Min: r = std::format("MaterialsMin({}, {})", A("in1"), A("in2")); break;
+				case Op::Max: r = std::format("MaterialsMax({}, {})", A("in1"), A("in2")); break;
+				case Op::Invert: r = std::format("({} - {})", A("amount"), A("in")); break;
+				case Op::Clamp: r = std::format("MaterialsClamp({}, {}, {})", A("in"), A("low"), A("high")); break;
+				case Op::Smoothstep: r = std::format("MaterialsSmoothstep({}, {}, {})", A("in"), A("low"), A("high")); break;
+				case Op::Remap: r = std::format("MaterialsRemap({}, {}, {}, {}, {})", A("in"), A("inlow"), A("inhigh"), A("outlow"), A("outhigh")); break;
+				case Op::Mix: r = std::format("({} * (1.0f - {}) + {} * {})", A("bg"), A("mix"), A("fg"), A("mix")); break;
+				case Op::Dotproduct: {
+					const uint32_t ka = in("in1");
+					const BaseType ta = InType(n, ka);
+					r = std::format("dot({}, {})", raw(ka), C("in2", ta));
+					break;
+				}
+				case Op::Crossproduct: r = std::format("cross({}, {})", C("in1", BaseType::Vector3), C("in2", BaseType::Vector3)); break;
+				case Op::Magnitude: {
+					const uint32_t k = in("in");
+					r = std::format("MaterialsMagnitude({})", raw(k));
+					break;
+				}
+				case Op::Normalize: r = "MaterialsNormalize(" + A("in") + ")"; break;
+				case Op::Combine2:
+				case Op::Combine3:
+				case Op::Combine4: {
+					r = t + "(";
+					for (uint32_t k = 0; k < def.inputs.size(); ++k) {
+						const BaseType tk = InType(n, k);
+						r += (k ? ", " : "") + (IsFloatValued(tk) ? raw(k) : Bcast(raw(k), tk, BaseType::Float));
+					}
+					r += ")";
+					break;
+				}
+				case Op::Extract: {
+					const uint32_t k = in("in");
+					const BaseType tk = InType(n, k);
+					const uint32_t count = FloatComponents(tk);
+					const string idx = C("index", BaseType::Integer);
+					if (IsMatrix(tk)) {
+						// A matrix gives its row (the generated float3x3/float4x4 is built from MaterialX's rows).
+						const uint32_t rows = tk == BaseType::Matrix33 ? 3u : 4u;
+						r = std::format("(({} >= 0 && {} < {}) ? {}[clamp({}, 0, {})] : 0.0f)", idx, idx, rows, raw(k), idx, rows - 1);
+					} else if (count <= 1) {
+						r = std::format("({} == 0 ? {} : 0.0f)", idx, Bcast(raw(k), tk, BaseType::Float));
+					} else {
+						r = std::format("(({} >= 0 && {} < {}) ? {}[clamp({}, 0, {})] : 0.0f)", idx, idx, count, raw(k), idx, count - 1);
+					}
+					break;
+				}
+				case Op::Convert: {
+					const uint32_t k = in("in");
+					const BaseType from = InType(n, k);
+					const string v = raw(k);
+					if (T == BaseType::Boolean) {
+						r = "(" + Bcast(v, from, BaseType::Float) + " != 0.0f)";
+					} else if (T == BaseType::Integer) {
+						r = from == BaseType::Boolean ? "(" + v + " ? 1 : 0)" : "MaterialsToInt(" + Bcast(v, from, BaseType::Float) + ")";
+					} else if (FloatComponents(from) <= 1) {
+						r = Bcast(v, from, T);
+					} else {
+						const uint32_t m = FloatComponents(from), cnt = FloatComponents(T);
+						r = t + "(";
+						for (uint32_t c = 0; c < cnt; ++c) {
+							r += (c ? ", " : "") + (c < m ? "(" + v + ")." + kSwizzle[c] : (c == 3 ? string("1.0f") : string("0.0f")));
+						}
+						r += ")";
+					}
+					break;
+				}
+				case Op::And: r = std::format("({} && {})", C("in1", BaseType::Boolean), C("in2", BaseType::Boolean)); break;
+				case Op::Or: r = std::format("({} || {})", C("in1", BaseType::Boolean), C("in2", BaseType::Boolean)); break;
+				case Op::Not: r = std::format("(!{})", C("in", BaseType::Boolean)); break;
+				case Op::Ifgreater:
+				case Op::Ifgreatereq:
+				case Op::Ifequal: {
+					const string c = Condition(n, def, raw);
+					r = def.InputIndex("in1") != kInvalid ? std::format("({} ? {} : {})", c, A("in1"), A("in2")) : c;
+					break;
+				}
+				case Op::Creatematrix: {
+					const uint32_t size = T == BaseType::Matrix44 ? 4 : 3;
+					const char *names[] = {"in1", "in2", "in3", "in4"};
+					r = t + "(";
+					for (uint32_t row = 0; row < size; ++row) {
+						const uint32_t k = def.InputIndex(names[row]);
+						for (uint32_t c = 0; c < size; ++c) {
+							string e;
+							if (k == kInvalid) {
+								e = "0.0f";
+							} else {
+								const uint32_t m = FloatComponents(InType(n, k));
+								e = c < m ? "(" + raw(k) + ")." + kSwizzle[c] : (c == 3 && row == 3 ? string("1.0f") : string("0.0f"));
+							}
+							r += (row || c ? ", " : "") + e;
+						}
+					}
+					r += ")";
+					break;
+				}
+				case Op::Transpose: r = "transpose(" + raw(in("in")) + ")"; break;
+				case Op::Determinant: r = "determinant(" + raw(in("in")) + ")"; break;
+				case Op::Invertmatrix: r = "MaterialsInverse(" + raw(in("in")) + ")"; break;
+				case Op::Transformmatrix: {
+					const uint32_t kv = in("in"), km = in("mat");
+					const BaseType tv = InType(n, kv), tm = InType(n, km);
+					const uint32_t size = tm == BaseType::Matrix44 ? 4 : 3;
+					const uint32_t len = FloatComponents(tv);
+					string v = raw(kv);
+					if (len < size) {
+						string pad;
+						for (uint32_t c = len; c < size; ++c) {
+							pad += ", 1.0f";
+						}
+						v = std::format("float{}({}{})", size, v, pad);
+					}
+					r = std::format("mul({}, {})", v, raw(km));
+					const uint32_t outN = FloatComponents(T);
+					if (outN < size) {
+						r = "(" + r + ")." + string(kSwizzle, outN);
+					}
+					break;
+				}
+				case Op::Transformpoint:
+				case Op::Transformvector:
+				case Op::Transformnormal: r = Transform(n, def, raw); break;
+				case Op::Plus:
+				case Op::Minus:
+				case Op::Difference:
+				case Op::Screen: {
+					const string F = A("fg"), B = A("bg"), M = A("mix");
+					string blend;
+					switch (def.op) {
+					case Op::Plus: blend = "(" + B + " + " + F + ")"; break;
+					case Op::Minus: blend = "(" + B + " - " + F + ")"; break;
+					case Op::Difference: blend = "abs(" + B + " - " + F + ")"; break;
+					default: blend = "(1.0f - (1.0f - " + F + ") * (1.0f - " + B + "))"; break;
+					}
+					r = std::format("({} * {} + (1.0f - {}) * {})", M, blend, M, B);
+					break;
+				}
+				case Op::Over:
+				case Op::In:
+				case Op::Out:
+				case Op::Mask:
+				case Op::Matte: {
+					const string F = C("fg", BaseType::Vector4), B = C("bg", BaseType::Vector4), M = S("mix");
+					string blend;
+					switch (def.op) {
+					case Op::Over: blend = std::format("({} + {} * (1.0f - ({}).w))", F, B, F); break;
+					case Op::In: blend = std::format("({} * ({}).w)", F, B); break;
+					case Op::Out: blend = std::format("({} * (1.0f - ({}).w))", F, B); break;
+					case Op::Mask: blend = std::format("({} * ({}).w)", B, F); break;
+					default:
+						blend = std::format("float4(({0}).xyz * ({0}).w + ({1}).xyz * (1.0f - ({0}).w), ({0}).w + ({1}).w * (1.0f - ({0}).w))", F, B);
+						break;
+					}
+					r = Bcast(std::format("({} * {} + {} * (1.0f - {}))", blend, M, B, M), BaseType::Vector4, T);
+					break;
+				}
+				case Op::Inside: r = std::format("({} * {})", A("in"), A("mask")); break;
+				case Op::Outside: r = std::format("({} * (1.0f - {}))", A("in"), A("mask")); break;
+				default:
+					m_gen.Report(Severity::Error, n, "the HLSL backend does not emit " + def.name);
+					return false;
+				}
+				outs = {r};
+				return true;
+			}
+
+			string Condition(NodeId n, const NodeDef &def, const RawFn &raw) {
+				const uint32_t ka = def.InputIndex("value1"), kb = def.InputIndex("value2");
+				const BaseType ta = InType(n, ka), tb = InType(n, kb);
+				if (def.op == Op::Ifequal) {
+					if (ta == BaseType::Boolean) {
+						return std::format("({} == {})", raw(ka), Bcast(raw(kb), tb, ta));
+					}
+					if (VectorSize(ta) > 1) {
+						return std::format("all({} == {})", raw(ka), Bcast(raw(kb), tb, ta));
+					}
+					return std::format("({} == {})", Bcast(raw(ka), ta, BaseType::Float), Bcast(raw(kb), tb, BaseType::Float));
+				}
+				return std::format("({} {} {})", Bcast(raw(ka), ta, BaseType::Float), def.op == Op::Ifgreater ? ">" : ">=", Bcast(raw(kb), tb, BaseType::Float));
+			}
+
+			// The reference's ToWorld / FromWorld (MaterialReference.cpp).
+			string Transform(NodeId n, const NodeDef &def, const RawFn &raw) {
+				const uint32_t kv = def.InputIndex("in");
+				const std::optional<string> fromName = StaticString(n, def.InputIndex("fromspace"));
+				const std::optional<string> toName = StaticString(n, def.InputIndex("tospace"));
+				const std::optional<Space> from = fromName ? ParseSpace(*fromName) : std::nullopt;
+				const std::optional<Space> to = toName ? ParseSpace(*toName) : std::nullopt;
+				const BaseType T = OutType(n, 0);
+				string v = Bcast(raw(kv), InType(n, kv), BaseType::Vector3);
+				if (!from || !to) {
+					m_gen.Report(Severity::Error, n, "a transform with a space that is not static or not known");
+					return Zero(T);
+				}
+				const int kind = def.op == Op::Transformpoint ? 0 : def.op == Op::Transformvector ? 1 : 2;
+				if (*from != *to) {
+					const auto frame = [&](const char *name, const char *fallback) { return Implicit(name, fallback); };
+					switch (*from) {
+					case Space::Tangent:
+						v = std::format("({} * ({}).x + {} * ({}).y + {} * ({}).z)", frame("Tworld", "float3(1.0f, 0.0f, 0.0f)"), v,
+										frame("Bworld", "float3(0.0f, 1.0f, 0.0f)"), v, frame("Nworld", "float3(0.0f, 0.0f, 1.0f)"), v);
+						break;
+					case Space::Object:
+					case Space::Model: {
+						const string m = SpaceMatrix(string("matrix.") + SpaceName(*from) + "_to_world");
+						if (kind == 2) {
+							v = std::format("mul(float4({}, 0.0f), transpose(MaterialsInverse({}))).xyz", v, m);
+						} else {
+							v = std::format("mul(float4({}, {}), {}).xyz", v, kind == 0 ? "1.0f" : "0.0f", m);
+						}
+						break;
+					}
+					default: break;
+					}
+					switch (*to) {
+					case Space::Tangent: {
+						const string tv = m_gen.Unique("tv");
+						Line(std::format("const float3 {} = {};", tv, v));
+						v = std::format("float3(dot({0}, {1}), dot({0}, {2}), dot({0}, {3}))", tv, frame("Tworld", "float3(1.0f, 0.0f, 0.0f)"),
+										frame("Bworld", "float3(0.0f, 1.0f, 0.0f)"), frame("Nworld", "float3(0.0f, 0.0f, 1.0f)"));
+						break;
+					}
+					case Space::Object:
+					case Space::Model: {
+						const string m = SpaceMatrix(string("matrix.") + SpaceName(*to) + "_to_world");
+						if (kind == 2) {
+							v = std::format("mul(float4({}, 0.0f), transpose({})).xyz", v, m);
+						} else {
+							v = std::format("mul(float4({}, {}), MaterialsInverse({})).xyz", v, kind == 0 ? "1.0f" : "0.0f", m);
+						}
+						break;
+					}
+					default: break;
+					}
+				}
+				if (kind == 2) {
+					v = "MaterialsNormalizeOrKeep(" + v + ")";
+				}
+				return Bcast(v, BaseType::Vector3, T);
+			}
+
+			bool CallImported(NodeId n, const NodeDef &def, const ImportedFunction &f, const RawFn &raw, std::vector<string> &outs, const string &suffix) {
+				std::vector<string> args;
+				std::vector<string> temps(def.outputs.size());
+				string pendingGradInput;
+				uint32_t pendingInput = kInvalid;
+				const auto importedType = [](ImportedType t) {
+					switch (t) {
+					case ImportedType::Float: return BaseType::Float;
+					case ImportedType::Integer: return BaseType::Integer;
+					case ImportedType::Boolean: return BaseType::Boolean;
+					case ImportedType::Vector2: return BaseType::Vector2;
+					case ImportedType::Vector3: return BaseType::Vector3;
+					case ImportedType::Vector4: return BaseType::Vector4;
+					case ImportedType::Matrix33: return BaseType::Matrix33;
+					case ImportedType::Matrix44: return BaseType::Matrix44;
+					}
+					return BaseType::Float;
+				};
+				for (const ImportedParam &p : ImportedParams(f)) {
+					const BaseType pt = importedType(p.type);
+					switch (p.role) {
+					case ImportedRole::Input: {
+						const uint32_t k = def.InputIndex(p.port);
+						if (k == kInvalid) {
+							m_gen.Report(Severity::Error, n, def.name + ": the imported function's input " + string(p.port) + " is not the definition's");
+							return false;
+						}
+						args.push_back(Bcast(raw(k), InType(n, k), pt));
+						pendingInput = k;
+						break;
+					}
+					case ImportedRole::GradientX:
+					case ImportedRole::GradientY: {
+						const string d = pendingInput != kInvalid ? RawGrad(n, pendingInput, p.role == ImportedRole::GradientX ? 0 : 1) : string();
+						args.push_back(d.empty() ? Zero(pt) : Bcast(d, InType(n, pendingInput), pt));
+						break;
+					}
+					case ImportedRole::Output: {
+						const uint32_t o = def.OutputIndex(p.port);
+						const string tmp = std::format("o{}{}_{}", n, suffix, o);
+						Line(std::format("{} {};", HlslType(pt), tmp));
+						args.push_back(tmp);
+						if (o < temps.size()) {
+							temps[o] = Bcast(tmp, pt, def.outputs[o].type);
+						}
+						break;
+					}
+					}
+				}
+				string call = string(f.function) + "(";
+				for (size_t i = 0; i < args.size(); ++i) {
+					call += (i ? ", " : "") + args[i];
+				}
+				Line(call + ");");
+				outs = temps;
+				return true;
+			}
+
+			// The hand rules (MaterialDerivatives.cpp Tangent) for the primitives UV and position chains use; false: three-point.
+			bool Tangent(NodeId n, const NodeDef &def, int axis, std::vector<string> &out) {
+				const BaseType T = OutType(n, 0);
+				if (!IsFloatVector(T)) {
+					return false;
+				}
+				const auto idx = [&](const char *name) { return def.InputIndex(name); };
+				const auto V = [&](const char *name, BaseType as) { return Bcast(Raw(n, idx(name)), InType(n, idx(name)), as); };
+				const auto D = [&](const char *name, BaseType as) {
+					const uint32_t k = idx(name);
+					const string d = RawGrad(n, k, axis);
+					return d.empty() ? Zero(as) : Bcast(d, InType(n, k), as);
+				};
+				const bool imported = [&] {
+					const ImportedFunction *f = FindImportedFunction(def.name);
+					return f && !f->referenceF64;
+				}();
+				if (imported) {
+					return false;
+				}
+				string r;
+				switch (def.op) {
+				case Op::Constant: r = D("value", T); break;
+				case Op::Dot: r = D("in", T); break;
+				case Op::Add: r = "(" + D("in1", T) + " + " + D("in2", T) + ")"; break;
+				case Op::Subtract: r = "(" + D("in1", T) + " - " + D("in2", T) + ")"; break;
+				case Op::Multiply: r = std::format("({} * {} + {} * {})", D("in1", T), V("in2", T), V("in1", T), D("in2", T)); break;
+				case Op::Divide:
+					r = std::format("MaterialsDivide({} * {} - {} * {}, {} * {})", D("in1", T), V("in2", T), V("in1", T), D("in2", T), V("in2", T), V("in2", T));
+					break;
+				case Op::Mix:
+					r = std::format("({} * (1.0f - {}) + {} * {} + ({} - {}) * {})", D("bg", T), V("mix", T), D("fg", T), V("mix", T), V("fg", T), V("bg", T),
+									D("mix", T));
+					break;
+				case Op::Invert: r = "(" + D("amount", T) + " - " + D("in", T) + ")"; break;
+				case Op::Absval: r = std::format("(MaterialsSign({}) * {})", V("in", T), D("in", T)); break;
+				case Op::Sin: r = std::format("(cos({}) * {})", V("in", T), D("in", T)); break;
+				case Op::Cos: r = std::format("(-sin({}) * {})", V("in", T), D("in", T)); break;
+				case Op::Fract: r = D("in", T); break;
+				case Op::Min:
+				case Op::Max:
+					r = std::format("select({} {} {}, {}, {})", V("in2", T), def.op == Op::Min ? "<" : ">", V("in1", T), D("in2", T), D("in1", T));
+					break;
+				case Op::Clamp: {
+					const string x = V("in", T), lo = V("low", T), hi = V("high", T);
+					const string m = std::format("select({} < {}, {}, {})", x, lo, lo, x);
+					const string dm = std::format("select({} < {}, {}, {})", x, lo, D("low", T), D("in", T));
+					r = std::format("select({} < {}, {}, {})", hi, m, D("high", T), dm);
+					break;
+				}
+				case Op::Dotproduct: {
+					const BaseType ta = InType(n, idx("in1"));
+					r = std::format("(dot({}, {}) + dot({}, {}))", D("in1", ta), V("in2", ta), V("in1", ta), D("in2", ta));
+					break;
+				}
+				case Op::Combine2:
+				case Op::Combine3:
+				case Op::Combine4: {
+					r = string(HlslType(T)) + "(";
+					for (uint32_t k = 0; k < def.inputs.size(); ++k) {
+						const BaseType tk = InType(n, k);
+						const string d = RawGrad(n, k, axis);
+						const BaseType as = IsFloatValued(tk) ? tk : BaseType::Float;
+						r += (k ? ", " : "") + (d.empty() ? Zero(as) : d);
+					}
+					r += ")";
+					break;
+				}
+				case Op::Extract: {
+					const uint32_t k = idx("in");
+					const BaseType tk = InType(n, k);
+					const uint32_t count = FloatComponents(tk);
+					const string d = RawGrad(n, k, axis);
+					const string i = Bcast(Raw(n, idx("index")), InType(n, idx("index")), BaseType::Integer);
+					if (d.empty()) {
+						r = "0.0f";
+					} else if (IsMatrix(tk)) {
+						const uint32_t rows = tk == BaseType::Matrix33 ? 3u : 4u;
+						r = std::format("(({} >= 0 && {} < {}) ? {}[clamp({}, 0, {})] : 0.0f)", i, i, rows, d, i, rows - 1);
+					} else if (count <= 1) {
+						r = std::format("({} == 0 ? {} : 0.0f)", i, d);
+					} else {
+						r = std::format("(({} >= 0 && {} < {}) ? {}[clamp({}, 0, {})] : 0.0f)", i, i, count, d, i, count - 1);
+					}
+					break;
+				}
+				case Op::Convert: {
+					const uint32_t k = idx("in");
+					const BaseType from = InType(n, k);
+					const string d = RawGrad(n, k, axis);
+					if (d.empty() || !IsFloatValued(from)) {
+						r = Zero(T);
+					} else {
+						r = Bcast(d, from, T); // padding components are constants: zero gradient
+					}
+					break;
+				}
+				case Op::Ifgreater:
+				case Op::Ifgreatereq:
+				case Op::Ifequal: {
+					if (idx("in1") == kInvalid) {
+						return false;
+					}
+					r = std::format("({} ? {} : {})", Condition(n, def, Plain(n)), D("in1", T), D("in2", T));
+					break;
+				}
+				default: return false;
+				}
+				out = {r};
+				return true;
+			}
+
+			void EmitImage(NodeId n, const NodeDef &def) {
+				const Node &node = m_g.body.nodes[n];
+				const BaseType T = OutType(n, 0);
+				const uint32_t kFile = def.InputIndex("file"), kDefault = def.InputIndex("default"), kUv = def.InputIndex("texcoord");
+				const string fallback = Bcast(Raw(n, kDefault), InType(n, kDefault), T);
+				const uint32_t literal = FileLiteral(n, kFile);
+				const auto role = m_gen.roleOfLiteral.find(literal);
+				if (literal == kInvalid || role == m_gen.roleOfLiteral.end()) {
+					m_gen.Report(Severity::Warning, n, "an image without a binding role: its default");
+					Define(n, 0, fallback);
+					return;
+				}
+				const string uv = Bcast(Raw(n, kUv), InType(n, kUv), BaseType::Vector2);
+				const string dx = RawGrad(n, kUv, 0), dy = RawGrad(n, kUv, 1);
+				const uint32_t id = m_gen.Sample(n, role->second, !dx.empty());
+				const string v = Var(n, 0);
+				const string t = "t" + std::to_string(n), e = "e" + std::to_string(n), x = "x" + std::to_string(n);
+				Line(std::format("const float2 {} = {};", t, uv));
+				Line(std::format("const MaterialBindingSpanEntry {} = MaterialsRoleEntry(row, {}u);", e, role->second));
+				Line(std::format("{} {} = {};", HlslType(T), v, fallback));
+				Line(std::format("if (!MaterialsRoleOutside({}, {}))", e, t));
+				Line("{");
+				const string gx = dx.empty() ? "0.0f.xx" : std::format("float2(({0}).x, -({0}).y)", dx);
+				const string gy = dy.empty() ? "0.0f.xx" : std::format("float2(({0}).x, -({0}).y)", dy);
+				Line(std::format("\tconst float4 {} = MaterialsHostSampleRole(s, {}, {}u, {}u, float2({}.x, 1.0f - {}.y), {}, {});", x, e, role->second, id, t, t, gx, gy));
+				Line(std::format("\t{} = {};", v, DecodeColor(FromFloat4(x, T), T, node.colorSpace)));
+				Line("}");
+				m_val[n][0] = v;
+			}
+
+			// The default of an external value: its node's `default` input, else the declaration's fallback.
+			string ExternalDefault(NodeId n, BaseType T, std::array<string, 2> &grads) {
+				const NodeDef &def = GetNodeDef(m_g.body.nodes[n].def);
+				const uint32_t k = def.InputIndex("default");
+				if (k != kInvalid) {
+					for (int axis = 0; axis < 2; ++axis) {
+						const string d = RawGrad(n, k, axis);
+						grads[axis] = d.empty() ? string() : Bcast(d, InType(n, k), T);
+					}
+					return Bcast(Raw(n, k), InType(n, k), T);
+				}
+				const ExternalDecl &decl = m_g.externals[m_g.body.nodes[n].external];
+				return Bcast(LiteralText(decl.fallback), decl.fallback.type, T);
+			}
+
+			void EmitExternal(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				const ExternalDecl &decl = m_g.externals[node.external];
+				const BaseType T = decl.type.base;
+				if (T == BaseType::Surface || !Emitted(T)) {
+					return; // surfaces: Tree(); strings are static
+				}
+				const Binding *binding = node.external < m_gen.link.bindings.size() ? &m_gen.link.bindings[node.external] : nullptr;
+				const BindingState state = binding ? binding->State(m_slice) : BindingState::Missing;
+				std::array<string, 2> defaultGrads;
+				const string fallback = ExternalDefault(n, T, defaultGrads);
+				const string v = Var(n, 0);
+				const bool dual = Dual(n) && IsFloatValued(T);
+				Line(std::format("{} {} = {};", HlslType(T), v, fallback));
+				m_val[n][0] = v;
+				if (dual) {
+					for (int axis = 0; axis < 2; ++axis) {
+						const string gv = GradVar(n, 0, axis);
+						Line(std::format("{} {} = {};", HlslType(T), gv, defaultGrads[axis].empty() ? Zero(T) : defaultGrads[axis]));
+						m_grad[n][0][axis] = gv;
+					}
+				}
+				if (state != BindingState::Bound && state != BindingState::Deferred) {
+					return;
+				}
+				const ColorSpace space = state == BindingState::Bound ? binding->sourceColorSpace : decl.colorSpace;
+				if (state == BindingState::Bound && binding->provider && binding->provider->slotClass != SlotClass::None && !binding->provider->timeDependent) {
+					const ConstantClass cls = binding->provider->slotClass == SlotClass::PerInstance ? ConstantClass::PerInstance : ConstantClass::PerFrameDynamic;
+					const ConstantLayout &layout = m_gen.program.layouts[static_cast<uint32_t>(cls)];
+					const ConstantSlot *slot = nullptr;
+					for (const ConstantSlot &sl : layout.slots) {
+						if (sl.name == decl.name) {
+							slot = &sl;
+						}
+					}
+					if (!slot || IsMatrix(slot->type)) {
+						m_gen.Report(Severity::Error, n, "no dynamic slot for " + decl.name);
+						return;
+					}
+					const uint32_t row = slot->offset / 16;
+					const string read = SlotRead(slot->type, slot->offset % 16, [](uint32_t) { return string("q"); });
+					Line(std::format("{{ uint4 q; if (MaterialsHostLoadDynamicRow(s, {}u, {}u, q)) {{ {} = {}; }} }}", static_cast<uint32_t>(cls), row * 16, v,
+									 DecodeColor(Bcast(read, slot->type, T), T, space)));
+					return;
+				}
+				HlslInputSource source = HlslInputSource::Host;
+				if (state == BindingState::Deferred) {
+					source = HlslInputSource::Stream;
+				} else if (binding->provider && binding->provider->shape == ProviderShape::ResourceView) {
+					source = HlslInputSource::View;
+				}
+				const uint32_t slot = m_gen.Input(decl.name, source, T, dual, false);
+				string condition = std::format("MaterialsHostInput(s, {}u, 0x{:08x}u, {}u, q, qx, qy)", static_cast<uint32_t>(source), HlslInputId(decl.name), slot);
+				if (source == HlslInputSource::Stream) {
+					condition = std::format("MaterialsStreamPresent(row, {}u) && ", m_gen.out.inputs[slot].stream) + condition;
+				}
+				string assign = std::format("{} = {};", v, DecodeColor(FromFloat4("q", T), T, space));
+				if (dual) {
+					assign += std::format(" {} = {}; {} = {};", m_grad[n][0][0], FromFloat4("qx", T), m_grad[n][0][1], FromFloat4("qy", T));
+				}
+				Line(std::format("{{ float4 q, qx, qy; if ({}) {{ {} }} }}", condition, assign));
+			}
+
+			void EmitCustom(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				const CustomNodeDef &def = m_g.customDefs[node.def];
+				string file = def.hlslFile, function = def.hlslFunction;
+				if (file.empty() && node.def < m_gen.link.customProviders.size() && m_gen.link.customProviders[node.def]) {
+					file = m_gen.link.customProviders[node.def]->hlslFile;
+					function = m_gen.link.customProviders[node.def]->hlslFunction;
+				}
+				if (function.empty()) {
+					m_gen.Report(Severity::Error, n, "custom node " + def.name + " has no HLSL implementation");
+					return;
+				}
+				m_gen.Include(file);
+				const GradientRule rule = Rule(n);
+				const bool dual = Dual(n);
+				const auto call = [&](int axis, const string &suffix, bool provided) {
+					std::vector<string> args{"s"};
+					for (uint32_t k = 0; k < def.inputs.size(); ++k) {
+						const BaseType t = def.inputs[k].type.base;
+						if (IsTextureHandle(t)) {
+							const uint32_t literal = FileLiteral(n, k);
+							const auto role = m_gen.roleOfLiteral.find(literal);
+							if (role == m_gen.roleOfLiteral.end()) {
+								m_gen.Report(Severity::Error, n, "a texture handle input without a binding role");
+								args.push_back("MaterialsRoleTexture(row, 0xffffffffu)");
+							} else {
+								args.push_back(std::format("MaterialsRoleTexture(row, {}u)", role->second));
+							}
+							continue;
+						}
+						if (!Emitted(t)) {
+							continue;
+						}
+						string v = Bcast(Raw(n, k), InType(n, k), t);
+						const string d = axis >= 0 ? RawGrad(n, k, axis) : string();
+						if (!d.empty()) {
+							v = "(" + v + " + " + Bcast(d, InType(n, k), t) + ")";
+						}
+						args.push_back(v);
+						if (provided && IsFloatValued(t)) {
+							for (int a = 0; a < 2; ++a) {
+								const string g = RawGrad(n, k, a);
+								args.push_back(g.empty() ? Zero(t) : Bcast(g, InType(n, k), t));
+							}
+						}
+					}
+					std::vector<string> outs;
+					for (uint32_t o = 0; o < def.outputs.size(); ++o) {
+						const BaseType t = def.outputs[o].type.base;
+						const string tmp = std::format("o{}{}_{}", n, suffix, o);
+						Line(std::format("{} {};", HlslType(t), tmp));
+						args.push_back(tmp);
+						outs.push_back(tmp);
+						if (provided && IsFloatValued(t)) {
+							for (int a = 0; a < 2; ++a) {
+								const string g = tmp + (a == 0 ? "dx" : "dy");
+								Line(std::format("{} {};", HlslType(t), g));
+								args.push_back(g);
+							}
+						}
+					}
+					string text = function + "(";
+					for (size_t i = 0; i < args.size(); ++i) {
+						text += (i ? ", " : "") + args[i];
+					}
+					Line(text + ");");
+					return outs;
+				};
+				const bool provided = dual && rule == GradientRule::Provided;
+				const std::vector<string> outs = call(-1, "", provided);
+				for (uint32_t o = 0; o < outs.size(); ++o) {
+					m_val[n][o] = outs[o];
+				}
+				if (!dual) {
+					return;
+				}
+				for (uint32_t o = 0; o < def.outputs.size(); ++o) {
+					const BaseType t = def.outputs[o].type.base;
+					if (!IsFloatValued(t)) {
+						continue;
+					}
+					if (rule == GradientRule::Provided) {
+						m_grad[n][o] = {outs[o] + "dx", outs[o] + "dy"};
+					} else if (rule == GradientRule::Passthrough) {
+						uint32_t k = kInvalid;
+						for (uint32_t i = 0; i < def.inputs.size(); ++i) {
+							if (def.inputs[i].name == def.derivativeInput) {
+								k = i;
+							}
+						}
+						if (k != kInvalid && FloatComponents(def.inputs[k].type.base) == FloatComponents(t)) {
+							for (int axis = 0; axis < 2; ++axis) {
+								const string d = RawGrad(n, k, axis);
+								m_grad[n][o][axis] = d.empty() ? string() : Bcast(d, InType(n, k), t);
+							}
+						}
+					}
+				}
+				if (rule == GradientRule::Finite) {
+					for (int axis = 0; axis < 2; ++axis) {
+						const std::vector<string> shifted = call(axis, axis == 0 ? "px" : "py", false);
+						for (uint32_t o = 0; o < def.outputs.size(); ++o) {
+							const BaseType t = def.outputs[o].type.base;
+							if (IsFloatValued(t)) {
+								DefineGrad(n, o, axis, std::format("({}){} - {}", HlslType(t), shifted[o], outs[o]));
+							}
+						}
+					}
+				}
+			}
+
+			// --- Closures (MaterialReference.cpp MakeClosure) ---
+
+			string EmitClosure(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				const KindSchema &schema = GetKindSchema(node.def);
+				const string c = "cl" + std::to_string(n);
+				Line(std::format("MaterialsClosure {} = MaterialsDefaultClosure();", c));
+				Line(std::format("{}.kind = {}u;", c, static_cast<uint32_t>(schema.kind)));
+				string medium = "false", glint = "false";
+				struct RecordPart {
+					uint32_t index = 0;
+					uint32_t order = 0;
+					string value;
+					uint32_t count = 0;
+				};
+				std::vector<RecordPart> record;
+				for (uint32_t k = 0; k < schema.inputs.size(); ++k) {
+					const KindSchemaInput &si = schema.inputs[k];
+					const BaseType t = si.type.base;
+					string v = Bcast(Raw(n, k), InType(n, k), t);
+					if (IsFloatValued(t)) {
+						Value def = si.defaultValue;
+						def.type = t;
+						v = std::format("MaterialsFinite({}, {})", v, LiteralText(def));
+					}
+					switch (si.role) {
+					case KindInputRole::DiffuseAlbedo:
+					case KindInputRole::F0:
+					case KindInputRole::F90:
+					case KindInputRole::Roughness:
+					case KindInputRole::DiffuseRoughness:
+					case KindInputRole::MediumTransmittance: v = "saturate(" + v + ")"; break;
+					case KindInputRole::Emission: v = std::format("max({}, 0.0f)", v); break;
+					case KindInputRole::MediumDistance: v = std::format("max({}, 1.0e-9f)", v); break;
+					default: break;
+					}
+					switch (si.role) {
+					case KindInputRole::DiffuseAlbedo: Line(std::format("{}.diffuseAlbedo = {};", c, Bcast(v, t, BaseType::Vector3))); break;
+					case KindInputRole::F0: Line(std::format("{}.f0 = {};", c, Bcast(v, t, BaseType::Vector3))); break;
+					case KindInputRole::F90: Line(std::format("{}.f90 = {};", c, Bcast(v, t, BaseType::Vector3))); break;
+					case KindInputRole::Roughness: Line(std::format("{}.roughness = {};", c, Bcast(v, t, BaseType::Float))); break;
+					case KindInputRole::DiffuseRoughness: Line(std::format("{}.diffuseRoughness = {};", c, Bcast(v, t, BaseType::Float))); break;
+					case KindInputRole::Emission: Line(std::format("{}.emission = {};", c, Bcast(v, t, BaseType::Vector3))); break;
+					case KindInputRole::Medium: medium = Bcast(v, t, BaseType::Boolean); break;
+					case KindInputRole::MediumTransmittance: Line(std::format("{}.mediumTransmittance = {};", c, Bcast(v, t, BaseType::Vector3))); break;
+					case KindInputRole::MediumDistance: Line(std::format("{}.mediumDistance = {};", c, Bcast(v, t, BaseType::Float))); break;
+					case KindInputRole::Glint: glint = Bcast(v, t, BaseType::Boolean); break;
+					case KindInputRole::GlintDensity: Line(std::format("{}.glint.x = {};", c, Bcast(v, t, BaseType::Float))); break;
+					case KindInputRole::GlintMicroRoughness: Line(std::format("{}.glint.y = {};", c, Bcast(v, t, BaseType::Float))); break;
+					case KindInputRole::GlintFilterWidth: Line(std::format("{}.glint.z = {};", c, Bcast(v, t, BaseType::Float))); break;
+					case KindInputRole::Normal: {
+						const string nn = "nn" + std::to_string(n);
+						Line(std::format("const float3 {} = {};", nn, Bcast(v, t, BaseType::Vector3)));
+						const string fallback = Implicit("Nworld", "float3(0.0f, 0.0f, 1.0f)");
+						Line(std::format("{}.normal = MaterialsClosureNormal({}, {});", c, nn, fallback));
+						break;
+					}
+					case KindInputRole::Record: record.push_back({si.recordIndex, k, v, std::max(FloatComponents(t), 1u)}); break;
+					}
+				}
+				std::stable_sort(record.begin(), record.end(), [](const RecordPart &a, const RecordPart &b) { return a.index < b.index; });
+				uint32_t at = 0;
+				for (const RecordPart &part : record) {
+					const BaseType t = schema.inputs[part.order].type.base;
+					for (uint32_t comp = 0; comp < part.count; ++comp) {
+						if (at >= 4) {
+							m_gen.Report(Severity::Error, n, "a kind's record inputs exceed four components");
+							break;
+						}
+						const string value = FloatComponents(t) > 1 ? "(" + part.value + ")." + kSwizzle[comp] : Bcast(part.value, t, BaseType::Float);
+						Line(std::format("{}.record.{} = {};", c, kSwizzle[at++], value));
+					}
+				}
+				const bool slab = schema.kind == ClosureKind::Slab;
+				Line(std::format("{}.flags = (({} && {}) ? MATERIALS_CLOSURE_MEDIUM : 0u) | ({} ? MATERIALS_CLOSURE_GLINT : 0u);", c, slab ? "true" : "false", medium,
+								 glint));
+				Line(std::format("if (({}.flags & MATERIALS_CLOSURE_MEDIUM) == 0u) {{ {}.mediumTransmittance = 1.0f.xxx; {}.mediumDistance = 1.0f; }}", c, c, c));
+				return c;
+			}
+
+			// --- The surface tree (MaterialReference.cpp Lower, Blend; SlabNormalForm.cpp Emit) ---
+
+			std::vector<STree> trees;
+
+			int Push(STree t) {
+				trees.push_back(std::move(t));
+				return static_cast<int>(trees.size() - 1);
+			}
+
+			// The identity of a weight input: the port it reads (through dot nodes); a literal is its own value.
+			string Identity(NodeId n, uint32_t k) {
+				const Input &in = In(n, k);
+				if (in.source == InputSource::Literal) {
+					return m_gen.Unique("u");
+				}
+				slab::mg::Port p = in.port;
+				for (;;) {
+					const Node &src = m_g.body.nodes[p.node];
+					if (src.cls == NodeClass::Value && src.inputCount > 0 && GetNodeDef(src.def).op == Op::Dot) {
+						const Input &up = m_g.InputsOf(m_g.body, p.node)[0];
+						if (up.source == InputSource::Connection) {
+							p = up.port;
+							continue;
+						}
+						return m_gen.Unique("u");
+					}
+					break;
+				}
+				return std::format("p{}_{}", p.node, p.output);
+			}
+
+			int Weight(int a, const string &w, const string &wid, bool inverted) {
+				if (a < 0) {
+					return -1;
+				}
+				STree t;
+				t.k = STree::K::Weight;
+				t.a = a;
+				t.w = w;
+				t.wid = wid;
+				t.inverted = inverted;
+				return Push(t);
+			}
+
+			int MixOf(int bg, int fg, const string &w, const string &wid) {
+				if (bg < 0 && fg < 0) {
+					return -1;
+				}
+				if (bg < 0) {
+					return Weight(fg, w, wid, false);
+				}
+				if (fg < 0) {
+					return Weight(bg, w, wid, true); // Mix(bg, empty, m): bg at 1 - m (the stand-in is pruned)
+				}
+				STree t;
+				t.k = STree::K::Mix;
+				t.a = bg;
+				t.b = fg;
+				t.w = w;
+				t.wid = wid;
+				return Push(t);
+			}
+
+			string FloatVar(const char *prefix, const string &expr) {
+				const string v = m_gen.Unique(prefix);
+				Line(std::format("const float {} = {};", v, expr));
+				return v;
+			}
+
+			int Tree(const Input &in) {
+				if (in.source == InputSource::Literal) {
+					return -1; // the empty surface
+				}
+				return Tree(in.port.node);
+			}
+
+			int Tree(NodeId n) {
+				if (m_tree[n] != -2) {
+					return m_tree[n];
+				}
+				const int t = BuildTree(n);
+				m_tree[n] = t;
+				return t;
+			}
+
+			int BuildTree(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				switch (node.cls) {
+				case NodeClass::Closure: {
+					STree t;
+					t.k = STree::K::Closure;
+					t.node = n;
+					t.schema = node.def;
+					t.kind = GetKindSchema(node.def).kind;
+					t.label = "c" + std::to_string(n);
+					if (!m_weightsOnly) {
+						t.var = EmitClosure(n);
+					}
+					return Push(t);
+				}
+				case NodeClass::Mix: {
+					const NodeDef &def = GetNodeDef(node.def);
+					const uint32_t km = def.InputIndex("mix");
+					const int bg = Tree(In(n, def.InputIndex("bg")));
+					const int fg = Tree(In(n, def.InputIndex("fg")));
+					const std::optional<string> mode = StaticString(n, def.InputIndex("mode"));
+					const string w = FloatVar("sw", "MaterialsWeight01(" + Bcast(Raw(n, km), InType(n, km), BaseType::Float) + ")");
+					if (mode && *mode == "parameter") {
+						return Blend(n, bg, fg, w);
+					}
+					return MixOf(bg, fg, w, Identity(n, km));
+				}
+				case NodeClass::Weight: {
+					const NodeDef &def = GetNodeDef(node.def);
+					const uint32_t kw = def.InputIndex("weight");
+					const int a = Tree(In(n, def.InputIndex("in")));
+					if (a < 0) {
+						return -1;
+					}
+					const string w = FloatVar("sw", "MaterialsWeight01(" + Bcast(Raw(n, kw), InType(n, kw), BaseType::Float) + ")");
+					return Weight(a, w, Identity(n, kw), false);
+				}
+				case NodeClass::Layer: {
+					const NodeDef &def = GetNodeDef(node.def);
+					const uint32_t kt = def.InputIndex("thickness");
+					const int top = Tree(In(n, def.InputIndex("top")));
+					const int base = Tree(In(n, def.InputIndex("base")));
+					const Input &dk = In(n, def.InputIndex("darkening"));
+					if (dk.source != InputSource::Literal || m_g.literals[dk.literal].f[0] != 1.0 || m_gen.slotOfLiteral.contains(dk.literal)) {
+						m_gen.Report(Severity::Warning, n, "darkening other than 1: the normal form composes with darkening 1");
+					}
+					if (top < 0) {
+						return base;
+					}
+					STree t;
+					t.k = STree::K::Layer;
+					t.a = top;
+					t.b = base;
+					t.w = m_weightsOnly ? string("0.0f") : FloatVar("th", "MaterialsThickness(" + Bcast(Raw(n, kt), InType(n, kt), BaseType::Float) + ")");
+					return Push(t);
+				}
+				case NodeClass::External: {
+					const ExternalDecl &decl = m_g.externals[node.external];
+					const NodeDef &def = GetNodeDef(node.def);
+					const uint32_t kd = def.InputIndex("default");
+					const int fallback = kd != kInvalid ? Tree(In(n, kd)) : -1;
+					const Binding *binding = node.external < m_gen.link.bindings.size() ? &m_gen.link.bindings[node.external] : nullptr;
+					if (decl.type.base != BaseType::Surface || !binding || binding->State(m_slice) != BindingState::Bound) {
+						return fallback;
+					}
+					const uint32_t slot = m_gen.Input(decl.name, HlslInputSource::Host, BaseType::Surface, false, false);
+					const string var = "fs" + std::to_string(n), present = "fp" + std::to_string(n);
+					Line(std::format("MaterialsClosure {} = MaterialsDefaultClosure();", var));
+					Line(std::format("const bool {} = MaterialsHostFieldSurface(s, 0x{:08x}u, {}u, {});", present, HlslInputId(decl.name), slot, var));
+					STree t;
+					t.k = STree::K::Field;
+					t.node = n;
+					t.var = var;
+					t.label = "f" + std::to_string(n);
+					const int leaf = Push(t);
+					const string w = FloatVar("sw", "(" + present + " ? 1.0f : 0.0f)");
+					return MixOf(fallback, leaf, w, m_gen.Unique("u"));
+				}
+				case NodeClass::Value: {
+					const NodeDef &def = GetNodeDef(node.def);
+					if ((def.op == Op::Dot || def.op == Op::Constant) && node.inputCount > 0) {
+						return Tree(In(n, 0));
+					}
+					break;
+				}
+				default: break;
+				}
+				m_gen.Report(Severity::Error, n, std::string("a surface from a ") + NodeClassName(node.cls) + " node");
+				return -1;
+			}
+
+			bool SameStructure(int a, int b) const {
+				if (a < 0 || b < 0) {
+					return a < 0 && b < 0;
+				}
+				const STree &x = trees[a], &y = trees[b];
+				if (x.k != y.k) {
+					return false;
+				}
+				switch (x.k) {
+				case STree::K::Closure: return x.schema == y.schema && x.kind == y.kind;
+				case STree::K::Field:
+				case STree::K::Merged: return false;
+				case STree::K::Mix: return SameStructure(x.a, y.a) && SameStructure(x.b, y.b);
+				case STree::K::Weight: return x.inverted == y.inverted && SameStructure(x.a, y.a);
+				case STree::K::Layer: return SameStructure(x.a, y.a) && SameStructure(x.b, y.b);
+				}
+				return false;
+			}
+
+			// A Mix in Parameter mode: one structure with blended parameters (plan §3.5); different structures mix exactly.
+			int Blend(NodeId n, int bg, int fg, const string &m) {
+				if (bg < 0 && fg < 0) {
+					return -1;
+				}
+				if (!SameStructure(bg, fg)) {
+					m_gen.Report(Severity::Warning, n, "a parameter-mode mix over different structures: mixed exactly");
+					return MixOf(bg, fg, m, m_gen.Unique("u"));
+				}
+				return Merge(n, bg, fg, m);
+			}
+
+			int Merge(NodeId n, int a, int b, const string &m) {
+				if (a < 0) {
+					return -1;
+				}
+				const STree x = trees[a], y = trees[b];
+				const auto lerp = [&](const string &p, const string &q) { return FloatVar("sw", std::format("{} * (1.0f - {}) + {} * {}", p, m, q, m)); };
+				STree t = x;
+				switch (x.k) {
+				case STree::K::Closure: {
+					t.k = STree::K::Merged;
+					t.label = x.label + "|" + y.label;
+					if (m_weightsOnly) {
+						return Push(t);
+					}
+					t.var = m_gen.Unique("cm");
+					Line(std::format("MaterialsClosure {} = {};", t.var, x.var));
+					Line(std::format("{}.normal = MaterialsBlendNormal({}.normal, {}.normal, {});", t.var, x.var, y.var, m));
+					Line(std::format("{}.glint = lerp({}.glint, {}.glint, {});", t.var, x.var, y.var, m));
+					if (x.kind == ClosureKind::Slab || x.kind == ClosureKind::Fuzz) {
+						t.pending = true;
+						t.source = y.var;
+						t.m = m;
+					} else {
+						for (const char *f : {"diffuseAlbedo", "f0", "f90", "roughness", "diffuseRoughness", "emission", "record"}) {
+							Line(std::format("{0}.{3} = {1}.{3} * (1.0f - {4}) + {2}.{3} * {4};", t.var, x.var, y.var, f, m));
+						}
+					}
+					return Push(t);
+				}
+				case STree::K::Mix:
+				case STree::K::Weight: {
+					t.w = lerp(x.w, y.w);
+					t.wid = x.wid == y.wid ? x.wid : m_gen.Unique("u");
+					t.a = Merge(n, x.a, y.a, m);
+					if (x.k == STree::K::Mix) {
+						t.b = Merge(n, x.b, y.b, m);
+					}
+					return Push(t);
+				}
+				case STree::K::Layer: {
+					t.w = m_weightsOnly ? string("0.0f") : lerp(x.w, y.w);
+					t.a = Merge(n, x.a, y.a, m);
+					t.b = x.b < 0 ? -1 : Merge(n, x.b, y.b, m);
+					return Push(t);
+				}
+				default: break;
+				}
+				m_gen.Report(Severity::Error, n, "a parameter-mode mix the backend does not blend");
+				return -1;
+			}
+
+			// Static flattening: closure slots with their weight, crossing and path; splits with their weight.
+			void Flatten(int t, const string &w, const string &crossing, std::vector<HlslPathStep> &path, Flattened &f) {
+				if (t < 0) {
+					return;
+				}
+				const STree &n = trees[t];
+				switch (n.k) {
+				case STree::K::Closure:
+				case STree::K::Field:
+				case STree::K::Merged: f.leaves.push_back({t, w, crossing, path}); break;
+				case STree::K::Weight: Flatten(n.a, FloatVar("w", std::format("{} * {}", w, n.inverted ? "(1.0f - " + n.w + ")" : n.w)), crossing, path, f); break;
+				case STree::K::Mix: {
+					const uint32_t s = static_cast<uint32_t>(f.splits.size());
+					f.splits.push_back({SplitKind::Mix, w});
+					path.push_back({s, 0});
+					Flatten(n.a, FloatVar("w", std::format("{} * (1.0f - {})", w, n.w)), crossing, path, f);
+					path.back().side = 1;
+					Flatten(n.b, FloatVar("w", std::format("{} * {}", w, n.w)), crossing, path, f);
+					path.pop_back();
+					break;
+				}
+				case STree::K::Layer: {
+					if (n.b < 0) {
+						Flatten(n.a, w, n.w, path, f); // the base vanished: the top keeps the Layer's thickness
+						break;
+					}
+					const uint32_t s = static_cast<uint32_t>(f.splits.size());
+					f.splits.push_back({SplitKind::Layer, w});
+					path.push_back({s, 0});
+					Flatten(n.a, w, n.w, path, f);
+					path.back().side = 1;
+					Flatten(n.b, w, crossing, path, f);
+					path.pop_back();
+					break;
+				}
+				}
+			}
+
+			// N6: a weight value two co-present operators read (SlabNormalForm.cpp FindCorrelated).
+			bool Correlated(int root) const {
+				std::map<string, std::vector<std::vector<std::pair<int, uint8_t>>>> occurrences;
+				std::vector<std::pair<int, uint8_t>> path;
+				const std::function<void(int)> walk = [&](int id) {
+					if (id < 0) {
+						return;
+					}
+					const STree &n = trees[id];
+					if (n.k == STree::K::Mix || n.k == STree::K::Weight) {
+						occurrences[n.wid].push_back(path);
+					}
+					if (n.k != STree::K::Mix && n.k != STree::K::Weight && n.k != STree::K::Layer) {
+						return;
+					}
+					path.push_back({id, 0});
+					walk(n.a);
+					path.back().second = 1;
+					walk(n.b);
+					path.pop_back();
+				};
+				walk(root);
+				for (const auto &[value, list] : occurrences) {
+					for (size_t i = 0; i < list.size(); ++i) {
+						for (size_t j = i + 1; j < list.size(); ++j) {
+							const auto &p = list[i], &q = list[j];
+							size_t k = 0;
+							while (k < p.size() && k < q.size() && p[k] == q[k]) {
+								++k;
+							}
+							if (k == p.size() || k == q.size() || trees[p[k].first].k == STree::K::Layer) {
+								return true;
+							}
+						}
+					}
+				}
+				return false;
+			}
+
+			// C and U of the flattened form (SlabNormalForm.cpp Statistics): returns the variables of the root.
+			std::pair<string, string> Statistics(const Flattened &f, bool occupied, const std::function<string(uint32_t)> &leafWeight,
+												 const std::function<string(uint32_t)> &leafTransmittance) {
+				const size_t closures = f.leaves.size();
+				if (closures == 0) {
+					return {"0.0f", "0.0f.xxx"};
+				}
+				const size_t total = closures + f.splits.size();
+				std::vector<int> parent(total, -1);
+				std::vector<std::array<int, 2>> child(total, {-1, -1});
+				for (size_t i = 0; i < closures; ++i) {
+					const auto &p = f.leaves[i].path;
+					for (size_t k = 0; k < p.size(); ++k) {
+						const int node = static_cast<int>(closures + p[k].split);
+						const int next = k + 1 < p.size() ? static_cast<int>(closures + p[k + 1].split) : static_cast<int>(i);
+						child[node][p[k].side] = next;
+						parent[next] = node;
+					}
+				}
+				const auto weight = [&](int node) { return static_cast<size_t>(node) < closures ? leafWeight(static_cast<uint32_t>(node)) : f.splits[node - closures].second; };
+				const auto fraction = [&](int node) {
+					return parent[node] < 0 ? "saturate(" + weight(node) + ")" : std::format("MaterialsFraction({}, {})", weight(node), weight(parent[node]));
+				};
+				const std::function<std::pair<string, string>(int)> stats = [&](int node) -> std::pair<string, string> {
+					if (static_cast<size_t>(node) < closures) {
+						return {"1.0f", occupied ? leafTransmittance(static_cast<uint32_t>(node)) : string("0.0f.xxx")};
+					}
+					const int a = child[node][0], b = child[node][1];
+					std::pair<string, string> sa = a >= 0 ? stats(a) : std::pair<string, string>{"0.0f", "0.0f.xxx"};
+					std::pair<string, string> sb = b >= 0 ? stats(b) : std::pair<string, string>{"0.0f", "0.0f.xxx"};
+					const string fa = a >= 0 ? FloatVar("fr", fraction(a)) : string("0.0f");
+					const string fb = b >= 0 ? FloatVar("fr", fraction(b)) : string("0.0f");
+					const string ca = FloatVar("cc", sa.first + " * " + fa), cb = FloatVar("cc", sb.first + " * " + fb);
+					const string ua = m_gen.Unique("uu"), ub = m_gen.Unique("uu");
+					Line(std::format("const float3 {} = {} * {};", ua, sa.second, fa));
+					Line(std::format("const float3 {} = {} * {};", ub, sb.second, fb));
+					const string c = m_gen.Unique("cc"), u = m_gen.Unique("uu");
+					if (f.splits[node - closures].first == SplitKind::Mix) {
+						Line(std::format("const float {} = {} + {};", c, ca, cb));
+						Line(std::format("const float3 {} = {} + {};", u, ua, ub));
+					} else {
+						Line(std::format("const float {} = {} + {} * (1.0f - {});", c, ca, cb, ca));
+						Line(std::format("const float3 {} = {} * (1.0f - {}) + {} * (1.0f - {}) + {} * {};", u, ua, cb, ub, ca, ua, ub));
+					}
+					return {c, u};
+				};
+				const int root = f.leaves[0].path.empty() ? 0 : static_cast<int>(closures + f.leaves[0].path[0].split);
+				const std::pair<string, string> s = stats(root);
+				const string fr = FloatVar("fr", fraction(root));
+				const string c = FloatVar("cc", s.first + " * " + fr);
+				const string u = m_gen.Unique("uu");
+				Line(std::format("const float3 {} = {} * {};", u, s.second, fr));
+				return {c, u};
+			}
+
+			Gen &m_gen;
+			const MaterialGraph &m_g;
+			Slice m_slice;
+			bool m_weightsOnly;
+			std::vector<std::vector<string>> m_val;
+			std::vector<std::vector<std::array<string, 2>>> m_grad;
+			std::vector<bool> m_done;
+			std::vector<int> m_tree;
+			std::set<uint32_t> m_rows;
+			std::map<string, string> m_implicit;
+		};
+
+		string Signature(const char *ret, const char *name) {
+			return std::format("\t{} {}(MaterialsHostSample s, MaterialsInstanceRow row)\n\t{{\n", ret, name);
+		}
+
+		uint32_t SliceRequirements(const Program &p, const char *name) {
+			const ProgramSlice *s = p.FindSlice(name);
+			return s && s->present ? s->requirements.bits : 0u;
+		}
+
+	} // namespace
+
+	GeneratedProgram GenerateProgramHlsl(const Program &program, const ProviderRegistry &registry, const HlslOptions &) {
+		GeneratedProgram out;
+		out.program = program.hash;
+		out.key = ProgramSourceKey(program.hash);
+		out.fileName = ProgramSourceFileName(program.hash);
+		out.includePath = std::string(kProgramsIncludePrefix) + out.fileName;
+		out.ns = "mp_" + Hex16(out.key);
+		Gen gen(program, registry, out);
+		const MaterialGraph &g = program.canonical;
+		const MaterialOutputs &o = g.outputs;
+		string functions;
+
+		// The surface slice: the normal form in registers.
+		Flattened surfaceForm;
+		{
+			Fn fn(gen, Slice::Surface, false);
+			int root = -1;
+			if (o.surface.Valid()) {
+				root = fn.Tree(o.surface.node);
+			}
+			if (fn.Correlated(root)) {
+				gen.Report(Severity::Error, kInvalid, "a weight two co-present operators read (Materials_Normal_Form.md N6): the backend does not expand it yet");
+			}
+			std::vector<HlslPathStep> path;
+			fn.Flatten(root, "1.0f", "(-1.0f)", path, surfaceForm);
+			uint32_t merges = 0;
+			for (uint32_t i = 0; i < surfaceForm.leaves.size(); ++i) {
+				const Flattened::Leaf &leaf = surfaceForm.leaves[i];
+				const STree &t = fn.trees[leaf.tree];
+				HlslClosureSlot slot;
+				slot.label = t.label;
+				slot.node = t.node;
+				slot.kind = t.k == STree::K::Field ? ClosureKind::Slab : t.kind;
+				slot.field = t.k == STree::K::Field;
+				slot.path = leaf.path;
+				out.surface.closures.push_back(slot);
+				fn.Line(std::format("o.closures[{}] = {};", i, t.var));
+				fn.Line(std::format("o.closures[{}].weight = {};", i, leaf.weight));
+				fn.Line(std::format("o.closures[{}].crossing = {};", i, leaf.crossing));
+				if (t.pending) {
+					fn.Line(std::format("o.mergeSources[{}] = {};", merges, t.source));
+					fn.Line(std::format("o.mergeWeights[{}] = {};", merges, t.m));
+					out.surface.merges.push_back({i, merges, t.label});
+					++merges;
+				} else {
+					fn.Line(std::format("MaterialsApplyFormRules(o.closures[{}]);", i));
+				}
+			}
+			for (uint32_t s = 0; s < surfaceForm.splits.size(); ++s) {
+				out.surface.splits.push_back(surfaceForm.splits[s].first);
+				fn.Line(std::format("o.splitWeights[{}] = {};", s, surfaceForm.splits[s].second));
+			}
+			const auto [c, u] = fn.Statistics(
+				surfaceForm, true, [&](uint32_t i) { return std::format("o.closures[{}].weight", i); },
+				[&](uint32_t i) { return std::format("MaterialsLeafTransmittance(o.closures[{}])", i); });
+			fn.Line("o.coverage = " + c + ";");
+			fn.Line("o.occupied = " + u + ";");
+			if (o.occlusion.Valid()) {
+				fn.Line(std::format("o.occlusion = MaterialsFinite({}, 1.0f);", Bcast(fn.Port(o.occlusion), fn.PortType(o.occlusion), BaseType::Float)));
+			} else {
+				fn.Line("o.occlusion = 1.0f;");
+			}
+			functions += Signature("Surface", "EvaluateSurface") + "\t\tSurface o = (Surface)0;\n" + fn.Text() + "\t\treturn o;\n\t}\n\n";
+		}
+
+		// SurfaceLite: the surface slice; its one-closure fit is the kernel's (MATERIALS_KERNEL_FIT, OP4).
+		functions += Signature("Surface", "EvaluateSurfaceLite") + "\t\treturn EvaluateSurface(s, row);\n\t}\n\n";
+
+		// Coverage: the coverage output, else the root coverage from the surface's weights alone.
+		{
+			Fn fn(gen, Slice::Coverage, true);
+			string value;
+			if (o.coverage.Valid()) {
+				value = std::format("MaterialsFinite({}, 1.0f)", Bcast(fn.Port(o.coverage), fn.PortType(o.coverage), BaseType::Float));
+			} else {
+				Flattened f;
+				const int root = o.surface.Valid() ? fn.Tree(o.surface.node) : -1;
+				std::vector<HlslPathStep> path;
+				fn.Flatten(root, "1.0f", "(-1.0f)", path, f);
+				value = fn.Statistics(f, false, [&](uint32_t i) { return f.leaves[i].weight; }, [](uint32_t) { return string("0.0f.xxx"); }).first;
+			}
+			functions += Signature("float", "EvaluateCoverage") + fn.Text() + "\t\treturn " + value + ";\n\t}\n\n";
+		}
+		{
+			Fn fn(gen, Slice::Coverage, true);
+			const string value = o.alphaCutoff.Valid() ? Bcast(fn.Port(o.alphaCutoff), fn.PortType(o.alphaCutoff), BaseType::Float) : string("0.5f");
+			functions += Signature("float", "EvaluateAlphaCutoff") + fn.Text() + "\t\treturn " + value + ";\n\t}\n\n";
+		}
+		uint32_t displacementComponents = 0;
+		{
+			Fn fn(gen, Slice::Displacement, true);
+			string value = "0.0f.xxxx";
+			if (o.displacement.Valid()) {
+				const BaseType t = fn.PortType(o.displacement);
+				displacementComponents = FloatComponents(t);
+				value = Bcast(std::format("MaterialsFinite({}, {})", fn.Port(o.displacement), Zero(t)), t, BaseType::Vector4);
+			}
+			functions += Signature("float4", "EvaluateDisplacement") + fn.Text() + "\t\treturn " + value + ";\n\t}\n\n";
+		}
+		{
+			Fn fn(gen, Slice::Surface, true);
+			const string value =
+				o.occlusion.Valid() ? std::format("MaterialsFinite({}, 1.0f)", Bcast(fn.Port(o.occlusion), fn.PortType(o.occlusion), BaseType::Float)) : string("1.0f");
+			functions += Signature("float", "EvaluateOcclusion") + fn.Text() + "\t\treturn " + value + ";\n\t}\n\n";
+		}
+		string blendSwitch;
+		for (uint32_t b = 0; b < o.blend.size(); ++b) {
+			const BlendExport &e = o.blend[b];
+			Fn fn(gen, Slice::Surface, true);
+			string value = "0.0f.xxxx";
+			BaseType t = BaseType::Invalid;
+			if (e.port.Valid()) {
+				t = fn.PortType(e.port);
+				if (IsFloatVector(t) && FloatComponents(t) > 1) {
+					value = Bcast(fn.Port(e.port), t, BaseType::Vector4);
+				} else if (Emitted(t) && !IsMatrix(t)) {
+					value = "float4(" + Bcast(fn.Port(e.port), t, BaseType::Float) + ", 0.0f, 0.0f, 0.0f)";
+				} else {
+					gen.Report(Severity::Warning, kInvalid, "blend export " + e.name + " is not a float or vector: 0");
+				}
+			}
+			out.blends.push_back(e.name);
+			out.blendTypes.push_back(t);
+			// A blend export is a boundary value (language reference §2.4): a non-finite component is 0, as in the reference.
+			functions += Signature("float4", ("EvaluateBlend" + std::to_string(b)).c_str()) + fn.Text() + "\t\treturn MaterialsFinite(" + value +
+			             ", 0.0f.xxxx);\n\t}\n\n";
+			blendSwitch += std::format("\t\tif (index == {}u) {{ return EvaluateBlend{}(s, row); }}\n", b, b);
+		}
+		functions += "\tfloat4 EvaluateBlend(MaterialsHostSample s, MaterialsInstanceRow row, uint index)\n\t{\n" + blendSwitch + "\t\treturn 0.0f.xxxx;\n\t}\n";
+
+		// Metadata.
+		out.requirementsSurface = SliceRequirements(program, "surface");
+		out.requirementsCoverage = SliceRequirements(program, "coverage");
+		out.requirementsDisplacement = SliceRequirements(program, "displacement");
+		out.requirementsOcclusion = SliceRequirements(program, "occlusion");
+		out.requirements = out.requirementsSurface | out.requirementsCoverage | out.requirementsDisplacement | out.requirementsOcclusion;
+		for (const ProgramSlice &s : program.slices) {
+			if (s.present) {
+				out.requirements |= s.requirements.bits;
+			}
+		}
+		out.includes = gen.includes;
+
+		const uint32_t closures = static_cast<uint32_t>(out.surface.closures.size());
+		const uint32_t splits = static_cast<uint32_t>(out.surface.splits.size());
+		const uint32_t merges = static_cast<uint32_t>(out.surface.merges.size());
+		uint32_t maxPath = 0;
+		for (const HlslClosureSlot &c : out.surface.closures) {
+			maxPath = std::max(maxPath, static_cast<uint32_t>(c.path.size()));
+		}
+		string guard = "MATERIALS_PROGRAM_" + Hex16(out.key);
+		string s;
+		s += "// Generated by SlabCore GenerateProgramHlsl (generator " + std::to_string(kHlslGeneratorVersion) + ") for program " + program.hash.Hex() + " (" +
+			 g.name + "). Do not edit: the file is named by its content key and never rewritten (docs/material/Materials_Codegen.md).\n";
+		s += "#ifndef " + guard + "\n#define " + guard + "\n\n";
+		s += "#include \"MaterialsShaders/include/materialProgram.hlsli\"\n";
+		for (const string &inc : gen.includes) {
+			s += "#include \"" + inc + "\"\n";
+		}
+		s += "\nnamespace " + out.ns + "\n{\n";
+		const auto constant = [&](const char *name, uint64_t value) { s += std::format("\tstatic const uint {} = 0x{:x}u;\n", name, value); };
+		constant("kRequirementsSurface", out.requirementsSurface);
+		constant("kRequirementsCoverage", out.requirementsCoverage);
+		constant("kRequirementsDisplacement", out.requirementsDisplacement);
+		constant("kRequirementsOcclusion", out.requirementsOcclusion);
+		constant("kRequirements", out.requirements);
+		constant("kInputCount", out.inputs.size());
+		constant("kMatrixCount", out.matrices.size());
+		constant("kSampleCount", out.samples.size());
+		constant("kStreamCount", out.streams.size());
+		constant("kRoleCount", program.roles.size());
+		constant("kConstantBlockSize", program.Constants().size);
+		constant("kClosureCount", closures);
+		constant("kSplitCount", splits);
+		constant("kMergeCount", merges);
+		constant("kBlendCount", o.blend.size());
+		constant("kAlphaMode", static_cast<uint32_t>(program.alphaMode));
+		constant("kTwoSided", program.twoSided ? 1 : 0);
+		constant("kCoverageClass", static_cast<uint32_t>(program.coverage.cls));
+		constant("kDisplacementComponents", displacementComponents);
+		constant("kMaxPath", maxPath);
+		const auto array = [&](const char *name, const std::vector<uint32_t> &values) {
+			s += std::format("\tstatic const uint {}[{}] = {{ ", name, std::max<size_t>(values.size(), 1));
+			if (values.empty()) {
+				s += "0u";
+			}
+			for (size_t i = 0; i < values.size(); ++i) {
+				s += std::format("{}{}u", i ? ", " : "", values[i]);
+			}
+			s += " };\n";
+		};
+		std::vector<uint32_t> kinds, pathLengths, paths, splitKinds;
+		for (const HlslClosureSlot &c : out.surface.closures) {
+			kinds.push_back(static_cast<uint32_t>(c.kind));
+			pathLengths.push_back(static_cast<uint32_t>(c.path.size()));
+			for (uint32_t k = 0; k < std::max(maxPath, 1u); ++k) {
+				paths.push_back(k < c.path.size() ? (c.path[k].split << 1) | c.path[k].side : 0u);
+			}
+		}
+		for (SplitKind k : out.surface.splits) {
+			splitKinds.push_back(static_cast<uint32_t>(k));
+		}
+		array("kClosureKinds", kinds);
+		array("kClosurePathLength", pathLengths);
+		s += "\t// Closure i's path: kClosurePaths[i * max(kMaxPath, 1) + k] = split << 1 | side, root first.\n";
+		array("kClosurePaths", paths);
+		array("kSplitKinds", splitKinds);
+		s += "\n\t// The in-register normal form (Materials_Normal_Form.md). Merges: a Parameter-mode Mix of two Slab or Fuzz closures whose\n";
+		s += "\t// merge (SlabFit.h MergeClosures) is the kernel's fit step: the closure keeps its own parameters, the source and weight wait here.\n";
+		s += "\tstruct Surface\n\t{\n";
+		s += std::format("\t\tMaterialsClosure closures[{}];\n", std::max(closures, 1u));
+		s += std::format("\t\tMaterialsClosure mergeSources[{}];\n", std::max(merges, 1u));
+		s += std::format("\t\tfloat mergeWeights[{}];\n", std::max(merges, 1u));
+		s += std::format("\t\tfloat splitWeights[{}];\n", std::max(splits, 1u));
+		s += "\t\tfloat coverage;  // C: the root coverage\n\t\tfloat3 occupied; // U = C T: the occupied transmittance at normal incidence\n";
+		s += "\t\tfloat occlusion;\n\t};\n\n";
+		s += functions;
+		s += "}\n\n#endif\n";
+		out.source = std::move(s);
+		out.ok = !HasErrors(out.diagnostics);
+		return out;
+	}
+
+} // namespace slab::mg

@@ -1,0 +1,79 @@
+#pragma once
+
+// Material instance data (Materials_Overhaul_Plan.md §5.2; docs/material/Materials_Codegen.md §5): what a generated program reads
+// for one instance, packed on the CPU. Not wired to the renderer yet (OP4 uploads it).
+//
+//   - An instance row (16 bytes; HLSL MaterialsInstanceRow in materialProgram.hlsli): the program's slot in the host's program
+//     table, the byte offset of the instance's constant block in the pooled constant buffer, the offset of its binding span in
+//     the span pool, and flags (bits 0-23: the presence of the program's geometry streams, in GeneratedProgram::streams order;
+//     bit 31: the instance renders as its proxy).
+//   - The constant pool: every instance's material-constant block (slab::mg::Instance::block, the program's layout), each at a
+//     16-byte boundary. Per-frame and per-instance values are the host's dynamic records, not here.
+//   - The binding span pool: one entry per binding role of the program, in role order (the generated code reads
+//     row.spanOffset + role). An entry is a MaterialBindingSpanEntry: the role's texture and sampler, and packedRole with the role
+//     index in bits 0-7 and MaterialX's "constant" address mode per axis in bits 24 (u) and 25 (v).
+//
+// CPU-only and free of renderer types.
+
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "Materials/MaterialBindingSpans.h"
+#include "SlabCore/MaterialHlsl.h"
+#include "SlabCore/MaterialProgram.h"
+
+namespace materials {
+
+	// HLSL: MaterialsInstanceRow.
+	struct MaterialInstanceRow {
+		uint32_t program = 0;
+		uint32_t constantOffset = 0; // bytes, a multiple of 16
+		uint32_t spanOffset = 0;	 // entries
+		uint32_t flags = 0;
+	};
+	static_assert(sizeof(MaterialInstanceRow) == 16);
+
+	inline constexpr uint32_t kInstanceRowStreamMask = 0x00FFFFFFu; // at most 24 geometry streams per program
+	inline constexpr uint32_t kInstanceRowProxy = 0x80000000u;
+	inline constexpr uint32_t kSpanConstantU = 0x01000000u; // HLSL MATERIALS_SPAN_CONSTANT_U
+	inline constexpr uint32_t kSpanConstantV = 0x02000000u;
+
+	// packedRole of a program role's span entry.
+	inline uint32_t PackProgramSpanRole(uint32_t role, const slab::mg::RoleBinding &binding) {
+		return (role & 0xFFu) | (binding.uaddressmode == "constant" ? kSpanConstantU : 0u) | (binding.vaddressmode == "constant" ? kSpanConstantV : 0u);
+	}
+
+	// The presence bits of a program's geometry streams for a mesh with the given streams (by name). Streams past bit 23 are
+	// never present (the generator reports programs that read more).
+	uint32_t StreamPresence(const slab::mg::GeneratedProgram &program, std::span<const std::string> meshStreams);
+
+	// The host's descriptors for one role's texture: the SRV and sampler indices and the streaming id.
+	struct ProgramTextureBinding {
+		uint32_t descriptorIndex = kMaterialBindingInvalidIndex;
+		uint32_t samplerIndex = kMaterialBindingInvalidIndex;
+		uint32_t streamingTextureID = 0;
+	};
+	using ResolveProgramTexture = std::function<ProgramTextureBinding(uint32_t role, const slab::mg::RoleBinding &binding)>;
+
+	// The pools and the rows. Append-only here; OP4 adds removal and the journal.
+	class MaterialInstancePool {
+	  public:
+		// Packs an instance of `program` (its generated source for the stream order). Returns the row index. Throws
+		// std::invalid_argument when the instance is not the program's.
+		uint32_t Add(uint32_t programSlot, const slab::mg::Program &program, const slab::mg::Instance &instance, const slab::mg::GeneratedProgram &source,
+					 std::span<const std::string> meshStreams, const ResolveProgramTexture &resolve, bool proxy = false);
+
+		const std::vector<MaterialInstanceRow> &Rows() const { return m_rows; }
+		const std::vector<uint8_t> &Constants() const { return m_constants; } // a multiple of 16 bytes
+		const std::vector<MaterialBindingSpanEntry> &Spans() const { return m_spans; }
+
+	  private:
+		std::vector<MaterialInstanceRow> m_rows;
+		std::vector<uint8_t> m_constants;
+		std::vector<MaterialBindingSpanEntry> m_spans;
+	};
+
+} // namespace materials

@@ -561,6 +561,14 @@ without handles.
 
 ---
 
+### 2.6 Amendments from OP3 (2026-12-09)
+
+- Finiteness (§2.4) is float32's: the reference treats |x| > FLT_MAX as non-finite at every boundary
+  (`FiniteInFloat`), so `exp(100)` is non-finite in all three implementations.
+- Blend exports get the §2.4 finite select at their boundary, like closure inputs.
+- `extract` on a matrix returns a row, as MaterialX defines it (reference, gradient rule and generator).
+- An instance row holds 24 stream-presence bits; the generator warns above that.
+
 ## 4. Changes to the plan
 
 | Section | Change |

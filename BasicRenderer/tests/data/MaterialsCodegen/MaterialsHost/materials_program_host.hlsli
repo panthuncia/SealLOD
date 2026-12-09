@@ -1,0 +1,145 @@
+#ifndef MATERIALS_CODEGEN_TEST_HOST_HLSLI
+#define MATERIALS_CODEGEN_TEST_HOST_HLSLI
+
+// MaterialsCodegenGpuTests' host (the interface materialProgram.hlsli documents): values from buffers the test fills from the
+// same sample the f64 reference reads, and a procedural texture the test's texel fixture evaluates the same way. Layouts mirror
+// MaterialsCodegenGpuTests.cpp.
+
+struct MaterialsHostSample
+{
+    uint index;
+};
+struct MaterialsHostKernelInput
+{
+    uint index;
+};
+
+StructuredBuffer<uint4> g_constantPool : register(t0);
+StructuredBuffer<MaterialBindingSpanEntry> g_spans : register(t1);
+// Per point, per input slot: value, ddx, ddy, (present, 0, 0, 0).
+StructuredBuffer<float4> g_inputs : register(t3);
+// Per matrix slot: four rows.
+StructuredBuffer<float4> g_matrices : register(t4);
+// Per input slot: a field surface's closure (9 float4, MaterialsCodegenGpuTests.cpp PackClosure).
+StructuredBuffer<float4> g_fields : register(t5);
+// The per-frame record's rows, then the per-instance record's.
+StructuredBuffer<uint4> g_dynamic : register(t6);
+// x: points, y: input slots, z: per-frame rows, w: per-instance rows.
+StructuredBuffer<uint4> g_params : register(t7);
+
+RWStructuredBuffer<float> g_out : register(u0);
+static uint g_tapBase = 0xFFFFFFFFu; // where the current point's texture taps go (the kernel sets it)
+
+MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, MaterialsInstanceRow row, uint requirements)
+{
+    MaterialsHostSample s;
+    s.index = input.index;
+    return s;
+}
+
+uint4 MaterialsHostLoadConstantRow(uint byteOffset)
+{
+    return g_constantPool[byteOffset / 16u];
+}
+
+MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)
+{
+    return g_spans[index];
+}
+
+bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
+{
+    const uint4 p = g_params[0];
+    const uint r = byteOffset / 16u;
+    row = uint4(0u, 0u, 0u, 0u);
+    if (constantClass == MATERIALS_CONSTANT_PER_FRAME && r < p.z)
+    {
+        row = g_dynamic[r];
+        return true;
+    }
+    if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE && r < p.w)
+    {
+        row = g_dynamic[p.z + r];
+        return true;
+    }
+    return false;
+}
+
+bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, out float4 value, out float4 ddx, out float4 ddy)
+{
+    const uint base = (s.index * g_params[0].y + slot) * 4u;
+    value = g_inputs[base];
+    ddx = g_inputs[base + 1u];
+    ddy = g_inputs[base + 2u];
+    return g_inputs[base + 3u].x != 0.0f;
+}
+
+float4x4 MaterialsHostSpaceMatrix(MaterialsHostSample s, uint id, uint slot)
+{
+    return float4x4(g_matrices[slot * 4u], g_matrices[slot * 4u + 1u], g_matrices[slot * 4u + 2u], g_matrices[slot * 4u + 3u]);
+}
+
+// Address modes in samplerIndex: bits 0-3 u, 4-7 v (0 periodic, 1 clamp, 2 mirror, 3 constant: clamp here, the program tests
+// the outside).
+float MaterialsTestAddress(float x, uint mode)
+{
+    if (mode == 1u || mode == 3u)
+    {
+        return saturate(x);
+    }
+    if (mode == 2u)
+    {
+        const float t = x - 2.0f * floor(x / 2.0f);
+        return t > 1.0f ? 2.0f - t : t;
+    }
+    return x - floor(x);
+}
+
+// The test texture: smooth and periodic, distinct per file (descriptorIndex is the file's id). MaterialsCodegenGpuTests.cpp
+// TestTexel is the same function.
+float4 MaterialsTestTexel(uint file, float2 uv)
+{
+    const float k = frac(float(file) * 0.618034f);
+    const float tau = 6.28318530718f;
+    return float4(0.5f + 0.35f * sin(tau * (uv.x + k)), 0.5f + 0.35f * cos(tau * (uv.y + 0.5f * k)),
+        0.5f + 0.3f * sin(tau * (uv.x + uv.y + 0.25f * k)), 0.6f + 0.3f * cos(tau * (uv.x - uv.y + k)));
+}
+
+float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry entry, uint role, uint sampleId, float2 uv, float2 ddx, float2 ddy)
+{
+    if (g_tapBase != 0xFFFFFFFFu && sampleId != MATERIALS_SAMPLE_CUSTOM)
+    {
+        const uint t = g_tapBase + sampleId * 8u;
+        g_out[t] = 1.0f;
+        g_out[t + 1u] = uv.x;
+        g_out[t + 2u] = uv.y;
+        g_out[t + 3u] = ddx.x;
+        g_out[t + 4u] = ddx.y;
+        g_out[t + 5u] = ddy.x;
+        g_out[t + 6u] = ddy.y;
+    }
+    const float2 a = float2(MaterialsTestAddress(uv.x, entry.samplerIndex & 15u), MaterialsTestAddress(uv.y, (entry.samplerIndex >> 4u) & 15u));
+    return MaterialsTestTexel(entry.descriptorIndex, a);
+}
+
+bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure c)
+{
+    const uint b = slot * 9u;
+    const float4 h = g_fields[b];
+    c = MaterialsDefaultClosure();
+    c.kind = asuint(h.x);
+    c.flags = asuint(h.y);
+    c.normal = g_fields[b + 1u].xyz;
+    c.diffuseAlbedo = g_fields[b + 2u].xyz;
+    c.f0 = g_fields[b + 3u].xyz;
+    c.f90 = g_fields[b + 4u].xyz;
+    c.roughness = g_fields[b + 5u].x;
+    c.diffuseRoughness = g_fields[b + 5u].y;
+    c.mediumDistance = g_fields[b + 5u].z;
+    c.emission = g_fields[b + 6u].xyz;
+    c.mediumTransmittance = g_fields[b + 7u].xyz;
+    c.glint = g_fields[b + 8u];
+    return h.z != 0.0f;
+}
+
+#endif

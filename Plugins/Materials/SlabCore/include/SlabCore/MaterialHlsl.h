@@ -1,0 +1,147 @@
+#pragma once
+
+// The HLSL backend (Materials_Overhaul_Plan.md §4.1 stage 8, §4.2, §5.1; docs/material/Materials_Codegen.md, the description).
+// It turns a compiled Program (MaterialProgram.h) into one generated HLSL file: a namespace per program with one function per
+// slice (surface, surfacelite, coverage, displacement, occlusion, blend exports), the program's metadata as compile-time
+// constants, and the in-register normal form the surface slice fills (MaterialsShaders/include/materialProgram.hlsli).
+//
+// The output is a pure function of the program's identity and kHlslGeneratorVersion: the same program gives the same bytes
+// in the preprocessor and the renderer (OP0 findings item 4). The file is named by a key that hashes both
+// (p_<key>.hlsli), so a generator change names new files and never rewrites one.
+//
+// The code reads:
+//   - material constants from the instance's constant block (row.constantOffset; the program's material-constant layout);
+//   - per-frame and per-instance values from the host's dynamic records (the program's other two layouts);
+//   - textures through the instance's binding span, one entry per binding role (row.spanOffset + role);
+//   - external values through the host's input accessor (MaterialsHostInput), keyed by a hash of the declaration's name and
+//     the program's input slot; geometry streams behind the instance row's presence bits;
+//   - imported MaterialX functions from MaterialsShaders/include/mxStdlib.hlsli, called by name;
+//   - custom nodes' HLSL from the file their definition names (a registered prefix).
+// Gradients follow the program's derivative plan: duals only on its dual nodes, SampleGrad at samples, three-point evaluation
+// for rule Finite and for analytic primitives without an HLSL hand rule.
+//
+// Renderer-free: SlabCore. Writing files is the module's (Materials/MaterialProgramSources.h).
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialProgram.h"
+#include "SlabCore/MaterialProviders.h"
+
+namespace slab::mg {
+
+	// Bumped when the generated code changes for the same program (enters every file's key).
+	// 1: OP3 stage 2.
+	inline constexpr uint32_t kHlslGeneratorVersion = 1;
+
+	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
+	enum class HlslInputSource : uint8_t {
+		Host = 0,	// a host value by name (geometric values, time, frame, named host providers)
+		Stream = 1, // a geometry stream: behind the instance row's presence bit `stream`
+		View = 2,	// a resource view provider's accessor (the host's, by name)
+	};
+
+	// One external value the program reads through MaterialsHostInput (its `slot` argument indexes this list).
+	struct HlslInput {
+		std::string name;
+		HlslInputSource source = HlslInputSource::Host;
+		uint32_t id = 0;			// FNV-1a 32 of the name: the host's switch key
+		uint32_t stream = kInvalid; // Stream: the bit in the instance row's presence mask (index into GeneratedProgram::streams)
+		BaseType type = BaseType::Invalid;
+		bool gradient = false; // a seed: the program reads its gradients
+		bool implicit = false; // read by a rule (a space transform's frame, a closure normal's fallback), not a declaration
+	};
+
+	// One space matrix the program reads through MaterialsHostSpaceMatrix ("matrix.object_to_world", "matrix.model_to_world").
+	struct HlslMatrixInput {
+		std::string name;
+		uint32_t id = 0;
+	};
+
+	// One texture sample the generated code takes (MaterialsHostSampleRole's sampleId).
+	struct HlslSample {
+		NodeId node = kInvalid; // the canonical image node
+		uint32_t role = kInvalid;
+		bool gradients = false; // its coordinate carries a dual (else SampleGrad with zero gradients)
+	};
+
+	// A Parameter-mode Mix of two Slab or Fuzz closures: the merge (SlabFit.h MergeClosures, which needs the slab tables) is the
+	// kernel's Fit step (OP4). The surface slice records the source closure and the weight; the target closure keeps its own
+	// parameters until then. Other kinds blend their inputs in the generated code.
+	struct HlslMerge {
+		uint32_t target = 0; // closure slot
+		uint32_t source = 0; // index into the surface's mergeSources
+		std::string label;	 // the canonical closure nodes, "c<a>|c<b>"
+	};
+
+	struct HlslPathStep {
+		uint32_t split = 0;
+		uint8_t side = 0;
+	};
+
+	// One closure slot of the in-register normal form.
+	struct HlslClosureSlot {
+		std::string label; // "c<canonical node>" (a field surface: "f<node>"; a merged pair: "c<a>|c<b>")
+		NodeId node = kInvalid;
+		ClosureKind kind = ClosureKind::Slab;
+		bool field = false; // a field surface's closure (the host supplies it)
+		std::vector<HlslPathStep> path;
+	};
+
+	// The static part of the program's normal form: what the surface slice's struct holds and how it is shaped. Weights,
+	// crossings and parameters are per sample (in the struct); kinds, splits and paths are here and in the file's constants.
+	struct HlslSurfaceLayout {
+		std::vector<HlslClosureSlot> closures;
+		std::vector<SplitKind> splits;
+		std::vector<HlslMerge> merges;
+		uint32_t selects = 0; // splits added to choose between a field surface and its default (weights 0 or 1)
+	};
+
+	struct HlslOptions {
+		// Ignored for now; reserved for debug taps (findings item 14).
+		bool debugTaps = false;
+	};
+
+	struct GeneratedProgram {
+		bool ok = false;
+		ProgramHash program;
+		uint64_t key = 0;		 // the file's content key: program hash and generator version
+		std::string fileName;	 // p_<key>.hlsli
+		std::string includePath; // MaterialsPrograms/p_<key>.hlsli
+		std::string ns;			 // mp_<key>: the namespace the file declares
+		std::string source;
+		std::vector<HlslInput> inputs;
+		std::vector<HlslMatrixInput> matrices;
+		std::vector<std::string> streams; // geometry streams, in presence-bit order
+		std::vector<HlslSample> samples;
+		HlslSurfaceLayout surface;
+		std::vector<std::string> blends; // blend export names, in EvaluateBlend's index order
+		std::vector<BaseType> blendTypes;
+		// Requirement masks (RequirementBits) per function: surface, coverage, displacement, occlusion; the union.
+		uint32_t requirementsSurface = 0;
+		uint32_t requirementsCoverage = 0;
+		uint32_t requirementsDisplacement = 0;
+		uint32_t requirementsOcclusion = 0;
+		uint32_t requirements = 0;
+		std::vector<std::string> includes; // custom nodes' and function providers' files, in include order
+		std::vector<Diagnostic> diagnostics;
+	};
+
+	// The content key of a program's generated file.
+	uint64_t ProgramSourceKey(const ProgramHash &program);
+	// "MaterialsPrograms/" and "p_<key>.hlsli".
+	inline constexpr const char *kProgramsIncludePrefix = "MaterialsPrograms/";
+	std::string ProgramSourceFileName(const ProgramHash &program);
+
+	// FNV-1a 32 of an input name: the id MaterialsHostInput switches on.
+	uint32_t HlslInputId(std::string_view name);
+
+	// Generates the program's HLSL. The registry is the one the program was compiled against (the link is part of the program's
+	// identity, so the same registry state gives the same output). ok is false, with an error diagnostic, for a construct the
+	// backend does not emit; the file is then not usable.
+	GeneratedProgram GenerateProgramHlsl(const Program &program, const ProviderRegistry &registry, const HlslOptions &options = {});
+
+} // namespace slab::mg

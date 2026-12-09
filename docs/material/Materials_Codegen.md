@@ -1,0 +1,263 @@
+# Material code generation (the HLSL backend)
+
+OP3 stage 2 of Materials_Overhaul_Plan.md: plan §4.1 stage 8 (Emit), §4.2 (generated sources), §5.1 (the kernel skeleton),
+§5.2 (instance data) and Gate T2. A compiled `Program` (Materials_Compiler.md) becomes one HLSL file with one function per
+slice. The module writes that file once under its content key. Instance data is packed on the CPU. A WARP test runs every
+fixture's generated code against the f64 reference. Nothing in the renderer calls any of this yet; OP4 wires it in (§9).
+
+| File | Contents |
+|---|---|
+| `SlabCore/include/SlabCore/MaterialHlsl.h`, `src/MaterialHlsl.cpp` | `GenerateProgramHlsl`, `GeneratedProgram`, the content key (§2-3) |
+| `shaders/include/materialProgram.hlsli` | What generated files build on: instance row, `MaterialsClosure`, numeric rules, the host interface (§6) |
+| `shaders/include/materialKernel.hlsli` | The kernel skeleton: fetch, values, compose and fit compiled out (§6) |
+| `include/Materials/MaterialProgramSources.h`, `src/MaterialProgramSources.cpp` | Writes `MaterialsPrograms/p_<key>.hlsli` once (§4) |
+| `include/Materials/MaterialInstanceData.h`, `src/MaterialInstanceData.cpp` | Rows, constant pool, binding spans (§5) |
+| `BasicRenderer/tests/MaterialsCodegenGpuTests.cpp` | Gate T2 (§7); targets `MaterialsCodegenGpuTests`, `MaterialsCodegenTestSuiteGpuTests` |
+| `BasicRenderer/tests/data/materials_codegen_test.hlsl`, `tests/data/MaterialsCodegen/` | The test kernel, the test host, custom-node stand-ins |
+
+Paths without a prefix are under `Plugins/Materials/`.
+
+## 1. Use
+
+```cpp
+CompileResult r = CompileMaterial(graph, registry, options);
+GeneratedProgram g = GenerateProgramHlsl(*r.program, registry);           // g.ok, g.source, g.includePath, g.ns, metadata
+materials::MaterialProgramSources sources(root);                          // root: an include root the host registers
+sources.Ensure(g);                                                        // writes root/MaterialsPrograms/p_<key>.hlsli once
+materials::MaterialInstancePool pool;
+pool.Add(programSlot, *r.program, r.instance, g, meshStreams, resolveTexture);
+```
+
+A consumer shader includes `materialProgram.hlsli` (which includes the host's `MaterialsHost/materials_program_host.hlsli`),
+then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `materialKernel.hlsli`.
+
+## 2. Identity
+
+- **Key.** `ProgramSourceKey(program hash)` hashes the program's identity (`ProgramHash`: canonical graph, layouts, link)
+  with `kHlslGeneratorVersion`. The file is `p_<key>.hlsli`; its namespace is `mp_<key>`; its include guard is
+  `MATERIALS_PROGRAM_<key>`.
+- **Determinism.** The output is a pure function of the program and the generator version. There are no timestamps, no
+  pointer order and no unordered containers in the output. The T2 test generates every program twice and compares the
+  bytes.
+- **Version.** Bump `kHlslGeneratorVersion` whenever the same program would produce different text. Otherwise the
+  written-once check (§4) reports the old file as a collision.
+
+## 3. The generated file
+
+**Header.**
+- Constants: `kRequirements{Surface,Coverage,Displacement,Occlusion}` and their union, `kInputCount`, `kMatrixCount`,
+  `kSampleCount`, `kStreamCount`, `kRoleCount`, `kConstantBlockSize`, `kClosureCount`, `kSplitCount`, `kMergeCount`,
+  `kBlendCount`, `kAlphaMode`, `kTwoSided`, `kCoverageClass`, `kDisplacementComponents`, `kMaxPath`.
+- Arrays: `kClosureKinds`, `kClosurePathLength`, `kClosurePaths` (`split << 1 | side`, root first) and `kSplitKinds`.
+- `struct Surface`: closures, merge sources and weights, split weights, `coverage` (C), `occupied` (U) and `occlusion`.
+
+**Functions, one per slice (plan §4.1 stage 5).** Each takes `(MaterialsHostSample s, MaterialsInstanceRow row)`:
+
+| Function | Contents |
+|---|---|
+| `EvaluateSurface` | The normal form in registers: closure slots after the boundary rules, split weights, C and U (Materials_Normal_Form.md N7) |
+| `EvaluateSurfaceLite` | The surface slice; its one-closure fit is the kernel's (OP4) |
+| `EvaluateCoverage`, `EvaluateAlphaCutoff` | The coverage output, or C computed from the weights alone (no closure parameters) |
+| `EvaluateDisplacement` | A `float4`: the leading components are the output |
+| `EvaluateOcclusion` | The occlusion output, or 1 |
+| `EvaluateBlend<i>`, `EvaluateBlend(index)` | Blend exports, as `float4` |
+
+**Values.**
+- Values are emitted on demand in dependency order. Each slice gets only the nodes it reads, as `v<n>` / `v<n>_<o>`.
+- Constant rows are read once per function (`k<r> = MaterialsConstantRow(row, 16r)`) and unpacked with `asfloat`/`asint`.
+- Each node rule mirrors `MaterialReference.cpp`, including component broadcasting, the §2.3 numeric rules
+  (`Materials*` functions in `materialProgram.hlsli`), `convert` padding and matrices as rows with `mul(v, M)`.
+- Imported MaterialX functions (`mxStdlib.hlsli`) are called by name.
+
+**Gradients (Materials_Compiler.md §8).**
+- Only the derivative plan's dual nodes carry gradients (`v<n>dx`, `v<n>dy`).
+- Hand rules (`Tangent`) exist for the operations that UV and position chains use. Other analytic primitives, and rule
+  Finite, use three-point evaluation: `f(x + dx) − f(x)`.
+- Imported functions with gradient parameters receive the duals.
+- Custom nodes follow their rule:
+  - Provided: the function takes and returns gradients.
+  - Passthrough: the gradients come from its first float input.
+  - Finite: three-point evaluation.
+
+**Images.**
+- An `image` node becomes `MaterialsSampleRole(s, row, role, sampleId, float2(u, 1 − v), float2(dx.x, −dx.y), …)`,
+  with D3D texture space and explicit gradients. The result is decoded to the working space afterwards (transfer
+  function, then matrix).
+- The `constant` address mode is a span-entry bit (§5): outside [0, 1] the node's default is read. Other address modes
+  are the sampler's.
+
+**Externals.**
+- Dynamic slots (per-frame and per-instance) read `MaterialsHostLoadDynamicRow` and fall back to the default.
+- Host values, streams and resource views read `MaterialsHostInput(s, source, id, slot, …)`, where `id` is the FNV-1a 32
+  hash of the name and `slot` indexes `GeneratedProgram::inputs`.
+- Streams sit behind the row's presence bit. Space transforms read `MaterialsHostSpaceMatrix` and the implicit
+  `Tworld`/`Bworld`/`Nworld` inputs.
+
+**Custom nodes.**
+- The node's definition or its provider names a file and a function. The file is added to the program's includes.
+- Signature: `F(s, inputs…, outputs…)`. Under rule Provided, each float input is followed by its `dx, dy` and each
+  output by its `dx, dy`.
+- A texture-handle input arrives as `MaterialsTexture` (`MaterialsRoleTexture(row, role)`). The function samples it with
+  `MaterialsHostSampleRole(s, t.entry, t.role, MATERIALS_SAMPLE_CUSTOM, …)`.
+
+**Closures and the surface.**
+- Closures follow `MakeClosure`: each input passes `MaterialsFinite` with the schema default, then the kind's range;
+  the normal falls back to the geometric normal below 1e-6.
+- The surface tree mirrors the reference's lowering:
+  - Mix with an empty side becomes a Weight.
+  - Layer with an empty top or base reduces as in the reference.
+  - Parameter-mode blends lerp the closure inputs when both sides have the same structure, mix exactly otherwise, and
+    record Slab/Fuzz pairs as **pending merges**.
+- The tree is then flattened statically, as `SlabNormalForm.cpp` Emit does: closures with weight ≤ 0 are kept as
+  zero-weight slots because the structure is static; paths and split kinds become constants.
+- C and U are computed in the code from the split weights and the leaf transmittances (N7).
+- `MaterialsApplyFormRules` applies Emit's structural rules: a medium slab has no diffuse lobe, and a fuzz has no
+  emission.
+
+**Not emitted (generator errors; `ok` is false).**
+- A weight read by two co-present operators (N6). This needs Shannon expansion (§9).
+- A space that is not static.
+- A primitive without an HLSL rule.
+- A custom node without HLSL.
+
+A texture node that is not sampled yet (hextiled images, `heighttonormal`) takes its default with a warning, as the
+reference does.
+
+## 4. Generated sources (plan §4.2)
+
+`MaterialProgramSources::Ensure` writes `root/MaterialsPrograms/p_<key>.hlsli`:
+
+- The file is written through a temporary file and a rename. A concurrent writer of the same key (the preprocessor and
+  the renderer) gets the same bytes, and a reader never sees a partial file.
+- An existing file is never rewritten. If its bytes differ, `Ensure` returns an error instead of overwriting it: either
+  the generator is not deterministic, or `kHlslGeneratorVersion` was not bumped.
+- The host registers `root` as an include root. Shaders include `MaterialsPrograms/p_<key>.hlsli`; no define names the
+  folder.
+- Eviction (files of programs no longer used) is not done here. The shader store's eviction covers compiled shaders, not
+  these sources. See §9.
+
+## 5. Instance data (plan §5.2)
+
+`MaterialInstancePool::Add` packs one instance:
+
+- **Row (16 bytes; HLSL `MaterialsInstanceRow`).**
+  - `program`: the program's slot in the host's table.
+  - `constantOffset`: the byte offset of the instance's material-constant block, 16-aligned.
+  - `spanOffset`: the first binding-span entry.
+  - `flags`: bits 0-23 are the presence bits of the program's geometry streams, in `GeneratedProgram::streams` order; bit
+    31 marks a proxy. A program with more than 24 streams gets a generator warning, and streams past bit 23 read their
+    defaults.
+- **Constant pool.** `Instance::block`, the material-constant layout, is appended at a 16-byte boundary. Per-frame and
+  per-instance values are the host's dynamic records, not part of this pool.
+- **Binding spans.** One `MaterialBindingSpanEntry` per binding role, in role order. The host's resolver supplies
+  `descriptorIndex`, `samplerIndex` and `streamingTextureID`. `packedRole` holds the role in bits 0-7 and MaterialX's
+  `constant` address mode in bits 24 (u) and 25 (v).
+
+## 6. The kernel and the host interface (plan §5.1)
+
+`MaterialsEvaluateKernel(input, row)`:
+- `MaterialsHostFetch(input, row, kRequirementsSurface)` fetches only what the requirement mask names.
+- `EvaluateSurface` runs next.
+- Compose (OP7) and Fit (OP4) are `#if` blocks that stop with `#error` while those stages do not exist.
+
+`MaterialsEvaluateCoverageKernel` is the visibility test for masked programs: coverage ≥ cutoff.
+
+The host implements `MaterialsHost/materials_program_host.hlsli`. The complete list is in `materialProgram.hlsli`'s
+header:
+- `MaterialsHostSample` and `MaterialsHostKernelInput` (both opaque);
+- `MaterialsHostFetch`;
+- loads of the constant pool, span entries and dynamic records;
+- `MaterialsHostInput`, `MaterialsHostSpaceMatrix`, `MaterialsHostSampleRole` and `MaterialsHostFieldSurface`.
+
+The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
+table loaders come from the includer, as for every slab consumer.
+
+## 7. Gate T2
+
+`MaterialsCodegenGpuTests` loads every fixture in `MATERIALS_MTLX_FIXTURES`. Each material is one case. Each nodegraph's
+outputs, as blend exports of a default surface, form a second case. For each case the test:
+
+- compiles it, generates the HLSL twice and checks that the bytes are equal;
+- writes the source through `MaterialProgramSources`;
+- compiles one `cs_6_2` shader per program with DXC, in parallel;
+- runs it on WARP at 6 sample points.
+
+Inputs are seeded per point, with point 5 outside [0, 1] for address modes. Gradient seeds are nonzero. The test host
+serves values, matrices, field closures and dynamic rows from buffers that the f64 reference reads too, plus a procedural
+texture that both sides evaluate.
+
+The test compares, per point:
+- coverage, alpha cutoff, occlusion, displacement and blends;
+- per closure, every input by canonical name, plus pending merges and their weights;
+- split weights;
+- C and U against `NormalFormStatistics` of the reference's form;
+- the `NormalFormModel` response and emission at three directions;
+- texture-tap gradients against `EvaluateGradients`.
+
+Tolerances: values `2e-4` absolute plus `2e-4` relative; the response `2e-4 + 1e-3` relative; gradients `1e-6 + 2e-3`
+relative.
+
+`MaterialsCodegenTestSuiteGpuTests` runs the same harness on every value graph of MaterialX's stdlib test suite.
+
+**Results (2026-12-09, WARP).** The worst error per slice is `|GPU − ref| / max(|ref|, 1)`.
+
+| Run | Cases | Pass | Time | Worst error |
+|---|---|---|---|---|
+| Fixtures: 26 files, 28 materials, 26 value graphs | 54 (54 programs) | 54 | 7.3 s | surface 3.0e-6, blend 3.0e-6, gradients 6.0e-7, coverage 5.2e-7, occlusion 3.7e-7, displacement 7.6e-10 |
+| MaterialX stdlib test suite | 477 (294 programs) | 477 | 8.5 s | blend 4.6e-5 (noise: float hashing and `pow` chains) |
+
+Tolerances stay at 2e-4: about 4× the test suite's worst case, and about 70× the fixtures'.
+
+Slices per fixture: every material runs the surface, coverage and occlusion slices. These also run:
+- gradients, on every material with a sampled texture (20);
+- blend, on `M_blended_normal`, `M_mixover_mesh` and every value-graph case;
+- displacement, on `M_mapping_units`.
+
+Pending merges are checked in `vertex_color_routing`, `custom_node` and `M_mixover_terrain`. `field_surface` covers scalar
+fields. No fixture has a surface-valued field, so `MaterialsHostFieldSurface` has not been run (§9).
+
+**Two reference fixes found by T2.**
+- **Finiteness is float's.** At every boundary (closure inputs, weights, thickness, coverage, occlusion, displacement,
+  blend exports) the reference now treats `|x| > FLT_MAX` as non-finite: `FiniteInFloat`. `exp(100)` is +inf in the
+  generated code (§2.3) but finite in f64. Blend exports now pass the §2.4 finite select in both implementations; they
+  had none.
+- **`extract` on a matrix returns a row**, as in MaterialX's genglsl `in[index]`. The reference, its gradient rule and
+  the generator all returned a scalar component.
+
+The test's UV points avoid round values (0.137 + 0.17k). The reference has no screen footprint, so its `splitlr` step is
+hard, and a point on the test suite's 0.3 centre would compare MaterialX's filtered edge with a step.
+
+## 8. Decisions
+
+1. **The backend lives in SlabCore. Files and instance packing live in the module.** Generation is a pure function of the
+   program, renderer-free, and the CPU tests can call it. Writing files and packing GPU-shaped data are the host's side.
+2. **Decode after filtering.** Colour decoding runs on the filtered sample, which matches the reference. Hardware sRGB
+   views, which filter decoded values, are an OP4 option for sRGB roles.
+3. **The `constant` address mode is a span bit.** A sampler cannot express it. The other modes (periodic, clamp, mirror)
+   are the sampler's.
+4. **Parameter-mode Slab/Fuzz merges are pending.** `MergeClosures` needs the slab tables and belongs to Fit, so the
+   surface slice records the source and weight and Fit (OP4) applies them. Other kinds blend their inputs directly.
+5. **N6 is an error, not an expansion.** No fixture needs it. Shannon expansion is §9.
+6. **Three-point fallback.** An analytic primitive without an HLSL hand rule uses `f(x + dx) − f(x)`, which matches the
+   reference's gradient within tolerance. A hand rule is added when profiling shows it matters.
+7. **No branch flag.** Slices are straight-line code. The plan's branch hint (§4.1 stage 8) waits for in-app bins and
+   measurements.
+8. **Statically flattened form.** The closure slots, paths and split kinds are compile-time constants. Zero-weight
+   closures stay as slots, so OP4's storage can index them statically.
+9. **One finite select per boundary component, always.** The finite-safe analysis of §2.4 is not emitted yet, so constant
+   slots also get `isfinite`. Cost is §9.
+
+## 9. Open items (for OP4 and later)
+
+- The BasicRenderer host: `materials_program_host.hlsli` for the visibility buffer and hit shaders, program table slots,
+  uploading the pools, and the bins keyed on `row.program`.
+- Fit on the GPU: `MATERIALS_KERNEL_FIT` (the budget plan and pending merges); `EvaluateSurfaceLite`'s one-closure fit.
+- Shannon expansion for N6-correlated weights.
+- The §2.4 finite-safe analysis, to drop selects on slots and literals.
+- Duplicate host reads: a closure normal's declared input and its implicit geometric fallback can read the same input
+  twice. DXC usually merges them; this needs checking in a real host.
+- Eviction of `MaterialsPrograms/` files.
+- Field surfaces (`MaterialsHostFieldSurface`) are generated, but no fixture exercises them: one is needed before OP4's
+  terrain use.
+- Hextiled images and `heighttonormal` are not sampled (default plus warning), in the reference as well.
+- Registered-kind record inputs beyond four components are an error.
