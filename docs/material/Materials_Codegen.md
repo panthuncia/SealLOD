@@ -92,7 +92,9 @@ then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `ma
   are the sampler's.
 
 **Externals.**
-- Dynamic slots (per-frame and per-instance) read `MaterialsHostLoadDynamicRow` and fall back to the default.
+- Dynamic slots (per-frame and per-instance) read `MaterialsHostLoadDynamicRow(s, class, slot offset, row)` and fall back
+  to the default when it returns false. The host returns false when the sample has no record or the record does not set
+  that slot (the presence mask of `materialDynamicRecord.hlsli`). Generator version 6 passes the slot's own offset.
 - Host values, streams and resource views read `MaterialsHostInput(s, source, id, slot, …)`, where `id` is the FNV-1a 32
   hash of the name and `slot` indexes `GeneratedProgram::inputs`.
 - Streams sit behind the row's presence bit. Space transforms read `MaterialsHostSpaceMatrix` and the implicit

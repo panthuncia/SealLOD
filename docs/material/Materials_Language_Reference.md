@@ -205,8 +205,9 @@ index and by `geompropdef`, `UsdPrimvarReader` `st`, a glTF alias, `color0` with
 model position, world normal, `time`, `frame`.
 
 Open:
-- `PerFrameBuffer` has no absolute time (findings item 5). The host must add it. A float in seconds loses millisecond
-  precision after about 4.6 hours (2^14 s); the wrap period and what animations may assume across a wrap are not set.
+- Resolved (OP5 stage 3d): BasicRenderer's `time` is `PerFrameBuffer.materialTimeSeconds`, the sum of frame times since
+  start, wrapped at 16384 s (2^14) so float keeps about 1 ms. An animation sees a jump at the wrap, every 4.6 hours;
+  periodic animations whose period divides 16384 s do not. Scenarios hold it (`material.time`).
 - Which stream names SARP's NIF path will register (vertex alpha as `color0.a` is assumed) belongs to OP9.
 
 ### 1.6 Filenames: prefixes and substitutions

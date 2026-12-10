@@ -78,7 +78,7 @@ struct PerFrameBuffer {
     uint lightGridTileSize; // light grid tile, pixels square (lightGrid.hlsli)
     float clusterZSplitDepth; // view-space depth to switch to log
     
-    uint frameIndex; // 0 to 64
+    uint frameIndex; // total frames rendered
     float deltaTime; // the frame's elapsed seconds (PerFrameCB)
     uint terrainStochasticSamplingEnabled;
     uint terrainStochasticDiffuseEnabled;
@@ -108,6 +108,7 @@ struct PerFrameBuffer {
     uint vsmDebugLightIndex; // Light buffer index whose virtual shadow map the VSM debug views show (vsmDebugLight).
     uint numDirectionalLights; // Directional lights in the light buffer (PerFrameCB).
     uint textureImageTableDescriptorIndex; // The frame's texture image table (materialTextureBinding.hlsli); was padding.
+    float materialTimeSeconds; // Material programs' `time`: seconds since start, wrapped at 16384 s (PerFrameCB); was padding.
 };
 
 struct BoundingSphere {

@@ -25,6 +25,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,7 @@
 
 #include "SlabGpuHarness.h"
 
+#include "Materials/MaterialDynamicRecord.h"
 #include "Materials/MaterialInstanceData.h"
 #include "Materials/MaterialProgramSources.h"
 #include "Materials/MaterialsMtlx.h"
@@ -433,24 +435,37 @@ namespace {
 									   static_cast<float>(v.f[r * 4 + 3])};
 			}
 		}
-		// Dynamic records: per-frame then per-instance, every slot at its test value.
+		// Dynamic records (Materials/MaterialDynamicRecord.h, as hosts store them): per-frame then per-instance. Every other slot has
+		// its test value and the rest are absent, so the program reads its default for those, as the reference does for a value it
+		// is not given (Materials_Cutover.md stage 3d).
 		std::vector<std::array<uint32_t, 4>> dynamic;
 		std::array<uint32_t, 2> dynamicRows{};
 		std::vector<std::pair<std::string, Value>> dynamicValues;
 		for (uint32_t cls = 1; cls < kConstantClassCount; ++cls) {
 			const ConstantLayout &layout = c.program->layouts[cls];
-			std::vector<Value> values;
-			for (const ConstantSlot &s : layout.slots) {
-				values.push_back(TestValue(s.name, s.type, 0));
-				dynamicValues.emplace_back(s.name, values.back());
+			if (layout.slots.empty()) {
+				continue;
 			}
-			const std::vector<uint8_t> block = EncodeConstantBlock(layout, values);
-			for (size_t r = 0; r < block.size() / 16; ++r) {
-				std::array<uint32_t, 4> row{};
-				std::memcpy(row.data(), block.data() + 16 * r, 16);
-				dynamic.push_back(row);
+			std::vector<std::optional<Value>> values;
+			for (size_t s = 0; s < layout.slots.size(); ++s) {
+				values.emplace_back();
+				if (s % 2 == 0) {
+					values.back() = TestValue(layout.slots[s].name, layout.slots[s].type, 0);
+					dynamicValues.emplace_back(layout.slots[s].name, *values.back());
+				}
 			}
-			dynamicRows[cls - 1] = static_cast<uint32_t>(block.size() / 16);
+			std::vector<std::array<uint32_t, 4>> record = ::materials::PackDynamicRecord(layout, values);
+			// Poison the words no slot sets (1234.5f): a host that reads an absent slot instead of the default fails here.
+			for (size_t row = 1; row < record.size(); ++row) {
+				for (uint32_t k = 0; k < 4u; ++k) {
+					const uint32_t w = static_cast<uint32_t>((row - 1u) * 4u + k);
+					if (w >= ::materials::kDynamicRecordMaxWords || ((record[0][w >> 5u] >> (w & 31u)) & 1u) == 0u) {
+						record[row][k] = 0x449A5000u;
+					}
+				}
+			}
+			dynamic.insert(dynamic.end(), record.begin(), record.end());
+			dynamicRows[cls - 1] = static_cast<uint32_t>(record.size());
 		}
 		if (dynamic.empty()) {
 			dynamic.push_back({});

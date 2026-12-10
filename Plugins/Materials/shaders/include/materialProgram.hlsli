@@ -20,8 +20,10 @@
 //   uint4 MaterialsHostLoadConstantRow(uint byteOffset)   16 bytes of the constant pool (byteOffset a multiple of 16)
 //   MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)   an entry of the binding span pool
 //   bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
-//                                        16 bytes of the sample's per-frame (MATERIALS_CONSTANT_PER_FRAME) or per-instance
-//                                        (MATERIALS_CONSTANT_PER_INSTANCE) record; false when it has none (the default is used)
+//                                        the 16 bytes holding the slot at byteOffset (the slot's own offset; the row is
+//                                        byteOffset & ~15) of the sample's per-frame (MATERIALS_CONSTANT_PER_FRAME) or per-instance
+//                                        (MATERIALS_CONSTANT_PER_INSTANCE) record; false when the record or that slot is absent
+//                                        (the default is used). materialDynamicRecord.hlsli reads the hosts' record format.
 //   bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, out float4 value, out float4 ddx,
 //       out float4 ddy)                  an external value: source MATERIALS_INPUT_*, id the FNV-1a 32 hash of its name, slot
 //                                        its index in the program's input table; leading components of value are used; the

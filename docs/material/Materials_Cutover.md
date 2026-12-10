@@ -59,7 +59,8 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 3a | Unbind and bin reclamation | Program reference counts over instance rows; an unused program retires after a grace period and returns its bin; the registry reuses released program slots; the instance pool reuses freed rows. | Unbind returns the bin (`ProgramLifetime.cs`). | Done 2026-12-09 (§5) |
 | 3b | Glints | `MATERIALS_HOST_GLINT_WORDS`. | Glint scene through programs within tolerance. | Done 2026-12-09 (§5) |
 | 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | Done 2026-12-09 (§5) |
-| 3d | Dynamic records | Per-frame and per-instance records, `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | |
+| 3d | Dynamic records | Per-frame records (`material.*`), `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | Done 2026-12-09 (§5) |
+| 3d2 | Per-instance records | Per-instance records (`instance.*`): a record per object, found from the pixel's instance. | WARP fixture (already covers the class); an in-app per-object value. | |
 | 3e | Streaming feedback | Texture streaming feedback per span role (findings item 11). | Streaming requests equal program-on and off on a streaming scene. | |
 | 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | |
 | 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | |
@@ -785,6 +786,61 @@ is checked in-app.
 
 **SARP.** No SARP material uses a registered kind. The generator version changed, so every program file gets a new name
 and recompiles once. Expect the archive and the preprocess to carry the new files (stage 2e).
+
+### Stage 3d: per-frame dynamic records, time and frame (done 2026-12-09)
+
+**What changed.**
+- Dynamic record format (`Materials/MaterialDynamicRecord.h`, `materialDynamicRecord.hlsli`). Row 0 is a presence mask: bit w
+  says data word w is set (up to 128 words). Rows 1 on hold the data in the class's constant layout.
+  `PackDynamicRecord(layout, values)` builds one.
+- The generated program passes the slot's own byte offset to `MaterialsHostLoadDynamicRow` (it passed the row's).
+  The host returns false for a slot the record does not set, and the program reads that slot's default. Generator
+  version 6.
+- `PerFrameCB` has `materialTimeSeconds` (offset 200, a padding word before). It is the sum of the frame times since start,
+  kept in double and wrapped at 16384 s. `ResourceManager::HoldMaterialTime` holds it; `Renderer::HoldMaterialTime` exposes it.
+- The host (`materials_program_host.hlsli`) answers the `time` and `frame` inputs: `materialTimeSeconds` and `frameIndex`
+  (the total frames rendered). The kernel input carries the instance row, so the host finds the sample's record.
+- The program table keeps dynamic values per material row (`SetDynamicValue`) and uploads two tables:
+  `Materials::Programs::DynamicOffsets` (per instance row, the record's first row, or ~0) and `Materials::Programs::Dynamic`
+  (the records). A record is packed in the layout of the program the instance row belongs to.
+- `Renderer::SetDynamicMaterialValue(name, slot, value)` and `MaterialManager::SetDynamicMaterialValue` set or clear a value
+  for the materials named `name` ("*": all). Demo commands `material.time {seconds | release}` and
+  `material.dynamic {name, slot, value | clear}`.
+
+**Decisions.**
+- Presence mask, not a full record. A controller sets only the slots it drives; every other slot keeps the program's
+  default. The mask covers 128 words (512 bytes of slots); a slot past that always reads its default.
+- Values are keyed by material row and slot name, not by program. They follow the row when it rebinds, and a program
+  without that slot ignores them.
+- The value is four floats. Integer slots take the first one truncated; booleans take first != 0.
+- Records are rebuilt whole on each commit that changes. They are small and change only when a controller sets a value.
+  A per-frame animation through `material.dynamic` costs one upload per change; animation that needs no CPU should use
+  `time`.
+- Time wraps at 16384 s, so float keeps about 1 ms of precision. Frame is the existing `frameIndex`.
+- Rows that share one instance row (one `material.program` binding of several rows by name) share one record. The first
+  row with values wins. Content bindings have an instance row per material row.
+- Per-instance records (`instance.*`) are split out to 3d2. They need a record per object, found from the pixel's
+  instance (CLod's object id), which is a different table from the per-material one here. Until then the host returns
+  false and those slots read their defaults.
+
+**Gate.**
+- WARP, `MaterialsCodegenGpuTests`: `mapping_input_classes.mtlx` now has two per-frame slots (`material.uvOffset`,
+  `material.uvScale`). The test sets every other slot of each dynamic class and leaves the rest absent; absent words hold a
+  poison value (1234.5). GPU equals the CPU reference (surface 2.4e-7). Negative control, the test host ignoring presence:
+  both cases fail (blend error 0.71).
+- In-app, `Scripting/Scenarios/Materials/ProgramDynamic.cs` with `dynamic_programs.mtlx`, deferred_vsm. Two spheres scroll a
+  texture: one by `material.uvOffset`, one by `time` times (1/32, 1/64). Per-sphere mean relative difference:
+  - dynamic value (0.25, 0.125) and time held at 8 s, against both bound to the constant (0.25, 0.125): 0.0030 and 0.0034
+    (the floor, unchanged, 0.0041). Whole image tile_max 0.016, mean_ratio 0.99992.
+  - new value (0.5, 0.375) and time 16 s: 0.68 and 0.61. Both textures moved.
+  - time released, two captures 120 frames apart: the time sphere 0.064, the value sphere 0.0031. Only time moved.
+- The scenario first waits for the content path's own bindings of the new models. Otherwise they land after its
+  `material.program` bindings and replace them.
+
+**Tests.** CPU 32/32, GPU 9/9.
+
+**SARP.** No SARP content uses `material.*`, `time` or `frame`. The generator version changed, so every program file gets
+a new name and recompiles once; the archive and the preprocess carry the new files. `PerFrameCB` offset 200 is now used.
 
 ## 6. Stage 1 detail
 

@@ -9,7 +9,8 @@
       binding (instance span): image file; uaddressmode "clamp" and filtertype "closest" (sampler index in the span entry).
       material constant slot:  the multiply factor; fractal2d octaves (integer, not uniform); UsdUVTexture scale and bias
                                (uniform numbers are slots, not static); br_slab roughness.
-      per-frame dynamic:       br_external "material.uvOffset" (bound to the materials module's dynamic provider).
+      per-frame dynamic:       br_external "material.uvOffset" and "material.uvScale" (bound to the materials module's
+                               dynamic provider; two slots, so the codegen GPU test sets one and leaves the other at its default).
       per-instance:            br_external "instance.tint" (bound to the instance-data provider).
   -->
   <nodegraph name="NG_classes">
@@ -20,8 +21,16 @@
       <input name="name" type="string" value="material.uvOffset" />
       <input name="default" type="vector2" value="0.0, 0.0" />
     </br_external>
-    <add name="uv_animated" type="vector2">
+    <br_external name="uv_scale" type="vector2">
+      <input name="name" type="string" value="material.uvScale" />
+      <input name="default" type="vector2" value="1.0, 1.0" />
+    </br_external>
+    <multiply name="uv_scaled" type="vector2">
       <input name="in1" type="vector2" nodename="uv1" />
+      <input name="in2" type="vector2" nodename="uv_scale" />
+    </multiply>
+    <add name="uv_animated" type="vector2">
+      <input name="in1" type="vector2" nodename="uv_scaled" />
       <input name="in2" type="vector2" nodename="uv_offset" />
     </add>
     <image name="albedo_tex" type="color3">

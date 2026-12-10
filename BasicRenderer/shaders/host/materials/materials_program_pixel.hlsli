@@ -35,6 +35,7 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
         return false;
     }
     row = rows[binding.x - 1u];
+    input.instanceRow = binding.x - 1u;
 
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
     const MaterialInfo material = materials[materialDataIndex];

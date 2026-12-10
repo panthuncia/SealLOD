@@ -46,7 +46,13 @@ Glints (`MATERIALS_HOST_GLINT_WORDS`): the glint lattice lies in UV set 0 in D3D
 That is the fixed path's default. A glint description whose base colour uses another UV set, or that has a UV transform,
 keeps the fixed path (gap `glint_footprint`).
 
-Not provided yet: time and frame inputs, per-frame and per-instance records, field surfaces. Reyes (CLod's tessellated evaluation) is not overridden by bindings.
+Time and frame: `time` is `PerFrameBuffer.materialTimeSeconds` (seconds since start, wrapped at 16384 s, holdable with
+`material.time`); `frame` is `frameIndex`. Per-frame records (`material.*`): the program table keeps values per material row
+and uploads a record per instance row (`Materials::Programs::DynamicOffsets`, `Materials::Programs::Dynamic`; a presence
+mask, then the data). A slot no value sets reads the program's default. The demo sets values with `material.dynamic`
+(Materials_Cutover.md stage 3d).
+
+Not provided yet: per-instance records (`instance.*`, stage 3d2), field surfaces. Reyes (CLod's tessellated evaluation) is not overridden by bindings.
 
 ### Loading a fixture in-app
 
@@ -193,7 +199,7 @@ bench, same machine), not a fresh run.
 
 - The pool is grow-only (section 4).
 - Tiles mode lights 4-closure pixels by their projection (section 5).
-- Time, per-frame and per-instance records and field surfaces are not provided to programs (section 1).
+- Per-instance records and field surfaces are not provided to programs (section 1).
 - Reyes evaluation ignores bindings.
 - Bindings by material name serve the demo's command. Content binds by material row since OP5 stage 2
   (`BrMaterialProgramTable::BindRow`, `MaterialManager::BindContentProgram`; Materials_Cutover.md §5). A rebind of the

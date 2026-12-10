@@ -1,6 +1,7 @@
 #include "Runtime/Resources/ResourceManager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cstdlib>
 #include <memory>
@@ -106,6 +107,12 @@ void ::ResourceManager::UpdatePerFrameBuffer(UINT cameraIndex, UINT numLights, U
 	perFrameCBData.clusterZSplitDepth = 6.0f;
 	perFrameCBData.frameIndex = frameIndex;
 	perFrameCBData.deltaTime = deltaTime;
+	if (const double held = m_materialTimeHold.load(std::memory_order_acquire); held >= 0.0) {
+		m_materialTime = held;
+	} else {
+		m_materialTime = std::fmod(m_materialTime + static_cast<double>(deltaTime), 16384.0);
+	}
+	perFrameCBData.materialTimeSeconds = static_cast<float>(m_materialTime);
 	perFrameCBData.terrainStochasticSamplingEnabled =
 		SettingsManager::GetInstance().getSettingGetter<bool>("enableTerrainStochasticSampling")() ? 1u : 0u;
 	perFrameCBData.terrainStochasticDiffuseEnabled =

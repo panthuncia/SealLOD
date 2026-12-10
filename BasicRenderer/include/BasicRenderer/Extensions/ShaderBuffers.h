@@ -77,7 +77,7 @@ struct PerFrameCB {
     unsigned int lightGridTileSize; // light grid tile, pixels square (lightGrid.hlsli)
     float clusterZSplitDepth; // view-space depth to switch to log
 
-    unsigned int frameIndex; // 0 to 63
+    unsigned int frameIndex; // total frames rendered (the materials' `frame` input)
     // The frame's elapsed seconds (M6 step 4: kept recordings bake no per-frame root constants; was a padding word). The VSM's
     // receiver settings that followed frameIndex moved to Vsm::Frame.
     float deltaTime = 0.0f;
@@ -121,6 +121,9 @@ struct PerFrameCB {
     // Shaders read the table through it, not through a declared binding, so its publications re-record nothing (M6 step 5;
     // was trailing padding).
     unsigned int textureImageTableDescriptorIndex = 0xFFFFFFFFu;
+    // Material programs' `time` (Materials_Language_Reference.md §1.5; Materials_Cutover.md stage 3d): seconds since the renderer
+    // started, the sum of the frames' deltaTime, wrapped at 16384 s (a float keeps about 1 ms there). Was trailing padding.
+    float materialTimeSeconds = 0.0f;
 };
 
 static_assert(offsetof(PerFrameCB, clodNormalSpreadRoughnessCap) == 112, "PerFrameCB layout mismatch.");
@@ -142,6 +145,7 @@ static_assert(offsetof(PerFrameCB, objectReyesDisplacementScale) == 172, "PerFra
 static_assert(offsetof(PerFrameCB, objectParallaxHeightScale) == 176, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, sunLightIndex) == 180, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, textureImageTableDescriptorIndex) == 196, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, materialTimeSeconds) == 200, "PerFrameCB layout mismatch.");
 static_assert(sizeof(PerFrameCB) == 208, "PerFrameCB layout mismatch.");
 
 // Object flags (shared with HLSL OBJECT_FLAG_* defines)

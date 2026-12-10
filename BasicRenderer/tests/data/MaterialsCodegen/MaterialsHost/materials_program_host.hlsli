@@ -5,6 +5,8 @@
 // same sample the f64 reference reads, and a procedural texture the test's texel fixture evaluates the same way. Layouts mirror
 // MaterialsCodegenGpuTests.cpp.
 
+#include "MaterialsShaders/include/materialDynamicRecord.hlsli"
+
 struct MaterialsHostSample
 {
     uint index;
@@ -22,9 +24,10 @@ StructuredBuffer<float4> g_inputs : register(t3);
 StructuredBuffer<float4> g_matrices : register(t4);
 // Per input slot: a field surface's closure (9 float4, MaterialsCodegenGpuTests.cpp PackClosure).
 StructuredBuffer<float4> g_fields : register(t5);
-// The per-frame record's rows, then the per-instance record's.
+// The per-frame record's rows, then the per-instance record's, each as hosts store them (materialDynamicRecord.hlsli: the
+// presence mask, then the data).
 StructuredBuffer<uint4> g_dynamic : register(t6);
-// x: points, y: input slots, z: per-frame rows, w: per-instance rows.
+// x: points, y: input slots, z: per-frame record rows, w: per-instance record rows (0: no record).
 StructuredBuffer<uint4> g_params : register(t7);
 
 RWStructuredBuffer<float> g_out : register(u0);
@@ -50,19 +53,16 @@ MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)
 bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
 {
     const uint4 p = g_params[0];
-    const uint r = byteOffset / 16u;
     row = uint4(0u, 0u, 0u, 0u);
-    if (constantClass == MATERIALS_CONSTANT_PER_FRAME && r < p.z)
+    const uint base = constantClass == MATERIALS_CONSTANT_PER_FRAME ? 0u : p.z;
+    const uint rows = constantClass == MATERIALS_CONSTANT_PER_FRAME ? p.z : p.w;
+    const uint r = MaterialsDynamicDataRow(byteOffset);
+    if (r >= rows || !MaterialsDynamicSlotPresent(g_dynamic[base], byteOffset))
     {
-        row = g_dynamic[r];
-        return true;
+        return false;
     }
-    if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE && r < p.w)
-    {
-        row = g_dynamic[p.z + r];
-        return true;
-    }
-    return false;
+    row = g_dynamic[base + r];
+    return true;
 }
 
 bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, out float4 value, out float4 ddx, out float4 ddy)

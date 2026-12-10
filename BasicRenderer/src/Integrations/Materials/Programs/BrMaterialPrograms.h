@@ -16,6 +16,9 @@
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
 //   Materials::Programs::Constants  the constant pool, 16 bytes a row
 //   Materials::Programs::Spans      MaterialBindingSpanEntry per binding role of an instance
+//   Materials::Programs::DynamicOffsets  uint per instance: the first row of its per-frame dynamic record in Dynamic, or ~0
+//   Materials::Programs::Dynamic    the per-frame dynamic records (Materials/MaterialDynamicRecord.h: presence mask, then the
+//                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d)
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
@@ -23,10 +26,13 @@
 // Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callback runs on
 // the render thread and only stores the demand; BrMaterialProgramDefines and BrMaterialProgramBindingRows are thread-safe.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -55,6 +61,8 @@ namespace br::render {
 		inline constexpr const char* Rows = "Materials::Programs::Rows";
 		inline constexpr const char* Constants = "Materials::Programs::Constants";
 		inline constexpr const char* Spans = "Materials::Programs::Spans";
+		inline constexpr const char* DynamicOffsets = "Materials::Programs::DynamicOffsets";
+		inline constexpr const char* Dynamic = "Materials::Programs::Dynamic";
 	} // namespace program_res
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
@@ -107,6 +115,11 @@ namespace br::render {
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
 		// Its instance rows are freed for reuse.
 		void UnbindRow(uint32_t materialRow);
+		// Acceptance domain. Sets (value) or clears (nullopt) a per-frame dynamic value of the material row: `slot` is the declaration
+		// name ("material.uvOffset"). The value follows the row to whichever program it binds; a program without that slot ignores
+		// it, and a slot never set reads the program's default. Components past the slot's type are ignored; integer and boolean
+		// slots take the first component. Uploaded with the next commit.
+		void SetDynamicValue(uint32_t materialRow, const std::string& slot, std::optional<std::array<float, 4>> value);
 
 		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
@@ -126,6 +139,7 @@ namespace br::render {
 			std::vector<uint32_t> materialRows;
 		};
 		void Upload();
+		void UploadDynamicRecords();
 		void RequestDemandReadback();
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
@@ -145,6 +159,7 @@ namespace br::render {
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
 		std::vector<uint32_t> m_instanceUses;                     // per instance row
+		std::unordered_map<uint32_t, std::map<std::string, std::array<float, 4>>> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		std::vector<uint32_t> m_binRecordWords;
 		bool m_dirty = false;
@@ -156,6 +171,8 @@ namespace br::render {
 		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialInstanceRow>> m_rows;
 		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_constants;
 		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialBindingSpanEntry>> m_spans;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_dynamicOffsets;
+		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_dynamic;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_binRecordWordsBuffer;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordBases;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordPool;

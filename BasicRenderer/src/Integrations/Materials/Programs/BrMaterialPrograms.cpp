@@ -15,6 +15,7 @@
 
 #include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
+#include <Materials/MaterialDynamicRecord.h>
 #include <Materials/MaterialEvaluation.h>
 #include <Materials/MaterialProgramSources.h>
 #include <Materials/Materials.h>
@@ -92,6 +93,7 @@ namespace br::render {
 		uint32_t idleCommits = 0;  // commits in a row with no instance
 		bool retired = false;      // bin released, pipeline dropped; the index is never reused
 		bool live = false;         // a binding into its bin went live
+		slab::mg::ConstantLayout dynamicLayout; // the per-frame dynamic slots (material.*), for SetDynamicValue's records
 	};
 
 	namespace {
@@ -182,6 +184,8 @@ namespace br::render {
 		m_rows = MakeTable<::materials::MaterialInstanceRow>(64u, "Materials::Programs::Rows");
 		m_constants = MakeTable<Row16>(1024u, "Materials::Programs::Constants");
 		m_spans = MakeTable<::materials::MaterialBindingSpanEntry>(256u, "Materials::Programs::Spans");
+		m_dynamicOffsets = MakeTable<uint32_t>(64u, program_res::DynamicOffsets);
+		m_dynamic = MakeTable<Row16>(16u, program_res::Dynamic);
 		m_binRecordWordsBuffer = MakeTable<uint32_t>(256u, "Materials::Evaluation::BinRecordWords");
 		m_recordBases = MakeTable<uint32_t>(256u, "Materials::Evaluation::RecordBases", true);
 		m_recordPool = MakeTable<uint32_t>(::materials::surface::kRecordPoolInitialWords, "Materials Surface Record Pool", true);
@@ -197,6 +201,8 @@ namespace br::render {
 		m_recordCursor->ReplaceData(std::vector<uint32_t>(::materials::surface::kRecordCursorWords, 0u));
 		m_constants->ReplaceData(std::vector<Row16>(1u));
 		m_spans->ReplaceData(std::vector<::materials::MaterialBindingSpanEntry>(1u));
+		m_dynamicOffsets->ReplaceData(std::vector<uint32_t>(64u, UINT32_MAX));
+		m_dynamic->ReplaceData(std::vector<Row16>(1u));
 	}
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
@@ -206,6 +212,8 @@ namespace br::render {
 		resources[program_res::Rows] = m_rows;
 		resources[program_res::Constants] = m_constants;
 		resources[program_res::Spans] = m_spans;
+		resources[program_res::DynamicOffsets] = m_dynamicOffsets;
+		resources[program_res::Dynamic] = m_dynamic;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
 		resources[::materials::surface::RecordPool] = m_recordPool;
@@ -280,6 +288,7 @@ namespace br::render {
 		program->closures = binding.program->fits.front().plan.after.closures;
 		program->name = binding.material + " (" + fileKey + ")";
 		program->fileKey = fileKey;
+		program->dynamicLayout = binding.program->Constants(slab::mg::ConstantClass::PerFrameDynamic);
 		{
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
@@ -506,7 +515,60 @@ namespace br::render {
 			m_constants->ReplaceData(std::move(constants));
 		}
 		if (!m_instances.Spans().empty()) m_spans->ReplaceData(m_instances.Spans());
+		UploadDynamicRecords();
 		g_bindingRows.store(rows, std::memory_order_release);
+	}
+
+	void BrMaterialProgramTable::SetDynamicValue(uint32_t materialRow, const std::string& slot, std::optional<std::array<float, 4>> value) {
+		if (value) {
+			m_dynamicValues[materialRow][slot] = *value;
+		} else if (auto it = m_dynamicValues.find(materialRow); it != m_dynamicValues.end()) {
+			it->second.erase(slot);
+			if (it->second.empty()) m_dynamicValues.erase(it);
+		}
+		m_dirty = true;
+	}
+
+	void BrMaterialProgramTable::UploadDynamicRecords() {
+		// One record per instance row that a material row with dynamic values binds (live, target or pending), in that program's
+		// per-frame layout. Rebuilt whole: records are small and change only when a controller sets a value.
+		const uint32_t instanceRows = static_cast<uint32_t>(m_instances.Rows().size());
+		std::vector<uint32_t> offsets(std::max<uint32_t>(instanceRows, 64u), UINT32_MAX);
+		std::vector<Row16> pool(1u);
+		const auto pack = [&](uint32_t materialRow, uint32_t instanceRow) {
+			if (instanceRow >= instanceRows || offsets[instanceRow] != UINT32_MAX) return;
+			const auto values = m_dynamicValues.find(materialRow);
+			if (values == m_dynamicValues.end()) return;
+			const uint32_t programIndex = m_instances.Rows()[instanceRow].program;
+			if (programIndex >= m_programs.size()) return;
+			const slab::mg::ConstantLayout& layout = m_programs[programIndex]->dynamicLayout;
+			std::vector<std::optional<slab::mg::Value>> slots(layout.slots.size());
+			bool any = false;
+			for (size_t s = 0; s < layout.slots.size(); ++s) {
+				const auto value = values->second.find(layout.slots[s].name);
+				if (value == values->second.end()) continue;
+				const std::array<float, 4>& v = value->second;
+				slab::mg::Value encoded = slab::mg::Value::Of(layout.slots[s].type);
+				for (size_t k = 0; k < 4; ++k) encoded.f[k] = v[k];
+				encoded.i = static_cast<int32_t>(v[0]);
+				encoded.b = v[0] != 0.0f;
+				slots[s] = std::move(encoded);
+				any = true;
+			}
+			if (!any) return;
+			const std::vector<std::array<uint32_t, 4>> record = ::materials::PackDynamicRecord(layout, slots);
+			offsets[instanceRow] = static_cast<uint32_t>(pool.size());
+			for (const auto& row : record) pool.push_back({ row[0], row[1], row[2], row[3] });
+		};
+		if (!m_dynamicValues.empty()) {
+			for (const auto& [materialRow, instanceRow] : m_liveRows) pack(materialRow, instanceRow);
+			for (const auto& [materialRow, target] : m_rowInstances) pack(materialRow, target.instanceRow);
+			for (const PendingBinding& pending : m_pending) {
+				for (uint32_t materialRow : pending.materialRows) pack(materialRow, pending.instanceRow);
+			}
+		}
+		m_dynamicOffsets->ReplaceData(std::move(offsets));
+		m_dynamic->ReplaceData(std::move(pool));
 	}
 
 	void BrMaterialProgramTable::RequestDemandReadback() {

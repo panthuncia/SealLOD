@@ -2,6 +2,7 @@
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 #include "Runtime/Publication/PersistentRendererPublication.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
+#include "Runtime/Resources/ResourceManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "Scene/Objects/ObjectManager.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
@@ -34,6 +35,15 @@ void Renderer::BindMaterialProgram(br::render::MaterialProgramBinding binding, s
 void Renderer::UnbindMaterialPrograms(std::string name, std::function<void(std::size_t)> done) {
     if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
     m_pMaterialManager->UnbindContentPrograms(std::move(name), std::move(done));
+}
+
+void Renderer::HoldMaterialTime(std::optional<double> seconds) {
+    ResourceManager::GetInstance().HoldMaterialTime(seconds);
+}
+
+void Renderer::SetDynamicMaterialValue(std::string name, std::string slot, std::optional<std::array<float, 4>> value, std::function<void(std::size_t)> done) {
+    if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
+    m_pMaterialManager->SetDynamicMaterialValue(std::move(name), std::move(slot), value, std::move(done));
 }
 
 void Renderer::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done) {

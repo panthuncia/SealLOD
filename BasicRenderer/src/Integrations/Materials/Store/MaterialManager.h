@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -108,6 +109,10 @@ public:
 	// retirement would, without retiring the material. Its rows render through their variant until they land again (an edit).
 	// `done` runs on the acceptance domain with the number of materials unbound.
 	void UnbindContentPrograms(std::string name, std::function<void(std::size_t)> done);
+	// Any thread: sets (value) or clears (nullopt) a per-frame dynamic value (material.*) of every material in use named `name`
+	// ("*": every material); `slot` is the declaration name with or without its "material." prefix
+	// (BrMaterialProgramTable::SetDynamicValue). `done` runs on the acceptance domain with the number of materials changed.
+	void SetDynamicMaterialValue(std::string name, std::string slot, std::optional<std::array<float, 4>> value, std::function<void(std::size_t)> done);
 
 	std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
 	std::vector<org::ResourceIdentifier> GetSupportedKeys() override;

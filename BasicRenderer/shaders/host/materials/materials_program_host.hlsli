@@ -8,10 +8,14 @@
 //   Materials::Programs::Rows        MaterialsInstanceRow per instance
 //   Materials::Programs::Constants   the constant pool, 16 bytes a row
 //   Materials::Programs::Spans       MaterialBindingSpanEntry per binding role of an instance
+//   Materials::Programs::DynamicOffsets  per instance row, the first row of its per-frame record in Dynamic (~0: none)
+//   Materials::Programs::Dynamic     per-frame records (materialDynamicRecord.hlsli): a presence row, then the data rows
 //
 // Inputs: positions, normals, the tangent frame, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their name (SlabCore
-// GeometricName), with screen gradients for positions and UVs. Time and frame, per-frame and per-instance records and field
-// surfaces are not provided yet (the program's defaults apply).
+// GeometricName), with screen gradients for positions and UVs. Time is PerFrameBuffer.materialTimeSeconds (seconds since
+// start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table;
+// a slot its record does not set reads the program's default. Per-instance (instance.*) records and field surfaces are not
+// provided yet (the program's defaults apply).
 //
 // Glints (MATERIALS_HOST_GLINT_WORDS): the glint lattice lies in UV set 0 in D3D texture space, with its screen gradients, as
 // the fixed path's default (GetGlintUvSample). The fixed path takes the base colour's UV set and the material's UV transform;
@@ -35,23 +39,27 @@
 #include "CLodHost/clod_material.hlsli"
 #include "MaterialsHost/materials_textures.hlsli"
 #include "MaterialsShaders/include/slabGlint.hlsli"
+#include "MaterialsShaders/include/materialDynamicRecord.hlsli"
 
 #define MATERIALS_PROGRAM_PROCEDURAL_TEXTURE 0x80000000u
 
 struct MaterialsHostSample
 {
     ClodGeometrySample geo;
+    uint instanceRow; // the program table's instance row (Materials::Programs::Rows)
 };
 
 struct MaterialsHostKernelInput
 {
     ClodGeometrySample geo;
+    uint instanceRow;
 };
 
 MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, MaterialsInstanceRow row, uint requirements)
 {
     MaterialsHostSample s;
     s.geo = input.geo;
+    s.instanceRow = input.instanceRow;
     return s;
 }
 
@@ -70,7 +78,23 @@ MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)
 bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
 {
     row = uint4(0u, 0u, 0u, 0u);
-    return false;
+    if (constantClass != MATERIALS_CONSTANT_PER_FRAME)
+    {
+        return false; // per-instance records: not provided yet
+    }
+    StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::DynamicOffsets)];
+    const uint first = offsets[s.instanceRow];
+    if (first == 0xFFFFFFFFu)
+    {
+        return false;
+    }
+    StructuredBuffer<uint4> records = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Dynamic)];
+    if (!MaterialsDynamicSlotPresent(records[first], byteOffset))
+    {
+        return false;
+    }
+    row = records[first + MaterialsDynamicDataRow(byteOffset)];
+    return true;
 }
 
 // The cotangent frame of UV set 0 in D3D texture space (T along +u, B along +v; scaled by the longer one's length, as
@@ -108,6 +132,8 @@ bool MaterialsProgramCotangentFrame(MaterialsHostSample s, out float3 t, out flo
 #define MATERIALS_PROGRAM_INPUT_UV2 0xf49977e0u
 #define MATERIALS_PROGRAM_INPUT_UV3 0xf5997973u
 #define MATERIALS_PROGRAM_INPUT_COLOR0 0x35f4e9b8u
+#define MATERIALS_PROGRAM_INPUT_TIME 0x5d3c9be4u
+#define MATERIALS_PROGRAM_INPUT_FRAME 0xd20a71a6u
 #define MATERIALS_PROGRAM_MATRIX_OBJECT_TO_WORLD 0xb5953020u
 #define MATERIALS_PROGRAM_MATRIX_MODEL_TO_WORLD 0x32c6aedau
 
@@ -146,6 +172,13 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
             return false;
         }
         value = float4(id == MATERIALS_PROGRAM_INPUT_TWORLD ? t : -b, 0.0f);
+        return true;
+    }
+    case MATERIALS_PROGRAM_INPUT_TIME:
+    case MATERIALS_PROGRAM_INPUT_FRAME:
+    {
+        ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+        value = (id == MATERIALS_PROGRAM_INPUT_TIME ? perFrame.materialTimeSeconds : float(perFrame.frameIndex)).xxxx;
         return true;
     }
     case MATERIALS_PROGRAM_INPUT_COLOR0:

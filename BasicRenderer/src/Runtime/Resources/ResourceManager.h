@@ -1,7 +1,9 @@
 #pragma once
 
 #include <wrl.h>
+#include <atomic>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <rhi.h>
@@ -55,6 +57,10 @@ public:
 	void SetActiveEnvironmentIndex(unsigned int index) { perFrameCBData.activeEnvironmentIndex = index; }
 	void SetOutputType(unsigned int type) { perFrameCBData.outputType = type; }
 	void SetTextureImageTableDescriptorIndex(unsigned int index) { perFrameCBData.textureImageTableDescriptorIndex = index; }
+	// Any thread: holds material programs' `time` at `seconds` (scenarios that compare frames), or lets it run again from there.
+	void HoldMaterialTime(std::optional<double> seconds) {
+		m_materialTimeHold.store(seconds.value_or(-1.0), std::memory_order_release);
+	}
 
 	rhi::Resource GetUAVCounterReset() { return m_uavCounterReset.Get(); }
     
@@ -65,6 +71,8 @@ private:
     UINT8* pPerFrameConstantBuffer;
     PerFrameCB perFrameCBData;
     UINT currentFrameIndex;
+    double m_materialTime = 0.0;                    // PerFrameCB::materialTimeSeconds, kept in double
+    std::atomic<double> m_materialTimeHold{ -1.0 }; // >= 0: the held time (HoldMaterialTime)
 
     rhi::ResourcePtr m_uavCounterReset;
     std::shared_ptr<org::runtime::IUploadService> m_uploadService;

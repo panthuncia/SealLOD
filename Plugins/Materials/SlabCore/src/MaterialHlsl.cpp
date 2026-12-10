@@ -1217,9 +1217,9 @@ namespace slab::mg {
 						m_gen.Report(Severity::Error, n, "no dynamic slot for " + decl.name);
 						return;
 					}
-					const uint32_t row = slot->offset / 16;
+					// The slot's own byte offset: the host returns the row holding it, and false when that slot has no value.
 					const string read = SlotRead(slot->type, slot->offset % 16, [](uint32_t) { return string("q"); });
-					Line(std::format("{{ uint4 q; if (MaterialsHostLoadDynamicRow(s, {}u, {}u, q)) {{ {} = {}; }} }}", static_cast<uint32_t>(cls), row * 16, v,
+					Line(std::format("{{ uint4 q; if (MaterialsHostLoadDynamicRow(s, {}u, {}u, q)) {{ {} = {}; }} }}", static_cast<uint32_t>(cls), slot->offset, v,
 									 DecodeColor(Bcast(read, slot->type, T), T, space)));
 					return;
 				}

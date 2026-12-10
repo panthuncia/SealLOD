@@ -2895,6 +2895,41 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             });
             return nlohmann::json{ { "posted", true }, { "name", name } };
         });
+        // material.time {seconds | release:true}: holds the materials' time input (PerFrameCB.materialTimeSeconds) at `seconds`,
+        // or lets it run again (Materials_Cutover.md stage 3d). Scenarios hold it so animated programs capture repeatably.
+        m_commands.Register("material.time", [&renderer](const br::diagnostics::ControlRequest& request) {
+            if (request.args.value("release", false)) {
+                renderer.HoldMaterialTime(std::nullopt);
+                return nlohmann::json{ { "held", false } };
+            }
+            if (!request.args.contains("seconds")) throw std::runtime_error("material.time needs 'seconds' or 'release'");
+            const double seconds = request.args.at("seconds").get<double>();
+            renderer.HoldMaterialTime(seconds);
+            return nlohmann::json{ { "held", true }, { "seconds", seconds } };
+        });
+        // material.dynamic {name, slot, value:[up to 4 numbers] | clear:true}: sets (or clears) the per-frame record slot `slot`
+        // ("material.<n>"; the prefix may be left out) of the materials named `name` ("*": all). A program reading a slot no
+        // value sets reads its default. Integers take value[0] truncated; booleans value[0] != 0.
+        m_commands.Register("material.dynamic", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const std::string name = request.args.value("name", std::string("*"));
+            const std::string slot = request.args.value("slot", std::string());
+            if (slot.empty()) throw std::runtime_error("material.dynamic needs 'slot'");
+            std::optional<std::array<float, 4>> value;
+            if (!request.args.value("clear", false)) {
+                const auto& v = request.args.at("value");
+                std::array<float, 4> f{};
+                if (v.is_number()) f[0] = v.get<float>();
+                else {
+                    if (!v.is_array() || v.empty() || v.size() > 4) throw std::runtime_error("material.dynamic 'value' must be a number or 1-4 numbers");
+                    for (std::size_t i = 0; i < v.size(); ++i) f[i] = v[i].get<float>();
+                }
+                value = f;
+            }
+            renderer.SetDynamicMaterialValue(name, slot, value, [name, slot](std::size_t set) {
+                spdlog::info("material.dynamic: '{}' of {} material(s) named '{}' changed", slot, set, name);
+            });
+            return nlohmann::json{ { "posted", true }, { "name", name }, { "slot", slot } };
+        });
         m_commands.Register("material.programs", [](const br::diagnostics::ControlRequest&) {
             const auto stats = br::render::LastBrMaterialProgramStats();
             return nlohmann::json{ { "programs", stats.programs }, { "retired", stats.retiredPrograms }, { "bins", stats.binsHeld }, { "bin_end", stats.binEnd },

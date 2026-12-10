@@ -480,6 +480,7 @@ if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
     add_executable(MaterialsCodegenGpuTests
         "BasicRenderer/tests/MaterialsCodegenGpuTests.cpp"
         "Plugins/Materials/src/MaterialInstanceData.cpp"
+        "Plugins/Materials/src/MaterialDynamicRecord.cpp"
         "Plugins/Materials/src/MaterialProgramSources.cpp")
     target_link_libraries(MaterialsCodegenGpuTests PRIVATE ORGMaterialsMtlx SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(MaterialsCodegenGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"

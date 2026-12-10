@@ -781,6 +781,20 @@ void MaterialManager::UnbindContentPrograms(std::string name, std::function<void
 	});
 }
 
+void MaterialManager::SetDynamicMaterialValue(std::string name, std::string slot, std::optional<std::array<float, 4>> value,
+	std::function<void(std::size_t)> done) {
+	if (!slot.starts_with("material.")) slot = "material." + slot;
+	PostMaterialMutation([this, name = std::move(name), slot = std::move(slot), value, done = std::move(done)] {
+		std::size_t changed = 0;
+		for (const auto& [materialID, material] : m_activeMaterialsByID) {
+			if (!material || (name != "*" && material->GetName() != name)) continue;
+			if (m_programTable) m_programTable->SetDynamicValue(GetMaterialSlot(materialID), slot, value);
+			++changed;
+		}
+		if (done) done(changed);
+	});
+}
+
 void MaterialManager::CollectActiveMaterialDescriptions(std::function<void(std::vector<MaterialDescription>)> done) {
 	PostMaterialMutation([this, done = std::move(done)] {
 		std::vector<MaterialDescription> descriptions;

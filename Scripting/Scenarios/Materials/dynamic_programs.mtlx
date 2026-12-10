@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    ProgramDynamic.cs: a texture scrolled three ways (Materials_Cutover.md stage 3d). The texture is a placeholder file, so the
+    demo binds the procedural texture in its place (materials_program_host.hlsli). Every material adds an offset to UV set 0:
+      M_dyn_offset     the per-frame dynamic value material.uvOffset (default 0, 0), set by material.dynamic
+      M_dyn_time       time times (1/32, 1/64): at a held time of 8 s that is (0.25, 0.125)
+      M_dyn_static     the constant (0.25, 0.125)
+    The scale factors are powers of two, so the three offsets are the same floats.
+  -->
+  <nodegraph name="NG_offset">
+    <texcoord name="uv" type="vector2" />
+    <br_external name="offset" type="vector2">
+      <input name="name" type="string" value="material.uvOffset" />
+      <input name="default" type="vector2" value="0.0, 0.0" />
+    </br_external>
+    <add name="shifted" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" nodename="offset" />
+    </add>
+    <image name="tex" type="color3">
+      <input name="file" type="filename" value="textures/dynamic_albedo.png" />
+      <input name="texcoord" type="vector2" nodename="shifted" />
+    </image>
+    <output name="out" type="color3" nodename="tex" />
+  </nodegraph>
+  <br_slab name="offset_surface" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_offset" output="out" />
+    <input name="roughness" type="float" value="0.5" />
+  </br_slab>
+  <br_material name="M_dyn_offset" type="material">
+    <input name="surface" type="brsurface" nodename="offset_surface" />
+  </br_material>
+
+  <nodegraph name="NG_time">
+    <texcoord name="uv" type="vector2" />
+    <time name="t" type="float" />
+    <multiply name="offset" type="vector2">
+      <input name="in1" type="vector2" value="0.03125, 0.015625" />
+      <input name="in2" type="float" nodename="t" />
+    </multiply>
+    <add name="shifted" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" nodename="offset" />
+    </add>
+    <image name="tex" type="color3">
+      <input name="file" type="filename" value="textures/dynamic_albedo.png" />
+      <input name="texcoord" type="vector2" nodename="shifted" />
+    </image>
+    <output name="out" type="color3" nodename="tex" />
+  </nodegraph>
+  <br_slab name="time_surface" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_time" output="out" />
+    <input name="roughness" type="float" value="0.5" />
+  </br_slab>
+  <br_material name="M_dyn_time" type="material">
+    <input name="surface" type="brsurface" nodename="time_surface" />
+  </br_material>
+
+  <nodegraph name="NG_static">
+    <texcoord name="uv" type="vector2" />
+    <add name="shifted" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" value="0.25, 0.125" />
+    </add>
+    <image name="tex" type="color3">
+      <input name="file" type="filename" value="textures/dynamic_albedo.png" />
+      <input name="texcoord" type="vector2" nodename="shifted" />
+    </image>
+    <output name="out" type="color3" nodename="tex" />
+  </nodegraph>
+  <br_slab name="static_surface" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_static" output="out" />
+    <input name="roughness" type="float" value="0.5" />
+  </br_slab>
+  <br_material name="M_dyn_static" type="material">
+    <input name="surface" type="brsurface" nodename="static_surface" />
+  </br_material>
+</materialx>

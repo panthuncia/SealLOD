@@ -30,6 +30,7 @@ add_subdirectory(SlabCore)
 add_library(ORGMaterials STATIC
     include/Materials/ClosureLighting.h
     include/Materials/MaterialBindingSpans.h
+    include/Materials/MaterialDynamicRecord.h
     include/Materials/MaterialEvaluation.h
     include/Materials/MaterialInstanceData.h
     include/Materials/MaterialKinds.h
@@ -39,6 +40,7 @@ add_library(ORGMaterials STATIC
     include/Materials/SlabProgramRegistry.h
     include/Materials/SurfaceContract.h
     src/MaterialBindingSpans.cpp
+    src/MaterialDynamicRecord.cpp
     src/MaterialEvaluation.cpp
     src/MaterialInstanceData.cpp
     src/MaterialKinds.cpp
@@ -68,6 +70,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialClassification.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialClosure.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDebug.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDynamicRecord.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialEvaluation.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialGeometry.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialInputs.hlsli"
