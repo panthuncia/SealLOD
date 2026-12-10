@@ -1621,7 +1621,7 @@ namespace slab::mg {
 				const string c = "cl" + std::to_string(n);
 				Line(std::format("MaterialsClosure {} = MaterialsDefaultClosure();", c));
 				Line(std::format("{}.kind = {}u;", c, static_cast<uint32_t>(schema.kind)));
-				string medium = "false", glint = "false";
+				string medium = "false", glint = "false", glintCoord = "0u";
 				struct RecordPart {
 					uint32_t index = 0;
 					uint32_t order = 0;
@@ -1667,6 +1667,20 @@ namespace slab::mg {
 					case KindInputRole::GlintDensity: Line(std::format("{}.glint.x = {};", c, Bcast(v, t, BaseType::Float))); break;
 					case KindInputRole::GlintMicroRoughness: Line(std::format("{}.glint.y = {};", c, Bcast(v, t, BaseType::Float))); break;
 					case KindInputRole::GlintFilterWidth: Line(std::format("{}.glint.z = {};", c, Bcast(v, t, BaseType::Float))); break;
+					case KindInputRole::GlintTexcoord: {
+						// Connected: the lattice's coordinate and its screen derivatives (a gradient consumer); else the host's UV set 0.
+						const std::span<const Input> ins = m_g.InputsOf(m_g.body, n);
+						if (k >= ins.size() || ins[k].source != InputSource::Connection) {
+							break;
+						}
+						const BaseType from = InType(n, k);
+						const string dx = RawGrad(n, k, 0), dy = RawGrad(n, k, 1);
+						Line(std::format("{}.glintUv = {};", c, Bcast(v, t, BaseType::Vector2)));
+						Line(std::format("{}.glintGrad = float4({}, {});", c, dx.empty() ? "0.0f.xx" : Bcast(dx, from, BaseType::Vector2),
+										 dy.empty() ? "0.0f.xx" : Bcast(dy, from, BaseType::Vector2)));
+						glintCoord = "MATERIALS_CLOSURE_GLINT_COORD";
+						break;
+					}
 					case KindInputRole::Normal: {
 						const string nn = "nn" + std::to_string(n);
 						Line(std::format("const float3 {} = {};", nn, Bcast(v, t, BaseType::Vector3)));
@@ -1691,8 +1705,8 @@ namespace slab::mg {
 					}
 				}
 				const bool slab = schema.kind == ClosureKind::Slab;
-				Line(std::format("{}.flags = (({} && {}) ? MATERIALS_CLOSURE_MEDIUM : 0u) | ({} ? MATERIALS_CLOSURE_GLINT : 0u);", c, slab ? "true" : "false", medium,
-								 glint));
+				Line(std::format("{}.flags = (({} && {}) ? MATERIALS_CLOSURE_MEDIUM : 0u) | ({} ? MATERIALS_CLOSURE_GLINT : 0u) | {};", c, slab ? "true" : "false",
+								 medium, glint, glintCoord));
 				Line(std::format("if (({}.flags & MATERIALS_CLOSURE_MEDIUM) == 0u) {{ {}.mediumTransmittance = 1.0f.xxx; {}.mediumDistance = 1.0f; }}", c, c, c));
 				return c;
 			}
@@ -1922,6 +1936,10 @@ namespace slab::mg {
 					Line(std::format("MaterialsClosure {} = {};", t.var, x.var));
 					Line(std::format("{}.normal = MaterialsBlendNormal({}.normal, {}.normal, {});", t.var, x.var, y.var, m));
 					Line(std::format("{}.glint = lerp({}.glint, {}.glint, {});", t.var, x.var, y.var, m));
+					// The glint coordinate as the parameters (equal coordinates stay exact); either side's coordinate flag.
+					Line(std::format("{}.glintUv = lerp({}.glintUv, {}.glintUv, {});", t.var, x.var, y.var, m));
+					Line(std::format("{}.glintGrad = lerp({}.glintGrad, {}.glintGrad, {});", t.var, x.var, y.var, m));
+					Line(std::format("{}.flags |= {}.flags & MATERIALS_CLOSURE_GLINT_COORD;", t.var, y.var));
 					if (x.kind == ClosureKind::Slab || x.kind == ClosureKind::Fuzz) {
 						t.pending = true;
 						t.source = y.var;

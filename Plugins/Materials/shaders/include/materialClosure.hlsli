@@ -10,6 +10,8 @@
 // Closure flags.
 #define MATERIALS_CLOSURE_MEDIUM 0x1u
 #define MATERIALS_CLOSURE_GLINT 0x2u
+// glintUv and glintGrad hold the glint lattice's coordinate (glint_texcoord); without it the host lays the lattice itself.
+#define MATERIALS_CLOSURE_GLINT_COORD 0x4u
 
 // A fuzz lobe below this LTC aInv is absent (slabClosureFuzz.hlsli SLAB_FUZZ_MIN_AINV, slabCoverFuzz.hlsli Transmission).
 #define MATERIALS_FUZZ_MIN_AINV 1.0e-4f
@@ -36,6 +38,8 @@ struct MaterialsClosure
     float3 mediumTransmittance; // at normal incidence through mediumDistance; 1 without a medium
     float mediumDistance;
     float4 glint;               // density, micro roughness, filter width
+    float2 glintUv;             // the glint lattice's coordinate (MaterialX texture space), with MATERIALS_CLOSURE_GLINT_COORD
+    float4 glintGrad;           // its screen derivatives: d/dx in xy, d/dy in zw
     float4 record;              // a registered kind's record inputs, in record order; its record (asfloat) once the kernel encoded it
 };
 
@@ -58,6 +62,8 @@ MaterialsClosure MaterialsDefaultClosure()
     c.mediumTransmittance = 1.0f.xxx;
     c.mediumDistance = 1.0f;
     c.glint = 0.0f.xxxx;
+    c.glintUv = 0.0f.xx;
+    c.glintGrad = 0.0f.xxxx;
     c.record = 0.0f.xxxx;
     return c;
 }

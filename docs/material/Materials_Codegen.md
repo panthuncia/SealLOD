@@ -142,6 +142,10 @@ then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `ma
 - C and U are computed in the code from the split weights and the leaf transmittances (N7).
 - `MaterialsApplyFormRules` applies Emit's structural rules: a medium slab has no diffuse lobe, and a fuzz has no
   emission.
+- A connected `glint_texcoord` (generator 11, OP5 stage 4g) sets `glintUv` to the coordinate, `glintGrad` to its screen
+  derivatives (dx in xy, dy in zw, in MaterialX texture space) and the flag `MATERIALS_CLOSURE_GLINT_COORD`. The input
+  is marked as a gradient consumer, so the derivative plan carries duals to it. Parameter-mode blends lerp both and OR
+  the flag. Unconnected, the host lays the lattice in UV set 0.
 
 **Not emitted (generator errors; `ok` is false).**
 - A weight read by two co-present operators (N6). This needs Shannon expansion (§9).

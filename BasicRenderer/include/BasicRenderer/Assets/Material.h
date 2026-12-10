@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdlib>
 #include <DirectXMath.h>
 #include <string>
 #include <array>
@@ -177,6 +178,22 @@ public:
         return CreateShared(tagged);
     }
     static std::shared_ptr<Material> CreateShared(const MaterialDescription& desc) {
+        // Test switch (Materials_Cutover.md stage 4g): BR_TEST_GLINT_ALL=<density> gives every material a glint of that
+        // density, on the fixed path and in programs alike, so content without glints checks the glint footprint.
+        static const float forcedGlintDensity = [] {
+            char* value = nullptr;
+            size_t length = 0;
+            float density = 0.0f;
+            if (_dupenv_s(&value, &length, "BR_TEST_GLINT_ALL") == 0 && value != nullptr) density = std::strtof(value, nullptr);
+            free(value);
+            return density;
+        }();
+        if (forcedGlintDensity > 0.0f && !desc.glintEnabled) {
+            MaterialDescription forced = desc;
+            forced.glintEnabled = true;
+            forced.glint.density = forcedGlintDensity;
+            return CreateShared(forced);
+        }
         uint32_t materialFlags = 0;
         uint32_t psoFlags = 0;
         OpenPBRMaterialParameters canonicalOpenPBR = BuildCanonicalOpenPBRMaterial(desc);

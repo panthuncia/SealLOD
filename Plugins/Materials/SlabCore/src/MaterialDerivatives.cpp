@@ -29,6 +29,7 @@ namespace slab::mg {
 		case GradientConsumerKind::Split: return "split";
 		case GradientConsumerKind::Custom: return "custom";
 		case GradientConsumerKind::HeightToNormal: return "heighttonormal";
+		case GradientConsumerKind::Glint: return "glint";
 		}
 		return "?";
 	}
@@ -219,6 +220,11 @@ namespace slab::mg {
 				}
 				return std::nullopt;
 			}
+			if (n.cls == NodeClass::Closure) {
+				const KindSchema &schema = GetKindSchema(n.def);
+				return k < schema.inputs.size() && schema.inputs[k].role == KindInputRole::GlintTexcoord ? std::optional(GradientConsumerKind::Glint)
+																										 : std::nullopt;
+			}
 			if (n.cls == NodeClass::Custom && n.def < graph.customDefs.size()) {
 				const CustomNodeDef &c = graph.customDefs[n.def];
 				if ((c.derivative == DerivativeRule::Passthrough && name == c.derivativeInput) ||
@@ -254,7 +260,11 @@ namespace slab::mg {
 			const std::span<const Input> inputs = graph.InputsOf(body, id);
 			for (uint32_t k = 0; k < inputs.size(); ++k) {
 				const std::string_view name = k < names.size() ? std::string_view(names[k]) : std::string_view();
-				const std::optional<GradientConsumerKind> consumer = ConsumerAt(graph, n, k, name);
+				std::optional<GradientConsumerKind> consumer = ConsumerAt(graph, n, k, name);
+				// An unconnected glint_texcoord is no coordinate: the host lays the lattice itself.
+				if (consumer == GradientConsumerKind::Glint && inputs[k].source != InputSource::Connection) {
+					consumer.reset();
+				}
 				if (consumer) {
 					plan.consumers.push_back({*consumer, id, k});
 					if (*consumer == GradientConsumerKind::HeightToNormal) {

@@ -605,7 +605,25 @@ namespace {
 		MaterialDescription glintTriplanar;
 		glintTriplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
 		glintTriplanar.glintEnabled = true;
-		Require(BuildMaterialDescriptionGraph(glintTriplanar).gaps == Gap::GlintFootprint, "object triplanar glints keep the footprint gap");
+		const MaterialDescriptionGraph gt = BuildMaterialDescriptionGraph(glintTriplanar);
+		Require(gt.Covered(), "object triplanar glints are covered (stage 4g)");
+		const slab::mg::CompileResult gtc = slab::mg::CompileMaterial(gt.graph, Host(), Options());
+		Require(gtc.Ok(), "object triplanar glints compile");
+		const slab::mg::GeneratedProgram gth = slab::mg::GenerateProgramHlsl(*gtc.program, Host());
+		Require(gth.ok && gth.source.find("MATERIALS_CLOSURE_GLINT_COORD") != std::string::npos && gth.source.find(".glintGrad = float4(0.0f.xx") == std::string::npos,
+			"object triplanar glints carry a coordinate with derivatives");
+		MaterialDescription glintTransformed;
+		glintTransformed.glintEnabled = true;
+		glintTransformed.baseColor = Tex("base.png");
+		glintTransformed.baseColor.uvSetIndex = 1u;
+		glintTransformed.uvTransform.scale = { 2.0f, 3.0f };
+		const MaterialDescriptionGraph gu = BuildMaterialDescriptionGraph(glintTransformed);
+		Require(gu.Covered(), "glints on a transformed UV set 1 are covered (stage 4g)");
+		const slab::mg::CompileResult guc = slab::mg::CompileMaterial(gu.graph, Host(), Options());
+		Require(guc.Ok(), "glints on a transformed UV set 1 compile");
+		const slab::mg::GeneratedProgram guh = slab::mg::GenerateProgramHlsl(*guc.program, Host());
+		Require(guh.ok && guh.source.find("MATERIALS_CLOSURE_GLINT_COORD") != std::string::npos && guh.source.find(".glintGrad = float4(0.0f.xx") == std::string::npos,
+			"glints on a transformed UV set carry a coordinate with derivatives");
 		MaterialDescription terrain;
 		terrain.sourceFamily = MaterialSourceFamily::SarpTerrain;
 		Require(BuildMaterialDescriptionGraph(terrain).gaps == Gap::Terrain, "terrain is a gap");
@@ -633,7 +651,7 @@ namespace {
 		MaterialDescription glintKind = kind;
 		glintKind.glintEnabled = true;
 		Require(BuildMaterialDescriptionGraph(glintKind).gaps == Gap::ExtensionKind, "a glint on a kind without glint inputs keeps the gap");
-		Require(br::materials::DescribeDescriptionGraphGaps(Gap::GlintFootprint | Gap::Terrain) == "terrain glint_footprint", "gap names");
+		Require(br::materials::DescribeDescriptionGraphGaps(Gap::AdditionalTextures | Gap::Terrain) == "terrain additional_textures", "gap names");
 		std::printf("[pass] gaps\n");
 	}
 

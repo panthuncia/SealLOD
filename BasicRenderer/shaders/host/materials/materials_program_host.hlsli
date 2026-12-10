@@ -30,9 +30,9 @@
 // by instance row; per-instance (instance.*) records by the object's stable scene id (ClodFetchStableSceneId) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
 //
-// Glints (MATERIALS_HOST_GLINT_WORDS): the glint lattice lies in UV set 0 in D3D texture space, with its screen gradients, as
-// the fixed path's default (GetGlintUvSample). The fixed path takes the base colour's UV set and the material's UV transform;
-// a description where those differ from set 0 untransformed keeps the old path (DescriptionGraphGap::GlintFootprint).
+// Glints (MATERIALS_HOST_GLINT_WORDS): the glint lattice lies at the closure's glint_texcoord (stage 4g: br_openpbr_surface
+// feeds the base colour's transformed UV set, or object triplanar's dominant-axis projection, as the fixed path's
+// GetGlintUvSample and ObjectSurfaceProjection), in D3D texture space; a closure without one takes UV set 0.
 //
 // Textures: a span entry whose descriptorIndex has MATERIALS_PROGRAM_PROCEDURAL_TEXTURE set names a procedural texture (the
 // codegen tests' MaterialsTestTexel, by the file id in the low bits; samplerIndex holds the address modes, 4 bits per axis).
@@ -528,17 +528,34 @@ bool MaterialsHostFootprintTarget(MaterialsHostKernelInput input, out uint buffe
 }
 #define MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow) MaterialsHostFootprintTarget(input, buffer, instanceRow)
 
-// A glint closure's storage words (materialKernel.hlsli): its parameters (density, micro roughness, filter width) at the
-// pixel's UV set 0 footprint, as materialSurfaceWrite.hlsli encodes the fixed path's glint.
-uint4 MaterialsProgramGlintWords(MaterialsHostKernelInput input, float4 glint)
+// A glint closure's storage words (materialKernel.hlsli): its parameters (density, micro roughness, filter width) at its
+// lattice coordinate's footprint, as materialSurfaceWrite.hlsli encodes the fixed path's glint. The program's coordinate
+// (glint_texcoord, stage 4g) is in MaterialX space and the lattice in D3D texture space: v flips. A closure with no coordinate
+// takes UV set 0.
+uint4 MaterialsProgramGlintWords(MaterialsHostKernelInput input, MaterialsClosure c)
 {
-    MaterialsHostSample s = (MaterialsHostSample)0;
-    s.geo = input.geo;
-    s.pointUvSet = MATERIALS_HOST_NOT_POINT;
-    const MaterialsHostUv uv = MaterialsProgramUvSet(s, 0u);
-    return SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(glint), uv.uv, uv.dUVdx, uv.dUVdy));
+    float2 uv;
+    float2 dUVdx;
+    float2 dUVdy;
+    if ((c.flags & MATERIALS_CLOSURE_GLINT_COORD) != 0u)
+    {
+        uv = float2(c.glintUv.x, 1.0f - c.glintUv.y);
+        dUVdx = float2(c.glintGrad.x, -c.glintGrad.y);
+        dUVdy = float2(c.glintGrad.z, -c.glintGrad.w);
+    }
+    else
+    {
+        MaterialsHostSample s = (MaterialsHostSample)0;
+        s.geo = input.geo;
+        s.pointUvSet = MATERIALS_HOST_NOT_POINT;
+        const MaterialsHostUv set0 = MaterialsProgramUvSet(s, 0u);
+        uv = set0.uv;
+        dUVdx = set0.dUVdx;
+        dUVdy = set0.dUVdy;
+    }
+    return SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(c.glint), uv, dUVdx, dUVdy));
 }
-#define MATERIALS_HOST_GLINT_WORDS(input, glint) MaterialsProgramGlintWords(input, glint)
+#define MATERIALS_HOST_GLINT_WORDS(input, closure) MaterialsProgramGlintWords(input, closure)
 #endif
 
 bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)

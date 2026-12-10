@@ -93,6 +93,9 @@ namespace slab::mg::library {
 				if (a.normal.texture.Present()) {
 					normal = Normal();
 				}
+				if (a.glint) {
+					m_glintCoordinate = GlintCoordinate(tBaseColor);
+				}
 
 				Port surface;
 				if (!a.kindNode.empty()) {
@@ -108,6 +111,7 @@ namespace slab::mg::library {
 						baseArgs.emplace_back("glint_density", P("glint_density", BaseType::Float, Value::Float(1.0e6)));
 						baseArgs.emplace_back("glint_micro_roughness", P("glint_micro_roughness", BaseType::Float, Value::Float(0.02)));
 						baseArgs.emplace_back("glint_filter_width", P("glint_filter_width", BaseType::Float, Value::Float(1.0)));
+						baseArgs.emplace_back("glint_texcoord", *m_glintCoordinate);
 					}
 					surface = B::Out(fb.Closure("br_slab", baseArgs, "base"));
 				}
@@ -221,6 +225,11 @@ namespace slab::mg::library {
 							args.emplace_back(in.name, P("glint_filter_width", BaseType::Float, Value::Float(1.0)));
 						}
 						break;
+					case KindInputRole::GlintTexcoord:
+						if (m_a.glint) {
+							args.emplace_back(in.name, *m_glintCoordinate);
+						}
+						break;
 					case KindInputRole::Record: args.emplace_back(in.name, P("kind_" + in.name, in.type.base, in.defaultValue)); break;
 					default: break; // a medium: the base has none
 					}
@@ -295,6 +304,30 @@ namespace slab::mg::library {
 					fileParameter.substr(0, fileParameter.size() - 5) + " triplanar"));
 				m_triplanar.emplace(fileParameter, texel);
 				return texel;
+			}
+
+			// The glint lattice's coordinate (stage 4g), where the fixed path lays it: the base colour's UV set under the UV transform,
+			// unmarched (GetGlintUvSample; an absent base colour reads UV set 0), or under object triplanar the dominant axis's
+			// projection of the object position times the density (ObjectSurfaceProjection: (y, z) where |n.x| is largest, else
+			// (z, x) where |n.y| >= |n.z|, else (x, y)), in D3D texture space, so stated here in MaterialX space as (u, 1 - v).
+			Port GlintCoordinate(const TextureSlot& base) {
+				if (!m_a.objectTriplanar) {
+					return Coordinate(base.uvSet, false);
+				}
+				const Port p = Mul(BaseType::Vector3, fb.Geomprop("Pobject"), Density());
+				const Port n = B::Out(fb.Node("absval", BaseType::Vector3, { Arg("in", fb.Geomprop("Nobject")) }));
+				const auto at = [&](Port v, int32_t i) { return B::Out(fb.Node("extract", BaseType::Float, { Arg("in", v), Arg("index", Value::Integer(i)) })); };
+				const Port px = at(p, 0), py = at(p, 1), pz = at(p, 2), ax = at(n, 0), ay = at(n, 1), az = at(n, 2);
+				const auto plane = [&](Port u, Port v) {
+					return B::Out(fb.Node("combine2", BaseType::Vector2, { Arg("in1", u), Arg("in2", Op2("subtract", BaseType::Float, fb.Float(1.0), v)) }));
+				};
+				const auto atLeast = [&](Port a, Port b, Port then, Port otherwise) {
+					return B::Out(fb.Node("ifgreatereq", BaseType::Vector2, { Arg("value1", a), Arg("value2", b), Arg("in1", then), Arg("in2", otherwise) }));
+				};
+				// |n.x| is the largest exactly when min(|n.x| - |n.y|, |n.x| - |n.z|) >= 0 (a float difference has the comparison's sign).
+				const Port xMargin = B::Out(fb.Node("min", BaseType::Float,
+					{ Arg("in1", Op2("subtract", BaseType::Float, ax, ay)), Arg("in2", Op2("subtract", BaseType::Float, ax, az)) }));
+				return atLeast(xMargin, fb.Float(0.0), plane(py, pz), atLeast(ay, az, plane(pz, px), plane(px, py)));
 			}
 
 			// One parameter for every triplanar call: a parameter per call made one instance constant each, so the calls' coordinates
@@ -441,6 +474,7 @@ namespace slab::mg::library {
 			std::map<std::string, Port> m_files;
 			std::map<std::string, Port> m_triplanar; // object triplanar texels by file parameter
 			std::optional<Port> m_density; // object_texel_density, shared by the triplanar calls
+			std::optional<Port> m_glintCoordinate; // the glint lattice's coordinate (GlintCoordinate), when the base has a glint
 			std::optional<Port> m_parallax; // the marched coordinate
 			uint32_t m_parallaxSet = 0;
 		};

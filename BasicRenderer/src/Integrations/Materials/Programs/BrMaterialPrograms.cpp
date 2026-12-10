@@ -452,11 +452,12 @@ namespace br::render {
 		// The proxy's arguments for one material: br_openpbr_surface with no texture, opaque, two-sided (a back face then shades
 		// as the fixed path's two-sided resolve does; a one-sided material never shows one), the vertex colour stream on. Every
 		// number is instance data, so every material reaches the same program. A texture's mean is not known on the CPU: a
-		// textured factor takes half its value (a mid texel), an emission texture none (glow maps are mostly black).
+		// textured base colour takes 0.2 of its factor (a dark default: at 0.5 SaveLab's proxies were far brighter than its
+		// textures, stage 5c), another textured factor half its value, an emission texture none (glow maps are mostly black).
 		slab::mg::library::OpenPBRSurfaceArguments ProxyArguments(const slab::mg::library::OpenPBRSurfaceArguments& from) {
 			slab::mg::library::OpenPBRSurfaceArguments a;
 			a.name = "br.proxy";
-			const double baseScale = from.baseColorTexture.Present() ? 0.5 : 1.0;
+			const double baseScale = from.baseColorTexture.Present() ? 0.2 : 1.0;
 			for (int c = 0; c < 3; ++c) a.baseColor[c] = from.baseColor[c] * baseScale;
 			a.vertexColor = true;
 			a.metalness = from.metalness * (from.metalnessTexture.Present() ? 0.5 : 1.0);

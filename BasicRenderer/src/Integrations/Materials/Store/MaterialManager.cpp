@@ -64,8 +64,8 @@ namespace {
 	}
 
 	// BR_MATERIAL_PROGRAMS_ALLOW_GAPS (test only, OP5 stage 3f): a comma list of gap names (DescribeDescriptionGraphGaps:
-	// glint_footprint, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach
-	// materials before stage 4 closes their gaps (Height closed in 4c, ObjectTriplanar in 4d).
+	// additional_textures, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach
+	// materials before stage 4 closes their gaps (Height closed in 4c, ObjectTriplanar in 4d, GlintFootprint in 4g).
 	uint32_t AllowedContentGaps() {
 		static const uint32_t allowed = [] {
 			char* value = nullptr;

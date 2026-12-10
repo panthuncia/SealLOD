@@ -54,6 +54,7 @@ namespace slab::mg {
 		Split,			// splitlr / splittb: the antialiased step's coordinate
 		Custom,			// a custom node's passthrough or provided input
 		HeightToNormal, // heighttonormal's input: three-point evaluation of the input's whole subgraph, samples included (§3.4)
+		Glint,			// a closure's glint_texcoord: the glint lattice's footprint
 	};
 	const char *GradientConsumerName(GradientConsumerKind kind);
 

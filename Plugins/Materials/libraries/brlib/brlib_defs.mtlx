@@ -42,6 +42,7 @@
     <input name="glint_density" type="float" value="1000000.0" doc="Candidate facets per unit UV area (K_P)." />
     <input name="glint_micro_roughness" type="float" value="0.02" doc="One facet's lobe width (alpha*)." />
     <input name="glint_filter_width" type="float" value="1.0" doc="The pixel filter's width in pixels." />
+    <input name="glint_texcoord" type="vector2" value="0.0, 0.0" doc="The glint lattice's coordinate (MaterialX texture space), its footprint from the coordinate's screen derivatives. Unconnected: the host's UV set 0." />
     <input name="normal" type="vector3" defaultgeomprop="Nworld" doc="Shading normal, a direction value (world space)." />
     <output name="out" type="brsurface" />
   </nodedef>

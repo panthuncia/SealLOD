@@ -171,7 +171,7 @@ namespace br::render {
 	// compile. Thread-safe; compiled once.
 	const MaterialProgramBinding* BrMaterialProxyProgram();
 	// The proxy's instance for a material's library arguments (base colour, metalness, roughness, F0, emission; textures count
-	// as a mid texel). nullopt when the proxy does not compile. Thread-safe.
+	// as a dark texel). nullopt when the proxy does not compile. Thread-safe.
 	std::optional<slab::mg::Instance> MakeBrMaterialProxyInstance(const slab::mg::library::OpenPBRSurfaceArguments& arguments);
 
 	// The providers and compile options of content programs (MaterialManager's content binding, and the preprocess that warms

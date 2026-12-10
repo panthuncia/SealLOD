@@ -70,7 +70,7 @@ namespace slab::mg {
 						{ "medium_transmittance", KindInputRole::MediumTransmittance }, { "medium_distance", KindInputRole::MediumDistance },
 						{ "glint", KindInputRole::Glint }, { "glint_density", KindInputRole::GlintDensity },
 						{ "glint_micro_roughness", KindInputRole::GlintMicroRoughness }, { "glint_filter_width", KindInputRole::GlintFilterWidth },
-						{ "normal", KindInputRole::Normal } }));
+						{ "glint_texcoord", KindInputRole::GlintTexcoord }, { "normal", KindInputRole::Normal } }));
 				r.schemas.push_back(SchemaFromNodeDef("ND_br_fuzz", ClosureKind::Fuzz,
 					{ { "color", KindInputRole::DiffuseAlbedo }, { "roughness", KindInputRole::Roughness }, { "normal", KindInputRole::Normal } }));
 			});

@@ -72,7 +72,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | Done 2026-12-10 (§5). brlib_ng.mtlx functions through a generated table; lazy branches (generator 9); cellnoise hash, not bit-exact; SaveLab census, not trees (triplanar content is rocks). Triplanar glints keep `glint_footprint`. |
 | 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | Done 2026-12-10 (§5). The schema comes from the model's `RecordInputs`; a record the schema cannot state keeps the gap. |
 | 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | Done 2026-12-10 (§5). Demo scenes: 0 rows on the old path. SaveLab: terrain only (1 row). Triplanar density shared (P2). |
-| 4g | Glint coordinate | `br_slab` gains `glint_texcoord` (coordinate and footprint for the glint lattice); `br_openpbr_surface` feeds it the base colour's UV set under the UV transform, or triplanar's dominant-axis projection; the program host's glint words use it. Closes `glint_footprint`. | Glint scene with a transformed UV and a non-zero UV set, and triplanar glints, against the fixed path. | After stage 5 (§4) |
+| 4g | Glint coordinate | `br_slab` gains `glint_texcoord` (coordinate and footprint for the glint lattice); `br_openpbr_surface` feeds it the base colour's UV set under the UV transform, or triplanar's dominant-axis projection; the program host's glint words use it. Closes `glint_footprint`. | Glint scene with a transformed UV and a non-zero UV set, and triplanar glints, against the fixed path. | Done 2026-12-10 (§5). Generator 11. SaveLab: glint words bit-identical to the fixed path on every glint pixel, triplanar included. |
 | DT | Determinism | Make demo and SaveLab runs reproducible: D2 (two lighting states), D3 (launches with no instances), D4 (RVT alias placement failures), SaveLab per-pixel noise (10-15% off against off on triplanar rocks, stage 4d), HDR capture timeouts. | Off against off: demo whole-frame difference at the noise floor of one launch repeated (target under 0.1%), no launch without instances in 10, no failed graph build in 10 RVT launches, no capture timeout in 10; SaveLab off against off per-pixel noise reported with its causes and reduced where it is ours. | Done 2026-12-10 (§5), SaveLab part open. D4 fixed in ORG frame placement (0 failed builds in 60+ launches); D2 and D3 were D4. Capture timeouts were a lost retry in the async state graph (0 in 64 launches, 5 of 12 before under load). `capture.hdr` `at_frame`: parallax 0.004% median, Bistro 0.30%. SaveLab not measured. |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | Split into 5a-5d below |
 | 5a | SaveLab baseline | Deploy and preprocess after DT; SARP's capture path reads an exact frame (`at_frame` or its equivalent); one combined SaveLab check: readiness, compiles, bound rows, programs on against off and off against off at an exact frame, per-pixel noise by cause, evaluation time (P1). | Noise floor measured and stated for later SaveLab gates. | Done 2026-12-10 (§5). SARP `frame.capture` takes `at_frame`; readback captures now take their requests at preparation, which fixed a capture split across two frames. Exact-frame noise: base 0.007%, normal and lit at most 0.36%. Programs on against off: triplanar (hash, 4d) and two-sided back-face normals (open). P1 +0.10-0.18 ms. |
@@ -1842,7 +1842,7 @@ cache readers (`NifLoader.cpp`, `USDMaterialCache.cpp`, which restore what was w
 | Reason | Rows in the census | Closes it | Owner |
 |---|---|---|---|
 | `terrain` | SaveLab: 1 | Terrain as a program | OP7 (C5); stage 13 moves it off `MaterialInputs` |
-| `glint_footprint` | 0 | The host's glint footprint in the base colour's UV set under the UV transform, or in the triplanar dominant projection | Not owned yet; no content uses it. Decide before stage 14 deletes the fixed path |
+| `glint_footprint` | 0 | The host's glint footprint in the base colour's UV set under the UV transform, or in the triplanar dominant projection | Closed by stage 4g (`glint_texcoord`) |
 | `extension_kind` | 0 | A kind-specific `RecordInputs`, or giving up exact record parity | Stage 14 (4e) |
 | `additional_textures` | 0 | Nothing fills it; delete the field or give the library binding-span slots | Stage 14 |
 | Program not yet bound | transient | The proxy program | Stage 5 |
@@ -2370,6 +2370,9 @@ Reyes variants, 12 voxel variants, 3 proxy variants)". Launch with `BR_TEST_PROG
 **Open.** The proxy is much brighter than SaveLab's content. A textured base colour counts as 0.5 grey, and Skyrim's
 textures are dark (mean base 0.028 against 0.067 on the proxy). A texture's mean (from its smallest mip) would be closer.
 A proxy instance is not repacked when its material's values change while it waits.
+Fixed in stage 4g: a textured base colour counts as 0.2 grey (a dark default). A texture's mean needs a readback of
+the smallest mip and was not worth it for a few frames. The proxy-phase frame's mean base colour fell from 0.160 to
+0.070 (live programs: 0.028).
 
 ### Stage 5d: coalescing; fused branches; P1 (done 2026-12-10)
 
@@ -2454,6 +2457,58 @@ Mtlx, OpenRenderGraph, StateGraph and SARPSourceAudit tests pass (116).
 `Plugins/Materials/SlabCore` (`MaterialHlsl.h/.cpp`, `MaterialCompilerTests.cpp`, `MaterialLibraryTests.cpp`),
 `docs/material/Materials_Codegen.md`, `Materials_Program_Bins.md`, this document. SARP: `docs/preprocessing.md`.
 Scratch: `s5d/Coal5d.cs`, `s5d/run.sh`, `s5d/cmp.py`.
+
+### Stage 4g: glint coordinate (done 2026-12-10)
+
+Programs lay the glint lattice where the fixed path does. The `glint_footprint` gap is gone (bit 5 is free).
+
+**Language.** `ND_br_slab` gains `glint_texcoord` (vector2, MaterialX texture space). Unconnected, the host uses UV set 0.
+- Its role is `KindInputRole::GlintTexcoord`. The schema has 15 inputs.
+- The derivative plan marks a connected `glint_texcoord` as a gradient consumer (`GradientConsumerKind::Glint`). A
+  literal is not a consumer.
+- Codegen (generator 11): the closure's `glintUv`, `glintGrad` (dx in xy, dy in zw) and the flag
+  `MATERIALS_CLOSURE_GLINT_COORD` (materialClosure.hlsli). Parameter-mode blends lerp both and OR the flag.
+- `MATERIALS_HOST_GLINT_WORDS(input, c)` now takes the closure. The program host flips v and the gradients' v back to D3D
+  space. Without the flag it uses UV set 0, as before.
+
+**Library.** `br_openpbr_surface` feeds `glint_texcoord` when glints are on.
+- Not triplanar: the base colour's coordinate (its UV set under the UV transform). An absent base colour reads UV set 0.
+- Triplanar: the dominant axis of `|Nobject|`, as `ObjectSurfaceProjection`: yz if x is largest, else zx if
+  `|y| >= |z|`, else xy, times the density.
+
+**Converter.** The `GlintFootprint` checks are gone. `BR_MATERIAL_PROGRAMS_ALLOW_GAPS` no longer knows `glint_footprint`.
+
+**Test switch.** `BR_TEST_GLINT_ALL=<density>` (Material.h `CreateShared`) turns glints on for every description that has
+none. It affects both paths. The preprocess does not see it, so a launch with it compiles the glint programs at run
+time (14 in SaveLab). That is a test exception to "no on-demand compiles".
+
+**Capture.** SARP's frame capture writes the record pool as `record-pool` (uint buffer). Glint words and other record
+words can now be compared per pixel. The `records` target is SARP's own surface records, not the pool.
+
+**Demo gate (scratch `Glint4g.cs`).** Floor and two gold spheres with glints, density 2e7, deterministic, capture at
+frame 1500. Left: base colour on UV set 1 under `KHR_texture_transform` (offset, rotation, scale), TEXCOORD_1 not equal
+to TEXCOORD_0. Right: UV set 0. Lit HDR relative mean difference per sphere:
+
+| Pair | Left | Right |
+|---|---|---|
+| Programs against the fixed path | 0.290% | 0.287% |
+| Fixed path against itself (noise) | 0.443% | 0.484% |
+| Control: the stage 5 exe with `ALLOW_GAPS=glint_footprint` (UV set 0 lattice) | 1.016% | 0.475% |
+
+The gate sees the wrong lattice (left, 1.0% against 0.3%), and 4g is within noise.
+
+**SaveLab gate (census pose, stochastic, `BR_TEST_GLINT_ALL=2e7`, capture at frame 1300).**
+- Programs went live for all 3,813 rows; terrain stays on the fixed path.
+- Glint words from the record pool, single-closure glint pixels: lattice cell and fraction, level, and footprint sigma
+  are equal on 100% of 25,915 triplanar pixels and 709,681 other pixels. The words vary (21,176 distinct lattice words
+  on the triplanar mask), so this is not a constant.
+- Lit HDR on the triplanar mask differs by 10.3%. Without glints it differs by 10.5% (stage 5a). That is the cellnoise
+  tap choice of stage 4d, which changes normals; glints are sensitive to the normal.
+
+**Tests.** MaterialDescriptionGraphTests: triplanar glints and a transformed UV set 1 are covered, compile, and emit
+non-zero glint gradients. 49 Material, Slab and Mtlx tests pass.
+
+**Proxy brightness (stage 5c open item).** Fixed: see stage 5c.
 
 ## 6. Stage 1 detail
 

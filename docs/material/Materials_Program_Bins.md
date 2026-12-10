@@ -62,10 +62,10 @@ Textures: a fixture document names placeholder files. A span whose descriptor ha
 set samples the codegen tests' procedural texel by file id, so in-app fixtures match the CPU reference. Other spans are
 bindless SRVs.
 
-Glints (`MATERIALS_HOST_GLINT_WORDS`): the glint lattice lies in UV set 0 in D3D texture space, with its screen gradients.
-That is the fixed path's default. A glint description whose base colour uses another UV set, or that has a UV transform,
-keeps the fixed path (gap `glint_footprint`). So does an object triplanar description with glints: the fixed path lays
-the lattice in the dominant axis's projection.
+Glints (`MATERIALS_HOST_GLINT_WORDS(input, c)`, OP5 stage 4g): a closure with `MATERIALS_CLOSURE_GLINT_COORD` lays the
+glint lattice at its `glintUv`, with `glintGrad` as the footprint. The host flips v back to D3D texture space. brlib's
+`br_openpbr_surface` feeds `glint_texcoord` the base colour's UV set under the UV transform, or object triplanar's
+dominant-axis projection, as the fixed path does. Without the flag the lattice lies in UV set 0.
 
 Registered kinds (OP5 stage 4e): a description with a registered extension kind binds when the kind's schema can state it
 (Materials_Cutover.md §5 stage 4e). Its program writes closure 0 as the kind, with the base's Slab values and the record the

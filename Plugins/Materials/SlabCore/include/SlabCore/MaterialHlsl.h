@@ -43,8 +43,9 @@ namespace slab::mg {
 	// kFeedbackBaseCount: footprint feedback per coordinate base). 8: OP5 stage 4b (a passthrough custom node receives its
 	// derivative input as a dual: the value, then its two screen gradients). 9: OP5 stage 4d (lazy conditionals: a conditional
 	// one of whose sides alone reads a texture or a custom node is a branch, and the unselected side is not evaluated). 10: OP5
-	// stage 5d (fused branches: lazy conditionals in one block with the same condition share one branch).
-	inline constexpr uint32_t kHlslGeneratorVersion = 10;
+	// stage 5d (fused branches: lazy conditionals in one block with the same condition share one branch). 11: OP5 stage 4g (a
+	// closure's glint_texcoord: MaterialsClosure.glintUv, glintGrad and MATERIALS_CLOSURE_GLINT_COORD).
+	inline constexpr uint32_t kHlslGeneratorVersion = 11;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {

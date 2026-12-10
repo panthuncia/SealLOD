@@ -71,7 +71,7 @@ namespace {
 		Require(GetNodeDef(FindNodeDef("ND_position_vector3")).cls == NodeDefClass::Provider, "position is not a provider");
 		Require(KindSchemaCount() >= 2 && FindKindSchema("br_slab") != kInvalid && FindKindSchema("br_fuzz") != kInvalid, "the built-in kind schemas");
 		const KindSchema& slab = GetKindSchema(FindKindSchema("br_slab"));
-		Require(slab.inputs.size() == 14 && slab.inputs[slab.InputIndex("medium")].isStatic && slab.inputs[slab.InputIndex("normal")].geometricNormal,
+		Require(slab.inputs.size() == 15 && slab.inputs[slab.InputIndex("medium")].isStatic && slab.inputs[slab.InputIndex("normal")].geometricNormal,
 			"the Slab schema does not follow ND_br_slab");
 	}
 

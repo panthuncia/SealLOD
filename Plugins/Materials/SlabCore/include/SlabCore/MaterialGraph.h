@@ -152,6 +152,7 @@ namespace slab::mg {
 		GlintFilterWidth,
 		Normal,
 		Record,
+		GlintTexcoord, // the glint lattice's coordinate; its screen derivatives are the footprint (a gradient consumer)
 	};
 
 	struct KindSchemaInput {

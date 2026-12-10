@@ -22,8 +22,9 @@
 //
 //   bool MaterialsHostOverlaySource(MaterialsHostKernelInput input, MaterialsInstanceRow row, out MaterialsKernelOverlay o)
 //
-// which returns false when the instance has no overlay. A glint closure needs MATERIALS_HOST_GLINT_WORDS(input, glint): the
-// storage words of its glint context (SlabEncodeGlint) from the closure's glint inputs and the host's UV footprint. Without
+// which returns false when the instance has no overlay. A glint closure needs MATERIALS_HOST_GLINT_WORDS(input, closure): the
+// storage words of its glint context (SlabEncodeGlint) from the closure's glint inputs and its glint coordinate
+// (MATERIALS_CLOSURE_GLINT_COORD), or the host's own UV footprint when it has none. Without
 // it the kernel drops the variant (the smooth lobe, as the fit's DropVariant).
 //
 // A registered closure kind's record inputs are encoded here, after the pending merges, by the kind's GPU EncodeRecord
@@ -188,7 +189,7 @@ MaterialsForm MaterialsKernelForm(MaterialsHostKernelInput input, MATERIAL_PROGR
         if ((c.flags & MATERIALS_CLOSURE_GLINT) != 0u)
         {
 #ifdef MATERIALS_HOST_GLINT_WORDS
-            f.glintWords[i] = MATERIALS_HOST_GLINT_WORDS(input, c.glint);
+            f.glintWords[i] = MATERIALS_HOST_GLINT_WORDS(input, c);
             f.glintStrength[i] = 1.0f;
 #else
             c.flags &= ~MATERIALS_CLOSURE_GLINT;
