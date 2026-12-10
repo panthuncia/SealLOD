@@ -842,6 +842,82 @@ and recompiles once. Expect the archive and the preprocess to carry the new file
 **SARP.** No SARP content uses `material.*`, `time` or `frame`. The generator version changed, so every program file gets
 a new name and recompiles once; the archive and the preprocess carry the new files. `PerFrameCB` offset 200 is now used.
 
+### Stage 3a-3d SARP check (2026-12-09)
+
+Host built at BR 07fc55f4, SARP c304e53, deployed 23:35. Sequence: two programs-on archive launches, then
+`scripts\sarp_mo2_preprocess.cmd` (23:39-23:44), then seven measured launches. Three programs on and two off at the OP0
+pose, one on and one off at the terrain pose. Same settings and poses as stage 2e.
+
+**Archive launches.** Neither was ready within its budget, and each ran 75-80 s, over the 60 s rule. The deploy left
+the shader store and the CLod caches cold.
+- First launch: the control pipe answered only at 38 s (121-126 shaders compiled at start-up), and only 3 programs
+  were seen.
+- Second launch: 9 programs, 5,156 rows live. 36,900 placements were still pending at 42 s.
+
+Together they archived 9 new programs under generator version 6, in `cache/shaders/MaterialsPrograms`.
+
+**Preprocess.** "Recorded renderer shader bundles: 433 resolved; 11 generated program sources restored from the
+archive; 0 dropped because their program source was not archived (recorded by an older build); 12 dropped because they
+no longer compile". The 12 are version-5 programs from earlier launches: "no member named 'kClosureRecordComponents'".
+Dropping them is correct; they are the old generator's output. The manifest holds 9 program lines.
+
+**Runtime compiles after the preprocess.** Two launches each compiled one program, both first seen in that launch:
+p_86affa9c1f26679f in f_on1 and p_26c5a1dae01a538f in ft_on. The archive launches never bound them, so the preprocess
+could not warm them. The other launches compiled 0. f_on1 and ft_on also absorbed 3 and 8 shaders ("dependency
+changed", first changed file `shaders/include/structs.hlsli`). So the warm set is what the archive launches happened
+to see. One archive launch per deploy does not cover SaveLab's program set, which varies by launch (9-11 programs).
+
+**Retirement and gaps.** No "retired after N commits unused" line in any launch. Every content line reads
+"(0 retired)", "0 instance rows free", "failed 0, no description 0". Gaps: 152 rows (height 151, object_triplanar 47,
+terrain 1). There is no glint_footprint gap. 9-11 programs, 5,156 rows live, 0 pending.
+
+**Terrain: correct in every launch (0.00% bright).** That holds for f_on1-3 against the off launches, off against off,
+off against stage 2e's off, and the terrain pose with the region pass off. Family base means match to 4 digits.
+
+**Defect: the region-pass capture in ft_on has black terrain.** The pass is the setting
+`enableTerrainRegionMaterialEvaluation`, off by default.
+- All 986,028 terrain pixels have header 0 and no valid record. The lit image is 41% darker (mean_ratio 0.589).
+- The capture came 6 s after the toggle. The first region profile ("on") recorded no region pass at all, and the
+  second (3.148 ms) did.
+- The store's second "after shader compilation" line (8 absorbed, 1 compiled) landed about 0.4 s after the capture.
+- So the region pipelines were being rebuilt, and until they were ready terrain was left unevaluated rather than
+  falling back to the main evaluation.
+- ft_off toggled after the same pipelines were in the store, and its capture is correct.
+
+This looks like a transient while the region pipelines build, not a program defect. But it is a visible 6 s of black
+terrain on a toggle, and the preprocess did not leave these pipelines warm.
+
+**Readiness, from the first pipe answer.** On: 7.2, 2.7, 2.7 s; terrain pose 2.3 s. Off: 2.1, 1.8 s; terrain pose
+2.0 s. f_on1 was the first launch after the preprocess. It waited about 6 s on 9,784 placements, with binds already
+done, so it is not a program cost. Without it, on costs about 0.5 s, as in stage 2e. That is within single-launch noise.
+
+**Binds.** Worker time 3,776-3,949 ms. Wall time from first to last content line: 1.0-1.1 s, and 5.6 s in f_on1, whose
+last 18 rows waited on the one program compile.
+
+**Per-pass timings (ms, three profiles per launch).** OP0 pose, on against off:
+- Evaluation: 1.087-1.215 against 1.069-1.131.
+- Deferred: 0.209-0.232 against 0.210-0.222.
+- Guide: 0.371-0.428 against 0.375-0.392.
+- Select: 0.284-0.325 against 0.277-0.295.
+
+The high ends come from f_on1's first profile and f_on3's first profile. Temporal denoise is in its two states as
+before. Terrain pose, on against off:
+- Evaluation with the region pass off: 1.281-1.303 against 1.337-1.352.
+- Region pass: 3.148 against 3.101-3.120.
+- Evaluation with the region pass on: 0.555-0.563 against 0.564-0.576.
+
+Within noise.
+
+**Frame time (timeline, median span).** On: 13.35 (f_on1), 11.34, 11.52 ms. Off: 11.41, 11.52 ms. Terrain pose: 11.23
+on, 11.29 off. f_on1 is an outlier across all its passes: its denoise ran at 0.68-0.72 ms, and it was the first launch
+after the preprocess. Without it, the frame time is flat.
+
+**Per-frame tables.** 919 tables, 560 under 64 px at the OP0 pose. All covered pixels have header 0x80011017 except the
+ft_on region capture above.
+
+**Pool and errors.** No `record pool grown`: the pool stays at 16,384 words. No cursor error, no 0xE0000000, no refused
+demand, no "does not bind" or "does not compile" warning, no device removal.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
