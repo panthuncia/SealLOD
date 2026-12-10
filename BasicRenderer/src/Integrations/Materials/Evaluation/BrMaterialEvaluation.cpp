@@ -152,7 +152,10 @@ namespace br::render {
             return bindings;
         }
 
-        bool MakeFrame(const org::IHostExecutionData* hostData, Stage stage, Frame& frame) {
+        // terrainRegion: the graph this pass belongs to has the terrain region passes, which evaluate terrain instead. It is the
+        // graph's, not the setting's: the setting changes at once, while the graph that has (or lacks) the region passes
+        // replaces this one only when its build attaches. Until then this graph evaluates terrain as before (stage 3d3).
+        bool MakeFrame(const org::IHostExecutionData* hostData, Stage stage, Frame& frame, bool terrainRegion) {
             const FrameContext context = ContextOf(hostData);
             if (!context.present) return false;
             const auto* update = context.update;
@@ -172,7 +175,7 @@ namespace br::render {
             case Stage::Evaluate: {
                 // Evaluation takes its programs from an update's publication only.
                 if (!update || !materials) return false;
-                VisitMaterialEvaluationPrograms(*materials, update->terrainRegionMaterialEvaluationEnabled, update->outputType,
+                VisitMaterialEvaluationPrograms(*materials, terrainRegion, update->outputType,
                     [&](MaterialCompileFlags, MaterialCompileFlags shaderKey, uint32_t slot) {
                         frame.programs.push_back({ static_cast<uint64_t>(shaderKey), slot });
                     });
@@ -232,7 +235,8 @@ namespace br::render {
         return defines;
     }
 
-    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled) {
+    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled,
+        bool terrainRegionInGraph) {
         if (!inputs.IsValid()) throw std::invalid_argument("materials::evaluation needs captured build inputs");
         materials::evaluation::Options options;
         options.host = &ModuleHost();
@@ -249,7 +253,9 @@ namespace br::render {
             default: return {};
             }
         };
-        options.frame = MakeFrame;
+        options.frame = [terrainRegionInGraph](const org::IHostExecutionData* hostData, Stage stage, Frame& frame) {
+            return MakeFrame(hostData, stage, frame, terrainRegionInGraph);
+        };
         options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(static_cast<MaterialCompileFlags>(key)); };
         return options;
     }

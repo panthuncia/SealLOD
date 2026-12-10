@@ -20,6 +20,7 @@
 #include <Materials/MaterialProgramSources.h>
 #include <Materials/Materials.h>
 #include <Materials/SurfaceContract.h>
+#include <SlabCore/MaterialLibrary.h>
 
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -174,6 +175,37 @@ namespace br::render {
 				differing != 0u ? std::format(" ({} present with other bytes, left alone)", differing) : std::string{});
 		}
 		return copied;
+	}
+
+	slab::mg::ProviderRegistry& ContentProgramProviders() {
+		static slab::mg::ProviderRegistry registry = [] {
+			slab::mg::ProviderRegistry r;
+			slab::mg::RegisterHostProviders(r);
+			return r;
+		}();
+		return registry;
+	}
+
+	const slab::mg::CompileOptions& ContentProgramOptions() {
+		static const slab::mg::CompileOptions options = [] {
+			slab::mg::CompileOptions o;
+			o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
+			return o;
+		}();
+		return options;
+	}
+
+	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error) {
+		const ::materials::MaterialProgramSources::Result written = Sources().Ensure(source);
+		if (!written.ok) {
+			error = "cannot write the program's file: " + written.error;
+			return {};
+		}
+		if (const auto archived = ArchivedSources().Ensure(source); !archived.ok) {
+			error = "cannot archive the program's file: " + archived.error;
+			return {};
+		}
+		return ::materials::evaluation::ProgramBinDefines(written.includePath, source.ns);
 	}
 
 	uint32_t BrMaterialProgramBindingRows() { return g_bindingRows.load(std::memory_order_acquire); }

@@ -262,7 +262,7 @@ inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, cons
 {
     using materials::evaluation::Pass;
     using materials::evaluation::Stage;
-    const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, false);
+    const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, false, false);
     constexpr std::string_view kMaterialGroups = "Primary Visibility::GBuffer Construction::Material Groups";
     const struct { const char* name; Stage stage; std::string_view technique; } passes[] = {
         { "MaterialPixelCounterResetPass", Stage::Reset, kMaterialGroups },
@@ -304,10 +304,11 @@ inline void BuildResolveMaterialTextureDescriptorsPass(org::RenderGraph* graph)
     TagPassTechnique(graph, "ResolveMaterialTextureDescriptorsPass", "Primary Visibility::GBuffer Construction::Material Groups");
 }
 
-inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt)
+inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt,
+    bool terrainRegion)
 {
     BuildResolveMaterialTextureDescriptorsPass(graph);
-    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt),
+    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt, terrainRegion),
         materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");
 }

@@ -55,6 +55,9 @@ id) and packs a record per object and program into the same pool. The host finds
 `Materials::Programs::InstanceRecords`, a hash table keyed by (stable scene id, program). The demo sets values with
 `material.instance` (stage 3d2).
 
+Warm start: a preprocess compiles content programs from the content's descriptions
+(`br::assets::PrecompileContentMaterialPrograms`, stage 3d3), so a launch binds them without compiling.
+
 Not provided yet: field surfaces. Reyes (CLod's tessellated evaluation) is not overridden by bindings.
 
 ### Loading a fixture in-app

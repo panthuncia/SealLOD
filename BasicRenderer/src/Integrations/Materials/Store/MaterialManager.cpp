@@ -62,24 +62,6 @@ namespace {
 		return enabled;
 	}
 
-	slab::mg::ProviderRegistry& ContentProgramProviders() {
-		static slab::mg::ProviderRegistry registry = [] {
-			slab::mg::ProviderRegistry r;
-			slab::mg::RegisterHostProviders(r);
-			return r;
-		}();
-		return registry;
-	}
-
-	const slab::mg::CompileOptions& ContentProgramOptions() {
-		static const slab::mg::CompileOptions options = [] {
-			slab::mg::CompileOptions o;
-			o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
-			return o;
-		}();
-		return options;
-	}
-
 	const std::string& MaterialTextureTraceFilter() {
 		static const std::string filter = [] {
 			char* value = nullptr;
@@ -967,7 +949,7 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		finish();
 		return result;
 	}
-	result.compiled = slab::mg::CompileMaterial(result.converted.graph, ContentProgramProviders(), ContentProgramOptions());
+	result.compiled = slab::mg::CompileMaterial(result.converted.graph, br::render::ContentProgramProviders(), br::render::ContentProgramOptions());
 	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
 		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
 	finish();
@@ -1005,7 +987,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	const slab::mg::CompileResult& compiled = result.compiled;
 	auto sourceIt = m_contentSources.find(compiled.program->hash.value);
 	if (sourceIt == m_contentSources.end()) {
-		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, ContentProgramProviders())).first;
+		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, br::render::ContentProgramProviders())).first;
 	}
 	br::render::MaterialProgramBinding binding;
 	binding.material = name;

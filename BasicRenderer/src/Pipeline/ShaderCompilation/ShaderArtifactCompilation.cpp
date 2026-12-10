@@ -1,6 +1,14 @@
 #include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
 
+#include <algorithm>
+#include <atomic>
 #include <format>
+#include <map>
+#include <mutex>
+#include <unordered_set>
+
+#include <BasicRenderer/Assets/MaterialDescription.h>
+#include <SlabCore/MaterialHlsl.h>
 
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -11,6 +19,9 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include <spdlog/spdlog.h>
 
 namespace {
 
@@ -61,7 +72,7 @@ void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 	if (normalized.kind == ShaderVariantKind::MaterialEvaluation) {
 		// The materials module's evaluation program for the key, with BasicRenderer's defines (BrMaterialEvaluation.h).
 		const auto key = normalized.materialCompileFlags;
-		const auto desc = materials::evaluation::ProgramPipelineDesc(static_cast<uint64_t>(key), br::render::BrMaterialEvaluationProgramDefines(key));
+		const auto desc = ::materials::evaluation::ProgramPipelineDesc(static_cast<uint64_t>(key), br::render::BrMaterialEvaluationProgramDefines(key));
 		ShaderInfoBundle info;
 		info.computeShader = ToShaderInfo(desc.shader);
 		PrecompileDescription(desc, info);
@@ -100,6 +111,98 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 	result.sourceNotArchived = replay.sourceMissing;
 	result.failed = replay.failed;
 	return result;
+}
+
+br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialPrograms(
+	std::span<const std::shared_ptr<const MaterialDescription>> descriptions)
+{
+	ContentMaterialPrograms result;
+	// The descriptions to try: each once (content shares descriptions widely), and with a normal texture also its
+	// reconstructed-Z twin.
+	std::vector<std::shared_ptr<const MaterialDescription>> tried;
+	{
+		std::unordered_set<const MaterialDescription*> seen;
+		for (const auto& description : descriptions) {
+			if (!description || !seen.insert(description.get()).second) continue;
+			tried.push_back(description);
+			const auto& normal = description->normal;
+			const bool hasNormal = normal.texture != nullptr || !normal.sourcePath.empty();
+			const bool reconstructed = normal.channels.size() >= 3u && normal.channels[0] == 0u && normal.channels[1] == 1u &&
+				normal.channels[2] == 4u;
+			if (hasNormal && !reconstructed) {
+				auto twin = std::make_shared<MaterialDescription>(*description);
+				twin->normal.channels = { 0u, 1u, 4u };
+				tried.push_back(std::move(twin));
+			}
+		}
+	}
+	result.descriptions = tried.size();
+
+	// Convert and compile in parallel; keep one generated file per program.
+	std::mutex mutex;
+	std::map<uint64_t, slab::mg::GeneratedProgram> programs;
+	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size(),
+		[&](std::size_t index) {
+			const auto converted = br::materials::BuildMaterialDescriptionGraph(*tried[index]);
+			if (!converted.Covered()) {
+				gaps.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			const auto compiled = slab::mg::CompileMaterial(converted.graph, br::render::ContentProgramProviders(),
+				br::render::ContentProgramOptions());
+			if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
+				failed.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			{
+				std::scoped_lock lock(mutex);
+				if (programs.contains(compiled.program->hash.value)) return;
+			}
+			auto source = slab::mg::GenerateProgramHlsl(*compiled.program, br::render::ContentProgramProviders());
+			if (!source.ok) {
+				failed.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			std::scoped_lock lock(mutex);
+			programs.emplace(compiled.program->hash.value, std::move(source));
+		});
+	result.gaps = gaps.load();
+	result.failed = failed.load();
+
+	// Each program's evaluation shader, as the program bin's pipeline compiles it (RequestBrMaterialEvaluationProgram): the
+	// renderer's base defines, then the program's.
+	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
+	for (const auto& [hash, source] : programs) {
+		std::string error;
+		auto programDefines = br::render::WriteContentProgramSource(source, error);
+		if (programDefines.empty()) {
+			++result.unwritten;
+			spdlog::warn("Content material programs: {} not compiled: {}", source.fileName, error);
+			continue;
+		}
+		std::vector<org::modules::PipelineShaderDefine> all;
+		for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
+			all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
+		for (auto& define : programDefines) all.push_back(std::move(define));
+		defines.push_back(std::move(all));
+	}
+	result.programs = defines.size();
+	if (!defines.empty()) InitializeShaderArtifactCompiler();
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Shaders", defines.size(),
+		[&](std::size_t index) {
+			const auto desc = ::materials::evaluation::ProgramPipelineDesc(br::render::kMaterialProgramBinFlag, defines[index]);
+			ShaderInfoBundle info;
+			info.computeShader = ToShaderInfo(desc.shader);
+			PrecompileDescription(desc, info);
+		});
+	return result;
+}
+
+std::string br::assets::ContentMaterialPrograms::Describe() const
+{
+	return std::format("{} descriptions tried, {} programs compiled; {} not covered (gaps), {} did not compile, {} not written",
+		descriptions, programs, gaps, failed, unwritten);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

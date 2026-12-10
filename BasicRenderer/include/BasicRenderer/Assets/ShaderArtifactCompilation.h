@@ -3,10 +3,13 @@
 #include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
 
 #include <cstddef>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
 struct ShaderVariantRequest;
+struct MaterialDescription;
 
 namespace br::assets {
 
@@ -27,6 +30,21 @@ struct RecordedShaderArtifacts {
 	std::string Describe() const;
 };
 RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
+
+// The compiled material programs of content (docs/material/Materials_Cutover.md stage 3d3): each description goes through
+// the path a content bind takes (library function, compile, generate), and each distinct program's file is written to this
+// process's generated folder and to the archive beside the compile manifest, and its evaluation shader compiled. A runtime
+// that then binds the same content compiles no program. A description with a normal texture is also tried with the
+// reconstructed-Z decode, which the runtime switches to when the texture turns out two-channel (Material.cpp).
+struct ContentMaterialPrograms {
+	std::size_t descriptions = 0; // distinct descriptions tried, the normal-decode twins included
+	std::size_t gaps = 0;         // not covered by the library function (they keep their variant at runtime too)
+	std::size_t failed = 0;       // covered, but did not compile or generate
+	std::size_t programs = 0;     // distinct programs, each compiled
+	std::size_t unwritten = 0;    // programs whose file could not be written (not compiled)
+	std::string Describe() const;
+};
+ContentMaterialPrograms PrecompileContentMaterialPrograms(std::span<const std::shared_ptr<const MaterialDescription>> descriptions);
 
 // Ends a batch of the requests above: saves the shader store's index and logs one line, which this returns, giving what
 // every request so far cost and why anything was not a plain hit. The store evicts when it opens (over

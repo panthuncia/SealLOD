@@ -1763,7 +1763,8 @@ void Renderer::DeclareVisibilityPasses(const br::render::FramePassDeclaration& d
         BuildTerrainRegionMaterialEvaluationPipeline(&graph, materialEvaluationInputs);
         break;
     case MaterialEvaluation:
-        BuildMaterialEvaluationPipeline(&graph, materialEvaluationInputs, terrainRvtEnabled);
+        BuildMaterialEvaluationPipeline(&graph, materialEvaluationInputs, terrainRvtEnabled,
+            recipe.Contains<br::pipeline::TerrainRegionMaterialEvaluationTechnique>());
         break;
     default:
         break;

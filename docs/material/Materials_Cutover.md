@@ -61,6 +61,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | Done 2026-12-09 (§5) |
 | 3d | Dynamic records | Per-frame records (`material.*`), `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | Done 2026-12-09 (§5) |
 | 3d2 | Per-instance records | Per-instance records (`instance.*`): a record per object, found from the pixel's instance. | WARP fixture (already covers the class); an in-app per-object value. | Done 2026-12-10 (§5) |
+| 3d3 | Warm programs; terrain region fallback | The preprocessor compiles content programs from the content's descriptions (the archive stays as a fallback). Terrain keeps the main evaluation until the graph with the region passes renders. | SaveLab after deploy and preprocess, no prior launch: 0 program compiles. Region toggle: no black terrain. | Done 2026-12-10 (§5) |
 | 3e | Streaming feedback | Texture streaming feedback per span role (findings item 11). | Streaming requests equal program-on and off on a streaming scene. | |
 | 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | |
 | 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | |
@@ -1044,6 +1045,61 @@ top's weight equals its layer's (a top that fully covers its layer); there, the 
 **SARP.** No SARP content uses `instance.*` yet. The program evaluation shaders change (a new resource and the lookup), so
 they recompile once. The generated program files are unchanged, so program keys and the archive stay valid. A SARP
 exporter can set per-object values by stable scene id through `Renderer::SetInstanceMaterialValue`.
+
+### Stage 3d3: the preprocess compiles content programs; terrain region fallback (done 2026-12-10)
+
+**Warm programs: what changed.**
+- `br::assets::PrecompileContentMaterialPrograms(descriptions)` (`ShaderArtifactCompilation.h`) runs a content bind's path
+  on each description: library function, compile, generate. For each distinct program it writes the file to this
+  process's generated folder and to the archive beside the manifest, then compiles the program bin's evaluation shader.
+  The shader is the one `RequestBrMaterialEvaluationProgram` builds: the renderer's base defines, then
+  `ProgramBinDefines`. The bin key only names the pipeline, so the shader store key is the runtime's.
+- The content providers and compile options moved from `MaterialManager.cpp` to `BrMaterialPrograms` (`ContentProgramProviders`,
+  `ContentProgramOptions`), so the bind and the preprocess compile the same way. `WriteContentProgramSource` writes a file
+  as a binding does.
+- SARP's preprocessor calls it after the renderer textures, with `AssetBridge::StaticMaterialProgramSources()`: the program
+  source of every static material the recipe bridge made (recipes, merge roots, object LOD4 blocks). Those are the
+  runtime's materials, made by the same code (`MaterializeStaticMaterialTextures`, `GetOrCreateStaticMaterial`).
+- The archive stays as a fallback: the manifest replay still restores and compiles archived programs.
+
+**Decisions.**
+- Compile from the static materials the preprocess already makes, not from a list a launch writes. The gate needs no prior
+  launch, and the recipe bridge already materializes every static material the way the runtime does.
+- Also try each description with a normal texture with the reconstructed-Z decode. The runtime switches a material to it
+  when its normal texture turns out two-channel (`Material.cpp`), which the preprocess cannot see without loading the
+  texture. Extra programs cost one compile each; missing one costs a runtime compile.
+- Dynamic content (actors, the protocol path) is not covered. It did not show up at SaveLab; the archive covers it.
+
+**Terrain region: cause.** The main evaluation left terrain to the region passes when the setting
+`enableTerrainRegionMaterialEvaluation` was on (`update->terrainRegionMaterialEvaluationEnabled`). The setting changes at
+once, but the graph with the region passes replaces the running one only when its build attaches. Until then the old graph
+had no region passes and the main evaluation skipped terrain: header 0, no record. Cold region pipelines made the window
+seconds long. This predates programs.
+
+**Terrain region: fix.** The main Evaluate pass takes the decision from its own graph: `MakeBrMaterialEvaluationOptions`
+captures whether the recipe the graph is built from has `TerrainRegionMaterialEvaluationTechnique`. The region technique
+and the main evaluation are in the same epoch (Visibility), so both are rebuilt together. Turning the pass off has the
+same lag the other way, which already evaluated terrain correctly.
+
+**Gate (SaveLab, host at BR uncommitted on 1618c5f7).**
+- Deploy (`build.cmd 16`, 00:42), then `sarp_mo2_preprocess.cmd` (00:43-00:45). Before the preprocess, the archive
+  and the manifest's 11 program lines were moved aside, so only the direct path could warm programs (put back after the
+  gate).
+- Preprocess: "Content material programs: 30150 descriptions tried, 19 programs compiled; 2595 not covered (gaps), 0 did
+  not compile, 0 not written, in 26074 ms". The store line: 550 requests, 19 compiled.
+- First launch after the preprocess, census pose, stochastic: 9 programs, 5,156 rows live, 0 pending. "Shader store after
+  shader compilation: 224 requests: 179 hits, 45 absorbed, 0 compiled". Ready at 9.8 s (pipe 5.8 s); the launch ran 20 s.
+  Gaps as before (152 rows: height 151, object_triplanar 47, terrain 1).
+- Terrain pose: capture, set the region pass on, capture twice at once, wait 3 s, capture. Build 3 (the recipe
+  replacement) attached 565 ms after the set, with 9 frames rendered by the old graph meanwhile. Captures `on0` and `on1`
+  came from those frames. Every capture has the same slab headers as the one before the toggle (0 differ), and base colour
+  matches (mean ratio 0.9999). Before the fix, those frames had no terrain record.
+- The launch with the toggle compiled 1 shader (region path; the warm-up never turns the region pass on).
+
+**Tests.** 48/48 material, Slab and source-audit tests.
+
+**SARP.** `apps/Preprocessor/Main.cpp` (the call), `AssetBridge.h` (`StaticMaterialProgramSources`), `docs/preprocessing.md`.
+The preprocess takes about 26 s more (most of it the 19 program shaders, compiled in parallel).
 
 ## 6. Stage 1 detail
 

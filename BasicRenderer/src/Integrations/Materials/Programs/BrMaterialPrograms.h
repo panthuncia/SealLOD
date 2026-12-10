@@ -44,8 +44,10 @@
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialInstanceData.h>
+#include <SlabCore/MaterialCompiler.h>
 #include <SlabCore/MaterialHlsl.h>
 #include <SlabCore/MaterialProgram.h>
+#include <SlabCore/MaterialProviders.h>
 
 #include "BasicRenderer/Pipeline/DrawWorkload.h"
 #include "Interfaces/IResourceProvider.h"
@@ -80,6 +82,15 @@ namespace br::render {
 	uint32_t BrMaterialProgramBindingRows();
 	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).
 	bool BrMaterialProgramsHaveFourClosures();
+
+	// The providers and compile options of content programs (MaterialManager's content binding, and the preprocess that warms
+	// them: br::assets::PrecompileContentMaterialPrograms).
+	slab::mg::ProviderRegistry& ContentProgramProviders();
+	const slab::mg::CompileOptions& ContentProgramOptions();
+	// Writes a generated program's file to this process's generated folder and to the archive beside the compile manifest, as
+	// a binding does, and returns the program bin's shader defines without the renderer's base defines
+	// (materials::evaluation::ProgramBinDefines); empty with `error` set when the file cannot be written.
+	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error);
 	struct BrMaterialProgramTableStats;
 	// The program table's stats as of its last commit (the demo's material.programs command).
 	BrMaterialProgramTableStats LastBrMaterialProgramStats();

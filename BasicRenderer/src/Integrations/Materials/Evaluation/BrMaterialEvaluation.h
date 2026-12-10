@@ -16,7 +16,10 @@ namespace br::render {
     struct PublishedMaterialState;
 
     // The pass options for the graph being built: the module host, the staged shader root, BR's declarations and frames.
-    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled);
+    // terrainRegionInGraph: the graph being built has the terrain region passes (TerrainRegionMaterialEvaluationTechnique), so
+    // the main evaluation leaves terrain to them.
+    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled,
+        bool terrainRegionInGraph);
 
     // The defines of the evaluation program for a shader key (the material's compile flags, GetMaterialEvaluationShaderKey).
     std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialCompileFlags shaderKey);
