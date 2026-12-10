@@ -616,6 +616,61 @@ preprocess after redeploying still drops them, and every one after a launch repl
 Checks: CPU 32/32, GPU 8/8. `TerrainRvt.hlsl` (generation, refresh, resolve) compiles with dxc. Neither fix is exercised
 by the demo: it has no streamed terrain and replays nothing. The SARP check is the test.
 
+### Stage 2e SARP check (2026-12-09)
+
+Host built at Terrain a55705e, BR 0ebdd29d, SARP f3aed40, deployed 22:21. Sequence: one programs-on launch to archive
+the programs, then `scripts\sarp_mo2_preprocess.cmd` (22:22-22:27), then nine measured launches. Five programs on and
+two off at the OP0 pose, one on and one off at the terrain pose. Same settings and poses as stage 2d.
+
+**The archive launch** was the first after the deploy. It compiled 2 shaders and absorbed 42, because 44 had a changed
+dependency (terrain shaders). It did not become ready within 42 s: 45,581 placements stayed pending and 5,236 CLod groups
+stayed in flight. Only 9 programs were seen and 4 went live before it exited. It archived 9 program files to
+`cache/shaders/MaterialsPrograms`. After the preprocess, no launch repeated the stall. I did not investigate it.
+
+**Preprocess.** The 8 archived files that the preprocessor's folder lacked were restored before the replay: they are in
+`build/ninja-renderer-host/BasicRenderer/generated/MaterialsPrograms`, dated 22:22. But the log has no "restored N
+generated program files" line. 3 program bundles were still dropped ("file not found"): p_2111afa87eb78d0f,
+p_46baa28b72baee7d and p_e6d049ca33aeda6d. These were recorded in the manifest by stage 2d launches, but the archive
+launch never bound them, so they were not archived. The manifest has 9 program lines after the preprocess. The replay
+resolved 433 bundles: 37 compiled, 99 absorbed, 3 failed.
+
+**Terrain is correct in every launch.** Share of terrain pixels more than 0.1 brighter than the off capture: 0.00% in
+all five on launches and at the terrain pose (both captures). The off launches against each other and against the
+stage 2d off launches: 0.00%. No pixel over base 0.3 anywhere (stage 2d's dt_on had 16%).
+
+**Compiles.** 0 in every measured launch: 208-226 hits, and 16 absorbed in the first one (compiled by the preprocess).
+The preprocess warmed the program shaders.
+
+**Readiness.** Measured from the script's start, programs on: 8.1, 9.3, 7.6, 10.0, 7.6 s. Off: 7.3, 7.4 s. Two on
+launches (9.3, 10.0) started late: the control pipe first answered at 7.0 and 7.6 s, against 5.3 s in the others. So the
+host started late, which is MO2 launch overhead, not programs. From the first pipe answer to ready: on 2.8, 2.3, 2.3,
+2.4, 2.3 s (mean 2.4); off 2.0, 2.1 s. Terrain pose: 2.4 s on against 1.9 s off. Programs on costs about 0.3-0.5 s.
+That is within the noise of single launches. A wider sample is needed to call it zero.
+
+**Binds.** Worker time 3,669-3,983 ms. Wall time from first to last content log line: 1.2-1.8 s.
+
+**Programs, rows, gaps.** 9-12 programs, 5,156-5,160 rows live, 0 pending. Gaps: 152-157 rows (height 151-156,
+object_triplanar 47-52, terrain 1). Glint 0, failed 0, no description 0.
+
+**Per-pass timings (ms, three profiles per launch).** OP0 pose, on against off:
+- Evaluation: 1.143-1.191 against 1.118-1.159. The on mean (1.168) is about 3% above the off mean (1.133), at the edge
+  of launch noise. Stage 2d showed the same spread.
+- Deferred: 0.199-0.216 against 0.207-0.209.
+- Guide: 0.367-0.384 against 0.372-0.379.
+- Select: 0.276-0.294 against 0.276-0.286.
+
+Temporal denoise again splits launches into the 0.56 and 0.66 states, independent of programs. Terrain pose, on
+against off:
+- Evaluation with the region pass off: 1.333-1.343 against 1.331-1.375.
+- Region pass: 3.209-3.211 against 3.181-3.198.
+- Evaluation with the region pass on: 0.568-0.572 against 0.544-0.571.
+
+**Frame time (timeline, median span).** On: 11.42, 11.25, 11.20, 11.40, 11.38 ms (mean 11.33). Off: 11.40, 11.37 ms.
+Terrain pose: 11.02 on, 11.03 off. Flat.
+
+**Pool and errors.** No `record pool grown`: the pool stays at 16,384 words. No cursor error, no 0xE0000000, no refused
+demand, no "does not bind" or "does not compile" warning, no device removal.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
