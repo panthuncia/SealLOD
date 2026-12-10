@@ -8,7 +8,8 @@
 // listed in Materials::Slab::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Materials::Slab::PixelList
 // from GetRootDeferredTileListBase() (the small class's list, then the general class's).
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
-// skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures. Undefined, any pixel (the grid and complex-tile dispatches).
+// skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures. Undefined, any pixel (the grid and complex-tile
+// dispatches; the complex tiles skip 4-closure pixels, which the general4 pixel list shades in the tiles mode too).
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
 #endif
@@ -82,6 +83,12 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
     {
 #if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 2
         if (MaterialsClassifyHeader(header) > MATERIALS_LIGHTING_SIMPLE)
+        {
+            return;
+        }
+#elif DEFERRED_DISPATCH == 1 && !defined(DEFERRED_FORM_CLASS)
+        // A complex tile's 4-closure pixels are the general4 pixel list's (slabTileClassify.hlsl): this surface holds 3.
+        if (MaterialsClassifyHeader(header) == MATERIALS_LIGHTING_GENERAL && MaterialsHeaderClosures(header) > 3u)
         {
             return;
         }

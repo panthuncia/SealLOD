@@ -2106,6 +2106,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Opt-in: BR_DEMO_CLOD_ALPHA=1 adds CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode).
     br::pipeline::DemoPipelineOptions demoPipelineOptions;
     if (const char* alpha = std::getenv("BR_DEMO_CLOD_ALPHA")) demoPipelineOptions.clodAlpha = alpha[0] == '1';
+    // Opt-in: BR_DEMO_TERRAIN_RVT=1 adds terrain RVT, which CLod's Reyes passes need.
+    if (const char* rvt = std::getenv("BR_DEMO_TERRAIN_RVT")) demoPipelineOptions.terrainRvt = rvt[0] == '1';
     auto pipelineRecipe = br::pipeline::MakeBasicRendererDemoPipeline(demoPipelineOptions);
     pipelineRecipe.AddExtension("Hair", [hairRuntime, &moduleHost] {
         return std::make_unique<br::hair::BrHairExtension>(hairRuntime, &moduleHost, br::hair::HairExtensionDesc{});
@@ -2989,7 +2991,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             const auto stats = br::render::LastBrMaterialProgramStats();
             return nlohmann::json{ { "programs", stats.programs }, { "retired", stats.retiredPrograms }, { "bins", stats.binsHeld }, { "bin_end", stats.binEnd },
                 { "live_rows", stats.liveRows }, { "pending_rows", stats.pendingRows }, { "instance_rows", stats.instanceRows },
-                { "free_instance_rows", stats.freeInstanceRows } };
+                { "free_instance_rows", stats.freeInstanceRows }, { "geometry_variant_bins", stats.geometryVariantBins } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
             const uint32_t x = request.args.at("x").get<uint32_t>();

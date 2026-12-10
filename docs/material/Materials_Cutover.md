@@ -63,8 +63,8 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 3d2 | Per-instance records | Per-instance records (`instance.*`): a record per object, found from the pixel's instance. | WARP fixture (already covers the class); an in-app per-object value. | Done 2026-12-10 (§5) |
 | 3d3 | Warm programs; terrain region fallback | The preprocessor compiles content programs from the content's descriptions (the archive stays as a fallback). Terrain keeps the main evaluation until the graph with the region passes renders. | SaveLab after deploy and preprocess, no prior launch: 0 program compiles. Region toggle: no black terrain. | Done 2026-12-10 (§5) |
 | 3e | Streaming feedback | Footprint per coordinate base; static per-role metadata; BR streaming as the client. | Streaming requests on a streaming scene (demo and SaveLab) match program-off within tolerance; one atomic per base; program-on pass timings not worse. | Done 2026-12-10. Owner decision (§4): one footprint per (instance row, coordinate base), static per-role metadata, the host maps it. |
-| 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | |
-| 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | |
+| 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | Done 2026-12-10, image check partial (§5). Owner decision (§4): host geometry variants, not material features. |
+| 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | Done 2026-12-10 (§5) |
 | 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. | |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
@@ -99,6 +99,19 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
     encoding). No streaming ids, residency or clamping in Plugins/Materials or SlabCore. Clamping to resident mips
     stays in the host's sample hook, which records no per-sample feedback.
   - BasicRenderer's streaming manager is a client: it consumes the buffer and the metadata.
+- **Geometry representations (stage 3f, decided 2026-12-10).** Triangles, Reyes patches and voxels are a BasicRenderer
+  and CLod concept.
+  - The material library does not know them: no `PSO_CLOD_*`, voxel or Reyes defines, branches or names in
+    Plugins/Materials, SlabCore or generated program files.
+  - A Reyes or voxel bin is a host geometry variant of a program: the host's fetch code for that representation, compiled
+    with the program. It is not a material feature.
+  - The library's side of the contract is its stages (surface, coverage, displacement), the inputs a program requires
+    (UV sets, tangent frame, position spaces, gradients) and its outputs.
+  - Where a representation cannot supply an input (a voxel has no tangent frame or UV gradients), the host gives the
+    documented fallback through the sample and requirements interface. If that interface cannot express it, add a
+    generic capability (such as "no gradients: use footprint level X"), not a representation-specific one.
+  - Reyes displacement is the library's displacement-stage output, called by the host's dicing.
+  - The legacy Reyes height-atlas code in `materialInputs.hlsli` belongs to the fixed path and goes with stage 14.
 
 ## 5. Stage records
 
@@ -1179,6 +1192,81 @@ the library.
 (`TestFeedback`), CMakeLists. Materials: `materialFootprint.hlsli` (new), `materialKernel.hlsli`,
 `materialProgram.hlsli`, CMakeLists. BasicRenderer: `materials_program_host.hlsli`, `BrMaterialPrograms.h/.cpp`,
 `BrMaterialEvaluation.cpp`, `MaterialManager.cpp`, `TextureStreamingManager.h/.cpp`, `docs/texture-streaming.md`.
+
+### Stage 3f: host geometry variants for Reyes patches and voxels (done 2026-12-10)
+
+The owner decision of §4 ("Geometry representations") sets the frame. A Reyes or voxel bin is a host geometry variant of a
+program: BasicRenderer's fetch for that representation, compiled with the same program. Nothing in Plugins/Materials,
+SlabCore or the generated program files names a representation.
+
+**Host (BasicRenderer).**
+- Program bin keys gain `kMaterialProgramReyesPatchGeometry` (bit 62) and `kMaterialProgramVoxelGeometry` (bit 61).
+  `BrMaterialProgramDefines` adds `PSO_CLOD_REYES_PATCH` or `PSO_CLOD_VOXEL` for them.
+- `Materials::Programs::Bindings` widens to uint4: (instance row + 1, bin, Reyes patch bin, voxel bin); ~0 = no bin yet.
+- Variants are made on demand. `materials_classify.hlsli` lists a bound Reyes or voxel pixel under its program's variant
+  bin. Without one it keeps the fixed-path variant's bin and sets a bit in its instance row's word of
+  `Materials::Programs::GeometryVariantDemand`. The table reads the words back every 8 commits, acquires the bin, requests
+  the pipeline, and names the bin in every binding into the program once it is built and published. Retirement releases it.
+- A voxel's material is the side band's palette entry, as `ClodFetchVoxel` resolves it.
+- `MaterialsProgramFetch` (`materials_program_pixel.hlsli`):
+  - Reyes patch: displaced where CLod's dicing put it. Until stage 4 the dicing displaces by the fixed path's material row,
+    so the fetch uses the same code, moved to `include/materials/clodReyesDisplace.hlsli`. From stage 4 the dicing calls the
+    program's displacement stage and the fetch follows.
+  - Voxel: one UV for every UV set; position derivatives estimated from the UV density.
+- Fallbacks go through the existing sample interface (`materials_program_host.hlsli`). No new capability was needed.
+  `MaterialsHostInput` reports T and B missing for voxels, and for Reyes patches while CLod's object normal map blend is 0.
+  `mx_normalmap` then returns the sample normal, as the fixed path drops normal maps there.
+- `material.programs` reports `geometry_variant_bins`.
+
+**Test switches (test only, each logs a warning or is opt-in).**
+- `BR_MATERIAL_PROGRAMS_ALLOW_GAPS=height[,object_triplanar]` binds materials with those gaps anyway. Displaced materials
+  are Height gaps until stage 4, so this is the only way content Reyes reaches programs now.
+- `BR_TEST_REYES_ANY_HEIGHT=1` lets any displacement-enabled material with a height map displace by Reyes, without the
+  object height atlas or the opt-in (`SupportsObjectReyesGeometricDisplacement`).
+- `BR_DEMO_TERRAIN_RVT=1` adds terrain RVT to the demo recipe. CLod's Reyes passes read its resources, so a demo run with
+  Reyes (`clodDisableReyesRasterization` off) fails its graph build without it.
+
+**Gate results.**
+- SaveLab (census, stochastic, `ALLOW_GAPS=height,object_triplanar`): 11 programs, 5,307 rows live, gaps only terrain. The
+  voxel variant was demanded and went live (bin 26 and 27). Ready in 8-16 s, 0 shader compiles. SaveLab has no Reyes
+  pixels (cluster index at or above the patch base: 0).
+- Demo, synthetic displaced USD panel (UsdPreviewSurface displacement from a height texture, scale 0.25), Reyes on,
+  `BR_TEST_REYES_ANY_HEIGHT=1`: the Reyes patch variant was demanded, built and went live (bin 5) before the capture.
+- Not shown yet: an image match on Reyes or voxel pixels.
+  - Demo: under the test switch the panel is not drawn at all with Reyes on, programs on or off (`surface.pick`: cleared
+    visibility key). Without Reyes it draws. So the fixed path drops it too; the object atlas route needs the object
+    Reyes configuration. The on and off images are equal, which proves nothing.
+  - SaveLab: the on and off captures differ by more than launch noise, because the gap switch binds many more materials.
+    A voxel-only comparison needs a noise baseline and a voxel mask.
+
+**Traps.**
+- Demo runs with Reyes and terrain RVT are flaky: graph builds fail now and then on alias placement ("overlapping
+  unordered lifetimes"), with programs on or off and also without Reyes. A failed build keeps the old graph, without
+  Reyes. HDR captures sometimes time out; retry them.
+- `surface` raw captures read nothing in this recipe: their anchor (`DeferredShadingPass`) is not found.
+- The demo shaders folder is a symlink. Renaming a resource in shaders breaks a running or stale binary until it is
+  rebuilt.
+
+**Files.** BasicRenderer: `materials_classify.hlsli`, `materials_program_host.hlsli`, `materials_program_pixel.hlsli`,
+`include/materials/clodReyesDisplace.hlsli` (new), `clodResolveCommon.hlsli`, `BrMaterialPrograms.h/.cpp`,
+`BrMaterialEvaluation.cpp`, `MaterialManager.cpp`, `Material.h`, `PipelineRecipe.h/.cpp`, `BasicRenderer.cpp`, docs.
+
+### Stage 3g: tiles mode 4-closure class (done 2026-12-10)
+
+- `slabTileClassify.hlsl` lists 4-closure pixels in the class 5 pixel list in every mode. A tile's complex count excludes
+  them, so a tile whose only complex pixels have 4 closures goes to the simple list.
+- `deferred.hlsl`: the tile-list shader without a form class skips general pixels with more than 3 closures.
+- `DeferredShadingPass` dispatches the class 5 pipeline (variant 6) in every non-grid mode.
+- Gate (`ProgramBins.cs`, deferred_vsm, `BR_SLAB_DEFERRED_DISPATCH=1` tiles against `3` pixels):
+
+  | Pixels | Count | Mean abs diff | Ratio |
+  |---|---|---|---|
+  | 4-closure | 173,138 | 0.63% | 1.0003 |
+  | Other | 2,586,542 | 0.56% | 0.9996 |
+
+  Headers equal on 99.96% of pixels.
+
+**Files.** `slabTileClassify.hlsl`, `deferred.hlsl`, `DeferredShadingPass.h`, docs.
 
 ## 6. Stage 1 detail
 

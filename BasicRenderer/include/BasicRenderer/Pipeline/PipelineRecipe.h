@@ -409,6 +409,9 @@ namespace Slots {
 struct DemoPipelineOptions {
     // CLod's transparent geometry (ClusterLodAlphaTechnique: deep visibility or the transparency module's AVBOIT).
     bool clodAlpha = false;
+    // Terrain RVT (TerrainRvtTechnique). CLod's Reyes passes read its resources, so a demo run with Reyes (the
+    // clodDisableReyesRasterization setting off) needs it.
+    bool terrainRvt = false;
 };
 PipelineRecipe MakeBasicRendererDemoPipeline(DemoPipelineOptions options = {});
 // The same scene and output stages, with path tracing in place of raster, material evaluation and deferred lighting.

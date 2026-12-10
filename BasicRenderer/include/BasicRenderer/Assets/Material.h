@@ -88,7 +88,25 @@ inline bool HasMaterialHeightBinding(const MaterialDescription& d) {
     return d.heightMap.texture != nullptr || !d.heightMap.sourcePath.empty();
 }
 
+// BR_TEST_REYES_ANY_HEIGHT=1 (test only, docs/material/Materials_Cutover.md stage 3f): any material with geometric displacement
+// and a height map is displaced by Reyes from its own UVs, without the object atlas or the opt-in. Lets a synthetic scene (a
+// USD material whose displacement is a texture) exercise Reyes evaluation.
+inline bool TestReyesAnyHeight() {
+    static const bool on = [] {
+        char* value = nullptr;
+        size_t length = 0;
+        const bool set = _dupenv_s(&value, &length, "BR_TEST_REYES_ANY_HEIGHT") == 0 && value != nullptr && value[0] == '1';
+        free(value);
+        return set;
+    }();
+    return on;
+}
+
 inline bool SupportsObjectReyesGeometricDisplacement(const MaterialDescription& d) {
+    if (TestReyesAnyHeight() && d.enableGeometricDisplacement && HasMaterialHeightBinding(d) && !d.heightMapFromBaseColorAlpha &&
+        (d.heightMap.channels.empty() || d.heightMap.channels[0] == 0u)) {
+        return true;
+    }
     const bool hasBakedAtlasHeight =
         d.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight &&
         d.heightMap.uvSetName == "__object_reyes_atlas_height";

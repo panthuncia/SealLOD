@@ -4,10 +4,58 @@
 // BasicRenderer's pixel resolve for a compiled program's bin (MaterialsShaders/include/materialProgramEvaluation.hlsli;
 // docs/material/Materials_Program_Bins.md): CLod's visibility fetch with world derivatives, the instance the pixel's material
 // is bound to (Materials::Programs::Bindings by material table row, then Materials::Programs::Rows), and the pixel's identity
-// from the material table row. Classification lists a pixel under a program's bin only through its binding
+// from the material table row. A program's host geometry variants (Reyes patches, voxels) compile
+// this with PSO_CLOD_REYES_PATCH or PSO_CLOD_VOXEL. Classification lists a pixel under a program's bin only through its binding
 // (materials_classify.hlsli), so every pixel here has one.
 
 #include "MaterialsHost/materials_program_host.hlsli"
+#if defined(PSO_CLOD_REYES_PATCH)
+#include "include/materials/clodReyesDisplace.hlsli"
+#endif
+
+// The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it. Until stage 4 the dicing displaces by the
+// fixed path's material row (CLodResolveDisplaceReyesPatch), so the fetch does too; once the program's displacement stage drives
+// the dicing, the fetch follows it. The patch shades with the micro-triangle's normal while CLod's object normal map blend is
+// below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
+// density (a pixel's object-space size), for coordinate bases that read positions.
+bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out ClodGeometrySample geo)
+{
+#if defined(PSO_CLOD_REYES_PATCH)
+    if (!ClodFetchVisKey(visibility, pixel, false, cam, geo))
+    {
+        return false;
+    }
+    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+    const MaterialInfo material = materials[ClodHostMaterialDataIndex(geo.materialSlot)];
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    float3 p0, p1, p2;
+    ClodFetchSurfaceCorners(geo, p0, p1, p2);
+    ClodReyesDisplacePatch(geo, cam, perFrame, material.geometricDisplacementEnabled != 0u, material.heightUvSetIndex,
+        ClodReyesDisplacementInfo(material), p0, p1, p2);
+    const float objectNormalMapBlend = saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT));
+    ClodFetchSurface(geo, cam, p0, p1, p2, true, objectNormalMapBlend < 0.999f);
+    return true;
+#elif defined(PSO_CLOD_VOXEL)
+    if (!ClodFetchVisSample(visibility, pixel, false, cam, geo))
+    {
+        return false;
+    }
+    if (geo.voxelUvDensity.x > 0.0f && geo.voxelUv.dUVdx.x > 0.0f)
+    {
+        const float objectUnitsPerPixel = geo.voxelUv.dUVdx.x / geo.voxelUvDensity.x;
+        const float worldUnitsPerObjectUnit = length(geo.obj.model[0].xyz);
+        const float3 right = float3(cam.viewInverse._11, cam.viewInverse._12, cam.viewInverse._13);
+        const float3 up = float3(cam.viewInverse._21, cam.viewInverse._22, cam.viewInverse._23);
+        geo.dpdxWS = right * (objectUnitsPerPixel * worldUnitsPerObjectUnit);
+        geo.dpdyWS = -up * (objectUnitsPerPixel * worldUnitsPerObjectUnit);
+        geo.dpdxOS = float3(objectUnitsPerPixel, 0.0f, 0.0f);
+        geo.dpdyOS = float3(0.0f, objectUnitsPerPixel, 0.0f);
+    }
+    return true;
+#else
+    return ClodFetchVisSample(visibility, pixel, false, cam, geo);
+#endif
+}
 
 #ifndef SURFACE_FLAG_SLAB
 #define SURFACE_FLAG_SLAB (1u << 14u) // slabTypes.hlsli
@@ -22,14 +70,14 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
     const ClodCamera cam = cameras[perFrame.mainCameraIndex];
-    if (!ClodFetchVisSample(visibility, pixel, false, cam, input.geo))
+    if (!MaterialsProgramFetch(visibility, pixel, cam, input.geo))
     {
         return false;
     }
     const uint materialDataIndex = ClodHostMaterialDataIndex(input.geo.materialSlot);
-    StructuredBuffer<uint2> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
+    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
-    const uint2 binding = bindings[materialDataIndex];
+    const uint4 binding = bindings[materialDataIndex];
     if (binding.x == 0u)
     {
         return false;

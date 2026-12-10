@@ -7,7 +7,9 @@
 //
 // Root constants (the CLod fetch's, set by the host's half of the pass, Integrations/Materials/Evaluation): the visible
 // clusters, the Reyes dice queue and patch index base, the palette side band and the voxel bin; and the rows of the program
-// bindings (Materials::Programs::Bindings, 0 when no material is bound to a compiled program).
+// bindings (Materials::Programs::Bindings, 0 when no material is bound to a compiled program). Writes the program table's
+// geometry variant demand (Materials::Programs::GeometryVariantDemand) for bound Reyes and voxel pixels whose program has no
+// such bin yet.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -21,8 +23,46 @@
 // BrMaterialPrograms.h kProgramBindingRowsConstant.
 #define MATERIALS_HOST_PROGRAM_BINDING_ROWS UintRootConstant18
 
+// The program binding of a material table row (Materials::Programs::Bindings): instance row + 1 (0: not bound), the program's
+// bin, its Reyes bin and its voxel bin (~0: none yet).
+bool MaterialsHostProgramBinding(uint materialSlot, out uint4 binding)
+{
+    binding = uint4(0u, 0u, 0u, 0u);
+    if (MATERIALS_HOST_PROGRAM_BINDING_ROWS == 0u)
+    {
+        return false;
+    }
+    const uint materialDataIndex = ClodHostMaterialDataIndex(materialSlot);
+    if (materialDataIndex >= MATERIALS_HOST_PROGRAM_BINDING_ROWS)
+    {
+        return false;
+    }
+    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
+    binding = bindings[materialDataIndex];
+    return binding.x != 0u;
+}
+
+// The bin a bound material's Reyes patch or voxel pixel lists under: its program's host geometry variant for that
+// representation, once built. Until then the pixel keeps its fixed-path variant's bin, and the instance's demand word asks for
+// the geometry variant (bit 0 Reyes patch, bit 1 voxel), which the program table reads back to build it (BrMaterialPrograms.h).
+uint MaterialsHostProgramGeometryVariantBin(uint4 binding, uint variantBinOfGeometry, uint demandBit, uint fallbackBin)
+{
+    if (variantBinOfGeometry != 0xFFFFFFFFu)
+    {
+        return variantBinOfGeometry;
+    }
+    RWStructuredBuffer<uint> demand = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::GeometryVariantDemand)];
+    if ((demand[binding.x - 1u] & demandBit) == 0u)
+    {
+        InterlockedOr(demand[binding.x - 1u], demandBit);
+    }
+    return fallbackBin;
+}
+
 // The material evaluation bin of a visibility pixel's cluster. CLod resolves the cluster's material slot and geometry
-// features (Reyes patch, voxel); ClodHostMaterialBin turns them into a bin.
+// features (Reyes patch, voxel); ClodHostMaterialBin turns them into a bin. A material bound to a compiled program
+// (Materials_Program_Bins.md) is evaluated in its program's bin, or in its program's Reyes patch or voxel geometry variant
+// bin (OP5 stage 3f).
 uint MaterialsHostClusterBin(uint clusterIndex)
 {
     bool isReyesPatch = false;
@@ -35,12 +75,25 @@ uint MaterialsHostClusterBin(uint clusterIndex)
 
     ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
     const uint4 packedCluster = CLodLoadVisibleClusterPacked(visibleClusterBuffer, clusterIndex);
+    const uint drawRecordIndex = CLodVisibleClusterInstanceID(packedCluster);
     if (CLodVisibleClusterIsVoxel(packedCluster))
     {
-        return ClodHostMaterialBin(CLOD_MATERIAL_SLOT_INVALID, CLOD_GEOMETRY_FEATURE_VOXEL);
+        const uint voxelBin = ClodHostMaterialBin(CLOD_MATERIAL_SLOT_INVALID, CLOD_GEOMETRY_FEATURE_VOXEL);
+        // The voxel's material: the root's palette entry in the side band's .y, as ClodFetchVoxel resolves it.
+        if (MATERIALS_HOST_PROGRAM_BINDING_ROWS == 0u || VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
+        {
+            return voxelBin;
+        }
+        StructuredBuffer<uint2> sideBand = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX];
+        const uint voxelSlot = CLodResolveMaterialSlot(LoadMeshTemplateForDraw(drawRecordIndex), sideBand[clusterIndex].y);
+        uint4 voxelBinding;
+        if (!MaterialsHostProgramBinding(voxelSlot, voxelBinding))
+        {
+            return voxelBin;
+        }
+        return MaterialsHostProgramGeometryVariantBin(voxelBinding, voxelBinding.w, 2u, voxelBin);
     }
 
-    const uint drawRecordIndex = CLodVisibleClusterInstanceID(packedCluster);
     PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDraw(drawRecordIndex);
     uint paletteIndex = 0u;
     if (CLodTemplateHasPalette(instanceData) && VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX != 0xFFFFFFFFu)
@@ -49,22 +102,13 @@ uint MaterialsHostClusterBin(uint clusterIndex)
         paletteIndex = sideBand[clusterIndex].y;
     }
     const uint materialSlot = CLodResolveMaterialSlot(instanceData, paletteIndex);
-    // A material bound to a compiled program (Materials_Program_Bins.md) is evaluated in its program's bin. Reyes patches keep
-    // their variant's bin: the program host fetches no displaced patch.
-    if (MATERIALS_HOST_PROGRAM_BINDING_ROWS != 0u && !isReyesPatch)
+    const uint variantBin = ClodHostMaterialBin(materialSlot, isReyesPatch ? CLOD_GEOMETRY_FEATURE_REYES_PATCH : 0u);
+    uint4 binding;
+    if (!MaterialsHostProgramBinding(materialSlot, binding))
     {
-        const uint materialDataIndex = ClodHostMaterialDataIndex(materialSlot);
-        if (materialDataIndex < MATERIALS_HOST_PROGRAM_BINDING_ROWS)
-        {
-            StructuredBuffer<uint2> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
-            const uint2 binding = bindings[materialDataIndex];
-            if (binding.x != 0u)
-            {
-                return binding.y;
-            }
-        }
+        return variantBin;
     }
-    return ClodHostMaterialBin(materialSlot, isReyesPatch ? CLOD_GEOMETRY_FEATURE_REYES_PATCH : 0u);
+    return isReyesPatch ? MaterialsHostProgramGeometryVariantBin(binding, binding.z, 1u, variantBin) : binding.y;
 }
 
 uint2 MaterialsHostClassifyExtent()

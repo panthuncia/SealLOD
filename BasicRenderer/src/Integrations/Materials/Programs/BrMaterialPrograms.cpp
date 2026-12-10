@@ -101,6 +101,15 @@ namespace br::render {
 		slab::mg::ConstantLayout dynamicLayout;  // the per-frame dynamic slots (material.*), for SetDynamicValue's records
 		slab::mg::ConstantLayout instanceLayout; // the per-instance slots (instance.*), for SetInstanceValue's records
 		slab::mg::FeedbackPlan feedback;		 // footprint feedback: per role, its base and offset (MaterialFeedback.h)
+		// The Reyes patch and voxel variants (stage 3f), made when classification asks for them.
+		struct GeometryVariant {
+			uint64_t flag = 0;  // kMaterialProgramReyesPatchGeometry or kMaterialProgramVoxelGeometry
+			uint32_t bin = UINT32_MAX;
+			bool wanted = false;
+			bool live = false;  // built and published: bindings name its bin
+			org::modules::ModulePipeline pipeline;
+		};
+		std::array<GeometryVariant, 2> geometryVariants{ { { kMaterialProgramReyesPatchGeometry }, { kMaterialProgramVoxelGeometry } } };
 	};
 
 	namespace {
@@ -138,7 +147,12 @@ namespace br::render {
 		auto& registry = Registry();
 		std::scoped_lock lock(registry.mutex);
 		const uint64_t index = key & 0xFFFFFFFFull;
-		return index < registry.defines.size() ? registry.defines[index] : std::vector<org::modules::PipelineShaderDefine>{};
+		if (index >= registry.defines.size()) return {};
+		std::vector<org::modules::PipelineShaderDefine> defines = registry.defines[index];
+		// A host geometry variant (stage 3f): CLod's fetch and the program host's resolve take that representation's path.
+		if ((key & kMaterialProgramReyesPatchGeometry) != 0u) defines.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
+		if ((key & kMaterialProgramVoxelGeometry) != 0u) defines.push_back({ L"PSO_CLOD_VOXEL", L"1" });
+		return defines;
 	}
 
 	size_t RestoreArchivedMaterialProgramSources() {
@@ -247,7 +261,12 @@ namespace br::render {
 		m_footprintWords = 64u * kFootprintBases;
 		m_footprints = MakeTable<uint32_t>(m_footprintWords, program_res::Footprints, true);
 		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
-		m_footprintReadback = std::make_shared<FootprintReadback>();
+		m_footprintReadback = std::make_shared<WordsReadback>();
+		// No Reyes or voxel pixel asked for a program's variant yet.
+		m_geometryVariantDemandWords = 64u;
+		m_geometryVariantDemand = MakeTable<uint32_t>(m_geometryVariantDemandWords, program_res::GeometryVariantDemand, true);
+		m_geometryVariantDemand->ReplaceData(std::vector<uint32_t>(m_geometryVariantDemandWords, 0u));
+		m_geometryVariantDemandReadback = std::make_shared<WordsReadback>();
 	}
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
@@ -261,6 +280,7 @@ namespace br::render {
 		resources[program_res::Dynamic] = m_dynamic;
 		resources[program_res::InstanceRecords] = m_instanceRecords;
 		resources[program_res::Footprints] = m_footprints;
+		resources[program_res::GeometryVariantDemand] = m_geometryVariantDemand;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
 		resources[::materials::surface::RecordPool] = m_recordPool;
@@ -459,6 +479,12 @@ namespace br::render {
 			stats.retiredPrograms += program->retired ? 1u : 0u;
 			stats.binsHeld += program->bin != UINT32_MAX ? 1u : 0u;
 			if (program->bin != UINT32_MAX) stats.binEnd = (std::max)(stats.binEnd, program->bin + 1u);
+			for (const auto& variant : program->geometryVariants) {
+				if (variant.bin == UINT32_MAX) continue;
+				++stats.binsHeld;
+				++stats.geometryVariantBins;
+				stats.binEnd = (std::max)(stats.binEnd, variant.bin + 1u);
+			}
 		}
 		stats.instanceRows = static_cast<uint32_t>(m_instances.Rows().size());
 		stats.freeInstanceRows = static_cast<uint32_t>(m_instances.FreeRows());
@@ -485,6 +511,14 @@ namespace br::render {
 				if (program->bin < m_binRecordWords.size()) m_binRecordWords[program->bin] = 0u;
 				m_dirty = true;
 			}
+			for (auto& variant : program->geometryVariants) {
+				if (variant.bin != UINT32_MAX) {
+					releaseSlot(static_cast<MaterialCompileFlags>(program->key | variant.flag));
+					if (variant.bin < m_binRecordWords.size()) m_binRecordWords[variant.bin] = 0u;
+					m_dirty = true;
+				}
+				variant = Program::GeometryVariant{ variant.flag };
+			}
 			spdlog::info("Material programs: {} retired after {} commits unused; bin {} released", program->name, program->idleCommits,
 				program->bin);
 			program->bin = UINT32_MAX;
@@ -509,6 +543,31 @@ namespace br::render {
 			if (!program->requested || !program->pipeline) {
 				program->pipeline = RequestBrMaterialEvaluationProgram(flags);
 				program->requested = true;
+			}
+		}
+		// Reyes and voxel variants classification asked for: their bins and pipelines; live once built and published.
+		TakeGeometryVariantDemand();
+		for (auto& program : m_programs) {
+			if (program->retired) continue;
+			for (auto& variant : program->geometryVariants) {
+				if (!variant.wanted) continue;
+				const auto flags = static_cast<MaterialCompileFlags>(program->key | variant.flag);
+				if (variant.bin == UINT32_MAX) {
+					variant.bin = acquireSlot(flags);
+					if (variant.bin >= m_binRecordWords.size()) {
+						m_binRecordWords.resize(variant.bin + 1u, 0u);
+						m_recordBases->Resize(variant.bin + 1u);
+					}
+					m_binRecordWords[variant.bin] = program->recordWords;
+					m_dirty = true;
+				}
+				if (!variant.pipeline) variant.pipeline = RequestBrMaterialEvaluationProgram(flags);
+				if (!variant.live && variant.pipeline.Ready() && published(flags)) {
+					variant.live = true;
+					m_dirty = true;
+					spdlog::info("Material programs: {} {} geometry variant live in bin {}", program->name,
+						variant.flag == kMaterialProgramReyesPatchGeometry ? "Reyes patch" : "voxel", variant.bin);
+				}
 			}
 		}
 		// Bindings whose program is built and whose bin the published state lists.
@@ -572,6 +631,49 @@ namespace br::render {
 		++m_commitsSinceFootprintReadback;
 		if (m_commitsSinceFootprintReadback >= 240u) m_footprintReadback->inFlight.store(false, std::memory_order_release);
 		if (m_commitsSinceFootprintReadback >= 8u) RequestFootprintReadback();
+		++m_commitsSinceGeometryVariantDemandReadback;
+		if (m_commitsSinceGeometryVariantDemandReadback >= 240u) m_geometryVariantDemandReadback->inFlight.store(false, std::memory_order_release);
+		if (m_commitsSinceGeometryVariantDemandReadback >= 8u) RequestGeometryVariantDemandReadback();
+	}
+
+	void BrMaterialProgramTable::RequestGeometryVariantDemandReadback() {
+		auto* service = br::GetReadbackCaptureService();
+		if (!service) return;
+		if (m_geometryVariantDemandReadback->inFlight.exchange(true)) return;
+		m_commitsSinceGeometryVariantDemandReadback = 0;
+		service->RequestReadbackCaptureAfterGraph(m_geometryVariantDemand.get(), {}, [readback = m_geometryVariantDemandReadback](ReadbackCaptureResult&& result) {
+			{
+				std::scoped_lock lock(readback->mutex);
+				readback->words.resize(result.data.size() / sizeof(uint32_t));
+				if (!readback->words.empty()) std::memcpy(readback->words.data(), result.data.data(), readback->words.size() * sizeof(uint32_t));
+				readback->fresh = true;
+			}
+			readback->inFlight.store(false, std::memory_order_release);
+		});
+	}
+
+	void BrMaterialProgramTable::TakeGeometryVariantDemand() {
+		std::vector<uint32_t> words;
+		{
+			std::scoped_lock lock(m_geometryVariantDemandReadback->mutex);
+			if (!m_geometryVariantDemandReadback->fresh) return;
+			m_geometryVariantDemandReadback->fresh = false;
+			words.swap(m_geometryVariantDemandReadback->words);
+		}
+		const auto& rows = m_instances.Rows();
+		bool any = false;
+		for (uint32_t r = 0; r < words.size() && r < rows.size(); ++r) {
+			if (words[r] == 0u) continue;
+			any = true;
+			if (r >= m_instanceUses.size() || m_instanceUses[r] == 0u) continue;
+			const uint32_t programIndex = rows[r].program;
+			if (programIndex >= m_programs.size() || m_programs[programIndex]->retired) continue;
+			for (uint32_t f = 0; f < 2u; ++f) {
+				if ((words[r] & (1u << f)) != 0u) m_programs[programIndex]->geometryVariants[f].wanted = true;
+			}
+		}
+		// Asked once is enough: the words go back to zero, so an instance row reused by another program starts clean.
+		if (any) m_geometryVariantDemand->ReplaceData(std::vector<uint32_t>(m_geometryVariantDemandWords, 0u));
 	}
 
 	void BrMaterialProgramTable::RequestFootprintReadback() {
@@ -639,7 +741,18 @@ namespace br::render {
 		const uint32_t rows = static_cast<uint32_t>(m_bindingWords.size() / 2u);
 		if (!m_bindingWords.empty()) {
 			std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
-			for (uint32_t row = 0; row < rows; ++row) entries[row] = { m_bindingWords[2u * row], m_bindingWords[2u * row + 1u] };
+			const auto& instanceRows = m_instances.Rows();
+			for (uint32_t row = 0; row < rows; ++row) {
+				BindingEntry& entry = entries[row];
+				entry.instance = m_bindingWords[2u * row];
+				entry.bin = m_bindingWords[2u * row + 1u];
+				if (entry.instance == 0u || entry.instance - 1u >= instanceRows.size()) continue;
+				const uint32_t programIndex = instanceRows[entry.instance - 1u].program;
+				if (programIndex >= m_programs.size()) continue;
+				const auto& variants = m_programs[programIndex]->geometryVariants;
+				if (variants[0].live) entry.reyesBin = variants[0].bin;
+				if (variants[1].live) entry.voxelBin = variants[1].bin;
+			}
 			m_bindings->ReplaceData(std::move(entries));
 		}
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
@@ -655,6 +768,12 @@ namespace br::render {
 			m_footprintWords = std::max(words, m_footprintWords * 2u);
 			m_footprints->Resize(m_footprintWords);
 			m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
+		}
+		// The geometry variant demand words too, one per instance row.
+		if (const uint32_t words = static_cast<uint32_t>(m_instances.Rows().size()); words > m_geometryVariantDemandWords) {
+			m_geometryVariantDemandWords = std::max(words, m_geometryVariantDemandWords * 2u);
+			m_geometryVariantDemand->Resize(m_geometryVariantDemandWords);
+			m_geometryVariantDemand->ReplaceData(std::vector<uint32_t>(m_geometryVariantDemandWords, 0u));
 		}
 		UploadDynamicRecords();
 		g_bindingRows.store(rows, std::memory_order_release);

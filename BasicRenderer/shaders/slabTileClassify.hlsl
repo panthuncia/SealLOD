@@ -21,8 +21,8 @@
 // Modes (root constant 0): SLAB_TILE_MODE_TILES, a tile with any complex pixel goes to the complex list whole, every other
 // tile to the simple list; SLAB_TILE_MODE_PIXELS, complex pixels go to their class's pixel list one by one and every tile
 // with any other pixel goes to the simple list (whose shader skips the complex ones), so complex work is fully packed at the
-// cost of spatial locality. The tiles mode shades a complex tile with the any-class surface (3 closures): a 4-closure pixel there
-// is lit by its simple projection.
+// cost of spatial locality. In both modes the general class's 4-closure pixels go to the general4 pixel list (OP5 stage 3f/3g):
+// the tiles mode's tile shaders skip them, and a tile whose only complex pixels have 4 closures goes to the simple list.
 
 #include "include/cbuffers.hlsli"
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
@@ -76,9 +76,8 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     const uint header = inside ? headers[pixel] : 0u;
     const uint pixelClass = inside ? MaterialsClassifyHeader(header) : MATERIALS_LIGHTING_BACKGROUND;
     const bool small = pixelClass == MATERIALS_LIGHTING_SMALL;
-    // The tiles mode lists no pixel: every general pixel counts as one there.
-    const bool general4 = mode == SLAB_TILE_MODE_PIXELS && pixelClass == MATERIALS_LIGHTING_GENERAL &&
-        MaterialsHeaderClosures(header) > SLAB_TILE_GENERAL_CLOSURES;
+    // Listed in both modes: the tiles mode's any-class tile surface holds 3 closures, so it skips these pixels.
+    const bool general4 = pixelClass == MATERIALS_LIGHTING_GENERAL && MaterialsHeaderClosures(header) > SLAB_TILE_GENERAL_CLOSURES;
     const bool general = pixelClass == MATERIALS_LIGHTING_GENERAL && !general4;
     uint slot = 0u;
     if (small)
@@ -98,7 +97,8 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
         InterlockedAdd(g_simpleCount, 1u);
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint complexCount = g_smallCount + g_generalCount + g_general4Count;
+    // The tile shaders' complex classes: the general4 pixels are the pixel list's in both modes.
+    const uint complexCount = g_smallCount + g_generalCount;
 
     RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileArgs)];
     RWStructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileList)];
@@ -141,7 +141,24 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
         }
         return;
     }
-    if (groupIndex == 0u && (complexCount + g_simpleCount) > 0u)
+    // Tiles mode: the general4 pixels to their list, then the tile to the complex list if any other complex pixel is in it, else
+    // to the simple list (whose shader skips the general4 pixels).
+    if (groupIndex == 0u)
+    {
+        uint general4Slot = 0u;
+        if (g_general4Count > 0u)
+        {
+            InterlockedAdd(args[17], g_general4Count, general4Slot);
+        }
+        g_general4Base = 2u * generalBase + general4Slot;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (general4)
+    {
+        RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::PixelList)];
+        pixels[g_general4Base + slot] = pixel.x | (pixel.y << 16u);
+    }
+    if (groupIndex == 0u && (complexCount + g_simpleCount + g_general4Count) > 0u)
     {
         uint tile;
         if (complexCount > 0u)

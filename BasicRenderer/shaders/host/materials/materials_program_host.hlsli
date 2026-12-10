@@ -3,7 +3,12 @@
 
 // BasicRenderer's host for generated material programs (the interface MaterialsShaders/include/materialProgram.hlsli documents;
 // docs/material/Materials_Program_Bins.md): a sample is a pixel of CLod's visibility buffer, fetched with world derivatives
-// (ClodFetchVisSample). The program data lives in buffers BasicRenderer's program table fills
+// (MaterialsHostResolveProgramPixel). A program's host geometry variants (PSO_CLOD_REYES_PATCH, PSO_CLOD_VOXEL; OP5 stage 3f)
+// are this host's fetch for Reyes patches and voxels with the same program; the program never sees the representation. Where a
+// representation cannot supply an input the program requires, the host gives the documented fallback through the sample
+// interface: voxels read their one UV for every set, offer no tangent frame (MaterialsHostInput reports T and B missing, so
+// mx_normalmap returns the sample normal) and estimate position derivatives from their UV density; Reyes patches shade with the
+// displaced micro-triangle's normal and offer the frame only while CLod's object normal map blend is above 0. The program data lives in buffers BasicRenderer's program table fills
 // (Integrations/Materials/Programs/BrMaterialPrograms.h):
 //   Materials::Programs::Rows        MaterialsInstanceRow per instance
 //   Materials::Programs::Constants   the constant pool, 16 bytes a row
@@ -110,12 +115,36 @@ bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint
     return true;
 }
 
+// A UV set of the sample. A voxel has one UV (ClodFetchVoxel), which every set reads, as the variant resolve's single UV cache.
+ClodUvSample MaterialsProgramUvSet(ClodGeometrySample geo, uint uvSet)
+{
+#if defined(PSO_CLOD_VOXEL)
+    return geo.voxelUv;
+#else
+    return ClodFetchUvSet(geo, uvSet);
+#endif
+}
+
+// Whether the tangent frame is offered, so normal maps apply. The variant resolve drops normal maps on voxels, and on Reyes
+// patches while CLod's object normal map blend is 0 (they shade with the displaced micro-triangle's normal). Without a frame,
+// mx_normalmap returns the sample's normal.
+bool MaterialsProgramTangentFrameOffered()
+{
+#if defined(PSO_CLOD_VOXEL)
+    return false;
+#elif defined(PSO_CLOD_REYES_PATCH)
+    return saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT)) > 1.0e-4f;
+#else
+    return true;
+#endif
+}
+
 // The cotangent frame of UV set 0 in D3D texture space (T along +u, B along +v; scaled by the longer one's length, as
 // cotangent_frame_from_derivs); false when the UV set does not vary over the pixel.
 bool MaterialsProgramCotangentFrame(MaterialsHostSample s, out float3 t, out float3 b)
 {
     const float3 n = normalize(s.geo.normalWS);
-    const ClodUvSample uv = ClodFetchUvSet(s.geo, 0u);
+    const ClodUvSample uv = MaterialsProgramUvSet(s.geo, 0u);
     const float3 dp2perp = cross(s.geo.dpdyWS, n);
     const float3 dp1perp = cross(n, s.geo.dpdxWS);
     t = dp2perp * uv.dUVdx.x + dp1perp * uv.dUVdy.x;
@@ -180,7 +209,7 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     case MATERIALS_PROGRAM_INPUT_BWORLD:
     {
         float3 t, b;
-        if (!MaterialsProgramCotangentFrame(s, t, b))
+        if (!MaterialsProgramTangentFrameOffered() || !MaterialsProgramCotangentFrame(s, t, b))
         {
             return false;
         }
@@ -214,7 +243,7 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     }
     // MaterialX space (Materials_Language_Reference.md §1.2): the streams are stored top-left, so texcoord is (u, 1 - v) with
     // its v gradients negated; every sample flips back.
-    const ClodUvSample uv = ClodFetchUvSet(s.geo, uvSet);
+    const ClodUvSample uv = MaterialsProgramUvSet(s.geo, uvSet);
     value = float4(uv.uv.x, 1.0f - uv.uv.y, 0.0f, 0.0f);
     ddx = float4(uv.dUVdx.x, -uv.dUVdx.y, 0.0f, 0.0f);
     ddy = float4(uv.dUVdy.x, -uv.dUVdy.y, 0.0f, 0.0f);
@@ -287,7 +316,7 @@ bool MaterialsHostFootprintTarget(MaterialsHostKernelInput input, out uint buffe
 // pixel's UV set 0 footprint, as materialSurfaceWrite.hlsli encodes the fixed path's glint.
 uint4 MaterialsProgramGlintWords(MaterialsHostKernelInput input, float4 glint)
 {
-    const ClodUvSample uv = ClodFetchUvSet(input.geo, 0u);
+    const ClodUvSample uv = MaterialsProgramUvSet(input.geo, 0u);
     return SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(glint), uv.uv, uv.dUVdx, uv.dUVdy));
 }
 #define MATERIALS_HOST_GLINT_WORDS(input, glint) MaterialsProgramGlintWords(input, glint)

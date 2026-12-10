@@ -12,7 +12,8 @@
 // did (its own variant's bin), which is the proxy the overhaul's rule asks for.
 //
 // The table owns, and registers with the MaterialManager's resources:
-//   Materials::Programs::Bindings   uint2 per material table row: (instance row + 1, bin); 0 = not bound
+//   Materials::Programs::Bindings   uint4 per material table row: (instance row + 1, bin, Reyes bin, voxel bin); 0 = not bound,
+//                                   ~0 = the program has no bin for that geometry yet
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
 //   Materials::Programs::Constants  the constant pool, 16 bytes a row
 //   Materials::Programs::Spans      MaterialBindingSpanEntry per binding role of an instance
@@ -21,11 +22,23 @@
 //                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d), and the
 //                                   per-instance records (in the program's per-instance layout), from SetInstanceValue (3d2)
 //   Materials::Programs::InstanceRecords  the per-instance records' table by (object id, program) (MaterialDynamicRecord.h)
+//   Materials::Programs::GeometryVariantDemand  uint per instance row: bit 0 a Reyes patch, bit 1 a voxel of a bound material was
+//                                   classified while the program had no bin for it (materials_classify.hlsli)
 //   Materials::Programs::Footprints  the footprint feedback words (MaterialsShaders/include/materialFootprint.hlsli): per instance
 //                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
+//
+// Host geometry variants (stage 3f): a program is compiled once per geometry representation BasicRenderer's CLod draws it on.
+// Each variant is the host's fetch code for that representation with the same program: triangles (the plain bin), Reyes patches
+// (PSO_CLOD_REYES_PATCH) and voxels (PSO_CLOD_VOXEL), each in a bin of its own (the program's key with
+// kMaterialProgramReyesPatchGeometry or kMaterialProgramVoxelGeometry). Representations are the host's concept: the program, its
+// library and its generated source never see them; the host supplies each input the program requires, or reports it missing
+// through the sample interface (materials_program_host.hlsli). The Reyes and voxel variants are made on demand: classification
+// marks the instance's demand word, the table reads the words back every 8 commits, and the variant's bin is acquired and its
+// pipeline requested; once built and published, every binding into the program names it. Until then such pixels keep their
+// fixed-path variant's bin.
 //
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
 // them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
@@ -66,6 +79,9 @@ namespace br::render {
 
 	// The compile-flag bit of a program bin's key; the low 32 bits are the program's index in the table.
 	inline constexpr uint64_t kMaterialProgramBinFlag = 1ull << 63;
+	// A program bin key's host geometry variant bits (stage 3f): its Reyes patch and voxel variants.
+	inline constexpr uint64_t kMaterialProgramReyesPatchGeometry = 1ull << 62;
+	inline constexpr uint64_t kMaterialProgramVoxelGeometry = 1ull << 61;
 	inline bool IsMaterialProgramBinKey(uint64_t key) { return (key & kMaterialProgramBinFlag) != 0u; }
 	// The root constant the classification reads the binding table's rows from (materials_classify.hlsli, UintRootConstant18).
 	inline constexpr uint32_t kProgramBindingRowsConstant = 18;
@@ -79,6 +95,7 @@ namespace br::render {
 		inline constexpr const char* Dynamic = "Materials::Programs::Dynamic";
 		inline constexpr const char* InstanceRecords = "Materials::Programs::InstanceRecords";
 		inline constexpr const char* Footprints = "Materials::Programs::Footprints";
+		inline constexpr const char* GeometryVariantDemand = "Materials::Programs::GeometryVariantDemand";
 	} // namespace program_res
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
@@ -115,6 +132,7 @@ namespace br::render {
 		uint32_t pendingRows = 0;      // rows waiting for their program's pipeline or bin
 		uint32_t instanceRows = 0;     // instance rows in the pool, in use or free
 		uint32_t freeInstanceRows = 0; // instance rows freed and not taken again
+		uint32_t geometryVariantBins = 0;      // Reyes and voxel variant bins held (stage 3f)
 	};
 
 	class BrMaterialProgramTable {
@@ -176,6 +194,9 @@ namespace br::render {
 		void UploadDynamicRecords();
 		void RequestDemandReadback();
 		void RequestFootprintReadback();
+		void RequestGeometryVariantDemandReadback();
+		// The last geometry variant demand read back: programs whose Reyes or voxel bin was asked for are marked to build it.
+		void TakeGeometryVariantDemand();
 		// The last footprints read back as textures' footprints for the sink, then a reset of the words.
 		void ReportFootprints();
 		// The instance's per-role feedback offsets (FeedbackOffsets), kept for ReportFootprints.
@@ -205,8 +226,8 @@ namespace br::render {
 		bool m_dirty = false;
 
 		struct Row16 { uint32_t v[4]; };
-		// One binding per material row, read as uint2 (the element size is the view's stride): instance row + 1 (0: none), bin.
-		struct BindingEntry { uint32_t instance = 0, bin = 0; };
+		// One binding per material row, read as uint4: instance row + 1 (0: none), bin, Reyes bin, voxel bin (~0: none).
+		struct BindingEntry { uint32_t instance = 0, bin = 0, reyesBin = UINT32_MAX, voxelBin = UINT32_MAX; };
 		std::shared_ptr<DynamicStructuredBuffer<BindingEntry>> m_bindings;
 		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialInstanceRow>> m_rows;
 		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_constants;
@@ -222,14 +243,18 @@ namespace br::render {
 		uint32_t m_footprintWords = 0; // the buffer's words: MATERIALS_FOOTPRINT_BASES per instance row
 		std::vector<std::vector<float>> m_instanceFeedbackOffsets; // per instance row, per role
 		FootprintSink m_footprintSink;
-		struct FootprintReadback {
+		struct WordsReadback {
 			std::mutex mutex;
 			std::vector<uint32_t> words;
 			bool fresh = false;
 			std::atomic<bool> inFlight{ false };
 		};
-		std::shared_ptr<FootprintReadback> m_footprintReadback;
+		std::shared_ptr<WordsReadback> m_footprintReadback;
 		uint32_t m_commitsSinceFootprintReadback = 0;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_geometryVariantDemand;
+		uint32_t m_geometryVariantDemandWords = 0;
+		std::shared_ptr<WordsReadback> m_geometryVariantDemandReadback;
+		uint32_t m_commitsSinceGeometryVariantDemandReadback = 0;
 
 		// The record words the last frame read back asked for, and whether a readback is in flight.
 		std::shared_ptr<std::atomic<uint64_t>> m_demand;

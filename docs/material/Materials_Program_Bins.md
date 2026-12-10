@@ -21,8 +21,19 @@ A program bin is a compile-flag slot of the MaterialManager's registry under a s
   evaluation consumes them like other keys. Before this fix, program bins were skipped whenever terrain region evaluation
   was on.
 - **Classification.** A pixel reaches a program bin only through a binding. `Materials::Programs::Bindings` holds one
-  `(instance row + 1, bin)` per material table row (0 = not bound). `materials_classify.hlsli` reads it for rows below
-  `UintRootConstant18`, the bound row count. Unbound rows classify as before.
+  `(instance row + 1, bin, Reyes bin, voxel bin)` per material table row (0 = not bound; ~0 = no bin for that
+  geometry yet). `materials_classify.hlsli` reads it for rows below `UintRootConstant18`, the bound row count. Unbound rows
+  classify as before.
+- **Host geometry variants (OP5 stage 3f).** Geometry representations (triangles, Reyes patches, voxels) belong to
+  BasicRenderer and CLod. The material library, SlabCore and generated program files never name them. A host geometry
+  variant is the host's fetch code for one representation compiled with the same program. A bound material's Reyes
+  patches and voxels list under its program's Reyes patch or voxel variant bin: the program's key with
+  `kMaterialProgramReyesPatchGeometry` (bit 62) or `kMaterialProgramVoxelGeometry` (bit 61). The host compiles it with
+  `PSO_CLOD_REYES_PATCH` or `PSO_CLOD_VOXEL`; these defines reach only host code. The variants are made on demand. A Reyes or voxel pixel of a bound material
+  whose program has no such bin keeps its variant's bin and sets a bit in its instance row's word of
+  `Materials::Programs::GeometryVariantDemand` (bit 0 Reyes, bit 1 voxel). The table reads the words back every 8 commits,
+  acquires the variant's bin and requests its pipeline. Once built and published, every binding into the program names it.
+  The voxel's material is the side band's palette entry, as `ClodFetchVoxel` resolves it.
 - **Evaluation.** `materialProgramEvaluation.hlsli` (module) evaluates the program and runs the kernel's fit, compose and
   encode. BasicRenderer's host is `shaders/host/materials/materials_program_host.hlsli` (the sample: CLod's visibility fetch
   with world derivatives) and `materials_program_pixel.hlsli` (the binding, the instance row, the identity).
@@ -58,7 +69,21 @@ id) and packs a record per object and program into the same pool. The host finds
 Warm start: a preprocess compiles content programs from the content's descriptions
 (`br::assets::PrecompileContentMaterialPrograms`, stage 3d3), so a launch binds them without compiling.
 
-Not provided yet: field surfaces. Reyes (CLod's tessellated evaluation) is not overridden by bindings.
+Reyes and voxel samples (`materials_program_pixel.hlsli`, `MaterialsProgramFetch`). The library's side of the contract is
+its stages (surface, coverage, displacement), the inputs a program requires (UV sets, tangent frame, position spaces,
+gradients) and its outputs. Where a representation cannot supply an input, the host gives the fallback through the sample
+interface (`MaterialsHostInput` reports the input missing, or the host fills it). No representation-specific capability
+was needed:
+- A Reyes patch is displaced where CLod's dicing put it. Until stage 4 the dicing displaces by the fixed path's material
+  row, so the fetch uses the same code (`include/materials/clodReyesDisplace.hlsli`). From stage 4 the dicing calls the
+  program's displacement stage, and the fetch follows. It shades with the displaced micro-triangle's normal while
+  CLod's object normal map blend is below 1, and offers the tangent frame (normal maps) only while the blend is above 0.
+  The variant resolve blends the two normals in between; the program applies the normal map whole.
+- A voxel reads its one UV for every UV set and offers no tangent frame, as the variant resolve (no normal maps).
+  `mx_normalmap` then returns the sample normal. Its
+  position derivatives are estimated from its UV density, for coordinate bases that read positions.
+
+Not provided yet: field surfaces.
 
 ### Loading a fixture in-app
 
@@ -134,8 +159,12 @@ stochastic than in deferred. With the wide class, they match within 0.02%.
 Why not raise the complex classes to 4: on the stress scene (full-screen complex pixels) that doubled the guide
 (6.85 → 13.78 ms), made selection 1.6x slower (3.11 → 4.95 ms) and specular IBL 1.7x slower (6.11 → 10.12 ms).
 
-The slab tile classification's tiles mode has no 4-closure class. There, 4-closure pixels are lit by their simple
-projection. Pixel modes (the default) are exact.
+Tiles mode (`BR_SLAB_DEFERRED_DISPATCH=1`, OP5 stage 3g) lights 4-closure pixels fully too. `slabTileClassify.hlsl`
+lists them in the class 5 pixel list in every mode. A tile's complex count excludes them, so a tile whose only complex
+pixels have 4 closures goes to the simple list. The tile shaders skip general pixels with more than 3 closures, and
+`DeferredShadingPass` dispatches the class 5 pipeline (variant 6) in every non-grid mode. Measured on `ProgramBins.cs`
+(deferred_vsm): tiles against pixels, 173,138 4-closure pixels differ by 0.63% mean absolute (ratio 1.0003); other pixels
+0.56% (ratio 0.9996); headers equal on 99.96% of pixels.
 
 ## 6. Validation
 
@@ -204,9 +233,13 @@ bench, same machine), not a fresh run.
 ## 8. Open
 
 - The pool is grow-only (section 4).
-- Tiles mode lights 4-closure pixels by their projection (section 5).
 - Per-instance records and field surfaces are not provided to programs (section 1).
-- Reyes evaluation ignores bindings.
+- Displaced materials are Height gaps until stage 4, so content Reyes reaches programs only with the test switch
+  `BR_MATERIAL_PROGRAMS_ALLOW_GAPS=height` (Materials_Cutover.md stage 3f). Test switches for a demo Reyes run:
+  `BR_TEST_REYES_ANY_HEIGHT=1` lets any displacement-enabled material with a height map displace by Reyes, without the
+  object height atlas; `BR_DEMO_TERRAIN_RVT=1` adds terrain RVT, which CLod's Reyes passes need; then turn
+  `clodDisableReyesRasterization` off.
+- The legacy Reyes height-atlas code in `materialInputs.hlsli` belongs to the fixed path. It goes with stage 14.
 - Bindings by material name serve the demo's command. Content binds by material row since OP5 stage 2
   (`BrMaterialProgramTable::BindRow`, `MaterialManager::BindContentProgram`; Materials_Cutover.md §5). A rebind of the
   same program repacks the row in place; a different program goes live when its bin does, and the old binding serves

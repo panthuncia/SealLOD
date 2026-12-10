@@ -62,6 +62,29 @@ namespace {
 		return enabled;
 	}
 
+	// BR_MATERIAL_PROGRAMS_ALLOW_GAPS (test only, OP5 stage 3f): a comma list of gap names (DescribeDescriptionGraphGaps: height,
+	// object_triplanar, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach displaced
+	// (Reyes) materials before stage 4 closes their gaps: the patch rasterizer still displaces them from their material row.
+	uint32_t AllowedContentGaps() {
+		static const uint32_t allowed = [] {
+			char* value = nullptr;
+			size_t length = 0;
+			uint32_t gaps = 0;
+			if (_dupenv_s(&value, &length, "BR_MATERIAL_PROGRAMS_ALLOW_GAPS") == 0 && value != nullptr) {
+				const std::string list = std::string(",") + value + ",";
+				for (uint32_t bit = 0; bit < 32u; ++bit) {
+					const std::string name = br::materials::DescribeDescriptionGraphGaps(1u << bit);
+					if (!name.empty() && list.find("," + name + ",") != std::string::npos) gaps |= 1u << bit;
+				}
+				spdlog::warn("Material programs: BR_MATERIAL_PROGRAMS_ALLOW_GAPS binds materials with gaps '{}' (test only)",
+					br::materials::DescribeDescriptionGraphGaps(gaps));
+			}
+			std::free(value);
+			return gaps;
+		}();
+		return allowed;
+	}
+
 	const std::string& MaterialTextureTraceFilter() {
 		static const std::string filter = [] {
 			char* value = nullptr;
@@ -947,7 +970,7 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	const std::shared_ptr<const MaterialDescription>& source = result.job.source;
 	if (!source) return result;
 	result.converted = br::materials::BuildMaterialDescriptionGraph(*source);
-	if (!result.converted.Covered()) {
+	if ((result.converted.gaps & ~AllowedContentGaps()) != 0u) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
 		result.gaps = result.converted.gaps;
 		finish();

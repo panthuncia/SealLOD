@@ -154,8 +154,8 @@ public:
 			br::render::AppendPipelineRevision(out, m_frame.simplePipeline);
 			if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Tiles) {
 				br::render::AppendPipelineRevision(out, m_frame.generalPipeline);
-				br::render::AppendPipelineRevision(out, m_frame.general4Pipeline);
 			}
+			br::render::AppendPipelineRevision(out, m_frame.general4Pipeline);
 		}
 	}
 
@@ -192,6 +192,9 @@ private:
 		}
 		if (m_dispatch == DeferredDispatch::Pixels || m_dispatch == DeferredDispatch::PixelsGrid) {
 			frame.generalPipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), 5u);
+		}
+		// Every classified mode lists the 4-closure pixels (the tiles mode too, OP5 stage 3g).
+		if (m_dispatch != DeferredDispatch::Grid) {
 			frame.general4Pipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), 6u);
 		}
 		frame.punctualLights = lighting.punctualLightingEnabled;
@@ -218,11 +221,11 @@ public:
 			return;
 		}
 		// The complex classes first (the longer groups start earliest): the general4 and general pixels, then the small ones (or
-		// the complex tiles); then the simple class.
+		// the complex tiles); then the simple class. The tiles mode lists the general4 pixels too (OP5 stage 3g).
+		constants[MiscDeferredTileListBase] = 2u * GeneralPixelListBase(frame.tileCount);
+		br::render::DispatchComputeIndirect(context, frame.general4Pipeline, constants, bindings.signature, bindings.tileArgs,
+			kGeneral4PixelsArgsOffset);
 		if (bindings.dispatch != DeferredDispatch::Tiles) {
-			constants[MiscDeferredTileListBase] = 2u * GeneralPixelListBase(frame.tileCount);
-			br::render::DispatchComputeIndirect(context, frame.general4Pipeline, constants, bindings.signature, bindings.tileArgs,
-				kGeneral4PixelsArgsOffset);
 			constants[MiscDeferredTileListBase] = GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.generalPipeline, constants, bindings.signature, bindings.tileArgs,
 				kGeneralPixelsArgsOffset);

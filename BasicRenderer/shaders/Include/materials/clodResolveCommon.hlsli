@@ -35,6 +35,7 @@
 #include "include/clodMaterialUvs.hlsli"
 #include "include/materials/clodNormalSpreadApply.hlsli"
 #include "include/clodResolveVoxel.hlsli"
+#include "include/materials/clodReyesDisplace.hlsli"
 
 // The material row evaluation reads (utilities.hlsli's MaterialEvaluationInfo: compact under VISUTIL_USE_COMPACT_MATERIAL_EVAL).
 typedef MaterialEvaluationInfo ClodResolveMaterialInfo;
@@ -69,7 +70,7 @@ bool CLodResolveNeedsWorldDerivatives(uint materialFlags)
 }
 
 // Displaces a Reyes micro-triangle's corners (ClodFetchSurfaceCorners) by the material's height, when the material has
-// geometric displacement.
+// geometric displacement (clodReyesDisplace.hlsli).
 void CLodResolveDisplaceReyesPatch(
     ClodGeometrySample geo,
     ClodCamera cam,
@@ -80,66 +81,8 @@ void CLodResolveDisplaceReyesPatch(
     inout float3 patchPos1,
     inout float3 patchPos2)
 {
-    if (materialInfo.geometricDisplacementEnabled != 0u)
-    {
-        ClodCullingCamera reyesCamera = (ClodCullingCamera)0;
-        reyesCamera.positionWorldSpace = cam.positionWorldSpace;
-        reyesCamera.projX = cam.projection._11;
-        reyesCamera.projY = cam.projection._22;
-        reyesCamera.zNear = cam.zNear;
-        reyesCamera.isOrtho = cam.isOrtho ? 1u : 0u;
-        reyesCamera.viewportWidth = float(cam.depthResX);
-        reyesCamera.viewportHeight = float(cam.depthResY);
-        reyesCamera.reyesDiceRatePixels = 1.0f;
-        reyesCamera.viewRightWorld = float4(cam.viewInverse._11, cam.viewInverse._12, cam.viewInverse._13, 0.0f);
-        reyesCamera.viewUpWorld = float4(cam.viewInverse._21, cam.viewInverse._22, cam.viewInverse._23, 0.0f);
-        reyesCamera.viewForwardWorld = float4(cam.viewInverse._31, cam.viewInverse._32, cam.viewInverse._33, 0.0f);
-        reyesCamera.viewProjection = mul(cam.view, cam.projection);
-        const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, materialInfo.heightUvSetIndex);
-        const float patchDepth = max(corners.sourceViewDepth, max(cam.zNear, 1.0e-3f));
-        const float3 patchNormal0 = corners.normal0OS;
-        const float3 patchNormal1 = corners.normal1OS;
-        const float3 patchNormal2 = corners.normal2OS;
-        const float2 patchUv0 = corners.uv0;
-        const float2 patchUv1 = corners.uv1;
-        const float2 patchUv2 = corners.uv2;
-        const float3 patchPos0WS = corners.position0WS;
-        const float3 patchPos1WS = corners.position1WS;
-        const float3 patchPos2WS = corners.position2WS;
-        float2 dUVdx = 0.0f.xx;
-        float2 dUVdy = 0.0f.xx;
-        const bool useUvDerivatives = ReyesEstimateUvDerivativesFromPatch(
-            reyesCamera,
-            patchPos0WS,
-            patchPos1WS,
-            patchPos2WS,
-            patchUv0,
-            patchUv1,
-            patchUv2,
-            dUVdx,
-            dUVdy);
-        ReyesApplyGeometricDisplacement3(
-            reyesMaterialInfo,
-            patchPos0,
-            patchPos1,
-            patchPos2,
-            patchPos0WS,
-            patchPos1WS,
-            patchPos2WS,
-            patchNormal0,
-            patchNormal1,
-            patchNormal2,
-            patchUv0,
-            patchUv1,
-            patchUv2,
-            reyesCamera,
-            patchDepth,
-            useUvDerivatives,
-            dUVdx,
-            dUVdy,
-            perFrame.heightFadeStartDistance,
-            perFrame.heightFadeEndDistance);
-    }
+    ClodReyesDisplacePatch(geo, cam, perFrame, materialInfo.geometricDisplacementEnabled != 0u, materialInfo.heightUvSetIndex,
+        reyesMaterialInfo, patchPos0, patchPos1, patchPos2);
 }
 
 // Samples the material at a geometry sample. Terrain replaces the sample's world derivatives with ones from its tangent
