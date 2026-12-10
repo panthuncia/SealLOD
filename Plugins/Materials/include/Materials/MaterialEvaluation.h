@@ -112,6 +112,20 @@ struct Options {
     std::function<bool(const org::IHostExecutionData*, Stage, Frame&)> frame;
     // Required for Evaluate: the defines of program `key`, with the host's own (its geometry fetch's) configuration.
     std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> programDefines;
+
+    // A second classification, over another set of samples than the visibility buffer (ray hits, say), uses these. Empty and
+    // false: the primary classification.
+    //   - resourceName: the name of the host's resource that stands in for a module name (res::*, the surface targets, the
+    //     record pool and cursor). The pass declares it and names it under the module's name, so the shaders read it.
+    //     Return the name itself to share the module's resource.
+    //   - classifyDefines: defines for the classification stages' pipelines, which select the host's classification.
+    //   - label: appended to the pipelines' names.
+    //   - appendRecords: Reset leaves the record cursor alone, so this classification's records follow the ones already in
+    //     the pool this frame. Its host shares the pool and cursor, and runs after the primary evaluation.
+    std::function<std::string(std::string_view)> resourceName;
+    std::vector<org::modules::PipelineShaderDefine> classifyDefines;
+    std::string label;
+    bool appendRecords = false;
 };
 
 // A compiled program's bin (docs/material/Materials_Program_Bins.md): the defines materialEvaluate.hlsl evaluates the program
@@ -148,6 +162,7 @@ struct PassBindings {
     org::modules::ModuleCommandSignature signature; // Evaluate
     org::ResourceBindingToken commands{}; // Evaluate: the commands as indirect arguments
     HostBindings host;
+    bool appendRecords = false; // Reset: Options::appendRecords
 };
 
 // What a stage records: the frame, and for Evaluate its programs' pipelines (those built).

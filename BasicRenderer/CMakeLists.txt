@@ -583,8 +583,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/
 # last place LensManager looks.
 target_link_libraries(${PROJECT_NAME} PRIVATE LensCore)
 # The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): its names and lookup tables, and SlabCore, the
-# slab material language Integrations/Materials lowers descriptions to.
-target_link_libraries(${PROJECT_NAME} PRIVATE ORGMaterials::Materials SlabCore)
+# slab material language Integrations/Materials lowers descriptions to. SlabCore is public: MaterialProgramBinding.h names its
+# programs.
+target_link_libraries(${PROJECT_NAME} PUBLIC SlabCore PRIVATE ORGMaterials::Materials)
 target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_LENS_SOURCE_DIR="${BASICRENDERER_REPO_ROOT}/lenses")
 include(${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/AsyncStateGraph.cmake)
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::AsyncStateGraph)
@@ -719,6 +720,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Assets_ShaderArtifactCompilation.cpp"
     "tests/PublicHeaders/Diagnostics_SamplingReadinessSnapshot.cpp"
     "tests/PublicHeaders/Diagnostics_MaterialTextureStreamingStats.cpp"
+    "tests/PublicHeaders/Diagnostics_MaterialProgramStats.cpp"
     "tests/PublicHeaders/Diagnostics_OutputTypes.cpp"
     "tests/PublicHeaders/Diagnostics_TerrainRvtTelemetry.cpp"
     "tests/PublicHeaders/Diagnostics_CLodTelemetry.cpp"
@@ -825,6 +827,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Assets_ClusterLODUvRemap.cpp"
     "tests/PublicHeaders/Assets_Import_ClusterLODMergeHierarchy.cpp"
     "tests/PublicHeaders/Assets_MaterialGlint.cpp"
+    "tests/PublicHeaders/Assets_MaterialProgramBinding.cpp"
     "tests/PublicHeaders/Assets_TexturePipeline.cpp"
     "tests/PublicHeaders/Assets_VoxelSurfaceTrace.cpp"
     "tests/PublicHeaders/Diagnostics_CLodPixelPick.cpp"

@@ -80,7 +80,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 5c | Proxy program | The always-compiled constant-slab proxy replaces "old variant bin until ready". | Cold start: no frame waits on a compile; proxies visible, then replaced. | Done 2026-12-10 (§5). One built-in program, a constant OpenPBR surface from 7 instance values per material; compiled by the preprocess in its 3 variants. SaveLab: 3,815 rows on the proxy until their programs go live, 0 compiles, proxies visible then replaced. |
 | 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | Done 2026-12-10 (§5). Bistro: coalesced and uncoalesced surfaces equal within launch noise; 6 bins with pixels to 5 at a 20,000-pixel threshold, none at 8,192. SaveLab: 15 programs in 12 families, no member with pixels has a family mate, so no bin goes away. P1: empty steps 0.05 ms, the rest is the programs' per-pixel cost (open, OP6). P2: equal branches fused, 108 to 36 branches for 7 slots. |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.1% mean; shade pass 0.63 ms against 0.26 ms. |
-| 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | |
+| 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | Done 2026-12-10 (§5). Program against fixed reflection term: mirror sphere 2.2% mean, 0.39% median per pixel. Shade 3.08 ms against 3.38 ms; the hit chain adds evaluation (0.25 ms) and classification. |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | |
 | 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | |
 | 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. | |
@@ -2571,6 +2571,80 @@ The shade cost is the fetch and kernel, not the lighting.
 - An overlay's composed form may lose `occupied`. Not tested.
 - Non-AVBOIT pipelines for a new bucket compile when it appears. The pass skips the bucket until they are built.
 - SARP was built and deployed, but not run with blended programs.
+
+### Audit fixes before stage 7 (2026-12-10)
+
+Two audits had been red since earlier OP5 stages.
+- `RendererBoundaryAudit`: the demo included the private `BrMaterialPrograms.h` for the `material.programs` statistics.
+  The statistics are now public: `br::diagnostics::MaterialProgramStats` and `LastMaterialProgramStats()` in
+  `include/BasicRenderer/Diagnostics/MaterialProgramStats.h`.
+- `RendererBuildInputAudit`: `Assets/MaterialProgramBinding.h` had no smoke unit. It has one now, and so does the new
+  header. The smoke unit needs SlabCore, so the renderer links it publicly.
+
+### Stage 7: ray-traced reflections (done 2026-12-10)
+
+Reflection hits go through the materials module's classification and evaluation, like primary pixels. Program hits are
+lit from the hit surface by `FormSurface` lighting. The fixed hit shade stays for everything else.
+
+**Passes.** The reflection pass is split.
+1. Trace (`Ray Traced Reflections Pass`) writes one 80-byte hit record per pixel
+   (`rayTracedReflectionHitRecord.hlsli`): packed cluster, draw record, transform, primitive, face, barycentrics, t,
+   cone width, origin, direction and the resolved material row. Without a TLAS it writes "no hit" records.
+2. Seven module passes (`ReflectionHit*Pass`) classify and evaluate the hits.
+3. Shade (`Ray Traced Reflections Shade Pass`) runs the fixed shade, the terrain shade, then the program shade.
+
+**Classification.** The module takes four new `Options` fields: `resourceName`, `classifyDefines`, `label` and
+`appendRecords`.
+- `resourceName` maps a module resource name to the host's. The hit chain uses its own pixel counts, offsets, cursors,
+  commands, pixel list and surface targets, all named `br.reflection-hits/<name>`.
+- `MATERIALS_HOST_RAY_HITS` makes the host's classification read hit records. A hit gets its row's entry in
+  `Materials::Programs::RayHitBins`, or the fixed path when it is ~0.
+- `appendRecords`: Reset keeps the record cursor, so the hit records follow the primary records in the same pool. The
+  record pool, cursor and bin record words are shared.
+
+**Ray hit variant.** Every program, the proxy too, compiles a `PSO_CLOD_RAY_HIT` variant at its first commit. It
+uses the program's bin. A row's `RayHitBins` entry is set once that variant is ready. The fetch
+(`materials_program_pixel.hlsli`) reads the hit record and resolves the surface with `ClodFetchPathHitSurface`.
+Gradients come from the ray cone. Two-sided programs flip the normal on back faces. The view direction is the reversed
+ray. The preprocess compiles the variant for every program.
+
+**Lighting.** `rayTracedReflectionProgramShade.hlsl` reads the hit surface (`GetFragmentInfoCanonicalSurface`),
+forms the surface (`FormSurfaceLoad`, up to 4 closures) and lights it with `lightFragmentSurface`. The sun's shadow is
+a shadow ray, as in the fixed shade. The fixed shade skips hits that have a program bin.
+
+**Demo gate (scratch `S7.cs`).** A mirror sphere (`metal_r05`) on the floor, with the red dielectric, clay and coat
+spheres in front. Sun only, black environment, no shadow maps. Captures at the deterministic frame plus 60, with
+reflections on and off. The reflection term is on minus off. Pixels brighter than 2 are left out (the sun highlight
+moves between captures).
+
+| Region | Program against fixed, mean | Median per pixel | 90th percentile |
+|---|---|---|---|
+| Mirror sphere | 2.2% | 0.39% | 2.1% |
+| Reflections on the front sphere | 3.7% | 0.76% | 2.8% |
+| Whole frame | 3.2% | 1.2% | 3.6% |
+
+All 5 rows ran on programs (`ray_hit_live_rows` 5, `ray_hit_programs` 3). The mean region values agree to 0.3%.
+
+**Timing (statistical profiler, ms, after a preprocess).**
+
+| Pass | Program | Fixed (`BR_MATERIAL_PROGRAMS=0`) |
+|---|---|---|
+| Trace | 2.277 | 2.275 |
+| Histogram | 0.432 | 0.771 |
+| Pixel list | 0.427 | 0.766 |
+| Other classification passes | 0.021 | 0.022 |
+| Evaluate | 0.251 | 0.001 |
+| Shade | 3.079 | 3.375 |
+| Composite | 0.752 | 0.784 |
+
+The classification passes run on the compute queue beside graphics work, so their times include overlap. The old
+single reflection pass was not measured: the stage 6 build cannot run against the new shader tree.
+
+**Open items.**
+- The hit surface is a second full set of surface planes at render resolution.
+- Skinned, Reyes and voxel hits use the fixed shade. So do terrain and rows without a ready ray hit variant.
+- The chain runs even with no program rows. Skipping it then would save the histogram and pixel list passes.
+- The histogram and pixel list read two words of each 80-byte record. A separate row plane would cut their reads.
 
 ## 6. Stage 1 detail
 

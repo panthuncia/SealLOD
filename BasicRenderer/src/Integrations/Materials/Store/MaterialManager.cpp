@@ -38,6 +38,7 @@
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "BasicRenderer/Assets/Material.h"
 
 namespace {
@@ -616,6 +617,25 @@ MaterialManager::MaterialManager() {
 	m_resources[materials::evaluation::res::BlockSums] = m_blockSumsBuffer;
 	m_resources[materials::evaluation::res::ScannedBlockSums] = m_scannedBlockSumsBuffer;
 	m_resources[materials::evaluation::res::Commands] = m_materialEvaluationCommandBuffer;
+	// The hit classification's (stage 7), the same sizes.
+	{
+		const auto make = [&](std::string_view name, uint32_t count) {
+			auto buffer = DynamicStructuredBuffer<uint32_t>::CreateShared(count, "ReflectionHits::" + std::string(name), true);
+			org::memory::SetResourceUsageHint(*buffer, "Material evaluation buffers");
+			m_resources[org::ResourceIdentifier{ br::render::BrRayHitResourceName(name) }] = buffer;
+			return buffer;
+		};
+		m_hitBins.pixelCounts = make(materials::evaluation::res::PixelCounts, initialCompileFlagCapacity);
+		m_hitBins.offsets = make(materials::evaluation::res::Offsets, initialCompileFlagCapacity);
+		m_hitBins.writeCursors = make(materials::evaluation::res::WriteCursors, initialCompileFlagCapacity);
+		m_hitBins.recordBases = make(materials::evaluation::res::RecordBases, initialCompileFlagCapacity);
+		m_hitBins.blockSums = make(materials::evaluation::res::BlockSums, std::max(1u, 2u * numBlocks));
+		m_hitBins.scannedBlockSums = make(materials::evaluation::res::ScannedBlockSums, std::max(1u, 2u * numBlocks));
+		m_hitBins.commands = DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>::CreateShared(initialCompileFlagCapacity,
+			"ReflectionHits::MaterialEvaluationCommandBuffer", true);
+		org::memory::SetResourceUsageHint(*m_hitBins.commands, "Indirect command buffers");
+		m_resources[org::ResourceIdentifier{ br::render::BrRayHitResourceName(materials::evaluation::res::Commands) }] = m_hitBins.commands;
+	}
 	// The program bins' tables, the per-bin record words and bases, and the record pool with its cursor.
 	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>();
 	m_programTable->AddResources(m_resources);
@@ -2458,6 +2478,8 @@ void MaterialManager::EnsureCompileFlagsBufferCapacity(unsigned int requiredSlot
 		m_materialOffsetBuffer->Resize(newCapacity);
 		m_materialWriteCursorBuffer->Resize(newCapacity);
 		m_materialEvaluationCommandBuffer->Resize(newCapacity);
+		for (const auto& buffer : { m_hitBins.pixelCounts, m_hitBins.offsets, m_hitBins.writeCursors, m_hitBins.recordBases }) buffer->Resize(newCapacity);
+		m_hitBins.commands->Resize(newCapacity);
 	}
 	{
 		ZoneScopedN("MaterialManager::EnsureCompileFlagsBufferCapacity::ResizeBlockBuffers");
@@ -2465,6 +2487,8 @@ void MaterialManager::EnsureCompileFlagsBufferCapacity(unsigned int requiredSlot
 		// Two sums per block: the pixel counts', then the program bins' record words' (materialClassify.hlsl).
 		m_blockSumsBuffer->Resize(std::max(1u, 2u * numBlocks));
 		m_scannedBlockSumsBuffer->Resize(std::max(1u, 2u * numBlocks));
+		m_hitBins.blockSums->Resize(std::max(1u, 2u * numBlocks));
+		m_hitBins.scannedBlockSums->Resize(std::max(1u, 2u * numBlocks));
 	}
 	if (m_programTable) m_programTable->EnsureBinCapacity(newCapacity);
 }
@@ -2546,13 +2570,17 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			m_materialOffsetBuffer ? m_materialOffsetBuffer->ResidentCapacity() : 0u),
 		(std::min<uint64_t>)(m_materialWriteCursorBuffer ? m_materialWriteCursorBuffer->ResidentCapacity() : 0u,
 			m_materialEvaluationCommandBuffer ? m_materialEvaluationCommandBuffer->ResidentCapacity() : 0u)));
+	// The hit classification lists bins by the same slots (stage 7).
+	uint64_t hitResidentCapacity = m_hitBins.commands ? m_hitBins.commands->ResidentCapacity() : 0u;
+	for (const auto& buffer : { m_hitBins.pixelCounts, m_hitBins.offsets, m_hitBins.writeCursors, m_hitBins.recordBases })
+		hitResidentCapacity = (std::min<uint64_t>)(hitResidentCapacity, buffer ? buffer->ResidentCapacity() : 0u);
 	const auto blockResidentCapacity = static_cast<unsigned int>((std::min<uint64_t>)(
 		m_blockSumsBuffer ? m_blockSumsBuffer->ResidentCapacity() : 0u,
 		m_scannedBlockSumsBuffer ? m_scannedBlockSumsBuffer->ResidentCapacity() : 0u));
 	const auto scanCoveredSlots = blockResidentCapacity * kScanBlockSize;
 	const auto publishedSlots = (std::min<unsigned int>)(
 		compileFlagsSlotsUsed,
-		(std::min<unsigned int>)(slotResidentCapacity, scanCoveredSlots));
+		(std::min<unsigned int>)((std::min<unsigned int>)(slotResidentCapacity, static_cast<unsigned int>(hitResidentCapacity)), scanCoveredSlots));
 
 	std::vector<br::render::MaterialCompileFlagEntryDTO> activeCompileFlags;
 	std::vector<MaterialRasterFlags> rasterBucketFlags;

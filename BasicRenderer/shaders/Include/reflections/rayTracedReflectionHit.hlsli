@@ -1,22 +1,7 @@
 #ifndef CLOD_RAY_TRACING_REFLECTION_HIT_HLSLI
 #define CLOD_RAY_TRACING_REFLECTION_HIT_HLSLI
 
-#define CLOD_RT_REFLECTION_NO_HIT 0xFFFFFFFFu
-
-struct CLodRtReflectionHit
-{
-    uint drawRecord; // CLOD_RT_REFLECTION_NO_HIT when the pixel has nothing to shade.
-    uint clasSlot;
-    uint primitive;
-    uint frontFace;
-    float2 barycentrics;
-    float t;
-    float coneWidth;
-    float3 origin;
-    uint transformIndex; // CLodRtHit::transformIndex
-    float3 direction;
-    float pad1;
-};
+#include "include/reflections/rayTracedReflectionHitRecord.hlsli"
 
 float3 CLodRtSampleEnvironment(float3 direction, float perceptualRoughness)
 {

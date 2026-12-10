@@ -125,40 +125,61 @@ Pass::Pass(Options options, Stage stage) : m_options(std::move(options)), m_stag
 PassBindings Pass::Declare(org::PassBuilder& builder) {
     PassBindings bindings;
     bindings.stage = m_stage;
+    bindings.appendRecords = m_options.appendRecords;
+    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName).
+    const auto use = [&](std::string_view name, bool write) {
+        if (!m_options.resourceName) {
+            if (write) builder.UnorderedAccess(name);
+            else builder.ShaderResource(name);
+            return;
+        }
+        const std::string host = m_options.resourceName(name);
+        if (host == name) {
+            if (write) builder.UnorderedAccess(name);
+            else builder.ShaderResource(name);
+            return;
+        }
+        const auto declared = write ? builder.UnorderedAccess(std::string_view{ host }) : builder.ShaderResource(std::string_view{ host });
+        builder.NameUse(org::ResourceIdentifier{ name }, declared);
+    };
+    const auto read = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, false); };
+    const auto write = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, true); };
     switch (m_stage) {
     case Stage::Reset:
-        builder.UnorderedAccess(res::PixelCounts, res::WriteCursors, surface::RecordCursor);
+        write({ res::PixelCounts, res::WriteCursors, surface::RecordCursor });
         break;
     case Stage::Histogram:
-        builder.UnorderedAccess(res::PixelCounts);
+        write({ res::PixelCounts });
         break;
     case Stage::BlockScan:
-        builder.ShaderResource(res::PixelCounts, res::BinRecordWords);
-        builder.UnorderedAccess(res::Offsets, res::BlockSums, res::RecordBases);
+        read({ res::PixelCounts, res::BinRecordWords });
+        write({ res::Offsets, res::BlockSums, res::RecordBases });
         break;
     case Stage::BlockOffsets:
         // The record bases' level two, and the cursor moved past the bins' records.
-        builder.ShaderResource(res::PixelCounts, res::BlockSums);
-        builder.UnorderedAccess(res::Offsets, res::ScannedBlockSums, res::TotalPixelCount, res::RecordBases, surface::RecordCursor);
+        read({ res::PixelCounts, res::BlockSums });
+        write({ res::Offsets, res::ScannedBlockSums, res::TotalPixelCount, res::RecordBases, surface::RecordCursor });
         break;
     case Stage::PixelList:
-        builder.ShaderResource(res::Offsets);
-        builder.UnorderedAccess(res::WriteCursors, res::PixelList);
+        read({ res::Offsets });
+        write({ res::WriteCursors, res::PixelList });
         break;
     case Stage::Commands:
-        builder.ShaderResource(res::PixelCounts, res::Offsets);
-        builder.UnorderedAccess(res::Commands);
+        read({ res::PixelCounts, res::Offsets });
+        write({ res::Commands });
         break;
-    case Stage::Evaluate:
+    case Stage::Evaluate: {
         // A compiled program's bin addresses its records from its base (Materials_Program_Bins.md).
-        builder.ShaderResource(res::PixelList, res::BinRecordWords, res::RecordBases);
-        for (const std::string_view target : surface::TargetNames(surface::kEvaluationWrite)) builder.UnorderedAccess(target);
+        read({ res::PixelList, res::BinRecordWords, res::RecordBases });
+        for (const std::string_view target : surface::TargetNames(surface::kEvaluationWrite)) use(target, true);
         // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
-        bindings.commands = builder.IndirectArguments(res::Commands);
+        const std::string commands = m_options.resourceName ? m_options.resourceName(res::Commands) : std::string(res::Commands);
+        bindings.commands = builder.IndirectArguments(std::string_view{ commands });
         bindings.signature = m_pipelines->DeclareCommandSignature(
             org::modules::ConstantsDispatchCommandSignature(kCommandConstants, kCommandStride, "MaterialEvaluation"));
         break;
+    }
     }
     if (m_options.declare) bindings.host = m_options.declare(builder, m_stage);
     if (m_stage == Stage::Evaluate) {
@@ -166,7 +187,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     } else {
         builder.PreferQueue(org::QueueKind::Compute);
         bindings.pipeline = m_pipelines->DeclarePipeline(org::modules::ComputePipeline(std::wstring(kClassifyShader),
-            EntryOf(m_stage), "Materials." + std::string(StageName(m_stage))));
+            EntryOf(m_stage), "Materials." + std::string(StageName(m_stage)) + m_options.label, m_options.classifyDefines));
     }
     return bindings;
 }
@@ -213,6 +234,9 @@ Constants Pass::BuildConstants(const PassBindings& bindings, const Frame& frame,
     Constants constants{};
     switch (bindings.stage) {
     case Stage::Reset:
+        constants[0] = frame.bins;
+        constants[1] = bindings.appendRecords ? 1u : 0u; // keep the record cursor (Options::appendRecords)
+        break;
     case Stage::BlockScan:
     case Stage::Commands: constants[0] = frame.bins; break;
     case Stage::BlockOffsets:

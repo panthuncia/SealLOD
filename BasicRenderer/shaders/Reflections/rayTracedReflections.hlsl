@@ -1,5 +1,6 @@
-// Reflections, first stage: trace one mirror ray per pixel and record what it hit. rayTracedReflectionShade.hlsl then
-// shades the hits with the renderer's own material and light code. Every pixel gets radiance here, because the composite
+// Reflections, first stage: trace one mirror ray per pixel and record what it hit. Hits on a material live on a program are
+// classified and evaluated into the hit surface (stage 7), and rayTracedReflectionShade.hlsl lights them from it; the others it
+// shades with the fixed material resolve. Every pixel gets radiance here, because the composite
 // uses this texture in place of the environment: pixels that don't trace or don't hit get the environment itself.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -13,6 +14,24 @@
 #include "include/clodRayTracingHits.hlsli"
 #include "include/reflections/rayTracedReflectionHit.hlsli"
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
+
+// The material slot of a hit's cluster, its palette resolved as the resolve does (LoadMeshletResolveData).
+uint CLodRtReflectionHitMaterialSlot(uint4 packedCluster, uint drawRecord, uint transformIndex)
+{
+    const ClodMeshTemplate meshTemplate = ClodLoadMeshTemplateForDraw(drawRecord);
+    uint paletteIndex = 0u;
+    if (CLodTemplateHasPalette(meshTemplate))
+    {
+        const uint slab = CLodVisibleClusterPageSlabDescriptorIndex(packedCluster);
+        const uint pageOffset = CLodVisibleClusterPageSlabByteOffset(packedCluster);
+        const CLodPageHeader header = LoadPageHeader(slab, pageOffset);
+        const CLodMeshletDescriptor descriptor = LoadMeshletDescriptor(slab, pageOffset, header.descriptorOffset,
+            CLodVisibleClusterLocalMeshletIndex(packedCluster));
+        paletteIndex = CLodPaletteIndexFromDescriptor(meshTemplate, CLodVisibleClusterGroupID(packedCluster), transformIndex,
+            CLodDescriptorMaterialSlot(descriptor));
+    }
+    return CLodResolveMaterialSlot(meshTemplate, paletteIndex);
+}
 
 [numthreads(8, 8, 1)]
 void CLodRtReflectionTraceCS(uint3 id : SV_DispatchThreadID)
@@ -65,7 +84,8 @@ void CLodRtReflectionTraceCS(uint3 id : SV_DispatchThreadID)
         if (hit.hit) {
             record.drawRecord = hit.drawRecord;
             record.transformIndex = hit.transformIndex;
-            record.clasSlot = hit.clasSlot;
+            record.packedCluster = CLodRtPackHitCluster(perFrame.mainCameraIndex, hit.drawRecord, clasInfo[hit.clasSlot]);
+            record.materialRow = ClodHostRasterMaterial(CLodRtReflectionHitMaterialSlot(record.packedCluster, hit.drawRecord, hit.transformIndex));
             record.primitive = hit.primitive;
             record.frontFace = hit.frontFace ? 1u : 0u;
             record.barycentrics = hit.barycentrics;
@@ -78,4 +98,20 @@ void CLodRtReflectionTraceCS(uint3 id : SV_DispatchThreadID)
     }
     output[id.xy] = float4(radiance, 1.0f);
     hits[hitIndex] = record;
+}
+
+// Without a ray tracing scene: no pixel hit anything, so the hit classification and the shades find nothing to do.
+[numthreads(8, 8, 1)]
+void CLodRtReflectionClearCS(uint3 id : SV_DispatchThreadID)
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    if (id.x >= perFrame.screenResX || id.y >= perFrame.screenResY) {
+        return;
+    }
+    RWTexture2D<float4> output = ResourceDescriptorHeap[CLOD_RT_SEC_OUTPUT_UAV];
+    RWStructuredBuffer<CLodRtReflectionHit> hits = ResourceDescriptorHeap[CLOD_RT_SEC_HITS_UAV];
+    CLodRtReflectionHit record = (CLodRtReflectionHit)0;
+    record.drawRecord = CLOD_RT_REFLECTION_NO_HIT;
+    hits[id.y * perFrame.screenResX + id.x] = record;
+    output[id.xy] = 0.0f.xxxx;
 }

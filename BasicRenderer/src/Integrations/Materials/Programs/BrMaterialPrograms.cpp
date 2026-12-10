@@ -298,6 +298,9 @@ namespace br::render {
 			org::modules::ModulePipeline occupancy, capture, shading;
 			uint32_t shadingFlags = UINT32_MAX; // the host flags `shading` was requested for
 		} forward;
+		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
+		org::modules::ModulePipeline rayHit;
+		bool rayHitLive = false;
 		bool InFamily() const { return binding.program && binding.program->family.valid; }
 	};
 
@@ -369,10 +372,17 @@ namespace br::render {
 		return dispatch;
 	}
 
-	BrMaterialProgramTableStats LastBrMaterialProgramStats() {
+}
+
+namespace br::diagnostics {
+	MaterialProgramStats LastMaterialProgramStats() {
+		using namespace br::render;
 		std::scoped_lock lock(g_lastStatsMutex);
 		return g_lastStats;
 	}
+}
+
+namespace br::render {
 
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key) {
 		if (!IsMaterialProgramBinKey(key)) return {};
@@ -384,6 +394,7 @@ namespace br::render {
 		// A host geometry variant (stage 3f): CLod's fetch and the program host's resolve take that representation's path.
 		if ((key & kMaterialProgramReyesPatchGeometry) != 0u) defines.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
 		if ((key & kMaterialProgramVoxelGeometry) != 0u) defines.push_back({ L"PSO_CLOD_VOXEL", L"1" });
+		if ((key & kMaterialProgramRayHitGeometry) != 0u) defines.push_back({ L"PSO_CLOD_RAY_HIT", L"1" });
 		return defines;
 	}
 
@@ -663,6 +674,9 @@ namespace br::render {
 		m_forwardBuckets->ReplaceData(std::vector<uint32_t>(1024u, 0u));
 		m_bucketFlags = MakeTable<uint32_t>(64u, program_res::BucketFlags);
 		m_bucketFlags->ReplaceData(std::vector<uint32_t>(64u, 0u));
+		// No row's ray hits evaluate through a program yet.
+		m_rayHitBins = MakeTable<uint32_t>(1024u, program_res::RayHitBins);
+		m_rayHitBins->ReplaceData(std::vector<uint32_t>(1024u, UINT32_MAX));
 	}
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
@@ -679,6 +693,7 @@ namespace br::render {
 		resources[program_res::Displacement] = m_displacement;
 		resources[program_res::ForwardBuckets] = m_forwardBuckets;
 		resources[program_res::BucketFlags] = m_bucketFlags;
+		resources[program_res::RayHitBins] = m_rayHitBins;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
 		resources[::materials::surface::RecordPool] = m_recordPool;
@@ -1005,6 +1020,8 @@ namespace br::render {
 		stats.displacementDispatch = m_activeDisplacementDispatch;
 		for (const auto& program : m_programs) stats.forwardPrograms += !program->retired && program->forward.bucket != UINT32_MAX ? 1u : 0u;
 		stats.forwardLiveRows = m_forwardLiveRows;
+		for (const auto& program : m_programs) stats.rayHitPrograms += !program->retired && program->rayHitLive ? 1u : 0u;
+		stats.rayHitLiveRows = m_rayHitLiveRows;
 		return stats;
 	}
 
@@ -1041,6 +1058,8 @@ namespace br::render {
 				m_dirty = true;
 			}
 			program->forward = Program::ForwardBucket{};
+			program->rayHit = {};
+			program->rayHitLive = false;
 			program->bin = UINT32_MAX;
 			program->pipeline = {};
 			program->retired = true;
@@ -1063,6 +1082,13 @@ namespace br::render {
 			if (!program->requested || !program->pipeline) {
 				program->pipeline = RequestBrMaterialEvaluationProgram(flags);
 				program->requested = true;
+			}
+			// The ray hit variant (stage 7), made with the program, not on demand; it runs in the program's bin index.
+			if (!program->rayHit)
+				program->rayHit = RequestBrMaterialEvaluationProgram(static_cast<MaterialCompileFlags>(program->key | kMaterialProgramRayHitGeometry));
+			if (!program->rayHitLive && program->rayHit.Ready()) {
+				program->rayHitLive = true;
+				m_dirty = true;
 			}
 		}
 		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one.
@@ -1570,7 +1596,9 @@ namespace br::render {
 			std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
 			std::vector<DisplacementEntry> displacement(entries.size());
 			std::vector<uint32_t> forwardBuckets(entries.size(), 0u);
+			std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
 			uint32_t forwardLive = 0;
+			uint32_t rayHitLive = 0;
 			// The cases of the dispatch the displacing passes run (stage 4c2); none under the test switch.
 			static const bool diceFixed = [] {
 				char* value = nullptr;
@@ -1595,6 +1623,12 @@ namespace br::render {
 				if (entry.instance == 0u || entry.instance - 1u >= instanceRows.size()) continue;
 				const uint32_t programIndex = instanceRows[entry.instance - 1u].program;
 				if (programIndex >= m_programs.size()) continue;
+				// Its reflection hits evaluate through the program once its ray hit variant is built (stage 7), in the bin its pixels
+				// use.
+				if (m_programs[programIndex]->rayHitLive) {
+					rayHitBins[row] = entry.bin;
+					++rayHitLive;
+				}
 				// Its clusters draw in its program's forward bucket while that is live (stage 6): the row's binding names an instance of
 				// the program, so the bucket's kernel reads the row's instance.
 				if (const uint32_t bucket = m_programs[programIndex]->forward.bucket; bucket != UINT32_MAX) {
@@ -1624,6 +1658,8 @@ namespace br::render {
 			m_bindings->ReplaceData(std::move(entries));
 			m_displacement->ReplaceData(std::move(displacement));
 			m_forwardBuckets->ReplaceData(std::move(forwardBuckets));
+			m_rayHitBins->ReplaceData(std::move(rayHitBins));
+			m_rayHitLiveRows = rayHitLive;
 		}
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
 		if (!m_instances.Rows().empty()) m_rows->ReplaceData(m_instances.Rows());

@@ -270,6 +270,14 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			names.push_back(source.fileName + " (voxel)");
 			++result.voxelVariants;
 		}
+		// Its ray hit variant (stage 7: made with the program, BrMaterialPrograms.h), what reflection hits evaluate through.
+		{
+			auto rayHit = all;
+			rayHit.push_back({ L"PSO_CLOD_RAY_HIT", L"1" });
+			defines.push_back(std::move(rayHit));
+			names.push_back(source.fileName + " (ray hit)");
+			++result.rayHitVariants;
+		}
 		// A blended program's forward bucket (stage 6: made at bind, BrMaterialPrograms.h), without displacement, as the table
 		// makes it.
 		if (blended.contains(hash) && br::render::BrMaterialDisplacementCase(source) == 0u) {
@@ -292,16 +300,16 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
 				all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
 			for (auto& define : programDefines) all.push_back(std::move(define));
-			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL" }) {
+			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL", L"PSO_CLOD_RAY_HIT" }) {
 				auto defs = all;
 				if (variant[0] != L'\0') defs.push_back({ variant, L"1" });
 				defines.push_back(std::move(defs));
 				names.push_back(proxy->source.fileName + " (proxy)");
-				++result.proxyVariants;
+				++(std::wstring_view(variant) == L"PSO_CLOD_RAY_HIT" ? result.rayHitVariants : result.proxyVariants);
 			}
 		}
 	}
-	result.programs = defines.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants;
+	result.programs = defines.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants - result.rayHitVariants;
 	if (!defines.empty()) InitializeShaderArtifactCompiler();
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Shaders", defines.size(),
 		[&](std::size_t index) {
@@ -374,10 +382,10 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 
 std::string br::assets::ContentMaterialPrograms::Describe() const
 {
-	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants); {} not "
+	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants, {} ray hit variants); {} not "
 		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
 		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines",
-		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
+		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
 		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines);
 }
 

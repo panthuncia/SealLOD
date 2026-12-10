@@ -73,6 +73,12 @@ Its AVBOIT pipelines compile the program with `BR_MATERIALS_FORWARD_PROGRAM` (`c
 goes forward once its bucket is published and its three AVBOIT pipelines are ready. See
 [Materials_Cutover.md](Materials_Cutover.md) stage 6.
 
+Ray-traced reflections (OP5 stage 7): every program, the proxy too, also compiles a ray hit variant
+(`PSO_CLOD_RAY_HIT`). It reads the hit record instead of the visibility buffer and uses the same bin. The table owns
+`RayHitBins` (per material row, the program's bin, or ~0). A row's entry is set once its program's ray hit variant is
+ready. Reflection hits classify against it into their own bins, and the hit chain appends its records after the
+primary chain's in the same pool. See [Materials_Cutover.md](Materials_Cutover.md) stage 7.
+
 Registered kinds (OP5 stage 4e): a description with a registered extension kind binds when the kind's schema can state it
 (Materials_Cutover.md §5 stage 4e). Its program writes closure 0 as the kind, with the base's Slab values and the record the
 kernel encodes from the description's parameters (`SlabExtensionEncodeRecord`). The header and the guide planes are the

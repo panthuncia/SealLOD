@@ -101,6 +101,15 @@ uint MaterialsHostClusterBin(uint clusterIndex)
     return isReyesPatch ? MaterialsHostProgramGeometryVariantBin(binding.z, variantBin) : binding.y;
 }
 
+// The hit classification (stage 7; docs/material/Materials_Cutover.md): with MATERIALS_HOST_RAY_HITS a sample is a reflection
+// ray's hit at a pixel (RayTracedReflectionsPass.h's hit buffer, UintRootConstant19), listed under its program's bin while its
+// material row is live on a program whose ray hit variant is built (Materials::Programs::RayHitBins). Other hits are the fixed
+// hit shade's.
+#if defined(MATERIALS_HOST_RAY_HITS)
+#include "include/reflections/rayTracedReflectionHitRecord.hlsli"
+#define MATERIALS_HOST_RAY_HITS_BUFFER UintRootConstant19
+#endif
+
 uint2 MaterialsHostClassifyExtent()
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
@@ -110,6 +119,18 @@ uint2 MaterialsHostClassifyExtent()
 bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibility)
 {
     bin = 0u;
+#if defined(MATERIALS_HOST_RAY_HITS)
+    visibility = 0u;
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<CLodRtReflectionHit> hits = ResourceDescriptorHeap[MATERIALS_HOST_RAY_HITS_BUFFER];
+    const CLodRtReflectionHit hit = hits[pixel.y * perFrame.screenResX + pixel.x];
+    if (hit.drawRecord == CLOD_RT_REFLECTION_NO_HIT)
+    {
+        return false;
+    }
+    bin = CLodRtReflectionHitBin(hit);
+    return bin != 0xFFFFFFFFu;
+#else
     Texture2D<uint64_t> visibilityTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PrimaryCamera::VisibilityTexture)];
     visibility = visibilityTexture[pixel];
     if (visibility == 0xFFFFFFFFFFFFFFFF)
@@ -126,6 +147,7 @@ bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibili
     }
     bin = MaterialsHostClusterBin(clusterIndex);
     return true;
+#endif
 }
 
 #endif // HOST_MATERIALS_CLASSIFY_HLSLI

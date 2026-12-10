@@ -55,8 +55,10 @@ struct ContentMaterialPrograms {
 	std::size_t reyesVariants = 0;
 	// Two-sided programs' voxel fetch variants (stage 5b): what the runtime makes at bind for rows with voxel geometry.
 	std::size_t voxelVariants = 0;
-	// The proxy program's three geometry variants (stage 5c): what every material renders through until its program is live.
+	// The proxy program's geometry variants (stage 5c; its ray hit variant counts under rayHitVariants): what every material renders through until its program is live.
 	std::size_t proxyVariants = 0;
+	// Every program's and the proxy's ray hit variant (stage 7): what reflection hits evaluate through.
+	std::size_t rayHitVariants = 0;
 	// Blended programs (stage 6) and their forward AVBOIT pipelines compiled (occupancy, capture, shading per host flag set).
 	std::size_t forwardPrograms = 0;
 	std::size_t forwardPipelines = 0;

@@ -1,6 +1,7 @@
 // Material classification (Materials_Module_Plan.md stage 8; include/materialClassification.hlsli): the passes
 // materials::evaluation runs before evaluation, in order. Root constants (src/MaterialEvaluation.cpp):
-//   ClearMaterialCountersCS, BlockScanCS, BuildEvaluateIndirectArgsCS   UintRootConstant0 = bins
+//   ClearMaterialCountersCS                                             UintRootConstant0 = bins, UintRootConstant1 = keep the record cursor
+//   BlockScanCS, BuildEvaluateIndirectArgsCS                            UintRootConstant0 = bins
 //   BlockOffsetsCS                                                      UintRootConstant0 = bins, UintRootConstant1 = blocks
 //   MaterialHistogramCS, BuildPixelListCS                               the host's (materials_classify.hlsli reads its own)
 //
@@ -33,8 +34,9 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
     }
     // The surface record pool's allocation cursor (layout 7, materialSurfaceWrite.hlsli): allocation is per frame. Word 0 ends
     // the frame at the words its pixels asked for, fitted or not; the host reads it back and grows the pool to it
-    // (Materials_Program_Bins.md "Record pool").
-    if (tid.x == 0u)
+    // (Materials_Program_Bins.md "Record pool"). A second classification (UintRootConstant1 = 1, Options::appendRecords) keeps
+    // it: its records follow the primary classification's.
+    if (tid.x == 0u && UintRootConstant1 == 0u)
     {
         RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[MaterialsHostSurfaceRecordCursor()];
         recordCursor[0] = 0u;

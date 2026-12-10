@@ -32,6 +32,8 @@
 //   Materials::Programs::ForwardBuckets  uint per material table row: its program's forward raster bucket + 1 while the row is
 //                                   live on a blended program with a live forward bucket (stage 6, below); 0: the row's own
 //   Materials::Programs::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap keeps skinned buckets)
+//   Materials::Programs::RayHitBins  uint per material table row: the bin its reflection ray hits list under while the row is
+//                                   live on a program whose ray hit variant is built (stage 7, below); ~0: the fixed hit shade
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
@@ -82,6 +84,13 @@
 // (Materials::Programs::ForwardBuckets, read by clodHostMaterial.hlsli's ClodHostRasterBucket). Until then, and for rows on the
 // proxy, the row's clusters keep their own bucket and the fixed forward path. Skinned geometry keeps its own bucket.
 //
+// Ray-traced reflections (stage 7; docs/material/Materials_Cutover.md): the table requests every program's ray hit variant
+// (kMaterialProgramRayHitGeometry, PSO_CLOD_RAY_HIT) at its first commit. The preprocess compiles it for every program and the
+// proxy. Once built, each row live on the program lists its hits under the program's bin in the hit classification
+// (Materials::Programs::RayHitBins, read by materials_classify.hlsli under MATERIALS_HOST_RAY_HITS). The variant evaluates the
+// kernel at the hit with ray-cone derivatives and stores layout 7 in the hit surface (Integrations/Materials/Evaluation
+// BrMaterialEvaluation.h). Other hits keep the fixed hit shade.
+//
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
 // them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
 // MaterialFeedback.h: per role, its base and log2 offset, the offsets evaluated per instance when bound). A role with no base
@@ -107,6 +116,7 @@
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <BasicRenderer/Assets/MaterialProgramBinding.h>
+#include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialInstanceData.h>
@@ -126,9 +136,15 @@ namespace br::render {
 	// A program bin key's host geometry variant bits (stage 3f): its Reyes patch and voxel variants.
 	inline constexpr uint64_t kMaterialProgramReyesPatchGeometry = 1ull << 62;
 	inline constexpr uint64_t kMaterialProgramVoxelGeometry = 1ull << 61;
+	// A program's ray hit variant (stage 7): the program's evaluation over reflection ray hits (PSO_CLOD_RAY_HIT). It runs in the
+	// hit classification's bins, which reuse the program's bin index, so it has no bin of its own.
+	inline constexpr uint64_t kMaterialProgramRayHitGeometry = 1ull << 60;
 	inline bool IsMaterialProgramBinKey(uint64_t key) { return (key & kMaterialProgramBinFlag) != 0u; }
 	// The root constant the classification reads the binding table's rows from (materials_classify.hlsli, UintRootConstant18).
 	inline constexpr uint32_t kProgramBindingRowsConstant = 18;
+	// The root constant the hit classification and the ray hit variants read the hit buffer's descriptor from (stage 7;
+	// materials_classify.hlsli, materials_surface.hlsli: UintRootConstant19).
+	inline constexpr uint32_t kRayHitsConstant = 19;
 
 	namespace program_res {
 		inline constexpr const char* Bindings = "Materials::Programs::Bindings";
@@ -142,6 +158,7 @@ namespace br::render {
 		inline constexpr const char* Displacement = "Materials::Programs::Displacement";
 		inline constexpr const char* ForwardBuckets = "Materials::Programs::ForwardBuckets";
 		inline constexpr const char* BucketFlags = "Materials::Programs::BucketFlags";
+		inline constexpr const char* RayHitBins = "Materials::Programs::RayHitBins";
 	} // namespace program_res
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases.
@@ -208,28 +225,8 @@ namespace br::render {
 	// a binding does, and returns the program bin's shader defines without the renderer's base defines
 	// (materials::evaluation::ProgramBinDefines); empty with `error` set when the file cannot be written.
 	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error);
-	struct BrMaterialProgramTableStats;
-	// The program table's stats as of its last commit (the demo's material.programs command).
-	BrMaterialProgramTableStats LastBrMaterialProgramStats();
+	using BrMaterialProgramTableStats = br::diagnostics::MaterialProgramStats;
 
-	struct BrMaterialProgramTableStats {
-		uint32_t programs = 0;         // generated programs with a bin or waiting for one
-		uint32_t retiredPrograms = 0;  // programs whose bin was released after they went unused
-		uint32_t binsHeld = 0;         // registry slots held by programs
-		uint32_t binEnd = 0;           // one past the highest bin held; stays put when released bins are reused
-		uint32_t liveRows = 0;         // material rows evaluated by a program
-		uint32_t pendingRows = 0;      // rows waiting for their program's pipeline or bin
-		uint32_t proxyRows = 0;        // rows rendering through the proxy program (stage 5c)
-		uint32_t coalescedPrograms = 0; // programs whose rows run on a family parent (stage 5d)
-		uint32_t coalescedRows = 0;     // material rows live on a parent program's instance (coalesced or waiting)
-		uint32_t instanceRows = 0;     // instance rows in the pool, in use or free
-		uint32_t freeInstanceRows = 0; // instance rows freed and not taken again
-		uint32_t geometryVariantBins = 0;      // Reyes and voxel variant bins held (stage 3f)
-		uint32_t displacementLiveRows = 0;     // material rows whose Reyes patches displace through their program (stage 4c2)
-		uint64_t displacementDispatch = 0;     // the displacement dispatch the displacing passes ran at the last commit
-		uint32_t forwardPrograms = 0;          // blended programs with a live forward bucket (stage 6)
-		uint32_t forwardLiveRows = 0;          // material rows whose clusters draw in their program's forward bucket
-	};
 
 	class BrMaterialProgramTable {
 	public:
@@ -395,8 +392,10 @@ namespace br::render {
 		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
 		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_forwardBuckets; // per material row: forward bucket + 1, or 0
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_rayHitBins;     // per material row: its ray hits' bin, or ~0
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_bucketFlags;    // per published raster bucket: its flags
 		std::vector<uint32_t> m_publishedBucketFlags;                       // the flags m_bucketFlags holds
+		uint32_t m_rayHitLiveRows = 0;                                      // rows the last upload lists for the hit classification
 		uint32_t m_forwardLiveRows = 0;                                     // rows the last upload moved to a forward bucket
 		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit
 		uint32_t m_displacementLiveRows = 0;       // rows the last upload marked live

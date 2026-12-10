@@ -340,6 +340,12 @@ private:
 	std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_blockSumsBuffer;
 	std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_scannedBlockSumsBuffer;
 	std::shared_ptr<DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>> m_materialEvaluationCommandBuffer;
+	// The hit classification's per-bin buffers (stage 7: BrMaterialEvaluation.h MakeBrMaterialHitEvaluationOptions), registered
+	// under BrRayHitResourceName and sized with the ones above.
+	struct HitClassificationBuffers {
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> pixelCounts, offsets, writeCursors, blockSums, scannedBlockSums, recordBases;
+		std::shared_ptr<DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>> commands;
+	} m_hitBins;
 
 	std::unique_ptr<TextureStreamingManager> m_textureStreamingManager;
 	std::vector<uint32_t> m_dirtyMaterialIDs;

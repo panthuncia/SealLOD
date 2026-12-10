@@ -3,10 +3,16 @@
 
 // BasicRenderer's surface targets for the module's surface write (MaterialsShaders/include/surfaceTargets.hlsli): the
 // Builtin::Surface names its graph registers the module's targets under (SurfaceContract.h's names, generated
-// BuiltinResources.h), and the primary camera's view direction at a pixel.
+// BuiltinResources.h), and the primary camera's view direction at a pixel. A program's ray hit variant (PSO_CLOD_RAY_HIT) writes
+// the hit surface, which its pass names under the same names, and sees along the hit's ray.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
+#if defined(PSO_CLOD_RAY_HIT)
+#include "include/reflections/rayTracedReflectionHitRecord.hlsli"
+// The hit buffer (BrMaterialEvaluation.cpp, kRayHitsConstant).
+#define MATERIALS_HOST_RAY_HITS_BUFFER UintRootConstant19
+#endif
 
 uint MaterialsHostSurfaceTarget(uint target)
 {
@@ -51,6 +57,11 @@ uint MaterialsHostSurfaceRecordCursor()
 float3 MaterialsHostSurfaceView(uint2 pixel)
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+#if defined(PSO_CLOD_RAY_HIT)
+    // A program's ray hit variant (stage 7): the hit is seen along its ray.
+    StructuredBuffer<CLodRtReflectionHit> hits = ResourceDescriptorHeap[MATERIALS_HOST_RAY_HITS_BUFFER];
+    return -hits[pixel.y * perFrame.screenResX + pixel.x].direction;
+#else
     StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
     const Camera camera = cameras[perFrame.mainCameraIndex];
     float2 uv = (float2(pixel) + 0.5f) / float2(perFrame.screenResX, perFrame.screenResY);
@@ -58,6 +69,7 @@ float3 MaterialsHostSurfaceView(uint2 pixel)
     const float2 ndc = uv * 2.0f - 1.0f;
     const float3 towardViewerVS = -normalize(float3(ndc.x * camera.projectionInverse[0][0], ndc.y * camera.projectionInverse[1][1], -1.0f));
     return normalize(mul(float4(towardViewerVS, 0.0f), camera.viewInverse).xyz);
+#endif
 }
 
 #endif // HOST_MATERIALS_SURFACE_HLSLI

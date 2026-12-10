@@ -33,6 +33,7 @@
 #endif
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
 #include <BasicRenderer/Diagnostics/SettingsCommands.h>
+#include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <ExampleMaterialKinds/ExternalDiffuse.h>
 #include <Hair/HairCommands.h>
 #include <Hair/HairExtension.h>
@@ -44,7 +45,6 @@
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include "Integrations/CLod/BrCLodBindings.h"
-#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
 #include <ProceduralWindIntegration/BrWindBindings.h>
@@ -3010,11 +3010,13 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             return nlohmann::json{ { "posted", true }, { "object", object }, { "slot", slot } };
         });
         m_commands.Register("material.programs", [](const br::diagnostics::ControlRequest&) {
-            const auto stats = br::render::LastBrMaterialProgramStats();
+            const auto stats = br::diagnostics::LastMaterialProgramStats();
             return nlohmann::json{ { "programs", stats.programs }, { "retired", stats.retiredPrograms }, { "bins", stats.binsHeld }, { "bin_end", stats.binEnd },
                 { "live_rows", stats.liveRows }, { "pending_rows", stats.pendingRows }, { "instance_rows", stats.instanceRows },
                 { "free_instance_rows", stats.freeInstanceRows }, { "geometry_variant_bins", stats.geometryVariantBins },
-                { "displacement_live_rows", stats.displacementLiveRows }, { "displacement_dispatch", stats.displacementDispatch } };
+                { "displacement_live_rows", stats.displacementLiveRows }, { "displacement_dispatch", stats.displacementDispatch },
+                { "forward_programs", stats.forwardPrograms }, { "forward_live_rows", stats.forwardLiveRows },
+                { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
             const uint32_t x = request.args.at("x").get<uint32_t>();

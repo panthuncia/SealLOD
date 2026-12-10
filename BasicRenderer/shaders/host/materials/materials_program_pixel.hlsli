@@ -5,10 +5,14 @@
 // docs/material/Materials_Program_Bins.md): CLod's visibility fetch with world derivatives, the instance the pixel's material
 // is bound to (Materials::Programs::Bindings by material table row, then Materials::Programs::Rows), and the pixel's identity
 // from the material table row. A program's host geometry variants (Reyes patches, voxels) compile
-// this with PSO_CLOD_REYES_PATCH or PSO_CLOD_VOXEL. Classification lists a pixel under a program's bin only through its binding
+// this with PSO_CLOD_REYES_PATCH or PSO_CLOD_VOXEL, and its ray hit variant (stage 7) with PSO_CLOD_RAY_HIT: the sample is
+// a reflection ray's hit (RayTracedReflectionsPass.h). Classification lists a pixel under a program's bin only through its binding
 // (materials_classify.hlsli), so every pixel here has one.
 
 #include "MaterialsHost/materials_program_host.hlsli"
+#if defined(PSO_CLOD_RAY_HIT)
+#include "CLodShaders/include/clodFetchPathHit.hlsli"
+#endif
 #if defined(PSO_CLOD_REYES_PATCH)
 #include "include/materials/clodReyesDisplace.hlsli"
 #include "include/materials/clodProgramDisplacement.hlsli"
@@ -51,7 +55,41 @@ void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFr
 // density (a pixel's object-space size), for coordinate bases that read positions.
 bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out ClodGeometrySample geo)
 {
-#if defined(PSO_CLOD_REYES_PATCH)
+#if defined(PSO_CLOD_RAY_HIT)
+    // A reflection ray's hit (stage 7): the hit's triangle at its barycentrics, with derivatives from the ray cone
+    // (clodFetchPathHit.hlsli CLodPathHitBarycentrics: coneWidth across the ray, stretched along it at grazing angles).
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<CLodRtReflectionHit> hits = ResourceDescriptorHeap[MATERIALS_HOST_RAY_HITS_BUFFER];
+    const CLodRtReflectionHit hit = hits[pixel.y * perFrame.screenResX + pixel.x];
+    geo = (ClodGeometrySample)0;
+    if (hit.drawRecord == CLOD_RT_REFLECTION_NO_HIT)
+    {
+        return false;
+    }
+    g_clodRtPackedCluster = hit.packedCluster;
+    g_clodRtHitTransformIndex = hit.transformIndex;
+    g_clodRtBarycentrics = hit.barycentrics;
+    g_clodRtConeWidth = hit.coneWidth;
+    geo.isBackface = hit.frontFace == 0u;
+    geo.pixel = pixel;
+    const MeshletResolveData md = LoadMeshletResolveData(0u);
+    geo.md = md;
+    geo.packedVisibleCluster = hit.packedCluster;
+    geo.triangleIndex = hit.primitive;
+    geo.meshletIndex = md.drawcallAndMeshlet.y;
+    geo.geometryGroupIndex = CLodVisibleClusterGroupID(hit.packedCluster);
+    geo.drawRecordIndex = hit.drawRecord;
+    geo.instanceTransformIndex = ClodHostLoadDrawRecord(md.objAndMesh.x).instanceTransformIndex; // ClodFetchStableSceneId
+    geo.assemblyTransformIndex = hit.transformIndex;
+    geo.linearDepth = hit.t;
+    geo.materialSlot = md.materialSlot;
+    if (hit.primitive >= md.triangleCount)
+    {
+        return false;
+    }
+    ClodFetchPathHitSurface(geo, hit.barycentrics, hit.direction, hit.coneWidth, true);
+    return true;
+#elif defined(PSO_CLOD_REYES_PATCH)
     if (!ClodFetchVisKey(visibility, pixel, false, cam, geo))
     {
         return false;
@@ -124,7 +162,14 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     }
     row = rows[binding.x - 1u];
     input.instanceRow = binding.x - 1u;
-#if !defined(PSO_CLOD_VOXEL)
+#if defined(PSO_CLOD_RAY_HIT)
+    // A two-sided program's back face, hit by a ray, shades the side facing the ray: the normals turn over, as in raster below.
+    if (MATERIAL_PROGRAM::kTwoSided != 0u && input.geo.isBackface)
+    {
+        input.geo.normalWS = -input.geo.normalWS;
+        input.geo.normalOS = -input.geo.normalOS;
+    }
+#elif !defined(PSO_CLOD_VOXEL)
     // A two-sided program seen from behind shades the side facing the viewer: the interpolated normals turn over, and with
     // them the cotangent frames built from them, so a normal map's result turns over too (the fixed resolve's
     // VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE; docs/material/Materials_Cutover.md stage 5b, D7).

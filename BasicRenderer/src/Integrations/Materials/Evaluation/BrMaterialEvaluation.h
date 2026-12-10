@@ -5,6 +5,9 @@
 // and a pixel's geometry comes from CLod's visibility fetch (shaders/host/materials/).
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <Materials/MaterialEvaluation.h>
@@ -12,14 +15,30 @@
 #include "BasicRenderer/Pipeline/DrawWorkload.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
 
+namespace org {
+    class Buffer;
+    class ResourceGroup;
+}
+
 namespace br::render {
     struct PublishedMaterialState;
 
     // The pass options for the graph being built: the module host, the staged shader root, BR's declarations and frames.
     // terrainRegionInGraph: the graph being built has the terrain region passes (TerrainRegionMaterialEvaluationTechnique), so
     // the main evaluation leaves terrain to them.
-    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled,
+    ::materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled,
         bool terrainRegionInGraph);
+
+    // The hit classification (stage 7; docs/material/Materials_Cutover.md): the module's seven passes over reflection ray hits
+    // (RayTracedReflectionsPass.h's hit buffer, `hits`). A hit lists under its program's bin while its material row is live on a
+    // program whose ray hit variant is built (Materials::Programs::RayHitBins); each program bin evaluates through that variant
+    // (kMaterialProgramRayHitGeometry). The classification's buffers and the surface targets are the host's under
+    // BrRayHitResourceName; the record pool and its cursor are shared, and its records follow the primary ones (appendRecords).
+    ::materials::evaluation::Options MakeBrMaterialHitEvaluationOptions(std::shared_ptr<org::ResourceGroup> clodSlabs,
+        std::shared_ptr<org::Buffer> hits, bool terrainRvtEnabled);
+    // The name the hit classification's stand-in for a module resource is registered under (the record pool, its cursor and
+    // the bins' record words are shared: their own names).
+    std::string BrRayHitResourceName(std::string_view moduleName);
 
     // The defines of the evaluation program for a shader key (the material's compile flags, GetMaterialEvaluationShaderKey).
     std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialCompileFlags shaderKey);

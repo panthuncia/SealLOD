@@ -54,6 +54,15 @@
 // without a height map. With MATERIALS_HOST_POINT_ONLY (CLod's dicing passes) the host has only points: it needs nothing of
 // CLod's visibility fetch.
 
+#if defined(PSO_CLOD_RAY_HIT)
+// A program's ray hit variant (stage 7): CLod's fetch takes the hit's cluster and transform from these, set per sample by
+// MaterialsProgramFetch (materials_program_pixel.hlsli), as the path tracer's hits do.
+#define CLOD_RESOLVE_RAY_HIT 1
+static uint4 g_clodRtPackedCluster;
+static uint g_clodRtHitTransformIndex = 0xFFFFFFFFu;
+static float2 g_clodRtBarycentrics;
+static float g_clodRtConeWidth;
+#endif
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"

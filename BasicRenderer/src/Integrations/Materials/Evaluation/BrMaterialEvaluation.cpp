@@ -14,6 +14,7 @@
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include <BasicRenderer/Pipeline/MaterialEvalVariants.h>
 #include <Materials/Materials.h>
+#include <Materials/SurfaceContract.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -26,6 +27,7 @@
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "Pipeline/PipelineState/PSOManager.h"
+#include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 
@@ -213,7 +215,107 @@ namespace br::render {
                 return true;
             }
         }
+
+        // The hit classification (stage 7). Histogram and pixel list: the hits and the rows' ray hit bins.
+        HostBindings DeclareHitClassify(org::PassBuilder& builder, const std::shared_ptr<org::Buffer>& hits) {
+            HostBindings bindings;
+            bindings.constants.push_back(ViewConstant(kRayHitsConstant, builder.ShaderResource(hits)));
+            builder.ShaderResource(program_res::RayHitBins);
+            builder.ConstantBuffer(Builtin::PerFrameBuffer);
+            return bindings;
+        }
+
+        // Evaluation of hits: the hit, CLod's fetch from the hit's cluster (no visible cluster buffer, no Reyes), and what the
+        // program host reads.
+        HostBindings DeclareHitEvaluate(org::PassBuilder& builder, const std::shared_ptr<org::ResourceGroup>& clodSlabs,
+            const std::shared_ptr<org::Buffer>& hits, bool terrainRvtEnabled) {
+            HostBindings bindings;
+            bindings.constants.push_back(ViewConstant(kRayHitsConstant, builder.ShaderResource(hits)));
+            for (const uint32_t index : { VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX,
+                     VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, VISBUF_REYES_TESS_TABLE_CONFIGS_DESCRIPTOR_INDEX,
+                     VISBUF_REYES_TESS_TABLE_VERTICES_DESCRIPTOR_INDEX, VISBUF_REYES_TESS_TABLE_TRIANGLES_DESCRIPTOR_INDEX })
+                bindings.constants.push_back(ValueConstant(index, UINT32_MAX));
+            bindings.constants.push_back(ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, UINT32_MAX));
+            if (clodSlabs) builder.ShaderResource(ResourceGroupResolver(clodSlabs));
+            builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
+            builder.ShaderResource(Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
+                Builtin::PerObjectBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::CameraBuffer,
+                Builtin::NormalMatrixBuffer, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
+                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
+                Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
+                Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
+                Builtin::SkeletonResources::InverseSkinMatrices, Builtin::PerMaterialOpenPBRDataBuffer);
+            builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
+                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement);
+            // Materials seen in reflections ask for their mips like any others.
+            builder.UnorderedAccess(program_res::Footprints);
+            builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
+            builder.ConstantBuffer(Builtin::PerFrameBuffer);
+            DeclareBrTerrainSampling(builder, terrainRvtEnabled);
+            if (!terrainRvtEnabled) bindings.absentPrefixes = kRvtPrefixes;
+            return bindings;
+        }
+
+        bool MakeHitFrame(const org::IHostExecutionData* hostData, Stage stage, Frame& frame) {
+            const FrameContext context = ContextOf(hostData);
+            if (!context.present) return false;
+            const auto* materials = context.materials.get();
+            switch (stage) {
+            case Stage::Histogram:
+            case Stage::PixelList:
+                frame.width = context.resolution.x;
+                frame.height = context.resolution.y;
+                return true;
+            case Stage::Evaluate:
+                // Every program bin's ray hit variant; the pass skips one not built yet, and no hit lists under it until it is
+                // (RayHitBins goes live with the variant).
+                if (!context.update || !materials) return false;
+                VisitMaterialEvaluationPrograms(*materials, false, context.update->outputType,
+                    [&](MaterialCompileFlags, MaterialCompileFlags shaderKey, uint32_t slot) {
+                        const uint64_t key = static_cast<uint64_t>(shaderKey);
+                        if (!IsMaterialProgramBinKey(key) || (key & (kMaterialProgramReyesPatchGeometry | kMaterialProgramVoxelGeometry)) != 0u) return;
+                        frame.programs.push_back({ key | kMaterialProgramRayHitGeometry, slot });
+                    });
+                return true;
+            default:
+                frame.bins = materials ? materials->compileFlagSlotsUsed : 0u;
+                return true;
+            }
+        }
     } // namespace
+
+    std::string BrRayHitResourceName(std::string_view moduleName) {
+        // Shared with the primary classification: the pool and cursor its records follow, and the per-bin record words.
+        if (moduleName == ::materials::surface::RecordPool || moduleName == ::materials::surface::RecordCursor
+            || moduleName == ::materials::evaluation::res::BinRecordWords)
+            return std::string(moduleName);
+        return "br.reflection-hits/" + std::string(moduleName);
+    }
+
+    materials::evaluation::Options MakeBrMaterialHitEvaluationOptions(std::shared_ptr<org::ResourceGroup> clodSlabs,
+        std::shared_ptr<org::Buffer> hits, bool terrainRvtEnabled) {
+        if (!hits) throw std::invalid_argument("materials::evaluation: the hit classification needs the hit buffer");
+        materials::evaluation::Options options;
+        options.host = &ModuleHost();
+        options.shaderDirectory = BrModuleShaderDirectory(materials::kShaderPrefix);
+        options.declare = [clodSlabs, hits, terrainRvtEnabled](org::PassBuilder& builder, Stage stage) -> HostBindings {
+            switch (stage) {
+            case Stage::Histogram:
+            case Stage::PixelList: return DeclareHitClassify(builder, hits);
+            case Stage::Evaluate: return DeclareHitEvaluate(builder, clodSlabs, hits, terrainRvtEnabled);
+            case Stage::Reset:
+            case Stage::Commands: builder.ConstantBuffer(Builtin::PerFrameBuffer); return {};
+            default: return {};
+            }
+        };
+        options.frame = [](const org::IHostExecutionData* hostData, Stage stage, Frame& frame) { return MakeHitFrame(hostData, stage, frame); };
+        options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(static_cast<MaterialCompileFlags>(key)); };
+        options.resourceName = [](std::string_view name) { return BrRayHitResourceName(name); };
+        options.classifyDefines = { { L"MATERIALS_HOST_RAY_HITS", L"1" } };
+        options.label = ".RayHits";
+        options.appendRecords = true;
+        return options;
+    }
 
     void VisitMaterialEvaluationPrograms(const PublishedMaterialState& materials, bool terrainEvaluation, uint32_t outputType,
         const std::function<void(MaterialCompileFlags, MaterialCompileFlags, uint32_t)>& consume) {

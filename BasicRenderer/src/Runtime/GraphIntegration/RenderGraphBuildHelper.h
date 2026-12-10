@@ -599,8 +599,46 @@ inline void BuildRayTracedReflectionPasses(org::RenderGraph* graph, std::shared_
     org::memory::SetResourceUsageHint(*rtReflectionTexture, "Post-Processing resources");
     graph->RegisterResource(Builtin::PostProcessing::ScreenSpaceReflections, rtReflectionTexture);
 
-    graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Pass", std::move(slabs), terrainRvt);
+    // Trace, classify the hits by program and evaluate them into the hit surface, then shade (RayTracedReflectionsPass.h; stage 7).
+    auto hits = RayTracedReflectionsPass::CreateHitBuffer();
+    ::materials::surface::CreateTargets(resolution.x, resolution.y, [graph](std::string_view name, std::shared_ptr<org::Resource> resource) {
+        graph->RegisterResource(br::render::BrRayHitResourceName(name), std::move(resource));
+    });
+    {
+        struct PixelRefPOD { uint32_t pixelXY; uint32_t visibilityKey[2]; };
+        auto pixelList = org::Buffer::CreateUnmaterializedStructuredBuffer(uint64_t(resolution.x) * resolution.y, sizeof(PixelRefPOD), true,
+            false, false, rhi::HeapType::DeviceLocal);
+        pixelList->SetAllowAlias(true);
+        pixelList->SetName("ReflectionHits::PixelListBuffer");
+        graph->RegisterResource(br::render::BrRayHitResourceName(materials::evaluation::res::PixelList), pixelList);
+        auto total = org::Buffer::CreateUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
+        total->SetAllowAlias(true);
+        total->SetName("ReflectionHits::TotalPixelCountBuffer");
+        graph->RegisterResource(br::render::BrRayHitResourceName(materials::evaluation::res::TotalPixelCount), total);
+    }
+    graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Pass", RayTracedReflectionsPass::Mode::Trace, hits, slabs, terrainRvt);
     TagPassTechnique(graph, "Ray Traced Reflections Pass", "Ray Tracing::Reflections");
+    {
+        using materials::evaluation::Pass;
+        using materials::evaluation::Stage;
+        const auto options = br::render::MakeBrMaterialHitEvaluationOptions(slabs, hits, terrainRvt);
+        const struct { const char* name; Stage stage; } passes[] = {
+            { "ReflectionHitCounterResetPass", Stage::Reset },
+            { "ReflectionHitHistogramPass", Stage::Histogram },
+            { "ReflectionHitBlockScanPass", Stage::BlockScan },
+            { "ReflectionHitBlockOffsetsPass", Stage::BlockOffsets },
+            { "ReflectionHitPixelListPass", Stage::PixelList },
+            { "ReflectionHitCommandsPass", Stage::Commands },
+            { "ReflectionHitEvaluatePass", Stage::Evaluate },
+        };
+        for (const auto& pass : passes) {
+            graph->BuildPass<Pass>(pass.name, options, pass.stage);
+            TagPassTechnique(graph, pass.name, "Ray Tracing::Reflections");
+        }
+    }
+    graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Shade Pass", RayTracedReflectionsPass::Mode::Shade, hits, std::move(slabs),
+        terrainRvt);
+    TagPassTechnique(graph, "Ray Traced Reflections Shade Pass", "Ray Tracing::Reflections");
 
     graph->BuildPass<SpecularIBLPass>("Specular IBL & RT Reflections Composite Pass");
     TagPassTechnique(graph, "Specular IBL & RT Reflections Composite Pass", "Ray Tracing::Reflections");

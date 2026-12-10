@@ -1,4 +1,5 @@
-// Reflections, second stage: shade each hit with the same material resolve and light loop as primary surfaces. The resolve
+// Reflections, second stage: shade each hit with the same material resolve and light loop as primary surfaces. Hits whose
+// material is live on a program are left to rayTracedReflectionProgramShade.hlsl (stage 7). The resolve
 // is compiled with CLOD_RESOLVE_RAY_HIT, which takes barycentrics from the ray and gradients from a ray cone instead of
 // projecting a pixel. Built twice: without PSO_TERRAIN for everything else, and with it for terrain, each skipping the other.
 #define CLOD_RESOLVE_RAY_HIT 1
@@ -39,6 +40,10 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
     if (hit.drawRecord == CLOD_RT_REFLECTION_NO_HIT) {
         return;
     }
+    // A hit on a material live on a program was evaluated into the hit surface: rayTracedReflectionProgramShade.hlsl lights it.
+    if (CLodRtReflectionHitBin(hit) != 0xFFFFFFFFu) {
+        return;
+    }
 
     StructuredBuffer<PerMeshBuffer> perMeshBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMeshBuffer)];
     const PerMeshBuffer perMesh = perMeshBuffer[LoadMeshTemplateForDraw(hit.drawRecord).materialSlotBase];
@@ -54,10 +59,7 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
     }
 #endif
 
-    StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
-    const CLodRtClasInfo info = clasInfo[hit.clasSlot];
-    g_clodRtPackedCluster = CLodPackVisibleCluster(perFrame.mainCameraIndex, hit.drawRecord, info.localMeshlet, CLodRtClasGroup(info),
-        info.slabDescriptor, info.pageOffsetUnits << CLOD_PACKED_VISIBLE_CLUSTER_PAGE_OFFSET_SHIFT, CLOD_PACKED_VISIBLE_CLUSTER_INVALID_SHADOW_CLIPMAP_INDEX);
+    g_clodRtPackedCluster = hit.packedCluster;
     g_clodRtHitTransformIndex = hit.transformIndex;
     g_clodRtBarycentrics = hit.barycentrics;
     g_clodRtConeWidth = hit.coneWidth;
