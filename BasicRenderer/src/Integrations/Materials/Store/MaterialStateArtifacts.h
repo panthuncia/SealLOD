@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
@@ -25,6 +26,7 @@ struct MaterialRowArtifact {
     std::uint32_t materialID = 0, materialSlot = 0; std::uint64_t sourceRevision = 0;
     PerMaterialCB base{}; PerMaterialEvalCB evaluation{}; PerMaterialOpenPBRCB openPbr{}; PerMaterialSlabCB slab{};
     std::vector<::materials::MaterialBindingSpanEntry> bindings; // MaterialUsageBatchEntry::bindings
+    std::shared_ptr<const MaterialDescription> programSource; std::string name; // MaterialUsageBatchEntry::programSource, name
 };
 
 inline constexpr std::uint64_t kMaterialBaseTableVariant = 1;

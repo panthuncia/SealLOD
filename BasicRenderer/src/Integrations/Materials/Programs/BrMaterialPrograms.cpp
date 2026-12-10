@@ -96,6 +96,10 @@ namespace br::render {
 		m_binRecordWords.assign(256u, 0u);
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
 		m_rows->ReplaceData(std::vector<::materials::MaterialInstanceRow>(1u));
+		// The cursor too. The demand readback runs after whichever graph runs next, which in the first frames can be one
+		// without the classification (ClearMaterialCountersCS), so an unwritten cursor was read back as demand: once, 0xE0000000
+		// words, a 16 GB pool and a failed submission (Materials_Cutover.md stage 2c).
+		m_recordCursor->ReplaceData(std::vector<uint32_t>(::materials::surface::kRecordCursorWords, 0u));
 		m_constants->ReplaceData(std::vector<Row16>(1u));
 		m_spans->ReplaceData(std::vector<::materials::MaterialBindingSpanEntry>(1u));
 	}
@@ -274,7 +278,16 @@ namespace br::render {
 		// The pool: grown to the demand of the last frame read back.
 		const uint64_t demand = m_demand->load(std::memory_order_acquire);
 		const uint32_t capacity = m_recordPool->Capacity();
-		if (demand > capacity) {
+		// A frame asks for at most a high-preset record per pixel: under 2^30 words (4 GiB) even at 3840x2160 with the largest
+		// records. A larger demand is not a frame's; it is refused and reported rather than allocated.
+		constexpr uint64_t kMaxPlausibleDemand = uint64_t{ 1 } << 30u;
+		if (demand > kMaxPlausibleDemand) {
+			if (!m_reportedBadDemand) {
+				spdlog::error("Material programs: record cursor read back {} words (0x{:x}), more than any frame asks for; the pool "
+					"is not grown", demand, demand);
+				m_reportedBadDemand = true;
+			}
+		} else if (demand > capacity) {
 			const uint32_t words = ::materials::surface::RecordPoolWordsFor(demand);
 			m_recordPool->Resize(words);
 			spdlog::info("Material programs: record pool grown to {} words ({:.2f} MB) for a demand of {} words", words,

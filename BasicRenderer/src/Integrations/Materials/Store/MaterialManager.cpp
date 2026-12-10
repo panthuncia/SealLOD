@@ -844,11 +844,30 @@ void MaterialManager::FlushDirtyMaterials() {
 	LogContentProgramStats(false);
 }
 
-void MaterialManager::BindContentProgram(const Material& material, unsigned int materialSlot) {
+void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArtifact& row) {
+	// Every admission path lands its row here: the batched usage commit (static import, SARP) and a flushed material's row.
+	// Binding compiles, so it runs as a posted mutation, outside the registry lock this is called under. A row that a newer
+	// one has replaced, or whose slot was retired or reused since, is skipped: the newer row makes its own offer.
+	if (!MaterialProgramsEnabled() || !m_programTable) return;
+	PostMaterialMutation([this, materialID = row.materialID, slot = row.materialSlot, revision = row.sourceRevision,
+		source = row.programSource, name = row.name] {
+		{
+			RegistryLock registryLock(m_registryMutex);
+			const auto current = m_materialRowSourceRevisions.find(materialID);
+			const auto mapping = m_materialIDSlotMapping.find(materialID);
+			if (current == m_materialRowSourceRevisions.end() || current->second != revision ||
+				mapping == m_materialIDSlotMapping.end() || mapping->second != slot ||
+				slot >= m_materialUsageCounts.size() || m_materialUsageCounts[slot] == 0u) return;
+		}
+		BindContentProgram(name, source, slot);
+	});
+}
+
+void MaterialManager::BindContentProgram(const std::string& name, const std::shared_ptr<const MaterialDescription>& source,
+	unsigned int materialSlot) {
 	if (!MaterialProgramsEnabled() || !m_programTable) return;
 	ZoneScopedN("MaterialManager::BindContentProgram");
 	ContentProgramStats& stats = m_contentProgramStats;
-	const std::shared_ptr<const MaterialDescription> source = material.GetProgramSource();
 	if (!source) {
 		++stats.noDescription;
 		m_programTable->UnbindRow(materialSlot);
@@ -873,7 +892,7 @@ void MaterialManager::BindContentProgram(const Material& material, unsigned int 
 	const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, ContentProgramProviders(), ContentProgramOptions());
 	if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) {
 		++stats.failedRows;
-		spdlog::warn("Material programs: '{}' does not compile; it keeps its variant's bin:\n{}", material.GetName(),
+		spdlog::warn("Material programs: '{}' does not compile; it keeps its variant's bin:\n{}", name,
 			slab::mg::FormatDiagnostics(compiled.diagnostics));
 		m_programTable->UnbindRow(materialSlot);
 		return;
@@ -883,7 +902,7 @@ void MaterialManager::BindContentProgram(const Material& material, unsigned int 
 		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, ContentProgramProviders())).first;
 	}
 	br::render::MaterialProgramBinding binding;
-	binding.material = material.GetName();
+	binding.material = name;
 	binding.program = compiled.program;
 	binding.instance = compiled.instance;
 	binding.source = sourceIt->second;
@@ -908,7 +927,7 @@ void MaterialManager::BindContentProgram(const Material& material, unsigned int 
 		std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	if (!error.empty()) {
 		++stats.failedRows;
-		spdlog::warn("Material programs: '{}' does not bind ({}); it keeps its variant's bin", material.GetName(), error);
+		spdlog::warn("Material programs: '{}' does not bind ({}); it keeps its variant's bin", name, error);
 		m_programTable->UnbindRow(materialSlot);
 		return;
 	}
@@ -921,8 +940,8 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 7> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
-		stats.hostGlintRows };
+	const std::array<uint32_t, 8> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+		stats.hostGlintRows, stats.noDescription };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -1199,6 +1218,8 @@ br::render::MaterialUsageCapture MaterialManager::CaptureMaterialUsage(
 	entry.slab = material.GetSlabRow();
 	entry.bindings = BuildMaterialBindingEntries(material, entry.openPbr, *m_descriptorService, fallbacks);
 	entry.compileFlags = material.Technique().compileFlags;
+	entry.programSource = material.GetProgramSource();
+	entry.name = material.GetName();
 	capture.textureServiceInputs = CollectMaterialTextureAssets(material);
 	entry.retainedTextureResources = CollectMaterialTextureResources(material);
 	entry.textureBindings.reserve(capture.textureServiceInputs.size());
@@ -1348,7 +1369,8 @@ MaterialManager::ReserveMaterialUsage(
 					++m_trackedTexturesRevision;
 					const auto sourceRevision = ++m_materialRowSourceRevisions[entry.materialID];
 					if (!ApplyMaterialRowArtifactLocked({ entry.materialID, reservedEntry.slot, sourceRevision,
-						entry.base, entry.evaluation, entry.openPbr, entry.slab, entry.bindings })) return false;
+						entry.base, entry.evaluation, entry.openPbr, entry.slab, entry.bindings, entry.programSource,
+						entry.name })) return false;
 				}
 			}
 			for (auto& material : reserved) {
@@ -1415,6 +1437,7 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	signature.bindings = row.bindings;
 	signature.valid = true;
 	JournalMaterialRow(row.materialSlot);
+	OfferRowToContentPrograms(row);
 	++m_materialRowsAppliedSinceGraphSnapshot;
 	basic_telemetry::AddCounter("SARP.Material.RowApplyAccepted");
 	basic_telemetry::SetGauge("SARP.Material.RowApplyAccepted.MaxSlot",
@@ -1649,6 +1672,8 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		row->openPbr = input->openPbr;
 		row->slab = input->slab;
 		row->bindings = input->bindings;
+		row->programSource = material.GetProgramSource();
+		row->name = material.GetName();
 		const auto weakLifetime = std::weak_ptr<void>(m_reservationLifetime);
 		input->reservation = std::make_shared<br::render::MaterialRowReservation>(
 			row, [this, weakLifetime, row](bool commit) {
@@ -1805,9 +1830,6 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		}
 	}
 
-	if (dataChanged || textureAssetsChanged || refreshedTextures) {
-		BindContentProgram(material, materialSlot);
-	}
 	if (dataChanged || textureAssetsChanged || refreshedTextures) {
 		ZoneScopedN("MaterialManager::FlushDirtyMaterial::RefreshTextureUsage");
 		RefreshMaterialTextureUsage(material);

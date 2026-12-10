@@ -359,6 +359,46 @@ screen-sized pool is gone.
 **Bad demand readback.** Not seen in five launches: no `record pool grown`, no 0xE0000000 demand, no `ExternalClient
 submission failed`. Nothing is bound in SARP, so SARP cannot reproduce it until binding works.
 
+### Stage 2c: every admission offers rows to programs; the record cursor (done 2026-12-09)
+
+What landed:
+
+- **One offer for every admission path.** `MaterialManager::ApplyMaterialRowArtifactLocked`, where every row lands (the
+  batched usage commit that static import and SARP use, and a flushed material's row reservation), calls
+  `OfferRowToContentPrograms`. The offer is a posted mutation: binding compiles, and the apply runs under the registry
+  lock. When it runs it skips a row that a newer row, a retirement or a slot reuse has replaced; the newer row makes its
+  own offer. `FlushDirtyMaterial` no longer binds directly. The rows carry what the offer needs:
+  `MaterialUsageBatchEntry` and `MaterialRowArtifact` gained `programSource` and `name`, filled by
+  `CaptureMaterialUsage` and by the flush. `BindContentProgram` takes the name, description and slot instead of the
+  `Material`.
+- `LogContentProgramStats`' change key includes `noDescription`.
+- **The record cursor is zeroed when it is created.** Its life: `ClearMaterialCountersCS` sets word 0 to 0 each frame;
+  `BlockOffsetsCS` moves it past the program bins' records and stores the start in word 1; the fixed writer's complex
+  waves add to word 0; `RequestDemandReadback` copies word 0 after the next graph that runs. Nothing wrote the buffer
+  before the first classification. In the failing launch the pool grew to 16 GB at 33.020 s, while the first frame that
+  carried the material passes was still being submitted (it finished at 33.126 s). So the readback had copied an
+  unwritten buffer: 0xE0000000 was whatever the new allocation held. The buffer is a persistent host buffer that never
+  reallocates, and only one readback is in flight at a time, so no stale slot was involved.
+- A CPU check in addition: a demand above 2^30 words (4 GiB), more than any frame asks for, is refused with a logged
+  error rather than allocated.
+
+Demo check (fixtures and stress, programs on): 19 rows bind through the new offer path (`4 programs, 19 rows live`),
+and the timings match stage 2b. The demo does not use batched admission. Its static models are flushed, and
+`StaticImportRuntime`'s material batches come only from an extension (SARP). So the batched commit is reached here only by
+code: it calls the same apply, and so the same offer. SARP's SaveLab census is its end-to-end check. No unit test can
+reach it: `MaterialManager` needs a device, and the GPU tests do not build one.
+
+Fixed-path evaluation against OP4 (the SARP check's 8-13%): not reproduced in the demo. Programs off, this build:
+fixtures 0.674-0.681 ms, stress 3.827-3.864 ms, against stage 2b's 0.673 and 3.944 (Materials_Renderer_Storage.md §8).
+The fixed kernel's changes since the OP4 SARP check are a refactor: the target writes and the identity loop moved to
+`materialSurfaceIdentity.hlsli` unchanged. Classification gained a program-binding lookup that runs only when rows
+are bound (none in SaveLab). The scans gained the record bases, in passes outside the evaluation pass. The terrain
+region pass has not changed since the OP4 SARP check, yet it measured 1-4% higher, and identical SARP launches differ by
+3.5% in frame time. So the 8-13% is most likely session and scene drift, not code. What the demo cannot show is SaveLab's
+bin count (908 tables, 549 under 64 pixels). A same-session SARP A/B against a host built at BR 8909499c would settle it.
+
+Tests: 32 CPU `Slab*`/`Material*` and 8 `Materials(Codegen|Surface)Gpu` tests pass.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:

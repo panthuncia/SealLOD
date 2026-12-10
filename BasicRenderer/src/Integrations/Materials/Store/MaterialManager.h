@@ -163,8 +163,10 @@ private:
 	void FlushDirtyMaterial(Material& material, bool refreshTextureBindings = false);
 	// Content programs (docs/material/Materials_Cutover.md stage 2): converts the material's description through the library
 	// function, compiles it and binds its row to the program's bin; a description the library does not cover stays on its
-	// variant's bin. Acceptance domain; a no-op unless BR_MATERIAL_PROGRAMS is on (the default).
-	void BindContentProgram(const Material& material, unsigned int materialSlot);
+	// variant's bin. Acceptance domain; a no-op unless BR_MATERIAL_PROGRAMS is on (the default). Rows reach it only through
+	// OfferRowToContentPrograms, which ApplyMaterialRowArtifactLocked calls for every row that lands (stage 2c).
+	void OfferRowToContentPrograms(const br::render::MaterialRowArtifact& row);
+	void BindContentProgram(const std::string& name, const std::shared_ptr<const MaterialDescription>& source, unsigned int materialSlot);
 	void LogContentProgramStats(bool force);
 	void EnsureMaterialBufferCapacity(unsigned int requiredSlots);
 	void EnsureCompileFlagsBufferCapacity(unsigned int requiredSlots);
@@ -184,7 +186,7 @@ private:
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
-	std::array<uint32_t, 7> m_lastContentProgramKey{};
+	std::array<uint32_t, 8> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 5> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;

@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
@@ -15,6 +16,7 @@
 namespace org { class Resource; }
 class Material;
 class TextureAsset;
+struct MaterialDescription;
 
 namespace br::render {
 
@@ -36,6 +38,10 @@ struct MaterialUsageBatchEntry {
     MaterialCompileFlags compileFlags{};
     std::vector<std::shared_ptr<org::Resource>> retainedTextureResources;
     std::vector<MaterialTextureBindingDependencyDTO> textureBindings;
+    // What the row offers to content programs when it lands (Materials_Cutover.md stage 2c): the material's description and
+    // name. A null description keeps the row on its variant's bin.
+    std::shared_ptr<const MaterialDescription> programSource;
+    std::string name;
 };
 
 struct MaterialUsageCapture {

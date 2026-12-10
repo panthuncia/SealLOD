@@ -138,6 +138,7 @@ namespace br::render {
 		std::shared_ptr<std::atomic<uint64_t>> m_demand;
 		std::shared_ptr<std::atomic<bool>> m_readbackInFlight;
 		uint32_t m_commitsSinceReadback = 0;
+		bool m_reportedBadDemand = false; // an implausible demand was read back and logged (once)
 	};
 
 } // namespace br::render
