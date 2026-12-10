@@ -531,7 +531,7 @@ if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
     endif()
     add_dependencies(MaterialsSurfaceGpuTests BasicRenderer_MaterialsShaders)
     # One ctest per part. The GPU tests run on the hardware GPU (SlabGpuHarness.h; BR_GPU_TESTS_WARP=1 for WARP).
-    foreach(_materials_surface_part record fit compose lighting emission cost kernel)
+    foreach(_materials_surface_part record fit compose lighting sampling emission cost kernel)
         set(_materials_surface_test "MaterialsSurfaceGpuTests.${_materials_surface_part}")
         add_test(NAME ${_materials_surface_test} COMMAND MaterialsSurfaceGpuTests --only ${_materials_surface_part}
             ${_materials_surface_args} ${_materials_surface_fixtures})

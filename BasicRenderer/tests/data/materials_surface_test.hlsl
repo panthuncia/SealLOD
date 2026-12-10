@@ -11,6 +11,7 @@
 #define MATERIALS_SURFACE_TEST_EMISSION 6 // forms and views: N8 emission
 #define MATERIALS_SURFACE_TEST_COST 7     // instruction counts only: one decode, prepare and MATERIALS_SURFACE_TEST_LIGHTS lights
 #define MATERIALS_SURFACE_TEST_MERGE 8    // one-closure forms (target, source) and a weight: the pending Parameter-mode merge
+#define MATERIALS_SURFACE_TEST_SAMPLE 9   // CPU-encoded records and views: the path tracer's sampling (surfaceSampling.hlsli)
 
 StructuredBuffer<uint> cases : register(t0);
 StructuredBuffer<uint> aux : register(t1);
@@ -52,6 +53,7 @@ static uint g_poolBase = 0u;
 #include "MaterialsShaders/include/surfaceFit.hlsli"
 #include "MaterialsShaders/include/surfaceCompose.hlsli"
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
+#include "MaterialsShaders/include/surfaceSampling.hlsli"
 
 #define FORM_HEAD 9u
 #define FORM_NODE 7u
@@ -331,6 +333,92 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     const MaterialsForm source = ReadForm(second, i * FORM_WORDS);
     MaterialsFitPendingMerge(f.closures[0], source.closures[0], asfloat(aux[i]));
     WriteForm(i * FORM_WORDS, f);
+#elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_SAMPLE
+    // One thread per (case, view, chunk), case-major: second holds the views as float4. A chunk takes every
+    // MATERIALS_SURFACE_TEST_CHUNKS-th sample and quadrature direction, so WARP spreads a case over its cores. Per thread, 12
+    // words (4, 5 and 11 unused), summed over a case's chunks by the test (reciprocity is the lighting mode's, run both ways):
+    //   0-2   the sum of f cos / pdf over the chunk's samples of Sample (MATERIALS_SURFACE_TEST_SAMPLES per case and view)
+    //   3     the sum of its luminance's squares, for the estimate's variance
+    //   6-8   the chunk's part of the quadrature of f cos over the sphere (MATERIALS_SURFACE_TEST_QUADRATURE Fibonacci directions)
+    //   9     the same for the pdf
+    //   10    quadrature directions where f cos > 0 but the pdf is 0 (support the sampler misses)
+    const uint views = SecondWords() / 4u;
+    if (i >= CaseCount()) // counts[0] is the thread count: cases times views times chunks
+    {
+        return;
+    }
+    const uint chunk = i % MATERIALS_SURFACE_TEST_CHUNKS;
+    const uint pair = i / MATERIALS_SURFACE_TEST_CHUNKS;
+    const uint c = pair / views;
+    const float3 v = normalize(ReadFloat3(second, (pair % views) * 4u));
+    const MaterialsTree tree = ReadStoredTree(c * 18u);
+    const MaterialsLightingSurface s = MaterialsLightingPrepare(tree, v);
+    const MaterialsSamplingLobes lobes = MaterialsSamplingPrepare(s, v);
+    float3 sampled = 0.0f.xxx;
+    float squares = 0.0f;
+    float3 quadrature = 0.0f.xxx;
+    float pdfIntegral = 0.0f;
+    uint missed = 0u;
+    const float solidAngle = 4.0f * 3.14159265f / float(MATERIALS_SURFACE_TEST_QUADRATURE);
+    uint state = i * 747796405u + 2891336453u;
+    // The chunk's samples, then its quadrature directions, through one loop: one call site for the evaluation and the pdf
+    // (WARP's JIT fails a shader that inlines them twice beside the sampler; the device is removed or the output is zero).
+    const uint samples = (MATERIALS_SURFACE_TEST_SAMPLES - chunk + MATERIALS_SURFACE_TEST_CHUNKS - 1u) / MATERIALS_SURFACE_TEST_CHUNKS;
+    const uint directions = (MATERIALS_SURFACE_TEST_QUADRATURE - chunk + MATERIALS_SURFACE_TEST_CHUNKS - 1u) / MATERIALS_SURFACE_TEST_CHUNKS;
+    [loop]
+    for (uint t = 0; t < samples + directions; ++t)
+    {
+        const bool sample = t < samples;
+        float3 l;
+        if (sample)
+        {
+            float3 u;
+            [unroll]
+            for (uint d = 0; d < 3; ++d)
+            {
+                state = state * 747796405u + 2891336453u;
+                uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+                word = (word >> 22u) ^ word;
+                u[d] = min(float(word >> 8u) * (1.0f / 16777216.0f), 0.99999994f);
+            }
+            if (!MaterialsSamplingSample(s, lobes, v, u, l))
+            {
+                continue;
+            }
+        }
+        else
+        {
+            const uint q = chunk + (t - samples) * MATERIALS_SURFACE_TEST_CHUNKS;
+            const float z = 1.0f - (2.0f * float(q) + 1.0f) / float(MATERIALS_SURFACE_TEST_QUADRATURE);
+            const float phi = 2.39996323f * float(q);
+            const float r = sqrt(max(1.0f - z * z, 0.0f));
+            l = float3(r * cos(phi), r * sin(phi), z);
+        }
+        const SlabSurfaceResponse f = MaterialsLightingEvaluate(s, l, v);
+        const float3 fc = f.diffuse + f.specular;
+        const float pdf = MaterialsSamplingPdf(s, lobes, l, v);
+        if (sample)
+        {
+            if (pdf > 0.0f)
+            {
+                const float3 w = fc / pdf;
+                sampled += w;
+                const float y = dot(w, float3(0.2126f, 0.7152f, 0.0722f));
+                squares += y * y;
+            }
+        }
+        else
+        {
+            quadrature += fc * solidAngle;
+            pdfIntegral += pdf * solidAngle;
+            missed += any(fc > 1e-6f) && !(pdf > 0.0f) ? 1u : 0u;
+        }
+    }
+    Write3(i * 12u, sampled);
+    Write3(i * 12u + 3u, float3(squares, 0.0f, 0.0f));
+    Write3(i * 12u + 6u, quadrature);
+    results[i * 12u + 9u] = asuint(pdfIntegral);
+    results[i * 12u + 10u] = missed;
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COST
     const float3 v = normalize(ReadFloat3(second, 4u));
     SlabSurfaceResponse sum = (SlabSurfaceResponse)0;

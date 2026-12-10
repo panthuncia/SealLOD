@@ -3,12 +3,15 @@
 
 #include "include/lighting.hlsli"
 #include "include/pathTracingRandom.hlsli"
+#include "MaterialsShaders/include/materialSurfaceTree.hlsli"
+#include "MaterialsShaders/include/surfaceSampling.hlsli"
 
-// A hit's BSDF for the path tracer: the hit's slab surface (BuildSlabMaterialSurface, the same closures deferred, forward and
-// stochastic lighting take; docs/material/Slab_Implementation_Plan.md P4.4, P5b.4) through the shared closure API. f cos is
-// SlabSurfaceEvaluate; a sample picks a lobe (2 per closure, probabilities from each lobe's directional albedo, floored at
-// SLAB_SURFACE_LOBE_FLOOR of the largest) and the PDF is the full mixture marginal SlabSurfacePdfWithLobes, never the chosen
-// lobe's alone (TG 7.3). There are no delta or transmission lobes yet: every slab closure reflects.
+// A hit's BSDF for the path tracer: the hit's normal form (OP5 stage 8, Materials_Cutover.md C7). The all-features material
+// inputs become the canonical tree material evaluation would store (MaterialSurfaceTree), lit in registers through the
+// module's state sum (MaterialsLightingPrepare, MaterialsLightingEvaluate), as deferred lights a stored pixel. f cos is
+// MaterialsLightingEvaluate. A sample picks a lobe by its directional albedo times its chain's transfer and the pdf is the
+// whole mixture's (MaterialsSamplingPrepare, surfaceSampling.hlsli). There are no delta or transmission lobes yet: every
+// closure reflects.
 //
 // A direction under the geometric horizon is not resampled. It is a sample with zero contribution, because the evaluation is
 // zero there, so rejecting it stays unbiased. That is why the PDF is zero below the horizon and integrates to at most 1 over
@@ -22,28 +25,84 @@ struct PathBsdfContext
     float normDotView;
     float specularAlpha;
     float4 lobeProbabilities; // x is 1 when any lobe has probability, else all zero (nothing reflects).
-    SlabSurface slabSurface;
-    SlabSurfaceLobes slabLobes;
+    MaterialsLightingSurface lit;
+    MaterialsSamplingLobes lobes;
+    float3 emission;     // The root emission at V (N8).
+    float3 guideNormal;  // The guide closure's normal and roughness, as deferred storage's NormalRoughness holds them (D6).
+    float guideRoughness;
 };
 
-PathBsdfContext PathBsdfMakeContext(FragmentInfo fragmentInfo, SlabSurface slabSurface, float3 geometricNormal, float3 viewDir)
+// The tree material evaluation would store for these inputs (MaterialWriteSurfaceSample). normalWS is the shading normal on the
+// hit's side (FillFragmentInfoDirect's two-sided flip), the coat's normal on the same side as it.
+MaterialsTree PathBsdfMaterialTree(MaterialInputs m, float3 normalWS)
+{
+    SlabMaterialInfo slabRow = (SlabMaterialInfo)0;
+    bool layered = true;
+    if (m.openPBRMaterialDataIndex != 0xFFFFFFFFu)
+    {
+        slabRow = LoadSlabMaterialInfo(m.openPBRMaterialDataIndex);
+        layered = slabRow.programTemplate == SLAB_TEMPLATE_LAYER || slabRow.programTemplate == SLAB_TEMPLATE_LAYER2;
+    }
+    m.normalWS = normalWS;
+    m.coatNormalWS = dot(m.coatNormalWS, normalWS) < 0.0f ? -m.coatNormalWS : m.coatNormalWS;
+    const SlabMaterialBase base = MakeSlabMaterialBase(m);
+    return MaterialSurfaceTree(m, base, slabRow, layered && m.coatWeight > 0.0f, layered && m.fuzzWeight > 0.0f, m.glintEnabled != 0u);
+}
+
+PathBsdfContext PathBsdfMakeContext(FragmentInfo fragmentInfo, MaterialInputs material, bool flipNormal, float3 geometricNormal, float3 viewDir)
 {
     PathBsdfContext context = (PathBsdfContext)0;
-    context.slabSurface = slabSurface;
     context.normal = fragmentInfo.normalWS;
     context.viewDir = viewDir;
     context.geometricNormal = dot(geometricNormal, viewDir) < 0.0f ? -geometricNormal : geometricNormal;
     context.normDotView = saturate(dot(context.normal, viewDir));
     context.specularAlpha = fragmentInfo.roughness;
-    context.slabLobes = SlabSurfaceLobeProbabilities(slabSurface, viewDir);
-    float total = 0.0f;
+
+    const float3 materialNormal = normalize(material.normalWS);
+    MaterialsTree tree = PathBsdfMaterialTree(material, flipNormal ? -materialNormal : materialNormal);
+    context.emission = tree.emission + MaterialsTreeEmissionAt(tree, viewDir);
+    // Every closure's normal turned toward the view, as FormSurfaceFromTree turns a stored pixel's.
     [unroll]
-    for (uint k = 0; k < SLAB_SURFACE_MAX_LOBES; ++k)
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
-        total += context.slabLobes.p[k];
+        tree.closures[i].normal = SlabLightingFaceView(tree.closures[i].normal, viewDir);
     }
-    context.lobeProbabilities = float4(total > 0.0f ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    const int guide = max(MaterialsTreeGuideClosure(tree), 0);
+    context.guideNormal = tree.closures[0].normal;
+    context.guideRoughness = tree.closures[0].roughness;
+    [unroll]
+    for (uint g = 1; g < MATERIALS_TREE_CLOSURES; ++g)
+    {
+        context.guideNormal = int(g) == guide ? tree.closures[g].normal : context.guideNormal;
+        context.guideRoughness = int(g) == guide ? tree.closures[g].roughness : context.guideRoughness;
+    }
+    context.lit = MaterialsLightingPrepare(tree, viewDir);
+    context.lobes = MaterialsSamplingPrepare(context.lit, viewDir);
+    context.lobeProbabilities = float4(MaterialsSamplingAny(context.lobes) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     return context;
+}
+
+// The directional albedo summed over closures, each through its transfer (the guides' albedos): diffuse and specular.
+SlabSurfaceResponse PathBsdfDirectionalAlbedo(PathBsdfContext context)
+{
+    SlabSurfaceResponse sum = (SlabSurfaceResponse)0;
+    [unroll]
+    for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
+    {
+        const SlabSurfaceClosure closure = context.lit.closures[i];
+        const float muV = dot(closure.normal, context.viewDir);
+        if (closure.weight <= 0.0f || muV <= 0.0f)
+        {
+            continue;
+        }
+        const SlabSurfaceResponse albedo = SlabClosureKindAlbedo(closure, muV);
+        float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
+        MaterialsLightingCoverTransmission(context.lit, reflect(-context.viewDir, closure.normal), tauL);
+        sum.specular += albedo.specular * MaterialsLightingTransfer(context.lit, i, tauL).specular;
+        MaterialsLightingCoverTransmission(context.lit, closure.normal, tauL);
+        sum.diffuse += albedo.diffuse * MaterialsLightingTransfer(context.lit, i, tauL).diffuse;
+    }
+    return sum;
 }
 
 // Returns f(V, L) * NdotL, zero under the geometric horizon (each closure applies its own shading horizon).
@@ -53,14 +112,14 @@ float3 PathBsdfEval(PathBsdfContext context, float3 lightDir)
     {
         return 0.0f.xxx;
     }
-    const SlabSurfaceResponse response = SlabSurfaceEvaluate(context.slabSurface, lightDir, context.viewDir);
+    const SlabSurfaceResponse response = MaterialsLightingEvaluate(context.lit, lightDir, context.viewDir);
     return response.diffuse + response.specular;
 }
 
 // Solid-angle density of PathBsdfSample returning lightDir.
 float PathBsdfPdf(PathBsdfContext context, float3 lightDir)
 {
-    return dot(context.geometricNormal, lightDir) <= 0.0f ? 0.0f : SlabSurfacePdfWithLobes(context.slabSurface, context.slabLobes, lightDir, context.viewDir);
+    return dot(context.geometricNormal, lightDir) <= 0.0f ? 0.0f : MaterialsSamplingPdf(context.lit, context.lobes, lightDir, context.viewDir);
 }
 
 // Returns false when the path should end: nothing reflects, or the sample fell under a horizon,
@@ -78,13 +137,10 @@ bool PathBsdfSample(PathBsdfContext context, inout PathRng rng, out float3 light
 
     const float lobe = PathRngNext1(rng);
     const float2 u = PathRngNext2(rng);
-    // SlabSurfaceSample's lobe choice and direction, then this context's PDF and value (the geometric horizon).
-    const SlabSurfaceSampleResult sampled = SlabSurfaceSample(context.slabSurface, context.viewDir, float3(u, lobe));
-    if (!sampled.valid)
+    if (!MaterialsSamplingSample(context.lit, context.lobes, context.viewDir, float3(u, lobe), lightDir))
     {
         return false;
     }
-    lightDir = sampled.l;
     pdf = PathBsdfPdf(context, lightDir);
     if (!(pdf > 0.0f))
     {

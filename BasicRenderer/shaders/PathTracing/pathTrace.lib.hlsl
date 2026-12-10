@@ -8,10 +8,12 @@
 //
 // Alpha tests use one fixed mip per texture, which opacity micromaps are baked against: see clodRayTracingAlpha.hlsli.
 #define CLOD_RT_FIXED_ALPHA_MIP 1
-// Every hit through the shared slab closure API (pathTracingBsdf.hlsli; PathTracePass declares Materials::Slab::*). Hits have no
-// surface targets: their slab surfaces are built from the material (BuildSlabMaterialSurface), as forward raster builds them.
+// Every hit through its normal form (pathTracingBsdf.hlsli; PathTracePass declares Materials::Slab::*). Hits have no surface
+// targets: the form is the tree material evaluation would store for the hit's material (MaterialSurfaceTree), lit and sampled
+// in registers. The transitional tree holds at most 3 closures (base, coat, fuzz).
 #define LIGHTING_SLAB_SURFACES 1
 #define SLAB_LIGHTING_NO_STORAGE 1
+#define MATERIALS_FORM_MAX_CLOSURES 3
 #include "include/pathTracingHit.hlsli"
 #include "include/clodRayTracingHits.hlsli"
 #include "include/pathTracingBsdf.hlsli"
@@ -437,28 +439,20 @@ void PathTraceShadowMiss(inout PathTraceShadowPayload payload)
     payload.occluded = 0.0f;
 }
 
-// The primary hit's guides (DLSS-RR, the denoisers). The slab surface projects to V1 as raster storage does (D6, plan P4.7):
-// NormalRoughness is the top visible interface (the cover's on a covered surface), the albedos its closed-form directional
-// albedo summed over closures (SlabSurfaceDirectionalAlbedo: diffuse into base colour, specular into specular albedo).
-void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, FragmentInfo fragment, float3 worldPosition,
-    SlabSurface slabSurface, float3 viewDirection)
+// The primary hit's guides (DLSS-RR, the denoisers), projected as raster storage projects a form (D6, plan P4.7):
+// NormalRoughness is the guide closure's (the coat's on a coated surface), the albedos its directional albedo summed over
+// closures through their transfers (PathBsdfDirectionalAlbedo: diffuse into base colour, specular into specular albedo).
+void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, float3 worldPosition, PathBsdfContext context)
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
     const Camera camera = cameras[perFrame.mainCameraIndex];
 
-    const SlabSurfaceResponse slabAlbedo = SlabSurfaceDirectionalAlbedo(slabSurface, viewDirection);
+    const SlabSurfaceResponse slabAlbedo = PathBsdfDirectionalAlbedo(context);
     RWTexture2D<float4> baseColor = ResourceDescriptorHeap[CLOD_RT_PT_BASE_COLOR_UAV];
     baseColor[pixel] = float4(saturate(slabAlbedo.diffuse), 1.0f);
     RWTexture2D<float4> normalRoughness = ResourceDescriptorHeap[CLOD_RT_PT_NORMAL_ROUGHNESS_UAV];
-    const bool flipNormal = !hit.frontFace && (hit.materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
-    const float3 materialNormal = normalize(hit.materialInputs.normalWS);
-    // A covered pixel's guide is the top interface: the cover's normal (the coat's own, BuildSlabMaterialSurface, already on
-    // the viewer's side) and roughness, as deferred storage keeps them (layout 2).
-    const bool covered = SlabLightingHasCoat(slabSurface);
-    const float topRoughness = covered ? SlabCoverKindRoughness(slabSurface.covers[0]) : hit.materialInputs.roughness;
-    const float3 topNormal = covered ? slabSurface.covers[0].normal : (flipNormal ? -materialNormal : materialNormal);
-    normalRoughness[pixel] = float4(topNormal, saturate(topRoughness));
+    normalRoughness[pixel] = float4(context.guideNormal, saturate(context.guideRoughness));
     RWTexture2D<float2> motion = ResourceDescriptorHeap[CLOD_RT_PT_MOTION_UAV];
     if ((CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_LENS) != 0u) {
         // The previous view-space direction from pinhole motion (which carries object motion), then both through the lens.
@@ -508,12 +502,12 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     CLodPathHitFillFragment(hit, position, rayDirection, DispatchRaysIndex().xy, fragment);
 
     const float3 viewDirection = -rayDirection;
-    // The surface material evaluation would store for this material (slabLighting.hlsli).
-    SlabSurface slabSurface;
-    BuildSlabMaterialSurface(fragment, hit.materialInputs, slabSurface);
+    // The form material evaluation would store for this material (pathTracingBsdf.hlsli).
+    const bool flipNormal = !hit.frontFace && (hit.materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
+    const PathBsdfContext context = PathBsdfMakeContext(fragment, hit.materialInputs, flipNormal, hit.geometricNormalWS, viewDirection);
 
     if (isPrimary) {
-        PathTraceWritePrimarySurface(DispatchRaysIndex().xy, hit, fragment, position, slabSurface, viewDirection);
+        PathTraceWritePrimarySurface(DispatchRaysIndex().xy, hit, position, context);
     }
     else if (payload.bounce == 1u && CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
         RWTexture2D<float> specularHit = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_HIT_UAV];
@@ -524,9 +518,8 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     rng.state = payload.rngState;
     rng.increment = payload.rngIncrement;
 
-    const PathBsdfContext context = PathBsdfMakeContext(fragment, slabSurface, hit.geometricNormalWS, viewDirection);
     if ((CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u) {
-        payload.emitted = SlabSurfaceEmission(slabSurface, viewDirection);
+        payload.emitted = context.emission;
     }
 
     // Spawn on the side the ray arrived from, far enough to clear float error at this distance from the origin.

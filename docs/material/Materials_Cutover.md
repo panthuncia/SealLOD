@@ -81,7 +81,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | Done 2026-12-10 (§5). Bistro: coalesced and uncoalesced surfaces equal within launch noise; 6 bins with pixels to 5 at a 20,000-pixel threshold, none at 8,192. SaveLab: 15 programs in 12 families, no member with pixels has a family mate, so no bin goes away. P1: empty steps 0.05 ms, the rest is the programs' per-pixel cost (open, OP6). P2: equal branches fused, 108 to 36 branches for 7 slots. |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.1% mean; shade pass 0.63 ms against 0.26 ms. |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | Done 2026-12-10 (§5). Program against fixed reflection term: mirror sphere 2.2% mean, 0.39% median per pixel. Shade 3.08 ms against 3.38 ms; the hit chain adds evaluation (0.25 ms) and classification. |
-| 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | |
+| 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | Done 2026-12-10 (§5). Sampled against quadrature within 0.40 of the bound; pdf integral 0.999 to 1.003; PT against the old PT within 4e-5 of the mean; PathTracePass 10.74 ms against 11.13 ms. |
 | 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | |
 | 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. | |
 | 11 | Contributors | Grass registers a program and calls the kernel with its own fetch (plan §5.3). | Grass images within tolerance; grass pass timing. | |
@@ -2645,6 +2645,68 @@ single reflection pass was not measured: the stage 6 build cannot run against th
 - Skinned, Reyes and voxel hits use the fixed shade. So do terrain and rows without a ready ray hit variant.
 - The chain runs even with no program rows. Skipping it then would save the histogram and pixel list passes.
 - The histogram and pixel list read two words of each 80-byte record. A separate row plane would cut their reads.
+
+### Stage 8: path tracer sampling (done 2026-12-10)
+
+The path tracer evaluates and samples the normal form. It no longer builds the old slab surface.
+
+**Form.** The hit's `MaterialInputs` become a transitional tree through `MaterialSurfaceTree`
+(`materialSurfaceTree.hlsli`). The writer uses the same function; it moved out of `materialSurfaceWrite.hlsli`
+unchanged. The tree has the base, coat, fuzz and glint. Glints are now in the path tracer. Two-sided back faces flip
+the normal; then the normals face the view. `MaterialsLightingPrepare` turns the tree into a lighting surface, with up
+to 3 closures (`MATERIALS_FORM_MAX_CLOSURES`). Emission and the denoiser guides come from the tree.
+
+**Sampling (C7, `surfaceSampling.hlsli`).** Each closure has a specular and a diffuse lobe. A lobe's weight is the
+luminance of its directional albedo at the view times the closure's chain transmission. The specular transmission is
+taken at the mirror direction, the diffuse at the normal. Weights below 2% of the largest are raised to 2%, then
+normalized. The sampler picks a lobe, samples it in its closure's frame, and the caller weights by the pdf of the whole
+mixture. Evaluation is `MaterialsLightingEvaluate`, the same as raster lighting.
+
+**WARP traps.** These shapes failed on WARP, so the code avoids them:
+- A second `MaterialsLightingPrepare` in one shader removes the device.
+- Inlining the pdf twice (inside the sampler and after it) returns zeros. The caller takes the pdf once.
+- The test has one call site each for evaluation and the pdf.
+
+**Test (`MaterialsSurfaceGpuTests.sampling`, WARP).** 64 surfaces (fixtures, random, coat over mix) at 3 views, 512
+samples against 2048 quadrature directions.
+
+| Check | Result | Limit |
+|---|---|---|
+| Sampled against quadrature, worst of the bound (5 sigma + 1% + 1e-3) | 0.402 | 1 |
+| White furnace, largest albedo less 4 sigma | 0.905 | 1.02 |
+| Pdf integral | 0.9994 to 1.0032 | 1.02 |
+| Directions with f cos > 0 and pdf 0 | 0 | 0 |
+| Reciprocity beyond the CPU model | 0.0006 | 0.03 |
+
+The model itself is not reciprocal: 0.36 relative with fuzz, 0.046 without. The GPU matches it.
+
+**Demo gate (scratch `S8.cs` and `MaterialBaselines`).** Floor, red dielectric, two coat spheres, glint coat sphere.
+- New PT against old PT, mean ratio: gltfcoat 1.00002, gltfext 1.00001, glint 1.00004, fixtures 0.999998. The largest
+  64-pixel tile differs 1.9% to 3.9%; that is noise from different lobe choices.
+- Furnace: PT ratios unchanged from the old PT (dielectrics 0.957 to 0.989, metals 0.948 to 0.975; known bias
+  BF-11). Deferred 0.997 to 1.003.
+- PT against raster (T3): unchanged, for example gltfcoat 1.0198 before and after.
+- PT accumulation, second run against first in one launch: about 1e-6.
+
+**Timing (statistical profiler, ms, same executable, shaders swapped).**
+
+| Pass | Form | Old slab surface |
+|---|---|---|
+| PathTracePass | 10.736 | 11.130 |
+
+**Cache pack.** The preprocess failed with "cannot size world.sarppack.tmp" because drive C: was full. The pack is
+about 22 to 24 GB, and the temporary file is sized in full before writing. With space free, the pack built (21718 MiB)
+and a rerun updated it in place (23883 MiB). On failure the temporary file is deleted while still open, which leaves a
+0-byte file behind.
+
+**Open items.**
+- The forward and ray-traced fixed paths still build the old slab surface.
+- The tree is transitional; it goes at stage 14.
+- `OpenRenderGraphPersistentVulkanHostTests` hung in a full `ctest -j16` run on 2026-12-10. Each process sat idle at
+  about 2 s of CPU for 25 minutes. Not investigated; stage 8 does not touch that code. Run ctest with `-E Vulkan` and
+  `--timeout 120` until it is fixed.
+- Under `-j16`, `BasicRHIPresentationLayerSmoke` and `BasicRHIWin32SharedHeapAliasSmoke` time out at 120 s. Alone they
+  pass in 2 s and 4 s.
 
 ## 6. Stage 1 detail
 

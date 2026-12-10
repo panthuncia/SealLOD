@@ -8,6 +8,9 @@
 //             LayerOver; the endpoints exact, the plan continuous in the weight
 //   lighting  the N4 state sum over decoded records against NormalFormModel (ChainStates) over many directions, Layer over Mix
 //             included; N8 emission against NormalFormModel::Emission
+//   sampling  the path tracer's sampling (surfaceSampling.hlsli, Materials_Cutover.md C7) over decoded records: the sampled
+//             integral of f cos against quadrature (unbiased), at most 1 (white furnace), the pdf's integral, support, and
+//             reciprocity of the lighting
 //   cost      the DXIL instruction counts of the lighting classes (simple, small, general): printed
 //
 //   MaterialsSurfaceGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>...
@@ -67,7 +70,7 @@ namespace {
 	constexpr uint32_t kRecordCap = 64;
 	constexpr uint32_t kOpsPerCase = 16;
 
-	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8 };
+	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9 };
 
 	std::vector<std::string> g_failures;
 	void Fail(std::string message) {
@@ -1299,6 +1302,171 @@ namespace {
 		}
 	}
 
+	// C7 (OP5 stage 8): the path tracer's sampling over stored surfaces. Per surface and view, on the GPU: the integral of f cos
+	// by the sampler (value / pdf) and by quadrature over the sphere, the pdf's integral, the quadrature directions the sampler
+	// cannot reach, and reciprocity. Every closure lies on +z, so f is the response over the cosine at +z.
+	void TestSampling(const std::vector<Fixture> &fixtures) {
+		// MATERIALS_SURFACE_SAMPLING_SCALE divides the samples and directions (a quick look on WARP).
+		const uint32_t scale = std::getenv("MATERIALS_SURFACE_SAMPLING_SCALE") ? static_cast<uint32_t>(std::atoi(std::getenv("MATERIALS_SURFACE_SAMPLING_SCALE"))) : 1u;
+		const uint32_t kSamples = 512 / scale, kQuadrature = 2048 / scale, kChunks = 16;
+		std::vector<std::pair<std::string, RecordSurface>> surfaces;
+		Rng r(37);
+		RandomOptions o;
+		for (uint32_t k = 0; k < 32; ++k) {
+			o.fullTops = k % 4 == 0;
+			surfaces.push_back({"random " + std::to_string(k), RandomSurface(r, o, 1 + r.I(4))});
+		}
+		for (double c : {1.0, 0.6}) {
+			for (double m : {0.2, 0.8}) {
+				surfaces.push_back({std::format("coat over mix c={} m={}", c, m), CoatOverMix(c, m)});
+			}
+		}
+		for (const Fixture &f : fixtures) {
+			if (f.registered) {
+				continue;
+			}
+			const NormalForm form = f.form.closures.size() > kRecordMaxClosures ? ApplyFitPlan(BakedSlabTables(), f.form, f.program->fits.front().plan) : f.form;
+			RecordSurface s = AsSurface(form);
+			for (RecordClosureExtras &e : s.extras) {
+				e.glint = false; // the glint modulates f; the sampler ignores it, so it is checked live, not here
+			}
+			surfaces.push_back({f.name, s});
+		}
+		std::vector<uint32_t> cases, pool, views;
+		std::vector<RecordSurface> decoded;
+		for (uint32_t i = 0; i < surfaces.size(); ++i) {
+			const EncodedSurface e = EncodeSurface(surfaces[i].second);
+			PutStored(cases, pool, e, i);
+			decoded.push_back(DecodeSurface(e.header, e.guide, e.record));
+		}
+		for (double z : {0.9, 0.5, 0.15}) {
+			const double s = std::sqrt(1.0 - z * z);
+			views.insert(views.end(), {F(0.6 * s), F(0.8 * s), F(z), 0u});
+		}
+		const uint32_t n = static_cast<uint32_t>(surfaces.size());
+		const uint32_t viewCount = static_cast<uint32_t>(views.size() / 4);
+		const uint32_t threads = n * viewCount * kChunks;
+		const std::vector<uint32_t> out = Run(Shader(kSample, {std::format(L"MATERIALS_SURFACE_TEST_SAMPLES={}", kSamples),
+															   std::format(L"MATERIALS_SURFACE_TEST_QUADRATURE={}", kQuadrature),
+															   std::format(L"MATERIALS_SURFACE_TEST_CHUNKS={}", kChunks)}),
+											  cases, pool, views, size_t(threads) * 12, threads);
+		const auto luminance = [](Vec3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; };
+		// Reciprocity through the lighting mode, each pair both ways: kReciprocity upper directions l per view, on a Fibonacci spiral.
+		// NormalFormModel's own at the same pairs: the model is reciprocal where its kinds are (the fuzz sheen is not).
+		constexpr uint32_t kReciprocity = 16;
+		std::vector<std::pair<Vec3, Vec3>> reciprocityPairs; // (l, v), per view
+		for (uint32_t v = 0; v < viewCount; ++v) {
+			const Vec3 view{D(views[v * 4]), D(views[v * 4 + 1]), D(views[v * 4 + 2])};
+			for (uint32_t k = 0; k < kReciprocity; ++k) {
+				const double z = 0.05 + 0.95 * (k + 0.5) / kReciprocity, phi = 2.39996323 * k, r = std::sqrt((std::max)(1.0 - z * z, 0.0));
+				reciprocityPairs.push_back({Round(Vec3{r * std::cos(phi), r * std::sin(phi), z}), view});
+			}
+		}
+		std::vector<uint32_t> pairDirs;
+		for (const auto &[l, v] : reciprocityPairs) {
+			pairDirs.insert(pairDirs.end(), {F(l.x), F(l.y), F(l.z), 0u, F(v.x), F(v.y), F(v.z), 0u});
+			pairDirs.insert(pairDirs.end(), {F(v.x), F(v.y), F(v.z), 0u, F(l.x), F(l.y), F(l.z), 0u});
+		}
+		const uint32_t pairCount = static_cast<uint32_t>(pairDirs.size() / 8);
+		const std::vector<uint32_t> lit = Run(Shader(kLight), cases, pool, pairDirs, size_t(n) * pairCount * 6, n);
+		const auto relative = [](Vec3 a, Vec3 b) {
+			const double scale = (std::max)({a.x, a.y, a.z, b.x, b.y, b.z}) + 0.02;
+			return (std::max)({std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.z - b.z)}) / scale;
+		};
+		std::vector<double> gpuReciprocity(size_t(n) * viewCount, 0.0), cpuReciprocity(size_t(n) * viewCount, 0.0);
+		slab::ParallelFor(n, [&](size_t i) {
+			const NormalFormModel model(decoded[i].form);
+			for (uint32_t p = 0; p < reciprocityPairs.size(); ++p) {
+				const auto &[l, v] = reciprocityPairs[p];
+				const uint32_t *a = lit.data() + (i * pairCount + 2 * p) * 6, *b = lit.data() + (i * pairCount + 2 * p + 1) * 6;
+				const Vec3 forward = (Vec3{D(a[0]), D(a[1]), D(a[2])} + Vec3{D(a[3]), D(a[4]), D(a[5])}) * (1.0 / l.z);
+				const Vec3 backward = (Vec3{D(b[0]), D(b[1]), D(b[2])} + Vec3{D(b[3]), D(b[4]), D(b[5])}) * (1.0 / v.z);
+				double &g = gpuReciprocity[i * viewCount + p / kReciprocity];
+				double &c = cpuReciprocity[i * viewCount + p / kReciprocity];
+				g = (std::max)(g, relative(forward, backward));
+				c = (std::max)(c, relative(model.Evaluate(l, v), model.Evaluate(v, l)));
+			}
+		});
+		Worst bias, furnace, pdfMass, reciprocity, modelReciprocityWorst, modelReciprocityNoFuzz, reciprocityExcess;
+		double pdfLow = 2.0;
+		std::string pdfLowWhere;
+		uint32_t compared = 0, missed = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			// The quadrature resolves lobes of roughness 0.4 and up; sharper surfaces are checked by the furnace bound alone.
+			double roughness = 1.0;
+			bool fuzz = false;
+			for (const NormalFormClosure &c : decoded[i].form.closures) {
+				if (c.weight > 0.0) {
+					roughness = (std::min)(roughness, c.parameters.roughness);
+					fuzz = fuzz || c.parameters.kind == ClosureKind::Fuzz;
+				}
+			}
+			for (uint32_t v = 0; v < viewCount; ++v) {
+				Vec3 sampled{}, quadrature{};
+				double squares = 0.0, pdfIntegral = 0.0;
+				for (uint32_t chunk = 0; chunk < kChunks; ++chunk) {
+					const uint32_t *w = out.data() + ((size_t(i) * viewCount + v) * kChunks + chunk) * 12;
+					sampled = sampled + Vec3{D(w[0]), D(w[1]), D(w[2])};
+					squares += D(w[3]);
+					quadrature = quadrature + Vec3{D(w[6]), D(w[7]), D(w[8])};
+					pdfIntegral += D(w[9]);
+					missed += w[10];
+				}
+				sampled = sampled * (1.0 / kSamples);
+				const double mean = luminance(sampled);
+				const double sigma = std::sqrt((std::max)(squares / kSamples - mean * mean, 0.0) / kSamples);
+				const std::string where = std::format("{} view {}", surfaces[i].first, v);
+				furnace.Add((std::max)({sampled.x, sampled.y, sampled.z}) - 4.0 * sigma, where);
+				reciprocity.Add(gpuReciprocity[i * viewCount + v], where);
+				modelReciprocityWorst.Add(cpuReciprocity[i * viewCount + v], where);
+				if (!fuzz) {
+					modelReciprocityNoFuzz.Add(cpuReciprocity[i * viewCount + v], where);
+				}
+				reciprocityExcess.Add(gpuReciprocity[i * viewCount + v] - cpuReciprocity[i * viewCount + v], where);
+				if (roughness >= 0.4) {
+					++compared;
+					const double q = luminance(quadrature);
+					bias.Add(std::abs(mean - q) / (5.0 * sigma + 0.01 * q + 1.0e-3), where);
+					pdfMass.Add(pdfIntegral, where);
+					if (pdfIntegral < pdfLow) {
+						pdfLow = pdfIntegral;
+						pdfLowWhere = where;
+					}
+				}
+			}
+		}
+		std::printf("sampling: %u surfaces x %u views, %u samples, %u quadrature directions; %u pairs rough enough to compare\n", n, viewCount, kSamples,
+					kQuadrature, compared);
+		std::printf("  sampled against quadrature: worst |difference| / (5 sigma + 1%% + 1e-3) %.3g (%s)\n", bias.value, bias.where.c_str());
+		std::printf("  white furnace: largest sampled albedo channel less 4 sigma %.4f (%s)\n", furnace.value, furnace.where.c_str());
+		std::printf("  pdf integral: %.4f to %.4f (%s; %s)\n", pdfLow, pdfMass.value, pdfLowWhere.c_str(), pdfMass.where.c_str());
+		std::printf("  quadrature directions with f cos > 0 and pdf 0: %u\n", missed);
+		std::printf("  reciprocity, largest relative difference: GPU %.3g (%s), NormalFormModel %.3g (%s), %.3g without fuzz (%s); GPU beyond the model "
+					"%.3g (%s)\n",
+					reciprocity.value, reciprocity.where.c_str(), modelReciprocityWorst.value, modelReciprocityWorst.where.c_str(), modelReciprocityNoFuzz.value,
+					modelReciprocityNoFuzz.where.c_str(), reciprocityExcess.value, reciprocityExcess.where.c_str());
+		// A device that runs the shader wrongly can return zeros, which pass every bound above.
+		if (compared == 0 || pdfLow < 0.9) {
+			Fail(std::format("sampling: the pdf integrates to {:.4f} ({}): the shader did not run as written", pdfLow, pdfLowWhere));
+		}
+		if (bias.value > 1.0) {
+			Fail(std::format("sampling: sampled integral differs from quadrature, {:.3g} of the bound ({})", bias.value, bias.where));
+		}
+		if (furnace.value > 1.02) {
+			Fail(std::format("sampling: white furnace albedo {:.4f} ({})", furnace.value, furnace.where));
+		}
+		if (pdfMass.value > 1.02) {
+			Fail(std::format("sampling: pdf integrates to {:.4f} ({})", pdfMass.value, pdfMass.where));
+		}
+		if (missed > 0) {
+			Fail(std::format("sampling: {} quadrature directions with f cos > 0 the sampler cannot reach", missed));
+		}
+		// The model is reciprocal where its kinds are (the fuzz sheen is not); the GPU must add no asymmetry of its own.
+		if (reciprocityExcess.value > 3.0e-2) {
+			Fail(std::format("sampling: GPU lighting less reciprocal than NormalFormModel by {:.3g} ({})", reciprocityExcess.value, reciprocityExcess.where));
+		}
+	}
+
 	// N8: emission at V.
 	void TestEmission() {
 		const uint32_t pairs = static_cast<uint32_t>(Directions().size());
@@ -1420,6 +1588,7 @@ int main(int argc, char **argv) {
 		}
 		if (run("compose")) TestCompose(fixtures);
 		if (run("lighting")) TestLighting(fixtures);
+		if (run("sampling")) TestSampling(fixtures);
 		if (run("emission")) TestEmission();
 		if (run("cost")) ReportCost();
 		if (run("kernel")) TestKernel(fixtures);

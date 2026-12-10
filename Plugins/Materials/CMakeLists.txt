@@ -82,6 +82,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialProgramEvaluation.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurface.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceIdentity.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceTree.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialTextures.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlib.hlsli"
@@ -110,6 +111,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceKinds.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceLighting.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceRecord.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceSampling.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceTargets.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/include/Materials/MaterialGpuTypes.h")
 # The module's own shaders (its passes' entry points), staged at the root of the shader folder.
