@@ -83,6 +83,28 @@ bool FormSurfaceIsComplex(FormSurface s)
 #endif
 }
 
+#if FORM_SURFACE_COMPLEX
+// A complex surface from a tree in registers, v the view direction (world, unit, toward the viewer): a stored pixel's decoded
+// tree, or a program's fitted tree in a forward pass (stage 6). Every closure's normal is turned toward the view, as the
+// fragment's (and layout 6's cover normal) is. The emission is the tree's.
+FormSurface FormSurfaceFromTree(MaterialsTree tree, float3 v)
+{
+    FormSurface s = (FormSurface)0;
+    s.lightingClass = MATERIALS_LIGHTING_GENERAL;
+    s.emission = tree.emission;
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        tree.closures[i].normal = SlabLightingFaceView(tree.closures[i].normal, v);
+        s.baseMask |= i < tree.count && tree.closures[i].crossing < 0.0f && tree.closures[i].kind != 1u ? 1u << i : 0u;
+    }
+    // The reflection sample was traced for the closure NormalRoughness holds (D6).
+    s.traced = (uint)max(MaterialsTreeGuideClosure(tree), 0);
+    s.lit = MaterialsLightingPrepare(tree, v);
+    return s;
+}
+#endif
+
 // The pixel's surface from its header and the fragment GetFragmentInfoCanonicalSurface read; false for a background or
 // domain pixel (no closure to light).
 bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
@@ -104,18 +126,13 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
         Texture2D<float4> specularAo = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SpecularAo)];
         Texture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
         Texture2D<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::RecordOffset)];
-        MaterialsTree tree = MaterialsDecodeTree(header, baseColorOpacity[pixel], normalRoughness[pixel], specularAo[pixel], emissive[pixel],
-            offsets[pixel]);
-        // Every closure's normal toward the view, as the fragment's (and layout 6's cover normal) is turned.
-        [unroll]
-        for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
-        {
-            tree.closures[i].normal = SlabLightingFaceView(tree.closures[i].normal, f.viewWS);
-            s.baseMask |= i < tree.count && tree.closures[i].crossing < 0.0f && tree.closures[i].kind != 1u ? 1u << i : 0u;
-        }
-        // The reflection sample was traced for the closure NormalRoughness holds (D6).
-        s.traced = (uint)max(MaterialsTreeGuideClosure(tree), 0);
-        s.lit = MaterialsLightingPrepare(tree, f.viewWS);
+        const MaterialsTree tree = MaterialsDecodeTree(header, baseColorOpacity[pixel], normalRoughness[pixel], specularAo[pixel],
+            emissive[pixel], offsets[pixel]);
+        const uint lightingClass = s.lightingClass;
+        const float3 emission = s.emission;
+        s = FormSurfaceFromTree(tree, f.viewWS);
+        s.lightingClass = lightingClass;
+        s.emission = emission;
         return true;
     }
     s.lightingClass = MATERIALS_LIGHTING_SIMPLE;

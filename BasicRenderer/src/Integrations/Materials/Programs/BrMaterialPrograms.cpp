@@ -29,6 +29,8 @@
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 
+#include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
+#include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -41,12 +43,15 @@ namespace br::render {
 		struct ProgramDefinesRegistry {
 			std::mutex mutex;
 			std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
+			// Forward/AVBOIT (stage 6): the forward bucket defines by forward slot - 1 (the program's index); empty: no forward slot.
+			std::vector<std::vector<org::modules::PipelineShaderDefine>> forwardDefines;
 		};
 		ProgramDefinesRegistry& Registry() {
 			static ProgramDefinesRegistry registry;
 			return registry;
 		}
 		std::atomic<uint32_t> g_bindingRows{ 0 };
+		std::atomic<uint32_t> g_forwardShadingFlags{ 0 };
 		std::atomic<bool> g_fourClosures{ false };
 		// Material table rows whose CLod geometry has voxels (NoteBrMaterialVoxelGeometryRows): every row noted, and those noted
 		// since the table last took them. A row is never forgotten: a reused row keeps the note, which costs at most a voxel
@@ -76,6 +81,13 @@ namespace br::render {
 				return value && value[0] == '1';
 			}();
 			if (!keepDebugInfo) defines.push_back({ L"BR_SHADER_OMIT_DEBUG_INFO", L"1" });
+			return defines;
+		}
+
+		// A forward bucket's defines (stage 6): the bin's, with the forward host in place of the evaluation entry.
+		std::vector<org::modules::PipelineShaderDefine> ForwardDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines) {
+			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
+			defines.push_back({ L"BR_MATERIALS_FORWARD_PROGRAM", L"1" });
 			return defines;
 		}
 
@@ -277,6 +289,15 @@ namespace br::render {
 		uint32_t pixels = 0;                 // its bin's pixels at the last pixel count readback (stage 5d)
 		uint32_t smallReadbacks = 0;         // readbacks in a row under the coalescing threshold, with pixels
 		uint32_t coalescedInto = UINT32_MAX; // the family parent its live rows run on
+		// Forward/AVBOIT (stage 6): a blended program's forward bucket, its raster flags and AVBOIT pipelines.
+		struct ForwardBucket {
+			bool eligible = false; // blended, no displacement, a slot in the raster flags
+			uint32_t flags = 0;    // WithForwardProgram(two-sided?, index + 1)
+			bool acquired = false;
+			uint32_t bucket = UINT32_MAX; // its index in the published buckets once live
+			org::modules::ModulePipeline occupancy, capture, shading;
+			uint32_t shadingFlags = UINT32_MAX; // the host flags `shading` was requested for
+		} forward;
 		bool InFamily() const { return binding.program && binding.program->family.valid; }
 	};
 
@@ -365,6 +386,22 @@ namespace br::render {
 		if ((key & kMaterialProgramVoxelGeometry) != 0u) defines.push_back({ L"PSO_CLOD_VOXEL", L"1" });
 		return defines;
 	}
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramForwardDefines(uint32_t slot) {
+		auto& registry = Registry();
+		std::scoped_lock lock(registry.mutex);
+		if (slot == 0u || slot - 1u >= registry.forwardDefines.size()) return {};
+		return registry.forwardDefines[slot - 1u];
+	}
+
+	uint32_t RegisterBrMaterialForwardPrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines) {
+		auto& registry = Registry();
+		std::scoped_lock lock(registry.mutex);
+		registry.forwardDefines.push_back(ForwardDefinesFromBin(binDefines));
+		return static_cast<uint32_t>(registry.forwardDefines.size());
+	}
+
+	void SetBrMaterialForwardShadingFlags(uint32_t hostPipelineFlags) { g_forwardShadingFlags.store(hostPipelineFlags, std::memory_order_release); }
 
 	size_t RestoreArchivedMaterialProgramSources() {
 		const std::filesystem::path from = ArchivedSources().Directory();
@@ -621,6 +658,11 @@ namespace br::render {
 		// No row displaces through a program yet.
 		m_displacement = MakeTable<DisplacementEntry>(1024u, program_res::Displacement);
 		m_displacement->ReplaceData(std::vector<DisplacementEntry>(1024u));
+		// No row draws in a forward bucket yet; no bucket is known.
+		m_forwardBuckets = MakeTable<uint32_t>(1024u, program_res::ForwardBuckets);
+		m_forwardBuckets->ReplaceData(std::vector<uint32_t>(1024u, 0u));
+		m_bucketFlags = MakeTable<uint32_t>(64u, program_res::BucketFlags);
+		m_bucketFlags->ReplaceData(std::vector<uint32_t>(64u, 0u));
 	}
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
@@ -635,6 +677,8 @@ namespace br::render {
 		resources[program_res::InstanceRecords] = m_instanceRecords;
 		resources[program_res::Footprints] = m_footprints;
 		resources[program_res::Displacement] = m_displacement;
+		resources[program_res::ForwardBuckets] = m_forwardBuckets;
+		resources[program_res::BucketFlags] = m_bucketFlags;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
 		resources[::materials::surface::RecordPool] = m_recordPool;
@@ -748,6 +792,19 @@ namespace br::render {
 					program->displacementCase, fileKey, it->second.includePath, program->name);
 				program->displacementCase = 0u;
 			}
+		}
+		// Forward/AVBOIT (stage 6): a blended program without displacement runs its kernel in AVBOIT's pixel shaders, in a bucket
+		// keyed by its slot. The defines are the bin's, with the forward host in place of the evaluation entry.
+		program->forward.eligible = binding.program->alphaMode == slab::mg::AlphaMode::Blend && program->displacementCase == 0u &&
+			programIndex + 1u <= kMaterialRasterMaxForwardProgramSlot;
+		if (program->forward.eligible) {
+			program->forward.flags = WithForwardProgram(binding.program->twoSided ? MaterialRasterFlagsDoubleSided : MaterialRasterFlagsNone,
+				programIndex + 1u);
+			auto defines = ForwardDefinesFromBin(HostProgramBinDefines(written.includePath, binding.source.ns));
+			auto& registry = Registry();
+			std::scoped_lock lock(registry.mutex);
+			if (registry.forwardDefines.size() <= programIndex) registry.forwardDefines.resize(programIndex + 1u);
+			registry.forwardDefines[programIndex] = std::move(defines);
 		}
 		m_programs.push_back(std::move(program));
 		m_programByKey.emplace(fileKey, programIndex);
@@ -946,11 +1003,14 @@ namespace br::render {
 		for (const auto& program : m_programs) stats.coalescedPrograms += !program->retired && program->coalescedInto != UINT32_MAX ? 1u : 0u;
 		stats.displacementLiveRows = m_displacementLiveRows;
 		stats.displacementDispatch = m_activeDisplacementDispatch;
+		for (const auto& program : m_programs) stats.forwardPrograms += !program->retired && program->forward.bucket != UINT32_MAX ? 1u : 0u;
+		stats.forwardLiveRows = m_forwardLiveRows;
 		return stats;
 	}
 
 	void BrMaterialProgramTable::Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot,
-		const std::function<void(MaterialCompileFlags)>& releaseSlot, const std::function<bool(MaterialCompileFlags)>& published) {
+		const std::function<void(MaterialCompileFlags)>& releaseSlot, const std::function<bool(MaterialCompileFlags)>& published,
+		const RasterBuckets& buckets) {
 		// Programs with no instance for RetireIdleCommits() commits: their bin goes back to the registry and their pipeline is
 		// dropped. A later binding of the same program makes a new entry (new index, new key), so no key is ever reused.
 		// The proxy's entry is made by the first content bind (BindRow), so a process with programs off has no proxy steps.
@@ -976,6 +1036,11 @@ namespace br::render {
 			}
 			spdlog::info("Material programs: {} retired after {} commits unused; bin {} released", program->name, program->idleCommits,
 				program->bin);
+			if (program->forward.acquired) {
+				buckets.releaseBucket(program->forward.flags);
+				m_dirty = true;
+			}
+			program->forward = Program::ForwardBucket{};
 			program->bin = UINT32_MAX;
 			program->pipeline = {};
 			program->retired = true;
@@ -1118,6 +1183,8 @@ namespace br::render {
 		}
 		// Coalescing (stage 5d): the last pixel counts read back, and the rows of coalesced programs moved to their parents.
 		Coalesce();
+		// Forward/AVBOIT (stage 6): blended programs' buckets.
+		CommitForwardBuckets(buckets);
 		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
 		bool fourClosures = false;
 		for (const auto& program : m_programs) fourClosures |= !program->retired && program->live && program->closures > 3u;
@@ -1162,6 +1229,44 @@ namespace br::render {
 		++m_commitsSinceFootprintReadback;
 		if (m_commitsSinceFootprintReadback >= 240u) m_footprintReadback->inFlight.store(false, std::memory_order_release);
 		if (m_commitsSinceFootprintReadback >= 8u) RequestFootprintReadback();
+	}
+
+	void BrMaterialProgramTable::CommitForwardBuckets(const RasterBuckets& buckets) {
+		// The published buckets' flags, for the remap's skinned test (clodHostMaterial.hlsli).
+		if (!std::ranges::equal(buckets.publishedBuckets, m_publishedBucketFlags)) {
+			m_publishedBucketFlags.assign(buckets.publishedBuckets.begin(), buckets.publishedBuckets.end());
+			std::vector<uint32_t> flags(std::max<size_t>(m_publishedBucketFlags.size(), 64u), 0u);
+			std::ranges::copy(m_publishedBucketFlags, flags.begin());
+			m_bucketFlags->ReplaceData(std::move(flags));
+			m_dirty = true;
+		}
+		const uint32_t shadingFlags = g_forwardShadingFlags.load(std::memory_order_acquire);
+		for (auto& program : m_programs) {
+			auto& forward = program->forward;
+			if (program->retired || !forward.eligible) continue;
+			// The bucket at the program's first commit, so its pipelines build while the program's bin does.
+			if (!forward.acquired) {
+				buckets.acquireBucket(forward.flags);
+				forward.acquired = true;
+			}
+			if (!forward.occupancy) forward.occupancy = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITOccupancy, forward.flags, false, false);
+			if (!forward.capture) forward.capture = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOIT, forward.flags, false, false);
+			if (!forward.shading || forward.shadingFlags != shadingFlags) {
+				forward.shading = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, shadingFlags);
+				forward.shadingFlags = shadingFlags;
+			}
+			uint32_t bucket = UINT32_MAX;
+			if (forward.occupancy.Ready() && forward.capture.Ready() && forward.shading.Ready()) {
+				const auto found = std::ranges::find(m_publishedBucketFlags, forward.flags);
+				if (found != m_publishedBucketFlags.end()) bucket = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
+			}
+			if (bucket != forward.bucket) {
+				if (bucket != UINT32_MAX && forward.bucket == UINT32_MAX)
+					spdlog::info("Material programs: {} draws forward in raster bucket {}", program->name, bucket);
+				forward.bucket = bucket;
+				m_dirty = true;
+			}
+		}
 	}
 
 	void BrMaterialProgramTable::TakeVoxelGeometryRows() {
@@ -1464,6 +1569,8 @@ namespace br::render {
 		if (!m_bindingWords.empty()) {
 			std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
 			std::vector<DisplacementEntry> displacement(entries.size());
+			std::vector<uint32_t> forwardBuckets(entries.size(), 0u);
+			uint32_t forwardLive = 0;
 			// The cases of the dispatch the displacing passes run (stage 4c2); none under the test switch.
 			static const bool diceFixed = [] {
 				char* value = nullptr;
@@ -1488,6 +1595,12 @@ namespace br::render {
 				if (entry.instance == 0u || entry.instance - 1u >= instanceRows.size()) continue;
 				const uint32_t programIndex = instanceRows[entry.instance - 1u].program;
 				if (programIndex >= m_programs.size()) continue;
+				// Its clusters draw in its program's forward bucket while that is live (stage 6): the row's binding names an instance of
+				// the program, so the bucket's kernel reads the row's instance.
+				if (const uint32_t bucket = m_programs[programIndex]->forward.bucket; bucket != UINT32_MAX) {
+					forwardBuckets[row] = bucket + 1u;
+					++forwardLive;
+				}
 				const auto& variants = m_programs[programIndex]->geometryVariants;
 				if (variants[0].live) entry.reyesBin = variants[0].bin;
 				if (variants[1].live) entry.voxelBin = variants[1].bin;
@@ -1507,8 +1620,10 @@ namespace br::render {
 				m_loggedDisplacementDispatch = m_activeDisplacementDispatch;
 			}
 			m_displacementLiveRows = displacementLive;
+			m_forwardLiveRows = forwardLive;
 			m_bindings->ReplaceData(std::move(entries));
 			m_displacement->ReplaceData(std::move(displacement));
+			m_forwardBuckets->ReplaceData(std::move(forwardBuckets));
 		}
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
 		if (!m_instances.Rows().empty()) m_rows->ReplaceData(m_instances.Rows());

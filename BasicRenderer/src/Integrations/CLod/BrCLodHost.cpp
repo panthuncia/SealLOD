@@ -102,6 +102,7 @@ namespace br::render {
 		services.shadingDefines = BrShadingDefines;
 		services.rasterBucketTraits = BrCLodRasterBucketTraits;
 		services.rasterBucketDefines = BrCLodRasterBucketDefines;
+		services.rasterBucketGeometryFlags = BrCLodRasterBucketGeometryFlags;
 		// The renderer's graphs bind ORG's global heaps, which the default service allocates from.
 		services.descriptors = org::runtime::CreateDefaultDescriptorService();
 		services.pipelineDebugDefines = BrPipelineDebugDefines;

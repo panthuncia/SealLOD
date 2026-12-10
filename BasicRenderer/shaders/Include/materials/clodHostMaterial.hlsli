@@ -46,10 +46,28 @@ uint ClodHostMaterialBin(uint materialSlot, uint featureMask)
     return (featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) != 0u ? record.reyesEvalBin : record.evalBin;
 }
 
-// The raster bucket a cluster is sorted into. The bucket's raster flags (published with the buckets) choose its PSO.
+// The raster bucket a cluster is sorted into. The bucket's raster flags (published with the buckets) choose its PSO. A material
+// row live on a blended program draws in the program's forward bucket (docs/material/Materials_Cutover.md stage 6; the program
+// table's Materials::Programs::ForwardBuckets), where AVBOIT runs the program's kernel; Reyes patches and skinned geometry keep
+// their own bucket (MaterialRasterFlagsSkinned in Materials::Programs::BucketFlags).
+#define BR_RASTER_FLAGS_SKINNED (1u << 3u)
 uint ClodHostRasterBucket(uint materialSlot, uint featureMask)
 {
-    return ClodHostLoadMaterialRecord(materialSlot).rasterBucket;
+    const ClodHostMaterialRecord record = ClodHostLoadMaterialRecord(materialSlot);
+    if ((featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) == 0u)
+    {
+        StructuredBuffer<uint> forwardBuckets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ForwardBuckets)];
+        const uint forward = forwardBuckets[record.materialDataIndex];
+        if (forward != 0u)
+        {
+            StructuredBuffer<uint> bucketFlags = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::BucketFlags)];
+            if ((bucketFlags[record.rasterBucket] & BR_RASTER_FLAGS_SKINNED) == 0u)
+            {
+                return forward - 1u;
+            }
+        }
+    }
+    return record.rasterBucket;
 }
 
 // BR's material table row for a slot: what BR's material evaluation reads material data with.

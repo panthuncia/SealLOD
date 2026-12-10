@@ -67,6 +67,12 @@ glint lattice at its `glintUv`, with `glintGrad` as the footprint. The host flip
 `br_openpbr_surface` feeds `glint_texcoord` the base colour's UV set under the UV transform, or object triplanar's
 dominant-axis projection, as the fixed path does. Without the flag the lattice lies in UV set 0.
 
+Forward (OP5 stage 6): the table also owns `ForwardBuckets` (per row, raster bucket + 1, or 0) and `BucketFlags` (the
+published bucket flags). Each blended program gets its own raster bucket, with its slot in raster flag bits 22-31.
+Its AVBOIT pipelines compile the program with `BR_MATERIALS_FORWARD_PROGRAM` (`clodHostProgramSurface.hlsli`). A row
+goes forward once its bucket is published and its three AVBOIT pipelines are ready. See
+[Materials_Cutover.md](Materials_Cutover.md) stage 6.
+
 Registered kinds (OP5 stage 4e): a description with a registered extension kind binds when the kind's schema can state it
 (Materials_Cutover.md §5 stage 4e). Its program writes closure 0 as the kind, with the base's Slab values and the record the
 kernel encodes from the description's parameters (`SlabExtensionEncodeRecord`). The header and the guide planes are the

@@ -13,6 +13,7 @@
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
 #include "Integrations/CLod/BrCLodSceneInputs.h"
 #include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 namespace br::render {
 
@@ -55,6 +56,8 @@ namespace br::render {
 		frame->hostOwner = owned;
 
 		frame->hostPipelineFlags = update.globalPSOFlags;
+		// A blended program's forward bucket goes live once AVBOIT shading's pipeline for these flags is built (stage 6).
+		SetBrMaterialForwardShadingFlags(static_cast<uint32_t>(update.globalPSOFlags));
 		frame->debugMode = update.outputType;
 		frame->shadowingMode = static_cast<clod::CLodShadowingMode>(update.lighting.shadowingMode);
 		frame->punctualLights = update.lighting.punctualLightingEnabled;

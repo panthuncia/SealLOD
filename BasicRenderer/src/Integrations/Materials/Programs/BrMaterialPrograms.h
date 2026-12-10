@@ -29,6 +29,9 @@
 //                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
 //   Materials::Programs::Displacement  uint2 per material table row: (displacement case, instance row) while the row's Reyes
 //                                   patches displace through its program (stage 4c2, below); (0, 0): the fixed row displaces
+//   Materials::Programs::ForwardBuckets  uint per material table row: its program's forward raster bucket + 1 while the row is
+//                                   live on a blended program with a live forward bucket (stage 6, below); 0: the row's own
+//   Materials::Programs::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap keeps skinned buckets)
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
@@ -67,6 +70,17 @@
 // row rebinds (a coalesced bin's pixels are not counted apart). A program that is a parent does not coalesce, and a coalesced one
 // is no parent. A row waiting for its program also renders through such a parent, before the constant proxy. Test switch:
 // BR_TEST_COALESCE_ALL=1 coalesces every family member with a parent, whatever its pixels (the image check).
+//
+// Forward/AVBOIT (stage 6; docs/material/Materials_Cutover.md C6): a blended program (alpha mode blend, no displacement) gets
+// a raster bucket of its own, keyed by its slot (program index + 1) in the raster flags' program bits (WithForwardProgram),
+// two-sided when the program is. The table acquires it through the MaterialManager's raster buckets at the program's first
+// commit and releases it when the program retires. The bucket's AVBOIT pipelines run the program's kernel in the pixel shader
+// (BrMaterialProgramForwardDefines; include/materials/clodHostProgramSurface.hlsli) on the triangle CLod fetches for the
+// fragment (CLodRasterBucketTraitSurfaceFetch); every other pass draws it with its geometry flags' pipelines. Once the bucket is
+// published and its occupancy, capture and shading pipelines are built (shading for the frame's host flags:
+// SetBrMaterialForwardShadingFlags), each row live on the program has its clusters moved into the bucket
+// (Materials::Programs::ForwardBuckets, read by clodHostMaterial.hlsli's ClodHostRasterBucket). Until then, and for rows on the
+// proxy, the row's clusters keep their own bucket and the fixed forward path. Skinned geometry keeps its own bucket.
 //
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
 // them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
@@ -126,6 +140,8 @@ namespace br::render {
 		inline constexpr const char* InstanceRecords = "Materials::Programs::InstanceRecords";
 		inline constexpr const char* Footprints = "Materials::Programs::Footprints";
 		inline constexpr const char* Displacement = "Materials::Programs::Displacement";
+		inline constexpr const char* ForwardBuckets = "Materials::Programs::ForwardBuckets";
+		inline constexpr const char* BucketFlags = "Materials::Programs::BucketFlags";
 	} // namespace program_res
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases.
@@ -150,6 +166,16 @@ namespace br::render {
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key);
+	// Forward/AVBOIT (stage 6, above): the raster bucket defines of a blended program's forward slot (program index + 1; empty
+	// for a slot the table does not know). Thread-safe.
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramForwardDefines(uint32_t slot);
+	// The host pipeline flags the frame's AVBOIT shading runs with (the CLod frame source sets them each frame): a forward bucket
+	// goes live once its shading pipeline for them is built. Thread-safe.
+	void SetBrMaterialForwardShadingFlags(uint32_t hostPipelineFlags);
+	// The preprocess (stage 6): a forward slot for a blended program, from its bin defines (WriteContentProgramSource's), so the
+	// AVBOIT pipelines of the slot's bucket compile ahead of a runtime (their keys hold the program, not the slot). The slots are
+	// this process's own; a process with a program table does not call it. Thread-safe.
+	uint32_t RegisterBrMaterialForwardPrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines);
 	// The compile manifest names generated program files, which live under the shader source root of the process that bound them
 	// (generated/MaterialsPrograms). Binding also archives each file beside the manifest (<cache root>/shaders/MaterialsPrograms).
 	// The manifest's replay calls this first: it copies archived files missing from this process's own generated folder, so a
@@ -201,6 +227,8 @@ namespace br::render {
 		uint32_t geometryVariantBins = 0;      // Reyes and voxel variant bins held (stage 3f)
 		uint32_t displacementLiveRows = 0;     // material rows whose Reyes patches displace through their program (stage 4c2)
 		uint64_t displacementDispatch = 0;     // the displacement dispatch the displacing passes ran at the last commit
+		uint32_t forwardPrograms = 0;          // blended programs with a live forward bucket (stage 6)
+		uint32_t forwardLiveRows = 0;          // material rows whose clusters draw in their program's forward bucket
 	};
 
 	class BrMaterialProgramTable {
@@ -252,8 +280,15 @@ namespace br::render {
 		// requests their pipelines, makes bindings live whose program is built and whose bin `published` names, uploads what
 		// changed, grows the pool from the last demand read back and asks for the next.
 		// A program with no instance for 600 commits (BR_MATERIAL_PROGRAM_RETIRE_COMMITS) is retired: its bin goes back through `releaseSlot`.
+		// Forward buckets (stage 6): `acquireBucket` and `releaseBucket` take raster flags; `publishedBuckets` are the published
+		// state's raster bucket flags, by bucket index.
+		struct RasterBuckets {
+			std::function<unsigned(uint32_t)> acquireBucket;
+			std::function<void(uint32_t)> releaseBucket;
+			std::span<const uint32_t> publishedBuckets;
+		};
 		void Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot, const std::function<void(MaterialCompileFlags)>& releaseSlot,
-			const std::function<bool(MaterialCompileFlags)>& published);
+			const std::function<bool(MaterialCompileFlags)>& published, const RasterBuckets& buckets);
 
 	private:
 		struct Program;
@@ -266,6 +301,8 @@ namespace br::render {
 		// The proxy program's table entry, made at the first content bind (UINT32_MAX: none, or it does not compile).
 		void EnsureProxyProgram();
 		void ReleaseRowProxy(uint32_t materialRow);
+		// Forward buckets (stage 6): acquired, requested, live or released per program; BucketFlags kept to the published buckets.
+		void CommitForwardBuckets(const RasterBuckets& buckets);
 		void Upload();
 		void UploadDynamicRecords();
 		void RequestDemandReadback();
@@ -357,6 +394,10 @@ namespace br::render {
 		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
 		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
 		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_forwardBuckets; // per material row: forward bucket + 1, or 0
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_bucketFlags;    // per published raster bucket: its flags
+		std::vector<uint32_t> m_publishedBucketFlags;                       // the flags m_bucketFlags holds
+		uint32_t m_forwardLiveRows = 0;                                     // rows the last upload moved to a forward bucket
 		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit
 		uint32_t m_displacementLiveRows = 0;       // rows the last upload marked live
 		uint64_t m_loggedDisplacementDispatch = 0; // the dispatch the live-rows log last named

@@ -14,6 +14,7 @@
 
 #include "Pipeline/PipelineState/PSOManager.h"
 #include <BasicRenderer/Pipeline/PSOFlags.h>
+#include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -200,6 +201,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::mutex mutex;
 	std::map<uint64_t, slab::mg::GeneratedProgram> programs;
 	std::unordered_set<uint64_t> twoSided; // programs with two-sided coverage, by hash (their voxel variant, below)
+	std::unordered_set<uint64_t> blended;  // blended programs, by hash (their forward AVBOIT pipelines, below)
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size(),
 		[&](std::size_t index) {
@@ -225,6 +227,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			}
 			std::scoped_lock lock(mutex);
 			if (compiled.program->twoSided) twoSided.insert(compiled.program->hash.value);
+			if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(compiled.program->hash.value);
 			programs.emplace(compiled.program->hash.value, std::move(source));
 		});
 	result.gaps = gaps.load();
@@ -235,6 +238,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
 	std::vector<std::string> names;
 	std::vector<slab::mg::GeneratedProgram> written;
+	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stage 6), and names
 	for (const auto& [hash, source] : programs) {
 		std::string error;
 		auto programDefines = br::render::WriteContentProgramSource(source, error);
@@ -265,6 +269,13 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			defines.push_back(std::move(voxel));
 			names.push_back(source.fileName + " (voxel)");
 			++result.voxelVariants;
+		}
+		// A blended program's forward bucket (stage 6: made at bind, BrMaterialPrograms.h), without displacement, as the table
+		// makes it.
+		if (blended.contains(hash) && br::render::BrMaterialDisplacementCase(source) == 0u) {
+			const uint32_t slot = br::render::RegisterBrMaterialForwardPrecompileSlot(programDefines);
+			forwardFlags.emplace_back(WithForwardProgram(twoSided.contains(hash) ? MaterialRasterFlagsDoubleSided : MaterialRasterFlagsNone, slot),
+				source.fileName);
 		}
 		defines.push_back(std::move(all));
 		names.push_back(source.fileName);
@@ -308,6 +319,44 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			}
 		});
 
+	// Blended programs' forward AVBOIT pipelines (stage 6): occupancy, capture, and shading for each switchable host flag set
+	// (image-based lighting, clustered lighting, reflections), as CLod's AVBOIT passes request them for the bucket.
+	if (!forwardFlags.empty()) {
+		InitializeShaderArtifactCompiler();
+		static constexpr std::array<UINT, 3> kFlagBits{ PSOFlags::PSO_IMAGE_BASED_LIGHTING, PSOFlags::PSO_CLUSTERED_LIGHTING,
+			PSOFlags::PSO_SCREENSPACE_REFLECTIONS };
+		std::vector<std::pair<CLodRasterOutputKind, uint32_t>> kinds{ { CLodRasterOutputKind::AVBOITOccupancy, 0u },
+			{ CLodRasterOutputKind::AVBOIT, 0u } };
+		for (uint32_t mask = 0; mask < (1u << kFlagBits.size()); ++mask) {
+			UINT flags = 0;
+			for (size_t bit = 0; bit < kFlagBits.size(); ++bit) {
+				if (mask & (1u << bit)) flags |= kFlagBits[bit];
+			}
+			kinds.emplace_back(CLodRasterOutputKind::AVBOITShading, flags);
+		}
+		std::vector<std::pair<uint32_t, std::pair<CLodRasterOutputKind, uint32_t>>> work;
+		for (const auto& [rasterFlags, name] : forwardFlags) {
+			for (const auto& kind : kinds) work.emplace_back(rasterFlags, kind);
+		}
+		std::atomic<std::size_t> forwardFailed{ 0 };
+		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Forward", work.size(),
+			[&](std::size_t index) {
+				const auto& [rasterFlags, kind] = work[index];
+				const auto desc = clod::CLodHardwareRasterPipelineDesc(kind.first, rasterFlags, false, false, kind.second);
+				ShaderInfoBundle info;
+				if (desc.mesh) info.meshShader = ToShaderInfo(*desc.mesh);
+				if (desc.pixel) info.pixelShader = ToShaderInfo(*desc.pixel);
+				try {
+					PrecompileDescription(desc, info);
+				} catch (const std::exception& error) {
+					forwardFailed.fetch_add(1, std::memory_order_relaxed);
+					spdlog::warn("Content material programs: a forward AVBOIT pipeline did not compile: {}", error.what());
+				}
+			});
+		result.forwardPrograms = forwardFlags.size();
+		result.forwardPipelines = work.size() - forwardFailed.load();
+	}
+
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every
 	// recorded displacing pass (a bundle with MATERIALS_DISPLACEMENT_DISPATCH) compiled again with it.
 	std::string error;
@@ -327,9 +376,9 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 {
 	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants); {} not "
 		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
-		"displacing pass bundles compiled with it",
+		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines",
 		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
-		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles);
+		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

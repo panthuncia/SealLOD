@@ -172,6 +172,7 @@ MaterialsForm MaterialsKernelForm(MaterialsHostKernelInput input, MATERIAL_PROGR
     f.closureCount = closures;
     f.nodeCount = closures + splits;
     f.coverage = surface.coverage;
+    f.occupied = surface.occupied;
     f.occlusion = surface.occlusion;
     f.root = closures == 0u ? MATERIALS_FORM_NONE : (splits == 0u ? 0 : (int)(closures + (MATERIAL_PROGRAM::kClosurePaths[0] >> 1)));
     [unroll]

@@ -124,10 +124,13 @@ namespace br::render {
 	// - clod.material.resolve.compact: Reyes patch and deep visibility raster.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
+		// ClodHostRasterBucket's forward bucket remap (stage 6) reads the program table's ForwardBuckets and BucketFlags.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "CLodHost/clod_material.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(program_res::ForwardBuckets),
+			Srv(program_res::BucketFlags),
 		}));
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
@@ -135,6 +138,8 @@ namespace br::render {
 			Srv(Builtin::PerMaterialDataBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
+			Srv(program_res::ForwardBuckets),
+			Srv(program_res::BucketFlags),
 		}));
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRay, "CLodHost/clod_material_ray.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
@@ -200,6 +205,13 @@ namespace br::render {
 			// Surfaces are built from the material (BuildSlabMaterialSurface), so the slab rows too: a registered kind's record.
 			for (const std::string_view table : ::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));
 			for (const std::string_view row : ::materials::ClosureMaterialRowNames()) shade.resources.push_back(Srv(row));
+			// A blended program's forward bucket (stage 6; include/materials/clodHostProgramSurface.hlsli) evaluates the program's
+			// kernel in the AVBOIT passes: the program table's binding, instance and footprint data. Listed here, not under the
+			// resolve interface, so only the passes that shade a transparent surface declare them.
+			for (const char* name : { program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans,
+					 program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords })
+				shade.resources.push_back(Srv(name));
+			shade.resources.push_back(Uav(program_res::Footprints));
 			service.RegisterInterface(std::move(shade));
 		}
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolveCompact, "", {

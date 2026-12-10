@@ -57,6 +57,9 @@ struct ContentMaterialPrograms {
 	std::size_t voxelVariants = 0;
 	// The proxy program's three geometry variants (stage 5c): what every material renders through until its program is live.
 	std::size_t proxyVariants = 0;
+	// Blended programs (stage 6) and their forward AVBOIT pipelines compiled (occupancy, capture, shading per host flag set).
+	std::size_t forwardPrograms = 0;
+	std::size_t forwardPipelines = 0;
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
 	std::size_t displacingBundles = 0;

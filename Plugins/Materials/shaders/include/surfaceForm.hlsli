@@ -42,6 +42,7 @@ struct MaterialsForm
     uint nodeCount;
     int root; // MATERIALS_FORM_NONE: no closures
     float coverage;  // C, BaseColorOpacity.a (deferred pixels are opaque: 1)
+    float3 occupied; // U = C T, the occupied transmittance at normal incidence (forward transparency; storage keeps none)
     float occlusion;
     float3 emission; // the folded root emission (N8): set by MaterialsFormFoldEmission, what storage writes
     bool overlay;    // composed at run time (header bit 14)

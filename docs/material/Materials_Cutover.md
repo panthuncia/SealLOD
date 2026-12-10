@@ -79,7 +79,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 5b | Upfront compiles | Rest of D1 (voxel variants at bind; remove `GeometryVariantDemand` and its readback), D6 (the preprocess derives the displacement set from static content: one preprocess suffices), the runtime-compile case of 4f (driftwood programs missed by the preprocess), P3 (host kernel compile time). | Warm SaveLab launch: 0 runtime compiles of any kind, after one preprocess; P3 compile time before and after. || Done 2026-12-10 (§5). Warm SaveLab launches compile 0 shaders, also across a stochastic lighting toggle (a 20 ms rebuild on the build thread, 0 ms waiting for pipelines; was 11.8-13.7 s on the render thread). Variant-selecting settings rebuild the graph; the preprocess warms every switchable deferred variant from a fixed list. D7 fixed in the program resolve; the 5a rock tables were triplanar (a pick report misattribution). One preprocess warms everything: 37 programs, 2 Reyes and 12 voxel variants, both normal decodes. P3: program bins compile without embedded debug info, -35% DXC time. |
 | 5c | Proxy program | The always-compiled constant-slab proxy replaces "old variant bin until ready". | Cold start: no frame waits on a compile; proxies visible, then replaced. | Done 2026-12-10 (§5). One built-in program, a constant OpenPBR surface from 7 instance values per material; compiled by the preprocess in its 3 variants. SaveLab: 3,815 rows on the proxy until their programs go live, 0 compiles, proxies visible then replaced. |
 | 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | Done 2026-12-10 (§5). Bistro: coalesced and uncoalesced surfaces equal within launch noise; 6 bins with pixels to 5 at a 20,000-pixel threshold, none at 8,192. SaveLab: 15 programs in 12 families, no member with pixels has a family mate, so no bin goes away. P1: empty steps 0.05 ms, the rest is the programs' per-pixel cost (open, OP6). P2: equal branches fused, 108 to 36 branches for 7 slots. |
-| 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
+| 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.1% mean; shade pass 0.63 ms against 0.26 ms. |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | |
 | 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | |
@@ -2509,6 +2509,68 @@ The gate sees the wrong lattice (left, 1.0% against 0.3%), and 4g is within nois
 non-zero glint gradients. 49 Material, Slab and Mtlx tests pass.
 
 **Proxy brightness (stage 5c open item).** Fixed: see stage 5c.
+
+### Stage 6: forward / AVBOIT (done 2026-12-10)
+
+Blended programs shade in AVBOIT with their own kernel. The fixed forward path stays for what programs do not cover.
+
+**Bucket per program.** A program is forward-eligible if it is blended, has no displacement, and its index + 1 fits in
+10 bits.
+- Its raster bucket carries the program slot (index + 1) in `MaterialRasterFlags` bits 22-31 (`WithForwardProgram`).
+  It is double-sided if the program is two-sided.
+- The program table acquires the bucket at the program's first commit and releases it when the program retires.
+- The bucket goes live once it is in the published bucket list and its occupancy, capture and shading pipelines are
+  ready. Shading compiles per host flag set.
+- Live rows get `ForwardBuckets[row] = bucket + 1`. Rows on the proxy stay on the fixed path.
+- `ClodHostRasterBucket` takes the forward bucket unless the cluster is a Reyes patch or the base bucket is skinned.
+
+**CLod.** The trait `CLodRasterBucketTraitSurfaceFetch` (bit 4) marks a program bucket.
+- AVBOIT kinds compile with `CLOD_AVBOIT_SURFACE_FETCH`. The pixel shaders read the raster pass's compacted cluster
+  list (`clodRasterSurfaceFetch.hlsli`). The mesh shader passes the sorted cluster index.
+- Every other kind requests its pipeline with the program bits cleared (`rasterBucketGeometryFlags`). Visibility,
+  shadow and software pipelines are shared with the base bucket.
+- The library sees only flags and defines. It never names programs.
+
+**Shading.** `clodHostProgramSurface.hlsli` runs the fitted kernel (preset 0) and `MaterialsTreeFromForm`.
+- `MaterialsForm.occupied` is new. It carries the generated `surface.occupied` (U).
+- AVBOIT transmittance is Q = clamp((1 - C) + U, 1e-3, 1). Opacity is 1 - exp(mean ln Q). The tint is Q.
+- Lighting is `FormSurfaceFromTree` (general class) through `lightFragmentSurface`. Closure weights already carry C, so
+  the shade returns lighting / opacity.
+- A simple-class fast path saved 1.6% and matched worse. It was dropped.
+
+**Preprocess.** Blended programs register precompile slots. The preprocess compiles occupancy, capture and shading for
+the IBL, clustered and SSR flag sets.
+
+**Demo gate (scratch `S6.cs`).** Deferred, sun only, black environment, no shadows, capture at the deterministic frame
+plus 120. Lit HDR relative mean difference:
+
+| Pair | Mean | Pixels over 5% |
+|---|---|---|
+| Program forward (alpha 1) against the same surface opaque in deferred | 0.57% | 1.82% (0.80% interior) |
+| Fixed forward against opaque deferred (reference) | 0.50% | 1.62% (0.60% interior) |
+| Program against fixed forward, alpha 1 sphere | 0.115% | |
+| Program against fixed forward, alpha 0.5 sphere | 0.069% | |
+| AVBOIT sheets scene (furnace, overlapping sheets), program against fixed | 0.101% | 0.82% |
+
+Edges are the forward and deferred difference, the same for both paths.
+
+**Timing (statistical profiler, sheets scene, ms).**
+
+| Pass | Program | Fixed |
+|---|---|---|
+| Occupancy | 0.028 | 0.0225 |
+| Capture | 0.023 | 0.0185 |
+| Shade | 0.627 | 0.2615 |
+
+The shade cost is the fetch and kernel, not the lighting.
+
+**Open items.**
+- Skinned blended geometry, Reyes patches and voxels use the fixed forward path.
+- The kernel runs in all three passes. A coverage-only kernel for occupancy and capture would cut that.
+- Forward shade costs about 2.4 times the fixed path.
+- An overlay's composed form may lose `occupied`. Not tested.
+- Non-AVBOIT pipelines for a new bucket compile when it appears. The pass skips the bucket until they are built.
+- SARP was built and deployed, but not run with blended programs.
 
 ## 6. Stage 1 detail
 

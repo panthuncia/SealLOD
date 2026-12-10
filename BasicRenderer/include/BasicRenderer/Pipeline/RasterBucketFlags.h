@@ -26,7 +26,22 @@ enum MaterialRasterFlags : uint32_t {
 	MaterialRasterFlagsForwardDiffuseRoughnessKnown = 1 << 19,
 	MaterialRasterFlagsForwardEmission = 1 << 20,
 	MaterialRasterFlagsForwardEmissionKnown = 1 << 21,
+	// A blended program's forward bucket (docs/material/Materials_Cutover.md stage 6): its slot, the program table's index + 1.
+	// 0: a material's own bucket. A forward bucket carries no other forward bits.
+	MaterialRasterFlagsForwardProgramMask = 0x3ffu << 22,
 };
+
+inline constexpr uint32_t kMaterialRasterForwardProgramShift = 22u;
+inline constexpr uint32_t kMaterialRasterMaxForwardProgramSlot = 0x3ffu;
+
+inline constexpr MaterialRasterFlags WithForwardProgram(MaterialRasterFlags flags, uint32_t slot) {
+	return static_cast<MaterialRasterFlags>((static_cast<uint32_t>(flags) & ~static_cast<uint32_t>(MaterialRasterFlagsForwardProgramMask)) |
+		((slot & kMaterialRasterMaxForwardProgramSlot) << kMaterialRasterForwardProgramShift));
+}
+
+inline constexpr uint32_t GetForwardProgram(MaterialRasterFlags flags) {
+	return (static_cast<uint32_t>(flags) & static_cast<uint32_t>(MaterialRasterFlagsForwardProgramMask)) >> kMaterialRasterForwardProgramShift;
+}
 
 inline constexpr MaterialRasterFlags WithForwardUvSetCount(MaterialRasterFlags flags, uint32_t count) {
 	const uint32_t clampedCount = count > 8u ? 8u : count;

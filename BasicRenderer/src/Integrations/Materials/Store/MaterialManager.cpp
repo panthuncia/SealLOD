@@ -2520,6 +2520,15 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			[materialState](MaterialCompileFlags flags) {
 				std::uint32_t slot = 0;
 				return materialState != nullptr && materialState->TryGetCompileFlagsSlot(flags, slot);
+			},
+			// Blended programs' forward buckets (Materials_Cutover.md stage 6).
+			br::render::BrMaterialProgramTable::RasterBuckets{
+				.acquireBucket = [this](uint32_t flags) { return AcquireRasterBucket(static_cast<MaterialRasterFlags>(flags)); },
+				.releaseBucket = [this](uint32_t flags) { ReleaseRasterBucket(static_cast<MaterialRasterFlags>(flags)); },
+				.publishedBuckets = materialState != nullptr
+					? std::span<const uint32_t>(reinterpret_cast<const uint32_t*>(materialState->rasterBucketFlags.data()),
+						materialState->rasterBucketFlags.size())
+					: std::span<const uint32_t>{},
 			});
 		LogContentProgramStats(false);
 	}

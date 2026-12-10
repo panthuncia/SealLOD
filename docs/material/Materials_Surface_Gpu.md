@@ -52,6 +52,7 @@ A fit op retires nodes but never moves an id. A closure's weight is `weight[i]`;
 
 The form also carries:
 - coverage C;
+- occupied U (the generated `surface.occupied`). Forward AVBOIT reads it for transmittance;
 - occlusion;
 - the folded root emission;
 - the overlay bit;
