@@ -413,7 +413,7 @@ namespace slab::mg {
 							WLit lit;
 							lit.value = v;
 							lit.cls = Classify(info[k].type, info[k].uniform, false, info[k].name, false, v);
-							if (lit.cls == LitClass::Slot && MarkedStatic(inputs[k].literal)) {
+							if (lit.cls == LitClass::Slot && (MarkedStatic(inputs[k].literal) || function != kInvalid)) {
 								lit.cls = LitClass::Static;
 							}
 							lit.token = Hasher(uid).U(k).Get();
@@ -471,7 +471,9 @@ namespace slab::mg {
 							WLit lit;
 							lit.value = v;
 							lit.cls = Classify(in.type, in.uniform, k < info.size() && info[k].kindStatic, in.name, texture, v);
-							if (lit.cls == LitClass::Slot && MarkedStatic(inputs[k].literal)) {
+							// A literal inside a function body is part of the function's definition: no instance can change it, so it
+							// is static, not a material constant (Materials_Compiler.md, "Function-body literals").
+							if (lit.cls == LitClass::Slot && (MarkedStatic(inputs[k].literal) || function != kInvalid)) {
 								lit.cls = LitClass::Static;
 							}
 							lit.token = Hasher(uid).U(k).Get();

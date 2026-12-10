@@ -400,6 +400,33 @@ namespace {
 		RequireEquivalent(g, r, "functions");
 	}
 
+	// A function body's literals are the function's definition: static, not material constants. Only the call's arguments are
+	// slots. A slab whose f90 is left at the default then stays simple (SurfaceShape::maySimple).
+	MaterialGraph BodyLiteralMember(double x) {
+		B fb;
+		const Port xp = fb.Parameter("x", {BaseType::Float, Space::None}, Value::Float(0.5));
+		const NodeId scaled = fb.Node("multiply", BaseType::Float, {Arg("in1", xp), Arg("in2", 0.7)}, "scaled");
+		const NodeId s = fb.Closure("br_slab", {Arg("roughness", B::Out(scaled)), Arg("diffuse_roughness", 0.25)}, "s");
+		B b("body_literals");
+		const uint32_t fn = b.AddFunction("ND_body_literals", "body_literals", std::move(fb), {{"out", B::Out(s)}});
+		b.Outputs().surface = B::Out(b.Call(fn, {Arg("x", x)}, "c"));
+		return b.Build();
+	}
+
+	void TestFunctionBodyLiterals() {
+		const MaterialGraph g = BodyLiteralMember(0.4);
+		const CompileResult r = Compile(g);
+		const Program &p = *r.program;
+		const std::vector<ConstantSlot> &slots = p.Constants().slots;
+		Require(slots.size() == 1 && p.Constants().size == 16, "only the call's argument is a material constant\n" + DescribeProgram(p));
+		Require(p.surface.maySimple, "a body slab with the default f90 is simple\n" + DescribeProgram(p));
+		const CompileResult r2 = Compile(BodyLiteralMember(0.9));
+		Require(r2.program->hash == p.hash, "an argument's value is not structure");
+		const CompileResult again = Compile(p.canonical);
+		Require(again.program->hash == p.hash && again.program->surface.maySimple, "the canonical graph recompiles to the same program");
+		RequireEquivalent(g, r, "function-body literals");
+	}
+
 	// --- Slices ---
 
 	void TestSlices() {
@@ -633,6 +660,7 @@ int main() {
 		{"endpoints", TestEndpoints},
 		{"mask identity", TestMaskIdentity},
 		{"functions", TestFunctions},
+		{"function body literals", TestFunctionBodyLiterals},
 		{"slices", TestSlices},
 		{"coverage classes", TestCoverageClasses},
 		{"slot classes", TestSlotClasses},

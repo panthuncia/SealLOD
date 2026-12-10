@@ -197,7 +197,6 @@ bench, same machine), not a fresh run.
   same program repacks the row in place; a different program goes live when its bin does, and the old binding serves
   until then. `UnbindRow` returns the row to its variant's bin when the material retires or stops being covered.
 - A program and its bin stay until the renderer exits; only rows unbind.
-- Every content pixel of a program bin reserves a high-preset record, though a simple pixel writes none. F90 is a
-  material constant in content programs, so `SurfaceShape::maySimple` is false and the reservation stays: the fixtures
-  scene grows the pool to about 81 MB at 2560x1600 where the fixed path keeps 9 MB or less. `maySimple` programs reserve
-  nothing (stage 2).
+- A content program reserves no record words when it is `maySimple`. Literals inside a library function's body are
+  static (Materials_Compiler.md decision 15), so `br_openpbr_surface`'s F90 default no longer blocks that, and the
+  fixtures scene keeps the pool at 64 KiB (Materials_Cutover.md §5, stage 2b).

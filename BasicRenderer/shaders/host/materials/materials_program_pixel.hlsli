@@ -44,7 +44,20 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     info.record.sourceMaterialId = material.sourceMaterialId;
     info.record.materialTableIndex = materialDataIndex;
     info.record.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0 (layout 7)
-    info.record.flags = material.surfaceFlags | SURFACE_FLAG_SLAB;
+    // The fixed writer's record flags (materialSurfaceWrite.hlsli), per material: metallic workflow (bit 8; the fixed writer
+    // also clears it where a metalness texel is 0), coat (9), fuzz (10), glint (12).
+    float coatWeight = 0.0f;
+    float fuzzWeight = 0.0f;
+    if (material.openPBRMaterialDataIndex != 0xFFFFFFFFu)
+    {
+        StructuredBuffer<OpenPBRMaterialInfo> openPBR = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialOpenPBRDataBuffer)];
+        const OpenPBRMaterialInfo layers = openPBR[material.openPBRMaterialDataIndex];
+        coatWeight = layers.coatWeight;
+        fuzzWeight = layers.fuzzWeight;
+    }
+    const uint layerFlags = (material.metallicFactor > 0.0f ? (1u << 8u) : 0u) | (coatWeight > 0.0f ? (1u << 9u) : 0u) |
+        (fuzzWeight > 0.0f ? (1u << 10u) : 0u) | (material.glintEnabled != 0u ? (1u << 12u) : 0u);
+    info.record.flags = material.surfaceFlags | layerFlags | SURFACE_FLAG_SLAB;
     info.record.diagnosticReason = material.diagnosticReason;
     return true;
 }

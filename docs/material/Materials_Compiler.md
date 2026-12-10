@@ -40,7 +40,8 @@ node) still compile; `proxy` says the material renders as its proxy.
    required and stage-mixed declarations stay as external nodes.
 3. **Classify literals** (language reference §1.1). Every unconnected input is one of:
    - *static*: surface literals, strings, uniform integers and booleans, kind-static inputs, `constant` address modes,
-     and numeric literals the input graph marks static (`MaterialGraph::staticLiterals`, below);
+     numeric literals the input graph marks static (`MaterialGraph::staticLiterals`, below), and every literal inside a
+     function body (decision 15);
    - *binding*: filenames, texture handles, the sampler strings `uaddressmode`, `vaddressmode` (unless `constant`) and
      `filtertype`;
    - *slot*: every other number (floats, vectors, colours, matrices, non-uniform integers and booleans).
@@ -170,9 +171,9 @@ tolerance is relative, |a - b| <= t (1 + |b|). With `InstanceValues::Block` the 
 
 Results (2026-12-09, after stage 2):
 
-- `MaterialCompilerTests` (10 cases, under 1 s): layouts and their round trip; identity under reorder, rename, value and
+- `MaterialCompilerTests` (11 cases, under 1 s): layouts and their round trip; identity under reorder, rename, value and
   texture-name edits, and its change under a structural edit, a texture-sharing change and an endpoint crossed;
-  commutative operands; mask identity (N6); functions called twice; slices' requirement sets; coverage classes on 12
+  commutative operands; mask identity (N6); functions called twice; function-body literals static; slices' requirement sets; coverage classes on 12
   purpose-built graphs; slot classes; families; the check catching a wrong slot value and a wrong texture.
 - `MaterialCompilerFixtureTests` (about 3.5 s): 26 fixtures, 28 materials, **28 distinct programs** (no two fixture
   materials share a structure). Coverage: 26 class 0, 1 class 2 (`M_usd_preview_surface`: with `st` registered as an
@@ -328,6 +329,12 @@ It compiles with the host providers and the baked slab tables. `MaterialsCompile
 12. **Families are explicit** (a `FamilySpec`), with absent arguments static and the layout from the maximal program.
 13. **Unbound names and inlined function versions are not identity** (§4).
 14. **A 64-bit hash.** Collisions are not handled. The program store (OP3) can compare canonical graphs on a hit.
+15. **Function-body literals are static** (OP5 stage 2b). A literal inside a function body, a node input or a nested
+    call's argument, is part of the function's definition: no instance can change it. Only the root's literals and the
+    root call's arguments are slots. So a library function's defaults (`br_slab`'s `f90` of 1 in `br_openpbr_surface`)
+    fold and decide structure: the slab stays `maySimple`, and a program bin reserves no records for it. Before, they were
+    material constants, zeroed in the canonical graph, and every content program reserved a record per pixel. Their
+    values now enter the hash, as every static literal's does.
 15. **Duals need a seed.** A node in a consumer's cone that no seed reaches carries no dual. This keeps the plan the set of
     nodes whose gradient can be nonzero.
 16. **Three-point evaluation is a forward difference** with the gradient as the step (language reference §3.4), so it is

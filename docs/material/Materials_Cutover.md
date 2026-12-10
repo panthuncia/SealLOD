@@ -192,6 +192,79 @@ Open:
   writer derives. Nothing in lighting reads them.
 - Glints wait for stage 3; gaps for stages 4 and later.
 
+### Stage 2b: record pool, record flags, the fixtures lighting gap (done 2026-12-09)
+
+What landed:
+
+- **Function-body literals are static** (Materials_Compiler.md decision 15). A literal inside a library function's body
+  cannot vary between instances, so the compiler classes it static, like a `static` literal. `br_openpbr_surface`'s
+  F90 default is such a literal, so content programs now report `maySimple` and reserve no record words. Test
+  "function body literals" (`MaterialCompilerTests`): one slot for the argument, a 16-byte block, `maySimple`, the same
+  hash for another argument value and for the canonical recompile.
+- **Record flags for program pixels.** `materials_program_pixel.hlsli` sets the flags the fixed writer derives:
+  bit 8 metallic factor above 0, bit 9 OpenPBR coat weight above 0, bit 10 fuzz weight above 0, bit 12 glints.
+  Lighting reads them as `materialFlags` (`GetFragmentInfoCanonicalSurface`). The fixed writer also clears bit 8 where
+  a metalness texel is 0; program pixels do not. The identity target now matches programs-off apart from 800 to 1,500
+  silhouette pixels, which also vary between off runs.
+
+Gate results:
+
+- Record pool, programs on: fixtures stays at its initial 64 KiB (stage 2: 81 MB). gltfext 9.06 MB, as off. glint
+  34 MB (off: 44.6 MB).
+- Image check, programs on against a warm off, 2560x1600:
+
+  | Scene | Mode | tile_max | mean_ratio | Verdict |
+  |---|---|---|---|---|
+  | fixtures | deferred_vsm | 0.020 | 1.00037 | fails only the deferred profile's mean_ratio limit (0.00021); off against off gives 0.00026 |
+  | fixtures | stochastic | 0.022 | | pass |
+  | gltfext | deferred_vsm | 0.030 | | pass |
+  | gltfext | stochastic | 0.018 | | pass |
+  | glint | deferred_vsm | 0.23 | | sparkle; tile mean 0.0004 |
+  | glint | stochastic | 0.44 | | sparkle; tile mean 0.0005 |
+
+- Timings, statistical profiler, GPU ms, `StorageBench.cs`, warm launches (on: experiments 65-68, 104-109; off: 69-72,
+  102-103):
+
+  | Pass | Fixtures off | Fixtures on | Stress off | Stress on |
+  |---|---|---|---|---|
+  | Evaluation (deferred) | 0.669-0.678 | 0.585-0.591 | 3.945 | 2.457 |
+  | Deferred (VSM) | 3.786-3.793 | 3.922-3.973 | 8.804 | 8.651 |
+  | Classification | 0.080 | 0.081-0.088 | 0.097-0.100 | 0.097 |
+  | Guide | 0.798-0.799 | 0.862-0.892 | 6.427 | 6.530 |
+  | Select | 0.538 | 0.570-0.586 | 2.969 | 2.955 |
+
+  Stress lighting is at parity. The fixtures gap remains: deferred 3-5% slower, guide 8-11%.
+
+The fixtures lighting gap, measured:
+
+- **The lighting work is identical.** NVPerf on `DeferredShadingPass`, programs on against off: instructions 3.966e8 in
+  both; DRAM throughput x duration and L2 throughput x duration agree within 2% (the same bytes); long-scoreboard
+  stalls 0.45 against 0.46 per warp. The inputs it reads agree too: slab headers bit-identical, record-offset target
+  all zero in both, about 108k unique record indices in both, identity flags matching (above), normal-roughness tile
+  uniformity the same.
+- **Not** the record pool (a launch with no records reserved measured the same), bin order (reversing the bins'
+  dispatch order moved nothing), motion vectors (zero in both), the VSM passes (raster, culling and opaque raster equal),
+  or the graph's structure (same passes and resources).
+- **It follows the floor.** Binding a program to only one material: floor alone gives the whole gap (deferred 3.969,
+  guide 0.857); the dielectric spheres or the glass alone give none (3.788 and 3.820).
+- **It follows queue placement.** The evaluation pass asks for automatic queue assignment. Pinned to the compute queue
+  (an experiment, not kept), programs on and off measure the same: deferred 4.288-4.337 against 4.288-4.308. Pinning
+  makes every pass after evaluation slower, on and off alike, so it is not a fix.
+- Conclusion: the gap is not lighting cost. With the same instructions and bytes, the pass takes longer because of
+  what runs beside it on the other queue; with programs on, evaluation ends sooner and the floor's pixels land
+  differently, so lighting overlaps more of that work. Per-pass timestamps include that sharing. A frame-level GPU time
+  is the measure that would settle whether the frame is slower at all; `StorageBench` records only pass times. Left
+  open for the T4 frame-time check.
+
+Open:
+
+- The fixtures gap above, pending a frame-time measure.
+- Intermittent bad demand readback: once in about 25 launches with programs on, the record cursor read back
+  3,758,096,384 words (0xE0000000). The pool then tried to grow to 16 GB and the next submission failed
+  (`ExternalClient submission failed: InvalidArgument`). Three reruns did not reproduce it. Not attributed; the cursor is
+  reset in `ClearMaterialCountersCS` and moved in `BlockOffsetsCS` and by the fixed writer's waves.
+- Bit 8 for a metalness texture of 0 (above).
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
