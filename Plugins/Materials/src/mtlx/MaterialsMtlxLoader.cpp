@@ -104,32 +104,6 @@ namespace materials::mtlx {
 			return name;
 		}
 
-		// A registered kind's input role, by name: the inputs a Slab base shares, the rest the kind's own record.
-		KindInputRole KindRoleOf(const std::string& name, BaseType type) {
-			if ((name == "albedo" || name == "diffuse_albedo" || name == "color") && type == BaseType::Color3) {
-				return KindInputRole::DiffuseAlbedo;
-			}
-			if (name == "f0" && type == BaseType::Color3) {
-				return KindInputRole::F0;
-			}
-			if (name == "f90" && type == BaseType::Color3) {
-				return KindInputRole::F90;
-			}
-			if (name == "roughness" && type == BaseType::Float) {
-				return KindInputRole::Roughness;
-			}
-			if (name == "diffuse_roughness" && type == BaseType::Float) {
-				return KindInputRole::DiffuseRoughness;
-			}
-			if (name == "emission" && type == BaseType::Color3) {
-				return KindInputRole::Emission;
-			}
-			if (name == "normal" && type == BaseType::Vector3) {
-				return KindInputRole::Normal;
-			}
-			return KindInputRole::Record;
-		}
-
 		// --- The loader ---------------------------------------------------------------------------------------------------
 
 		// A value an input or interface name resolves to.
@@ -741,34 +715,28 @@ namespace materials::mtlx {
 				KindSchema schema;
 				schema.node = node;
 				schema.nodedef = nodedef->getName();
-				uint32_t record = 0;
 				for (const mx::InputPtr& in : nodedef->getActiveInputs()) {
 					KindSchemaInput input;
 					input.name = in->getName();
 					const BaseType type = ParseType(in->getType());
-					input.role = KindRoleOf(input.name, type);
-					input.type = { type, input.role == KindInputRole::Normal ? Space::World : Space::None };
+					input.type = { type, Space::None };
 					input.isStatic = in->getIsUniform();
 					input.geometricNormal = in->getDefaultGeomPropString() == "Nworld";
 					if (in->hasValueString()) {
 						input.defaultValue = Literal(0, in, type, {}).value;
 					} else {
-						input.defaultValue = input.role == KindInputRole::Normal ? Value::Vector3(0, 0, 1) : Value::Of(type);
-					}
-					if (input.role == KindInputRole::Record) {
-						input.recordIndex = record++;
+						input.defaultValue = RegisteredKindInputRole(input.name, type) == KindInputRole::Normal ? Value::Vector3(0, 0, 1) : Value::Of(type);
 					}
 					schema.inputs.push_back(std::move(input));
 				}
+				// Roles and record indices as a module's registration derives them (RegisteredKindSchema), so one kind has one schema.
+				AssignRegisteredKindRoles(schema);
 				const KindSchemaId existing = FindKindSchema(node);
 				if (existing != kInvalid) {
-					// Registered by an earlier load (or by the kind's module): it must be the same interface.
-					const KindSchema& known = GetKindSchema(existing);
-					bool same = known.inputs.size() == schema.inputs.size();
-					for (size_t k = 0; same && k < known.inputs.size(); ++k) {
-						same = known.inputs[k].name == schema.inputs[k].name && known.inputs[k].type.base == schema.inputs[k].type.base;
-					}
-					if (!same) {
+					// Registered by an earlier load or by the kind's module (materials::RegisterClosureKind): it must be the same
+					// definition, defaults included.
+					schema.kind = GetKindSchema(existing).kind;
+					if (!SameKindSchema(GetKindSchema(existing), schema)) {
 						Throw(DiagnosticCode::KindSchema, nodedef->getName(), "the document's definition of " + node + " differs from its registered schema");
 					}
 					return existing;

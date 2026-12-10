@@ -35,6 +35,10 @@
 #include "SlabCore/MaterialTypes.h"
 #include "SlabCore/SlabKindIds.h"
 
+namespace slab {
+	class ClosureKindModel; // SlabKinds.h
+}
+
 namespace slab::mg {
 
 	using NodeId = uint32_t;
@@ -177,7 +181,33 @@ namespace slab::mg {
 	KindSchemaId RegisterKindSchema(KindSchema schema);
 	const KindSchema& GetKindSchema(KindSchemaId id);
 	KindSchemaId FindKindSchema(std::string_view node);
+	KindSchemaId FindKindSchema(ClosureKind kind); // at most one schema per kind id
 	uint32_t KindSchemaCount();
+
+	// --- Registered closure kinds' schemas (Materials_Cutover.md stage 4e) ---
+	//
+	// A registered kind's node definition is its schema. A document can declare it (the MaterialX loader) and a module registers
+	// it with the kind (materials::RegisterClosureKind, from the model's RecordInputs). Both derive it the same way, so one kind
+	// has one schema: inputs keep their declared order; an input's role comes from its name and type (RegisteredKindInputRole);
+	// a normal input is in world space; the rest are Record inputs, numbered in order.
+
+	// Role by name: diffuse_albedo, albedo or color (color3) DiffuseAlbedo; f0, f90 (color3); roughness, diffuse_roughness
+	// (float); emission (color3); normal (vector3); everything else Record.
+	KindInputRole RegisteredKindInputRole(std::string_view name, BaseType type);
+	// Sets every input's role, the normal's space and the record indices from the inputs' names and types.
+	void AssignRegisteredKindRoles(KindSchema& schema);
+	// br_<name in lower case> for a kind name (EXTERNAL_DIFFUSE: br_external_diffuse); the loader's inverse.
+	std::string RegisteredKindNodeName(std::string_view kindName);
+	// The kind's node definition: the Slab inputs FromBase starts from (br_slab's diffuse_albedo, f0, f90, roughness,
+	// diffuse_roughness, emission and normal, with br_slab's defaults; the normal is the geometric one when unset), then its
+	// RecordInputs. Node RegisteredKindNodeName(Name()), definition ND_<node>.
+	KindSchema RegisteredKindSchema(const ClosureKindModel& kind);
+	// Equal names, types, roles, record indices, uniform and geometric-normal flags, and defaults (but a geometric normal's).
+	bool SameKindSchema(const KindSchema& a, const KindSchema& b);
+	// The record floats a closure of this schema carries for a material's parameters: parameter k is record component k; a
+	// missing component takes its input's default; parameters past the schema's components are dropped.
+	uint32_t KindRecordComponents(const KindSchema& schema);
+	std::vector<double> KindRecordValues(const KindSchema& schema, std::span<const double> parameters);
 
 	// --- Functions and custom nodes (plan §3.4) ---------------------------------------------------------------------------
 

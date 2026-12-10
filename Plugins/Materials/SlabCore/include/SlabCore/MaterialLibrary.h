@@ -43,7 +43,15 @@
 // reconstruction and signs, then turned into the plane's object-space normal; no scale). An object-space normal map and a
 // displacement height still read their UV sets. There is no parallax.
 //
-// What is structure: which closures exist, which textures are bound for normal and occlusion, every texture's UV set, channels
+// Registered closure kinds (Materials_Cutover.md stage 4e): with kindNode set, the base is a closure of that kind's node (its
+// schema, MaterialGraph.h RegisteredKindSchema) instead of br_slab, as the fixed path turns closure 0 into the kind (FromBase
+// of the base's Slab parameters). Each Slab-role input of the schema takes the base's value: diffuse albedo, F0, F90 (derived,
+// saturate(50 F0)), roughness, diffuse roughness, emission, the mapped normal, and the glint inputs when glints are on. The kind's
+// Record inputs are parameters kind_<input>, filled in record order from kindParameters (KindRecordValues: missing components
+// take the input's default); the program encodes the record on the GPU (SlabExtensionEncodeRecord). Coat and fuzz layer over
+// the kind's closure as over br_slab.
+//
+// What is structure: which closures exist, the base's closure kind, which textures are bound for normal and occlusion, every texture's UV set, channels
 // and colour space, the alpha mode, glints. What is instance data: every number. Bound textures of the optional slots
 // (OpenPBRSurfaceFamily) are family arguments: an absent one specialises the program and coalesces onto the maximal one.
 // An absent slot reads its canonical binding (UV set 0; the glTF packing: metalness blue, roughness green, sheen roughness
@@ -52,6 +60,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialGraph.h"
@@ -63,7 +72,8 @@ namespace slab::mg::library {
 	inline constexpr const char* kOpenPBRSurfaceNode = "br_openpbr_surface";
 	// Bumped with any change to the function's body: it enters FamilySpec and the inlined-function list (CompileResult::functions).
 	// 2: OP5 stage 4b (the height slot, parallax). 3: OP5 stage 4c (the displacement output). 4: OP5 stage 4d (object triplanar).
-	inline constexpr uint32_t kOpenPBRSurfaceVersion = 4;
+	// 5: OP5 stage 4e (a registered closure kind as the base).
+	inline constexpr uint32_t kOpenPBRSurfaceVersion = 5;
 
 	// br_parallax_uv (Materials_Cutover.md stage 4b, decision C9): parallax occlusion mapping as a custom node, HLSL in the
 	// materials module (MaterialsShaders/include/materialParallax.hlsli BrParallaxUv), ParallaxUvTwin its CPU twin. Inputs, in
@@ -173,6 +183,11 @@ namespace slab::mg::library {
 		// at Pobject and Nobject, objectTexelDensity repeats per object unit; no parallax.
 		bool objectTriplanar = false;
 		double objectTexelDensity = 1.0;
+
+		// A registered closure kind as the base (stage 4e): its schema's node ("br_external_diffuse"), empty for br_slab, and the
+		// material's record parameters (MaterialDescription::extensionKind's), in EncodeRecord order.
+		std::string kindNode;
+		std::vector<double> kindParameters;
 
 		AlphaMode alphaMode = AlphaMode::Opaque;
 		double opacity = 1.0;

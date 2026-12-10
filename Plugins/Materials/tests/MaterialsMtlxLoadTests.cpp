@@ -124,7 +124,40 @@ namespace {
 		static Vec3 AlbedoOf(const SurfaceClosure& c) { return { c.payload[0], c.payload[1], c.payload[2] }; }
 	};
 
+	// A kind whose module publishes its schema (Materials_Cutover.md stage 4e): the stand-in's lobe with a record of sigma and a
+	// tint (RecordInputs). Id 18, so the documents' EXTERNAL_DIFFUSE keeps id 16.
+	class TintedStandIn final : public ClosureKindModel {
+	public:
+		ClosureKind Id() const override { return static_cast<ClosureKind>(18); }
+		std::string_view Name() const override { return "MTLX_TINTED"; }
+		std::string_view HlslType() const override { return "MtlxTinted"; }
+		std::string_view HlslInclude() const override { return "mtlxTinted.hlsli"; }
+		SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const override { return m_lobe.EvaluateLocal(t, c, l, v); }
+		SurfaceResponse Albedo(const SlabTables& t, const SurfaceClosure& c, double mu) const override { return m_lobe.Albedo(t, c, mu); }
+		SurfaceResponse AverageAlbedo(const SlabTables& t, const SurfaceClosure& c) const override { return m_lobe.AverageAlbedo(t, c); }
+		bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override { return m_lobe.LobeEligible(c, lobe); }
+		Vec3 SampleLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 v, double u0, double u1, uint32_t lobe) const override {
+			return m_lobe.SampleLocal(t, c, v, u0, u1, lobe);
+		}
+		double PdfLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v, uint32_t lobe) const override {
+			return m_lobe.PdfLocal(t, c, l, v, lobe);
+		}
+		ClosureShape Shape(const SlabTables& t, const SurfaceClosure& c) const override { return m_lobe.Shape(t, c); }
+		double GuideInverseEss(const SlabTables& t, const SurfaceClosure& c, double mu) const override { return m_lobe.GuideInverseEss(t, c, mu); }
+		std::vector<KindRecordInput> RecordInputs() const override {
+			return { { "sigma", 1, false, { 0.5, 0.0, 0.0, 0.0 } }, { "tint", 3, true, { 1.0, 1.0, 1.0, 0.0 } } };
+		}
+		std::vector<SurfaceClosure> ExampleClosures() const override { return {}; }
+
+	private:
+		ExternalDiffuseStandIn m_lobe;
+	};
+
 	void RegisterTestKind() {
+		static const TintedStandIn tinted;
+		if (!FindClosureKind(tinted.Name())) {
+			RegisterClosureKind(tinted);
+		}
 		static const ExternalDiffuseStandIn kind;
 		if (!FindClosureKind(kind.Name())) {
 			RegisterClosureKind(kind);
@@ -549,6 +582,45 @@ namespace {
 			Require(kinds == std::multiset<uint32_t>{ 0u, 1u, 16u }, "mix3 kinds: Slab, Fuzz and the registered kind");
 			// Loading again reuses the registered schema.
 			Require(!Material(Load("mix3_kinds.mtlx"), "M_mix3_kinds", true).proxy, "a second load");
+		}
+		{
+			// One kind, one schema (stage 4e): a document's definition of a kind derives the schema the kind's module registers
+			// (RegisteredKindSchema), roles, record indices and defaults included; a document that differs is an error.
+			const auto document = [](const char* sigmaDefault) {
+				return std::string(R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodedef name="ND_br_mtlx_tinted" node="br_mtlx_tinted" nodegroup="pbr">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="f90" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="diffuse_roughness" type="float" value="0.0" />
+    <input name="emission" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="sigma" type="float" value=")") + sigmaDefault + R"(" />
+    <input name="tint" type="color3" value="1.0, 1.0, 1.0" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <br_mtlx_tinted name="tinted" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.5, 0.4, 0.3" />
+    <input name="tint" type="color3" value="0.2, 0.9, 0.6" />
+  </br_mtlx_tinted>
+  <br_material name="M" type="material">
+    <input name="surface" type="brsurface" nodename="tinted" />
+  </br_material>
+</materialx>)";
+			};
+			Require(!Material(mtlx::LoadString(Libs(), document("0.5")), "M", true).proxy, "the document's kind definition loads");
+			const KindSchemaId id = FindKindSchema("br_mtlx_tinted");
+			Require(id != kInvalid && id == FindKindSchema(static_cast<ClosureKind>(18)), "the document registered the kind's schema");
+			const KindSchema module = RegisteredKindSchema(*FindClosureKind("MTLX_TINTED"));
+			Require(SameKindSchema(GetKindSchema(id), module), "the document's schema is the one the module registers");
+			Require(module.inputs[module.InputIndex("tint")].role == KindInputRole::Record && module.inputs[module.InputIndex("tint")].recordIndex == 1 &&
+						KindRecordComponents(module) == 4,
+				"sigma and tint are the record, four floats");
+			const std::vector<double> padded = KindRecordValues(module, std::vector<double>{ 0.25, 0.5 });
+			Require(padded == std::vector<double>{ 0.25, 0.5, 1.0, 1.0 }, "missing record components take the inputs' defaults");
+			Require(Material(mtlx::LoadString(Libs(), document("0.3")), "M", true).proxy, "a document with another default is an error");
 		}
 		{
 			const mtlx::LoadResult r = Load("custom_node.mtlx");

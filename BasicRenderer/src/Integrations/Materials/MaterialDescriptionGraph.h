@@ -26,7 +26,7 @@ namespace br::materials {
 		enum : uint32_t {
 			// 1u << 0 was Height (Reyes displacement): covered since stage 4c, as parallax since 4b.
 			// 1u << 1 was ObjectTriplanar: covered since stage 4d (brlib br_object_triplanar).
-			ExtensionKind = 1u << 2,      // a registered closure kind (stage 4)
+			ExtensionKind = 1u << 2,      // a registered closure kind its schema cannot state as the fixed path writes it (stage 4e)
 			Terrain = 1u << 3,            // SARP terrain keeps its own evaluation (decision C5)
 			AdditionalTextures = 1u << 4, // extra texture roles the library has no slot for
 			GlintFootprint = 1u << 5,     // glints whose lattice is not UV set 0 untransformed (the program host's footprint, stage 3b)

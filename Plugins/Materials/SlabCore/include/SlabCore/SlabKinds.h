@@ -92,6 +92,16 @@ namespace slab {
 		Vec3 specularColor;
 	};
 
+	// One of a registered closure kind's own parameters, as its node definition publishes it: a record input of the kind's schema
+	// (MaterialGraph.h RegisteredKindSchema). Its components are consecutive EncodeRecord parameters, in declaration order. A
+	// parameter a material leaves out takes defaultValue, which should be what EncodeRecord assumes for a missing parameter.
+	struct KindRecordInput {
+		std::string_view name;
+		uint32_t components = 1; // 1: float; 2, 3, 4: vector2, vector3 (color3 when color), vector4
+		bool color = false;
+		std::array<double, 4> defaultValue{};
+	};
+
 	class ClosureKindModel {
 	public:
 		virtual ~ClosureKindModel() = default;
@@ -123,6 +133,10 @@ namespace slab {
 		// EncodeRecord gives it for those parameters rounded to float (material programs encode on the GPU; SlabKindGenericGpuTests).
 		virtual std::array<uint32_t, 4> EncodeRecord(std::span<const double> parameters) const { (void)parameters; return {}; }
 		virtual SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>& record) const { (void)record; return base; }
+		// Registered closure kinds only. The kind's own parameters, in EncodeRecord order (at most 4 floats in all): with the base
+		// Slab inputs FromBase starts from, they make the kind's node definition (MaterialGraph.h RegisteredKindSchema), which the
+		// materials module registers with the kind.
+		virtual std::vector<KindRecordInput> RecordInputs() const { return {}; }
 
 		// Representative closures of this kind, local frame (normal +z), for the generic kind tests (SlabKindGenericTests,
 		// SlabKindGenericGpuTests): the furnace, sampling, layering and GPU-against-CPU checks run over every kind's examples.

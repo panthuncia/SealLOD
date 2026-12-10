@@ -123,10 +123,59 @@ namespace {
 		static Vec3 AlbedoOf(const SurfaceClosure &c) { return {c.payload[0], c.payload[1], c.payload[2]}; }
 	};
 
+	// A registered kind with a published schema (OP5 stage 4e): the stand-in's lobe, a record of sigma and an RGB tint clamped to
+	// [0, 1] (EncodeRecord's defaults 0.5 and white, as RecordInputs states them), registered with RegisteredKindSchema as
+	// materials::RegisterClosureKind does.
+	class TintedKindStandIn final : public ClosureKindModel {
+	  public:
+		ClosureKind Id() const override { return static_cast<ClosureKind>(17); }
+		std::string_view Name() const override { return "CODEGEN_TINTED"; }
+		std::string_view HlslType() const override { return "CodegenTinted"; }
+		std::string_view HlslInclude() const override { return "codegenTinted.hlsli"; }
+		SurfaceResponse EvaluateLocal(const SlabTables &t, const SurfaceClosure &c, Vec3 l, Vec3 v) const override { return m_lobe.EvaluateLocal(t, c, l, v); }
+		SurfaceResponse Albedo(const SlabTables &t, const SurfaceClosure &c, double mu) const override { return m_lobe.Albedo(t, c, mu); }
+		SurfaceResponse AverageAlbedo(const SlabTables &t, const SurfaceClosure &c) const override { return m_lobe.AverageAlbedo(t, c); }
+		bool LobeEligible(const SurfaceClosure &c, uint32_t lobe) const override { return m_lobe.LobeEligible(c, lobe); }
+		Vec3 SampleLocal(const SlabTables &t, const SurfaceClosure &c, Vec3 v, double u0, double u1, uint32_t lobe) const override {
+			return m_lobe.SampleLocal(t, c, v, u0, u1, lobe);
+		}
+		double PdfLocal(const SlabTables &t, const SurfaceClosure &c, Vec3 l, Vec3 v, uint32_t lobe) const override {
+			return m_lobe.PdfLocal(t, c, l, v, lobe);
+		}
+		ClosureShape Shape(const SlabTables &t, const SurfaceClosure &c) const override { return m_lobe.Shape(t, c); }
+		double GuideInverseEss(const SlabTables &t, const SurfaceClosure &c, double mu) const override { return m_lobe.GuideInverseEss(t, c, mu); }
+		std::array<uint32_t, 4> EncodeRecord(std::span<const double> p) const override {
+			const auto at = [&](size_t k, double fallback) {
+				return std::bit_cast<uint32_t>(static_cast<float>(std::clamp(k < p.size() ? p[k] : fallback, 0.0, 1.0)));
+			};
+			return {at(0, 0.5), at(1, 1.0), at(2, 1.0), at(3, 1.0)};
+		}
+		std::vector<KindRecordInput> RecordInputs() const override {
+			return {{"sigma", 1, false, {0.5, 0.0, 0.0, 0.0}}, {"tint", 3, true, {1.0, 1.0, 1.0, 0.0}}};
+		}
+		SurfaceClosure FromBase(const SurfaceClosure &base, const std::array<uint32_t, 4> &record) const override {
+			SurfaceClosure c = m_lobe.FromBase(base, record);
+			c.kind = Id();
+			for (int k = 0; k < 3; ++k) {
+				c.payload[k] *= std::bit_cast<float>(record[1 + k]);
+			}
+			return c;
+		}
+		std::vector<SurfaceClosure> ExampleClosures() const override { return {}; }
+
+	  private:
+		ExternalDiffuseStandIn m_lobe;
+	};
+
 	void RegisterTestKind() {
 		static const ExternalDiffuseStandIn kind;
 		if (!FindClosureKind(kind.Name())) {
 			RegisterClosureKind(kind);
+		}
+		static const TintedKindStandIn tinted;
+		if (!FindClosureKind(tinted.Name())) {
+			RegisterClosureKind(tinted);
+			RegisterKindSchema(RegisteredKindSchema(tinted));
 		}
 	}
 
@@ -1136,6 +1185,33 @@ namespace {
 			a.heightUntransformed = true;
 			Case t;
 			t.name = "library br_openpbr_surface object triplanar, Reyes atlas displacement";
+			t.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(t));
+		}
+		{
+			// A registered kind as the base (stage 4e): CODEGEN_TINTED under a coat, its record parameters out of range (sigma 1.7,
+			// tint 1.3) so the record matches the reference's only when it is encoded from the parameters; and one parameter only.
+			library::OpenPBRSurfaceArguments a;
+			a.name = "kind";
+			a.baseColorTexture = slot("C:/textures/clay_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.normal.texture = slot("C:/textures/clay_normal.png");
+			a.roughness = 0.6;
+			a.diffuseRoughness = 0.3;
+			a.emission = {0.2, 0.1, 0.05};
+			a.coat = true;
+			a.coatWeight = 0.5;
+			a.coatRoughness = 0.2;
+			a.kindNode = "br_codegen_tinted";
+			a.kindParameters = {1.7, 0.4, 1.3, 0.8};
+			Case c;
+			c.name = "library br_openpbr_surface registered kind under a coat";
+			c.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(c));
+			a.name = "kind one parameter";
+			a.coat = false;
+			a.kindParameters = {0.25};
+			Case t;
+			t.name = "library br_openpbr_surface registered kind, one record parameter";
 			t.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(t));
 		}

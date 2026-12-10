@@ -6,7 +6,8 @@
 // coverage reads (the texel's alpha, where the old lowering read the slot's first channel). Normals are not in the normal
 // form; MaterialLibraryTests checks their decode. Parallax descriptions (stage 4b) convert to a height slot: with no view
 // direction in the sample the march leaves the coordinate alone, so they agree with the old lowering too; MaterialLibraryTests
-// checks the march. Textures are bound by source path only, so no GPU or asset is needed.
+// checks the march. Registered kinds (stage 4e) use the example module's EXTERNAL_DIFFUSE: the kind and its record must equal
+// the lowering's. Textures are bound by source path only, so no GPU or asset is needed.
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,7 @@
 
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
+#include "ExampleMaterialKinds/ExternalDiffuse.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Materials/MaterialDescriptionLowering.h"
 #include "SlabCore/MaterialCompiler.h"
@@ -188,6 +190,7 @@ namespace {
 			const slab::NormalFormClosure& b = old.closures[i];
 			const std::string c = label + ": closure " + std::to_string(i) + " ";
 			Require(a.parameters.kind == b.parameters.kind, c + "kind");
+			Require(a.parameters.kindRecord == b.parameters.kindRecord, c + "kind record");
 			Compare(a.weight, b.weight, c + "weight");
 			Compare(a.crossing, b.crossing, c + "crossing");
 			Compare(a.parameters.diffuseAlbedo, b.parameters.diffuseAlbedo, c + "diffuse albedo");
@@ -390,6 +393,49 @@ namespace {
 			v.emplace_back("unknown extension kind (renders as its base)", d);
 		}
 		{
+			// Registered kinds (stage 4e): the example module's EXTERNAL_DIFFUSE, as the kinds scene's glTF spheres carry it.
+			MaterialDescription d;
+			d.name = "kind clay";
+			d.diffuseColor = { 0.8f, 0.5f, 0.3f, 1.0f };
+			d.roughness.factor = 0.7f;
+			d.extensionKind = MaterialExtensionKind{ "EXTERNAL_DIFFUSE", { 1.0f } };
+			v.emplace_back("registered kind, one parameter (tint from the defaults)", d);
+			d.name = "kind tinted";
+			d.extensionKind.parameters = { 0.3f, 0.4f, 1.0f, 1.0f };
+			v.emplace_back("registered kind, four parameters", d);
+			d.name = "kind out of range";
+			d.extensionKind.parameters = { 1.7f, 0.4f, 1.3f, 2.0f, 9.0f };
+			v.emplace_back("registered kind, out of range and a fifth parameter", d);
+			d.name = "kind none";
+			d.extensionKind.parameters = {};
+			v.emplace_back("registered kind, no parameters", d);
+			d.name = "kind textured";
+			d.extensionKind.parameters = { 0.6f, 0.9f, 0.8f, 0.7f };
+			d.baseColor = Tex("clay.png");
+			d.normal = Tex("clay_n.png", 0.5f);
+			d.metallic = Tex("orm.png", 0.4f, { 2u });
+			d.emissive = Tex("glow.png", 1.5f);
+			d.emissiveColor = { 0.5f, 0.25f, 0.125f, 1.0f };
+			d.blendState = BlendState::BLEND_STATE_MASK;
+			d.alphaCutoff = 0.25f;
+			v.emplace_back("registered kind, textured, masked, emissive", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "kind layered";
+			d.materialModel = MaterialModel::OpenPBR;
+			d.openPBR.baseColor = { 0.3f, 0.6f, 0.2f };
+			d.openPBR.baseDiffuseRoughness = 0.4f;
+			d.openPBR.specularRoughness = 0.3f;
+			d.openPBR.coatWeight = 0.6f;
+			d.openPBR.coatColor = { 0.9f, 0.8f, 1.0f };
+			d.openPBR.coatRoughness = 0.2f;
+			d.openPBR.fuzzWeight = 0.5f;
+			d.openPBR.fuzzColor = { 0.7f, 0.7f, 0.9f };
+			d.extensionKind = MaterialExtensionKind{ "EXTERNAL_DIFFUSE", { 0.25f, 0.5f, 0.75f, 1.0f } };
+			v.emplace_back("registered kind under a coat and a fuzz", d);
+		}
+		{
 			MaterialDescription d;
 			d.name = "two sets";
 			d.baseColor = Tex("albedo.png");
@@ -569,6 +615,24 @@ namespace {
 		MaterialDescription unknown;
 		unknown.extensionKind.name = "nobody_registered_this";
 		Require(BuildMaterialDescriptionGraph(unknown).Covered(), "an unknown kind is covered (it renders as its base)");
+		// Registered kinds are covered (stage 4e) through the schema the example module registers with the kind.
+		MaterialDescription kind;
+		kind.extensionKind = MaterialExtensionKind{ "EXTERNAL_DIFFUSE", { 0.3f, 0.4f, 1.0f, 1.0f } };
+		const MaterialDescriptionGraph k = BuildMaterialDescriptionGraph(kind);
+		Require(k.Covered() && k.arguments.kindNode == "br_external_diffuse" && k.arguments.kindParameters.size() == 4, "a registered kind is covered");
+		const slab::mg::CompileResult kc = slab::mg::CompileMaterial(k.graph, Host(), Options());
+		Require(kc.Ok(), "a registered kind compiles");
+		const slab::mg::GeneratedProgram kh = slab::mg::GenerateProgramHlsl(*kc.program, Host());
+		Require(kh.ok && kh.source.find("kClosureRecordComponents") != std::string::npos && kh.source.find(".kind = 16u;") != std::string::npos,
+			"a registered kind's program: kind 16 and its record components");
+		// Two parameters are sigma and a grey tint to EncodeRecord, which the schema's inputs (sigma, tint) cannot state.
+		MaterialDescription grey = kind;
+		grey.extensionKind.parameters = { 0.3f, 0.5f };
+		Require(BuildMaterialDescriptionGraph(grey).gaps == Gap::ExtensionKind, "a record the schema cannot state keeps the gap");
+		// The kind has no glint inputs.
+		MaterialDescription glintKind = kind;
+		glintKind.glintEnabled = true;
+		Require(BuildMaterialDescriptionGraph(glintKind).gaps == Gap::ExtensionKind, "a glint on a kind without glint inputs keeps the gap");
 		Require(br::materials::DescribeDescriptionGraphGaps(Gap::GlintFootprint | Gap::Terrain) == "terrain glint_footprint", "gap names");
 		std::printf("[pass] gaps\n");
 	}
@@ -607,6 +671,7 @@ namespace {
 } // namespace
 
 int main() {
+	example_kinds::RegisterExampleKinds({}); // EXTERNAL_DIFFUSE and its schema (stage 4e)
 	int failed = 0;
 	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep } }) {
 		try {

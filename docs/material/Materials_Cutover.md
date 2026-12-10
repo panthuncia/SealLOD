@@ -70,7 +70,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4b | Parallax | `br_parallax_uv` (C9): module HLSL ported from `parallax.hlsli` (same march, same 16-step cap and screen-length steps, height centred on 0.5, softened view z), CPU twin. `br_openpbr_surface` takes a height slot (map or base alpha) and runs every slot in the height's UV set through the parallaxed coordinate, as the fixed path does. Closes Height for parallax materials. | T1/T2: the node against its twin. Image check on parallax content (a synthetic parallax scene, Bistro if it has any), on against off. | Done 2026-12-10 (§5). Bistro not run. |
 | 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | 4c1 done 2026-12-10 (§5): library, metadata, gap closed, test route fixed. 4c2 open: dicing and fetch through the program (§5 stage 4c "Open"), after 4d-4f (decided 2026-12-10). 4c2 makes the work graph build asynchronous (a synchronous build is a hitch and conflicts with the no-on-demand-compile rule), and its dispatch warm-up joins D1's upfront compile so the preprocess covers it. SaveLab not run. |
 | 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | Done 2026-12-10 (§5). brlib_ng.mtlx functions through a generated table; lazy branches (generator 9); cellnoise hash, not bit-exact; SaveLab census, not trees (triplanar content is rocks). Triplanar glints keep `glint_footprint`. |
-| 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | |
+| 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | Done 2026-12-10 (§5). The schema comes from the model's `RecordInputs`; a record the schema cannot state keeps the gap. |
 | 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
@@ -1620,6 +1620,114 @@ twin and is portable. Loops (parallax) still need HLSL.
 `CMakeLists.txt`, `tests/MaterialLibraryTests.cpp`; `MaterialDescriptionGraph.h/.cpp`, `Store/MaterialManager.cpp`,
 `tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`, docs. SARP: `apps/RendererHost/FrameCapture.cpp`.
 
+### Stage 4e: registered kinds (done 2026-12-10)
+
+A description with a registered extension kind now binds to a program. The ExtensionKind gap stays only for a description
+the kind's schema cannot state.
+
+**Schema registration.** A kind's node definition is registered with the kind.
+- `ClosureKindModel::RecordInputs()` (SlabKinds.h) lists the kind's own parameters: name, components, colour flag and
+  default. The defaults should be what `EncodeRecord` assumes for a missing parameter.
+- `RegisteredKindSchema(model)` (MaterialGraph.h) builds the schema: node `br_<name in lower case>`, br_slab's base inputs
+  (`diffuse_albedo`, `f0`, `f90`, `roughness`, `diffuse_roughness`, `emission`, `normal`, with br_slab's defaults), then the
+  record inputs. These are the inputs `FromBase` reads from the base Slab closure.
+- `materials::RegisterClosureKind` registers it beside the model. A different schema already registered for the id throws.
+- The loader and the registration share `AssignRegisteredKindRoles` (role by name and type, the record numbered in order).
+  A document definition must equal a registered one (`SameKindSchema`, defaults included), else `KindSchema` error. The
+  loader's old check compared names and base types only.
+- `FindKindSchema(ClosureKind)`, `KindRecordComponents` and `KindRecordValues` (parameter k is record component k; missing
+  ones take the input's default; extra ones are dropped).
+- The example kind declares `sigma` (0.5) and `tint` (colour3, white). `kind_programs.mtlx` now declares the same
+  definition (`diffuse_albedo` replaces `albedo`). `mix3_kinds.mtlx` is unchanged: its tests use stand-in kinds without a
+  registered schema.
+
+**Library.** `br_openpbr_surface` version 5 (`kOpenPBRSurfaceVersion` 4 to 5). New arguments `kindNode` and
+`kindParameters`.
+- With `kindNode`, the base is `Closure(kindNode, ...)` instead of br_slab. Each Slab-role input takes the base's value:
+  diffuse albedo, F0, F90 (1, so it is derived, saturate(50 F0)), roughness, diffuse roughness, emission, the mapped normal
+  (the geometric one when there is no map), and the glint inputs when glints are on.
+- Record inputs are function parameters `kind_<input>`, filled from `kindParameters` by `KindRecordValues`. They are
+  instance data, so materials of one kind with different parameters share a program.
+- Coat and fuzz layer over the kind's closure, as over br_slab. This is what the fixed path does: `MaterialSurfaceTree`
+  builds closure 0 as the kind and puts the coat and fuzz above it. Transmission, subsurface and thin film are ignored on
+  both paths.
+
+**Converter.** `MaterialDescriptionGraph` fills `kindNode` and `kindParameters` for a registered kind. It keeps the
+ExtensionKind gap when:
+- the kind has no schema, or the schema lacks one of the Slab roles the base sets (albedo, F0, roughness, diffuse
+  roughness, emission, normal);
+- glints are on and the schema has no glint inputs (the example kind has none);
+- the record differs: `EncodeRecord(KindRecordValues(schema, p)) != EncodeRecord(p)`. Example: EXTERNAL_DIFFUSE with two
+  parameters is sigma and a grey tint to `EncodeRecord`, which `sigma` and `tint` with white defaults cannot state.
+An unknown kind name is still covered and renders as its base, as the lowering does.
+
+**Decisions.**
+- The schema is derived from the model, not hand-written per kind. The base inputs are the same for every registered kind,
+  because `FromBase` always starts from a Slab closure. Only the record differs.
+- The library sets every Slab-role input the schema has, not only those the kind reads. Storage writes the base's F0, F90,
+  roughness and diffuse roughness into the registered closure's words and the guide planes, so dropping them would change
+  the guides, not only the kind.
+- Record padding is checked by encoding, not by rule. A kind whose `EncodeRecord` treats a missing parameter specially
+  stays on the fixed path for those descriptions. This is generic and exact.
+
+**Tests.**
+- `MaterialDescriptionGraphTests` (T1): registers the example kind. Six corpus descriptions with EXTERNAL_DIFFUSE (1, 4, 5
+  and 0 parameters, out of range values; textured, masked and emissive; under a coat and a fuzz). The reference's closure
+  kind, record words and base values equal `LowerMaterialDescription`'s. The record check is new for every corpus closure.
+  Gaps: two parameters and a glint keep `extension_kind`; the program has `.kind = 16u` and `kClosureRecordComponents`.
+  Negative control: with the converter passing no parameters, "kind clay" fails on its record.
+- `MaterialsCodegenGpuTests` (WARP): a stand-in kind with a published schema, two library cases (under a coat, record out of
+  range; one record parameter). The GPU's record floats, encoded by the CPU `EncodeRecord`, equal the reference's record.
+  Worst surface error 1.3e-6 and 8.0e-7. The GPU encoder itself was checked bit for bit in 3c.
+- `MaterialsMtlxLoadTests`: a document definition of a kind gives the schema `RegisteredKindSchema` gives; another default
+  is an error; padding of missing record components.
+- `ctest -R "Material|Slab|Mtlx" -j16` (ninja-renderer-host): 48 of 48 pass.
+
+**Gate (demo).** `MaterialBaselines.cs`'s kinds row (floor, clay_sphere, kind_clay_sphere, kind_tinted_sphere) with
+`BR_EXAMPLE_MATERIAL_KINDS=1`, programs on and off (`BR_MATERIAL_PROGRAMS=0`), two launches each, per mode.
+- Programs on: 4 binds, 2 programs (the two kind spheres share one), gaps 0. Before: the kind spheres were `extension_kind`.
+- All launches in one lighting state (mean luminance 0.7523 deferred, 0.7546 stochastic). No failed graph builds. The
+  spheres drew in every launch.
+
+  | Pair (whole frame) | deferred_vsm tile_max | mean_abs | mean_ratio | stochastic tile_max | mean_abs | mean_ratio |
+  |---|---|---|---|---|---|---|
+  | off against off (noise) | 0.0106 | 0.0039 | 0.99994 | 0.0142 | 0.0037 | 0.99985 |
+  | on 1 against off 1 | 0.0139 | 0.0045 | 1.00012 | 0.0140 | 0.0037 | 0.99989 |
+  | on 2 against off 2 | 0.0032 | 0.0010 | 1.00001 | 0.0053 | 0.0017 | 1.00005 |
+
+- Kind sphere pixels (header bit 18, registered, in every launch; 359,000 pixels): relative mean absolute difference, on
+  against off 0.18-1.0% (deferred) and 0.19-0.81% (stochastic); off against off 0.86% and 0.80%. Sphere means agree to 3-4
+  digits: clay (0.6342, 0.4112, 0.2686) off, (0.6339-0.6342, 0.4110-0.4111, 0.2685-0.2686) on; tinted (0.2539, 0.4218,
+  0.2791) both.
+- Headers are the fixed path's (`0x80040017` on the kind spheres, the same counts within edge jitter). Base colour,
+  specular/occlusion and emissive planes are bit for bit equal on the kind spheres. Normal-roughness differs in every
+  launch pair, programs off too (jitter).
+- Control: the plain clay_sphere, same base colour, is (0.939, 0.615, 0.411). A program that lost the kind would show that.
+- The record pool is a buffer: `capture.hdr` cannot read it ("raw readback has no footprint"), so record words were checked
+  by the WARP and T1 tests, and in-app through the lit image.
+- `ProgramKinds.cs` (3c) waited for the live row count to grow, which it no longer does: the content rows are already
+  bound. It now waits for a new program. Its pairs: tile_max 0.0188 (A/A) and 0.0216 (bound by name).
+
+**SARP.** No SARP material uses a registered kind. The library version changed, so every content program gets a new name.
+SARP needs a preprocess run before a warm launch, as after 4b, 4c and 4d. Not run here.
+
+**Traps.**
+- The name binding of `ProgramKinds.cs` now replaces a content binding, so row counts do not change.
+- A document that declares a registered kind with different defaults (for example the old `kind_programs.mtlx` with
+  `albedo`) is now a load error when the module registered the kind.
+- `Arg` holds a `string_view`: the record parameters' names must outlive the call (a deque in `BuildOpenPBRSurface`).
+
+**Open.**
+- Registered kinds with glint inputs (none exist).
+- Descriptions whose record the schema cannot state stay on the fixed path. They go when the fixed path is deleted
+  (stage 14), with a kind-specific `RecordInputs` or by giving up exact parity.
+
+**Files.** BasicRenderer: SlabCore `SlabKinds.h`, `MaterialGraph.h/.cpp`, `MaterialLibrary.h/.cpp`; `src/MaterialKinds.cpp`,
+`include/Materials/MaterialKinds.h`, `src/mtlx/MaterialsMtlxLoader.cpp`, `tests/MaterialsMtlxLoadTests.cpp`;
+`Plugins/ExampleMaterialKinds/src/ExternalDiffuse.cpp`; `MaterialDescriptionGraph.h/.cpp`,
+`tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`, `BasicRenderer/CMakeLists.txt`;
+`Scripting/Scenarios/Materials/kind_programs.mtlx`, `ProgramKinds.cs`; docs. SARP: none.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -1674,4 +1782,6 @@ Open for stage 2:
 | D2 | Demo launches land in one of two lighting states. Programs off against programs off differs by 3.58% mean absolute luminance, with 52% of pixels more than 5% off (4b's parallax panel, raster, stochastic lighting off). Within one state, on against off is 0.20%. Cause unknown. | Determinism stage after stage 4 | Weakens every demo image gate: compare only launches in the same state, or take several launches. |
 | D3 | Some demo launches draw no model: CLod ray tracing reports `instances=0`, and `surface.pick` finds a cleared visibility key. Reruns draw it. Seen in 3f and 4b with small USD panels. | Determinism stage | A capture from such a launch is sky only; check coverage before comparing. |
 | D4 | Graph builds fail on alias placement: "Alias placement has overlapping unordered lifetimes: offset 0 size 34078720 (pass slots 9 9) and offset 0 size 34078720 (pass slots 9 9 11 11)", host epoch 2, on a pipeline replacement. Seen with `BR_DEMO_TERRAIN_RVT=1` in about half the launches, with programs on or off and with Reyes off; 4b saw it in most launches. The renderer keeps the old graph, so a setting change that needs the new graph (Reyes on) silently does not apply. | Determinism stage | Plan §17 open issues. Check the log for "frame graph build N failed" before trusting a run. |
+| P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
+| P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | 4f census, then 5 | Watch compile time and code size in the census. Check whether the generator can share one triplanar weight and tap computation across slots with the same coordinates (common subexpressions across slots). |
 

@@ -1,6 +1,7 @@
 #include "SlabCore/MaterialGraph.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <deque>
 #include <map>
@@ -9,6 +10,8 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+
+#include "SlabCore/SlabKinds.h"
 
 namespace slab::mg {
 
@@ -293,10 +296,148 @@ namespace slab::mg {
 		return kInvalid;
 	}
 
+	KindSchemaId FindKindSchema(ClosureKind kind) {
+		KindRegistry& r = Kinds();
+		std::lock_guard lock(r.mutex);
+		for (uint32_t k = 0; k < r.schemas.size(); ++k) {
+			if (r.schemas[k].kind == kind) {
+				return k;
+			}
+		}
+		return kInvalid;
+	}
+
 	uint32_t KindSchemaCount() {
 		KindRegistry& r = Kinds();
 		std::lock_guard lock(r.mutex);
 		return static_cast<uint32_t>(r.schemas.size());
+	}
+
+	// --- Registered closure kinds' schemas ---
+
+	KindInputRole RegisteredKindInputRole(std::string_view name, BaseType type) {
+		if ((name == "albedo" || name == "diffuse_albedo" || name == "color") && type == BaseType::Color3) {
+			return KindInputRole::DiffuseAlbedo;
+		}
+		if (name == "f0" && type == BaseType::Color3) {
+			return KindInputRole::F0;
+		}
+		if (name == "f90" && type == BaseType::Color3) {
+			return KindInputRole::F90;
+		}
+		if (name == "roughness" && type == BaseType::Float) {
+			return KindInputRole::Roughness;
+		}
+		if (name == "diffuse_roughness" && type == BaseType::Float) {
+			return KindInputRole::DiffuseRoughness;
+		}
+		if (name == "emission" && type == BaseType::Color3) {
+			return KindInputRole::Emission;
+		}
+		if (name == "normal" && type == BaseType::Vector3) {
+			return KindInputRole::Normal;
+		}
+		return KindInputRole::Record;
+	}
+
+	void AssignRegisteredKindRoles(KindSchema& schema) {
+		uint32_t record = 0;
+		for (KindSchemaInput& in : schema.inputs) {
+			in.role = RegisteredKindInputRole(in.name, in.type.base);
+			in.type.space = in.role == KindInputRole::Normal ? Space::World : Space::None;
+			in.recordIndex = in.role == KindInputRole::Record ? record++ : 0;
+		}
+	}
+
+	std::string RegisteredKindNodeName(std::string_view kindName) {
+		std::string node = "br_";
+		for (const char c : kindName) {
+			node += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		}
+		return node;
+	}
+
+	KindSchema RegisteredKindSchema(const ClosureKindModel& kind) {
+		KindSchema schema;
+		schema.node = RegisteredKindNodeName(kind.Name());
+		schema.nodedef = "ND_" + schema.node;
+		schema.kind = kind.Id();
+		const KindSchema& slab = GetKindSchema(FindKindSchema("br_slab"));
+		for (const char* name : { "diffuse_albedo", "f0", "f90", "roughness", "diffuse_roughness", "emission", "normal" }) {
+			KindSchemaInput in = slab.inputs[slab.InputIndex(name)];
+			if (in.geometricNormal) {
+				in.defaultValue = Value::Vector3(0.0, 0.0, 1.0); // the loader's default for a defaultgeomprop input without a value
+			}
+			schema.inputs.push_back(std::move(in));
+		}
+		for (const KindRecordInput& r : kind.RecordInputs()) {
+			KindSchemaInput in;
+			in.name = std::string(r.name);
+			switch (r.components) {
+			case 1: in.defaultValue = Value::Float(r.defaultValue[0]); break;
+			case 2: in.defaultValue = Value::Vector2(r.defaultValue[0], r.defaultValue[1]); break;
+			case 3:
+				in.defaultValue = r.color ? Value::Color3(r.defaultValue[0], r.defaultValue[1], r.defaultValue[2])
+										  : Value::Vector3(r.defaultValue[0], r.defaultValue[1], r.defaultValue[2]);
+				break;
+			case 4: in.defaultValue = Value::Vector4(r.defaultValue[0], r.defaultValue[1], r.defaultValue[2], r.defaultValue[3]); break;
+			default: Fail("kind " + std::string(kind.Name()) + ": record input " + in.name + " has " + std::to_string(r.components) + " components");
+			}
+			in.type = { in.defaultValue.type, Space::None };
+			schema.inputs.push_back(std::move(in));
+		}
+		AssignRegisteredKindRoles(schema);
+		if (KindRecordComponents(schema) > 4) {
+			Fail("kind " + std::string(kind.Name()) + ": more than 4 record floats");
+		}
+		return schema;
+	}
+
+	bool SameKindSchema(const KindSchema& a, const KindSchema& b) {
+		if (a.node != b.node || a.kind != b.kind || a.inputs.size() != b.inputs.size()) {
+			return false;
+		}
+		for (size_t k = 0; k < a.inputs.size(); ++k) {
+			const KindSchemaInput& x = a.inputs[k];
+			const KindSchemaInput& y = b.inputs[k];
+			if (x.name != y.name || x.type != y.type || x.role != y.role || x.recordIndex != y.recordIndex || x.isStatic != y.isStatic ||
+				x.geometricNormal != y.geometricNormal || (!x.geometricNormal && !(x.defaultValue == y.defaultValue))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	uint32_t KindRecordComponents(const KindSchema& schema) {
+		uint32_t n = 0;
+		for (const KindSchemaInput& in : schema.inputs) {
+			if (in.role == KindInputRole::Record) {
+				n += (std::max)(FloatComponents(in.type.base), 1u);
+			}
+		}
+		return n;
+	}
+
+	std::vector<double> KindRecordValues(const KindSchema& schema, std::span<const double> parameters) {
+		std::vector<const KindSchemaInput*> record;
+		for (const KindSchemaInput& in : schema.inputs) {
+			if (in.role == KindInputRole::Record) {
+				record.push_back(&in);
+			}
+		}
+		std::stable_sort(record.begin(), record.end(), [](const KindSchemaInput* x, const KindSchemaInput* y) { return x->recordIndex < y->recordIndex; });
+		std::vector<double> values;
+		for (const KindSchemaInput* in : record) {
+			const uint32_t count = (std::max)(FloatComponents(in->type.base), 1u);
+			for (uint32_t c = 0; c < count; ++c) {
+				const size_t k = values.size();
+				const double fallback = FloatComponents(in->type.base) == 0 ? (in->defaultValue.type == BaseType::Boolean ? (in->defaultValue.b ? 1.0 : 0.0)
+																									  : static_cast<double>(in->defaultValue.i))
+																			: in->defaultValue.f[c];
+				values.push_back(k < parameters.size() ? parameters[k] : fallback);
+			}
+		}
+		return values;
 	}
 
 	// --- Graph queries --------------------------------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
@@ -167,11 +168,10 @@ namespace br::materials {
 
 			uint32_t Gaps() const {
 				uint32_t gaps = 0;
-				if (!m_desc.extensionKind.name.empty()) {
-					const slab::ClosureKindModel* kind = slab::FindClosureKind(m_desc.extensionKind.name);
-					if (kind != nullptr && slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
-						gaps |= DescriptionGraphGap::ExtensionKind; // an unknown kind renders as its base, as the lowering does
-					}
+				// A registered kind the library cannot state as the fixed path writes it (KindArguments). An unknown kind renders as its
+				// base, as the lowering does: no gap.
+				if (m_kindGap) {
+					gaps |= DescriptionGraphGap::ExtensionKind;
 				}
 				if (m_desc.sourceFamily == MaterialSourceFamily::SarpTerrain) {
 					gaps |= DescriptionGraphGap::Terrain;
@@ -192,8 +192,50 @@ namespace br::materials {
 				return gaps;
 			}
 
+			// A registered closure kind (stage 4e): the base becomes the kind's closure through its schema, the description's
+			// parameters its record. The fixed path builds closure 0 from the base's Slab values and EncodeRecord(parameters)
+			// (MaterialDescriptionLowering, materialSurfaceWrite.hlsli), so the kind stays a gap when the schema cannot say the same:
+			// it lacks a Slab input the base sets, it has no glint inputs for a glint, or the record the schema's inputs make (the
+			// parameters padded with the inputs' defaults, or cut to their count) encodes differently from the parameters themselves.
+			void KindArguments(library::OpenPBRSurfaceArguments& a) {
+				if (m_desc.extensionKind.name.empty()) {
+					return;
+				}
+				const slab::ClosureKindModel* kind = slab::FindClosureKind(m_desc.extensionKind.name);
+				if (kind == nullptr || !slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
+					return;
+				}
+				m_kindGap = true;
+				const slab::mg::KindSchemaId id = slab::mg::FindKindSchema(kind->Id());
+				if (id == slab::mg::kInvalid) {
+					return;
+				}
+				const slab::mg::KindSchema& schema = slab::mg::GetKindSchema(id);
+				const auto has = [&](slab::mg::KindInputRole role) {
+					return std::any_of(schema.inputs.begin(), schema.inputs.end(), [&](const slab::mg::KindSchemaInput& in) { return in.role == role; });
+				};
+				using Role = slab::mg::KindInputRole;
+				for (const Role role : { Role::DiffuseAlbedo, Role::F0, Role::Roughness, Role::DiffuseRoughness, Role::Emission, Role::Normal }) {
+					if (!has(role)) {
+						return;
+					}
+				}
+				if (m_desc.glintEnabled && !has(Role::Glint)) {
+					return;
+				}
+				const std::vector<double> parameters(m_desc.extensionKind.parameters.begin(), m_desc.extensionKind.parameters.end());
+				if (slab::mg::KindRecordComponents(schema) > 4u ||
+					kind->EncodeRecord(slab::mg::KindRecordValues(schema, parameters)) != kind->EncodeRecord(parameters)) {
+					return;
+				}
+				a.kindNode = schema.node;
+				a.kindParameters = parameters;
+				m_kindGap = false;
+			}
+
 			const MaterialDescription& m_desc;
 			MaterialDescriptionGraph m_result;
+			bool m_kindGap = false;
 		};
 
 		bool AnyBound(std::initializer_list<const TextureAndConstant*> slots) {
@@ -271,6 +313,7 @@ namespace br::materials {
 			a.glintDensity = m_desc.glint.density;
 			a.glintMicroRoughness = m_desc.glint.microRoughness;
 			a.glintFilterWidth = m_desc.glint.filterWidth;
+			KindArguments(a);
 
 			// Coverage: the transparency policy picks the mode; coverage is the geometry opacity times the base colour's alpha
 			// times the opacity texture's channel (alpha unless the slot names one).

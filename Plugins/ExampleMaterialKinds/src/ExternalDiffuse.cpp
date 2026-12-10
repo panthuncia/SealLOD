@@ -84,6 +84,12 @@ namespace example_kinds {
 				return { std::bit_cast<uint32_t>(sigma), std::bit_cast<uint32_t>(tint[0]), std::bit_cast<uint32_t>(tint[1]), std::bit_cast<uint32_t>(tint[2]) };
 			}
 
+			// The record's parameters as the node definition publishes them, with EncodeRecord's defaults for missing ones. A material
+			// with two parameters (sigma and a grey tint) has no form in these inputs: its converter keeps the fixed path.
+			std::vector<KindRecordInput> RecordInputs() const override {
+				return { { "sigma", 1, false, { 0.5, 0.0, 0.0, 0.0 } }, { "tint", 3, true, { 1.0, 1.0, 1.0, 0.0 } } };
+			}
+
 			SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>& record) const override {
 				const Vec3 tint = { std::bit_cast<float>(record[1]), std::bit_cast<float>(record[2]), std::bit_cast<float>(record[3]) };
 				const Vec3 albedo = SlabClosureParameters(base).diffuseAlbedo * tint;

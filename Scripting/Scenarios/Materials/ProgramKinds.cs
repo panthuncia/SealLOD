@@ -36,15 +36,21 @@ public sealed class ProgramKinds : Scenario
         ctx.Camera.Fov(40).LookAt(eye: (0, 1.4, 3.6), target: (0, 0.5, 0.0));
 
         for (int n = 0; n < 2; n++) await Capture(ctx, Path.Combine(root, n.ToString()), "fixed path");
-        int before = ctx.Commands.Invoke("material.programs").GetProperty("live_rows").GetInt32(); // the floor's and clay_sphere's
+        // Since stage 4e the kind spheres' content descriptions bind to programs themselves, so the fixed path above is the
+        // programs' path unless BR_MATERIAL_PROGRAMS=0. A name binding replaces a row's content binding: the live row count stays
+        // and the program count grows.
+        var initial = ctx.Commands.Invoke("material.programs");
+        int before = initial.GetProperty("live_rows").GetInt32(), programsBefore = initial.GetProperty("programs").GetInt32();
         foreach (var b in Bindings) {
             ctx.Commands.Invoke("material.program", new { material = b.Material, file = Path.Combine(here, "kind_programs.mtlx"), name = b.Program });
         }
-        // The bindings go live when their bins do: wait for both rows on top of the content rows (material.programs counts them).
+        // The bindings go live when their bins do: wait for a new program and no pending rows (material.programs counts them).
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             int live = stats.GetProperty("live_rows").GetInt32(), pending = stats.GetProperty("pending_rows").GetInt32();
-            if (pending == 0 && live >= before + Bindings.Length) { ctx.Log($"program-kinds: {live} rows live"); break; }
+            int programs = stats.GetProperty("programs").GetInt32();
+            bool content = before > 2; // the kind spheres were already bound by their descriptions
+            if (pending == 0 && (content ? programs > programsBefore : live >= before + Bindings.Length)) { ctx.Log($"program-kinds: {live} rows live"); break; }
             if (frame > 600) throw new TimeoutException($"the kind programs did not go live: {live} live, {pending} pending");
             await ctx.NextFrame();
         }

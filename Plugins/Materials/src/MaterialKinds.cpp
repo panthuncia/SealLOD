@@ -1,8 +1,12 @@
 #include <Materials/MaterialKinds.h>
 
+#include <SlabCore/MaterialGraph.h>
+
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <stdexcept>
+#include <string>
 #include <system_error>
 
 namespace materials {
@@ -39,7 +43,17 @@ namespace {
 
 void RegisterClosureKind(const slab::ClosureKindModel& kind, KindShaderRoot root)
 {
+    // The kind's node definition comes with it (Materials_Cutover.md stage 4e): documents and the material library build its
+    // closures through this schema. A schema a document registered earlier must be the same definition.
+    const slab::mg::KindSchema schema = slab::mg::RegisteredKindSchema(kind);
+    const slab::mg::KindSchemaId existing = slab::mg::FindKindSchema(kind.Id());
+    if (existing != slab::mg::kInvalid && !slab::mg::SameKindSchema(slab::mg::GetKindSchema(existing), schema)) {
+        throw std::invalid_argument("RegisterClosureKind: a different schema is registered for " + std::string(kind.Name()));
+    }
     slab::RegisterClosureKind(kind);
+    if (existing == slab::mg::kInvalid) {
+        slab::mg::RegisterKindSchema(schema);
+    }
     AddRoot(std::move(root));
 }
 

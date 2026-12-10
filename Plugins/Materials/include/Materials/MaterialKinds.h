@@ -35,6 +35,9 @@ struct KindShaderRoot {
 // Register a kind and the shader root its HLSL is under (an empty prefix registers none: the kind's include resolves through
 // a root the host already has). Throws as SlabCore's registry does: after CloseKindRegistration, for an id outside 16-31, or a
 // taken id or name. The model must outlive the process's use of the registry.
+// A closure kind's node definition is registered with it (SlabCore MaterialGraph.h RegisteredKindSchema: br_slab's base inputs,
+// then the model's RecordInputs), so documents and the material library build its closures through one schema. Throws
+// std::invalid_argument when a different schema is already registered for its id.
 void RegisterClosureKind(const slab::ClosureKindModel& kind, KindShaderRoot root);
 void RegisterCoverKind(const slab::CoverKindModel& kind, KindShaderRoot root);
 void RegisterVariantKind(const slab::VariantKindModel& kind, KindShaderRoot root);

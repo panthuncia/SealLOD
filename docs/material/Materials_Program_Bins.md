@@ -58,6 +58,11 @@ That is the fixed path's default. A glint description whose base colour uses ano
 keeps the fixed path (gap `glint_footprint`). So does an object triplanar description with glints: the fixed path lays
 the lattice in the dominant axis's projection.
 
+Registered kinds (OP5 stage 4e): a description with a registered extension kind binds when the kind's schema can state it
+(Materials_Cutover.md §5 stage 4e). Its program writes closure 0 as the kind, with the base's Slab values and the record the
+kernel encodes from the description's parameters (`SlabExtensionEncodeRecord`). The header and the guide planes are the
+fixed path's. A description the schema cannot state keeps the fixed path (gap `extension_kind`).
+
 Object triplanar (OP5 stage 4d): such materials bind like any other. Their programs read `Pobject` and `Nobject` with
 gradients and the object-to-world matrix, all standard host inputs, and report one footprint on the `Pobject` base. The
 taps are lazy branches (Materials_Codegen.md §3), so a pixel reads only the taps it uses. Test switch:

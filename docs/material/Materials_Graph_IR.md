@@ -70,6 +70,16 @@ Materials_Normal_Form.md (surfaces), Materials_Fit.md (Parameter mode), brlib.
   stages, and an HLSL file or a registered function provider of the definition's name.
 - **Closure nodes** follow a kind schema. Slab and Fuzz are built from `ND_br_slab` and `ND_br_fuzz`. A module
   registering a kind registers its schema; its own parameters are `Record` inputs, encoded by its `EncodeRecord`.
+- **Registered kinds' schemas** (OP5 stage 4e). `materials::RegisterClosureKind` registers the kind's schema with the
+  kind: `RegisteredKindSchema(model)`. It is node `br_<name in lower case>`, definition `ND_<node>`, with br_slab's
+  `diffuse_albedo`, `f0`, `f90`, `roughness`, `diffuse_roughness`, `emission` and `normal` (br_slab's defaults; the normal is
+  the geometric one when unset), then the model's `RecordInputs()` in order. These are the base inputs `FromBase` starts
+  from. A document can declare the same definition. The loader and the registration derive roles the same way
+  (`AssignRegisteredKindRoles`: role by name and type, a normal in world space, the rest `Record` in order), and a
+  definition must equal a registered one (`SameKindSchema`: names, types, roles, record indices, flags and defaults, but a
+  geometric normal's default), or it is a `KindSchema` error. One kind id has at most one schema (`FindKindSchema(kind)`).
+  `KindRecordValues` turns a material's record parameters into the closure's record floats: parameter k is component k, a
+  missing one takes its input's default, extra ones are dropped.
 - **Operators** are brlib's: `br_mix` (fg, bg, mix, mode), `br_weight`, `br_layer` (top, base, thickness, darkening).
 
 ## 5. Validation
@@ -189,7 +199,8 @@ material. It links MaterialXCore and MaterialXFormat and exists only with `BASIC
   (MaterialX's flattening). A shader version the loader does not know is `UnknownVersion`.
 - A document definition whose output is `brsurface` is a registered kind: its schema goes to `RegisterKindSchema`. Its kind
   id comes from `LoadOptions::kindId`, else from the node name without `br_`, upper-case (`br_external_diffuse`:
-  `EXTERNAL_DIFFUSE`). A definition with a `brhlsl` implementation is a custom node (`brpure`, `brderivative`,
+  `EXTERNAL_DIFFUSE`). When the kind's module registered its schema first, the document's definition must be the same
+  (`SameKindSchema`, §4), defaults included. A definition with a `brhlsl` implementation is a custom node (`brpure`, `brderivative`,
   `brrequires`, `brstages`).
 - Constants: a colour converts from its active colour space to lin_rec709. An unknown colour space is `UnknownColorSpace`.
   A value with a unit converts to the unit its definition declares, else to the scene unit (meter; degree for angles). A

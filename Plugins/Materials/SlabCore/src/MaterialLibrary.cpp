@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -92,18 +94,23 @@ namespace slab::mg::library {
 					normal = Normal();
 				}
 
-				std::vector<Arg> baseArgs{ Arg("diffuse_albedo", diffuse), Arg("f0", f0), Arg("roughness", rough),
-					Arg("diffuse_roughness", P("diffuse_roughness", BaseType::Float, Value::Float(0.0))), Arg("emission", emission) };
-				if (normal) {
-					baseArgs.emplace_back("normal", *normal);
+				Port surface;
+				if (!a.kindNode.empty()) {
+					surface = KindBase(diffuse, f0, rough, emission, normal);
+				} else {
+					std::vector<Arg> baseArgs{ Arg("diffuse_albedo", diffuse), Arg("f0", f0), Arg("roughness", rough),
+						Arg("diffuse_roughness", P("diffuse_roughness", BaseType::Float, Value::Float(0.0))), Arg("emission", emission) };
+					if (normal) {
+						baseArgs.emplace_back("normal", *normal);
+					}
+					if (a.glint) {
+						baseArgs.emplace_back("glint", Value::Boolean(true));
+						baseArgs.emplace_back("glint_density", P("glint_density", BaseType::Float, Value::Float(1.0e6)));
+						baseArgs.emplace_back("glint_micro_roughness", P("glint_micro_roughness", BaseType::Float, Value::Float(0.02)));
+						baseArgs.emplace_back("glint_filter_width", P("glint_filter_width", BaseType::Float, Value::Float(1.0)));
+					}
+					surface = B::Out(fb.Closure("br_slab", baseArgs, "base"));
 				}
-				if (a.glint) {
-					baseArgs.emplace_back("glint", Value::Boolean(true));
-					baseArgs.emplace_back("glint_density", P("glint_density", BaseType::Float, Value::Float(1.0e6)));
-					baseArgs.emplace_back("glint_micro_roughness", P("glint_micro_roughness", BaseType::Float, Value::Float(0.02)));
-					baseArgs.emplace_back("glint_filter_width", P("glint_filter_width", BaseType::Float, Value::Float(1.0)));
-				}
-				Port surface = B::Out(fb.Closure("br_slab", baseArgs, "base"));
 
 				if (a.coat) {
 					const Port coatF0 = Mul(BaseType::Color3, fb.Color(1.0, 1.0, 1.0), P("coat_f0", BaseType::Float, Value::Float(IorToF0(1.6))));
@@ -175,6 +182,55 @@ namespace slab::mg::library {
 			}
 
 		private:
+			// The base as a registered kind's closure (stage 4e): each Slab-role input of its schema takes the base's value, as the
+			// fixed path's FromBase reads the base Slab closure; F90 is the derived default; Record inputs are parameters kind_<input>.
+			// An unset normal is the geometric one.
+			Port KindBase(Port diffuse, Port f0, Port rough, Port emission, const std::optional<Port>& normal) {
+				const KindSchemaId id = FindKindSchema(m_a.kindNode);
+				if (id == kInvalid) {
+					throw std::invalid_argument("br_openpbr_surface: no closure kind schema for node " + m_a.kindNode);
+				}
+				const KindSchema& schema = GetKindSchema(id);
+				bool glint = false;
+				std::vector<Arg> args;
+				for (const KindSchemaInput& in : schema.inputs) {
+					switch (in.role) {
+					case KindInputRole::DiffuseAlbedo: args.emplace_back(in.name, diffuse); break;
+					case KindInputRole::F0: args.emplace_back(in.name, f0); break;
+					case KindInputRole::F90: args.emplace_back(in.name, Value::Color3(1.0, 1.0, 1.0)); break;
+					case KindInputRole::Roughness: args.emplace_back(in.name, rough); break;
+					case KindInputRole::DiffuseRoughness: args.emplace_back(in.name, P("diffuse_roughness", BaseType::Float, Value::Float(0.0))); break;
+					case KindInputRole::Emission: args.emplace_back(in.name, emission); break;
+					case KindInputRole::Normal: args.emplace_back(in.name, normal ? *normal : fb.Geomprop("Nworld")); break;
+					case KindInputRole::Glint:
+						glint = true;
+						args.emplace_back(in.name, Value::Boolean(m_a.glint));
+						break;
+					case KindInputRole::GlintDensity:
+						if (m_a.glint) {
+							args.emplace_back(in.name, P("glint_density", BaseType::Float, Value::Float(1.0e6)));
+						}
+						break;
+					case KindInputRole::GlintMicroRoughness:
+						if (m_a.glint) {
+							args.emplace_back(in.name, P("glint_micro_roughness", BaseType::Float, Value::Float(0.02)));
+						}
+						break;
+					case KindInputRole::GlintFilterWidth:
+						if (m_a.glint) {
+							args.emplace_back(in.name, P("glint_filter_width", BaseType::Float, Value::Float(1.0)));
+						}
+						break;
+					case KindInputRole::Record: args.emplace_back(in.name, P("kind_" + in.name, in.type.base, in.defaultValue)); break;
+					default: break; // a medium: the base has none
+					}
+				}
+				if (m_a.glint && !glint) {
+					throw std::invalid_argument("br_openpbr_surface: kind " + schema.node + " has no glint inputs");
+				}
+				return B::Out(fb.Closure(schema.node, args, "base"));
+			}
+
 			Port P(const std::string& name, BaseType type, Value defaultValue, bool uniform = false) {
 				return fb.Parameter(name, Plain(type), std::move(defaultValue), uniform);
 			}
@@ -594,6 +650,33 @@ namespace slab::mg::library {
 		}
 		if (a.objectTriplanar) {
 			args.emplace_back("object_texel_density", std::max(a.objectTexelDensity, 1.0e-6));
+		}
+		// The kind's record parameters (stage 4e), component k from kindParameters[k], in record order.
+		std::deque<std::string> kindNames;
+		if (!a.kindNode.empty()) {
+			const KindSchema& schema = GetKindSchema(FindKindSchema(a.kindNode));
+			const std::vector<double> record = KindRecordValues(schema, a.kindParameters);
+			std::vector<const KindSchemaInput*> inputs;
+			for (const KindSchemaInput& in : schema.inputs) {
+				if (in.role == KindInputRole::Record) {
+					inputs.push_back(&in);
+				}
+			}
+			std::stable_sort(inputs.begin(), inputs.end(), [](const KindSchemaInput* x, const KindSchemaInput* y) { return x->recordIndex < y->recordIndex; });
+			size_t k = 0;
+			for (const KindSchemaInput* in : inputs) {
+				Value v = in->defaultValue;
+				const uint32_t count = std::max(FloatComponents(in->type.base), 1u);
+				for (uint32_t c = 0; c < count; ++c, ++k) {
+					if (FloatComponents(in->type.base) == 0) {
+						v.i = static_cast<int32_t>(record[k]);
+						v.b = record[k] != 0.0;
+					} else {
+						v.f[c] = record[k];
+					}
+				}
+				args.emplace_back(kindNames.emplace_back("kind_" + in->name), std::move(v));
+			}
 		}
 
 		const NodeId call = b.Call(fn, args, "surface");
