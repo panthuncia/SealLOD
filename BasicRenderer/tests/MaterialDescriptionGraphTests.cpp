@@ -4,7 +4,9 @@
 // closure by closure: parameters, area weights (coverage included), media crossings and splits. The differences the cutover
 // takes on purpose are checked against their own formulas: occlusion strength (glTF's mix), and the base colour alpha the
 // coverage reads (the texel's alpha, where the old lowering read the slot's first channel). Normals are not in the normal
-// form; MaterialLibraryTests checks their decode. Textures are bound by source path only, so no GPU or asset is needed.
+// form; MaterialLibraryTests checks their decode. Parallax descriptions (stage 4b) convert to a height slot: with no view
+// direction in the sample the march leaves the coordinate alone, so they agree with the old lowering too; MaterialLibraryTests
+// checks the march. Textures are bound by source path only, so no GPU or asset is needed.
 
 #include <algorithm>
 #include <array>
@@ -48,6 +50,12 @@ namespace {
 		static slab::mg::ProviderRegistry registry = [] {
 			slab::mg::ProviderRegistry r;
 			slab::mg::RegisterHostProviders(r);
+			for (const char* name : { br::materials::kParallaxScaleInput, br::materials::kParallaxFadeInput }) {
+				slab::mg::ProviderRegistration p;
+				p.name = name;
+				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
+				r.Register(std::move(p));
+			}
 			return r;
 		}();
 		return registry;
@@ -103,6 +111,7 @@ namespace {
 		in.sample.values["Nworld"] = slab::mg::Value::Vector3(0.0, 0.0, 1.0);
 		in.sample.values["Tworld"] = slab::mg::Value::Vector3(1.0, 0.0, 0.0);
 		in.sample.values["Bworld"] = slab::mg::Value::Vector3(0.0, 1.0, 0.0);
+		slab::mg::library::AddLibraryCustomTwins(in);
 		in.texels = [](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
 			if (q.file.empty()) {
 				return std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 };
@@ -252,6 +261,21 @@ namespace {
 			d.emissive = Tex("emissive.png", 2.0f);
 			d.emissiveColor = { 1.0f, 0.5f, 0.25f, 1.0f };
 			v.emplace_back("glTF textured metal-rough", d);
+			d.name = "cobbles";
+			d.heightMap = Tex("height.png");
+			d.heightMapScale = 0.04f;
+			d.uvTransform.scale = { 2.0f, 2.0f };
+			d.uvTransform.rotation = 0.3f;
+			v.emplace_back("parallax height map", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "bark";
+			d.baseColor = Tex("bark.png");
+			d.heightMapFromBaseColorAlpha = true;
+			d.blendState = BlendState::BLEND_STATE_MASK;
+			d.alphaCutoff = 0.4f;
+			v.emplace_back("parallax from base alpha, masked", d);
 		}
 		{
 			MaterialDescription d;
@@ -455,13 +479,33 @@ namespace {
 	}
 
 	void TestGaps() {
+		// Parallax is covered (stage 4b); Reyes displacement stays a Height gap until stage 4c.
 		MaterialDescription height;
 		height.heightMap = Tex("height.png");
-		Require(BuildMaterialDescriptionGraph(height).gaps == Gap::Height, "a height map is a gap");
+		height.heightMap.uvSetIndex = 1;
+		height.heightMapScale = 0.03f;
+		const MaterialDescriptionGraph h = BuildMaterialDescriptionGraph(height);
+		Require(h.Covered(), "a parallax height map is covered");
+		Require(h.arguments.heightTexture.file == "height.png" && h.arguments.heightTexture.channels[0] == 0 && h.arguments.heightTexture.uvSet == 1 &&
+					std::abs(h.arguments.heightScale - 0.03) < 1e-7 && h.arguments.parallaxScaleInput == br::materials::kParallaxScaleInput &&
+					h.arguments.parallaxStepsInput == br::materials::kParallaxFadeInput,
+			"the height slot of a height map");
 		MaterialDescription alphaHeight;
 		alphaHeight.baseColor = Tex("albedo.png");
+		alphaHeight.heightMap = Tex("ignored.png"); // base alpha wins, as in the fixed path
 		alphaHeight.heightMapFromBaseColorAlpha = true;
-		Require(BuildMaterialDescriptionGraph(alphaHeight).gaps == Gap::Height, "height from base alpha is a gap");
+		const MaterialDescriptionGraph ah = BuildMaterialDescriptionGraph(alphaHeight);
+		Require(ah.Covered() && ah.arguments.heightTexture.file == "albedo.png" && ah.arguments.heightTexture.channels[0] == 3,
+			"height from base alpha is covered and reads the base colour's alpha");
+		MaterialDescription reyes = height;
+		reyes.heightMap.uvSetIndex = 0;
+		reyes.heightMap.uvSetName = "__object_reyes_atlas_height";
+		reyes.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::AtlasBakedHeight;
+		reyes.enableGeometricDisplacement = true;
+		reyes.geometricDisplacementOptIn = true;
+		Require(SupportsObjectReyesGeometricDisplacement(reyes), "the Reyes description takes Reyes");
+		const MaterialDescriptionGraph r = BuildMaterialDescriptionGraph(reyes);
+		Require(r.gaps == Gap::Height && !r.arguments.heightTexture.Present(), "Reyes displacement is a height gap (stage 4c)");
 		MaterialDescription triplanar;
 		triplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
 		Require(BuildMaterialDescriptionGraph(triplanar).gaps == Gap::ObjectTriplanar, "object triplanar is a gap");

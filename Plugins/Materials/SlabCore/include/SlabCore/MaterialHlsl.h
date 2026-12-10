@@ -40,8 +40,9 @@ namespace slab::mg {
 	// sRGB views). 4: OP5 stage 2 (no material name in the file's header, so materials sharing a program write the same bytes).
 	// 5: OP5 stage 3c (kClosureRecordComponents; the kernel encodes registered kinds' records). 6: OP5 stage 3d (a dynamic slot's
 	// read passes the slot's byte offset, so the host can tell set slots from unset ones). 7: OP5 stage 3e (FeedbackFootprint and
-	// kFeedbackBaseCount: footprint feedback per coordinate base).
-	inline constexpr uint32_t kHlslGeneratorVersion = 7;
+	// kFeedbackBaseCount: footprint feedback per coordinate base). 8: OP5 stage 4b (a passthrough custom node receives its
+	// derivative input as a dual: the value, then its two screen gradients).
+	inline constexpr uint32_t kHlslGeneratorVersion = 8;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {

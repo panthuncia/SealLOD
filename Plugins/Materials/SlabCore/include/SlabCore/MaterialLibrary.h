@@ -25,6 +25,10 @@
 // Texture coordinates: every texture reads its UV set through the material's one affine transform (KHR_texture_transform),
 // given in D3D texture space and applied in MaterialX space (language reference §1.2), so class 1 coverage still sees an
 // affine function of one UV set.
+// Parallax (Materials_Cutover.md stage 4b): with a height texture, br_parallax_uv marches it at the height's transformed
+// coordinate, and every texture in the height's UV set reads at the marched coordinate (the surface only: coverage reads the
+// unmarched one, so the function then exports its coverage). The march's tangent frame is the frame of the transformed
+// coordinate: the normal map's UV set when there is one, else the height's, with the affine map applied to it.
 //
 // What is structure: which closures exist, which textures are bound for normal and occlusion, every texture's UV set, channels
 // and colour space, the alpha mode, glints. What is instance data: every number. Bound textures of the optional slots
@@ -38,13 +42,34 @@
 
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialReference.h"
 
 namespace slab::mg::library {
 
 	inline constexpr const char* kOpenPBRSurfaceFunction = "ND_br_openpbr_surface";
 	inline constexpr const char* kOpenPBRSurfaceNode = "br_openpbr_surface";
 	// Bumped with any change to the function's body: it enters FamilySpec and the inlined-function list (CompileResult::functions).
-	inline constexpr uint32_t kOpenPBRSurfaceVersion = 1;
+	// 2: OP5 stage 4b (the height slot, parallax).
+	inline constexpr uint32_t kOpenPBRSurfaceVersion = 2;
+
+	// br_parallax_uv (Materials_Cutover.md stage 4b, decision C9): parallax occlusion mapping as a custom node, HLSL in the
+	// materials module (MaterialsShaders/include/materialParallax.hlsli BrParallaxUv), ParallaxUvTwin its CPU twin. Inputs, in
+	// order: heightmap (a texture handle), channel (static integer), texcoord (MaterialX space; rule passthrough, so it arrives
+	// as a dual and the output takes its gradients), scale (the height range in texture coordinates), steps (the step cap),
+	// tangent and bitangent (the coordinate's frame, world, along +u and +v), normal (world), view (from the camera to the
+	// sample, world). Output texcoord_out. Pure, stage surface.
+	inline constexpr const char* kParallaxUvDefinition = "ND_br_parallax_uv";
+	inline constexpr const char* kParallaxUvNode = "br_parallax_uv";
+	inline constexpr const char* kParallaxUvHlslFile = "MaterialsShaders/include/materialParallax.hlsli";
+	inline constexpr const char* kParallaxUvHlslFunction = "BrParallaxUv";
+	// The fixed path's step cap: max(kParallaxMinSteps, ceil(kParallaxMaxSteps x)) for a host step input x in [0, 1].
+	inline constexpr double kParallaxMaxSteps = 16.0;
+	inline constexpr double kParallaxMinSteps = 4.0;
+	CustomNodeDef ParallaxUvDef();
+	// The march on the CPU, in float like the HLSL. The reference carries no gradients, so its step count is the cap there.
+	CustomNodeTwin ParallaxUvTwin();
+	// Registers the CPU twins of the library's custom nodes (br_parallax_uv) in a reference's inputs.
+	void AddLibraryCustomTwins(ReferenceInputs& inputs);
 
 	// One texture read. An empty file is an absent texture.
 	struct TextureSlot {
@@ -114,6 +139,16 @@ namespace slab::mg::library {
 		double glintDensity = 1.0e6;
 		double glintMicroRoughness = 0.02;
 		double glintFilterWidth = 1.0;
+
+		// Parallax (stage 4b). A present texture marches its channels[0]: a height map, or the base colour's file with channel 3
+		// for height from base alpha. Every texture in its UV set reads at the marched coordinate.
+		TextureSlot heightTexture;
+		double heightScale = 0.05; // the height range, in texture coordinates
+		// Host-named per-sample scalars (br_external declarations, default 1; empty: 1). The scale input multiplies heightScale
+		// (a host folds its on/off switch, a global scale and a distance fade into it). The steps input x in [0, 1] sets the
+		// step cap max(4, ceil(16 x)).
+		std::string parallaxScaleInput;
+		std::string parallaxStepsInput;
 
 		AlphaMode alphaMode = AlphaMode::Opaque;
 		double opacity = 1.0;

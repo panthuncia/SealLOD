@@ -20,8 +20,12 @@
 //   Materials::Programs::Footprints  the footprint feedback words (materialFootprint.hlsli), MATERIALS_FOOTPRINT_BASES per instance
 //                                    row, which texture streaming's requests come from
 //
-// Inputs: positions, normals, the tangent frame, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their name (SlabCore
-// GeometricName), with screen gradients for positions and UVs. Time is PerFrameBuffer.materialTimeSeconds (seconds since
+// Inputs: positions, normals, the tangent frames of UV sets 0-3, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their
+// name (SlabCore GeometricName), with screen gradients for positions and UVs. The view direction (Vworld, MaterialX
+// viewdirection) is from the main camera (PerFrameBuffer.mainCameraIndex in the camera buffer) to the sample. Host-named
+// renderer values (BrMaterialPrograms.cpp ContentProgramProviders): br.parallax_scale is PerFrameBuffer's object parallax height
+// scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; br.parallax_fade is the
+// fade (the march's step cap follows it), as materialInputs.hlsli's parallax computes them. Time is PerFrameBuffer.materialTimeSeconds (seconds since
 // start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table
 // by instance row; per-instance (instance.*) records by the object's stable scene id (ClodFetchStableSceneId) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
@@ -38,7 +42,7 @@
 // coordinate base (MaterialsHostFootprintTarget), which the program table maps to the instance's textures. An entry with MATERIALS_SPAN_SRGB_VIEW reads
 // an sRGB view: the program skips its decode.
 //
-// The tangent frame: the cotangent frame of UV set 0 from the screen derivatives, as the variant evaluation builds it
+// The tangent frame: the cotangent frame of a UV set from the screen derivatives, as the variant evaluation builds it
 // (materialInputs.hlsli cotangent_frame_from_derivs), whether or not the mesh has tangents. MaterialX orients it: T along +u,
 // B along MaterialX's +v, which is -v in D3D texture space (so an OpenGL-convention normal map reads as stored).
 
@@ -139,12 +143,12 @@ bool MaterialsProgramTangentFrameOffered()
 #endif
 }
 
-// The cotangent frame of UV set 0 in D3D texture space (T along +u, B along +v; scaled by the longer one's length, as
+// The cotangent frame of a UV set in D3D texture space (T along +u, B along +v; scaled by the longer one's length, as
 // cotangent_frame_from_derivs); false when the UV set does not vary over the pixel.
-bool MaterialsProgramCotangentFrame(MaterialsHostSample s, out float3 t, out float3 b)
+bool MaterialsProgramCotangentFrame(MaterialsHostSample s, uint uvSet, out float3 t, out float3 b)
 {
     const float3 n = normalize(s.geo.normalWS);
-    const ClodUvSample uv = MaterialsProgramUvSet(s.geo, 0u);
+    const ClodUvSample uv = MaterialsProgramUvSet(s.geo, uvSet);
     const float3 dp2perp = cross(s.geo.dpdyWS, n);
     const float3 dp1perp = cross(n, s.geo.dpdxWS);
     t = dp2perp * uv.dUVdx.x + dp1perp * uv.dUVdy.x;
@@ -169,6 +173,15 @@ bool MaterialsProgramCotangentFrame(MaterialsHostSample s, out float3 t, out flo
 #define MATERIALS_PROGRAM_INPUT_NMODEL 0xd0059d26u
 #define MATERIALS_PROGRAM_INPUT_TWORLD 0xf5af44e9u
 #define MATERIALS_PROGRAM_INPUT_BWORLD 0xd3a14353u
+#define MATERIALS_PROGRAM_INPUT_TWORLD1 0x9ae96008u
+#define MATERIALS_PROGRAM_INPUT_TWORLD2 0x9de964c1u
+#define MATERIALS_PROGRAM_INPUT_TWORLD3 0x9ce9632eu
+#define MATERIALS_PROGRAM_INPUT_BWORLD1 0x88dd1346u
+#define MATERIALS_PROGRAM_INPUT_BWORLD2 0x87dd11b3u
+#define MATERIALS_PROGRAM_INPUT_BWORLD3 0x86dd1020u
+#define MATERIALS_PROGRAM_INPUT_VWORLD 0x09145e8fu
+#define MATERIALS_PROGRAM_INPUT_BR_PARALLAX_SCALE 0x360cacebu
+#define MATERIALS_PROGRAM_INPUT_BR_PARALLAX_FADE 0xbd80251du
 #define MATERIALS_PROGRAM_INPUT_UV0 0xf6997b06u
 #define MATERIALS_PROGRAM_INPUT_UV1 0xf7997c99u
 #define MATERIALS_PROGRAM_INPUT_UV2 0xf49977e0u
@@ -178,6 +191,37 @@ bool MaterialsProgramCotangentFrame(MaterialsHostSample s, out float3 t, out flo
 #define MATERIALS_PROGRAM_INPUT_FRAME 0xd20a71a6u
 #define MATERIALS_PROGRAM_MATRIX_OBJECT_TO_WORLD 0xb5953020u
 #define MATERIALS_PROGRAM_MATRIX_MODEL_TO_WORLD 0x32c6aedau
+
+float3 MaterialsProgramCameraPosition()
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    return cameras[perFrame.mainCameraIndex].positionWorldSpace.xyz;
+}
+
+// The parallax fade at the sample's distance from the camera (materialInputs.hlsli's parallax): 1 without a fade range, 0 past
+// its end; 0 when parallax is off.
+float MaterialsProgramParallaxFade(MaterialsHostSample s)
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    if (perFrame.parallaxOcclusionMappingEnabled == 0u)
+    {
+        return 0.0f;
+    }
+    const float3 delta = MaterialsProgramCameraPosition() - s.geo.positionWS;
+    const float fadeStart = max(perFrame.heightFadeStartDistance, 0.0f);
+    const float fadeEnd = max(perFrame.heightFadeEndDistance, 0.0f);
+    if (!(fadeEnd > fadeStart))
+    {
+        return 1.0f;
+    }
+    const float distanceSquared = dot(delta, delta);
+    if (distanceSquared >= fadeEnd * fadeEnd)
+    {
+        return 0.0f;
+    }
+    return 1.0f - smoothstep(fadeStart, fadeEnd, sqrt(max(distanceSquared, 1.0e-10f)));
+}
 
 bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, out float4 value, out float4 ddx, out float4 ddy)
 {
@@ -207,13 +251,43 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         return true;
     case MATERIALS_PROGRAM_INPUT_TWORLD:
     case MATERIALS_PROGRAM_INPUT_BWORLD:
+    case MATERIALS_PROGRAM_INPUT_TWORLD1:
+    case MATERIALS_PROGRAM_INPUT_BWORLD1:
+    case MATERIALS_PROGRAM_INPUT_TWORLD2:
+    case MATERIALS_PROGRAM_INPUT_BWORLD2:
+    case MATERIALS_PROGRAM_INPUT_TWORLD3:
+    case MATERIALS_PROGRAM_INPUT_BWORLD3:
     {
+        const bool tangent = id == MATERIALS_PROGRAM_INPUT_TWORLD || id == MATERIALS_PROGRAM_INPUT_TWORLD1 || id == MATERIALS_PROGRAM_INPUT_TWORLD2 ||
+            id == MATERIALS_PROGRAM_INPUT_TWORLD3;
+        const uint frameSet = (id == MATERIALS_PROGRAM_INPUT_TWORLD1 || id == MATERIALS_PROGRAM_INPUT_BWORLD1) ? 1u
+            : (id == MATERIALS_PROGRAM_INPUT_TWORLD2 || id == MATERIALS_PROGRAM_INPUT_BWORLD2) ? 2u
+            : (id == MATERIALS_PROGRAM_INPUT_TWORLD3 || id == MATERIALS_PROGRAM_INPUT_BWORLD3) ? 3u : 0u;
         float3 t, b;
-        if (!MaterialsProgramTangentFrameOffered() || !MaterialsProgramCotangentFrame(s, t, b))
+        if (!MaterialsProgramTangentFrameOffered() || !MaterialsProgramCotangentFrame(s, frameSet, t, b))
         {
             return false;
         }
-        value = float4(id == MATERIALS_PROGRAM_INPUT_TWORLD ? t : -b, 0.0f);
+        value = float4(tangent ? t : -b, 0.0f);
+        return true;
+    }
+    case MATERIALS_PROGRAM_INPUT_VWORLD:
+    {
+        const float3 v = s.geo.positionWS - MaterialsProgramCameraPosition();
+        const float l = dot(v, v);
+        if (!(l > 0.0f))
+        {
+            return false;
+        }
+        value = float4(v * rsqrt(l), 0.0f);
+        return true;
+    }
+    case MATERIALS_PROGRAM_INPUT_BR_PARALLAX_SCALE:
+    case MATERIALS_PROGRAM_INPUT_BR_PARALLAX_FADE:
+    {
+        const float fade = MaterialsProgramParallaxFade(s);
+        ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+        value = (id == MATERIALS_PROGRAM_INPUT_BR_PARALLAX_SCALE ? perFrame.objectParallaxHeightScale * fade : fade).xxxx;
         return true;
     }
     case MATERIALS_PROGRAM_INPUT_TIME:

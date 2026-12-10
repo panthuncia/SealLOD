@@ -1281,6 +1281,14 @@ namespace slab::mg {
 							v = "(" + v + " + " + Bcast(d, InType(n, k), t) + ")";
 						}
 						args.push_back(v);
+						// A passthrough node receives its derivative input as a dual (language reference §3.8): the value, then its
+						// screen gradients (zero where the input carries none), whether or not this node is dual.
+						if (def.derivative == DerivativeRule::Passthrough && def.inputs[k].name == def.derivativeInput && IsFloatValued(t)) {
+							for (int a = 0; a < 2; ++a) {
+								const string g = RawGrad(n, k, a);
+								args.push_back(g.empty() ? Zero(t) : Bcast(g, InType(n, k), t));
+							}
+						}
 						if (provided && IsFloatValued(t)) {
 							for (int a = 0; a < 2; ++a) {
 								const string g = RawGrad(n, k, a);

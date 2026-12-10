@@ -115,9 +115,32 @@ namespace br::materials {
 				}
 			}
 
+			// A height map or height from base alpha: parallax (stage 4b), unless Reyes displaces it (a Height gap until stage
+			// 4c). The fixed path's rules (Material.cpp compile flags, materialInputs.hlsli): base alpha wins over a height map;
+			// heights read channel 0 of the map or channel 3 of the base colour; the scale is heightMapScale.
+			bool HasHeight() const {
+				return HasMaterialHeightBinding(m_desc) || (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor));
+			}
+
+			void Parallax(library::OpenPBRSurfaceArguments& a) {
+				if (!HasHeight() || SupportsObjectReyesGeometricDisplacement(m_desc)) {
+					return;
+				}
+				if (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor)) {
+					a.heightTexture = Slot(m_desc.baseColor, true);
+					a.heightTexture.channels[0] = 3;
+				} else {
+					a.heightTexture = Slot(m_desc.heightMap, false);
+					a.heightTexture.channels[0] = 0;
+				}
+				a.heightScale = m_desc.heightMapScale;
+				a.parallaxScaleInput = kParallaxScaleInput;
+				a.parallaxStepsInput = kParallaxFadeInput;
+			}
+
 			uint32_t Gaps() const {
 				uint32_t gaps = 0;
-				if (HasMaterialHeightBinding(m_desc) || (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor))) {
+				if (HasHeight() && SupportsObjectReyesGeometricDisplacement(m_desc)) {
 					gaps |= DescriptionGraphGap::Height;
 				}
 				if (UsesObjectTriplanarStochastic(m_desc)) {
@@ -188,6 +211,7 @@ namespace br::materials {
 			}
 			Emission(a, isOpenPBR ? &canonical : nullptr);
 			Normal(a);
+			Parallax(a);
 
 			a.coat = (isOpenPBR && canonical.coatWeight > 0.0f) || AnyBound({ &pbrTextures.coatColor, &pbrTextures.coatWeight, &pbrTextures.coatRoughness });
 			if (a.coat) {

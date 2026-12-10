@@ -1,10 +1,14 @@
 #include "SlabCore/MaterialLibrary.h"
 
+#include <algorithm>
+#include <cmath>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "SlabCore/MaterialNodeDefs.h"
+#include "SlabCore/MaterialProviders.h"
 
 namespace slab::mg::library {
 
@@ -60,6 +64,9 @@ namespace slab::mg::library {
 				m_affine = { P("uv_affine_u", BaseType::Float, Value::Float(1.0)), P("uv_affine_v", BaseType::Float, Value::Float(0.0)),
 					P("uv_affine_offset_u", BaseType::Float, Value::Float(0.0)), P("uv_affine_x", BaseType::Float, Value::Float(0.0)),
 					P("uv_affine_y", BaseType::Float, Value::Float(1.0)), P("uv_affine_offset_v", BaseType::Float, Value::Float(0.0)) };
+				if (a.heightTexture.Present()) {
+					Parallax();
+				}
 
 				// Base colour B = base_color * texel.rgb * color0.
 				const Port baseTexel = Image("base_color_file", tBaseColor);
@@ -130,15 +137,29 @@ namespace slab::mg::library {
 					surface = B::Out(fb.Layer(B::Out(fb.Weight(fuzz, fuzzWeight, "fuzz weight")), surface, 0.0, 1.0, "fuzz layer"));
 				}
 
+				std::optional<Port> unmarchedCoverage;
 				if (a.alphaMode != AlphaMode::Opaque) {
-					Port coverage = P("opacity", BaseType::Float, Value::Float(1.0));
+					const Port opacity = P("opacity", BaseType::Float, Value::Float(1.0));
+					Port coverage = opacity;
 					if (a.coverageFromBaseAlpha) {
 						coverage = Mul(BaseType::Float, coverage, Channel(baseTexel, tBaseColor.channels[3]));
 					}
 					coverage = Mul(BaseType::Float, coverage, Channel(Image("opacity_file", tOpacity), tOpacity.channels[0]));
 					surface = B::Out(fb.Weight(surface, coverage, "coverage"));
+					// Parallax is a surface-stage node: the coverage slice (alpha tests, shadows) reads the textures at the unmarched
+					// coordinate, as rasterisation does, so the coverage is its own output.
+					if (m_parallax) {
+						Port c = opacity;
+						if (a.coverageFromBaseAlpha) {
+							c = Mul(BaseType::Float, c, Channel(Image("base_color_file", tBaseColor, false), tBaseColor.channels[3]));
+						}
+						unmarchedCoverage = Mul(BaseType::Float, c, Channel(Image("opacity_file", tOpacity, false), tOpacity.channels[0]));
+					}
 				}
 				outputs.emplace_back("surface", surface);
+				if (unmarchedCoverage) {
+					outputs.emplace_back("coverage", *unmarchedCoverage);
+				}
 
 				if (a.occlusionTexture.Present()) {
 					const Port texel = Channel(Image("occlusion_file", a.occlusionTexture), a.occlusionTexture.channels[0]);
@@ -164,8 +185,12 @@ namespace slab::mg::library {
 			}
 
 			// The transformed coordinate of a UV set, built once per set: x' = a0 x + a1 y + a2, y' = a3 x + a4 y + a5 in MaterialX
-			// space, from parameters, so it is affine in one UV set with uniform coefficients (coverage class 1).
-			Port Coordinate(uint32_t uvSet) {
+			// space, from parameters, so it is affine in one UV set with uniform coefficients (coverage class 1). The height's UV set
+			// reads the marched coordinate unless `marched` is false.
+			Port Coordinate(uint32_t uvSet, bool marched = true) {
+				if (marched && m_parallax && uvSet == m_parallaxSet) {
+					return *m_parallax;
+				}
 				if (const auto it = m_coordinates.find(uvSet); it != m_coordinates.end()) {
 					return it->second;
 				}
@@ -179,11 +204,67 @@ namespace slab::mg::library {
 				return c;
 			}
 
-			// A colour-4 sample of the slot's file parameter (an absent slot arrives as its canonical slot).
-			Port Image(const std::string& fileParameter, const TextureSlot& slot) {
+			// A colour-4 sample of the slot's file parameter (an absent slot arrives as its canonical slot). A parameter is declared
+			// once and shared by every read of it.
+			Port Image(const std::string& fileParameter, const TextureSlot& slot, bool marched = true) {
+				const Port file = File(fileParameter);
+				const std::vector<Arg> args{ Arg("file", file), Arg("texcoord", Coordinate(slot.uvSet, marched)) };
+				std::string name = fileParameter.substr(0, fileParameter.size() - 5);
+				if (!marched && m_parallax && slot.uvSet == m_parallaxSet) {
+					name += " unmarched";
+				}
+				return B::Out(fb.NodeByDef(FindNodeDef("ND_image_color4"), args, std::move(name), slot.colorSpace));
+			}
+
+			Port File(const std::string& fileParameter) {
+				if (const auto it = m_files.find(fileParameter); it != m_files.end()) {
+					return it->second;
+				}
 				const Port file = P(fileParameter, BaseType::Filename, Value::Filename(""), true);
-				const std::vector<Arg> args{ Arg("file", file), Arg("texcoord", Coordinate(slot.uvSet)) };
-				return B::Out(fb.NodeByDef(FindNodeDef("ND_image_color4"), args, fileParameter.substr(0, fileParameter.size() - 5), slot.colorSpace));
+				m_files.emplace(fileParameter, file);
+				return file;
+			}
+
+			Port Geometric(const char* node, int32_t index) {
+				std::vector<Arg> args{ Arg("space", Value::String("world")) };
+				if (index >= 0) {
+					args.emplace_back("index", Value::Integer(index));
+				}
+				return B::Out(fb.Node(node, BaseType::Vector3, args));
+			}
+
+			// br_parallax_uv at the height's transformed coordinate (stage 4b). The frame is the UV set's (the normal map's set when
+			// there is one, as the fixed path builds its frame) carried through the affine map: d(x')/dP = a0 dx/dP + a1 dy/dP and
+			// d(y')/dP = a3 dx/dP + a4 dy/dP, so it is the frame of the coordinate the march offsets.
+			void Parallax() {
+				const OpenPBRSurfaceArguments& a = m_a;
+				const TextureSlot& h = a.heightTexture;
+				const Port coordinate = Coordinate(h.uvSet, false);
+				const int32_t frameSet = static_cast<int32_t>(a.normal.texture.Present() ? a.normal.texture.uvSet : h.uvSet);
+				const Port t = Geometric("tangent", frameSet);
+				const Port b = Geometric("bitangent", frameSet);
+				const Port tangent = Add(BaseType::Vector3, Mul(BaseType::Vector3, t, m_affine[0]), Mul(BaseType::Vector3, b, m_affine[1]));
+				const Port bitangent = Add(BaseType::Vector3, Mul(BaseType::Vector3, t, m_affine[3]), Mul(BaseType::Vector3, b, m_affine[4]));
+				const Port normal = Geometric("normal", -1);
+				const Port view = B::Out(fb.External(kViewDirectionWorld, { BaseType::Vector3, Space::World }, Value::Vector3(0.0, 0.0, 0.0)));
+				Port scale = P("height_scale", BaseType::Float, Value::Float(0.05));
+				if (!a.parallaxScaleInput.empty()) {
+					scale = Mul(BaseType::Float, scale, B::Out(fb.External(a.parallaxScaleInput, Plain(BaseType::Float), Value::Float(1.0))));
+				}
+				Port steps = fb.Float(kParallaxMaxSteps);
+				if (!a.parallaxStepsInput.empty()) {
+					const Port x = B::Out(fb.External(a.parallaxStepsInput, Plain(BaseType::Float), Value::Float(1.0)));
+					const Port cap = B::Out(fb.Node("ceil", BaseType::Float, { Arg("in", Mul(BaseType::Float, x, fb.Float(kParallaxMaxSteps))) }));
+					steps = Op2("max", BaseType::Float, cap, fb.Float(kParallaxMinSteps));
+				}
+				const uint32_t def = fb.AddCustomDef(ParallaxUvDef());
+				const NodeId march = fb.Custom(def,
+					{ Arg("heightmap", File("height_file")), Arg("channel", Value::Integer(h.channels[0] > 3 ? 3 : h.channels[0])),
+						Arg("texcoord", coordinate), Arg("scale", scale), Arg("steps", steps), Arg("tangent", tangent), Arg("bitangent", bitangent),
+						Arg("normal", normal), Arg("view", view) },
+					"parallax");
+				m_parallax = B::Out(march, 0);
+				m_parallaxSet = h.uvSet;
 			}
 
 			// The normal map: decode the swizzled texel to MaterialX's [0, 1] encoding with the green inverted and z rebuilt as asked,
@@ -227,7 +308,136 @@ namespace slab::mg::library {
 			const OpenPBRSurfaceArguments& m_a;
 			std::array<Port, 6> m_affine{};
 			std::map<uint32_t, Port> m_coordinates;
+			std::map<std::string, Port> m_files;
+			std::optional<Port> m_parallax; // the marched coordinate
+			uint32_t m_parallaxSet = 0;
 		};
+
+		// --- br_parallax_uv's CPU twin: materialParallax.hlsli in float, operation for operation ---
+
+		struct Float2 {
+			float x = 0.0f, y = 0.0f;
+		};
+		struct Float3 {
+			float x = 0.0f, y = 0.0f, z = 0.0f;
+		};
+		float Dot3(Float3 a, Float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+		float Length2(Float2 a) { return std::sqrt(a.x * a.x + a.y * a.y); }
+		Float2 F2(const Value& v) { return { static_cast<float>(v.f[0]), static_cast<float>(v.f[1]) }; }
+		Float3 F3(const Value& v) { return { static_cast<float>(v.f[0]), static_cast<float>(v.f[1]), static_cast<float>(v.f[2]) }; }
+
+		float RayLengthPixels(Float2 ray, Float2 ddx, Float2 ddy) {
+			const float det = ddx.x * ddy.y - ddx.y * ddy.x;
+			if (std::abs(det) < 1.0e-12f) {
+				return Length2(ray) * (1.0f / std::sqrt(std::max(std::max(ddx.x * ddx.x + ddx.y * ddx.y, ddy.x * ddy.x + ddy.y * ddy.y), 1.0e-12f)));
+			}
+			return Length2({ ray.x * ddy.y - ray.y * ddy.x, ddx.x * ray.y - ddx.y * ray.x }) * (1.0f / std::abs(det));
+		}
+
+		float SecantBound(float boundA, float fA, float boundB, float fB) {
+			const float denominator = fB - fA;
+			const float root = std::abs(denominator) > 1.0e-5f ? (boundA * fB - boundB * fA) / denominator : 0.5f * (boundA + boundB);
+			return std::clamp(root, std::min(boundA, boundB), std::max(boundA, boundB));
+		}
+
+		struct March {
+			float bound = 0.0f, minStep = 0.0f, hitBound = 0.0f, hitF = 0.0f, missBound = 0.0f, missF = 0.0f;
+			uint32_t refineSamplesLeft = 1;
+			bool bracketed = false, finished = false;
+
+			March(float top, float rayLengthPixels, uint32_t maxSteps) {
+				// Clamped as a float, as the HLSL does (clamp of NaN is the low end there).
+				const float wanted = std::ceil(rayLengthPixels * (1.0f / 0.5f));
+				const float cap = static_cast<float>(std::max(maxSteps, 1u));
+				const uint32_t stepCount = static_cast<uint32_t>(!(wanted >= 1.0f) ? 1.0f : std::min(wanted, cap));
+				bound = top;
+				minStep = top * (1.0f / static_cast<float>(stepCount));
+				hitBound = missBound = top;
+			}
+
+			void Advance(float height) {
+				const float f = bound - height;
+				if (!bracketed && f > 0.0f) {
+					missBound = bound;
+					missF = f;
+					if (bound <= 0.0f) {
+						hitBound = 0.0f;
+						hitF = 0.0f;
+						finished = true;
+						return;
+					}
+					bound = std::max(bound - std::max(minStep, 0.5f * f), 0.0f);
+					return;
+				}
+				if (bracketed) {
+					--refineSamplesLeft;
+				} else if (missF <= 0.0f) {
+					refineSamplesLeft = 0;
+				}
+				bracketed = true;
+				if (f <= 0.0f) {
+					hitBound = bound;
+					hitF = f;
+				} else {
+					missBound = bound;
+					missF = f;
+				}
+				finished = refineSamplesLeft == 0;
+				bound = SecantBound(hitBound, hitF, missBound, missF);
+			}
+		};
+
+		std::optional<std::vector<Value>> ParallaxUv(const CustomNodeCall& call) {
+			if (call.inputs.size() != 9) {
+				return std::nullopt;
+			}
+			const std::string& file = call.inputs[0].s;
+			const int32_t channel = std::clamp(call.inputs[1].i, 0, 3);
+			const Float2 texcoord = F2(call.inputs[2]);
+			const float scale = static_cast<float>(call.inputs[3].f[0]);
+			const float steps = static_cast<float>(call.inputs[4].f[0]);
+			const Float3 tangent = F3(call.inputs[5]);
+			const Float3 bitangent = F3(call.inputs[6]);
+			const Float3 normal = F3(call.inputs[7]);
+			const Float3 view = F3(call.inputs[8]);
+			Float2 ddx, ddy;
+			if (call.gradients.size() > 2) {
+				ddx = F2(call.gradients[2][0]);
+				ddy = F2(call.gradients[2][1]);
+			}
+			const auto result = [](Float2 uv) { return std::vector<Value>{ Value::Vector2(uv.x, uv.y) }; };
+
+			const float maxHeight = std::max(scale, 0.0f);
+			const float frameScale = std::max(Dot3(tangent, tangent), Dot3(bitangent, bitangent));
+			if (!(maxHeight > 1.0e-5f) || !(frameScale > 1.0e-30f) || !(Dot3(view, view) > 0.0f)) {
+				return result(texcoord);
+			}
+			const float invFrame = 1.0f / std::sqrt(frameScale);
+			const Float3 toViewer{ -view.x, -view.y, -view.z };
+			Float3 ts{ Dot3(tangent, toViewer) * invFrame, Dot3(bitangent, toViewer) * invFrame, Dot3(normal, toViewer) };
+			const float invLength = 1.0f / std::sqrt(Dot3(ts, ts));
+			ts = { ts.x * invLength, ts.y * invLength, ts.z * invLength };
+			float denominator = ts.z * 0.7f + 0.3f;
+			denominator = denominator >= 0.0f ? std::max(denominator, 0.15f) : std::min(denominator, -0.15f);
+			const Float2 ray{ -(ts.x / denominator) * maxHeight, -(ts.y / denominator) * maxHeight };
+
+			const float capF = std::max(steps, 1.0f);
+			const uint32_t cap = capF >= 4294967040.0f ? 0xFFFFFFFFu : static_cast<uint32_t>(capF);
+			March march(1.0f, RayLengthPixels(ray, ddx, ddy), cap);
+			while (!march.finished) {
+				const float u = texcoord.x + ray.x * (march.bound - 0.5f);
+				const float v = texcoord.y + ray.y * (march.bound - 0.5f);
+				TextureQuery q;
+				q.file = file;
+				q.colorSpace = ColorSpace::Data;
+				q.uv = { u, 1.0f - v };
+				q.node = std::string(call.node);
+				const std::optional<std::array<double, 4>> texel = call.texels ? call.texels(q) : std::nullopt;
+				march.Advance(texel ? static_cast<float>((*texel)[static_cast<size_t>(channel)]) : 1.0f);
+			}
+			const float t = SecantBound(march.hitBound, march.hitF, march.missBound, march.missF) - 0.5f;
+			return result({ texcoord.x + ray.x * t, texcoord.y + ray.y * t });
+		}
 
 	} // namespace
 
@@ -242,7 +452,16 @@ namespace slab::mg::library {
 		Body body(a);
 		body.Build();
 		std::vector<std::pair<std::string, Port>> outputs = std::move(body.outputs);
-		const bool hasOcclusion = outputs.size() > 1;
+		const auto outputIndex = [&](const char* name) -> std::optional<uint32_t> {
+			for (uint32_t i = 0; i < outputs.size(); ++i) {
+				if (outputs[i].first == name) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		};
+		const std::optional<uint32_t> occlusionOutput = outputIndex("occlusion");
+		const std::optional<uint32_t> coverageOutput = outputIndex("coverage");
 
 		B b(a.name.empty() ? std::string("material") : a.name);
 		const uint32_t fn = b.AddFunction(kOpenPBRSurfaceFunction, kOpenPBRSurfaceNode, std::move(body.fb), std::move(outputs));
@@ -295,20 +514,64 @@ namespace slab::mg::library {
 			args.emplace_back("occlusion_file", Value::Filename(a.occlusionTexture.file));
 			args.emplace_back("occlusion_strength", a.occlusionStrength);
 		}
+		if (a.heightTexture.Present()) {
+			args.emplace_back("height_file", Value::Filename(a.heightTexture.file));
+			args.emplace_back("height_scale", a.heightScale);
+		}
 
 		const NodeId call = b.Call(fn, args, "surface");
 		MaterialOutputs& o = b.Outputs();
 		o.surface = B::Out(call, 0);
-		if (hasOcclusion) {
-			o.occlusion = B::Out(call, 1);
+		if (occlusionOutput) {
+			o.occlusion = B::Out(call, *occlusionOutput);
+		}
+		if (coverageOutput) {
+			o.coverage = B::Out(call, *coverageOutput);
 		}
 		o.alphaMode = a.alphaMode;
 		if (a.alphaMode != AlphaMode::Opaque) {
 			o.alphaCutoff = b.Float(a.alphaCutoff);
 		}
 		o.twoSided = a.twoSided;
-		return b.Build();
+		MaterialGraph graph = b.Build();
+		graph.functions[fn].version = kOpenPBRSurfaceVersion; // the family matches it (FamilySpec::version)
+		return graph;
 	}
+
+	CustomNodeDef ParallaxUvDef() {
+		CustomNodeDef d;
+		d.name = kParallaxUvDefinition;
+		d.node = kParallaxUvNode;
+		d.version = 1;
+		const auto input = [&](const char* name, BaseType type, Value value, bool uniform = false, Space space = Space::None) {
+			d.inputs.push_back({ name, { type, space }, std::move(value), uniform });
+		};
+		input("heightmap", BaseType::Filename, Value::Filename(""), true);
+		input("channel", BaseType::Integer, Value::Integer(0), true);
+		input("texcoord", BaseType::Vector2, Value::Vector2(0.0, 0.0));
+		input("scale", BaseType::Float, Value::Float(0.0));
+		input("steps", BaseType::Float, Value::Float(kParallaxMaxSteps));
+		input("tangent", BaseType::Vector3, Value::Vector3(0.0, 0.0, 0.0), false, Space::World);
+		input("bitangent", BaseType::Vector3, Value::Vector3(0.0, 0.0, 0.0), false, Space::World);
+		input("normal", BaseType::Vector3, Value::Vector3(0.0, 0.0, 1.0), false, Space::World);
+		input("view", BaseType::Vector3, Value::Vector3(0.0, 0.0, 0.0), false, Space::World);
+		FunctionOutput out;
+		out.name = "texcoord_out";
+		out.type = { BaseType::Vector2, Space::None };
+		d.outputs.push_back(std::move(out));
+		d.hlslFile = kParallaxUvHlslFile;
+		d.hlslFunction = kParallaxUvHlslFunction;
+		d.pure = true; // reads only its declared texture handle
+		d.derivative = DerivativeRule::Passthrough;
+		d.derivativeInput = "texcoord";
+		d.requirements = { "view" };
+		d.stages = kSliceSurface;
+		return d;
+	}
+
+	CustomNodeTwin ParallaxUvTwin() { return ParallaxUv; }
+
+	void AddLibraryCustomTwins(ReferenceInputs& inputs) { inputs.customTwins[kParallaxUvDefinition] = ParallaxUvTwin(); }
 
 	FamilySpec OpenPBRSurfaceFamily() {
 		FamilySpec spec;

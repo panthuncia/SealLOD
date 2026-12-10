@@ -6,8 +6,10 @@
 //   coverage    EvaluateCoverage and the alpha cutoff
 //   displacement, occlusion, blend exports
 //   gradients   every texture sample's coordinate and screen gradients against EvaluateGradients
-// at several sample points with seeded gradients. Value graphs of the fixtures run as blend exports. With --testsuite, MaterialX's
-// stdlib test documents' value graphs (compiled, and a sample of them run).
+// at several sample points with seeded gradients. Value graphs of the fixtures run as blend exports. The material library's
+// parallax (br_openpbr_surface with a height slot) runs with the fixtures: its br_parallax_uv HLSL (MaterialsShaders/include/
+// materialParallax.hlsli) against the CPU twin, through the marched coordinate every sample reads (Materials_Cutover.md stage
+// 4b). With --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
 //
 //   MaterialsCodegenGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>... [--testsuite <dir>]
 
@@ -41,6 +43,7 @@
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialDerivatives.h"
 #include "SlabCore/MaterialHlsl.h"
+#include "SlabCore/MaterialLibrary.h"
 #include "SlabCore/ParallelFor.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
@@ -141,6 +144,8 @@ namespace {
 			add("terrain.height", BaseType::Float, ProviderDomain::Field);
 			add("terrain.layerWeights", BaseType::Vector4, ProviderDomain::Field);
 			add("weather.wetness", BaseType::Float, ProviderDomain::Field);
+			add("test.parallax_scale", BaseType::Float);
+			add("test.parallax_steps", BaseType::Float);
 			ProviderRegistration st;
 			st.name = "st";
 			st.type = {BaseType::Vector2, Space::None};
@@ -192,6 +197,8 @@ namespace {
 			unit(0.9, 0.2 - 0.04 * p, -0.1);
 		} else if (name == "Bworld" || name == "Bobject") {
 			unit(-0.15, 0.95, 0.25 + 0.03 * p);
+		} else if (name == kViewDirectionWorld) {
+			unit(-0.3 + 0.1 * p, 0.25 - 0.08 * p, -0.9); // from the camera, against the normal
 		} else if (type == BaseType::Vector2 && (name.rfind("uv", 0) == 0 || name == "st")) {
 			// Point 5 leaves [0, 1]: address modes. The others stay off round values: the reference has no screen footprint, so
 			// splitlr's antialiased step is a hard step there, and a point within the footprint of a test-suite centre (0.3, 0.5)
@@ -421,6 +428,7 @@ namespace {
 		ReferenceInputs in;
 		in.customOutputs["ND_fixture_brick"] = {Value::Color3(0.55, 0.2, 0.12), Value::Float(0.25)};
 		in.customOutputs["ND_fixture_pom"] = {Value::Vector2(0.3, 0.6), Value::Float(0.1)};
+		library::AddLibraryCustomTwins(in);
 		return in;
 	}
 
@@ -1026,6 +1034,52 @@ namespace {
 		return cases;
 	}
 
+	// The material library's parallax: a height map under a rotating UV transform with the host's scale and step inputs, and
+	// height from base alpha with masked coverage (the coverage reads the unmarched coordinate).
+	std::vector<Case> LibraryCases() {
+		std::vector<Case> cases;
+		const auto slot = [](const char *file, slab::mg::ColorSpace space = slab::mg::ColorSpace::Data) {
+			library::TextureSlot s;
+			s.file = file;
+			s.colorSpace = space;
+			return s;
+		};
+		{
+			library::OpenPBRSurfaceArguments a;
+			a.name = "parallax";
+			a.baseColorTexture = slot("C:/textures/cobble_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.roughnessTexture = slot("C:/textures/cobble_orm.png");
+			a.roughnessTexture.channels[0] = 1;
+			a.normal.texture = slot("C:/textures/cobble_normal.png");
+			a.heightTexture = slot("C:/textures/cobble_height.png");
+			a.heightScale = 0.08;
+			a.parallaxScaleInput = "test.parallax_scale";
+			a.parallaxStepsInput = "test.parallax_steps";
+			a.uvTransform.m = {0.8, 0.3, -0.2, 1.1};
+			a.uvTransform.offset = {0.1, 0.25};
+			Case c;
+			c.name = "library br_openpbr_surface parallax";
+			c.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(c));
+		}
+		{
+			library::OpenPBRSurfaceArguments a;
+			a.name = "parallax from alpha";
+			a.baseColorTexture = slot("C:/textures/bark.png", slab::mg::ColorSpace::SrgbRec709);
+			a.heightTexture = a.baseColorTexture;
+			a.heightTexture.channels[0] = 3;
+			a.heightScale = 0.05;
+			a.alphaMode = mg::AlphaMode::Mask;
+			a.coverageFromBaseAlpha = true;
+			a.alphaCutoff = 0.4;
+			Case c;
+			c.name = "library br_openpbr_surface parallax from base alpha, masked";
+			c.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(c));
+		}
+		return cases;
+	}
+
 	std::vector<Case> TestSuiteCases() {
 		std::vector<std::filesystem::path> files;
 		for (const auto &e : std::filesystem::recursive_directory_iterator(g_args.testsuite)) {
@@ -1082,6 +1136,9 @@ int main(int argc, char **argv) {
 			return RunCases(cases, "MaterialX stdlib test suite", testsuiteRuns);
 		}
 		std::vector<Case> cases = FixtureCases();
+		for (Case &c : LibraryCases()) {
+			cases.push_back(std::move(c));
+		}
 		return RunCases(cases, "fixtures", static_cast<size_t>(-1));
 	} catch (const std::exception &e) {
 		std::printf("FAIL %s\n", e.what());

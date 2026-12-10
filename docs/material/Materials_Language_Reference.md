@@ -184,6 +184,7 @@ a canonical name. Canonical names:
 | `tangent`, `bitangent` index n; geomprops `Tworld`, `Bworld`, `Tobject`, `Bobject` | the tangent frame of UV set n (§1.2) | MaterialX's node defaults |
 | `normal`; `Nworld`, `Nobject` | host fetch: interpolated shading normal, normalised, facing the viewer for two-sided materials | — |
 | `position`; `Pworld`, `Pobject` | host fetch | — |
+| `viewdirection` (world); provider `Vworld` | host: unit vector from the camera to the sample (Materials_Cutover.md stage 4a) | — |
 | `position` / `normal` in `model` space | the undeformed (bind-pose) position or normal; equal to `object` for rigid meshes, a host requirement for skinned and morphed ones | — |
 | glTF attribute names `TEXCOORD_<n>`, `COLOR_<n>` | aliases the glTF importer adds | as above |
 | USD primvar names (`st`, `displayColor`, …) | the names the USD importer registers, plus the canonical alias of the set it chose | as above |
@@ -544,6 +545,7 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
 - **Loop bounds** that are uniform integers are static (§1.1 rule 5), so the march count is a compile-time constant.
 - **Stages.** A march that needs the view direction declares the requirement (`view_tangent`) and the stage `surface`.
   It cannot feed coverage or displacement unless it declares those stages and its requirements are available there.
+  `br_parallax_uv` takes `view` in world space (`Vworld`) and the tangent frame as inputs, so it needs no `view_tangent`.
 
 Fixture (new): `pom_texture_handle.mtlx`: `fixture_pom` with a `filename` height map, a uniform `steps`, the four
 registration attributes, and two samples at its output coordinate. `custom_node.mtlx` (existing) is the procedural case

@@ -921,13 +921,27 @@ namespace slab::mg {
 			}
 			case NodeClass::Custom: {
 				const CustomNodeDef& def = graph.customDefs[n.def];
-				auto it = inputs.customOutputs.find(n.name);
-				if (it == inputs.customOutputs.end()) {
-					it = inputs.customOutputs.find(def.name);
-				}
 				std::vector<Value> out;
 				for (const FunctionOutput& o : def.outputs) {
 					out.push_back(Value::Of(o.type.base));
+				}
+				auto twin = inputs.customTwins.find(n.name);
+				if (twin == inputs.customTwins.end()) {
+					twin = inputs.customTwins.find(def.name);
+				}
+				if (twin != inputs.customTwins.end() && twin->second) {
+					const CustomNodeCall call{ def, n.name, in, {}, inputs.sample, inputs.texels };
+					std::optional<std::vector<Value>> computed = twin->second(call);
+					if (!computed || computed->size() != out.size()) {
+						Report(Severity::Error, DiagnosticCode::ReferenceValue, frame, id, "the CPU twin of custom node " + def.name + " returned no outputs: zeros");
+					} else {
+						out = std::move(*computed);
+					}
+					return Fresh(std::move(out));
+				}
+				auto it = inputs.customOutputs.find(n.name);
+				if (it == inputs.customOutputs.end()) {
+					it = inputs.customOutputs.find(def.name);
 				}
 				if (it == inputs.customOutputs.end() || it->second.size() != out.size()) {
 					Report(Severity::Error, DiagnosticCode::ReferenceValue, frame, id, "no CPU twin for custom node " + def.name + " in the inputs: zeros");

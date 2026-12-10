@@ -23,8 +23,10 @@
 #include <Materials/Materials.h>
 #include <Materials/SurfaceContract.h>
 #include <SlabCore/MaterialLibrary.h>
+#include <SlabCore/MaterialProviders.h>
 
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Render/MemoryIntrospectionAPI.h"
 
@@ -200,6 +202,15 @@ namespace br::render {
 		static slab::mg::ProviderRegistry registry = [] {
 			slab::mg::ProviderRegistry r;
 			slab::mg::RegisterHostProviders(r);
+			// BasicRenderer's own per-sample values (materials_program_host.hlsli MaterialsHostInput): the parallax scale and fade
+			// the converter names in br_openpbr_surface's arguments (MaterialDescriptionGraph.h).
+			for (const char* name : { br::materials::kParallaxScaleInput, br::materials::kParallaxFadeInput }) {
+				slab::mg::ProviderRegistration p;
+				p.name = name;
+				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
+				p.requirements.bits = slab::mg::kRequireView | slab::mg::kRequirePosition;
+				r.Register(std::move(p));
+			}
 			return r;
 		}();
 		return registry;

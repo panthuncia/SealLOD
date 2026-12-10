@@ -158,6 +158,7 @@ namespace slab::mg {
 				add(GeometricName(Op::Bitangent, space, index), { BaseType::Vector3, space }, ProviderDomain::Surface, kRequireTangent | kRequireNormal, uv);
 			}
 		}
+		add(kViewDirectionWorld, { BaseType::Vector3, Space::World }, ProviderDomain::Surface, kRequireView | kRequirePosition);
 		for (int32_t index = 0; index < 4; ++index) {
 			add(GeometricName(Op::Texcoord, Space::None, index), { BaseType::Vector2, Space::None }, ProviderDomain::Surface, kRequireTexcoord,
 				index == 0 ? std::string() : "uv" + std::to_string(index));

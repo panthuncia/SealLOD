@@ -55,7 +55,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 |---|---|---|---|---|
 | 1 | Library function | `br_openpbr_surface` and its family spec in SlabCore; `MaterialDescriptionGraph` in BasicRenderer: description → graph, with gaps for what the function does not cover (height, object triplanar, registered kinds, terrain, extra texture roles). Vertex colour as stream `color0` (default white), glints as `br_slab`'s glint inputs, UV transforms as affine coordinates in MaterialX space. No render change. | T1: the function's closures, weights, coverage, emission and occlusion equal the old lowering's (`LowerMaterialDescription`) over an importer-shaped corpus; UV transform, normal decode and channel swizzles against the GPU formulas; family members coalesce; every corpus program generates HLSL; program count reported. | Done 2026-12-09 |
 | 2 | Content binding | `MaterialManager` lowers every covered description through stage 1 on the acceptance domain, compiles it, dedupes by program hash and binds by material row (not by name). Spans resolve real textures (bindless SRV, sampler, streaming id). Option `BR_MATERIAL_PROGRAMS`, on by default at the gate. | Image check program-on against program-off within tolerance, differences attributed (C3, sRGB decode after filtering). Fixtures and stress timings: evaluation and lighting no worse than the fixed path. Bin count and steps under 64 pixels reported. Warm rerun compiles nothing. | Done 2026-12-09 with 2b-2e and their SARP checks (§5). Fixtures lighting 3-8% slower; SaveLab flat |
-| 3 | Program host gaps | Glints (`MATERIALS_HOST_GLINT_WORDS`). GPU record encoder for registered kinds (`mix3_kinds.mtlx`). Per-frame and per-instance dynamic records and `time`/`frame`. Texture streaming feedback per span role (findings item 11). Reyes and voxel evaluation variants honour bindings. Unbind, program reference counts, bin reclamation. Tiles mode 4-closure class. | WARP: kind encoder round trip, dynamic-record fixture. In-app: glint and kinds scenes through programs within tolerance; an animated UV fixture; streaming requests equal program-on and off on a streaming scene; unbind returns the bin. | Split into 3a-3g below |
+| 3 | Program host gaps | Glints (`MATERIALS_HOST_GLINT_WORDS`). GPU record encoder for registered kinds (`mix3_kinds.mtlx`). Per-frame and per-instance dynamic records and `time`/`frame`. Texture streaming feedback per span role (findings item 11). Reyes and voxel evaluation variants honour bindings. Unbind, program reference counts, bin reclamation. Tiles mode 4-closure class. | WARP: kind encoder round trip, dynamic-record fixture. In-app: glint and kinds scenes through programs within tolerance; an animated UV fixture; streaming requests equal program-on and off on a streaming scene; unbind returns the bin. | Done 2026-12-10 (3a-3g below). The Reyes and voxel image checks moved to stage 4. |
 | 3a | Unbind and bin reclamation | Program reference counts over instance rows; an unused program retires after a grace period and returns its bin; the registry reuses released program slots; the instance pool reuses freed rows. | Unbind returns the bin (`ProgramLifetime.cs`). | Done 2026-12-09 (§5) |
 | 3b | Glints | `MATERIALS_HOST_GLINT_WORDS`. | Glint scene through programs within tolerance. | Done 2026-12-09 (§5) |
 | 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | Done 2026-12-09 (§5) |
@@ -63,10 +63,16 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 3d2 | Per-instance records | Per-instance records (`instance.*`): a record per object, found from the pixel's instance. | WARP fixture (already covers the class); an in-app per-object value. | Done 2026-12-10 (§5) |
 | 3d3 | Warm programs; terrain region fallback | The preprocessor compiles content programs from the content's descriptions (the archive stays as a fallback). Terrain keeps the main evaluation until the graph with the region passes renders. | SaveLab after deploy and preprocess, no prior launch: 0 program compiles. Region toggle: no black terrain. | Done 2026-12-10 (§5) |
 | 3e | Streaming feedback | Footprint per coordinate base; static per-role metadata; BR streaming as the client. | Streaming requests on a streaming scene (demo and SaveLab) match program-off within tolerance; one atomic per base; program-on pass timings not worse. | Done 2026-12-10. Owner decision (§4): one footprint per (instance row, coordinate base), static per-role metadata, the host maps it. |
-| 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | Done 2026-12-10, image check partial (§5). Owner decision (§4): host geometry variants, not material features. |
+| 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | Done 2026-12-10 (§5). Owner decision (§4): host geometry variants, not material features. The Reyes and voxel image checks moved to stage 4's gate. |
 | 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | Done 2026-12-10 (§5) |
-| 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. | |
-| 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. | |
+| 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. Moved from 3f: Reyes and voxel image checks, on against off, on SaveLab and a configured object-Reyes test scene, with an off-against-off noise baseline and a voxel mask; and why the fixed path drops the synthetic displaced panel with Reyes on. | Split into 4a-4f below |
+| 4a | Host inputs for custom nodes | The program host supplies `view` and `view_tangent` (camera position from the frame), and host-named renderer values (parallax on/off, object parallax height scale, height fade distances, object Reyes displacement scale). SlabCore gains a per-sample CPU twin hook for custom nodes, so T1/T2 can check them. | WARP: a probe custom node reads the view vector and the host values; the CPU twin hook evaluates a custom node per sample. | Done 2026-12-10 (§5). `Vworld` and the UV-set frames `Tworld1-3`/`Bworld1-3`, not `view_tangent`; parallax scale and fade only (Reyes scale is 4c). |
+| 4b | Parallax | `br_parallax_uv` (C9): module HLSL ported from `parallax.hlsli` (same march, same 16-step cap and screen-length steps, height centred on 0.5, softened view z), CPU twin. `br_openpbr_surface` takes a height slot (map or base alpha) and runs every slot in the height's UV set through the parallaxed coordinate, as the fixed path does. Closes Height for parallax materials. | T1/T2: the node against its twin. Image check on parallax content (a synthetic parallax scene, Bistro if it has any), on against off. | Done 2026-12-10 (§5). Bistro not run. |
+| 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | |
+| 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | |
+| 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | |
+| 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | |
+| 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | |
@@ -112,6 +118,25 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
     generic capability (such as "no gradients: use footprint level X"), not a representation-specific one.
   - Reyes displacement is the library's displacement-stage output, called by the host's dicing.
   - The legacy Reyes height-atlas code in `materialInputs.hlsli` belongs to the fixed path and goes with stage 14.
+- **Geometry variants compile upfront (decided 2026-12-10).** We never want to hit an on-demand compile.
+  - When a material binds to a program, the host finds whether any CLod part using that material has voxel
+    representations or Reyes displacement. It compiles those variants then.
+  - The preprocess warms them the same way it warms content programs.
+  - Stage 3f's on-demand build (classification demand word, readback, build at first sight) is a defect. It goes in
+    stage 5 (§7, D1).
+- **Two paths for library functions (decided 2026-12-10, amends C9).** Parallax stays a custom HLSL node in the module
+  (4b), because MaterialX graphs have no loops. Object triplanar becomes a function written in MaterialX: a
+  nodegraph-implemented nodedef built from stdlib nodes (4d). One example of each is kept on purpose, to compare the two
+  directions afterwards. Criteria we can measure: generated code size, registers and time per pass (statistical profiler),
+  CPU twin effort (hand port against the reference's own evaluation of the graph), and portability (other MaterialX hosts
+  run the nodegraph; only ours runs the HLSL).
+- **Open direction, not now: parallax as a host technique (2026-12-10).** Parallax may later leave the library. The
+  material exposes its height through the displacement stage (4c). The host's march calls that stage at marched
+  coordinates and hands the surface evaluation the parallaxed UV for the height's UV set, with passthrough gradients, the
+  way Reyes dicing consumes displacement. 4b and 4c must not foreclose it: the height slot and its UV set should be
+  discoverable from program metadata.
+- **Zorah (decided 2026-12-10).** Its caches are not rebuilt for now. Stages test on the smaller scenes: fixtures,
+  gltfext, glint, Bistro, synthetic scenes, and SaveLab for SARP.
 
 ## 5. Stage records
 
@@ -1217,6 +1242,8 @@ SlabCore or the generated program files names a representation.
   `MaterialsHostInput` reports T and B missing for voxels, and for Reyes patches while CLod's object normal map blend is 0.
   `mx_normalmap` then returns the sample normal, as the fixed path drops normal maps there.
 - `material.programs` reports `geometry_variant_bins`.
+- The on-demand build is a defect (§4 "Geometry variants compile upfront", §7 D1). Stage 5 replaces it with compiles at
+  bind time, warmed by the preprocess.
 
 **Test switches (test only, each logs a warning or is opt-in).**
 - `BR_MATERIAL_PROGRAMS_ALLOW_GAPS=height[,object_triplanar]` binds materials with those gaps anyway. Displaced materials
@@ -1232,7 +1259,8 @@ SlabCore or the generated program files names a representation.
   pixels (cluster index at or above the patch base: 0).
 - Demo, synthetic displaced USD panel (UsdPreviewSurface displacement from a height texture, scale 0.25), Reyes on,
   `BR_TEST_REYES_ANY_HEIGHT=1`: the Reyes patch variant was demanded, built and went live (bin 5) before the capture.
-- Not shown yet: an image match on Reyes or voxel pixels.
+- Not shown yet: an image match on Reyes or voxel pixels. Moved to stage 4's gate (decided 2026-12-10): stage 4 closes
+  the height gaps, so SaveLab and a configured object-Reyes scene exercise the variants without test switches.
   - Demo: under the test switch the panel is not drawn at all with Reyes on, programs on or off (`surface.pick`: cleared
     visibility key). Without Reyes it draws. So the fixed path drops it too; the object atlas route needs the object
     Reyes configuration. The on and off images are equal, which proves nothing.
@@ -1267,6 +1295,91 @@ SlabCore or the generated program files names a representation.
   Headers equal on 99.96% of pixels.
 
 **Files.** `slabTileClassify.hlsl`, `deferred.hlsl`, `DeferredShadingPass.h`, docs.
+
+### Stage 4a: host inputs for custom nodes (done 2026-12-10)
+
+**SlabCore.**
+- `kViewDirectionWorld` (`Vworld`): a generic host provider with MaterialX `viewdirection` semantics. It is the unit vector
+  from the camera to the sample, in world space. Requirements view and position.
+- A per-sample CPU twin hook: `ReferenceInputs::customTwins` maps a node name, else a definition name, to a
+  `CustomNodeTwin`. The twin gets a `CustomNodeCall` (definition, node, input values, the sample and the texel fixture) and
+  returns the outputs. It wins over `customOutputs`. A twin that returns nothing or the wrong count is a `ReferenceValue`
+  error. The reference passes no gradients.
+- A passthrough custom node gets its derivative input as a dual: the HLSL function takes the value, then its d/dx and
+  d/dy (language reference §3.8). Generator version 7 to 8.
+- Slice analysis seeds a function body per output, not with the union of the call's reads. Before, a surface-only custom
+  node in a function with a coverage output was counted in the coverage slice and failed the stage check.
+
+**Host (BasicRenderer).**
+- `materials_program_host.hlsli` serves `Vworld` (from the main camera's position), `Tworld1-3`/`Bworld1-3` (the cotangent
+  frame of UV sets 1-3, as for set 0), and two BR names: `br.parallax_scale` (object parallax height scale times the fade)
+  and `br.parallax_fade` (0 with parallax off or past the fade end, else 1 - smoothstep over the fade range). They are
+  registered by `ContentProgramProviders`.
+- Not added: a tangent-space view (`view_tangent`). The library builds the frame itself (4b), so one world view vector
+  covers it. The object Reyes displacement scale belongs to 4c.
+
+### Stage 4b: parallax (done 2026-12-10)
+
+**Library.**
+- Custom node `br_parallax_uv` (`ND_br_parallax_uv`, stage surface, pure, passthrough derivative on `texcoord`, requires
+  view). HLSL `BrParallaxUv` in `Plugins/Materials/shaders/include/materialParallax.hlsli`: the march of `parallax.hlsli`
+  (16-step cap, screen-length step count, secant refinement), in MaterialX texture space. CPU twin
+  `ParallaxUvTwin()`, registered by `AddLibraryCustomTwins`.
+- `br_openpbr_surface` version 2 takes `heightTexture`, `heightScale` and two optional input names (scale, steps). The
+  march frame is the frame of the normal's UV set, else the height's, carried through the affine UV transform; this is
+  the fixed path's cotangent frame of the transformed UVs. Every slot in the height's UV set reads the marched coordinate.
+- Coverage: when parallax is on and the material is not opaque, coverage is its own output, built from the unmarched base
+  alpha and opacity. The node is surface-only, so the coverage slice cannot read it.
+
+**Converter.** `MaterialDescriptionGraph` fills the height arguments for parallax: base alpha wins (the base colour file,
+channel 3), else the height map (channel 0); scale `heightMapScale`, inputs `br.parallax_scale` and `br.parallax_fade`.
+The Height gap is now Reyes only (`SupportsObjectReyesGeometricDisplacement`). Steps: `max(ceil(16 fade), 4)`, as the
+fixed path.
+
+**Tests.**
+- `MaterialLibraryTests`: under a rotating UV transform the twin matches a double port of the fixed path to 2e-5; the
+  coordinate moves; coverage reads the unmarched alpha; with scale 0, no height or a zero view the coordinate is unchanged.
+- `MaterialDescriptionGraphTests`: parallax closes the gap with the right arguments; base alpha wins; a Reyes description
+  stays a Height gap. Corpus: a parallax height map with a rotated transform, and parallax from base alpha, masked.
+- `MaterialsCodegenGpuTests` (WARP): both corpus cases against the CPU twin, surface max error 2.4e-6, gradients 6e-8,
+  coverage 1.1e-7. 56 of 56 fixtures pass.
+- `ctest -R "Material|Slab|Mtlx"`: 46 of 46 pass.
+
+**Gate (demo).** A USD panel with a checker base colour and a height map (`UsdPreviewSurface` displacement, scale 0.08, no
+Reyes opt-in, so parallax), raster, stochastic off. HDR, panel rows 900-1599:
+- Programs on: "Material programs: Material (p_f2441dbc1641d4a3.hlsli) live in bin 3"; the program calls `BrParallaxUv`.
+- Launches fall into two lighting states, with programs on or off (programs off against programs off: 3.58%, 52% of
+  pixels over 5%). Comparisons pair launches in the same state.
+
+  | Comparison | Rel abs diff | Ratio | Pixels over 5% |
+  |---|---|---|---|
+  | Parallax on: programs on against off (state B) | 0.20% | 0.9994 | 0.00% |
+  | Parallax on: programs on against off (state A) | 1.18% | 1.0052 | 4.88% |
+  | Parallax off: programs on against off (state A, two launches) | 1.10%, 1.42% | 0.9996, 1.0043 | 3.69%, 5.40% |
+  | Parallax on against off, programs on | 39.5% | 0.9942 | 37.3% |
+  | Parallax on against off, programs off | 39.7% | 0.9999 | 36.9% |
+
+  The state-A residual is the same with parallax off: a few bright blobs, older than this stage.
+- Without a base texture nothing reads the marched coordinate and the generator prunes the node.
+
+**Decisions.**
+- `kOpenPBRSurfaceVersion` 1 to 2 and generator 8: every content program recompiles once. SARP needs a preprocess run.
+- Height from base alpha is a second role on the base colour file (channel 3).
+- The reference has no gradients, so the twin uses the 16-step cap; the GPU uses the screen-length step count. On
+  the WARP fixtures they agree (errors above).
+- No fingerprint list names SlabCore or the converter, so none changed.
+
+**Traps.**
+- Demo launches here sometimes draw no panel (CLod RT `instances=0`) or time out the HDR readback; rerun them. Alias
+  placement errors appear in most launches.
+
+**Open.** Bistro not checked. Reyes materials keep the Height gap (4c).
+
+**Files.** SlabCore: `MaterialReference.h/.cpp`, `MaterialProviders.h/.cpp`, `MaterialHlsl.h/.cpp`, `MaterialGraph.cpp`,
+`MaterialLibrary.h/.cpp`, `tests/MaterialLibraryTests.cpp`. Materials: `shaders/include/materialParallax.hlsli` (new),
+`CMakeLists.txt`. BasicRenderer: `materials_program_host.hlsli`, `MaterialDescriptionGraph.h/.cpp`,
+`BrMaterialPrograms.cpp`, `tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`,
+`tests/data/MaterialsCodegen/FixtureShaders/fixturePom.hlsli`, docs.
 
 ## 6. Stage 1 detail
 
@@ -1313,3 +1426,10 @@ Open for stage 2:
   before normal-mapped content without tangents can move.
 - **Texture identity.** Files are named by asset path, else source path, else `asset:<address>`. Stage 2 binds by
   material row through the `textures` map.
+
+## 7. Open defects
+
+| # | Defect | Stage | Notes |
+|---|---|---|---|
+| D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | 5 | Owner ruling 2026-12-10 (§4). At bind, the host checks whether any CLod part using the material has voxels or Reyes displacement and compiles those variants; the preprocess warms them like content programs. Remove `GeometryVariantDemand` and its readback. |
+

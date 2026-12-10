@@ -66,6 +66,13 @@ id) and packs a record per object and program into the same pool. The host finds
 `Materials::Programs::InstanceRecords`, a hash table keyed by (stable scene id, program). The demo sets values with
 `material.instance` (stage 3d2).
 
+View and parallax inputs (Materials_Cutover.md stages 4a-4b): `Vworld` is the unit vector from the main camera to the
+sample, in world space (MaterialX `viewdirection`). `Tworld1-3`/`Bworld1-3` are the cotangent frames of UV sets 1-3, like
+`Tworld`/`Bworld` for set 0, and missing where the tangent frame is. Two BR-named inputs serve parallax:
+`br.parallax_scale` is `objectParallaxHeightScale` times the fade, and `br.parallax_fade` is 0 with
+`enableParallaxOcclusionMapping` off or past the height fade end, else 1 - smoothstep over the fade range. The library takes
+their names as arguments (`OpenPBRSurfaceArguments::parallaxScaleInput`, `parallaxStepsInput`).
+
 Warm start: a preprocess compiles content programs from the content's descriptions
 (`br::assets::PrecompileContentMaterialPrograms`, stage 3d3), so a launch binds them without compiling.
 

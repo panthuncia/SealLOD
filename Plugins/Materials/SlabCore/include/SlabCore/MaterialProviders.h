@@ -117,9 +117,13 @@ namespace slab::mg {
 	// Whether a registration name (exact or "prefix.*") matches a declaration name.
 	bool ProviderNameMatches(std::string_view registration, std::string_view name);
 
+	// The view direction (MaterialX viewdirection in world space; language reference §1.5): the unit vector from the camera to
+	// the sample. Named like the geometric names (Pworld, Nworld). A host without a camera leaves it unbound (the default, zero).
+	inline constexpr const char* kViewDirectionWorld = "Vworld";
+
 	// The host's built-in providers: the geometric and application nodes' canonical names (GeometricName: Pobject, Pworld,
-	// Nworld, Tworld, Tworld1, Bworld, uv0..uv3, color0..color1, time, frame), material.* (per-frame dynamic) and instance.*
-	// (per instance).
+	// Nworld, Tworld, Tworld1, Bworld, uv0..uv3, color0..color1, time, frame), the view direction (Vworld), material.*
+	// (per-frame dynamic) and instance.* (per instance).
 	void RegisterHostProviders(ProviderRegistry& registry);
 
 	enum class BindingState : uint8_t {

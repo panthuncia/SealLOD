@@ -42,10 +42,27 @@ namespace slab::mg {
 	// The stored texel (encoded, as the file holds it), or nullopt: the image node's default.
 	using TexelFixture = std::function<std::optional<std::array<double, 4>>(const TextureQuery& query)>;
 
+	// One call of a custom node's per-sample CPU twin (Materials_Cutover.md stage 4a).
+	struct CustomNodeCall {
+		const CustomNodeDef& def;
+		std::string_view node;         // the node's name
+		std::span<const Value> inputs; // evaluated, in definition order; a texture handle (filename input) is its file name
+		// The inputs' screen gradients, when the caller has them; empty in the reference, which carries no gradients. A twin that
+		// needs a gradient then takes it as zero (the finest footprint).
+		std::span<const std::array<Value, 2>> gradients;
+		const SampleInputs& sample;
+		const TexelFixture& texels; // a texture handle's texels, queried as an image node queries them (uv in D3D space)
+	};
+	// Returns the node's outputs in definition order, or nullopt (the reference reports it and uses zeros).
+	using CustomNodeTwin = std::function<std::optional<std::vector<Value>>(const CustomNodeCall& call)>;
+
 	struct ReferenceInputs {
 		SampleInputs sample; // external values by declaration name; texcoords in MaterialX space (the provider's flip done)
 		TexelFixture texels;
-		// Custom node outputs, by node name, else by definition name: the CPU twin a registration would supply.
+		// Custom node CPU twins, by node name, else by definition name: evaluated per sample from the node's inputs. They take
+		// precedence over customOutputs.
+		std::map<std::string, CustomNodeTwin, std::less<>> customTwins;
+		// Custom node outputs, by node name, else by definition name: constant twins.
 		std::map<std::string, std::vector<Value>, std::less<>> customOutputs;
 		// A surface-valued external value (a field surface) as one closure.
 		std::map<std::string, SlabParameters, std::less<>> fieldSurfaces;

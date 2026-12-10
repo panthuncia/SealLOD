@@ -24,7 +24,7 @@ namespace br::materials {
 
 	namespace DescriptionGraphGap {
 		enum : uint32_t {
-			Height = 1u << 0,             // a height map or height from base alpha: parallax and Reyes displacement (stage 4)
+			Height = 1u << 0,             // a height map displaced by Reyes (stage 4c); parallax is covered (stage 4b)
 			ObjectTriplanar = 1u << 1,    // object-space triplanar stochastic sampling (stage 4)
 			ExtensionKind = 1u << 2,      // a registered closure kind (stage 4)
 			Terrain = 1u << 3,            // SARP terrain keeps its own evaluation (decision C5)
@@ -32,6 +32,12 @@ namespace br::materials {
 			GlintFootprint = 1u << 5,     // glints whose lattice is not UV set 0 untransformed (the program host's footprint, stage 3b)
 		};
 	}
+
+	// BasicRenderer's host-named parallax inputs (ContentProgramProviders, materials_program_host.hlsli): the scale folds
+	// parallax on/off, the object parallax height scale and the height fade at the sample's distance; the fade sets the march's
+	// step cap, as the fixed path does.
+	inline constexpr const char* kParallaxScaleInput = "br.parallax_scale";
+	inline constexpr const char* kParallaxFadeInput = "br.parallax_fade";
 
 	struct MaterialDescriptionGraph {
 		slab::mg::MaterialGraph graph;

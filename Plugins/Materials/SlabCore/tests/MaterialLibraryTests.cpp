@@ -1,7 +1,9 @@
 // The material library's br_openpbr_surface (docs/material/Materials_Cutover.md stage 1; MaterialLibrary.h): every structural
 // variant builds, validates, compiles, evaluates as its source (the compile-evaluate check at f64 and at the block's binary32
 // values) and generates HLSL; optional textures coalesce in one family; masked base-colour alpha at a UV transform is class 1
-// coverage; the UV transform, the normal decode and the occlusion strength agree with formulas written out here. CPU only.
+// coverage; the UV transform, the normal decode and the occlusion strength agree with formulas written out here; parallax
+// (br_parallax_uv's CPU twin through the reference's per-sample hook) agrees with BasicRenderer's parallax.hlsli written out
+// here in D3D texture space. CPU only.
 
 #include <array>
 #include <cmath>
@@ -10,6 +12,7 @@
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "SlabCore/MaterialCompiler.h"
@@ -42,6 +45,12 @@ namespace {
 		static ProviderRegistry registry = [] {
 			ProviderRegistry r;
 			RegisterHostProviders(r);
+			for (const char* name : { "test.parallax_scale", "test.parallax_steps" }) {
+				ProviderRegistration p;
+				p.name = name;
+				p.type = { BaseType::Float, Space::None };
+				r.Register(std::move(p));
+			}
 			return r;
 		}();
 		return registry;
@@ -62,6 +71,10 @@ namespace {
 		in.sample.values["Nworld"] = Value::Vector3(0.0, 0.0, 1.0);
 		in.sample.values["Tworld"] = Value::Vector3(1.0, 0.0, 0.0);
 		in.sample.values["Bworld"] = Value::Vector3(0.0, 1.0, 0.0);
+		in.sample.values[kViewDirectionWorld] = Value::Vector3(0.3, -0.2, -0.932738);
+		in.sample.values["test.parallax_scale"] = Value::Float(0.8);
+		in.sample.values["test.parallax_steps"] = Value::Float(0.55);
+		AddLibraryCustomTwins(in);
 		in.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
 			if (q.file.empty()) {
 				return std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 };
@@ -213,6 +226,27 @@ namespace {
 			a.emissionTexture.uvSet = 1;
 			a.occlusionTexture = Slot("lightmap.png", ColorSpace::Data, 1);
 			v.emplace_back("two UV sets", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "parallax";
+			a.heightTexture = Slot("height.png");
+			a.heightScale = 0.04;
+			a.emissionTexture.uvSet = 1; // not marched
+			a.parallaxScaleInput = "test.parallax_scale";
+			a.parallaxStepsInput = "test.parallax_steps";
+			a.uvTransform.m = { 0.7, 0.2, -0.15, 0.9 };
+			v.emplace_back("parallax", a);
+		}
+		{
+			OpenPBRSurfaceArguments a;
+			a.name = "parallax from alpha";
+			a.baseColorTexture = Slot("leaf.png", ColorSpace::SrgbRec709);
+			a.heightTexture = a.baseColorTexture;
+			a.heightTexture.channels[0] = 3;
+			a.alphaMode = AlphaMode::Mask;
+			a.coverageFromBaseAlpha = true;
+			v.emplace_back("parallax, height from base alpha, masked", a);
 		}
 		return v;
 	}
@@ -433,6 +467,148 @@ namespace {
 		Require(std::abs(m.occlusion - expected) < 1e-12, "occlusion " + std::to_string(m.occlusion) + ", expected " + std::to_string(expected));
 	}
 
+	// BasicRenderer's parallax.hlsli ParallaxOcclusionUv in D3D texture space (v down), in double, with no screen gradients (so
+	// the step count is the cap): the fixed path the library's march must reproduce. t and b are the frame of the transformed
+	// coordinate in D3D orientation (b along +v, down); `toViewer` points from the sample to the camera.
+	std::array<double, 2> FixedParallax(const std::function<double(double, double)>& height, std::array<double, 2> uv, Vec3 t, Vec3 b, Vec3 n,
+		Vec3 toViewer, double scale, uint32_t maxSteps) {
+		const double invmax = 1.0 / std::sqrt(std::max(Dot(t, t), Dot(b, b)));
+		const Vec3 ts = Normalized({ Dot(t, toViewer) * invmax, Dot(b, toViewer) * invmax, Dot(n, toViewer) });
+		double denominator = ts.z * 0.7 + 0.3;
+		denominator = denominator >= 0.0 ? std::max(denominator, 0.15) : std::min(denominator, -0.15);
+		const std::array<double, 2> ray{ -ts.x / denominator * scale, -ts.y / denominator * scale };
+		const double minStep = 1.0 / static_cast<double>(maxSteps);
+		double bound = 1.0, hitBound = 1.0, hitF = 0.0, missBound = 1.0, missF = 0.0;
+		uint32_t refine = 1;
+		bool bracketed = false;
+		const auto secant = [](double a, double fa, double bb, double fb) {
+			const double d = fb - fa;
+			const double root = std::abs(d) > 1e-5 ? (a * fb - bb * fa) / d : 0.5 * (a + bb);
+			return std::clamp(root, std::min(a, bb), std::max(a, bb));
+		};
+		for (int guard = 0; guard < 1000; ++guard) {
+			const double f = bound - height(uv[0] + ray[0] * (bound - 0.5), uv[1] + ray[1] * (bound - 0.5));
+			if (!bracketed && f > 0.0) {
+				missBound = bound;
+				missF = f;
+				if (bound <= 0.0) {
+					hitBound = 0.0;
+					hitF = 0.0;
+					break;
+				}
+				bound = std::max(bound - std::max(minStep, 0.5 * f), 0.0);
+				continue;
+			}
+			if (bracketed) {
+				--refine;
+			} else if (missF <= 0.0) {
+				refine = 0;
+			}
+			bracketed = true;
+			if (f <= 0.0) {
+				hitBound = bound;
+				hitF = f;
+			} else {
+				missBound = bound;
+				missF = f;
+			}
+			if (refine == 0) {
+				break;
+			}
+			bound = secant(hitBound, hitF, missBound, missF);
+		}
+		const double r = secant(hitBound, hitF, missBound, missF) - 0.5;
+		return { uv[0] + ray[0] * r, uv[1] + ray[1] * r };
+	}
+
+	// Parallax (Materials_Cutover.md stage 4b): the base colour reads its coordinate, so the closure's albedo is the marched
+	// coordinate in D3D space. Under a rotating, non-uniform UV transform the march must equal the fixed path's, whose frame is
+	// the transformed UVs' cotangent frame. The host's scale and steps inputs fold in; the coverage reads the unmarched alpha.
+	void TestParallax() {
+		const auto heightAt = [](double u, double v) { return 0.5 + 0.3 * std::sin(6.28318530718 * 1.3 * u) * std::cos(6.28318530718 * 0.7 * v); };
+		const Vec3 t0 = Normalized({ 0.9, 0.15, -0.1 });
+		const Vec3 n = Normalized(Cross(t0, Normalized({ 0.1, 1.0, 0.2 })));
+		const Vec3 b0 = Cross(n, t0) * Splat(1.3); // MaterialX orientation (+v up); longer than t, so the frame's normalisation counts
+		double moved = 0.0;
+		for (const auto& [x, y, viewSeed] : { std::tuple{ 0.2, 0.3, 0.0 }, std::tuple{ 0.71, 0.88, 1.0 }, std::tuple{ 0.45, 0.12, 2.0 } }) {
+			OpenPBRSurfaceArguments a;
+			a.name = "parallax probe";
+			a.baseColor = { 1.0, 1.0, 1.0 };
+			a.vertexColor = false;
+			a.baseColorTexture = Slot("probe");
+			a.heightTexture = Slot("h.png");
+			a.heightScale = 0.06;
+			a.parallaxScaleInput = "test.parallax_scale";
+			a.parallaxStepsInput = "test.parallax_steps";
+			a.uvTransform.m = { 0.8, 0.3, -0.2, 1.1 };
+			a.uvTransform.offset = { 0.1, 0.25 };
+			a.alphaMode = AlphaMode::Mask;
+			a.coverageFromBaseAlpha = true;
+			const MaterialGraph g = BuildOpenPBRSurface(a);
+			Require(g.outputs.coverage.Valid(), "parallax: the function exports its coverage");
+			ReferenceInputs in = Inputs(x, y);
+			in.sample.values["Nworld"] = Value::Vector3(n.x, n.y, n.z);
+			in.sample.values["Tworld"] = Value::Vector3(t0.x, t0.y, t0.z);
+			in.sample.values["Bworld"] = Value::Vector3(b0.x, b0.y, b0.z);
+			const Vec3 toViewer = Normalized(n * Splat(0.8) + t0 * Splat(0.4 - 0.3 * viewSeed) + b0 * Splat(0.2 * viewSeed - 0.25));
+			in.sample.values[kViewDirectionWorld] = Value::Vector3(-toViewer.x, -toViewer.y, -toViewer.z);
+			in.texels = [&](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+				if (q.file.empty()) {
+					return std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 }; // the absent opacity texture
+				}
+				if (q.file == "h.png") {
+					return std::array<double, 4>{ heightAt(q.uv[0], q.uv[1]), 0.0, 0.0, 1.0 };
+				}
+				return std::array<double, 4>{ q.uv[0], q.uv[1], 0.0, 0.25 + 0.5 * q.uv[0] };
+			};
+			const ReferenceMaterial m = Evaluate(g, in);
+
+			// The fixed path: the transformed D3D coordinate, the transformed frame (D3D's b is -B), the host's values folded in.
+			const auto& M = a.uvTransform.m;
+			const std::array<double, 2> uv{ M[0] * x + M[1] * (1.0 - y) + a.uvTransform.offset[0], M[2] * x + M[3] * (1.0 - y) + a.uvTransform.offset[1] };
+			const Vec3 bd = b0 * Splat(-1.0);
+			const Vec3 t = t0 * Splat(M[0]) + bd * Splat(M[1]);
+			const Vec3 b = t0 * Splat(M[2]) + bd * Splat(M[3]);
+			const double scale = a.heightScale * 0.8;
+			const uint32_t steps = static_cast<uint32_t>(std::max(4.0, std::ceil(16.0 * 0.55)));
+			std::array<double, 2> expected = FixedParallax(heightAt, uv, t, b, n, toViewer, scale, steps);
+			const auto wrap = [](double x) { return x - std::floor(x); }; // the probe's address mode is periodic
+			moved = std::max(moved, std::abs(expected[0] - uv[0]) + std::abs(expected[1] - uv[1]));
+			expected = { wrap(expected[0]), wrap(expected[1]) };
+			const Vec3 got = m.closures.at(0).parameters.diffuseAlbedo;
+			char buffer[256];
+			std::snprintf(buffer, sizeof(buffer), "parallax at (%g, %g): (%.7f, %.7f), expected (%.7f, %.7f), unmarched (%.7f, %.7f)", x, y, got.x, got.y,
+				expected[0], expected[1], uv[0], uv[1]);
+			Require(std::abs(got.x - expected[0]) < 2e-5 && std::abs(got.y - expected[1]) < 2e-5, buffer);
+			const double coverage = 0.25 + 0.5 * wrap(uv[0]);
+			Require(std::abs(m.coverage - coverage) < 1e-9,
+				"parallax: the coverage reads the unmarched alpha (" + std::to_string(m.coverage) + ", expected " + std::to_string(coverage) + ")");
+		}
+		Require(moved > 1e-3, "parallax does not move the coordinate");
+		// No view, no frame or a zero scale: the coordinate is unchanged.
+		OpenPBRSurfaceArguments a;
+		a.name = "parallax off";
+		a.baseColor = { 1.0, 1.0, 1.0 };
+		a.vertexColor = false;
+		a.baseColorTexture = Slot("probe");
+		a.heightTexture = Slot("h.png");
+		a.parallaxScaleInput = "test.parallax_scale";
+		for (int c = 0; c < 3; ++c) {
+			ReferenceInputs in = Inputs(0.3, 0.6);
+			if (c == 0) {
+				in.sample.values.erase(kViewDirectionWorld);
+			} else if (c == 1) {
+				in.sample.values["Tworld"] = Value::Vector3(0.0, 0.0, 0.0);
+				in.sample.values["Bworld"] = Value::Vector3(0.0, 0.0, 0.0);
+			} else {
+				in.sample.values["test.parallax_scale"] = Value::Float(0.0);
+			}
+			in.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> { return std::array<double, 4>{ q.uv[0], q.uv[1], 0.0, 1.0 }; };
+			const Vec3 got = Evaluate(BuildOpenPBRSurface(a), in).closures.at(0).parameters.diffuseAlbedo;
+			Require(std::abs(got.x - 0.3) < 1e-6 && std::abs(got.y - 0.4) < 1e-6, "parallax off case " + std::to_string(c) + " moved the coordinate");
+		}
+	}
+
 	struct TestCase {
 		const char* name;
 		void (*run)();
@@ -449,6 +625,7 @@ int main() {
 		{ "feedback", TestFeedback },
 		{ "normals", TestNormals },
 		{ "occlusion", TestOcclusion },
+		{ "parallax", TestParallax },
 	};
 	int failed = 0;
 	for (const TestCase& t : tests) {
