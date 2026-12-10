@@ -2,12 +2,17 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <span>
+#include <string>
 
 #include <spdlog/spdlog.h>
 
+#include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include <Materials/MaterialEvaluation.h>
 #include <Materials/MaterialProgramSources.h>
@@ -38,6 +43,19 @@ namespace br::render {
 		::materials::MaterialProgramSources& Sources() {
 			static ::materials::MaterialProgramSources sources(br::shaderstore::SourceRoot() / L"generated");
 			return sources;
+		}
+
+		// The archive beside the compile manifest: <cache root>/shaders/MaterialsPrograms (RestoreArchivedMaterialProgramSources).
+		::materials::MaterialProgramSources& ArchivedSources() {
+			static ::materials::MaterialProgramSources sources(GetCacheRootPath() / L"shaders");
+			return sources;
+		}
+
+		bool ReadFileBytes(const std::filesystem::path& file, std::string& bytes) {
+			std::ifstream in(file, std::ios::binary);
+			if (!in) return false;
+			bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			return true;
 		}
 
 		// The procedural texture of a binding's file (materials_program_host.hlsli): MaterialsCodegenGpuTests' FileId, tagged.
@@ -76,6 +94,47 @@ namespace br::render {
 		std::scoped_lock lock(registry.mutex);
 		const uint64_t index = key & 0xFFFFFFFFull;
 		return index < registry.defines.size() ? registry.defines[index] : std::vector<org::modules::PipelineShaderDefine>{};
+	}
+
+	size_t RestoreArchivedMaterialProgramSources() {
+		const std::filesystem::path from = ArchivedSources().Directory();
+		const std::filesystem::path to = Sources().Directory();
+		std::error_code ec;
+		if (!std::filesystem::is_directory(from, ec) || std::filesystem::equivalent(from, to, ec)) return 0;
+		std::filesystem::create_directories(to, ec);
+		size_t copied = 0, differing = 0;
+		for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
+			const std::filesystem::path& file = it->path();
+			const std::wstring name = file.filename().wstring();
+			if (!it->is_regular_file() || !name.starts_with(L"p_") || file.extension() != L".hlsli") continue;
+			std::string bytes;
+			if (!ReadFileBytes(file, bytes)) continue;
+			// A file is named by its content key, so one already present must hold the same bytes (MaterialProgramSources).
+			const std::filesystem::path target = to / file.filename();
+			if (std::string existing; ReadFileBytes(target, existing)) {
+				differing += existing != bytes ? 1u : 0u;
+				continue;
+			}
+			// Written to a temporary and renamed, as MaterialProgramSources does: a compile never reads a partial file.
+			const std::filesystem::path temp = target.wstring() + L".restore.tmp";
+			{
+				std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+				out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+				if (!out) continue;
+			}
+			std::error_code renameError;
+			std::filesystem::rename(temp, target, renameError);
+			if (renameError) {
+				std::filesystem::remove(temp, renameError);
+				continue;
+			}
+			++copied;
+		}
+		if (copied != 0u || differing != 0u) {
+			spdlog::info("Material programs: restored {} generated program files from {} to {}{}", copied, from.string(), to.string(),
+				differing != 0u ? std::format(" ({} present with other bytes, left alone)", differing) : std::string{});
+		}
+		return copied;
 	}
 
 	uint32_t BrMaterialProgramBindingRows() { return g_bindingRows.load(std::memory_order_acquire); }
@@ -164,6 +223,14 @@ namespace br::render {
 		if (!written.ok) {
 			error = "cannot write the program's file: " + written.error;
 			return UINT32_MAX;
+		}
+		// The archive only lets a later preprocess warm the program; the binding does not depend on it.
+		if (const auto archived = ArchivedSources().Ensure(binding.source); !archived.ok) {
+			static std::once_flag reported;
+			std::call_once(reported, [&] {
+				spdlog::warn("Material programs: cannot archive '{}' beside the compile manifest ({}); a preprocess will not warm it",
+					binding.source.fileName, archived.error);
+			});
 		}
 		const uint32_t programIndex = static_cast<uint32_t>(m_programs.size());
 		auto program = std::make_unique<Program>();

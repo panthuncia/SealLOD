@@ -59,6 +59,12 @@ namespace br::render {
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key);
+	// The compile manifest names generated program files, which live under the shader source root of the process that bound them
+	// (generated/MaterialsPrograms). Binding also archives each file beside the manifest (<cache root>/shaders/MaterialsPrograms).
+	// The manifest's replay calls this first: it copies archived files missing from this process's own generated folder, so a
+	// preprocessor running from another folder compiles the runtime's programs at the same logical path, under the same keys.
+	// Returns the files copied.
+	size_t RestoreArchivedMaterialProgramSources();
 	// The binding table's rows the classification may read (0: no material is bound to a program).
 	uint32_t BrMaterialProgramBindingRows();
 	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).

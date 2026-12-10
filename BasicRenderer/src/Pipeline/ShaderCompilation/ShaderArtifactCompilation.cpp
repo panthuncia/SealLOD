@@ -8,6 +8,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 namespace {
 
@@ -88,6 +89,9 @@ void br::assets::PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderIn
 
 std::size_t br::assets::PrecompileRecordedShaderArtifacts()
 {
+	// Program bundles name generated files that the runtime which recorded them wrote under its own folder; the archive beside
+	// the manifest brings them here first (BrMaterialPrograms.h).
+	br::render::RestoreArchivedMaterialProgramSources();
 	return PSOManager::GetInstance().PrecompileRecordedShaderBundles();
 }
 

@@ -566,6 +566,56 @@ No pass moves beyond launch noise.
 **Pool and errors.** No `record pool grown`: the pool stays at 16,384 words. No cursor error, no 0xE0000000, no
 refused demand, no "does not bind" or "does not compile" warning, no device removal.
 
+### Stage 2e: terrain pages baked before their layers bound; the preprocess finds program sources (done 2026-12-09)
+
+**The bright terrain: cause.** The bright pixels are the terrain layer fallback colour, not another layer or material
+row. In dt_on, the most common base colour among the wrong pixels is (0.451, 0.420, 0.365), which is
+`TerrainLayerGPU::fallbackColor` (0.45, 0.42, 0.36). The rest are blends of it with neighbouring layers. Terrain does not
+read material rows: its layers are texture descriptors and streaming ids. So the hypothesis (a program repacking a layer's
+row) does not apply, and content programs touch no terrain texture.
+
+The mechanism is in the terrain module. `SetActiveTerrain` uploads the layers with no descriptors (the log says
+`boundDiffuse=0 immediateDiffuse=0/65`). The terrain state artifact (`TerrainStateArtifacts.cpp`) fills each layer's
+descriptor once that texture's binding is published. Until then, a layer renders its fallback colour, a flat normal and no
+height. RVT page generation baked such pages as complete: an unbound layer named no texture to the request observer, so the
+page recorded no deficit, and `TerrainRvtRefreshStalePagesCS` never re-rendered it. The page kept the fallback colour for
+good. That is why the error is blocky (RVT pages), stable over time, and varies by launch (which pages were generated
+before which bindings landed). Programs on make the window wider: the acceptance domain and the state graph are busy with
+5,000 binds in the first seconds, so the terrain state's binding rebuilds trail page generation. Off runs had the same
+race with a narrower window.
+
+**The fix (terrain module).** `TerrainRvtNoteUnboundLayer` (`terrainTextures.hlsli`) runs for each layer the generation
+reads (the material loop, both height loops in `terrainCommon.hlsli`). A slot whose descriptor is still
+`TERRAIN_INVALID_DESCRIPTOR` while its streaming id names a texture is noted as a deficit: no image, coarsest mip wanted,
+so it ranks below real deficits. The refresh pass then re-renders the page once that texture has an image. If the binding
+has still not landed, the re-render notes it again. Outside generation the function is empty, since nothing is cached.
+
+Other fixes considered:
+- Invalidate the whole RVT on each terrain state revision. Bindings arrive in many revisions during load, so this would
+  regenerate everything many times, and it would hurt readiness.
+- Resolve unbound layers through the streaming table in the shader. The sampler index is also missing until binding,
+  and every sampling site would change. The deficit marks exactly the pages that need it.
+Residual risk: a texture whose image is resident but whose binding never lands would be re-rendered every frame it is
+seen, within the refresh budget. Nothing produces that state today.
+
+**Program sources for the preprocess.** Generated program files live under the shader source root of the process that
+bound them (`<exe folder>/generated/MaterialsPrograms`). The shader store records files inside its source root by
+relative path, so the preprocessor (another folder) must have the same files at the same relative path to produce the
+same keys. Pointing it at the runtime's folder would not work: that folder is outside its root, so the store would record
+the absolute path and the keys would differ from the runtime's. The fix keeps program sources with the manifest:
+- `BrMaterialProgramTable::EnsureProgram` also writes each program file to `<cache root>/shaders/MaterialsPrograms`,
+  beside `compiled_bundles.txt` (same content-keyed, write-once rules, through a second `MaterialProgramSources`). A
+  failure there is a one-time warning; binding does not depend on it.
+- `br::assets::PrecompileRecordedShaderArtifacts` first calls `RestoreArchivedMaterialProgramSources`. It copies each
+  archived `p_*.hlsli` that is missing from this process's `generated/MaterialsPrograms` (temporary file, then rename).
+  A file already present is left alone. Files are named by content, so one with other bytes is only counted in the log.
+The preprocessor already uses the runtime's cache root, so it finds the archive with no new setting. The archive fills as
+the runtime binds programs. The 12 programs bound before this change are archived on the next launch. So the first
+preprocess after redeploying still drops them, and every one after a launch replays them.
+
+Checks: CPU 32/32, GPU 8/8. `TerrainRvt.hlsl` (generation, refresh, resolve) compiles with dxc. Neither fix is exercised
+by the demo: it has no streamed terrain and replays nothing. The SARP check is the test.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
