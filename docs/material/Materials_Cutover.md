@@ -399,6 +399,60 @@ bin count (908 tables, 549 under 64 pixels). A same-session SARP A/B against a h
 
 Tests: 32 CPU `Slab*`/`Material*` and 8 `Materials(Codegen|Surface)Gpu` tests pass.
 
+### Stage 2c SARP check (2026-12-09)
+
+Host built at BR 62c4ad9c, SARP 0733512, deployed 21:26, preprocessed 21:33. SaveLab, stochastic lighting, no path
+tracing, radius 20, 1711x1048. Two poses at the stage 2 position: the OP0 pose (pitch -16.5) and the terrain pose
+(pitch -50). Nine launches: three programs on and two off at the OP0 pose, one on and one off at the terrain pose. Each
+launch took captures, a profile and a GPU timeline. Timings come from the statistical profiler and the timeline only.
+
+**Programs bind.** The final count is 11 or 12 programs and 5,157-5,161 rows live, 0 pending. The program set varies
+between launches: one launch added a twelfth program with a one-row material. Rows per program are close to the same in
+every launch. The four largest take 3,250-3,570, 960-1,270, 375-390 and 185-200 rows; the other seven take 1-22 each.
+Bin numbers vary between launches; the largest program always lands in bin 2.
+
+**Gaps.** 140-155 rows stay on the old path: height 139-154, object_triplanar 45-50 (rows can have both), terrain 1.
+Glint 0, failed 0, no description 0.
+
+**Bind cost and compiles.** The first launch after the preprocess compiled 11 program shaders (11 shader-store misses).
+Its binds took 4,353 ms of converting and compiling, `BR.Pipeline.Build` took 6.78 s, and it was ready at 11.9 s. The
+second launch compiled 1 (the twelfth program) and the third none. Binds still took 3.4 s in both, because converting
+and compiling the descriptions runs on every launch. Ready at 10.5 s and 9.9 s, against 7.3 s and 7.7 s with programs
+off. **The preprocess does not warm program shaders**, so the warm-load gate fails on the first launch. And even warm,
+programs on is 2-3 s slower to ready.
+
+**Census.** Bin pixels cannot be counted: no row-to-bin map is read back, and content binds do not log their row. Rows
+per program are above. Per frame at the OP0 pose: 912-915 material tables, 557 under 64 px (8,300-8,500 px in all).
+At the terrain pose: 371-377 tables, 144-147 under 64 px. Terrain is one table: 45% of covered pixels at the OP0 pose,
+55% of the frame at the terrain pose. All covered pixels have the simple header 0x80011017. No complex pixels.
+
+**Defect: terrain loses its base colour in three of four programs-on launches.** In c_on1, c_on2 and the terrain-pose
+launch, every terrain pixel (family 2) has base colour 0. Off launches have a mean of 0.027 (OP0 pose) and 0.023
+(terrain pose). Normals differ too: mean |d| 0.37-0.42 against off, where two off launches differ by 0.155. Object and
+LOD families match the off launches exactly. The lit image is 5-11% darker. c_on3 is correct (base 0.0274 against
+0.0274). With the terrain region pass on, region-evaluated terrain normals are 43.8% exact, but base colour is still
+0.61 of off. Terrain is a gap row, so it should stay on the fixed path. Two leads, neither checked in code:
+- `OfferRowToContentPrograms` checks the slot under the registry lock, then binds after releasing it. Retirement frees
+  the slot at once but posts its `UnbindRow` later. A row binding can therefore outlive its material if the terrain row
+  reuses that slot. Terrain's row number differs in every launch (869, 1367, 1324 bad; 1427 good).
+- Program bins come from `AcquireCompileFlagsSlot`, the registry the fixed path also uses. A program bin that aliases
+  terrain's fixed-path slot would give the same result.
+A readback of terrain's binding words (`m_bindingWords[2*row]`) would tell the two apart.
+
+**Timings, programs on against off (ms, ranges over launches).** OP0 pose: evaluation 1.107-1.165 on, 1.126-1.153 off;
+deferred 0.187-0.215 on, 0.207-0.216 off; guide 0.365-0.393 on, 0.373-0.384 off; select 0.269-0.289 on, 0.279-0.283
+off. Terrain pose: evaluation with region off 1.314-1.320 on, 1.328-1.350 off; region pass 3.153-3.171 on, 3.184-3.188
+off; evaluation with region on 0.548-0.550 on, 0.535-0.574 off. No pass moves beyond launch noise. Launches fall into
+two states regardless of programs: trace 0.246 with temporal denoise 0.54, or trace 0.21 with temporal denoise 0.67.
+The fixed-path 8-13% seen in the OP4 SARP check does not appear: evaluation is flat on against off.
+
+**Frame time (timeline, median span).** On: 11.32, 11.71, 11.92 ms. Off: 11.42, 11.45 ms. Terrain pose: 11.09 on,
+11.06 off. The on mean is 11.65 against 11.44 off, but the on spread covers the off values. Inconclusive within about
+2%. Note that the bad launches evaluate terrain wrongly, so their timings are not of correct output.
+
+**Pool and errors.** No `record pool grown` line: the pool stays at 16,384 words (64 KiB). No `record cursor read
+back` error, no 0xE0000000, no refused demand, no bind warning in any launch.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
