@@ -267,6 +267,16 @@ namespace {
 			d.uvTransform.scale = { 2.0f, 2.0f };
 			d.uvTransform.rotation = 0.3f;
 			v.emplace_back("parallax height map", d);
+			d.name = "rock";
+			d.heightMap = Tex("rock_atlas_height.dds");
+			d.heightMap.uvSetIndex = 1;
+			d.heightMap.uvSetName = "__object_reyes_atlas_height";
+			d.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::AtlasBakedHeight;
+			d.enableGeometricDisplacement = true;
+			d.geometricDisplacementOptIn = true;
+			d.geometricDisplacementMin = -0.5f;
+			d.geometricDisplacementMax = 0.5f;
+			v.emplace_back("object Reyes atlas displacement (UV set 1, untransformed)", d);
 		}
 		{
 			MaterialDescription d;
@@ -479,7 +489,7 @@ namespace {
 	}
 
 	void TestGaps() {
-		// Parallax is covered (stage 4b); Reyes displacement stays a Height gap until stage 4c.
+		// Parallax is covered (stage 4b), Reyes displacement too (stage 4c).
 		MaterialDescription height;
 		height.heightMap = Tex("height.png");
 		height.heightMap.uvSetIndex = 1;
@@ -503,9 +513,14 @@ namespace {
 		reyes.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::AtlasBakedHeight;
 		reyes.enableGeometricDisplacement = true;
 		reyes.geometricDisplacementOptIn = true;
+		reyes.geometricDisplacementMin = -0.25f;
+		reyes.geometricDisplacementMax = 0.75f;
 		Require(SupportsObjectReyesGeometricDisplacement(reyes), "the Reyes description takes Reyes");
 		const MaterialDescriptionGraph r = BuildMaterialDescriptionGraph(reyes);
-		Require(r.gaps == Gap::Height && !r.arguments.heightTexture.Present(), "Reyes displacement is a height gap (stage 4c)");
+		Require(r.Covered() && r.arguments.heightTexture.file == "height.png" && r.arguments.heightTexture.uvSet == 0 && r.arguments.displacement &&
+					r.arguments.heightUntransformed && r.arguments.displacementMin == -0.25 && r.arguments.displacementMax == 0.75 &&
+					r.arguments.parallaxScaleInput.empty() && r.graph.outputs.displacement.Valid(),
+			"Reyes displacement is covered: the displacement output from the atlas, untransformed (stage 4c)");
 		MaterialDescription triplanar;
 		triplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
 		Require(BuildMaterialDescriptionGraph(triplanar).gaps == Gap::ObjectTriplanar, "object triplanar is a gap");
@@ -518,7 +533,7 @@ namespace {
 		MaterialDescription unknown;
 		unknown.extensionKind.name = "nobody_registered_this";
 		Require(BuildMaterialDescriptionGraph(unknown).Covered(), "an unknown kind is covered (it renders as its base)");
-		Require(br::materials::DescribeDescriptionGraphGaps(Gap::Height | Gap::Terrain) == "height terrain", "gap names");
+		Require(br::materials::DescribeDescriptionGraphGaps(Gap::ObjectTriplanar | Gap::Terrain) == "object_triplanar terrain", "gap names");
 		std::printf("[pass] gaps\n");
 	}
 

@@ -81,9 +81,11 @@ its stages (surface, coverage, displacement), the inputs a program requires (UV 
 gradients) and its outputs. Where a representation cannot supply an input, the host gives the fallback through the sample
 interface (`MaterialsHostInput` reports the input missing, or the host fills it). No representation-specific capability
 was needed:
-- A Reyes patch is displaced where CLod's dicing put it. Until stage 4 the dicing displaces by the fixed path's material
-  row, so the fetch uses the same code (`include/materials/clodReyesDisplace.hlsli`). From stage 4 the dicing calls the
-  program's displacement stage, and the fetch follows. It shades with the displaced micro-triangle's normal while
+- A Reyes patch is displaced where CLod's dicing put it. The dicing displaces by the fixed path's material row, so the
+  fetch uses the same code (`include/materials/clodReyesDisplace.hlsli`). Since stage 4c the program exports the same
+  displacement (`EvaluateDisplacement`) and its metadata names the height role and UV set (Materials_Codegen.md §3), but
+  nothing calls it yet. When the dicing calls it (Materials_Cutover.md stage 4c, "Open"), the fetch follows in the same
+  step, so the two never disagree. It shades with the displaced micro-triangle's normal while
   CLod's object normal map blend is below 1, and offers the tangent frame (normal maps) only while the blend is above 0.
   The variant resolve blends the two normals in between; the program applies the normal map whole.
 - A voxel reads its one UV for every UV set and offers no tangent frame, as the variant resolve (no normal maps).
@@ -241,11 +243,11 @@ bench, same machine), not a fresh run.
 
 - The pool is grow-only (section 4).
 - Per-instance records and field surfaces are not provided to programs (section 1).
-- Displaced materials are Height gaps until stage 4, so content Reyes reaches programs only with the test switch
-  `BR_MATERIAL_PROGRAMS_ALLOW_GAPS=height` (Materials_Cutover.md stage 3f). Test switches for a demo Reyes run:
-  `BR_TEST_REYES_ANY_HEIGHT=1` lets any displacement-enabled material with a height map displace by Reyes, without the
-  object height atlas; `BR_DEMO_TERRAIN_RVT=1` adds terrain RVT, which CLod's Reyes passes need; then turn
-  `clodDisableReyesRasterization` off.
+- Since stage 4c, Reyes-displaced materials bind to programs (no Height gap). Test switches for a demo Reyes run:
+  `BR_TEST_REYES_ANY_HEIGHT=1` makes the USD importer take a displaced material's own height map as its object Reyes
+  atlas (the real atlas route, without the bake); `BR_DEMO_TERRAIN_RVT=1` adds terrain RVT, which CLod's Reyes passes
+  need; turn `clodDisableReyesRasterization` off; set `objectReyesDisplacementScale` to 1 (its default, 500, is for
+  Skyrim units).
 - The legacy Reyes height-atlas code in `materialInputs.hlsli` belongs to the fixed path. It goes with stage 14.
 - Bindings by material name serve the demo's command. Content binds by material row since OP5 stage 2
   (`BrMaterialProgramTable::BindRow`, `MaterialManager::BindContentProgram`; Materials_Cutover.md §5). A rebind of the

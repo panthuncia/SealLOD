@@ -29,6 +29,12 @@
 // coordinate, and every texture in the height's UV set reads at the marched coordinate (the surface only: coverage reads the
 // unmarched one, so the function then exports its coverage). The march's tangent frame is the frame of the transformed
 // coordinate: the normal map's UV set when there is one, else the height's, with the affine map applied to it.
+// Displacement (Materials_Cutover.md stage 4c): with `displacement` set, the height texture drives the function's displacement
+// output instead of parallax: a scalar along the normal in object units, mix(displacement_min, displacement_max, saturate(h)) with
+// h the height texel's channels[0]. The host scales it (renderer settings, distance fades) and decides where it applies (Reyes
+// dicing, say); the function knows no geometry representation. The stage samples at the host's gradients: a host that dices
+// passes none, so the base mip. With heightUntransformed the height reads its UV set as stored, clamped to [0, 1], not through
+// the material's UV transform: a texture baked in its own UV layout (an atlas).
 //
 // What is structure: which closures exist, which textures are bound for normal and occlusion, every texture's UV set, channels
 // and colour space, the alpha mode, glints. What is instance data: every number. Bound textures of the optional slots
@@ -49,8 +55,8 @@ namespace slab::mg::library {
 	inline constexpr const char* kOpenPBRSurfaceFunction = "ND_br_openpbr_surface";
 	inline constexpr const char* kOpenPBRSurfaceNode = "br_openpbr_surface";
 	// Bumped with any change to the function's body: it enters FamilySpec and the inlined-function list (CompileResult::functions).
-	// 2: OP5 stage 4b (the height slot, parallax).
-	inline constexpr uint32_t kOpenPBRSurfaceVersion = 2;
+	// 2: OP5 stage 4b (the height slot, parallax). 3: OP5 stage 4c (the displacement output).
+	inline constexpr uint32_t kOpenPBRSurfaceVersion = 3;
 
 	// br_parallax_uv (Materials_Cutover.md stage 4b, decision C9): parallax occlusion mapping as a custom node, HLSL in the
 	// materials module (MaterialsShaders/include/materialParallax.hlsli BrParallaxUv), ParallaxUvTwin its CPU twin. Inputs, in
@@ -149,6 +155,12 @@ namespace slab::mg::library {
 		// step cap max(4, ceil(16 x)).
 		std::string parallaxScaleInput;
 		std::string parallaxStepsInput;
+		// Displacement (stage 4c): the height texture drives the displacement output instead (no parallax), mix(min, max,
+		// saturate(h)) along the normal, in object units.
+		bool displacement = false;
+		double displacementMin = 0.0;
+		double displacementMax = 0.0;
+		bool heightUntransformed = false; // the height reads its UV set as stored, clamped to [0, 1] (no UV transform)
 
 		AlphaMode alphaMode = AlphaMode::Opaque;
 		double opacity = 1.0;

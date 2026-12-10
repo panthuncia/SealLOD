@@ -181,6 +181,15 @@ header:
   `kFeedbackBaseCount` and `FeedbackFootprint(s, row, base)` for it; `GeneratedProgram::feedback` holds the per-role
   base and log2 offset (`SlabCore/MaterialFeedback.h`).
 
+Displacement metadata (OP5 stage 4c). For a program with a displacement output, `GeneratedProgram` names what
+`EvaluateDisplacement` reads, so a host can stream and bind it before calling the stage:
+- `displacementRoles`: the texture roles the displacement slice samples.
+- `displacementInputs`: the host inputs it reads (for example `uv1`).
+- `displacementUvSet`: the one UV set it reads, or `kInvalid` when it reads none or several.
+
+The generated text does not change, so the generator version did not either. `br_openpbr_surface` exports displacement
+as one scalar, `mix(min, max, clamp(h, 0, 1))` along the normal in object units; renderer scales are the host's.
+
 The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
 table loaders come from the includer, as for every slab consumer.
 

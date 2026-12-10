@@ -484,6 +484,14 @@ namespace USDLoader {
 		if (preprocessResult) {
 			resolvedDesc.objectSurfaceTexelDensity = preprocessResult->objectSurfaceTexelDensity;
 		}
+		// BR_TEST_REYES_ANY_HEIGHT=1 (test only, Material.h): a displaced material's own height map is its object Reyes atlas.
+		if (TestReyesAnyHeight() && resolvedDesc.enableGeometricDisplacement && HasMaterialHeightBinding(resolvedDesc) &&
+			!resolvedDesc.heightMapFromBaseColorAlpha && resolvedDesc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::None &&
+			(resolvedDesc.heightMap.channels.empty() || resolvedDesc.heightMap.channels[0] == 0u)) {
+			resolvedDesc.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::AtlasBakedHeight;
+			resolvedDesc.heightMap.uvSetName = "__object_reyes_atlas_height";
+			resolvedDesc.geometricDisplacementOptIn = true;
+		}
         resolvedDesc.forceDoubleSided = resolvedDesc.forceDoubleSided || forceDoubleSided;
 
         const std::string cacheKey = BuildResolvedMaterialCacheKey(materialPath, resolvedDesc);

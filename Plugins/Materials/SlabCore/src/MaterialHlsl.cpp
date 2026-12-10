@@ -2087,6 +2087,18 @@ namespace slab::mg {
 				out.requirements |= s.requirements.bits;
 			}
 		}
+		if (const ProgramSlice *d = program.FindSlice("displacement"); d && d->present) {
+			out.displacementRoles = d->roles;
+			out.displacementInputs = d->providers;
+			std::vector<uint32_t> sets;
+			for (const std::string &name : d->providers) {
+				if (name.size() > 2 && name.size() < 6 && name.compare(0, 2, "uv") == 0 &&
+					std::all_of(name.begin() + 2, name.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+					sets.push_back(static_cast<uint32_t>(std::stoul(name.substr(2))));
+				}
+			}
+			out.displacementUvSet = sets.size() == 1 ? sets.front() : kInvalid;
+		}
 		out.includes = gen.includes;
 
 		const uint32_t closures = static_cast<uint32_t>(out.surface.closures.size());

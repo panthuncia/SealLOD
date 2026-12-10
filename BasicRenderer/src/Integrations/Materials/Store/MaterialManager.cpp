@@ -62,9 +62,9 @@ namespace {
 		return enabled;
 	}
 
-	// BR_MATERIAL_PROGRAMS_ALLOW_GAPS (test only, OP5 stage 3f): a comma list of gap names (DescribeDescriptionGraphGaps: height,
-	// object_triplanar, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach displaced
-	// (Reyes) materials before stage 4 closes their gaps: the patch rasterizer still displaces them from their material row.
+	// BR_MATERIAL_PROGRAMS_ALLOW_GAPS (test only, OP5 stage 3f): a comma list of gap names (DescribeDescriptionGraphGaps:
+	// object_triplanar, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach
+	// materials before stage 4 closes their gaps (Height, the first, closed in 4c).
 	uint32_t AllowedContentGaps() {
 		static const uint32_t allowed = [] {
 			char* value = nullptr;
@@ -473,7 +473,8 @@ namespace {
 	std::vector<std::shared_ptr<TextureAsset>> CollectMaterialTextureAssets(const Material& material) {
 		std::vector<std::shared_ptr<TextureAsset>> textures;
 		std::unordered_set<uint32_t> seenStreamingIds;
-		const auto externallyStreamedHeightAtlas = material.IsObjectReyesAtlasHeightMaterial()
+		// BR_TEST_REYES_ANY_HEIGHT's atlas is the material's own height map, streamed like any other texture.
+		const auto externallyStreamedHeightAtlas = material.IsObjectReyesAtlasHeightMaterial() && !TestReyesAnyHeight()
 			? material.GetHeightMapTexture()
 			: nullptr;
 		material.ForEachReferencedTexture([&](const std::shared_ptr<TextureAsset>& texture) {

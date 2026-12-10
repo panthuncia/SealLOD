@@ -9,7 +9,8 @@
 // at several sample points with seeded gradients. Value graphs of the fixtures run as blend exports. The material library's
 // parallax (br_openpbr_surface with a height slot) runs with the fixtures: its br_parallax_uv HLSL (MaterialsShaders/include/
 // materialParallax.hlsli) against the CPU twin, through the marched coordinate every sample reads (Materials_Cutover.md stage
-// 4b). With --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
+// 4b); its displacement output (stage 4c), EvaluateDisplacement against the reference, from an atlas in UV set 1 read untransformed
+// and clamped, and from a height map under the UV transform. With --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
 //
 //   MaterialsCodegenGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>... [--testsuite <dir>]
 
@@ -1076,6 +1077,32 @@ namespace {
 			c.name = "library br_openpbr_surface parallax from base alpha, masked";
 			c.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(c));
+		}
+		{
+			library::OpenPBRSurfaceArguments a;
+			a.name = "displacement atlas";
+			a.baseColorTexture = slot("C:/textures/rock_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.heightTexture = slot("C:/textures/rock_atlas_height.dds");
+			a.heightTexture.uvSet = 1;
+			a.displacement = true;
+			a.displacementMin = -0.5;
+			a.displacementMax = 0.5;
+			a.heightUntransformed = true;
+			a.uvTransform.m = {0.8, 0.3, -0.2, 1.1};
+			Case c;
+			c.name = "library br_openpbr_surface displacement, atlas in UV set 1";
+			c.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(c));
+			a.name = "displacement transformed";
+			a.heightTexture.uvSet = 0;
+			a.heightUntransformed = false;
+			a.displacementMin = 0.0;
+			a.displacementMax = 0.25;
+			a.uvTransform.offset = {0.1, 0.25};
+			Case t;
+			t.name = "library br_openpbr_surface displacement, transformed height map";
+			t.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(t));
 		}
 		return cases;
 	}

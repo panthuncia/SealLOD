@@ -152,6 +152,13 @@ namespace slab::mg {
 		uint32_t requirementsDisplacement = 0;
 		uint32_t requirementsOcclusion = 0;
 		uint32_t requirements = 0;
+		// What the displacement stage reads (docs/material/Materials_Cutover.md stage 4c), from the program's displacement slice, so
+		// a host can find the texture and UV set behind EvaluateDisplacement without the source: the binding roles it samples
+		// (Program::roles), the host values it reads (bound provider names: "uv<N>" for a UV set, positions, normals, named host
+		// values), and the one UV set N it reads, kInvalid when it reads none or several. Empty without a displacement output.
+		std::vector<uint32_t> displacementRoles;
+		std::vector<std::string> displacementInputs;
+		uint32_t displacementUvSet = kInvalid;
 		std::vector<std::string> includes; // custom nodes' and function providers' files, in include order
 		std::vector<Diagnostic> diagnostics;
 	};

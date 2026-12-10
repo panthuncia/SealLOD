@@ -3,8 +3,10 @@
 // values) and generates HLSL; optional textures coalesce in one family; masked base-colour alpha at a UV transform is class 1
 // coverage; the UV transform, the normal decode and the occlusion strength agree with formulas written out here; parallax
 // (br_parallax_uv's CPU twin through the reference's per-sample hook) agrees with BasicRenderer's parallax.hlsli written out
-// here in D3D texture space. CPU only.
+// here in D3D texture space; the displacement output (stage 4c) agrees with reyesPatchCommon.hlsli's fixed formula written out
+// here, and the generated program names the texture role and UV set it reads. CPU only.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -247,6 +249,20 @@ namespace {
 			a.alphaMode = AlphaMode::Mask;
 			a.coverageFromBaseAlpha = true;
 			v.emplace_back("parallax, height from base alpha, masked", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "displaced";
+			a.heightTexture = Slot("height.png");
+			a.displacement = true;
+			a.displacementMin = -0.2;
+			a.displacementMax = 0.6;
+			a.uvTransform.m = { 0.7, 0.2, -0.15, 0.9 };
+			v.emplace_back("displacement", a);
+			a.name = "displaced atlas";
+			a.heightTexture = Slot("atlas_height.dds", ColorSpace::Data, 1);
+			a.heightUntransformed = true;
+			v.emplace_back("displacement, atlas in UV set 1", a);
 		}
 		return v;
 	}
@@ -609,6 +625,91 @@ namespace {
 		}
 	}
 
+	// Displacement (Materials_Cutover.md stage 4c) against reyesPatchCommon.hlsli's fixed formula, in D3D texture space:
+	// lerp(min, max, saturate(h)), h the height texel's red, read at saturate(uv) for the object atlas (no UV transform) and at the
+	// transformed coordinate otherwise. The probe's heights leave [0, 1] so the saturate counts; the atlas samples leave [0, 1]
+	// so the clamp counts. The generated program names the role and UV set the displacement stage reads.
+	void TestDisplacement() {
+		// Periodic, as the reference's default address mode wraps a clamped coordinate of exactly 1 to 0.
+		const auto heightAt = [](double u, double v) { return 0.5 + 0.7 * std::sin(6.28318530718 * (u + 0.1)) * std::cos(6.28318530718 * 2.0 * v); };
+		const auto wrap = [](double x) { return x - std::floor(x); };
+		const auto saturate = [](double x) { return std::clamp(x, 0.0, 1.0); };
+		struct Case {
+			bool untransformed;
+			std::array<double, 4> m;
+			std::array<double, 2> offset;
+			double lo, hi;
+		};
+		const Case cases[] = {
+			{ true, { 1.0, 0.0, 0.0, 1.0 }, { 0.0, 0.0 }, -0.5, 0.5 },
+			{ true, { 0.8, 0.3, -0.2, 1.1 }, { 0.1, 0.25 }, 0.0, 2.0 }, // the material's transform does not reach the atlas
+			{ false, { 1.0, 0.0, 0.0, 1.0 }, { 0.0, 0.0 }, -0.25, 0.0 },
+			{ false, { 0.8, 0.3, -0.2, 1.1 }, { 0.1, 0.25 }, -0.1, 0.4 },
+			{ false, { 1.5, 0.0, 0.0, 2.5 }, { 0.05, 0.1 }, 0.3, -0.3 }, // min above max: lerp, as the fixed path
+		};
+		uint32_t saturated = 0, clamped = 0;
+		for (const Case& c : cases) {
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "displacement probe";
+			a.heightTexture = Slot("h.dds", ColorSpace::Data, 1);
+			a.displacement = true;
+			a.displacementMin = c.lo;
+			a.displacementMax = c.hi;
+			a.heightUntransformed = c.untransformed;
+			a.uvTransform.m = c.m;
+			a.uvTransform.offset = c.offset;
+			const MaterialGraph g = BuildOpenPBRSurface(a);
+			Require(g.outputs.displacement.Valid() && !g.outputs.coverage.Valid(), "displacement: the function exports its displacement");
+			for (const auto& [x, y] : { std::pair{ 0.2, 0.3 }, std::pair{ 0.71, 0.88 }, std::pair{ 0.45, 0.12 }, std::pair{ -0.15, 0.6 }, std::pair{ 0.9, 1.3 },
+					 std::pair{ 1.02, -0.04 } }) {
+				ReferenceInputs in = Inputs();
+				in.sample.values["uv1"] = Value::Vector2(x, y);
+				in.texels = [&](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+					if (q.file == "h.dds") {
+						return std::array<double, 4>{ heightAt(q.uv[0], q.uv[1]), 0.9, 0.9, 0.9 };
+					}
+					return std::array<double, 4>{ 0.5, 0.5, 0.5, 1.0 };
+				};
+				const ReferenceMaterial m = Evaluate(g, in);
+				Require(m.displacement.has_value(), "displacement: the reference has no displacement");
+				// The fixed path: D3D texture space is MaterialX's (x, 1 - y).
+				std::array<double, 2> uv{ x, 1.0 - y };
+				if (c.untransformed) {
+					clamped += uv[0] != saturate(uv[0]) || uv[1] != saturate(uv[1]) ? 1u : 0u;
+					uv = { saturate(uv[0]), saturate(uv[1]) };
+				} else {
+					uv = { wrap(c.m[0] * uv[0] + c.m[1] * uv[1] + c.offset[0]), wrap(c.m[2] * uv[0] + c.m[3] * uv[1] + c.offset[1]) }; // periodic probe
+				}
+				const double h = heightAt(uv[0], uv[1]);
+				saturated += h != saturate(h) ? 1u : 0u;
+				const double expected = c.lo + (c.hi - c.lo) * saturate(h);
+				const double got = m.displacement->f[0];
+				char buffer[256];
+				std::snprintf(buffer, sizeof(buffer), "displacement at (%g, %g)%s: %.9f, expected %.9f", x, y, c.untransformed ? " untransformed" : "", got, expected);
+				Require(std::abs(got - expected) < 1e-9, buffer);
+			}
+			// The program's metadata: the height role and UV set 1 are what the displacement stage reads.
+			const CompileResult r = Compile(g);
+			RequireEquivalent(g, r, "displacement probe");
+			const GeneratedProgram hlsl = GenerateProgramHlsl(*r.program, Host());
+			Require(hlsl.ok, "displacement: no HLSL:\n" + FormatDiagnostics(hlsl.diagnostics));
+			Require(hlsl.displacementRoles.size() == 1 && r.instance.bindings.at(hlsl.displacementRoles[0]).file == "h.dds",
+				"displacement: the stage reads the height role alone (" + std::to_string(hlsl.displacementRoles.size()) + " roles)");
+			Require(hlsl.displacementUvSet == 1u, "displacement: the stage reads UV set 1 (" + std::to_string(hlsl.displacementUvSet) + ")");
+			Require(std::find(hlsl.displacementInputs.begin(), hlsl.displacementInputs.end(), "uv1") != hlsl.displacementInputs.end(),
+				"displacement: uv1 among the stage's inputs");
+			Require(hlsl.source.find("EvaluateDisplacement") != std::string::npos, "displacement: no EvaluateDisplacement");
+		}
+		Require(saturated > 0 && clamped > 0, "displacement: the probe never left [0, 1] (" + std::to_string(saturated) + ", " + std::to_string(clamped) + ")");
+		// Without the flag the height is parallax, and nothing is displaced.
+		OpenPBRSurfaceArguments a = Textured();
+		a.heightTexture = Slot("h.dds");
+		const MaterialGraph g = BuildOpenPBRSurface(a);
+		Require(!g.outputs.displacement.Valid(), "parallax has no displacement output");
+		const GeneratedProgram hlsl = GenerateProgramHlsl(*Compile(g).program, Host());
+		Require(hlsl.displacementRoles.empty() && hlsl.displacementUvSet == kInvalid, "parallax: no displacement metadata");
+	}
+
 	struct TestCase {
 		const char* name;
 		void (*run)();
@@ -626,6 +727,7 @@ int main() {
 		{ "normals", TestNormals },
 		{ "occlusion", TestOcclusion },
 		{ "parallax", TestParallax },
+		{ "displacement", TestDisplacement },
 	};
 	int failed = 0;
 	for (const TestCase& t : tests) {

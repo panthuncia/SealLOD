@@ -24,7 +24,7 @@ namespace br::materials {
 
 	namespace DescriptionGraphGap {
 		enum : uint32_t {
-			Height = 1u << 0,             // a height map displaced by Reyes (stage 4c); parallax is covered (stage 4b)
+			// 1u << 0 was Height (Reyes displacement): covered since stage 4c, as parallax since 4b.
 			ObjectTriplanar = 1u << 1,    // object-space triplanar stochastic sampling (stage 4)
 			ExtensionKind = 1u << 2,      // a registered closure kind (stage 4)
 			Terrain = 1u << 3,            // SARP terrain keeps its own evaluation (decision C5)

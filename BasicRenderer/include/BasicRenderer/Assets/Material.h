@@ -88,9 +88,12 @@ inline bool HasMaterialHeightBinding(const MaterialDescription& d) {
     return d.heightMap.texture != nullptr || !d.heightMap.sourcePath.empty();
 }
 
-// BR_TEST_REYES_ANY_HEIGHT=1 (test only, docs/material/Materials_Cutover.md stage 3f): any material with geometric displacement
-// and a height map is displaced by Reyes from its own UVs, without the object atlas or the opt-in. Lets a synthetic scene (a
-// USD material whose displacement is a texture) exercise Reyes evaluation.
+// BR_TEST_REYES_ANY_HEIGHT=1 (test only, docs/material/Materials_Cutover.md stages 3f and 4c): the USD importer takes a displaced
+// material's own height map as its object Reyes atlas, in the map's UV set (USDGeometryConversion.cpp ResolveMaterialForMesh):
+// the opt-in, AtlasBakedHeight and the atlas UV set name, the route SARP's and the NIF bake's atlas materials take, without the
+// bake. Lets a synthetic scene (a USD material whose displacement is a texture) exercise object Reyes. BasicRenderer scenes are
+// in metres: set objectReyesDisplacementScale to 1 (its default, 500, is for Skyrim units and throws a metre-sized panel out of
+// view).
 inline bool TestReyesAnyHeight() {
     static const bool on = [] {
         char* value = nullptr;
@@ -103,10 +106,6 @@ inline bool TestReyesAnyHeight() {
 }
 
 inline bool SupportsObjectReyesGeometricDisplacement(const MaterialDescription& d) {
-    if (TestReyesAnyHeight() && d.enableGeometricDisplacement && HasMaterialHeightBinding(d) && !d.heightMapFromBaseColorAlpha &&
-        (d.heightMap.channels.empty() || d.heightMap.channels[0] == 0u)) {
-        return true;
-    }
     const bool hasBakedAtlasHeight =
         d.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight &&
         d.heightMap.uvSetName == "__object_reyes_atlas_height";

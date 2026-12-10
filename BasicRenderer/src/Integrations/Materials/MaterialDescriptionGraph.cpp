@@ -115,15 +115,33 @@ namespace br::materials {
 				}
 			}
 
-			// A height map or height from base alpha: parallax (stage 4b), unless Reyes displaces it (a Height gap until stage
-			// 4c). The fixed path's rules (Material.cpp compile flags, materialInputs.hlsli): base alpha wins over a height map;
-			// heights read channel 0 of the map or channel 3 of the base colour; the scale is heightMapScale.
+			// A height map or height from base alpha: parallax (stage 4b), or Reyes displacement (stage 4c). The fixed path's rules
+			// (Material.cpp compile flags, materialInputs.hlsli): base alpha wins over a height map; heights read channel 0 of the
+			// map or channel 3 of the base colour; the scale is heightMapScale.
 			bool HasHeight() const {
 				return HasMaterialHeightBinding(m_desc) || (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor));
 			}
 
-			void Parallax(library::OpenPBRSurfaceArguments& a) {
-				if (!HasHeight() || SupportsObjectReyesGeometricDisplacement(m_desc)) {
+			// Reyes displacement (stage 4c): the function's displacement output, mix(geometricDisplacementMin, Max, saturate(h)) in
+			// object units, h channel 0 of the height map (SupportsObjectReyesGeometricDisplacement admits no other channel and no
+			// base alpha). The object atlas (AtlasBakedHeight) reads its own UV set as stored, clamped to [0, 1]; otherwise (the
+			// BR_TEST_REYES_ANY_HEIGHT route) through the material's UV transform, as reyesPatchCommon.hlsli samples. The renderer's
+			// scale and fade are the host's (objectReyesDisplacementScale, CLodReyesDisplacementFade).
+			void Displacement(library::OpenPBRSurfaceArguments& a) {
+				a.heightTexture = Slot(m_desc.heightMap, false);
+				a.heightTexture.channels[0] = 0;
+				a.displacement = true;
+				a.displacementMin = m_desc.geometricDisplacementMin;
+				a.displacementMax = m_desc.geometricDisplacementMax;
+				a.heightUntransformed = m_desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight;
+			}
+
+			void Height(library::OpenPBRSurfaceArguments& a) {
+				if (!HasHeight()) {
+					return;
+				}
+				if (SupportsObjectReyesGeometricDisplacement(m_desc)) {
+					Displacement(a);
 					return;
 				}
 				if (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor)) {
@@ -140,9 +158,6 @@ namespace br::materials {
 
 			uint32_t Gaps() const {
 				uint32_t gaps = 0;
-				if (HasHeight() && SupportsObjectReyesGeometricDisplacement(m_desc)) {
-					gaps |= DescriptionGraphGap::Height;
-				}
 				if (UsesObjectTriplanarStochastic(m_desc)) {
 					gaps |= DescriptionGraphGap::ObjectTriplanar;
 				}
@@ -211,7 +226,7 @@ namespace br::materials {
 			}
 			Emission(a, isOpenPBR ? &canonical : nullptr);
 			Normal(a);
-			Parallax(a);
+			Height(a);
 
 			a.coat = (isOpenPBR && canonical.coatWeight > 0.0f) || AnyBound({ &pbrTextures.coatColor, &pbrTextures.coatWeight, &pbrTextures.coatRoughness });
 			if (a.coat) {
@@ -269,7 +284,6 @@ namespace br::materials {
 		}
 
 		constexpr std::pair<uint32_t, const char*> kGapNames[] = {
-			{ DescriptionGraphGap::Height, "height" },
 			{ DescriptionGraphGap::ObjectTriplanar, "object_triplanar" },
 			{ DescriptionGraphGap::ExtensionKind, "extension_kind" },
 			{ DescriptionGraphGap::Terrain, "terrain" },

@@ -68,7 +68,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. Moved from 3f: Reyes and voxel image checks, on against off, on SaveLab and a configured object-Reyes test scene, with an off-against-off noise baseline and a voxel mask; and why the fixed path drops the synthetic displaced panel with Reyes on. | Split into 4a-4f below |
 | 4a | Host inputs for custom nodes | The program host supplies `view` and `view_tangent` (camera position from the frame), and host-named renderer values (parallax on/off, object parallax height scale, height fade distances, object Reyes displacement scale). SlabCore gains a per-sample CPU twin hook for custom nodes, so T1/T2 can check them. | WARP: a probe custom node reads the view vector and the host values; the CPU twin hook evaluates a custom node per sample. | Done 2026-12-10 (§5). `Vworld` and the UV-set frames `Tworld1-3`/`Bworld1-3`, not `view_tangent`; parallax scale and fade only (Reyes scale is 4c). |
 | 4b | Parallax | `br_parallax_uv` (C9): module HLSL ported from `parallax.hlsli` (same march, same 16-step cap and screen-length steps, height centred on 0.5, softened view z), CPU twin. `br_openpbr_surface` takes a height slot (map or base alpha) and runs every slot in the height's UV set through the parallaxed coordinate, as the fixed path does. Closes Height for parallax materials. | T1/T2: the node against its twin. Image check on parallax content (a synthetic parallax scene, Bistro if it has any), on against off. | Done 2026-12-10 (§5). Bistro not run. |
-| 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | |
+| 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | 4c1 done 2026-12-10 (§5): library, metadata, gap closed, test route fixed. 4c2 open: dicing and fetch through the program (§5 stage 4c "Open"). SaveLab not run. |
 | 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | |
 | 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | |
 | 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | |
@@ -1381,6 +1381,104 @@ Reyes opt-in, so parallax), raster, stochastic off. HDR, panel rows 900-1599:
 `BrMaterialPrograms.cpp`, `tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`,
 `tests/data/MaterialsCodegen/FixtureShaders/fixturePom.hlsli`, docs.
 
+### Stage 4c: displacement (4c1 done 2026-12-10; 4c2 open)
+
+The stage split in two. 4c1 (this record): the library exports displacement, programs name what it reads, Reyes
+materials bind to programs. 4c2 (open): CLod's dicing and the Reyes fetch call the program's displacement. Until 4c2,
+both still use the fixed material row, through the same code, so they agree.
+
+**Library.**
+- `br_openpbr_surface` version 3 (`kOpenPBRSurfaceVersion` 2 to 3). New arguments: `displacement`, `displacementMin`,
+  `displacementMax`, `heightUntransformed`.
+- With `displacement` set and a height texture, the function has a `displacement` output:
+  `mix(displacement_min, displacement_max, clamp(h, 0, 1))`, along the normal, in object units. `h` is the height
+  texture's first channel. Renderer scales (`objectReyesDisplacementScale`, the CLod fade) stay host values.
+- `heightUntransformed`: the height reads its UV set as stored, clamped to [0, 1], with no UV transform. This is the
+  fixed path's atlas sample (`ObjectReyesSampleAtlasHeightSmooth`). Otherwise the height reads the transformed UV.
+- A displaced material has no parallax. The library never names Reyes, voxels or CLod.
+
+**Metadata.** `GeneratedProgram` gains `displacementRoles`, `displacementInputs` and `displacementUvSet`, filled from
+the program's displacement slice (Materials_Codegen.md §3). The generated text does not change, so the generator
+version stays.
+
+**Converter.** `MaterialDescriptionGraph`: a description that passes `SupportsObjectReyesGeometricDisplacement` gets the
+displacement arguments: the height map (channel 0), `geometricDisplacementMin/Max`, and `heightUntransformed` for
+`AtlasBakedHeight`. Other height materials keep 4b's parallax. The Height gap is gone (bit 0 is free). The
+`BR_MATERIAL_PROGRAMS_ALLOW_GAPS` name `height` no longer exists.
+
+**Test route.** The 3f question, why the fixed path drops the synthetic panel with Reyes on: the default
+`objectReyesDisplacementScale` is 500, for Skyrim units. Times the panel's max of 0.25 it moves a metre-sized panel by
+125 units. Telemetry: all 24,035,864 micro-triangles clipped (`rasterCull clip`). With the scale at 1, nothing is clipped
+and the panel draws. The shortcut was not broken. It did take a different route from content, though (its own UVs,
+transformed, with gradients), so it changed: `BR_TEST_REYES_ANY_HEIGHT=1` now makes the USD importer give a displaced
+material the real atlas route (`AtlasBakedHeight`, the atlas UV set name, the opt-in;
+`USDGeometryConversion.cpp`), and the predicate shortcut in `Material.h` is gone. The texture-collection exclusion for
+externally streamed atlases skips the switch's height map, since nothing else streams it.
+
+**Tests.**
+- `MaterialLibraryTests` (T1): the reference displacement against the fixed formula, within 1e-9. Five cases
+  (untransformed and transformed, min above max), six points each, including UVs outside [0, 1] and heights outside
+  [0, 1], so both clamps are hit. Metadata: one role on the height file, `displacementUvSet` 1, input `uv1`. A parallax
+  material has no displacement output and empty metadata.
+- `MaterialDescriptionGraphTests`: a Reyes description is covered, with an untransformed atlas and a displacement
+  output. Gap names: `object_triplanar terrain`. New corpus case: an atlas in UV set 1.
+- `MaterialsCodegenGpuTests` (WARP): two new library cases. Displacement error 1.1e-7 (atlas, rotated transform
+  ignored) and 6.3e-8 (transformed). 58 of 58 pass.
+- `ctest -R "Material|Slab|Mtlx" -j16` (ninja-renderer-host): 47 of 47 pass.
+
+**Gate (demo).** The 3f panel (`UsdPreviewSurface` displacement from a bump texture, min 0, max 0.25), with
+`BR_TEST_REYES_ANY_HEIGHT=1`, `BR_DEMO_TERRAIN_RVT=1`, Reyes on, `objectReyesDisplacementScale` 1, raster, stochastic
+off. HDR, whole frame (4,096,000 pixels):
+- Programs on: "live in bin 4" and "Reyes patch geometry variant live in bin 5". Reyes telemetry: 18 clusters owned,
+  311,276 patches, 18,051,132 micro-triangles, 0 clipped. Patch heights span 0 to 64,498 (u16).
+
+  | Comparison | Rel abs diff | Ratio | Pixels over 5% |
+  |---|---|---|---|
+  | Programs on against programs on (noise) | 0.50% | 1.0001 | 0.03% |
+  | Programs off against programs off, scale 0 (noise) | 0.24% | 1.0000 | 0.05% |
+  | Reyes on against off, programs on | 22.96% | 0.9822 | 65.98% |
+  | Programs on, Reyes off, against programs off, scale 0 | 0.24% | 0.9999 | 0.04% |
+  | Programs on against off, scale 1 | 19.92% | 1.0326 | 65.27% |
+
+- Displacement is visible with programs on: the panel shows the bumps.
+- The last row is not a program error. With programs off, the panel's height texture never streams in. Patch heights
+  are a constant 32,639 (the coarse placeholder), so the panel is flat and raised by 0.125. The fixed path samples the
+  atlas only in CLod, which sends no streaming feedback. SARP streams its atlases itself, so only the test switch sees
+  this. A program's feedback covers the height role (the clamp makes it take the instance's finest footprint), so with
+  programs on the texture streams.
+- SaveLab: not run. Its Reyes atlases are all triplanar, so they keep the ObjectTriplanar gap (4d), and 3f saw no Reyes
+  pixels there.
+
+**Decisions.**
+- 4c1 only. Dicing and fetch stay on the fixed row together, so displacement is computed in one place (the fixed code)
+  until 4c2 moves both. The program exports the same formula, checked by T1 and WARP.
+- Atlas mode is an argument (`heightUntransformed`), not a Reyes flag, so the library stays generic.
+- `kOpenPBRSurfaceVersion` 2 to 3: content programs recompile once; SARP needs a preprocess run.
+
+**Traps.**
+- `objectReyesDisplacementScale` defaults to 500 (Skyrim units). BasicRenderer scenes need 1.
+- D4 hit about half the launches, sometimes four in a row. Retry, and check the log for "frame graph build N failed".
+- Launches sometimes time out the HDR readback, and one setup (programs on, scale 0) did so in eight of nine launches,
+  with no program bound and a staged graph that never attached. `enableMaterialTextureStreaming` false with programs on
+  did the same; with programs off it bound the height to white (65,535). Not followed up.
+- A launcher can still hold the last run's `run.log` when the next starts; use a new output folder per launch.
+
+**Open (4c2).**
+- Dicing through the program: a generated dispatch over live programs with a displacement output, included by
+  `clodHostDisplacement.hlsli` through a host define, keyed by content. The Reyes raster, deep-visibility and VSM raster
+  passes and the work graph's Reyes node rebuild in the background (`RequestPipeline`); the fixed row serves until all are
+  live. The work graph build is synchronous today, which blocks this.
+- A per-binding "displacement live" bit, read by the dicer and the fetch alike, so they switch together.
+- Magnitude (patch bounds, split) stays from the material row: `max(|min|, |max|)` times the host scales.
+- Gradients are zero in the dicer, so level 0, as the fixed atlas path.
+- A missing texture: a program span returns 1 where the fixed path's `heightMapIndex == 0` means 0. 4c2 must match.
+- Preprocess warming of the dispatch is part of D1.
+
+**Files.** SlabCore: `MaterialLibrary.h/.cpp`, `MaterialHlsl.h/.cpp`, `tests/MaterialLibraryTests.cpp`. BasicRenderer:
+`MaterialDescriptionGraph.h/.cpp`, `Store/MaterialManager.cpp`, `Assets/Material.h`,
+`Import/USD/USDGeometryConversion.cpp`, `shaders/host/materials/materials_program_pixel.hlsli` (comment),
+`tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`, docs.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -1431,5 +1529,8 @@ Open for stage 2:
 
 | # | Defect | Stage | Notes |
 |---|---|---|---|
-| D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | 5 | Owner ruling 2026-12-10 (§4). At bind, the host checks whether any CLod part using the material has voxels or Reyes displacement and compiles those variants; the preprocess warms them like content programs. Remove `GeometryVariantDemand` and its readback. |
+| D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | 5 | Owner ruling 2026-12-10 (§4). At bind, the host checks whether any CLod part using the material has voxels or Reyes displacement and compiles those variants; the preprocess warms them like content programs. Remove `GeometryVariantDemand` and its readback. Stage 4c2 adds a displacement dispatch for CLod's Reyes passes; the preprocess warms it too. |
+| D2 | Demo launches land in one of two lighting states. Programs off against programs off differs by 3.58% mean absolute luminance, with 52% of pixels more than 5% off (4b's parallax panel, raster, stochastic lighting off). Within one state, on against off is 0.20%. Cause unknown. | Determinism stage after stage 4 | Weakens every demo image gate: compare only launches in the same state, or take several launches. |
+| D3 | Some demo launches draw no model: CLod ray tracing reports `instances=0`, and `surface.pick` finds a cleared visibility key. Reruns draw it. Seen in 3f and 4b with small USD panels. | Determinism stage | A capture from such a launch is sky only; check coverage before comparing. |
+| D4 | Graph builds fail on alias placement: "Alias placement has overlapping unordered lifetimes: offset 0 size 34078720 (pass slots 9 9) and offset 0 size 34078720 (pass slots 9 9 11 11)", host epoch 2, on a pipeline replacement. Seen with `BR_DEMO_TERRAIN_RVT=1` in about half the launches, with programs on or off and with Reyes off; 4b saw it in most launches. The renderer keeps the old graph, so a setting change that needs the new graph (Reyes on) silently does not apply. | Determinism stage | Plan §17 open issues. Check the log for "frame graph build N failed" before trusting a run. |
 

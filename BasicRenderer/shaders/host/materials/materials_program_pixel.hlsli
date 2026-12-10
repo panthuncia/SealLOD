@@ -13,10 +13,11 @@
 #include "include/materials/clodReyesDisplace.hlsli"
 #endif
 
-// The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it. Until stage 4 the dicing displaces by the
-// fixed path's material row (CLodResolveDisplaceReyesPatch), so the fetch does too; once the program's displacement stage drives
-// the dicing, the fetch follows it. The patch shades with the micro-triangle's normal while CLod's object normal map blend is
-// below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
+// The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it. The dicing displaces by the fixed path's
+// material row (clodHostDisplacement.hlsli), so the fetch does too, through the same code (clodReyesDisplace.hlsli). Since
+// stage 4c the program exports the same displacement (EvaluateDisplacement: the description's min and max, the height map), but
+// nothing calls it yet: the dicing and this fetch move to it together (docs/material/Materials_Cutover.md stage 4c, "Open"), so
+// the two never disagree. The patch shades with the micro-triangle's normal while CLod's object normal map blend is below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
 // density (a pixel's object-space size), for coordinate bases that read positions.
 bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out ClodGeometrySample geo)
 {

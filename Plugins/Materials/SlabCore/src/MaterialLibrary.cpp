@@ -64,7 +64,7 @@ namespace slab::mg::library {
 				m_affine = { P("uv_affine_u", BaseType::Float, Value::Float(1.0)), P("uv_affine_v", BaseType::Float, Value::Float(0.0)),
 					P("uv_affine_offset_u", BaseType::Float, Value::Float(0.0)), P("uv_affine_x", BaseType::Float, Value::Float(0.0)),
 					P("uv_affine_y", BaseType::Float, Value::Float(1.0)), P("uv_affine_offset_v", BaseType::Float, Value::Float(0.0)) };
-				if (a.heightTexture.Present()) {
+				if (a.heightTexture.Present() && !a.displacement) {
 					Parallax();
 				}
 
@@ -161,6 +161,10 @@ namespace slab::mg::library {
 					outputs.emplace_back("coverage", *unmarchedCoverage);
 				}
 
+				if (a.heightTexture.Present() && a.displacement) {
+					outputs.emplace_back("displacement", Displacement());
+				}
+
 				if (a.occlusionTexture.Present()) {
 					const Port texel = Channel(Image("occlusion_file", a.occlusionTexture), a.occlusionTexture.channels[0]);
 					const Port occlusion = B::Out(fb.Node("mix", BaseType::Float,
@@ -207,13 +211,36 @@ namespace slab::mg::library {
 			// A colour-4 sample of the slot's file parameter (an absent slot arrives as its canonical slot). A parameter is declared
 			// once and shared by every read of it.
 			Port Image(const std::string& fileParameter, const TextureSlot& slot, bool marched = true) {
-				const Port file = File(fileParameter);
-				const std::vector<Arg> args{ Arg("file", file), Arg("texcoord", Coordinate(slot.uvSet, marched)) };
 				std::string name = fileParameter.substr(0, fileParameter.size() - 5);
 				if (!marched && m_parallax && slot.uvSet == m_parallaxSet) {
 					name += " unmarched";
 				}
+				return ImageAt(fileParameter, slot, Coordinate(slot.uvSet, marched), std::move(name));
+			}
+
+			Port ImageAt(const std::string& fileParameter, const TextureSlot& slot, Port coordinate, std::string name) {
+				const std::vector<Arg> args{ Arg("file", File(fileParameter)), Arg("texcoord", coordinate) };
 				return B::Out(fb.NodeByDef(FindNodeDef("ND_image_color4"), args, std::move(name), slot.colorSpace));
+			}
+
+			// The displacement output (stage 4c): mix(displacement_min, displacement_max, saturate(h)) with h the height texel's
+			// channels[0], at the height's transformed coordinate, or with heightUntransformed at its UV set as stored, clamped to
+			// [0, 1] (the fixed path's object atlas read, reyesPatchCommon.hlsli).
+			Port Displacement() {
+				const TextureSlot& h = m_a.heightTexture;
+				Port coordinate;
+				if (m_a.heightUntransformed) {
+					const Port uv = B::Out(fb.Node("texcoord", BaseType::Vector2, { Arg("index", Value::Integer(static_cast<int32_t>(h.uvSet))) }));
+					coordinate = B::Out(fb.Node("clamp", BaseType::Vector2, { Arg("in", uv), Arg("low", 0.0), Arg("high", 1.0) }));
+				} else {
+					coordinate = Coordinate(h.uvSet, false);
+				}
+				const Port texel = ImageAt("height_file", h, coordinate, "height");
+				const Port height = B::Out(fb.Node("clamp", BaseType::Float,
+					{ Arg("in", Channel(texel, h.channels[0])), Arg("low", 0.0), Arg("high", 1.0) }));
+				return B::Out(fb.Node("mix", BaseType::Float,
+					{ Arg("bg", P("displacement_min", BaseType::Float, Value::Float(0.0))), Arg("fg", P("displacement_max", BaseType::Float, Value::Float(0.0))),
+						Arg("mix", height) }));
 			}
 
 			Port File(const std::string& fileParameter) {
@@ -462,6 +489,7 @@ namespace slab::mg::library {
 		};
 		const std::optional<uint32_t> occlusionOutput = outputIndex("occlusion");
 		const std::optional<uint32_t> coverageOutput = outputIndex("coverage");
+		const std::optional<uint32_t> displacementOutput = outputIndex("displacement");
 
 		B b(a.name.empty() ? std::string("material") : a.name);
 		const uint32_t fn = b.AddFunction(kOpenPBRSurfaceFunction, kOpenPBRSurfaceNode, std::move(body.fb), std::move(outputs));
@@ -516,7 +544,12 @@ namespace slab::mg::library {
 		}
 		if (a.heightTexture.Present()) {
 			args.emplace_back("height_file", Value::Filename(a.heightTexture.file));
-			args.emplace_back("height_scale", a.heightScale);
+			if (a.displacement) {
+				args.emplace_back("displacement_min", a.displacementMin);
+				args.emplace_back("displacement_max", a.displacementMax);
+			} else {
+				args.emplace_back("height_scale", a.heightScale);
+			}
 		}
 
 		const NodeId call = b.Call(fn, args, "surface");
@@ -527,6 +560,9 @@ namespace slab::mg::library {
 		}
 		if (coverageOutput) {
 			o.coverage = B::Out(call, *coverageOutput);
+		}
+		if (displacementOutput) {
+			o.displacement = B::Out(call, *displacementOutput);
 		}
 		o.alphaMode = a.alphaMode;
 		if (a.alphaMode != AlphaMode::Opaque) {
