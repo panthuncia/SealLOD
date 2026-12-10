@@ -1931,6 +1931,14 @@ namespace slab::mg {
 				slot.node = t.node;
 				slot.kind = t.k == STree::K::Field ? ClosureKind::Slab : t.kind;
 				slot.field = t.k == STree::K::Field;
+				if (!slot.field && IsRegisteredKindId(static_cast<uint32_t>(slot.kind)) && t.schema != kInvalid) {
+					for (const KindSchemaInput &si : GetKindSchema(t.schema).inputs) {
+						if (si.role == KindInputRole::Record) {
+							slot.recordComponents += std::max(FloatComponents(si.type.base), 1u);
+						}
+					}
+					slot.recordComponents = std::min(slot.recordComponents, 4u);
+				}
 				slot.path = leaf.path;
 				out.surface.closures.push_back(slot);
 				fn.Line(std::format("o.closures[{}] = {};", i, t.var));
@@ -2124,9 +2132,10 @@ namespace slab::mg {
 			}
 			s += " };\n";
 		};
-		std::vector<uint32_t> kinds, pathLengths, paths, splitKinds;
+		std::vector<uint32_t> kinds, pathLengths, paths, splitKinds, recordComponents;
 		for (const HlslClosureSlot &c : out.surface.closures) {
 			kinds.push_back(static_cast<uint32_t>(c.kind));
+			recordComponents.push_back(c.recordComponents);
 			pathLengths.push_back(static_cast<uint32_t>(c.path.size()));
 			for (uint32_t k = 0; k < std::max(maxPath, 1u); ++k) {
 				paths.push_back(k < c.path.size() ? (c.path[k].split << 1) | c.path[k].side : 0u);
@@ -2137,6 +2146,8 @@ namespace slab::mg {
 		}
 		array("kClosureKinds", kinds);
 		array("kClosurePathLength", pathLengths);
+		s += "\t// A registered kind's record inputs in Surface::closures[i].record, in floats: the kernel encodes them (SlabExtensionEncodeRecord).\n";
+		array("kClosureRecordComponents", recordComponents);
 		s += "\t// Closure i's path: kClosurePaths[i * max(kMaxPath, 1) + k] = split << 1 | side, root first.\n";
 		array("kClosurePaths", paths);
 		array("kSplitKinds", splitKinds);

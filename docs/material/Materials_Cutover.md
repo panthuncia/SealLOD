@@ -58,7 +58,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 3 | Program host gaps | Glints (`MATERIALS_HOST_GLINT_WORDS`). GPU record encoder for registered kinds (`mix3_kinds.mtlx`). Per-frame and per-instance dynamic records and `time`/`frame`. Texture streaming feedback per span role (findings item 11). Reyes and voxel evaluation variants honour bindings. Unbind, program reference counts, bin reclamation. Tiles mode 4-closure class. | WARP: kind encoder round trip, dynamic-record fixture. In-app: glint and kinds scenes through programs within tolerance; an animated UV fixture; streaming requests equal program-on and off on a streaming scene; unbind returns the bin. | Split into 3a-3g below |
 | 3a | Unbind and bin reclamation | Program reference counts over instance rows; an unused program retires after a grace period and returns its bin; the registry reuses released program slots; the instance pool reuses freed rows. | Unbind returns the bin (`ProgramLifetime.cs`). | Done 2026-12-09 (§5) |
 | 3b | Glints | `MATERIALS_HOST_GLINT_WORDS`. | Glint scene through programs within tolerance. | Done 2026-12-09 (§5) |
-| 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | |
+| 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | Done 2026-12-09 (§5) |
 | 3d | Dynamic records | Per-frame and per-instance records, `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | |
 | 3e | Streaming feedback | Texture streaming feedback per span role (findings item 11). | Streaming requests equal program-on and off on a streaming scene. | |
 | 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | |
@@ -746,6 +746,45 @@ lies past the first placement's. Passed in 3.8 s. Before `Reclaim`, the same sce
 is checked in-app.
 
 **SARP.** SaveLab has 0 glint rows, so nothing should change apart from the log line, which no longer has "glint N".
+
+### Stage 3c: the GPU record encoder for registered kinds (done 2026-12-09)
+
+**What changed.**
+- A registered kind's HLSL struct now also defines `uint4 EncodeRecord(float4 parameters, uint count)`. It is the twin of
+  `ClosureKindModel::EncodeRecord`: the record of the first `count` parameters, bit for bit. The example kind
+  (`externalDiffuse.hlsli`) implements it.
+- `GenerateRegisteredKindsHlsl` writes the dispatch `SlabExtensionEncodeRecord(kind, parameters, count)`. The materials
+  module's stub has it too (it returns zero).
+- The program generator emits `kClosureRecordComponents`: per closure slot, how many record floats the kind's schema
+  has. Generator version 5.
+- The kernel (`materialKernel.hlsli`) encodes each registered closure's record after the pending merges. From the form
+  on, `MaterialsClosure.record` holds the record, as the fixed path's slab row does. Storage and lighting are unchanged.
+
+**Decisions.**
+- Encode in the kernel, not in the generated surface. The reference lerps a registered kind's record inputs in parameter
+  mode and encodes after, so the encode must come after the merges. The generated surface keeps its inputs, so the
+  codegen tests still compare inputs.
+- The count comes from the program, not the kind: a document declares the kind's record inputs, and `EncodeRecord`
+  treats missing ones as defaults (the example kind reads two parameters as a grey tint).
+
+**Gate.**
+- WARP, `SlabKindGenericGpuTests`: per registered kind, six parameter sets (0 to 4 parameters, some out of range). The GPU
+  record equals `EncodeRecord` bit for bit, and `FromBase` with the GPU's record equals the CPU's (worst 4e-8). Passed.
+- In-app, `Scripting/Scenarios/Materials/ProgramKinds.cs` with `kind_programs.mtlx`: the kinds scene, captured twice on the
+  fixed path, then with the two EXTERNAL_DIFFUSE spheres bound to programs that describe the same materials. The program
+  inputs are out of range on purpose (sigma 1.7, tint 1.3 and 2.0), so they only match when the record is encoded.
+  deferred_vsm, `BR_EXAMPLE_MATERIAL_KINDS=1`:
+  - bound against fixed: tile_max 0.016, mean_ratio 0.99976; fixed against fixed: tile_max 0.012, mean_ratio 1.00007.
+  - Sphere means equal to 4 digits: clay (0.6759, 0.4488, 0.3007), tinted (0.2452, 0.4097, 0.2806).
+  - Negative control, the kernel copying the inputs instead: the tinted sphere becomes (0.2452, 0.5328, 0.5618).
+  - A green albedo in the program turned the sphere green, so the programs drew those pixels.
+- The kinds scene's content materials still take the fixed path (gap `extension_kind`). Converting glTF kind materials to
+  programs is stage 4. Until then the scenario binds programs by material name.
+
+**Tests.** CPU 32/32, GPU 9/9 (the codegen and surface tests, and `SlabKindGenericGpuTests`).
+
+**SARP.** No SARP material uses a registered kind. The generator version changed, so every program file gets a new name
+and recompiles once. Expect the archive and the preprocess to carry the new files (stage 2e).
 
 ## 6. Stage 1 detail
 

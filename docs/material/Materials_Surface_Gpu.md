@@ -263,7 +263,8 @@ Test traps:
 - **The opaque-top branch.** FoldCover's tau ≤ 0 branch is discontinuous in the weights.
 - **Glints are not checked in lighting.** The lighting test turns glints off, because NormalFormModel has none. The
   glint call site is the existing slab variant code.
-- **Registered kinds.** They need a GPU `EncodeRecord` and decode per kind. The record test has no registered kind.
+- **Registered kinds.** The kernel encodes their records with the kind's GPU `EncodeRecord` since OP5 stage 3c
+  (Materials_Cutover.md §5). The record test still has no registered kind.
 - **Register counts.** Only DXIL instruction counts were measured. Register pressure on hardware is stage 2's to measure.
 - **Stage 2 starts here.** It needs a renderer host, which:
   - implements `MaterialsHostOverlaySource` and `MATERIALS_HOST_GLINT_WORDS`;

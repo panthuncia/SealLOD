@@ -14,16 +14,16 @@ StructuredBuffer<float4> fuzzTable : register(t4);
 
 struct KindCase
 {
-    uint4 header;        // category (0 closure, 1 cover, 2 variant, 3 extension closure from a Slab base), kind, lobe
+    uint4 header;        // category (0 closure, 1 cover, 2 variant, 3 extension closure from a Slab base), kind, lobe; 3: parameter count
     float4 p0;
     float4 p1;
     float4 p2;
     float4 l;            // closure: the light; variant: the half vector h; w: the variant's alpha
     float4 v;            // closure: the view; w: a cover's mu
-    float4 u;            // the sample point (xy)
+    float4 u;            // the sample point (xy); category 3: the record's parameters
     float4 belowDiffuse; // a cover's interreflection inputs
     float4 belowSpecular;
-    uint4 record;        // category 3: the extension kind's record
+    uint4 record;        // category 3: the extension kind's record (CPU EncodeRecord; the GPU encodes its own from u)
     float4 normalWeight; // category 3: the base's normal and weight
     int4 cover;          // category 3: the base's cover
 };
@@ -114,11 +114,14 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         b.normal = k.normalWeight.xyz;
         b.weight = k.normalWeight.w;
         b.cover = k.cover.x;
-        const SlabSurfaceClosure c = SlabExtensionClosureFromBase(k.header.y, b, k.record);
+        // The record round trip: the kind's GPU EncodeRecord of the parameters, then FromBase with that record.
+        const uint4 record = SlabExtensionEncodeRecord(k.header.y, k.u, k.header.z);
+        const SlabSurfaceClosure c = SlabExtensionClosureFromBase(k.header.y, b, record);
         results[base + 0] = c.p0;
         results[base + 1] = c.p1;
         results[base + 2] = c.p2;
         results[base + 3] = float4(c.normal, c.weight);
         results[base + 4] = float4(float(c.kind), float(c.cover), 0.0f, 0.0f);
+        results[base + 5] = asfloat(record);
     }
 }

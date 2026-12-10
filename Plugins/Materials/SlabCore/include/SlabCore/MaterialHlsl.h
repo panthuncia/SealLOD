@@ -37,7 +37,8 @@ namespace slab::mg {
 	// Bumped when the generated code changes for the same program (enters every file's key).
 	// 1: OP3 stage 2. 2: OP4 stage 1 (fit and overlay plans, merge targets, form capacity macros). 3: OP5 stage 2 (derived F90,
 	// sRGB views). 4: OP5 stage 2 (no material name in the file's header, so materials sharing a program write the same bytes).
-	inline constexpr uint32_t kHlslGeneratorVersion = 4;
+	// 5: OP5 stage 3c (kClosureRecordComponents; the kernel encodes registered kinds' records).
+	inline constexpr uint32_t kHlslGeneratorVersion = 5;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
@@ -90,6 +91,7 @@ namespace slab::mg {
 		NodeId node = kInvalid;
 		ClosureKind kind = ClosureKind::Slab;
 		bool field = false; // a field surface's closure (the host supplies it)
+		uint32_t recordComponents = 0; // a registered kind's record inputs, in floats (the count its EncodeRecord takes)
 		std::vector<HlslPathStep> path;
 	};
 

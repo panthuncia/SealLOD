@@ -119,6 +119,8 @@ namespace slab {
 		// kind defines; missing ones take the kind's defaults), and the closure the kind makes of a base Slab closure (its
 		// diffuse albedo, F0, F90, roughness, EON sigma, normal, weight and cover; MakeSlabClosure's payload) and that record.
 		// The HLSL struct defines the same as a method, SlabSurfaceClosure FromBase(SlabSurfaceClosure base, uint4 record).
+		// It also defines uint4 EncodeRecord(float4 parameters, uint count), the record of the first count parameters bit for bit as
+		// EncodeRecord gives it for those parameters rounded to float (material programs encode on the GPU; SlabKindGenericGpuTests).
 		virtual std::array<uint32_t, 4> EncodeRecord(std::span<const double> parameters) const { (void)parameters; return {}; }
 		virtual SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>& record) const { (void)record; return base; }
 
@@ -192,7 +194,8 @@ namespace slab {
 	// slabKinds.hlsli as the built-in kinds define it.
 	std::string GenerateKindsHlsl();
 	// MaterialsKinds/slabRegisteredKinds.hlsli for the registry as it stands: the registered kinds' ids and includes, their
-	// dispatch (SlabRegisteredClosureKind*, SlabRegisteredCoverKind*, SlabRegisteredVariantKind*) and SlabExtensionClosureFromBase.
+	// dispatch (SlabRegisteredClosureKind*, SlabRegisteredCoverKind*, SlabRegisteredVariantKind*), SlabExtensionClosureFromBase and
+	// SlabExtensionEncodeRecord.
 	// With no registered kind it is the module's checked-in stub.
 	std::string GenerateRegisteredKindsHlsl();
 

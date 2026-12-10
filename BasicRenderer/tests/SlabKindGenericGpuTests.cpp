@@ -7,7 +7,8 @@
 // Per kind, at each of its examples: closures over a spread of lights and views (EvaluateLocal, Albedo, AverageAlbedo,
 // LobeEligible, PdfLocal, SampleLocal and the pdf there, Shape, GuideInverseEss); covers over mu and below albedos
 // (Transmission, Interreflection, MeanRoundTrip, Roughness); variants over half vectors (Modulation); and each registered
-// closure kind's FromBase of a Slab closure through SlabExtensionClosureFromBase.
+// closure kind's record round trip: its GPU EncodeRecord (SlabExtensionEncodeRecord) of 0-4 parameters bit for bit against
+// EncodeRecord, then FromBase of a Slab closure with that record through SlabExtensionClosureFromBase.
 
 #include <algorithm>
 #include <array>
@@ -199,7 +200,9 @@ int main() {
 				base.payload = AsFloat(base.payload);
 				base.normal = AsFloat(base.normal);
 				base.weight = double(float(base.weight));
-				for (const std::vector<double>& parameters : { std::vector<double>{}, std::vector<double>{ 0.3, 1.0, 0.5, 0.25 }, std::vector<double>{ 1.0, 0.2 } }) {
+				for (std::vector<double> parameters : { std::vector<double>{}, std::vector<double>{ 0.6 }, std::vector<double>{ 1.0, 0.2 },
+						 std::vector<double>{ 0.3, 1.0, 0.5 }, std::vector<double>{ 0.3, 1.0, 0.5, 0.25 }, std::vector<double>{ 1.7, -0.2, 2.5, 0.123456789 } }) {
+					for (double& value : parameters) value = double(float(value)); // as the GPU holds them
 					Expected x;
 					x.category = 3;
 					x.closure = kind;
@@ -208,6 +211,8 @@ int main() {
 					KindCase k{};
 					k.header[0] = 3;
 					k.header[1] = uint32_t(kind->Id());
+					k.header[2] = uint32_t(parameters.size());
+					for (size_t j = 0; j < parameters.size(); ++j) k.u[j] = float(parameters[j]);
 					PutPayload(k, base.payload);
 					std::memcpy(k.record, x.record.data(), sizeof(k.record));
 					Put(k.normalWeight, base.normal, base.weight);
@@ -289,6 +294,7 @@ int main() {
 		Metric sampleDirection{ "sample direction", 2.0e-4 }, samplePdf{ "sample pdf", 2.0e-4 }, shape{ "shape", 2.0e-5 }, guide{ "guide", 2.0e-4 };
 		Metric eligible{ "lobe eligible", 0.0 }, transmission{ "transmission", 2.0e-5 }, interreflection{ "interreflection", 2.0e-5 };
 		Metric roundTrip{ "mean round trip", 2.0e-5 }, modulation{ "modulation", 2.0e-3 }, fromBase{ "from base", 1.0e-6 };
+		Metric encodeRecord{ "encode record", 0.0 }; // bit for bit
 		for (size_t i = 0; i < cases.size(); ++i) {
 			const Expected& x = expected[i];
 			const float* out = &gpu[i * kOutputs * 4];
@@ -333,13 +339,16 @@ int main() {
 				error = (std::max)(error, ScalarError(out[15], c.weight, 1.0e-3));
 				if (uint32_t(out[16]) != uint32_t(c.kind) || int(out[17]) != c.cover) error = 1.0e30;
 				fromBase.Add(error, at);
+				uint32_t gpuRecord[4];
+				std::memcpy(gpuRecord, out + 20, sizeof(gpuRecord));
+				encodeRecord.Add(std::memcmp(gpuRecord, x.record.data(), sizeof(gpuRecord)) == 0 ? 0.0 : 1.0, at);
 			}
 		}
 		std::printf("%zu cases: %zu closure kinds (%zu registered), %zu cover kinds, %zu variant kinds\n", cases.size(), closureKinds, registeredClosureKinds,
 			CoverKinds().size(), VariantKinds().size());
 		size_t failures = 0;
 		for (const Metric* m : { &evaluate, &eligible, &albedo, &guide, &shape, &average, &pdf, &sampleDirection, &samplePdf, &transmission, &interreflection,
-				 &roundTrip, &modulation, &fromBase }) {
+				 &roundTrip, &modulation, &fromBase, &encodeRecord }) {
 			std::printf("  %-18s worst %.3g (tolerance %.3g) at %s\n", m->name, m->worst, m->tolerance, m->where.c_str());
 			failures += m->failures;
 		}

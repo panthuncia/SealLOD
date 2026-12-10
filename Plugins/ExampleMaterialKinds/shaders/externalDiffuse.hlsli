@@ -107,6 +107,25 @@ struct SlabClosureExternalDiffuse : ISlabClosureKind
         return 1.0f;
     }
 
+    // The record of the material's parameters (ExternalDiffuseKindModel::EncodeRecord): sigma (0.5 when absent), then the
+    // tint's r, g, b (1 when absent; one value is grey), each clamped to [0, 1].
+    uint4 EncodeRecord(float4 parameters, uint count)
+    {
+        const float sigma = count > 0u ? saturate(parameters.x) : 0.5f;
+        float3 tint = 1.0f.xxx;
+        if (count == 2u)
+        {
+            tint = saturate(parameters.y).xxx;
+        }
+        else
+        {
+            tint.x = count > 1u ? saturate(parameters.y) : 1.0f;
+            tint.y = count > 2u ? saturate(parameters.z) : 1.0f;
+            tint.z = count > 3u ? saturate(parameters.w) : 1.0f;
+        }
+        return uint4(asuint(sigma), asuint(tint));
+    }
+
     // A Slab closure turned into this kind (the base's diffuse albedo, p0.rgb, times the record's tint).
     SlabSurfaceClosure FromBase(SlabSurfaceClosure base, uint4 record)
     {

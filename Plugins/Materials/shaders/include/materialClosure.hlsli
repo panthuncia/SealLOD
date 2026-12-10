@@ -36,8 +36,10 @@ struct MaterialsClosure
     float3 mediumTransmittance; // at normal incidence through mediumDistance; 1 without a medium
     float mediumDistance;
     float4 glint;               // density, micro roughness, filter width
-    float4 record;              // a registered kind's record inputs, in record order
+    float4 record;              // a registered kind's record inputs, in record order; its record (asfloat) once the kernel encoded it
 };
+
+bool MaterialsKindIsRegisteredClosure(uint kind) { return kind >= 16u && kind < 32u; }
 
 MaterialsClosure MaterialsDefaultClosure()
 {

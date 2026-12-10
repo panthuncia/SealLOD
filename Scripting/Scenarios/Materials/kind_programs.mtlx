@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    ProgramKinds.cs: the kinds scene's EXTERNAL_DIFFUSE spheres as MaterialX programs (Materials_Cutover.md stage 3c).
+    kind_clay_sphere.glb and kind_tinted_sphere.glb are glTF BR_materials_kind materials: a base colour of (0.8, 0.5, 0.3)
+    turned into EXTERNAL_DIFFUSE with the parameters [1.0] and [0.3, 0.4, 1.0, 1.0] (sigma, then the tint). Here the same
+    kind takes the base colour as its albedo and sigma and tint as record inputs (four floats), so the program's record is
+    encoded on the GPU (SlabExtensionEncodeRecord). M_kind_clay leaves the tint at its default. Some inputs are out of range on
+    purpose (sigma 1.7, tint 1.3 and 2.0): the kind's EncodeRecord clamps them to the glTF spheres' values, so the bound
+    spheres match the fixed path only when the record is encoded, not copied.
+    Needs the kind registered: BR_EXAMPLE_MATERIAL_KINDS=1.
+  -->
+  <nodedef name="ND_br_external_diffuse" node="br_external_diffuse" nodegroup="pbr" doc="EXTERNAL_DIFFUSE (kind id 16): Fujii Oren-Nayar diffuse, sigma and tint as its record.">
+    <input name="albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="sigma" type="float" value="0.5" />
+    <input name="tint" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+
+  <br_external_diffuse name="clay" type="brsurface">
+    <input name="albedo" type="color3" value="0.8, 0.5, 0.3" />
+    <input name="sigma" type="float" value="1.7" />
+  </br_external_diffuse>
+  <br_material name="M_kind_clay" type="material">
+    <input name="surface" type="brsurface" nodename="clay" />
+  </br_material>
+
+  <br_external_diffuse name="tinted" type="brsurface">
+    <input name="albedo" type="color3" value="0.8, 0.5, 0.3" />
+    <input name="sigma" type="float" value="0.3" />
+    <input name="tint" type="color3" value="0.4, 1.3, 2.0" />
+  </br_external_diffuse>
+  <br_material name="M_kind_tinted" type="material">
+    <input name="surface" type="brsurface" nodename="tinted" />
+  </br_material>
+</materialx>

@@ -219,7 +219,8 @@ returns a medium of transmittance `T(1)` over distance 1, crossed over 1 when th
 ### 5.3 Registered closure kind (8 words, 32 B)
 
 A Slab payload (the base the kind is built from, `ClosureKindModel::FromBase`), then the kind's 16-byte record
-(`EncodeRecord`) unchanged. The kind id is in the shape word. A registered kind that needs more than 16 bytes needs a
+(`EncodeRecord`) unchanged. A material program's record is encoded on the GPU by the kind's HLSL `EncodeRecord`
+(`SlabExtensionEncodeRecord`, in the kernel), bit for bit as the CPU's. The kind id is in the shape word. A registered kind that needs more than 16 bytes needs a
 declared size per kind (open).
 
 ### 5.4 Extra basis (1 word, 4 B)

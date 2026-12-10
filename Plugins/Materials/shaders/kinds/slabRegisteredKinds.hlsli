@@ -134,4 +134,15 @@ SlabSurfaceClosure SlabExtensionClosureFromBase(uint kind, SlabSurfaceClosure ba
     }
 }
 
+// A registered closure kind's record from its parameters, count floats in record order (the rest take the kind's defaults):
+// ClosureKindModel::EncodeRecord on the GPU, for material programs (materialKernel.hlsli). Zero for an unknown kind.
+uint4 SlabExtensionEncodeRecord(uint kind, float4 parameters, uint count)
+{
+    switch (kind)
+    {
+    default:
+        return uint4(0u, 0u, 0u, 0u);
+    }
+}
+
 #endif // SLAB_REGISTERED_KINDS_HLSLI

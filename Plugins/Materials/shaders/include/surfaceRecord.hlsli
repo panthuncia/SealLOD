@@ -372,7 +372,7 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
             MaterialsUnorm(c.roughness, 16u) | (MaterialsUnorm(medium ? 1.0f : c.diffuseRoughness, 16u) << 16));
         if (MaterialsKindIsRegistered(c.kind))
         {
-            // The kind's 16-byte record: the closure's record inputs as their bits (a per-kind GPU EncodeRecord is open).
+            // The kind's 16-byte record, as the kernel encoded it (SlabExtensionEncodeRecord).
             const uint4 r = asuint(c.record);
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r.x);
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r.y);

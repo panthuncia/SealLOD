@@ -629,6 +629,14 @@ namespace slab {
 				kind->HlslType());
 		}
 		out += "    default:\n        return base;\n    }\n}\n\n";
+		out += "// A registered closure kind's record from its parameters, count floats in record order (the rest take the kind's defaults):\n"
+			   "// ClosureKindModel::EncodeRecord on the GPU, for material programs (materialKernel.hlsli). Zero for an unknown kind.\n"
+			   "uint4 SlabExtensionEncodeRecord(uint kind, float4 parameters, uint count)\n{\n    switch (kind)\n    {\n";
+		for (const ClosureKindModel* kind : closures) {
+			out += std::format("    case SLAB_CLOSURE_KIND_{}:\n    {{\n        {} k;\n        return k.EncodeRecord(parameters, count);\n    }}\n",
+				kind->Name(), kind->HlslType());
+		}
+		out += "    default:\n        return uint4(0u, 0u, 0u, 0u);\n    }\n}\n\n";
 		out += "#endif // SLAB_REGISTERED_KINDS_HLSLI\n";
 		return out;
 	}

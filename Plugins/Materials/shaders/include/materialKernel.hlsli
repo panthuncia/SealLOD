@@ -24,6 +24,10 @@
 // which returns false when the instance has no overlay. A glint closure needs MATERIALS_HOST_GLINT_WORDS(input, glint): the
 // storage words of its glint context (SlabEncodeGlint) from the closure's glint inputs and the host's UV footprint. Without
 // it the kernel drops the variant (the smooth lobe, as the fit's DropVariant).
+//
+// A registered closure kind's record inputs are encoded here, after the pending merges, by the kind's GPU EncodeRecord
+// (SlabExtensionEncodeRecord, MaterialsKinds/slabRegisteredKinds.hlsli): from the form on, MaterialsClosure.record holds the
+// record, as the fixed path's slab row does.
 
 #ifndef MATERIAL_PROGRAM
 #error "materialKernel.hlsli: define MATERIAL_PROGRAM as the generated program's namespace"
@@ -114,6 +118,12 @@ MaterialsForm MaterialsKernelForm(MaterialsHostKernelInput input, MATERIAL_PROGR
         MaterialsClosure c = surface.closures[i];
         f.weight[i] = c.weight;
         f.alive[i] = true;
+        // A registered kind's record: the generated surface holds its record inputs (merged in parameter mode, as the reference
+        // lerps them before encoding); the kind's EncodeRecord makes the record storage and lighting read (FromBase).
+        if (MaterialsKindIsRegisteredClosure(c.kind))
+        {
+            c.record = asfloat(SlabExtensionEncodeRecord(c.kind, c.record, MATERIAL_PROGRAM::kClosureRecordComponents[i]));
+        }
         if ((c.flags & MATERIALS_CLOSURE_GLINT) != 0u)
         {
 #ifdef MATERIALS_HOST_GLINT_WORDS
