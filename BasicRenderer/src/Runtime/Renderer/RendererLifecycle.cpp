@@ -36,6 +36,8 @@
 #include "Lighting/Environment/EnvironmentManager.h"
 #include "Lighting/Lights/LightManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
+#include <SlabCore/SlabReference.h>
+#include <BasicRenderer/Assets/CachePaths.h>
 #include "Assets/Textures/Streaming/TextureStreamingManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "Diagnostics/Menu/Menu.h"
@@ -364,6 +366,9 @@ void Renderer::Initialize(
     br::pipeline::PipelineRecipe recipe) {
     // CLod's host services: the application's module host if it set one (SetCLodModuleHost), BasicRenderer's own otherwise.
     br::render::EnsureBrCLodHostServices();
+    // The material compiler's reference tables (its fit checks) are cached under the cache root, beside the shaders, not in
+    // %TEMP% (SlabReference.h). Read per build, so a root the host sets later still applies.
+    slab::SetReferenceTableCacheProvider([] { return GetCacheRootPath() / L"slab_reference_tables"; });
     const auto validation = recipe.Validate();
     if (!validation.valid) {
         std::string message = "Invalid renderer pipeline recipe:";

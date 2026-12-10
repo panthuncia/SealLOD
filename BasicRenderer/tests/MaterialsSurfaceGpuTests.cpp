@@ -885,7 +885,24 @@ namespace {
 			PutOps(aux, c.plan);
 		}
 		const uint32_t n = static_cast<uint32_t>(cases.size());
-		const std::vector<uint32_t> out = Run(Shader(kFit), forms, aux, {}, n * kFormWords, n);
+		// MATERIALS_SURFACE_FIT_TRACE=<case index>: that case's MATERIALS_FIT_TRACE values (surfaceFit.hlsli), printed one per
+		// line, for diffing devices (BR_GPU_TESTS_WARP).
+		const char *traceCase = std::getenv("MATERIALS_SURFACE_FIT_TRACE");
+		constexpr uint32_t kTraceWords = 8192;
+		std::vector<std::wstring> fitDefines;
+		if (traceCase) {
+			fitDefines.push_back(L"MATERIALS_SURFACE_FIT_TRACE_CASE=" + std::to_wstring(std::atoi(traceCase)));
+			fitDefines.push_back(L"MATERIALS_SURFACE_FIT_TRACE_BASE=" + std::to_wstring(n * kFormWords));
+			fitDefines.push_back(L"MATERIALS_SURFACE_FIT_TRACE_WORDS=" + std::to_wstring(kTraceWords));
+		}
+		const std::vector<uint32_t> out = Run(Shader(kFit, fitDefines), forms, aux, {}, n * kFormWords + (traceCase ? kTraceWords : 0u), n);
+		if (traceCase) {
+			const uint32_t count = std::min(out[n * kFormWords], kTraceWords - 1u);
+			std::printf("trace of case %s (%s): %u values\n", traceCase, cases[std::atoi(traceCase)].name.c_str(), count);
+			for (uint32_t k = 0; k < count; ++k) {
+				std::printf("T %u %.9g\n", k, D(out[n * kFormWords + 1u + k]));
+			}
+		}
 		// The reference per case on all threads (slab::ParallelFor); failures and the worst values are reduced in order.
 		struct FitResult {
 			NormalForm expect;
@@ -922,7 +939,7 @@ namespace {
 				Print("gpu", got.form);
 			}
 			if ((fe > 1.0e-2 || re > 1.0e-2) && std::getenv("MATERIALS_SURFACE_DEBUG")) {
-				std::printf("  fit %s (%s): parameters %.3g, response %.3g\n", cases[i].name.c_str(), cases[i].plan.Describe().c_str(), fe, re);
+				std::printf("  fit [%u] %s (%s): parameters %.3g, response %.3g\n", i, cases[i].name.c_str(), cases[i].plan.Describe().c_str(), fe, re);
 			}
 			params.Add(fe, cases[i].name + " " + cases[i].plan.Describe());
 			response.Add(re, cases[i].name);

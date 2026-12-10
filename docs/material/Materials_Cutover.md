@@ -941,7 +941,10 @@ What changed:
 - Reference tables are cached on disk (`%TEMP%/slab_reference_tables`; `SLAB_REFERENCE_CACHE` sets the directory, "off"
   disables it). A file is used only when four of its nodes, recomputed now, equal the stored ones bit for bit. So a change to
   the quadrature, or a different build of it, rewrites the file. The renderer's compiler also builds these tables (the fit
-  check's `NormalFormModel`), so binds get the cache too.
+  check's `NormalFormModel`), so binds get the cache too. Shipping hosts do not write to %TEMP%: `Renderer::Initialize` and
+  SARP's preprocessor install `slab::SetReferenceTableCacheProvider`, which puts the tables at
+  `<cache root>/slab_reference_tables`, beside the shader cache. The order is `SLAB_REFERENCE_CACHE`, then the provider,
+  then %TEMP% (tests and tools).
 - The GPU test harness (`SlabGpuHarness.h`):
   - caches DXIL (`%TEMP%/br_gpu_tests_dxil`; `BR_GPU_TESTS_DXIL_CACHE`). An entry lists every included file with its
     content hash.
@@ -960,11 +963,39 @@ Tolerances on hardware:
   3.34 of 1e-5 (artistic_ior's extinction through log) and 2.42 (fractal2d).
 - Every other GPU test passes on both devices with its existing tolerances.
 
-Open: `MaterialsSurfaceGpuTests.fit` runs on WARP (the ctest sets `BR_GPU_TESTS_WARP`). On the RTX 5070, 4 of 144 fit plans
-differ from `ApplyFitPlan`: random 50, 67, 92 and 123, all with folds. For two of them the response is the same; for 92 and 123
-it differs by 12% and 35%. It is not DXC's optimizer (-Od gives the same numbers), not denormals (WARP with ftz passes), and not a
-read past an input (the guard). The renderer runs this code on this GPU, so the fold path may differ on hardware in the app.
-Next step: narrow it to an operation with `MaterialsFitFoldCover`'s intermediate values.
+`MaterialsSurfaceGpuTests.fit` first ran on WARP, because 4 of 144 fit plans differed on the hardware GPU. Fixed; see the
+next section. Every GPU test now runs on the hardware GPU by default.
+
+### The fit on hardware (2026-12-10)
+
+**Symptom.** On the RTX 5070, 4 of 144 fit plans differed from `ApplyFitPlan`: random 50, 67, 92 and 123, all with folds. The
+response differed by 12% (92) and 35% (123). WARP matched the CPU. The renderer runs this code on this GPU.
+
+**Trace.** `surfaceFit.hlsli` has a trace hook, `MATERIALS_FIT_TRACE(value)`, empty by default. With
+`MATERIALS_SURFACE_FIT_TRACE=<case index>`, `MaterialsSurfaceGpuTests` prints that case's values; run it once on each device
+and diff. Case 123, first fold: the top's weight equals the layer's (0.146484375 / 0.146484375).
+- WARP: ft = 1, so the base left beside the coat weighs 0.
+- Hardware: ft = 0.99999994, so the base left weighs 8.7e-9.
+
+The merge then gave the folded closure a medium with transmittance of about 6e-8: the coat is opaque, but the base left
+beside it is not. In the next fold that closure is the top. Its tau was 2e-8 to 4e-8 instead of 0, so `FoldCover` took the
+non-opaque branch, the discontinuity noted in Materials_Surface_Gpu.md §9. That branch drops the top's own diffuse and
+roughness. All four cases fail the same way.
+
+**Cause.** GPU division is approximate: D3D allows 2.5 ulp, and on NVIDIA x / x is not always 1. `-Od` gave the same
+numbers because the hardware computes the division differently; DXC is not involved.
+
+**Fix.** `MaterialsFitFraction(a, b)` is exactly 1 when a >= b and otherwise saturate(a / b). `FoldCover` uses it for ft. `Fold`
+uses it for presence, now the sum of the leaf weights over w, divided once. The CPU (double) already gave exactly 1. The fit
+now matches the CPU on both devices: parameters within 9.8e-4, response 9.8e-5. The fit test runs on hardware again.
+
+**Decisions.**
+- Fix the exact case, not the branch. The tau <= 0 discontinuity is a model property shared with the CPU. Smoothing it
+  changes the CPU reference and every fit, so it stays an open item (Materials_Surface_Gpu.md §9).
+- Keep the trace hook. It costs nothing when empty, and it is how this was found.
+
+**SARP.** `surfaceFit.hlsli` is in every material evaluation shader, so they recompile once. Fit results change only where a
+top's weight equals its layer's (a top that fully covers its layer); there, the GPU now matches the CPU.
 
 ## 6. Stage 1 detail
 

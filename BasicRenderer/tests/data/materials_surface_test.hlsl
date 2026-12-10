@@ -26,6 +26,23 @@ RWStructuredBuffer<uint> results : register(u0);
 #define SLAB_TABLE_FON(i) fonTable[i]
 #define SLAB_TABLE_AVERAGE(i) averageTable[i]
 
+// MATERIALS_SURFACE_FIT_TRACE_CASE: the fit's trace values (MATERIALS_FIT_TRACE, surfaceFit.hlsli) of that case, after the
+// forms: a count, then the values.
+#if defined(MATERIALS_SURFACE_FIT_TRACE_CASE)
+static bool g_fitTrace = false;
+static uint g_fitTraceCount = 0u;
+void MaterialsSurfaceTestTrace(float value)
+{
+    if (g_fitTrace && g_fitTraceCount + 1u < MATERIALS_SURFACE_FIT_TRACE_WORDS)
+    {
+        results[MATERIALS_SURFACE_FIT_TRACE_BASE + 1u + g_fitTraceCount] = asuint(value);
+        ++g_fitTraceCount;
+        results[MATERIALS_SURFACE_FIT_TRACE_BASE] = g_fitTraceCount;
+    }
+}
+#define MATERIALS_FIT_TRACE(value) MaterialsSurfaceTestTrace(value)
+#endif
+
 // The pool: the decoder reads aux, the encoder writes the output's pool region.
 static uint g_poolBase = 0u;
 #define MATERIALS_RECORD_POOL_LOAD(address) aux[(address)]
@@ -226,6 +243,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     MaterialsForm f = ReadForm(cases, i * FORM_WORDS);
+#if defined(MATERIALS_SURFACE_FIT_TRACE_CASE)
+    g_fitTrace = i == MATERIALS_SURFACE_FIT_TRACE_CASE;
+#endif
     ApplyOps(f, i * 17u);
     WriteForm(i * FORM_WORDS, f);
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COMPOSE

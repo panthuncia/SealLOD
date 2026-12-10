@@ -235,6 +235,8 @@ Test traps:
   the out-of-range writes that followed removed the device (0x887a0005). The counts now come in t3.
 - **Weights at exactly 1.** FoldCover's opaque-top branch (tau ≤ 0) is discontinuous. Random weights therefore lie on
   a 2^-12 grid, which keeps presence at exactly 1 the same in float and double.
+- **GPU division.** It is approximate (D3D allows 2.5 ulp; on NVIDIA x / x can be 0.99999994). A ratio that must be exactly 1
+  at its end uses `MaterialsFitFraction` (OP5 test-turnaround work, Materials_Cutover.md "The fit on hardware").
 - **WARP time.** WARP's JIT time grows with shader size. Fewer cases do not help much, but fewer call sites do.
 
 ## 9. Decisions

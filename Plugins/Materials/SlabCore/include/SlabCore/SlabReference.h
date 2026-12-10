@@ -20,6 +20,7 @@
 // matches BR's EvaluateOpenPBRBaseLayerDirectView, but with RGB F0 instead of an IOR-indexed dielectric table.
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 
 #include "SlabCore/SlabGraph.h"
@@ -85,6 +86,12 @@ namespace slab {
 
 	// Fujii Oren-Nayar single-scattering directional albedo for rho = 1 (EON's E_FON), by cosine-grid quadrature.
 	double FonDirectionalAlbedoDirect(double sigma, double mu, uint32_t gridSize = 128);
+
+	// Where the reference's GGX and FON tables are cached on disk (SlabReference.cpp). In order: SLAB_REFERENCE_CACHE ("off"
+	// disables the cache), the host's provider, then %TEMP%/slab_reference_tables (tests and tools). A renderer installs a
+	// provider under its cache root, so a shipping host never writes to %TEMP%. The provider is called per table build and
+	// may return an empty path to disable the cache.
+	void SetReferenceTableCacheProvider(std::function<std::filesystem::path()> provider);
 
 	// The same through a per-sigma table, as for the GGX terms.
 	double FonDirectionalAlbedo(double sigma, double mu);

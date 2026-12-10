@@ -88,29 +88,41 @@ namespace slab {
 		}
 
 		// The tables' disk cache: a table is a pure function of its parameter, and a test builds hundreds of them (tens of
-		// CPU-seconds each run). Directory: SLAB_REFERENCE_CACHE, else %TEMP%/slab_reference_tables; "off" disables it.
-		// A file is <kind>_<parameter bits>.bin, kNodes x columns doubles. It is used only when a few nodes recomputed now
-		// equal the stored ones bit for bit, so a change to the quadrature (or its build) rejects and rewrites the file.
+		// CPU-seconds each run). Directory: SetReferenceTableCacheProvider's order. A file is <kind>_<parameter bits>.bin,
+		// kNodes x columns doubles. It is used only when a few nodes recomputed now equal the stored ones bit for bit, so a
+		// change to the quadrature (or its build) rejects and rewrites the file.
+		std::mutex g_cacheProviderMutex;
+		std::function<std::filesystem::path()> g_cacheProvider;
+
 		std::filesystem::path ReferenceCacheDirectory() {
-			static const std::filesystem::path directory = [] {
-				std::filesystem::path d;
-				if (const char* env = std::getenv("SLAB_REFERENCE_CACHE")) {
-					if (std::strcmp(env, "off") == 0) {
-						return std::filesystem::path();
+			std::filesystem::path d;
+			if (const char* env = std::getenv("SLAB_REFERENCE_CACHE")) {
+				if (std::strcmp(env, "off") == 0) {
+					return {};
+				}
+				d = env;
+			} else {
+				std::function<std::filesystem::path()> provider;
+				{
+					std::lock_guard lock(g_cacheProviderMutex);
+					provider = g_cacheProvider;
+				}
+				if (provider) {
+					d = provider();
+					if (d.empty()) {
+						return {};
 					}
-					d = env;
 				} else {
 					std::error_code ec;
 					d = std::filesystem::temp_directory_path(ec) / "slab_reference_tables";
 					if (ec) {
-						return std::filesystem::path();
+						return {};
 					}
 				}
-				std::error_code ec;
-				std::filesystem::create_directories(d, ec);
-				return ec ? std::filesystem::path() : d;
-			}();
-			return directory;
+			}
+			std::error_code ec;
+			std::filesystem::create_directories(d, ec);
+			return ec ? std::filesystem::path() : d;
 		}
 
 		// values[i * columns + c] for node i: from the cache when its check nodes match, else node(i, row) on all cores.
@@ -291,6 +303,11 @@ namespace slab {
 		p2 = (1.0 - s) * std::sqrt((std::max)(0.0, 1.0 - p1 * p1)) + s * p2;
 		const Vec3 nh = t1 * p1 + t2 * p2 + vh * std::sqrt((std::max)(0.0, 1.0 - p1 * p1 - p2 * p2));
 		return Normalize({ alpha * nh.x, alpha * nh.y, (std::max)(0.0, nh.z) });
+	}
+
+	void SetReferenceTableCacheProvider(std::function<std::filesystem::path()> provider) {
+		std::lock_guard lock(g_cacheProviderMutex);
+		g_cacheProvider = std::move(provider);
 	}
 
 	GgxAlbedoTerms GgxDirectionalAlbedoTermsDirect(double alpha, double mu, uint32_t gridSize) {

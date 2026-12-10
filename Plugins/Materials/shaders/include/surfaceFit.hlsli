@@ -27,10 +27,25 @@
 
 // The fit's quadrature and iteration counts (SlabFit.cpp FoldCover, ToSlab; MergeFuzzParameters bisects to float precision).
 #define MATERIALS_FIT_FOLD_STEPS 32
+
+// MATERIALS_FIT_TRACE(value): a host's hook for the fit's intermediate values (MaterialsSurfaceGpuTests'
+// MATERIALS_SURFACE_FIT_TRACE compares devices with it). Empty by default.
+#ifndef MATERIALS_FIT_TRACE
+#define MATERIALS_FIT_TRACE(value)
+#endif
+#define MATERIALS_FIT_TRACE3(v) MATERIALS_FIT_TRACE((v).x); MATERIALS_FIT_TRACE((v).y); MATERIALS_FIT_TRACE((v).z)
 #define MATERIALS_FIT_TO_SLAB_ITERATIONS 24
 #define MATERIALS_FIT_FUZZ_BISECTIONS 24
 
 // --- Closure math ---------------------------------------------------------------------------------------------------------
+
+// a / b clamped to [0, 1] for b > 0, exactly 1 when a >= b. GPU division is approximate (D3D allows 2.5 ulp): on NVIDIA x / x
+// gave 0.99999994, so a top covering all of its layer left a base of weight 1e-8 beside it, whose transmittance then made the
+// next fold's opaque top transmit (Materials_Cutover.md, "The fit on hardware").
+float MaterialsFitFraction(float a, float b)
+{
+    return a >= b ? 1.0f : saturate(a / b);
+}
 
 SlabSurfaceClosure MaterialsFitKindClosure(MaterialsClosure c) { return MaterialsKindClosure(c, 1.0f); }
 SlabSurfaceResponse MaterialsFitAverageLobes(MaterialsClosure c) { return SlabClosureKindAverageAlbedo(MaterialsFitKindClosure(c)); }
@@ -285,7 +300,7 @@ MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure ba
     {
         return base;
     }
-    const float ft = saturate(top.weight / layerWeight);
+    const float ft = MaterialsFitFraction(top.weight, layerWeight);
     const float coatMass = ft * base.weight;
     const float baseMass = (1.0f - ft) * base.weight;
     const float topMass = top.weight * (1.0f - saturate(basePresence)) * baseShare;
@@ -309,6 +324,19 @@ MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure ba
     const float3 twice = tau * tau;
     const SlabSurfaceResponse below = MaterialsFitAverageLobes(base);
     const SlabCoverScale g = SlabCoverKindInterreflection(cover, below.diffuse, below.specular);
+    MATERIALS_FIT_TRACE(1000.0f);
+    MATERIALS_FIT_TRACE(ft);
+    MATERIALS_FIT_TRACE(coatMass);
+    MATERIALS_FIT_TRACE(baseMass);
+    MATERIALS_FIT_TRACE(topMass);
+    MATERIALS_FIT_TRACE3(tau);
+    MATERIALS_FIT_TRACE3(below.diffuse);
+    MATERIALS_FIT_TRACE3(below.specular);
+    MATERIALS_FIT_TRACE3(g.diffuse);
+    MATERIALS_FIT_TRACE3(g.specular);
+    MATERIALS_FIT_TRACE3(st.diffuseAlbedo);
+    MATERIALS_FIT_TRACE3(sb.diffuseAlbedo);
+    MATERIALS_FIT_TRACE(sb.diffuseRoughness);
 
     MaterialsClosure coat = sb;
     coat.normal = base.normal;
@@ -347,8 +375,21 @@ MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure ba
             diffuse += tm * b.diffuse * weight;
         }
         const SlabSurfaceResponse topAverage = MaterialsFitAverageLobes(st);
+        MATERIALS_FIT_TRACE(1001.0f);
+        MATERIALS_FIT_TRACE(et);
+        MATERIALS_FIT_TRACE(eb);
+        MATERIALS_FIT_TRACE(coat.roughness);
+        MATERIALS_FIT_TRACE3(meanTau);
+        MATERIALS_FIT_TRACE3(specular);
+        MATERIALS_FIT_TRACE3(diffuse);
+        MATERIALS_FIT_TRACE3(topAverage.specular);
         MaterialsFitMatchAverages(coat, diffuse * meanTau * g.diffuse, topAverage.specular + specular * g.specular);
     }
+    MATERIALS_FIT_TRACE(1002.0f);
+    MATERIALS_FIT_TRACE3(coat.diffuseAlbedo);
+    MATERIALS_FIT_TRACE3(coat.f0);
+    MATERIALS_FIT_TRACE3(coat.f90);
+    MATERIALS_FIT_TRACE(coat.diffuseRoughness);
     coat.crossing = base.crossing;
     MaterialsFitSetTransmittance(coat, MaterialsFitTransmits(top) && MaterialsFitTransmits(base), tTop * tBase);
     coat.weight = coatMass;
@@ -492,13 +533,13 @@ void MaterialsFitFold(inout MaterialsForm f, int l)
     uint layers;
     MaterialsFormMembers(f, x, leaves, layers);
     const float w = f.weight[l];
-    float presence = 0.0f;
+    float present = 0.0f;
     [loop]
     for (uint k = 0; k < f.closureCount; ++k)
     {
-        presence += (leaves & (1u << k)) != 0u && w > 0.0f ? f.weight[k] / w : 0.0f;
+        present += (leaves & (1u << k)) != 0u ? f.weight[k] : 0.0f;
     }
-    presence = min(presence, 1.0f);
+    const float presence = w > 0.0f ? MaterialsFitFraction(present, w) : 0.0f;
     const float share = 1.0f / (float)max(countbits(leaves), 1u);
     MaterialsClosure top = f.closures[t];
     top.weight = f.weight[t];
@@ -513,7 +554,19 @@ void MaterialsFitFold(inout MaterialsForm f, int l)
         MaterialsClosure base = f.closures[k];
         base.weight = f.weight[k];
         const bool baseGlint = (base.flags & MATERIALS_CLOSURE_GLINT) != 0u;
+        MATERIALS_FIT_TRACE(2000.0f + (float)k);
+        MATERIALS_FIT_TRACE(w);
+        MATERIALS_FIT_TRACE(presence);
+        MATERIALS_FIT_TRACE(share);
+        MATERIALS_FIT_TRACE(top.weight);
+        MATERIALS_FIT_TRACE(base.weight);
         MaterialsClosure folded = MaterialsFitFoldCover(top, base, w, presence, share);
+        MATERIALS_FIT_TRACE(2100.0f + (float)k);
+        MATERIALS_FIT_TRACE(folded.weight);
+        MATERIALS_FIT_TRACE(folded.roughness);
+        MATERIALS_FIT_TRACE(folded.diffuseRoughness);
+        MATERIALS_FIT_TRACE3(folded.diffuseAlbedo);
+        MATERIALS_FIT_TRACE3(folded.f0);
         folded.normal = base.normal;
         folded.flags = (folded.flags & ~MATERIALS_CLOSURE_GLINT) | (baseGlint || topGlint ? MATERIALS_CLOSURE_GLINT : 0u);
         if (!baseGlint && topGlint)
