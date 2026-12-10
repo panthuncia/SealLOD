@@ -500,6 +500,72 @@ appears. A program generated for new content, or after a generator version chang
 Demo check: 19 rows live through the worker path, timings as stage 2c. Images, programs on against the warm off captures
 (fixtures and gltfext, deferred and stochastic): tile_max 0.013-0.035, mean_ratio 0.9999-1.0003.
 
+### Stage 2d SARP check (2026-12-09)
+
+Host built at BR 7c82bf32, SARP 734f003, deployed 21:50, preprocessed 21:55-21:57. SaveLab, stochastic lighting, no
+path tracing, radius 20, 1711x1048, the stage 2c poses. Nine launches: five programs on and two off at the OP0 pose,
+one on and one off at the terrain pose. Each took captures, three profiles (four at the terrain pose) and a GPU
+timeline.
+
+**Terrain: no longer black, but wrong in four of six programs-on launches.** Base colour 0 is gone. Instead, some
+terrain areas show a white, snow-like layer where the off launches show dirt, river bed or grass. Share of terrain
+pixels more than 0.1 brighter than the off capture:
+
+| Launch | Brighter > 0.1 | Terrain base mean (on / off) |
+|---|---|---|
+| d_on1 | 0.33% (a patch near the distant mountains) | 0.0282 / 0.0274 |
+| d_on2 | 0.00% | 0.0274 / 0.0274 |
+| d_on3 | 3.36% (the river bed) | 0.0356 / 0.0273 |
+| d_on4 | 1.61% | 0.0321 / 0.0273 |
+| d_on5 | 0.05% | 0.0275 / 0.0273 |
+| dt_on (terrain pose) | 34% | 0.118 / 0.0227 |
+| d_off1 against d_off2 | 0.00% | 0.0273 / 0.0273 |
+
+No pixel is darker. Object and LOD families match the off launches. In dt_on the error is the same in its first capture
+(at 12 s) and its last (at 25 s), so it does not settle. All three off launches are correct. The log does not differ:
+one "close-landscape material active" line, the same counts in every launch, and no terrain warning. The look (whole
+regions switched to one bright layer) suggests a terrain layer resolving to the wrong texture or material row, rather
+than a zero row. Not checked in code.
+
+**Program shaders: the preprocess drops them, the store keeps them.** The preprocess's manifest replay
+(`PSOManager::PrecompileRecordedShaderBundles`) dropped 11 `MATERIALS_EVALUATE_PROGRAM` bundles: "Recorded shader
+bundle no longer compiles, dropped ... 'MaterialsPrograms/p_....hlsli' file not found". The generated sources are under
+the renderer's folder (`<SARP Renderer>/generated/MaterialsPrograms`, 12 files). But `br::shaderstore::SourceRoot()` is
+the exe's folder, and the preprocessor runs from `build/ninja-renderer-host/BasicRenderer`, whose
+`generated/MaterialsPrograms` holds other programs (the demo's). The one line kept, `p_6aa4e0aae18e2dd1`, exists in
+both folders. So stage 2d's statement that the replay compiles program bundles does not hold for SARP. Each launch
+records the lines again: the manifest had 1 program line after the preprocess and 12 after these launches.
+
+No launch compiled a program, because the shader store still held the artifacts from the stage 2c launches. Every
+launch had 0 compiled and 215-235 hits. That is warm by luck. After a shader edit that changes program dependencies,
+the preprocess will not rebuild program shaders, and the first launch will compile them.
+
+**Readiness.** Programs on at the OP0 pose: 7.9, 7.6, 7.4, 7.7, 8.2 s (mean 7.8). Off: 7.5, 7.4 s, and 7.3 and 7.7 s in
+stage 2c. The stage 2c gap of 2-3 s is gone; what remains (about 0.3 s) is within noise. The gate passes at this pose.
+Terrain pose: 11.5 s on against 8.0 s off, one launch each. Binds finished 2.3 s after the shader store opened, apart from 52
+late rows 4 s after that. Readiness waits on placements, not binds, so binds do not explain this outlier. One launch
+is not enough to call it.
+
+**Binds.** Worker time "converting and compiling": 3,828-4,232 ms for 5,157-5,158 rows. Wall time from the first to the
+last content log line: 1.0-1.7 s at the OP0 pose. Rows render on their variant's bin until bound.
+
+**Programs, rows, gaps.** 10-12 programs (one launch 10, four 11, the terrain launch 12). 5,157-5,158 rows live, 0
+pending. Gaps: 152-158 rows (height 151-157, object_triplanar 47-53, terrain 1). Glint 0, failed 0, no description 0.
+Per frame: 921 tables, 565 under 64 px at the OP0 pose; 371 and 143 at the terrain pose.
+
+**Per-pass timings (ms, means of three profiles per launch).** OP0 pose, on (five launches) against off (two):
+evaluation 1.115-1.207 against 1.117-1.157; deferred 0.206-0.212 against 0.207-0.209; guide 0.371-0.393 against
+0.372-0.381; select 0.276-0.294 against 0.282-0.287. Temporal denoise splits launches into the two known states
+(0.565 or 0.665) regardless of programs. Terrain pose, on against off: evaluation with region off 1.323-1.374 against
+1.335-1.336; region pass 3.097-3.150 against 3.160-3.169; evaluation with region on 0.544-0.558 against 0.569-0.578.
+No pass moves beyond launch noise.
+
+**Frame time (timeline, median span).** On: 11.35, 11.49, 11.36, 11.46, 11.35 ms (mean 11.40). Off: 11.31, 11.43 ms
+(mean 11.37). Terrain pose: 11.00 on, 11.18 off. Flat within 1%.
+
+**Pool and errors.** No `record pool grown`: the pool stays at 16,384 words. No cursor error, no 0xE0000000, no
+refused demand, no "does not bind" or "does not compile" warning, no device removal.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
