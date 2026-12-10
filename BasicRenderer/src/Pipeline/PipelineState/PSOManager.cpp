@@ -6,6 +6,7 @@
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include <ORGModuleServices/CompileFlightRegistry.h>
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -676,9 +677,11 @@ StoredShaders ResolveThroughShaderStore(const ShaderStoreKeys& keys, PSOManagerS
     request.rootBytes = std::as_bytes(std::span(keys.recipe));
     request.hasRootBytes = true;
     request.build = &build;
+    const auto resolveStart = std::chrono::steady_clock::now();
     auto result = br::shaderstore::Store().Resolve(request);
     if (br::shaderstore::DiagnosticsEnabled() && result.outcome != org::services::ShaderStoreOutcome::Hit) {
-        spdlog::info("Shader store {}: {} (miss: {}{}{}) artifact={}", keys.label, br::shaderstore::OutcomeName(result.outcome),
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - resolveStart).count();
+        spdlog::info("Shader store {}: {} in {:.0f} ms (miss: {}{}{}) artifact={}", keys.label, br::shaderstore::OutcomeName(result.outcome), ms,
             br::shaderstore::MissName(result.miss), result.changedFile.empty() ? "" : ", changed ", result.changedFile, result.compileKey.ToHex());
     }
     if (result.outcome == org::services::ShaderStoreOutcome::Failed) {

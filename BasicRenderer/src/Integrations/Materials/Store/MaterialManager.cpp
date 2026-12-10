@@ -1009,6 +1009,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	switch (result.outcome) {
 	case ContentCompileResult::Outcome::NoDescription:
 		++stats.noDescription;
+		spdlog::info("Material programs: '{}' keeps the old path (no description)", name);
 		m_programTable->UnbindRow(materialSlot);
 		return;
 	case ContentCompileResult::Outcome::Gap:
@@ -1016,6 +1017,9 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		for (uint32_t bit = 0; bit < 32u; ++bit) {
 			if ((result.gaps & (1u << bit)) != 0u) ++stats.gaps[1u << bit];
 		}
+		// The census line (Materials_Cutover.md stage 4f): each row left on the old path, by name and gap reason. Gap rows are few.
+		spdlog::info("Material programs: '{}' keeps the old path (gaps: {})", name,
+			result.gaps != 0u ? br::materials::DescribeDescriptionGraphGaps(result.gaps) : std::string("test switch"));
 		m_programTable->UnbindRow(materialSlot);
 		return;
 	case ContentCompileResult::Outcome::Failed:

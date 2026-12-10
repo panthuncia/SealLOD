@@ -297,7 +297,14 @@ namespace slab::mg::library {
 				return texel;
 			}
 
-			Port Density() { return P("object_texel_density", BaseType::Float, Value::Float(1.0)); }
+			// One parameter for every triplanar call: a parameter per call made one instance constant each, so the calls' coordinates
+			// (position times density) could not be shared (stage 4f, P2).
+			Port Density() {
+				if (!m_density) {
+					m_density = P("object_texel_density", BaseType::Float, Value::Float(1.0));
+				}
+				return *m_density;
+			}
 
 			// A tangent-space normal map by object triplanar: br_object_triplanar_normal decodes each plane's texel with the slot's
 			// channels and Z reconstruction; negation and an inverted green are signs on the decoded normal, in that order, as the
@@ -433,6 +440,7 @@ namespace slab::mg::library {
 			std::map<uint32_t, Port> m_coordinates;
 			std::map<std::string, Port> m_files;
 			std::map<std::string, Port> m_triplanar; // object triplanar texels by file parameter
+			std::optional<Port> m_density; // object_texel_density, shared by the triplanar calls
 			std::optional<Port> m_parallax; // the marched coordinate
 			uint32_t m_parallaxSet = 0;
 		};

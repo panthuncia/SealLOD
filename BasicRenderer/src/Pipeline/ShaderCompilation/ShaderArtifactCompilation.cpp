@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <format>
 #include <map>
 #include <mutex>
@@ -173,6 +174,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// Each program's evaluation shader, as the program bin's pipeline compiles it (RequestBrMaterialEvaluationProgram): the
 	// renderer's base defines, then the program's.
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
+	std::vector<std::string> names;
 	for (const auto& [hash, source] : programs) {
 		std::string error;
 		auto programDefines = br::render::WriteContentProgramSource(source, error);
@@ -186,6 +188,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
 		for (auto& define : programDefines) all.push_back(std::move(define));
 		defines.push_back(std::move(all));
+		names.push_back(source.fileName);
 	}
 	result.programs = defines.size();
 	if (!defines.empty()) InitializeShaderArtifactCompiler();
@@ -194,15 +197,23 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			const auto desc = ::materials::evaluation::ProgramPipelineDesc(br::render::kMaterialProgramBinFlag, defines[index]);
 			ShaderInfoBundle info;
 			info.computeShader = ToShaderInfo(desc.shader);
+			const auto start = std::chrono::steady_clock::now();
 			PrecompileDescription(desc, info);
+			// The slowest program's resolve, a compile on a store miss (Materials_Cutover.md stage 4f, P2).
+			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+			std::scoped_lock lock(mutex);
+			if (ms > result.slowestMs) {
+				result.slowestMs = ms;
+				result.slowest = names[index];
+			}
 		});
 	return result;
 }
 
 std::string br::assets::ContentMaterialPrograms::Describe() const
 {
-	return std::format("{} descriptions tried, {} programs compiled; {} not covered (gaps), {} did not compile, {} not written",
-		descriptions, programs, gaps, failed, unwritten);
+	return std::format("{} descriptions tried, {} programs compiled; {} not covered (gaps), {} did not compile, {} not written; "
+		"slowest program {:.0f} ms ({})", descriptions, programs, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

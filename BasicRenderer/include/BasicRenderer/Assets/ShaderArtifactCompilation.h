@@ -42,6 +42,8 @@ struct ContentMaterialPrograms {
 	std::size_t failed = 0;       // covered, but did not compile or generate
 	std::size_t programs = 0;     // distinct programs, each compiled
 	std::size_t unwritten = 0;    // programs whose file could not be written (not compiled)
+	double slowestMs = 0.0;       // the slowest program's shader resolve (a compile on a store miss), wall time
+	std::string slowest;          // its generated file
 	std::string Describe() const;
 };
 ContentMaterialPrograms PrecompileContentMaterialPrograms(std::span<const std::shared_ptr<const MaterialDescription>> descriptions);

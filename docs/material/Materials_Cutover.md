@@ -71,7 +71,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | 4c1 done 2026-12-10 (§5): library, metadata, gap closed, test route fixed. 4c2 open: dicing and fetch through the program (§5 stage 4c "Open"), after 4d-4f (decided 2026-12-10). 4c2 makes the work graph build asynchronous (a synchronous build is a hitch and conflicts with the no-on-demand-compile rule), and its dispatch warm-up joins D1's upfront compile so the preprocess covers it. SaveLab not run. |
 | 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | Done 2026-12-10 (§5). brlib_ng.mtlx functions through a generated table; lazy branches (generator 9); cellnoise hash, not bit-exact; SaveLab census, not trees (triplanar content is rocks). Triplanar glints keep `glint_footprint`. |
 | 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | Done 2026-12-10 (§5). The schema comes from the model's `RecordInputs`; a record the schema cannot state keeps the gap. |
-| 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | |
+| 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | Done 2026-12-10 (§5). Demo scenes: 0 rows on the old path. SaveLab: terrain only (1 row). Triplanar density shared (P2). |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | |
@@ -1728,6 +1728,134 @@ SARP needs a preprocess run before a warm launch, as after 4b, 4c and 4d. Not ru
 `tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`, `BasicRenderer/CMakeLists.txt`;
 `Scripting/Scenarios/Materials/kind_programs.mtlx`, `ProgramKinds.cs`; docs. SARP: none.
 
+### Stage 4f: census (done 2026-12-10)
+
+What still runs on the fixed path after 4a-4e, and why. Here "fixed path" means the visibility bins: a row that no
+program binds keeps its variant's bin. Forward/AVBOIT, reflections, the path tracer and the alpha tests still read the
+fixed rows of every material until stages 6-10, by plan.
+
+**Census tools.**
+- Each row that stays on the fixed path logs its name and reason once: "Material programs: '<name>' keeps the old path
+  (gaps: <names>)", or "(no description)". The summary line ("Material programs (content): ...") still counts rows by
+  reason. Compile failures were already logged by name.
+- `SARP_SHADER_CACHE_DIAGNOSTICS=1` lines now give the wall time of each store miss ("compiled in N ms").
+- The preprocess line "Content material programs: ..." now names the slowest program and its wall time.
+- Counts are offers: a row offered twice (a new revision) counts twice. The census scenes offer each row once.
+
+**Demo census.** Scratch scenario `Census4f.cs`: one scene per launch, stochastic lighting, `material.programs` after
+`WaitUntilStable` and 120 frames, then a surface capture to check that models draw (D3). No launch below failed a graph
+build (D4).
+
+| Scene | Rows | Bound | Programs | Bins | Old path | Covered pixels | Program lines (bytes) |
+|---|---|---|---|---|---|---|---|
+| fixtures | 18 | 18 | 3 | 3 | 0 | 69.0% | 165-276 (7.4-13.1 KB) |
+| gltfext | 10 | 10 | 3 | 3 | 0 | 67.5% | 165-287 (7.4-13.9 KB) |
+| glint | 5 | 5 | 3 | 3 | 0 | 65.7% | 165-219 (7.4-10.5 KB) |
+| kinds (`BR_EXAMPLE_MATERIAL_KINDS=1`) | 4 | 4 | 2 | 2 | 0 | 65.7% | 165 (7.4 KB) |
+| Bistro | 131 | 131 | 7 | 7 | 0 | 99.6% | 244-317 (11.3-15.0 KB) |
+| Parallax panel (4b) | 1 | 1 | 1 | 1 | 0 | 71.2% | 243 (11.4 KB), parallax |
+| Displaced panel (4c, `BR_TEST_REYES_ANY_HEIGHT=1`) | 1 | 1 | 1 | 1 | 0 | not drawn (traps) | 186 (8.9 KB), displacement |
+
+The gate holds: no non-terrain row stays on the fixed path in the demo scenes. No row failed to compile and none had no
+description.
+
+**SaveLab census.** Host built from BR cd0d14f4 and SARP 789bd5e plus this change. Preprocessed 05:08-05:13 (exit 0,
+with the triplanar fix), redeployed 05:14 for the preprocess summary line (no program text change). Radius 20,
+stochastic, no path tracing. Six launches: two programs on and two off at the census pose, one each at the terrain pose.
+Each took a capture, a profile (statistical profiler) and a GPU timeline.
+
+| | Census pose, on | Census pose, off | Terrain pose, on | Terrain pose, off |
+|---|---|---|---|---|
+| Ready (s) | 11.4, 9.3 | 7.7, 8.0 | 7.6 | 7.5 |
+| Shader compile tasks (readiness) | 0, 0 | 0, 0 | 0 | 0 |
+| Store compiles | 1 (voxel variant, D1); 1 program + 1 absorbed | 0, 0 | 0 | 0 |
+| Rows offered / bound | 3,814 / 3,813; 3,815 / 3,814 | - | 3,815 / 3,814 | - |
+| Programs | 13; 15 | - | 14 | - |
+| Bins | 13 + 1 voxel variant; 15 + 1 | - | 14 + 1 | - |
+| Old path | terrain 1 | all | terrain 1 | all |
+| `EvaluateMaterialGroupsPass` (ms) | 1.138, 1.161 | 1.037, 1.047 | 1.363 | 1.236 |
+| Frame (timeline, median span, ms) | 11.44, 11.26 | 11.34, 11.15 | 11.09 | 11.09 |
+| Material tables in the frame (under 64 px) | 750 (494) | 744 (490) | 354 (138) | 350 (131) |
+
+- The only row on the fixed path is "SARP Terrain Material" (gap `terrain`, C5, OP7). Gaps `glint_footprint`,
+  `additional_textures` and `extension_kind` do not occur, and no row failed or lacked a description. The preprocess saw
+  the same: 28,590 static descriptions, 0 not covered, 0 failed, 27 programs.
+- The program set varies by launch (13-15), as in 2c-4d, because content at the edge of the load varies. Rows offered
+  are the same at both poses: the load is by cell, not by view.
+- Runtime compile: in one launch two programs appeared that the preprocess did not compile, alpha-tested tree branches
+  (`tundradriftwoodbranches01`, one- and two-sided). One compiled in 6.3 s, the other was absorbed (an identical
+  artifact). The driftwood content loads in some launches only, programs off too. Its rows render on their variant's bin
+  until bound, so readiness does not wait on it. Why the preprocess's static descriptions miss it is not known (open).
+- The voxel variant compiled in the first launch after deploy and hit the store after that: D1 (stage 5).
+- Readiness with programs on (9.3-11.4 s) is behind off (7.7-8.0 s) at the census pose. The first launch also compiled
+  the voxel variant. 4d saw 7.6-8.9 s in all seven launches, and the terrain-pose pair is even. Two launches are not
+  enough to call it.
+
+**P1.** Evaluation costs 0.10-0.13 ms more with programs on (9-11%) at both poses. Frame time does not move: 11.26-11.44
+on against 11.15-11.34 off at the census pose, 11.09 against 11.09 at the terrain pose. Evaluation runs on the compute
+queue beside graphics work, so the extra time is hidden. Still open (§7).
+
+**P2: generated code and compile time.**
+- Sizes per scene are in the tables above. SaveLab: 15 programs, 165-955 lines (7.4-40.4 KB), 214 KB in all. Parallax
+  programs are 270-331 lines; the triplanar program (2 textures and an atlas height) is 955.
+- **Fixed: the triplanar density was a parameter per call.** `Density()` in `MaterialLibrary.cpp` made a new
+  `object_texel_density` parameter for every triplanar call. Each became its own instance constant, so the compiler
+  could not see that the calls' coordinates (object position times density) are equal. Now one parameter serves every
+  call. In the SaveLab triplanar program: 1,408 to 955 lines (65.3 to 40.4 KB), cellnoise calls 36 to 18, constant
+  block 80 to 64 bytes. The 9 tap coordinates and hashes are now computed once, before the branches, and shared by both
+  files. Texture samples stay lazy (24 `[branch]` blocks, 19 samples, as before). The hashes now run for all 9 taps;
+  before, each file ran them only for planes and taps with weight. That is ALU traded for a third less code. Output is
+  identical (the same values). Programs with triplanar get new names; SARP needs a preprocess (done here).
+- **Left: per-file branches.** Each file still has its own plane and tap branches, with the same conditions (v8, v74,
+  v137 and their taps). Fusing sibling branches with equal conditions in the generator would give one branch per tap
+  for all files. Not done: it is a generic codegen change (Materials_Codegen.md §3), for stage 5's coalescing, where
+  maximal programs carry every triplanar slot.
+- **Compile time is the host kernel, not the program.** One program compiled alone at runtime in SaveLab took 6.3 s (a
+  296-line program). Fixed-path variants compiled in the same session took 9.2-9.6 s. In the demo, 3 fixtures programs
+  took 7.7-8.7 s each and Bistro's 14 evaluation compiles took 9.9-14.2 s, all in parallel (wall times). Program size
+  (165-955 lines) is small beside `materialEvaluate.hlsl` and the lighting form it includes. The preprocess compiled
+  SaveLab's 27 programs in about 31 s of wall time in parallel (40.0 s with 27 compiles, 9.1 s with 2).
+
+**Vertex alpha (recorded).** Nothing on the GPU reads it. `MaterialGeometry::vertexColor`, the CLod resolve samples and
+the forward surface carry `float3`. The program host serves `color0` with alpha 1 (`materials_program_host.hlsli`). The
+only reader is the USD importer: `brniflyVertexAlpha` with a masked decal sets a vertex alpha cutoff at extraction
+(`USDGeometryConversion.cpp`, `USDGeometryExtractor.cpp`). SARP's grass reads vertex alpha in its own shader
+(`SARPGrass.hlsl`), outside material rows (stage 11).
+
+**AdditionalTextures (recorded).** No importer fills `MaterialDescription::additionalTextures`. Its only writers are the
+cache readers (`NifLoader.cpp`, `USDMaterialCache.cpp`, which restore what was written) and copies (`Material.cpp`,
+`Material.h`). SARP's `AssetBridge` and `MaterialBridge` do not set it. Only tests reach the gap.
+
+**What remains on the fixed path, and who owns it.**
+
+| Reason | Rows in the census | Closes it | Owner |
+|---|---|---|---|
+| `terrain` | SaveLab: 1 | Terrain as a program | OP7 (C5); stage 13 moves it off `MaterialInputs` |
+| `glint_footprint` | 0 | The host's glint footprint in the base colour's UV set under the UV transform, or in the triplanar dominant projection | Not owned yet; no content uses it. Decide before stage 14 deletes the fixed path |
+| `extension_kind` | 0 | A kind-specific `RecordInputs`, or giving up exact record parity | Stage 14 (4e) |
+| `additional_textures` | 0 | Nothing fills it; delete the field or give the library binding-span slots | Stage 14 |
+| Program not yet bound | transient | The proxy program | Stage 5 |
+| Runtime compile of content the preprocess missed | 1 program, one launch | Find why the static descriptions miss it | Stage 5 (warming, with D1) |
+
+**Decisions.**
+- Stage 4 is closed except 4c2. The demo gate holds without exceptions.
+- The density fix is in stage 4's scope (library coverage), small, and changes no value. The branch fusion is not.
+- `kOpenPBRSurfaceVersion` stays at 5: the fix changes graphs, so program names, but no argument.
+
+**Traps.**
+- The preprocessor logs at warning level unless verbose, so `SARP_SHADER_CACHE_DIAGNOSTICS` lines and other info lines
+  do not reach its log. Only its own printed lines (such as the content programs summary) do.
+- The displaced panel did not draw in any of five launches. Without `BR_DEMO_TERRAIN_RVT=1` the graph build fails ("No
+  resource provider registered for key: Terrain::RvtInfo"). With it, the HDR readback timed out in both launches with the
+  program pending, 4c's trap. The census of its row (bound, no gap) holds; the image does not.
+- The first demo launch after other agents' shader edits compiled for 40 s and timed out; rerun once the store is warm.
+- Store compile times are wall times under parallel compiles and scene loads. Compare a lone compile, or count them.
+
+**Files.** BasicRenderer: `Plugins/Materials/SlabCore/src/MaterialLibrary.cpp` (shared density),
+`src/Integrations/Materials/Store/MaterialManager.cpp` (census lines), `src/Pipeline/PipelineState/PSOManager.cpp`
+(diagnostics time), `src/Pipeline/ShaderCompilation/ShaderArtifactCompilation.cpp` and
+`include/BasicRenderer/Assets/ShaderArtifactCompilation.h` (slowest program), docs. SARP: `docs/preprocessing.md`.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -1782,6 +1910,6 @@ Open for stage 2:
 | D2 | Demo launches land in one of two lighting states. Programs off against programs off differs by 3.58% mean absolute luminance, with 52% of pixels more than 5% off (4b's parallax panel, raster, stochastic lighting off). Within one state, on against off is 0.20%. Cause unknown. | Determinism stage after stage 4 | Weakens every demo image gate: compare only launches in the same state, or take several launches. |
 | D3 | Some demo launches draw no model: CLod ray tracing reports `instances=0`, and `surface.pick` finds a cleared visibility key. Reruns draw it. Seen in 3f and 4b with small USD panels. | Determinism stage | A capture from such a launch is sky only; check coverage before comparing. |
 | D4 | Graph builds fail on alias placement: "Alias placement has overlapping unordered lifetimes: offset 0 size 34078720 (pass slots 9 9) and offset 0 size 34078720 (pass slots 9 9 11 11)", host epoch 2, on a pipeline replacement. Seen with `BR_DEMO_TERRAIN_RVT=1` in about half the launches, with programs on or off and with Reyes off; 4b saw it in most launches. The renderer keeps the old graph, so a setting change that needs the new graph (Reyes on) silently does not apply. | Determinism stage | Plan §17 open issues. Check the log for "frame graph build N failed" before trusting a run. |
-| P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
-| P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | 4f census, then 5 | Watch compile time and code size in the census. Check whether the generator can share one triplanar weight and tap computation across slots with the same coordinates (common subexpressions across slots). |
+| P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
+| P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | 5 | Stage 4f: the density was a parameter per call, which kept the slots' coordinates apart. Shared now: the SaveLab triplanar program went from 1,408 to 955 lines, cellnoise calls 36 to 18; weights, tap coordinates and hashes are computed once for all slots. Left: each file keeps its own plane and tap branches with equal conditions; fusing them is a generic codegen change for stage 5's maximal programs. Compile time is the host kernel's, not the program's: a lone program compile took 6.3 s at runtime; demo and preprocess compiles 7.7-14.2 s wall in parallel. Other programs are 165-331 lines. |
 
