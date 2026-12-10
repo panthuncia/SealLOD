@@ -2163,8 +2163,11 @@ namespace slab::mg {
 							if (si.role == KindInputRole::Glint && x[k].source == InputSource::Literal && cg.literals[x[k].literal].b) {
 								++s.glints;
 							}
-							if (si.role == KindInputRole::F90 && x[k].source == InputSource::Connection) {
-								f90Connected = true;
+							// F90 is free unless it is the literal 1 (the default), which is derived as saturate(50 F0).
+							if (si.role == KindInputRole::F90) {
+								const bool derived = x[k].source == InputSource::Literal && cg.literals[x[k].literal].Components() >= 3 &&
+									cg.literals[x[k].literal].f[0] == 1.0 && cg.literals[x[k].literal].f[1] == 1.0 && cg.literals[x[k].literal].f[2] == 1.0;
+								f90Connected |= !derived;
 							}
 							if (si.role == KindInputRole::Normal) {
 								normals.insert(x[k].source == InputSource::Connection ? std::make_pair(uint64_t(x[k].port.node), uint64_t(x[k].port.output))

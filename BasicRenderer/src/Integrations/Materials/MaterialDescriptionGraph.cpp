@@ -89,9 +89,12 @@ namespace br::materials {
 					n.texture.channels[i] = static_cast<uint8_t>(c > 3u ? i : c);
 				}
 				n.scale = slot.factor.Get();
-				n.invertGreen = m_desc.invertNormalGreen;
 				n.negate = m_desc.negateNormals;
 				n.objectSpace = m_desc.brniflyModelSpaceNormals;
+				// invertNormalGreen marks an OpenGL-convention map in the old evaluation, whose tangent frame has B along +v in
+				// D3D texture space. MaterialX's frame has B along its own +v (-v in D3D), where an OpenGL map reads as stored: a
+				// tangent-space map flips green when the description does not ask to. Object-space maps have no frame.
+				n.invertGreen = n.objectSpace ? m_desc.invertNormalGreen : !m_desc.invertNormalGreen;
 			}
 
 			// The sampled or legacy emissive when present, else OpenPBR's colour times luminance (LowerEmission's rule).

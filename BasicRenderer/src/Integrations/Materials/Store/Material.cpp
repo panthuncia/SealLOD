@@ -422,6 +422,7 @@ void Material::RecordBackend(const MaterialDescription& desc) {
     if (m_backendCategory != kNotRecorded) return;
     const materials::ProgramSelection selection = SelectSlab(desc);
     m_slabRow = materials::MakeSlabRow(selection);
+    m_programSource = std::make_shared<const MaterialDescription>(desc);
     m_sourceFamily = desc.sourceFamily;
     m_backendCategory = static_cast<uint32_t>(selection.category);
     Backends().Add(FamilyIndex(m_sourceFamily), static_cast<materials::ProgramCategory>(m_backendCategory));
@@ -441,6 +442,16 @@ void Material::SetBaseColor(DirectX::XMFLOAT3 color)
     m_baseColorFactor = { color.x, color.y, color.z, m_baseColorFactor.w };
     m_materialData.baseColorFactor = { color.x, color.y, color.z, m_materialData.baseColorFactor.w };
     m_openPBRMaterial.baseColor = color;
+    if (m_programSource) {
+        auto edited = std::make_shared<MaterialDescription>(*m_programSource);
+        if (edited->materialModel == MaterialModel::OpenPBR) {
+            edited->openPBR.baseColor = color;
+        } else {
+            edited->diffuseColor = { color.x, color.y, color.z, edited->diffuseColor.w };
+            edited->baseColor.factor = 1.0f;
+        }
+        m_programSource = std::move(edited);
+    }
 }
 
 void Material::SetLogicalTextureSourcePaths(const MaterialDescription& desc)
@@ -752,6 +763,12 @@ void Material::RefreshTextureBindings(
             }
             m_normalChannels = { 0u, 1u, 4u };
             m_materialData.normalChannels = RgbChannelsOrDefault(m_normalChannels);
+            // The program path reads the description: give it the same two-channel decode, or it samples the absent z.
+            if (m_programSource && m_programSource->normal.channels != m_normalChannels) {
+                auto edited = std::make_shared<MaterialDescription>(*m_programSource);
+                edited->normal.channels = m_normalChannels;
+                m_programSource = std::move(edited);
+            }
         }
         else if (IsDxt5Format(normalFormat) && RequestsRgbNormalChannels(m_normalChannels)) {
             spdlog::warn(

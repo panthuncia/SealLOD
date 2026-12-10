@@ -192,5 +192,12 @@ bench, same machine), not a fresh run.
 - Tiles mode lights 4-closure pixels by their projection (section 5).
 - Time, per-frame and per-instance records, field surfaces and glints are not provided to programs (section 1).
 - Reyes evaluation ignores bindings.
-- Bindings are by material name, for the demo's command. A content path (SARP, USD) that binds programs is OP5's.
-- There is no unbind: a program and its bin stay until the renderer exits.
+- Bindings by material name serve the demo's command. Content binds by material row since OP5 stage 2
+  (`BrMaterialProgramTable::BindRow`, `MaterialManager::BindContentProgram`; Materials_Cutover.md §5). A rebind of the
+  same program repacks the row in place; a different program goes live when its bin does, and the old binding serves
+  until then. `UnbindRow` returns the row to its variant's bin when the material retires or stops being covered.
+- A program and its bin stay until the renderer exits; only rows unbind.
+- Every content pixel of a program bin reserves a high-preset record, though a simple pixel writes none. F90 is a
+  material constant in content programs, so `SurfaceShape::maySimple` is false and the reservation stays: the fixtures
+  scene grows the pool to about 81 MB at 2560x1600 where the fixed path keeps 9 MB or less. `maySimple` programs reserve
+  nothing (stage 2).

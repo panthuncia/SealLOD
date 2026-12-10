@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,10 @@
 
 #include <BasicTelemetry/Tracy.h>
 #include <Materials/Materials.h>
+#include <SlabCore/MaterialCompiler.h>
+#include <SlabCore/MaterialLibrary.h>
+#include <SlabCore/MaterialProviders.h>
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
 
 namespace {
 	constexpr uint32_t kTextureStreamingFlagEligible = 1u << 0;
@@ -40,6 +45,40 @@ namespace {
 	constexpr uint32_t kTextureStreamingFeedbackUnused = 0xffffffffu;
 	constexpr std::string_view kTextureStreamingFeedbackReadbackAnchorPass = "MenuRenderPass";
 	constexpr bool kEnableMaterialStateGraph = true;
+
+	// BR_MATERIAL_PROGRAMS (default on): content materials the library function covers are evaluated by compiled programs
+	// (docs/material/Materials_Cutover.md stage 2). 0 keeps every material on its variant's bin.
+	bool MaterialProgramsEnabled() {
+		static const bool enabled = [] {
+			char* value = nullptr;
+			size_t length = 0;
+			bool on = true;
+			if (_dupenv_s(&value, &length, "BR_MATERIAL_PROGRAMS") == 0 && value != nullptr) {
+				on = !(value[0] == '0' || value[0] == 'f' || value[0] == 'F' || value[0] == 'n' || value[0] == 'N');
+			}
+			std::free(value);
+			return on;
+		}();
+		return enabled;
+	}
+
+	slab::mg::ProviderRegistry& ContentProgramProviders() {
+		static slab::mg::ProviderRegistry registry = [] {
+			slab::mg::ProviderRegistry r;
+			slab::mg::RegisterHostProviders(r);
+			return r;
+		}();
+		return registry;
+	}
+
+	const slab::mg::CompileOptions& ContentProgramOptions() {
+		static const slab::mg::CompileOptions options = [] {
+			slab::mg::CompileOptions o;
+			o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
+			return o;
+		}();
+		return options;
+	}
 
 	const std::string& MaterialTextureTraceFilter() {
 		static const std::string filter = [] {
@@ -802,6 +841,101 @@ void MaterialManager::FlushDirtyMaterials() {
 			std::chrono::duration_cast<std::chrono::microseconds>(now - flushStart).count(),
 			dirtyMaterialIDs.size(), flushed, m_activeMaterialsByID.size());
 	}
+	LogContentProgramStats(false);
+}
+
+void MaterialManager::BindContentProgram(const Material& material, unsigned int materialSlot) {
+	if (!MaterialProgramsEnabled() || !m_programTable) return;
+	ZoneScopedN("MaterialManager::BindContentProgram");
+	ContentProgramStats& stats = m_contentProgramStats;
+	const std::shared_ptr<const MaterialDescription> source = material.GetProgramSource();
+	if (!source) {
+		++stats.noDescription;
+		m_programTable->UnbindRow(materialSlot);
+		return;
+	}
+	// Glints: the program host does not provide their words yet (stage 3), so a glint material keeps its variant's bin.
+	if (source->glintEnabled) {
+		++stats.hostGlintRows;
+		m_programTable->UnbindRow(materialSlot);
+		return;
+	}
+	const auto start = std::chrono::steady_clock::now();
+	const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialDescriptionGraph(*source);
+	if (!converted.Covered()) {
+		++stats.gapRows;
+		for (uint32_t bit = 0; bit < 32u; ++bit) {
+			if ((converted.gaps & (1u << bit)) != 0u) ++stats.gaps[1u << bit];
+		}
+		m_programTable->UnbindRow(materialSlot);
+		return;
+	}
+	const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, ContentProgramProviders(), ContentProgramOptions());
+	if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) {
+		++stats.failedRows;
+		spdlog::warn("Material programs: '{}' does not compile; it keeps its variant's bin:\n{}", material.GetName(),
+			slab::mg::FormatDiagnostics(compiled.diagnostics));
+		m_programTable->UnbindRow(materialSlot);
+		return;
+	}
+	auto sourceIt = m_contentSources.find(compiled.program->hash.value);
+	if (sourceIt == m_contentSources.end()) {
+		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, ContentProgramProviders())).first;
+	}
+	br::render::MaterialProgramBinding binding;
+	binding.material = material.GetName();
+	binding.program = compiled.program;
+	binding.instance = compiled.instance;
+	binding.source = sourceIt->second;
+	// A role's texture: the asset's SRV (the white fallback until it has an image; streamed images resolve on the GPU by the
+	// streaming id), its sampler, and whether its view decodes sRGB (the asset was loaded as sRGB).
+	const MaterialTextureFallbacks fallbacks = TextureFallbacks();
+	const auto resolve = [&](uint32_t, const slab::mg::RoleBinding& role) {
+		::materials::ProgramTextureBinding t;
+		const auto found = converted.textures.find(role.file);
+		if (found == converted.textures.end() || !found->second || !m_descriptorService) return t;
+		const std::shared_ptr<TextureAsset>& texture = found->second;
+		const auto image = texture->ImagePtr();
+		if (!image && fallbacks.white == MaterialTextureFallbacks::kUnset) return t;
+		t.descriptorIndex = image ? image->GetSRVInfo(0).slot.index : fallbacks.white;
+		t.samplerIndex = texture->SamplerDescriptorIndex(*m_descriptorService);
+		t.streamingTextureID = IsMaterialTextureStreamingEnabledSetting() ? texture->GetStreamingTextureID() : 0u;
+		t.srgbView = texture->Meta().preferSRGB;
+		return t;
+	};
+	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve);
+	stats.compileMicroseconds += static_cast<uint64_t>(
+		std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+	if (!error.empty()) {
+		++stats.failedRows;
+		spdlog::warn("Material programs: '{}' does not bind ({}); it keeps its variant's bin", material.GetName(), error);
+		m_programTable->UnbindRow(materialSlot);
+		return;
+	}
+	++stats.bound;
+}
+
+void MaterialManager::LogContentProgramStats(bool force) {
+	if (!MaterialProgramsEnabled() || !m_programTable) return;
+	const ContentProgramStats& stats = m_contentProgramStats;
+	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
+	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
+	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
+	const std::array<uint32_t, 7> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+		stats.hostGlintRows };
+	if (!force && key == m_lastContentProgramKey) return;
+	const auto now = std::chrono::steady_clock::now();
+	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
+	m_lastContentProgramLog = now;
+	m_lastContentProgramKey = key;
+	std::string gaps;
+	for (const auto& [bit, rows] : stats.gaps) {
+		gaps += std::format(" {}={}", br::materials::DescribeDescriptionGraphGaps(bit), rows);
+	}
+	spdlog::info("Material programs (content): {} programs, {} rows live, {} pending; binds {} ({:.1f} ms converting and compiling), "
+		"old path: gaps {}{}, glint {}, failed {}, no description {}",
+		table.programs, table.liveRows, table.pendingRows, stats.bound, stats.compileMicroseconds / 1000.0, stats.gapRows, gaps,
+		stats.hostGlintRows, stats.failedRows, stats.noDescription);
 }
 
 void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {
@@ -1672,6 +1806,9 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 	}
 
 	if (dataChanged || textureAssetsChanged || refreshedTextures) {
+		BindContentProgram(material, materialSlot);
+	}
+	if (dataChanged || textureAssetsChanged || refreshedTextures) {
 		ZoneScopedN("MaterialManager::FlushDirtyMaterial::RefreshTextureUsage");
 		RefreshMaterialTextureUsage(material);
 	}
@@ -1716,6 +1853,7 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 
 	// Authoring half: texture tracking, the upload signature and the journal.
 	const auto retire = [this, materialID, materialSlot](const Material& target) {
+		if (m_programTable) m_programTable->UnbindRow(materialSlot);
 		UpdateMaterialTextureUsage(target, -1);
 		UntrackMaterialTextureAssets(materialID);
 		if (materialSlot < m_materialUploadSignatures.size()) {
@@ -1736,6 +1874,7 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 	// the rest is applied on the acceptance domain.
 	auto textures = CollectMaterialTextureResources(material);
 	PostMaterialMutation([this, materialID, materialSlot, textures = std::move(textures)] {
+		if (m_programTable) m_programTable->UnbindRow(materialSlot);
 		auto& tracked = m_trackedMaterialTextures[materialID];
 		tracked.clear();
 		m_trackedMaterialTextures.erase(materialID);
@@ -2186,6 +2325,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				std::uint32_t slot = 0;
 				return materialState != nullptr && materialState->TryGetCompileFlagsSlot(flags, slot);
 			});
+		LogContentProgramStats(false);
 	}
 	unsigned int compileFlagsSlotsUsed = 0;
 	{

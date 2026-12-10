@@ -182,7 +182,7 @@ namespace {
 			Compare(a.parameters.diffuseAlbedo, b.parameters.diffuseAlbedo, c + "diffuse albedo");
 			Compare(a.parameters.f0, b.parameters.f0, c + "f0");
 			// F90: the graph leaves it unconnected, which storage stores as saturate(50 F0) (surfaceRecord.hlsli
-			// MaterialsF90FromF0), the lowering's rule; the reference reads br_slab's default, 1 (open in Materials_Cutover.md ง6).
+			// MaterialsF90FromF0), the lowering's rule; the reference reads br_slab's default, 1 (open in Materials_Cutover.md ยง6).
 			const slab::Vec3 f90 = { std::clamp(50.0 * a.parameters.f0.x, 0.0, 1.0), std::clamp(50.0 * a.parameters.f0.y, 0.0, 1.0),
 				std::clamp(50.0 * a.parameters.f0.z, 0.0, 1.0) };
 			Compare(f90, b.parameters.f90, c + "f90 (derived)");

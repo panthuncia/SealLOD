@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -160,12 +161,30 @@ private:
 	bool MaterialTextureAssetBindingsChanged(const Material& material,
 		const std::vector<std::shared_ptr<TextureAsset>>& textureAssets) const;
 	void FlushDirtyMaterial(Material& material, bool refreshTextureBindings = false);
+	// Content programs (docs/material/Materials_Cutover.md stage 2): converts the material's description through the library
+	// function, compiles it and binds its row to the program's bin; a description the library does not cover stays on its
+	// variant's bin. Acceptance domain; a no-op unless BR_MATERIAL_PROGRAMS is on (the default).
+	void BindContentProgram(const Material& material, unsigned int materialSlot);
+	void LogContentProgramStats(bool force);
 	void EnsureMaterialBufferCapacity(unsigned int requiredSlots);
 	void EnsureCompileFlagsBufferCapacity(unsigned int requiredSlots);
 	std::vector<std::shared_ptr<org::Resource>> CollectActiveMaterialTextureResources() const;
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;
 	// Compiled program bins, their instances and the record pool (acceptance domain).
 	std::unique_ptr<br::render::BrMaterialProgramTable> m_programTable;
+	// Content programs (acceptance domain): generated sources by program hash, and what the conversions met.
+	std::unordered_map<uint64_t, slab::mg::GeneratedProgram> m_contentSources;
+	struct ContentProgramStats {
+		uint32_t bound = 0;          // rows bound (or rebound) to a program
+		uint32_t gapRows = 0;        // rows the library does not cover yet
+		uint32_t failedRows = 0;     // rows whose program did not compile or bind
+		uint32_t hostGlintRows = 0;  // glint rows: the program host has no glints yet (stage 3)
+		uint32_t noDescription = 0;  // materials made without a description
+		std::unordered_map<uint32_t, uint32_t> gaps; // gap bit -> rows
+		uint64_t compileMicroseconds = 0;
+	} m_contentProgramStats;
+	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
+	std::array<uint32_t, 7> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 5> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;

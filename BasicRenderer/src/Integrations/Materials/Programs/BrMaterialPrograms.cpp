@@ -125,31 +125,9 @@ namespace br::render {
 		if (!binding.program || !binding.source.ok) return "the program did not compile or generate";
 		if (!binding.program->fitted || binding.program->fits.empty()) return "the program has no fit plans (the kernel needs them)";
 		if (materialRows.empty()) return "no material in use is named '" + binding.material + "'";
-		const ::materials::MaterialProgramSources::Result written = Sources().Ensure(binding.source);
-		if (!written.ok) return "cannot write the program's file: " + written.error;
-
-		// One table entry per generated program.
-		const std::string fileKey = binding.source.fileName;
-		uint32_t programIndex = 0;
-		if (const auto found = m_programByKey.find(fileKey); found != m_programByKey.end()) {
-			programIndex = found->second;
-		} else {
-			programIndex = static_cast<uint32_t>(m_programs.size());
-			auto program = std::make_unique<Program>();
-			program->key = kMaterialProgramBinFlag | programIndex;
-			// The high preset's record (OD5: at most 96 bytes), in words.
-			program->recordWords = (binding.program->fits.front().recordBytes + 3u) / 4u;
-			program->closures = binding.program->fits.front().plan.after.closures;
-			program->name = binding.material + " (" + fileKey + ")";
-			{
-				auto& registry = Registry();
-				std::scoped_lock lock(registry.mutex);
-				if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
-				registry.defines[programIndex] = ::materials::evaluation::ProgramBinDefines(written.includePath, binding.source.ns);
-			}
-			m_programs.push_back(std::move(program));
-			m_programByKey.emplace(fileKey, programIndex);
-		}
+		std::string error;
+		const uint32_t programIndex = EnsureProgram(binding, error);
+		if (programIndex == UINT32_MAX) return error;
 
 		// The instance: every stream the program reads counts as present, and textures are the procedural fixture textures
 		// (fixture documents name placeholder files; materials_program_host.hlsli).
@@ -172,6 +150,87 @@ namespace br::render {
 			binding.material, materialRows.size(), programIndex, m_programs[programIndex]->recordWords,
 			binding.program->fits.front().plan.after.closures);
 		return {};
+	}
+
+	uint32_t BrMaterialProgramTable::EnsureProgram(const MaterialProgramBinding& binding, std::string& error) {
+		// One table entry per generated program.
+		const std::string fileKey = binding.source.fileName;
+		if (const auto found = m_programByKey.find(fileKey); found != m_programByKey.end()) return found->second;
+		const ::materials::MaterialProgramSources::Result written = Sources().Ensure(binding.source);
+		if (!written.ok) {
+			error = "cannot write the program's file: " + written.error;
+			return UINT32_MAX;
+		}
+		const uint32_t programIndex = static_cast<uint32_t>(m_programs.size());
+		auto program = std::make_unique<Program>();
+		program->key = kMaterialProgramBinFlag | programIndex;
+		// The high preset's record (OD5: at most 96 bytes), in words. A program whose every pixel is simple (one Slab, no glint,
+		// F90 derived: SurfaceShape::maySimple) never writes one, so its bin reserves none; its pixels take the simple projection,
+		// which for such a tree is the tree itself.
+		program->recordWords = binding.program->surface.maySimple ? 0u : (binding.program->fits.front().recordBytes + 3u) / 4u;
+		program->closures = binding.program->fits.front().plan.after.closures;
+		program->name = binding.material + " (" + fileKey + ")";
+		{
+			auto& registry = Registry();
+			std::scoped_lock lock(registry.mutex);
+			if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
+			registry.defines[programIndex] = ::materials::evaluation::ProgramBinDefines(written.includePath, binding.source.ns);
+		}
+		m_programs.push_back(std::move(program));
+		m_programByKey.emplace(fileKey, programIndex);
+		return programIndex;
+	}
+
+	std::string BrMaterialProgramTable::BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve) {
+		if (!binding.program || !binding.source.ok) return "the program did not compile or generate";
+		if (!binding.program->fitted || binding.program->fits.empty()) return "the program has no fit plans (the kernel needs them)";
+		std::string error;
+		const uint32_t programIndex = EnsureProgram(binding, error);
+		if (programIndex == UINT32_MAX) return error;
+		// Every stream the program reads counts as present: the host returns each stream's default where a mesh lacks it.
+		const std::vector<std::string>& streams = binding.source.streams;
+		try {
+			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
+				m_instances.Replace(found->second.instanceRow, *binding.program, binding.instance, binding.source, streams, resolve, false);
+				m_dirty = true;
+				return {};
+			}
+			const uint32_t instanceRow = m_instances.Add(programIndex, *binding.program, binding.instance, binding.source, streams, resolve, false);
+			DropPendingRow(materialRow);
+			m_rowInstances[materialRow] = { programIndex, instanceRow };
+			m_pending.push_back({ programIndex, instanceRow, { materialRow } });
+		} catch (const std::exception& e) {
+			return e.what();
+		}
+		m_dirty = true;
+		return {};
+	}
+
+	void BrMaterialProgramTable::DropPendingRow(uint32_t materialRow) {
+		for (auto it = m_pending.begin(); it != m_pending.end();) {
+			std::erase(it->materialRows, materialRow);
+			it = it->materialRows.empty() ? m_pending.erase(it) : it + 1;
+		}
+	}
+
+	void BrMaterialProgramTable::UnbindRow(uint32_t materialRow) {
+		if (m_rowInstances.erase(materialRow) == 0u) return;
+		DropPendingRow(materialRow);
+		if (2u * materialRow + 1u < m_bindingWords.size()) {
+			m_bindingWords[2u * materialRow] = 0u;
+			m_bindingWords[2u * materialRow + 1u] = 0u;
+			m_dirty = true;
+		}
+	}
+
+	BrMaterialProgramTable::Stats BrMaterialProgramTable::GetStats() const {
+		Stats stats;
+		stats.programs = static_cast<uint32_t>(m_programs.size());
+		for (size_t row = 0; 2u * row < m_bindingWords.size(); ++row) {
+			stats.liveRows += m_bindingWords[2u * row] != 0u ? 1u : 0u;
+		}
+		for (const PendingBinding& p : m_pending) stats.pendingRows += static_cast<uint32_t>(p.materialRows.size());
+		return stats;
 	}
 
 	void BrMaterialProgramTable::Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot,

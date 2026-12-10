@@ -11,6 +11,7 @@
 #include "SlabCore/MaterialValidate.h"
 #include "SlabCore/SlabFit.h"
 #include "SlabCore/SlabKinds.h"
+#include "SlabCore/SlabRecord.h"
 #include "SlabCore/SlabValidate.h"
 
 namespace slab::mg {
@@ -1116,6 +1117,7 @@ namespace slab::mg {
 			SlabParameters& p = s.closure.parameters;
 			p.kind = schema.kind;
 			bool hasMedium = false;
+			bool f90Derived = false;
 			std::vector<std::pair<uint32_t, std::vector<double>>> record;
 			for (uint32_t k = 0; k < schema.inputs.size(); ++k) {
 				const KindSchemaInput& si = schema.inputs[k];
@@ -1157,7 +1159,10 @@ namespace slab::mg {
 				switch (si.role) {
 				case KindInputRole::DiffuseAlbedo: p.diffuseAlbedo = ToVec3(v); break;
 				case KindInputRole::F0: p.f0 = ToVec3(v); break;
-				case KindInputRole::F90: p.f90 = ToVec3(v); break;
+				case KindInputRole::F90:
+					p.f90 = ToVec3(v);
+					f90Derived = v.f[0] == 1.0 && v.f[1] == 1.0 && v.f[2] == 1.0;
+					break;
 				case KindInputRole::Roughness: p.roughness = v.f[0]; break;
 				case KindInputRole::DiffuseRoughness: p.diffuseRoughness = v.f[0]; break;
 				case KindInputRole::Emission: p.emission = ToVec3(v); break;
@@ -1189,6 +1194,11 @@ namespace slab::mg {
 					break;
 				}
 				}
+			}
+			// An F90 of exactly 1, the default, is derived from F0 as saturate(50 F0) (language reference §3.5; the rule storage's
+			// simple pixel and the generated code apply), so F0 = 0 reflects nothing at grazing angles either.
+			if (f90Derived) {
+				p.f90 = F90FromF0(p.f0);
 			}
 			p.hasMedium = hasMedium && schema.kind == ClosureKind::Slab;
 			if (!p.hasMedium) {

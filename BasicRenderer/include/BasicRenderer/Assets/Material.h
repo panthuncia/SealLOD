@@ -345,6 +345,9 @@ public:
     PerMaterialCB const& GetData() const { return m_materialData; }
     // The slab instance row, without its program id (BuildSlabMaterialRow).
     PerMaterialSlabCB const& GetSlabRow() const { return m_slabRow; }
+    // The description the material was created from (RecordBackend), kept for content programs (docs/material/
+    // Materials_Cutover.md stage 2); null for a material made another way. SetBaseColor keeps it current.
+    std::shared_ptr<const MaterialDescription> GetProgramSource() const { return m_programSource; }
     bool IsObjectReyesAtlasHeightMaterial() const {
         return m_materialData.objectSurfaceSamplingMode == static_cast<uint32_t>(ObjectSurfaceSamplingMode::AtlasBakedHeight);
     }
@@ -406,6 +409,7 @@ private:
     // RecordBackend's entry: which counters this material holds (kNotRecorded until then).
     static constexpr uint32_t kNotRecorded = 0xffffffffu;
     uint32_t m_backendCategory = kNotRecorded;
+    std::shared_ptr<const MaterialDescription> m_programSource;
     OpenPBRMaterialParameters m_openPBRMaterial = {};
     OpenPBRTextureBindings m_openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> m_additionalTextures;

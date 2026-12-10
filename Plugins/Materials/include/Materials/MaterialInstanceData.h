@@ -11,7 +11,8 @@
 //     16-byte boundary. Per-frame and per-instance values are the host's dynamic records, not here.
 //   - The binding span pool: one entry per binding role of the program, in role order (the generated code reads
 //     row.spanOffset + role). An entry is a MaterialBindingSpanEntry: the role's texture and sampler, and packedRole with the role
-//     index in bits 0-7 and MaterialX's "constant" address mode per axis in bits 24 (u) and 25 (v).
+//     index in bits 0-7, MaterialX's "constant" address mode per axis in bits 24 (u) and 25 (v), and bit 26 when the view decodes
+//     sRGB.
 //
 // CPU-only and free of renderer types.
 
@@ -40,6 +41,9 @@ namespace materials {
 	inline constexpr uint32_t kInstanceRowProxy = 0x80000000u;
 	inline constexpr uint32_t kSpanConstantU = 0x01000000u; // HLSL MATERIALS_SPAN_CONSTANT_U
 	inline constexpr uint32_t kSpanConstantV = 0x02000000u;
+	// The role's view is sRGB: the hardware decoded the texel before filtering, so the program does not decode it again (language
+	// reference §2: an sRGB texture is an sRGB view). HLSL MATERIALS_SPAN_SRGB_VIEW.
+	inline constexpr uint32_t kSpanSrgbView = 0x04000000u;
 
 	// packedRole of a program role's span entry.
 	inline uint32_t PackProgramSpanRole(uint32_t role, const slab::mg::RoleBinding &binding) {
@@ -55,6 +59,7 @@ namespace materials {
 		uint32_t descriptorIndex = kMaterialBindingInvalidIndex;
 		uint32_t samplerIndex = kMaterialBindingInvalidIndex;
 		uint32_t streamingTextureID = 0;
+		bool srgbView = false; // the SRV decodes sRGB (kSpanSrgbView)
 	};
 	using ResolveProgramTexture = std::function<ProgramTextureBinding(uint32_t role, const slab::mg::RoleBinding &binding)>;
 
@@ -65,6 +70,10 @@ namespace materials {
 		// std::invalid_argument when the instance is not the program's.
 		uint32_t Add(uint32_t programSlot, const slab::mg::Program &program, const slab::mg::Instance &instance, const slab::mg::GeneratedProgram &source,
 					 std::span<const std::string> meshStreams, const ResolveProgramTexture &resolve, bool proxy = false);
+		// Repacks row `row` in place for another instance of the same program (a value or texture edit): its constant block and
+		// spans keep their offsets. Throws std::invalid_argument when the row is not of `program`'s layout.
+		void Replace(uint32_t row, const slab::mg::Program &program, const slab::mg::Instance &instance, const slab::mg::GeneratedProgram &source,
+					 std::span<const std::string> meshStreams, const ResolveProgramTexture &resolve, bool proxy = false);
 
 		const std::vector<MaterialInstanceRow> &Rows() const { return m_rows; }
 		const std::vector<uint8_t> &Constants() const { return m_constants; } // a multiple of 16 bytes
@@ -74,6 +83,8 @@ namespace materials {
 		std::vector<MaterialInstanceRow> m_rows;
 		std::vector<uint8_t> m_constants;
 		std::vector<MaterialBindingSpanEntry> m_spans;
+		std::vector<uint32_t> m_blockSizes; // per row: its constant block's bytes and role count, to check a Replace
+		std::vector<uint32_t> m_roleCounts;
 	};
 
 } // namespace materials

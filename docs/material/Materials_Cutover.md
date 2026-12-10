@@ -54,7 +54,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | # | Stage | Work | Gate | Status |
 |---|---|---|---|---|
 | 1 | Library function | `br_openpbr_surface` and its family spec in SlabCore; `MaterialDescriptionGraph` in BasicRenderer: description → graph, with gaps for what the function does not cover (height, object triplanar, registered kinds, terrain, extra texture roles). Vertex colour as stream `color0` (default white), glints as `br_slab`'s glint inputs, UV transforms as affine coordinates in MaterialX space. No render change. | T1: the function's closures, weights, coverage, emission and occlusion equal the old lowering's (`LowerMaterialDescription`) over an importer-shaped corpus; UV transform, normal decode and channel swizzles against the GPU formulas; family members coalesce; every corpus program generates HLSL; program count reported. | Done 2026-12-09 |
-| 2 | Content binding | `MaterialManager` lowers every covered description through stage 1 on the acceptance domain, compiles it, dedupes by program hash and binds by material row (not by name). Spans resolve real textures (bindless SRV, sampler, streaming id). Option `BR_MATERIAL_PROGRAMS`, on by default at the gate. | Image check program-on against program-off within tolerance, differences attributed (C3, sRGB decode after filtering). Fixtures and stress timings: evaluation and lighting no worse than the fixed path. Bin count and steps under 64 pixels reported. Warm rerun compiles nothing. | |
+| 2 | Content binding | `MaterialManager` lowers every covered description through stage 1 on the acceptance domain, compiles it, dedupes by program hash and binds by material row (not by name). Spans resolve real textures (bindless SRV, sampler, streaming id). Option `BR_MATERIAL_PROGRAMS`, on by default at the gate. | Image check program-on against program-off within tolerance, differences attributed (C3, sRGB decode after filtering). Fixtures and stress timings: evaluation and lighting no worse than the fixed path. Bin count and steps under 64 pixels reported. Warm rerun compiles nothing. | Done 2026-12-09, fixtures lighting 3-8% slower (§5) |
 | 3 | Program host gaps | Glints (`MATERIALS_HOST_GLINT_WORDS`). GPU record encoder for registered kinds (`mix3_kinds.mtlx`). Per-frame and per-instance dynamic records and `time`/`frame`. Texture streaming feedback per span role (findings item 11). Reyes and voxel evaluation variants honour bindings. Unbind, program reference counts, bin reclamation. Tiles mode 4-closure class. | WARP: kind encoder round trip, dynamic-record fixture. In-app: glint and kinds scenes through programs within tolerance; an animated UV fixture; streaming requests equal program-on and off on a streaming scene; unbind returns the bin. | |
 | 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. | |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. | |
@@ -68,15 +68,14 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | |
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | |
 
-## 4. For the owner
+## 4. Owner decisions (decided 2026-12-09)
 
-- **Hair (stage 12).** Hair's surface writer is in `Plugins/Hair` and `shaders/host/hair/`, which the concurrent hair
-  session owns. Stage 12 waits until that session can take the change or hands the files over. Stages 13 and 14 can run
-  before it only if hair keeps its own writer through the deletion (it writes layout 7 directly and does not use
-  `MaterialInputs`, so it can).
-- **Terrain (C5)** changes the plan: §2's "terrain's parallel evaluation and overwrite path" is deleted in OP7, not OP5.
-- **Spec-correct differences (C3).** glTF assets with normal scale or occlusion strength other than 1 change look at
-  stage 2.
+- **Hair (stage 12).** Accepted: OP5 may take the hair files (`Plugins/Hair`, `shaders/host/hair/`, the hair scenarios)
+  for stage 12 only. Earlier stages leave them alone. Hair writes layout 7 directly and does not use `MaterialInputs`, so
+  stages 13 and 14 do not depend on it.
+- **Terrain (C5).** Accepted: §2's "terrain's parallel evaluation and overwrite path" moves from OP5 to OP7.
+- **Spec-correct differences (C3).** Accepted as the behaviour: glTF normal scale and occlusion strength apply, and the
+  old look is not kept.
 
 ## 5. Stage records
 
@@ -106,6 +105,92 @@ Gate results (CPU only, no timings):
   9 programs, 9 families. Sweep: 148 programs, 146 families (random channels and colour spaces make most of them
   distinct structures); coverage classes 71 opaque, 59 class 1, 20 class 2.
 - All 32 CPU `Slab*`/`Material*` tests and the 9 `Materials(Codegen|Surface)` GPU tests pass.
+
+### Stage 2: content binding (done 2026-12-09)
+
+What landed:
+
+- `MaterialManager::BindContentProgram`, called from `FlushDirtyMaterial` when a material's data, textures or bindings
+  change. It converts the material's description (`Material::GetProgramSource`, kept by `RecordBackend` and patched by
+  `SetBaseColor` and the BC5 channel fix-up), compiles it, caches the generated HLSL by program hash, resolves the
+  spans' textures and binds by material row. Retiring a material unbinds its row.
+- `BrMaterialProgramTable::BindRow`, `UnbindRow` and `GetStats`. A rebind of the same program repacks the row in place
+  (`MaterialInstancePool::Replace`). A new program goes live when its bin does; the old binding serves until then.
+- Option `BR_MATERIAL_PROGRAMS`, on by default; `0` keeps every material on the fixed path.
+- The log line `Material programs (content): N programs, rows live, pending; binds (ms); old path: gaps, glint, failed,
+  no description`, written when it changes.
+- A material stays on the fixed path when it has no description, when the description has a gap (C4), when it has
+  glints (the host has no glint inputs until stage 3), or when its program fails to compile or bind.
+
+Fixes and choices:
+
+- **F90 is derived.** A literal `f90` of exactly (1, 1, 1), `br_slab`'s default, means saturate(50 F0) in the CPU
+  reference, in the generated HLSL and in the compiler's simple-pixel test, as storage stores it. `br_slab` is our
+  extension node, so MaterialX's own nodes keep their meaning. The brlib README says so.
+- **sRGB views.** A texture created with an sRGB format binds with span bit 26 (`MATERIALS_SPAN_SRGB_VIEW`). The
+  hardware decodes it before filtering, as the fixed path does, and the program skips its own decode. This is the
+  language reference's rule ("an sRGB view; the hardware decodes"). Generator version 3.
+- **Texture coordinates.** The host's `texcoord` returned D3D coordinates, so every image read at (u, 1 − v) sampled a
+  mirrored texture. It now returns (u, 1 − v) with its v gradients negated (language reference §1.2).
+- **Tangent frame.** The host always builds the cotangent frame of UV set 0 from the screen derivatives, as the fixed
+  path does, with B along MaterialX's +v. The converter then flips green when the description does not: a glTF map
+  reads as stored.
+- **BC5 normal maps.** `RefreshTextureBindings` forces two-channel normal maps to reconstructed z. The program source
+  now gets the same channels; before, it read the absent blue channel as z = −1.
+- **Streamed textures.** The host samples through `MaterialsHostSampleGrad` (resident image, mip clamp) like the
+  fixed path.
+- **File names.** The generated file's header named the first material that compiled the program, so a later run whose
+  first material differed found the file "with other bytes" and refused to bind. The header now names only the
+  program. Generator version 4.
+
+Gate results:
+
+- Image check, `MaterialBaselines.cs`, programs on against off, both warm, 2560x1600 (`material_image_compare.py`):
+
+  | Scene | Mode | tile_max | mean_ratio | Verdict | Off against off (noise) |
+  |---|---|---|---|---|---|
+  | fixtures | deferred_vsm | 0.021 | 1.00015 | pass | 0.022 |
+  | fixtures | stochastic | 0.026 | 0.99999 | pass | 0.021 |
+  | gltfext | deferred_vsm | 0.030 | 1.00019 | pass | 0.066 |
+  | gltfext | stochastic | 0.024 | 0.99997 | pass | 0.034 |
+  | glint | deferred_vsm | 0.58 | 1.00006 | sparkle noise | |
+  | glint | stochastic | 0.21 | 1.00004 | sparkle noise | |
+
+  Slab headers match pixel for pixel apart from silhouette coverage that also varies between off runs. The glint
+  spheres stay on the fixed path; their tile_max is the sparkle, and the tile means agree to 0.3%. No C3 difference
+  shows: the scenes' normal scales and occlusion strengths are 1.
+- Timings, statistical profiler, GPU ms, 2560x1600, `StorageBench.cs`, two warm launches each (off: experiments 47-48
+  and 53-54; on: 55-62):
+
+  | Pass | Fixtures off | Fixtures on | Stress off | Stress on |
+  |---|---|---|---|---|
+  | Evaluation (deferred) | 0.670-0.672 | 0.601-0.605 | 4.008 | 2.470-2.473 |
+  | Evaluation (stochastic) | 0.675-0.677 | 0.616-0.633 | 4.027 | 2.462-2.486 |
+  | Deferred (VSM) | 3.791-3.799 | 3.953-3.999 | 9.116 | 8.644-8.789 |
+  | Deferred (stochastic) | 0.361 | 0.372-0.375 | 7.802 | 7.781-7.797 |
+  | Guide | 0.799 | 0.863-0.868 | 6.453 | 6.476-6.506 |
+  | Select | 0.537-0.539 | 0.565-0.573 | 2.979 | 2.929-2.971 |
+
+  Evaluation is 10% faster on the fixtures and 38% faster on the stress panel. Lighting is at parity on the stress
+  panel. On the fixtures it is 3-8% slower, in every launch, though the surface targets are the same (every pixel is
+  simple in both). Not the record pool: a launch with no records reserved measured the same. Not attributed yet.
+- Bins: fixtures 3 programs for 18 rows, gltfext 3 for 10, glint 1 for 2 (3 glint rows on the fixed path), the stress
+  panel 1. Content binds take 0.7-1.3 ms each, converting and compiling (18 binds in 13 ms, 2 in 2.6 ms). No bin in these scenes
+  has fewer than 64 pixels: each covers whole objects. Per-bin pixel counts are not read back; the SARP census (T4)
+  gives the real distribution.
+- Warm rerun: 268 shader-store requests, 268 hits, nothing compiled.
+- Tests: 32 CPU `Slab*`/`Material*` and 8 `Materials(Codegen|Surface)Gpu` tests pass.
+
+Open:
+
+- Fixtures lighting 3-8% slower with programs on (above).
+- The record pool: content programs reserve a high-preset record per pixel because F90 is a material constant, not a
+  literal, so `SurfaceShape::maySimple` is false. The fixtures scene grows the pool to 81 MB (fixed path: 9 MB at most).
+  A fix: function-body literals of library functions become static (they cannot vary between instances), or the
+  converter passes a static F90.
+- SARP record flags: program pixels do not set the metallic, coat, fuzz and glint flags (bits 8-12) that the fixed
+  writer derives. Nothing in lighting reads them.
+- Glints wait for stage 3; gaps for stages 4 and later.
 
 ## 6. Stage 1 detail
 

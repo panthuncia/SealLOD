@@ -86,7 +86,8 @@ then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `ma
 **Images.**
 - An `image` node becomes `MaterialsSampleRole(s, row, role, sampleId, float2(u, 1 − v), float2(dx.x, −dx.y), …)`,
   with D3D texture space and explicit gradients. The result is decoded to the working space afterwards (transfer
-  function, then matrix).
+  function, then matrix). A span entry with `MATERIALS_SPAN_SRGB_VIEW` (bit 26 of `packedRole`) reads an sRGB view, which
+  the hardware decodes: the sRGB transfer is skipped for it (OP5 stage 2).
 - The `constant` address mode is a span-entry bit (§5): outside [0, 1] the node's default is read. Other address modes
   are the sampler's.
 
@@ -238,7 +239,9 @@ hard, and a point on the test suite's 0.3 centre would compare MaterialX's filte
 1. **The backend lives in SlabCore. Files and instance packing live in the module.** Generation is a pure function of the
    program, renderer-free, and the CPU tests can call it. Writing files and packing GPU-shaped data are the host's side.
 2. **Decode after filtering.** Colour decoding runs on the filtered sample, which matches the reference. Hardware sRGB
-   views, which filter decoded values, are an OP4 option for sRGB roles.
+   views, which filter decoded values, are an OP4 option for sRGB roles. OP5 stage 2 takes it for content: a texture
+   created with an sRGB format (`preferSRGB`) binds with the span's sRGB-view bit, the hardware decodes, and the program
+   skips its own decode, as the language reference's colour-space rule says.
 3. **The `constant` address mode is a span bit.** A sampler cannot express it. The other modes (periodic, clamp, mirror)
    are the sampler's.
 4. **Parameter-mode Slab/Fuzz merges are pending.** `MergeClosures` needs the slab tables and belongs to Fit, so the

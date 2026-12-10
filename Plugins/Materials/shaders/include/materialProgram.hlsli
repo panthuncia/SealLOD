@@ -68,6 +68,8 @@
 // where a coordinate outside [0, 1] reads the image node's default (the sampler cannot express it).
 #define MATERIALS_SPAN_CONSTANT_U 0x01000000u
 #define MATERIALS_SPAN_CONSTANT_V 0x02000000u
+// The role's view is sRGB (packedRole bit 26): the texel arrives decoded, and the program's sRGB decode is skipped.
+#define MATERIALS_SPAN_SRGB_VIEW 0x04000000u
 
 // MaterialsHostSampleRole's sampleId for a sample a custom node's function takes (not one of the program's samples).
 #define MATERIALS_SAMPLE_CUSTOM 0xFFFFFFFFu

@@ -80,6 +80,20 @@ namespace br::render {
 		// next Commit. Returns an error, or empty.
 		std::string Bind(const MaterialProgramBinding& binding, const std::vector<uint32_t>& materialRows);
 
+		// Acceptance domain. Content binding (docs/material/Materials_Cutover.md stage 2): binds one material row to an instance of
+		// the binding's program, its textures resolved by `resolve`. A row already bound to the same program has its instance
+		// repacked in place (a value or texture edit); a row bound to another program keeps it until the new one goes live.
+		std::string BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve);
+		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
+		void UnbindRow(uint32_t materialRow);
+
+		struct Stats {
+			uint32_t programs = 0;    // generated programs (bins)
+			uint32_t liveRows = 0;    // material rows evaluated by a program
+			uint32_t pendingRows = 0; // rows waiting for their program's pipeline or bin
+		};
+		Stats GetStats() const;
+
 		// Acceptance domain, each snapshot commit, before the compile-flag slots are counted: acquires new programs' bins,
 		// requests their pipelines, makes bindings live whose program is built and whose bin `published` names, uploads what
 		// changed, grows the pool from the last demand read back and asks for the next.
@@ -94,11 +108,16 @@ namespace br::render {
 		};
 		void Upload();
 		void RequestDemandReadback();
+		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
+		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
+		void DropPendingRow(uint32_t materialRow);
 
 		std::vector<std::unique_ptr<Program>> m_programs;
 		std::unordered_map<std::string, uint32_t> m_programByKey; // generated file key (hex) -> program index
 		::materials::MaterialInstancePool m_instances;
 		std::vector<PendingBinding> m_pending;
+		struct RowInstance { uint32_t program = 0; uint32_t instanceRow = 0; };
+		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow)
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		std::vector<uint32_t> m_binRecordWords;
 		bool m_dirty = false;

@@ -16,7 +16,12 @@
 // Textures: a span entry whose descriptorIndex has MATERIALS_PROGRAM_PROCEDURAL_TEXTURE set names a procedural texture (the
 // codegen tests' MaterialsTestTexel, by the file id in the low bits; samplerIndex holds the address modes, 4 bits per axis).
 // Fixture documents name placeholder files, so in-app fixtures render through it and match the CPU reference. Any other entry
-// is a bindless SRV and sampler, sampled with explicit gradients.
+// is a bindless SRV and sampler, sampled with explicit gradients; a streamed texture's resident image is found by the entry's
+// streaming id (materials_textures.hlsli). An entry with MATERIALS_SPAN_SRGB_VIEW reads an sRGB view: the program skips its decode.
+//
+// The tangent frame: the cotangent frame of UV set 0 from the screen derivatives, as the variant evaluation builds it
+// (materialInputs.hlsli cotangent_frame_from_derivs), whether or not the mesh has tangents. MaterialX orients it: T along +u,
+// B along MaterialX's +v, which is -v in D3D texture space (so an OpenGL-convention normal map reads as stored).
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -24,6 +29,7 @@
 #include "PerPassRootConstants/visUtilRootConstants.h"
 #include "CLodShaders/include/clodFetch.hlsli"
 #include "CLodHost/clod_material.hlsli"
+#include "MaterialsHost/materials_textures.hlsli"
 
 #define MATERIALS_PROGRAM_PROCEDURAL_TEXTURE 0x80000000u
 
@@ -60,6 +66,27 @@ bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint
 {
     row = uint4(0u, 0u, 0u, 0u);
     return false;
+}
+
+// The cotangent frame of UV set 0 in D3D texture space (T along +u, B along +v; scaled by the longer one's length, as
+// cotangent_frame_from_derivs); false when the UV set does not vary over the pixel.
+bool MaterialsProgramCotangentFrame(MaterialsHostSample s, out float3 t, out float3 b)
+{
+    const float3 n = normalize(s.geo.normalWS);
+    const ClodUvSample uv = ClodFetchUvSet(s.geo, 0u);
+    const float3 dp2perp = cross(s.geo.dpdyWS, n);
+    const float3 dp1perp = cross(n, s.geo.dpdxWS);
+    t = dp2perp * uv.dUVdx.x + dp1perp * uv.dUVdy.x;
+    b = dp2perp * uv.dUVdx.y + dp1perp * uv.dUVdy.y;
+    const float m = max(dot(t, t), dot(b, b));
+    if (!(m > 1.0e-30f))
+    {
+        return false;
+    }
+    const float invmax = rsqrt(m);
+    t *= invmax;
+    b *= invmax;
+    return true;
 }
 
 // Input name ids (FNV-1a 32, SlabCore HlslInputId).
@@ -106,11 +133,16 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         value = float4(normalize(s.geo.normalOS), 0.0f);
         return true;
     case MATERIALS_PROGRAM_INPUT_TWORLD:
-        value = float4(s.geo.tangentWS.xyz, 0.0f);
-        return any(s.geo.tangentWS.xyz != 0.0f);
     case MATERIALS_PROGRAM_INPUT_BWORLD:
-        value = float4(cross(normalize(s.geo.normalWS), s.geo.tangentWS.xyz) * (s.geo.tangentWS.w < 0.0f ? -1.0f : 1.0f), 0.0f);
-        return any(s.geo.tangentWS.xyz != 0.0f);
+    {
+        float3 t, b;
+        if (!MaterialsProgramCotangentFrame(s, t, b))
+        {
+            return false;
+        }
+        value = float4(id == MATERIALS_PROGRAM_INPUT_TWORLD ? t : -b, 0.0f);
+        return true;
+    }
     case MATERIALS_PROGRAM_INPUT_COLOR0:
         value = float4(s.geo.vertexColor, 1.0f);
         return true;
@@ -129,10 +161,12 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     default:
         return false;
     }
+    // MaterialX space (Materials_Language_Reference.md §1.2): the streams are stored top-left, so texcoord is (u, 1 - v) with
+    // its v gradients negated; every sample flips back.
     const ClodUvSample uv = ClodFetchUvSet(s.geo, uvSet);
-    value = float4(uv.uv, 0.0f, 0.0f);
-    ddx = float4(uv.dUVdx, 0.0f, 0.0f);
-    ddy = float4(uv.dUVdy, 0.0f, 0.0f);
+    value = float4(uv.uv.x, 1.0f - uv.uv.y, 0.0f, 0.0f);
+    ddx = float4(uv.dUVdx.x, -uv.dUVdx.y, 0.0f, 0.0f);
+    ddy = float4(uv.dUVdy.x, -uv.dUVdy.y, 0.0f, 0.0f);
     return true;
 }
 
@@ -181,9 +215,10 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     {
         return 1.0f.xxxx;
     }
-    Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(entry.descriptorIndex)];
+    Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(MaterialsHostResolveTextureDescriptor(entry.descriptorIndex, entry.streamingTextureID))];
     SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(entry.samplerIndex)];
-    return texture.SampleGrad(sampler, uv, ddx, ddy);
+    // The streaming-aware sample (as the fixed path): it clamps to the resident mips and records the feedback that streams the rest.
+    return MaterialsHostSampleGrad(texture, sampler, entry.streamingTextureID, uv, ddx, ddy);
 }
 
 bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)
