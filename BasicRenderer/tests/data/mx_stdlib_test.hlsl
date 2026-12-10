@@ -9,15 +9,14 @@
 #define CASE_WORDS (1 + MX_STDLIB_MAX_IN_WORDS)
 #define RESULT_WORDS (1 + MX_STDLIB_MAX_OUT_WORDS)
 
+#include "slab_gpu_test_count.hlsli"
 StructuredBuffer<uint> cases : register(t0);
 RWStructuredBuffer<uint> results : register(u0);
 
 [numthreads(64, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
-    uint count;
-    uint stride;
-    cases.GetDimensions(count, stride);
+    const uint count = SLAB_GPU_TEST_CASE_COUNT(uint);
     if (id.x >= count / CASE_WORDS)
     {
         return;

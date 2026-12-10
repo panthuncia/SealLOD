@@ -280,7 +280,7 @@ int main() {
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});
-		const std::vector<uint8_t> bytes = RunOnWarp(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz) },
+		const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz) },
 			cases.size() * kOutputs * sizeof(float) * 4, static_cast<uint32_t>((cases.size() + 63) / 64));
 		std::vector<float> gpu(cases.size() * kOutputs * 4);
 		std::memcpy(gpu.data(), bytes.data(), bytes.size());

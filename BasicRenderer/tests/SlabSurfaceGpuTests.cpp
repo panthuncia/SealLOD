@@ -307,7 +307,7 @@ int main() {
 		}
 		uint32_t instructions = 0;
 		const auto shader = CompileComputeShader(SLAB_SURFACE_TEST_SHADER, SLAB_GPU_TEST_INCLUDE_DIR, {}, &instructions);
-		const std::vector<uint8_t> bytes = RunOnWarp(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz) },
+		const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz) },
 			cases.size() * 8 * sizeof(float) * 4, static_cast<uint32_t>((cases.size() + 63) / 64));
 		std::vector<float> gpu(cases.size() * 32);
 		std::memcpy(gpu.data(), bytes.data(), bytes.size());

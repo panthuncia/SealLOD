@@ -16,6 +16,7 @@ struct SpanResult
     uint4 decoded; // sampler, the entry's role, UV set, channels (one a byte, x first)
 };
 
+#include "slab_gpu_test_count.hlsli"
 StructuredBuffer<SpanCase> cases : register(t0);
 StructuredBuffer<MaterialBindingSpanEntry> table : register(t1);
 RWStructuredBuffer<SpanResult> results : register(u0);
@@ -23,9 +24,7 @@ RWStructuredBuffer<SpanResult> results : register(u0);
 [numthreads(64, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
-    uint count;
-    uint stride;
-    cases.GetDimensions(count, stride);
+    const uint count = SLAB_GPU_TEST_CASE_COUNT(SpanCase);
     if (id.x >= count)
     {
         return;

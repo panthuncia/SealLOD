@@ -27,15 +27,14 @@ struct ComposeCase
     float4 slabData[CASE_SLABS * 5];
 };
 
+#include "slab_gpu_test_count.hlsli"
 StructuredBuffer<ComposeCase> cases : register(t0);
 RWStructuredBuffer<float4> results : register(u0); // per case: BSDF, then (emission, coverage)
 
 [numthreads(64, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
-    uint count;
-    uint stride;
-    cases.GetDimensions(count, stride);
+    const uint count = SLAB_GPU_TEST_CASE_COUNT(ComposeCase);
     if (id.x >= count)
     {
         return;

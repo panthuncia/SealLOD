@@ -28,6 +28,7 @@ struct StorageResult
     uint4 glintRoundTrip; // SlabEncodeGlint(SlabDecodeGlint(glint))
 };
 
+#include "slab_gpu_test_count.hlsli"
 StructuredBuffer<StorageCase> cases : register(t0);
 RWStructuredBuffer<StorageResult> results : register(u0);
 
@@ -39,9 +40,7 @@ uint PackHalves(float a, float b)
 [numthreads(64, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
-    uint count;
-    uint stride;
-    cases.GetDimensions(count, stride);
+    const uint count = SLAB_GPU_TEST_CASE_COUNT(StorageCase);
     if (id.x >= count)
     {
         return;

@@ -1,11 +1,20 @@
 #include "SlabCore/SlabReference.h"
 
 #include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <execution>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <numeric>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <thread>
+#include <atomic>
 #include <vector>
 
 namespace slab {
@@ -78,17 +87,92 @@ namespace slab {
 			return map[key];
 		}
 
+		// The tables' disk cache: a table is a pure function of its parameter, and a test builds hundreds of them (tens of
+		// CPU-seconds each run). Directory: SLAB_REFERENCE_CACHE, else %TEMP%/slab_reference_tables; "off" disables it.
+		// A file is <kind>_<parameter bits>.bin, kNodes x columns doubles. It is used only when a few nodes recomputed now
+		// equal the stored ones bit for bit, so a change to the quadrature (or its build) rejects and rewrites the file.
+		std::filesystem::path ReferenceCacheDirectory() {
+			static const std::filesystem::path directory = [] {
+				std::filesystem::path d;
+				if (const char* env = std::getenv("SLAB_REFERENCE_CACHE")) {
+					if (std::strcmp(env, "off") == 0) {
+						return std::filesystem::path();
+					}
+					d = env;
+				} else {
+					std::error_code ec;
+					d = std::filesystem::temp_directory_path(ec) / "slab_reference_tables";
+					if (ec) {
+						return std::filesystem::path();
+					}
+				}
+				std::error_code ec;
+				std::filesystem::create_directories(d, ec);
+				return ec ? std::filesystem::path() : d;
+			}();
+			return directory;
+		}
+
+		// values[i * columns + c] for node i: from the cache when its check nodes match, else node(i, row) on all cores.
+		template <typename Node> std::vector<double> BuildTable(const char* kind, double parameter, uint32_t columns, Node&& node) {
+			const size_t count = size_t(MuTable::kNodes) * columns;
+			std::vector<double> values(count);
+			const std::filesystem::path directory = ReferenceCacheDirectory();
+			std::filesystem::path file;
+			if (!directory.empty()) {
+				char name[64];
+				std::snprintf(name, sizeof(name), "%s_%016llx.bin", kind, static_cast<unsigned long long>(std::bit_cast<uint64_t>(parameter)));
+				file = directory / name;
+				std::ifstream in(file, std::ios::binary);
+				if (in.read(reinterpret_cast<char*>(values.data()), std::streamsize(count * sizeof(double))) && in.peek() == EOF) {
+					bool same = true;
+					for (const uint32_t i : { 0u, 7u, MuTable::kNodes / 2u + 3u, MuTable::kNodes - 1u }) {
+						std::vector<double> row(columns);
+						node(i, row.data());
+						same = same && std::memcmp(row.data(), values.data() + size_t(i) * columns, columns * sizeof(double)) == 0;
+					}
+					if (same) {
+						return values;
+					}
+				}
+			}
+			ParallelFill(MuTable::kNodes, [&](uint32_t i) { node(i, values.data() + size_t(i) * columns); });
+			if (!file.empty()) {
+				// Written beside and renamed, so a parallel process never reads half a file.
+				static std::atomic<uint32_t> serial{ 0 };
+				std::filesystem::path temporary = file;
+				temporary += "." + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + "." + std::to_string(serial++) + ".tmp";
+				bool written = false;
+				{
+					std::ofstream out(temporary, std::ios::binary);
+					written = static_cast<bool>(out.write(reinterpret_cast<const char*>(values.data()), std::streamsize(count * sizeof(double))));
+				}
+				std::error_code ec;
+				if (written) {
+					std::filesystem::rename(temporary, file, ec);
+				}
+				if (!written || ec) {
+					std::filesystem::remove(temporary, ec);
+				}
+			}
+			return values;
+		}
+
 		const GgxTables& GetGgxTables(double alpha) {
 			GgxTables& tables = FindEntry(g_ggxTables, alpha);
 			std::call_once(tables.built, [&] {
 				// Quadrature once per node, split into the two outputs.
+				const std::vector<double> ab = BuildTable("ggx", alpha, 2u, [&](uint32_t i, double* row) {
+					const GgxAlbedoTerms terms = GgxDirectionalAlbedoTermsDirect(alpha, MuTable::NodeMu(i));
+					row[0] = terms.a;
+					row[1] = terms.b;
+				});
 				std::vector<double> a(MuTable::kNodes);
 				std::vector<double> b(MuTable::kNodes);
-				ParallelFill(MuTable::kNodes, [&](uint32_t i) {
-					const GgxAlbedoTerms terms = GgxDirectionalAlbedoTermsDirect(alpha, MuTable::NodeMu(i));
-					a[i] = terms.a;
-					b[i] = terms.b;
-				});
+				for (uint32_t i = 0; i < MuTable::kNodes; ++i) {
+					a[i] = ab[2u * i];
+					b[i] = ab[2u * i + 1u];
+				}
 				tables.a = std::make_unique<MuTable>(std::move(a));
 				tables.b = std::make_unique<MuTable>(std::move(b));
 			});
@@ -98,8 +182,7 @@ namespace slab {
 		const MuTable& GetFonTable(double sigma) {
 			FonTable& entry = FindEntry(g_fonTables, sigma);
 			std::call_once(entry.built, [&] {
-				std::vector<double> values(MuTable::kNodes);
-				ParallelFill(MuTable::kNodes, [&](uint32_t i) { values[i] = FonDirectionalAlbedoDirect(sigma, MuTable::NodeMu(i)); });
+				std::vector<double> values = BuildTable("fon", sigma, 1u, [&](uint32_t i, double* row) { row[0] = FonDirectionalAlbedoDirect(sigma, MuTable::NodeMu(i)); });
 				entry.table = std::make_unique<MuTable>(std::move(values));
 			});
 			return *entry.table;

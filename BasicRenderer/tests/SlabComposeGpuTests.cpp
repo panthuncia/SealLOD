@@ -256,7 +256,7 @@ int main() {
 				if (batch.cases.empty()) {
 					return;
 				}
-				const std::vector<uint8_t> bytes = RunOnWarp(shader, { Bytes(batch.cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz) },
+				const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(batch.cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz) },
 					batch.cases.size() * 2 * sizeof(float) * 4, static_cast<uint32_t>((batch.cases.size() + 63) / 64));
 				batch.values.resize(batch.cases.size() * 8);
 				std::memcpy(batch.values.data(), bytes.data(), bytes.size());

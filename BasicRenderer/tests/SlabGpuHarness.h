@@ -1,19 +1,31 @@
 #pragma once
 
 // The slab GPU tests' harness: compile a compute shader with the vendored DXC (loaded from the runtime directory) and run it
-// once on WARP with structured-buffer inputs bound as root SRVs t0..tN-1 and one output as root UAV u0. Plain D3D12: no
-// renderer device or shader cache. Used by SlabGpuTests, SlabComposeGpuTests and SlabSurfaceGpuTests.
+// once with structured-buffer inputs bound as root SRVs t0..tN-1 and one output as root UAV u0. Plain D3D12: no renderer
+// device. Used by the slab and materials GPU tests.
+//
+// Device: the hardware GPU by default (the first high-performance adapter that is not software), WARP when
+// BR_GPU_TESTS_WARP=1 or no hardware adapter exists. WARP is the cross-check: tolerances hold on both. One device per process.
+//
+// DXIL cache: compiles are cached under %TEMP%/br_gpu_tests_dxil (BR_GPU_TESTS_DXIL_CACHE overrides the directory; "off"
+// disables it). An entry is keyed by the source, the arguments and dxcompiler.dll's size and time, and lists every file the
+// compile included with its content hash; a changed include misses. A warm rerun compiles nothing.
 
 #include <Windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -38,6 +50,151 @@ namespace slab_gpu_test {
 		}
 	}
 
+	namespace detail {
+		inline uint64_t Fnv64(const void* data, size_t size, uint64_t h = 1469598103934665603ull) {
+			const auto* p = static_cast<const uint8_t*>(data);
+			for (size_t i = 0; i < size; ++i) {
+				h = (h ^ p[i]) * 1099511628211ull;
+			}
+			return h;
+		}
+
+		inline bool ReadFileBytes(const std::filesystem::path& path, std::string& out) {
+			std::ifstream in(path, std::ios::binary);
+			if (!in) {
+				return false;
+			}
+			std::ostringstream buffer;
+			buffer << in.rdbuf();
+			out = buffer.str();
+			return true;
+		}
+
+		inline uint64_t FileHash(const std::filesystem::path& path) {
+			std::string bytes;
+			return ReadFileBytes(path, bytes) ? Fnv64(bytes.data(), bytes.size()) : 0ull;
+		}
+
+		// The cache directory, empty when the cache is off.
+		inline std::filesystem::path DxilCacheDirectory() {
+			static const std::filesystem::path directory = [] {
+				std::filesystem::path d;
+				if (const char* env = std::getenv("BR_GPU_TESTS_DXIL_CACHE")) {
+					if (std::string(env) == "off") {
+						return std::filesystem::path();
+					}
+					d = env;
+				} else {
+					std::error_code ec;
+					d = std::filesystem::temp_directory_path(ec) / "br_gpu_tests_dxil";
+					if (ec) {
+						return std::filesystem::path();
+					}
+				}
+				std::error_code ec;
+				std::filesystem::create_directories(d, ec);
+				return ec ? std::filesystem::path() : d;
+			}();
+			return directory;
+		}
+
+		// Wraps DXC's default include handler and records the files it opened.
+		class RecordingIncludeHandler final : public IDxcIncludeHandler {
+		public:
+			explicit RecordingIncludeHandler(ComPtr<IDxcIncludeHandler> inner) : m_inner(std::move(inner)) {}
+			HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR filename, IDxcBlob** includeSource) override {
+				const HRESULT hr = m_inner->LoadSource(filename, includeSource);
+				if (SUCCEEDED(hr) && filename) {
+					files.emplace_back(filename);
+				}
+				return hr;
+			}
+			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
+				if (riid == __uuidof(IDxcIncludeHandler) || riid == __uuidof(IUnknown)) {
+					*object = static_cast<IDxcIncludeHandler*>(this);
+					AddRef();
+					return S_OK;
+				}
+				*object = nullptr;
+				return E_NOINTERFACE;
+			}
+			ULONG STDMETHODCALLTYPE AddRef() override { return ++m_refs; }
+			ULONG STDMETHODCALLTYPE Release() override { return --m_refs; } // stack-owned
+			std::vector<std::wstring> files;
+
+		private:
+			ComPtr<IDxcIncludeHandler> m_inner;
+			std::atomic<ULONG> m_refs{ 1 };
+		};
+
+		// Entry layout: "dxil1\n", instruction count, dependency count, then per dependency its hash and path, then the DXIL.
+		inline bool LoadCachedDxil(const std::filesystem::path& entry, std::vector<uint8_t>& dxil, uint32_t& instructions) {
+			std::string bytes;
+			if (!ReadFileBytes(entry, bytes)) {
+				return false;
+			}
+			std::istringstream in(bytes);
+			std::string magic;
+			std::getline(in, magic);
+			if (magic != "dxil1") {
+				return false;
+			}
+			size_t dependencies = 0;
+			in >> instructions >> dependencies;
+			for (size_t i = 0; i < dependencies; ++i) {
+				uint64_t hash = 0;
+				in >> hash;
+				in.get();
+				std::string path;
+				std::getline(in, path);
+				if (!in || FileHash(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()))) != hash) {
+					return false;
+				}
+			}
+			size_t size = 0;
+			in >> size;
+			in.get();
+			if (!in || size == 0) {
+				return false;
+			}
+			dxil.resize(size);
+			in.read(reinterpret_cast<char*>(dxil.data()), static_cast<std::streamsize>(size));
+			return static_cast<size_t>(in.gcount()) == size;
+		}
+
+		inline void StoreCachedDxil(const std::filesystem::path& entry, const std::vector<uint8_t>& dxil, uint32_t instructions,
+			const std::vector<std::filesystem::path>& dependencies) {
+			std::ostringstream out;
+			out << "dxil1\n" << instructions << ' ' << dependencies.size() << '\n';
+			for (const auto& dependency : dependencies) {
+				const uint64_t hash = FileHash(dependency);
+				if (hash == 0ull) {
+					return; // a dependency this process cannot read back: do not cache
+				}
+				const std::u8string utf8 = dependency.u8string();
+				out << hash << ' ' << std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size()) << '\n';
+			}
+			out << dxil.size() << '\n';
+			out.write(reinterpret_cast<const char*>(dxil.data()), static_cast<std::streamsize>(dxil.size()));
+			// Written beside and renamed, so a parallel test never reads half an entry.
+			static std::atomic<uint32_t> serial{ 0 };
+			std::filesystem::path temporary = entry;
+			temporary += "." + std::to_string(GetCurrentProcessId()) + "." + std::to_string(serial++) + ".tmp";
+			{
+				std::ofstream file(temporary, std::ios::binary);
+				const std::string text = out.str();
+				file.write(text.data(), static_cast<std::streamsize>(text.size()));
+				if (!file) {
+					return;
+				}
+			}
+			if (!MoveFileExW(temporary.c_str(), entry.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+				std::error_code ec;
+				std::filesystem::remove(temporary, ec);
+			}
+		}
+	} // namespace detail
+
 	// Compiles entry point CSMain as cs_6_0 at -O3, with includeDirectory on the include path and each define (NAME=VALUE).
 	// instructionCount, when given, receives the DXIL instruction count (disassembly lines that compute or call). target
 	// overrides the profile (MaterialsNodeImportGpuTests also compiles at the renderer's default, cs_6_6).
@@ -61,10 +218,9 @@ namespace slab_gpu_test {
 		ComPtr<IDxcCompiler3> compiler;
 		Check(create(CLSID_DxcUtils, IID_PPV_ARGS(&utils)), "DxcUtils");
 		Check(create(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)), "DxcCompiler");
-		ComPtr<IDxcIncludeHandler> includes;
-		Check(utils->CreateDefaultIncludeHandler(&includes), "include handler");
-		ComPtr<IDxcBlobEncoding> source;
-		Check(utils->LoadFile(path, nullptr, &source), "load shader");
+		ComPtr<IDxcIncludeHandler> defaultIncludes;
+		Check(utils->CreateDefaultIncludeHandler(&defaultIncludes), "include handler");
+		detail::RecordingIncludeHandler includes(defaultIncludes);
 		std::vector<const wchar_t*> arguments = { path, L"-T", target, L"-E", L"CSMain", L"-O3" };
 		for (const std::wstring& directory : includeDirectories) {
 			arguments.push_back(L"-I");
@@ -74,9 +230,53 @@ namespace slab_gpu_test {
 			arguments.push_back(L"-D");
 			arguments.push_back(define.c_str());
 		}
+		// BR_GPU_TESTS_DXC_ARGS: extra DXC arguments, space separated (for example -Od), for bisecting a device difference.
+		static const std::vector<std::wstring> extraArguments = [] {
+			std::vector<std::wstring> extra;
+			if (const char* env = std::getenv("BR_GPU_TESTS_DXC_ARGS")) {
+				std::istringstream in(env);
+				std::string word;
+				while (in >> word) {
+					extra.emplace_back(word.begin(), word.end());
+				}
+			}
+			return extra;
+		}();
+		for (const std::wstring& argument : extraArguments) {
+			arguments.push_back(argument.c_str());
+		}
+		// The cache entry: the arguments, the compiler binary and whether an instruction count is wanted.
+		const std::filesystem::path cacheDirectory = detail::DxilCacheDirectory();
+		std::filesystem::path cacheEntry;
+		if (!cacheDirectory.empty()) {
+			wchar_t dllPath[MAX_PATH] = {};
+			GetModuleFileNameW(dxc, dllPath, MAX_PATH);
+			WIN32_FILE_ATTRIBUTE_DATA dll{};
+			GetFileAttributesExW(dllPath, GetFileExInfoStandard, &dll);
+			uint64_t key = detail::Fnv64(&dll.nFileSizeLow, sizeof(dll.nFileSizeLow));
+			key = detail::Fnv64(&dll.ftLastWriteTime, sizeof(dll.ftLastWriteTime), key);
+			const uint32_t wantsCount = instructionCount ? 1u : 0u;
+			key = detail::Fnv64(&wantsCount, sizeof(wantsCount), key);
+			for (const wchar_t* argument : arguments) {
+				key = detail::Fnv64(argument, (std::wcslen(argument) + 1) * sizeof(wchar_t), key);
+			}
+			char name[32];
+			std::snprintf(name, sizeof(name), "%016llx.dxil", static_cast<unsigned long long>(key));
+			cacheEntry = cacheDirectory / name;
+			std::vector<uint8_t> cached;
+			uint32_t instructions = 0;
+			if (detail::LoadCachedDxil(cacheEntry, cached, instructions)) {
+				if (instructionCount) {
+					*instructionCount = instructions;
+				}
+				return cached;
+			}
+		}
+		ComPtr<IDxcBlobEncoding> source;
+		Check(utils->LoadFile(path, nullptr, &source), "load shader");
 		DxcBuffer buffer{ source->GetBufferPointer(), source->GetBufferSize(), DXC_CP_ACP };
 		ComPtr<IDxcResult> result;
-		Check(compiler->Compile(&buffer, arguments.data(), static_cast<UINT32>(arguments.size()), includes.Get(), IID_PPV_ARGS(&result)), "Compile");
+		Check(compiler->Compile(&buffer, arguments.data(), static_cast<UINT32>(arguments.size()), &includes, IID_PPV_ARGS(&result)), "Compile");
 		HRESULT status = S_OK;
 		result->GetStatus(&status);
 		ComPtr<IDxcBlobUtf8> errors;
@@ -106,7 +306,15 @@ namespace slab_gpu_test {
 			*instructionCount = count;
 		}
 		const auto* bytes = static_cast<const uint8_t*>(object->GetBufferPointer());
-		return { bytes, bytes + object->GetBufferSize() };
+		std::vector<uint8_t> dxil(bytes, bytes + object->GetBufferSize());
+		if (!cacheEntry.empty()) {
+			std::vector<std::filesystem::path> dependencies{ std::filesystem::path(path) };
+			for (const std::wstring& file : includes.files) {
+				dependencies.emplace_back(file);
+			}
+			detail::StoreCachedDxil(cacheEntry, dxil, instructionCount ? *instructionCount : 0u, dependencies);
+		}
+		return dxil;
 	}
 
 	inline ComPtr<ID3D12Resource> MakeBuffer(ID3D12Device* device, D3D12_HEAP_TYPE heap, size_t bytes, D3D12_RESOURCE_STATES state,
@@ -134,30 +342,98 @@ namespace slab_gpu_test {
 		return { begin, begin + values.size() * sizeof(T) };
 	}
 
+	// True when the tests are asked to run on WARP (BR_GPU_TESTS_WARP=1).
+	inline bool UseWarp() {
+		static const bool warp = [] {
+			const char* env = std::getenv("BR_GPU_TESTS_WARP");
+			return env && env[0] != '\0' && env[0] != '0';
+		}();
+		return warp;
+	}
+
+	// The process's device: the first high-performance hardware adapter, or WARP (UseWarp, or no hardware adapter). Its
+	// description is printed once, so a log says which device a result came from.
+	inline ID3D12Device* TestDevice(bool& isWarp) {
+		static std::mutex deviceMutex;
+		const std::lock_guard<std::mutex> lock(deviceMutex);
+		static ComPtr<ID3D12Device> device;
+		static bool warp = false;
+		if (!device) {
+			if (const char* debug = std::getenv("BR_GPU_TESTS_DEBUG_LAYER"); debug && debug[0] == '1') {
+				ComPtr<ID3D12Debug> layer;
+				if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&layer)))) {
+					layer->EnableDebugLayer();
+				}
+			}
+			ComPtr<IDXGIFactory6> factory;
+			Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "factory");
+			ComPtr<IDXGIAdapter1> adapter;
+			if (!UseWarp()) {
+				for (UINT i = 0; factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter)) != DXGI_ERROR_NOT_FOUND; ++i) {
+					DXGI_ADAPTER_DESC1 desc{};
+					adapter->GetDesc1(&desc);
+					if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+						SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+						break;
+					}
+					device.Reset();
+					adapter.Reset();
+				}
+			}
+			if (!device) {
+				ComPtr<IDXGIAdapter> software;
+				Check(factory->EnumWarpAdapter(IID_PPV_ARGS(&software)), "WARP adapter");
+				Check(D3D12CreateDevice(software.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)), "device");
+				Check(software.As(&adapter), "adapter");
+				warp = true;
+			}
+			DXGI_ADAPTER_DESC1 desc{};
+			adapter->GetDesc1(&desc);
+			std::printf("GPU tests on %ls%s\n", desc.Description, warp ? " (WARP)" : "");
+			std::fflush(stdout);
+		}
+		isWarp = warp;
+		return device.Get();
+	}
+
+	// True when the process's device is WARP (asked for, or no hardware adapter). Creates the device.
+	inline bool TestDeviceIsWarp() {
+		bool warp = false;
+		TestDevice(warp);
+		return warp;
+	}
+
 	// Runs the shader once over groupsX groups, inputs[i] bound as root SRV ti, and returns the outputBytes of the UAV u0.
-	// Serialized process-wide: WARP's shader JIT crashes intermittently (d3d10warp FeCleanup::Pass2, in Task_CompileShader)
-	// when several WARP devices compile at once, seen in 6 of 48 loaded SlabComposeGpuTests runs (2026-12-07). DXC
-	// compiles, the slow part, stay concurrent.
-	inline std::vector<uint8_t> RunOnWarp(const std::vector<uint8_t>& shader, const std::vector<std::vector<uint8_t>>& inputs, size_t outputBytes,
+	// Each call has its own queue, list and fence, so calls from several threads overlap on a hardware device. On WARP they
+	// are serialized process-wide: WARP's shader JIT crashes intermittently (d3d10warp FeCleanup::Pass2, in
+	// Task_CompileShader) when several WARP devices compile at once, seen in 6 of 48 loaded SlabComposeGpuTests runs
+	// (2026-12-07).
+	inline std::vector<uint8_t> RunOnGpu(const std::vector<uint8_t>& shader, const std::vector<std::vector<uint8_t>>& inputs, size_t outputBytes,
 		uint32_t groupsX) {
 		static std::mutex warpMutex;
-		const std::lock_guard<std::mutex> lock(warpMutex);
-		ComPtr<IDXGIFactory6> factory;
-		Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "factory");
-		ComPtr<IDXGIAdapter> warp;
-		Check(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)), "WARP adapter");
-		ComPtr<ID3D12Device> device;
-		Check(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)), "device");
+		bool isWarp = false;
+		ID3D12Device* const device = TestDevice(isWarp);
+		std::unique_lock<std::mutex> lock(warpMutex, std::defer_lock);
+		if (isWarp) {
+			lock.lock();
+		}
 
-		std::vector<D3D12_ROOT_PARAMETER> parameters(inputs.size() + 1);
+		// Root SRVs t0..tN-1, the UAV u0, then t0's byte size as a root constant at b0 space9 (slab_gpu_test_count.hlsli):
+		// root SRVs carry no size, and GetDimensions on them returns 0 on NVIDIA.
+		std::vector<D3D12_ROOT_PARAMETER> parameters(inputs.size() + 2);
 		for (size_t i = 0; i < inputs.size(); ++i) {
 			parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
 			parameters[i].Descriptor.ShaderRegister = static_cast<UINT>(i);
 			parameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 		}
-		parameters.back().ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-		parameters.back().Descriptor.ShaderRegister = 0;
-		parameters.back().ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+		D3D12_ROOT_PARAMETER& uav = parameters[inputs.size()];
+		uav.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+		uav.Descriptor.ShaderRegister = 0;
+		uav.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+		D3D12_ROOT_PARAMETER& sizes = parameters.back();
+		sizes.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+		sizes.Constants = { 0, 9, 1 };
+		sizes.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 		D3D12_ROOT_SIGNATURE_DESC rootDesc{ static_cast<UINT>(parameters.size()), parameters.data(), 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE };
 		ComPtr<ID3DBlob> rootBlob;
 		ComPtr<ID3DBlob> rootErrors;
@@ -182,9 +458,15 @@ namespace slab_gpu_test {
 		std::vector<ComPtr<ID3D12Resource>> keep;
 		std::vector<ComPtr<ID3D12Resource>> gpuInputs;
 		std::vector<D3D12_RESOURCE_BARRIER> barriers;
-		for (const auto& bytes : inputs) {
-			auto upload = MakeBuffer(device.Get(), D3D12_HEAP_TYPE_UPLOAD, bytes.size(), D3D12_RESOURCE_STATE_GENERIC_READ);
-			auto input = MakeBuffer(device.Get(), D3D12_HEAP_TYPE_DEFAULT, bytes.size(), D3D12_RESOURCE_STATE_COPY_DEST);
+		// BR_GPU_TESTS_GUARD=1: every input is followed by 64 KiB of 0xFF bytes (NaN as floats), so a read past an input's end
+		// shows in the results on any device (root SRVs have no bounds).
+		const char* guardEnv = std::getenv("BR_GPU_TESTS_GUARD");
+		const size_t guard = guardEnv && guardEnv[0] == '1' ? 65536u : 0u;
+		for (const auto& unguarded : inputs) {
+			std::vector<uint8_t> bytes = unguarded;
+			bytes.resize(unguarded.size() + guard, 0xFFu);
+			auto upload = MakeBuffer(device, D3D12_HEAP_TYPE_UPLOAD, bytes.size(), D3D12_RESOURCE_STATE_GENERIC_READ);
+			auto input = MakeBuffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes.size(), D3D12_RESOURCE_STATE_COPY_DEST);
 			void* mapped = nullptr;
 			Check(upload->Map(0, nullptr, &mapped), "map upload");
 			std::memcpy(mapped, bytes.data(), bytes.size());
@@ -200,9 +482,9 @@ namespace slab_gpu_test {
 			keep.push_back(upload);
 			gpuInputs.push_back(input);
 		}
-		auto output = MakeBuffer(device.Get(), D3D12_HEAP_TYPE_DEFAULT, outputBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+		auto output = MakeBuffer(device, D3D12_HEAP_TYPE_DEFAULT, outputBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
 			D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-		auto readback = MakeBuffer(device.Get(), D3D12_HEAP_TYPE_READBACK, outputBytes, D3D12_RESOURCE_STATE_COPY_DEST);
+		auto readback = MakeBuffer(device, D3D12_HEAP_TYPE_READBACK, outputBytes, D3D12_RESOURCE_STATE_COPY_DEST);
 		list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
 		list->SetComputeRootSignature(root.Get());
 		// Root SRV/UAV views of structured buffers: the shader reads the element count from the stride it declares.
@@ -210,6 +492,7 @@ namespace slab_gpu_test {
 			list->SetComputeRootShaderResourceView(static_cast<UINT>(i), gpuInputs[i]->GetGPUVirtualAddress());
 		}
 		list->SetComputeRootUnorderedAccessView(static_cast<UINT>(gpuInputs.size()), output->GetGPUVirtualAddress());
+		list->SetComputeRoot32BitConstant(static_cast<UINT>(gpuInputs.size() + 1), inputs.empty() ? 0u : static_cast<UINT>(inputs[0].size()), 0);
 		list->Dispatch(groupsX, 1, 1);
 		D3D12_RESOURCE_BARRIER barrier{};
 		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -230,12 +513,24 @@ namespace slab_gpu_test {
 		// Bounded, so a shader that never finishes fails the test instead of hanging it until ctest's timeout.
 		if (WaitForSingleObject(event, 45000) != WAIT_OBJECT_0) {
 			// Releasing the device would wait on the dispatch, so report and leave now.
-			std::fputs("WARP dispatch did not finish within 45 s\n", stderr);
+			std::fputs(isWarp ? "WARP dispatch did not finish within 45 s\n" : "GPU dispatch did not finish within 45 s\n", stderr);
 			std::fflush(stderr);
 			std::_Exit(1);
 		}
 		CloseHandle(event);
 		Check(device->GetDeviceRemovedReason(), "device removed");
+		if (ComPtr<ID3D12InfoQueue> info; SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&info)))) {
+			for (UINT64 i = 0; i < info->GetNumStoredMessages(); ++i) {
+				SIZE_T size = 0;
+				info->GetMessage(i, nullptr, &size);
+				std::vector<uint8_t> storage(size);
+				auto* message = reinterpret_cast<D3D12_MESSAGE*>(storage.data());
+				if (SUCCEEDED(info->GetMessage(i, message, &size))) {
+					std::fprintf(stderr, "D3D12: %s\n", message->pDescription);
+				}
+			}
+			info->ClearStoredMessages();
+		}
 
 		std::vector<uint8_t> values(outputBytes);
 		void* mapped = nullptr;

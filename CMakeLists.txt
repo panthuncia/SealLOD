@@ -530,16 +530,22 @@ if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
         target_compile_options(MaterialsSurfaceGpuTests PRIVATE /Zc:preprocessor /EHsc)
     endif()
     add_dependencies(MaterialsSurfaceGpuTests BasicRenderer_MaterialsShaders)
-    # One ctest per part (each under 60 s; WARP's JIT of the large modes dominates).
+    # One ctest per part. The GPU tests run on the hardware GPU (SlabGpuHarness.h; BR_GPU_TESTS_WARP=1 for WARP). The fit part
+    # stays on WARP: on the RTX 5070 4 of 144 fold plans differ from ApplyFitPlan (Materials_Cutover.md, "Test turnaround").
     foreach(_materials_surface_part record fit compose lighting emission cost kernel)
         set(_materials_surface_test "MaterialsSurfaceGpuTests.${_materials_surface_part}")
         add_test(NAME ${_materials_surface_test} COMMAND MaterialsSurfaceGpuTests --only ${_materials_surface_part}
             ${_materials_surface_args} ${_materials_surface_fixtures})
+        set(_materials_surface_env "")
+        if(_materials_surface_part STREQUAL "fit")
+            set(_materials_surface_env "BR_GPU_TESTS_WARP=set:1")
+        endif()
         if(BASICRENDERER_TEST_RUNTIME_DIR)
             set_tests_properties(${_materials_surface_test} PROPERTIES WORKING_DIRECTORY "${BASICRENDERER_TEST_RUNTIME_DIR}"
-                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR};${_materials_surface_env}")
         else()
-            set_tests_properties(${_materials_surface_test} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/BasicRenderer")
+            set_tests_properties(${_materials_surface_test} PROPERTIES
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/BasicRenderer;${_materials_surface_env}")
         endif()
     endforeach()
 endif()

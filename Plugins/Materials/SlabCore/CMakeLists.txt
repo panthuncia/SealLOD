@@ -23,6 +23,7 @@ add_library(SlabCore STATIC
     "include/SlabCore/MaterialReport.h"
     "include/SlabCore/MaterialTypes.h"
     "include/SlabCore/MaterialValidate.h"
+    "include/SlabCore/ParallelFor.h"
     "include/SlabCore/SlabCompiler.h"
     "include/SlabCore/SlabCompose.h"
     "include/SlabCore/SlabFit.h"

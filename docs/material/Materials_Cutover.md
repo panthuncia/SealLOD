@@ -918,6 +918,54 @@ ft_on region capture above.
 **Pool and errors.** No `record pool grown`: the pool stays at 16,384 words. No cursor error, no 0xE0000000, no refused
 demand, no "does not bind" or "does not compile" warning, no device removal.
 
+### Test turnaround (2026-12-10)
+
+The material test set (`ctest -R "^(Slab|Material)" -j16`, 46 tests) took 125 s. Now:
+
+| Run | Before | After |
+|---|---|---|
+| Warm (nothing changed since the last run) | 125 s | 9.5 s |
+| After a shader edit (DXIL cache cold) | 125 s | 26.5 s |
+| Fully cold (both caches empty) | 125 s | 100.6 s |
+| GPU tests on WARP (`BR_GPU_TESTS_WARP=1`, caches warm) | (all ran on WARP) | 19.5 s |
+
+Where the time went. The slowest tests were not GPU-bound:
+- Reference tables. The f64 reference (`SlabReference.cpp`) builds a GGX table per roughness and a FON table per sigma: 1025
+  nodes of a 128 x 128 quadrature each. The lighting test alone built 452 GGX and 197 FON tables, about 400 CPU-seconds, on
+  all 24 cores already. Threading the case sweeps cannot help that. MaterialDescriptionGraphTests, SlabFitTests and the
+  surface tests' CPU halves were the same cost.
+- DXC. Some test shaders take 5-19 s to compile, every run.
+- WARP. 1-13 s per dispatch.
+
+What changed:
+- Reference tables are cached on disk (`%TEMP%/slab_reference_tables`; `SLAB_REFERENCE_CACHE` sets the directory, "off"
+  disables it). A file is used only when four of its nodes, recomputed now, equal the stored ones bit for bit. So a change to
+  the quadrature, or a different build of it, rewrites the file. The renderer's compiler also builds these tables (the fit
+  check's `NormalFormModel`), so binds get the cache too.
+- The GPU test harness (`SlabGpuHarness.h`):
+  - caches DXIL (`%TEMP%/br_gpu_tests_dxil`; `BR_GPU_TESTS_DXIL_CACHE`). An entry lists every included file with its
+    content hash.
+  - runs on the hardware GPU. `BR_GPU_TESTS_WARP=1` runs on WARP, the cross-check. One device per process.
+  - lets hardware dispatches from several threads overlap. WARP stays serialized (its JIT crash).
+  - passes t0's byte size as a root constant (b0 space9, `tests/data/slab_gpu_test_count.hlsli`). Root SRVs carry no size:
+    `GetDimensions` on them returned the size on WARP and 0 on NVIDIA, so seven test shaders ran no cases on hardware.
+  - Debug aids: `BR_GPU_TESTS_DEBUG_LAYER=1` (D3D12 debug layer, messages printed), `BR_GPU_TESTS_GUARD=1` (64 KiB of NaN
+    after every input, to catch reads past the end), `BR_GPU_TESTS_DXC_ARGS` (extra DXC arguments, such as -Od).
+- `slab::ParallelFor` (`SlabCore/ParallelFor.h`): the surface tests' lighting, emission and fit references and the codegen
+  test's cases run on all threads. Each case writes its own slot and the results are reduced in index order, so output does
+  not depend on the thread count (`BR_TEST_THREADS=1` runs inline).
+
+Tolerances on hardware:
+- MaterialsNodeImportGpuTests: 1e-4 absolute plus relative on hardware, 1e-5 on WARP. The RTX 5070's intrinsics reached
+  3.34 of 1e-5 (artistic_ior's extinction through log) and 2.42 (fractal2d).
+- Every other GPU test passes on both devices with its existing tolerances.
+
+Open: `MaterialsSurfaceGpuTests.fit` runs on WARP (the ctest sets `BR_GPU_TESTS_WARP`). On the RTX 5070, 4 of 144 fit plans
+differ from `ApplyFitPlan`: random 50, 67, 92 and 123, all with folds. For two of them the response is the same; for 92 and 123
+it differs by 12% and 35%. It is not DXC's optimizer (-Od gives the same numbers), not denormals (WARP with ftz passes), and not a
+read past an input (the guard). The renderer runs this code on this GPU, so the fold path may differ on hardware in the app.
+Next step: narrow it to an operation with `MaterialsFitFoldCover`'s intermediate values.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:

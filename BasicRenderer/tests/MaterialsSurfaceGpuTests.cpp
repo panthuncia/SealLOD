@@ -36,6 +36,7 @@
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
+#include "SlabCore/ParallelFor.h"
 #include "SlabCore/SlabFit.h"
 #include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabNormalForm.h"
@@ -109,7 +110,7 @@ namespace {
 		const auto start = std::chrono::steady_clock::now();
 		const SlabTables &t = BakedSlabTables();
 		const auto nonEmpty = [](const std::vector<uint32_t> &v) { return v.empty() ? std::vector<uint32_t>{0u} : v; };
-		const std::vector<uint8_t> bytes = RunOnWarp(shader,
+		const std::vector<uint8_t> bytes = RunOnGpu(shader,
 			{Bytes(nonEmpty(cases)), Bytes(nonEmpty(aux)), Bytes(nonEmpty(second)),
 			 Bytes(std::vector<uint32_t>{threads, static_cast<uint32_t>(second.size())}), Bytes(t.ggx), Bytes(t.fon),
 			 Bytes(t.average), Bytes(t.fuzz)},
@@ -885,22 +886,43 @@ namespace {
 		}
 		const uint32_t n = static_cast<uint32_t>(cases.size());
 		const std::vector<uint32_t> out = Run(Shader(kFit), forms, aux, {}, n * kFormWords, n);
+		// The reference per case on all threads (slab::ParallelFor); failures and the worst values are reduced in order.
+		struct FitResult {
+			NormalForm expect;
+			RecordSurface got;
+			bool same = false;
+			double fe = 0.0, re = 0.0;
+		};
+		std::vector<FitResult> results(n);
+		slab::ParallelFor(n, [&](size_t i) {
+			FitResult &x = results[i];
+			x.expect = ApplyFitPlan(BakedSlabTables(), WithoutAnnotations(cases[i].surface.form), cases[i].plan);
+			x.got = GetForm(out.data() + i * kFormWords);
+			x.same = SameStructure(x.expect, x.got.form);
+			if (x.same) {
+				x.fe = FormDifference(x.got.form, x.expect);
+				// The response (NormalFormModel, milliseconds per form) on the fixtures and every third random case.
+				x.re = i % 3 == 0 || cases[i].name.rfind("random", 0) != 0 ? ResponseDifference(x.got.form, x.expect, 8) : 0.0;
+			}
+		});
 		Worst params, response;
 		for (uint32_t i = 0; i < n; ++i) {
-			const NormalForm expect = ApplyFitPlan(BakedSlabTables(), WithoutAnnotations(cases[i].surface.form), cases[i].plan);
-			const RecordSurface got = GetForm(out.data() + i * kFormWords);
-			if (!SameStructure(expect, got.form)) {
+			const NormalForm &expect = results[i].expect;
+			const RecordSurface &got = results[i].got;
+			if (!results[i].same) {
 				Fail(std::format("fit {}: the GPU's fitted structure differs ({} closures vs {})", cases[i].name, got.form.closures.size(), expect.closures.size()));
 				continue;
 			}
-			const double fe = FormDifference(got.form, expect);
-			// The response (NormalFormModel, milliseconds per form) on the fixtures and every third random case.
-			const double re = i % 3 == 0 || cases[i].name.rfind("random", 0) != 0 ? ResponseDifference(got.form, expect, 8) : 0.0;
+			const double fe = results[i].fe;
+			const double re = results[i].re;
 			if (re > 5.0e-2 && std::getenv("MATERIALS_SURFACE_DEBUG") && response.value <= 5.0e-2) {
 				std::printf("  fit %s: %s\n", cases[i].name.c_str(), cases[i].plan.Describe().c_str());
 				Print("input", cases[i].surface.form);
 				Print("cpu", expect);
 				Print("gpu", got.form);
+			}
+			if ((fe > 1.0e-2 || re > 1.0e-2) && std::getenv("MATERIALS_SURFACE_DEBUG")) {
+				std::printf("  fit %s (%s): parameters %.3g, response %.3g\n", cases[i].name.c_str(), cases[i].plan.Describe().c_str(), fe, re);
 			}
 			params.Add(fe, cases[i].name + " " + cases[i].plan.Describe());
 			response.Add(re, cases[i].name);
@@ -1225,18 +1247,29 @@ namespace {
 		const uint32_t pairs = static_cast<uint32_t>(Directions().size());
 		const std::vector<uint32_t> out = Run(Shader(kLight), cases, pool, dirs, n * pairs * 6, n);
 		const auto cpuStart = std::chrono::steady_clock::now();
-		Worst worst;
-		uint32_t stateSums = 0;
-		for (uint32_t i = 0; i < n; ++i) {
+		// The reference per surface on all threads (slab::ParallelFor), reduced in order.
+		std::vector<double> errors(size_t(n) * pairs);
+		std::vector<uint8_t> stateSum(n);
+		slab::ParallelFor(n, [&](size_t i) {
 			const NormalFormModel model(decoded[i].form);
-			stateSums += (DecodeRecordHeader(EncodeSurface(surfaces[i].second).header).stateSum) ? 1u : 0u;
+			stateSum[i] = DecodeRecordHeader(EncodeSurface(surfaces[i].second).header).stateSum ? 1u : 0u;
 			for (uint32_t p = 0; p < pairs; ++p) {
 				const auto &d = Directions()[p];
 				const Vec3 expect = model.Evaluate(d[0], d[1]) * d[0].z;
 				const uint32_t *w = out.data() + (i * pairs + p) * 6;
 				const Vec3 got = Vec3{D(w[0]), D(w[1]), D(w[2])} + Vec3{D(w[3]), D(w[4]), D(w[5])};
 				const double scale = (std::max)({expect.x, expect.y, expect.z}) + 0.02;
-				worst.Add(Diff(got, expect) / scale, std::format("{} pair {}", surfaces[i].first, p));
+				errors[i * pairs + p] = Diff(got, expect) / scale;
+			}
+		});
+		Worst worst;
+		uint32_t stateSums = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			stateSums += stateSum[i];
+			for (uint32_t p = 0; p < pairs; ++p) {
+				if (errors[i * pairs + p] > worst.value) {
+					worst.Add(errors[i * pairs + p], std::format("{} pair {}", surfaces[i].first, p));
+				}
 			}
 		}
 		if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
@@ -1270,24 +1303,34 @@ namespace {
 		const std::vector<uint32_t> eo = Run(Shader(kEmission), forms, {}, views, m * pairs * 3, m * pairs);
 		const std::vector<uint32_t> et = Run(Shader(kEmission, {L"MATERIALS_SURFACE_TEST_EMISSION_TREE=1"}), forms, {}, views, m * pairs * 3, m * pairs);
 		// Node-id sums on every form; the canonical tree's (MaterialsTreeEmissionAt) on pruned forms of at most 4 closures.
-		Worst emission, treeEmission;
-		uint32_t treeForms = 0;
-		for (uint32_t i = 0; i < m; ++i) {
+		// The reference per form on all threads (slab::ParallelFor), reduced in order.
+		std::vector<double> errors(size_t(m) * pairs), treeErrors(size_t(m) * pairs);
+		std::vector<uint8_t> isTree(m);
+		slab::ParallelFor(m, [&](size_t i) {
 			const NormalForm &form = emitting[i].second.form;
 			const NormalFormModel model(form);
 			bool tree = form.closures.size() <= 4;
 			for (const NormalFormClosure &c : form.closures) {
 				tree = tree && c.weight > 0.0;
 			}
-			treeForms += tree ? 1u : 0u;
+			isTree[i] = tree ? 1u : 0u;
 			for (uint32_t p = 0; p < pairs; ++p) {
 				const Vec3 expect = model.Emission(Directions()[p][1]);
 				const double scale = (std::max)({expect.x, expect.y, expect.z}) + 0.02;
 				const uint32_t *w = eo.data() + (i * pairs + p) * 3;
 				const uint32_t *wt = et.data() + (i * pairs + p) * 3;
-				emission.Add(Diff(Vec3{D(w[0]), D(w[1]), D(w[2])}, expect) / scale, emitting[i].first);
-				if (tree) {
-					treeEmission.Add(Diff(Vec3{D(wt[0]), D(wt[1]), D(wt[2])}, expect) / scale, emitting[i].first);
+				errors[i * pairs + p] = Diff(Vec3{D(w[0]), D(w[1]), D(w[2])}, expect) / scale;
+				treeErrors[i * pairs + p] = Diff(Vec3{D(wt[0]), D(wt[1]), D(wt[2])}, expect) / scale;
+			}
+		});
+		Worst emission, treeEmission;
+		uint32_t treeForms = 0;
+		for (uint32_t i = 0; i < m; ++i) {
+			treeForms += isTree[i];
+			for (uint32_t p = 0; p < pairs; ++p) {
+				emission.Add(errors[i * pairs + p], emitting[i].first);
+				if (isTree[i]) {
+					treeEmission.Add(treeErrors[i * pairs + p], emitting[i].first);
 				}
 			}
 		}

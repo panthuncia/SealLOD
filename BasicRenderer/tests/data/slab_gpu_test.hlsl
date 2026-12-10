@@ -13,15 +13,14 @@ struct SlabGpuCase
     float4 fon;                 // fon(v), fon(l), fon average
 };
 
+#include "slab_gpu_test_count.hlsli"
 StructuredBuffer<SlabGpuCase> cases : register(t0);
 RWStructuredBuffer<float4> results : register(u0);
 
 [numthreads(64, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
-    uint count;
-    uint stride;
-    cases.GetDimensions(count, stride);
+    const uint count = SLAB_GPU_TEST_CASE_COUNT(SlabGpuCase);
     if (id.x >= count)
     {
         return;

@@ -146,7 +146,7 @@ int main() {
 		std::printf("mx_stdlib_test.hlsl: %u DXIL instructions (cs_6_0), %u (cs_6_6)\n", instructions, instructions66);
 		std::fflush(stdout);
 
-		const std::vector<uint8_t> bytes = RunOnWarp(shader, { Bytes(packed) }, cases.size() * resultWords * sizeof(uint32_t),
+		const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(packed) }, cases.size() * resultWords * sizeof(uint32_t),
 			static_cast<uint32_t>((cases.size() + 63) / 64));
 		std::vector<uint32_t> gpu(cases.size() * resultWords);
 		std::memcpy(gpu.data(), bytes.data(), bytes.size());
@@ -154,9 +154,11 @@ int main() {
 		// Tolerance: the twins share their source, so the differences are the intrinsics' (sin, cos, log, pow, sqrt and DXC's
 		// expansions) and contraction. Absolute plus relative, for the outputs that are not O(1) (artistic_ior's extinction,
 		// unpremult). Measured 2026-12-09 on WARP: worst 0.58 of this (flake3d's normal through sin, cos and sqrt), rotate2d
-		// 0.41, splits 0.36 (smoothstep), noise and worley about 0.02; every other function exact.
-		constexpr double kAbsolute = 1.0e-5;
-		constexpr double kRelative = 1.0e-5;
+		// 0.41, splits 0.36 (smoothstep), noise and worley about 0.02; every other function exact. Hardware intrinsics are only
+		// as precise as D3D requires, so a hardware device gets 1e-4: measured 2026-12-10 on an RTX 5070 Laptop GPU, worst 3.34 of
+		// 1e-5 (artistic_ior's extinction through log), fractal2d 2.42.
+		const double kAbsolute = TestDeviceIsWarp() ? 1.0e-5 : 1.0e-4;
+		const double kRelative = kAbsolute;
 		size_t failures = 0;
 		double worstOverall = 0.0;
 		for (uint32_t i = 0; i < functions.size(); ++i) {

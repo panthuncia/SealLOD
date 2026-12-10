@@ -41,6 +41,7 @@
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialDerivatives.h"
 #include "SlabCore/MaterialHlsl.h"
+#include "SlabCore/ParallelFor.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
@@ -843,7 +844,7 @@ namespace {
 															 Bytes(BakedSlabTables().fuzz)};
 		const Layout layout = LayoutOf(g);
 		const size_t bytes = static_cast<size_t>(kPoints) * layout.Stride() * sizeof(float);
-		const std::vector<uint8_t> out = RunOnWarp(shader, buffers, bytes, kPoints);
+		const std::vector<uint8_t> out = RunOnGpu(shader, buffers, bytes, kPoints);
 		c.values.resize(bytes / sizeof(float));
 		std::memcpy(c.values.data(), out.data(), bytes);
 		CheckCase(c, points);
@@ -900,6 +901,7 @@ namespace {
 		const double compileSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 		size_t ran = 0, passed = 0;
 		std::set<uint64_t> programs;
+		std::vector<Case *> toRun;
 		for (Case &c : cases) {
 			if (!c.failure.empty()) {
 				continue;
@@ -910,18 +912,24 @@ namespace {
 				continue;
 			}
 			programs.insert(c.generated.key);
-			if (ran >= runLimit) {
+			if (toRun.size() >= runLimit) {
 				continue;
 			}
-			++ran;
+			toRun.push_back(&c);
+		}
+		// Each case on its own thread (slab::ParallelFor): the references overlap, the dispatches serialize in RunOnGpu. A case
+		// writes only its own fields.
+		slab::ParallelFor(toRun.size(), [&](size_t i) {
+			Case &c = *toRun[i];
 			try {
-				Run(c, shaders[c.generated.key]);
+				Run(c, shaders.at(c.generated.key));
 			} catch (const std::exception &ex) {
 				c.failure = std::string("run: ") + ex.what();
 			}
-			if (c.failure.empty()) {
-				++passed;
-			}
+		});
+		for (const Case *c : toRun) {
+			++ran;
+			passed += c->failure.empty() ? 1u : 0u;
 		}
 		size_t failures = 0;
 		for (const Case &c : cases) {
@@ -955,7 +963,7 @@ namespace {
 		}
 		std::printf("\n");
 		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-		std::printf("%s: %zu cases, %zu programs compiled (%.1f s), %zu run on WARP at %u points, %zu pass, %zu fail (%.1f s)\n", what, cases.size(), programs.size(),
+		std::printf("%s: %zu cases, %zu programs compiled (%.1f s), %zu run on the GPU at %u points, %zu pass, %zu fail (%.1f s)\n", what, cases.size(), programs.size(),
 					compileSeconds, ran, kPoints, passed, failures, seconds);
 		return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}

@@ -211,7 +211,7 @@ namespace {
 			cases.push_back(c);
 			checks.push_back({ cover, header, fuzz, glint, uv, dUVdx, dUVdy });
 		}
-		const std::vector<uint8_t> bytes = RunOnWarp(CompileComputeShader(SLAB_STORAGE_TEST_SHADER, SLAB_GPU_TEST_INCLUDE_DIR), { Bytes(cases) },
+		const std::vector<uint8_t> bytes = RunOnGpu(CompileComputeShader(SLAB_STORAGE_TEST_SHADER, SLAB_GPU_TEST_INCLUDE_DIR), { Bytes(cases) },
 			cases.size() * sizeof(StorageResult), static_cast<uint32_t>((cases.size() + 63) / 64));
 		std::vector<StorageResult> results(cases.size());
 		std::memcpy(results.data(), bytes.data(), bytes.size());
@@ -327,7 +327,7 @@ namespace {
 		std::vector<SpanCase> cases;
 		for (const auto& placed : spans)
 			for (uint32_t role = 0; role < kMaterialBindingRoleCount; ++role) cases.push_back({ placed.offset, placed.span.roleMask, role, 0u });
-		const std::vector<uint8_t> bytes = RunOnWarp(CompileComputeShader(SLAB_BINDING_SPAN_TEST_SHADER, SLAB_GPU_TEST_INCLUDE_DIR),
+		const std::vector<uint8_t> bytes = RunOnGpu(CompileComputeShader(SLAB_BINDING_SPAN_TEST_SHADER, SLAB_GPU_TEST_INCLUDE_DIR),
 			{ Bytes(cases), Bytes(table) }, cases.size() * sizeof(SpanResult), static_cast<uint32_t>((cases.size() + 63) / 64));
 		std::vector<SpanResult> results(cases.size());
 		std::memcpy(results.data(), bytes.data(), bytes.size());
@@ -364,7 +364,7 @@ int main() {
 		std::vector<SlabGpuCase> cases;
 		std::vector<Expected> expected;
 		BuildCases(cases, expected);
-		const std::vector<uint8_t> bytes = RunOnWarp(CompileComputeShader(SLAB_GPU_TEST_SHADER, SLAB_GPU_TEST_INCLUDE_DIR), { Bytes(cases) },
+		const std::vector<uint8_t> bytes = RunOnGpu(CompileComputeShader(SLAB_GPU_TEST_SHADER, SLAB_GPU_TEST_INCLUDE_DIR), { Bytes(cases) },
 			cases.size() * sizeof(float) * 4, static_cast<uint32_t>((cases.size() + 63) / 64));
 		std::vector<float> values(cases.size() * 4);
 		std::memcpy(values.data(), bytes.data(), bytes.size());

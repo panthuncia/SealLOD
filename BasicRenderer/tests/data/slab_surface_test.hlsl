@@ -24,6 +24,7 @@ struct SurfaceCase
     float4 emission;
 };
 
+#include "slab_gpu_test_count.hlsli"
 StructuredBuffer<SurfaceCase> cases : register(t0);
 // Per case: evaluate diffuse, evaluate specular, albedo diffuse, albedo specular, (sample l, pdf),
 // (sample value, lobe + 16 valid), (emission, pdf(L, V)), (guide importance(L, V), guide importance(sample l, V), the
@@ -33,9 +34,7 @@ RWStructuredBuffer<float4> results : register(u0);
 [numthreads(64, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
-    uint count;
-    uint stride;
-    cases.GetDimensions(count, stride);
+    const uint count = SLAB_GPU_TEST_CASE_COUNT(SurfaceCase);
     if (id.x >= count)
     {
         return;
