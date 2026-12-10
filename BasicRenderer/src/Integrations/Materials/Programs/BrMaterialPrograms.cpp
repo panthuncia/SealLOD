@@ -53,6 +53,9 @@ namespace br::render {
 		std::atomic<uint32_t> g_bindingRows{ 0 };
 		std::atomic<uint32_t> g_forwardShadingFlags{ 0 };
 		std::atomic<bool> g_fourClosures{ false };
+		// The programs published for the path tracer (stage 9).
+		std::mutex g_pathTraceProgramsMutex;
+		std::shared_ptr<const BrMaterialPathTracePrograms> g_pathTracePrograms = std::make_shared<BrMaterialPathTracePrograms>();
 		// Material table rows whose CLod geometry has voxels (NoteBrMaterialVoxelGeometryRows): every row noted, and those noted
 		// since the table last took them. A row is never forgotten: a reused row keeps the note, which costs at most a voxel
 		// variant no pixel uses.
@@ -633,6 +636,11 @@ namespace br::render {
 	}
 	bool BrMaterialProgramsHaveFourClosures() { return g_fourClosures.load(std::memory_order_acquire); }
 
+	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet() {
+		std::scoped_lock lock(g_pathTraceProgramsMutex);
+		return g_pathTracePrograms;
+	}
+
 	BrMaterialProgramTable::BrMaterialProgramTable()
 		: m_demand(std::make_shared<std::atomic<uint64_t>>(0u)), m_readbackInFlight(std::make_shared<std::atomic<bool>>(false)) {
 		m_bindings = MakeTable<BindingEntry>(1024u, "Materials::Programs::Bindings");
@@ -677,6 +685,9 @@ namespace br::render {
 		// No row's ray hits evaluate through a program yet.
 		m_rayHitBins = MakeTable<uint32_t>(1024u, program_res::RayHitBins);
 		m_rayHitBins->ReplaceData(std::vector<uint32_t>(1024u, UINT32_MAX));
+		// No row has a proxy instance yet.
+		m_proxyRows = MakeTable<uint32_t>(1024u, program_res::ProxyRows);
+		m_proxyRows->ReplaceData(std::vector<uint32_t>(1024u, 0u));
 	}
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
@@ -694,6 +705,7 @@ namespace br::render {
 		resources[program_res::ForwardBuckets] = m_forwardBuckets;
 		resources[program_res::BucketFlags] = m_bucketFlags;
 		resources[program_res::RayHitBins] = m_rayHitBins;
+		resources[program_res::ProxyRows] = m_proxyRows;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
 		resources[::materials::surface::RecordPool] = m_recordPool;
@@ -856,6 +868,15 @@ namespace br::render {
 						}
 					}
 				}
+				// Its proxy instance too (the path tracer's fallback, stage 9).
+				if (proxy && m_proxyProgram != UINT32_MAX) {
+					if (const auto proxyRow = m_rowProxies.find(materialRow); proxyRow != m_rowProxies.end()) {
+						const MaterialProgramBinding& proxyBinding = *BrMaterialProxyProgram();
+						m_instances.Replace(proxyRow->second, *proxyBinding.program, *proxy, proxyBinding.source, proxyBinding.source.streams,
+							resolve, false);
+						SetInstanceFeedback(proxyRow->second, m_proxyProgram, *proxyBinding.program, *proxy);
+					}
+				}
 				m_dirty = true;
 				return {};
 			}
@@ -879,8 +900,9 @@ namespace br::render {
 				m_rowFamilies.erase(materialRow);
 			}
 			// Until it goes live, a row with no live binding renders through the proxy (stage 5c); a live row keeps its program.
+			// The row keeps its proxy instance while bound: the path tracer's fallback (stage 9).
 			EnsureProxyProgram();
-			if (proxy && m_proxyProgram != UINT32_MAX && !m_liveRows.contains(materialRow)) {
+			if (proxy && m_proxyProgram != UINT32_MAX) {
 				MaterialProgramBinding proxyBinding = *BrMaterialProxyProgram();
 				proxyBinding.instance = *proxy;
 				ReleaseRowProxy(materialRow);
@@ -965,6 +987,7 @@ namespace br::render {
 		if (const auto found = m_rowProxies.find(materialRow); found != m_rowProxies.end()) {
 			ReleaseInstanceUse(found->second);
 			m_rowProxies.erase(found);
+			m_dirty = true;
 		}
 	}
 
@@ -1199,7 +1222,6 @@ namespace br::render {
 				AddInstanceUse(it->instanceRow);
 				if (const auto live = m_liveRows.find(row); live != m_liveRows.end()) ReleaseInstanceUse(live->second);
 				m_liveRows[row] = it->instanceRow;
-				ReleaseRowProxy(row);
 			}
 			if (!program.live) spdlog::info("Material programs: {} live in bin {}", program.name, program.bin);
 			m_programs[it->program]->live = true;
@@ -1215,6 +1237,7 @@ namespace br::render {
 		bool fourClosures = false;
 		for (const auto& program : m_programs) fourClosures |= !program->retired && program->live && program->closures > 3u;
 		g_fourClosures.store(fourClosures, std::memory_order_release);
+		PublishPathTracePrograms();
 		{
 			const Stats stats = GetStats();
 			std::scoped_lock lock(g_lastStatsMutex);
@@ -1587,6 +1610,26 @@ namespace br::render {
 		if (!reports.empty()) m_footprintSink(reports);
 	}
 
+	void BrMaterialProgramTable::PublishPathTracePrograms() {
+		std::vector<uint32_t> key;
+		for (uint32_t index = 0; index < m_programs.size(); ++index) {
+			if (!m_programs[index]->retired) key.push_back(index);
+		}
+		if (key == m_pathTraceProgramKey) return;
+		m_pathTraceProgramKey = key;
+		auto set = std::make_shared<BrMaterialPathTracePrograms>();
+		for (const uint32_t index : key) {
+			BrMaterialPathTraceProgram program;
+			program.index = index;
+			program.defines = BrMaterialProgramDefines(m_programs[index]->key);
+			program.proxy = index == m_proxyProgram;
+			if (!program.defines.empty()) set->programs.push_back(std::move(program));
+		}
+		std::scoped_lock lock(g_pathTraceProgramsMutex);
+		set->revision = g_pathTracePrograms->revision + 1u;
+		g_pathTracePrograms = std::move(set);
+	}
+
 	void BrMaterialProgramTable::Upload() {
 		if (!m_dirty) return;
 		m_dirty = false;
@@ -1660,6 +1703,13 @@ namespace br::render {
 			m_forwardBuckets->ReplaceData(std::move(forwardBuckets));
 			m_rayHitBins->ReplaceData(std::move(rayHitBins));
 			m_rayHitLiveRows = rayHitLive;
+		}
+		{
+			uint32_t proxyRows = 1024u;
+			for (const auto& [row, proxyRow] : m_rowProxies) proxyRows = (std::max)(proxyRows, row + 1u);
+			std::vector<uint32_t> proxies(proxyRows, 0u);
+			for (const auto& [row, proxyRow] : m_rowProxies) proxies[row] = proxyRow + 1u;
+			m_proxyRows->ReplaceData(std::move(proxies));
 		}
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
 		if (!m_instances.Rows().empty()) m_rows->ReplaceData(m_instances.Rows());

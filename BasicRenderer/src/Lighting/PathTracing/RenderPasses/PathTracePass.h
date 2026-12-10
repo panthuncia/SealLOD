@@ -30,6 +30,8 @@
 #include <cstring>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 #include <Materials/ClosureLighting.h>
+#include "Lighting/PathTracing/PathTracePrograms.h"
+#include <spdlog/spdlog.h>
 
 // The state object, its shader table and the dispatch arguments. The two passes share them: PathTraceArgsPass writes the
 // arguments that PathTracePass launches, and the arguments name the table's records.
@@ -60,9 +62,17 @@ struct PathTraceState {
     std::shared_ptr<const br::lens::LensPublishedState> cachedPublished;
     uint64_t cachedGeneration = ~0ull;
     bool cachedWanted = false;
+    // Material programs' hit groups (PathTracePrograms.h): the programs' revision the table was last found current for, the
+    // library the table was made from (its programs' closest hits take their slots from it), and whether it has program groups.
+    std::shared_ptr<br::render::PathTracePrograms> programs = std::make_shared<br::render::PathTracePrograms>();
+    uint64_t cachedPrograms = ~0ull;
+    uint64_t tableLibrary = 0u;
+    bool tablePrograms = false;
 
     // The table for this frame. The pipeline the published lens needs compiles on a worker: until it exists the last table
-    // stays (its shader traces the surfaces for a polynomial it wasn't compiled with). Null until any has compiled.
+    // stays (its shader traces the surfaces for a polynomial it wasn't compiled with). Null until any has compiled. The state
+    // object with the material programs' hit groups is built in the background too: until it exists, the last table made from
+    // the same library stays (PathTracePrograms.h).
     std::shared_ptr<const br::render::RtShaderTable> CurrentTable(uint64_t frame) {
         std::scoped_lock lock(mutex);
         if (frame == tableFrame) return frameTable;
@@ -70,7 +80,8 @@ struct PathTraceState {
         auto& manager = PSOManager::GetInstance();
         const auto published = lens ? lens->Published() : nullptr;
         const auto generation = manager.PipelineCacheGeneration();
-        if (cachedWanted && table && published == cachedPublished && generation == cachedGeneration) {
+        const uint64_t programRevision = programs->Revision();
+        if (cachedWanted && table && published == cachedPublished && generation == cachedGeneration && programRevision == cachedPrograms) {
             frameTable = table;
             return frameTable;
         }
@@ -95,21 +106,59 @@ struct PathTraceState {
             frameTable = nullptr;
             return frameTable;
         }
+        // The programs' hit groups follow the base's four (PathTraceProgramGroup's records).
+        const RayTracingPipelineRecipe& base = found ? wanted : recipe;
+        br::render::PathTracePrograms::Selection selection = programs->Select(base, static_cast<uint32_t>(base.hitGroups.size()));
+        bool complete = true;
+        if (selection.programs != 0u) {
+            if (const br::PipelineState* withPrograms = manager.TryGetRayTracingPipeline(selection.recipe)) {
+                pipeline = withPrograms;
+            } else {
+                complete = false;
+                if (table && tableLibrary == selection.library) {
+                    frameTable = table;
+                    return frameTable;
+                }
+                const uint64_t library = selection.library;
+                selection = {};
+                selection.recipe = base;
+                selection.groupWords.assign(1u, 0u);
+                selection.library = library;
+            }
+        }
         if (!table || !table->IsCurrent(*pipeline)) {
             auto& device = DeviceManager::GetInstance();
+            std::vector<std::string> hitGroups;
+            for (const auto& group : selection.recipe.hitGroups) hitGroups.push_back(group.name);
             table = br::render::RtShaderTable::Create(device.GetDevice(), device.GetRayTracingFeatures(), *pipeline,
-                { recipe.GroupNames(), "PathTraceRayGen", { "PathTraceRadianceMiss", "PathTraceShadowMiss" },
-                    { "PathTraceGeneralRadiance", "PathTraceGeneralShadow", "PathTraceTerrainRadiance", "PathTraceTerrainShadow" } },
+                { selection.recipe.GroupNames(), "PathTraceRayGen", { "PathTraceRadianceMiss", "PathTraceShadowMiss" }, std::move(hitGroups) },
                 "Path trace shader table");
-            tableCodeHash = code.empty() ? 0u : std::hash<std::wstring>{}(code);
+            // Accumulation restarts when the programs' hit groups change what hits shade as.
+            tableCodeHash = (code.empty() ? 0u : std::hash<std::wstring>{}(code)) ^ selection.key;
+            if (tablePrograms || selection.programs != 0u) {
+                spdlog::info("Path tracer: shader table with {} material program hit groups{}", selection.programs,
+                    selection.groupWords[0] != 0u ? ", the proxy's among them" : "");
+            }
+            tablePrograms = selection.programs != 0u;
+            tableLibrary = selection.library;
+            programs->UploadGroups(selection.groupWords);
         }
-        cachedWanted = found;
+        cachedPrograms = programRevision;
+        cachedWanted = found && complete;
         cachedPublished = published;
         cachedGeneration = generation;
         frameTable = table;
         return frameTable;
     }
+    // Whether this frame's table has material programs' hit groups (kPathTraceProgramGroupsSlot binds only then).
+    bool FrameTableHasPrograms() {
+        std::scoped_lock lock(mutex);
+        return frameTable && frameTable == table && tablePrograms;
+    }
 };
+
+// The material programs' group table's root constant (pathTrace.lib.hlsl: PATH_TRACE_PROGRAM_GROUPS).
+inline constexpr uint32_t kPathTraceProgramGroupsSlot = 21u;
 
 inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     auto state = std::make_shared<PathTraceState>();
@@ -228,6 +277,7 @@ struct PathTraceRun {
     std::shared_ptr<clod::ICLodRayTracingScene> system;
     std::shared_ptr<const br::lens::LensPublishedState> lens; // The physical lens this frame traces through; inactive is a pinhole.
     std::shared_ptr<const br::render::RtShaderTable> table;
+    bool programs = false; // The table has material programs' hit groups.
     uint32_t frame = 0u;
     uint32_t maxBounces = 2u;
     uint32_t flags = 0u;
@@ -243,6 +293,7 @@ struct PathTraceFrameData {
     uint32_t maxBounces = 0u;
     uint32_t flags = 0u;
     uint32_t sampleLimit = 0u; // pathTracingSampleLimit: accumulation stops there.
+    bool programs = false;
     bool hasTlas = false;
     uint32_t tlasSrv = 0u, clasInfoSrv = 0u, instanceRowsSrv = 0u, watchUav = 0u, watchBright = 0u;
     bool operator==(const PathTraceFrameData&) const = default;
@@ -252,6 +303,7 @@ struct PathTraceBindings {
     br::PipelineState clearPipeline; // The pixel watch's.
     org::ResourceBindingToken arguments;
     org::DeclaredViewToken output, baseColor, normalRoughness, motion, projectedDepth, accumulation, specularAlbedo, specularHitDistance;
+    org::DeclaredViewToken programGroups; // PathTracePrograms' group table.
     bool hasAccumulation = false;
     bool hasRayReconstructionGuides = false;
     // The RVT is declared only when the pipeline recipe has terrain RVT. Without it the terrain hit shader's RVT slots bind
@@ -308,6 +360,9 @@ public:
         // The terrain module's frame, the material rows and, with the RVT, its pages and requests.
         br::render::DeclareBrTerrainSampling(builder, m_terrainRvt);
         bindings.arguments = builder.IndirectArguments(m_state->arguments);
+        // Material programs' hit groups: the selection in ray generation and their closest hits (PathTracePrograms.h).
+        br::render::PathTracePrograms::Declare(builder);
+        bindings.programGroups = builder.ShaderResource(m_state->programs->Groups()).View();
         bindings.output = builder.UnorderedAccess(Builtin::Color::HDRColorTarget).View();
         bindings.baseColor = builder.UnorderedAccess(Builtin::Surface::BaseColorOpacity).View();
         bindings.normalRoughness = builder.UnorderedAccess(Builtin::Surface::NormalRoughness).View();
@@ -340,7 +395,7 @@ public:
         out.push_back((uint64_t(frame.hasTlas) << 32u) | frame.instanceRowsSrv);
         out.push_back((uint64_t(frame.tlasSrv) << 32u) | frame.clasInfoSrv);
         out.push_back((uint64_t(frame.watchUav) << 32u) | frame.watchBright);
-        out.push_back(frame.sampleLimit);
+        out.push_back((uint64_t(frame.programs) << 32u) | frame.sampleLimit);
     }
 
     PathTraceFrameData Prepare(const PathTraceBindings&, const org::PassPrepareContext&) const { return MakeFrame(); }
@@ -353,6 +408,7 @@ public:
         frame.maxBounces = run.maxBounces;
         frame.flags = run.flags;
         frame.sampleLimit = run.sampleLimit;
+        frame.programs = run.programs;
         // The restart only matters to the accumulation (pathTrace.lib.hlsl).
         if (!m_accumulation) frame.flags &= ~CLOD_RT_PT_FLAG_RESTART_ACCUMULATION;
         if (frame.system) {
@@ -372,6 +428,7 @@ public:
         PathTraceRun frame{};
         frame.system = context->clodRayTracingSystem;
         frame.table = m_state->CurrentTable(context->frameNumber);
+        frame.programs = m_state->FrameTableHasPrograms();
         frame.frame = static_cast<uint32_t>(context->frameNumber);
         auto& settings = SettingsManager::GetInstance();
         frame.maxBounces = settings.getSettingGetter<uint32_t>("pathTracingMaxBounces")();
@@ -500,6 +557,7 @@ public:
         constants[CLOD_RT_PT_WATCH_PICK1] = picks[1];
         constants[CLOD_RT_PT_WATCH_PICK2] = picks[2];
         constants[CLOD_RT_PT_WATCH_PICK3] = picks[3];
+        constants[kPathTraceProgramGroupsSlot] = frame.programs ? recording.Index(bindings.programGroups) : CLOD_RT_PT_NO_DESCRIPTOR;
         frame.system->RecordPixelWatchBegin(recording, bindings.clearPipeline);
         recording.Retain(frame.table);
         static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };

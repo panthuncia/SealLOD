@@ -62,6 +62,8 @@ struct ContentMaterialPrograms {
 	// Blended programs (stage 6) and their forward AVBOIT pipelines compiled (occupancy, capture, shading per host flag set).
 	std::size_t forwardPrograms = 0;
 	std::size_t forwardPipelines = 0;
+	// Each program's and the proxy's path tracer closest hit library compiled (stage 9).
+	std::size_t pathTraceHits = 0;
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
 	std::size_t displacingBundles = 0;

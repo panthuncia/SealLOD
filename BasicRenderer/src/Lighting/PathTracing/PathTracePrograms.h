@@ -1,0 +1,83 @@
+#pragma once
+// Material programs in the path tracer (OP5 stage 9; docs/material/Materials_Cutover.md). Each program of the program table
+// (Integrations/Materials/Programs/BrMaterialPrograms.h, BrMaterialPathTraceProgramSet) gets a radiance hit group of its own,
+// whose closest hit is pathTrace.lib.hlsl compiled with PATH_TRACE_PROGRAM and the program's defines. Ray generation selects it
+// per hit (PathTraceProgramGroup: HitObject::SetShaderTableIndex), and the selection reads this tracker's group table:
+//
+//   word 0      the proxy program's hit group record, or 0
+//   word 1 + p  program p's hit group record (p its index in the program table), or 0 for none
+//
+// A program's closest hit compiles on a shader worker once the program appears in the table, against the path tracer's own
+// library (its descriptor slots: ShaderLibraryInfo::fixedSlots), and joins the state object once compiled. The state object is
+// rebuilt in the background when the compiled set changes; until the new one exists, the last table stays bound, and rows whose
+// program has no hit group in it shade through the proxy's (or the fixed closest hit, without a proxy instance). Nothing
+// compiles synchronously, and a warm launch finds every closest hit in the shader store: the preprocess compiles them
+// (PrecompilePathTraceProgramLibraries).
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+
+#include "Pipeline/PipelineState/PSOManager.h"
+
+namespace org {
+	class RenderPassBuilder;
+	using PassBuilder = RenderPassBuilder;
+}
+
+namespace br::render {
+
+	// The library of a program's closest hit, from its bin's defines (BrMaterialProgramDefines), and its hit group's name. Empty
+	// path when the defines name no program.
+	struct PathTraceProgramLibrary {
+		RayTracingPipelineRecipe::Library library;
+		std::string hitGroup;
+	};
+	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy);
+
+	// The preprocess: each program's closest hit compiled against the path tracer's default library, as the runtime asks for it.
+	// Returns the libraries that compiled; failures are logged.
+	size_t PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
+		const std::vector<bool>& proxy);
+
+	class PathTracePrograms {
+	public:
+		PathTracePrograms();
+
+		// The base recipe with every program whose closest hit has compiled against base's library, sorted by program index,
+		// their hit groups after base's (the first at record firstGroup), and the group table for that state object. key is 0
+		// without programs; library identifies base's library. Starts compiles of new programs' closest hits on shader workers.
+		struct Selection {
+			RayTracingPipelineRecipe recipe;
+			std::vector<uint32_t> groupWords;
+			uint32_t programs = 0;
+			uint64_t key = 0;
+			uint64_t library = 0;
+		};
+		Selection Select(const RayTracingPipelineRecipe& base, uint32_t firstGroup);
+		// Changes when the published programs or the compiled closest hits do.
+		uint64_t Revision() const;
+
+		// The group table the bound state object's selection reads.
+		const std::shared_ptr<DynamicStructuredBuffer<uint32_t>>& Groups() const { return m_groups; }
+		void UploadGroups(const std::vector<uint32_t>& words);
+
+		// What ray generation and a program's closest hit read beside the path tracer's own resources: the program table's
+		// bindings, instances, constants, spans, dynamic and per-instance records and proxy rows, and the footprint feedback.
+		static void Declare(org::PassBuilder& builder);
+
+	private:
+		struct Shared;
+		std::shared_ptr<Shared> m_shared;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_groups;
+		uint32_t m_groupCapacity = 0;
+	};
+
+} // namespace br::render

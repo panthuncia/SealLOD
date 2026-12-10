@@ -38,7 +38,8 @@ using Microsoft::WRL::ComPtr;
 #include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
 #include <BasicRenderer/Diagnostics/PipelineControl.h>
 
-// A DXR state object made from one library, with the compute root signature as its global layout. D3D12 only.
+// A DXR state object made from one library, and any further libraries on its descriptor slots, with the compute root signature
+// as its global layout. D3D12 only.
 struct RayTracingPipelineRecipe {
     struct Shader {
         rhi::ShaderStage stage{};
@@ -55,6 +56,15 @@ struct RayTracingPipelineRecipe {
     // Each ray generation and miss shader becomes a group of its own, named after its export.
     std::vector<Shader> shaders;
     std::vector<HitGroup> hitGroups;
+    // Further libraries in the state object (a material program's closest hit: Lighting/PathTracing/PathTracePrograms.h). Each
+    // is compiled with the main library's descriptor slots (ShaderLibraryInfo::fixedSlots), its shaders as the pruner's roots, so
+    // every library reads the same root constants. Its shaders' exports must be unique in the state object.
+    struct Library {
+        std::wstring path;
+        std::vector<std::pair<std::wstring, std::wstring>> defines;
+        std::vector<Shader> shaders;
+    };
+    std::vector<Library> libraries;
     uint32_t maxPayloadBytes = 0;
     uint32_t maxAttributeBytes = 8;
     uint32_t maxRecursionDepth = 1;

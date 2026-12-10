@@ -318,6 +318,8 @@ set(SOURCES
     "src/Lighting/Environment/EnvironmentManager.cpp"
     "src/Lighting/Lights/LightManager.cpp"
     "src/Lighting/Lights/LocalShadowSelection.cpp"
+    "src/Lighting/PathTracing/PathTracePrograms.cpp"
+    "src/Lighting/PathTracing/PathTracePrograms.h"
     "src/Integrations/Materials/MaterialDescriptionLowering.cpp"
     "src/Integrations/Materials/MaterialDescriptionLowering.h"
     "src/Integrations/Materials/MaterialDescriptionGraph.cpp"

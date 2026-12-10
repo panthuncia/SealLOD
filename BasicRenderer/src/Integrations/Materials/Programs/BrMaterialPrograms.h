@@ -34,6 +34,7 @@
 //   Materials::Programs::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap keeps skinned buckets)
 //   Materials::Programs::RayHitBins  uint per material table row: the bin its reflection ray hits list under while the row is
 //                                   live on a program whose ray hit variant is built (stage 7, below); ~0: the fixed hit shade
+//   Materials::Programs::ProxyRows  uint per material table row: its proxy instance row + 1, or 0 (stage 9, below)
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
@@ -90,6 +91,11 @@
 // (Materials::Programs::RayHitBins, read by materials_classify.hlsli under MATERIALS_HOST_RAY_HITS). The variant evaluates the
 // kernel at the hit with ray-cone derivatives and stores layout 7 in the hit surface (Integrations/Materials/Evaluation
 // BrMaterialEvaluation.h). Other hits keep the fixed hit shade.
+//
+// Path tracer (stage 9; docs/material/Materials_Cutover.md): the path tracer gives each program a hit group of its own
+// (Lighting/PathTracing/PathTracePrograms.h). The table publishes its programs for it (BrMaterialPathTraceProgramSet). A row
+// keeps its proxy instance after its binding goes live (Materials::Programs::ProxyRows): the path tracer shades the row through
+// the proxy's hit group while its own program has no hit group in the state object yet.
 //
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
 // them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
@@ -159,6 +165,7 @@ namespace br::render {
 		inline constexpr const char* ForwardBuckets = "Materials::Programs::ForwardBuckets";
 		inline constexpr const char* BucketFlags = "Materials::Programs::BucketFlags";
 		inline constexpr const char* RayHitBins = "Materials::Programs::RayHitBins";
+		inline constexpr const char* ProxyRows = "Materials::Programs::ProxyRows";
 	} // namespace program_res
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases.
@@ -199,6 +206,19 @@ namespace br::render {
 	// preprocessor running from another folder compiles the runtime's programs at the same logical path, under the same keys.
 	// Returns the files copied.
 	size_t RestoreArchivedMaterialProgramSources();
+	// The path tracer's hit groups (stage 9, above): the table's programs that are not retired, each with its index in the table
+	// (MaterialsInstanceRow::program), its bin's defines (BrMaterialProgramDefines) and whether it is the proxy. revision changes
+	// whenever the list does. Thread-safe; updated each commit.
+	struct BrMaterialPathTraceProgram {
+		uint32_t index = 0;
+		std::vector<org::modules::PipelineShaderDefine> defines;
+		bool proxy = false;
+	};
+	struct BrMaterialPathTracePrograms {
+		uint64_t revision = 0;
+		std::vector<BrMaterialPathTraceProgram> programs;
+	};
+	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet();
 	// The binding table's rows the classification may read (0: no material is bound to a program).
 	uint32_t BrMaterialProgramBindingRows();
 	// Material table rows whose CLod geometry has voxels (a voxel's material is a palette entry of its mesh): a program bound to
@@ -300,6 +320,8 @@ namespace br::render {
 		void ReleaseRowProxy(uint32_t materialRow);
 		// Forward buckets (stage 6): acquired, requested, live or released per program; BucketFlags kept to the published buckets.
 		void CommitForwardBuckets(const RasterBuckets& buckets);
+		// The programs the path tracer gives hit groups (BrMaterialPathTraceProgramSet), published when they change.
+		void PublishPathTracePrograms();
 		void Upload();
 		void UploadDynamicRecords();
 		void RequestDemandReadback();
@@ -347,7 +369,7 @@ namespace br::render {
 		struct RowInstance { uint32_t program = 0; uint32_t instanceRow = 0; };
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
-		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, until its binding goes live
+		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, while it is bound
 		std::unordered_map<uint32_t, RowFamily> m_rowFamilies;   // material row -> its family data (content rows of a family)
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
@@ -393,6 +415,8 @@ namespace br::render {
 		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_forwardBuckets; // per material row: forward bucket + 1, or 0
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_rayHitBins;     // per material row: its ray hits' bin, or ~0
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_proxyRows;      // per material row: its proxy instance row + 1, or 0
+		std::vector<uint32_t> m_pathTraceProgramKey;                         // the programs last published for the path tracer
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_bucketFlags;    // per published raster bucket: its flags
 		std::vector<uint32_t> m_publishedBucketFlags;                       // the flags m_bucketFlags holds
 		uint32_t m_rayHitLiveRows = 0;                                      // rows the last upload lists for the hit classification

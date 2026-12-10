@@ -22,9 +22,20 @@ struct ShaderInfo {
         : filename(file), entryPoint(entry), target(tgt) {}
 };
 
+// A library's descriptor slot names, in slot order: mandatory, then optional.
+struct ShaderLibrarySlots {
+    std::vector<std::string> mandatory;
+    std::vector<std::string> optional;
+};
+
 struct ShaderLibraryInfo {
     std::wstring filename;
 	std::wstring target;
+    // A library that shares another's descriptor slots (the libraries of one ray tracing state object all read the same root
+    // constants): every slot name it uses must be in fixedSlots, whose order is the slots'. roots are its entry functions, the
+    // pruner's roots. Without fixedSlots the library numbers the names it uses, its decorated entry points being the roots.
+    std::shared_ptr<const ShaderLibrarySlots> fixedSlots;
+    std::vector<std::string> roots;
     ShaderLibraryInfo(const std::wstring& file, const std::wstring& tgt) : filename(file), target(tgt) {}
 };
 
@@ -62,6 +73,7 @@ struct ShaderBundle {
 struct ShaderLibraryBundle {
     Microsoft::WRL::ComPtr<ID3DBlob> libraryBlob;
     org::PipelineResources resourceDescriptorSlots;
+    std::shared_ptr<const ShaderLibrarySlots> slotNames; // the same slots, by name (a fixed-slot library's fixedSlots)
     uint64_t resourceIDsHash = 0;
     // As ShaderBundle's.
     uint64_t storeKeyHigh = 0;

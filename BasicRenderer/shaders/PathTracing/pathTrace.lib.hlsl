@@ -9,13 +9,27 @@
 // Alpha tests use one fixed mip per texture, which opacity micromaps are baked against: see clodRayTracingAlpha.hlsli.
 #define CLOD_RT_FIXED_ALPHA_MIP 1
 // Every hit through its normal form (pathTracingBsdf.hlsli; PathTracePass declares Materials::Slab::*). Hits have no surface
-// targets: the form is the tree material evaluation would store for the hit's material (MaterialSurfaceTree), lit and sampled
-// in registers. The transitional tree holds at most 3 closures (base, coat, fuzz).
+// targets: the form is lit and sampled in registers. A fixed material's form is the tree material evaluation would store for
+// it (MaterialSurfaceTree); the transitional tree holds at most 3 closures (base, coat, fuzz).
+//
+// Material programs (OP5 stage 9; docs/material/Materials_Cutover.md): each program has a hit group of its own, whose closest
+// hit is this file compiled with PATH_TRACE_PROGRAM, the program's defines (MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM) and
+// PATH_TRACE_PROGRAM_EXPORT, its export name. It holds only that closest hit, which evaluates the program's fitted kernel at the
+// hit (pathTracingProgram.hlsli) and shades the form as the fixed closest hit does (PathTraceShadeForm). After the radiance
+// trace, ray generation finds the hit's material row and selects its program's hit group (PathTraceProgramGroup,
+// HitObject::SetShaderTableIndex) before reordering and invoking. Every library of the state object reads the same descriptor
+// slots: the program libraries are compiled with this library's slot list (PSOManager, RayTracingPipelineRecipe::libraries),
+// and PathTraceProgramSlots keeps every name their host reads in it.
 #define LIGHTING_SLAB_SURFACES 1
 #define SLAB_LIGHTING_NO_STORAGE 1
+#if !defined(PATH_TRACE_PROGRAM)
 #define MATERIALS_FORM_MAX_CLOSURES 3
+#endif
 #include "include/pathTracingHit.hlsli"
 #include "include/clodRayTracingHits.hlsli"
+#if defined(PATH_TRACE_PROGRAM)
+#include "include/pathTracingProgram.hlsli"
+#endif
 #include "include/pathTracingBsdf.hlsli"
 #include "include/pathTracingLights.hlsli"
 #include "include/pathTracingWatch.hlsli"
@@ -174,6 +188,69 @@ void PathTraceWritePrimaryMiss(uint2 pixel, float3 direction, Camera camera)
     }
 }
 
+#if !defined(PATH_TRACE_PROGRAM)
+// Material programs (OP5 stage 9): the radiance hit group a general hit's material shades in, or 0 to keep the general one.
+// The material row is found as the closest hit finds it (the cluster's descriptor word 15 through the drawing root's palette).
+// A row bound to a program (Materials::Programs::Bindings, then the instance's program in Materials::Programs::Rows) takes
+// its program's group in the bound state object (PATH_TRACE_PROGRAM_GROUPS: word 0 the proxy's group, word 1 + p program p's,
+// 0 for none). A row whose program has no group there yet takes the proxy's, when the row has a proxy instance
+// (Materials::Programs::ProxyRows).
+#define PATH_TRACE_PROGRAM_GROUPS UintRootConstant21 // PathTracePass.h: kPathTraceProgramGroupsSlot
+uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot)
+{
+    if (PATH_TRACE_PROGRAM_GROUPS == CLOD_RT_PT_NO_DESCRIPTOR)
+    {
+        return 0u;
+    }
+    StructuredBuffer<uint> groups = ResourceDescriptorHeap[PATH_TRACE_PROGRAM_GROUPS];
+    uint groupWords = 0u;
+    uint groupStride = 0u;
+    groups.GetDimensions(groupWords, groupStride);
+
+    const uint drawRecord = CLodRtInstanceDraw(instanceID);
+    const uint transformIndex = CLodRtInstanceTransform(instanceID, instanceIndex);
+    StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
+    const uint4 packed = CLodRtPackHitCluster(0u, drawRecord, clasInfo[clasSlot]);
+    const uint slab = CLodVisibleClusterPageSlabDescriptorIndex(packed);
+    const uint pageOffset = CLodVisibleClusterPageSlabByteOffset(packed);
+    const uint descriptorWord = CLodLoadMeshletMaterialSlot(slab, pageOffset, LoadPageHeader(slab, pageOffset).descriptorOffset,
+        CLodVisibleClusterLocalMeshletIndex(packed));
+    const ClodMeshTemplate meshTemplate = ClodLoadMeshTemplateForDraw(drawRecord);
+    const uint palette = CLodPaletteIndexFromDescriptor(meshTemplate, CLodVisibleClusterGroupID(packed), transformIndex, descriptorWord);
+    const uint row = ClodHostMaterialDataIndex(CLodResolveMaterialSlot(meshTemplate, palette));
+
+    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
+    const uint instance = bindings[row].x;
+    if (instance != 0u)
+    {
+        StructuredBuffer<uint4> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
+        const uint program = rows[instance - 1u].x;
+        const uint group = program + 1u < groupWords ? groups[program + 1u] : 0u;
+        if (group != 0u)
+        {
+            return group;
+        }
+    }
+    StructuredBuffer<uint> proxies = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ProxyRows)];
+    return groups[0] != 0u && proxies[row] != 0u ? groups[0] : 0u;
+}
+
+// Never exported: a root for the slot scan, so this library's descriptor slots hold every name a program's closest hit reads
+// (the program libraries are compiled with this library's slot list).
+struct PathTraceProgramSlotsParameters
+{
+    uint value;
+};
+
+[shader("callable")]
+void PathTraceProgramSlots(inout PathTraceProgramSlotsParameters parameters)
+{
+    parameters.value = ResourceDescriptorIndex(Materials::Programs::Constants) + ResourceDescriptorIndex(Materials::Programs::Spans)
+        + ResourceDescriptorIndex(Materials::Programs::DynamicOffsets) + ResourceDescriptorIndex(Materials::Programs::Dynamic)
+        + ResourceDescriptorIndex(Materials::Programs::InstanceRecords) + ResourceDescriptorIndex(Materials::Programs::Footprints)
+        + ResourceDescriptorIndex(Materials::Rows::Slab);
+}
+
 [shader("raygeneration")]
 void PathTraceRayGen()
 {
@@ -277,6 +354,13 @@ void PathTraceRayGen()
         const uint twoStateFlag = bounce == 0u ? CLOD_RT_PT_FLAG_OMM_2_STATE_PRIMARY : CLOD_RT_PT_FLAG_OMM_2_STATE_SECONDARY;
         const uint ommFlags = (CLOD_RT_PT_FLAGS & twoStateFlag) != 0u ? RAY_FLAG_FORCE_OMM_2_STATE : 0u;
         dx::HitObject hit = dx::HitObject::TraceRay(scene, RAY_FLAG_CULL_BACK_FACING_TRIANGLES | ommFlags, 0xFFu, 0u, 1u, 0u, ray, payload);
+        // A hit on a material that renders through a program shades in the program's hit group.
+        if (hit.IsHit() && hit.GetShaderTableIndex() == 0u) {
+            const uint programGroup = PathTraceProgramGroup(hit.GetInstanceID(), hit.GetInstanceIndex(), hit.GetClusterID());
+            if (programGroup != 0u) {
+                hit.SetShaderTableIndex(programGroup);
+            }
+        }
         const bool reorder = (flags & (bounce == 0u ? CLOD_RT_PT_FLAG_REORDER_PRIMARY : CLOD_RT_PT_FLAG_REORDER_SECONDARY)) != 0u;
         if (reorder) {
             // After the hit group, rays heading the same way are likely to touch the same memory next.
@@ -439,10 +523,12 @@ void PathTraceShadowMiss(inout PathTraceShadowPayload payload)
     payload.occluded = 0.0f;
 }
 
+#endif // !PATH_TRACE_PROGRAM
+
 // The primary hit's guides (DLSS-RR, the denoisers), projected as raster storage projects a form (D6, plan P4.7):
 // NormalRoughness is the guide closure's (the coat's on a coated surface), the albedos its directional albedo summed over
 // closures through their transfers (PathBsdfDirectionalAlbedo: diffuse into base colour, specular into specular albedo).
-void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, float3 worldPosition, PathBsdfContext context)
+void PathTraceWritePrimarySurface(uint2 pixel, float2 motionVector, float3 worldPosition, PathBsdfContext context)
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
@@ -458,12 +544,12 @@ void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, float3 wo
         // The previous view-space direction from pinhole motion (which carries object motion), then both through the lens.
         const float3 currentView = mul(float4(worldPosition, 1.0f), camera.view).xyz;
         const float4 currentClip = mul(float4(currentView, 1.0f), camera.unjitteredProjection);
-        const float2 previousNdc = currentClip.xy / max(abs(currentClip.w), 1e-6f) - hit.motionVector;
+        const float2 previousNdc = currentClip.xy / max(abs(currentClip.w), 1e-6f) - motionVector;
         const float3 previousView = float3(previousNdc.x / camera.prevUnjitteredProjection[0][0], previousNdc.y / camera.prevUnjitteredProjection[1][1], -1.0f);
         motion[pixel] = PathTraceLensMotion(camera, currentView, previousView);
     }
     else {
-        motion[pixel] = hit.motionVector;
+        motion[pixel] = motionVector;
     }
 
     // The same reverse-Z value raster's depth copy writes, from view depth.
@@ -477,37 +563,15 @@ void PathTraceWritePrimarySurface(uint2 pixel, CLodPathHitSurface hit, float3 wo
     }
 }
 
-void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes, bool isTerrain)
+// A hit's form shaded: the primary hit's guides, its emission, one light sample (with the shadow ray ray generation traces) and
+// one BSDF sample for the next ray. Both kinds of closest hit end here. motionVector is the primary hit's; lobeSpread is what the
+// sampled lobe adds to the cone's spread. Returns the light sample, for the pixel watch.
+PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfContext context, float3 position, float t, float3 rayDirection,
+    float3 geometricNormalWS, float2 motionVector, float coneWidth, float lobeSpread)
 {
-    const float t = RayTCurrent();
-    const float3 rayDirection = WorldRayDirection();
-    const float3 position = WorldRayOrigin() + rayDirection * t;
-    const float coneWidth = payload.coneWidth + payload.coneSpread * t;
     const bool isPrimary = payload.bounce == 0u;
-
-    CLodPathHitSurface hit;
-    if (!CLodResolvePathHit(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(), attributes.barycentrics, HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE,
-            position, rayDirection, coneWidth, isPrimary, isTerrain, hit)) {
-        payload.hitT = -1.0f;
-        if (PathWatchEnabled()) {
-            StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
-            const CLodRtClasInfo info = clasInfo[ClusterID()];
-            PathWatchRecord(CLOD_RT_WATCH_RESOLVE_FAILED, payload.bounce, g_clodPathHitFailure | (isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u),
-                DispatchRaysIndex().xy, uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex()), g_clodPathHitFailureDetail,
-                uint3(info.slabDescriptor, info.pageOffsetUnits, info.localMeshlet), uint3(info.groupLocalIndex, asuint(t), 0u), asuint(position));
-        }
-        return;
-    }
-    FragmentInfo fragment;
-    CLodPathHitFillFragment(hit, position, rayDirection, DispatchRaysIndex().xy, fragment);
-
-    const float3 viewDirection = -rayDirection;
-    // The form material evaluation would store for this material (pathTracingBsdf.hlsli).
-    const bool flipNormal = !hit.frontFace && (hit.materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
-    const PathBsdfContext context = PathBsdfMakeContext(fragment, hit.materialInputs, flipNormal, hit.geometricNormalWS, viewDirection);
-
     if (isPrimary) {
-        PathTraceWritePrimarySurface(DispatchRaysIndex().xy, hit, position, context);
+        PathTraceWritePrimarySurface(DispatchRaysIndex().xy, motionVector, position, context);
     }
     else if (payload.bounce == 1u && CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
         RWTexture2D<float> specularHit = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_HIT_UAV];
@@ -523,7 +587,7 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     }
 
     // Spawn on the side the ray arrived from, far enough to clear float error at this distance from the origin.
-    const float3 facingNormal = dot(hit.geometricNormalWS, viewDirection) >= 0.0f ? hit.geometricNormalWS : -hit.geometricNormalWS;
+    const float3 facingNormal = dot(geometricNormalWS, -rayDirection) >= 0.0f ? geometricNormalWS : -geometricNormalWS;
     const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
     payload.nextOrigin = position + facingNormal * max(0.02f, magnitude * 3e-7f);
 
@@ -557,7 +621,7 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
         payload.nextDirection = PathTracePackDirection(nextDirection);
         payload.coneWidth = coneWidth;
         // The lobe's own spread on top of the ray's. A rough enough lobe has no use for a sharp texture sample.
-        payload.coneSpread += fragment.roughness;
+        payload.coneSpread += lobeSpread;
     }
     else {
         payload.hitT = -1.0f;
@@ -565,6 +629,41 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
 
     payload.rngState = rng.state;
     payload.rngIncrement = rng.increment;
+
+    return light;
+}
+
+#if !defined(PATH_TRACE_PROGRAM)
+void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes, bool isTerrain)
+{
+    const float t = RayTCurrent();
+    const float3 rayDirection = WorldRayDirection();
+    const float3 position = WorldRayOrigin() + rayDirection * t;
+    const float coneWidth = payload.coneWidth + payload.coneSpread * t;
+    const bool isPrimary = payload.bounce == 0u;
+
+    CLodPathHitSurface hit;
+    if (!CLodResolvePathHit(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(), attributes.barycentrics, HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE,
+            position, rayDirection, coneWidth, isPrimary, isTerrain, hit)) {
+        payload.hitT = -1.0f;
+        if (PathWatchEnabled()) {
+            StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
+            const CLodRtClasInfo info = clasInfo[ClusterID()];
+            PathWatchRecord(CLOD_RT_WATCH_RESOLVE_FAILED, payload.bounce, g_clodPathHitFailure | (isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u),
+                DispatchRaysIndex().xy, uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex()), g_clodPathHitFailureDetail,
+                uint3(info.slabDescriptor, info.pageOffsetUnits, info.localMeshlet), uint3(info.groupLocalIndex, asuint(t), 0u), asuint(position));
+        }
+        return;
+    }
+    FragmentInfo fragment;
+    CLodPathHitFillFragment(hit, position, rayDirection, DispatchRaysIndex().xy, fragment);
+
+    const float3 viewDirection = -rayDirection;
+    // The form material evaluation would store for this material (pathTracingBsdf.hlsli).
+    const bool flipNormal = !hit.frontFace && (hit.materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
+    const PathBsdfContext context = PathBsdfMakeContext(fragment, hit.materialInputs, flipNormal, hit.geometricNormalWS, viewDirection);
+    const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
+        fragment.roughness);
 
     if (PathWatchEnabled() && isPrimary && payload.shadowTMax <= 0.0f && payload.hitT < 0.0f) {
         // misc: 1 the light sample was valid, 2 no lobe has weight, 4 a lobe weight isn't finite, 8 the light's BSDF value
@@ -673,3 +772,38 @@ void PathTraceShadowAnyHit(inout PathTraceShadowPayload payload, BuiltInTriangle
         IgnoreHit();
     }
 }
+#else // PATH_TRACE_PROGRAM
+
+// A material program's closest hit (OP5 stage 9): its fitted kernel at the hit (pathTracingProgram.hlsli), shaded as a fixed
+// material's form is. The hit group is selected only for rows bound to the program, or for the proxy's fallback, so a sample
+// that does not resolve ends the path, as a fixed hit that does not resolve does.
+[shader("closesthit")]
+void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
+{
+    const float t = RayTCurrent();
+    const float3 rayDirection = WorldRayDirection();
+    const float3 position = WorldRayOrigin() + rayDirection * t;
+    const float coneWidth = payload.coneWidth + payload.coneSpread * t;
+
+    PathTraceProgramHit hit;
+    if (!PathTraceEvaluateProgram(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(), attributes.barycentrics,
+            HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE, position, rayDirection, coneWidth, payload.bounce == 0u, hit)) {
+        payload.hitT = -1.0f;
+        return;
+    }
+    const PathBsdfContext context = PathBsdfMakeContextFromTree(hit.tree, hit.geometricNormalWS, -rayDirection);
+    PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth, context.guideRoughness);
+#if defined(PATH_TRACE_PROGRAM_TINT)
+    // BR_PT_PROGRAM_TINT=1 (PathTracePrograms.cpp): primary hits glow green, or magenta through the proxy, to show the hit group ran.
+    if (payload.bounce == 0u)
+    {
+#if defined(PATH_TRACE_PROGRAM_PROXY)
+        payload.emitted += float3(4.0f, 0.0f, 4.0f);
+#else
+        payload.emitted += float3(0.0f, 4.0f, 0.0f);
+#endif
+    }
+#endif
+}
+
+#endif // PATH_TRACE_PROGRAM

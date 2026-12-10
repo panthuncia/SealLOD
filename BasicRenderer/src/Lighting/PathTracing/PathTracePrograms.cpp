@@ -1,0 +1,221 @@
+#include "Lighting/PathTracing/PathTracePrograms.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <exception>
+
+#include <spdlog/spdlog.h>
+
+#include <BasicRenderer/Streaming/TaskScheduler.h>
+
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Render/PassBuilders.h"
+
+namespace br::render {
+
+	namespace {
+		constexpr const wchar_t* kPathTraceLibrary = L"Shaders/PathTracing/pathTrace.lib.hlsl";
+		constexpr const wchar_t* kPathTraceTarget = L"lib_6_10";
+
+		std::string Narrow(const std::wstring& text) {
+			std::string out;
+			out.reserve(text.size());
+			for (const wchar_t c : text) out.push_back(static_cast<char>(c));
+			return out;
+		}
+
+		uint64_t Mix(uint64_t hash, const std::wstring& text) {
+			for (const wchar_t c : text) hash = (hash ^ static_cast<uint64_t>(c)) * 1099511628211ull;
+			return (hash ^ 0xFFFFull) * 1099511628211ull;
+		}
+
+		// The main library a program's closest hit takes its descriptor slots from: its path, target and defines.
+		uint64_t MainLibraryKey(const RayTracingPipelineRecipe& base) {
+			uint64_t hash = Mix(14695981039346656037ull, base.libraryPath);
+			hash = Mix(hash, base.target);
+			for (const auto& [name, value] : base.defines) hash = Mix(Mix(hash, name), value);
+			return hash;
+		}
+
+		uint64_t LibraryKey(uint64_t mainKey, const RayTracingPipelineRecipe::Library& library) {
+			uint64_t hash = Mix(mainKey, library.path);
+			for (const auto& [name, value] : library.defines) hash = Mix(Mix(hash, name), value);
+			return hash;
+		}
+
+		std::vector<DxcDefine> DxcDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines) {
+			std::vector<DxcDefine> out;
+			out.reserve(defines.size());
+			for (const auto& [name, value] : defines) out.push_back({ name.c_str(), value.c_str() });
+			return out;
+		}
+
+		// A program's closest hit compiled against the main library's slots. Throws when either does not compile.
+		void CompileProgramLibrary(const std::wstring& mainPath, const std::wstring& target, const std::vector<std::pair<std::wstring, std::wstring>>& mainDefines,
+			const ShaderLibrarySlots* mainSlots, const RayTracingPipelineRecipe::Library& library) {
+			auto& manager = PSOManager::GetInstance();
+			std::shared_ptr<const ShaderLibrarySlots> slots;
+			if (mainSlots) {
+				slots = std::make_shared<const ShaderLibrarySlots>(*mainSlots);
+			} else {
+				const auto defines = DxcDefines(mainDefines);
+				slots = manager.CompileShaderLibrary(ShaderLibraryInfo(mainPath, target), defines).slotNames;
+			}
+			ShaderLibraryInfo info(library.path, target);
+			info.fixedSlots = std::move(slots);
+			for (const auto& shader : library.shaders) info.roots.push_back(shader.exportName);
+			const auto defines = DxcDefines(library.defines);
+			manager.CompileShaderLibrary(info, defines);
+		}
+	} // namespace
+
+	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy) {
+		PathTraceProgramLibrary out;
+		std::wstring ns;
+		for (const auto& define : binDefines) {
+			if (define.name == L"MATERIAL_PROGRAM") ns = define.value;
+			// The evaluation entry; the closest hit is this library's.
+			if (define.name == L"MATERIALS_EVALUATE_PROGRAM") continue;
+			out.library.defines.emplace_back(define.name, define.value);
+		}
+		if (ns.empty()) return {};
+		const std::wstring exportName = L"PathTraceHit_" + ns;
+		out.library.path = kPathTraceLibrary;
+		out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM", L"1");
+		out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_EXPORT", exportName);
+		if (proxy) out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_PROXY", L"1");
+		// A check that the hit groups run: their primary hits glow (pathTrace.lib.hlsl).
+		static const bool tint = [] {
+			const char* value = std::getenv("BR_PT_PROGRAM_TINT");
+			return value && value[0] == '1';
+		}();
+		if (tint) out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_TINT", L"1");
+		out.library.shaders.push_back({ rhi::ShaderStage::ClosestHit, Narrow(exportName) });
+		out.hitGroup = "PathTraceProgram_" + Narrow(ns);
+		return out;
+	}
+
+	size_t PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
+		const std::vector<bool>& proxy) {
+		if (binDefines.empty()) return 0u;
+		ShaderLibraryBundle main;
+		try {
+			main = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget));
+		} catch (const std::exception& error) {
+			spdlog::warn("Path tracer program closest hits: the path tracer's library did not compile: {}", error.what());
+			return 0u;
+		}
+		std::atomic<size_t> compiled{ 0 };
+		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", binDefines.size(), [&](std::size_t index) {
+			const PathTraceProgramLibrary library = MakePathTraceProgramLibrary(binDefines[index], index < proxy.size() && proxy[index]);
+			if (library.library.path.empty()) return;
+			try {
+				CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), library.library);
+				compiled.fetch_add(1, std::memory_order_relaxed);
+			} catch (const std::exception& error) {
+				spdlog::warn("Path tracer program closest hits: {} did not compile: {}", library.hitGroup, error.what());
+			}
+		});
+		return compiled.load();
+	}
+
+	struct PathTracePrograms::Shared {
+		enum class State { Compiling, Ready, Failed };
+		std::mutex mutex;
+		std::unordered_map<uint64_t, State> libraries; // by LibraryKey
+		std::atomic<uint64_t> finished{ 0 };           // compiles that ended, either way
+	};
+
+	// One per process: a rebuilt graph's path tracer finds the closest hits already compiled.
+	PathTracePrograms::PathTracePrograms() : m_shared([] {
+		static const std::shared_ptr<Shared> shared = std::make_shared<Shared>();
+		return shared;
+	}()) {
+		m_groupCapacity = 1024u;
+		m_groups = DynamicStructuredBuffer<uint32_t>::CreateShared(m_groupCapacity, "PathTrace::ProgramGroups", false);
+		m_groups->ReplaceData(std::vector<uint32_t>(m_groupCapacity, 0u));
+	}
+
+	uint64_t PathTracePrograms::Revision() const {
+		const auto set = BrMaterialPathTraceProgramSet();
+		return (set->revision << 32u) ^ m_shared->finished.load(std::memory_order_acquire);
+	}
+
+	PathTracePrograms::Selection PathTracePrograms::Select(const RayTracingPipelineRecipe& base, uint32_t firstGroup) {
+		Selection selection;
+		selection.recipe = base;
+		const auto set = BrMaterialPathTraceProgramSet();
+		const uint64_t mainKey = MainLibraryKey(base);
+		selection.library = mainKey;
+		struct Ready {
+			uint32_t index = 0;
+			bool proxy = false;
+			PathTraceProgramLibrary library;
+		};
+		std::vector<Ready> ready;
+		{
+			std::scoped_lock lock(m_shared->mutex);
+			// A test switch: only the proxy gets a hit group, so every program row shades through it.
+			static const bool proxyOnly = [] {
+				const char* value = std::getenv("BR_TEST_PT_PROXY_ONLY");
+				return value && value[0] == '1';
+			}();
+			for (const auto& program : set->programs) {
+				if (proxyOnly && !program.proxy) continue;
+				PathTraceProgramLibrary library = MakePathTraceProgramLibrary(program.defines, program.proxy);
+				if (library.library.path.empty()) continue;
+				const uint64_t key = LibraryKey(mainKey, library.library);
+				const auto found = m_shared->libraries.find(key);
+				if (found == m_shared->libraries.end()) {
+					m_shared->libraries.emplace(key, Shared::State::Compiling);
+					TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::ShaderCompile, "PathTracePrograms::Compile",
+						[shared = m_shared, key, mainPath = base.libraryPath, target = base.target, mainDefines = base.defines, library]() {
+							Shared::State state = Shared::State::Failed;
+							try {
+								CompileProgramLibrary(mainPath, target, mainDefines, nullptr, library.library);
+								state = Shared::State::Ready;
+							} catch (const std::exception& error) {
+								spdlog::warn("Path tracer: {} has no hit group: {}", library.hitGroup, error.what());
+							}
+							{
+								std::scoped_lock lock(shared->mutex);
+								shared->libraries[key] = state;
+							}
+							shared->finished.fetch_add(1, std::memory_order_acq_rel);
+						});
+					continue;
+				}
+				if (found->second == Shared::State::Ready) ready.push_back({ program.index, program.proxy, std::move(library) });
+			}
+		}
+		std::ranges::sort(ready, {}, &Ready::index);
+		uint32_t words = 1u;
+		for (const Ready& program : ready) words = (std::max)(words, program.index + 2u);
+		selection.groupWords.assign(words, 0u);
+		uint64_t key = mainKey;
+		for (const Ready& program : ready) {
+			const uint32_t group = firstGroup + selection.programs++;
+			selection.groupWords[program.index + 1u] = group;
+			if (program.proxy) selection.groupWords[0] = group;
+			selection.recipe.hitGroups.push_back({ program.library.hitGroup, program.library.library.shaders.front().exportName, "" });
+			selection.recipe.libraries.push_back(program.library.library);
+			key = Mix(key, std::wstring(program.library.hitGroup.begin(), program.library.hitGroup.end()));
+		}
+		selection.key = selection.programs != 0u ? key : 0u;
+		return selection;
+	}
+
+	void PathTracePrograms::UploadGroups(const std::vector<uint32_t>& words) {
+		while (m_groupCapacity < words.size()) m_groupCapacity *= 2u;
+		std::vector<uint32_t> padded(m_groupCapacity, 0u);
+		std::ranges::copy(words, padded.begin());
+		m_groups->ReplaceData(std::move(padded));
+	}
+
+	void PathTracePrograms::Declare(org::PassBuilder& builder) {
+		builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
+			program_res::Dynamic, program_res::InstanceRecords, program_res::ProxyRows);
+		builder.UnorderedAccess(program_res::Footprints);
+	}
+
+} // namespace br::render

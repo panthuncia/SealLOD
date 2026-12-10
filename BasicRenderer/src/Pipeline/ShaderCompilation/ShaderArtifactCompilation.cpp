@@ -24,6 +24,7 @@
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Lighting/PathTracing/PathTracePrograms.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <spdlog/spdlog.h>
 
@@ -239,6 +240,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::vector<std::string> names;
 	std::vector<slab::mg::GeneratedProgram> written;
 	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stage 6), and names
+	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
+	std::vector<bool> pathTraceProxy;                                              // whether it is the proxy
 	for (const auto& [hash, source] : programs) {
 		std::string error;
 		auto programDefines = br::render::WriteContentProgramSource(source, error);
@@ -250,7 +253,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		std::vector<org::modules::PipelineShaderDefine> all;
 		for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
 			all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
-		for (auto& define : programDefines) all.push_back(std::move(define));
+		for (const auto& define : programDefines) all.push_back(define);
 		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
 		// adds it.
 		if (br::render::BrMaterialDisplacementCase(source) != 0u) {
@@ -285,6 +288,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			forwardFlags.emplace_back(WithForwardProgram(twoSided.contains(hash) ? MaterialRasterFlagsDoubleSided : MaterialRasterFlagsNone, slot),
 				source.fileName);
 		}
+		pathTraceDefines.push_back(programDefines);
+		pathTraceProxy.push_back(false);
 		defines.push_back(std::move(all));
 		names.push_back(source.fileName);
 		written.push_back(source);
@@ -299,7 +304,9 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			std::vector<org::modules::PipelineShaderDefine> all;
 			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
 				all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
-			for (auto& define : programDefines) all.push_back(std::move(define));
+			pathTraceDefines.push_back(programDefines);
+			pathTraceProxy.push_back(true);
+			for (const auto& define : programDefines) all.push_back(define);
 			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL", L"PSO_CLOD_RAY_HIT" }) {
 				auto defs = all;
 				if (variant[0] != L'\0') defs.push_back({ variant, L"1" });
@@ -365,6 +372,13 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		result.forwardPipelines = work.size() - forwardFailed.load();
 	}
 
+	// Each program's and the proxy's path tracer closest hit (stage 9: compiled at runtime when the program appears,
+	// PathTracePrograms.h), against the path tracer's default library.
+	if (!pathTraceDefines.empty()) {
+		InitializeShaderArtifactCompiler();
+		result.pathTraceHits = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy);
+	}
+
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every
 	// recorded displacing pass (a bundle with MATERIALS_DISPLACEMENT_DISPATCH) compiled again with it.
 	std::string error;
@@ -384,9 +398,9 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 {
 	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants, {} ray hit variants); {} not "
 		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
-		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines",
+		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} path tracer closest hits",
 		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
-		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines);
+		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, pathTraceHits);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

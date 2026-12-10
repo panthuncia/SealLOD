@@ -433,8 +433,10 @@ public:
         std::string finalSource;
     };
 
-    PSOManagerShaderBuild(PSOManager& manager, std::vector<Slot> slots, const std::vector<DxcDefine>& defines, bool emitSpirv, bool library)
-        : m_manager(manager), m_slots(std::move(slots)), m_defines(defines), m_emitSpirv(emitSpirv), m_library(library) {}
+    PSOManagerShaderBuild(PSOManager& manager, std::vector<Slot> slots, const std::vector<DxcDefine>& defines, bool emitSpirv, bool library,
+        std::shared_ptr<const ShaderLibrarySlots> fixedSlots = {}, std::vector<std::string> roots = {})
+        : m_manager(manager), m_slots(std::move(slots)), m_defines(defines), m_emitSpirv(emitSpirv), m_library(library),
+          m_fixedSlots(std::move(fixedSlots)), m_roots(std::move(roots)) {}
 
     org::services::ShaderPreprocessOutput Preprocess(const std::string*, org::services::ShaderIncludeTracker& includes) override {
         org::services::ShaderPreprocessOutput output;
@@ -537,6 +539,10 @@ private:
         Slot& slot = m_slots.front();
         const auto blob = m_manager.PreprocessShaderSource(slot.info.filename, L"", slot.info.target, m_defines, m_emitSpirv, includes);
         const std::string_view text(static_cast<const char*>(blob->GetBufferPointer()), blob->GetBufferSize());
+        if (m_fixedSlots) {
+            PreprocessFixedSlotLibrary(slot, text);
+            return;
+        }
         org::services::slots::PreprocessedLibraryResult libPP = org::services::slots::PreprocessShaderLibrary(text, BrslScanOptions());
         if (libPP.diagnostics.usedFallbackRewrite) {
             spdlog::warn(
@@ -574,11 +580,40 @@ private:
         return text;
     }
 
+    // A library on another's slots (ShaderLibraryInfo::fixedSlots): pruned from its roots, its names numbered by the fixed list.
+    void PreprocessFixedSlotLibrary(Slot& slot, std::string_view text) {
+        org::services::slots::PreparedShaderSource prepared = org::services::slots::PrepareShaderSourceForRoots(text, m_roots);
+        std::vector<std::string> outside;
+        const auto listed = [this](const std::string& id) {
+            return std::ranges::find(m_fixedSlots->mandatory, id) != m_fixedSlots->mandatory.end()
+                || std::ranges::find(m_fixedSlots->optional, id) != m_fixedSlots->optional.end();
+        };
+        for (const auto* ids : { &prepared.mandatoryIDs, &prepared.optionalIDs }) {
+            for (const std::string& id : *ids) {
+                if (!listed(id)) outside.push_back(id);
+            }
+        }
+        if (!outside.empty()) {
+            std::string names;
+            for (const std::string& id : outside) names += (names.empty() ? "" : ", ") + id;
+            throw std::runtime_error("Shader library " + ws2s(slot.info.filename) + " uses descriptor slots its state object's slot list lacks: " + names);
+        }
+        const auto replacementMap = org::services::slots::BuildReplacementMap(m_fixedSlots->mandatory, m_fixedSlots->optional, BrslScanOptions());
+        slot.finalSource = org::services::slots::FinalizePreparedShaderSource(prepared, replacementMap, BrslScanOptions());
+        m_artifact.mandatoryIds = m_fixedSlots->mandatory;
+        m_artifact.optionalIds = m_fixedSlots->optional;
+        std::vector<std::string> combined = m_artifact.mandatoryIds;
+        combined.insert(combined.end(), m_artifact.optionalIds.begin(), m_artifact.optionalIds.end());
+        m_artifact.resourceIdsHash = org::services::slots::HashSlotList(combined);
+    }
+
     PSOManager& m_manager;
     std::vector<Slot> m_slots;
     const std::vector<DxcDefine>& m_defines;
     bool m_emitSpirv;
     bool m_library;
+    std::shared_ptr<const ShaderLibrarySlots> m_fixedSlots;
+    std::vector<std::string> m_roots;
     br::shaderstore::BundleArtifact m_artifact;
 };
 
@@ -1008,6 +1043,17 @@ uint64_t HashRayTracingRecipe(const RayTracingPipelineRecipe& recipe) {
         mixString(group.closestHit);
         mixString(group.anyHit);
     }
+    for (const auto& library : recipe.libraries) {
+        mixString(ws2s(library.path));
+        for (const auto& [name, value] : library.defines) {
+            mixString(ws2s(name));
+            mixString(ws2s(value));
+        }
+        for (const auto& shader : library.shaders) {
+            util::hash_combine_u64(hash, static_cast<uint64_t>(shader.stage));
+            mixString(shader.exportName);
+        }
+    }
     util::hash_combine_u64(hash, recipe.maxPayloadBytes);
     util::hash_combine_u64(hash, recipe.maxAttributeBytes);
     util::hash_combine_u64(hash, recipe.maxRecursionDepth);
@@ -1021,6 +1067,11 @@ std::vector<std::string> RayTracingPipelineRecipe::GroupNames() const {
     names.reserve(shaders.size() + hitGroups.size());
     for (const Shader& shader : shaders) {
         if (IsRayTracingGeneralStage(shader.stage)) names.push_back(shader.exportName);
+    }
+    for (const Library& library : libraries) {
+        for (const Shader& shader : library.shaders) {
+            if (IsRayTracingGeneralStage(shader.stage)) names.push_back(shader.exportName);
+        }
     }
     for (const HitGroup& group : hitGroups) names.push_back(group.name);
     return names;
@@ -1037,18 +1088,42 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
     ShaderLibraryBundle library = CompileShaderLibrary(ShaderLibraryInfo(recipe.libraryPath, recipe.target), defines);
     rhi::ShaderBinary bytecode = rhi::DXIL(library.libraryBlob.Get());
 
+    // Further libraries, on the main library's descriptor slots (a material program's closest hit).
+    std::vector<ShaderLibraryBundle> extraLibraries;
+    extraLibraries.reserve(recipe.libraries.size());
+    for (size_t index = 0; index < recipe.libraries.size(); ++index) {
+        const auto& extra = recipe.libraries[index];
+        ShaderLibraryInfo info(extra.path, recipe.target);
+        info.fixedSlots = library.slotNames;
+        for (const auto& shader : extra.shaders) info.roots.push_back(shader.exportName);
+        std::vector<DxcDefine> extraDefines;
+        extraDefines.reserve(extra.defines.size());
+        for (const auto& [name, value] : extra.defines) extraDefines.push_back({ name.c_str(), value.c_str() });
+        extraLibraries.push_back(CompileShaderLibrary(info, extraDefines));
+    }
+
     std::vector<rhi::SubobjShader> shaders;
-    shaders.reserve(recipe.shaders.size());
+    shaders.reserve(recipe.shaders.size() + recipe.libraries.size());
     std::vector<rhi::RayTracingShaderGroupDesc> groups;
     groups.reserve(recipe.shaders.size() + recipe.hitGroups.size());
-    for (const auto& shader : recipe.shaders) {
-        shaders.push_back({ shader.stage, bytecode, shader.exportName });
+    const auto addGeneralGroup = [&groups](const RayTracingPipelineRecipe::Shader& shader) {
         if (IsRayTracingGeneralStage(shader.stage)) {
             groups.push_back({
                 .type = rhi::RayTracingShaderGroupType::General,
                 .name = shader.exportName.c_str(),
                 .generalShader = shader.exportName.c_str(),
             });
+        }
+    };
+    for (const auto& shader : recipe.shaders) {
+        shaders.push_back({ shader.stage, bytecode, shader.exportName });
+        addGeneralGroup(shader);
+    }
+    for (size_t index = 0; index < recipe.libraries.size(); ++index) {
+        const rhi::ShaderBinary extraBytecode = rhi::DXIL(extraLibraries[index].libraryBlob.Get());
+        for (const auto& shader : recipe.libraries[index].shaders) {
+            shaders.push_back({ shader.stage, extraBytecode, shader.exportName });
+            addGeneralGroup(shader);
         }
     }
     for (const auto& group : recipe.hitGroups) {
@@ -1077,7 +1152,7 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
         // Built from source once more: a stored artifact the device rejects must not fail the pipeline.
         library = CompileShaderLibrary(ShaderLibraryInfo(recipe.libraryPath, recipe.target), defines);
         bytecode = rhi::DXIL(library.libraryBlob.Get());
-        for (auto& shader : shaders) shader.bytecode = bytecode;
+        for (size_t index = 0; index < recipe.shaders.size(); ++index) shaders[index].bytecode = bytecode;
         created = DeviceManager::GetInstance().GetDevice().CreatePipeline(items, static_cast<uint32_t>(std::size(items)), pso);
     }
     if (Failed(created)) {
@@ -1483,9 +1558,21 @@ ShaderLibraryBundle PSOManager::CompileShaderLibraryForBackend(const ShaderLibra
 
 	std::vector<PSOManagerShaderBuild::Slot> slots;
 	slots.push_back({ br::shaderstore::StageKind::Library, ShaderInfo(libraryInfo.filename, L"", libraryInfo.target), {} });
-	const ShaderStoreKeys keys = MakeShaderStoreKeys(slots, defines, format, true, false, true);
+	// A fixed-slot library's rewrite depends on its slot list and roots: they join the key as one more define.
+	std::vector<DxcDefine> keyedDefines = defines;
+	std::wstring slotKey;
+	if (libraryInfo.fixedSlots) {
+		std::vector<std::string> combined = libraryInfo.fixedSlots->mandatory;
+		combined.push_back("|");
+		combined.insert(combined.end(), libraryInfo.fixedSlots->optional.begin(), libraryInfo.fixedSlots->optional.end());
+		combined.push_back("|");
+		combined.insert(combined.end(), libraryInfo.roots.begin(), libraryInfo.roots.end());
+		slotKey = std::to_wstring(org::services::slots::HashSlotList(combined));
+		keyedDefines.push_back({ L"BR_LIBRARY_FIXED_SLOTS", slotKey.c_str() });
+	}
+	const ShaderStoreKeys keys = MakeShaderStoreKeys(slots, keyedDefines, format, true, false, true);
 	// A miss alone pays preprocessing, the BRSL rewrite and compilation (as a library target, without an entry point).
-	PSOManagerShaderBuild build(*this, std::move(slots), defines, emitSpirv, true);
+	PSOManagerShaderBuild build(*this, std::move(slots), keyedDefines, emitSpirv, true, libraryInfo.fixedSlots, libraryInfo.roots);
 	const StoredShaders stored = ResolveThroughShaderStore(keys, build, format);
 	const br::shaderstore::BundleArtifact artifact = DecodeStoredShaders(stored, keys.label);
 	if (artifact.stages.size() != 1 || artifact.stages.front().kind != br::shaderstore::StageKind::Library) {
@@ -1503,6 +1590,7 @@ ShaderLibraryBundle PSOManager::CompileShaderLibraryForBackend(const ShaderLibra
 	for (const std::string& id : artifact.optionalIds) {
 		bundle.resourceDescriptorSlots.optionalResourceDescriptorSlots.push_back(ResolveRuntimeResourceIdentifier(id));
 	}
+	bundle.slotNames = std::make_shared<const ShaderLibrarySlots>(ShaderLibrarySlots{ artifact.mandatoryIds, artifact.optionalIds });
 	bundle.resourceIDsHash = artifact.resourceIdsHash;
 	bundle.storeKeyHigh = stored.storedKey.high;
 	bundle.storeKeyLow = stored.storedKey.low;

@@ -82,7 +82,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.1% mean; shade pass 0.63 ms against 0.26 ms. |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | Done 2026-12-10 (§5). Program against fixed reflection term: mirror sphere 2.2% mean, 0.39% median per pixel. Shade 3.08 ms against 3.38 ms; the hit chain adds evaluation (0.25 ms) and classification. |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | Done 2026-12-10 (§5). Sampled against quadrature within 0.40 of the bound; pdf integral 0.999 to 1.003; PT against the old PT within 4e-5 of the mean; PathTracePass 10.74 ms against 11.13 ms. |
-| 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | |
+| 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | Done 2026-12-10 (§5). Program hit groups shade every program pixel on hardware; PT against the stage 8 PT within 1e-5 of the mean; PathTracePass 6.23 ms against 10.74 ms. |
 | 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. | |
 | 11 | Contributors | Grass registers a program and calls the kernel with its own fetch (plan §5.3). | Grass images within tolerance; grass pass timing. | |
 | 12 | Hair contributor | Hair's surface write through the kernel. | Hair scene within tolerance. Needs the hair session's files (see §4). | |
@@ -2707,6 +2707,68 @@ and a rerun updated it in place (23883 MiB). On failure the temporary file is de
   `--timeout 120` until it is fixed.
 - Under `-j16`, `BasicRHIPresentationLayerSmoke` and `BasicRHIWin32SharedHeapAliasSmoke` time out at 120 s. Alone they
   pass in 2 s and 4 s.
+
+### Stage 9: path tracer programs (done 2026-12-10)
+
+Each program gets a radiance hit group of its own in the path tracer. Ray generation picks it per hit.
+
+**Closest hit.** A program's closest hit is `pathTrace.lib.hlsl` compiled with `PATH_TRACE_PROGRAM`, the program's bin
+defines and `PATH_TRACE_PROGRAM_EXPORT=PathTraceHit_<ns>`. Its hit group is `PathTraceProgram_<ns>`. It evaluates the
+fitted kernel at the hit (`pathTracingProgram.hlsli`), turns the form into a tree (`MaterialsTreeFromForm`), and shades
+with the same `PathTraceShadeForm` as the fixed closest hit. Two-sided programs flip the normal on back faces.
+
+**Selection.** After `HitObject::TraceRay`, ray generation finds the hit's material row as the fixed closest hit does.
+The row's program (`Materials::Programs::Bindings`, then `Rows`) gives a record in the group table
+(`PathTrace::ProgramGroups`, root constant 21). `SetShaderTableIndex` takes it when it is not 0. A row whose program has
+no hit group yet takes the proxy's, when the row has a proxy instance. Then `MaybeReorderThread` sorts by the new group,
+and `Invoke` runs it. Without program groups, root constant 21 is "no descriptor" and the selection is skipped.
+
+**Proxy rows.** Rows keep their proxy instance after their own program goes live. A new table,
+`Materials::Programs::ProxyRows`, holds each row's proxy instance + 1. The proxy's closest hit reads it.
+
+**Descriptor slots.** All libraries of one state object must read the same root-constant slots. A program's library is
+compiled with the main library's slot list (`ShaderLibraryInfo::fixedSlots`) and its closest hit as the pruner's root. The
+main library has a callable that is never exported (`PathTraceProgramSlots`); it puts the names the program hits read
+into the main list. A program library that names anything outside the list fails to compile, with the missing names.
+
+**State object.** `PathTracePrograms` compiles each program's library on a shader worker when the program first appears.
+The ready ones join the recipe (`RayTracingPipelineRecipe::libraries`), and the state object is built on a worker
+(`TryGetRayTracingPipeline`). The last table stays bound until the new one exists. Nothing compiles synchronously. The
+readiness cache lives for the process, so a rebuilt graph finds the hit groups ready.
+
+**Preprocess.** `PrecompileContentMaterialPrograms` compiles each program's and the proxy's closest hit against the
+default main library (`PrecompilePathTraceProgramLibraries`). SARP: 38 closest hits (37 programs and the proxy), 77 s
+with a cold store. The same function copied the program defines with a move before the forward bucket read them (stage
+6), so forward precompiles got empty defines; it copies them now.
+
+**Checks.** Two switches:
+- `BR_PT_PROGRAM_TINT=1` adds green emission to primary hits in program groups, magenta in the proxy's.
+- `BR_TEST_PT_PROXY_ONLY=1` compiles only the proxy's hit group.
+
+**Demo gate (`MaterialBaselines`, ratio of means, worst 64-pixel tile).**
+- `SetShaderTableIndex` on hardware (not WARP): with the tint, 2.69 M of 4.10 M pixels in the glint scene turn green
+  (every non-sky pixel). With the proxy only, 2.65 M turn magenta and none green.
+- Against the stage 8 PT: glint 1.00000 (0.06%), gltfcoat 1.00000 (0.01%), gltfext 1.00000 (0.12%), fixtures sun only
+  1.00000 (1.28%).
+- Against the fixed PT in the same build (`BR_MATERIAL_PROGRAMS=0`): kinds identical, layered 1.00000 (0.29%).
+- PT against raster is unchanged from stage 8: fixtures sun only 0.9839 (0.9837 before), gltfcoat 1.0204 (1.0205),
+  gltfext 1.0255 (1.0254), glint 1.1069 (1.1068).
+- usdpreview differs on one sphere: program PT against fixed PT 1.0256. It is the specular-workflow sphere (gold
+  specular, roughness 0.2). The fixed PT shades it flat grey (about 0.48); the program PT shows the reflected floor and
+  highlights. Elsewhere the scene is within 1% of the fixed PT.
+
+**Timing (statistical profiler, ms, `S8.cs`).**
+
+| Pass | Programs | Fixed (`BR_MATERIAL_PROGRAMS=0`) | Stage 8 |
+|---|---|---|---|
+| PathTracePass | 6.233 | 10.879 | 10.736 |
+
+**Open items.**
+- The lens and the pixel watch add defines to the main library. Program hit groups then compile at runtime, against
+  that library: the preprocess does not cover them.
+- A program appearing mid-run rebuilds the state object, and accumulation restarts.
+- The first preprocess run after this build failed with "mesh preprocessing artifact failed: bad function call", before
+  the program step. The rerun passed. Not investigated.
 
 ## 6. Stage 1 detail
 

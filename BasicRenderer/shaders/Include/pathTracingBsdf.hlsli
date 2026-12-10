@@ -3,7 +3,9 @@
 
 #include "include/lighting.hlsli"
 #include "include/pathTracingRandom.hlsli"
+#if !defined(PATH_TRACE_PROGRAM)
 #include "MaterialsShaders/include/materialSurfaceTree.hlsli"
+#endif
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
 
 // A hit's BSDF for the path tracer: the hit's normal form (OP5 stage 8, Materials_Cutover.md C7). The all-features material
@@ -32,6 +34,7 @@ struct PathBsdfContext
     float guideRoughness;
 };
 
+#if !defined(PATH_TRACE_PROGRAM)
 // The tree material evaluation would store for these inputs (MaterialWriteSurfaceSample). normalWS is the shading normal on the
 // hit's side (FillFragmentInfoDirect's two-sided flip), the coat's normal on the same side as it.
 MaterialsTree PathBsdfMaterialTree(MaterialInputs m, float3 normalWS)
@@ -48,18 +51,16 @@ MaterialsTree PathBsdfMaterialTree(MaterialInputs m, float3 normalWS)
     const SlabMaterialBase base = MakeSlabMaterialBase(m);
     return MaterialSurfaceTree(m, base, slabRow, layered && m.coatWeight > 0.0f, layered && m.fuzzWeight > 0.0f, m.glintEnabled != 0u);
 }
+#endif
 
-PathBsdfContext PathBsdfMakeContext(FragmentInfo fragmentInfo, MaterialInputs material, bool flipNormal, float3 geometricNormal, float3 viewDir)
+// The context for a canonical tree (normals as evaluation made them, on the hit's side): what a material program's closest hit
+// evaluates (pathTrace.lib.hlsl PATH_TRACE_PROGRAM), and the end of PathBsdfMakeContext. The shading normal and roughness are
+// the guide closure's.
+PathBsdfContext PathBsdfMakeContextFromTree(MaterialsTree tree, float3 geometricNormal, float3 viewDir)
 {
     PathBsdfContext context = (PathBsdfContext)0;
-    context.normal = fragmentInfo.normalWS;
     context.viewDir = viewDir;
     context.geometricNormal = dot(geometricNormal, viewDir) < 0.0f ? -geometricNormal : geometricNormal;
-    context.normDotView = saturate(dot(context.normal, viewDir));
-    context.specularAlpha = fragmentInfo.roughness;
-
-    const float3 materialNormal = normalize(material.normalWS);
-    MaterialsTree tree = PathBsdfMaterialTree(material, flipNormal ? -materialNormal : materialNormal);
     context.emission = tree.emission + MaterialsTreeEmissionAt(tree, viewDir);
     // Every closure's normal turned toward the view, as FormSurfaceFromTree turns a stored pixel's.
     [unroll]
@@ -76,11 +77,29 @@ PathBsdfContext PathBsdfMakeContext(FragmentInfo fragmentInfo, MaterialInputs ma
         context.guideNormal = int(g) == guide ? tree.closures[g].normal : context.guideNormal;
         context.guideRoughness = int(g) == guide ? tree.closures[g].roughness : context.guideRoughness;
     }
+    context.normal = context.guideNormal;
+    context.normDotView = saturate(dot(context.normal, viewDir));
+    context.specularAlpha = context.guideRoughness;
     context.lit = MaterialsLightingPrepare(tree, viewDir);
     context.lobes = MaterialsSamplingPrepare(context.lit, viewDir);
     context.lobeProbabilities = float4(MaterialsSamplingAny(context.lobes) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     return context;
 }
+
+#if !defined(PATH_TRACE_PROGRAM)
+// A fixed material's context: its inputs become the tree material evaluation would store. The shading normal and roughness are
+// the fragment's (the pixel watch reads them).
+PathBsdfContext PathBsdfMakeContext(FragmentInfo fragmentInfo, MaterialInputs material, bool flipNormal, float3 geometricNormal, float3 viewDir)
+{
+    const float3 materialNormal = normalize(material.normalWS);
+    PathBsdfContext context = PathBsdfMakeContextFromTree(PathBsdfMaterialTree(material, flipNormal ? -materialNormal : materialNormal),
+        geometricNormal, viewDir);
+    context.normal = fragmentInfo.normalWS;
+    context.normDotView = saturate(dot(context.normal, viewDir));
+    context.specularAlpha = fragmentInfo.roughness;
+    return context;
+}
+#endif
 
 // The directional albedo summed over closures, each through its transfer (the guides' albedos): diffuse and specular.
 SlabSurfaceResponse PathBsdfDirectionalAlbedo(PathBsdfContext context)
