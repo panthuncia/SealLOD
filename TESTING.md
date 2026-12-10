@@ -70,6 +70,7 @@ StatisticalSamplingControl.exe --pipe <name> --json capture.hdr '{"path":"D:/cap
 | `targets` | `[target]` | Several targets read in the same frame (not `accumulation`). `stochastic_diffuse` and `stochastic_specular` are stochastic lighting's output as the deferred pass reads it, at render resolution. |
 | `frames` | `1` | That many consecutive frames (1 to 256), each frame's readbacks requested on its own frame (a frame without a graph is skipped). |
 | `luminance` | `false` | Write one R32F channel, the Rec. 709 luminance, instead of RGBA32F (a quarter the size). |
+| `at_frame` | `0` | Read the renderer's frame N (the count the sidecar's `frames_rendered_at_request` uses). Two launches then capture the same jitter phase and per-frame noise seeds. The job fails if frame N has passed, or if it times out before frame N. See docs/determinism.md. |
 
 With more than one target `path` needs the placeholder `{target}`, and with more than one frame `{frame}` (1-based), for
 example `D:/cap/run_{target}_{frame}.dds`. The job is published when every file is written. Stochastic lighting's

@@ -1548,19 +1548,23 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	const auto expected = m_materialRowSourceRevisions.find(row.materialID);
 	if (expected == m_materialRowSourceRevisions.end()) {
 		basic_telemetry::AddCounter("SARP.Material.RowApplyRejected.MissingSource");
+		NoteRowRefused(row, "MissingSource");
 		return false;
 	}
 	if (expected->second != row.sourceRevision) {
 		basic_telemetry::AddCounter("SARP.Material.RowApplyRejected.StaleSource");
+		NoteRowRefused(row, "StaleSource");
 		return false;
 	}
 	const auto slot = m_materialIDSlotMapping.find(row.materialID);
 	if (slot == m_materialIDSlotMapping.end() || slot->second != row.materialSlot) {
 		basic_telemetry::AddCounter("SARP.Material.RowApplyRejected.SlotMismatch");
+		NoteRowRefused(row, "SlotMismatch");
 		return false;
 	}
 	if (row.materialSlot >= m_materialUsageCounts.size() || m_materialUsageCounts[row.materialSlot] == 0u) {
 		basic_telemetry::AddCounter("SARP.Material.RowApplyRejected.NotLive");
+		NoteRowRefused(row, "NotLive");
 		return false;
 	}
 	if (row.materialSlot >= m_materialUploadSignatures.size())
@@ -1573,6 +1577,7 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	signature.bindings = row.bindings;
 	signature.valid = true;
 	JournalMaterialRow(row.materialSlot);
+	m_rowsApplied.fetch_add(1, std::memory_order_relaxed);
 	OfferRowToContentPrograms(row);
 	++m_materialRowsAppliedSinceGraphSnapshot;
 	basic_telemetry::AddCounter("SARP.Material.RowApplyAccepted");
@@ -1889,6 +1894,8 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 			basic_telemetry::AddCounter("SARP.Material.RowRequestRejected");
 		} else {
 			basic_telemetry::AddCounter("SARP.Material.RowRequestAccepted");
+			m_rowRequestsAccepted.fetch_add(1, std::memory_order_relaxed);
+			m_lastRequestedRowMaterial.store(materialID, std::memory_order_relaxed);
 			basic_telemetry::SetGauge("SARP.Material.RowRequestAccepted.MaxSlot",
 				static_cast<std::int64_t>(materialSlot));
 		}
@@ -2485,6 +2492,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 		}
 	} durationRecorder{ commitStarted };
 	basic_telemetry::AddCounter("SARP.Material.SnapshotCommitAttempts");
+	m_snapshotCommitAttempts.fetch_add(1, std::memory_order_relaxed);
 	if (forceGraphSnapshot) basic_telemetry::AddCounter("SARP.Material.SnapshotCommitForcedAttempts");
 	// Scheduled onto TaskDomain::MaterialAcceptance, so it owns the journals and
 	// signatures outright; only the compile-flag and raster-bucket reads below
@@ -2687,8 +2695,22 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				m_materialStateFingerprint = 0;
 				m_materialStateDirtyFrames = 4;
 				basic_telemetry::AddCounter("SARP.Material.GraphCaptureRaceDeferred");
+				// A race clears within a frame or two. One that lasts keeps the table root unpublished, and every frame waits on
+				// it (the renderer's "frame waits for publications"): say which side disagrees.
+				const auto now = std::chrono::steady_clock::now();
+				if (m_materialCaptureDeferredSince == std::chrono::steady_clock::time_point{}) m_materialCaptureDeferredSince = now;
+				if (now - m_materialCaptureDeferredSince > std::chrono::seconds(1) && now - m_materialCaptureDeferredLogged > std::chrono::seconds(2)) {
+					m_materialCaptureDeferredLogged = now;
+					spdlog::warn("Material table capture deferred for {} ms: rows revision {} (eval {}, openPbr {}, slab {}, last row write {}), "
+						"row counts base {} eval {} openPbr {} slab {}, slots used {}",
+						std::chrono::duration_cast<std::chrono::milliseconds>(now - m_materialCaptureDeferredSince).count(), rowsRevision,
+						evalCapture.writeSequence, openPbrCapture.writeSequence, slabCapture.writeSequence,
+						m_materialRowsRevision.load(std::memory_order_acquire), baseCapture.elementCount, evalCapture.elementCount,
+						openPbrCapture.elementCount, slabCapture.elementCount, materialRowCount);
+				}
 				return m_materialStateRevision;
 			}
+			m_materialCaptureDeferredSince = {};
 			std::array<br::render::ArtifactRequestResult, 5> tableRequests{};
 			const bool reuseTableHandles = m_materialTableHandleRowsRevision == rowsRevision &&
 				std::ranges::all_of(m_materialTableHandles, [](const auto& handle) {
@@ -2784,12 +2806,45 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				m_materialStateFingerprint = 0;
 				m_materialStateDirtyFrames = 4;
 				basic_telemetry::AddCounter("SARP.Material.GraphSnapshotAdmissionRejected");
+				static std::atomic<std::uint32_t> loggedRejections{ 0 };
+				if (loggedRejections.fetch_add(1, std::memory_order_relaxed) < 8u)
+					spdlog::warn("Material table root rejected at admission: revision {} status {}", revision, static_cast<unsigned>(materialRequest.status));
 			}
 		}
 	}
 	return m_materialStateRevision != 0 &&
 		m_materialStateFingerprint == m_pendingMaterialStateFingerprint
 		? m_materialStateRevision : 0;
+}
+
+void MaterialManager::NoteRowRefused(const br::render::MaterialRowArtifact& row, const char* reason) {
+	if (m_rowsRefused.fetch_add(1, std::memory_order_relaxed) < 16u)
+		spdlog::warn("Material row refused ({}): material {} slot {} source revision {}", reason, row.materialID, row.materialSlot, row.sourceRevision);
+}
+
+std::string MaterialManager::DescribeSnapshotCommit() const {
+	auto text = std::format("commit attempts {} scheduled {} desired revision {} acknowledged {}; rows requested {} applied {} refused {}",
+		m_snapshotCommitAttempts.load(std::memory_order_relaxed), m_snapshotCommitScheduled.load(std::memory_order_acquire), m_materialStateRevision,
+		m_acknowledgedMaterialPublishedRevision, m_rowRequestsAccepted.load(std::memory_order_relaxed), m_rowsApplied.load(std::memory_order_relaxed),
+		m_rowsRefused.load(std::memory_order_relaxed));
+	if (const auto material = m_lastRequestedRowMaterial.load(std::memory_order_relaxed); material && m_rendererStateRequests) {
+		const auto row = m_rendererStateRequests->Diagnose({ br::render::ArtifactKind::Material, material, 0 });
+		text += std::format("; last row material {}: desired {} revision {} readiness {} blockers {} error '{}' chain '{}'", material,
+			row.desiredRevision, row.artifact.revision, static_cast<unsigned>(row.artifact.readiness), row.blockers.size(), row.error,
+			row.blockerChain);
+		for (const auto& blocker : row.blockers) {
+			const auto current = m_rendererStateRequests->Diagnose(blocker.key);
+			text += std::format("; blocker kind {} id {} needs {} has {} readiness {} desired {} chain '{}'", static_cast<unsigned>(blocker.key.kind),
+				blocker.key.primaryID, blocker.minimumRevision, current.artifact.revision, static_cast<unsigned>(current.artifact.readiness),
+				current.desiredRevision, current.blockerChain);
+			if (blocker.key.kind == br::render::ArtifactKind::TextureBinding && current.desiredRevision == 0) {
+				// No binding asked for yet: the texture's residency has not finished.
+				if (m_textureStreamingManager)
+					text += " (" + m_textureStreamingManager->DescribePipelineTexture(static_cast<std::uint32_t>(blocker.key.primaryID)) + ")";
+			}
+		}
+	}
+	return text;
 }
 
 void MaterialManager::ScheduleGpuVisibleSnapshotCommit(bool forceGraphSnapshot) {

@@ -72,6 +72,8 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | Done 2026-12-10 (§5). brlib_ng.mtlx functions through a generated table; lazy branches (generator 9); cellnoise hash, not bit-exact; SaveLab census, not trees (triplanar content is rocks). Triplanar glints keep `glint_footprint`. |
 | 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | Done 2026-12-10 (§5). The schema comes from the model's `RecordInputs`; a record the schema cannot state keeps the gap. |
 | 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | Done 2026-12-10 (§5). Demo scenes: 0 rows on the old path. SaveLab: terrain only (1 row). Triplanar density shared (P2). |
+| 4g | Glint coordinate | `br_slab` gains `glint_texcoord` (coordinate and footprint for the glint lattice); `br_openpbr_surface` feeds it the base colour's UV set under the UV transform, or triplanar's dominant-axis projection; the program host's glint words use it. Closes `glint_footprint`. | Glint scene with a transformed UV and a non-zero UV set, and triplanar glints, against the fixed path. | After stage 5 (§4) |
+| DT | Determinism | Make demo and SaveLab runs reproducible: D2 (two lighting states), D3 (launches with no instances), D4 (RVT alias placement failures), SaveLab per-pixel noise (10-15% off against off on triplanar rocks, stage 4d), HDR capture timeouts. | Off against off: demo whole-frame difference at the noise floor of one launch repeated (target under 0.1%), no launch without instances in 10, no failed graph build in 10 RVT launches, no capture timeout in 10; SaveLab off against off per-pixel noise reported with its causes and reduced where it is ours. | Done 2026-12-10 (§5), SaveLab part open. D4 fixed in ORG frame placement (0 failed builds in 60+ launches); D2 and D3 were D4. Capture timeouts were a lost retry in the async state graph (0 in 64 launches, 5 of 12 before under load). `capture.hdr` `at_frame`: parallax 0.004% median, Bistro 0.30%. SaveLab not measured. |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | |
@@ -135,6 +137,11 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
   coordinates and hands the surface evaluation the parallaxed UV for the height's UV set, with passthrough gradients, the
   way Reyes dicing consumes displacement. 4b and 4c must not foreclose it: the height slot and its UV set should be
   discoverable from program metadata.
+- **Glint footprint (decided 2026-12-10).** Programs get a proper glint footprint. `br_slab` gains a `glint_texcoord`
+  input: the program supplies the glint lattice's coordinate and footprint (any UV set, transformed, or triplanar's
+  dominant-axis projection). This removes the `glint_footprint` gap. Stage 4g.
+- **Determinism before stage 5 (decided 2026-12-10).** A determinism stage (DT) runs before stage 5, so demo and SaveLab
+  runs are reproducible and later image gates are cheap. D5 is fixed whenever it is cheapest, before stage 14.
 - **Zorah (decided 2026-12-10).** Its caches are not rebuilt for now. Stages test on the smaller scenes: fixtures,
   gltfext, glint, Bistro, synthetic scenes, and SaveLab for SARP.
 
@@ -1991,6 +1998,85 @@ with programs on.
 `host/materials/materials_program_host.hlsli`, `materials_program_pixel.hlsli`,
 `include/materials/clodProgramDisplacement.hlsli` (new), `clodHostDisplacement.hlsli`, `clodReyesDisplace.hlsli`; docs.
 
+### Stage DT: determinism (done 2026-12-10, SaveLab part open)
+
+**D4, alias placement failures.** Cause: a race between a staged graph build's frame placement and the running graphs'
+first preparations. The upscaling pass declares its textures `LegacyInterop` (HDR colour, motion, depth, upscaled HDR,
+and with Ray Reconstruction also the RR guides and two surface targets). Each graph notes these during its first
+preparation, after the S epoch has already alias-placed them. A staged build's placement then sees them as no longer
+placeable, drops them from its entries, and packs other resources into their bytes, while the running graph still
+holds them there. `ValidateAliasOrder` throws "overlapping unordered lifetimes", the build is dropped, and BR rolls the
+recipe back. The 34078720-byte size is an RGBA16F target at 2560x1600. RVT only changed the timing.
+
+Fix (ORG `FramePlacement.cpp`, `Keeping`): a pin whose resource no entry names is "held". It keeps its bytes for the
+whole frame, so nothing is placed over it; a placed resource that collides moves (`KeptMoved` names the held one).
+`FramePlacedResidents()` reports `legacyInterop`, and `KeepRunning` passes it as the pin's `held` flag with its name.
+`ValidateAliasOrder`'s message now names the passes (slot and debug name) and resources. Test: case 3b in
+`FramePlacementTests.cpp` (`OpenRenderGraphPersistentVulkanHostTests.StagedPlacement`).
+
+Before: about half the launches failed a build (9 of 15 old parallax logs). After: 0 failed builds in every batch of
+this stage (parallax 10, 8, 14 under CPU load, 10 at a fixed frame; Bistro 8 and 8; displaced panel with
+`BR_DEMO_TERRAIN_RVT=1` and Reyes 10).
+
+**D2, two lighting states.** Not a separate defect. State B launches (mean luminance about 0.502) all had "frame graph
+build 2 failed" and a rollback to DLSS Ray Reconstruction with stochastic lighting off; state A (0.490) is plain DLSS.
+After the D4 fix every launch is in state A (mean 0.48995-0.49001).
+
+**D3, launches with no instances.** `instances=0` appeared only in launches where D4 fired (s3f d_flat, d_rvt; s4 t_on4;
+s4c noswitch_on, noswitch_on3): the scene's graph never attached. Not seen since. In every launch since, `surface.pick`
+answers and the RVT batch wrote all 16 raw surface files in 10 of 10.
+
+**HDR capture timeouts.** Cause: the material table root never published (`desiredRevision=0`), so
+`Renderer::Update` returned early every frame and no readback ran. The table waits for all rows; the only row waited on
+two texture bindings; those waited on their texture residency, which was Blocked with its dependency ready. The
+residency polls a DirectStorage upload by answering `RetryAfter`. The async state graph's drain handles due retries
+before it applies completions, so a retry pushed by a completion in the same drain, or one left when the 2 ms budget
+cut the retry loop short, scheduled no drain. With frames stopped, nothing else woke the graph until shutdown. CPU
+load made it likely. Fix (ORGModuleServices `StateGraphImplementation.h`): after the completions, the earliest retry
+deadline always schedules a drain. Before: 3 of 10 launches (parallax), 2-5 of 12 under CPU load (32 busy processes).
+After: 0 of 14 under the same load, and 0 in the 50 launches after it. `AsyncStateGraphTests` pass.
+
+Diagnostics kept: the 5 s stall log now adds the material table's commit state, rows requested, applied and refused,
+the last row's blockers, and for a texture binding not yet requested, its residency and processed-texture state
+(`MaterialManager::DescribeSnapshotCommit`, `TextureStreamingManager::DescribePipelineTexture`). A table capture
+deferred for over a second, a refused row and a refused table root are logged.
+
+**"surface" raw captures with Reyes and RVT.** They work: 16 raw files in each of 10 RVT launches. The
+"anchor not found" warnings are readback captures registered `After('EvaluateMaterialGroupsPass')` in host epoch graphs
+that do not have that pass (14 per launch); they are ignored, and the captures in the graph that has it run.
+
+**Noise and the capture mode.** Between launches the main difference is the renderer frame the capture lands on. The
+jitter phase, `PerFrameCB.frameIndex` and the VSM frame index all follow it; two launches captured at the same renderer
+frame differed by 0.004%, at different frames 0.13-0.19%. Jitter off alone did not help (0.13-0.24%). New:
+`capture.hdr` `"at_frame"` reads a given renderer frame, and `renderer.deterministic` exposes the profiler's
+deterministic mode (frame time zero, jitter off, streaming feedback frozen; leaving it now restores the jitter from
+`enableJitter`). docs/determinism.md describes both.
+
+| Scene (raster, DLSS) | Without `at_frame` | With `at_frame` |
+|---|---|---|
+| Parallax panel, programs off | median 0.18%, max 0.195% (14) | median 0.004%, max 0.032% (10) |
+| Bistro | 1.9% (2) | median 0.30%, max 0.36% (8); with `renderer.deterministic` 3.3% (8) |
+| Displaced panel, RVT, Reyes | | 9 of 10 at 0.002-0.03%, one at 20% |
+
+The parallax panel meets the gate (under 0.1%). Bistro does not: what is left is temporal history differing with
+streaming arrival (foliage, emissive bulbs), inherent to streaming timing. `renderer.deterministic` freezes streaming
+wherever it stands, so it made Bistro worse; use it only on settled scenes. The RVT outlier started late (capture
+requested at frame 624 against about 337) and made one more frame placement; not root-caused.
+
+**SaveLab.** Not measured: the owner cut the stage's runs. From the demo, the expected main cause is the same frame
+index dependence (jitter, noise seeds, VSM). Whether the SARP host's captures can take `at_frame` is not checked.
+
+**Also seen.** Thousands of "DXN GetCompletedValue called with a stale timeline handle" errors in a normal run.
+"Replacement lost a required descriptor snapshot" (host epoch 1) in the work-graph backend runs of 4c2. Not chased.
+
+**Files.** OpenRenderGraph: `include/Render/RenderGraph/FramePlacement.h`, `src/Render/RenderGraph/FramePlacement.cpp`,
+`src/Render/RenderGraph/RenderGraphPersistentStructural.cpp`, `src/Host/FramePlacement.cpp`,
+`src/Render/RenderGraph/PersistentGraph.cpp`, `tests/FramePlacementTests.cpp`. ORGModuleServices:
+`include/ORGModuleServices/Async/Detail/StateGraphImplementation.h`. BasicRenderer: `src/BasicRenderer.cpp`
+(`at_frame`, `renderer.deterministic`), `src/Runtime/Renderer/RendererSceneIngestion.cpp`,
+`src/Runtime/Renderer/RendererFrameUpdate.cpp`, `src/Integrations/Materials/Store/MaterialManager.h/.cpp`,
+`src/Assets/Textures/Streaming/TextureStreamingManager.h/.cpp`, `TESTING.md`, `docs/determinism.md` (new), docs.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -2042,9 +2128,9 @@ Open for stage 2:
 | # | Defect | Stage | Notes |
 |---|---|---|---|
 | D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | 5 | Owner ruling 2026-12-10 (§4). At bind, the host checks whether any CLod part using the material has voxels or Reyes displacement and compiles those variants; the preprocess warms them like content programs. Remove `GeometryVariantDemand` and its readback. Stage 4c2 (done 2026-12-10): a displacing program's Reyes patch variant is made at bind; the preprocess compiles it, writes the displacement dispatch and compiles the passes recorded with it. Left: voxel variants at bind, and removing `GeometryVariantDemand` (the Reyes demand bit is a fallback now). |
-| D2 | Demo launches land in one of two lighting states. Programs off against programs off differs by 3.58% mean absolute luminance, with 52% of pixels more than 5% off (4b's parallax panel, raster, stochastic lighting off). Within one state, on against off is 0.20%. Cause unknown. | Determinism stage after stage 4 | Weakens every demo image gate: compare only launches in the same state, or take several launches. |
-| D3 | Some demo launches draw no model: CLod ray tracing reports `instances=0`, and `surface.pick` finds a cleared visibility key. Reruns draw it. Seen in 3f and 4b with small USD panels. | Determinism stage | A capture from such a launch is sky only; check coverage before comparing. |
-| D4 | Graph builds fail on alias placement: "Alias placement has overlapping unordered lifetimes: offset 0 size 34078720 (pass slots 9 9) and offset 0 size 34078720 (pass slots 9 9 11 11)", host epoch 2, on a pipeline replacement. Seen with `BR_DEMO_TERRAIN_RVT=1` in about half the launches, with programs on or off and with Reyes off; 4b saw it in most launches. The renderer keeps the old graph, so a setting change that needs the new graph (Reyes on) silently does not apply. | Determinism stage | Plan §17 open issues. Check the log for "frame graph build N failed" before trusting a run. |
+| D2 | Demo launches landed in one of two lighting states (3.58% apart). | Fixed in stage DT (§5) | It was D4: state B launches had failed a graph build and rolled back to DLSS Ray Reconstruction with stochastic lighting off. |
+| D3 | Some demo launches drew no model (`instances=0`). | Fixed in stage DT (§5) | It was D4: only launches with a failed graph build showed it; the scene's graph never attached. |
+| D4 | Graph builds failed on alias placement ("overlapping unordered lifetimes", size 34078720), about half the launches with `BR_DEMO_TERRAIN_RVT=1`. | Fixed in stage DT (§5) | Cause: a staged build's frame placement packed resources over legacy-interop textures the running graphs still held (noted after the S epoch placed them). ORG `Keeping` now holds such pins' bytes. 0 failed builds in 60+ launches since. |
 | D5 | The CLod work graph's Reyes path does not compile: with `clodWorkGraphReyesVisibility` on, `workGraphCulling.hlsl` fails (`splitDiceOutputCounts` index 4 out of bounds; `DecodeSkinnedPosition` called with 7 of 9 arguments). With the compute software raster, the work graph backend draws no Reyes at all. Predates 4c2. | Before stage 14 (work graph is secondary; keep it compiling) | 4c2's asynchronous work graph build is built but not shown live because of this. |
 | D6 | A dispatch change is warmed only on the second preprocess: the first launch after the change records the pass lines, and the next preprocess compiles them. Until then the new dispatch compiles in the background (the old one serves). | 5 (with D1) | The preprocess should derive the displacement set from the static content itself, as it does for content programs, so one preprocess suffices. |
 | P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |

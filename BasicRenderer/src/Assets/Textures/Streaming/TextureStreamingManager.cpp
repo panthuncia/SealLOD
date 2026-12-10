@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <shared_mutex>
 #include <utility>
@@ -1424,6 +1425,10 @@ bool TextureStreamingManager::RequestPipelineResidency(const std::shared_ptr<Tex
 	}
 	const auto keyHash = br::render::TextureCacheKeyHash(texture->PipelineCacheKey());
 	const auto processedAddress = br::render::TextureProcessedAddress(keyHash);
+	{
+		std::lock_guard lock(m_pipelineMutex);
+		m_pipelineProcessedKeyHashes[streamingTextureID] = keyHash;
+	}
 	if (m_rendererStateRequests->DesiredRevision(processedAddress) == 0) {
 		auto processedInput = std::make_shared<br::render::TextureProcessedInput>();
 		processedInput->request = texture->PipelineRequest();
@@ -1497,6 +1502,26 @@ bool TextureStreamingManager::RequestPipelineResidency(const std::shared_ptr<Tex
 		replaced = std::exchange(m_pipelineResidencyAwaiters[streamingTextureID], std::move(awaiter));
 	}
 	return true;
+}
+
+std::string TextureStreamingManager::DescribePipelineTexture(uint32_t streamingTextureID)
+{
+	if (!m_rendererStateRequests) return {};
+	uint64_t keyHash = 0;
+	bool inFlight = false;
+	{
+		std::lock_guard lock(m_pipelineMutex);
+		if (const auto it = m_pipelineProcessedKeyHashes.find(streamingTextureID); it != m_pipelineProcessedKeyHashes.end()) keyHash = it->second;
+		inFlight = m_pipelineResidenciesInFlight.contains(streamingTextureID);
+	}
+	const auto describe = [this](br::render::ArtifactAddress address) {
+		const auto d = m_rendererStateRequests->Diagnose(address);
+		return std::format("desired {} has {} readiness {} age {} ms blockers {} error '{}' chain '{}'", d.desiredRevision, d.artifact.revision,
+			static_cast<unsigned>(d.artifact.readiness), d.stateAge.count() / 1000, d.blockers.size(), d.error, d.blockerChain);
+	};
+	auto text = std::format("residency in flight {}: {}", inFlight, describe(br::render::TextureResidencyAddress(streamingTextureID)));
+	if (keyHash) text += std::format("; processed {:x}: {}", keyHash, describe(br::render::TextureProcessedAddress(keyHash)));
+	return text;
 }
 
 void TextureStreamingManager::AdvanceCompletedPipelineResidencies(TextureFactory& textureFactory)

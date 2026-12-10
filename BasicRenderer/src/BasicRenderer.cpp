@@ -1027,6 +1027,14 @@ public:
         }
         const double timeoutSeconds = document.value("timeout_seconds", 300.0);
         if (!(timeoutSeconds > 0.0)) throw std::runtime_error("capture.hdr 'timeout_seconds' must be positive");
+        // "at_frame": N reads the frame the renderer counts as its Nth (the sidecar's frames_rendered_at_request counts the same
+        // way), so two launches capture the same jitter phase and the same per-frame noise seeds (docs/determinism.md). A
+        // request that arrives after that frame fails rather than capture another one.
+        const std::uint64_t atFrame = document.value("at_frame", std::uint64_t{ 0 });
+        if (atFrame != 0u && renderer.GetTotalFramesRendered() > atFrame) {
+            throw std::runtime_error("capture.hdr 'at_frame' " + std::to_string(atFrame) + " has passed (frame " +
+                std::to_string(renderer.GetTotalFramesRendered()) + ")");
+        }
 
         auto job = std::make_shared<Job>();
         job->id = m_nextId++;
@@ -1037,6 +1045,7 @@ public:
         job->frames = frames;
         job->luminance = document.value("luminance", false);
         job->spp = spp;
+        job->atFrame = atFrame;
         job->deadline = std::chrono::steady_clock::now()
             + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeoutSeconds));
         if (job->path.has_parent_path()) std::filesystem::create_directories(job->path.parent_path());
@@ -1062,7 +1071,7 @@ public:
             { "frames", job->frames }, { "frames_issued", job->issuedFrames }, { "files_written", job->written },
             { "spp_requested", job->spp }, { "width", job->width }, { "height", job->height },
             { "samples_min", job->samplesMin }, { "samples_max", job->samplesMax }, { "reads", job->reads },
-            { "frames_since_restart", job->framesSinceRestart },
+            { "frames_since_restart", job->framesSinceRestart }, { "at_frame", job->atFrame },
         };
     }
 
@@ -1079,11 +1088,23 @@ public:
             std::scoped_lock lock(job->mutex);
             if (job->state == State::Published || job->state == State::Failed) continue;
             if (now >= job->deadline) {
-                Fail(*job, job->state == State::Reading ? "timed out waiting for the readback" :
-                    "timed out with " + std::to_string(job->framesSinceRestart) + " of " + std::to_string(job->spp) + " samples");
+                if (job->state == State::Reading) Fail(*job, "timed out waiting for the readback");
+                else if (job->atFrame != 0u && renderer.GetTotalFramesRendered() < job->atFrame)
+                    Fail(*job, "timed out waiting for frame " + std::to_string(job->atFrame) + " (at frame " +
+                        std::to_string(renderer.GetTotalFramesRendered()) + ")");
+                else Fail(*job, "timed out with " + std::to_string(job->framesSinceRestart) + " of " + std::to_string(job->spp) + " samples");
                 continue;
             }
             if (job->state != State::Waiting) continue;
+            if (job->atFrame != 0u) {
+                const auto rendered = renderer.GetTotalFramesRendered();
+                if (rendered < job->atFrame) continue;
+                if (rendered > job->atFrame && job->issuedFrames == 0u) {
+                    Fail(*job, "frame " + std::to_string(job->atFrame) + " passed before the capture could read it (frame " +
+                        std::to_string(rendered) + ")");
+                    continue;
+                }
+            }
             try {
                 StartRead(renderer, job);
             } catch (const std::exception& exception) {
@@ -1107,6 +1128,7 @@ private:
         std::uint32_t frames = 1, issuedFrames = 0, outstanding = 0, written = 0;
         bool luminance = false;
         std::uint64_t spp = 0;
+        std::uint64_t atFrame = 0;  // 0: the next frame
         std::chrono::steady_clock::time_point deadline;
         State state = State::Waiting;
         std::string error;
@@ -3127,6 +3149,13 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         });
         // settings.list, settings.get, settings.set: any setting by name (SettingsCommands.h).
         br::diagnostics::RegisterSettingsCommands(m_commands);
+        m_commands.Register("renderer.deterministic", [&renderer](const br::diagnostics::ControlRequest& request) {
+            // The deterministic capture mode (docs/determinism.md): {"enabled": true} holds frame time at zero (material time,
+            // wind and animation stop), turns the camera jitter off, stops camera input and freezes texture streaming's
+            // feedback; the statistical profiler uses the same mode while it samples. Pair it with capture.hdr's "at_frame".
+            if (request.args.contains("enabled")) renderer.SetDeterministicSamplingMode(request.args.at("enabled").get<bool>());
+            return nlohmann::json{ { "enabled", renderer.GetDeterministicSamplingMode() }, { "frame", renderer.GetTotalFramesRendered() } };
+        });
         m_commands.Register("renderer.revisions", [&renderer](const br::diagnostics::ControlRequest&) {
             // Graph builds and the revisions behind them: for checking what a settings.set cost.
             return nlohmann::json::parse(renderer.DescribeGraphRevisions());

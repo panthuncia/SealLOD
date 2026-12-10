@@ -1012,6 +1012,8 @@ void Renderer::Update(float elapsedSeconds) {
                     }
                 }
                 spdlog::warn("Renderer: publication state: {}", m_rendererStateRequests->DescribePublication());
+                if (!publishedMaterialState && m_pMaterialManager)
+                    spdlog::warn("Renderer: material table: {}", m_pMaterialManager->DescribeSnapshotCommit());
             }
         }
         m_frameInputs.reset();

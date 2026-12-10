@@ -8,6 +8,7 @@
 #include <BasicTelemetry/Tracy.h>
 #include "Animation/Skeletons/SkeletonManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
+#include "Runtime/Settings/SettingsManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
 #include "BasicRenderer/Streaming/TaskScheduler.h"
@@ -100,6 +101,9 @@ void Renderer::SetDeterministicSamplingMode(bool enabled) {
     if (enabled) {
         m_jitter = false;
         movementState = {};
+    } else {
+        // Back to what the setting says: leaving the mode used to keep the jitter off for the rest of the session.
+        m_jitter = SettingsManager::GetInstance().getSettingGetter<bool>("enableJitter")();
     }
 }
 

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <functional>
 #include <cstring>
+#include <string>
 #include <unordered_set>
 
 #include <tbb/concurrent_queue.h>
@@ -126,6 +127,9 @@ public:
 
 	std::uint64_t CommitGpuVisibleSnapshot(bool forceGraphSnapshot = false);
 	void ScheduleGpuVisibleSnapshotCommit(bool forceGraphSnapshot = false);
+	// For the renderer's publication-stall log: commit attempts so far, whether one is queued, and the desired revision.
+	std::string DescribeSnapshotCommit() const;
+	void NoteRowRefused(const br::render::MaterialRowArtifact& row, const char* reason);
 	std::uint64_t DesiredPublishedStateRevision() const noexcept { return m_materialStateRevision; }
 	br::render::ArtifactVersionID DesiredPublishedStateVersion() const noexcept {
 		return m_materialStateHandle.version;
@@ -155,6 +159,12 @@ private:
 	MaterialManager();
 	TaskScope m_snapshotCommitScope;
 	std::atomic_bool m_snapshotCommitScheduled{ false };
+	std::atomic_uint64_t m_snapshotCommitAttempts{ 0 };
+	// Row progress for DescribeSnapshotCommit: requests the graph took, rows applied, rows refused, the last row requested.
+	std::atomic_uint64_t m_rowRequestsAccepted{ 0 };
+	std::atomic_uint64_t m_rowsApplied{ 0 };
+	std::atomic_uint64_t m_rowsRefused{ 0 };
+	std::atomic_uint32_t m_lastRequestedRowMaterial{ 0 };
 	// Dirty-material rows are rebuilt and journaled on the serialized material
 	// acceptance domain, never on the renderer thread.
 	std::atomic_bool m_dirtyMaterialFlushScheduled{ false };
@@ -355,6 +365,9 @@ private:
 	std::uint64_t m_pendingMaterialStateFingerprint = 0;
 	std::uint32_t m_materialStateStableFrames = 0;
 	std::uint32_t m_materialStateDirtyFrames = 0;
+	// Since when the table capture has been deferred in a row (rows and slots disagree), and when that was last logged.
+	std::chrono::steady_clock::time_point m_materialCaptureDeferredSince{};
+	std::chrono::steady_clock::time_point m_materialCaptureDeferredLogged{};
 	std::uint64_t m_materialStateRevision = 0;
 	br::render::ArtifactVersionHandle m_materialStateHandle{};
 	std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 5> m_materialBufferFamilies;

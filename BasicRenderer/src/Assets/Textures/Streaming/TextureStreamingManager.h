@@ -174,6 +174,10 @@ private:
 	// its cache key, its processed texture) unless one is in flight; false when the graph
 	// refused it. Its completion advances the texture (AdvanceCompletedPipelineResidencies).
 	bool RequestPipelineResidency(const std::shared_ptr<TextureAsset>& texture);
+public:
+	// A stall diagnostic: where a pipeline texture's residency and its processed texture stand in the state graph.
+	std::string DescribePipelineTexture(uint32_t streamingTextureID);
+private:
 	void AdvanceCompletedPipelineResidencies(TextureFactory& textureFactory);
 	// br::textures::LoadTexture: loads a texture no binding tracks, then runs ready.
 	void LoadPipelineTexture(const std::shared_ptr<TextureAsset>& texture, std::function<void(bool)> ready);
@@ -288,6 +292,7 @@ private:
 	std::shared_ptr<br::render::TexturePipelineServices> m_pipelineServices;
 	std::mutex m_pipelineMutex;
 	std::unordered_set<uint32_t> m_pipelineResidenciesInFlight;
+	std::unordered_map<uint32_t, uint64_t> m_pipelineProcessedKeyHashes;  // under m_pipelineMutex; for DescribePipelineTexture
 	struct CompletedPipelineResidency {
 		uint32_t streamingTextureID = 0;
 		std::string failure;  // empty when the image was made resident
