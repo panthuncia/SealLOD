@@ -32,6 +32,25 @@ MaterialEvalInfo ClodReyesDisplacementInfo(MaterialInfo materialInfo)
     return info;
 }
 
+// The camera the dicing displaced with, from the resolve's camera (its fade and footprint estimates read it).
+ClodCullingCamera ClodReyesCullingCamera(ClodCamera cam)
+{
+    ClodCullingCamera reyesCamera = (ClodCullingCamera)0;
+    reyesCamera.positionWorldSpace = cam.positionWorldSpace;
+    reyesCamera.projX = cam.projection._11;
+    reyesCamera.projY = cam.projection._22;
+    reyesCamera.zNear = cam.zNear;
+    reyesCamera.isOrtho = cam.isOrtho ? 1u : 0u;
+    reyesCamera.viewportWidth = float(cam.depthResX);
+    reyesCamera.viewportHeight = float(cam.depthResY);
+    reyesCamera.reyesDiceRatePixels = 1.0f;
+    reyesCamera.viewRightWorld = float4(cam.viewInverse._11, cam.viewInverse._12, cam.viewInverse._13, 0.0f);
+    reyesCamera.viewUpWorld = float4(cam.viewInverse._21, cam.viewInverse._22, cam.viewInverse._23, 0.0f);
+    reyesCamera.viewForwardWorld = float4(cam.viewInverse._31, cam.viewInverse._32, cam.viewInverse._33, 0.0f);
+    reyesCamera.viewProjection = mul(cam.view, cam.projection);
+    return reyesCamera;
+}
+
 // Displaces a Reyes micro-triangle's corners (ClodFetchSurfaceCorners) by the material's height, when displacementEnabled.
 void ClodReyesDisplacePatch(
     ClodGeometrySample geo,
@@ -48,19 +67,7 @@ void ClodReyesDisplacePatch(
     {
         return;
     }
-    ClodCullingCamera reyesCamera = (ClodCullingCamera)0;
-    reyesCamera.positionWorldSpace = cam.positionWorldSpace;
-    reyesCamera.projX = cam.projection._11;
-    reyesCamera.projY = cam.projection._22;
-    reyesCamera.zNear = cam.zNear;
-    reyesCamera.isOrtho = cam.isOrtho ? 1u : 0u;
-    reyesCamera.viewportWidth = float(cam.depthResX);
-    reyesCamera.viewportHeight = float(cam.depthResY);
-    reyesCamera.reyesDiceRatePixels = 1.0f;
-    reyesCamera.viewRightWorld = float4(cam.viewInverse._11, cam.viewInverse._12, cam.viewInverse._13, 0.0f);
-    reyesCamera.viewUpWorld = float4(cam.viewInverse._21, cam.viewInverse._22, cam.viewInverse._23, 0.0f);
-    reyesCamera.viewForwardWorld = float4(cam.viewInverse._31, cam.viewInverse._32, cam.viewInverse._33, 0.0f);
-    reyesCamera.viewProjection = mul(cam.view, cam.projection);
+    const ClodCullingCamera reyesCamera = ClodReyesCullingCamera(cam);
     const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, heightUvSetIndex);
     const float patchDepth = max(corners.sourceViewDepth, max(cam.zNear, 1.0e-3f));
     float2 dUVdx = 0.0f.xx;

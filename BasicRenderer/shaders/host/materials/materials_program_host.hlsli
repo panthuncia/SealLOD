@@ -45,24 +45,93 @@
 // The tangent frame: the cotangent frame of a UV set from the screen derivatives, as the variant evaluation builds it
 // (materialInputs.hlsli cotangent_frame_from_derivs), whether or not the mesh has tangents. MaterialX orients it: T along +u,
 // B along MaterialX's +v, which is -v in D3D texture space (so an OpenGL-convention normal map reads as stored).
+//
+// Points (OP5 stage 4c2): a sample can be a point with no screen footprint, a Reyes micro-triangle's corner, where a program's
+// displacement is evaluated (MaterialsHostMakePoint; clodProgramDisplacement.hlsli). A point has its position, its normal and
+// the one UV set displacement reads (pointUvSet), with zero gradients, so textures read their base mip. Every other input reads
+// as missing (its default): other UV sets, vertex colour, the tangent frames, per-instance records. A texture role with no
+// texture marks the evaluation (g_materialsHostPointMissingTexture), and the caller displaces by 0, as the fixed path does
+// without a height map. With MATERIALS_HOST_POINT_ONLY (CLod's dicing passes) the host has only points: it needs nothing of
+// CLod's visibility fetch.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
+#if !defined(MATERIALS_HOST_POINT_ONLY)
 #include "PerPassRootConstants/visUtilRootConstants.h"
 #include "CLodShaders/include/clodFetch.hlsli"
 #include "CLodHost/clod_material.hlsli"
-#include "MaterialsHost/materials_textures.hlsli"
 #include "MaterialsShaders/include/slabGlint.hlsli"
+#endif
+#include "MaterialsHost/materials_textures.hlsli"
 #include "MaterialsShaders/include/materialDynamicRecord.hlsli"
 
 #define MATERIALS_PROGRAM_PROCEDURAL_TEXTURE 0x80000000u
+// MaterialsHostSample.pointUvSet of a sample that is not a point.
+#define MATERIALS_HOST_NOT_POINT 0xFFFFFFFFu
 
+// Set when a point's evaluation sampled a texture role with no texture (see Points above).
+static bool g_materialsHostPointMissingTexture = false;
+
+// A UV set's value and screen gradients.
+struct MaterialsHostUv
+{
+    float2 uv;
+    float2 dUVdx;
+    float2 dUVdy;
+};
+
+#if defined(MATERIALS_HOST_POINT_ONLY)
+struct MaterialsHostPointObject
+{
+    row_major float4x4 model;
+};
+
+// What a point has of a sample's geometry: the fields the inputs below read, with zero gradients.
+struct MaterialsHostPointGeometry
+{
+    float3 posOS;
+    float3 dpdxOS;
+    float3 dpdyOS;
+    float3 positionWS;
+    float3 dpdxWS;
+    float3 dpdyWS;
+    float3 normalOS;
+    float3 normalWS;
+    float3 vertexColor;
+    MaterialsHostPointObject obj;
+};
+
+struct MaterialsHostSample
+{
+    MaterialsHostPointGeometry geo;
+    uint instanceRow; // the program table's instance row (Materials::Programs::Rows)
+    uint program;     // the instance row's program (per-instance records are keyed by it)
+    uint pointUvSet;  // the UV set a point has (MATERIALS_HOST_NOT_POINT: not a point)
+    float2 pointUv;   // its value, D3D texture space
+};
+
+struct MaterialsHostKernelInput
+{
+    uint instanceRow;
+};
+
+MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, MaterialsInstanceRow row, uint requirements)
+{
+    MaterialsHostSample s = (MaterialsHostSample)0;
+    s.instanceRow = input.instanceRow;
+    s.program = row.program;
+    s.pointUvSet = 0u;
+    return s;
+}
+#else
 struct MaterialsHostSample
 {
     ClodGeometrySample geo;
     uint instanceRow; // the program table's instance row (Materials::Programs::Rows)
     uint program;     // the instance row's program (per-instance records are keyed by it)
+    uint pointUvSet;  // the UV set a point has (MATERIALS_HOST_NOT_POINT: not a point)
+    float2 pointUv;   // its value, D3D texture space
 };
 
 struct MaterialsHostKernelInput
@@ -77,6 +146,42 @@ MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, Materials
     s.geo = input.geo;
     s.instanceRow = input.instanceRow;
     s.program = row.program;
+    s.pointUvSet = MATERIALS_HOST_NOT_POINT;
+    s.pointUv = 0.0f.xx;
+    return s;
+}
+#endif
+
+// A point (see Points above): object-space position and normal (normalized), the world position, the object's model matrix
+// (row vectors), and the UV set displacement reads with its value. The world normal is the object normal through the model's
+// upper 3x3, normalized. In the full host the point's sample starts from base, a fetched sample of the same surface, for what a
+// point does not override (it reads none of base's UVs, frames or derivatives).
+#if defined(MATERIALS_HOST_POINT_ONLY)
+MaterialsHostSample MaterialsHostMakePoint(uint instanceRow, uint program, float3 posOS, float3 normalOS, float3 positionWS,
+    row_major float4x4 model, uint uvSet, float2 uv)
+{
+    MaterialsHostSample s = (MaterialsHostSample)0;
+    s.geo.obj.model = model;
+#else
+MaterialsHostSample MaterialsHostMakePoint(ClodGeometrySample base, uint instanceRow, uint program, float3 posOS, float3 normalOS,
+    float3 positionWS, uint uvSet, float2 uv)
+{
+    MaterialsHostSample s;
+    s.geo = base;
+#endif
+    s.geo.posOS = posOS;
+    s.geo.dpdxOS = 0.0f.xxx;
+    s.geo.dpdyOS = 0.0f.xxx;
+    s.geo.positionWS = positionWS;
+    s.geo.dpdxWS = 0.0f.xxx;
+    s.geo.dpdyWS = 0.0f.xxx;
+    s.geo.normalOS = normalOS;
+    s.geo.normalWS = normalize(mul(normalOS, (float3x3)s.geo.obj.model));
+    s.geo.vertexColor = 0.0f.xxx;
+    s.instanceRow = instanceRow;
+    s.program = program;
+    s.pointUvSet = uvSet;
+    s.pointUv = uv;
     return s;
 }
 
@@ -101,11 +206,13 @@ bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint
         StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::DynamicOffsets)];
         first = offsets[s.instanceRow];
     }
-    else if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE)
+#if !defined(MATERIALS_HOST_POINT_ONLY)
+    else if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE && s.pointUvSet == MATERIALS_HOST_NOT_POINT)
     {
         StructuredBuffer<uint4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::InstanceRecords)];
         first = MaterialsFindInstanceRecord(table, 0u, ClodFetchStableSceneId(s.geo), s.program);
     }
+#endif
     if (first == 0xFFFFFFFFu)
     {
         return false;
@@ -120,21 +227,43 @@ bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint
 }
 
 // A UV set of the sample. A voxel has one UV (ClodFetchVoxel), which every set reads, as the variant resolve's single UV cache.
-ClodUvSample MaterialsProgramUvSet(ClodGeometrySample geo, uint uvSet)
+// A point has only its own set (MaterialsProgramHasUvSet).
+bool MaterialsProgramHasUvSet(MaterialsHostSample s, uint uvSet)
 {
+    return s.pointUvSet == MATERIALS_HOST_NOT_POINT || s.pointUvSet == uvSet;
+}
+
+MaterialsHostUv MaterialsProgramUvSet(MaterialsHostSample s, uint uvSet)
+{
+    MaterialsHostUv result = (MaterialsHostUv)0;
+    if (s.pointUvSet != MATERIALS_HOST_NOT_POINT)
+    {
+        result.uv = s.pointUv;
+        return result;
+    }
+#if !defined(MATERIALS_HOST_POINT_ONLY)
 #if defined(PSO_CLOD_VOXEL)
-    return geo.voxelUv;
+    const ClodUvSample uv = s.geo.voxelUv;
 #else
-    return ClodFetchUvSet(geo, uvSet);
+    const ClodUvSample uv = ClodFetchUvSet(s.geo, uvSet);
 #endif
+    result.uv = uv.uv;
+    result.dUVdx = uv.dUVdx;
+    result.dUVdy = uv.dUVdy;
+#endif
+    return result;
 }
 
 // Whether the tangent frame is offered, so normal maps apply. The variant resolve drops normal maps on voxels, and on Reyes
 // patches while CLod's object normal map blend is 0 (they shade with the displaced micro-triangle's normal). Without a frame,
 // mx_normalmap returns the sample's normal.
-bool MaterialsProgramTangentFrameOffered()
+bool MaterialsProgramTangentFrameOffered(MaterialsHostSample s)
 {
-#if defined(PSO_CLOD_VOXEL)
+    if (s.pointUvSet != MATERIALS_HOST_NOT_POINT)
+    {
+        return false;
+    }
+#if defined(PSO_CLOD_VOXEL) || defined(MATERIALS_HOST_POINT_ONLY)
     return false;
 #elif defined(PSO_CLOD_REYES_PATCH)
     return saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT)) > 1.0e-4f;
@@ -148,7 +277,7 @@ bool MaterialsProgramTangentFrameOffered()
 bool MaterialsProgramCotangentFrame(MaterialsHostSample s, uint uvSet, out float3 t, out float3 b)
 {
     const float3 n = normalize(s.geo.normalWS);
-    const ClodUvSample uv = MaterialsProgramUvSet(s.geo, uvSet);
+    const MaterialsHostUv uv = MaterialsProgramUvSet(s, uvSet);
     const float3 dp2perp = cross(s.geo.dpdyWS, n);
     const float3 dp1perp = cross(n, s.geo.dpdxWS);
     t = dp2perp * uv.dUVdx.x + dp1perp * uv.dUVdy.x;
@@ -264,7 +393,7 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
             : (id == MATERIALS_PROGRAM_INPUT_TWORLD2 || id == MATERIALS_PROGRAM_INPUT_BWORLD2) ? 2u
             : (id == MATERIALS_PROGRAM_INPUT_TWORLD3 || id == MATERIALS_PROGRAM_INPUT_BWORLD3) ? 3u : 0u;
         float3 t, b;
-        if (!MaterialsProgramTangentFrameOffered() || !MaterialsProgramCotangentFrame(s, frameSet, t, b))
+        if (!MaterialsProgramTangentFrameOffered(s) || !MaterialsProgramCotangentFrame(s, frameSet, t, b))
         {
             return false;
         }
@@ -298,6 +427,10 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         return true;
     }
     case MATERIALS_PROGRAM_INPUT_COLOR0:
+        if (s.pointUvSet != MATERIALS_HOST_NOT_POINT)
+        {
+            return false;
+        }
         value = float4(s.geo.vertexColor, 1.0f);
         return true;
     case MATERIALS_PROGRAM_INPUT_UV0:
@@ -317,7 +450,11 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     }
     // MaterialX space (Materials_Language_Reference.md §1.2): the streams are stored top-left, so texcoord is (u, 1 - v) with
     // its v gradients negated; every sample flips back.
-    const ClodUvSample uv = MaterialsProgramUvSet(s.geo, uvSet);
+    if (!MaterialsProgramHasUvSet(s, uvSet))
+    {
+        return false;
+    }
+    const MaterialsHostUv uv = MaterialsProgramUvSet(s, uvSet);
     value = float4(uv.uv.x, 1.0f - uv.uv.y, 0.0f, 0.0f);
     ddx = float4(uv.dUVdx.x, -uv.dUVdx.y, 0.0f, 0.0f);
     ddy = float4(uv.dUVdy.x, -uv.dUVdy.y, 0.0f, 0.0f);
@@ -367,6 +504,10 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     }
     if (entry.descriptorIndex == 0xFFFFFFFFu || entry.samplerIndex == 0xFFFFFFFFu)
     {
+        if (s.pointUvSet != MATERIALS_HOST_NOT_POINT)
+        {
+            g_materialsHostPointMissingTexture = true;
+        }
         return 1.0f.xxxx;
     }
     Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(MaterialsHostResolveTextureDescriptor(entry.descriptorIndex, entry.streamingTextureID))];
@@ -376,6 +517,7 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     return texture.SampleGrad(sampler, uv, ddx, ddy);
 }
 
+#if !defined(MATERIALS_HOST_POINT_ONLY)
 // Footprint feedback (MaterialsShaders/include/materialFootprint.hlsli): Materials::Programs::Footprints, by the input's instance
 // row. The program table reads it back and turns it into texture streaming's requests (BrMaterialPrograms.h).
 bool MaterialsHostFootprintTarget(MaterialsHostKernelInput input, out uint buffer, out uint instanceRow)
@@ -390,10 +532,14 @@ bool MaterialsHostFootprintTarget(MaterialsHostKernelInput input, out uint buffe
 // pixel's UV set 0 footprint, as materialSurfaceWrite.hlsli encodes the fixed path's glint.
 uint4 MaterialsProgramGlintWords(MaterialsHostKernelInput input, float4 glint)
 {
-    const ClodUvSample uv = MaterialsProgramUvSet(input.geo, 0u);
+    MaterialsHostSample s = (MaterialsHostSample)0;
+    s.geo = input.geo;
+    s.pointUvSet = MATERIALS_HOST_NOT_POINT;
+    const MaterialsHostUv uv = MaterialsProgramUvSet(s, 0u);
     return SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(glint), uv.uv, uv.dUVdx, uv.dUVdy));
 }
 #define MATERIALS_HOST_GLINT_WORDS(input, glint) MaterialsProgramGlintWords(input, glint)
+#endif
 
 bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)
 {

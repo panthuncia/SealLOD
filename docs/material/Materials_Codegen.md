@@ -203,6 +203,11 @@ Displacement metadata (OP5 stage 4c). For a program with a displacement output, 
 The generated text does not change, so the generator version did not either. `br_openpbr_surface` exports displacement
 as one scalar, `mix(min, max, clamp(h, 0, 1))` along the normal in object units; renderer scales are the host's.
 
+BasicRenderer's host (stage 4c2) uses the metadata to pick displacing programs: a program displaces when it names a
+displacement UV set and at least one role. It generates a dispatch over them (`MaterialsPrograms/d_<FNV-64 of the text>.hlsli`,
+`MaterialsDisplacementDispatch`), which calls each program's `EvaluateDisplacement` by case id (the low 32 bits of the
+program key). The generator is unchanged; the dispatch is host code.
+
 The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
 table loaders come from the includer, as for every slab consumer.
 

@@ -1765,6 +1765,46 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     return { resolved.load(), sourceMissing.load(), failed.load() };
 }
 
+std::size_t PSOManager::PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value)
+{
+    std::vector<std::unique_ptr<RecordedShaderBundle>> bundles;
+    {
+        std::unordered_set<std::string> seen;
+        std::ifstream in(ShaderBundleManifestPath(), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty()) continue;
+            auto recorded = ParseShaderBundle(line);
+            if (!recorded) continue;
+            bool named = false;
+            for (std::size_t index = 0; index < recorded->bundle.defines.size(); ++index) {
+                auto& define = recorded->bundle.defines[index];
+                if (!define.Name || name != define.Name) continue;
+                // The define's strings are recorded->strings[2i], [2i + 1] (ParseManifestDefines).
+                recorded->strings[index * 2 + 1] = value;
+                define.Value = recorded->strings[index * 2 + 1].c_str();
+                named = true;
+            }
+            if (!named) continue;
+            const std::string key = recorded->library ? SerializeShaderLibrary(*recorded->library, recorded->bundle.defines)
+                                                      : SerializeShaderBundle(recorded->bundle);
+            if (seen.insert(key).second) bundles.push_back(std::move(recorded));
+        }
+    }
+    std::atomic<std::size_t> compiled{ 0 };
+    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundlesWithDefine", bundles.size(), [&](std::size_t index) {
+        const auto& recorded = *bundles[index];
+        try {
+            if (recorded.library) CompileShaderLibraryForBackend(*recorded.library, recorded.bundle.defines, rhi::Backend::D3D12);
+            else CompileShadersForBackend(recorded.bundle, rhi::Backend::D3D12);
+            compiled.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (const std::exception& error) {
+            spdlog::warn("Recorded shader bundle does not compile with {}={}: {}", ws2s(name), ws2s(value), error.what());
+        }
+    });
+    return compiled.load();
+}
+
 ShaderBundle PSOManager::CompileShaders(const ShaderInfoBundle& info) {
 	return CompileShadersForBackend(info, DeviceManager::GetInstance().GetBackend());
 }

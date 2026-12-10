@@ -102,6 +102,10 @@ public:
         std::size_t failed = 0; // lines dropped because they no longer compile
     };
     RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
+    // Compiles again, with `value`, every recorded bundle that has the define `name`: a generated include the host replaces
+    // as content changes (the program table's displacement dispatch, MATERIALS_DISPLACEMENT_DISPATCH), so the runtime that
+    // starts with the new value finds its pipelines compiled. Returns the bundles compiled; failures are logged, not dropped.
+    std::size_t PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value);
 
     // Compiles and creates the state object on the calling thread, unless the same recipe was made before. Throws when the
     // primary backend isn't D3D12. It has no peer-backend build: ResolvePipeline leaves it absent, so its pass must stay on

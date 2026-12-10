@@ -11,6 +11,7 @@
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
+#include <CLod/Runtime/CLodDisplacementVariants.h>
 #include <Render/Runtime/IDescriptorService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
@@ -22,6 +23,7 @@
 #include "Integrations/CLod/BrCLodPublishedState.h"
 #include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include "Integrations/CLod/BrCLodRuntime.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
@@ -54,6 +56,23 @@ namespace br::render {
 			if (pipelineName == "CLod.ReyesPatchRaster.PSO" && IsObjectReyesAtlasTelemetryDebugEnabled())
 				out.push_back({ L"CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY", L"1" });
 			return out;
+		}
+
+		// CLod's host displacement variant (CLodDisplacementVariants.h): the program table's displacement dispatch (stage 4c2), one
+		// variant per dispatch, kept so the variant a pass holds stays the same object.
+		std::shared_ptr<const clod::CLodDisplacementVariant> BrDisplacementVariant() {
+			static std::mutex mutex;
+			static std::shared_ptr<const clod::CLodDisplacementVariant> last;
+			const auto dispatch = BrMaterialDisplacementDispatchTarget();
+			if (!dispatch) return nullptr;
+			std::scoped_lock lock(mutex);
+			if (!last || last->id != dispatch->id) {
+				auto variant = std::make_shared<clod::CLodDisplacementVariant>();
+				variant->id = dispatch->id;
+				variant->defines.push_back({ kMaterialDisplacementDispatchDefine, dispatch->defineValue });
+				last = std::move(variant);
+			}
+			return last;
 		}
 
 		std::mutex g_installMutex;
@@ -93,6 +112,9 @@ namespace br::render {
 		};
 		// Built on the ECS world, so it needs the render thread.
 		services.movedShadowCasters = [] { return std::make_shared<BrCLodInstanceChanges>(nullptr); };
+		// Reyes dicing through material programs: CLod builds the program table's dispatch, and the table reads which one runs.
+		services.displacementVariant = BrDisplacementVariant;
+		SetBrMaterialDisplacementDispatchActive([] { return clod::CLodActiveDisplacementVariantId(); });
 		return services;
 	}
 

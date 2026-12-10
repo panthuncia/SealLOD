@@ -175,6 +175,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// renderer's base defines, then the program's.
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
 	std::vector<std::string> names;
+	std::vector<slab::mg::GeneratedProgram> written;
 	for (const auto& [hash, source] : programs) {
 		std::string error;
 		auto programDefines = br::render::WriteContentProgramSource(source, error);
@@ -187,10 +188,20 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
 			all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
 		for (auto& define : programDefines) all.push_back(std::move(define));
+		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
+		// adds it.
+		if (br::render::BrMaterialDisplacementCase(source) != 0u) {
+			auto reyes = all;
+			reyes.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
+			defines.push_back(std::move(reyes));
+			names.push_back(source.fileName + " (Reyes)");
+			++result.reyesVariants;
+		}
 		defines.push_back(std::move(all));
 		names.push_back(source.fileName);
+		written.push_back(source);
 	}
-	result.programs = defines.size();
+	result.programs = defines.size() - result.reyesVariants;
 	if (!defines.empty()) InitializeShaderArtifactCompiler();
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Shaders", defines.size(),
 		[&](std::size_t index) {
@@ -207,13 +218,28 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				result.slowest = names[index];
 			}
 		});
+
+	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every
+	// recorded displacing pass (a bundle with MATERIALS_DISPLACEMENT_DISPATCH) compiled again with it.
+	std::string error;
+	if (const auto dispatch = br::render::WriteContentDisplacementDispatch(written, error)) {
+		result.displacementCases = dispatch->cases.size();
+		result.displacementDispatch = dispatch->includePath;
+		InitializeShaderArtifactCompiler();
+		result.displacingBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithDefine(
+			br::render::kMaterialDisplacementDispatchDefine, dispatch->defineValue);
+	} else {
+		spdlog::warn("Content material programs: no displacement dispatch: {}", error);
+	}
 	return result;
 }
 
 std::string br::assets::ContentMaterialPrograms::Describe() const
 {
-	return std::format("{} descriptions tried, {} programs compiled; {} not covered (gaps), {} did not compile, {} not written; "
-		"slowest program {:.0f} ms ({})", descriptions, programs, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest);
+	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants); {} not covered (gaps), {} did not compile, {} not "
+		"written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} displacing pass bundles compiled with it",
+		descriptions, programs, reyesVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
+		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

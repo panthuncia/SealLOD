@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -478,6 +479,12 @@ public:
 			spdlog::error("Module work graph '{}' could not be built: {}", desc.name, error.what());
 			return {};
 		}
+	}
+
+	// BuildWorkGraph on a thread of its own: the compile (a store hit when warm) and the state object's creation stay off the frame.
+	// A work graph is rebuilt rarely (a host displacement variant, a shader reload), so a thread per build is enough.
+	modules::ModuleWorkGraphRequest RequestWorkGraph(const modules::WorkGraphPipelineDesc& desc) override {
+		return modules::ModuleWorkGraphRequest(std::async(std::launch::async, [this, desc] { return BuildWorkGraph(desc); }).share());
 	}
 
 	modules::ModuleCommandSignature DeclareCommandSignature(const modules::CommandSignatureDesc& desc) override {

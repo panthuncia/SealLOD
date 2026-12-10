@@ -35,7 +35,9 @@ RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
 // the path a content bind takes (library function, compile, generate), and each distinct program's file is written to this
 // process's generated folder and to the archive beside the compile manifest, and its evaluation shader compiled. A runtime
 // that then binds the same content compiles no program. A description with a normal texture is also tried with the
-// reconstructed-Z decode, which the runtime switches to when the texture turns out two-channel (Material.cpp).
+// reconstructed-Z decode, which the runtime switches to when the texture turns out two-channel (Material.cpp). Displacing
+// programs also get their Reyes fetch variant, and the displacement dispatch over them is written and the recorded displacing
+// passes compiled with it (docs/material/Materials_Cutover.md stage 4c2).
 struct ContentMaterialPrograms {
 	std::size_t descriptions = 0; // distinct descriptions tried, the normal-decode twins included
 	std::size_t gaps = 0;         // not covered by the library function (they keep their variant at runtime too)
@@ -44,6 +46,12 @@ struct ContentMaterialPrograms {
 	std::size_t unwritten = 0;    // programs whose file could not be written (not compiled)
 	double slowestMs = 0.0;       // the slowest program's shader resolve (a compile on a store miss), wall time
 	std::string slowest;          // its generated file
+	// Reyes displacement (stage 4c2): displacing programs' Reyes fetch variants compiled, the displacement dispatch written (the
+	// set a runtime starts with) and its cases, and the recorded displacing pass bundles compiled again with it.
+	std::size_t reyesVariants = 0;
+	std::string displacementDispatch;
+	std::size_t displacementCases = 0;
+	std::size_t displacingBundles = 0;
 	std::string Describe() const;
 };
 ContentMaterialPrograms PrecompileContentMaterialPrograms(std::span<const std::shared_ptr<const MaterialDescription>> descriptions);

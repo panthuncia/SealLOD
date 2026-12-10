@@ -26,6 +26,8 @@
 //                                   classified while the program had no bin for it (materials_classify.hlsli)
 //   Materials::Programs::Footprints  the footprint feedback words (MaterialsShaders/include/materialFootprint.hlsli): per instance
 //                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
+//   Materials::Programs::Displacement  uint2 per material table row: (displacement case, instance row) while the row's Reyes
+//                                   patches displace through its program (stage 4c2, below); (0, 0): the fixed row displaces
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
@@ -39,6 +41,18 @@
 // marks the instance's demand word, the table reads the words back every 8 commits, and the variant's bin is acquired and its
 // pipeline requested; once built and published, every binding into the program names it. Until then such pixels keep their
 // fixed-path variant's bin.
+//
+// Reyes displacement (stage 4c2; docs/material/Materials_Cutover.md): a program with a displacement output (one that reads its
+// height through one UV set: GeneratedProgram::displacementUvSet) is a displacement case, numbered by the low 32 bits of its
+// file's content key. The table keeps the displacement dispatch: a generated file (MaterialsPrograms/d_<id>.hlsli, id a hash of
+// its text) over every case this process has bound, which the host's displacing passes compile with
+// (MATERIALS_DISPLACEMENT_DISPATCH; clodProgramDisplacement.hlsli). The set only grows in a process, and starts from the set the
+// last preprocess wrote (WriteContentDisplacementDispatch), so a warm launch starts with the dispatch the preprocess compiled.
+// The passes build a new dispatch in the background and report which one they run (SetBrMaterialDisplacementDispatchActive);
+// the table marks a row's displacement live (Materials::Programs::Displacement) only while the active dispatch has its case and
+// the program's Reyes variant is live, so the dicing and the program's Reyes fetch switch together. A displacing program's
+// Reyes variant is made when it is first bound, not on demand. BR_TEST_REYES_DICE_FIXED=1 never marks a row live: Reyes keeps
+// the fixed row with programs on (the stage's image check).
 //
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
 // them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
@@ -96,7 +110,28 @@ namespace br::render {
 		inline constexpr const char* InstanceRecords = "Materials::Programs::InstanceRecords";
 		inline constexpr const char* Footprints = "Materials::Programs::Footprints";
 		inline constexpr const char* GeometryVariantDemand = "Materials::Programs::GeometryVariantDemand";
+		inline constexpr const char* Displacement = "Materials::Programs::Displacement";
 	} // namespace program_res
+
+	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases.
+	struct BrMaterialDisplacementDispatch {
+		uint64_t id = 0;                    // a hash of the file's text, never 0
+		std::string includePath;            // "MaterialsPrograms/d_<id>.hlsli"
+		std::vector<uint32_t> cases;        // sorted
+		std::wstring defineValue;           // the quoted include path, MATERIALS_DISPLACEMENT_DISPATCH's value
+	};
+	inline constexpr const wchar_t* kMaterialDisplacementDispatchDefine = L"MATERIALS_DISPLACEMENT_DISPATCH";
+	// Whether a generated program is a displacement case, and its case (0: not one).
+	uint32_t BrMaterialDisplacementCase(const slab::mg::GeneratedProgram& source);
+	// The dispatch over every case this process has bound (or the last preprocess's set), which the displacing passes should
+	// build. Thread-safe; the first call reads the preprocess's set.
+	std::shared_ptr<const BrMaterialDisplacementDispatch> BrMaterialDisplacementDispatchTarget();
+	// How the table learns which dispatch the displacing passes run (the CLod host: its active displacement variant's id).
+	void SetBrMaterialDisplacementDispatchActive(std::function<uint64_t()> active);
+	// The preprocess: the dispatch over the displacement cases among `sources` (their files already written), written beside the
+	// compile manifest as the set a runtime starts with. Null with `error` set when a file cannot be written.
+	std::shared_ptr<const BrMaterialDisplacementDispatch> WriteContentDisplacementDispatch(std::span<const slab::mg::GeneratedProgram> sources,
+		std::string& error);
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key);
@@ -133,6 +168,8 @@ namespace br::render {
 		uint32_t instanceRows = 0;     // instance rows in the pool, in use or free
 		uint32_t freeInstanceRows = 0; // instance rows freed and not taken again
 		uint32_t geometryVariantBins = 0;      // Reyes and voxel variant bins held (stage 3f)
+		uint32_t displacementLiveRows = 0;     // material rows whose Reyes patches displace through their program (stage 4c2)
+		uint64_t displacementDispatch = 0;     // the displacement dispatch the displacing passes ran at the last commit
 	};
 
 	class BrMaterialProgramTable {
@@ -251,6 +288,12 @@ namespace br::render {
 		};
 		std::shared_ptr<WordsReadback> m_footprintReadback;
 		uint32_t m_commitsSinceFootprintReadback = 0;
+		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
+		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
+		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;
+		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit
+		uint32_t m_displacementLiveRows = 0;       // rows the last upload marked live
+		uint64_t m_loggedDisplacementDispatch = 0; // the dispatch the live-rows log last named
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_geometryVariantDemand;
 		uint32_t m_geometryVariantDemandWords = 0;
 		std::shared_ptr<WordsReadback> m_geometryVariantDemandReadback;

@@ -2991,7 +2991,8 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             const auto stats = br::render::LastBrMaterialProgramStats();
             return nlohmann::json{ { "programs", stats.programs }, { "retired", stats.retiredPrograms }, { "bins", stats.binsHeld }, { "bin_end", stats.binEnd },
                 { "live_rows", stats.liveRows }, { "pending_rows", stats.pendingRows }, { "instance_rows", stats.instanceRows },
-                { "free_instance_rows", stats.freeInstanceRows }, { "geometry_variant_bins", stats.geometryVariantBins } };
+                { "free_instance_rows", stats.freeInstanceRows }, { "geometry_variant_bins", stats.geometryVariantBins },
+                { "displacement_live_rows", stats.displacementLiveRows }, { "displacement_dispatch", stats.displacementDispatch } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
             const uint32_t x = request.args.at("x").get<uint32_t>();

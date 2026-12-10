@@ -11,13 +11,43 @@
 #include "MaterialsHost/materials_program_host.hlsli"
 #if defined(PSO_CLOD_REYES_PATCH)
 #include "include/materials/clodReyesDisplace.hlsli"
+#include "include/materials/clodProgramDisplacement.hlsli"
+
+// A micro-triangle corner displaced by this program (clodProgramDisplacement.hlsli), as the dicing's program path
+// (clodHostDisplacement.hlsli ClodHostProgramDisplacePatchTriangle) displaced it.
+float3 MaterialsProgramDisplaceCorner(ClodGeometrySample geo, MaterialsInstanceRow row, uint instanceRow, uint uvSet, float scale,
+    ClodCullingCamera camera, PerFrameBuffer perFrame, float3 position, float3 normal, float3 positionWS, float2 uv)
+{
+    g_materialsHostPointMissingTexture = false;
+    const MaterialsHostSample s = MaterialsHostMakePoint(geo, instanceRow, row.program, position, normal, positionWS, uvSet, uv);
+    const float value = MATERIAL_PROGRAM::EvaluateDisplacement(s, row).x;
+    const float fade = CLodReyesDisplacementFade(perFrame.heightFadeStartDistance, perFrame.heightFadeEndDistance, camera, positionWS);
+    return ClodProgramDisplaceCorner(position, normal, g_materialsHostPointMissingTexture ? 0.0f : value, scale, fade);
+}
+
+void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFrameBuffer perFrame, MaterialInfo material, uint instanceRow,
+    inout float3 p0, inout float3 p1, inout float3 p2)
+{
+    // As the dicing: the fixed row's switches, and no displacement while the atlas height is not resident.
+    if (!ReyesGeometricDisplacementEnabled(material) || material.heightMapIndex == 0u)
+    {
+        return;
+    }
+    const ClodCullingCamera camera = ClodReyesCullingCamera(cam);
+    const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, material.heightUvSetIndex);
+    const MaterialsInstanceRow row = ClodProgramDisplacementRow(instanceRow);
+    const float scale = ReyesGeometricDisplacementGlobalScale(material);
+    const uint uvSet = material.heightUvSetIndex;
+    p0 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p0, corners.normal0OS, corners.position0WS, corners.uv0);
+    p1 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p1, corners.normal1OS, corners.position1WS, corners.uv1);
+    p2 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p2, corners.normal2OS, corners.position2WS, corners.uv2);
+}
 #endif
 
-// The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it. The dicing displaces by the fixed path's
-// material row (clodHostDisplacement.hlsli), so the fetch does too, through the same code (clodReyesDisplace.hlsli). Since
-// stage 4c the program exports the same displacement (EvaluateDisplacement: the description's min and max, the height map), but
-// nothing calls it yet: the dicing and this fetch move to it together (docs/material/Materials_Cutover.md stage 4c, "Open"), so
-// the two never disagree. The patch shades with the micro-triangle's normal while CLod's object normal map blend is below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
+// The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it: by this program's displacement
+// (EvaluateDisplacement) when the program table marks the row's program displacement live (Materials::Programs::Displacement,
+// which the dicing reads too; docs/material/Materials_Cutover.md stage 4c2), otherwise by the fixed path's material row, through
+// the same code as the dicing (clodReyesDisplace.hlsli). The patch shades with the micro-triangle's normal while CLod's object normal map blend is below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
 // density (a pixel's object-space size), for coordinate bases that read positions.
 bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out ClodGeometrySample geo)
 {
@@ -31,8 +61,17 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     float3 p0, p1, p2;
     ClodFetchSurfaceCorners(geo, p0, p1, p2);
-    ClodReyesDisplacePatch(geo, cam, perFrame, material.geometricDisplacementEnabled != 0u, material.heightUvSetIndex,
-        ClodReyesDisplacementInfo(material), p0, p1, p2);
+    const uint materialRow = ClodHostMaterialDataIndex(geo.materialSlot);
+    const uint2 programDisplacement = (material.materialFlags & MATERIAL_TERRAIN) == 0u ? ClodProgramDisplacementBinding(materialRow) : 0u.xx;
+    if (programDisplacement.x != 0u)
+    {
+        MaterialsProgramDisplacePatch(geo, cam, perFrame, material, programDisplacement.y, p0, p1, p2);
+    }
+    else
+    {
+        ClodReyesDisplacePatch(geo, cam, perFrame, material.geometricDisplacementEnabled != 0u, material.heightUvSetIndex,
+            ClodReyesDisplacementInfo(material), p0, p1, p2);
+    }
     const float objectNormalMapBlend = saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT));
     ClodFetchSurface(geo, cam, p0, p1, p2, true, objectNormalMapBlend < 0.999f);
     return true;

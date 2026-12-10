@@ -29,7 +29,8 @@ A program bin is a compile-flag slot of the MaterialManager's registry under a s
   variant is the host's fetch code for one representation compiled with the same program. A bound material's Reyes
   patches and voxels list under its program's Reyes patch or voxel variant bin: the program's key with
   `kMaterialProgramReyesPatchGeometry` (bit 62) or `kMaterialProgramVoxelGeometry` (bit 61). The host compiles it with
-  `PSO_CLOD_REYES_PATCH` or `PSO_CLOD_VOXEL`; these defines reach only host code. The variants are made on demand. A Reyes or voxel pixel of a bound material
+  `PSO_CLOD_REYES_PATCH` or `PSO_CLOD_VOXEL`; these defines reach only host code. Since stage 4c2 a displacing program's
+  Reyes variant is made at bind, and the preprocess compiles it. Other variants are made on demand. A Reyes or voxel pixel of a bound material
   whose program has no such bin keeps its variant's bin and sets a bit in its instance row's word of
   `Materials::Programs::GeometryVariantDemand` (bit 0 Reyes, bit 1 voxel). The table reads the words back every 8 commits,
   acquires the variant's bin and requests its pipeline. Once built and published, every binding into the program names it.
@@ -93,11 +94,14 @@ its stages (surface, coverage, displacement), the inputs a program requires (UV 
 gradients) and its outputs. Where a representation cannot supply an input, the host gives the fallback through the sample
 interface (`MaterialsHostInput` reports the input missing, or the host fills it). No representation-specific capability
 was needed:
-- A Reyes patch is displaced where CLod's dicing put it. The dicing displaces by the fixed path's material row, so the
-  fetch uses the same code (`include/materials/clodReyesDisplace.hlsli`). Since stage 4c the program exports the same
-  displacement (`EvaluateDisplacement`) and its metadata names the height role and UV set (Materials_Codegen.md §3), but
-  nothing calls it yet. When the dicing calls it (Materials_Cutover.md stage 4c, "Open"), the fetch follows in the same
-  step, so the two never disagree. It shades with the displaced micro-triangle's normal while
+- A Reyes patch is displaced where CLod's dicing put it. Since stage 4c2 the dicing calls the program's displacement
+  (`EvaluateDisplacement`) for a row whose entry in `Materials::Programs::Displacement` (case, instance row) is set, and
+  the fixed material row otherwise. The fetch reads the same entry and displaces the same way
+  (`MaterialsProgramDisplacePatch`; the fixed path through `include/materials/clodReyesDisplace.hlsli`), so the two never
+  disagree. The dicer reaches programs through a generated dispatch, `MaterialsPrograms/d_<content hash>.hlsli`, a switch
+  over the live displacing programs, compiled into CLod's Reyes passes through `MATERIALS_DISPLACEMENT_DISPATCH` and the
+  host's point-only mode (`MATERIALS_HOST_POINT_ONLY`). A new dispatch builds in the background in every displacing pass;
+  the entries name a program only once its case is in the dispatch CLod runs (Materials_Cutover.md stage 4c2). It shades with the displaced micro-triangle's normal while
   CLod's object normal map blend is below 1, and offers the tangent frame (normal maps) only while the blend is above 0.
   The variant resolve blends the two normals in between; the program applies the normal map whole.
 - A voxel reads its one UV for every UV set and offers no tangent frame, as the variant resolve (no normal maps).

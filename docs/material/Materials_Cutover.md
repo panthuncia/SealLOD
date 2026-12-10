@@ -68,7 +68,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. Moved from 3f: Reyes and voxel image checks, on against off, on SaveLab and a configured object-Reyes test scene, with an off-against-off noise baseline and a voxel mask; and why the fixed path drops the synthetic displaced panel with Reyes on. | Split into 4a-4f below |
 | 4a | Host inputs for custom nodes | The program host supplies `view` and `view_tangent` (camera position from the frame), and host-named renderer values (parallax on/off, object parallax height scale, height fade distances, object Reyes displacement scale). SlabCore gains a per-sample CPU twin hook for custom nodes, so T1/T2 can check them. | WARP: a probe custom node reads the view vector and the host values; the CPU twin hook evaluates a custom node per sample. | Done 2026-12-10 (§5). `Vworld` and the UV-set frames `Tworld1-3`/`Bworld1-3`, not `view_tangent`; parallax scale and fade only (Reyes scale is 4c). |
 | 4b | Parallax | `br_parallax_uv` (C9): module HLSL ported from `parallax.hlsli` (same march, same 16-step cap and screen-length steps, height centred on 0.5, softened view z), CPU twin. `br_openpbr_surface` takes a height slot (map or base alpha) and runs every slot in the height's UV set through the parallaxed coordinate, as the fixed path does. Closes Height for parallax materials. | T1/T2: the node against its twin. Image check on parallax content (a synthetic parallax scene, Bistro if it has any), on against off. | Done 2026-12-10 (§5). Bistro not run. |
-| 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | 4c1 done 2026-12-10 (§5): library, metadata, gap closed, test route fixed. 4c2 open: dicing and fetch through the program (§5 stage 4c "Open"), after 4d-4f (decided 2026-12-10). 4c2 makes the work graph build asynchronous (a synchronous build is a hitch and conflicts with the no-on-demand-compile rule), and its dispatch warm-up joins D1's upfront compile so the preprocess covers it. SaveLab not run. |
+| 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | Done 2026-12-10 (§5). 4c1: library, metadata, gap closed, test route fixed. 4c2: dicing and fetch through the program, a content-named displacement dispatch built in the background, an asynchronous work graph build, the preprocess warms the dispatch. |
 | 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | Done 2026-12-10 (§5). brlib_ng.mtlx functions through a generated table; lazy branches (generator 9); cellnoise hash, not bit-exact; SaveLab census, not trees (triplanar content is rocks). Triplanar glints keep `glint_footprint`. |
 | 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | Done 2026-12-10 (§5). The schema comes from the model's `RecordInputs`; a record the schema cannot state keeps the gap. |
 | 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | Done 2026-12-10 (§5). Demo scenes: 0 rows on the old path. SaveLab: terrain only (1 row). Triplanar density shared (P2). |
@@ -1381,7 +1381,7 @@ Reyes opt-in, so parallax), raster, stochastic off. HDR, panel rows 900-1599:
 `BrMaterialPrograms.cpp`, `tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`,
 `tests/data/MaterialsCodegen/FixtureShaders/fixturePom.hlsli`, docs.
 
-### Stage 4c: displacement (4c1 done 2026-12-10; 4c2 open)
+### Stage 4c: displacement (done 2026-12-10)
 
 The stage split in two. 4c1 (this record): the library exports displacement, programs name what it reads, Reyes
 materials bind to programs. 4c2 (open): CLod's dicing and the Reyes fetch call the program's displacement. Until 4c2,
@@ -1463,7 +1463,7 @@ off. HDR, whole frame (4,096,000 pixels):
   did the same; with programs off it bound the height to white (65,535). Not followed up.
 - A launcher can still hold the last run's `run.log` when the next starts; use a new output folder per launch.
 
-**Open (4c2).**
+**Open (4c2), as planned at 4c1.** Done below ("Stage 4c2").
 - Dicing through the program: a generated dispatch over live programs with a displacement output, included by
   `clodHostDisplacement.hlsli` through a host define, keyed by content. The Reyes raster, deep-visibility and VSM raster
   passes and the work graph's Reyes node rebuild in the background (`RequestPipeline`); the fixed row serves until all are
@@ -1838,7 +1838,7 @@ cache readers (`NifLoader.cpp`, `USDMaterialCache.cpp`, which restore what was w
 | Runtime compile of content the preprocess missed | 1 program, one launch | Find why the static descriptions miss it | Stage 5 (warming, with D1) |
 
 **Decisions.**
-- Stage 4 is closed except 4c2. The demo gate holds without exceptions.
+- Stage 4 is closed except 4c2 (closed since, below). The demo gate holds without exceptions.
 - The density fix is in stage 4's scope (library coverage), small, and changes no value. The branch fusion is not.
 - `kOpenPBRSurfaceVersion` stays at 5: the fix changes graphs, so program names, but no argument.
 
@@ -1855,6 +1855,141 @@ cache readers (`NifLoader.cpp`, `USDMaterialCache.cpp`, which restore what was w
 `src/Integrations/Materials/Store/MaterialManager.cpp` (census lines), `src/Pipeline/PipelineState/PSOManager.cpp`
 (diagnostics time), `src/Pipeline/ShaderCompilation/ShaderArtifactCompilation.cpp` and
 `include/BasicRenderer/Assets/ShaderArtifactCompilation.h` (slowest program), docs. SARP: `docs/preprocessing.md`.
+
+### Stage 4c2: dicing and fetch through the program (done 2026-12-10)
+
+CLod's Reyes dicing calls the bound program's displacement (`EvaluateDisplacement`) for rows that bind to a program with
+a displacement output. The Reyes fetch (`MaterialsProgramFetch`) reads the same per-row entry, so the dicer and the fetch
+switch together. Unbound rows keep the fixed row.
+
+**The dispatch.**
+- A generated file, `MaterialsPrograms/d_<id>.hlsli`, defines
+  `MaterialsDisplacementDispatch(caseId, sample, row, out displacement)`: a switch over the live programs that have a
+  displacement output. `<id>` is a 64-bit FNV hash of the file's text, so the name follows the content.
+- The case id is the low 32 bits of the program key (nonzero). A program displaces when its metadata names a UV set
+  and at least one displacement role.
+- The empty set has a file and an id too. A pass always compiles with the define, so there is one variant shape.
+- The host passes it to CLod as `MATERIALS_DISPLACEMENT_DISPATCH="MaterialsPrograms/d_<id>.hlsli"`.
+  `clodHostDisplacement.hlsli` includes it through `clodProgramDisplacement.hlsli`.
+- The dispatch compiles the program host in a point-only mode (`MATERIALS_HOST_POINT_ONLY`). There is no visibility fetch
+  or CLod fetch, and a sample is a point: position, normal, the one UV, the instance row. Derivatives are zero, so
+  textures sample level 0. Other UV sets, vertex colour and the tangent frame are missing.
+
+**Variants in CLod.** `CLodDisplacementVariants` (CLod) holds the active variant and the target the host offers
+(`CLodHostServices::displacementVariant`).
+- The Reyes raster, deep-visibility and VSM raster passes declare their pipeline through `CLodDisplacingPipeline`.
+  `WorkGraphCullingPass` joins as a participant when its Reyes node is on.
+- The first displacing pass takes the host's target at once. Later targets build in the background: pipelines through
+  `RequestPipeline`, the work graph through the new `RequestWorkGraph`.
+- When every displacing pass is ready, all switch in the same frame. Until then the old variant serves.
+- CLod never names materials. The variant is an id and a define list.
+
+**The work graph build is asynchronous.** `IModulePipelineService::RequestWorkGraph` returns a future-like request
+(`ModuleWorkGraphRequest`). The default implementation builds synchronously; BasicRenderer's host builds on a worker
+(`std::async`). `WorkGraphCullingPass` keeps its graph until the new one is ready. A failed build logs and keeps the old
+graph. Built graphs are cached by description, so passes of the same shape share them. A shader reload is asynchronous
+too.
+
+**The per-row entry.** `Materials::Programs::Displacement`: one `uint2` per material row, (case, instance row). 0 means
+the fixed row. A row is written only when:
+- its program has a case,
+- its Reyes patch variant is live,
+- the case is in the dispatch CLod runs now (the host reads the active id from CLod),
+- the test switch is off.
+
+`BR_TEST_REYES_DICE_FIXED=1` keeps every row on the fixed row with programs on.
+
+**Semantics.**
+- Value: `EvaluateDisplacement`, `mix(min, max, h)`. Magnitude: the row's host scales,
+  `p + n * (value * objectReyesDisplacementScale) * fade`, as the fixed path.
+- Patch bounds and splitting stay from the material row (`max(|min|, |max|)` times the host scales).
+- A missing texture gives 0: the point host flags a sample of a missing descriptor, and the dispatch then returns 0. This
+  matches the fixed path's `heightMapIndex == 0`.
+- A row whose `heightMapIndex` is 0 is not displaced, as the fixed path.
+- The atlas is read as stored (`heightUntransformed`, 4c1).
+- The program's `mix` is `min * (1 - h) + max * h`, the fixed path's `min + range * h`. They are not bit-identical; the
+  gate shows them within noise.
+
+**Compile upfront (D1, the Reyes part).**
+- At bind: a displacing program's Reyes patch variant is built with the program, not on classification demand.
+- Preprocess: `PrecompileContentMaterialPrograms` compiles the Reyes variants of displacing programs and writes the
+  dispatch and `displacement_set.txt` to the program archive. It then replays the manifest lines that carry
+  `MATERIALS_DISPLACEMENT_DISPATCH`, with the new dispatch substituted (`PSOManager::PrecompileRecordedShaderBundlesWithDefine`).
+- Runtime: the first use reads the archive's set and makes the same dispatch, so a warm launch starts on it. No
+  background switch happens.
+
+**Tests.** `ctest -C RelWithDebInfo -R "Material|Slab|Mtlx|SARPSourceAudit|PublicHeader" -j16` (ninja-renderer-host):
+49 of 49 pass. No WARP dispatch test: the dispatch compiles into CLod's passes, which the WARP harness does not build.
+The demo checks it.
+
+**Gate (demo).** The 4c1 panel, `BR_TEST_REYES_ANY_HEIGHT=1`, `BR_DEMO_TERRAIN_RVT=1`, Reyes on,
+`objectReyesDisplacementScale` 1, raster, stochastic off. HDR, whole frame. "Fixed" is `BR_TEST_REYES_DICE_FIXED=1`
+with programs on.
+
+| Comparison | Rel abs diff | Ratio | Pixels over 5% |
+|---|---|---|---|
+| Program against program (noise) | 0.44% | 1.0000 | 0.03% |
+| Fixed against fixed (noise) | 0.24% | 1.0000 | 0.02% |
+| Program against fixed (three pairs) | 0.15-0.45% | 1.0000 | 0.01-0.03% |
+| Reyes on against off | 22.88% | 1.0082 | 65.4% |
+| VSM Reyes: fixed against fixed (noise) | 0.23% | 0.9999 | 0.01% |
+| VSM Reyes: program against fixed (two pairs) | 0.31%, 0.34% | 1.0000 | 0.02% |
+
+- Depth, program against fixed: mean relative difference 7.8e-5; noise pairs 1.6e-4 and 6.4e-4.
+- Logs: the empty dispatch is active from the start. The one-program dispatch builds in the background and is active
+  in every displacing pass 0.15 s later (warm store). "1 material rows displace through their program" with the
+  program path; no such line with the switch.
+- VSM: `clodVsmRasterMode` 2 (Reyes) gives 2 displacing pipelines (patch raster and VSM raster). Cold, the VSM variant
+  compiled for about 30 s while the old variant served; the switch frame was not slow.
+- No hitch: no slow frame (over 16 ms) at the switch. The only slow frames are the capture's graph rebuild, 4 s later, in
+  both modes.
+
+**Gate (SaveLab).** `build.cmd 16`, preprocess, a recording launch, preprocess, gate launches.
+- First preprocess: 27 programs (1 Reyes variant), dispatch `d_ba5747d770618fcb` over 1 program, 0 pass bundles with it
+  (none recorded yet). 508 recorded bundles in 272.9 s: the host shader edits invalidated them.
+- Recording launch: the dispatch is active from the start (archive seed); 47 rows displace through the program.
+- Second preprocess: 510 bundles resolved in 0.49 s; 1 displacing pass bundle compiled with the dispatch.
+- Gate launches: ready at 10.3 s and 8.6 s, 0 shader compile tasks; the store had 220 hits and compiled 0.
+- Images at the census pose (mean absolute HDR difference): program against program 0.0272, fixed against fixed 0.0321,
+  program against fixed 0.0278 and 0.0307, Reyes on against off 0.0265. On against off is within noise, so this view has
+  no measurable Reyes pixels and does not discriminate. The demo is the exact check.
+
+**Decisions.**
+- A separate per-row buffer, not a bit in the binding, holds the case and the instance row. The dicer reads it without
+  the binding table.
+- One switch for all displacing passes: a new variant is active only when every pass has it. The fixed row serves until
+  then, so a pass never dices through a dispatch the fetch does not know.
+- Point-only host mode, not a second host: the dispatch reuses the program host's interface with fewer includes.
+- The library never names CLod. CLod never names materials.
+- The 4c1 plan to make the Reyes variant at bind holds. The classification demand bit stays as a fallback.
+
+**Traps.**
+- The first launch after a dispatch change records its pass lines. The preprocess compiles them only on its next run:
+  deploy, preprocess, launch, preprocess.
+- `clodVsmRasterMode` through `settings.set` needs an integer (2 = Reyes). `ctx.Settings.Set` rejects the enum type.
+- The default VSM raster mode (Standard) has no Reyes pass, so the demo had 1 displacing pipeline. Pure compute (the
+  default) has no work graph participant.
+- The work graph's Reyes visibility (`clodWorkGraphReyesVisibility`, culling backend 0, software raster 2) does not
+  compile (`workGraphCulling.hlsl`: `splitDiceOutputCounts` index 4 out of bounds; `DecodeSkinnedPosition` called with 7
+  arguments, needs 9). This predates 4c2. CLod shaders are unchanged. So the work graph participant is not exercised
+  live. With the compute software raster, the work graph backend draws no Reyes: the image matches Reyes off.
+- The live-rows count grows as SaveLab streams. The log names it once and on a dispatch change; the stats carry the count
+  (`material.programs`: `displacement_live_rows`, `displacement_dispatch`).
+
+**Left for stage 5.**
+- D1: voxel variants at bind, and removing `GeometryVariantDemand` and its readback.
+- The bind does not check that `displacementUvSet` equals the row's height UV set. They are equal by construction.
+- The work graph Reyes visibility compile failure (above).
+
+**Files.** ORGModuleServices: `Modules/ModulePipelineService.h`. ClusterLOD: `CLod/Runtime/CLodDisplacementVariants.h`,
+`Reyes/CLodDisplacementVariants.cpp` (new), `CLodHost.h`, `CMakeLists.txt`, `WorkGraphCullingPass.h/.cpp`,
+`ReyesPatchRasterizationPass.h/.cpp`, `ReyesDeepVisibilityRasterizationPass.h/.cpp`,
+`ReyesVirtualShadowRasterizationPass.h/.cpp`. BasicRenderer: `Modules/BrModuleHost.cpp`,
+`Integrations/CLod/BrCLodHost.cpp`, `BrCLodBindings.cpp`, `Materials/Programs/BrMaterialPrograms.h/.cpp`,
+`Materials/Evaluation/BrMaterialEvaluation.cpp`, `BasicRenderer.cpp`, `PSOManager.h/.cpp`,
+`ShaderArtifactCompilation.cpp` and `include/BasicRenderer/Assets/ShaderArtifactCompilation.h`; shaders
+`host/materials/materials_program_host.hlsli`, `materials_program_pixel.hlsli`,
+`include/materials/clodProgramDisplacement.hlsli` (new), `clodHostDisplacement.hlsli`, `clodReyesDisplace.hlsli`; docs.
 
 ## 6. Stage 1 detail
 
@@ -1906,10 +2041,13 @@ Open for stage 2:
 
 | # | Defect | Stage | Notes |
 |---|---|---|---|
-| D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | 5 | Owner ruling 2026-12-10 (§4). At bind, the host checks whether any CLod part using the material has voxels or Reyes displacement and compiles those variants; the preprocess warms them like content programs. Remove `GeometryVariantDemand` and its readback. Stage 4c2 adds a displacement dispatch for CLod's Reyes passes; the preprocess warms it too. |
+| D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | 5 | Owner ruling 2026-12-10 (§4). At bind, the host checks whether any CLod part using the material has voxels or Reyes displacement and compiles those variants; the preprocess warms them like content programs. Remove `GeometryVariantDemand` and its readback. Stage 4c2 (done 2026-12-10): a displacing program's Reyes patch variant is made at bind; the preprocess compiles it, writes the displacement dispatch and compiles the passes recorded with it. Left: voxel variants at bind, and removing `GeometryVariantDemand` (the Reyes demand bit is a fallback now). |
 | D2 | Demo launches land in one of two lighting states. Programs off against programs off differs by 3.58% mean absolute luminance, with 52% of pixels more than 5% off (4b's parallax panel, raster, stochastic lighting off). Within one state, on against off is 0.20%. Cause unknown. | Determinism stage after stage 4 | Weakens every demo image gate: compare only launches in the same state, or take several launches. |
 | D3 | Some demo launches draw no model: CLod ray tracing reports `instances=0`, and `surface.pick` finds a cleared visibility key. Reruns draw it. Seen in 3f and 4b with small USD panels. | Determinism stage | A capture from such a launch is sky only; check coverage before comparing. |
 | D4 | Graph builds fail on alias placement: "Alias placement has overlapping unordered lifetimes: offset 0 size 34078720 (pass slots 9 9) and offset 0 size 34078720 (pass slots 9 9 11 11)", host epoch 2, on a pipeline replacement. Seen with `BR_DEMO_TERRAIN_RVT=1` in about half the launches, with programs on or off and with Reyes off; 4b saw it in most launches. The renderer keeps the old graph, so a setting change that needs the new graph (Reyes on) silently does not apply. | Determinism stage | Plan §17 open issues. Check the log for "frame graph build N failed" before trusting a run. |
+| D5 | The CLod work graph's Reyes path does not compile: with `clodWorkGraphReyesVisibility` on, `workGraphCulling.hlsl` fails (`splitDiceOutputCounts` index 4 out of bounds; `DecodeSkinnedPosition` called with 7 of 9 arguments). With the compute software raster, the work graph backend draws no Reyes at all. Predates 4c2. | Before stage 14 (work graph is secondary; keep it compiling) | 4c2's asynchronous work graph build is built but not shown live because of this. |
+| D6 | A dispatch change is warmed only on the second preprocess: the first launch after the change records the pass lines, and the next preprocess compiles them. Until then the new dispatch compiles in the background (the old one serves). | 5 (with D1) | The preprocess should derive the displacement set from the static content itself, as it does for content programs, so one preprocess suffices. |
 | P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
 | P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | 5 | Stage 4f: the density was a parameter per call, which kept the slots' coordinates apart. Shared now: the SaveLab triplanar program went from 1,408 to 955 lines, cellnoise calls 36 to 18; weights, tap coordinates and hashes are computed once for all slots. Left: each file keeps its own plane and tap branches with equal conditions; fusing them is a generic codegen change for stage 5's maximal programs. Compile time is the host kernel's, not the program's: a lone program compile took 6.3 s at runtime; demo and preprocess compiles 7.7-14.2 s wall in parallel. Other programs are 165-331 lines. |
+| P3 | A lone program compile takes about 6.3 s at runtime (stage 4f), and the host kernel dominates it, not the program (programs are 165-955 lines). It bounds cold binds and preprocess time. | 5 | Investigate shared precompiled host parts, a smaller host include set, or DXC options. |
 

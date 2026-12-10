@@ -14,6 +14,7 @@
 #include <CLod/Runtime/CLodShaderInterfaces.h>
 
 #include "Integrations/DepthPyramid/BrDepthPyramid.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <Materials/ClosureLighting.h>
 
 namespace br::render {
@@ -142,12 +143,20 @@ namespace br::render {
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
+		// With the program table's displacement dispatch (stage 4c2; clodProgramDisplacement.hlsli), the rows' program
+		// displacement and what a program's displacement reads.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialDisplacement, "CLodHost/clod_material_displacement.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
+			Srv(program_res::Displacement),
+			Srv(program_res::Rows),
+			Srv(program_res::Constants),
+			Srv(program_res::Spans),
+			Srv(program_res::DynamicOffsets),
+			Srv(program_res::Dynamic),
 		}));
 		// The host's mesh and material rows, and what sampling the terrain module (Plugins/Terrain) reads and writes: its frame,
 		// material rows and runtime virtual texture, from the module itself (terrain::SamplingInterfaceResources).
