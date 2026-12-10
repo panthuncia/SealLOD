@@ -2930,6 +2930,61 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             });
             return nlohmann::json{ { "posted", true }, { "name", name }, { "slot", slot } };
         });
+        // material.instance {object | id, slot, value:[up to 4 numbers] | clear:true}: sets (or clears) the per-instance value `slot`
+        // ("instance.<n>"; the prefix may be left out) of objects (Materials_Cutover.md stage 3d2). `object` names scene entities
+        // (Components::Name, as a script's model name): each and its descendants that render take the value. `id` is a stable
+        // scene id, or a list of them. A program reading a slot no value sets reads its default.
+        m_commands.Register("material.instance", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const std::string slot = request.args.value("slot", std::string());
+            if (slot.empty()) throw std::runtime_error("material.instance needs 'slot'");
+            std::optional<std::array<float, 4>> value;
+            if (!request.args.value("clear", false)) {
+                const auto& v = request.args.at("value");
+                std::array<float, 4> f{};
+                if (v.is_number()) f[0] = v.get<float>();
+                else {
+                    if (!v.is_array() || v.empty() || v.size() > 4) throw std::runtime_error("material.instance 'value' must be a number or 1-4 numbers");
+                    for (std::size_t i = 0; i < v.size(); ++i) f[i] = v[i].get<float>();
+                }
+                value = f;
+            }
+            const auto done = [slot](std::size_t set) { spdlog::info("material.instance: '{}' of {} object(s) changed", slot, set); };
+            if (request.args.contains("id")) {
+                const auto parse = [](const nlohmann::json& id) {
+                    return id.is_string() ? std::stoull(id.get<std::string>(), nullptr, 0) : id.get<uint64_t>();
+                };
+                std::vector<uint64_t> ids;
+                const auto& id = request.args.at("id");
+                if (id.is_array()) for (const auto& each : id) ids.push_back(parse(each));
+                else ids.push_back(parse(id));
+                renderer.SetInstanceMaterialValue(std::move(ids), slot, value, done);
+                return nlohmann::json{ { "posted", true }, { "slot", slot } };
+            }
+            const std::string object = request.args.value("object", std::string());
+            if (object.empty()) throw std::runtime_error("material.instance needs 'object' or 'id'");
+            // Names resolve at the next scene mutation point, where the scene is not being updated; the hook runs once and
+            // removes itself. The subscription is not owned by the hook (a hook owning it would remove itself from the
+            // renderer's list while the renderer destroys that list); one whose hook never runs is left behind.
+            auto* subscription = new br::render::SceneMutationSubscription();
+            *subscription = renderer.AddSceneMutationHook([&renderer, subscription, object, slot, value, done](Scene& scene) {
+                std::vector<uint64_t> ids;
+                std::function<void(flecs::entity)> collect = [&](flecs::entity entity) {
+                    const auto* id = entity.try_get<Components::StableSceneID>();
+                    if (id && entity.has<Components::MeshInstances>()) ids.push_back(id->value);
+                    entity.children([&](flecs::entity child) { collect(child); });
+                };
+                scene.GetRoot().world().each([&](flecs::entity entity, const Components::Name& name) {
+                    if (name.name == object) collect(entity);
+                });
+                std::sort(ids.begin(), ids.end());
+                ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+                if (ids.empty()) spdlog::warn("material.instance: no rendered object named '{}'", object);
+                else renderer.SetInstanceMaterialValue(std::move(ids), slot, value, done);
+                subscription->Reset();
+                delete subscription;
+            });
+            return nlohmann::json{ { "posted", true }, { "object", object }, { "slot", slot } };
+        });
         m_commands.Register("material.programs", [](const br::diagnostics::ControlRequest&) {
             const auto stats = br::render::LastBrMaterialProgramStats();
             return nlohmann::json{ { "programs", stats.programs }, { "retired", stats.retiredPrograms }, { "bins", stats.binsHeld }, { "bin_end", stats.binEnd },

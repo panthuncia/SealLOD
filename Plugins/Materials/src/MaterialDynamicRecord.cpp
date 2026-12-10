@@ -26,4 +26,32 @@ namespace materials {
 		return rows;
 	}
 
+	std::vector<std::array<uint32_t, 4>> BuildInstanceRecordTable(std::span<const InstanceRecordKey> keys) {
+		if (keys.empty()) return { { 0u, 0u, 0u, 0u } };
+		uint32_t capacity = 16u;
+		while (capacity < 2u * keys.size()) capacity *= 2u;
+		std::vector<std::array<uint32_t, 4>> table(1u + capacity, { 0u, 0u, 0u, kInstanceRecordEmpty });
+		table[0] = { capacity, 0u, 0u, 0u };
+		for (const InstanceRecordKey& key : keys) {
+			const uint32_t lo = static_cast<uint32_t>(key.id), hi = static_cast<uint32_t>(key.id >> 32);
+			uint32_t slot = InstanceRecordHash(lo, hi, key.program) & (capacity - 1u);
+			while (table[1u + slot][3] != kInstanceRecordEmpty) slot = (slot + 1u) & (capacity - 1u);
+			table[1u + slot] = { lo, hi, key.program, key.firstRow };
+		}
+		return table;
+	}
+
+	uint32_t FindInstanceRecord(std::span<const std::array<uint32_t, 4>> table, uint64_t id, uint32_t program) {
+		const uint32_t capacity = table.empty() ? 0u : table[0][0];
+		if (capacity == 0u || table.size() < 1u + capacity) return kInstanceRecordEmpty;
+		const uint32_t lo = static_cast<uint32_t>(id), hi = static_cast<uint32_t>(id >> 32);
+		uint32_t slot = InstanceRecordHash(lo, hi, program) & (capacity - 1u);
+		for (uint32_t i = 0; i < capacity; ++i, slot = (slot + 1u) & (capacity - 1u)) {
+			const auto& entry = table[1u + slot];
+			if (entry[3] == kInstanceRecordEmpty) return kInstanceRecordEmpty;
+			if (entry[0] == lo && entry[1] == hi && entry[2] == program) return entry[3];
+		}
+		return kInstanceRecordEmpty;
+	}
+
 } // namespace materials

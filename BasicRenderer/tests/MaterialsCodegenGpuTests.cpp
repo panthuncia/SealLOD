@@ -397,6 +397,7 @@ namespace {
 		std::vector<std::array<float, 4>> fields;	// per slot: 9 float4
 		std::vector<std::array<uint32_t, 4>> dynamic;
 		std::array<uint32_t, 4> params{};
+		std::array<uint32_t, 4> instanceParams{}; // g_params[1]: the per-instance table's first row, object id, program
 	};
 
 	std::array<float, 4> Pad(const Value &v) {
@@ -471,6 +472,35 @@ namespace {
 		if (dynamic.empty()) {
 			dynamic.push_back({});
 		}
+		// The per-instance record is found through the (object id, program) table (stage 3d2), among decoys: the same object
+		// under other programs, other objects under the same program, and filler. Decoys name a record of NaN words that marks
+		// every word present, so a wrong probe shows in the outputs.
+		constexpr uint64_t kObjectId = 0x0123456789ABCDEFull;
+		constexpr uint32_t kProgram = 7u;
+		std::vector<::materials::InstanceRecordKey> keys;
+		if (dynamicRows[1] != 0u) {
+			const uint32_t decoy = static_cast<uint32_t>(dynamic.size());
+			dynamic.push_back({0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu});
+			for (uint32_t r = 1; r < dynamicRows[1]; ++r) {
+				dynamic.push_back({0x7FC00000u, 0x7FC00000u, 0x7FC00000u, 0x7FC00000u});
+			}
+			keys.push_back({kObjectId, kProgram, dynamicRows[0]});
+			keys.push_back({kObjectId, kProgram + 1u, decoy});
+			keys.push_back({kObjectId ^ 1u, kProgram, decoy});
+			keys.push_back({kObjectId + (1ull << 32), kProgram, decoy});
+			for (uint32_t k = 0; k < 24u; ++k) {
+				keys.push_back({0x9E3779B97F4A7C15ull * (k + 1u), k, decoy});
+			}
+		}
+		const auto table = ::materials::BuildInstanceRecordTable(keys);
+		const uint32_t tableBase = static_cast<uint32_t>(dynamic.size());
+		if (!keys.empty()) {
+			const uint32_t found = ::materials::FindInstanceRecord(table, kObjectId, kProgram);
+			if (found != dynamicRows[0]) {
+				throw std::runtime_error("FindInstanceRecord returned " + std::to_string(found) + ", expected " + std::to_string(dynamicRows[0]));
+			}
+		}
+		dynamic.insert(dynamic.end(), table.begin(), table.end());
 		for (uint32_t p = 0; p < kPoints; ++p) {
 			CaseInputs &ci = points[p];
 			ci.reference = BaseReference();
@@ -535,6 +565,7 @@ namespace {
 		points[0].fields = std::move(fields);
 		points[0].dynamic = std::move(dynamic);
 		points[0].params = {kPoints, static_cast<uint32_t>(g.inputs.size()), dynamicRows[0], dynamicRows[1]};
+		points[0].instanceParams = {tableBase, static_cast<uint32_t>(kObjectId), static_cast<uint32_t>(kObjectId >> 32), kProgram};
 		return points;
 	}
 
@@ -832,7 +863,7 @@ namespace {
 		if (spans.empty()) {
 			spans.push_back({});
 		}
-		const std::vector<std::array<uint32_t, 4>> params = {points[0].params};
+		const std::vector<std::array<uint32_t, 4>> params = {points[0].params, points[0].instanceParams};
 		const std::vector<std::vector<uint8_t>> buffers = {constants,
 															 Bytes(spans),
 															 Bytes(pool.Rows()),

@@ -18,7 +18,9 @@
 //   Materials::Programs::Spans      MaterialBindingSpanEntry per binding role of an instance
 //   Materials::Programs::DynamicOffsets  uint per instance: the first row of its per-frame dynamic record in Dynamic, or ~0
 //   Materials::Programs::Dynamic    the per-frame dynamic records (Materials/MaterialDynamicRecord.h: presence mask, then the
-//                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d)
+//                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d), and the
+//                                   per-instance records (in the program's per-instance layout), from SetInstanceValue (3d2)
+//   Materials::Programs::InstanceRecords  the per-instance records' table by (object id, program) (MaterialDynamicRecord.h)
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
@@ -63,6 +65,7 @@ namespace br::render {
 		inline constexpr const char* Spans = "Materials::Programs::Spans";
 		inline constexpr const char* DynamicOffsets = "Materials::Programs::DynamicOffsets";
 		inline constexpr const char* Dynamic = "Materials::Programs::Dynamic";
+		inline constexpr const char* InstanceRecords = "Materials::Programs::InstanceRecords";
 	} // namespace program_res
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
@@ -120,6 +123,11 @@ namespace br::render {
 		// it, and a slot never set reads the program's default. Components past the slot's type are ignored; integer and boolean
 		// slots take the first component. Uploaded with the next commit.
 		void SetDynamicValue(uint32_t materialRow, const std::string& slot, std::optional<std::array<float, 4>> value);
+		// Acceptance domain. Sets (value) or clears (nullopt) a per-instance value of one object: `objectId` is its stable scene
+		// id (Components::StableSceneID, what the visibility buffer's instance carries), `slot` the declaration name
+		// ("instance.tint"). Every program with that slot reads the value on the object's pixels, whichever material binds it;
+		// others ignore it. Values are encoded as SetDynamicValue's. Uploaded with the next commit.
+		void SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value);
 
 		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
@@ -160,6 +168,7 @@ namespace br::render {
 		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
 		std::vector<uint32_t> m_instanceUses;                     // per instance row
 		std::unordered_map<uint32_t, std::map<std::string, std::array<float, 4>>> m_dynamicValues; // per material row
+		std::map<uint64_t, std::map<std::string, std::array<float, 4>>> m_instanceValues;          // per object (ordered: stable uploads)
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		std::vector<uint32_t> m_binRecordWords;
 		bool m_dirty = false;
@@ -173,6 +182,7 @@ namespace br::render {
 		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialBindingSpanEntry>> m_spans;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_dynamicOffsets;
 		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_dynamic;
+		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_instanceRecords;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_binRecordWordsBuffer;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordBases;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordPool;

@@ -205,6 +205,11 @@ public:
     // prefix, or with it) of the materials named `name` (MaterialManager::SetDynamicMaterialValue). `done` runs on the material
     // acceptance domain with the number of materials changed.
     void SetDynamicMaterialValue(std::string name, std::string slot, std::optional<std::array<float, 4>> value, std::function<void(std::size_t)> done);
+    // Any thread: sets (value) or clears (nullopt) the per-instance value `slot` ("instance.<n>"; the prefix may be left out) of
+    // the objects with these stable scene ids (Components::StableSceneID; MaterialManager::SetInstanceMaterialValue). `done`
+    // runs on the material acceptance domain with the number of objects changed.
+    void SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::string slot, std::optional<std::array<float, 4>> value,
+        std::function<void(std::size_t)> done);
     // Any thread: writes the slab compiler's report (Slab_Implementation_Plan.md P2.7) for every material in use to `path`: each
     // distinct material lowered, compiled to quality tiers up to `maxClosures`, with its templates, merges, losses, errors and
     // diagnostics, after a summary. Compilation runs on a worker thread; `done` runs there with the summary (or an error).

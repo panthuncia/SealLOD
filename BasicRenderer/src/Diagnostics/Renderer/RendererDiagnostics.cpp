@@ -46,6 +46,12 @@ void Renderer::SetDynamicMaterialValue(std::string name, std::string slot, std::
     m_pMaterialManager->SetDynamicMaterialValue(std::move(name), std::move(slot), value, std::move(done));
 }
 
+void Renderer::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::string slot, std::optional<std::array<float, 4>> value,
+    std::function<void(std::size_t)> done) {
+    if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
+    m_pMaterialManager->SetInstanceMaterialValue(std::move(objectIds), std::move(slot), value, std::move(done));
+}
+
 void Renderer::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done) {
     if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
     m_pMaterialManager->EditMaterialBaseColor(std::move(name), color, std::move(done));

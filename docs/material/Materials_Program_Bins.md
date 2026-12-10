@@ -50,9 +50,12 @@ Time and frame: `time` is `PerFrameBuffer.materialTimeSeconds` (seconds since st
 `material.time`); `frame` is `frameIndex`. Per-frame records (`material.*`): the program table keeps values per material row
 and uploads a record per instance row (`Materials::Programs::DynamicOffsets`, `Materials::Programs::Dynamic`; a presence
 mask, then the data). A slot no value sets reads the program's default. The demo sets values with `material.dynamic`
-(Materials_Cutover.md stage 3d).
+(Materials_Cutover.md stage 3d). Per-instance records (`instance.*`): the program table keeps values per object (stable scene
+id) and packs a record per object and program into the same pool. The host finds it through
+`Materials::Programs::InstanceRecords`, a hash table keyed by (stable scene id, program). The demo sets values with
+`material.instance` (stage 3d2).
 
-Not provided yet: per-instance records (`instance.*`, stage 3d2), field surfaces. Reyes (CLod's tessellated evaluation) is not overridden by bindings.
+Not provided yet: field surfaces. Reyes (CLod's tessellated evaluation) is not overridden by bindings.
 
 ### Loading a fixture in-app
 

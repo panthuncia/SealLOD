@@ -9,13 +9,15 @@
 //   Materials::Programs::Constants   the constant pool, 16 bytes a row
 //   Materials::Programs::Spans       MaterialBindingSpanEntry per binding role of an instance
 //   Materials::Programs::DynamicOffsets  per instance row, the first row of its per-frame record in Dynamic (~0: none)
-//   Materials::Programs::Dynamic     per-frame records (materialDynamicRecord.hlsli): a presence row, then the data rows
+//   Materials::Programs::Dynamic     per-frame and per-instance records (materialDynamicRecord.hlsli): a presence row, then
+//                                    the data rows
+//   Materials::Programs::InstanceRecords  the per-instance records' table by (stable scene id, program)
 //
 // Inputs: positions, normals, the tangent frame, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their name (SlabCore
 // GeometricName), with screen gradients for positions and UVs. Time is PerFrameBuffer.materialTimeSeconds (seconds since
-// start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table;
-// a slot its record does not set reads the program's default. Per-instance (instance.*) records and field surfaces are not
-// provided yet (the program's defaults apply).
+// start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table
+// by instance row; per-instance (instance.*) records by the object's stable scene id (ClodFetchStableSceneId) and the program.
+// A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
 //
 // Glints (MATERIALS_HOST_GLINT_WORDS): the glint lattice lies in UV set 0 in D3D texture space, with its screen gradients, as
 // the fixed path's default (GetGlintUvSample). The fixed path takes the base colour's UV set and the material's UV transform;
@@ -47,6 +49,7 @@ struct MaterialsHostSample
 {
     ClodGeometrySample geo;
     uint instanceRow; // the program table's instance row (Materials::Programs::Rows)
+    uint program;     // the instance row's program (per-instance records are keyed by it)
 };
 
 struct MaterialsHostKernelInput
@@ -60,6 +63,7 @@ MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, Materials
     MaterialsHostSample s;
     s.geo = input.geo;
     s.instanceRow = input.instanceRow;
+    s.program = row.program;
     return s;
 }
 
@@ -78,12 +82,17 @@ MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)
 bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
 {
     row = uint4(0u, 0u, 0u, 0u);
-    if (constantClass != MATERIALS_CONSTANT_PER_FRAME)
+    uint first = 0xFFFFFFFFu;
+    if (constantClass == MATERIALS_CONSTANT_PER_FRAME)
     {
-        return false; // per-instance records: not provided yet
+        StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::DynamicOffsets)];
+        first = offsets[s.instanceRow];
     }
-    StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::DynamicOffsets)];
-    const uint first = offsets[s.instanceRow];
+    else if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE)
+    {
+        StructuredBuffer<uint4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::InstanceRecords)];
+        first = MaterialsFindInstanceRecord(table, 0u, ClodFetchStableSceneId(s.geo), s.program);
+    }
     if (first == 0xFFFFFFFFu)
     {
         return false;

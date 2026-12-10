@@ -25,9 +25,10 @@ StructuredBuffer<float4> g_matrices : register(t4);
 // Per input slot: a field surface's closure (9 float4, MaterialsCodegenGpuTests.cpp PackClosure).
 StructuredBuffer<float4> g_fields : register(t5);
 // The per-frame record's rows, then the per-instance record's, each as hosts store them (materialDynamicRecord.hlsli: the
-// presence mask, then the data).
+// presence mask, then the data), then a decoy record and the per-instance table (the host finds the record through it).
 StructuredBuffer<uint4> g_dynamic : register(t6);
-// x: points, y: input slots, z: per-frame record rows, w: per-instance record rows (0: no record).
+// [0] x: points, y: input slots, z: per-frame record rows, w: per-instance record rows (0: no record).
+// [1] the per-instance table's first row in g_dynamic, then the sample's object id (low, high) and program.
 StructuredBuffer<uint4> g_params : register(t7);
 
 RWStructuredBuffer<float> g_out : register(u0);
@@ -54,8 +55,17 @@ bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint
 {
     const uint4 p = g_params[0];
     row = uint4(0u, 0u, 0u, 0u);
-    const uint base = constantClass == MATERIALS_CONSTANT_PER_FRAME ? 0u : p.z;
+    uint base = 0u;
     const uint rows = constantClass == MATERIALS_CONSTANT_PER_FRAME ? p.z : p.w;
+    if (constantClass != MATERIALS_CONSTANT_PER_FRAME)
+    {
+        const uint4 q = g_params[1];
+        base = MaterialsFindInstanceRecord(g_dynamic, q.x, q.yz, q.w);
+        if (base == MATERIALS_INSTANCE_RECORD_EMPTY)
+        {
+            return false;
+        }
+    }
     const uint r = MaterialsDynamicDataRow(byteOffset);
     if (r >= rows || !MaterialsDynamicSlotPresent(g_dynamic[base], byteOffset))
     {

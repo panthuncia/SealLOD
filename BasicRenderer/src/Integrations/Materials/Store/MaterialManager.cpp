@@ -795,6 +795,17 @@ void MaterialManager::SetDynamicMaterialValue(std::string name, std::string slot
 	});
 }
 
+void MaterialManager::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::string slot, std::optional<std::array<float, 4>> value,
+	std::function<void(std::size_t)> done) {
+	if (!slot.starts_with("instance.")) slot = "instance." + slot;
+	PostMaterialMutation([this, objectIds = std::move(objectIds), slot = std::move(slot), value, done = std::move(done)] {
+		if (m_programTable) {
+			for (const uint64_t objectId : objectIds) m_programTable->SetInstanceValue(objectId, slot, value);
+		}
+		if (done) done(m_programTable ? objectIds.size() : 0u);
+	});
+}
+
 void MaterialManager::CollectActiveMaterialDescriptions(std::function<void(std::vector<MaterialDescription>)> done) {
 	PostMaterialMutation([this, done = std::move(done)] {
 		std::vector<MaterialDescription> descriptions;

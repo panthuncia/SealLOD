@@ -60,7 +60,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 3b | Glints | `MATERIALS_HOST_GLINT_WORDS`. | Glint scene through programs within tolerance. | Done 2026-12-09 (§5) |
 | 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | Done 2026-12-09 (§5) |
 | 3d | Dynamic records | Per-frame records (`material.*`), `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | Done 2026-12-09 (§5) |
-| 3d2 | Per-instance records | Per-instance records (`instance.*`): a record per object, found from the pixel's instance. | WARP fixture (already covers the class); an in-app per-object value. | |
+| 3d2 | Per-instance records | Per-instance records (`instance.*`): a record per object, found from the pixel's instance. | WARP fixture (already covers the class); an in-app per-object value. | Done 2026-12-10 (§5) |
 | 3e | Streaming feedback | Texture streaming feedback per span role (findings item 11). | Streaming requests equal program-on and off on a streaming scene. | |
 | 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | |
 | 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | |
@@ -996,6 +996,54 @@ now matches the CPU on both devices: parameters within 9.8e-4, response 9.8e-5. 
 
 **SARP.** `surfaceFit.hlsli` is in every material evaluation shader, so they recompile once. Fit results change only where a
 top's weight equals its layer's (a top that fully covers its layer); there, the GPU now matches the CPU.
+
+### Stage 3d2: per-instance records (done 2026-12-10)
+
+**What changed.**
+- Per-instance records (`instance.*`) are found by (object id, program). The object id is the stable scene id that CLod
+  already carries per instance (`ClodFetchStableSceneId`). The program is the instance row's.
+- The table is open addressing over uint4 entries (`Materials/MaterialDynamicRecord.h`: `BuildInstanceRecordTable`,
+  `FindInstanceRecord`; HLSL `MaterialsFindInstanceRecord`). Entry 0 holds the capacity. Each entry is (id low, id high,
+  program, the record's first row). Lookups probe linearly and stop at an empty entry. The table is at most half full.
+- The records use the same format as per-frame records, in the program's per-instance layout. They share the
+  `Materials::Programs::Dynamic` pool. The table is `Materials::Programs::InstanceRecords`.
+- The program table keeps values per object (`SetInstanceValue(objectId, slot, value)`). On upload it packs one record for
+  each object and program that has any of the object's slots.
+- The host sample carries the program (`MaterialsHostSample.program`, from the instance row).
+- API: `Renderer::SetInstanceMaterialValue(ids, slot, value)` and `MaterialManager::SetInstanceMaterialValue`.
+  Demo command `material.instance {object | id, slot, value | clear}`. `object` matches `Components::Name` (a script's model
+  name); the entity and its rendered descendants take the value. Names resolve in a one-shot scene mutation hook.
+
+**Decisions.**
+- Key by object and program, not by object alone. Each program has its own per-instance layout, so one object needs one
+  record per program it uses. The host does not know which programs an object uses, so it packs a record for every
+  program that has one of the slots. Unused records cost a few rows.
+- Values follow the object, not the material. An object keeps its tint when its material rebinds to another program with
+  the same slot.
+- A hash table, not an array indexed by instance. Stable scene ids are 64-bit and sparse, and only objects with values
+  need entries. Objects without values cost one probe that hits an empty entry, or none when the table is empty.
+- The id is the stable scene id because the visibility buffer already reaches it. SARP sets the same id per exported
+  entity, so it can address objects without names.
+- Same value encoding as per-frame values: four floats, integers truncated, booleans != 0.
+
+**Gate.**
+- WARP and hardware, `MaterialsCodegenGpuTests`: the test host now finds the per-instance record through the table, among
+  27 decoy keys. The decoys are the same object under another program, other objects under the same program, and filler.
+  They point at a record of NaN words with every word marked present. 54/54 pass on both devices. Negative control, the
+  host probing with program + 1: both `mapping_input_classes.mtlx` cases fail.
+- In-app, `Scripting/Scenarios/Materials/ProgramInstance.cs` with `instance_programs.mtlx`, deferred_vsm. Two instances of one
+  sphere share one material, bound to `M_inst_tint` (albedo = `instance.tint`, default 0.5). Mean relative difference per
+  image half:
+  - left (0.9, 0.3, 0.2) and right (0.2, 0.4, 0.9) by value, against the constant twins: left 0.0054, right 0.0048. The
+    other half differs by 0.17 and 0.20. The 3d floor noise was 0.0041.
+  - left cleared: left against the default constant 0.0051; right unchanged against the first capture 0.0048.
+- The scenario passed in 15.3 s.
+
+**Tests.** 47/47 material and Slab tests pass (ctest -j16, 24 s after the shader edits).
+
+**SARP.** No SARP content uses `instance.*` yet. The program evaluation shaders change (a new resource and the lookup), so
+they recompile once. The generated program files are unchanged, so program keys and the archive stay valid. A SARP
+exporter can set per-object values by stable scene id through `Renderer::SetInstanceMaterialValue`.
 
 ## 6. Stage 1 detail
 

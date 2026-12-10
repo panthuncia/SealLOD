@@ -142,7 +142,7 @@ namespace br::render {
                 ::materials::res::Rows::BindingSpans); // MATERIAL_EVAL_BINDING_SPANS
             // Compiled program bins (materials_program_host.hlsli, materials_program_pixel.hlsli).
             builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-                program_res::Dynamic);
+                program_res::Dynamic, program_res::InstanceRecords);
             builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             // The terrain module's frame, the material rows and, with the RVT, its pages and requests. Without the RVT the
