@@ -61,6 +61,17 @@ namespace {
         return directory ? &*directory : nullptr;
     }
 
+    // A pipeline whose defines name BR_SHADER_OMIT_DEBUG_INFO compiles without embedded debug info, even where every other
+    // shader keeps it (RelWithDebInfo). Debug info is about a third of a compile (Materials_Cutover.md stage 5b, P3). The
+    // define is part of the store key, so a build with and without it never share an artifact.
+    bool OmitsDebugInfo(const std::vector<DxcDefine>& defines)
+    {
+        for (const auto& define : defines) {
+            if (define.Name && std::wstring_view(define.Name) == L"BR_SHADER_OMIT_DEBUG_INFO") return true;
+        }
+        return false;
+    }
+
     // BRSL's scan options: the slot scanner (ORGModuleServices::ShaderSlots) with Builtin:: as the prefix no symbolic name may
     // keep after the rewrite, and the ResourceDescriptorIndexN tokens cbuffers.hlsli declares.
     const org::services::slots::ScanOptions& BrslScanOptions()
@@ -761,7 +772,7 @@ Microsoft::WRL::ComPtr<ID3DBlob> PSOManager::PreprocessShaderSource(
     opts.defines = defines;
     opts.emitSpirv = emitSpirv;
 #if WRITE_DEBUG_FILES
-    opts.enableDebugInfo = true;
+    opts.enableDebugInfo = !OmitsDebugInfo(opts.defines);
 #endif
     opts.warningsAsErrors = true;
 
@@ -816,7 +827,6 @@ void PSOManager::Cleanup() {
     m_pipelineLibrary.reset();
     std::scoped_lock lock(m_cacheMutex, m_livePipelineMutex);
     m_asyncPSOGeneration.fetch_add(1, std::memory_order_acq_rel);
-    m_deferredPSOCache.clear();
     m_rayTracingPSOCache.clear();
     m_pendingRayTracingPSOs.clear();
     m_onDemandComputePSOCache.clear();
@@ -834,21 +844,7 @@ void PSOManager::Cleanup() {
     pCompiler.Reset();
 }
 
-const br::PipelineState& PSOManager::GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant) {
-    const uint64_t key = static_cast<uint64_t>(psoFlags) | (static_cast<uint64_t>(shadowingMode) << 32u) | (static_cast<uint64_t>(variant) << 40u);
-    return FindOrCreatePipelineState(m_cacheMutex, m_deferredPSOCache, key, [&]() {
-        return RegisterPipeline(
-            CreateDeferredPSO(psoFlags, shadowingMode, variant),
-            "Material.Deferred.flags=" + std::to_string(psoFlags) + ".shadowing=" + std::to_string(shadowingMode) + ".variant=" + std::to_string(variant),
-            "Material.Deferred",
-            br::extensions::PipelineKind::Graphics,
-            [this, psoFlags, shadowingMode, variant] {
-                return CreateDeferredPSO(psoFlags, shadowingMode, variant);
-            });
-    });
-}
-
-br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant)
+br::ComputePipelineDesc PSOManager::DeferredPipelineDesc(UINT psoFlags, uint32_t shadowingMode, uint32_t variant)
 {
     auto defines = GetShaderDefines(psoFlags, MaterialCompileFlags::MaterialCompileNone);
     // Each variant is compiled for one shadowing mode, which folds the others out. A shader with every mode compiled in
@@ -877,14 +873,12 @@ br::PipelineState PSOManager::CreateDeferredPSO(UINT psoFlags, uint32_t shadowin
     if (classValues[clamped]) {
         defines.push_back({ L"DEFERRED_FORM_CLASS", classValues[clamped] });
     }
-    br::PipelineState pso = MakeComputePipeline(
-        GetComputeRootSignature().GetHandle(),
-        L"shaders/deferred.hlsl",
-        L"DeferredCSMain",
-        defines,
-        "DeferredComputePSO"
-    );
-    return pso;
+    br::ComputePipelineDesc desc;
+    desc.shader = { L"shaders/deferred.hlsl", L"DeferredCSMain", L"cs_6_6" }; // explicit, so the preprocess's compile matches
+    desc.name = "DeferredComputePSO.shadowing=" + std::to_string(shadowingMode) + ".variant=" + std::to_string(variant);
+    desc.defines.reserve(defines.size());
+    for (const DxcDefine& define : defines) desc.defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
+    return desc;
 }
 
 void PSOManager::PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle)
@@ -1892,7 +1886,7 @@ void PSOManager::CompileShader(
     opts.defines = std::move(defines);
     opts.emitSpirv = emitSpirv;
 #if WRITE_DEBUG_FILES
-    opts.enableDebugInfo = true;
+    opts.enableDebugInfo = !OmitsDebugInfo(opts.defines);
 #endif
     opts.warningsAsErrors = true;
 

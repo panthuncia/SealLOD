@@ -20,12 +20,16 @@ void PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle);
 // Every shader bundle the renderer has compiled for D3D12 (its compile manifest, beside the shader store), resolved through
 // the store again: after a shader edit, the variants only the runtime requests (terrain material evaluation, pass
 // pipelines) are ready before it starts. Generated material program sources archived beside the manifest are restored to
-// this process's folder first.
+// this process's folder first. Then the variants a setting can switch to at runtime, from a fixed list rather than the
+// manifest: every deferred shading variant (each global PSO flag set, shadowing mode and dispatch variant) and CLod's deep
+// visibility resolve for each flag set (docs/material/Materials_Cutover.md stage 5b).
 struct RecordedShaderArtifacts {
 	std::size_t resolved = 0;
 	std::size_t restoredProgramSources = 0; // archived program files copied here before the replay
 	std::size_t sourceNotArchived = 0;      // lines dropped: their generated source was never archived (an older build's)
 	std::size_t failed = 0;                 // lines dropped: they no longer compile
+	std::size_t switchableVariants = 0;     // the fixed list's variants resolved
+	std::size_t switchableFailed = 0;       // of them, those that did not compile
 	// "N resolved, ..." for a tool's own output, whatever its log level.
 	std::string Describe() const;
 };
@@ -49,6 +53,8 @@ struct ContentMaterialPrograms {
 	// Reyes displacement (stage 4c2): displacing programs' Reyes fetch variants compiled, the displacement dispatch written (the
 	// set a runtime starts with) and its cases, and the recorded displacing pass bundles compiled again with it.
 	std::size_t reyesVariants = 0;
+	// Two-sided programs' voxel fetch variants (stage 5b): what the runtime makes at bind for rows with voxel geometry.
+	std::size_t voxelVariants = 0;
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
 	std::size_t displacingBundles = 0;

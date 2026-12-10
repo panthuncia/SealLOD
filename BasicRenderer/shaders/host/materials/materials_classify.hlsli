@@ -7,9 +7,7 @@
 //
 // Root constants (the CLod fetch's, set by the host's half of the pass, Integrations/Materials/Evaluation): the visible
 // clusters, the Reyes dice queue and patch index base, the palette side band and the voxel bin; and the rows of the program
-// bindings (Materials::Programs::Bindings, 0 when no material is bound to a compiled program). Writes the program table's
-// geometry variant demand (Materials::Programs::GeometryVariantDemand) for bound Reyes and voxel pixels whose program has no
-// such bin yet.
+// bindings (Materials::Programs::Bindings, 0 when no material is bound to a compiled program).
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -43,20 +41,12 @@ bool MaterialsHostProgramBinding(uint materialSlot, out uint4 binding)
 }
 
 // The bin a bound material's Reyes patch or voxel pixel lists under: its program's host geometry variant for that
-// representation, once built. Until then the pixel keeps its fixed-path variant's bin, and the instance's demand word asks for
-// the geometry variant (bit 0 Reyes patch, bit 1 voxel), which the program table reads back to build it (BrMaterialPrograms.h).
-uint MaterialsHostProgramGeometryVariantBin(uint4 binding, uint variantBinOfGeometry, uint demandBit, uint fallbackBin)
+// representation, once built. The program table makes the variants at bind, for programs whose material has that geometry
+// (BrMaterialPrograms.h; docs/material/Materials_Cutover.md stage 5b). Until one is live the pixel keeps its fixed-path
+// variant's bin.
+uint MaterialsHostProgramGeometryVariantBin(uint variantBinOfGeometry, uint fallbackBin)
 {
-    if (variantBinOfGeometry != 0xFFFFFFFFu)
-    {
-        return variantBinOfGeometry;
-    }
-    RWStructuredBuffer<uint> demand = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::GeometryVariantDemand)];
-    if ((demand[binding.x - 1u] & demandBit) == 0u)
-    {
-        InterlockedOr(demand[binding.x - 1u], demandBit);
-    }
-    return fallbackBin;
+    return variantBinOfGeometry != 0xFFFFFFFFu ? variantBinOfGeometry : fallbackBin;
 }
 
 // The material evaluation bin of a visibility pixel's cluster. CLod resolves the cluster's material slot and geometry
@@ -91,7 +81,7 @@ uint MaterialsHostClusterBin(uint clusterIndex)
         {
             return voxelBin;
         }
-        return MaterialsHostProgramGeometryVariantBin(voxelBinding, voxelBinding.w, 2u, voxelBin);
+        return MaterialsHostProgramGeometryVariantBin(voxelBinding.w, voxelBin);
     }
 
     PerMeshInstanceBuffer instanceData = LoadMeshTemplateForDraw(drawRecordIndex);
@@ -108,7 +98,7 @@ uint MaterialsHostClusterBin(uint clusterIndex)
     {
         return variantBin;
     }
-    return isReyesPatch ? MaterialsHostProgramGeometryVariantBin(binding, binding.z, 1u, variantBin) : binding.y;
+    return isReyesPatch ? MaterialsHostProgramGeometryVariantBin(binding.z, variantBin) : binding.y;
 }
 
 uint2 MaterialsHostClassifyExtent()

@@ -116,6 +116,18 @@ held back for publications (`SubmitUploadsWithoutFrame`).
   with no build in flight. They build a staged set like any other revision. The attach switches the
   resolution objects (`SwitchResolutionObjects`), and that frame's present resizes the swapchain
   on the submission thread (`ResizeSwapChainAtPresent`), without a device wait.
+- **Pipelines.** Nothing compiles a shader on the render thread. A pass names the pipelines it
+  will use in `Declare` (`br::render::DeclarePipeline`, `PipelineLibrary`). The build thread waits
+  for them, so the new graph attaches with its pipelines built and the old graph renders
+  meanwhile. A setting that selects a pipeline variant is a graph input: its change requests a
+  rebuild (`RequestGraphRebuild` or a recipe replacement in `RendererSettings.cpp`), never a
+  switch inside a pass. The deferred pass is the example: its variants follow the shadowing mode
+  and the global PSO flags at build, and its frames only use them. The preprocess warms every
+  switchable variant from a fixed list (`br::assets::PrecompileRecordedShaderArtifacts`), so a
+  warm launch compiles none. Still synchronous: `PSOManager::MakeRayTracingPipeline`, and
+  `PipelineState::Bound()` at record time for a library pipeline that was not declared. A general
+  asynchronous replacement (old pipeline serves while a new one builds) is future work: A1 in
+  `docs/material/Materials_Cutover.md` §7.
 - **Submission.** The render thread runs each epoch's update and preparation (`ExecuteFrame`).
   The host's submission thread does the uploads, admission, recording, queue submission and the
   present (`EnqueuePresent`). `GetTotalFramesRendered` counts `Render` calls;

@@ -85,8 +85,10 @@ public:
 
     // shadowingMode is the ShadowingMode the variant is compiled for; the pass passes the mode it sets in the root constants.
     // variant: 0 one grid dispatch; 1 the complex tile list; 2 the simple tile list; 3 the small pixel list; 4 the grid, simple
-    // class; 5 the general pixel list (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
-    const br::PipelineState& GetDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant = 0);
+    // class; 5 the general pixel list; 6 the general4 pixel list (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
+    // As a description for the pipeline library: DeferredShadingPass declares its graph's variants, and the preprocess compiles
+    // every switchable one (br::assets::PrecompileRecordedShaderArtifacts; docs/material/Materials_Cutover.md stage 5b).
+    br::ComputePipelineDesc DeferredPipelineDesc(UINT psoFlags, uint32_t shadowingMode, uint32_t variant);
     // Pipeline cache entries live until Cleanup(); passes may cache references
     // to them keyed on this generation.
     uint64_t PipelineCacheGeneration() const noexcept { return m_asyncPSOGeneration.load(std::memory_order_acquire); }
@@ -253,7 +255,6 @@ private:
     std::unordered_set<uint64_t> m_pendingRayTracingPSOs;
     std::unordered_set<uint64_t> m_pendingOnDemandComputePSOs;
 
-	std::unordered_map<uint64_t, br::PipelineState> m_deferredPSOCache;
 
     ComPtr<IDxcUtils> pUtils;
     ComPtr<IDxcCompiler3> pCompiler;
@@ -272,7 +273,6 @@ private:
     std::atomic<uint64_t> m_pipelineEpoch = 1;
 
 
-    br::PipelineState CreateDeferredPSO(UINT psoFlags, uint32_t shadowingMode, uint32_t variant);
     br::PipelineState BuildComputePipeline(const ComputeRecipe& recipe, const br::diagnostics::RecompileOptions* options = nullptr);
     br::PipelineState RegisterComputePipeline(br::PipelineState state, ComputeRecipe recipe);
     br::PipelineState BuildRayTracingPipeline(const RayTracingPipelineRecipe& recipe);

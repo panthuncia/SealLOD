@@ -320,6 +320,14 @@ namespace br::diagnostics {
 				}
 			}
 		};
+		// The material the pixel resolved to. The mesh's own "material" line is its first palette entry, which is not the pixel's
+		// material in a merged mesh (docs/material/Materials_Cutover.md stage 5b).
+		if (pick.drawMesh) {
+			const auto& palette = pick.drawMesh->GetMaterialPalette();
+			if (pick.paletteIndexUsed < palette.size() && palette[pick.paletteIndexUsed]) {
+				out << "resolved material: " << DescribeMaterialForPick(*palette[pick.paletteIndexUsed]) << "\n";
+			}
+		}
 		describeMesh("draw mesh", pick.drawMesh);
 		describeMesh("part mesh", pick.partMesh);
 		if (!pick.error.empty()) {

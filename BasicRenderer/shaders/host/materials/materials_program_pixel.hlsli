@@ -124,6 +124,16 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     }
     row = rows[binding.x - 1u];
     input.instanceRow = binding.x - 1u;
+#if !defined(PSO_CLOD_VOXEL)
+    // A two-sided program seen from behind shades the side facing the viewer: the interpolated normals turn over, and with
+    // them the cotangent frames built from them, so a normal map's result turns over too (the fixed resolve's
+    // VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE; docs/material/Materials_Cutover.md stage 5b, D7).
+    if (MATERIAL_PROGRAM::kTwoSided != 0u && input.geo.derivativesBackFacing)
+    {
+        input.geo.normalWS = -input.geo.normalWS;
+        input.geo.normalOS = -input.geo.normalOS;
+    }
+#endif
 
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
     const MaterialInfo material = materials[materialDataIndex];

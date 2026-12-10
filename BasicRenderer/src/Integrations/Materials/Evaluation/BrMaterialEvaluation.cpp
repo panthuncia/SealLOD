@@ -92,8 +92,6 @@ namespace br::render {
                 Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer);
             // A material bound to a compiled program is listed under the program's bin (BrMaterialPrograms.h).
             builder.ShaderResource(program_res::Bindings);
-            // Bound Reyes and voxel pixels whose program has no such variant yet ask for it (stage 3f).
-            builder.UnorderedAccess(program_res::GeometryVariantDemand);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             return bindings;
         }

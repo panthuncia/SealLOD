@@ -35,6 +35,7 @@
 #include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 
@@ -448,6 +449,28 @@ uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<CLodMaterialP
 	return base;
 }
 
+// The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
+// the root's hierarchy has voxel pages, else the palette slots whose portal part has them. The program table builds those rows'
+// programs' voxel variants at bind (BrMaterialPrograms.h; docs/material/Materials_Cutover.md stage 5b).
+static void NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& request, std::vector<uint32_t>& rows) {
+	const auto& asset = request.mesh->GetCLodAsset();
+	const bool rootVoxels = asset && asset->VoxelPageCount() != 0u;
+	if (request.palette.size() <= 1u) {
+		if (rootVoxels) rows.push_back(request.mesh->GetPerMeshCBData().materialDataIndex);
+		return;
+	}
+	const auto& parts = request.mesh->GetPortalParts();
+	const auto& paletteParts = asset ? asset->PaletteParts() : std::vector<uint32_t>{};
+	for (size_t slot = 0; slot < request.palette.size(); ++slot) {
+		bool voxels = rootVoxels;
+		if (!voxels && slot < paletteParts.size() && paletteParts[slot] < parts.size() && parts[paletteParts[slot]]) {
+			const auto& partAsset = parts[paletteParts[slot]]->GetCLodAsset();
+			voxels = partAsset && partAsset->VoxelPageCount() != 0u;
+		}
+		if (voxels) rows.push_back(request.palette[slot].materialDataIndex);
+	}
+}
+
 std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMeshTemplatesBulk(const std::vector<br::render::StaticMeshTemplateRequest>& requests) {
 	std::lock_guard publicationLock(m_store->AuthoringMutex());
 	DrainPendingTemplatePrepares();
@@ -460,6 +483,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 
 	std::vector<clod::CLodStaticTemplateDesc> descs;
 	std::vector<size_t> validRequestIndices;
+	std::vector<uint32_t> voxelRows;
 	descs.reserve(requests.size());
 	validRequestIndices.reserve(requests.size());
 
@@ -512,6 +536,8 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 				row.materialSlotBase = static_cast<uint32_t>(request.mesh->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB));
 			}
 
+			NoteVoxelMaterialRows(request, voxelRows);
+
 			clod::CLodStaticTemplateDesc desc;
 			desc.asset = request.mesh->GetCLodAsset().get();
 			desc.row = row;
@@ -524,6 +550,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 		}
 	}
 	TracyPlot("MeshManager.StaticTemplate.ValidRows", static_cast<int64_t>(validRequestIndices.size()));
+	if (!voxelRows.empty()) br::render::NoteBrMaterialVoxelGeometryRows(voxelRows);
 
 	if (descs.empty()) {
 		return registrations;

@@ -1,6 +1,7 @@
 #include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <format>
@@ -12,6 +13,7 @@
 #include <SlabCore/MaterialHlsl.h>
 
 #include "Pipeline/PipelineState/PSOManager.h"
+#include <BasicRenderer/Pipeline/PSOFlags.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -111,6 +113,58 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 	result.resolved = replay.resolved;
 	result.sourceNotArchived = replay.sourceMissing;
 	result.failed = replay.failed;
+
+	// The switchable variants (the header). Global PSO flags: image-based lighting, clustered lighting, reflections, any set.
+	static constexpr std::array<UINT, 3> kFlagBits{ PSOFlags::PSO_IMAGE_BASED_LIGHTING, PSOFlags::PSO_CLUSTERED_LIGHTING,
+		PSOFlags::PSO_SCREENSPACE_REFLECTIONS };
+	std::vector<UINT> flagSets;
+	for (uint32_t mask = 0; mask < (1u << kFlagBits.size()); ++mask) {
+		UINT flags = 0;
+		for (size_t bit = 0; bit < kFlagBits.size(); ++bit) {
+			if (mask & (1u << bit)) flags |= kFlagBits[bit];
+		}
+		flagSets.push_back(flags);
+	}
+	struct Switchable {
+		std::wstring path, entry, target;
+		std::vector<std::pair<std::wstring, std::wstring>> defines;
+	};
+	std::vector<Switchable> list;
+	InitializeShaderArtifactCompiler();
+	auto& pso = PSOManager::GetInstance();
+	for (const UINT flags : flagSets) {
+		for (uint32_t mode = 0; mode < 3u; ++mode) { // ShadowingMode: None, VirtualShadowMaps, StochasticRayTraced
+			for (uint32_t variant = 0; variant < 7u; ++variant) {
+				const auto desc = pso.DeferredPipelineDesc(flags, mode, variant);
+				Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
+				for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
+				list.push_back(std::move(entry));
+			}
+		}
+	}
+	for (const UINT flags : flagSets) {
+		const auto desc = clod::CLodDeepVisibilityResolvePipelineDesc(flags);
+		Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
+		for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
+		list.push_back(std::move(entry));
+	}
+	std::atomic<std::size_t> failed{ 0 };
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileRecordedShaderArtifacts::Switchable", list.size(),
+		[&](std::size_t index) {
+			const Switchable& entry = list[index];
+			// The library's default compute target when a description names none (PipelineLibrary.cpp), so the keys match.
+			ShaderInfoBundle info;
+			info.computeShader = ShaderInfo(entry.path, entry.entry, entry.target.empty() ? L"cs_6_6" : entry.target);
+			for (const auto& [name, value] : entry.defines) info.defines.push_back({ name.c_str(), value.c_str() });
+			try {
+				br::assets::PrecompileShaderBundleArtifact(info);
+			} catch (const std::exception& error) {
+				failed.fetch_add(1, std::memory_order_relaxed);
+				spdlog::warn("Switchable shader variant {} did not compile: {}", index, error.what());
+			}
+		});
+	result.switchableVariants = list.size();
+	result.switchableFailed = failed.load();
 	return result;
 }
 
@@ -118,21 +172,24 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::span<const std::shared_ptr<const MaterialDescription>> descriptions)
 {
 	ContentMaterialPrograms result;
-	// The descriptions to try: each once (content shares descriptions widely), and with a normal texture also its
-	// reconstructed-Z twin.
+	// The descriptions to try: each once (content shares descriptions widely), and with a normal texture also its twins in
+	// both decodes, reconstructed Z (0, 1, 4) and RGB (0, 1, 2). The runtime's decode follows the normal texture's format when
+	// the material is made (Material.cpp: two-channel formats force reconstructed Z), and a launch can see the source DXT5
+	// where this process saw the processed two-channel texture, or the reverse (Materials_Cutover.md stage 5b).
 	std::vector<std::shared_ptr<const MaterialDescription>> tried;
 	{
 		std::unordered_set<const MaterialDescription*> seen;
+		const std::array<std::vector<uint32_t>, 2> decodes{ std::vector<uint32_t>{ 0u, 1u, 4u }, std::vector<uint32_t>{ 0u, 1u, 2u } };
 		for (const auto& description : descriptions) {
 			if (!description || !seen.insert(description.get()).second) continue;
 			tried.push_back(description);
 			const auto& normal = description->normal;
 			const bool hasNormal = normal.texture != nullptr || !normal.sourcePath.empty();
-			const bool reconstructed = normal.channels.size() >= 3u && normal.channels[0] == 0u && normal.channels[1] == 1u &&
-				normal.channels[2] == 4u;
-			if (hasNormal && !reconstructed) {
+			if (!hasNormal) continue;
+			for (const auto& channels : decodes) {
+				if (normal.channels.size() >= 3u && std::equal(channels.begin(), channels.end(), normal.channels.begin())) continue;
 				auto twin = std::make_shared<MaterialDescription>(*description);
-				twin->normal.channels = { 0u, 1u, 4u };
+				twin->normal.channels = channels;
 				tried.push_back(std::move(twin));
 			}
 		}
@@ -142,6 +199,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// Convert and compile in parallel; keep one generated file per program.
 	std::mutex mutex;
 	std::map<uint64_t, slab::mg::GeneratedProgram> programs;
+	std::unordered_set<uint64_t> twoSided; // programs with two-sided coverage, by hash (their voxel variant, below)
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size(),
 		[&](std::size_t index) {
@@ -166,6 +224,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				return;
 			}
 			std::scoped_lock lock(mutex);
+			if (compiled.program->twoSided) twoSided.insert(compiled.program->hash.value);
 			programs.emplace(compiled.program->hash.value, std::move(source));
 		});
 	result.gaps = gaps.load();
@@ -197,11 +256,21 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			names.push_back(source.fileName + " (Reyes)");
 			++result.reyesVariants;
 		}
+		// A two-sided program's voxel fetch variant (stage 5b): the runtime makes it at bind when a material row bound to the
+		// program has voxel geometry, and CLod forks voxels for double-sided parts. The preprocess does not see meshes, so it
+		// compiles the variant for every two-sided program.
+		if (twoSided.contains(hash)) {
+			auto voxel = all;
+			voxel.push_back({ L"PSO_CLOD_VOXEL", L"1" });
+			defines.push_back(std::move(voxel));
+			names.push_back(source.fileName + " (voxel)");
+			++result.voxelVariants;
+		}
 		defines.push_back(std::move(all));
 		names.push_back(source.fileName);
 		written.push_back(source);
 	}
-	result.programs = defines.size() - result.reyesVariants;
+	result.programs = defines.size() - result.reyesVariants - result.voxelVariants;
 	if (!defines.empty()) InitializeShaderArtifactCompiler();
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Shaders", defines.size(),
 		[&](std::size_t index) {
@@ -236,17 +305,19 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 
 std::string br::assets::ContentMaterialPrograms::Describe() const
 {
-	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants); {} not covered (gaps), {} did not compile, {} not "
-		"written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} displacing pass bundles compiled with it",
-		descriptions, programs, reyesVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
+	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants); {} not covered (gaps), {} did "
+		"not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} displacing pass "
+		"bundles compiled with it",
+		descriptions, programs, reyesVariants, voxelVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
 		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const
 {
 	return std::format("{} resolved; {} generated program sources restored from the archive; {} dropped because their program "
-		"source was not archived (recorded by an older build); {} dropped because they no longer compile",
-		resolved, restoredProgramSources, sourceNotArchived, failed);
+		"source was not archived (recorded by an older build); {} dropped because they no longer compile; {} switchable variants "
+		"(deferred shading, CLod deep visibility resolve), {} did not compile",
+		resolved, restoredProgramSources, sourceNotArchived, failed, switchableVariants, switchableFailed);
 }
 
 std::string br::assets::FinishShaderArtifactBatch(std::string_view batch)

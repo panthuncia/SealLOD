@@ -781,6 +781,8 @@ void Renderer::SetSettings() {
 		}));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableImageBasedLighting", [this](const bool& newValue) {
 		m_imageBasedLighting = newValue;
+		// A global PSO flag: the deferred pass's variants are the graph's, so a change rebuilds it (Materials_Cutover.md stage 5b).
+		RequestGraphRebuild(std::string("setting ") + "enableImageBasedLighting", ShadingEpochs());
 		}));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableGTAO", [this](const bool& newValue) {
 		m_gtaoEnabled = newValue;

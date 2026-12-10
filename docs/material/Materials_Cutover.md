@@ -76,7 +76,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | DT | Determinism | Make demo and SaveLab runs reproducible: D2 (two lighting states), D3 (launches with no instances), D4 (RVT alias placement failures), SaveLab per-pixel noise (10-15% off against off on triplanar rocks, stage 4d), HDR capture timeouts. | Off against off: demo whole-frame difference at the noise floor of one launch repeated (target under 0.1%), no launch without instances in 10, no failed graph build in 10 RVT launches, no capture timeout in 10; SaveLab off against off per-pixel noise reported with its causes and reduced where it is ours. | Done 2026-12-10 (§5), SaveLab part open. D4 fixed in ORG frame placement (0 failed builds in 60+ launches); D2 and D3 were D4. Capture timeouts were a lost retry in the async state graph (0 in 64 launches, 5 of 12 before under load). `capture.hdr` `at_frame`: parallax 0.004% median, Bistro 0.30%. SaveLab not measured. |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | Split into 5a-5d below |
 | 5a | SaveLab baseline | Deploy and preprocess after DT; SARP's capture path reads an exact frame (`at_frame` or its equivalent); one combined SaveLab check: readiness, compiles, bound rows, programs on against off and off against off at an exact frame, per-pixel noise by cause, evaluation time (P1). | Noise floor measured and stated for later SaveLab gates. | Done 2026-12-10 (§5). SARP `frame.capture` takes `at_frame`; readback captures now take their requests at preparation, which fixed a capture split across two frames. Exact-frame noise: base 0.007%, normal and lit at most 0.36%. Programs on against off: triplanar (hash, 4d) and two-sided back-face normals (open). P1 +0.10-0.18 ms. |
-| 5b | Upfront compiles | Rest of D1 (voxel variants at bind; remove `GeometryVariantDemand` and its readback), D6 (the preprocess derives the displacement set from static content: one preprocess suffices), the runtime-compile case of 4f (driftwood programs missed by the preprocess), P3 (host kernel compile time). | Warm SaveLab launch: 0 runtime compiles of any kind, after one preprocess; P3 compile time before and after. | |
+| 5b | Upfront compiles | Rest of D1 (voxel variants at bind; remove `GeometryVariantDemand` and its readback), D6 (the preprocess derives the displacement set from static content: one preprocess suffices), the runtime-compile case of 4f (driftwood programs missed by the preprocess), P3 (host kernel compile time). | Warm SaveLab launch: 0 runtime compiles of any kind, after one preprocess; P3 compile time before and after. || Done 2026-12-10 (§5). Warm SaveLab launches compile 0 shaders, also across a stochastic lighting toggle (a 20 ms rebuild on the build thread, 0 ms waiting for pipelines; was 11.8-13.7 s on the render thread). Variant-selecting settings rebuild the graph; the preprocess warms every switchable deferred variant from a fixed list. D7 fixed in the program resolve; the 5a rock tables were triplanar (a pick report misattribution). One preprocess warms everything: 37 programs, 2 Reyes and 12 voxel variants, both normal decodes. P3: program bins compile without embedded debug info, -35% DXC time. |
 | 5c | Proxy program | The always-compiled constant-slab proxy replaces "old variant bin until ready". | Cold start: no frame waits on a compile; proxies visible, then replaced. | |
 | 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
@@ -2200,6 +2200,147 @@ The same as 4d and 4f, somewhat wider. Frame time was not measured here.
 `docs/renderer_control.md`. Scratch tools: `op4v/sarp_val.py` (`capture:<label>@<N>`, `captures:`, `det:`, `store`,
 `pickuv:`), `s5a/cmp.py`, `s5a/rest.py`.
 
+### Stage 5b: Upfront compiles (done 2026-12-10)
+
+A warm SaveLab launch now compiles nothing, also when stochastic lighting is toggled off and on, and the toggle no longer
+blocks the render thread. Programs on against off differ only on triplanar materials. One preprocess warms everything.
+
+**D7: back faces of two-sided materials.** The fixed path was right. With `VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE` it
+negates the normal (and the object normal, the coat normal and the material normal) when a two-sided triangle is seen
+from behind, so the shading normal faces the viewer. That is what a thin sheet such as a leaf needs. The program resolve
+never did. Fix: `MaterialsHostResolveProgramPixel` (`shaders/host/materials/materials_program_pixel.hlsli`) negates
+`geo.normalWS` and `geo.normalOS` for a back-facing pixel when the program is two-sided
+(`MATERIAL_PROGRAM::kTwoSided`). The tangent frame is built from that normal, so tangent and bitangent follow. Voxels
+are left alone: they have no faces. Result at frame 700: pixels with opposite normals outside triplanar went from
+21,012 (1.6%) to 397 (0.031%), and the normal difference from 3.2% to 0.45% (noise 0.36%).
+
+**The 5a rock tables were triplanar.** `Material_22b33b9787de` and `Material_6c981e1ac10c` were the pick report's
+"draw mesh material" line, which names palette slot 0. The picked pixels used palette slots 3 and 6, which are
+`Material_81c633e80b74#tes-texture-override`, a triplanar material. So their 6.4% is 4d's triplanar hash, not a defect.
+The pick report now also prints `resolved material:`, the material of the slot the pixel used (`CLodPixelPick.cpp`).
+With a triplanar mask built from this stage's picks (13 tables, plus two `RockPileL04` tables the pick budget missed;
+82,971 pixels, 6.2%), base colour outside triplanar agrees to 0.009% (noise 0.007%).
+
+**D1: voxel variants at bind.** CLod reports the material rows of static meshes that have voxel pages
+(`MeshManager.cpp`, `NoteVoxelMaterialRows`, called from `AddStaticMeshTemplatesBulk`): every palette row of a mesh
+with root voxel pages, otherwise the rows whose portal part has voxel pages. The program table
+(`NoteBrMaterialVoxelGeometryRows`) builds the voxel variant of a program when such a row binds to it, or when a noted
+row is already bound. `GeometryVariantDemand`, its readback and its classification write are gone. A pixel whose
+geometry variant is not built takes the material's fixed bin (`MaterialsHostProgramGeometryVariantBin`). The
+preprocess compiles the voxel variant of every two-sided program, since it does not see meshes (CLod forks voxels for
+double-sided parts only). In the launch, the voxel variant went live at bind, before the first frame was captured.
+
+**D6 and the missed driftwood programs: one cause.** A description with a normal texture compiles to two programs,
+depending on the decode. A two-channel texture (BC5, R8G8) gives reconstructed Z; a DXT5 source keeps RGB
+(`Material.cpp`). Which one a launch sees depends on which texture it has loaded first. The preprocess saw the
+reconstructed one and added only that twin. The driftwood program of 4f (`p_89634e76126d2733` against the preprocess's
+`p_57d15186fd52eadc`) and the second displacing program of 5a (`p_764979d77ef5ed73` against `p_05f33a04e379982b`)
+differ only by that. Now the preprocess tries both decodes for every description with a normal
+(`ShaderArtifactCompilation.cpp`). The displacement set then holds both displacing programs, so one preprocess
+writes the dispatch the runtime uses.
+
+**Stochastic toggle.** Cause: `DeferredShadingPass::MakeFrame` asked `PSOManager::GetDeferredPSO` for the pipeline of
+the new settings, and that compiled on the render thread (8.3 and 9.4 s per variant in 5a). Owner ruling: no piecemeal
+asynchronous replacement; variant-selecting settings go through the graph build. Now:
+- The pass declares its variants in `Declare` (`PSOManager::DeferredPipelineDesc`): its shadowing mode and the global
+  PSO flags of the build's settings. The build thread waits for them while the old graph renders. `MakeFrame` uses the
+  declared variants and the built mode; it never compiles, requests or switches.
+- Every setting that feeds the variant rebuilds the graph: stochastic lighting, shadows and clustered lighting through
+  recipe replacement, reflections (screen-space and ray-traced) through `RequestGraphRebuild`, and image-based lighting,
+  which did not rebuild before (`RendererSettings.cpp`).
+- `GetDeferredPSO`, `CreateDeferredPSO` and their cache are gone; nothing else used them.
+- The preprocess compiles every switchable variant from a fixed list, not only from the compile manifest
+  (`PrecompileRecordedShaderArtifacts`): deferred shading for 8 flag sets x 3 shadowing modes x dispatch variants 0-6
+  (168), and CLod's deep visibility resolve for the 8 flag sets. Not listed: CLod AVBOIT shading per host flags (the
+  manifest only), and the VSM receiver telemetry variant (an environment switch, set at start).
+
+Still synchronous anywhere in the renderer: `PSOManager::MakeRayTracingPipeline`, and `PipelineState::Bound()` at record
+time for a library pipeline that was not declared (A1, §7).
+
+Toggle check after the ruling (redeploy, one preprocess: 571 recorded bundles plus 176 switchable variants, 0 failed;
+programs as before). One SaveLab launch, stochastic lighting off and back on:
+- Store: 0 compiled (3 absorbed at start, none at the toggles; hits 220 to 224).
+- Off: graph build 3 ("pipeline recipe replaced") built in 21.5 ms on the build thread, 0.0 ms waiting for its 20
+  pipelines; 0.6 ms of render thread; 3 frames rendered meanwhile. On: build 4 in 20.0 ms, 0.0 ms waiting for 31
+  pipelines, 0.3 ms of render thread.
+- Slowest pass update in the launch 8.3 ms (`ProceduralWind::ResetTransient`), none at the toggles. Frames: 388 rendered
+  in the 4 s after the toggle off, 354 in the 4 s after it on.
+
+**P3: compile time.** DXC on the host kernel (a dumped `materialEvaluate.hlsl`, 13,606 lines preprocessed, run alone):
+
+| Options | Time (s) |
+|---|---|
+| As shipped in RelWithDebInfo (`-Zi -Zss -Qembed_debug -Qsource_in_debug_module`) | 3.57-3.73 |
+| Debug info without source (`-Qsource_in_debug_module` dropped) | 3.58-3.64 |
+| No debug info | 2.37-2.40 |
+| No debug info, no validation (`-Vd`) | 2.36-2.42 |
+| No debug info, `-O1` | 2.20 (changes code; not taken) |
+
+Embedded debug info is a third of each compile. Program bins now compile without it: the host adds
+`BR_SHADER_OMIT_DEBUG_INFO` to their defines (`BrMaterialPrograms.cpp`, `HostProgramBinDefines`), and `PSOManager`
+drops the debug arguments for any pipeline with that define. The define is in the store key.
+`BR_PROGRAM_SHADER_DEBUG_INFO=1` keeps debug info. Every other shader keeps it. Not done: shared precompiled host parts
+(HLSL has no precompiled headers; it would need DXIL libraries and linking for every program) and a smaller host
+include set (the kernel is what the program needs; programs are 165-955 lines). The preprocess compiled 51 program
+shaders in parallel, alongside the replay; the slowest took 9.5 s wall. That is not a lone compile and does not compare
+with 4f's 6.3 s.
+
+**Runs.** `build.cmd 16`, one preprocess (exit 0): 56,581 descriptions tried, 37 programs, 2 Reyes variants, 12 voxel
+variants, 0 gaps, 0 failed; displacement dispatch `d_772a64ef5eb77cd2` over 2 programs, 1 displacing pass bundle
+compiled with it; 520 recorded bundles replayed in 322 s (the shader edits changed most of them). Then three SaveLab
+launches, census pose, radius 20, stochastic, 1711x1048. Each took exact captures at frames 700 and 716, then stochastic
+lighting off, a capture, and on again.
+
+| | On, launch 1 | Off | On, launch 2 |
+|---|---|---|---|
+| Ready (s) | 9.8 | 7.5 | 8.1 |
+| Shader compile tasks (readiness) | 0 | 0 | 0 |
+| Store compiles | 0 (21 absorbed) | 0 | 0 (3 absorbed) |
+| Store compiles at the toggle | 0 (8 hits) | 0 | - |
+| Slowest graph pass updates | 3.76 ms | 11.89 ms | - |
+
+"Absorbed" is a miss whose preprocessed text matches an artifact the preprocess made: the preprocessor's programs live
+under its own `generated` folder, so its keys differ. It costs a preprocess pass on a worker, not a compile.
+
+**Images**, programs on against off, frame 700 (716 the same to 0.03 points):
+
+| | Base | Normal | Lit HDR | Upscaled |
+|---|---|---|---|---|
+| Whole frame | 0.744% | 0.912% (5a 3.50-3.78%) | 1.21% (5a 1.77-2.04%) | 0.59-0.62% (5a 0.90-1.30%) |
+| Triplanar (fresh mask, 6.2%) | 9.3% | 8.9% | 11.6% | 10.1% |
+| Outside triplanar | 0.009% | 0.446% | 0.398% | 0.407% |
+| Twice the 5a noise floor | 0.02% | 0.7% | 0.7% | 0.5% |
+
+Outside triplanar every target is under twice the noise floor. Without the terrain table: base 0.002%, normal 0.17%,
+lit 0.14%.
+
+**Decisions.**
+- Two-sided programs flip back-face normals as the fixed path does.
+- A setting that selects a pipeline variant rebuilds the graph; the pass declares the variants and its frames only use
+  them (owner ruling, no piecemeal asynchronous replacement). General replacement is A1 (§7).
+- Program bins compile without embedded debug info by default.
+
+**Traps.**
+- The pick report's "draw mesh material" is palette slot 0, not what the pixel used. Read `resolved material:`.
+- Table numbers change between launches. Pair tables by picks within one launch.
+- `picks:` gets through about 130 of 730 tables in a launch. Triplanar masks from it miss small tables.
+
+**Left.**
+- Voxel rows are noted from static mesh templates only. Other meshes with voxels draw them on the fixed path.
+- A Reyes variant is made only for displacing programs. A Reyes patch pixel of another program takes the fixed bin.
+- CLod AVBOIT shading per host flags is warmed through the compile manifest only.
+- The runtime still finds a few absorbed shaders on its first launch after a preprocess (above).
+
+**Files.** BasicRenderer: `shaders/host/materials/materials_program_pixel.hlsli`, `materials_classify.hlsli`;
+`src/Diagnostics/Renderer/CLodPixelPick.cpp`; `src/Integrations/CLod/MeshManager.cpp`;
+`src/Integrations/Materials/Evaluation/BrMaterialEvaluation.cpp`;
+`src/Integrations/Materials/Programs/BrMaterialPrograms.h/.cpp`;
+`src/Lighting/Shading/RenderPasses/DeferredShadingPass.h`; `src/Runtime/Settings/RendererSettings.cpp`;
+`src/Pipeline/PipelineState/PSOManager.h/.cpp`;
+`src/Pipeline/ShaderCompilation/ShaderArtifactCompilation.cpp`; `include/BasicRenderer/Assets/ShaderArtifactCompilation.h`;
+`docs/renderer-architecture.md`; this document. ClusterLOD: `include/CLod/CLodMeshAsset.h` (`VoxelPageCount`). SARP:
+`docs/preprocessing.md`. Scratch: `s5b_d7.py` (triplanar mask from picks, opposite normals), `p3/time_dxc.py`.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -2250,15 +2391,16 @@ Open for stage 2:
 
 | # | Defect | Stage | Notes |
 |---|---|---|---|
-| D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | 5 | Owner ruling 2026-12-10 (§4). At bind, the host checks whether any CLod part using the material has voxels or Reyes displacement and compiles those variants; the preprocess warms them like content programs. Remove `GeometryVariantDemand` and its readback. Stage 4c2 (done 2026-12-10): a displacing program's Reyes patch variant is made at bind; the preprocess compiles it, writes the displacement dispatch and compiles the passes recorded with it. Left: voxel variants at bind, and removing `GeometryVariantDemand` (the Reyes demand bit is a fallback now). |
+| D1 | Host geometry variants (Reyes patch, voxel) are built on demand: classification sets a demand word, the table reads it back and builds the bin at first sight. A frame can wait on that compile in effect (pixels use the fixed path until it lands). | Fixed in stage 5b (§5) | Voxel variants are made at bind: CLod notes the material rows of static meshes with voxel pages, and the program table builds the variant when such a row binds. The preprocess compiles the voxel variant of every two-sided program. `GeometryVariantDemand` and its readback are gone. Left: rows of non-static meshes are not noted (their voxels take the fixed bin), and a Reyes variant exists only for displacing programs. |
 | D2 | Demo launches landed in one of two lighting states (3.58% apart). | Fixed in stage DT (§5) | It was D4: state B launches had failed a graph build and rolled back to DLSS Ray Reconstruction with stochastic lighting off. |
 | D3 | Some demo launches drew no model (`instances=0`). | Fixed in stage DT (§5) | It was D4: only launches with a failed graph build showed it; the scene's graph never attached. |
 | D4 | Graph builds failed on alias placement ("overlapping unordered lifetimes", size 34078720), about half the launches with `BR_DEMO_TERRAIN_RVT=1`. | Fixed in stage DT (§5) | Cause: a staged build's frame placement packed resources over legacy-interop textures the running graphs still held (noted after the S epoch placed them). ORG `Keeping` now holds such pins' bytes. 0 failed builds in 60+ launches since. |
 | D5 | The CLod work graph's Reyes path does not compile: with `clodWorkGraphReyesVisibility` on, `workGraphCulling.hlsl` fails (`splitDiceOutputCounts` index 4 out of bounds; `DecodeSkinnedPosition` called with 7 of 9 arguments). With the compute software raster, the work graph backend draws no Reyes at all. Predates 4c2. | Before stage 14 (work graph is secondary; keep it compiling) | 4c2's asynchronous work graph build is built but not shown live because of this. |
-| D6 | A dispatch change is warmed only on the second preprocess: the first launch after the change records the pass lines, and the next preprocess compiles them. Until then the new dispatch compiles in the background (the old one serves). | 5 (with D1) | The preprocess should derive the displacement set from the static content itself, as it does for content programs, so one preprocess suffices. |
+| D6 | A dispatch change is warmed only on the second preprocess: the first launch after the change records the pass lines, and the next preprocess compiles them. Until then the new dispatch compiles in the background (the old one serves). | Fixed in stage 5b (§5) | The second displacing program was the other normal decode of the same description. The preprocess now compiles both decodes, so its displacement set holds both programs and one preprocess writes the dispatch the runtime uses (0 store compiles on the next launches). |
 | P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. Stage 5a (census pose, three launches each): 1.041, 1.064, 1.073 off; 1.177, 1.187, 1.223 on (+0.10-0.18 ms, 10-17%). | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
 | P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | 5 | Stage 4f: the density was a parameter per call, which kept the slots' coordinates apart. Shared now: the SaveLab triplanar program went from 1,408 to 955 lines, cellnoise calls 36 to 18; weights, tap coordinates and hashes are computed once for all slots. Left: each file keeps its own plane and tap branches with equal conditions; fusing them is a generic codegen change for stage 5's maximal programs. Compile time is the host kernel's, not the program's: a lone program compile took 6.3 s at runtime; demo and preprocess compiles 7.7-14.2 s wall in parallel. Other programs are 165-331 lines. |
-| P3 | A lone program compile takes about 6.3 s at runtime (stage 4f), and the host kernel dominates it, not the program (programs are 165-955 lines). It bounds cold binds and preprocess time. | 5 | Investigate shared precompiled host parts, a smaller host include set, or DXC options. |
-| D7 | Two-sided foliage: programs and the fixed path write opposite normals on back faces. SaveLab census pose (stage 5a): 21,012 pixels (1.6%) with median normal dot -0.999; pine and driftwood branches, a merged cliff part. Roughness, specular-AO and emissive are equal. It is most of the lit difference outside triplanar (1.07% against 0.15% noise). | 5 | Find which path flips the normal for back faces and which is right; then align the other. Also open from 5a: two non-triplanar rock tables (`Material_22b33b9787de`, `Material_6c981e1ac10c`) differ in base colour by 6.4%. |
+| P3 | A lone program compile takes about 6.3 s at runtime (stage 4f), and the host kernel dominates it, not the program (programs are 165-955 lines). It bounds cold binds and preprocess time. | Partly done in stage 5b (§5) | Embedded debug info was a third of each host kernel compile (DXC alone: 3.57-3.73 s with it, 2.37-2.40 s without). Program bins now compile without it (`BR_SHADER_OMIT_DEBUG_INFO`; `BR_PROGRAM_SHADER_DEBUG_INFO=1` keeps it). Validation costs nothing measurable. Not done: shared precompiled host parts (needs DXIL libraries and linking) and a smaller include set. |
+| D7 | Two-sided foliage: programs and the fixed path write opposite normals on back faces. SaveLab census pose (stage 5a): 21,012 pixels (1.6%) with median normal dot -0.999; pine and driftwood branches, a merged cliff part. Roughness, specular-AO and emissive are equal. It is most of the lit difference outside triplanar (1.07% against 0.15% noise). | Fixed in stage 5b (§5) | The fixed path was right: a two-sided back face shades with the normal facing the viewer. The program resolve now flips it too (`materials_program_pixel.hlsli`). Opposite normals outside triplanar: 21,012 pixels to 397. The two rock tables were triplanar: the pick report named palette slot 0, not the slot the pixel used (it now prints `resolved material:`). |
+| A1 | General asynchronous pipeline replacement. Today a variant switch either rebuilds the graph (settings, stage 5b) or has its own code. | Future, not scheduled | One mechanism: a variant key per consumer, the old pipeline serves while the new one builds, switching grouped so one frame never mixes old and new. First users: 4c2's `CLodDisplacementVariants` switching, ray-tracing state objects (`MakeRayTracingPipeline`, synchronous), work graphs, and `PipelineState::Bound()` waits for undeclared pipelines. |
 | C1 | A normal run logs thousands of "DXN GetCompletedValue called with a stale timeline handle" errors (seen in stage DT). Not chased. | Later cleanup | The flood hides real errors in the log. Find the caller that keeps a retired timeline handle. |
 

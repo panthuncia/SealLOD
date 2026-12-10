@@ -22,8 +22,6 @@
 //                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d), and the
 //                                   per-instance records (in the program's per-instance layout), from SetInstanceValue (3d2)
 //   Materials::Programs::InstanceRecords  the per-instance records' table by (object id, program) (MaterialDynamicRecord.h)
-//   Materials::Programs::GeometryVariantDemand  uint per instance row: bit 0 a Reyes patch, bit 1 a voxel of a bound material was
-//                                   classified while the program had no bin for it (materials_classify.hlsli)
 //   Materials::Programs::Footprints  the footprint feedback words (MaterialsShaders/include/materialFootprint.hlsli): per instance
 //                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
 //   Materials::Programs::Displacement  uint2 per material table row: (displacement case, instance row) while the row's Reyes
@@ -37,10 +35,13 @@
 // (PSO_CLOD_REYES_PATCH) and voxels (PSO_CLOD_VOXEL), each in a bin of its own (the program's key with
 // kMaterialProgramReyesPatchGeometry or kMaterialProgramVoxelGeometry). Representations are the host's concept: the program, its
 // library and its generated source never see them; the host supplies each input the program requires, or reports it missing
-// through the sample interface (materials_program_host.hlsli). The Reyes and voxel variants are made on demand: classification
-// marks the instance's demand word, the table reads the words back every 8 commits, and the variant's bin is acquired and its
-// pipeline requested; once built and published, every binding into the program names it. Until then such pixels keep their
-// fixed-path variant's bin.
+// through the sample interface (materials_program_host.hlsli). The Reyes and voxel variants are made when a program is bound
+// (stage 5b; docs/material/Materials_Cutover.md, owner decision "Geometry variants compile upfront"): a displacing program's
+// Reyes variant, and the voxel variant of a program bound to a material row whose CLod geometry has voxels (the mesh manager
+// notes those rows when it registers a template: NoteBrMaterialVoxelGeometryRows). The variant's bin is acquired and its
+// pipeline requested in the background; once built and published, every binding into the program names it. Until then such
+// pixels keep their fixed-path variant's bin. The preprocess compiles the voxel variant of every two-sided program (CLod forks
+// voxels for double-sided parts), so a warm launch finds them in the shader store.
 //
 // Reyes displacement (stage 4c2; docs/material/Materials_Cutover.md): a program with a displacement output (one that reads its
 // height through one UV set: GeneratedProgram::displacementUvSet) is a displacement case, numbered by the low 32 bits of its
@@ -60,8 +61,9 @@
 // takes the finest of its instance's bases. The footprint sink (MaterialManager: TextureStreamingManager::ReportTextureFootprints)
 // receives them as (streaming texture id, footprint).
 //
-// Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callback runs on
-// the render thread and only stores the demand; BrMaterialProgramDefines and BrMaterialProgramBindingRows are thread-safe.
+// Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callbacks run on
+// the render thread and only store what they read; BrMaterialProgramDefines, BrMaterialProgramBindingRows and
+// NoteBrMaterialVoxelGeometryRows are thread-safe.
 
 #include <array>
 #include <atomic>
@@ -109,7 +111,6 @@ namespace br::render {
 		inline constexpr const char* Dynamic = "Materials::Programs::Dynamic";
 		inline constexpr const char* InstanceRecords = "Materials::Programs::InstanceRecords";
 		inline constexpr const char* Footprints = "Materials::Programs::Footprints";
-		inline constexpr const char* GeometryVariantDemand = "Materials::Programs::GeometryVariantDemand";
 		inline constexpr const char* Displacement = "Materials::Programs::Displacement";
 	} // namespace program_res
 
@@ -143,6 +144,9 @@ namespace br::render {
 	size_t RestoreArchivedMaterialProgramSources();
 	// The binding table's rows the classification may read (0: no material is bound to a program).
 	uint32_t BrMaterialProgramBindingRows();
+	// Material table rows whose CLod geometry has voxels (a voxel's material is a palette entry of its mesh): a program bound to
+	// one gets its voxel variant at bind. Any thread; the mesh manager calls it when it registers a static template.
+	void NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t> materialRows);
 	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).
 	bool BrMaterialProgramsHaveFourClosures();
 
@@ -231,9 +235,9 @@ namespace br::render {
 		void UploadDynamicRecords();
 		void RequestDemandReadback();
 		void RequestFootprintReadback();
-		void RequestGeometryVariantDemandReadback();
-		// The last geometry variant demand read back: programs whose Reyes or voxel bin was asked for are marked to build it.
-		void TakeGeometryVariantDemand();
+		// Rows noted with voxel geometry since the last commit: the programs bound to them want their voxel variant.
+		void TakeVoxelGeometryRows();
+		void WantVoxelVariant(uint32_t programIndex);
 		// The last footprints read back as textures' footprints for the sink, then a reset of the words.
 		void ReportFootprints();
 		// The instance's per-role feedback offsets (FeedbackOffsets), kept for ReportFootprints.
@@ -294,10 +298,6 @@ namespace br::render {
 		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit
 		uint32_t m_displacementLiveRows = 0;       // rows the last upload marked live
 		uint64_t m_loggedDisplacementDispatch = 0; // the dispatch the live-rows log last named
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_geometryVariantDemand;
-		uint32_t m_geometryVariantDemandWords = 0;
-		std::shared_ptr<WordsReadback> m_geometryVariantDemandReadback;
-		uint32_t m_commitsSinceGeometryVariantDemandReadback = 0;
 
 		// The record words the last frame read back asked for, and whether a readback is in flight.
 		std::shared_ptr<std::atomic<uint64_t>> m_demand;

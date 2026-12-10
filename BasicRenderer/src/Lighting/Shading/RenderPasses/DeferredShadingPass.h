@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CORTAO/Cortao.h>
+#include <array>
 #include <functional>
 #include <chrono>
 #include <atomic>
@@ -22,7 +23,8 @@
 #include <Materials/ClosureLighting.h>
 #include <Materials/Materials.h>
 
-// The deferred pipeline follows the global PSO flags, so it is chosen per frame.
+// The deferred pipelines are the graph's: its shadowing mode and the global PSO flags at build. A setting that changes either
+// rebuilds the graph (docs/renderer-architecture.md, "Pipelines").
 // Slab dispatch classification (P4.2): the argument buffer and signature when it is on.
 struct DeferredShadingBindings {
 	br::render::slab_tiles::DeferredDispatch dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
@@ -129,6 +131,17 @@ public:
 
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);
 		builder.PreferQueue(org::QueueKind::Compute);
+
+		// The variants this graph runs: its shadowing mode at the global flags of the build's settings. Declared, so the build
+		// waits for them on its own thread while the old graph renders; a frame never compiles or switches variants. A setting
+		// that would select others rebuilds the graph (docs/material/Materials_Cutover.md stage 5b).
+		const UINT flags = SettingsGlobalPSOFlags();
+		const auto variants = Variants();
+		for (size_t i = 0; i < variants.size(); ++i) {
+			m_pipelines[i] = variants[i] == kNoVariant ? br::PipelineState{}
+				: br::render::DeclarePipeline(PSOManager::GetInstance().DeferredPipelineDesc(flags, static_cast<uint32_t>(BuiltShadowingMode()),
+					variants[i]));
+		}
 		return bindings;
 	}
 
@@ -168,35 +181,16 @@ public:
 
 private:
 	DeferredShadingFrame MakeFrame(const UpdateContext* update, const RenderContext* render) const {
-		const auto globalFlags = update ? update->globalPSOFlags : render->globalPSOFlags;
 		const auto resolution = update ? update->renderResolution : render->renderResolution;
 		const auto& lighting = update ? update->lighting : render->lighting;
 		DeferredShadingFrame frame{};
-		// The shadow map's resources are declared only when it was on at graph build, and stochastic lighting's only when its
-		// passes were built.
-		if (lighting.shadowingMode == ShadowingMode::StochasticRayTraced && m_stochasticLighting) {
-			frame.shadowingMode = ShadowingMode::StochasticRayTraced;
-		} else if (lighting.shadowingMode != ShadowingMode::None && m_virtualShadowMaps) {
-			frame.shadowingMode = ShadowingMode::VirtualShadowMaps;
-		} else {
-			frame.shadowingMode = ShadowingMode::None;
-		}
-		using br::render::slab_tiles::DeferredDispatch;
-		// Variants (PSOManager::CreateDeferredPSO): 0 grid, 1 tile list, 2 tile list simple, 3 pixel list small, 4 grid simple,
-		// 5 pixel list general, 6 pixel list general4.
-		const uint32_t variant = m_dispatch == DeferredDispatch::Tiles ? 1u : m_dispatch == DeferredDispatch::Grid ? 0u : 3u;
-		frame.pipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), variant);
-		if (m_dispatch != DeferredDispatch::Grid) {
-			frame.simplePipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode),
-				m_dispatch == DeferredDispatch::PixelsGrid ? 4u : 2u);
-		}
-		if (m_dispatch == DeferredDispatch::Pixels || m_dispatch == DeferredDispatch::PixelsGrid) {
-			frame.generalPipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), 5u);
-		}
-		// Every classified mode lists the 4-closure pixels (the tiles mode too, OP5 stage 3g).
-		if (m_dispatch != DeferredDispatch::Grid) {
-			frame.general4Pipeline = DeferredPipeline(globalFlags, static_cast<uint32_t>(frame.shadowingMode), 6u);
-		}
+		// The graph's variants, compiled for the shadowing mode it was built with (the resources it declared). Until a rebuild for
+		// a changed setting attaches, the frame keeps that mode.
+		frame.shadowingMode = BuiltShadowingMode();
+		frame.pipeline = m_pipelines[0];
+		frame.simplePipeline = m_pipelines[1];
+		frame.generalPipeline = m_pipelines[2];
+		frame.general4Pipeline = m_pipelines[3];
 		frame.punctualLights = lighting.punctualLightingEnabled;
 		// Until the graph is rebuilt for a changed setting, only what was declared is read.
 		frame.screenSpaceAO = lighting.screenSpaceAOMode == m_screenSpaceAOMode ? m_screenSpaceAOMode : ScreenSpaceAOMode::Off;
@@ -243,26 +237,35 @@ public:
 	}
 
 private:
-	// The variant compiled for the frame's shadowing mode (PSOManager::GetDeferredPSO).
-	const br::PipelineState& DeferredPipeline(UINT globalFlags, uint32_t shadowingMode, uint32_t variant) const {
-		auto& manager = PSOManager::GetInstance();
-		const auto generation = manager.PipelineCacheGeneration();
-		CachedPipeline& cached = m_cachedPipelines[std::min<uint32_t>(variant, 6u)];
-		if (cached.pipeline && cached.flags == globalFlags && cached.shadowingMode == shadowingMode && cached.generation == generation)
-			return *cached.pipeline;
-		cached.pipeline = &manager.GetDeferredPSO(globalFlags, shadowingMode, variant);
-		cached.flags = globalFlags;
-		cached.shadowingMode = shadowingMode;
-		cached.generation = generation;
-		return *cached.pipeline;
+	static constexpr uint32_t kNoVariant = UINT32_MAX;
+	// The variants the dispatch runs, in DeferredShadingFrame's order (pipeline, simple, general, general4). Variants
+	// (PSOManager::DeferredPipelineDesc): 0 grid, 1 tile list, 2 tile list simple, 3 pixel list small, 4 grid simple, 5 pixel
+	// list general, 6 pixel list general4. Every classified mode lists the 4-closure pixels (the tiles mode too, OP5 stage 3g).
+	std::array<uint32_t, 4> Variants() const {
+		using br::render::slab_tiles::DeferredDispatch;
+		const bool grid = m_dispatch == DeferredDispatch::Grid;
+		const bool pixels = m_dispatch == DeferredDispatch::Pixels || m_dispatch == DeferredDispatch::PixelsGrid;
+		return { m_dispatch == DeferredDispatch::Tiles ? 1u : grid ? 0u : 3u,
+			grid ? kNoVariant : m_dispatch == DeferredDispatch::PixelsGrid ? 4u : 2u, pixels ? 5u : kNoVariant, grid ? kNoVariant : 6u };
 	}
-	struct CachedPipeline {
-		const br::PipelineState* pipeline = nullptr;
+	// The mode the graph was built for: what Declare declared resources for.
+	ShadowingMode BuiltShadowingMode() const {
+		return m_stochasticLighting ? ShadowingMode::StochasticRayTraced
+			: m_virtualShadowMaps ? ShadowingMode::VirtualShadowMaps : ShadowingMode::None;
+	}
+	// The global PSO flags as the renderer derives them each frame (RendererFrameUpdate.cpp), from the build's settings. Each
+	// setting here rebuilds the graph when it changes (RendererSettings.cpp).
+	static UINT SettingsGlobalPSOFlags() {
+		auto& settings = SettingsManager::GetInstance();
 		UINT flags = 0;
-		uint32_t shadowingMode = 0;
-		uint64_t generation = 0;
-	};
-	mutable CachedPipeline m_cachedPipelines[7];
+		if (settings.getSettingGetter<bool>("enableImageBasedLighting")()) flags |= PSOFlags::PSO_IMAGE_BASED_LIGHTING;
+		if (settings.getSettingGetter<bool>("enableClusteredLighting")()) flags |= PSOFlags::PSO_CLUSTERED_LIGHTING;
+		if (settings.getSettingGetter<bool>("enableScreenSpaceReflections")() ||
+			(settings.getSettingGetter<bool>("enableRayTracedReflections")() && DeviceManager::GetInstance().GetCLodRayTracingSupported()))
+			flags |= PSOFlags::PSO_SCREENSPACE_REFLECTIONS;
+		return flags;
+	}
+	std::array<br::PipelineState, 4> m_pipelines; // the declared variants, in Variants()' order
 	br::render::slab_tiles::DeferredDispatch m_dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 
 	bool m_imageBasedLightingEnabled = true;
