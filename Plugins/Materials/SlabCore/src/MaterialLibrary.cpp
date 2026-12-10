@@ -1,0 +1,324 @@
+#include "SlabCore/MaterialLibrary.h"
+
+#include <map>
+#include <utility>
+#include <vector>
+
+#include "SlabCore/MaterialNodeDefs.h"
+
+namespace slab::mg::library {
+
+	namespace {
+
+		using B = MaterialGraphBuilder;
+
+		constexpr double kCoatThicknessMeters = 1.0e-3; // MaterialDescriptionLowering's: the coat's tint is stated for 1 mm
+
+		ValueType Plain(BaseType type) { return { type, Space::None }; }
+
+		Value Color(const std::array<double, 3>& c) { return Value::Color3(c[0], c[1], c[2]); }
+
+		double IorToF0(double ior) {
+			const double safe = ior < 1.0 ? 1.0 : ior;
+			const double f = (safe - 1.0) / (safe + 1.0);
+			return f * f;
+		}
+
+		// A texture slot as the body reads it. An absent slot reads the family's canonical channels and colour space (the glTF
+		// packing: metalness blue, roughness green, sheen roughness alpha; colour slots sRGB) at UV set 0, so it coalesces with
+		// every member that binds the slot that way.
+		TextureSlot Canonical(ColorSpace space, uint8_t c0, uint8_t c1 = 1, uint8_t c2 = 2, uint8_t c3 = 3) {
+			TextureSlot s;
+			s.colorSpace = space;
+			s.channels = { c0, c1, c2, c3 };
+			return s;
+		}
+		TextureSlot S(const TextureSlot& slot, const TextureSlot& canonical) { return slot.Present() ? slot : canonical; }
+
+		// Builds the function body. Every texture slot that is a family argument is read whether or not it is bound, so the body
+		// has one structure across the family; the normal and occlusion textures and the closures are structure.
+		class Body {
+		public:
+			explicit Body(const OpenPBRSurfaceArguments& a) : m_a(a) {}
+
+			B fb;
+			std::vector<std::pair<std::string, Port>> outputs;
+
+			void Build() {
+				const OpenPBRSurfaceArguments& a = m_a;
+				const TextureSlot tBaseColor = S(a.baseColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2, 3));
+				const TextureSlot tMetalness = S(a.metalnessTexture, Canonical(ColorSpace::Data, 2));
+				const TextureSlot tRoughness = S(a.roughnessTexture, Canonical(ColorSpace::Data, 1));
+				const TextureSlot tEmission = S(a.emissionTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const TextureSlot tCoatColor = S(a.coatColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const TextureSlot tCoatRoughness = S(a.coatRoughnessTexture, Canonical(ColorSpace::Data, 1));
+				const TextureSlot tCoatWeight = S(a.coatWeightTexture, Canonical(ColorSpace::Data, 0));
+				const TextureSlot tFuzzColor = S(a.fuzzColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const TextureSlot tFuzzRoughness = S(a.fuzzRoughnessTexture, Canonical(ColorSpace::Data, 3));
+				const TextureSlot tFuzzWeight = S(a.fuzzWeightTexture, Canonical(ColorSpace::Data, 0));
+				const TextureSlot tOpacity = S(a.opacityTexture, Canonical(ColorSpace::Data, 0));
+				m_affine = { P("uv_affine_u", BaseType::Float, Value::Float(1.0)), P("uv_affine_v", BaseType::Float, Value::Float(0.0)),
+					P("uv_affine_offset_u", BaseType::Float, Value::Float(0.0)), P("uv_affine_x", BaseType::Float, Value::Float(0.0)),
+					P("uv_affine_y", BaseType::Float, Value::Float(1.0)), P("uv_affine_offset_v", BaseType::Float, Value::Float(0.0)) };
+
+				// Base colour B = base_color * texel.rgb * color0.
+				const Port baseTexel = Image("base_color_file", tBaseColor);
+				Port base = Mul(BaseType::Color3, P("base_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8)), Rgb(baseTexel, tBaseColor));
+				if (a.vertexColor) {
+					const Port vc = B::Out(fb.GeomProp("color0", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)));
+					base = Mul(BaseType::Color3, base, vc);
+				}
+				const Port metal = Mul(BaseType::Float, P("metalness", BaseType::Float, Value::Float(0.0)),
+					Channel(Image("metalness_file", tMetalness), tMetalness.channels[0]));
+				const Port rough = Mul(BaseType::Float, P("roughness", BaseType::Float, Value::Float(0.5)),
+					Channel(Image("roughness_file", tRoughness), tRoughness.channels[0]));
+				const Port dielectric = P("specular_f0", BaseType::Color3, Value::Color3(0.04, 0.04, 0.04));
+				const Port metalScale = P("metal_f0_scale", BaseType::Float, Value::Float(1.0));
+				const Port diffuse = Mul(BaseType::Color3, base, Op2("subtract", BaseType::Float, fb.Float(1.0), metal));
+				const Port f0 = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", dielectric), Arg("fg", Mul(BaseType::Color3, base, metalScale)), Arg("mix", metal) }));
+				const Port emission = Mul(BaseType::Color3, P("emission", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0)),
+					Rgb(Image("emission_file", tEmission), tEmission));
+
+				std::optional<Port> normal;
+				if (a.normal.texture.Present()) {
+					normal = Normal();
+				}
+
+				std::vector<Arg> baseArgs{ Arg("diffuse_albedo", diffuse), Arg("f0", f0), Arg("roughness", rough),
+					Arg("diffuse_roughness", P("diffuse_roughness", BaseType::Float, Value::Float(0.0))), Arg("emission", emission) };
+				if (normal) {
+					baseArgs.emplace_back("normal", *normal);
+				}
+				if (a.glint) {
+					baseArgs.emplace_back("glint", Value::Boolean(true));
+					baseArgs.emplace_back("glint_density", P("glint_density", BaseType::Float, Value::Float(1.0e6)));
+					baseArgs.emplace_back("glint_micro_roughness", P("glint_micro_roughness", BaseType::Float, Value::Float(0.02)));
+					baseArgs.emplace_back("glint_filter_width", P("glint_filter_width", BaseType::Float, Value::Float(1.0)));
+				}
+				Port surface = B::Out(fb.Closure("br_slab", baseArgs, "base"));
+
+				if (a.coat) {
+					const Port coatF0 = Mul(BaseType::Color3, fb.Color(1.0, 1.0, 1.0), P("coat_f0", BaseType::Float, Value::Float(IorToF0(1.6))));
+					const Port coatColor = Mul(BaseType::Color3, P("coat_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)),
+						Rgb(Image("coat_color_file", tCoatColor), tCoatColor));
+					const Port coatTransmittance = B::Out(fb.Node("power", BaseType::Color3, { Arg("in1", coatColor), Arg("in2", 0.5) })); // sqrt: stdlib has no colour sqrt
+					const Port coatRough = Mul(BaseType::Float, P("coat_roughness", BaseType::Float, Value::Float(0.0)),
+						Channel(Image("coat_roughness_file", tCoatRoughness), tCoatRoughness.channels[0]));
+					const Port coat = B::Out(fb.Closure("br_slab",
+						{ Arg("diffuse_albedo", Value::Color3(0.0, 0.0, 0.0)), Arg("f0", coatF0), Arg("roughness", coatRough), Arg("medium", Value::Boolean(true)),
+							Arg("medium_transmittance", coatTransmittance), Arg("medium_distance", kCoatThicknessMeters) },
+						"coat"));
+					const Port coatWeight = Mul(BaseType::Float, P("coat_weight", BaseType::Float, Value::Float(0.0)),
+						Channel(Image("coat_weight_file", tCoatWeight), tCoatWeight.channels[0]));
+					surface = B::Out(fb.Layer(B::Out(fb.Weight(coat, coatWeight, "coat weight")), surface, kCoatThicknessMeters, 1.0, "coat layer"));
+				}
+
+				if (a.fuzz) {
+					const Port fuzzColor = Mul(BaseType::Color3, P("fuzz_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)),
+						Rgb(Image("fuzz_color_file", tFuzzColor), tFuzzColor));
+					const Port fuzzRough = Mul(BaseType::Float, P("fuzz_roughness", BaseType::Float, Value::Float(0.5)),
+						Channel(Image("fuzz_roughness_file", tFuzzRoughness), tFuzzRoughness.channels[0]));
+					// The fibres reflect at most what reaches them: colour times texel clamped to [0, 1] (the lowering's rule).
+					const Port fuzzAlbedo = B::Out(fb.Node("clamp", BaseType::Color3, { Arg("in", fuzzColor), Arg("low", fb.Color(0.0, 0.0, 0.0)), Arg("high", fb.Color(1.0, 1.0, 1.0)) }));
+					std::vector<Arg> fuzzArgs{ Arg("color", fuzzAlbedo), Arg("roughness", fuzzRough) };
+					if (normal && !a.coat) {
+						fuzzArgs.emplace_back("normal", *normal);
+					}
+					const Port fuzz = B::Out(fb.Closure("br_fuzz", fuzzArgs, "fuzz"));
+					const Port fuzzWeight = Mul(BaseType::Float, P("fuzz_weight", BaseType::Float, Value::Float(0.0)),
+						Channel(Image("fuzz_weight_file", tFuzzWeight), tFuzzWeight.channels[0]));
+					surface = B::Out(fb.Layer(B::Out(fb.Weight(fuzz, fuzzWeight, "fuzz weight")), surface, 0.0, 1.0, "fuzz layer"));
+				}
+
+				if (a.alphaMode != AlphaMode::Opaque) {
+					Port coverage = P("opacity", BaseType::Float, Value::Float(1.0));
+					if (a.coverageFromBaseAlpha) {
+						coverage = Mul(BaseType::Float, coverage, Channel(baseTexel, tBaseColor.channels[3]));
+					}
+					coverage = Mul(BaseType::Float, coverage, Channel(Image("opacity_file", tOpacity), tOpacity.channels[0]));
+					surface = B::Out(fb.Weight(surface, coverage, "coverage"));
+				}
+				outputs.emplace_back("surface", surface);
+
+				if (a.occlusionTexture.Present()) {
+					const Port texel = Channel(Image("occlusion_file", a.occlusionTexture), a.occlusionTexture.channels[0]);
+					const Port occlusion = B::Out(fb.Node("mix", BaseType::Float,
+						{ Arg("bg", fb.Float(1.0)), Arg("fg", texel), Arg("mix", P("occlusion_strength", BaseType::Float, Value::Float(1.0))) }));
+					outputs.emplace_back("occlusion", occlusion);
+				}
+			}
+
+		private:
+			Port P(const std::string& name, BaseType type, Value defaultValue, bool uniform = false) {
+				return fb.Parameter(name, Plain(type), std::move(defaultValue), uniform);
+			}
+			Port Op2(const char* op, BaseType type, Port a, Port b) { return B::Out(fb.Node(op, type, { Arg("in1", a), Arg("in2", b) })); }
+			Port Mul(BaseType type, Port a, Port b) { return Op2("multiply", type, a, b); }
+			Port Add(BaseType type, Port a, Port b) { return Op2("add", type, a, b); }
+			Port Channel(Port color4, uint8_t channel) {
+				return B::Out(fb.Node("extract", BaseType::Float, { Arg("in", color4), Arg("index", Value::Integer(channel > 3 ? 3 : channel)) }));
+			}
+			Port Rgb(Port color4, const TextureSlot& slot) {
+				return B::Out(fb.Node("combine3", BaseType::Color3,
+					{ Arg("in1", Channel(color4, slot.channels[0])), Arg("in2", Channel(color4, slot.channels[1])), Arg("in3", Channel(color4, slot.channels[2])) }));
+			}
+
+			// The transformed coordinate of a UV set, built once per set: x' = a0 x + a1 y + a2, y' = a3 x + a4 y + a5 in MaterialX
+			// space, from parameters, so it is affine in one UV set with uniform coefficients (coverage class 1).
+			Port Coordinate(uint32_t uvSet) {
+				if (const auto it = m_coordinates.find(uvSet); it != m_coordinates.end()) {
+					return it->second;
+				}
+				const Port uv = B::Out(fb.Node("texcoord", BaseType::Vector2, { Arg("index", Value::Integer(static_cast<int32_t>(uvSet))) }));
+				const Port x = B::Out(fb.Node("extract", BaseType::Float, { Arg("in", uv), Arg("index", Value::Integer(0)) }));
+				const Port y = B::Out(fb.Node("extract", BaseType::Float, { Arg("in", uv), Arg("index", Value::Integer(1)) }));
+				const Port u = Add(BaseType::Float, Add(BaseType::Float, Mul(BaseType::Float, x, m_affine[0]), Mul(BaseType::Float, y, m_affine[1])), m_affine[2]);
+				const Port v = Add(BaseType::Float, Add(BaseType::Float, Mul(BaseType::Float, x, m_affine[3]), Mul(BaseType::Float, y, m_affine[4])), m_affine[5]);
+				const Port c = B::Out(fb.Node("combine2", BaseType::Vector2, { Arg("in1", u), Arg("in2", v) }));
+				m_coordinates.emplace(uvSet, c);
+				return c;
+			}
+
+			// A colour-4 sample of the slot's file parameter (an absent slot arrives as its canonical slot).
+			Port Image(const std::string& fileParameter, const TextureSlot& slot) {
+				const Port file = P(fileParameter, BaseType::Filename, Value::Filename(""), true);
+				const std::vector<Arg> args{ Arg("file", file), Arg("texcoord", Coordinate(slot.uvSet)) };
+				return B::Out(fb.NodeByDef(FindNodeDef("ND_image_color4"), args, fileParameter.substr(0, fileParameter.size() - 5), slot.colorSpace));
+			}
+
+			// The normal map: decode the swizzled texel to MaterialX's [0, 1] encoding with the green inverted and z rebuilt as asked,
+			// then normalmap with the scale (tangent space) or transformnormal (object space); negate flips the result.
+			Port Normal() {
+				const NormalSlot& n = m_a.normal;
+				const Port texel = Image("normal_file", n.texture);
+				Port x = Channel(texel, n.texture.channels[0]);
+				Port y = Channel(texel, n.texture.channels[1]);
+				if (n.invertGreen) {
+					y = Op2("subtract", BaseType::Float, fb.Float(1.0), y);
+				}
+				Port z;
+				if (n.reconstructZ) {
+					// z = sqrt(max(1 - dx^2 - dy^2, 0)) with d = 2 t - 1, encoded back as (z + 1) / 2.
+					const auto decode = [&](Port t) { return Op2("subtract", BaseType::Float, Mul(BaseType::Float, t, fb.Float(2.0)), fb.Float(1.0)); };
+					const Port dx = decode(x);
+					const Port dy = decode(y);
+					const Port r = Op2("subtract", BaseType::Float, Op2("subtract", BaseType::Float, fb.Float(1.0), Mul(BaseType::Float, dx, dx)), Mul(BaseType::Float, dy, dy));
+					const Port dz = B::Out(fb.Node("sqrt", BaseType::Float, { Arg("in", Op2("max", BaseType::Float, r, fb.Float(0.0))) }));
+					z = Mul(BaseType::Float, Add(BaseType::Float, dz, fb.Float(1.0)), fb.Float(0.5));
+				} else {
+					z = Channel(texel, n.texture.channels[2]);
+				}
+				const Port encoded = B::Out(fb.Node("combine3", BaseType::Vector3, { Arg("in1", x), Arg("in2", y), Arg("in3", z) }));
+				Port normal;
+				if (n.objectSpace) {
+					const Port decoded = Op2("subtract", BaseType::Vector3, Mul(BaseType::Vector3, encoded, fb.Vec3(2.0, 2.0, 2.0)), fb.Vec3(1.0, 1.0, 1.0));
+					const Port world = B::Out(fb.Node("transformnormal", BaseType::Vector3,
+						{ Arg("in", decoded), Arg("fromspace", Value::String("object")), Arg("tospace", Value::String("world")) }));
+					normal = B::Out(fb.Node("normalize", BaseType::Vector3, { Arg("in", world) }));
+				} else {
+					normal = B::Out(fb.Node("normalmap", BaseType::Vector3, { Arg("in", encoded), Arg("scale", P("normal_scale", BaseType::Float, Value::Float(1.0))) }));
+				}
+				if (n.negate) {
+					normal = Mul(BaseType::Vector3, normal, fb.Vec3(-1.0, -1.0, -1.0));
+				}
+				return normal;
+			}
+
+			const OpenPBRSurfaceArguments& m_a;
+			std::array<Port, 6> m_affine{};
+			std::map<uint32_t, Port> m_coordinates;
+		};
+
+	} // namespace
+
+	std::array<double, 6> MaterialXSpaceUvTransform(const UvTransform& t) {
+		// MaterialX space is D3D space flipped in v: F(x, y) = (x, 1 - y). The transform in MaterialX space is F . T . F:
+		// x' = m0 x - m1 y + m1 + o0, y' = -m2 x + m3 y + 1 - m3 - o1.
+		const auto& m = t.m;
+		return { m[0], -m[1], m[1] + t.offset[0], -m[2], m[3], 1.0 - m[3] - t.offset[1] };
+	}
+
+	MaterialGraph BuildOpenPBRSurface(const OpenPBRSurfaceArguments& a) {
+		Body body(a);
+		body.Build();
+		std::vector<std::pair<std::string, Port>> outputs = std::move(body.outputs);
+		const bool hasOcclusion = outputs.size() > 1;
+
+		B b(a.name.empty() ? std::string("material") : a.name);
+		const uint32_t fn = b.AddFunction(kOpenPBRSurfaceFunction, kOpenPBRSurfaceNode, std::move(body.fb), std::move(outputs));
+
+		const std::array<double, 6> uv = MaterialXSpaceUvTransform(a.uvTransform);
+		const double coatF0 = IorToF0(a.coatIor);
+		std::vector<Arg> args{
+			Arg("uv_affine_u", uv[0]), Arg("uv_affine_v", uv[1]), Arg("uv_affine_offset_u", uv[2]),
+			Arg("uv_affine_x", uv[3]), Arg("uv_affine_y", uv[4]), Arg("uv_affine_offset_v", uv[5]),
+			Arg("base_color", Color(a.baseColor)), Arg("base_color_file", Value::Filename(a.baseColorTexture.file)),
+			Arg("metalness", a.metalness), Arg("metalness_file", Value::Filename(a.metalnessTexture.file)),
+			Arg("roughness", a.roughness), Arg("roughness_file", Value::Filename(a.roughnessTexture.file)),
+			Arg("specular_f0", Color(a.dielectricF0)), Arg("metal_f0_scale", a.metalF0Scale),
+			Arg("emission", Color(a.emission)), Arg("emission_file", Value::Filename(a.emissionTexture.file)),
+			Arg("diffuse_roughness", a.diffuseRoughness),
+		};
+		if (a.normal.texture.Present()) {
+			args.emplace_back("normal_file", Value::Filename(a.normal.texture.file));
+			if (!a.normal.objectSpace) {
+				args.emplace_back("normal_scale", a.normal.scale);
+			}
+		}
+		if (a.glint) {
+			args.emplace_back("glint_density", a.glintDensity);
+			args.emplace_back("glint_micro_roughness", a.glintMicroRoughness);
+			args.emplace_back("glint_filter_width", a.glintFilterWidth);
+		}
+		if (a.coat) {
+			args.emplace_back("coat_f0", coatF0);
+			args.emplace_back("coat_color", Color(a.coatColor));
+			args.emplace_back("coat_color_file", Value::Filename(a.coatColorTexture.file));
+			args.emplace_back("coat_roughness", a.coatRoughness);
+			args.emplace_back("coat_roughness_file", Value::Filename(a.coatRoughnessTexture.file));
+			args.emplace_back("coat_weight", a.coatWeight);
+			args.emplace_back("coat_weight_file", Value::Filename(a.coatWeightTexture.file));
+		}
+		if (a.fuzz) {
+			args.emplace_back("fuzz_color", Color(a.fuzzColor));
+			args.emplace_back("fuzz_color_file", Value::Filename(a.fuzzColorTexture.file));
+			args.emplace_back("fuzz_roughness", a.fuzzRoughness);
+			args.emplace_back("fuzz_roughness_file", Value::Filename(a.fuzzRoughnessTexture.file));
+			args.emplace_back("fuzz_weight", a.fuzzWeight);
+			args.emplace_back("fuzz_weight_file", Value::Filename(a.fuzzWeightTexture.file));
+		}
+		if (a.alphaMode != AlphaMode::Opaque) {
+			args.emplace_back("opacity", a.opacity);
+			args.emplace_back("opacity_file", Value::Filename(a.opacityTexture.file));
+		}
+		if (a.occlusionTexture.Present()) {
+			args.emplace_back("occlusion_file", Value::Filename(a.occlusionTexture.file));
+			args.emplace_back("occlusion_strength", a.occlusionStrength);
+		}
+
+		const NodeId call = b.Call(fn, args, "surface");
+		MaterialOutputs& o = b.Outputs();
+		o.surface = B::Out(call, 0);
+		if (hasOcclusion) {
+			o.occlusion = B::Out(call, 1);
+		}
+		o.alphaMode = a.alphaMode;
+		if (a.alphaMode != AlphaMode::Opaque) {
+			o.alphaCutoff = b.Float(a.alphaCutoff);
+		}
+		o.twoSided = a.twoSided;
+		return b.Build();
+	}
+
+	FamilySpec OpenPBRSurfaceFamily() {
+		FamilySpec spec;
+		spec.function = kOpenPBRSurfaceFunction;
+		spec.version = kOpenPBRSurfaceVersion;
+		for (const char* file : { "base_color_file", "metalness_file", "roughness_file", "emission_file", "opacity_file", "coat_color_file", "coat_roughness_file",
+				 "coat_weight_file", "fuzz_color_file", "fuzz_roughness_file", "fuzz_weight_file" }) {
+			spec.optional.push_back({ file, Value::Filename(""), { 1.0, 1.0, 1.0, 1.0 } });
+		}
+		return spec;
+	}
+
+} // namespace slab::mg::library

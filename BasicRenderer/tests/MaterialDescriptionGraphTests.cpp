@@ -1,0 +1,525 @@
+// MaterialDescription -> br_openpbr_surface graph (docs/material/Materials_Cutover.md stage 1). Every description of an
+// importer-shaped corpus and of a seeded random sweep converts, compiles, evaluates as its source (CheckEquivalence) and
+// generates HLSL; its f64 reference agrees with the old lowering's normal form (LowerMaterialDescription, FlattenSurface)
+// closure by closure: parameters, area weights (coverage included), media crossings and splits. The differences the cutover
+// takes on purpose are checked against their own formulas: occlusion strength (glTF's mix), and the base colour alpha the
+// coverage reads (the texel's alpha, where the old lowering read the slot's first channel). Normals are not in the normal
+// form; MaterialLibraryTests checks their decode. Textures are bound by source path only, so no GPU or asset is needed.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <optional>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "BasicRenderer/Assets/Material.h"
+#include "BasicRenderer/Assets/MaterialDescription.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Integrations/Materials/MaterialDescriptionLowering.h"
+#include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialHlsl.h"
+#include "SlabCore/MaterialLibrary.h"
+#include "SlabCore/MaterialProgram.h"
+#include "SlabCore/MaterialProviders.h"
+#include "SlabCore/MaterialReference.h"
+#include "SlabCore/SlabNormalForm.h"
+#include "SlabCore/SlabTables.h"
+
+using br::materials::BuildMaterialDescriptionGraph;
+using br::materials::MaterialDescriptionGraph;
+namespace Gap = br::materials::DescriptionGraphGap;
+
+namespace {
+
+	void Require(bool condition, const std::string& message) {
+		if (!condition) {
+			throw std::runtime_error(message);
+		}
+	}
+
+	slab::mg::ProviderRegistry& Host() {
+		static slab::mg::ProviderRegistry registry = [] {
+			slab::mg::ProviderRegistry r;
+			slab::mg::RegisterHostProviders(r);
+			return r;
+		}();
+		return registry;
+	}
+
+	slab::mg::CompileOptions Options() {
+		slab::mg::CompileOptions o;
+		o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
+		return o;
+	}
+
+	// The stored texel of a file: a fixed RGBA in (0.05, 0.95) from the name. The old lowering's sampler reads it as linear;
+	// the new reference decodes what it is given, so an sRGB read is handed the encoded texel.
+	std::array<double, 4> Texel(const std::string& file) {
+		uint64_t h = 1469598103934665603ull;
+		for (const char c : file) {
+			h = (h ^ static_cast<uint8_t>(c)) * 1099511628211ull;
+		}
+		std::array<double, 4> t{};
+		for (double& x : t) {
+			h = h * 6364136223846793005ull + 1442695040888963407ull;
+			x = 0.05 + 0.9 * static_cast<double>(h >> 11) / static_cast<double>(1ull << 53);
+		}
+		return t;
+	}
+
+	double SrgbEncode(double x) { return x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055; }
+
+	// The old lowering's texels. Its one 1-component sample of a colour texture is the base colour's coverage alpha: it is
+	// handed the texel's alpha, which is what the old evaluation shader read and what the new graph reads (the old lowering
+	// read the slot's first channel when the slot names channels: USD and SARP's MaterialBridge name {0, 1, 2, 3}).
+	slab::TexelSampler OldTexels() {
+		return [](const slab::SlabGraph& graph, const slab::ValueNode& node) {
+			const slab::TextureBinding& binding = graph.textures[node.texture];
+			const std::array<double, 4> texel = Texel(binding.sourcePath);
+			std::array<double, 4> out = { 0.0, 0.0, 0.0, 0.0 };
+			if (node.components == 1 && binding.usage == slab::TextureUsage::Color) {
+				out[0] = texel[3];
+				return out;
+			}
+			for (uint32_t c = 0; c < node.components; ++c) {
+				out[c] = texel[node.channels[c]];
+			}
+			return out;
+		};
+	}
+
+	slab::mg::ReferenceInputs NewInputs() {
+		slab::mg::ReferenceInputs in;
+		in.sample.values["uv0"] = slab::mg::Value::Vector2(0.31, 0.72);
+		in.sample.values["uv1"] = slab::mg::Value::Vector2(0.6, 0.15);
+		in.sample.values["color0"] = slab::mg::Value::Color3(1.0, 1.0, 1.0); // the old lowering has no vertex colour
+		in.sample.values["Nworld"] = slab::mg::Value::Vector3(0.0, 0.0, 1.0);
+		in.sample.values["Tworld"] = slab::mg::Value::Vector3(1.0, 0.0, 0.0);
+		in.sample.values["Bworld"] = slab::mg::Value::Vector3(0.0, 1.0, 0.0);
+		in.texels = [](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+			if (q.file.empty()) {
+				return std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 };
+			}
+			std::array<double, 4> t = Texel(q.file);
+			if (q.colorSpace == slab::mg::ColorSpace::SrgbRec709) {
+				for (int c = 0; c < 3; ++c) {
+					t[c] = SrgbEncode(t[c]);
+				}
+			}
+			return t;
+		};
+		return in;
+	}
+
+	bool Near(double a, double b) { return std::abs(a - b) <= 1e-7 * (1.0 + std::abs(b)); }
+
+	std::string Num(double v) {
+		char buffer[64];
+		std::snprintf(buffer, sizeof(buffer), "%.9g", v);
+		return buffer;
+	}
+
+	void Compare(double a, double b, const std::string& what) { Require(Near(a, b), what + ": new " + Num(a) + ", old " + Num(b)); }
+
+	void Compare(const slab::Vec3& a, const slab::Vec3& b, const std::string& what) {
+		Compare(a.x, b.x, what + ".x");
+		Compare(a.y, b.y, what + ".y");
+		Compare(a.z, b.z, what + ".z");
+	}
+
+	struct Stats {
+		uint32_t materials = 0;
+		uint32_t covered = 0;
+		std::set<uint64_t> programs;
+		std::set<uint64_t> families;
+		std::map<uint32_t, uint32_t> classes;
+	};
+
+	// Converts, compiles, checks the compile against the source, generates HLSL and compares the reference with the old lowering.
+	void Check(const MaterialDescription& desc, const std::string& what, Stats& stats) {
+		const MaterialDescriptionGraph converted = BuildMaterialDescriptionGraph(desc);
+		const slab::mg::MaterialGraph& g = converted.graph;
+		const std::string label = what + " (" + desc.name + ")";
+		const slab::mg::CompileResult r = slab::mg::CompileMaterial(g, Host(), Options());
+		Require(r.Ok() && !slab::mg::HasErrors(r.diagnostics), label + ": does not compile:\n" + slab::mg::FormatDiagnostics(r.diagnostics));
+		slab::mg::EquivalenceOptions exact;
+		exact.tables = &slab::BakedSlabTables();
+		const slab::mg::EquivalenceReport e = slab::mg::CheckEquivalence(g, *r.program, r.instance, Host(), NewInputs(), exact);
+		Require(e.equal && e.compared > 0, label + ": the program does not evaluate as the graph: " + e.mismatch);
+		const slab::mg::GeneratedProgram hlsl = slab::mg::GenerateProgramHlsl(*r.program, Host());
+		Require(hlsl.ok, label + ": no HLSL:\n" + slab::mg::FormatDiagnostics(hlsl.diagnostics));
+		++stats.materials;
+		stats.covered += converted.Covered() ? 1u : 0u;
+		stats.programs.insert(r.program->hash.value);
+		if (r.program->family.valid) {
+			stats.families.insert(r.program->family.id);
+		}
+		++stats.classes[static_cast<uint32_t>(r.program->coverage.cls)];
+
+		const slab::mg::LinkResult link = slab::mg::Link(g, Host());
+		slab::mg::MaterialReference reference(g, link, NewInputs(), &slab::BakedSlabTables());
+		const slab::mg::ReferenceMaterial now = reference.EvaluateMaterial();
+		Require(!slab::mg::HasErrors(now.diagnostics), label + ": the reference reports errors:\n" + slab::mg::FormatDiagnostics(now.diagnostics));
+		const br::materials::MaterialLoweringResult lowered = br::materials::LowerMaterialDescription(desc);
+		const slab::NormalForm old = slab::FlattenSurface(lowered.graph, OldTexels());
+
+		Require(now.form.closures.size() == old.closures.size(), label + ": " + std::to_string(now.form.closures.size()) + " closures, old " +
+			std::to_string(old.closures.size()));
+		for (size_t i = 0; i < old.closures.size(); ++i) {
+			const slab::NormalFormClosure& a = now.form.closures[i];
+			const slab::NormalFormClosure& b = old.closures[i];
+			const std::string c = label + ": closure " + std::to_string(i) + " ";
+			Require(a.parameters.kind == b.parameters.kind, c + "kind");
+			Compare(a.weight, b.weight, c + "weight");
+			Compare(a.crossing, b.crossing, c + "crossing");
+			Compare(a.parameters.diffuseAlbedo, b.parameters.diffuseAlbedo, c + "diffuse albedo");
+			Compare(a.parameters.f0, b.parameters.f0, c + "f0");
+			// F90: the graph leaves it unconnected, which storage stores as saturate(50 F0) (surfaceRecord.hlsli
+			// MaterialsF90FromF0), the lowering's rule; the reference reads br_slab's default, 1 (open in Materials_Cutover.md §6).
+			const slab::Vec3 f90 = { std::clamp(50.0 * a.parameters.f0.x, 0.0, 1.0), std::clamp(50.0 * a.parameters.f0.y, 0.0, 1.0),
+				std::clamp(50.0 * a.parameters.f0.z, 0.0, 1.0) };
+			Compare(f90, b.parameters.f90, c + "f90 (derived)");
+			Compare(a.parameters.roughness, b.parameters.roughness, c + "roughness");
+			Compare(a.parameters.diffuseRoughness, b.parameters.diffuseRoughness, c + "diffuse roughness");
+			Compare(a.parameters.emission, b.parameters.emission, c + "emission");
+			Require(a.parameters.hasMedium == b.parameters.hasMedium, c + "medium");
+			if (b.parameters.hasMedium) {
+				Compare(a.parameters.mediumTransmittance, b.parameters.mediumTransmittance, c + "medium transmittance");
+				Compare(a.parameters.mediumDistance, b.parameters.mediumDistance, c + "medium distance");
+			}
+		}
+		Require(now.form.splits.size() == old.splits.size(), label + ": split count");
+		for (size_t i = 0; i < old.splits.size(); ++i) {
+			Require(now.form.splits[i].kind == old.splits[i].kind, label + ": split " + std::to_string(i) + " kind");
+			Compare(now.form.splits[i].weight, old.splits[i].weight, label + ": split " + std::to_string(i) + " weight");
+		}
+		Require(std::any_of(now.closures.begin(), now.closures.end(), [](const slab::mg::ReferenceClosure& c) { return c.glint; }) == desc.glintEnabled,
+			label + ": glint");
+
+		// Occlusion: glTF's strength, 1 + strength (texel - 1); the old lowering scaled the texel by it.
+		double occlusion = 1.0;
+		if (HasMaterialTextureBinding(desc.aoMap)) {
+			const std::array<double, 4> t = Texel(desc.aoMap.sourcePath);
+			const uint32_t channel = desc.aoMap.channels.empty() ? 0u : (std::min)(desc.aoMap.channels[0], 3u);
+			const double strength = std::clamp<double>(desc.aoMap.factor.Get(), 0.0, 1.0);
+			occlusion = 1.0 + strength * (t[channel] - 1.0);
+		}
+		Compare(now.occlusion, occlusion, label + ": occlusion");
+
+		// The modes the old lowering picked.
+		const TransparencyPick transparency = PickTransparency(desc);
+		const slab::mg::AlphaMode mode =
+			!transparency.isTransparent ? slab::mg::AlphaMode::Opaque : transparency.masked ? slab::mg::AlphaMode::Mask : slab::mg::AlphaMode::Blend;
+		Require(now.alphaMode == mode, label + ": alpha mode");
+		Require(now.twoSided == PickDescriptionDoubleSided(desc), label + ": two-sided");
+		if (mode == slab::mg::AlphaMode::Mask) {
+			Compare(now.alphaCutoff, std::clamp<double>(desc.alphaCutoff, 0.0, 1.0), label + ": cutoff");
+		}
+	}
+
+	TextureAndConstant Tex(const std::string& path, float factor = 1.0f, std::vector<uint32_t> channels = {}) {
+		TextureAndConstant t(nullptr, factor, std::move(channels));
+		t.sourcePath = path;
+		return t;
+	}
+
+	// Descriptions shaped like the importers' (glTF, USD, NIF, SARP's bridges).
+	std::vector<std::pair<std::string, MaterialDescription>> Corpus() {
+		std::vector<std::pair<std::string, MaterialDescription>> v;
+		{
+			MaterialDescription d;
+			d.name = "plastic";
+			d.diffuseColor = { 0.5f, 0.3f, 0.2f, 1.0f };
+			d.metallic.factor = 0.0f;
+			d.roughness.factor = 0.4f;
+			v.emplace_back("glTF constant dielectric", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "helmet";
+			d.baseColor = Tex("albedo.png");
+			d.metallic = Tex("orm.png", 1.0f, { 2u });
+			d.roughness = Tex("orm.png", 1.0f, { 1u });
+			d.aoMap = Tex("orm.png", 0.8f, { 0u });
+			d.normal = Tex("normal.png", 0.75f);
+			d.emissive = Tex("emissive.png", 2.0f);
+			d.emissiveColor = { 1.0f, 0.5f, 0.25f, 1.0f };
+			v.emplace_back("glTF textured metal-rough", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "leaves";
+			d.baseColor = Tex("leaf.png");
+			d.blendState = BlendState::BLEND_STATE_MASK;
+			d.alphaCutoff = 0.3f;
+			d.forceDoubleSided = true;
+			d.uvTransform.offset = { 0.25f, -0.5f };
+			d.uvTransform.scale = { 2.0f, 3.0f };
+			d.uvTransform.rotation = 0.3f;
+			v.emplace_back("glTF masked with a UV transform", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "glass";
+			d.diffuseColor = { 0.9f, 0.95f, 1.0f, 1.0f };
+			d.opacity.factor = 0.4f;
+			d.roughness.factor = 0.05f;
+			v.emplace_back("glTF blend by opacity factor", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "skyrim armor";
+			d.sourceFamily = MaterialSourceFamily::Nif;
+			d.baseColor = Tex("armor_d.dds");
+			d.normal = Tex("armor_n.dds");
+			d.normal.channels = { 0u, 1u, 2u };
+			d.resolvedSpecularF0 = { 0.08f, 0.06f, 0.05f };
+			d.roughness.factor = 0.6f;
+			d.brniflyModelSpaceNormals = true;
+			v.emplace_back("NIF model-space normals, RGB F0", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "usd surface";
+			d.sourceFamily = MaterialSourceFamily::Usd;
+			d.baseColor = Tex("diffuse.png");
+			d.baseColor.channels = { 0u, 1u, 2u, 3u };
+			d.opacity = Tex("opacity.png");
+			d.opacity.channels = { 0u };
+			d.alphaCutoff = 0.5f;
+			d.normal = Tex("bc5.png");
+			d.normal.channels = { 0u, 1u, 4u };
+			d.invertNormalGreen = true;
+			v.emplace_back("USD masked, opacity texture, two-channel normals", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "car paint";
+			d.materialModel = MaterialModel::OpenPBR;
+			d.openPBR.baseColor = { 0.6f, 0.05f, 0.04f };
+			d.openPBR.baseWeight = 0.9f;
+			d.openPBR.baseMetalness = 0.3f;
+			d.openPBR.specularRoughness = 0.35f;
+			d.openPBR.specularWeight = 0.8f;
+			d.openPBR.specularIor = 1.7f;
+			d.openPBR.specularColor = { 1.0f, 0.9f, 0.8f };
+			d.openPBR.baseDiffuseRoughness = 0.2f;
+			d.openPBR.coatWeight = 0.7f;
+			d.openPBR.coatColor = { 0.9f, 0.95f, 1.0f };
+			d.openPBR.coatRoughness = 0.1f;
+			d.openPBR.coatIor = 1.5f;
+			d.openPBRTextures.coatRoughness = Tex("coat_rough.png", 1.0f, { 1u });
+			d.glintEnabled = true;
+			d.glint.density = 5.0e5f;
+			v.emplace_back("OpenPBR coat and glints", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "velvet";
+			d.materialModel = MaterialModel::OpenPBR;
+			d.openPBR.baseColor = { 0.2f, 0.1f, 0.3f };
+			d.openPBR.fuzzWeight = 0.8f;
+			d.openPBR.fuzzColor = { 1.2f, 0.7f, 0.9f };
+			d.openPBR.fuzzRoughness = 0.6f;
+			d.openPBRTextures.fuzzColor = Tex("sheen.png");
+			d.openPBRTextures.fuzzRoughness = Tex("sheen.png", 1.0f, { 3u });
+			d.openPBR.coatWeight = 0.5f;
+			d.openPBRTextures.coatColor = Tex("coat_tint.png");
+			d.openPBR.emissionLuminance = 3.0f;
+			d.openPBR.emissionColor = { 1.0f, 0.8f, 0.6f };
+			d.baseColor = Tex("velvet.png");
+			v.emplace_back("OpenPBR fuzz over coat, luminance emission", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "unknown kind";
+			d.extensionKind.name = "nobody_registered_this";
+			v.emplace_back("unknown extension kind (renders as its base)", d);
+		}
+		{
+			MaterialDescription d;
+			d.name = "two sets";
+			d.baseColor = Tex("albedo.png");
+			d.aoMap = Tex("lightmap.png");
+			d.aoMap.uvSetIndex = 1;
+			v.emplace_back("second UV set occlusion", d);
+		}
+		return v;
+	}
+
+	// Random descriptions over the features the converter reads.
+	MaterialDescription Random(std::mt19937& rng, uint32_t index) {
+		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+		const auto chance = [&](float p) { return unit(rng) < p; };
+		const auto color = [&] { return DirectX::XMFLOAT3{ unit(rng), unit(rng), unit(rng) }; };
+		static const char* files[] = { "a.png", "b.png", "c.dds", "d.dds", "e.png" };
+		const auto file = [&] { return std::string(files[rng() % 5]); };
+		const auto channels = [&](size_t n) {
+			std::vector<uint32_t> c;
+			if (chance(0.5f)) {
+				for (size_t i = 0; i < n; ++i) {
+					c.push_back(rng() % 4);
+				}
+			}
+			return c;
+		};
+		MaterialDescription d;
+		d.name = "random " + std::to_string(index);
+		d.materialModel = chance(0.5f) ? MaterialModel::OpenPBR : MaterialModel::LegacyPreviewSurface;
+		d.diffuseColor = { unit(rng), unit(rng), unit(rng), chance(0.8f) ? 1.0f : unit(rng) };
+		d.metallic.factor = unit(rng);
+		d.roughness.factor = unit(rng);
+		d.resolvedSpecularF0 = chance(0.5f) ? DirectX::XMFLOAT3{ 0.04f, 0.04f, 0.04f } : DirectX::XMFLOAT3{ 0.1f * unit(rng), 0.1f * unit(rng), 0.1f * unit(rng) };
+		if (chance(0.6f)) {
+			d.baseColor = Tex(file(), 0.5f + unit(rng), chance(0.3f) ? std::vector<uint32_t>{ 0u, 1u, 2u, 3u } : channels(3));
+		}
+		if (chance(0.5f)) {
+			d.metallic = Tex(file(), unit(rng), channels(1));
+		}
+		if (chance(0.5f)) {
+			d.roughness = Tex(file(), unit(rng), channels(1));
+		}
+		if (chance(0.3f)) {
+			d.emissive = Tex(file(), chance(0.8f) ? 2.0f * unit(rng) : 0.0f, channels(3));
+		}
+		if (chance(0.3f)) {
+			d.emissiveColor = { 3.0f * unit(rng), unit(rng), unit(rng), 1.0f };
+		}
+		if (chance(0.3f)) {
+			d.aoMap = Tex(file(), unit(rng), channels(1));
+		}
+		if (chance(0.5f)) {
+			d.normal = Tex(file(), 2.0f * unit(rng), chance(0.3f) ? std::vector<uint32_t>{ 0u, 1u, 4u } : channels(3));
+			d.invertNormalGreen = chance(0.3f);
+			d.negateNormals = chance(0.1f);
+			d.brniflyModelSpaceNormals = chance(0.2f);
+		}
+		if (chance(0.2f)) {
+			d.opacity = Tex(file(), 1.0f, channels(1));
+		} else if (chance(0.2f)) {
+			d.opacity.factor = unit(rng);
+		}
+		if (chance(0.2f)) {
+			d.blendState = chance(0.5f) ? BlendState::BLEND_STATE_MASK : BlendState::BLEND_STATE_BLEND;
+		}
+		d.alphaCutoff = unit(rng);
+		d.forceDoubleSided = chance(0.2f);
+		if (chance(0.3f)) {
+			d.uvTransform.offset = { unit(rng) - 0.5f, unit(rng) - 0.5f };
+			d.uvTransform.scale = { 0.5f + unit(rng), 0.5f + unit(rng) };
+			d.uvTransform.rotation = 6.0f * unit(rng);
+		}
+		d.glintEnabled = chance(0.1f);
+		OpenPBRMaterialParameters& o = d.openPBR;
+		o.baseWeight = unit(rng);
+		o.baseColor = color();
+		o.baseMetalness = unit(rng);
+		o.baseDiffuseRoughness = unit(rng);
+		o.specularWeight = unit(rng);
+		o.specularColor = chance(0.5f) ? DirectX::XMFLOAT3{ 1.0f, 1.0f, 1.0f } : color();
+		o.specularRoughness = unit(rng);
+		o.specularIor = 1.0f + unit(rng);
+		if (chance(0.3f)) {
+			o.emissionLuminance = 5.0f * unit(rng);
+			o.emissionColor = color();
+		}
+		if (chance(0.3f)) {
+			o.coatWeight = unit(rng);
+			o.coatColor = color();
+			o.coatRoughness = unit(rng);
+			o.coatIor = 1.2f + unit(rng);
+		}
+		if (chance(0.2f)) {
+			d.openPBRTextures.coatColor = Tex(file(), 1.0f, channels(3));
+		}
+		if (chance(0.1f)) {
+			d.openPBRTextures.coatWeight = Tex(file(), 1.0f, channels(1));
+		}
+		if (chance(0.3f)) {
+			o.fuzzWeight = unit(rng);
+			o.fuzzColor = { 1.5f * unit(rng), unit(rng), unit(rng) };
+			o.fuzzRoughness = unit(rng);
+		}
+		if (chance(0.1f)) {
+			d.openPBRTextures.fuzzRoughness = Tex(file(), 1.0f, channels(1));
+		}
+		o.geometryOpacity = chance(0.8f) ? 1.0f : unit(rng);
+		return d;
+	}
+
+	void TestGaps() {
+		MaterialDescription height;
+		height.heightMap = Tex("height.png");
+		Require(BuildMaterialDescriptionGraph(height).gaps == Gap::Height, "a height map is a gap");
+		MaterialDescription alphaHeight;
+		alphaHeight.baseColor = Tex("albedo.png");
+		alphaHeight.heightMapFromBaseColorAlpha = true;
+		Require(BuildMaterialDescriptionGraph(alphaHeight).gaps == Gap::Height, "height from base alpha is a gap");
+		MaterialDescription triplanar;
+		triplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
+		Require(BuildMaterialDescriptionGraph(triplanar).gaps == Gap::ObjectTriplanar, "object triplanar is a gap");
+		MaterialDescription terrain;
+		terrain.sourceFamily = MaterialSourceFamily::SarpTerrain;
+		Require(BuildMaterialDescriptionGraph(terrain).gaps == Gap::Terrain, "terrain is a gap");
+		MaterialDescription extra;
+		extra.additionalTextures.push_back({});
+		Require(BuildMaterialDescriptionGraph(extra).gaps == Gap::AdditionalTextures, "additional textures are a gap");
+		MaterialDescription unknown;
+		unknown.extensionKind.name = "nobody_registered_this";
+		Require(BuildMaterialDescriptionGraph(unknown).Covered(), "an unknown kind is covered (it renders as its base)");
+		Require(br::materials::DescribeDescriptionGraphGaps(Gap::Height | Gap::Terrain) == "height terrain", "gap names");
+		std::printf("[pass] gaps\n");
+	}
+
+	void TestFiles() {
+		MaterialDescription d;
+		d.baseColor = Tex("albedo.png");
+		d.metallic = Tex("orm.png", 1.0f, { 2u });
+		d.roughness = Tex("orm.png", 1.0f, { 1u });
+		const MaterialDescriptionGraph g = BuildMaterialDescriptionGraph(d);
+		Require(g.textures.size() == 2 && g.textures.count("albedo.png") == 1 && g.textures.count("orm.png") == 1, "one texture entry per file");
+		Require(g.arguments.baseColorTexture.colorSpace == slab::mg::ColorSpace::SrgbRec709, "base colour defaults to sRGB");
+		Require(g.arguments.metalnessTexture.colorSpace == slab::mg::ColorSpace::Data && g.arguments.metalnessTexture.channels[0] == 2, "metalness: data, blue");
+		std::printf("[pass] files\n");
+	}
+
+	void TestCorpusAndSweep() {
+		Stats corpus;
+		for (const auto& [what, desc] : Corpus()) {
+			Check(desc, what, corpus);
+		}
+		std::printf("[pass] corpus: %u materials, %zu programs, %zu families\n", corpus.materials, corpus.programs.size(), corpus.families.size());
+		Stats sweep;
+		std::mt19937 rng(20261209u);
+		for (uint32_t i = 0; i < 150; ++i) {
+			Check(Random(rng, i), "sweep", sweep);
+		}
+		std::printf("[pass] sweep: %u materials, %u covered, %zu programs, %zu families; coverage classes", sweep.materials, sweep.covered,
+			sweep.programs.size(), sweep.families.size());
+		for (const auto& [cls, count] : sweep.classes) {
+			std::printf(" %s %u", slab::mg::CoverageClassName(static_cast<slab::mg::CoverageClass>(cls)), count);
+		}
+		std::printf("\n");
+	}
+
+} // namespace
+
+int main() {
+	int failed = 0;
+	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep } }) {
+		try {
+			test();
+		} catch (const std::exception& e) {
+			std::printf("[FAIL] %s: %s\n", name, e.what());
+			++failed;
+		}
+	}
+	return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

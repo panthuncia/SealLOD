@@ -276,6 +276,7 @@ namespace slab::mg {
 			std::vector<ArgMode> modes;	   // per function parameter
 			std::vector<int32_t> optional; // per function parameter: index into spec->optional, or -1
 			uint32_t presentMask = 0;
+			uint32_t declaredMask = 0; // the spec's optional inputs the function has: the maximal program's present mask
 			bool maximal = false; // compile the family's maximal program
 		};
 
@@ -1079,9 +1080,9 @@ namespace slab::mg {
 				if (l.cls == LitClass::Static) {
 					h.Val(l.value);
 					h.U(l.neutral ? 1 : 0);
-				} else if (l.cls == LitClass::Binding) {
-					h.U(l.neutral ? 1 : 0);
 				}
+				// A binding's neutral flag (a family's placeholder texture) is binding data, not structure: the maximal program must
+				// order its nodes, and so number its roles, the same whichever optional textures the member that built it binds.
 				return h.Get();
 			}
 
@@ -2290,6 +2291,7 @@ namespace slab::mg {
 							continue;
 						}
 						plan.optional[k] = static_cast<int32_t>(o);
+						plan.declaredMask |= 1u << o;
 						const Input &in = inputs[k];
 						bool absent = false;
 						if (in.source == InputSource::Literal) {
@@ -2407,7 +2409,9 @@ namespace slab::mg {
 			family.roleCount = static_cast<uint32_t>(maximal.roles.size());
 			maximal.family = family;
 			maximal.family.valid = true;
-			maximal.family.presentMask = plan->spec->optional.size() >= 32 ? ~0u : (1u << plan->spec->optional.size()) - 1u;
+			// Every optional input the function has (a spec may list inputs a structural variant of the function leaves out), so a
+			// member with all of them present is the maximal program.
+			maximal.family.presentMask = plan->declaredMask;
 			for (uint32_t r = 0; r < maximal.roles.size(); ++r) {
 				maximal.roles[r].familyRole = r;
 			}

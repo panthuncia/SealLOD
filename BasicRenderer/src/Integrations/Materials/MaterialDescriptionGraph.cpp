@@ -1,0 +1,263 @@
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "BasicRenderer/Assets/Material.h"
+#include "BasicRenderer/Assets/MaterialDescription.h"
+#include "BasicRenderer/Assets/Texture.h"
+#include "SlabCore/SlabKinds.h"
+
+namespace br::materials {
+
+	namespace {
+
+		namespace library = slab::mg::library;
+		using slab::mg::ColorSpace;
+
+		double Clamp01(double x) { return std::clamp(x, 0.0, 1.0); }
+
+		std::array<double, 3> Rgb(const DirectX::XMFLOAT3& c, double scale = 1.0) { return { c.x * scale, c.y * scale, c.z * scale }; }
+
+		double IorToF0(double ior) {
+			const double safe = (std::max)(ior, 1.0);
+			const double f = (safe - 1.0) / (safe + 1.0);
+			return f * f;
+		}
+
+		uint8_t ChannelIndex(uint32_t c, uint8_t fallback) { return c > 3u ? fallback : static_cast<uint8_t>(c); }
+
+		class Converter {
+		public:
+			explicit Converter(const MaterialDescription& description) : m_desc(description) {}
+
+			MaterialDescriptionGraph Run();
+
+		private:
+			// The slot's file, colour space (the asset's, else the slot's default) and UV set; channels are set by the caller.
+			library::TextureSlot Slot(const TextureAndConstant& slot, bool defaultSrgb) {
+				library::TextureSlot s;
+				if (!HasMaterialTextureBinding(slot)) {
+					return s;
+				}
+				const TextureAsset* asset = slot.texture.get();
+				if (asset && !asset->Meta().filePath.empty()) {
+					s.file = asset->Meta().filePath;
+				} else if (!slot.sourcePath.empty()) {
+					s.file = slot.sourcePath;
+				} else {
+					char name[32];
+					std::snprintf(name, sizeof(name), "asset:%p", static_cast<const void*>(asset));
+					s.file = name;
+				}
+				const bool srgb = asset ? asset->Meta().preferSRGB : defaultSrgb;
+				s.colorSpace = srgb ? ColorSpace::SrgbRec709 : ColorSpace::Data;
+				s.uvSet = slot.uvSetIndex;
+				m_result.textures.emplace(s.file, slot.texture);
+				return s;
+			}
+
+			// A colour slot: channels r, g, b from the slot's first three (missing ones default to r, g, b; past 3 reads 3); alpha is
+			// its fourth, else the texel's alpha.
+			library::TextureSlot ColorSlot(const TextureAndConstant& slot) {
+				library::TextureSlot s = Slot(slot, true);
+				for (size_t i = 0; i < 4; ++i) {
+					s.channels[i] = i < slot.channels.size() ? ChannelIndex(slot.channels[i], 3) : static_cast<uint8_t>(i);
+				}
+				return s;
+			}
+
+			// A scalar slot: its first channel, else the fallback (LowerMaterialDescription's rule).
+			library::TextureSlot ScalarSlot(const TextureAndConstant& slot, uint8_t fallback) {
+				library::TextureSlot s = Slot(slot, false);
+				s.channels[0] = slot.channels.empty() ? fallback : ChannelIndex(slot.channels[0], 3);
+				return s;
+			}
+
+			void Normal(library::OpenPBRSurfaceArguments& a) {
+				const TextureAndConstant& slot = m_desc.normal;
+				if (!HasMaterialTextureBinding(slot)) {
+					return;
+				}
+				library::NormalSlot& n = a.normal;
+				n.texture = Slot(slot, false);
+				const std::vector<uint32_t>& ch = slot.channels;
+				n.reconstructZ = ch.size() >= 3 && ch[2] == 4u;
+				for (size_t i = 0; i < 3; ++i) {
+					const uint32_t c = i < ch.size() ? ch[i] : static_cast<uint32_t>(i);
+					n.texture.channels[i] = static_cast<uint8_t>(c > 3u ? i : c);
+				}
+				n.scale = slot.factor.Get();
+				n.invertGreen = m_desc.invertNormalGreen;
+				n.negate = m_desc.negateNormals;
+				n.objectSpace = m_desc.brniflyModelSpaceNormals;
+			}
+
+			// The sampled or legacy emissive when present, else OpenPBR's colour times luminance (LowerEmission's rule).
+			void Emission(library::OpenPBRSurfaceArguments& a, const OpenPBRMaterialParameters* openPBR) {
+				const double factor = m_desc.emissive.factor.Get();
+				const DirectX::XMFLOAT4& e = m_desc.emissiveColor;
+				const bool textured = HasMaterialTextureBinding(m_desc.emissive);
+				const bool legacyNonZero = textured || e.x > 0.0f || e.y > 0.0f || e.z > 0.0f;
+				if (legacyNonZero && factor > 0.0) {
+					a.emission = { e.x * factor, e.y * factor, e.z * factor };
+					if (textured) {
+						a.emissionTexture = ColorSlot(m_desc.emissive);
+					}
+				} else if (openPBR && openPBR->emissionLuminance > 0.0f) {
+					a.emission = Rgb(openPBR->emissionColor, openPBR->emissionLuminance);
+				} else {
+					a.emission = { 0.0, 0.0, 0.0 };
+				}
+			}
+
+			uint32_t Gaps() const {
+				uint32_t gaps = 0;
+				if (HasMaterialHeightBinding(m_desc) || (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor))) {
+					gaps |= DescriptionGraphGap::Height;
+				}
+				if (UsesObjectTriplanarStochastic(m_desc)) {
+					gaps |= DescriptionGraphGap::ObjectTriplanar;
+				}
+				if (!m_desc.extensionKind.name.empty()) {
+					const slab::ClosureKindModel* kind = slab::FindClosureKind(m_desc.extensionKind.name);
+					if (kind != nullptr && slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
+						gaps |= DescriptionGraphGap::ExtensionKind; // an unknown kind renders as its base, as the lowering does
+					}
+				}
+				if (m_desc.sourceFamily == MaterialSourceFamily::SarpTerrain) {
+					gaps |= DescriptionGraphGap::Terrain;
+				}
+				if (!m_desc.additionalTextures.empty()) {
+					gaps |= DescriptionGraphGap::AdditionalTextures;
+				}
+				return gaps;
+			}
+
+			const MaterialDescription& m_desc;
+			MaterialDescriptionGraph m_result;
+		};
+
+		bool AnyBound(std::initializer_list<const TextureAndConstant*> slots) {
+			for (const TextureAndConstant* slot : slots) {
+				if (HasMaterialTextureBinding(*slot)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		MaterialDescriptionGraph Converter::Run() {
+			const bool isOpenPBR = m_desc.materialModel == MaterialModel::OpenPBR;
+			const OpenPBRMaterialParameters canonical = BuildCanonicalOpenPBRMaterial(m_desc);
+			const OpenPBRTextureBindings& pbrTextures = m_desc.openPBRTextures;
+			library::OpenPBRSurfaceArguments a;
+			a.name = m_desc.name.empty() ? std::string("material") : m_desc.name;
+
+			// Base colour B, metalness m, roughness r and the two F0 sources, as LowerMaterialDescription states them.
+			a.baseColorTexture = ColorSlot(m_desc.baseColor);
+			a.metalnessTexture = ScalarSlot(m_desc.metallic, 0);
+			a.roughnessTexture = ScalarSlot(m_desc.roughness, 0);
+			if (isOpenPBR) {
+				a.baseColor = Rgb(canonical.baseColor, canonical.baseWeight);
+				a.metalness = Clamp01(canonical.baseMetalness);
+				a.roughness = Clamp01(canonical.specularRoughness);
+				// OpenPBR dielectric: specular_color * min(F0(ior) * specular_weight, 0.9999); a metal's F0 is
+				// specular_weight * base_color (the F82 tint has no Schlick equivalent).
+				const double weight = Clamp01(canonical.specularWeight);
+				a.dielectricF0 = Rgb(canonical.specularColor, (std::min)(IorToF0(canonical.specularIor) * weight, 0.9999));
+				a.metalF0Scale = weight;
+				a.diffuseRoughness = Clamp01(canonical.baseDiffuseRoughness);
+			} else {
+				a.baseColor = Rgb(canonical.baseColor);
+				a.metalness = canonical.baseMetalness;
+				a.roughness = canonical.specularRoughness;
+				a.dielectricF0 = Rgb(m_desc.resolvedSpecularF0);
+				a.metalF0Scale = 1.0;
+				a.diffuseRoughness = 0.0;
+			}
+			Emission(a, isOpenPBR ? &canonical : nullptr);
+			Normal(a);
+
+			a.coat = (isOpenPBR && canonical.coatWeight > 0.0f) || AnyBound({ &pbrTextures.coatColor, &pbrTextures.coatWeight, &pbrTextures.coatRoughness });
+			if (a.coat) {
+				a.coatWeight = Clamp01(canonical.coatWeight);
+				a.coatWeightTexture = ScalarSlot(pbrTextures.coatWeight, 0);
+				a.coatColor = Rgb(canonical.coatColor);
+				a.coatColorTexture = ColorSlot(pbrTextures.coatColor);
+				a.coatRoughness = Clamp01(canonical.coatRoughness);
+				a.coatRoughnessTexture = ScalarSlot(pbrTextures.coatRoughness, 0);
+				a.coatIor = canonical.coatIor;
+			}
+			a.fuzz = (isOpenPBR && canonical.fuzzWeight > 0.0f) || AnyBound({ &pbrTextures.fuzzColor, &pbrTextures.fuzzWeight, &pbrTextures.fuzzRoughness });
+			if (a.fuzz) {
+				a.fuzzWeight = Clamp01(canonical.fuzzWeight);
+				a.fuzzWeightTexture = ScalarSlot(pbrTextures.fuzzWeight, 0);
+				a.fuzzColor = Rgb(canonical.fuzzColor); // the library clamps colour times texel
+				a.fuzzColorTexture = ColorSlot(pbrTextures.fuzzColor);
+				a.fuzzRoughness = Clamp01(canonical.fuzzRoughness);
+				a.fuzzRoughnessTexture = ScalarSlot(pbrTextures.fuzzRoughness, 0);
+			}
+
+			a.glint = m_desc.glintEnabled;
+			a.glintDensity = m_desc.glint.density;
+			a.glintMicroRoughness = m_desc.glint.microRoughness;
+			a.glintFilterWidth = m_desc.glint.filterWidth;
+
+			// Coverage: the transparency policy picks the mode; coverage is the geometry opacity times the base colour's alpha
+			// times the opacity texture's channel (alpha unless the slot names one).
+			const TransparencyPick transparency = PickTransparency(m_desc);
+			if (transparency.isTransparent) {
+				a.alphaMode = transparency.masked ? slab::mg::AlphaMode::Mask : slab::mg::AlphaMode::Blend;
+				a.opacity = Clamp01(canonical.geometryOpacity);
+				a.coverageFromBaseAlpha = true;
+				a.opacityTexture = ScalarSlot(m_desc.opacity, 3);
+			}
+			a.alphaCutoff = Clamp01(m_desc.alphaCutoff);
+			a.twoSided = PickDescriptionDoubleSided(m_desc);
+
+			if (HasMaterialTextureBinding(m_desc.aoMap)) {
+				a.occlusionTexture = ScalarSlot(m_desc.aoMap, 0);
+				a.occlusionStrength = Clamp01(m_desc.aoMap.factor.Get());
+			}
+
+			// KHR_texture_transform: u' = c sx u + s sy v + o.x, v' = -s sx u + c sy v + o.y (BuildMaterialUvTransformGpu).
+			const MaterialUvTransform& t = m_desc.uvTransform;
+			const double c = std::cos(static_cast<double>(t.rotation));
+			const double s = std::sin(static_cast<double>(t.rotation));
+			a.uvTransform.m = { c * t.scale.x, s * t.scale.y, -s * t.scale.x, c * t.scale.y };
+			a.uvTransform.offset = { t.offset.x, t.offset.y };
+
+			m_result.gaps = Gaps();
+			m_result.graph = library::BuildOpenPBRSurface(a);
+			m_result.arguments = std::move(a);
+			return std::move(m_result);
+		}
+
+		constexpr std::pair<uint32_t, const char*> kGapNames[] = {
+			{ DescriptionGraphGap::Height, "height" },
+			{ DescriptionGraphGap::ObjectTriplanar, "object_triplanar" },
+			{ DescriptionGraphGap::ExtensionKind, "extension_kind" },
+			{ DescriptionGraphGap::Terrain, "terrain" },
+			{ DescriptionGraphGap::AdditionalTextures, "additional_textures" },
+		};
+
+	} // namespace
+
+	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description) {
+		return Converter(description).Run();
+	}
+
+	std::string DescribeDescriptionGraphGaps(uint32_t gaps) {
+		std::string text;
+		for (const auto& [bit, name] : kGapNames) {
+			if ((gaps & bit) != 0) {
+				text += text.empty() ? "" : " ";
+				text += name;
+			}
+		}
+		return text;
+	}
+
+} // namespace br::materials

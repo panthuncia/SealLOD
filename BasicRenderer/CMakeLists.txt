@@ -320,6 +320,8 @@ set(SOURCES
     "src/Lighting/Lights/LocalShadowSelection.cpp"
     "src/Integrations/Materials/MaterialDescriptionLowering.cpp"
     "src/Integrations/Materials/MaterialDescriptionLowering.h"
+    "src/Integrations/Materials/MaterialDescriptionGraph.cpp"
+    "src/Integrations/Materials/MaterialDescriptionGraph.h"
     "src/Integrations/Materials/Store/MaterialSlabRow.h"
     "src/Integrations/Stochastic/BrStochastic.cpp"
     "src/Integrations/Stochastic/BrStochastic.h"
@@ -915,6 +917,7 @@ add_executable(RendererShaderStoreTests "tests/RendererShaderStoreTests.cpp")
 add_executable(MaterialEvalVariantTests "tests/MaterialEvalVariantTests.cpp")
 add_executable(MaterialOwnershipGuardTests "tests/MaterialOwnershipGuardTests.cpp")
 add_executable(SlabLoweringTests "tests/SlabLoweringTests.cpp")
+add_executable(MaterialDescriptionGraphTests "tests/MaterialDescriptionGraphTests.cpp")
 add_executable(VirtualShadowBudgetTests "tests/VirtualShadowBudgetTests.cpp")
 add_executable(BoundedSpscQueueTests "tests/BoundedSpscQueueTests.cpp")
 add_executable(TextureStreamingPolicyTests "tests/TextureStreamingPolicyTests.cpp")
@@ -2058,6 +2061,10 @@ target_link_libraries(SlabLoweringTests PRIVATE ${PROJECT_NAME} SlabCore)
 target_include_directories(SlabLoweringTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_include_directories(SlabLoweringTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(SlabLoweringTests PRIVATE cxx_std_23)
+target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} SlabCore SlabTablesBaked)
+target_include_directories(MaterialDescriptionGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
+target_include_directories(MaterialDescriptionGraphTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_features(MaterialDescriptionGraphTests PRIVATE cxx_std_23)
 target_include_directories(MaterialOwnershipGuardTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(MaterialOwnershipGuardTests PRIVATE cxx_std_23)
 target_link_libraries(VirtualShadowBudgetTests PRIVATE ${PROJECT_NAME})
@@ -2110,6 +2117,7 @@ add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)
 add_test(NAME RendererShaderStoreTests COMMAND RendererShaderStoreTests)
 add_test(NAME MaterialEvalVariantTests COMMAND MaterialEvalVariantTests)
 add_test(NAME SlabLoweringTests COMMAND SlabLoweringTests)
+add_test(NAME MaterialDescriptionGraphTests COMMAND MaterialDescriptionGraphTests)
 add_test(NAME MaterialOwnershipGuardTests COMMAND MaterialOwnershipGuardTests)
 add_test(NAME VirtualShadowBudgetTests COMMAND VirtualShadowBudgetTests)
 add_test(NAME BoundedSpscQueueTests COMMAND BoundedSpscQueueTests)
@@ -2141,6 +2149,7 @@ if(WIN32)
         RendererShaderStoreTests
         MaterialEvalVariantTests
         SlabLoweringTests
+        MaterialDescriptionGraphTests
         SlabGpuTests
         SlabComposeGpuTests
         SlabSurfaceGpuTests

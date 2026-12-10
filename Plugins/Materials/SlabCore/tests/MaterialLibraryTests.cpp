@@ -1,0 +1,417 @@
+// The material library's br_openpbr_surface (docs/material/Materials_Cutover.md stage 1; MaterialLibrary.h): every structural
+// variant builds, validates, compiles, evaluates as its source (the compile-evaluate check at f64 and at the block's binary32
+// values) and generates HLSL; optional textures coalesce in one family; masked base-colour alpha at a UV transform is class 1
+// coverage; the UV transform, the normal decode and the occlusion strength agree with formulas written out here. CPU only.
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialHlsl.h"
+#include "SlabCore/MaterialLibrary.h"
+#include "SlabCore/MaterialProgram.h"
+#include "SlabCore/MaterialProviders.h"
+#include "SlabCore/MaterialReference.h"
+#include "SlabCore/SlabTables.h"
+
+using namespace slab;
+using namespace slab::mg;
+using namespace slab::mg::library;
+using mg::Value;
+
+namespace {
+
+	using AlphaMode = mg::AlphaMode;
+	using ColorSpace = mg::ColorSpace;
+
+	void Require(bool condition, const std::string& message) {
+		if (!condition) {
+			throw std::runtime_error(message);
+		}
+	}
+
+	ProviderRegistry& Host() {
+		static ProviderRegistry registry = [] {
+			ProviderRegistry r;
+			RegisterHostProviders(r);
+			return r;
+		}();
+		return registry;
+	}
+
+	CompileOptions Options() {
+		CompileOptions o;
+		o.families.push_back(OpenPBRSurfaceFamily());
+		return o;
+	}
+
+	// A texel that depends on the file and the coordinate; an empty name is the neutral white.
+	ReferenceInputs Inputs(double u = 0.31, double v = 0.72) {
+		ReferenceInputs in;
+		in.sample.values["uv0"] = Value::Vector2(u, v);
+		in.sample.values["uv1"] = Value::Vector2(0.6, 0.15);
+		in.sample.values["color0"] = Value::Color3(0.9, 0.7, 0.5);
+		in.sample.values["Nworld"] = Value::Vector3(0.0, 0.0, 1.0);
+		in.sample.values["Tworld"] = Value::Vector3(1.0, 0.0, 0.0);
+		in.sample.values["Bworld"] = Value::Vector3(0.0, 1.0, 0.0);
+		in.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+			if (q.file.empty()) {
+				return std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 };
+			}
+			const double k = 0.137 * static_cast<double>(q.file.size() % 7);
+			const auto frac = [](double x) { return x - std::floor(x); };
+			return std::array<double, 4>{ frac(0.3 + k + 0.5 * q.uv[0]), frac(0.6 + 0.7 * q.uv[1] + k), 0.25 + 0.5 * q.uv[0] * q.uv[1],
+				frac(0.4 + 0.5 * q.uv[0] + k) };
+		};
+		return in;
+	}
+
+	CompileResult Compile(const MaterialGraph& g) {
+		CompileResult r = CompileMaterial(g, Host(), Options());
+		Require(r.Ok() && !HasErrors(r.diagnostics), g.name + ": does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(g));
+		return r;
+	}
+
+	void RequireEquivalent(const MaterialGraph& g, const CompileResult& r, const std::string& what) {
+		for (const auto& [u, v] : { std::pair{ 0.31, 0.72 }, std::pair{ 0.05, 0.4 }, std::pair{ 0.83, 0.97 } }) {
+			EquivalenceOptions exact;
+			exact.tables = &BakedSlabTables();
+			const EquivalenceReport e = CheckEquivalence(g, *r.program, r.instance, Host(), Inputs(u, v), exact);
+			Require(e.equal && e.compared > 0, what + ": the program does not evaluate as the source (exact): " + e.mismatch);
+			EquivalenceOptions block = exact;
+			block.values = InstanceValues::Block;
+			block.tolerance = 2e-5;
+			const EquivalenceReport b = CheckEquivalence(g, *r.program, r.instance, Host(), Inputs(u, v), block);
+			Require(b.equal, what + ": the program does not evaluate as the source (block): " + b.mismatch);
+		}
+	}
+
+	ReferenceMaterial Evaluate(const MaterialGraph& g, const ReferenceInputs& in) {
+		const LinkResult link = Link(g, Host());
+		MaterialReference reference(g, link, in, &BakedSlabTables());
+		ReferenceMaterial m = reference.EvaluateMaterial();
+		Require(!HasErrors(m.diagnostics), g.name + ": the reference reports errors:\n" + FormatDiagnostics(m.diagnostics));
+		return m;
+	}
+
+	TextureSlot Slot(std::string file, ColorSpace space = ColorSpace::Data, uint32_t uvSet = 0) {
+		TextureSlot s;
+		s.file = std::move(file);
+		s.colorSpace = space;
+		s.uvSet = uvSet;
+		return s;
+	}
+
+	OpenPBRSurfaceArguments Textured() {
+		OpenPBRSurfaceArguments a;
+		a.name = "textured";
+		a.baseColor = { 0.9, 0.8, 0.7 };
+		a.baseColorTexture = Slot("albedo.png", ColorSpace::SrgbRec709);
+		a.metalness = 0.6;
+		a.metalnessTexture = Slot("orm.png");
+		a.metalnessTexture.channels[0] = 2;
+		a.roughness = 0.7;
+		a.roughnessTexture = Slot("orm.png");
+		a.roughnessTexture.channels[0] = 1;
+		a.occlusionTexture = Slot("orm.png");
+		a.occlusionStrength = 0.8;
+		a.normal.texture = Slot("normal.png");
+		a.normal.scale = 0.75;
+		a.emission = { 2.0, 1.5, 0.5 };
+		a.emissionTexture = Slot("emissive.png", ColorSpace::SrgbRec709);
+		a.dielectricF0 = { 0.05, 0.04, 0.03 };
+		a.metalF0Scale = 0.9;
+		return a;
+	}
+
+	// The structural variants a MaterialDescription can produce.
+	std::vector<std::pair<std::string, OpenPBRSurfaceArguments>> Variants() {
+		std::vector<std::pair<std::string, OpenPBRSurfaceArguments>> v;
+		OpenPBRSurfaceArguments plain;
+		plain.name = "plain";
+		v.emplace_back("plain", plain);
+		v.emplace_back("textured", Textured());
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "layered";
+			a.coat = true;
+			a.coatWeight = 0.7;
+			a.coatColor = { 0.9, 0.8, 0.6 };
+			a.coatRoughness = 0.15;
+			a.coatIor = 1.5;
+			a.coatWeightTexture = Slot("coatmask.png");
+			a.fuzz = true;
+			a.fuzzWeight = 0.5;
+			a.fuzzColor = { 0.8, 0.3, 0.3 };
+			a.fuzzRoughness = 0.6;
+			a.fuzzColorTexture = Slot("fuzz.png", ColorSpace::SrgbRec709);
+			v.emplace_back("coat and fuzz", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "fuzz";
+			a.fuzz = true;
+			a.fuzzWeight = 0.4;
+			v.emplace_back("fuzz without coat", a);
+		}
+		{
+			OpenPBRSurfaceArguments a;
+			a.name = "masked";
+			a.baseColorTexture = Slot("leaf.png", ColorSpace::SrgbRec709);
+			a.alphaMode = AlphaMode::Mask;
+			a.coverageFromBaseAlpha = true;
+			a.alphaCutoff = 0.33;
+			a.uvTransform.m = { 0.5, 0.1, -0.1, 0.5 };
+			a.uvTransform.offset = { 0.2, 0.25 };
+			v.emplace_back("masked", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "blend";
+			a.alphaMode = AlphaMode::Blend;
+			a.opacity = 0.6;
+			a.coverageFromBaseAlpha = true;
+			a.opacityTexture = Slot("opacity.png");
+			a.opacityTexture.channels[0] = 3;
+			v.emplace_back("blend", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "glint";
+			a.glint = true;
+			a.glintDensity = 2.0e5;
+			a.glintMicroRoughness = 0.05;
+			a.glintFilterWidth = 1.5;
+			v.emplace_back("glint", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "object space";
+			a.normal.objectSpace = true;
+			a.normal.negate = true;
+			v.emplace_back("object-space normals", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "bc5";
+			a.normal.reconstructZ = true;
+			a.normal.invertGreen = true;
+			a.vertexColor = false;
+			v.emplace_back("two-channel normals", a);
+		}
+		{
+			OpenPBRSurfaceArguments a = Textured();
+			a.name = "two sets";
+			a.emissionTexture.uvSet = 1;
+			a.occlusionTexture = Slot("lightmap.png", ColorSpace::Data, 1);
+			v.emplace_back("two UV sets", a);
+		}
+		return v;
+	}
+
+	void TestVariants() {
+		for (const auto& [what, arguments] : Variants()) {
+			const MaterialGraph g = BuildOpenPBRSurface(arguments);
+			const CompileResult r = Compile(g);
+			RequireEquivalent(g, r, what);
+			Require(r.program->family.valid, what + ": not in br_openpbr_surface's family");
+			const GeneratedProgram hlsl = GenerateProgramHlsl(*r.program, Host());
+			Require(hlsl.ok, what + ": no HLSL:\n" + FormatDiagnostics(hlsl.diagnostics));
+			Require(!r.functions.empty() && r.functions.front().find(kOpenPBRSurfaceNode) != std::string::npos ||
+						!r.functions.empty() && r.functions.front().find(kOpenPBRSurfaceFunction) != std::string::npos,
+				what + ": the inlined function is not recorded");
+			std::printf("  %-22s closures %u, slots %zu, roles %zu, coverage class %s, simple %s\n", what.c_str(), r.program->surface.closures,
+				r.instance.values.size(), r.program->roles.size(), CoverageClassName(r.program->coverage.cls), r.program->surface.maySimple ? "yes" : "no");
+		}
+	}
+
+	void TestFamily() {
+		// Distinct files: a member that reads one file through two slots shares a role, which is structure, so it is a member
+		// whose layout need not nest in the maximal program's (Materials_Compiler.md §6).
+		OpenPBRSurfaceArguments full = Textured();
+		full.metalnessTexture.file = "metal.png";
+		full.roughnessTexture.file = "rough.png";
+		OpenPBRSurfaceArguments noMetal = full;
+		noMetal.metalnessTexture = {};
+		noMetal.roughnessTexture = {};
+		OpenPBRSurfaceArguments bare = full;
+		bare.baseColorTexture = {};
+		bare.metalnessTexture = {};
+		bare.roughnessTexture = {};
+		bare.emissionTexture = {};
+		const CompileResult rf = Compile(BuildOpenPBRSurface(full));
+		const CompileResult rm = Compile(BuildOpenPBRSurface(noMetal));
+		const CompileResult rb = Compile(BuildOpenPBRSurface(bare));
+		for (const CompileResult* r : { &rf, &rm, &rb }) {
+			Require(r->program->family.valid && r->program->family.id == rf.program->family.id,
+				"one family (valid " + std::to_string(r->program->family.valid) + ")\n" + FormatDiagnostics(r->diagnostics));
+			Require(r->program->family.maximal == rf.program->hash, "the full member is the maximal program");
+			RequireEquivalent(BuildOpenPBRSurface(r == &rf ? full : r == &rm ? noMetal : bare), *r, "family member");
+		}
+		Require(rm.program->hash != rf.program->hash && rb.program->hash != rm.program->hash, "absent textures specialise");
+		Require(rb.program->roles.size() < rm.program->roles.size() && rm.program->roles.size() < rf.program->roles.size(),
+			"absent textures drop their roles");
+		// Value edits share a program.
+		OpenPBRSurfaceArguments edited = full;
+		edited.baseColor = { 0.1, 0.2, 0.3 };
+		edited.metalness = 0.1;
+		edited.uvTransform.offset = { 0.5, 0.5 };
+		edited.normal.scale = 2.0;
+		edited.baseColorTexture.file = "other.png";
+		Require(Compile(BuildOpenPBRSurface(edited)).program->hash == rf.program->hash, "a value or texture edit changes the program");
+	}
+
+	void TestCoverageClass() {
+		for (const auto& [what, arguments] : Variants()) {
+			const CompileResult r = Compile(BuildOpenPBRSurface(arguments));
+			if (arguments.alphaMode == AlphaMode::Opaque) {
+				Require(r.program->coverage.cls == CoverageClass::Opaque, what + ": an opaque material has coverage");
+			}
+			if (what == "masked") {
+				const CoverageInfo& c = r.program->coverage;
+				Require(c.cls == CoverageClass::Canonical, "masked: class " + std::string(CoverageClassName(c.cls)) + ": " + c.reason);
+				Require(c.channel == 3 && c.uvSet == 0 && c.transformed, "masked: the class 1 record");
+			}
+		}
+	}
+
+	// The UV transform in D3D space: the probe texture returns the coordinate it was sampled at as its colour.
+	void TestUvTransform() {
+		OpenPBRSurfaceArguments a;
+		a.name = "uv";
+		a.baseColor = { 1.0, 1.0, 1.0 };
+		a.vertexColor = false;
+		a.baseColorTexture = Slot("probe");
+		a.uvTransform.m = { 0.4, 0.15, -0.1, 0.35 };
+		a.uvTransform.offset = { 0.3, 0.2 };
+		const MaterialGraph g = BuildOpenPBRSurface(a);
+		for (const auto& [x, y] : { std::pair{ 0.2, 0.3 }, std::pair{ 0.7, 0.9 }, std::pair{ 0.5, 0.1 } }) {
+			ReferenceInputs in = Inputs(x, y);
+			in.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> { return std::array<double, 4>{ q.uv[0], q.uv[1], 0.0, 1.0 }; };
+			const ReferenceMaterial m = Evaluate(g, in);
+			// MaterialX's (x, y) is D3D's (x, 1 - y); the transform applies in D3D space.
+			const double du = x, dv = 1.0 - y;
+			const double eu = a.uvTransform.m[0] * du + a.uvTransform.m[1] * dv + a.uvTransform.offset[0];
+			const double ev = a.uvTransform.m[2] * du + a.uvTransform.m[3] * dv + a.uvTransform.offset[1];
+			const Vec3 got = m.closures.at(0).parameters.diffuseAlbedo;
+			char buffer[256];
+			std::snprintf(buffer, sizeof(buffer), "uv transform at (%g, %g): (%.9f, %.9f), expected (%.9f, %.9f)", x, y, got.x, got.y, eu, ev);
+			Require(std::abs(got.x - eu) < 1e-12 && std::abs(got.y - ev) < 1e-12, buffer);
+		}
+	}
+
+	Vec3 Normalized(Vec3 v) {
+		const double l = std::sqrt(Dot(v, v));
+		return v * Splat(1.0 / l);
+	}
+
+	// The normal decode, as materialInputs.hlsli's DecodeMaterialNormalSample and its TBN do, plus the scale on x and y
+	// (MaterialX normalmap, glTF's normal scale; Materials_Cutover.md C3).
+	void TestNormals() {
+		const std::array<double, 4> texel{ 0.7, 0.35, 0.8, 1.0 };
+		const Vec3 t = Normalized({ 0.9, 0.1, 0.2 });
+		const Vec3 n = Normalized(Cross(t, Normalized({ 0.1, 1.0, -0.2 })));
+		const Vec3 b = Cross(n, t);
+		struct Case {
+			const char* what;
+			bool invertGreen, negate, reconstructZ, objectSpace;
+			double scale;
+		};
+		for (const Case& c : { Case{ "plain", false, false, false, false, 1.0 }, Case{ "scaled", false, false, false, false, 0.5 },
+				 Case{ "inverted green", true, false, false, false, 1.0 }, Case{ "negated", false, true, false, false, 1.0 },
+				 Case{ "two channels", true, false, true, false, 1.3 }, Case{ "object space", false, false, false, true, 1.0 },
+				 Case{ "object space, negated", true, true, false, true, 1.0 } }) {
+			OpenPBRSurfaceArguments a;
+			a.name = c.what;
+			a.normal.texture = Slot("n.png");
+			a.normal.invertGreen = c.invertGreen;
+			a.normal.negate = c.negate;
+			a.normal.reconstructZ = c.reconstructZ;
+			a.normal.objectSpace = c.objectSpace;
+			a.normal.scale = c.scale;
+			const MaterialGraph g = BuildOpenPBRSurface(a);
+			ReferenceInputs in = Inputs();
+			in.sample.values["Nworld"] = Value::Vector3(n.x, n.y, n.z);
+			in.sample.values["Tworld"] = Value::Vector3(t.x, t.y, t.z);
+			in.sample.values["Bworld"] = Value::Vector3(b.x, b.y, b.z);
+			Value model = Value::Identity(BaseType::Matrix44);
+			model.f[0] = 2.0;
+			model.f[10] = 0.5;
+			in.sample.values["matrix.object_to_world"] = model;
+			in.texels = [texel](const TextureQuery&) -> std::optional<std::array<double, 4>> { return texel; };
+			const ReferenceMaterial m = Evaluate(g, in);
+
+			Vec3 d{ 2.0 * texel[0] - 1.0, 2.0 * texel[1] - 1.0, 2.0 * texel[2] - 1.0 };
+			if (c.reconstructZ) {
+				d.z = std::sqrt(std::max(1.0 - d.x * d.x - d.y * d.y, 0.0));
+			}
+			d = Normalized(d);
+			if (c.negate) {
+				d = d * Splat(-1.0);
+			}
+			if (c.invertGreen) {
+				d.y = -d.y;
+			}
+			Vec3 expected;
+			if (c.objectSpace) {
+				expected = Normalized({ d.x * 0.5, d.y * 1.0, d.z * 2.0 }); // the inverse transpose of diag(2, 1, 0.5)
+			} else {
+				expected = Normalized(t * Splat(d.x * c.scale) + b * Splat(d.y * c.scale) + n * Splat(d.z));
+			}
+			const Vec3 got = m.closures.at(0).normal;
+			char buffer[256];
+			std::snprintf(buffer, sizeof(buffer), "normal (%s): (%.9f, %.9f, %.9f), expected (%.9f, %.9f, %.9f)", c.what, got.x, got.y, got.z, expected.x,
+				expected.y, expected.z);
+			Require(std::abs(got.x - expected.x) < 1e-6 && std::abs(got.y - expected.y) < 1e-6 && std::abs(got.z - expected.z) < 1e-6, buffer);
+		}
+	}
+
+	void TestOcclusion() {
+		OpenPBRSurfaceArguments a;
+		a.name = "occlusion";
+		a.occlusionTexture = Slot("ao.png");
+		a.occlusionTexture.channels[0] = 1;
+		a.occlusionStrength = 0.6;
+		ReferenceInputs in = Inputs();
+		in.texels = [](const TextureQuery&) -> std::optional<std::array<double, 4>> { return std::array<double, 4>{ 0.9, 0.25, 0.5, 1.0 }; };
+		const ReferenceMaterial m = Evaluate(BuildOpenPBRSurface(a), in);
+		const double expected = 1.0 + 0.6 * (0.25 - 1.0);
+		Require(std::abs(m.occlusion - expected) < 1e-12, "occlusion " + std::to_string(m.occlusion) + ", expected " + std::to_string(expected));
+	}
+
+	struct TestCase {
+		const char* name;
+		void (*run)();
+	};
+
+} // namespace
+
+int main() {
+	const TestCase tests[] = {
+		{ "variants", TestVariants },
+		{ "family", TestFamily },
+		{ "coverage class", TestCoverageClass },
+		{ "uv transform", TestUvTransform },
+		{ "normals", TestNormals },
+		{ "occlusion", TestOcclusion },
+	};
+	int failed = 0;
+	for (const TestCase& t : tests) {
+		try {
+			t.run();
+			std::printf("[pass] %s\n", t.name);
+		} catch (const std::exception& e) {
+			std::printf("[FAIL] %s: %s\n", t.name, e.what());
+			++failed;
+		}
+	}
+	std::printf("%d of %zu failed\n", failed, std::size(tests));
+	return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

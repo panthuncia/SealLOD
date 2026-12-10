@@ -156,7 +156,9 @@ endpoint rule never reads as exact). The family id hashes the function, version 
 member's material-constant slots take the maximal program's offsets (matched by source token), its roles the maximal
 numbering (`familyRole`), and `Instance::familyBlock`/`familyBindings` hold the instance in the maximal layout with absent
 inputs neutral, for running on any coalesced parent. A member with every input present is the maximal program. If a
-member's slots or roles do not nest in the maximal program's, it keeps its own layout and a note says so. Until OP9's
+member's slots or roles do not nest in the maximal program's, it keeps its own layout and a note says so. A placeholder
+texture has the same structure as a bound one, so every member builds the same maximal program; the maximal program's
+`presentMask` lists the optional inputs the function has, not every input the spec names. Until OP9's
 library functions declare their own optional inputs, the caller supplies the specs.
 
 ## 7. The compile-evaluate check
