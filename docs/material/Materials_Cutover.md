@@ -265,6 +265,100 @@ Open:
   reset in `ClearMaterialCountersCS` and moved in `BlockOffsetsCS` and by the fixed writer's waves.
 - Bit 8 for a metalness texture of 0 (above).
 
+### Stage 2 SARP check (2026-12-09)
+
+SARP SaveLab with the deployed host (BR 3c05ee07, SARP 80bd3b2; host 20:54, preprocess 21:09). Five launches, each under
+60 s, at the OP4 poses (Materials_Renderer_Storage.md §9): the OP0 pose and the terrain pose (pitch -50), stochastic,
+1711x1048. Times are GPU ms from the statistical profiler. Frame time comes from `BASICRENDERER_GPU_TIMELINE_PATH` (every
+pass timestamp of 200 to 250 frames, both queues).
+
+**SaveLab content binds to no program.**
+
+- Every launch logs `Material programs (content): 0 programs, 0 rows live`. No `bound to` line appears. 12 rows reach
+  `BindContentProgram`, all with gaps (height 11, object_triplanar 11, terrain 1; a row can have two).
+- The frame has 908 material tables at the OP0 pose (549 under 64 pixels) and 372 at the terrain pose. All stay on the
+  fixed path.
+- Cause: SARP admits static materials in batches. `CaptureMaterialUsage` builds the row and
+  `ApplyMaterialRowArtifactLocked` (MaterialManager.cpp) writes it. That path never calls `BindContentProgram`. Only
+  materials flushed through `FlushDirtyMaterial` (terrain, a few late updates) are offered to programs.
+- `LogContentProgramStats` leaves `noDescription` out of its change key. A rise in that count alone is never logged.
+- Fix (not made): bind in the row-artifact path too, or bind from the usage capture.
+- So the census (programs, pixels per bin, bins under 64 pixels) cannot be taken yet. Bind and compile cost on load is 0.
+
+**Loads.**
+
+| Launch | Programs | Ready (s from launch) | Shader store at start |
+|---|---|---|---|
+| 1, first after the deploy | on | not within 42 (pipe at 28.9 s) | 4 hits, 207 absorbed (no record), 4 compiled; pipeline builds 12.9 s and 20.8 s |
+| 2 | on | 8.1 | 215 hits, 0 compiled |
+| 3 | off | 8.0 | 215 hits |
+| 4, terrain pose | on | 11.5 | hits |
+| 5, terrain pose | off | 7.4 | hits |
+
+The first launch after the deploy re-hashed 207 variants with no record and compiled 4. That is about 30 s of startup
+before the first frame. Warm launches compile nothing.
+
+**Images, programs on against off** (lit HDR, mean |d| per pixel, 16x16 tiles):
+
+| Pose | Pair | mean_abs | tile_max | mean_ratio |
+|---|---|---|---|---|
+| OP0 | on against off | 0.026 | 0.20 | 0.9991 |
+| OP0 | on against on (noise) | 0.040 | 0.43 | 1.0039 |
+| Terrain, region off | on against off | 0.033 | 0.12 | 0.979 |
+| Terrain, region on | on against off | 0.006 | 0.08 | 0.989 |
+
+Every covered pixel has header `0x80011017` (simple slab, layout 7) in both. Headers differ only at silhouettes (1,106
+pixels on against off, 2,466 on against on). With nothing bound, these are launch-to-launch differences.
+
+**Timings.**
+
+| Pass | OP4 §9 | Programs on (launches 1, 2) | Programs off (launch 3) |
+|---|---|---|---|
+| Evaluation | 0.980-1.058 | 1.076-1.135 | 1.109-1.137 |
+| Deferred | 0.206-0.215 | 0.207-0.209 | 0.207-0.209 |
+| Guide | 0.375-0.391 | 0.374-0.392 | 0.373-0.380 |
+| Select | 0.283-0.291 | 0.278-0.287 | 0.281-0.286 |
+| Denoise temporal | 0.663-0.675 | 0.563-0.575 (1), 0.658-0.664 (2) | 0.670-0.673 |
+
+| Terrain pose | OP4 §9 | Programs on | Programs off |
+|---|---|---|---|
+| Evaluation, region off | 1.220 | 1.330-1.347 | 1.344-1.382 |
+| Region pass | 3.092-3.113 | 3.121-3.168 | 3.204-3.228 |
+| Evaluation, region on | 0.496 | 0.551-0.570 | 0.542-0.568 |
+| Deferred, region off | 0.250 | 0.238-0.239 | 0.237-0.238 |
+
+- Programs on and off measure the same, as they must with nothing bound.
+- **Evaluation on the fixed path is 8 to 13% above the OP4 run**, programs on and off alike. The region pass is 1 to 4%
+  above. Both runs were warm, on the same day, at the same poses. Not attributed: a host built before OP5 would be needed
+  for an A/B in one session. Open.
+- Denoise temporal moves between launches (0.57 in launch 1, 0.66 in launch 2, same settings). The +0.1 ms that the OP4
+  check reported is launch-to-launch variation.
+
+**Frame time** (median over the frames; both queues use one clock):
+
+| Launch | Span, first begin to last end | Busy (union over both queues) | Graphics busy | Compute busy | Begin to begin |
+|---|---|---|---|---|---|
+| OP0, on (1) | 11.50 | 10.31 | 3.37 | 6.99 | 11.72 |
+| OP0, on (2) | 11.41 | 10.21 | 3.42 | 6.83 | 11.61 |
+| OP0, off (3) | 11.45 | 10.28 | 3.40 | 6.91 | 11.66 |
+| Terrain, on (4) | 11.42 | 10.20 | 3.37 | 6.81 | 11.63 |
+| Terrain, off (5) | 11.03 | 9.88 | 3.38 | 6.46 | 11.23 |
+
+- Frame time does not move with programs at the OP0 pose: on 11.41-11.50 against off 11.45.
+- Between two launches with identical work (4 and 5, nothing bound) the frame differs by 0.4 ms (3.5%). Frame-level A/Bs
+  need several launches.
+- The busy union is close to graphics busy plus compute busy: the queues barely overlap in SARP's frame. So queue-overlap
+  attribution should be small here. The fixtures gap of stage 2b cannot be checked on SARP until content binds.
+- The timeline method is a usable frame-level measure: `BASICRENDERER_GPU_TIMELINE_PATH` and
+  `BASICRENDERER_GPU_TIMELINE_FRAMES=first:count`, then the span and busy union per frame. `frametime.py` in the session
+  scratchpad does this.
+
+**Record pool.** No launch grew the pool. It stays at its initial 64 KiB, programs on and off. The OP4 check's 172 MB
+screen-sized pool is gone.
+
+**Bad demand readback.** Not seen in five launches: no `record pool grown`, no 0xE0000000 demand, no `ExternalClient
+submission failed`. Nothing is bound in SARP, so SARP cannot reproduce it until binding works.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
