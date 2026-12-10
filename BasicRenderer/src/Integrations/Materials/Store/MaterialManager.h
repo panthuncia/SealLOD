@@ -163,10 +163,27 @@ private:
 	void FlushDirtyMaterial(Material& material, bool refreshTextureBindings = false);
 	// Content programs (docs/material/Materials_Cutover.md stage 2): converts the material's description through the library
 	// function, compiles it and binds its row to the program's bin; a description the library does not cover stays on its
-	// variant's bin. Acceptance domain; a no-op unless BR_MATERIAL_PROGRAMS is on (the default). Rows reach it only through
-	// OfferRowToContentPrograms, which ApplyMaterialRowArtifactLocked calls for every row that lands (stage 2c).
+	// variant's bin. A no-op unless BR_MATERIAL_PROGRAMS is on (the default). ApplyMaterialRowArtifactLocked offers every row that
+	// lands (stage 2c); the conversion and compile run on workers and the bind on the acceptance domain (stage 2d).
 	void OfferRowToContentPrograms(const br::render::MaterialRowArtifact& row);
-	void BindContentProgram(const std::string& name, const std::shared_ptr<const MaterialDescription>& source, unsigned int materialSlot);
+	// Returns a retired material's slot to the free list; called after its retirement ran (stage 2d).
+	void ReleaseRetiredMaterialSlot(unsigned int materialSlot);
+	// A row offered to programs: converted and compiled on workers, bound back on the acceptance domain (stage 2d).
+	struct ContentCompileJob {
+		uint32_t materialID = 0;
+		uint32_t slot = 0;
+		uint64_t revision = 0;
+		std::string name;
+		std::shared_ptr<const MaterialDescription> source;
+	};
+	struct ContentCompileResult;
+	bool ContentRowCurrent(const ContentCompileJob& job);
+	void EnqueueContentCompile(ContentCompileJob job);
+	void RunContentCompileWorker(const br::TaskContext& context);
+	static ContentCompileResult CompileContentProgram(ContentCompileJob job);
+	void ApplyContentCompileResult(const ContentCompileResult& result);
+	tbb::concurrent_queue<ContentCompileJob> m_contentCompileJobs;
+	std::atomic<uint32_t> m_contentCompileWorkers{ 0 };
 	void LogContentProgramStats(bool force);
 	void EnsureMaterialBufferCapacity(unsigned int requiredSlots);
 	void EnsureCompileFlagsBufferCapacity(unsigned int requiredSlots);

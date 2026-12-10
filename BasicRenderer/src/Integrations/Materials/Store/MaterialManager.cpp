@@ -844,59 +844,137 @@ void MaterialManager::FlushDirtyMaterials() {
 	LogContentProgramStats(false);
 }
 
+// The off-domain half of a content bind: converting the description and compiling it, which is most of a bind's cost (about
+// 0.65 ms a row). Pure: it reads the job and the static providers only.
+struct MaterialManager::ContentCompileResult {
+	ContentCompileJob job;
+	enum class Outcome { NoDescription, Glint, Gap, Failed, Compiled } outcome = Outcome::NoDescription;
+	uint32_t gaps = 0;
+	br::materials::MaterialDescriptionGraph converted;
+	slab::mg::CompileResult compiled;
+	uint64_t microseconds = 0;
+};
+
 void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArtifact& row) {
-	// Every admission path lands its row here: the batched usage commit (static import, SARP) and a flushed material's row.
-	// Binding compiles, so it runs as a posted mutation, outside the registry lock this is called under. A row that a newer
-	// one has replaced, or whose slot was retired or reused since, is skipped: the newer row makes its own offer.
+	// Every admission path lands its row here: the batched usage commit (static import, SARP) and a flushed material's row
+	// reservation. The offer is posted, because this runs under the registry lock; the conversion and compile then run on
+	// workers (EnqueueContentCompile) and the bind comes back as another posted mutation. Until then the row renders on its
+	// variant's bin, so binding is not on the load's critical path (Materials_Cutover.md stage 2d).
 	if (!MaterialProgramsEnabled() || !m_programTable) return;
-	PostMaterialMutation([this, materialID = row.materialID, slot = row.materialSlot, revision = row.sourceRevision,
-		source = row.programSource, name = row.name] {
-		{
-			RegistryLock registryLock(m_registryMutex);
-			const auto current = m_materialRowSourceRevisions.find(materialID);
-			const auto mapping = m_materialIDSlotMapping.find(materialID);
-			if (current == m_materialRowSourceRevisions.end() || current->second != revision ||
-				mapping == m_materialIDSlotMapping.end() || mapping->second != slot ||
-				slot >= m_materialUsageCounts.size() || m_materialUsageCounts[slot] == 0u) return;
-		}
-		BindContentProgram(name, source, slot);
+	PostMaterialMutation([this, job = ContentCompileJob{ row.materialID, row.materialSlot, row.sourceRevision, row.name,
+		row.programSource }]() mutable {
+		if (!ContentRowCurrent(job)) return;
+		EnqueueContentCompile(std::move(job));
 	});
 }
 
-void MaterialManager::BindContentProgram(const std::string& name, const std::shared_ptr<const MaterialDescription>& source,
-	unsigned int materialSlot) {
+bool MaterialManager::ContentRowCurrent(const ContentCompileJob& job) {
+	// The row is still this material's, at this revision, and live. A row a newer row has replaced is skipped: the newer
+	// row makes its own offer. A retired slot cannot have a new owner yet (ReleaseRetiredMaterialSlot runs after the
+	// retirement), so a slot that passes here is the job's until this acceptance task ends.
+	RegistryLock registryLock(m_registryMutex);
+	const auto current = m_materialRowSourceRevisions.find(job.materialID);
+	const auto mapping = m_materialIDSlotMapping.find(job.materialID);
+	return current != m_materialRowSourceRevisions.end() && current->second == job.revision &&
+		mapping != m_materialIDSlotMapping.end() && mapping->second == job.slot &&
+		job.slot < m_materialUsageCounts.size() && m_materialUsageCounts[job.slot] != 0u;
+}
+
+void MaterialManager::EnqueueContentCompile(ContentCompileJob job) {
+	m_contentCompileJobs.push(std::move(job));
+	// At most a few workers; each drains the queue.
+	constexpr uint32_t kMaxWorkers = 4u;
+	uint32_t workers = m_contentCompileWorkers.load(std::memory_order_acquire);
+	while (workers < kMaxWorkers) {
+		if (!m_contentCompileWorkers.compare_exchange_weak(workers, workers + 1u, std::memory_order_acq_rel)) continue;
+		const bool submitted = m_snapshotCommitScope.Valid() && TaskSchedulerManager::GetInstance().SubmitCpu(
+			m_snapshotCommitScope, TaskLane::Background, TaskDomain::General, "MaterialManager::CompileContentPrograms",
+			[this](const br::TaskContext& context) { RunContentCompileWorker(context); });
+		if (!submitted) m_contentCompileWorkers.fetch_sub(1u, std::memory_order_acq_rel);
+		break;
+	}
+}
+
+void MaterialManager::RunContentCompileWorker(const br::TaskContext& context) {
+	for (;;) {
+		ContentCompileJob job;
+		while (!context.StopRequested() && m_contentCompileJobs.try_pop(job)) {
+			auto result = std::make_shared<ContentCompileResult>(CompileContentProgram(std::move(job)));
+			PostMaterialMutation([this, result] { ApplyContentCompileResult(*result); });
+		}
+		m_contentCompileWorkers.fetch_sub(1u, std::memory_order_acq_rel);
+		// A job pushed after the queue looked empty, while every worker was still counted, has no worker: take it.
+		if (context.StopRequested() || m_contentCompileJobs.empty()) return;
+		if (m_contentCompileWorkers.fetch_add(1u, std::memory_order_acq_rel) >= 4u) {
+			m_contentCompileWorkers.fetch_sub(1u, std::memory_order_acq_rel);
+			return;
+		}
+	}
+}
+
+MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(ContentCompileJob job) {
+	ZoneScopedN("MaterialManager::CompileContentProgram");
+	ContentCompileResult result;
+	result.job = std::move(job);
+	const auto start = std::chrono::steady_clock::now();
+	const auto finish = [&] {
+		result.microseconds = static_cast<uint64_t>(
+			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+	};
+	const std::shared_ptr<const MaterialDescription>& source = result.job.source;
+	if (!source) return result;
+	// Glints: the program host does not provide their words yet (stage 3), so a glint material keeps its variant's bin.
+	if (source->glintEnabled) {
+		result.outcome = ContentCompileResult::Outcome::Glint;
+		return result;
+	}
+	result.converted = br::materials::BuildMaterialDescriptionGraph(*source);
+	if (!result.converted.Covered()) {
+		result.outcome = ContentCompileResult::Outcome::Gap;
+		result.gaps = result.converted.gaps;
+		finish();
+		return result;
+	}
+	result.compiled = slab::mg::CompileMaterial(result.converted.graph, ContentProgramProviders(), ContentProgramOptions());
+	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
+		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
+	finish();
+	return result;
+}
+
+void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& result) {
 	if (!MaterialProgramsEnabled() || !m_programTable) return;
-	ZoneScopedN("MaterialManager::BindContentProgram");
+	if (!ContentRowCurrent(result.job)) return;
+	ZoneScopedN("MaterialManager::ApplyContentCompileResult");
 	ContentProgramStats& stats = m_contentProgramStats;
-	if (!source) {
+	const unsigned int materialSlot = result.job.slot;
+	const std::string& name = result.job.name;
+	switch (result.outcome) {
+	case ContentCompileResult::Outcome::NoDescription:
 		++stats.noDescription;
 		m_programTable->UnbindRow(materialSlot);
 		return;
-	}
-	// Glints: the program host does not provide their words yet (stage 3), so a glint material keeps its variant's bin.
-	if (source->glintEnabled) {
+	case ContentCompileResult::Outcome::Glint:
 		++stats.hostGlintRows;
 		m_programTable->UnbindRow(materialSlot);
 		return;
-	}
-	const auto start = std::chrono::steady_clock::now();
-	const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialDescriptionGraph(*source);
-	if (!converted.Covered()) {
+	case ContentCompileResult::Outcome::Gap:
 		++stats.gapRows;
 		for (uint32_t bit = 0; bit < 32u; ++bit) {
-			if ((converted.gaps & (1u << bit)) != 0u) ++stats.gaps[1u << bit];
+			if ((result.gaps & (1u << bit)) != 0u) ++stats.gaps[1u << bit];
 		}
 		m_programTable->UnbindRow(materialSlot);
 		return;
-	}
-	const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, ContentProgramProviders(), ContentProgramOptions());
-	if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) {
+	case ContentCompileResult::Outcome::Failed:
 		++stats.failedRows;
 		spdlog::warn("Material programs: '{}' does not compile; it keeps its variant's bin:\n{}", name,
-			slab::mg::FormatDiagnostics(compiled.diagnostics));
+			slab::mg::FormatDiagnostics(result.compiled.diagnostics));
 		m_programTable->UnbindRow(materialSlot);
 		return;
+	case ContentCompileResult::Outcome::Compiled:
+		break;
 	}
+	const slab::mg::CompileResult& compiled = result.compiled;
 	auto sourceIt = m_contentSources.find(compiled.program->hash.value);
 	if (sourceIt == m_contentSources.end()) {
 		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, ContentProgramProviders())).first;
@@ -911,8 +989,8 @@ void MaterialManager::BindContentProgram(const std::string& name, const std::sha
 	const MaterialTextureFallbacks fallbacks = TextureFallbacks();
 	const auto resolve = [&](uint32_t, const slab::mg::RoleBinding& role) {
 		::materials::ProgramTextureBinding t;
-		const auto found = converted.textures.find(role.file);
-		if (found == converted.textures.end() || !found->second || !m_descriptorService) return t;
+		const auto found = result.converted.textures.find(role.file);
+		if (found == result.converted.textures.end() || !found->second || !m_descriptorService) return t;
 		const std::shared_ptr<TextureAsset>& texture = found->second;
 		const auto image = texture->ImagePtr();
 		if (!image && fallbacks.white == MaterialTextureFallbacks::kUnset) return t;
@@ -923,8 +1001,7 @@ void MaterialManager::BindContentProgram(const std::string& name, const std::sha
 		return t;
 	};
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve);
-	stats.compileMicroseconds += static_cast<uint64_t>(
-		std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+	stats.compileMicroseconds += result.microseconds;
 	if (!error.empty()) {
 		++stats.failedRows;
 		spdlog::warn("Material programs: '{}' does not bind ({}); it keeps its variant's bin", name, error);
@@ -1339,7 +1416,9 @@ MaterialManager::ReserveMaterialUsage(
 						// rather than writing it from whatever thread released
 						// the reservation.
 						m_slotsNeedingSignatureReset.push(mapping->second);
-						m_freeMaterialSlots.push_back(mapping->second);
+						// Freed after the mutations already posted, which may include this material's retirement from
+						// DecrementMaterialUsageCount (stage 2d): a new owner must not take the slot before it ran.
+						PostMaterialMutation([this, slot = mapping->second] { ReleaseRetiredMaterialSlot(slot); });
 						m_materialIDSlotMapping.erase(mapping);
 					}
 				}
@@ -1850,6 +1929,7 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 	const uint32_t materialID = material.GetMaterialID();
 	// Registry half: the count, and slot recycling once it reaches zero.
 	bool reachedZero = false;
+	bool releaseSlot = false;
 	unsigned int materialSlot = 0;
 	{
 		RegistryLock registryLock(m_registryMutex);
@@ -1866,8 +1946,11 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 			if (m_pendingMaterialUsageCounts.contains(materialID)) {
 				m_materialReservationOwnedIDs.insert(materialID);
 			} else {
-				m_freeMaterialSlots.push_back(materialSlot);
+				// The slot returns to the free list only after the retirement below has run (ReleaseRetiredMaterialSlot).
+				// Freed here, a new owner could take it and have its row applied before a posted retirement journals
+				// the zero row and unbinds the program row over it (Materials_Cutover.md stage 2d).
 				m_materialIDSlotMapping.erase(materialID);
+				releaseSlot = true;
 			}
 		}
 	}
@@ -1889,13 +1972,22 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 	};
 	if (OnMaterialAcceptanceDomain()) {
 		retire(material);
+		if (releaseSlot) ReleaseRetiredMaterialSlot(materialSlot);
 		return;
 	}
 	// UpdateMaterialTextureUsage only needs the material's texture list, which
 	// the caller owns for the duration of this call, so it is resolved now and
 	// the rest is applied on the acceptance domain.
 	auto textures = CollectMaterialTextureResources(material);
-	PostMaterialMutation([this, materialID, materialSlot, textures = std::move(textures)] {
+	PostMaterialMutation([this, materialID, materialSlot, releaseSlot, textures = std::move(textures)] {
+		if (!releaseSlot) {
+			// The slot stayed with a queued admission (m_materialReservationOwnedIDs). If that admission committed while
+			// this waited, the material is live in the slot again and there is nothing to retire.
+			RegistryLock registryLock(m_registryMutex);
+			const auto mapping = m_materialIDSlotMapping.find(materialID);
+			if (mapping != m_materialIDSlotMapping.end() && mapping->second == materialSlot &&
+				materialSlot < m_materialUsageCounts.size() && m_materialUsageCounts[materialSlot] != 0u) return;
+		}
 		if (m_programTable) m_programTable->UnbindRow(materialSlot);
 		auto& tracked = m_trackedMaterialTextures[materialID];
 		tracked.clear();
@@ -1910,7 +2002,14 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 		m_ingestedMaterialSourcesByID.erase(materialID);
 		m_dirtyMaterialIDSet.erase(materialID);
 		std::erase(m_dirtyMaterialIDs, materialID);
+		if (releaseSlot) ReleaseRetiredMaterialSlot(materialSlot);
 	});
+}
+
+void MaterialManager::ReleaseRetiredMaterialSlot(unsigned int materialSlot) {
+	// Acceptance domain, after the slot's retirement (unbind, zero row) ran: only now may a new owner take the slot.
+	RegistryLock registryLock(m_registryMutex);
+	m_freeMaterialSlots.push_back(materialSlot);
 }
 
 void MaterialManager::UpdateMaterialTextureUsage(const Material& material, int delta) {

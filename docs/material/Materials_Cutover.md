@@ -453,6 +453,53 @@ The fixed-path 8-13% seen in the OP4 SARP check does not appear: evaluation is f
 **Pool and errors.** No `record pool grown` line: the pool stays at 16,384 words (64 KiB). No `record cursor read
 back` error, no 0xE0000000, no refused demand, no bind warning in any launch.
 
+### Stage 2d: slot reuse ordered with retirement; binding off the critical path (done 2026-12-09)
+
+**The terrain defect: cause.** In `DecrementMaterialUsageCount`, a material retiring off the acceptance domain returned
+its slot to the free list at once. Its retirement was posted to run later: unbind the program row, mark the upload
+signature invalid, and journal the zero row. In between, a new owner could take the slot, and its row could land
+(`ApplyMaterialRowArtifactLocked` runs from a commit task that does not drain posted mutations). The late retirement then
+journalled a zero row over the new owner's row and unbound its program row. A zero row gives base colour 0 and wrong
+normals.
+
+This fits the SARP check: terrain went bad only on reused slots (869, 1367, 1324) and stayed good on a fresh one (1427).
+Programs make the window wide: with programs on, the acceptance domain spent 3.4 s on binds, so posted retirements
+waited longer. The same race exists with programs off, just narrower. Neither lead in the check was the cause. Program bins
+use the registry's slots, but slots are never reclaimed and the program key (bit 63) collides with no compile flag.
+
+**The fix.**
+- A slot returns to the free list only after its retirement has run (`ReleaseRetiredMaterialSlot`). On the acceptance
+  domain this happens right after the inline retirement. Otherwise it happens at the end of the posted retirement.
+- A cancelled reservation frees its slot through a posted mutation too. That puts the free after any retirement already
+  posted for the material.
+- A posted retirement whose slot stayed with a queued admission is skipped if that admission committed meanwhile (the
+  material is live in the slot again).
+- Because a slot cannot change owner until its retirement has run, an offer's check stays true until the acceptance task
+  that made it ends. This closes lead (a) as well.
+
+Not reproduced in the demo: its retirements run on the acceptance domain, where the race cannot occur. No test can reach
+it without a device: the slot logic lives in `MaterialManager`.
+
+**Binding off the critical path.** `OfferRowToContentPrograms` posts the offer. The offer queues a job
+(`EnqueueContentCompile`). Up to four background workers (`SubmitCpu`, Background lane) convert and compile the job
+(`CompileContentProgram`, pure), then post the result. `ApplyContentCompileResult` checks the row again (same material,
+same revision, still live; `ContentRowCurrent`), then counts the outcome and binds or unbinds. Only HLSL generation for a
+new program and `BindRow` run on the acceptance domain. Until its result is bound, a row renders on its variant's bin.
+So the 3.4 s of converting and compiling no longer holds up row admission, and it runs about four times wider. The log's
+"ms converting and compiling" is now worker time. No disk cache was added: with binding off the critical path, a cache
+would save CPU but not readiness. Revisit if SARP readiness is still behind.
+
+**Warming program shaders.** No change was needed. Program pipelines are recorded in the compile manifest like any
+bundle: the deployed manifest holds 12 `MATERIALS_EVALUATE_PROGRAM` lines. Their generated sources persist in the
+renderer folder (`generated/MaterialsPrograms`, 12 files). The preprocessor registers the same include prefixes
+(`RegisterRendererShaderIncludePrefixes` from `PSOManager::initializeShaderCompiler`), so its replay compiles them. The
+stage 2c first launch compiled 11 because that was the first time programs bound in SaveLab: the preprocess before it had
+no program lines to replay. From the next preprocess on, a program is compiled at runtime only the first time its content
+appears. A program generated for new content, or after a generator version change, still compiles once at runtime.
+
+Demo check: 19 rows live through the worker path, timings as stage 2c. Images, programs on against the warm off captures
+(fixtures and gltfext, deferred and stochastic): tile_max 0.013-0.035, mean_ratio 0.9999-1.0003.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
