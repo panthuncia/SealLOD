@@ -270,7 +270,27 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		names.push_back(source.fileName);
 		written.push_back(source);
 	}
-	result.programs = defines.size() - result.reyesVariants - result.voxelVariants;
+	// The proxy program (stage 5c): every material renders through it until its own program is live, on every geometry.
+	if (const auto* proxy = br::render::BrMaterialProxyProgram()) {
+		std::string error;
+		auto programDefines = br::render::WriteContentProgramSource(proxy->source, error);
+		if (programDefines.empty()) {
+			spdlog::warn("Content material programs: the proxy program not written: {}", error);
+		} else {
+			std::vector<org::modules::PipelineShaderDefine> all;
+			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
+				all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
+			for (auto& define : programDefines) all.push_back(std::move(define));
+			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL" }) {
+				auto defs = all;
+				if (variant[0] != L'\0') defs.push_back({ variant, L"1" });
+				defines.push_back(std::move(defs));
+				names.push_back(proxy->source.fileName + " (proxy)");
+				++result.proxyVariants;
+			}
+		}
+	}
+	result.programs = defines.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants;
 	if (!defines.empty()) InitializeShaderArtifactCompiler();
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Shaders", defines.size(),
 		[&](std::size_t index) {
@@ -305,10 +325,10 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 
 std::string br::assets::ContentMaterialPrograms::Describe() const
 {
-	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants); {} not covered (gaps), {} did "
-		"not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} displacing pass "
-		"bundles compiled with it",
-		descriptions, programs, reyesVariants, voxelVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
+	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants); {} not "
+		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
+		"displacing pass bundles compiled with it",
+		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
 		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles);
 }
 

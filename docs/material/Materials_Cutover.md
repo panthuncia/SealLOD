@@ -77,8 +77,8 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | Split into 5a-5d below |
 | 5a | SaveLab baseline | Deploy and preprocess after DT; SARP's capture path reads an exact frame (`at_frame` or its equivalent); one combined SaveLab check: readiness, compiles, bound rows, programs on against off and off against off at an exact frame, per-pixel noise by cause, evaluation time (P1). | Noise floor measured and stated for later SaveLab gates. | Done 2026-12-10 (§5). SARP `frame.capture` takes `at_frame`; readback captures now take their requests at preparation, which fixed a capture split across two frames. Exact-frame noise: base 0.007%, normal and lit at most 0.36%. Programs on against off: triplanar (hash, 4d) and two-sided back-face normals (open). P1 +0.10-0.18 ms. |
 | 5b | Upfront compiles | Rest of D1 (voxel variants at bind; remove `GeometryVariantDemand` and its readback), D6 (the preprocess derives the displacement set from static content: one preprocess suffices), the runtime-compile case of 4f (driftwood programs missed by the preprocess), P3 (host kernel compile time). | Warm SaveLab launch: 0 runtime compiles of any kind, after one preprocess; P3 compile time before and after. || Done 2026-12-10 (§5). Warm SaveLab launches compile 0 shaders, also across a stochastic lighting toggle (a 20 ms rebuild on the build thread, 0 ms waiting for pipelines; was 11.8-13.7 s on the render thread). Variant-selecting settings rebuild the graph; the preprocess warms every switchable deferred variant from a fixed list. D7 fixed in the program resolve; the 5a rock tables were triplanar (a pick report misattribution). One preprocess warms everything: 37 programs, 2 Reyes and 12 voxel variants, both normal decodes. P3: program bins compile without embedded debug info, -35% DXC time. |
-| 5c | Proxy program | The always-compiled constant-slab proxy replaces "old variant bin until ready". | Cold start: no frame waits on a compile; proxies visible, then replaced. | |
-| 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | |
+| 5c | Proxy program | The always-compiled constant-slab proxy replaces "old variant bin until ready". | Cold start: no frame waits on a compile; proxies visible, then replaced. | Done 2026-12-10 (§5). One built-in program, a constant OpenPBR surface from 7 instance values per material; compiled by the preprocess in its 3 variants. SaveLab: 3,815 rows on the proxy until their programs go live, 0 compiles, proxies visible then replaced. |
+| 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | Done 2026-12-10 (§5). Bistro: coalesced and uncoalesced surfaces equal within launch noise; 6 bins with pixels to 5 at a 20,000-pixel threshold, none at 8,192. SaveLab: 15 programs in 12 families, no member with pixels has a family mate, so no bin goes away. P1: empty steps 0.05 ms, the rest is the programs' per-pixel cost (open, OP6). P2: equal branches fused, 108 to 36 branches for 7 slots. |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | |
@@ -2341,6 +2341,120 @@ lit 0.14%.
 `docs/renderer-architecture.md`; this document. ClusterLOD: `include/CLod/CLodMeshAsset.h` (`VoxelPageCount`). SARP:
 `docs/preprocessing.md`. Scratch: `s5b_d7.py` (triplanar mask from picks, opposite normals), `p3/time_dxc.py`.
 
+### Stage 5c: the proxy program (done 2026-12-10)
+
+**What changed.**
+- `BrMaterialProxyProgram()` (BrMaterialPrograms.cpp) compiles `br_openpbr_surface` once with sentinel values. Its
+  constants are base colour, metalness, roughness, diffuse roughness, dielectric F0, metal F0 scale and emission. The
+  sentinels map each constant slot to its field. Every value is instance data, so one program serves every material.
+- `MakeBrMaterialProxyInstance` fills those values from a material's library arguments. A textured input counts as a
+  mid texel (0.5). An emission texture turns emission off. The proxy is opaque and two-sided.
+- `MaterialManager::CompileContentProgram` makes the proxy instance with the program. `BindRow` takes it. A row with
+  no live binding gets a proxy instance row. When the proxy is built and published, the row goes live on it. When its
+  own program goes live, the proxy instance is freed.
+- The proxy wants its Reyes patch and voxel variants. Its table entry is made by the first content bind, so a process
+  with programs off has no proxy steps.
+- The preprocess writes the proxy's file and compiles its three variants (`proxyVariants` in
+  `ShaderArtifactCompilation`).
+- Test switch: `BR_TEST_PROGRAM_LIVE_DELAY_COMMITS=N` holds each binding N commits after its pipeline is ready.
+- Stats: `proxyRows`; the content log says "N rows live (M on the proxy)".
+
+**Gate (SaveLab, census pose, after one deploy and one preprocess).** The preprocess line: "37 programs compiled (2
+Reyes variants, 12 voxel variants, 3 proxy variants)". Launch with `BR_TEST_PROGRAM_LIVE_DELAY_COMMITS=600`:
+- The proxy and its variants were live 0.6 s after the first binds. 3,815 rows went live on the proxy (3,323 still on
+  it at the first log). The programs replaced it once the delay ran out; at the end 0 rows were on the proxy.
+- The shader store: 0 compiled, 0 absorbed. No frame waited: `shader_compile_tasks` stayed 0.
+- Captures: the first shows objects in flat constant colours (trees, rocks), the terrain unchanged (fixed path). The
+  second shows the textured programs. Base colour differs by 146% between them, so proxies are visible.
+
+**Open.** The proxy is much brighter than SaveLab's content. A textured base colour counts as 0.5 grey, and Skyrim's
+textures are dark (mean base 0.028 against 0.067 on the proxy). A texture's mean (from its smallest mip) would be closer.
+A proxy instance is not repacked when its material's values change while it waits.
+
+### Stage 5d: coalescing; fused branches; P1 (done 2026-12-10)
+
+**Coalescing (BrMaterialPrograms.cpp, `Coalesce`).**
+- Every 8 commits the table reads the per-bin pixel counts back (`Materials::Evaluation::PixelCounts`, the
+  MaterialManager's buffer, `SetPixelCountBuffer`).
+- A live content program of a family, with 1 to 8,191 pixels at two readbacks in a row, coalesces into its smallest live
+  superset in the family. Smallest: fewest extra optional inputs, then the lowest hash. The parent's geometry variants
+  must be live where the child's are. Neither may displace. Larger members are tried first, a parent does not
+  coalesce, and a coalesced program is no parent.
+- At bind, each content row keeps its family block, family bindings, and their textures resolved by family role. A
+  moved row gets an instance of the parent: the family block cut to the parent's block size (the layouts nest), and the
+  parent's roles mapped through `familyRole`. Absent textures resolve to no descriptor, which samples white, the
+  family's neutral texel.
+- The child keeps its instances and its bin, which runs empty. The coalescing stays until the row rebinds: a coalesced
+  bin's pixels are not counted apart.
+- A row waiting for its program renders through a live family parent before the constant proxy.
+- Switches: `BR_MATERIAL_COALESCE_PIXELS` (default 8192; 0 turns it off), `BR_TEST_COALESCE_ALL=1` (every member
+  with a parent, whatever its pixels).
+- Logs: "N bins with pixels (M program bins, K under 64 pixels); C programs coalesced, R rows moved to a parent", with
+  each live program's family, mask and pixels.
+
+**Image check (Bistro, demo, scratch scenario `Coal5d.cs`).** Held view, `renderer.deterministic` on, capture at frame
+1800. Bistro has one family with two members: mask 007 (3.9 M pixels) and the string lights, mask 006 (10,902-11,065
+pixels). Depth is equal at every pixel between launches.
+
+| Pair | Base colour pixels differing | Normal-roughness | Specular-AO, emissive, slab header |
+|---|---|---|---|
+| uncoalesced against uncoalesced (noise) | 17 | 1,226 (0.030%) | 0 |
+| uncoalesced against all coalesced | 4 | 387 (0.009%) | 0 |
+| uncoalesced against threshold 20,000 | 22 | 1,864 (0.046%) | 0 |
+
+The coalesced images are equal within launch noise. The OpenPBR family's absent inputs are all textures with a white
+neutral texel, which the parent multiplies in, so they are exact identities.
+
+**Bin count.**
+- Bistro: 6 bins with pixels. The threshold-20,000 launch coalesced the string lights after two readbacks: 5 bins.
+  At 8,192 nothing coalesces in this view (the string lights have 10,902 pixels).
+- SaveLab: 15 programs in 12 families. The one family with 3 members (masks 000, 001, 009) has 0 pixels at the census
+  pose. The small programs (2, 19 and 28 pixels) have no family mate. So coalescing removes no bin: 9 bins with pixels
+  before and after. Families split on structure (channels, colour spaces, normal decode), as stage 1 found.
+
+**P1 explained.** Statistical profiler, census pose, `EvaluateMaterialGroupsPass`, one launch each:
+
+| Launch | Steps | Bins with pixels | ms |
+|---|---|---|---|
+| Programs off | 16 (13 after the proxy fix) | | 1.004 |
+| Programs on | 34 | 9 | 1.175, 1.172 |
+| Programs on, empty steps left out (`BR_TEST_SKIP_EMPTY_BINS=1`, test only) | 9 | 9 | 1.129 |
+
+- Each step binds a pipeline and issues an indirect dispatch, empty or not. 25 empty steps cost 0.046 ms (about 1.8
+  µs each). With programs on, the fixed variants' bins stay registered and empty, and each program has empty steps
+  for its unused variants and the proxy.
+- The other 0.125 ms (12%) is the programs' own evaluation of the same pixels.
+- Not removed. Skipping empty bins from the last readback is unsafe (a bin that gains pixels is not evaluated until
+  the next readback), so the switch is a test switch. Removing the empty steps needs a GPU-side step list or fewer
+  registered bins; the per-pixel cost is OP6 work.
+
+**Fused branches (P2; SlabCore `MaterialHlsl.cpp`, generator 10).** Sibling lazy conditionals in one block with the
+same condition, neither reading the other, become one branch. Materials_Codegen.md §3.
+
+| Program | Lines | Branches | DXIL bytes |
+|---|---|---|---|
+| Triplanar, two textures, before | 907 | 24 | 32,504 |
+| after | 835 | 12 | 32,008 |
+| Triplanar, seven slots, before | 2,806 | 108 | 85,244 |
+| after | 2,374 | 36 | 82,704 |
+
+The SaveLab triplanar program is 883 lines (955 at stage 4f). Left: a lazy side that reaches another lazy conditional
+emits that conditional's nodes before the outer branch, so their work is not skipped.
+
+**Tests.** `TestFusedBranches` (MaterialCompilerTests); TestTriplanar requires exactly 12 branches. Material, Slab,
+Mtlx, OpenRenderGraph, StateGraph and SARPSourceAudit tests pass (116).
+
+**Traps.**
+- `small` and `near` are Windows macros (`rpcndr.h`, `minwindef.h`); do not name variables so.
+- A demo capture without `renderer.deterministic` differs in depth at every pixel (jitter), even at one `at_frame`.
+
+**Files.** BasicRenderer: `src/Integrations/Materials/Programs/BrMaterialPrograms.h/.cpp`,
+`src/Integrations/Materials/Store/MaterialManager.h/.cpp`, `src/Integrations/Materials/Evaluation/BrMaterialEvaluation.cpp`,
+`src/Pipeline/ShaderCompilation/ShaderArtifactCompilation.cpp`, `include/BasicRenderer/Assets/ShaderArtifactCompilation.h`,
+`Plugins/Materials/SlabCore` (`MaterialHlsl.h/.cpp`, `MaterialCompilerTests.cpp`, `MaterialLibraryTests.cpp`),
+`docs/material/Materials_Codegen.md`, `Materials_Program_Bins.md`, this document. SARP: `docs/preprocessing.md`.
+Scratch: `s5d/Coal5d.cs`, `s5d/run.sh`, `s5d/cmp.py`.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -2397,8 +2511,8 @@ Open for stage 2:
 | D4 | Graph builds failed on alias placement ("overlapping unordered lifetimes", size 34078720), about half the launches with `BR_DEMO_TERRAIN_RVT=1`. | Fixed in stage DT (§5) | Cause: a staged build's frame placement packed resources over legacy-interop textures the running graphs still held (noted after the S epoch placed them). ORG `Keeping` now holds such pins' bytes. 0 failed builds in 60+ launches since. |
 | D5 | The CLod work graph's Reyes path does not compile: with `clodWorkGraphReyesVisibility` on, `workGraphCulling.hlsl` fails (`splitDiceOutputCounts` index 4 out of bounds; `DecodeSkinnedPosition` called with 7 of 9 arguments). With the compute software raster, the work graph backend draws no Reyes at all. Predates 4c2. | Before stage 14 (work graph is secondary; keep it compiling) | 4c2's asynchronous work graph build is built but not shown live because of this. |
 | D6 | A dispatch change is warmed only on the second preprocess: the first launch after the change records the pass lines, and the next preprocess compiles them. Until then the new dispatch compiles in the background (the old one serves). | Fixed in stage 5b (§5) | The second displacing program was the other normal decode of the same description. The preprocess now compiles both decodes, so its displacement set holds both programs and one preprocess writes the dispatch the runtime uses (0 store compiles on the next launches). |
-| P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. Stage 5a (census pose, three launches each): 1.041, 1.064, 1.073 off; 1.177, 1.187, 1.223 on (+0.10-0.18 ms, 10-17%). | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
-| P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | 5 | Stage 4f: the density was a parameter per call, which kept the slots' coordinates apart. Shared now: the SaveLab triplanar program went from 1,408 to 955 lines, cellnoise calls 36 to 18; weights, tap coordinates and hashes are computed once for all slots. Left: each file keeps its own plane and tap branches with equal conditions; fusing them is a generic codegen change for stage 5's maximal programs. Compile time is the host kernel's, not the program's: a lone program compile took 6.3 s at runtime; demo and preprocess compiles 7.7-14.2 s wall in parallel. Other programs are 165-331 lines. |
+| P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. Stage 5a (census pose, three launches each): 1.041, 1.064, 1.073 off; 1.177, 1.187, 1.223 on (+0.10-0.18 ms, 10-17%). | Explained in stage 5d (§5); open for OP6 | Stage 5d: 1.175 ms on, 1.004 off; 34 steps on, 9 with pixels. 25 empty steps cost 0.046 ms (about 1.8 µs each; test switch `BR_TEST_SKIP_EMPTY_BINS`, 1.129 ms). The other 0.125 ms is the programs' own per-pixel cost. Coalescing does not help on SaveLab (no family mates with pixels). Removing the empty steps needs a GPU-side step list or fewer registered bins. |
+| P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | Fixed in stage 5d (§5), one codegen gap left | Stage 4f: the density was a parameter per call, which kept the slots' coordinates apart. Shared now: the SaveLab triplanar program went from 1,408 to 955 lines, cellnoise calls 36 to 18; weights, tap coordinates and hashes are computed once for all slots. Left: each file keeps its own plane and tap branches with equal conditions; fusing them is a generic codegen change for stage 5's maximal programs. Stage 5d fused them (generator 10): 7 slots 108 to 36 branches, 2,806 to 2,374 lines; the SaveLab program 883 lines. Left: a lazy side that reaches another lazy conditional emits its nodes before the outer branch. Compile time is the host kernel's, not the program's: a lone program compile took 6.3 s at runtime; demo and preprocess compiles 7.7-14.2 s wall in parallel. Other programs are 165-331 lines. |
 | P3 | A lone program compile takes about 6.3 s at runtime (stage 4f), and the host kernel dominates it, not the program (programs are 165-955 lines). It bounds cold binds and preprocess time. | Partly done in stage 5b (§5) | Embedded debug info was a third of each host kernel compile (DXC alone: 3.57-3.73 s with it, 2.37-2.40 s without). Program bins now compile without it (`BR_SHADER_OMIT_DEBUG_INFO`; `BR_PROGRAM_SHADER_DEBUG_INFO=1` keeps it). Validation costs nothing measurable. Not done: shared precompiled host parts (needs DXIL libraries and linking) and a smaller include set. |
 | D7 | Two-sided foliage: programs and the fixed path write opposite normals on back faces. SaveLab census pose (stage 5a): 21,012 pixels (1.6%) with median normal dot -0.999; pine and driftwood branches, a merged cliff part. Roughness, specular-AO and emissive are equal. It is most of the lit difference outside triplanar (1.07% against 0.15% noise). | Fixed in stage 5b (§5) | The fixed path was right: a two-sided back face shades with the normal facing the viewer. The program resolve now flips it too (`materials_program_pixel.hlsli`). Opposite normals outside triplanar: 21,012 pixels to 397. The two rock tables were triplanar: the pick report named palette slot 0, not the slot the pixel used (it now prints `resolved material:`). |
 | A1 | General asynchronous pipeline replacement. Today a variant switch either rebuilds the graph (settings, stage 5b) or has its own code. | Future, not scheduled | One mechanism: a variant key per consumer, the old pipeline serves while the new one builds, switching grouped so one frame never mixes old and new. First users: 4c2's `CLodDisplacementVariants` switching, ray-tracing state objects (`MakeRayTracingPipeline`, synchronous), work graphs, and `PipelineState::Bound()` waits for undeclared pipelines. |

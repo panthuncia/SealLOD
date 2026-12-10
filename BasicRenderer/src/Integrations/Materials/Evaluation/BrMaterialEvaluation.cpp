@@ -179,8 +179,28 @@ namespace br::render {
                 if (!update || !materials) return false;
                 VisitMaterialEvaluationPrograms(*materials, terrainRegion, update->outputType,
                     [&](MaterialCompileFlags, MaterialCompileFlags shaderKey, uint32_t slot) {
+                        // Test switch (P1): steps of bins empty at the last pixel count readback are left out. Not safe: a bin
+                        // that gains pixels before the next readback is not evaluated.
+                        static const bool skipEmpty = [] {
+                            char* value = nullptr;
+                            size_t length = 0;
+                            const bool set = _dupenv_s(&value, &length, "BR_TEST_SKIP_EMPTY_BINS") == 0 && value != nullptr && value[0] == '1';
+                            free(value);
+                            return set;
+                        }();
+                        if (skipEmpty && BrMaterialBinWasEmpty(slot)) return;
                         frame.programs.push_back({ static_cast<uint64_t>(shaderKey), slot });
                     });
+                {
+                    // The step count (one pipeline and one indirect dispatch each, empty or not; Materials_Cutover.md P1), on change.
+                    static std::atomic<uint64_t> logged{ ~0ull };
+                    uint32_t programBins = 0;
+                    for (const auto& program : frame.programs) programBins += IsMaterialProgramBinKey(program.key) ? 1u : 0u;
+                    const uint64_t key = (uint64_t{ programBins } << 32) | frame.programs.size();
+                    if (logged.exchange(key, std::memory_order_relaxed) != key)
+                        spdlog::info("Material evaluation: {} steps ({} program bins, {} fixed-path variant bins)", frame.programs.size(),
+                            programBins, frame.programs.size() - programBins);
+                }
                 if (frame.programs.empty()) return true;
                 frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, CLodReyesUseNormalMaps() ? 1u : 0u);
                 frame.constants.emplace_back(VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT, std::bit_cast<uint32_t>(CLodReyesTerrainNormalBlend()));

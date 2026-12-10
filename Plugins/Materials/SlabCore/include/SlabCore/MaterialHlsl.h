@@ -42,8 +42,9 @@ namespace slab::mg {
 	// read passes the slot's byte offset, so the host can tell set slots from unset ones). 7: OP5 stage 3e (FeedbackFootprint and
 	// kFeedbackBaseCount: footprint feedback per coordinate base). 8: OP5 stage 4b (a passthrough custom node receives its
 	// derivative input as a dual: the value, then its two screen gradients). 9: OP5 stage 4d (lazy conditionals: a conditional
-	// one of whose sides alone reads a texture or a custom node is a branch, and the unselected side is not evaluated).
-	inline constexpr uint32_t kHlslGeneratorVersion = 9;
+	// one of whose sides alone reads a texture or a custom node is a branch, and the unselected side is not evaluated). 10: OP5
+	// stage 5d (fused branches: lazy conditionals in one block with the same condition share one branch).
+	inline constexpr uint32_t kHlslGeneratorVersion = 10;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {

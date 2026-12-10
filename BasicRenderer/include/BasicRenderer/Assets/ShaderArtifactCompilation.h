@@ -55,6 +55,8 @@ struct ContentMaterialPrograms {
 	std::size_t reyesVariants = 0;
 	// Two-sided programs' voxel fetch variants (stage 5b): what the runtime makes at bind for rows with voxel geometry.
 	std::size_t voxelVariants = 0;
+	// The proxy program's three geometry variants (stage 5c): what every material renders through until its program is live.
+	std::size_t proxyVariants = 0;
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
 	std::size_t displacingBundles = 0;

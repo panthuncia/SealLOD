@@ -280,6 +280,17 @@ namespace slab::mg {
 
 	namespace {
 
+		// Fused branches (Materials_Codegen.md §3 "Conditionals"): a lazy conditional as the first pass emitted it, in the block it
+		// sat in (that block's conditional and side; kInvalid at a function's top level), with its condition's text.
+		struct LazyPlace {
+			NodeId node = kInvalid;
+			NodeId block = kInvalid;
+			int side = -1;
+			string condition;
+		};
+		// Per generated function, in construction order: its lazy conditionals in emission order.
+		using LazyRecord = std::vector<std::vector<LazyPlace>>;
+
 		struct Gen {
 			const Program &program;
 			const MaterialGraph &g;
@@ -300,6 +311,10 @@ namespace slab::mg {
 			// Per conditional: the nodes only its in1 side reads, then those only its in2 side reads; nothing when it stays a
 			// select.
 			std::map<NodeId, std::optional<std::array<std::vector<bool>, 2>>> lazy;
+			// The first pass records each function's lazy conditionals; the second fuses the siblings that record names.
+			LazyRecord *record = nullptr;
+			const LazyRecord *previous = nullptr;
+			uint32_t functions = 0;
 
 			Gen(const Program &p, const ProviderRegistry &registry, GeneratedProgram &o)
 				: program(p), g(p.canonical), link(Link(p.canonical, registry)), plan(p.derivatives), out(o) {
@@ -488,7 +503,10 @@ namespace slab::mg {
 		// One generated function: values in one slice, emitted on demand in dependency order.
 		class Fn {
 		  public:
-			Fn(Gen &gen, Slice slice, bool weightsOnly) : m_gen(gen), m_g(gen.g), m_slice(slice), m_weightsOnly(weightsOnly) {
+			Fn(Gen &gen, Slice slice, bool weightsOnly) : m_gen(gen), m_g(gen.g), m_slice(slice), m_weightsOnly(weightsOnly), m_index(gen.functions++) {
+				if (m_gen.record) {
+					m_gen.record->resize(m_index + 1);
+				}
 				const size_t n = m_g.body.nodes.size();
 				m_val.resize(n);
 				m_grad.resize(n);
@@ -734,41 +752,102 @@ namespace slab::mg {
 				}
 			}
 
-			// A lazy conditional (Gen::Lazy): what both sides share is emitted first, then each side's own nodes inside its block.
-			// Variables declared in a block stay there: implicit inputs first read in one are forgotten after it.
-			void EmitLazy(NodeId n, const NodeDef &def, const std::array<std::vector<bool>, 2> &sides) {
-				const BaseType T = OutType(n, 0);
-				const string condition = Condition(n, def, Plain(n));
-				const uint32_t ks[2] = {def.InputIndex("in1"), def.InputIndex("in2")};
-				for (int side = 0; side < 2; ++side) {
-					const Input &in = In(n, ks[side]);
-					if (in.source != InputSource::Connection) {
+			// The nodes below n that n reads, directly or through others: through its input k alone, or all of them (kInvalid).
+			std::vector<bool> Cone(NodeId n, uint32_t k) const {
+				std::vector<bool> cone(n, false);
+				std::vector<NodeId> stack;
+				const auto ins = m_g.InputsOf(m_g.body, n);
+				for (uint32_t i = 0; i < ins.size(); ++i) {
+					if ((k == kInvalid || i == k) && ins[i].source == InputSource::Connection) {
+						stack.push_back(ins[i].port.node);
+					}
+				}
+				while (!stack.empty()) {
+					const NodeId x = stack.back();
+					stack.pop_back();
+					if (x >= n || cone[x]) {
 						continue;
 					}
-					std::vector<bool> cone(n, false);
-					std::vector<NodeId> stack{in.port.node};
-					while (!stack.empty()) {
-						const NodeId x = stack.back();
-						stack.pop_back();
-						if (x >= n || cone[x]) {
-							continue;
-						}
-						cone[x] = true;
-						for (const Input &i : m_g.InputsOf(m_g.body, x)) {
-							if (i.source == InputSource::Connection) {
-								stack.push_back(i.port.node);
-							}
+					cone[x] = true;
+					for (const Input &i : m_g.InputsOf(m_g.body, x)) {
+						if (i.source == InputSource::Connection) {
+							stack.push_back(i.port.node);
 						}
 					}
+				}
+				return cone;
+			}
+
+			// What a lazy conditional's sides share with the rest: the nodes they read but do not own, emitted before the branch.
+			void EmitShared(NodeId n, const NodeDef &def, const std::array<std::vector<bool>, 2> &sides) {
+				const uint32_t ks[2] = {def.InputIndex("in1"), def.InputIndex("in2")};
+				for (int side = 0; side < 2; ++side) {
+					const std::vector<bool> cone = Cone(n, ks[side]);
 					for (NodeId x = 0; x < n; ++x) {
 						if (cone[x] && !sides[side][x]) {
 							Emit(x);
 						}
 					}
 				}
-				const string v = Var(n, 0);
-				Line(std::format("{} {};", HlslType(T), v));
+			}
+
+			// Whether conditionals n and m (the same operator) test the same value: a connected operand is the same port in both.
+			// Literal operands are compared by the condition's text.
+			bool SameOperands(NodeId n, const NodeDef &nd, NodeId m, const NodeDef &md) const {
+				for (const char *name : {"value1", "value2"}) {
+					const Input &a = In(n, nd.InputIndex(name)), &b = In(m, md.InputIndex(name));
+					const bool ca = a.source == InputSource::Connection, cb = b.source == InputSource::Connection;
+					if (ca != cb || (ca && (a.port.node != b.port.node || a.port.output != b.port.output))) {
+						return false;
+					}
+				}
+				return true;
+			}
+
+			// A lazy conditional (Gen::Lazy): what both sides share is emitted first, then each side's own nodes inside its block.
+			// Variables declared in a block stay there: implicit inputs first read in one are forgotten after it.
+			// Fused branches: the lazy conditionals the first pass emitted in the same block with the same condition join this one's
+			// branch, unless one reads another. Their shared nodes are emitted before the branch too; each side's block assigns every
+			// member's value, in order.
+			void EmitLazy(NodeId n, const NodeDef &def, const std::array<std::vector<bool>, 2> &sides) {
+				const string condition = Condition(n, def, Plain(n));
+				if (m_gen.record) {
+					(*m_gen.record)[m_index].push_back({n, m_block, m_side, condition});
+				}
+				EmitShared(n, def, sides);
+				struct Member {
+					NodeId node;
+					const NodeDef *def;
+					std::vector<bool> cone;
+				};
+				std::vector<Member> group{{n, &def, Cone(n, kInvalid)}};
+				for (NodeId m : Siblings(n)) {
+					const NodeDef &md = GetNodeDef(m_g.body.nodes[m].def);
+					if (m_done[m] || md.op != def.op || md.InputIndex("in1") == kInvalid || Dual(m) || !SameOperands(n, def, m, md)) {
+						continue;
+					}
+					const std::array<std::vector<bool>, 2> *ms = m_gen.Lazy(m, md);
+					std::vector<bool> cone = Cone(m, kInvalid);
+					bool apart = ms != nullptr;
+					for (const Member &g : group) {
+						apart = apart && !(g.node < cone.size() && cone[g.node]) && !(m < g.cone.size() && g.cone[m]);
+					}
+					if (!apart || Condition(m, md, Plain(m)) != condition) {
+						continue;
+					}
+					m_done[m] = true;
+					m_val[m].assign(m_g.body.nodes[m].outputCount, string("0"));
+					m_grad[m].assign(m_g.body.nodes[m].outputCount, {string(), string()});
+					m_alias[m] = n;
+					EmitShared(m, md, *ms);
+					group.push_back({m, &md, std::move(cone)});
+				}
+				for (const Member &g : group) {
+					Line(std::format("{} {};", HlslType(OutType(g.node, 0)), Var(g.node, 0)));
+				}
 				Line(std::format("[branch] if ({})", condition));
+				const NodeId block = m_block;
+				const int blockSide = m_side;
 				for (int side = 0; side < 2; ++side) {
 					if (side == 1) {
 						Line("else");
@@ -776,12 +855,39 @@ namespace slab::mg {
 					Line("{");
 					const std::map<string, string> implicit = m_implicit;
 					m_indent += "\t";
-					Line(std::format("{} = {};", v, Bcast(Raw(n, ks[side]), InType(n, ks[side]), T)));
+					m_block = n;
+					m_side = side;
+					for (const Member &g : group) {
+						const uint32_t k = g.def->InputIndex(side == 0 ? "in1" : "in2");
+						Line(std::format("{} = {};", Var(g.node, 0), Bcast(Raw(g.node, k), InType(g.node, k), OutType(g.node, 0))));
+					}
+					m_block = block;
+					m_side = blockSide;
 					m_indent.pop_back();
 					m_implicit = implicit;
 					Line("}");
 				}
-				m_val[n][0] = v;
+				for (const Member &g : group) {
+					m_val[g.node][0] = Var(g.node, 0);
+				}
+			}
+
+			// The lazy conditionals the first pass emitted beside n (in the block now open, after fusion) that are not emitted yet,
+			// in node order: a conditional comes before those that read it.
+			std::vector<NodeId> Siblings(NodeId n) const {
+				std::vector<NodeId> out;
+				if (!m_gen.previous || m_index >= m_gen.previous->size()) {
+					return out;
+				}
+				for (const LazyPlace &p : (*m_gen.previous)[m_index]) {
+					const auto alias = m_alias.find(p.block);
+					const NodeId block = alias != m_alias.end() ? alias->second : p.block;
+					if (p.node != n && !m_done[p.node] && block == m_block && p.side == m_side) {
+						out.push_back(p.node);
+					}
+				}
+				std::sort(out.begin(), out.end());
+				return out;
 			}
 
 			// A primitive's outputs from its inputs (raw(k): input k in its own type). Statements (calls) go to the body; the
@@ -1992,6 +2098,10 @@ namespace slab::mg {
 			std::set<uint32_t> m_rows;
 			std::map<string, string> m_implicit;
 			string m_indent; // inside lazy conditionals' blocks
+			uint32_t m_index;		   // this function's entry in Gen::record and Gen::previous
+			NodeId m_block = kInvalid; // the lazy block being emitted (its branch's first conditional) and its side
+			int m_side = -1;
+			std::map<NodeId, NodeId> m_alias; // a fused conditional -> the first conditional of its branch
 		};
 
 		string Signature(const char *ret, const char *name) {
@@ -2053,7 +2163,9 @@ namespace slab::mg {
 
 	} // namespace
 
-	GeneratedProgram GenerateProgramHlsl(const Program &program, const ProviderRegistry &registry, const HlslOptions &) {
+	// One generation pass. The first records each function's lazy conditionals (record); the second fuses the siblings with equal
+	// conditions that record names (previous).
+	static GeneratedProgram GenerateProgramPass(const Program &program, const ProviderRegistry &registry, LazyRecord *record, const LazyRecord *previous) {
 		GeneratedProgram out;
 		out.program = program.hash;
 		out.key = ProgramSourceKey(program.hash);
@@ -2061,6 +2173,8 @@ namespace slab::mg {
 		out.includePath = std::string(kProgramsIncludePrefix) + out.fileName;
 		out.ns = "mp_" + Hex16(out.key);
 		Gen gen(program, registry, out);
+		gen.record = record;
+		gen.previous = previous;
 		const MaterialGraph &g = program.canonical;
 		const MaterialOutputs &o = g.outputs;
 		string functions;
@@ -2412,6 +2526,23 @@ namespace slab::mg {
 		out.source = std::move(s);
 		out.ok = !HasErrors(out.diagnostics);
 		return out;
+	}
+
+	GeneratedProgram GenerateProgramHlsl(const Program &program, const ProviderRegistry &registry, const HlslOptions &) {
+		// Fused branches (Materials_Codegen.md §3 "Conditionals"): which lazy conditionals a function emits, and where, is known
+		// once it is generated. A second pass runs only when some function has two in one block with the same condition.
+		LazyRecord record;
+		GeneratedProgram first = GenerateProgramPass(program, registry, &record, nullptr);
+		bool fusible = false;
+		for (const std::vector<LazyPlace> &places : record) {
+			for (size_t i = 0; i < places.size() && !fusible; ++i) {
+				for (size_t j = i + 1; j < places.size() && !fusible; ++j) {
+					const LazyPlace &a = places[i], &b = places[j];
+					fusible = a.block == b.block && a.side == b.side && a.condition == b.condition;
+				}
+			}
+		}
+		return fusible ? GenerateProgramPass(program, registry, nullptr, &record) : first;
 	}
 
 } // namespace slab::mg

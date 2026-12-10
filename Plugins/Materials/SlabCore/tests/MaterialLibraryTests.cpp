@@ -868,11 +868,15 @@ namespace {
 			RequireEquivalent(g, r, a.name);
 			const GeneratedProgram hlsl = GenerateProgramHlsl(*r.program, Host());
 			Require(hlsl.ok, "triplanar: no HLSL:\n" + FormatDiagnostics(hlsl.diagnostics));
-			size_t branches = 0;
+			// Fused branches: the two files share each plane's and each tap's branch, so 3 planes of 3 taps make 12, and no
+			// condition is tested twice.
+			std::vector<std::string> conditions;
 			for (size_t at = hlsl.source.find("[branch] if"); at != std::string::npos; at = hlsl.source.find("[branch] if", at + 1)) {
-				++branches;
+				conditions.push_back(hlsl.source.substr(at, hlsl.source.find('\n', at) - at));
 			}
-			Require(branches >= 6, "triplanar: the planes and taps are lazy branches (" + std::to_string(branches) + ")");
+			Require(conditions.size() == 12, "triplanar: one branch per plane and per tap for both files (" + std::to_string(conditions.size()) + ")");
+			std::sort(conditions.begin(), conditions.end());
+			Require(std::adjacent_find(conditions.begin(), conditions.end()) == conditions.end(), "triplanar: a condition is tested twice");
 			const FeedbackPlan& plan = hlsl.feedback;
 			Require(plan.bases.size() == 1 && plan.bases[0].declaration == "Pobject", "triplanar: one footprint base, Pobject");
 			const std::vector<float> offsets = FeedbackOffsets(*r.program, r.instance, plan);

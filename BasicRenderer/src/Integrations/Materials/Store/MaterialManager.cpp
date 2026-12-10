@@ -619,6 +619,7 @@ MaterialManager::MaterialManager() {
 	// The program bins' tables, the per-bin record words and bases, and the record pool with its cursor.
 	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>();
 	m_programTable->AddResources(m_resources);
+	m_programTable->SetPixelCountBuffer(m_materialPixelCountBuffer);
 	// Texture streaming is the programs' footprint feedback's client (Materials_Cutover.md stage 3e).
 	m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {
 		if (streaming) streaming->ReportTextureFootprints(footprints);
@@ -914,6 +915,7 @@ struct MaterialManager::ContentCompileResult {
 	uint32_t gaps = 0;
 	br::materials::MaterialDescriptionGraph converted;
 	slab::mg::CompileResult compiled;
+	std::optional<slab::mg::Instance> proxy; // the proxy program's instance (stage 5c), until the program goes live
 	uint64_t microseconds = 0;
 };
 
@@ -993,6 +995,7 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		return result;
 	}
 	result.compiled = slab::mg::CompileMaterial(result.converted.graph, br::render::ContentProgramProviders(), br::render::ContentProgramOptions());
+	result.proxy = br::render::MakeBrMaterialProxyInstance(result.converted.arguments);
 	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
 		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
 	finish();
@@ -1057,7 +1060,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		t.srgbView = texture->Meta().preferSRGB;
 		return t;
 	};
-	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve);
+	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
 	if (!error.empty()) {
 		++stats.failedRows;
@@ -1074,8 +1077,8 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 9> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
-		stats.noDescription, table.retiredPrograms, table.freeInstanceRows };
+	const std::array<uint32_t, 10> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+		stats.noDescription, table.retiredPrograms, table.freeInstanceRows, table.proxyRows };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -1085,9 +1088,9 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	for (const auto& [bit, rows] : stats.gaps) {
 		gaps += std::format(" {}={}", br::materials::DescribeDescriptionGraphGaps(bit), rows);
 	}
-	spdlog::info("Material programs (content): {} programs ({} retired), {} rows live, {} pending, {} instance rows free; binds {} "
-		"({:.1f} ms converting and compiling), old path: gaps {}{}, failed {}, no description {}",
-		table.programs, table.retiredPrograms, table.liveRows, table.pendingRows, table.freeInstanceRows, stats.bound,
+	spdlog::info("Material programs (content): {} programs ({} retired), {} rows live ({} on the proxy), {} pending, {} instance rows "
+		"free; binds {} ({:.1f} ms converting and compiling), old path: gaps {}{}, failed {}, no description {}",
+		table.programs, table.retiredPrograms, table.liveRows, table.proxyRows, table.pendingRows, table.freeInstanceRows, stats.bound,
 		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.failedRows, stats.noDescription);
 }
 

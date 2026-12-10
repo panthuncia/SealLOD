@@ -14,6 +14,7 @@
 
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
@@ -635,6 +636,38 @@ namespace {
 		Require(!plain.program->family.valid && plain.program->hash == Compile(full).program->hash, "without a family spec, an empty filename specialises");
 	}
 
+	// --- Generated code ---
+
+	// Fused branches (Materials_Codegen.md §3 "Conditionals"): two lazy conditionals on the same condition share one branch; a
+	// third on that condition whose side reads the first's value cannot join it and keeps its own.
+	void TestFusedBranches() {
+		B b("fused");
+		const Port uv = b.Geomprop("UV0");
+		const NodeId x = b.Node("extract", BaseType::Float, {Arg("in", uv), Arg("index", Value::Integer(0))});
+		const NodeId y = b.Node("extract", BaseType::Float, {Arg("in", uv), Arg("index", Value::Integer(1))}); // a literal would be a parameter each
+		const NodeId ta = b.Node("image", BaseType::Color3, {Arg("file", Value::Filename("a.png")), Arg("texcoord", uv)});
+		const NodeId tb = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("b.png")), Arg("texcoord", uv)});
+		const NodeId tc = b.Node("image", BaseType::Color3, {Arg("file", Value::Filename("c.png")), Arg("texcoord", uv)});
+		const NodeId c1 = b.Node("ifgreater", BaseType::Color3,
+								 {Arg("value1", B::Out(x)), Arg("value2", B::Out(y)), Arg("in1", B::Out(ta)), Arg("in2", Value::Color3(0.0, 0.0, 0.0))});
+		const NodeId c2 = b.Node("ifgreater", BaseType::Float, {Arg("value1", B::Out(x)), Arg("value2", B::Out(y)), Arg("in1", B::Out(tb)), Arg("in2", 0.25)});
+		const NodeId tinted = b.Node("multiply", BaseType::Color3, {Arg("in1", B::Out(tc)), Arg("in2", B::Out(c1))});
+		const NodeId c3 = b.Node("ifgreater", BaseType::Color3,
+								 {Arg("value1", B::Out(x)), Arg("value2", B::Out(y)), Arg("in1", B::Out(tinted)), Arg("in2", Value::Color3(0.0, 0.0, 0.0))});
+		const NodeId albedo = b.Node("add", BaseType::Color3, {Arg("in1", B::Out(c3)), Arg("in2", B::Out(c1))});
+		b.Outputs().surface = B::Out(b.Closure("br_slab", {Arg("diffuse_albedo", B::Out(albedo)), Arg("roughness", B::Out(c2))}));
+		const MaterialGraph g = b.Build();
+		const CompileResult r = Compile(g);
+		RequireEquivalent(g, r, "fused branches");
+		const GeneratedProgram hlsl = GenerateProgramHlsl(*r.program, Host());
+		Require(hlsl.ok, "fused branches: no HLSL:\n" + FormatDiagnostics(hlsl.diagnostics));
+		size_t branches = 0;
+		for (size_t at = hlsl.source.find("[branch] if"); at != std::string::npos; at = hlsl.source.find("[branch] if", at + 1)) {
+			++branches;
+		}
+		Require(branches == 2, "fused branches: two branches, one fused and one dependent (" + std::to_string(branches) + ")\n" + hlsl.source);
+	}
+
 	// --- Validation and diagnostics ---
 
 	void TestInvalid() {
@@ -665,6 +698,7 @@ int main() {
 		{"coverage classes", TestCoverageClasses},
 		{"slot classes", TestSlotClasses},
 		{"families", TestFamilies},
+		{"fused branches", TestFusedBranches},
 		{"invalid", TestInvalid},
 	};
 	int failed = 0;

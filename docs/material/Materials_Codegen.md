@@ -91,7 +91,7 @@ then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `ma
 - The `constant` address mode is a span-entry bit (§5): outside [0, 1] the node's default is read. Other address modes
   are the sampler's.
 
-**Conditionals (generator 9, OP5 stage 4d).**
+**Conditionals (generator 9, OP5 stage 4d; fused branches: generator 10, stage 5d).**
 - `ifgreater`, `ifgreatereq` and `ifequal` are selects by default: both sides are evaluated, then `cond ? in1 : in2`.
 - A conditional becomes a lazy branch when a side has work worth skipping. That is: the node is marked `branch`, or the
   nodes only that side reads include a texture node or a custom node.
@@ -101,7 +101,16 @@ then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `ma
   emitted values, so nothing emitted inside one block is used outside it.
 - Gradients: a conditional whose value carries duals stays a select. Lazy branches apply to value-only conditionals.
 - Nesting works: brlib's `br_object_triplanar` gates each plane by its weight, and each tap inside a plane by its
-  barycentric weight, so a pixel reads only the taps it uses (24 branches in a two-texture program).
+  barycentric weight, so a pixel reads only the taps it uses (12 branches in a two-texture program, fused).
+- Fused branches (generator 10). Lazy conditionals in the same block with the same condition share one branch. Same
+  condition means the same operator, the same connected operands and the same condition text. A literal operand is an
+  instance constant of its own, so tests against two literals do not fuse. They fuse only when
+  neither reads the other, directly or through other nodes. Then everything each one shares is emitted before the
+  branch, each value is declared there, and each side's block assigns every member's value in turn. A conditional
+  nested in a fused member counts as being in the fused block, so nested ones fuse too: triplanar slots share each plane
+  and each tap. Which conditionals a function emits, and in which block, is known only after it is generated. So
+  generation runs twice when the first pass found two in one block with the same condition; the second pass fuses
+  them. Each block still keeps its own record of emitted values.
 - The reference and the equivalence check do not change: a branch computes what the select computes.
 
 **Externals.**

@@ -8,8 +8,11 @@
 // (BrMaterialProgramDefines: materials::evaluation::ProgramBinDefines). Pixels reach the bin through a binding: a material table
 // row bound to a program instance is listed under the program's bin (shaders/host/materials/materials_classify.hlsli).
 //
-// A binding goes live only when its program's pipeline is built and its bin is published: until then the material renders as it
-// did (its own variant's bin), which is the proxy the overhaul's rule asks for.
+// A binding goes live only when its program's pipeline is built and its bin is published. Until then the row renders through the
+// proxy program (stage 5c; docs/material/Materials_Cutover.md): one built-in program, compiled at startup and warmed by the
+// preprocess, that writes a constant surface from a small instance per material (BrMaterialProxyProgram,
+// MakeBrMaterialProxyInstance). Every number is instance data, so all materials share it. A row whose proxy is not built yet, or
+// that has no proxy instance, renders as it did (its own variant's bin). A row already live on another program keeps that one.
 //
 // The table owns, and registers with the MaterialManager's resources:
 //   Materials::Programs::Bindings   uint4 per material table row: (instance row + 1, bin, Reyes bin, voxel bin); 0 = not bound,
@@ -55,6 +58,16 @@
 // Reyes variant is made when it is first bound, not on demand. BR_TEST_REYES_DICE_FIXED=1 never marks a row live: Reyes keeps
 // the fixed row with programs on (the stage's image check).
 //
+// Coalescing (stage 5d; docs/material/Materials_Fit.md §9): every 8 commits the table reads the per-bin pixel counts back
+// (Materials::Evaluation::PixelCounts). A live content program of a coalescing family whose bin had 1 to 8,191 pixels at two
+// readbacks in a row (BR_MATERIAL_COALESCE_PIXELS; 0 turns coalescing off) moves its live rows to its smallest live superset
+// in the family: fewest extra optional inputs, then the lowest hash, its geometry variants live where the child's are, neither
+// displacing. A moved row gets an instance of the parent built from its family block and bindings (the neutral values in the
+// absent inputs), so the child's bin runs empty. The child keeps its instances and its bin; the coalescing stays until the
+// row rebinds (a coalesced bin's pixels are not counted apart). A program that is a parent does not coalesce, and a coalesced one
+// is no parent. A row waiting for its program also renders through such a parent, before the constant proxy. Test switch:
+// BR_TEST_COALESCE_ALL=1 coalesces every family member with a parent, whatever its pixels (the image check).
+//
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
 // them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
 // MaterialFeedback.h: per role, its base and log2 offset, the offsets evaluated per instance when bound). A role with no base
@@ -85,6 +98,7 @@
 #include <Materials/MaterialInstanceData.h>
 #include <SlabCore/MaterialCompiler.h>
 #include <SlabCore/MaterialHlsl.h>
+#include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProgram.h>
 #include <SlabCore/MaterialProviders.h>
 
@@ -149,6 +163,16 @@ namespace br::render {
 	void NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t> materialRows);
 	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).
 	bool BrMaterialProgramsHaveFourClosures();
+	// Whether a bin had no pixels at the last pixel count readback (the evaluate pass's test switch BR_TEST_SKIP_EMPTY_BINS, which
+	// measures what empty steps cost; Materials_Cutover.md P1). Thread-safe.
+	bool BrMaterialBinWasEmpty(uint32_t bin);
+
+	// The proxy program (stage 5c, above): its compiled program, sentinel instance and generated source; null when it does not
+	// compile. Thread-safe; compiled once.
+	const MaterialProgramBinding* BrMaterialProxyProgram();
+	// The proxy's instance for a material's library arguments (base colour, metalness, roughness, F0, emission; textures count
+	// as a mid texel). nullopt when the proxy does not compile. Thread-safe.
+	std::optional<slab::mg::Instance> MakeBrMaterialProxyInstance(const slab::mg::library::OpenPBRSurfaceArguments& arguments);
 
 	// The providers and compile options of content programs (MaterialManager's content binding, and the preprocess that warms
 	// them: br::assets::PrecompileContentMaterialPrograms).
@@ -169,6 +193,9 @@ namespace br::render {
 		uint32_t binEnd = 0;           // one past the highest bin held; stays put when released bins are reused
 		uint32_t liveRows = 0;         // material rows evaluated by a program
 		uint32_t pendingRows = 0;      // rows waiting for their program's pipeline or bin
+		uint32_t proxyRows = 0;        // rows rendering through the proxy program (stage 5c)
+		uint32_t coalescedPrograms = 0; // programs whose rows run on a family parent (stage 5d)
+		uint32_t coalescedRows = 0;     // material rows live on a parent program's instance (coalesced or waiting)
 		uint32_t instanceRows = 0;     // instance rows in the pool, in use or free
 		uint32_t freeInstanceRows = 0; // instance rows freed and not taken again
 		uint32_t geometryVariantBins = 0;      // Reyes and voxel variant bins held (stage 3f)
@@ -195,7 +222,9 @@ namespace br::render {
 		// Acceptance domain. Content binding (docs/material/Materials_Cutover.md stage 2): binds one material row to an instance of
 		// the binding's program, its textures resolved by `resolve`. A row already bound to the same program has its instance
 		// repacked in place (a value or texture edit); a row bound to another program keeps it until the new one goes live.
-		std::string BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve);
+		// With `proxy`, a row not yet live renders through the proxy program with that instance until the binding goes live.
+		std::string BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve,
+			const slab::mg::Instance* proxy = nullptr);
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
 		// Its instance rows are freed for reuse.
 		void UnbindRow(uint32_t materialRow);
@@ -213,6 +242,8 @@ namespace br::render {
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
 		void SetFootprintSink(FootprintSink sink) { m_footprintSink = std::move(sink); }
+		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts), read back for coalescing.
+		void SetPixelCountBuffer(std::shared_ptr<DynamicStructuredBuffer<uint32_t>> counts) { m_pixelCounts = std::move(counts); }
 
 		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
@@ -230,7 +261,11 @@ namespace br::render {
 			uint32_t program = 0;
 			uint32_t instanceRow = 0;
 			std::vector<uint32_t> materialRows;
+			uint32_t commits = 0; // commits it has waited (BR_TEST_PROGRAM_LIVE_DELAY_COMMITS)
 		};
+		// The proxy program's table entry, made at the first content bind (UINT32_MAX: none, or it does not compile).
+		void EnsureProxyProgram();
+		void ReleaseRowProxy(uint32_t materialRow);
 		void Upload();
 		void UploadDynamicRecords();
 		void RequestDemandReadback();
@@ -241,13 +276,32 @@ namespace br::render {
 		// The last footprints read back as textures' footprints for the sink, then a reset of the words.
 		void ReportFootprints();
 		// The instance's per-role feedback offsets (FeedbackOffsets), kept for ReportFootprints.
-		void SetInstanceFeedback(uint32_t instanceRow, uint32_t programIndex, const MaterialProgramBinding& binding);
+		void SetInstanceFeedback(uint32_t instanceRow, uint32_t programIndex, const slab::mg::Program& program, const slab::mg::Instance& instance);
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
 		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
 		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
 			const ::materials::ResolveProgramTexture& resolve);
+		uint32_t AddInstance(uint32_t programIndex, const slab::mg::Instance& instance, const ::materials::ResolveProgramTexture& resolve);
+		// Coalescing (stage 5d, above). A row's family data: its instance in the family's maximal layout and its textures by
+		// family role, resolved at bind.
+		struct RowFamily {
+			std::vector<uint8_t> block;
+			std::vector<slab::mg::RoleBinding> bindings;
+			std::vector<::materials::ProgramTextureBinding> textures;
+		};
+		// The smallest live superset of the program in its family, or UINT32_MAX. `live`: the child is live, so the parent's
+		// geometry variants must be live where the child's are.
+		uint32_t FindFamilyParent(uint32_t programIndex, bool live) const;
+		// The row's instance on `parent`, from its family data; nullopt when the layouts do not nest.
+		std::optional<slab::mg::Instance> MakeFamilyInstance(uint32_t parent, const RowFamily& family) const;
+		::materials::ResolveProgramTexture FamilyResolve(uint32_t parent, const RowFamily& family) const;
+		// Moves a row's live binding to a new instance row of program `program` in its bin.
+		void MoveLiveRow(uint32_t materialRow, uint32_t instanceRow, uint32_t program);
+		void RequestPixelCountReadback();
+		// The last pixel counts read back: per-program pixels, coalescing decisions, and the rows they move.
+		void Coalesce();
 		void AddInstanceUse(uint32_t instanceRow);
 		void ReleaseInstanceUse(uint32_t instanceRow);
 		void DropPendingRow(uint32_t materialRow);
@@ -259,6 +313,10 @@ namespace br::render {
 		struct RowInstance { uint32_t program = 0; uint32_t instanceRow = 0; };
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
+		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, until its binding goes live
+		std::unordered_map<uint32_t, RowFamily> m_rowFamilies;   // material row -> its family data (content rows of a family)
+		uint32_t m_proxyProgram = UINT32_MAX;
+		bool m_proxyTried = false;
 		std::vector<uint32_t> m_instanceUses;                     // per instance row
 		std::unordered_map<uint32_t, std::map<std::string, std::array<float, 4>>> m_dynamicValues; // per material row
 		std::map<uint64_t, std::map<std::string, std::array<float, 4>>> m_instanceValues;          // per object (ordered: stable uploads)
@@ -292,6 +350,10 @@ namespace br::render {
 		};
 		std::shared_ptr<WordsReadback> m_footprintReadback;
 		uint32_t m_commitsSinceFootprintReadback = 0;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_pixelCounts;
+		std::shared_ptr<WordsReadback> m_pixelReadback;
+		uint32_t m_commitsSincePixelReadback = 0;
+		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
 		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
 		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
 		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;

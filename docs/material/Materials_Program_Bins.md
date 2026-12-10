@@ -30,16 +30,24 @@ A program bin is a compile-flag slot of the MaterialManager's registry under a s
   patches and voxels list under its program's Reyes patch or voxel variant bin: the program's key with
   `kMaterialProgramReyesPatchGeometry` (bit 62) or `kMaterialProgramVoxelGeometry` (bit 61). The host compiles it with
   `PSO_CLOD_REYES_PATCH` or `PSO_CLOD_VOXEL`; these defines reach only host code. Since stage 4c2 a displacing program's
-  Reyes variant is made at bind, and the preprocess compiles it. Other variants are made on demand. A Reyes or voxel pixel of a bound material
-  whose program has no such bin keeps its variant's bin and sets a bit in its instance row's word of
-  `Materials::Programs::GeometryVariantDemand` (bit 0 Reyes, bit 1 voxel). The table reads the words back every 8 commits,
-  acquires the variant's bin and requests its pipeline. Once built and published, every binding into the program names it.
+  Reyes variant is made at bind, and the preprocess compiles it. Since stage 5b the voxel variant is made at bind too, for
+  a program bound to a material row whose CLod geometry has voxels; the preprocess compiles the voxel variant of every
+  two-sided program. A Reyes or voxel pixel of a bound material whose program has no such bin yet keeps its variant's bin.
+  Once built and published, every binding into the program names it.
   The voxel's material is the side band's palette entry, as `ClodFetchVoxel` resolves it.
 - **Evaluation.** `materialProgramEvaluation.hlsli` (module) evaluates the program and runs the kernel's fit, compose and
   encode. BasicRenderer's host is `shaders/host/materials/materials_program_host.hlsli` (the sample: CLod's visibility fetch
   with world derivatives) and `materials_program_pixel.hlsli` (the binding, the instance row, the identity).
-- **Going live.** A binding goes live only once its program's pipeline is built and its bin is published. Until then the
-  material renders through its own variant's bin. This is the overhaul's proxy rule.
+- **Going live.** A binding goes live only once its program's pipeline is built and its bin is published. Until then a
+  content row renders through a live family parent if one exists (stage 5d), else through the proxy program (stage 5c).
+  The proxy is one built-in program that writes a constant surface from a small instance per material: base colour,
+  metalness, roughness, F0 and emission, with a texture counted as a mid texel. It is compiled at startup and warmed by
+  the preprocess, with its Reyes patch and voxel variants. A row with no proxy instance, or bound while the proxy is not
+  built yet, renders through its own variant's bin. A row already live on another program keeps it.
+- **Coalescing.** Every 8 commits the table reads the per-bin pixel counts back. A live family member with 1 to 8,191
+  pixels at two readbacks in a row moves its live rows to its smallest live superset in the family
+  (`BR_MATERIAL_COALESCE_PIXELS`, 0 turns it off). Each moved row gets an instance of the parent, built from its family
+  block and bindings. See [Materials_Cutover.md](Materials_Cutover.md) stage 5d.
 
 ### The program table and its host file
 
