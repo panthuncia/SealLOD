@@ -104,6 +104,10 @@ public:
 	// their pixels are evaluated in the program's bin once its pipeline is built. Posted to the acceptance domain, where `done`
 	// runs with an error, or empty.
 	void BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done);
+	// Any thread (diagnostics): unbinds the content programs of every material in use named `name` ("*": every material), as a
+	// retirement would, without retiring the material. Its rows render through their variant until they land again (an edit).
+	// `done` runs on the acceptance domain with the number of materials unbound.
+	void UnbindContentPrograms(std::string name, std::function<void(std::size_t)> done);
 
 	std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
 	std::vector<org::ResourceIdentifier> GetSupportedKeys() override;
@@ -203,7 +207,7 @@ private:
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
-	std::array<uint32_t, 8> m_lastContentProgramKey{};
+	std::array<uint32_t, 10> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 5> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;

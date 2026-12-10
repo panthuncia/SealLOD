@@ -93,9 +93,15 @@ public:
     // On-demand variants (TryGetOrRequestPipelineState) requested and not yet compiled, queued ones included.
     uint32_t PendingAsyncPipelineCount() const noexcept { return m_asyncPSOsPending.load(std::memory_order_acquire); }
     // Resolves through the shader store every D3D12 bundle runs have recorded (the compile manifest beside the store),
-    // dropping those that no longer compile. For an offline tool after the shader sources change. Returns how
-    // many compiled; progress gets (done, total).
-    std::size_t PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
+    // dropping those that no longer compile. For an offline tool after the shader sources change. progress gets (done, total).
+    struct RecordedShaderReplay {
+        std::size_t resolved = 0;
+        // Lines dropped because a generated include they name (a define whose value is a quoted path under a registered
+        // prefix, such as a material program's file) is not in this process's folder: not a compile failure.
+        std::size_t sourceMissing = 0;
+        std::size_t failed = 0; // lines dropped because they no longer compile
+    };
+    RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
 
     // Compiles and creates the state object on the calling thread, unless the same recipe was made before. Throws when the
     // primary backend isn't D3D12. It has no peer-backend build: ResolvePipeline leaves it absent, so its pass must stay on

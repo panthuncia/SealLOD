@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 
 namespace materials {
 
@@ -24,6 +25,15 @@ namespace materials {
 		if (instance.block.size() != program.Constants().size || instance.bindings.size() != program.roles.size()) {
 			throw std::invalid_argument("MaterialInstancePool::Add: the instance does not match the program's layout");
 		}
+		const uint64_t layout = (uint64_t(instance.block.size()) << 32u) | instance.bindings.size();
+		if (const auto freed = m_freeByLayout.find(layout); freed != m_freeByLayout.end() && !freed->second.empty()) {
+			const uint32_t reused = freed->second.back();
+			freed->second.pop_back();
+			m_free[reused] = 0;
+			m_rows[reused].program = programSlot;
+			Replace(reused, program, instance, source, meshStreams, resolve, proxy);
+			return reused;
+		}
 		MaterialInstanceRow row;
 		m_blockSizes.push_back(static_cast<uint32_t>(instance.block.size()));
 		m_roleCounts.push_back(static_cast<uint32_t>(instance.bindings.size()));
@@ -43,7 +53,22 @@ namespace materials {
 		}
 		row.flags = (StreamPresence(source, meshStreams) & kInstanceRowStreamMask) | (proxy ? kInstanceRowProxy : 0u);
 		m_rows.push_back(row);
+		m_free.push_back(0);
 		return static_cast<uint32_t>(m_rows.size() - 1);
+	}
+
+	void MaterialInstancePool::Remove(uint32_t rowIndex) {
+		if (rowIndex >= m_rows.size() || m_free[rowIndex] != 0) {
+			throw std::invalid_argument("MaterialInstancePool::Remove: row " + std::to_string(rowIndex) + " is not in use");
+		}
+		m_free[rowIndex] = 1;
+		m_freeByLayout[(uint64_t(m_blockSizes[rowIndex]) << 32u) | m_roleCounts[rowIndex]].push_back(rowIndex);
+	}
+
+	size_t MaterialInstancePool::FreeRows() const {
+		size_t count = 0;
+		for (const auto &[layout, rows] : m_freeByLayout) count += rows.size();
+		return count;
 	}
 
 	void MaterialInstancePool::Replace(uint32_t rowIndex, const slab::mg::Program &program, const slab::mg::Instance &instance,

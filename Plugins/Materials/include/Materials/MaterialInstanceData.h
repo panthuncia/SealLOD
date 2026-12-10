@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -63,7 +64,8 @@ namespace materials {
 	};
 	using ResolveProgramTexture = std::function<ProgramTextureBinding(uint32_t role, const slab::mg::RoleBinding &binding)>;
 
-	// The pools and the rows. Append-only here; OP4 adds removal and the journal.
+	// The pools and the rows. A removed row is reused by the next Add of its layout, so the pools are as large as the most rows of
+	// each layout live at once.
 	class MaterialInstancePool {
 	  public:
 		// Packs an instance of `program` (its generated source for the stream order). Returns the row index. Throws
@@ -75,6 +77,12 @@ namespace materials {
 		void Replace(uint32_t row, const slab::mg::Program &program, const slab::mg::Instance &instance, const slab::mg::GeneratedProgram &source,
 					 std::span<const std::string> meshStreams, const ResolveProgramTexture &resolve, bool proxy = false);
 
+		// Frees row `row`: a later Add of the same layout (constant block bytes and role count) takes it, packed in place. The row's
+		// data stays until then; the host must no longer reference it.
+		void Remove(uint32_t row);
+		// Rows freed and not taken again.
+		size_t FreeRows() const;
+
 		const std::vector<MaterialInstanceRow> &Rows() const { return m_rows; }
 		const std::vector<uint8_t> &Constants() const { return m_constants; } // a multiple of 16 bytes
 		const std::vector<MaterialBindingSpanEntry> &Spans() const { return m_spans; }
@@ -85,6 +93,8 @@ namespace materials {
 		std::vector<MaterialBindingSpanEntry> m_spans;
 		std::vector<uint32_t> m_blockSizes; // per row: its constant block's bytes and role count, to check a Replace
 		std::vector<uint32_t> m_roleCounts;
+		std::vector<uint8_t> m_free;                     // per row: freed by Remove
+		std::map<uint64_t, std::vector<uint32_t>> m_freeByLayout; // (block bytes << 32 | role count) -> freed rows
 	};
 
 } // namespace materials

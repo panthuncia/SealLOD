@@ -44,6 +44,7 @@
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include <ProceduralWindIntegration/BrProceduralWindExtension.h>
 #include <ProceduralWindIntegration/BrWindBindings.h>
@@ -2882,6 +2883,23 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             }
             spdlog::info("material.backend:{}", summary);
             return nlohmann::json{ { "families", families } };
+        });
+        // material.programs: the content program table as of its last commit (Materials_Cutover.md stage 3a): programs, those retired
+        // after going unused, the registry bins they hold, rows live and pending, instance rows and the free ones.
+        // material.unbind {name}: unbinds the content programs of the materials named `name` ("*": all), as their retirement would
+        // (the lifetime scenario's stand-in for a material leaving: the demo keeps a released model's materials registered).
+        m_commands.Register("material.unbind", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const std::string name = request.args.value("name", std::string("*"));
+            renderer.UnbindMaterialPrograms(name, [name](std::size_t unbound) {
+                spdlog::info("material.unbind: {} material(s) named '{}' unbound", unbound, name);
+            });
+            return nlohmann::json{ { "posted", true }, { "name", name } };
+        });
+        m_commands.Register("material.programs", [](const br::diagnostics::ControlRequest&) {
+            const auto stats = br::render::LastBrMaterialProgramStats();
+            return nlohmann::json{ { "programs", stats.programs }, { "retired", stats.retiredPrograms }, { "bins", stats.binsHeld }, { "bin_end", stats.binEnd },
+                { "live_rows", stats.liveRows }, { "pending_rows", stats.pendingRows }, { "instance_rows", stats.instanceRows },
+                { "free_instance_rows", stats.freeInstanceRows } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
             const uint32_t x = request.args.at("x").get<uint32_t>();

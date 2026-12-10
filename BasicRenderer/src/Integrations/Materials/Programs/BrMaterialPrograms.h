@@ -69,6 +69,20 @@ namespace br::render {
 	uint32_t BrMaterialProgramBindingRows();
 	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).
 	bool BrMaterialProgramsHaveFourClosures();
+	struct BrMaterialProgramTableStats;
+	// The program table's stats as of its last commit (the demo's material.programs command).
+	BrMaterialProgramTableStats LastBrMaterialProgramStats();
+
+	struct BrMaterialProgramTableStats {
+		uint32_t programs = 0;         // generated programs with a bin or waiting for one
+		uint32_t retiredPrograms = 0;  // programs whose bin was released after they went unused
+		uint32_t binsHeld = 0;         // registry slots held by programs
+		uint32_t binEnd = 0;           // one past the highest bin held; stays put when released bins are reused
+		uint32_t liveRows = 0;         // material rows evaluated by a program
+		uint32_t pendingRows = 0;      // rows waiting for their program's pipeline or bin
+		uint32_t instanceRows = 0;     // instance rows in the pool, in use or free
+		uint32_t freeInstanceRows = 0; // instance rows freed and not taken again
+	};
 
 	class BrMaterialProgramTable {
 	public:
@@ -91,19 +105,18 @@ namespace br::render {
 		// repacked in place (a value or texture edit); a row bound to another program keeps it until the new one goes live.
 		std::string BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve);
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
+		// Its instance rows are freed for reuse.
 		void UnbindRow(uint32_t materialRow);
 
-		struct Stats {
-			uint32_t programs = 0;    // generated programs (bins)
-			uint32_t liveRows = 0;    // material rows evaluated by a program
-			uint32_t pendingRows = 0; // rows waiting for their program's pipeline or bin
-		};
+		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
 
 		// Acceptance domain, each snapshot commit, before the compile-flag slots are counted: acquires new programs' bins,
 		// requests their pipelines, makes bindings live whose program is built and whose bin `published` names, uploads what
 		// changed, grows the pool from the last demand read back and asks for the next.
-		void Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot, const std::function<bool(MaterialCompileFlags)>& published);
+		// A program with no instance for 600 commits (BR_MATERIAL_PROGRAM_RETIRE_COMMITS) is retired: its bin goes back through `releaseSlot`.
+		void Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot, const std::function<void(MaterialCompileFlags)>& releaseSlot,
+			const std::function<bool(MaterialCompileFlags)>& published);
 
 	private:
 		struct Program;
@@ -116,6 +129,12 @@ namespace br::render {
 		void RequestDemandReadback();
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
+		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
+		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
+		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
+			const ::materials::ResolveProgramTexture& resolve);
+		void AddInstanceUse(uint32_t instanceRow);
+		void ReleaseInstanceUse(uint32_t instanceRow);
 		void DropPendingRow(uint32_t materialRow);
 
 		std::vector<std::unique_ptr<Program>> m_programs;
@@ -123,7 +142,9 @@ namespace br::render {
 		::materials::MaterialInstancePool m_instances;
 		std::vector<PendingBinding> m_pending;
 		struct RowInstance { uint32_t program = 0; uint32_t instanceRow = 0; };
-		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow)
+		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
+		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
+		std::vector<uint32_t> m_instanceUses;                     // per instance row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		std::vector<uint32_t> m_binRecordWords;
 		bool m_dirty = false;

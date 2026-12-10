@@ -769,6 +769,18 @@ void MaterialManager::BindMaterialProgram(br::render::MaterialProgramBinding bin
 	});
 }
 
+void MaterialManager::UnbindContentPrograms(std::string name, std::function<void(std::size_t)> done) {
+	PostMaterialMutation([this, name = std::move(name), done = std::move(done)] {
+		std::size_t unbound = 0;
+		for (const auto& [materialID, material] : m_activeMaterialsByID) {
+			if (!material || (name != "*" && material->GetName() != name)) continue;
+			if (m_programTable) m_programTable->UnbindRow(GetMaterialSlot(materialID));
+			++unbound;
+		}
+		if (done) done(unbound);
+	});
+}
+
 void MaterialManager::CollectActiveMaterialDescriptions(std::function<void(std::vector<MaterialDescription>)> done) {
 	PostMaterialMutation([this, done = std::move(done)] {
 		std::vector<MaterialDescription> descriptions;
@@ -1017,8 +1029,8 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 8> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
-		stats.hostGlintRows, stats.noDescription };
+	const std::array<uint32_t, 10> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+		stats.hostGlintRows, stats.noDescription, table.retiredPrograms, table.freeInstanceRows };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -1028,10 +1040,10 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	for (const auto& [bit, rows] : stats.gaps) {
 		gaps += std::format(" {}={}", br::materials::DescribeDescriptionGraphGaps(bit), rows);
 	}
-	spdlog::info("Material programs (content): {} programs, {} rows live, {} pending; binds {} ({:.1f} ms converting and compiling), "
-		"old path: gaps {}{}, glint {}, failed {}, no description {}",
-		table.programs, table.liveRows, table.pendingRows, stats.bound, stats.compileMicroseconds / 1000.0, stats.gapRows, gaps,
-		stats.hostGlintRows, stats.failedRows, stats.noDescription);
+	spdlog::info("Material programs (content): {} programs ({} retired), {} rows live, {} pending, {} instance rows free; binds {} "
+		"({:.1f} ms converting and compiling), old path: gaps {}{}, glint {}, failed {}, no description {}",
+		table.programs, table.retiredPrograms, table.liveRows, table.pendingRows, table.freeInstanceRows, stats.bound,
+		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.hostGlintRows, stats.failedRows, stats.noDescription);
 }
 
 void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {
@@ -2442,6 +2454,13 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 		const auto materialState = published ? published->materials.payload.Get<br::render::PublishedMaterialState>() : nullptr;
 		m_programTable->Commit(
 			[this](MaterialCompileFlags flags) { return AcquireCompileFlagsSlot(flags); },
+			[this](MaterialCompileFlags flags) {
+				// The bin's last use, then its slot back to the registry for the next program bin.
+				RegistryLock registryLock(m_registryMutex);
+				if (!m_compileFlagsRegistry.Release(flags, 1u) || !m_compileFlagsRegistry.Reclaim(flags)) {
+					spdlog::error("Material programs: bin 0x{:X} could not be reclaimed", static_cast<uint64_t>(flags));
+				}
+			},
 			[materialState](MaterialCompileFlags flags) {
 				std::uint32_t slot = 0;
 				return materialState != nullptr && materialState->TryGetCompileFlagsSlot(flags, slot);

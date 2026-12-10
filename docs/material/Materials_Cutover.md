@@ -54,8 +54,15 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | # | Stage | Work | Gate | Status |
 |---|---|---|---|---|
 | 1 | Library function | `br_openpbr_surface` and its family spec in SlabCore; `MaterialDescriptionGraph` in BasicRenderer: description → graph, with gaps for what the function does not cover (height, object triplanar, registered kinds, terrain, extra texture roles). Vertex colour as stream `color0` (default white), glints as `br_slab`'s glint inputs, UV transforms as affine coordinates in MaterialX space. No render change. | T1: the function's closures, weights, coverage, emission and occlusion equal the old lowering's (`LowerMaterialDescription`) over an importer-shaped corpus; UV transform, normal decode and channel swizzles against the GPU formulas; family members coalesce; every corpus program generates HLSL; program count reported. | Done 2026-12-09 |
-| 2 | Content binding | `MaterialManager` lowers every covered description through stage 1 on the acceptance domain, compiles it, dedupes by program hash and binds by material row (not by name). Spans resolve real textures (bindless SRV, sampler, streaming id). Option `BR_MATERIAL_PROGRAMS`, on by default at the gate. | Image check program-on against program-off within tolerance, differences attributed (C3, sRGB decode after filtering). Fixtures and stress timings: evaluation and lighting no worse than the fixed path. Bin count and steps under 64 pixels reported. Warm rerun compiles nothing. | Done 2026-12-09, fixtures lighting 3-8% slower (§5) |
-| 3 | Program host gaps | Glints (`MATERIALS_HOST_GLINT_WORDS`). GPU record encoder for registered kinds (`mix3_kinds.mtlx`). Per-frame and per-instance dynamic records and `time`/`frame`. Texture streaming feedback per span role (findings item 11). Reyes and voxel evaluation variants honour bindings. Unbind, program reference counts, bin reclamation. Tiles mode 4-closure class. | WARP: kind encoder round trip, dynamic-record fixture. In-app: glint and kinds scenes through programs within tolerance; an animated UV fixture; streaming requests equal program-on and off on a streaming scene; unbind returns the bin. | |
+| 2 | Content binding | `MaterialManager` lowers every covered description through stage 1 on the acceptance domain, compiles it, dedupes by program hash and binds by material row (not by name). Spans resolve real textures (bindless SRV, sampler, streaming id). Option `BR_MATERIAL_PROGRAMS`, on by default at the gate. | Image check program-on against program-off within tolerance, differences attributed (C3, sRGB decode after filtering). Fixtures and stress timings: evaluation and lighting no worse than the fixed path. Bin count and steps under 64 pixels reported. Warm rerun compiles nothing. | Done 2026-12-09 with 2b-2e and their SARP checks (§5). Fixtures lighting 3-8% slower; SaveLab flat |
+| 3 | Program host gaps | Glints (`MATERIALS_HOST_GLINT_WORDS`). GPU record encoder for registered kinds (`mix3_kinds.mtlx`). Per-frame and per-instance dynamic records and `time`/`frame`. Texture streaming feedback per span role (findings item 11). Reyes and voxel evaluation variants honour bindings. Unbind, program reference counts, bin reclamation. Tiles mode 4-closure class. | WARP: kind encoder round trip, dynamic-record fixture. In-app: glint and kinds scenes through programs within tolerance; an animated UV fixture; streaming requests equal program-on and off on a streaming scene; unbind returns the bin. | Split into 3a-3g below |
+| 3a | Unbind and bin reclamation | Program reference counts over instance rows; an unused program retires after a grace period and returns its bin; the registry reuses released program slots; the instance pool reuses freed rows. | Unbind returns the bin (`ProgramLifetime.cs`). | Done 2026-12-09 (§5) |
+| 3b | Glints | `MATERIALS_HOST_GLINT_WORDS`. | Glint scene through programs within tolerance. | |
+| 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | |
+| 3d | Dynamic records | Per-frame and per-instance records, `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | |
+| 3e | Streaming feedback | Texture streaming feedback per span role (findings item 11). | Streaming requests equal program-on and off on a streaming scene. | |
+| 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | |
+| 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | |
 | 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. | |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
@@ -670,6 +677,43 @@ Terrain pose: 11.02 on, 11.03 off. Flat.
 
 **Pool and errors.** No `record pool grown`: the pool stays at 16,384 words. No cursor error, no 0xE0000000, no refused
 demand, no "does not bind" or "does not compile" warning, no device removal.
+
+### Stage 3a: unbind, program reference counts, bin reclamation (done 2026-12-09)
+
+Stage 3 is split into 3a-3g (§3). 3a gives programs and bins a lifetime.
+
+**Decisions.**
+- A program counts its instance rows. An instance row has three kinds of user: a pending binding, a material row's
+  target, and a material row's live binding. Each holds one use. The last use frees the instance row and lowers the
+  program's count.
+- A program with no instance rows retires after a grace period, counted in commits. The default is 600
+  (`BR_MATERIAL_PROGRAM_RETIRE_COMMITS`, at least 8 so the frames in flight are past). Streaming content often comes back
+  soon; the grace period keeps its program warm.
+- Retirement releases the registry slot (`Release`, then `Reclaim`), zeroes the bin's record words and drops the
+  pipeline. The program's file key is forgotten, so a later bind of the same source makes a new program. Its pipeline
+  comes from the shader store, so that is cheap.
+- `Reclaim` only takes program keys (bit 63). Variant slots keep their old rule: never reclaimed. `Acquire` reuses a
+  reclaimed slot before taking a new one. The published active list is rebuilt every commit, so a reused slot cannot
+  carry stale classification.
+- `MaterialInstancePool::Remove` frees a row. `Add` reuses a free row of the same layout (block bytes and role count)
+  in place. Rows of other layouts are not reused; the pool does not compact.
+- The demo never retires a material: `Scene::ReleaseModel` releases instances, not materials. `material.unbind {name}`
+  (`Renderer::UnbindMaterialPrograms`) unbinds rows the way a retirement does, and stands in for it in tests.
+  `material.programs` reports the table's counts.
+
+**Gate.** `Scripting/Scenarios/Materials/ProgramLifetime.cs` with `BR_MATERIAL_PROGRAM_RETIRE_COMMITS=60`: four spheres
+bind 3 programs in bins 4-6. Unbinding frees 4 instance rows. The programs retire about 50 frames later and release
+bins 4-6. `material.set` binds the rows again: 3 programs in bins 6, 5, 4, the instance pool stays at 4 rows, and no bin
+lies past the first placement's. Passed in 3.8 s. Before `Reclaim`, the same scene took bins 7-9.
+`MaterialsCodegenGpuTests` checks that a removed instance row comes back in place with identical bytes.
+
+**Preprocess log fixes (from the stage 2e SARP check).**
+- The preprocessor runs spdlog at warn, so the restore count never showed. `PrecompileRecordedShaderArtifacts` now
+  returns counts (`RecordedShaderArtifacts`), and the SARP preprocessor prints `Describe()` on stdout.
+- A manifest line whose generated program source is missing (recorded by an older build, never archived) is now
+  classified before compiling. It is counted as "program source not archived" and logged at info, not as a failure.
+
+**Tests.** CPU 32/32, GPU 8/8.
 
 ## 6. Stage 1 detail
 

@@ -196,6 +196,9 @@ public:
     // BindMaterialProgram; docs/material/Materials_Program_Bins.md). `done` runs on the material acceptance domain with an
     // error, or an empty string once the binding is queued; the material switches when the program's pipeline is ready.
     void BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done);
+    // Any thread (diagnostics): unbinds the content programs of the materials named `name` ("*": all), as their retirement would
+    // (MaterialManager::UnbindContentPrograms). `done` runs on the material acceptance domain with the number unbound.
+    void UnbindMaterialPrograms(std::string name, std::function<void(std::size_t)> done);
     // Any thread: writes the slab compiler's report (Slab_Implementation_Plan.md P2.7) for every material in use to `path`: each
     // distinct material lowered, compiled to quality tiers up to `maxClosures`, with its templates, merges, losses, errors and
     // diagnostics, after a summary. Compilation runs on a worker thread; `done` runs there with the summary (or an error).

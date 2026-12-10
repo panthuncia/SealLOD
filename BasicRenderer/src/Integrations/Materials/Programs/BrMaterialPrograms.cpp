@@ -1,6 +1,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -86,7 +87,42 @@ namespace br::render {
 		bool requested = false;
 		org::modules::ModulePipeline pipeline;
 		std::string name;
+		std::string fileKey;       // m_programByKey's key
+		uint32_t instances = 0;    // instance rows of this program in use
+		uint32_t idleCommits = 0;  // commits in a row with no instance
+		bool retired = false;      // bin released, pipeline dropped; the index is never reused
+		bool live = false;         // a binding into its bin went live
 	};
+
+	namespace {
+		// Commits a program stays with no instance before its bin is released: at 60 commits a second, about 10 s, so content that
+		// streams out and back in soon keeps its pipeline. It also puts the release well after the upload that cleared the last
+		// binding into the bin, so no frame still classifies pixels into a slot that another key takes.
+		// BR_MATERIAL_PROGRAM_RETIRE_COMMITS overrides it (tests: the lifetime scenario uses a short grace).
+		uint32_t RetireIdleCommits() {
+			static const uint32_t commits = [] {
+				char* value = nullptr;
+				size_t length = 0;
+				uint32_t result = 600u;
+				if (_dupenv_s(&value, &length, "BR_MATERIAL_PROGRAM_RETIRE_COMMITS") == 0 && value != nullptr) {
+					const unsigned long parsed = std::strtoul(value, nullptr, 10);
+					// At least 8: past the frames in flight, so the reclaimed slot is free of any recording (registry Reclaim).
+					if (parsed > 0ul) result = (std::max)(8u, static_cast<uint32_t>(parsed));
+				}
+				free(value);
+				return result;
+			}();
+			return commits;
+		}
+
+		std::mutex g_lastStatsMutex;
+		BrMaterialProgramTableStats g_lastStats;
+	}
+
+	BrMaterialProgramTableStats LastBrMaterialProgramStats() {
+		std::scoped_lock lock(g_lastStatsMutex);
+		return g_lastStats;
+	}
 
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key) {
 		if (!IsMaterialProgramBinKey(key)) return {};
@@ -203,10 +239,12 @@ namespace br::render {
 		};
 		uint32_t instanceRow = 0;
 		try {
-			instanceRow = m_instances.Add(programIndex, *binding.program, binding.instance, binding.source, streams, resolve, false);
+			instanceRow = AddInstance(programIndex, binding, streams, resolve);
 		} catch (const std::exception& e) {
 			return e.what();
 		}
+		for (const uint32_t row : materialRows) DropPendingRow(row);
+		AddInstanceUse(instanceRow); // the pending binding's
 		m_pending.push_back({ programIndex, instanceRow, materialRows });
 		m_dirty = true;
 		spdlog::info("Material programs: '{}' bound to {} material row(s), program {} ({} record words, {} closures after the fit)",
@@ -241,6 +279,7 @@ namespace br::render {
 		program->recordWords = binding.program->surface.maySimple ? 0u : (binding.program->fits.front().recordBytes + 3u) / 4u;
 		program->closures = binding.program->fits.front().plan.after.closures;
 		program->name = binding.material + " (" + fileKey + ")";
+		program->fileKey = fileKey;
 		{
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
@@ -266,9 +305,14 @@ namespace br::render {
 				m_dirty = true;
 				return {};
 			}
-			const uint32_t instanceRow = m_instances.Add(programIndex, *binding.program, binding.instance, binding.source, streams, resolve, false);
+			const uint32_t instanceRow = AddInstance(programIndex, binding, streams, resolve);
 			DropPendingRow(materialRow);
+			// The row's target: its own use, and the pending binding's. The live binding (if any) keeps its instance until the new
+			// one goes live.
+			if (const auto old = m_rowInstances.find(materialRow); old != m_rowInstances.end()) ReleaseInstanceUse(old->second.instanceRow);
 			m_rowInstances[materialRow] = { programIndex, instanceRow };
+			AddInstanceUse(instanceRow);
+			AddInstanceUse(instanceRow);
 			m_pending.push_back({ programIndex, instanceRow, { materialRow } });
 		} catch (const std::exception& e) {
 			return e.what();
@@ -277,17 +321,51 @@ namespace br::render {
 		return {};
 	}
 
+	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
+		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve) {
+		const uint32_t row = m_instances.Add(programIndex, *binding.program, binding.instance, binding.source, streams, resolve, false);
+		if (row >= m_instanceUses.size()) m_instanceUses.resize(row + 1u, 0u);
+		++m_programs[programIndex]->instances;
+		m_programs[programIndex]->idleCommits = 0;
+		return row;
+	}
+
+	void BrMaterialProgramTable::AddInstanceUse(uint32_t instanceRow) { ++m_instanceUses[instanceRow]; }
+
+	void BrMaterialProgramTable::ReleaseInstanceUse(uint32_t instanceRow) {
+		if (instanceRow >= m_instanceUses.size() || m_instanceUses[instanceRow] == 0u) {
+			spdlog::error("Material programs: instance row {} released more often than used", instanceRow);
+			return;
+		}
+		if (--m_instanceUses[instanceRow] != 0u) return;
+		const uint32_t program = m_instances.Rows()[instanceRow].program;
+		m_instances.Remove(instanceRow);
+		if (program < m_programs.size() && m_programs[program]->instances != 0u) --m_programs[program]->instances;
+	}
+
 	void BrMaterialProgramTable::DropPendingRow(uint32_t materialRow) {
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
 			std::erase(it->materialRows, materialRow);
-			it = it->materialRows.empty() ? m_pending.erase(it) : it + 1;
+			if (it->materialRows.empty()) {
+				ReleaseInstanceUse(it->instanceRow);
+				it = m_pending.erase(it);
+			} else {
+				++it;
+			}
 		}
 	}
 
 	void BrMaterialProgramTable::UnbindRow(uint32_t materialRow) {
-		if (m_rowInstances.erase(materialRow) == 0u) return;
 		DropPendingRow(materialRow);
-		if (2u * materialRow + 1u < m_bindingWords.size()) {
+		if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
+			ReleaseInstanceUse(target->second.instanceRow);
+			m_rowInstances.erase(target);
+		}
+		if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
+			ReleaseInstanceUse(live->second);
+			m_liveRows.erase(live);
+		}
+		if (2u * materialRow + 1u < m_bindingWords.size() && m_bindingWords[2u * materialRow] != 0u) {
 			m_bindingWords[2u * materialRow] = 0u;
 			m_bindingWords[2u * materialRow + 1u] = 0u;
 			m_dirty = true;
@@ -296,7 +374,14 @@ namespace br::render {
 
 	BrMaterialProgramTable::Stats BrMaterialProgramTable::GetStats() const {
 		Stats stats;
-		stats.programs = static_cast<uint32_t>(m_programs.size());
+		for (const auto& program : m_programs) {
+			stats.programs += program->retired ? 0u : 1u;
+			stats.retiredPrograms += program->retired ? 1u : 0u;
+			stats.binsHeld += program->bin != UINT32_MAX ? 1u : 0u;
+			if (program->bin != UINT32_MAX) stats.binEnd = (std::max)(stats.binEnd, program->bin + 1u);
+		}
+		stats.instanceRows = static_cast<uint32_t>(m_instances.Rows().size());
+		stats.freeInstanceRows = static_cast<uint32_t>(m_instances.FreeRows());
 		for (size_t row = 0; 2u * row < m_bindingWords.size(); ++row) {
 			stats.liveRows += m_bindingWords[2u * row] != 0u ? 1u : 0u;
 		}
@@ -305,9 +390,32 @@ namespace br::render {
 	}
 
 	void BrMaterialProgramTable::Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot,
-		const std::function<bool(MaterialCompileFlags)>& published) {
+		const std::function<void(MaterialCompileFlags)>& releaseSlot, const std::function<bool(MaterialCompileFlags)>& published) {
+		// Programs with no instance for RetireIdleCommits() commits: their bin goes back to the registry and their pipeline is
+		// dropped. A later binding of the same program makes a new entry (new index, new key), so no key is ever reused.
+		for (auto& program : m_programs) {
+			if (program->retired) continue;
+			if (program->instances != 0u) {
+				program->idleCommits = 0;
+				continue;
+			}
+			if (++program->idleCommits < RetireIdleCommits()) continue;
+			if (program->bin != UINT32_MAX) {
+				releaseSlot(static_cast<MaterialCompileFlags>(program->key));
+				if (program->bin < m_binRecordWords.size()) m_binRecordWords[program->bin] = 0u;
+				m_dirty = true;
+			}
+			spdlog::info("Material programs: {} retired after {} commits unused; bin {} released", program->name, program->idleCommits,
+				program->bin);
+			program->bin = UINT32_MAX;
+			program->pipeline = {};
+			program->retired = true;
+			program->live = false;
+			m_programByKey.erase(program->fileKey);
+		}
 		// New programs: their bins, their records' size, their pipelines.
 		for (auto& program : m_programs) {
+			if (program->retired) continue;
 			const auto flags = static_cast<MaterialCompileFlags>(program->key);
 			if (program->bin == UINT32_MAX) {
 				program->bin = acquireSlot(flags);
@@ -334,11 +442,25 @@ namespace br::render {
 				if (2u * row + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * row + 2u, 0u);
 				m_bindingWords[2u * row] = it->instanceRow + 1u;
 				m_bindingWords[2u * row + 1u] = program.bin;
+				// The row's live binding holds a use; the one it replaces gives its use back.
+				AddInstanceUse(it->instanceRow);
+				if (const auto live = m_liveRows.find(row); live != m_liveRows.end()) ReleaseInstanceUse(live->second);
+				m_liveRows[row] = it->instanceRow;
 			}
-			spdlog::info("Material programs: {} live in bin {}", program.name, program.bin);
-			if (program.closures > 3u) g_fourClosures.store(true, std::memory_order_release);
+			if (!program.live) spdlog::info("Material programs: {} live in bin {}", program.name, program.bin);
+			m_programs[it->program]->live = true;
+			ReleaseInstanceUse(it->instanceRow); // the pending binding's
 			it = m_pending.erase(it);
 			m_dirty = true;
+		}
+		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
+		bool fourClosures = false;
+		for (const auto& program : m_programs) fourClosures |= !program->retired && program->live && program->closures > 3u;
+		g_fourClosures.store(fourClosures, std::memory_order_release);
+		{
+			const Stats stats = GetStats();
+			std::scoped_lock lock(g_lastStatsMutex);
+			g_lastStats = stats;
 		}
 		Upload();
 

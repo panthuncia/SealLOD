@@ -1,5 +1,7 @@
 #include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
 
+#include <format>
+
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Runtime/Settings/SettingsManager.h"
@@ -87,12 +89,24 @@ void br::assets::PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderIn
 	PSOManager::GetInstance().PrecompileShaderBundleArtifact(shaderInfoBundle);
 }
 
-std::size_t br::assets::PrecompileRecordedShaderArtifacts()
+br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifacts()
 {
+	RecordedShaderArtifacts result;
 	// Program bundles name generated files that the runtime which recorded them wrote under its own folder; the archive beside
 	// the manifest brings them here first (BrMaterialPrograms.h).
-	br::render::RestoreArchivedMaterialProgramSources();
-	return PSOManager::GetInstance().PrecompileRecordedShaderBundles();
+	result.restoredProgramSources = br::render::RestoreArchivedMaterialProgramSources();
+	const auto replay = PSOManager::GetInstance().PrecompileRecordedShaderBundles();
+	result.resolved = replay.resolved;
+	result.sourceNotArchived = replay.sourceMissing;
+	result.failed = replay.failed;
+	return result;
+}
+
+std::string br::assets::RecordedShaderArtifacts::Describe() const
+{
+	return std::format("{} resolved; {} generated program sources restored from the archive; {} dropped because their program "
+		"source was not archived (recorded by an older build); {} dropped because they no longer compile",
+		resolved, restoredProgramSources, sourceNotArchived, failed);
 }
 
 std::string br::assets::FinishShaderArtifactBatch(std::string_view batch)
