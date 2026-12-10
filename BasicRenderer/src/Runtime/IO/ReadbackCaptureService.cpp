@@ -119,7 +119,27 @@ struct CaptureBindings {
 	std::shared_ptr<org::Resource> resource;
 };
 
-class ReadbackCapturePass : public org::TypedRenderGraphPass<ReadbackCapturePass, org::EmptyPassFrameData, CaptureBindings> {
+// The requests a frame's preparation took from its site. Preparation runs on the render thread one frame at a time, so every
+// site of a frame takes the requests made before that frame, and a capture's targets all come from one frame. Taking them in
+// Record instead raced with the submission thread, which records the previous frame while the render thread runs on: one
+// capture could read some targets from frame N and the rest from N+1. Requests a frame did not record go back to the site.
+struct TakenCaptures {
+	std::weak_ptr<FrameReadbackCaptures::Site> site;
+	std::vector<std::shared_ptr<FrameReadbackCaptures::Request>> requests;
+	~TakenCaptures() {
+		if (requests.empty()) return;
+		if (auto owner = site.lock()) {
+			std::scoped_lock lock(owner->mutex);
+			owner->pending.insert(owner->pending.begin(), requests.begin(), requests.end());
+		}
+	}
+};
+
+struct CaptureFrameData {
+	std::shared_ptr<TakenCaptures> taken;
+};
+
+class ReadbackCapturePass : public org::TypedRenderGraphPass<ReadbackCapturePass, CaptureFrameData, CaptureBindings> {
 public:
 	ReadbackCapturePass(std::shared_ptr<FrameReadbackCaptures::Site> site, std::shared_ptr<org::Resource> resource)
 		: m_site(std::move(site)), m_resource(std::move(resource)) {}
@@ -128,14 +148,21 @@ public:
 		return {builder.CopySource(m_resource), m_site, m_resource};
 	}
 
-	static void Record(const CaptureBindings& bindings, org::PassRecordContext& recording) {
+	CaptureFrameData Prepare(const CaptureBindings& bindings, const org::PassPrepareContext&) {
+		auto& site = *bindings.site;
+		std::scoped_lock lock(site.mutex);
+		if (site.pending.empty()) return {};
+		auto taken = std::make_shared<TakenCaptures>();
+		taken->site = bindings.site;
+		taken->requests.swap(site.pending);
+		return {std::move(taken)};
+	}
+
+	static void Record(const CaptureBindings& bindings, const CaptureFrameData& frame, org::PassRecordContext& recording) {
+		if (!frame.taken || frame.taken->requests.empty()) return;
 		auto& site = *bindings.site;
 		std::vector<std::shared_ptr<FrameReadbackCaptures::Request>> taken;
-		{
-			std::scoped_lock lock(site.mutex);
-			taken.swap(site.pending);
-		}
-		if (taken.empty()) return;
+		taken.swap(frame.taken->requests);
 		const auto source = recording.Resolve(bindings.source).GetHandle();
 		std::vector<std::shared_ptr<FrameReadbackCaptures::Request>> recorded;
 		for (auto& request : taken) {

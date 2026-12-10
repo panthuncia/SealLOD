@@ -34,6 +34,15 @@ Measured (raster, DLSS, 2560x1600, launches of one build):
 | Bistro | 1.9% (2 launches) | median 0.30%, max 0.36% (8 launches, frame 1800) |
 | Displaced panel, terrain RVT | | 9 of 10 at 0.002-0.03%; one launch that started late differed by 20% (open) |
 
+SARP's renderer host has the same argument on `frame.capture` (SARP `docs/live_pso_profiling.md`), with the same frame
+count and the same failure rules. There, take one capture first: the first capture adds copy sites and rebuilds the frame
+graph, so it may not read the frame it names.
+
+Readback copies take their requests when the frame is prepared, on the render thread (since cutover stage 5a). Before,
+they took them while recording, on the submission thread a frame behind, so one capture could read some targets from
+frame N and the rest from N+1. The change moved the frame an `at_frame` capture reads by one: do not pair captures from
+before it with captures after it.
+
 ## `renderer.deterministic`
 
 `renderer.deterministic {"enabled": true}` turns on the mode the statistical profiler samples in: frame time held at

@@ -74,7 +74,11 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | Done 2026-12-10 (§5). Demo scenes: 0 rows on the old path. SaveLab: terrain only (1 row). Triplanar density shared (P2). |
 | 4g | Glint coordinate | `br_slab` gains `glint_texcoord` (coordinate and footprint for the glint lattice); `br_openpbr_surface` feeds it the base colour's UV set under the UV transform, or triplanar's dominant-axis projection; the program host's glint words use it. Closes `glint_footprint`. | Glint scene with a transformed UV and a non-zero UV set, and triplanar glints, against the fixed path. | After stage 5 (§4) |
 | DT | Determinism | Make demo and SaveLab runs reproducible: D2 (two lighting states), D3 (launches with no instances), D4 (RVT alias placement failures), SaveLab per-pixel noise (10-15% off against off on triplanar rocks, stage 4d), HDR capture timeouts. | Off against off: demo whole-frame difference at the noise floor of one launch repeated (target under 0.1%), no launch without instances in 10, no failed graph build in 10 RVT launches, no capture timeout in 10; SaveLab off against off per-pixel noise reported with its causes and reduced where it is ours. | Done 2026-12-10 (§5), SaveLab part open. D4 fixed in ORG frame placement (0 failed builds in 60+ launches); D2 and D3 were D4. Capture timeouts were a lost retry in the async state graph (0 in 64 launches, 5 of 12 before under load). `capture.hdr` `at_frame`: parallax 0.004% median, Bistro 0.30%. SaveLab not measured. |
-| 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | |
+| 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | Split into 5a-5d below |
+| 5a | SaveLab baseline | Deploy and preprocess after DT; SARP's capture path reads an exact frame (`at_frame` or its equivalent); one combined SaveLab check: readiness, compiles, bound rows, programs on against off and off against off at an exact frame, per-pixel noise by cause, evaluation time (P1). | Noise floor measured and stated for later SaveLab gates. | Done 2026-12-10 (§5). SARP `frame.capture` takes `at_frame`; readback captures now take their requests at preparation, which fixed a capture split across two frames. Exact-frame noise: base 0.007%, normal and lit at most 0.36%. Programs on against off: triplanar (hash, 4d) and two-sided back-face normals (open). P1 +0.10-0.18 ms. |
+| 5b | Upfront compiles | Rest of D1 (voxel variants at bind; remove `GeometryVariantDemand` and its readback), D6 (the preprocess derives the displacement set from static content: one preprocess suffices), the runtime-compile case of 4f (driftwood programs missed by the preprocess), P3 (host kernel compile time). | Warm SaveLab launch: 0 runtime compiles of any kind, after one preprocess; P3 compile time before and after. | |
+| 5c | Proxy program | The always-compiled constant-slab proxy replaces "old variant bin until ready". | Cold start: no frame waits on a compile; proxies visible, then replaced. | |
+| 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | |
@@ -2065,6 +2069,7 @@ requested at frame 624 against about 337) and made one more frame placement; not
 
 **SaveLab.** Not measured: the owner cut the stage's runs. From the demo, the expected main cause is the same frame
 index dependence (jitter, noise seeds, VSM). Whether the SARP host's captures can take `at_frame` is not checked.
+Measured since in stage 5a.
 
 **Also seen.** Thousands of "DXN GetCompletedValue called with a stale timeline handle" errors in a normal run.
 "Replacement lost a required descriptor snapshot" (host epoch 1) in the work-graph backend runs of 4c2. Not chased.
@@ -2076,6 +2081,124 @@ index dependence (jitter, noise seeds, VSM). Whether the SARP host's captures ca
 (`at_frame`, `renderer.deterministic`), `src/Runtime/Renderer/RendererSceneIngestion.cpp`,
 `src/Runtime/Renderer/RendererFrameUpdate.cpp`, `src/Integrations/Materials/Store/MaterialManager.h/.cpp`,
 `src/Assets/Textures/Streaming/TextureStreamingManager.h/.cpp`, `TESTING.md`, `docs/determinism.md` (new), docs.
+
+### Stage 5a: SaveLab baseline (done 2026-12-10)
+
+SaveLab captures can now read an exact renderer frame. With that, launch-to-launch noise at the census pose is small, and
+programs on against off shows two real differences: triplanar (known, 4d) and back-face normals on two-sided foliage (new,
+open).
+
+**Exact frames in SARP.** SARP's `frame.capture` takes `"at_frame": N`, as `capture.hdr` does. The readbacks are queued
+when the renderer's frame count reaches N (SARP `FrameCapture.cpp`, `TickFrameCaptures`, called once per host loop before
+`Render`). A request after N fails, and a job whose frame passes before it queues fails. The manifest records `at_frame`
+and `issued_frame`. The host also gains `renderer.deterministic`, as the demo has. Documented in SARP
+`docs/live_pso_profiling.md`; determinism.md points to it.
+
+**Fixed: one capture could read two frames.** The readback service's copy pass took its requests in `Record`. Recording
+runs on the submission thread, a frame behind the render thread, so a request made between frames went to whichever
+sites had not yet recorded: some targets from frame N, the rest from N+1. Seen once in 10 exact captures before the fix:
+the surfaces of one capture came from another jitter phase than its lit HDR (base colour 13% against the other launch,
+lit 0.34%). Now the pass takes its requests in `Prepare` (render thread, one frame at a time), so every site reads the
+same frame; requests a frame does not record go back to the site (BR `ReadbackCaptureService.cpp`). This also applies to
+the demo's `capture.hdr`. It moved which frame "N" reads by one: captures from before the fix do not pair with captures
+after it.
+
+**Runs.** Host from BR cd39f481 and SARP 7993812 plus this change. `build.cmd 16`, then preprocess 13:15-13:17 (exit 0;
+dispatch `d_ba5747d770618fcb` as in 4c2, 1 displacing pass bundle compiled, store 0 compiled, so the 4c2 second preprocess
+was not needed). Redeployed once for the readback fix (no cache input). Census pose, radius 20, stochastic, 1711x1048.
+Ten launches, each under 40 s: programs off 5 (one stalled, below), on 5 (two of them short, for picks). Each full launch
+took an unaimed capture, exact captures at frames 700 and 716 (and 800-803 after the fix), then deterministic mode with
+captures at 1100 and 1116, then stochastic lighting off with captures at 1600 and 1616, then a profile.
+
+| | Programs off | Programs on |
+|---|---|---|
+| Ready (s) | 8.2, 8.1, 7.8, 8.9; one launch never (stall) | 7.4, 9.2, 8.5, 8.2, 7.6 |
+| Shader compile tasks (readiness) | 0 | 0 |
+| Store compiles | 0 (first launch: 2 compiled, 6 absorbed, all deferred variants without stochastic lighting, at the toggle) | 0 |
+| Rows offered / live | - | 3,814-3,826 / 3,814-3,817 |
+| Programs | - | 15-16 |
+| Bins | - | 17-19 (programs, 1-2 Reyes patch variants, 1 voxel variant) |
+| Old path | all | terrain 1 |
+| `EvaluateMaterialGroupsPass` (ms, statistical profiler) | 1.064, 1.073, 1.041 | 1.177, 1.223, 1.187 |
+
+**Images.** Relative mean absolute difference over pixels both captures cover. "Triplanar" is 4d's mask (26,222 pixels,
+picks of s4d_on3 applied by pixel). Same build, same frame unless noted.
+
+| Pair | Base | Normal | Lit HDR | Upscaled | Triplanar lit |
+|---|---|---|---|---|---|
+| Off against off, frame 716 | 0.007% | 0.358% | 0.337% | 0.170% | 0.07% |
+| On against on, frames 700-801 (4 pairs) | 0.007% | 0.103-0.362% | 0.133-0.339% | 0.057-0.211% | 0.02-0.05% |
+| Off against off, deterministic | 0.007% | 0.102-0.359% | 0.327-1.35% * | 0.23-3.8% * | 0.04-0.99% * |
+| Off against off, deterministic, stochastic off | 0.007% | 0.101-0.358% | 0.262-0.589% * | 0.24-4.3% * | 0.02-0.52% * |
+| On against off, 10 pairs at 700-1616 | 0.743-0.746% | 3.50-3.78% | 1.77-2.04% | 0.90-1.30% | 10.3-10.5% |
+| Not exact: unaimed captures, other launch | 0.007-16% | 0.36-46% | 9-32% | 0.5-1.3% | |
+| Same launch, next frame (800 against 801) | 10.9-14.6% | 33-41% | 20.7-27.5% | 0.17-0.21% | |
+
+\* The larger values pair a capture from before the readback fix with one after it, so they are one frame apart.
+Lit mean ratio on against off: 1.0014-1.0029.
+
+**Noise by cause.**
+- **The frame (jitter phase).** Without an exact frame, captures differ by the jitter phase: 11-15% base colour and
+  33-41% normal between consecutive frames. Unaimed captures that happen to share the phase (frames 48 apart) agree in
+  base colour (0.007%). At an exact frame, base colour agrees to 0.007% in every pair.
+- **Time within a launch** (same phase, 16 frames apart): base 0.000%, normal 0.04%, lit 2.8%, upscaled 0.25%. In
+  deterministic mode lit 1.96%, upscaled 0.12%; with stochastic lighting off too, lit 0.59%, upscaled 0.02-0.05%. So of
+  the 2.8%: about 0.85 points follow time and jitter, about 1.4 the stochastic lighting's per-frame seeds, and 0.6 the rest
+  (virtual shadow maps' frame index, temporal history).
+- **Between launches at an exact frame**, what is left is content and streaming. Stochastic lighting adds 0.06-0.08 points
+  of lit (0.337 to 0.262 off; 0.133 to 0.076 on). Deterministic mode does not lower it. The normal noise falls in two
+  groups, 0.10% and 0.36%, by launch pair, with base colour equal: content that loads in some launches only (the
+  driftwood branches of 4f are the likely case; not confirmed).
+- **Wind** is not a cause: `proceduralWindDisplacementScale` is 0 in SaveLab.
+
+**Noise floor for later SaveLab gates.** Exact frame (`at_frame`), same build, census pose, stochastic: base colour
+0.007%, normal 0.36%, lit HDR 0.34%, upscaled 0.23%, the triplanar mask 0.08%. Treat a difference above twice these
+(base 0.02%, normal and lit 0.7%, upscaled 0.5%) as real. Captures without an exact frame cannot gate pixels. Compare
+exact captures only within one build of the readback service (the fix moved the frame by one).
+
+**Programs on against off, explained.**
+- Triplanar: 10.3-10.5% lit on 4d's mask, against 0.02-0.08% noise. It is the hash change of 4d (not bit-exact, by
+  decision). 4d's mask missed most triplanar pixels: picks show three more large tables are triplanar
+  (`Material_81c633e80b74#tes-texture-override` rocks and tundra, `Material_e94f8cca9a7b#tes-texture-override` mountain
+  slab), 71,054 pixels in all (5.3% of covered pixels), base 10.2%.
+- Outside triplanar, base colour agrees (0.017% against 0.008% noise), except two small tables (3,171 pixels, base 6.4%):
+  `Material_22b33b9787de` (field grass on `RockPileM02Tundra`) and `Material_6c981e1ac10c` (mountain slab on `RockM01`),
+  sampling mode 0. Not explained (open).
+- **Normals on two-sided foliage are opposite.** Outside triplanar, normal-roughness differs by 3.2% (noise 0.11%), and
+  roughness, specular-AO and emissive are equal. The difference is 21,012 pixels (1.6%) whose normals point the other way
+  (median dot -0.999). Picks: pine branches (`treepineforest05`, `treepineforestsnowl04`), driftwood branches
+  (`tundradriftwood01`), a merged mountain cliff part. Most are alpha-tested two-sided materials: one path flips the
+  normal on back faces and the other does not. It accounts for most of the lit difference outside triplanar (1.07%
+  against 0.15%). Which path is right is not checked (open, D7).
+
+**P1.** `EvaluateMaterialGroupsPass` 1.041-1.073 ms off, 1.177-1.223 ms on (three launches each): +0.10-0.18 ms, 10-17%.
+The same as 4d and 4f, somewhat wider. Frame time was not measured here.
+
+**Decisions.**
+- Readback requests are taken at preparation, not recording. It is generic: every readback capture site.
+- `at_frame` reads the frame prepared after the count reaches N, in SARP as in the demo.
+
+**Traps.**
+- The first capture of a launch adds copy sites and rebuilds the frame graph. Take one unaimed capture first.
+- `profile.run` in SARP turns deterministic mode on and freezes CLod streaming for good. Take captures before a profile.
+- The first `enableStochasticLighting=false` after a deploy compiles deferred variants that the preprocess does not warm,
+  and the render thread waits for them (11.8 s and 13.7 s of pass updates). Later launches hit the store.
+- One launch of ten never became ready: `pending_static_placements` stayed at 211 for 34 s (the open radius-20 static
+  publication stall). Its profile and exact captures were lost. Readiness polling with a deadline catches it.
+- The displacing program set varies by launch: one launch had a second displacing program
+  (`p_764979d77ef5ed73`, dispatch `772a64ef5eb77cd2` over 2 programs, built in the background in 72 ms from the store).
+- The 4d triplanar mask (`s4d/sampling_keys.json`) covers only the tables picked then; build masks from fresh picks.
+
+**Open.**
+- D7: opposite back-face normals on two-sided foliage between programs and the fixed path (above).
+- Two non-triplanar rock tables differ in base colour by 6.4% (above).
+- The two noise groups between launches (0.10% and 0.36% normal) are not tied to content yet.
+- Frame time and the terrain pose were not measured (not cheap: both need their own launches).
+
+**Files.** BasicRenderer: `src/Runtime/IO/ReadbackCaptureService.cpp`, `docs/determinism.md`, this document. SARP:
+`apps/RendererHost/FrameCapture.h/.cpp`, `apps/RendererHost/Main.cpp`, `docs/live_pso_profiling.md`,
+`docs/renderer_control.md`. Scratch tools: `op4v/sarp_val.py` (`capture:<label>@<N>`, `captures:`, `det:`, `store`,
+`pickuv:`), `s5a/cmp.py`, `s5a/rest.py`.
 
 ## 6. Stage 1 detail
 
@@ -2133,7 +2256,9 @@ Open for stage 2:
 | D4 | Graph builds failed on alias placement ("overlapping unordered lifetimes", size 34078720), about half the launches with `BR_DEMO_TERRAIN_RVT=1`. | Fixed in stage DT (§5) | Cause: a staged build's frame placement packed resources over legacy-interop textures the running graphs still held (noted after the S epoch placed them). ORG `Keeping` now holds such pins' bytes. 0 failed builds in 60+ launches since. |
 | D5 | The CLod work graph's Reyes path does not compile: with `clodWorkGraphReyesVisibility` on, `workGraphCulling.hlsl` fails (`splitDiceOutputCounts` index 4 out of bounds; `DecodeSkinnedPosition` called with 7 of 9 arguments). With the compute software raster, the work graph backend draws no Reyes at all. Predates 4c2. | Before stage 14 (work graph is secondary; keep it compiling) | 4c2's asynchronous work graph build is built but not shown live because of this. |
 | D6 | A dispatch change is warmed only on the second preprocess: the first launch after the change records the pass lines, and the next preprocess compiles them. Until then the new dispatch compiles in the background (the old one serves). | 5 (with D1) | The preprocess should derive the displacement set from the static content itself, as it does for content programs, so one preprocess suffices. |
-| P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
+| P1 | Programs-on material evaluation costs more than programs off on SaveLab: `EvaluateMaterialGroupsPass` 1.143 and 1.149 ms on, 1.072 and 1.050 ms off (statistical profiler, stage 4d), +0.07-0.1 ms (6-9%), consistently. Triplanar is not the cause (skip switch 1.127 and 1.150 ms). Stage 4f: 1.138 and 1.161 on, 1.037 and 1.047 off at the census pose; 1.363 on, 1.236 off at the terrain pose (+0.10-0.13 ms, 9-11%). Frame time does not move (timeline median 11.26-11.44 on, 11.15-11.34 off; 11.09 both at the terrain pose): evaluation overlaps graphics work. Stage 5a (census pose, three launches each): 1.041, 1.064, 1.073 off; 1.177, 1.187, 1.223 on (+0.10-0.18 ms, 10-17%). | 5 or OP6 | Stage 5's coalescing or OP6 should explain or remove it. |
 | P2 | The triplanar graph generates about 600 lines per texture (4,693 lines for 7 slots). | 5 | Stage 4f: the density was a parameter per call, which kept the slots' coordinates apart. Shared now: the SaveLab triplanar program went from 1,408 to 955 lines, cellnoise calls 36 to 18; weights, tap coordinates and hashes are computed once for all slots. Left: each file keeps its own plane and tap branches with equal conditions; fusing them is a generic codegen change for stage 5's maximal programs. Compile time is the host kernel's, not the program's: a lone program compile took 6.3 s at runtime; demo and preprocess compiles 7.7-14.2 s wall in parallel. Other programs are 165-331 lines. |
 | P3 | A lone program compile takes about 6.3 s at runtime (stage 4f), and the host kernel dominates it, not the program (programs are 165-955 lines). It bounds cold binds and preprocess time. | 5 | Investigate shared precompiled host parts, a smaller host include set, or DXC options. |
+| D7 | Two-sided foliage: programs and the fixed path write opposite normals on back faces. SaveLab census pose (stage 5a): 21,012 pixels (1.6%) with median normal dot -0.999; pine and driftwood branches, a merged cliff part. Roughness, specular-AO and emissive are equal. It is most of the lit difference outside triplanar (1.07% against 0.15% noise). | 5 | Find which path flips the normal for back faces and which is right; then align the other. Also open from 5a: two non-triplanar rock tables (`Material_22b33b9787de`, `Material_6c981e1ac10c`) differ in base colour by 6.4%. |
+| C1 | A normal run logs thousands of "DXN GetCompletedValue called with a stale timeline handle" errors (seen in stage DT). Not chased. | Later cleanup | The flood hides real errors in the log. Find the caller that keeps a retired timeline handle. |
 
