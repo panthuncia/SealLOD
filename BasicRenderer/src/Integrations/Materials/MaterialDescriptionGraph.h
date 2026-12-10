@@ -29,6 +29,7 @@ namespace br::materials {
 			ExtensionKind = 1u << 2,      // a registered closure kind (stage 4)
 			Terrain = 1u << 3,            // SARP terrain keeps its own evaluation (decision C5)
 			AdditionalTextures = 1u << 4, // extra texture roles the library has no slot for
+			GlintFootprint = 1u << 5,     // glints whose lattice is not UV set 0 untransformed (the program host's footprint, stage 3b)
 		};
 	}
 

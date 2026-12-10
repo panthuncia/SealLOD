@@ -135,6 +135,12 @@ namespace br::materials {
 				if (!m_desc.additionalTextures.empty()) {
 					gaps |= DescriptionGraphGap::AdditionalTextures;
 				}
+				// The fixed path lays the glint lattice in the base colour's UV set under the material's UV transform; the program host
+				// lays it in UV set 0 untransformed (materials_program_host.hlsli MaterialsProgramGlintWords).
+				if (m_desc.glintEnabled
+					&& (!m_desc.uvTransform.IsIdentity() || (HasMaterialTextureBinding(m_desc.baseColor) && m_desc.baseColor.uvSetIndex != 0u))) {
+					gaps |= DescriptionGraphGap::GlintFootprint;
+				}
 				return gaps;
 			}
 
@@ -244,6 +250,7 @@ namespace br::materials {
 			{ DescriptionGraphGap::ExtensionKind, "extension_kind" },
 			{ DescriptionGraphGap::Terrain, "terrain" },
 			{ DescriptionGraphGap::AdditionalTextures, "additional_textures" },
+			{ DescriptionGraphGap::GlintFootprint, "glint_footprint" },
 		};
 
 	} // namespace

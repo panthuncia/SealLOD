@@ -42,8 +42,11 @@ Textures: a fixture document names placeholder files. A span whose descriptor ha
 set samples the codegen tests' procedural texel by file id, so in-app fixtures match the CPU reference. Other spans are
 bindless SRVs.
 
-Not provided yet: time and frame inputs, per-frame and per-instance records, field surfaces, glints (a glint closure
-renders as its smooth lobe). Reyes (CLod's tessellated evaluation) is not overridden by bindings.
+Glints (`MATERIALS_HOST_GLINT_WORDS`): the glint lattice lies in UV set 0 in D3D texture space, with its screen gradients.
+That is the fixed path's default. A glint description whose base colour uses another UV set, or that has a UV transform,
+keeps the fixed path (gap `glint_footprint`).
+
+Not provided yet: time and frame inputs, per-frame and per-instance records, field surfaces. Reyes (CLod's tessellated evaluation) is not overridden by bindings.
 
 ### Loading a fixture in-app
 
@@ -190,7 +193,7 @@ bench, same machine), not a fresh run.
 
 - The pool is grow-only (section 4).
 - Tiles mode lights 4-closure pixels by their projection (section 5).
-- Time, per-frame and per-instance records, field surfaces and glints are not provided to programs (section 1).
+- Time, per-frame and per-instance records and field surfaces are not provided to programs (section 1).
 - Reyes evaluation ignores bindings.
 - Bindings by material name serve the demo's command. Content binds by material row since OP5 stage 2
   (`BrMaterialProgramTable::BindRow`, `MaterialManager::BindContentProgram`; Materials_Cutover.md §5). A rebind of the

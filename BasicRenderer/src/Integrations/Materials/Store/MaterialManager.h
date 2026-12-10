@@ -201,13 +201,12 @@ private:
 		uint32_t bound = 0;          // rows bound (or rebound) to a program
 		uint32_t gapRows = 0;        // rows the library does not cover yet
 		uint32_t failedRows = 0;     // rows whose program did not compile or bind
-		uint32_t hostGlintRows = 0;  // glint rows: the program host has no glints yet (stage 3)
 		uint32_t noDescription = 0;  // materials made without a description
 		std::unordered_map<uint32_t, uint32_t> gaps; // gap bit -> rows
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
-	std::array<uint32_t, 10> m_lastContentProgramKey{};
+	std::array<uint32_t, 9> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 5> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;

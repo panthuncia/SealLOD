@@ -10,8 +10,12 @@
 //   Materials::Programs::Spans       MaterialBindingSpanEntry per binding role of an instance
 //
 // Inputs: positions, normals, the tangent frame, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their name (SlabCore
-// GeometricName), with screen gradients for positions and UVs. Time and frame, per-frame and per-instance records, field
-// surfaces and glints are not provided yet (the program's defaults apply; a glint closure renders as its smooth lobe).
+// GeometricName), with screen gradients for positions and UVs. Time and frame, per-frame and per-instance records and field
+// surfaces are not provided yet (the program's defaults apply).
+//
+// Glints (MATERIALS_HOST_GLINT_WORDS): the glint lattice lies in UV set 0 in D3D texture space, with its screen gradients, as
+// the fixed path's default (GetGlintUvSample). The fixed path takes the base colour's UV set and the material's UV transform;
+// a description where those differ from set 0 untransformed keeps the old path (DescriptionGraphGap::GlintFootprint).
 //
 // Textures: a span entry whose descriptorIndex has MATERIALS_PROGRAM_PROCEDURAL_TEXTURE set names a procedural texture (the
 // codegen tests' MaterialsTestTexel, by the file id in the low bits; samplerIndex holds the address modes, 4 bits per axis).
@@ -30,6 +34,7 @@
 #include "CLodShaders/include/clodFetch.hlsli"
 #include "CLodHost/clod_material.hlsli"
 #include "MaterialsHost/materials_textures.hlsli"
+#include "MaterialsShaders/include/slabGlint.hlsli"
 
 #define MATERIALS_PROGRAM_PROCEDURAL_TEXTURE 0x80000000u
 
@@ -220,6 +225,15 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     // The streaming-aware sample (as the fixed path): it clamps to the resident mips and records the feedback that streams the rest.
     return MaterialsHostSampleGrad(texture, sampler, entry.streamingTextureID, uv, ddx, ddy);
 }
+
+// A glint closure's storage words (materialKernel.hlsli): its parameters (density, micro roughness, filter width) at the
+// pixel's UV set 0 footprint, as materialSurfaceWrite.hlsli encodes the fixed path's glint.
+uint4 MaterialsProgramGlintWords(MaterialsHostKernelInput input, float4 glint)
+{
+    const ClodUvSample uv = ClodFetchUvSet(input.geo, 0u);
+    return SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(glint), uv.uv, uv.dUVdx, uv.dUVdy));
+}
+#define MATERIALS_HOST_GLINT_WORDS(input, glint) MaterialsProgramGlintWords(input, glint)
 
 bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)
 {

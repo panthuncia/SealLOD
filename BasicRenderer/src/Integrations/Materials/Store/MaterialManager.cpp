@@ -860,7 +860,7 @@ void MaterialManager::FlushDirtyMaterials() {
 // 0.65 ms a row). Pure: it reads the job and the static providers only.
 struct MaterialManager::ContentCompileResult {
 	ContentCompileJob job;
-	enum class Outcome { NoDescription, Glint, Gap, Failed, Compiled } outcome = Outcome::NoDescription;
+	enum class Outcome { NoDescription, Gap, Failed, Compiled } outcome = Outcome::NoDescription;
 	uint32_t gaps = 0;
 	br::materials::MaterialDescriptionGraph converted;
 	slab::mg::CompileResult compiled;
@@ -935,11 +935,6 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	};
 	const std::shared_ptr<const MaterialDescription>& source = result.job.source;
 	if (!source) return result;
-	// Glints: the program host does not provide their words yet (stage 3), so a glint material keeps its variant's bin.
-	if (source->glintEnabled) {
-		result.outcome = ContentCompileResult::Outcome::Glint;
-		return result;
-	}
 	result.converted = br::materials::BuildMaterialDescriptionGraph(*source);
 	if (!result.converted.Covered()) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
@@ -964,10 +959,6 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	switch (result.outcome) {
 	case ContentCompileResult::Outcome::NoDescription:
 		++stats.noDescription;
-		m_programTable->UnbindRow(materialSlot);
-		return;
-	case ContentCompileResult::Outcome::Glint:
-		++stats.hostGlintRows;
 		m_programTable->UnbindRow(materialSlot);
 		return;
 	case ContentCompileResult::Outcome::Gap:
@@ -1029,8 +1020,8 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 10> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
-		stats.hostGlintRows, stats.noDescription, table.retiredPrograms, table.freeInstanceRows };
+	const std::array<uint32_t, 9> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+		stats.noDescription, table.retiredPrograms, table.freeInstanceRows };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -1041,9 +1032,9 @@ void MaterialManager::LogContentProgramStats(bool force) {
 		gaps += std::format(" {}={}", br::materials::DescribeDescriptionGraphGaps(bit), rows);
 	}
 	spdlog::info("Material programs (content): {} programs ({} retired), {} rows live, {} pending, {} instance rows free; binds {} "
-		"({:.1f} ms converting and compiling), old path: gaps {}{}, glint {}, failed {}, no description {}",
+		"({:.1f} ms converting and compiling), old path: gaps {}{}, failed {}, no description {}",
 		table.programs, table.retiredPrograms, table.liveRows, table.pendingRows, table.freeInstanceRows, stats.bound,
-		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.hostGlintRows, stats.failedRows, stats.noDescription);
+		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.failedRows, stats.noDescription);
 }
 
 void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {

@@ -57,7 +57,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 2 | Content binding | `MaterialManager` lowers every covered description through stage 1 on the acceptance domain, compiles it, dedupes by program hash and binds by material row (not by name). Spans resolve real textures (bindless SRV, sampler, streaming id). Option `BR_MATERIAL_PROGRAMS`, on by default at the gate. | Image check program-on against program-off within tolerance, differences attributed (C3, sRGB decode after filtering). Fixtures and stress timings: evaluation and lighting no worse than the fixed path. Bin count and steps under 64 pixels reported. Warm rerun compiles nothing. | Done 2026-12-09 with 2b-2e and their SARP checks (§5). Fixtures lighting 3-8% slower; SaveLab flat |
 | 3 | Program host gaps | Glints (`MATERIALS_HOST_GLINT_WORDS`). GPU record encoder for registered kinds (`mix3_kinds.mtlx`). Per-frame and per-instance dynamic records and `time`/`frame`. Texture streaming feedback per span role (findings item 11). Reyes and voxel evaluation variants honour bindings. Unbind, program reference counts, bin reclamation. Tiles mode 4-closure class. | WARP: kind encoder round trip, dynamic-record fixture. In-app: glint and kinds scenes through programs within tolerance; an animated UV fixture; streaming requests equal program-on and off on a streaming scene; unbind returns the bin. | Split into 3a-3g below |
 | 3a | Unbind and bin reclamation | Program reference counts over instance rows; an unused program retires after a grace period and returns its bin; the registry reuses released program slots; the instance pool reuses freed rows. | Unbind returns the bin (`ProgramLifetime.cs`). | Done 2026-12-09 (§5) |
-| 3b | Glints | `MATERIALS_HOST_GLINT_WORDS`. | Glint scene through programs within tolerance. | |
+| 3b | Glints | `MATERIALS_HOST_GLINT_WORDS`. | Glint scene through programs within tolerance. | Done 2026-12-09 (§5) |
 | 3c | Kinds encoder | GPU record encoder for registered kinds (`mix3_kinds.mtlx`). | WARP kind encoder round trip; kinds scene within tolerance. | |
 | 3d | Dynamic records | Per-frame and per-instance records, `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | |
 | 3e | Streaming feedback | Texture streaming feedback per span role (findings item 11). | Streaming requests equal program-on and off on a streaming scene. | |
@@ -714,6 +714,38 @@ lies past the first placement's. Passed in 3.8 s. Before `Reclaim`, the same sce
   classified before compiling. It is counted as "program source not archived" and logged at info, not as a failure.
 
 **Tests.** CPU 32/32, GPU 8/8.
+
+### Stage 3b: glints (done 2026-12-09)
+
+**What changed.**
+- The program host defines `MATERIALS_HOST_GLINT_WORDS` (`materials_program_host.hlsli`, `MaterialsProgramGlintWords`).
+  It encodes the closure's glint parameters at the pixel's UV set 0 footprint: `SlabEncodeGlint(SlabGlintPrepare(...))`,
+  as `materialSurfaceWrite.hlsli` does for the fixed path.
+- `MaterialManager` no longer keeps glint materials on the fixed path. The `Glint` outcome and the log's "glint" count are
+  gone. The log now reads "old path: gaps N ..., failed N, no description N".
+- New gap `glint_footprint` (`DescriptionGraphGap::GlintFootprint`).
+
+**Decisions.**
+- The footprint is UV set 0, untransformed, in D3D texture space. The fixed path uses the base colour's UV set and the
+  material's UV transform. When those differ from set 0 untransformed, the description keeps the fixed path (the gap).
+  So every program glint matches the fixed path's lattice, with no change to the language.
+- Moving the footprint into the program (a `glint_texcoord` input on `br_slab`) is left for stage 4 or later. Then the
+  gap goes away.
+
+**Gate.** `MaterialBaselines.cs`, glint scene, deferred_vsm and stochastic, two repeats each, programs on against off
+(`BR_MATERIAL_PROGRAMS=0`). All 5 rows bind (3 programs, gaps 0).
+- Whole image: mean_ratio 0.99993-1.00004. tile_max 0.04-0.75 on against off; 0.19-0.34 off against off and on against on.
+  The tile maxima are single sparkles that move between launches.
+- Per sphere (box around each sphere), mean luminance on/off ratio: metal 1.00000-1.00007, sparse 1.00003-1.00027, dense
+  0.99978-1.00008, coated 0.99911-1.00089. Off against off: 1.00000-1.00048. Sparkle pixels (above 3x the box median)
+  agree in count to 0.1% and overlap 98.6-99.9%, as off against off.
+- Slab headers: glint spheres carry the same header words on and off. 824-1,623 pixels differ, all on silhouettes.
+- Pass: the glints run through programs and match the fixed path within launch noise.
+
+**Tests.** CPU 32/32, GPU 8/8. No new test: the kernel's glint path is the existing slab variant code, and the host hook
+is checked in-app.
+
+**SARP.** SaveLab has 0 glint rows, so nothing should change apart from the log line, which no longer has "glint N".
 
 ## 6. Stage 1 detail
 
