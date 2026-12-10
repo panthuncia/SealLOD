@@ -35,7 +35,11 @@
 //   bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)
 //                                        a surface-valued external (a field surface) as one closure; false: the default surface
 //
-// Program namespaces define (see a generated file's header): kRequirements*, kClosureCount, kSplitCount, kMergeCount, the
+// A host that wants footprint feedback (materialFootprint.hlsli) defines, before the kernel:
+//   MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow)   bool: the buffer's descriptor heap index and the input's
+//                                        instance row; false: this evaluation reports nothing
+//
+// Program namespaces define (see a generated file's header): kRequirements*, kFeedbackBaseCount, FeedbackFootprint, kClosureCount, kSplitCount, kMergeCount, the
 // static split kinds and closure paths, struct Surface, EvaluateSurface, EvaluateSurfaceLite, EvaluateCoverage,
 // EvaluateDisplacement, EvaluateOcclusion and EvaluateBlend.
 
@@ -43,6 +47,7 @@
 #include "MaterialsShaders/include/slabTables.hlsli"
 #include "MaterialsShaders/include/materialClosure.hlsli"
 #include "MaterialsShaders/include/mxStdlib.hlsli"
+#include "MaterialsShaders/include/materialFootprint.hlsli"
 
 // Requirement bits (SlabCore MaterialProviders.h RequirementBits).
 #define MATERIALS_REQUIRE_POSITION 0x1u

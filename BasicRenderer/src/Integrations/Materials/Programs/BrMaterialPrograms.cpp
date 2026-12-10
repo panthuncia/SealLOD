@@ -1,12 +1,14 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <string>
@@ -72,6 +74,8 @@ namespace br::render {
 		}
 		uint32_t AddressMode(const std::string& mode) { return mode == "clamp" ? 1u : mode == "mirror" ? 2u : mode == "constant" ? 3u : 0u; }
 		constexpr uint32_t kProceduralTexture = 0x80000000u;
+		// Footprint words per instance row (materialFootprint.hlsli MATERIALS_FOOTPRINT_BASES).
+		constexpr uint32_t kFootprintBases = slab::mg::kFeedbackMaxBases;
 
 		template <class T>
 		std::shared_ptr<DynamicStructuredBuffer<T>> MakeTable(uint32_t capacity, const char* name, bool uav = false) {
@@ -96,6 +100,7 @@ namespace br::render {
 		bool live = false;         // a binding into its bin went live
 		slab::mg::ConstantLayout dynamicLayout;  // the per-frame dynamic slots (material.*), for SetDynamicValue's records
 		slab::mg::ConstantLayout instanceLayout; // the per-instance slots (instance.*), for SetInstanceValue's records
+		slab::mg::FeedbackPlan feedback;		 // footprint feedback: per role, its base and offset (MaterialFeedback.h)
 	};
 
 	namespace {
@@ -238,6 +243,11 @@ namespace br::render {
 		m_dynamicOffsets->ReplaceData(std::vector<uint32_t>(64u, UINT32_MAX));
 		m_dynamic->ReplaceData(std::vector<Row16>(1u));
 		m_instanceRecords->ReplaceData(std::vector<Row16>(1u)); // the header alone: capacity 0
+		// No footprint reported (materialFootprint.hlsli's empty word).
+		m_footprintWords = 64u * kFootprintBases;
+		m_footprints = MakeTable<uint32_t>(m_footprintWords, program_res::Footprints, true);
+		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
+		m_footprintReadback = std::make_shared<FootprintReadback>();
 	}
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
@@ -250,6 +260,7 @@ namespace br::render {
 		resources[program_res::DynamicOffsets] = m_dynamicOffsets;
 		resources[program_res::Dynamic] = m_dynamic;
 		resources[program_res::InstanceRecords] = m_instanceRecords;
+		resources[program_res::Footprints] = m_footprints;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
 		resources[::materials::surface::RecordPool] = m_recordPool;
@@ -326,6 +337,22 @@ namespace br::render {
 		program->fileKey = fileKey;
 		program->dynamicLayout = binding.program->Constants(slab::mg::ConstantClass::PerFrameDynamic);
 		program->instanceLayout = binding.program->Constants(slab::mg::ConstantClass::PerInstance);
+		program->feedback = binding.source.feedback;
+		{
+			// Roles that report through no base of their own take their instance's finest (ReportFootprints): say which, once.
+			uint32_t without = 0;
+			std::string reason;
+			for (const auto& role : program->feedback.roles) {
+				if (role.base != slab::mg::kInvalid && role.offsetKnown) continue;
+				if (role.reason == "not sampled") continue;
+				if (reason.empty()) reason = role.reason;
+				++without;
+			}
+			if (without != 0u) {
+				spdlog::info("Material programs: {}: {} of {} texture roles report without a base or offset of their own ({}); they take "
+					"the instance's finest footprint", program->name, without, program->feedback.roles.size(), reason);
+			}
+		}
 		{
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
@@ -348,6 +375,7 @@ namespace br::render {
 		try {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				m_instances.Replace(found->second.instanceRow, *binding.program, binding.instance, binding.source, streams, resolve, false);
+				SetInstanceFeedback(found->second.instanceRow, programIndex, binding);
 				m_dirty = true;
 				return {};
 			}
@@ -371,9 +399,15 @@ namespace br::render {
 		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve) {
 		const uint32_t row = m_instances.Add(programIndex, *binding.program, binding.instance, binding.source, streams, resolve, false);
 		if (row >= m_instanceUses.size()) m_instanceUses.resize(row + 1u, 0u);
+		SetInstanceFeedback(row, programIndex, binding);
 		++m_programs[programIndex]->instances;
 		m_programs[programIndex]->idleCommits = 0;
 		return row;
+	}
+
+	void BrMaterialProgramTable::SetInstanceFeedback(uint32_t instanceRow, uint32_t programIndex, const MaterialProgramBinding& binding) {
+		if (instanceRow >= m_instanceFeedbackOffsets.size()) m_instanceFeedbackOffsets.resize(instanceRow + 1u);
+		m_instanceFeedbackOffsets[instanceRow] = slab::mg::FeedbackOffsets(*binding.program, binding.instance, m_programs[programIndex]->feedback);
 	}
 
 	void BrMaterialProgramTable::AddInstanceUse(uint32_t instanceRow) { ++m_instanceUses[instanceRow]; }
@@ -532,6 +566,70 @@ namespace br::render {
 		++m_commitsSinceReadback;
 		if (m_commitsSinceReadback >= 240u) m_readbackInFlight->store(false, std::memory_order_release);
 		if (m_commitsSinceReadback >= 8u) RequestDemandReadback();
+
+		// Footprint feedback: what the last readback found goes to the sink; the next readback is 8 commits on.
+		ReportFootprints();
+		++m_commitsSinceFootprintReadback;
+		if (m_commitsSinceFootprintReadback >= 240u) m_footprintReadback->inFlight.store(false, std::memory_order_release);
+		if (m_commitsSinceFootprintReadback >= 8u) RequestFootprintReadback();
+	}
+
+	void BrMaterialProgramTable::RequestFootprintReadback() {
+		auto* service = br::GetReadbackCaptureService();
+		if (!service || !m_footprintSink) return;
+		if (m_footprintReadback->inFlight.exchange(true)) return;
+		m_commitsSinceFootprintReadback = 0;
+		service->RequestReadbackCaptureAfterGraph(m_footprints.get(), {}, [readback = m_footprintReadback](ReadbackCaptureResult&& result) {
+			{
+				std::scoped_lock lock(readback->mutex);
+				readback->words.resize(result.data.size() / sizeof(uint32_t));
+				if (!readback->words.empty()) std::memcpy(readback->words.data(), result.data.data(), readback->words.size() * sizeof(uint32_t));
+				readback->fresh = true;
+			}
+			readback->inFlight.store(false, std::memory_order_release);
+		});
+	}
+
+	void BrMaterialProgramTable::ReportFootprints() {
+		std::vector<uint32_t> words;
+		{
+			std::scoped_lock lock(m_footprintReadback->mutex);
+			if (!m_footprintReadback->fresh) return;
+			m_footprintReadback->fresh = false;
+			words.swap(m_footprintReadback->words);
+		}
+		// The words go back to empty: the next readback holds only what was evaluated after this.
+		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
+		if (!m_footprintSink) return;
+		std::vector<std::pair<uint32_t, float>> reports;
+		const auto& rows = m_instances.Rows();
+		const auto& spans = m_instances.Spans();
+		const uint32_t instanceRows = static_cast<uint32_t>(std::min<size_t>(rows.size(), words.size() / kFootprintBases));
+		for (uint32_t r = 0; r < instanceRows; ++r) {
+			if (r >= m_instanceUses.size() || m_instanceUses[r] == 0u) continue;
+			const uint32_t* base = words.data() + size_t{ r } * kFootprintBases;
+			float finest = std::numeric_limits<float>::infinity();
+			for (uint32_t b = 0; b < kFootprintBases; ++b) {
+				if (base[b] != slab::mg::kFootprintNone && base[b] != 0u) finest = std::min(finest, slab::mg::DecodeFootprint(base[b]));
+			}
+			if (!std::isfinite(finest)) continue;
+			const uint32_t programIndex = rows[r].program;
+			if (programIndex >= m_programs.size()) continue;
+			const slab::mg::FeedbackPlan& plan = m_programs[programIndex]->feedback;
+			const std::vector<float>* offsets = r < m_instanceFeedbackOffsets.size() ? &m_instanceFeedbackOffsets[r] : nullptr;
+			for (uint32_t role = 0; role < plan.roles.size(); ++role) {
+				const size_t span = size_t{ rows[r].spanOffset } + role;
+				if (span >= spans.size() || spans[span].streamingTextureID == 0u) continue;
+				const slab::mg::RoleFeedback& f = plan.roles[role];
+				float footprint = finest;
+				if (f.base < kFootprintBases && base[f.base] != slab::mg::kFootprintNone && base[f.base] != 0u) {
+					footprint = slab::mg::DecodeFootprint(base[f.base]);
+					if (offsets && role < offsets->size()) footprint += (*offsets)[role];
+				}
+				reports.emplace_back(spans[span].streamingTextureID, footprint);
+			}
+		}
+		if (!reports.empty()) m_footprintSink(reports);
 	}
 
 	void BrMaterialProgramTable::Upload() {
@@ -552,6 +650,12 @@ namespace br::render {
 			m_constants->ReplaceData(std::move(constants));
 		}
 		if (!m_instances.Spans().empty()) m_spans->ReplaceData(m_instances.Spans());
+		// The footprint words cover every instance row (reports of the old size are dropped with the resize).
+		if (const uint32_t words = static_cast<uint32_t>(m_instances.Rows().size()) * kFootprintBases; words > m_footprintWords) {
+			m_footprintWords = std::max(words, m_footprintWords * 2u);
+			m_footprints->Resize(m_footprintWords);
+			m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
+		}
 		UploadDynamicRecords();
 		g_bindingRows.store(rows, std::memory_order_release);
 	}

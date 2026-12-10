@@ -538,9 +538,9 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
   differentiated. For POM the rule is `passthrough:texcoord`: the marched coordinate takes the input's gradient, which
   is the usual practice and avoids mip pops along the march. Its internal height reads use `SampleGrad` with the input's
   gradients or an explicit level.
-- **Feedback.** Samples inside a custom node report through the explicit-level path: the texture's own word, as
-  findings item 11 states. The samples that read at the node's output coordinate are their own coordinate base (a
-  dependent read), with the passed-through gradient.
+- **Feedback.** Samples inside a custom node report nothing of their own. The samples that read at the node's output
+  coordinate report against the base its derivative input derives from, with the passed-through gradient (OP5 owner
+  decision, `Materials_Cutover.md` §4).
 - **Loop bounds** that are uniform integers are static (§1.1 rule 5), so the march count is a compile-time constant.
 - **Stages.** A march that needs the view direction declares the requirement (`view_tangent`) and the stage `surface`.
   It cannot feed coverage or displacement unless it declares those stages and its requirements are available there.

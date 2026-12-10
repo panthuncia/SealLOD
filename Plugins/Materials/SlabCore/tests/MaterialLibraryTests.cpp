@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialFeedback.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
@@ -283,6 +284,52 @@ namespace {
 	}
 
 	// The UV transform in D3D space: the probe texture returns the coordinate it was sampled at as its colour.
+	// Footprint feedback (MaterialFeedback.h): every textured role samples against UV set 0's base, offset by log2 of the UV
+	// transform's largest stretch, evaluated per instance (the transform is material constants).
+	void TestFeedback() {
+		struct Case {
+			std::array<double, 4> m;
+			double expected; // log2 of the largest singular value of m
+		};
+		const Case cases[] = {
+			{ { 1.0, 0.0, 0.0, 1.0 }, 0.0 },
+			{ { 4.0, 0.0, 0.0, 4.0 }, 2.0 },
+			{ { 8.0, 0.0, 0.0, 0.5 }, 3.0 },
+			{ { 0.5, 0.1, -0.1, 0.5 }, std::log2(std::sqrt(0.26)) },
+		};
+		const slab::mg::ProgramHash* first = nullptr;
+		slab::mg::ProgramHash hash;
+		for (const Case& c : cases) {
+			OpenPBRSurfaceArguments a = Textured();
+			a.uvTransform.m = c.m;
+			a.uvTransform.offset = { 0.25, 0.5 };
+			const CompileResult r = Compile(BuildOpenPBRSurface(a));
+			if (!first) {
+				hash = r.program->hash;
+				first = &hash;
+			}
+			Require(r.program->hash == hash, "a UV transform edit changes the program");
+			const GeneratedProgram source = GenerateProgramHlsl(*r.program, Host());
+			Require(source.ok, "the program does not generate");
+			const FeedbackPlan& plan = source.feedback;
+			Require(plan.bases.size() == 1 && plan.bases[0].declaration == "uv0" && plan.bases[0].components == 2,
+				"one base, UV set 0 (got " + std::to_string(plan.bases.size()) + ")");
+			Require(source.source.find("kFeedbackBaseCount = 0x1u") != std::string::npos && source.source.find("FeedbackFootprint") != std::string::npos,
+				"the file reports one base");
+			const std::vector<float> offsets = FeedbackOffsets(*r.program, r.instance, plan);
+			uint32_t sampled = 0;
+			for (uint32_t role = 0; role < plan.roles.size(); ++role) {
+				const RoleFeedback& f = plan.roles[role];
+				if (f.reason == "not sampled") continue;
+				++sampled;
+				Require(f.base == 0 && f.offsetKnown && !f.offsetStatic, "role " + std::to_string(role) + " has no base or offset: " + f.reason);
+				Require(std::abs(offsets[role] - c.expected) < 1e-4, "role " + std::to_string(role) + " offset " + std::to_string(offsets[role]) +
+					", expected " + std::to_string(c.expected));
+			}
+			Require(sampled >= 4, "the textured material samples its textures");
+		}
+	}
+
 	void TestUvTransform() {
 		OpenPBRSurfaceArguments a;
 		a.name = "uv";
@@ -399,6 +446,7 @@ int main() {
 		{ "family", TestFamily },
 		{ "coverage class", TestCoverageClass },
 		{ "uv transform", TestUvTransform },
+		{ "feedback", TestFeedback },
 		{ "normals", TestNormals },
 		{ "occlusion", TestOcclusion },
 	};

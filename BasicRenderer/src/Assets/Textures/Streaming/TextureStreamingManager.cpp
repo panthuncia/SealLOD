@@ -784,6 +784,13 @@ void TextureStreamingManager::MarkTextureStreamingMetadataDirty(
 	RecordTextureDirtyReason(reason);
 }
 
+void TextureStreamingManager::ReportTextureFootprints(std::span<const std::pair<uint32_t, float>> footprints)
+{
+	if (footprints.empty()) return;
+	std::lock_guard lock(m_textureStreamingFeedbackMutex);
+	m_pendingTextureFootprints.insert(m_pendingTextureFootprints.end(), footprints.begin(), footprints.end());
+}
+
 void TextureStreamingManager::SetMaterialFeedbackTextures(uint32_t materialSlot, std::span<const uint32_t> streamingTextureIDs)
 {
 	std::vector<uint32_t> ids;
@@ -890,6 +897,11 @@ void TextureStreamingManager::BeginTextureStreamingFeedbackFrame(uint64_t frameI
 		std::lock_guard lock(m_textureStreamingFeedbackMutex);
 		textureFeedback.swap(m_pendingTextureStreamingFeedback);
 		materialFeedback.swap(m_pendingMaterialStreamingFeedback);
+		for (const auto& [streamingTextureID, footprint] : m_pendingTextureFootprints) {
+			auto [it, inserted] = m_textureFootprintSinceTick.try_emplace(streamingTextureID, footprint);
+			if (!inserted) it->second = (std::min)(it->second, footprint);
+		}
+		m_pendingTextureFootprints.clear();
 	}
 	for (const auto& [streamingTextureID, requestedTopMip] : textureFeedback) {
 		auto [it, inserted] = m_textureTopSinceTick.try_emplace(streamingTextureID, requestedTopMip);
@@ -957,6 +969,16 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 			}
 		}
 		footprint = std::numeric_limits<float>::infinity();
+	}
+	// Footprints clients measured per texture (ReportTextureFootprints).
+	{
+		std::lock_guard lock(m_textureStreamingFeedbackMutex);
+		for (const auto& [id, footprint] : m_textureFootprintSinceTick) {
+			auto [it, inserted] = reported.try_emplace(id, footprint);
+			if (!inserted) it->second = (std::min)(it->second, footprint);
+		}
+		m_budgetStats.textureReports += m_textureFootprintSinceTick.size();
+		m_textureFootprintSinceTick.clear();
 	}
 	std::unordered_map<uint32_t, uint32_t> reportedTops;
 	reportedTops.swap(m_textureTopSinceTick);
@@ -1194,6 +1216,22 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 			mib(m_budgetStats.nonWindowBytes), mib(m_budgetStats.allowanceBytes), mib(residentBytes), mib(committed), mib(wantedBytes),
 			mib(visibleWantedBytes), mib(unconstrainedBytes), m_pullback.held, m_pullback.visible, entries.size(), visibleTextures,
 			heldTextures, m_budgetStats.upgrades, m_budgetStats.downgrades, m_budgetStats.pressureDowngrades);
+
+		// SARP_TEXTURE_STREAMING_REQUESTS_FILE=<path>: with the line, rewrite <path> with what each texture on screen asks
+		// for, by its pipeline key: largest side, the window its demand wants before any pull-back, and its resident window.
+		// Two runs of one view compare by key (docs/texture-streaming.md, "Settings and switches").
+		static const char* requestsFile = std::getenv("SARP_TEXTURE_STREAMING_REQUESTS_FILE");
+		if (requestsFile && requestsFile[0]) {
+			if (std::FILE* file = std::fopen(requestsFile, "w")) {
+				for (const auto& entry : entries) {
+					if (!entry.policy->visible) continue;
+					const std::string& key = entry.texture->PipelineCacheKey();
+					std::fprintf(file, "%s\t%u\t%u\t%d\n", key.empty() ? std::to_string(entry.id).c_str() : key.c_str(), entry.largest,
+						wantedTop(entry, 0.0f, 0.0f), entry.resident == ts::kNoWindow ? -1 : static_cast<int>(entry.resident));
+				}
+				std::fclose(file);
+			}
+		}
 	}
 }
 

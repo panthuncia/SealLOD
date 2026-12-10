@@ -105,6 +105,10 @@ public:
 	// The streamed textures a material row names (MaterialManager::JournalMaterialRow): the textures a material's feedback
 	// word reaches. Empty clears the slot. Any thread.
 	void SetMaterialFeedbackTextures(uint32_t materialSlot, std::span<const uint32_t> streamingTextureIDs);
+	// Footprints a client measured per streamed texture, (streaming texture id, log2 UV per pixel): the compiled material
+	// programs' footprint feedback (BrMaterialPrograms.h). They join the next policy tick's demand as a material's footprint
+	// does. Any thread.
+	void ReportTextureFootprints(std::span<const std::pair<uint32_t, float>> footprints);
 
 	// Copies the feedback buffer into a free readback slot through `client` (ITextureStreamingFeedbackService).
 	void SubmitTextureStreamingFeedbackReadback(org::ExternalClient& client, uint32_t queueSlot);
@@ -235,6 +239,7 @@ private:
 	mutable std::mutex m_textureStreamingFeedbackMutex;
 	std::vector<std::pair<uint32_t, uint32_t>> m_pendingTextureStreamingFeedback;
 	std::vector<std::pair<uint32_t, uint32_t>> m_pendingMaterialStreamingFeedback;  // (material slot, encoded footprint)
+	std::vector<std::pair<uint32_t, float>> m_pendingTextureFootprints;             // (streaming texture id, footprint)
 
 	// Material slot -> streamed textures, written by MaterialManager, copied by the worker when its revision moves.
 	std::mutex m_materialFeedbackSlotsMutex;
@@ -246,6 +251,7 @@ private:
 	uint64_t m_policyMaterialSlotsRevision = ~0ull;
 	std::vector<float> m_materialFootprintSinceTick;
 	std::unordered_map<uint32_t, uint32_t> m_textureTopSinceTick;
+	std::unordered_map<uint32_t, float> m_textureFootprintSinceTick; // ReportTextureFootprints since the last tick
 	struct TexturePolicyState {
 		float heldFootprint = std::numeric_limits<float>::infinity();  // the last report, held kHoldTicks
 		uint32_t age = br::texturestreaming::kHoldTicks;               // ticks since that report

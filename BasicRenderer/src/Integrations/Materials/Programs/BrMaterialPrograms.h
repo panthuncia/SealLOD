@@ -21,9 +21,17 @@
 //                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d), and the
 //                                   per-instance records (in the program's per-instance layout), from SetInstanceValue (3d2)
 //   Materials::Programs::InstanceRecords  the per-instance records' table by (object id, program) (MaterialDynamicRecord.h)
+//   Materials::Programs::Footprints  the footprint feedback words (MaterialsShaders/include/materialFootprint.hlsli): per instance
+//                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
 //   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
+//
+// Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
+// them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
+// MaterialFeedback.h: per role, its base and log2 offset, the offsets evaluated per instance when bound). A role with no base
+// takes the finest of its instance's bases. The footprint sink (MaterialManager: TextureStreamingManager::ReportTextureFootprints)
+// receives them as (streaming texture id, footprint).
 //
 // Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callback runs on
 // the render thread and only stores the demand; BrMaterialProgramDefines and BrMaterialProgramBindingRows are thread-safe.
@@ -34,7 +42,9 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -68,6 +78,7 @@ namespace br::render {
 		inline constexpr const char* DynamicOffsets = "Materials::Programs::DynamicOffsets";
 		inline constexpr const char* Dynamic = "Materials::Programs::Dynamic";
 		inline constexpr const char* InstanceRecords = "Materials::Programs::InstanceRecords";
+		inline constexpr const char* Footprints = "Materials::Programs::Footprints";
 	} // namespace program_res
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
@@ -140,6 +151,10 @@ namespace br::render {
 		// others ignore it. Values are encoded as SetDynamicValue's. Uploaded with the next commit.
 		void SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value);
 
+		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
+		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
+		void SetFootprintSink(FootprintSink sink) { m_footprintSink = std::move(sink); }
+
 		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
 
@@ -160,6 +175,11 @@ namespace br::render {
 		void Upload();
 		void UploadDynamicRecords();
 		void RequestDemandReadback();
+		void RequestFootprintReadback();
+		// The last footprints read back as textures' footprints for the sink, then a reset of the words.
+		void ReportFootprints();
+		// The instance's per-role feedback offsets (FeedbackOffsets), kept for ReportFootprints.
+		void SetInstanceFeedback(uint32_t instanceRow, uint32_t programIndex, const MaterialProgramBinding& binding);
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
 		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
@@ -198,6 +218,18 @@ namespace br::render {
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordBases;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordPool;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordCursor;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_footprints;
+		uint32_t m_footprintWords = 0; // the buffer's words: MATERIALS_FOOTPRINT_BASES per instance row
+		std::vector<std::vector<float>> m_instanceFeedbackOffsets; // per instance row, per role
+		FootprintSink m_footprintSink;
+		struct FootprintReadback {
+			std::mutex mutex;
+			std::vector<uint32_t> words;
+			bool fresh = false;
+			std::atomic<bool> inFlight{ false };
+		};
+		std::shared_ptr<FootprintReadback> m_footprintReadback;
+		uint32_t m_commitsSinceFootprintReadback = 0;
 
 		// The record words the last frame read back asked for, and whether a readback is in flight.
 		std::shared_ptr<std::atomic<uint64_t>> m_demand;

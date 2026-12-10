@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "SlabCore/MaterialFeedback.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
@@ -38,8 +39,9 @@ namespace slab::mg {
 	// 1: OP3 stage 2. 2: OP4 stage 1 (fit and overlay plans, merge targets, form capacity macros). 3: OP5 stage 2 (derived F90,
 	// sRGB views). 4: OP5 stage 2 (no material name in the file's header, so materials sharing a program write the same bytes).
 	// 5: OP5 stage 3c (kClosureRecordComponents; the kernel encodes registered kinds' records). 6: OP5 stage 3d (a dynamic slot's
-	// read passes the slot's byte offset, so the host can tell set slots from unset ones).
-	inline constexpr uint32_t kHlslGeneratorVersion = 6;
+	// read passes the slot's byte offset, so the host can tell set slots from unset ones). 7: OP5 stage 3e (FeedbackFootprint and
+	// kFeedbackBaseCount: footprint feedback per coordinate base).
+	inline constexpr uint32_t kHlslGeneratorVersion = 7;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
@@ -130,6 +132,7 @@ namespace slab::mg {
 		std::vector<HlslMatrixInput> matrices;
 		std::vector<std::string> streams; // geometry streams, in presence-bit order
 		std::vector<HlslSample> samples;
+		FeedbackPlan feedback; // footprint feedback: the bases FeedbackFootprint reports and each role's base and offset
 		HlslSurfaceLayout surface;
 		// The fit plans the file holds (kFitOps): one per preset in Program::fits order, then SurfaceLite's; none when the
 		// program is not fitted. fitReplanned: the generated form is not Program::fitShape, so the presets were planned again on

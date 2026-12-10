@@ -177,6 +177,9 @@ header:
 - `MaterialsHostFetch`;
 - loads of the constant pool, span entries and dynamic records;
 - `MaterialsHostInput`, `MaterialsHostSpaceMatrix`, `MaterialsHostSampleRole` and `MaterialsHostFieldSurface`.
+- optionally `MATERIALS_HOST_FOOTPRINT_TARGET`, the footprint buffer and row (OP5 stage 3e). The generator emits
+  `kFeedbackBaseCount` and `FeedbackFootprint(s, row, base)` for it; `GeneratedProgram::feedback` holds the per-role
+  base and log2 offset (`SlabCore/MaterialFeedback.h`).
 
 The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
 table loaders come from the includer, as for every slab consumer.

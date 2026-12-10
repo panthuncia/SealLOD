@@ -29,6 +29,12 @@ Both keep the minimum (finest) value through a wave-reduced `InterlockedMin`, an
 triplanar planes) to the slot its row names (`MaterialInfo::streamingFeedbackSlot`, the row's slot + 1, stamped by
 `MaterialManager::JournalMaterialRow`). Samples inside the scope write nothing of their own.
 
+**Material programs** (`BR_MATERIAL_PROGRAMS`) write one footprint per (instance row, coordinate base) to their own
+buffer (`Materials::Programs::Footprints`, contract in `Plugins/Materials/shaders/include/materialFootprint.hlsli`).
+Their samples write nothing. `BrMaterialProgramTable` reads the buffer back every 8 commits, turns each texture role's
+base footprint plus its static log2 offset (SlabCore `AnalyzeFeedback`) into a footprint for the role's texture, and
+hands those to `ReportTextureFootprints`, which joins them to the next policy tick.
+
 `JournalMaterialRow` also tells the streaming manager which streamed textures each slot names
 (`SetMaterialFeedbackTextures`), so the worker can turn a slot's footprint into each texture's mip.
 
@@ -109,6 +115,7 @@ descriptor changes.
 | `materialTextureStreamingRateMB` / `SARP_TEXTURE_STREAMING_RATE_MB` | 1024 | Upgrades started per second, in MiB |
 | `SARP_TEXTURE_FEEDBACK_FORCE_MIP=<n>` | | Every texture at mip n (within its caps), still held to the budget |
 | `SARP_TEXTURE_STREAMING_LOG_SECONDS` | 10 | How often the policy logs its budget line |
+| `SARP_TEXTURE_STREAMING_REQUESTS_FILE=<path>` | | With each budget line, rewrite `<path>`: one line per on-screen texture with its pipeline key, largest side, wanted window before pull-back and resident window (tab separated). Compare two runs of one view by key |
 
 The policy's last tick is in `MaterialTextureStreamingStats::budget`, and in the log:
 

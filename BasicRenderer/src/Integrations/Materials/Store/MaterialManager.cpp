@@ -580,6 +580,10 @@ MaterialManager::MaterialManager() {
 	// The program bins' tables, the per-bin record words and bases, and the record pool with its cursor.
 	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>();
 	m_programTable->AddResources(m_resources);
+	// Texture streaming is the programs' footprint feedback's client (Materials_Cutover.md stage 3e).
+	m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {
+		if (streaming) streaming->ReportTextureFootprints(footprints);
+	});
 	m_materialStartupFallbacks = {
 		std::shared_ptr<org::Resource>(startupBase),
 		std::shared_ptr<org::Resource>(startupEval),

@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "SlabCore/MaterialDerivatives.h"
+#include "SlabCore/MaterialFeedback.h"
 #include "SlabCore/MaterialNodeImport.h"
 #include "SlabCore/SlabKinds.h"
 
@@ -2209,6 +2210,36 @@ namespace slab::mg {
 		s += std::format("\t\tfloat splitWeights[{}];\n", std::max(splits, 1u));
 		s += "\t\tfloat coverage;  // C: the root coverage\n\t\tfloat3 occupied; // U = C T: the occupied transmittance at normal incidence\n";
 		s += "\t\tfloat occlusion;\n\t};\n\n";
+		// Footprint feedback (MaterialFeedback.h): the bases' footprints, which the kernel reports once each (materialFootprint.hlsli).
+		{
+			out.feedback = AnalyzeFeedback(program, gen.link);
+			string body;
+			uint32_t bases = 0;
+			for (uint32_t b = 0; b < out.feedback.bases.size(); ++b) {
+				const FeedbackBase &base = out.feedback.bases[b];
+				uint32_t slot = kInvalid;
+				for (uint32_t i = 0; i < out.inputs.size(); ++i) {
+					if (out.inputs[i].name == base.declaration && !out.inputs[i].implicit) {
+						slot = i;
+					}
+				}
+				if (slot == kInvalid) {
+					continue; // read through a path the backend folded away: no role samples it
+				}
+				const HlslInput &in = out.inputs[slot];
+				string condition = std::format("MaterialsHostInput(s, {}u, 0x{:08x}u, {}u, q, qx, qy)", static_cast<uint32_t>(in.source), in.id, slot);
+				if (in.source == HlslInputSource::Stream) {
+					condition = std::format("MaterialsStreamPresent(row, {}u) && ", in.stream) + condition;
+				}
+				body += std::format("\t\tif (base == {}u) {{ float4 q, qx, qy; if ({}) {{ return MaterialsFootprintLog2{}(qx, qy); }} }}\n", b, condition,
+									base.components == 3 ? "Planes" : "Uv");
+				bases = b + 1u;
+			}
+			constant("kFeedbackBaseCount", bases);
+			functions += "\t// The log2 screen footprint of feedback base `base` (MaterialFeedback.h); MATERIALS_FOOTPRINT_NONE when it has none here.\n";
+			functions += "\tfloat FeedbackFootprint(MaterialsHostSample s, MaterialsInstanceRow row, uint base)\n\t{\n" + body +
+						 "\t\treturn MATERIALS_FOOTPRINT_NONE;\n\t}\n\n";
+		}
 		s += functions;
 		s += "}\n\n#endif\n";
 		out.source = std::move(s);

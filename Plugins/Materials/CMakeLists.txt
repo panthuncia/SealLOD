@@ -72,6 +72,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDebug.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDynamicRecord.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialEvaluation.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialFootprint.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialGeometry.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialInputs.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialKernel.hlsli"

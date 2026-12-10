@@ -12,6 +12,8 @@
 //   Materials::Programs::Dynamic     per-frame and per-instance records (materialDynamicRecord.hlsli): a presence row, then
 //                                    the data rows
 //   Materials::Programs::InstanceRecords  the per-instance records' table by (stable scene id, program)
+//   Materials::Programs::Footprints  the footprint feedback words (materialFootprint.hlsli), MATERIALS_FOOTPRINT_BASES per instance
+//                                    row, which texture streaming's requests come from
 //
 // Inputs: positions, normals, the tangent frame, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their name (SlabCore
 // GeometricName), with screen gradients for positions and UVs. Time is PerFrameBuffer.materialTimeSeconds (seconds since
@@ -27,7 +29,9 @@
 // codegen tests' MaterialsTestTexel, by the file id in the low bits; samplerIndex holds the address modes, 4 bits per axis).
 // Fixture documents name placeholder files, so in-app fixtures render through it and match the CPU reference. Any other entry
 // is a bindless SRV and sampler, sampled with explicit gradients; a streamed texture's resident image is found by the entry's
-// streaming id (materials_textures.hlsli). An entry with MATERIALS_SPAN_SRGB_VIEW reads an sRGB view: the program skips its decode.
+// streaming id (materials_textures.hlsli). Samples record no streaming feedback: the kernel reports one footprint per
+// coordinate base (MaterialsHostFootprintTarget), which the program table maps to the instance's textures. An entry with MATERIALS_SPAN_SRGB_VIEW reads
+// an sRGB view: the program skips its decode.
 //
 // The tangent frame: the cotangent frame of UV set 0 from the screen derivatives, as the variant evaluation builds it
 // (materialInputs.hlsli cotangent_frame_from_derivs), whether or not the mesh has tangents. MaterialX orients it: T along +u,
@@ -264,9 +268,20 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     }
     Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(MaterialsHostResolveTextureDescriptor(entry.descriptorIndex, entry.streamingTextureID))];
     SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(entry.samplerIndex)];
-    // The streaming-aware sample (as the fixed path): it clamps to the resident mips and records the feedback that streams the rest.
-    return MaterialsHostSampleGrad(texture, sampler, entry.streamingTextureID, uv, ddx, ddy);
+    // The resolved descriptor is the streamed texture's resident image, so the sample keeps to the resident mips. Streaming's
+    // demand comes from the kernel's footprint per coordinate base (MaterialsHostFootprintTarget), not from samples.
+    return texture.SampleGrad(sampler, uv, ddx, ddy);
 }
+
+// Footprint feedback (MaterialsShaders/include/materialFootprint.hlsli): Materials::Programs::Footprints, by the input's instance
+// row. The program table reads it back and turns it into texture streaming's requests (BrMaterialPrograms.h).
+bool MaterialsHostFootprintTarget(MaterialsHostKernelInput input, out uint buffer, out uint instanceRow)
+{
+    buffer = ResourceDescriptorIndex(Materials::Programs::Footprints);
+    instanceRow = input.instanceRow;
+    return true;
+}
+#define MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow) MaterialsHostFootprintTarget(input, buffer, instanceRow)
 
 // A glint closure's storage words (materialKernel.hlsli): its parameters (density, micro roughness, filter width) at the
 // pixel's UV set 0 footprint, as materialSurfaceWrite.hlsli encodes the fixed path's glint.

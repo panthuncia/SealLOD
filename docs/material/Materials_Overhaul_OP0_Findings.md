@@ -66,6 +66,10 @@ a proxy, and offline compilation through the compile manifest.
 
 ### Recommended rule
 
+> Superseded in part by the OP5 owner decision of 2026-12-10 (`Materials_Cutover.md` §4, "Streaming feedback"):
+> the library writes one footprint per (instance row, coordinate base) and exports per-role metadata; the host maps it to
+> textures. There is no per-sample feedback in the library, including explicit-level samples.
+
 - **Form.** A generated program is a content-addressed file: `MaterialsPrograms/p_<programHash>.hlsli`, under one root
   (`SourceRoot()/generated/MaterialsPrograms`) registered in `br::RegisterRendererShaderIncludePrefixes` with the other
   module roots. The evaluation program's define names it through the prefix (`MATERIAL_PROGRAM="MaterialsPrograms/p_….hlsli"`),

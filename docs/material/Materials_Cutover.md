@@ -62,7 +62,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 3d | Dynamic records | Per-frame records (`material.*`), `time` and `frame`. | WARP dynamic-record fixture; animated UV fixture. | Done 2026-12-09 (§5) |
 | 3d2 | Per-instance records | Per-instance records (`instance.*`): a record per object, found from the pixel's instance. | WARP fixture (already covers the class); an in-app per-object value. | Done 2026-12-10 (§5) |
 | 3d3 | Warm programs; terrain region fallback | The preprocessor compiles content programs from the content's descriptions (the archive stays as a fallback). Terrain keeps the main evaluation until the graph with the region passes renders. | SaveLab after deploy and preprocess, no prior launch: 0 program compiles. Region toggle: no black terrain. | Done 2026-12-10 (§5) |
-| 3e | Streaming feedback | Texture streaming feedback per span role (findings item 11). | Streaming requests equal program-on and off on a streaming scene. | |
+| 3e | Streaming feedback | Footprint per coordinate base; static per-role metadata; BR streaming as the client. | Streaming requests on a streaming scene (demo and SaveLab) match program-off within tolerance; one atomic per base; program-on pass timings not worse. | Done 2026-12-10. Owner decision (§4): one footprint per (instance row, coordinate base), static per-role metadata, the host maps it. |
 | 3f | Reyes and voxel | Reyes and voxel evaluation variants honour bindings. | Image check of Reyes and voxel content, on against off. | |
 | 3g | Tiles 4-closure class | Tiles mode lights 4-closure pixels fully. | Image check of 4-closure content in tiles mode. | |
 | 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. | |
@@ -85,6 +85,20 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 - **Terrain (C5).** Accepted: §2's "terrain's parallel evaluation and overwrite path" moves from OP5 to OP7.
 - **Spec-correct differences (C3).** Accepted as the behaviour: glTF normal scale and occlusion strength apply, and the
   old look is not kept.
+- **Streaming feedback (stage 3e, decided 2026-12-10).** Supersedes findings item 11's per-role CPU mapping inside the
+  library.
+  - The library offers only per-coordinate-base footprint feedback: no per-sample or per-texture feedback.
+  - Each evaluation writes, once per base, the finest log2 footprint (wave-reduced `InterlockedMin`) to a footprint
+    buffer at (instance row, base). The client reads it back or runs its own compute over it.
+  - Bases are UV sets and the projection bases a program declares (world or object positions). Dependent reads report
+    against the base they derive from, by the gradient rules. A construct with no defined base is marked so in the
+    metadata; it does not get per-sample feedback.
+  - Static metadata per program, exported CPU-side: per texture slot, its base and a constant log2 scale offset for
+    affine coordinates, or unknown with the reason. The client combines footprint and metadata into mip requests.
+  - The library owns the write and the buffer layout through a small host contract (binding, row and base indexing,
+    encoding). No streaming ids, residency or clamping in Plugins/Materials or SlabCore. Clamping to resident mips
+    stays in the host's sample hook, which records no per-sample feedback.
+  - BasicRenderer's streaming manager is a client: it consumes the buffer and the metadata.
 
 ## 5. Stage records
 
@@ -1100,6 +1114,71 @@ same lag the other way, which already evaluated terrain correctly.
 
 **SARP.** `apps/Preprocessor/Main.cpp` (the call), `AssetBridge.h` (`StaticMaterialProgramSources`), `docs/preprocessing.md`.
 The preprocess takes about 26 s more (most of it the 19 program shaders, compiled in parallel).
+
+### Stage 3e: streaming feedback per coordinate base (done 2026-12-10)
+
+The owner decision of §4 ("Streaming feedback") sets the scope. Streaming stays a host concern; the library writes one
+footprint per coordinate base and exports static metadata. It replaces findings item 11's per-role CPU mapping inside
+the library.
+
+**Library (SlabCore).**
+- `MaterialFeedback.h/.cpp`: `AnalyzeFeedback(program, link)` walks each texture node's `texcoord` input and carries an
+  affine Jacobian with respect to a base seed.
+  - Bases: texcoord declarations (vector2: a UV set or a host alias) and positions (`Pworld`, `Pobject`, `Pmodel`;
+    vector3). At most `kFeedbackMaxBases` (4) per program.
+  - Gradient-free inputs: literals, constants, other externals, texture results, nodes whose gradient rule is zero,
+    custom nodes with rule none. A `passthrough` custom node (POM) follows its derivative input, so its dependent reads
+    report against the base they derive from, as the gradient rules say.
+  - Affine ops: add, subtract, multiply, divide, extract, combine2/3/4, convert, constant, fract, modulo, rotate2d
+    (norm-invariant), and the if-nodes with a uniform condition.
+  - A role whose coordinate is not affine in one base gets no base, with the reason in `RoleFeedback::reason`.
+- The role's offset is log2 of the Jacobian's operator norm. When it reads material constants, `FeedbackOffsets(program,
+  instance, plan)` evaluates it per instance; otherwise it is static.
+- `GeneratedProgram::feedback` carries the plan. The generator emits `kFeedbackBaseCount` and
+  `FeedbackFootprint(s, row, base)`: the base input's log2 footprint (`MaterialsFootprintLog2Uv` for a UV set,
+  `MaterialsFootprintLog2Planes` for a position: the finest of the three axis planes). Generator version 6 to 7.
+
+**Host contract (Plugins/Materials).** `shaders/include/materialFootprint.hlsli` documents it.
+- The host defines `MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow)`. Without it the kernel writes nothing.
+- Word `instanceRow · MATERIALS_FOOTPRINT_BASES + base`, `MATERIALS_FOOTPRINT_BASES = 4`.
+- Encoding `(log2 + 32) · 256`, at least 1. `0xFFFFFFFF` is none; the client resets the words.
+- `MaterialsEvaluateKernel` reports once per base after the fetch, a wave-reduced `InterlockedMin` per base
+  (`materialKernel.hlsli`). Coverage reports nothing.
+- **Instance row, not material row** (decided). The kernel has it, the metadata and constants are per instance, and rows
+  that share an instance share its textures, so one word serves them all.
+
+**Client (BasicRenderer).**
+- `MaterialsHostSampleRole` (`host/materials/materials_program_host.hlsli`) samples the resident image with no feedback.
+  Clamping to resident mips stays in that hook. The per-sample atomics are gone from the program host.
+- `BrMaterialProgramTable` owns the footprint buffer (`program_res::Footprints`, UAV in the evaluate pass). It reads it
+  back every 8 commits, resets it, and maps (instance, base) through each role's base and offset to the span's
+  `streamingTextureID`. A role without a base takes the instance's finest base.
+- `TextureStreamingManager::ReportTextureFootprints` min-merges those into the policy tick's footprints.
+
+**Gate results.**
+- SaveLab (census pose, stochastic, 22 s after ready; request dump `SARP_TEXTURE_STREAMING_REQUESTS_FILE`):
+  - Off against off (noise): 18 of 294 and 23 of 300 common textures differ by one or two mips.
+  - On against off: 15 of 291 differ (5 finer, 10 coarser); 12 and 20 textures on screen in only one run.
+  - The finer bias of the old per-sample path (tree bark, landscape) is gone. On-screen and unconstrained MiB equal.
+  - No role without a base in the SaveLab programs. Warm: no shader compiles.
+- Demo (Bistro, held view, 60 s; `Zorah`'s scene cache predates the slab layout and does not load):
+  - Off against off: 3 of 321 differ (two mips). On against off: 3 of 321 (one mip) and 6 of 321.
+  - The same 321 textures on screen, 47 MiB wanted, in all runs.
+- Cost: one wave-reduced atomic per base per evaluation, as the fixed path. The SaveLab programs have one base.
+- `EvaluateMaterialGroupsPass` (statistical profiler, 3 runs each): on 1.19, 1.19, 1.23 ms; off 1.17, 1.12, 1.16 ms.
+  The per-sample build measured on 1.09-1.21, off 1.07-1.13. The on-off gap is unchanged within noise.
+  `FeedbackFootprint` reloads the base's UV set; reusing the seed load is a possible saving, not done.
+
+**Traps.**
+- The test hosts compile at older shader models without `ResourceDescriptorHeap`, so the write lives in
+  `materialKernel.hlsli` behind the host macro, not in `materialFootprint.hlsli`.
+- The preprocess compile manifest still names version 6 program files. They fail to compile (no `kFeedbackBaseCount`)
+  and are counted as failures. This is harmless; the manifest drops them.
+
+**Files.** SlabCore: `MaterialFeedback.h/.cpp` (new), `MaterialHlsl.h/.cpp`, `tests/MaterialLibraryTests.cpp`
+(`TestFeedback`), CMakeLists. Materials: `materialFootprint.hlsli` (new), `materialKernel.hlsli`,
+`materialProgram.hlsli`, CMakeLists. BasicRenderer: `materials_program_host.hlsli`, `BrMaterialPrograms.h/.cpp`,
+`BrMaterialEvaluation.cpp`, `MaterialManager.cpp`, `TextureStreamingManager.h/.cpp`, `docs/texture-streaming.md`.
 
 ## 6. Stage 1 detail
 

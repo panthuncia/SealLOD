@@ -5,6 +5,7 @@
 // program's evaluation for one sample, as a consumer (a bin's pixel kernel, a hit shader) runs it:
 //
 //   fetch      MaterialsHostFetch(input, row, kRequirementsSurface): what the program's surface slice reads, nothing else
+//   feedback   one footprint per coordinate base (materialFootprint.hlsli), where the host asks for it
 //   values     the generated EvaluateSurface: values, closures, weights, C and U in registers
 //   form       the pending Parameter-mode merges, then the surface as one tree (MaterialsForm; surfaceForm.hlsli)
 //   compose    run-time composition with the instance's overlay source (plan §7.1): MATERIALS_KERNEL_COMPOSE
@@ -42,9 +43,69 @@
 #error "MATERIALS_KERNEL_COMPOSE needs MATERIALS_KERNEL_FIT: the composed form is fitted with the overlay plan"
 #endif
 
+#ifdef MATERIALS_HOST_FOOTPRINT_TARGET
+// The footprint write (materialFootprint.hlsli). Keeps the finest of the wave's values per word (a wave may hold several instance rows: one word per pass of the loop).
+void MaterialsRecordFootprint(uint buffer, uint word, float footprintLog2)
+{
+    RWStructuredBuffer<uint> footprints = ResourceDescriptorHeap[NonUniformResourceIndex(buffer)];
+    const uint value = MaterialsEncodeFootprint(footprintLog2);
+    if (WaveActiveAllEqual(word) && WaveActiveAllEqual(buffer))
+    {
+        const uint waveValue = WaveActiveMin(value);
+        if (WaveIsFirstLane())
+        {
+            uint previous;
+            InterlockedMin(footprints[word], waveValue, previous);
+        }
+        return;
+    }
+    // Mixed words: one word per iteration, the reduction masking the other words' lanes itself (lanes need not reconverge
+    // inside a loop with divergent exits).
+    for (;;)
+    {
+        const uint leader = WaveReadLaneFirst(word);
+        const uint groupValue = WaveActiveMin(word == leader ? value : 0xFFFFFFFFu);
+        if (word == leader)
+        {
+            if (WaveIsFirstLane())
+            {
+                uint previous;
+                InterlockedMin(footprints[leader], groupValue, previous);
+            }
+            return;
+        }
+    }
+}
+
+#endif
+
+// Footprint feedback (materialFootprint.hlsli): one report per coordinate base of the program, for a host that defines
+// MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow). Coverage evaluations report nothing.
+void MaterialsKernelReportFootprints(MaterialsHostKernelInput input, MaterialsInstanceRow row, MaterialsHostSample s)
+{
+#ifdef MATERIALS_HOST_FOOTPRINT_TARGET
+    uint buffer;
+    uint instanceRow;
+    if (MATERIAL_PROGRAM::kFeedbackBaseCount == 0u || !MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow))
+    {
+        return;
+    }
+    [unroll]
+    for (uint b = 0; b < MATERIAL_PROGRAM::kFeedbackBaseCount; ++b)
+    {
+        const float footprint = MATERIAL_PROGRAM::FeedbackFootprint(s, row, b);
+        if (footprint < MATERIALS_FOOTPRINT_NONE)
+        {
+            MaterialsRecordFootprint(buffer, instanceRow * MATERIALS_FOOTPRINT_BASES + b, footprint);
+        }
+    }
+#endif
+}
+
 MATERIAL_PROGRAM::Surface MaterialsEvaluateKernel(MaterialsHostKernelInput input, MaterialsInstanceRow row)
 {
     const MaterialsHostSample s = MaterialsHostFetch(input, row, MATERIAL_PROGRAM::kRequirementsSurface);
+    MaterialsKernelReportFootprints(input, row, s);
     return MATERIAL_PROGRAM::EvaluateSurface(s, row);
 }
 

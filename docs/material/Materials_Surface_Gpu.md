@@ -202,6 +202,11 @@ program's presets; `kFitPresetCount` selects SurfaceLite. The kernel runs these 
 Without `MATERIALS_HOST_GLINT_WORDS(input, glint)`, the kernel drops each glint variant and keeps the smooth lobe. The
 hook returns a glint closure's storage words, which come from its glint inputs and the UV footprint.
 
+With `MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow)`, the kernel writes each coordinate base's finest
+log2 footprint once per evaluation (`MaterialsKernelReportFootprints`, a wave-reduced `InterlockedMin` per base). The
+buffer layout and encoding are in `materialFootprint.hlsli`. Without the macro the kernel writes no feedback
+(OP5 stage 3e, Materials_Cutover.md §5).
+
 The form's capacity comes from the program's macros unless the includer sets it. `MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES`
 (default 1) adds room for the source.
 
