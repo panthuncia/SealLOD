@@ -15,7 +15,7 @@ built §1-7; stage 2 added derivatives (§8), the budget fit (§9) and reports (
 | `SlabCore/tests/MaterialCompilerTests.cpp` | Purpose-built graphs (target `MaterialCompilerTests`) |
 | `SlabCore/tests/MaterialDerivativeTests.cpp` | Hand rules and the evaluator against finite differences (target `MaterialDerivativeTests`) |
 | `SlabCore/tests/MaterialFitCompileTests.cpp` | Fits per preset, the kind-pair error table, last resorts, overlays, the report (target `MaterialFitCompileTests`) |
-| `Plugins/Materials/tests/MaterialCompilerFixtureTests.cpp` | The 26 fixtures and MaterialX's stdlib test suite (targets `MaterialCompilerFixtureTests`, `MaterialCompilerTestSuite`) |
+| `Plugins/Materials/tests/MaterialCompilerFixtureTests.cpp` | The 27 fixtures and MaterialX's stdlib test suite (targets `MaterialCompilerFixtureTests`, `MaterialCompilerTestSuite`) |
 | `Plugins/Materials/tools/MaterialsCompileReport.cpp` | Loads `.mtlx` documents, compiles, prints reports (§10) |
 
 ## 1. Use
@@ -175,8 +175,8 @@ Results (2026-12-09, after stage 2):
   texture-name edits, and its change under a structural edit, a texture-sharing change and an endpoint crossed;
   commutative operands; mask identity (N6); functions called twice; function-body literals static; slices' requirement sets; coverage classes on 12
   purpose-built graphs; slot classes; families; the check catching a wrong slot value and a wrong texture.
-- `MaterialCompilerFixtureTests` (about 3.5 s): 26 fixtures, 28 materials, **28 distinct programs** (no two fixture
-  materials share a structure). Coverage: 26 class 0, 1 class 2 (`M_usd_preview_surface`: with `st` registered as an
+- `MaterialCompilerFixtureTests` (about 3.5 s): 27 fixtures, 29 materials, **29 distinct programs** (no two fixture
+  materials share a structure). Coverage: 27 class 0, 1 class 2 (`M_usd_preview_surface`: with `st` registered as an
   alias of UV set 0 its coverage is UV-space, but not one channel times a factor), 1 class 3 (`M_programmable_coverage`
   reads `Pworld`, as built). Every material is equivalent at f64 and within 1.2e-7 at binary32, rebuilds its own
   instance, and its canonical graph recompiles to the same program, also with every slot value moved; **no program

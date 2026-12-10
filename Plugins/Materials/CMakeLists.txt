@@ -174,7 +174,7 @@ add_test(NAME MaterialsModuleOwnBoundaryAudit
 # (BasicRenderer: BASICRENDERER_WITH_MATERIALX, cmake/MaterialX.cmake); without it these are skipped. SlabCore and ORGMaterials
 # never link MaterialX: the check below fails the configure if either names it.
 set(MATERIALS_BRLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libraries/brlib")
-set(MATERIALS_BRLIB_FILES "${MATERIALS_BRLIB_DIR}/brlib_defs.mtlx")
+set(MATERIALS_BRLIB_FILES "${MATERIALS_BRLIB_DIR}/brlib_defs.mtlx" "${MATERIALS_BRLIB_DIR}/brlib_ng.mtlx")
 if(TARGET MaterialXFormat)
     get_target_property(_materials_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
     add_executable(MaterialsMtlxValidate tools/MaterialsMtlxValidate.cpp)
@@ -213,7 +213,8 @@ if(TARGET MaterialXFormat)
         mapping_upgrade_138.mtlx
         numeric_edges.mtlx
         derivative_rules.mtlx
-        pom_texture_handle.mtlx)
+        pom_texture_handle.mtlx
+        object_triplanar.mtlx)
     list(TRANSFORM MATERIALS_MTLX_FIXTURES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/")
     set(_materials_mtlx_args --mtlx-libraries "${_materials_mtlx_libraries}" --brlib "${MATERIALS_BRLIB_DIR}")
     add_test(NAME MaterialsMtlxFixtureTests COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})
@@ -250,7 +251,13 @@ if(TARGET MaterialXFormat)
     add_executable(MaterialsCompileReport tools/MaterialsCompileReport.cpp)
     target_link_libraries(MaterialsCompileReport PRIVATE ORGMaterialsMtlx SlabTablesBaked)
     set_target_properties(MaterialsCompileReport PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests MaterialsCompileReport)
+    # Writes SlabCore's table of brlib's library functions written in MaterialX (SlabCore/MaterialLibraryFunctions.h; the
+    # definitions implemented by node graphs in brlib_ng.mtlx). The table is checked in; MaterialsLibraryFunctionsCheck fails
+    # while it differs from the tool's output (rerun the tool without --check to rewrite it).
+    add_executable(MaterialsLibraryFunctions tools/MaterialsLibraryFunctions.cpp)
+    target_link_libraries(MaterialsLibraryFunctions PRIVATE ORGMaterialsMtlx)
+    set_target_properties(MaterialsLibraryFunctions PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests MaterialsCompileReport MaterialsLibraryFunctions)
         target_compile_definitions(${_target} PRIVATE NOMINMAX)
         if(MSVC)
             target_compile_options(${_target} PRIVATE /Zc:preprocessor /EHsc)
@@ -265,6 +272,8 @@ if(TARGET MaterialXFormat)
     add_test(NAME MaterialCompilerFixtureTests COMMAND MaterialCompilerFixtureTests ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})
     add_test(NAME MaterialsCompileReportSmoke
         COMMAND MaterialsCompileReport ${_materials_mtlx_args} --json "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/over_budget.mtlx")
+    add_test(NAME MaterialsLibraryFunctionsCheck
+        COMMAND MaterialsLibraryFunctions ${_materials_mtlx_args} --output "${CMAKE_CURRENT_SOURCE_DIR}/SlabCore/src/MaterialLibraryFunctions.inc" --check)
     add_test(NAME MaterialCompilerTestSuite
         COMMAND MaterialCompilerFixtureTests ${_materials_mtlx_args} --testsuite "${_materials_mtlx_root}/resources/Materials/TestSuite/stdlib")
     # The imported node functions (plan §4.3): shaders/include/mxStdlib.hlsli, its dispatch and SlabCore's

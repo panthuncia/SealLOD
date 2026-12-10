@@ -245,7 +245,7 @@ namespace {
 	// --- Every fixture ---
 
 	void TestAllFixtures() {
-		Require(g_args.fixtures.size() == 26, "expected the 26 fixtures, got " + std::to_string(g_args.fixtures.size()));
+		Require(g_args.fixtures.size() == 27, "expected the 27 fixtures, got " + std::to_string(g_args.fixtures.size()));
 		for (const std::string& path : g_args.fixtures) {
 			mtlx::LoadOptions options;
 			options.hostAttributes["texturesRoot"] = "C:/textures";

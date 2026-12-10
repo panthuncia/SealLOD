@@ -25,7 +25,7 @@ namespace br::materials {
 	namespace DescriptionGraphGap {
 		enum : uint32_t {
 			// 1u << 0 was Height (Reyes displacement): covered since stage 4c, as parallax since 4b.
-			ObjectTriplanar = 1u << 1,    // object-space triplanar stochastic sampling (stage 4)
+			// 1u << 1 was ObjectTriplanar: covered since stage 4d (brlib br_object_triplanar).
 			ExtensionKind = 1u << 2,      // a registered closure kind (stage 4)
 			Terrain = 1u << 3,            // SARP terrain keeps its own evaluation (decision C5)
 			AdditionalTextures = 1u << 4, // extra texture roles the library has no slot for

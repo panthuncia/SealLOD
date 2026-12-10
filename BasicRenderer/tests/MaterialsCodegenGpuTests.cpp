@@ -10,7 +10,8 @@
 // parallax (br_openpbr_surface with a height slot) runs with the fixtures: its br_parallax_uv HLSL (MaterialsShaders/include/
 // materialParallax.hlsli) against the CPU twin, through the marched coordinate every sample reads (Materials_Cutover.md stage
 // 4b); its displacement output (stage 4c), EvaluateDisplacement against the reference, from an atlas in UV set 1 read untransformed
-// and clamped, and from a height map under the UV transform. With --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
+// and clamped, and from a height map under the UV transform; object triplanar (stage 4d), brlib's MaterialX function with
+// lazy taps. With --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
 //
 //   MaterialsCodegenGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>... [--testsuite <dir>]
 
@@ -1101,6 +1102,40 @@ namespace {
 			a.uvTransform.offset = {0.1, 0.25};
 			Case t;
 			t.name = "library br_openpbr_surface displacement, transformed height map";
+			t.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(t));
+		}
+		{
+			// Object triplanar (stage 4d): brlib's br_object_triplanar (a MaterialX node graph) with lazy taps, the tangent-space
+			// normal by br_object_triplanar_normal, coverage from the base alpha; and with the Reyes atlas displacement.
+			library::OpenPBRSurfaceArguments a;
+			a.name = "triplanar";
+			a.baseColorTexture = slot("C:/textures/rock_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.roughnessTexture = slot("C:/textures/rock_orm.png");
+			a.roughnessTexture.channels[0] = 1;
+			a.metalnessTexture = slot("C:/textures/rock_orm.png");
+			a.metalnessTexture.channels[0] = 2;
+			a.occlusionTexture = slot("C:/textures/rock_orm.png");
+			a.normal.texture = slot("C:/textures/rock_normal.png");
+			a.normal.invertGreen = true;
+			a.alphaMode = mg::AlphaMode::Mask;
+			a.coverageFromBaseAlpha = true;
+			a.objectTriplanar = true;
+			a.objectTexelDensity = 3.0;
+			Case c;
+			c.name = "library br_openpbr_surface object triplanar";
+			c.source = library::BuildOpenPBRSurface(a);
+			cases.push_back(std::move(c));
+			a.name = "triplanar reyes";
+			a.normal.reconstructZ = true;
+			a.heightTexture = slot("C:/textures/rock_atlas_height.dds");
+			a.heightTexture.uvSet = 1;
+			a.displacement = true;
+			a.displacementMin = -0.5;
+			a.displacementMax = 0.5;
+			a.heightUntransformed = true;
+			Case t;
+			t.name = "library br_openpbr_surface object triplanar, Reyes atlas displacement";
 			t.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(t));
 		}

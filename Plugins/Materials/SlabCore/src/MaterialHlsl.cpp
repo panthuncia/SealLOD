@@ -1,11 +1,13 @@
 #include "SlabCore/MaterialHlsl.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <format>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -291,6 +293,13 @@ namespace slab::mg {
 			std::map<NodeId, uint32_t> sampleIds;
 			std::vector<string> includes;
 			int unique = 0;
+			// Lazy conditionals (Materials_Codegen.md §3 "Conditionals"): every reader (node, input) of each node, and the nodes
+			// a material output reads directly.
+			std::vector<std::vector<std::pair<NodeId, uint32_t>>> users;
+			std::vector<bool> pinned;
+			// Per conditional: the nodes only its in1 side reads, then those only its in2 side reads; nothing when it stays a
+			// select.
+			std::map<NodeId, std::optional<std::array<std::vector<bool>, 2>>> lazy;
 
 			Gen(const Program &p, const ProviderRegistry &registry, GeneratedProgram &o)
 				: program(p), g(p.canonical), link(Link(p.canonical, registry)), plan(p.derivatives), out(o) {
@@ -316,6 +325,29 @@ namespace slab::mg {
 					}
 				}
 				out.streams.assign(streams.begin(), streams.end());
+				users.resize(g.body.nodes.size());
+				pinned.assign(g.body.nodes.size(), false);
+				for (NodeId n = 0; n < g.body.nodes.size(); ++n) {
+					const auto ins = g.InputsOf(g.body, n);
+					for (uint32_t k = 0; k < ins.size(); ++k) {
+						if (ins[k].source == InputSource::Connection && ins[k].port.node < g.body.nodes.size()) {
+							users[ins[k].port.node].push_back({n, k});
+						}
+					}
+				}
+				const auto pin = [&](slab::mg::Port p) {
+					if (p.Valid() && p.node < pinned.size()) {
+						pinned[p.node] = true;
+					}
+				};
+				pin(g.outputs.surface);
+				pin(g.outputs.coverage);
+				pin(g.outputs.alphaCutoff);
+				pin(g.outputs.displacement);
+				pin(g.outputs.occlusion);
+				for (const BlendExport &e : g.outputs.blend) {
+					pin(e.port);
+				}
 				if (out.streams.size() > 24) {
 					// The instance row has 24 presence bits (materialProgram.hlsli MaterialsInstanceRow::flags).
 					Report(Severity::Warning, kInvalid,
@@ -386,6 +418,64 @@ namespace slab::mg {
 				return id;
 			}
 
+			// The nodes only input k of conditional c reads, directly or through other such nodes: a node no material output
+			// reads, all of whose readers are c's input k or nodes of the set.
+			std::vector<bool> Exclusive(NodeId c, uint32_t k) const {
+				std::vector<bool> cone(c, false), only(c, false);
+				std::vector<NodeId> stack;
+				const slab::mg::Input &side = g.InputsOf(g.body, c)[k];
+				if (side.source == InputSource::Connection && side.port.node < c) {
+					stack.push_back(side.port.node);
+				}
+				while (!stack.empty()) {
+					const NodeId x = stack.back();
+					stack.pop_back();
+					if (cone[x]) {
+						continue;
+					}
+					cone[x] = true;
+					for (const slab::mg::Input &in : g.InputsOf(g.body, x)) {
+						if (in.source == InputSource::Connection && in.port.node < x) {
+							stack.push_back(in.port.node);
+						}
+					}
+				}
+				for (NodeId x = c; x-- > 0;) {
+					if (!cone[x] || pinned[x]) {
+						continue;
+					}
+					bool mine = true;
+					for (const auto &[u, input] : users[x]) {
+						mine = mine && (u == c ? input == k : (u < c && only[u]));
+					}
+					only[x] = mine;
+				}
+				return only;
+			}
+
+			// A conditional is emitted as a branch (`[branch] if`) when its node asks for one or when a side alone reads a
+			// texture or a custom node: then the unselected side's samples are not taken. Other conditionals stay selects.
+			const std::array<std::vector<bool>, 2> *Lazy(NodeId c, const NodeDef &def) {
+				const auto it = lazy.find(c);
+				if (it != lazy.end()) {
+					return it->second ? &*it->second : nullptr;
+				}
+				std::array<std::vector<bool>, 2> sides{Exclusive(c, def.InputIndex("in1")), Exclusive(c, def.InputIndex("in2"))};
+				bool costly = g.body.nodes[c].branch;
+				for (const std::vector<bool> &side : sides) {
+					for (NodeId x = 0; x < side.size() && !costly; ++x) {
+						const Node &node = g.body.nodes[x];
+						costly = side[x] &&
+							(node.cls == NodeClass::Custom || (node.cls == NodeClass::Value && GetNodeDef(node.def).cls == NodeDefClass::Texture));
+					}
+				}
+				std::optional<std::array<std::vector<bool>, 2>> &entry = lazy[c];
+				if (costly) {
+					entry = std::move(sides);
+				}
+				return entry ? &*entry : nullptr;
+			}
+
 			void Include(const string &file) {
 				if (!file.empty() && std::find(includes.begin(), includes.end(), file) == includes.end()) {
 					includes.push_back(file);
@@ -417,7 +507,7 @@ namespace slab::mg {
 				return s + body;
 			}
 
-			void Line(const string &s) { body += "\t\t" + s + "\n"; }
+			void Line(const string &s) { body += "\t\t" + m_indent + s + "\n"; }
 
 			// The value of a port (a variable or an expression).
 			string Port(slab::mg::Port p) {
@@ -604,6 +694,12 @@ namespace slab::mg {
 					m_gen.Report(Severity::Error, n, def.name + " is not a primitive");
 					return;
 				}
+				if ((def.op == Op::Ifgreater || def.op == Op::Ifgreatereq || def.op == Op::Ifequal) && def.InputIndex("in1") != kInvalid && !Dual(n)) {
+					if (const std::array<std::vector<bool>, 2> *sides = m_gen.Lazy(n, def)) {
+						EmitLazy(n, def, *sides);
+						return;
+					}
+				}
 				std::vector<string> outs;
 				if (!Evaluate(n, def, Plain(n), outs, "")) {
 					return;
@@ -636,6 +732,56 @@ namespace slab::mg {
 						}
 					}
 				}
+			}
+
+			// A lazy conditional (Gen::Lazy): what both sides share is emitted first, then each side's own nodes inside its block.
+			// Variables declared in a block stay there: implicit inputs first read in one are forgotten after it.
+			void EmitLazy(NodeId n, const NodeDef &def, const std::array<std::vector<bool>, 2> &sides) {
+				const BaseType T = OutType(n, 0);
+				const string condition = Condition(n, def, Plain(n));
+				const uint32_t ks[2] = {def.InputIndex("in1"), def.InputIndex("in2")};
+				for (int side = 0; side < 2; ++side) {
+					const Input &in = In(n, ks[side]);
+					if (in.source != InputSource::Connection) {
+						continue;
+					}
+					std::vector<bool> cone(n, false);
+					std::vector<NodeId> stack{in.port.node};
+					while (!stack.empty()) {
+						const NodeId x = stack.back();
+						stack.pop_back();
+						if (x >= n || cone[x]) {
+							continue;
+						}
+						cone[x] = true;
+						for (const Input &i : m_g.InputsOf(m_g.body, x)) {
+							if (i.source == InputSource::Connection) {
+								stack.push_back(i.port.node);
+							}
+						}
+					}
+					for (NodeId x = 0; x < n; ++x) {
+						if (cone[x] && !sides[side][x]) {
+							Emit(x);
+						}
+					}
+				}
+				const string v = Var(n, 0);
+				Line(std::format("{} {};", HlslType(T), v));
+				Line(std::format("[branch] if ({})", condition));
+				for (int side = 0; side < 2; ++side) {
+					if (side == 1) {
+						Line("else");
+					}
+					Line("{");
+					const std::map<string, string> implicit = m_implicit;
+					m_indent += "\t";
+					Line(std::format("{} = {};", v, Bcast(Raw(n, ks[side]), InType(n, ks[side]), T)));
+					m_indent.pop_back();
+					m_implicit = implicit;
+					Line("}");
+				}
+				m_val[n][0] = v;
 			}
 
 			// A primitive's outputs from its inputs (raw(k): input k in its own type). Statements (calls) go to the body; the
@@ -1845,6 +1991,7 @@ namespace slab::mg {
 			std::vector<int> m_tree;
 			std::set<uint32_t> m_rows;
 			std::map<string, string> m_implicit;
+			string m_indent; // inside lazy conditionals' blocks
 		};
 
 		string Signature(const char *ret, const char *name) {

@@ -111,6 +111,8 @@ namespace {
 		in.sample.values["Nworld"] = slab::mg::Value::Vector3(0.0, 0.0, 1.0);
 		in.sample.values["Tworld"] = slab::mg::Value::Vector3(1.0, 0.0, 0.0);
 		in.sample.values["Bworld"] = slab::mg::Value::Vector3(0.0, 1.0, 0.0);
+		in.sample.values["Pobject"] = slab::mg::Value::Vector3(0.37, -1.21, 2.05); // object triplanar (stage 4d)
+		in.sample.values["Nobject"] = slab::mg::Value::Vector3(0.3, -0.5, 0.81);
 		slab::mg::library::AddLibraryCustomTwins(in);
 		in.texels = [](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
 			if (q.file.empty()) {
@@ -277,6 +279,16 @@ namespace {
 			d.geometricDisplacementMin = -0.5f;
 			d.geometricDisplacementMax = 0.5f;
 			v.emplace_back("object Reyes atlas displacement (UV set 1, untransformed)", d);
+			// Object triplanar (stage 4d): every texel is a constant per file, so the blend of nine taps is that texel.
+			d.name = "rock triplanar";
+			d.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
+			d.objectSurfaceTexelDensity = 0.5f;
+			v.emplace_back("object triplanar textured", d);
+			// A triplanar Reyes material: the projection flags with the atlas mode, so the atlas displacement binds as in stage 4c.
+			d.objectSurfaceUseTriplanarProjection = true;
+			d.objectSurfaceUseTripleTapStochastic = true;
+			d.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::AtlasBakedHeight;
+			v.emplace_back("object triplanar with Reyes atlas displacement", d);
 		}
 		{
 			MaterialDescription d;
@@ -521,9 +533,33 @@ namespace {
 					r.arguments.heightUntransformed && r.arguments.displacementMin == -0.25 && r.arguments.displacementMax == 0.75 &&
 					r.arguments.parallaxScaleInput.empty() && r.graph.outputs.displacement.Valid(),
 			"Reyes displacement is covered: the displacement output from the atlas, untransformed (stage 4c)");
+		// Object triplanar is covered (stage 4d): the fixed body's slots read by br_object_triplanar, no parallax, coat and fuzz
+		// textures unbound, a tangent-space normal's green sign raw, opacity's alpha; glints keep the footprint gap.
 		MaterialDescription triplanar;
 		triplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
-		Require(BuildMaterialDescriptionGraph(triplanar).gaps == Gap::ObjectTriplanar, "object triplanar is a gap");
+		triplanar.objectSurfaceTexelDensity = 0.25f;
+		triplanar.materialModel = MaterialModel::OpenPBR;
+		triplanar.baseColor = Tex("albedo.png");
+		triplanar.normal = Tex("normal.png");
+		triplanar.invertNormalGreen = true;
+		triplanar.heightMap = Tex("height.png");
+		triplanar.opacity = Tex("mask.png", 1.0f, { 0u });
+		triplanar.blendState = BlendState::BLEND_STATE_MASK;
+		triplanar.openPBRTextures.coatColor = Tex("coat.png");
+		const MaterialDescriptionGraph t = BuildMaterialDescriptionGraph(triplanar);
+		Require(t.Covered() && t.arguments.objectTriplanar && std::abs(t.arguments.objectTexelDensity - 0.25) < 1e-7, "object triplanar is covered");
+		Require(!t.arguments.heightTexture.Present() && t.arguments.parallaxScaleInput.empty() && t.textures.count("height.png") == 0,
+			"object triplanar has no parallax");
+		Require(t.arguments.coat && !t.arguments.coatColorTexture.Present() && t.textures.count("coat.png") == 0, "object triplanar binds no coat texture");
+		Require(t.arguments.normal.invertGreen && t.arguments.opacityTexture.channels[0] == 3, "object triplanar: the raw green sign, opacity's alpha");
+		const slab::mg::CompileResult tc = slab::mg::CompileMaterial(t.graph, Host(), Options());
+		Require(tc.Ok(), "object triplanar compiles");
+		const slab::mg::GeneratedProgram th = slab::mg::GenerateProgramHlsl(*tc.program, Host());
+		Require(th.ok && th.source.find("[branch] if") != std::string::npos, "object triplanar's taps are lazy branches");
+		MaterialDescription glintTriplanar;
+		glintTriplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
+		glintTriplanar.glintEnabled = true;
+		Require(BuildMaterialDescriptionGraph(glintTriplanar).gaps == Gap::GlintFootprint, "object triplanar glints keep the footprint gap");
 		MaterialDescription terrain;
 		terrain.sourceFamily = MaterialSourceFamily::SarpTerrain;
 		Require(BuildMaterialDescriptionGraph(terrain).gaps == Gap::Terrain, "terrain is a gap");
@@ -533,7 +569,7 @@ namespace {
 		MaterialDescription unknown;
 		unknown.extensionKind.name = "nobody_registered_this";
 		Require(BuildMaterialDescriptionGraph(unknown).Covered(), "an unknown kind is covered (it renders as its base)");
-		Require(br::materials::DescribeDescriptionGraphGaps(Gap::ObjectTriplanar | Gap::Terrain) == "object_triplanar terrain", "gap names");
+		Require(br::materials::DescribeDescriptionGraphGaps(Gap::GlintFootprint | Gap::Terrain) == "terrain glint_footprint", "gap names");
 		std::printf("[pass] gaps\n");
 	}
 

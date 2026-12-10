@@ -933,9 +933,9 @@ namespace slab::mg {
 		return AppendDef(NodeClass::Layer, FindNodeDef("ND_br_layer"), args, std::move(name), kWorkingColorSpace);
 	}
 
-	Port MaterialGraphBuilder::Parameter(std::string paramName, ValueType type, slab::mg::Value defaultValue, bool uniform) {
+	Port MaterialGraphBuilder::Parameter(std::string paramName, ValueType type, slab::mg::Value defaultValue, bool uniform, std::string defaultGeomprop) {
 		const uint32_t index = static_cast<uint32_t>(m_parameters.size());
-		m_parameters.push_back({ paramName, type, std::move(defaultValue), uniform });
+		m_parameters.push_back({ paramName, type, std::move(defaultValue), uniform, std::move(defaultGeomprop) });
 		return { Append(NodeClass::Parameter, index, std::move(paramName), {}, { type }, kWorkingColorSpace), 0 };
 	}
 
@@ -1024,6 +1024,9 @@ namespace slab::mg {
 				} else {
 					input.literal = AddLiteral(r.literal);
 				}
+			} else if (!p.defaultGeomprop.empty()) {
+				input.source = InputSource::Connection;
+				input.port = Geomprop(p.defaultGeomprop);
 			} else {
 				input.literal = AddLiteral(p.defaultValue);
 			}

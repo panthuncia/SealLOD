@@ -1,0 +1,786 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    brlib's library functions written in MaterialX (docs/material/Materials_Cutover.md stage 4d; README.md "Library functions"):
+    node definitions implemented by node graphs of MaterialX's standard library, as stdlib_ng.mtlx implements its own. The
+    MaterialX loader expands them in place, as it expands NG_triplanarprojection. For the renderer, which does not link
+    MaterialX, tools/MaterialsLibraryFunctions.cpp turns each one into a SlabCore graph function
+    (SlabCore/src/MaterialLibraryFunctions.inc), which the C++ library calls through LibraryFunction().
+
+    Texture coordinates are MaterialX's (v up, language reference §1.2).
+  -->
+
+  <!-- ======================================================================== -->
+  <!-- Triplanar blend weights                                                  -->
+  <!-- ======================================================================== -->
+
+  <!-- The blend weights of the three axis planes (yz, zx, xy) for a normal: pow(|normalize(normal)|, exponent), normalised to
+       sum 1 (the sum is held at 1e-5 or more). -->
+  <nodedef name="ND_br_triplanar_weights_vector3" node="br_triplanar_weights" nodegroup="geometric"
+    doc="Triplanar blend weights of the yz, zx and xy planes for a normal.">
+    <input name="normal" type="vector3" defaultgeomprop="Nobject" doc="The normal the planes are weighted by." />
+    <input name="exponent" type="float" value="4.0" doc="The sharpness of the blend." />
+    <output name="out" type="vector3" default="0.0, 0.0, 1.0" />
+  </nodedef>
+  <nodegraph name="NG_br_triplanar_weights_vector3" nodedef="ND_br_triplanar_weights_vector3">
+    <normalize name="N_unit" type="vector3">
+      <input name="in" type="vector3" interfacename="normal" />
+    </normalize>
+    <absval name="N_abs" type="vector3">
+      <input name="in" type="vector3" nodename="N_unit" />
+    </absval>
+    <power name="N_pow" type="vector3">
+      <input name="in1" type="vector3" nodename="N_abs" />
+      <input name="in2" type="float" interfacename="exponent" />
+    </power>
+    <dotproduct name="N_sum" type="float">
+      <input name="in1" type="vector3" nodename="N_pow" />
+      <input name="in2" type="vector3" value="1.0, 1.0, 1.0" />
+    </dotproduct>
+    <max name="N_safe" type="float">
+      <input name="in1" type="float" nodename="N_sum" />
+      <input name="in2" type="float" value="0.00001" />
+    </max>
+    <divide name="N_weights" type="vector3">
+      <input name="in1" type="vector3" nodename="N_pow" />
+      <input name="in2" type="float" nodename="N_safe" />
+    </divide>
+    <output name="out" type="vector3" nodename="N_weights" />
+  </nodegraph>
+
+  <!-- ======================================================================== -->
+  <!-- Stochastic image                                                         -->
+  <!-- ======================================================================== -->
+
+  <!-- A stochastic three-tap read: the coordinate's unit cell is split along its anti-diagonal, and the sample blends three
+       taps with the barycentric weights of frac(texcoord) in that triangle (1 - x - y, x, y, clamped and normalised). Tap k
+       reads at frac(texcoord + o(cell + e_k)), e = (0, 0), (1, 0), (0, 1), where o is a random offset in [-0.5, 0.5)^2 from
+       cellnoise3d (cell, 0) and (cell, 1). The offsets are piecewise constant, so a tap's gradients are the coordinate's.
+       A tap whose weight is 0 is not read (the conditional's side is skipped). -->
+  <nodedef name="ND_br_stochastic_image_color4" node="br_stochastic_image" nodegroup="texture2d"
+    doc="A three-tap stochastic read of an image: random offsets per cell, blended over the cell's triangle.">
+    <input name="file" type="filename" value="" uniform="true" doc="The image." />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" doc="The value of an image that cannot be read." />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" doc="The coordinate, in texture repeats." />
+    <output name="out" type="color4" default="0.0, 0.0, 0.0, 0.0" />
+  </nodedef>
+  <nodegraph name="NG_br_stochastic_image_color4" nodedef="ND_br_stochastic_image_color4">
+    <!-- The barycentric weights. -->
+    <fract name="N_f" type="vector2">
+      <input name="in" type="vector2" interfacename="texcoord" />
+    </fract>
+    <extract name="N_fx" type="float">
+      <input name="in" type="vector2" nodename="N_f" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_fy" type="float">
+      <input name="in" type="vector2" nodename="N_f" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <subtract name="N_w0a" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="N_fx" />
+    </subtract>
+    <subtract name="N_w0" type="float">
+      <input name="in1" type="float" nodename="N_w0a" />
+      <input name="in2" type="float" nodename="N_fy" />
+    </subtract>
+    <combine3 name="N_rawweights" type="vector3">
+      <input name="in1" type="float" nodename="N_w0" />
+      <input name="in2" type="float" nodename="N_fx" />
+      <input name="in3" type="float" nodename="N_fy" />
+    </combine3>
+    <clamp name="N_clamped" type="vector3">
+      <input name="in" type="vector3" nodename="N_rawweights" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <dotproduct name="N_weightsum" type="float">
+      <input name="in1" type="vector3" nodename="N_clamped" />
+      <input name="in2" type="vector3" value="1.0, 1.0, 1.0" />
+    </dotproduct>
+    <max name="N_weightsafe" type="float">
+      <input name="in1" type="float" nodename="N_weightsum" />
+      <input name="in2" type="float" value="0.00001" />
+    </max>
+    <divide name="N_weights" type="vector3">
+      <input name="in1" type="vector3" nodename="N_clamped" />
+      <input name="in2" type="float" nodename="N_weightsafe" />
+    </divide>
+
+    <!-- Tap 0: the cell itself. -->
+    <add name="N_cell0" type="vector2">
+      <input name="in1" type="vector2" interfacename="texcoord" />
+      <input name="in2" type="vector2" value="0.0, 0.0" />
+    </add>
+    <extract name="N_cell0x" type="float">
+      <input name="in" type="vector2" nodename="N_cell0" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_cell0y" type="float">
+      <input name="in" type="vector2" nodename="N_cell0" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <combine3 name="N_seed0u" type="vector3">
+      <input name="in1" type="float" nodename="N_cell0x" />
+      <input name="in2" type="float" nodename="N_cell0y" />
+      <input name="in3" type="float" value="0.0" />
+    </combine3>
+    <combine3 name="N_seed0v" type="vector3">
+      <input name="in1" type="float" nodename="N_cell0x" />
+      <input name="in2" type="float" nodename="N_cell0y" />
+      <input name="in3" type="float" value="1.0" />
+    </combine3>
+    <cellnoise3d name="N_hash0u" type="float">
+      <input name="position" type="vector3" nodename="N_seed0u" />
+    </cellnoise3d>
+    <cellnoise3d name="N_hash0v" type="float">
+      <input name="position" type="vector3" nodename="N_seed0v" />
+    </cellnoise3d>
+    <combine2 name="N_hash0" type="vector2">
+      <input name="in1" type="float" nodename="N_hash0u" />
+      <input name="in2" type="float" nodename="N_hash0v" />
+    </combine2>
+    <subtract name="N_offset0" type="vector2">
+      <input name="in1" type="vector2" nodename="N_hash0" />
+      <input name="in2" type="float" value="0.5" />
+    </subtract>
+    <add name="N_shifted0" type="vector2">
+      <input name="in1" type="vector2" interfacename="texcoord" />
+      <input name="in2" type="vector2" nodename="N_offset0" />
+    </add>
+    <fract name="N_uv0" type="vector2">
+      <input name="in" type="vector2" nodename="N_shifted0" />
+    </fract>
+    <image name="N_tap0" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" interfacename="default" />
+      <input name="texcoord" type="vector2" nodename="N_uv0" />
+    </image>
+    <extract name="N_b0" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <multiply name="N_weighted0" type="color4">
+      <input name="in1" type="color4" nodename="N_tap0" />
+      <input name="in2" type="float" nodename="N_b0" />
+    </multiply>
+    <ifgreater name="N_gated0" type="color4">
+      <input name="value1" type="float" nodename="N_b0" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="color4" nodename="N_weighted0" />
+      <input name="in2" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    </ifgreater>
+
+    <!-- Tap 1: the cell to the right. -->
+    <add name="N_cell1" type="vector2">
+      <input name="in1" type="vector2" interfacename="texcoord" />
+      <input name="in2" type="vector2" value="1.0, 0.0" />
+    </add>
+    <extract name="N_cell1x" type="float">
+      <input name="in" type="vector2" nodename="N_cell1" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_cell1y" type="float">
+      <input name="in" type="vector2" nodename="N_cell1" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <combine3 name="N_seed1u" type="vector3">
+      <input name="in1" type="float" nodename="N_cell1x" />
+      <input name="in2" type="float" nodename="N_cell1y" />
+      <input name="in3" type="float" value="0.0" />
+    </combine3>
+    <combine3 name="N_seed1v" type="vector3">
+      <input name="in1" type="float" nodename="N_cell1x" />
+      <input name="in2" type="float" nodename="N_cell1y" />
+      <input name="in3" type="float" value="1.0" />
+    </combine3>
+    <cellnoise3d name="N_hash1u" type="float">
+      <input name="position" type="vector3" nodename="N_seed1u" />
+    </cellnoise3d>
+    <cellnoise3d name="N_hash1v" type="float">
+      <input name="position" type="vector3" nodename="N_seed1v" />
+    </cellnoise3d>
+    <combine2 name="N_hash1" type="vector2">
+      <input name="in1" type="float" nodename="N_hash1u" />
+      <input name="in2" type="float" nodename="N_hash1v" />
+    </combine2>
+    <subtract name="N_offset1" type="vector2">
+      <input name="in1" type="vector2" nodename="N_hash1" />
+      <input name="in2" type="float" value="0.5" />
+    </subtract>
+    <add name="N_shifted1" type="vector2">
+      <input name="in1" type="vector2" interfacename="texcoord" />
+      <input name="in2" type="vector2" nodename="N_offset1" />
+    </add>
+    <fract name="N_uv1" type="vector2">
+      <input name="in" type="vector2" nodename="N_shifted1" />
+    </fract>
+    <image name="N_tap1" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" interfacename="default" />
+      <input name="texcoord" type="vector2" nodename="N_uv1" />
+    </image>
+    <extract name="N_b1" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <multiply name="N_weighted1" type="color4">
+      <input name="in1" type="color4" nodename="N_tap1" />
+      <input name="in2" type="float" nodename="N_b1" />
+    </multiply>
+    <ifgreater name="N_gated1" type="color4">
+      <input name="value1" type="float" nodename="N_b1" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="color4" nodename="N_weighted1" />
+      <input name="in2" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    </ifgreater>
+
+    <!-- Tap 2: the cell above. -->
+    <add name="N_cell2" type="vector2">
+      <input name="in1" type="vector2" interfacename="texcoord" />
+      <input name="in2" type="vector2" value="0.0, 1.0" />
+    </add>
+    <extract name="N_cell2x" type="float">
+      <input name="in" type="vector2" nodename="N_cell2" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_cell2y" type="float">
+      <input name="in" type="vector2" nodename="N_cell2" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <combine3 name="N_seed2u" type="vector3">
+      <input name="in1" type="float" nodename="N_cell2x" />
+      <input name="in2" type="float" nodename="N_cell2y" />
+      <input name="in3" type="float" value="0.0" />
+    </combine3>
+    <combine3 name="N_seed2v" type="vector3">
+      <input name="in1" type="float" nodename="N_cell2x" />
+      <input name="in2" type="float" nodename="N_cell2y" />
+      <input name="in3" type="float" value="1.0" />
+    </combine3>
+    <cellnoise3d name="N_hash2u" type="float">
+      <input name="position" type="vector3" nodename="N_seed2u" />
+    </cellnoise3d>
+    <cellnoise3d name="N_hash2v" type="float">
+      <input name="position" type="vector3" nodename="N_seed2v" />
+    </cellnoise3d>
+    <combine2 name="N_hash2" type="vector2">
+      <input name="in1" type="float" nodename="N_hash2u" />
+      <input name="in2" type="float" nodename="N_hash2v" />
+    </combine2>
+    <subtract name="N_offset2" type="vector2">
+      <input name="in1" type="vector2" nodename="N_hash2" />
+      <input name="in2" type="float" value="0.5" />
+    </subtract>
+    <add name="N_shifted2" type="vector2">
+      <input name="in1" type="vector2" interfacename="texcoord" />
+      <input name="in2" type="vector2" nodename="N_offset2" />
+    </add>
+    <fract name="N_uv2" type="vector2">
+      <input name="in" type="vector2" nodename="N_shifted2" />
+    </fract>
+    <image name="N_tap2" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" interfacename="default" />
+      <input name="texcoord" type="vector2" nodename="N_uv2" />
+    </image>
+    <extract name="N_b2" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <multiply name="N_weighted2" type="color4">
+      <input name="in1" type="color4" nodename="N_tap2" />
+      <input name="in2" type="float" nodename="N_b2" />
+    </multiply>
+    <ifgreater name="N_gated2" type="color4">
+      <input name="value1" type="float" nodename="N_b2" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="color4" nodename="N_weighted2" />
+      <input name="in2" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    </ifgreater>
+
+    <add name="N_sum01" type="color4">
+      <input name="in1" type="color4" nodename="N_gated0" />
+      <input name="in2" type="color4" nodename="N_gated1" />
+    </add>
+    <add name="N_sum" type="color4">
+      <input name="in1" type="color4" nodename="N_sum01" />
+      <input name="in2" type="color4" nodename="N_gated2" />
+    </add>
+    <output name="out" type="color4" nodename="N_sum" />
+  </nodegraph>
+
+  <!-- ======================================================================== -->
+  <!-- Object-space stochastic triplanar sampling                               -->
+  <!-- ======================================================================== -->
+
+  <!-- The plane coordinates of a position, in texture repeats: yz, zx and xy times density. The planes are laid out as a D3D
+       texture (v down) reads them, as the content this serves was authored, so each coordinate is (a, -b) in MaterialX's
+       space: an image at it reads the D3D texel (a, b). -->
+  <nodedef name="ND_br_triplanar_coordinates_vector2" node="br_triplanar_coordinates" nodegroup="geometric"
+    doc="The yz, zx and xy plane coordinates of a position, times a density, in MaterialX texture space.">
+    <input name="position" type="vector3" defaultgeomprop="Pobject" doc="The projected position." />
+    <input name="density" type="float" value="1.0" doc="Texture repeats per unit of position." />
+    <output name="yz" type="vector2" default="0.0, 0.0" />
+    <output name="zx" type="vector2" default="0.0, 0.0" />
+    <output name="xy" type="vector2" default="0.0, 0.0" />
+  </nodedef>
+  <nodegraph name="NG_br_triplanar_coordinates_vector2" nodedef="ND_br_triplanar_coordinates_vector2">
+    <multiply name="N_scaled" type="vector3">
+      <input name="in1" type="vector3" interfacename="position" />
+      <input name="in2" type="float" interfacename="density" />
+    </multiply>
+    <extract name="N_x" type="float">
+      <input name="in" type="vector3" nodename="N_scaled" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_y" type="float">
+      <input name="in" type="vector3" nodename="N_scaled" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="N_z" type="float">
+      <input name="in" type="vector3" nodename="N_scaled" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <subtract name="N_negx" type="float">
+      <input name="in1" type="float" value="0.0" />
+      <input name="in2" type="float" nodename="N_x" />
+    </subtract>
+    <subtract name="N_negy" type="float">
+      <input name="in1" type="float" value="0.0" />
+      <input name="in2" type="float" nodename="N_y" />
+    </subtract>
+    <subtract name="N_negz" type="float">
+      <input name="in1" type="float" value="0.0" />
+      <input name="in2" type="float" nodename="N_z" />
+    </subtract>
+    <combine2 name="N_yz" type="vector2">
+      <input name="in1" type="float" nodename="N_y" />
+      <input name="in2" type="float" nodename="N_negz" />
+    </combine2>
+    <combine2 name="N_zx" type="vector2">
+      <input name="in1" type="float" nodename="N_z" />
+      <input name="in2" type="float" nodename="N_negx" />
+    </combine2>
+    <combine2 name="N_xy" type="vector2">
+      <input name="in1" type="float" nodename="N_x" />
+      <input name="in2" type="float" nodename="N_negy" />
+    </combine2>
+    <output name="yz" type="vector2" nodename="N_yz" />
+    <output name="zx" type="vector2" nodename="N_zx" />
+    <output name="xy" type="vector2" nodename="N_xy" />
+  </nodegraph>
+
+  <!-- An image read by object-space stochastic triplanar projection: each axis plane (br_triplanar_coordinates) is read by
+       br_stochastic_image and the three are blended by br_triplanar_weights of the normal. A plane whose weight is 0 is not
+       read. -->
+  <nodedef name="ND_br_object_triplanar_color4" node="br_object_triplanar" nodegroup="texture3d"
+    doc="An image projected along the object's three axes, each plane read stochastically, blended by the normal.">
+    <input name="file" type="filename" value="" uniform="true" doc="The image." />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" doc="The value of an image that cannot be read." />
+    <input name="position" type="vector3" defaultgeomprop="Pobject" doc="The projected position." />
+    <input name="normal" type="vector3" defaultgeomprop="Nobject" doc="The normal the planes are weighted by." />
+    <input name="density" type="float" value="1.0" doc="Texture repeats per unit of position." />
+    <output name="out" type="color4" default="0.0, 0.0, 0.0, 0.0" />
+  </nodedef>
+  <nodegraph name="NG_br_object_triplanar_color4" nodedef="ND_br_object_triplanar_color4">
+    <br_triplanar_weights name="N_weights" type="vector3">
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_triplanar_weights>
+    <br_triplanar_coordinates name="N_coordinates" type="multioutput">
+      <input name="position" type="vector3" interfacename="position" />
+      <input name="density" type="float" interfacename="density" />
+    </br_triplanar_coordinates>
+    <extract name="N_wx" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_wy" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="N_wz" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <br_stochastic_image name="N_planex" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" interfacename="default" />
+      <input name="texcoord" type="vector2" nodename="N_coordinates" output="yz" />
+    </br_stochastic_image>
+    <br_stochastic_image name="N_planey" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" interfacename="default" />
+      <input name="texcoord" type="vector2" nodename="N_coordinates" output="zx" />
+    </br_stochastic_image>
+    <br_stochastic_image name="N_planez" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" interfacename="default" />
+      <input name="texcoord" type="vector2" nodename="N_coordinates" output="xy" />
+    </br_stochastic_image>
+    <multiply name="N_weightedx" type="color4">
+      <input name="in1" type="color4" nodename="N_planex" />
+      <input name="in2" type="float" nodename="N_wx" />
+    </multiply>
+    <multiply name="N_weightedy" type="color4">
+      <input name="in1" type="color4" nodename="N_planey" />
+      <input name="in2" type="float" nodename="N_wy" />
+    </multiply>
+    <multiply name="N_weightedz" type="color4">
+      <input name="in1" type="color4" nodename="N_planez" />
+      <input name="in2" type="float" nodename="N_wz" />
+    </multiply>
+    <ifgreater name="N_gatedx" type="color4">
+      <input name="value1" type="float" nodename="N_wx" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="color4" nodename="N_weightedx" />
+      <input name="in2" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    </ifgreater>
+    <ifgreater name="N_gatedy" type="color4">
+      <input name="value1" type="float" nodename="N_wy" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="color4" nodename="N_weightedy" />
+      <input name="in2" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    </ifgreater>
+    <ifgreater name="N_gatedz" type="color4">
+      <input name="value1" type="float" nodename="N_wz" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="color4" nodename="N_weightedz" />
+      <input name="in2" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    </ifgreater>
+    <add name="N_sumxy" type="color4">
+      <input name="in1" type="color4" nodename="N_gatedx" />
+      <input name="in2" type="color4" nodename="N_gatedy" />
+    </add>
+    <add name="N_sum" type="color4">
+      <input name="in1" type="color4" nodename="N_sumxy" />
+      <input name="in2" type="color4" nodename="N_gatedz" />
+    </add>
+    <output name="out" type="color4" nodename="N_sum" />
+  </nodegraph>
+
+  <!-- A tangent-space normal decoded from a texel: channels channel_x, channel_y and channel_z mapped from [0, 1] to [-1, 1],
+       or with reconstruct_z, z = sqrt(saturate(1 - x^2 - y^2)) from the first two; normalised, then multiplied by sign
+       (negation and an inverted green channel are signs). -->
+  <nodedef name="ND_br_normal_decode_vector3" node="br_normal_decode" nodegroup="channel"
+    doc="A tangent-space normal from a texel's channels: [0, 1] to [-1, 1] or z rebuilt from x and y; normalised, then signed.">
+    <input name="in" type="color4" value="0.5, 0.5, 1.0, 1.0" doc="The texel." />
+    <input name="channel_x" type="integer" value="0" uniform="true" enum="0,1,2,3" doc="The texel channel of x." />
+    <input name="channel_y" type="integer" value="1" uniform="true" enum="0,1,2,3" doc="The texel channel of y." />
+    <input name="channel_z" type="integer" value="2" uniform="true" enum="0,1,2,3" doc="The texel channel of z (unless reconstruct_z)." />
+    <input name="reconstruct_z" type="boolean" value="false" uniform="true" doc="Rebuild z from x and y (a two-channel map)." />
+    <input name="sign" type="vector3" value="1.0, 1.0, 1.0" doc="Multiplies the normalised normal." />
+    <output name="out" type="vector3" default="0.0, 0.0, 1.0" />
+  </nodedef>
+  <nodegraph name="NG_br_normal_decode_vector3" nodedef="ND_br_normal_decode_vector3">
+    <extract name="N_ex" type="float">
+      <input name="in" type="color4" interfacename="in" />
+      <input name="index" type="integer" interfacename="channel_x" />
+    </extract>
+    <extract name="N_ey" type="float">
+      <input name="in" type="color4" interfacename="in" />
+      <input name="index" type="integer" interfacename="channel_y" />
+    </extract>
+    <extract name="N_ez" type="float">
+      <input name="in" type="color4" interfacename="in" />
+      <input name="index" type="integer" interfacename="channel_z" />
+    </extract>
+    <combine3 name="N_encoded" type="vector3">
+      <input name="in1" type="float" nodename="N_ex" />
+      <input name="in2" type="float" nodename="N_ey" />
+      <input name="in3" type="float" nodename="N_ez" />
+    </combine3>
+    <multiply name="N_encoded2" type="vector3">
+      <input name="in1" type="vector3" nodename="N_encoded" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <subtract name="N_full" type="vector3">
+      <input name="in1" type="vector3" nodename="N_encoded2" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <extract name="N_dx" type="float">
+      <input name="in" type="vector3" nodename="N_full" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_dy" type="float">
+      <input name="in" type="vector3" nodename="N_full" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <combine2 name="N_dxy" type="vector2">
+      <input name="in1" type="float" nodename="N_dx" />
+      <input name="in2" type="float" nodename="N_dy" />
+    </combine2>
+    <dotproduct name="N_dxy2" type="float">
+      <input name="in1" type="vector2" nodename="N_dxy" />
+      <input name="in2" type="vector2" nodename="N_dxy" />
+    </dotproduct>
+    <subtract name="N_rest" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="N_dxy2" />
+    </subtract>
+    <clamp name="N_restclamped" type="float">
+      <input name="in" type="float" nodename="N_rest" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <sqrt name="N_rz" type="float">
+      <input name="in" type="float" nodename="N_restclamped" />
+    </sqrt>
+    <combine3 name="N_rebuilt" type="vector3">
+      <input name="in1" type="float" nodename="N_dx" />
+      <input name="in2" type="float" nodename="N_dy" />
+      <input name="in3" type="float" nodename="N_rz" />
+    </combine3>
+    <ifequal name="N_decoded" type="vector3">
+      <input name="value1" type="boolean" interfacename="reconstruct_z" />
+      <input name="value2" type="boolean" value="true" />
+      <input name="in1" type="vector3" nodename="N_rebuilt" />
+      <input name="in2" type="vector3" nodename="N_full" />
+    </ifequal>
+    <normalize name="N_unit" type="vector3">
+      <input name="in" type="vector3" nodename="N_decoded" />
+    </normalize>
+    <multiply name="N_signed" type="vector3">
+      <input name="in1" type="vector3" nodename="N_unit" />
+      <input name="in2" type="vector3" interfacename="sign" />
+    </multiply>
+    <output name="out" type="vector3" nodename="N_signed" />
+  </nodegraph>
+
+  <!-- A normal map read by object-space stochastic triplanar projection. Each plane's texel (br_stochastic_image) is decoded
+       (br_normal_decode) and turned into an object-space normal of that plane: x, y lie in the plane's axes, z along its axis
+       with the sign of the normal's component there, (s z, x, y) for yz, (y, s z, x) for zx, (x, y, s z) for xy, normalised.
+       The planes blend by br_triplanar_weights; the sum is normalised and transformed from object to world space. A plane
+       whose weight is 0 is not read. -->
+  <nodedef name="ND_br_object_triplanar_normal_vector3" node="br_object_triplanar_normal" nodegroup="texture3d"
+    doc="A tangent-space normal map projected along the object's three axes, each plane read stochastically; a world normal.">
+    <input name="file" type="filename" value="" uniform="true" doc="The normal map." />
+    <input name="position" type="vector3" defaultgeomprop="Pobject" doc="The projected position." />
+    <input name="normal" type="vector3" defaultgeomprop="Nobject" doc="The object-space normal the planes are weighted and signed by." />
+    <input name="density" type="float" value="1.0" doc="Texture repeats per unit of position." />
+    <input name="channel_x" type="integer" value="0" uniform="true" enum="0,1,2,3" doc="The texel channel of x." />
+    <input name="channel_y" type="integer" value="1" uniform="true" enum="0,1,2,3" doc="The texel channel of y." />
+    <input name="channel_z" type="integer" value="2" uniform="true" enum="0,1,2,3" doc="The texel channel of z (unless reconstruct_z)." />
+    <input name="reconstruct_z" type="boolean" value="false" uniform="true" doc="Rebuild z from x and y (a two-channel map)." />
+    <input name="sign" type="vector3" value="1.0, 1.0, 1.0" doc="Multiplies each decoded normal." />
+    <output name="out" type="vector3" default="0.0, 0.0, 1.0" />
+  </nodedef>
+  <nodegraph name="NG_br_object_triplanar_normal_vector3" nodedef="ND_br_object_triplanar_normal_vector3">
+    <br_triplanar_weights name="N_weights" type="vector3">
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_triplanar_weights>
+    <br_triplanar_coordinates name="N_coordinates" type="multioutput">
+      <input name="position" type="vector3" interfacename="position" />
+      <input name="density" type="float" interfacename="density" />
+    </br_triplanar_coordinates>
+    <extract name="N_wx" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_wy" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="N_wz" type="float">
+      <input name="in" type="vector3" nodename="N_weights" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <!-- The axis signs: -1 where the normal's component is negative. -->
+    <extract name="N_nx" type="float">
+      <input name="in" type="vector3" interfacename="normal" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_ny" type="float">
+      <input name="in" type="vector3" interfacename="normal" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="N_nz" type="float">
+      <input name="in" type="vector3" interfacename="normal" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <ifgreatereq name="N_sx" type="float">
+      <input name="value1" type="float" nodename="N_nx" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="-1.0" />
+    </ifgreatereq>
+    <ifgreatereq name="N_sy" type="float">
+      <input name="value1" type="float" nodename="N_ny" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="-1.0" />
+    </ifgreatereq>
+    <ifgreatereq name="N_sz" type="float">
+      <input name="value1" type="float" nodename="N_nz" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="-1.0" />
+    </ifgreatereq>
+
+    <!-- yz plane: (s z, x, y). -->
+    <br_stochastic_image name="N_texelx" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" value="0.5, 0.5, 1.0, 1.0" />
+      <input name="texcoord" type="vector2" nodename="N_coordinates" output="yz" />
+    </br_stochastic_image>
+    <br_normal_decode name="N_tsx" type="vector3">
+      <input name="in" type="color4" nodename="N_texelx" />
+      <input name="channel_x" type="integer" interfacename="channel_x" />
+      <input name="channel_y" type="integer" interfacename="channel_y" />
+      <input name="channel_z" type="integer" interfacename="channel_z" />
+      <input name="reconstruct_z" type="boolean" interfacename="reconstruct_z" />
+      <input name="sign" type="vector3" interfacename="sign" />
+    </br_normal_decode>
+    <extract name="N_tsx0" type="float">
+      <input name="in" type="vector3" nodename="N_tsx" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_tsx1" type="float">
+      <input name="in" type="vector3" nodename="N_tsx" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="N_tsx2" type="float">
+      <input name="in" type="vector3" nodename="N_tsx" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <multiply name="N_axisx" type="float">
+      <input name="in1" type="float" nodename="N_tsx2" />
+      <input name="in2" type="float" nodename="N_sx" />
+    </multiply>
+    <combine3 name="N_planarx" type="vector3">
+      <input name="in1" type="float" nodename="N_axisx" />
+      <input name="in2" type="float" nodename="N_tsx0" />
+      <input name="in3" type="float" nodename="N_tsx1" />
+    </combine3>
+    <normalize name="N_unitx" type="vector3">
+      <input name="in" type="vector3" nodename="N_planarx" />
+    </normalize>
+    <multiply name="N_weightedx" type="vector3">
+      <input name="in1" type="vector3" nodename="N_unitx" />
+      <input name="in2" type="float" nodename="N_wx" />
+    </multiply>
+    <ifgreater name="N_gatedx" type="vector3">
+      <input name="value1" type="float" nodename="N_wx" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="vector3" nodename="N_weightedx" />
+      <input name="in2" type="vector3" value="0.0, 0.0, 0.0" />
+    </ifgreater>
+
+    <!-- zx plane: (y, s z, x). -->
+    <br_stochastic_image name="N_texely" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" value="0.5, 0.5, 1.0, 1.0" />
+      <input name="texcoord" type="vector2" nodename="N_coordinates" output="zx" />
+    </br_stochastic_image>
+    <br_normal_decode name="N_tsy" type="vector3">
+      <input name="in" type="color4" nodename="N_texely" />
+      <input name="channel_x" type="integer" interfacename="channel_x" />
+      <input name="channel_y" type="integer" interfacename="channel_y" />
+      <input name="channel_z" type="integer" interfacename="channel_z" />
+      <input name="reconstruct_z" type="boolean" interfacename="reconstruct_z" />
+      <input name="sign" type="vector3" interfacename="sign" />
+    </br_normal_decode>
+    <extract name="N_tsy0" type="float">
+      <input name="in" type="vector3" nodename="N_tsy" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_tsy1" type="float">
+      <input name="in" type="vector3" nodename="N_tsy" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="N_tsy2" type="float">
+      <input name="in" type="vector3" nodename="N_tsy" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <multiply name="N_axisy" type="float">
+      <input name="in1" type="float" nodename="N_tsy2" />
+      <input name="in2" type="float" nodename="N_sy" />
+    </multiply>
+    <combine3 name="N_planary" type="vector3">
+      <input name="in1" type="float" nodename="N_tsy1" />
+      <input name="in2" type="float" nodename="N_axisy" />
+      <input name="in3" type="float" nodename="N_tsy0" />
+    </combine3>
+    <normalize name="N_unity" type="vector3">
+      <input name="in" type="vector3" nodename="N_planary" />
+    </normalize>
+    <multiply name="N_weightedy" type="vector3">
+      <input name="in1" type="vector3" nodename="N_unity" />
+      <input name="in2" type="float" nodename="N_wy" />
+    </multiply>
+    <ifgreater name="N_gatedy" type="vector3">
+      <input name="value1" type="float" nodename="N_wy" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="vector3" nodename="N_weightedy" />
+      <input name="in2" type="vector3" value="0.0, 0.0, 0.0" />
+    </ifgreater>
+
+    <!-- xy plane: (x, y, s z). -->
+    <br_stochastic_image name="N_texelz" type="color4">
+      <input name="file" type="filename" interfacename="file" />
+      <input name="default" type="color4" value="0.5, 0.5, 1.0, 1.0" />
+      <input name="texcoord" type="vector2" nodename="N_coordinates" output="xy" />
+    </br_stochastic_image>
+    <br_normal_decode name="N_tsz" type="vector3">
+      <input name="in" type="color4" nodename="N_texelz" />
+      <input name="channel_x" type="integer" interfacename="channel_x" />
+      <input name="channel_y" type="integer" interfacename="channel_y" />
+      <input name="channel_z" type="integer" interfacename="channel_z" />
+      <input name="reconstruct_z" type="boolean" interfacename="reconstruct_z" />
+      <input name="sign" type="vector3" interfacename="sign" />
+    </br_normal_decode>
+    <extract name="N_tsz0" type="float">
+      <input name="in" type="vector3" nodename="N_tsz" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="N_tsz1" type="float">
+      <input name="in" type="vector3" nodename="N_tsz" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="N_tsz2" type="float">
+      <input name="in" type="vector3" nodename="N_tsz" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <multiply name="N_axisz" type="float">
+      <input name="in1" type="float" nodename="N_tsz2" />
+      <input name="in2" type="float" nodename="N_sz" />
+    </multiply>
+    <combine3 name="N_planarz" type="vector3">
+      <input name="in1" type="float" nodename="N_tsz0" />
+      <input name="in2" type="float" nodename="N_tsz1" />
+      <input name="in3" type="float" nodename="N_axisz" />
+    </combine3>
+    <normalize name="N_unitz" type="vector3">
+      <input name="in" type="vector3" nodename="N_planarz" />
+    </normalize>
+    <multiply name="N_weightedz" type="vector3">
+      <input name="in1" type="vector3" nodename="N_unitz" />
+      <input name="in2" type="float" nodename="N_wz" />
+    </multiply>
+    <ifgreater name="N_gatedz" type="vector3">
+      <input name="value1" type="float" nodename="N_wz" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="vector3" nodename="N_weightedz" />
+      <input name="in2" type="vector3" value="0.0, 0.0, 0.0" />
+    </ifgreater>
+
+    <add name="N_sumxy" type="vector3">
+      <input name="in1" type="vector3" nodename="N_gatedx" />
+      <input name="in2" type="vector3" nodename="N_gatedy" />
+    </add>
+    <add name="N_sum" type="vector3">
+      <input name="in1" type="vector3" nodename="N_sumxy" />
+      <input name="in2" type="vector3" nodename="N_gatedz" />
+    </add>
+    <normalize name="N_blended" type="vector3">
+      <input name="in" type="vector3" nodename="N_sum" />
+    </normalize>
+    <transformnormal name="N_world" type="vector3">
+      <input name="in" type="vector3" nodename="N_blended" />
+      <input name="fromspace" type="string" value="object" />
+      <input name="tospace" type="string" value="world" />
+    </transformnormal>
+    <output name="out" type="vector3" nodename="N_world" />
+  </nodegraph>
+</materialx>

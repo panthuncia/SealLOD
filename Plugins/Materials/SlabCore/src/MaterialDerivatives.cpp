@@ -101,12 +101,15 @@ namespace slab::mg {
 			}
 		}
 
-		// Piecewise-constant primitives (§3.3): zero.
+		// Piecewise-constant primitives (§3.3): zero. Cell noise is constant on each unit cell (MaterialX hashes the floored
+		// coordinate), so a stochastic tap's offset leaves its coordinate's gradient as it is.
 		bool IsPiecewiseConstant(Op op) {
 			switch (op) {
 			case Op::Ceil:
 			case Op::Floor:
 			case Op::Round:
+			case Op::Cellnoise2d:
+			case Op::Cellnoise3d:
 			case Op::Sign:
 			case Op::And:
 			case Op::Or:

@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: brlib's object triplanar functions, written in MaterialX (brlib_ng.mtlx; Materials_Cutover.md stage 4d). The
+    loader expands br_object_triplanar and br_object_triplanar_normal in place, as it expands stdlib's node graphs. Their
+    texture taps sit behind conditionals on the blend weights, which the generator emits as lazy branches.
+  -->
+  <nodegraph name="NG_object_triplanar">
+    <br_object_triplanar name="albedo_tex" type="color4">
+      <input name="file" type="filename" value="textures/rock_albedo.png" colorspace="srgb_texture" />
+      <input name="density" type="float" value="2.5" />
+    </br_object_triplanar>
+    <convert name="albedo_rgb" type="color3">
+      <input name="in" type="color4" nodename="albedo_tex" />
+    </convert>
+    <br_object_triplanar_normal name="normal_ws" type="vector3">
+      <input name="file" type="filename" value="textures/rock_normal.png" />
+      <input name="density" type="float" value="2.5" />
+    </br_object_triplanar_normal>
+    <output name="albedo" type="color3" nodename="albedo_rgb" />
+    <output name="normal" type="vector3" nodename="normal_ws" />
+  </nodegraph>
+
+  <br_slab name="rock" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_object_triplanar" output="albedo" />
+    <input name="roughness" type="float" value="0.7" />
+    <input name="normal" type="vector3" nodegraph="NG_object_triplanar" output="normal" />
+  </br_slab>
+  <br_material name="M_object_triplanar" type="material">
+    <input name="surface" type="brsurface" nodename="rock" />
+  </br_material>
+</materialx>

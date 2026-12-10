@@ -36,6 +36,13 @@
 // passes none, so the base mip. With heightUntransformed the height reads its UV set as stored, clamped to [0, 1], not through
 // the material's UV transform: a texture baked in its own UV layout (an atlas).
 //
+// Object triplanar (Materials_Cutover.md stage 4d): with objectTriplanar, every texture slot but the height reads through brlib's
+// br_object_triplanar (MaterialLibraryFunctions.h, a function written in MaterialX) at the object position and normal, with
+// object_texel_density repeats per object unit, instead of its UV set: UV sets and the UV transform do not apply. A
+// tangent-space normal map reads through br_object_triplanar_normal (each plane's texel decoded with the slot's channels, Z
+// reconstruction and signs, then turned into the plane's object-space normal; no scale). An object-space normal map and a
+// displacement height still read their UV sets. There is no parallax.
+//
 // What is structure: which closures exist, which textures are bound for normal and occlusion, every texture's UV set, channels
 // and colour space, the alpha mode, glints. What is instance data: every number. Bound textures of the optional slots
 // (OpenPBRSurfaceFamily) are family arguments: an absent one specialises the program and coalesces onto the maximal one.
@@ -55,8 +62,8 @@ namespace slab::mg::library {
 	inline constexpr const char* kOpenPBRSurfaceFunction = "ND_br_openpbr_surface";
 	inline constexpr const char* kOpenPBRSurfaceNode = "br_openpbr_surface";
 	// Bumped with any change to the function's body: it enters FamilySpec and the inlined-function list (CompileResult::functions).
-	// 2: OP5 stage 4b (the height slot, parallax). 3: OP5 stage 4c (the displacement output).
-	inline constexpr uint32_t kOpenPBRSurfaceVersion = 3;
+	// 2: OP5 stage 4b (the height slot, parallax). 3: OP5 stage 4c (the displacement output). 4: OP5 stage 4d (object triplanar).
+	inline constexpr uint32_t kOpenPBRSurfaceVersion = 4;
 
 	// br_parallax_uv (Materials_Cutover.md stage 4b, decision C9): parallax occlusion mapping as a custom node, HLSL in the
 	// materials module (MaterialsShaders/include/materialParallax.hlsli BrParallaxUv), ParallaxUvTwin its CPU twin. Inputs, in
@@ -91,7 +98,7 @@ namespace slab::mg::library {
 		TextureSlot texture; // channels[0..2] select x, y, z
 		bool objectSpace = false;   // an object-space map: transformnormal from object to world, no tangent frame
 		bool reconstructZ = false;  // two-channel map: z = sqrt(1 - x^2 - y^2)
-		bool invertGreen = false;   // the decoded y is negated (OpenGL convention)
+		bool invertGreen = false;   // the decoded y is negated (OpenGL convention; under object triplanar, the plane's second axis)
 		bool negate = false;        // the decoded normal is negated
 		double scale = 1.0;         // scales the decoded x and y (tangent-space maps only)
 	};
@@ -161,6 +168,11 @@ namespace slab::mg::library {
 		double displacementMin = 0.0;
 		double displacementMax = 0.0;
 		bool heightUntransformed = false; // the height reads its UV set as stored, clamped to [0, 1] (no UV transform)
+
+		// Object triplanar (stage 4d): every texture but the height (and an object-space normal map) reads by br_object_triplanar
+		// at Pobject and Nobject, objectTexelDensity repeats per object unit; no parallax.
+		bool objectTriplanar = false;
+		double objectTexelDensity = 1.0;
 
 		AlphaMode alphaMode = AlphaMode::Opaque;
 		double opacity = 1.0;

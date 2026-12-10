@@ -38,6 +38,7 @@
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "BasicRenderer/Assets/Material.h"
 
 namespace {
 	constexpr uint32_t kTextureStreamingFlagEligible = 1u << 0;
@@ -63,8 +64,8 @@ namespace {
 	}
 
 	// BR_MATERIAL_PROGRAMS_ALLOW_GAPS (test only, OP5 stage 3f): a comma list of gap names (DescribeDescriptionGraphGaps:
-	// object_triplanar, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach
-	// materials before stage 4 closes their gaps (Height, the first, closed in 4c).
+	// glint_footprint, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach
+	// materials before stage 4 closes their gaps (Height closed in 4c, ObjectTriplanar in 4d).
 	uint32_t AllowedContentGaps() {
 		static const uint32_t allowed = [] {
 			char* value = nullptr;
@@ -83,6 +84,20 @@ namespace {
 			return gaps;
 		}();
 		return allowed;
+	}
+
+	// BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR (test only, OP5 stage 4d): object triplanar materials stay on their variant's bin,
+	// as before 4d, so a gate can compare triplanar through programs against the fixed path with everything else equal.
+	bool SkipTriplanarPrograms() {
+		static const bool skip = [] {
+			char* value = nullptr;
+			size_t length = 0;
+			const bool on = _dupenv_s(&value, &length, "BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR") == 0 && value != nullptr && value[0] == '1';
+			std::free(value);
+			if (on) spdlog::warn("Material programs: BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR keeps object triplanar materials on the old path (test only)");
+			return on;
+		}();
+		return skip;
 	}
 
 	const std::string& MaterialTextureTraceFilter() {
@@ -971,7 +986,7 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	const std::shared_ptr<const MaterialDescription>& source = result.job.source;
 	if (!source) return result;
 	result.converted = br::materials::BuildMaterialDescriptionGraph(*source);
-	if ((result.converted.gaps & ~AllowedContentGaps()) != 0u) {
+	if ((result.converted.gaps & ~AllowedContentGaps()) != 0u || (SkipTriplanarPrograms() && UsesObjectTriplanarStochastic(*source))) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
 		result.gaps = result.converted.gaps;
 		finish();

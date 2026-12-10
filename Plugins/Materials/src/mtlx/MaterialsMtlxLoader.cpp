@@ -191,6 +191,42 @@ namespace materials::mtlx {
 				return Materialize(ResolveOutput(0, output), type, output->getNamePath());
 			}
 
+			// A library definition implemented by a node graph, built as a function body (LoadLibraryFunctions): each input of
+			// the definition is a Parameter of the builder, with its default, uniform flag and defaultgeomprop, and the graph's
+			// interface names bind to them. Definitions the graph uses are expanded in place, as everywhere. Returns the
+			// definition's outputs.
+			std::vector<std::pair<std::string, Port>> LoadFunctionBody(const mx::ConstNodeDefPtr& nodedef, const mx::ConstNodeGraphPtr& graph) {
+				Scope s;
+				s.graph = graph;
+				s.parent = 0;
+				s.nodedef = nodedef;
+				for (const mx::InputPtr& in : nodedef->getActiveInputs()) {
+					const BaseType type = ParseType(in->getType());
+					std::string geomprop;
+					Space space = Space::None;
+					if (in->hasDefaultGeomPropString()) {
+						geomprop = in->getDefaultGeomPropString();
+						space = ParseDefaultGeomprop(geomprop).space;
+					}
+					const Value value = in->hasValueString() ? Literal(0, in, type, {}).value : Value::Of(type);
+					Bound b;
+					b.kind = Bound::Kind::Connected;
+					b.port = m_b.Parameter(in->getName(), { type, space }, value, in->getIsUniform(), geomprop);
+					s.bindings[in->getName()] = b;
+				}
+				m_scopes.push_back(std::move(s));
+				const int inner = static_cast<int>(m_scopes.size() - 1);
+				std::vector<std::pair<std::string, Port>> outputs;
+				for (const mx::OutputPtr& o : nodedef->getActiveOutputs()) {
+					const mx::ConstOutputPtr impl = graph->getOutput(o->getName());
+					if (!impl) {
+						Throw(DiagnosticCode::LoadFailed, nodedef->getName(), graph->getName() + " has no output " + o->getName());
+					}
+					outputs.emplace_back(o->getName(), Materialize(ResolveOutput(inner, impl), ParseType(o->getType()), impl->getNamePath()));
+				}
+				return outputs;
+			}
+
 		private:
 			// --- Scopes ---
 
@@ -1287,6 +1323,54 @@ namespace materials::mtlx {
 		}
 
 	} // namespace
+
+	// --- Library functions ---
+
+	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix) {
+		const mx::DocumentPtr& library = libraries.Get().doc;
+		mx::DocumentPtr doc = mx::createDocument();
+		doc->setDataLibrary(library);
+		const LoadOptions options;
+		std::vector<mx::NodeGraphPtr> graphs;
+		for (const mx::NodeGraphPtr& graph : library->getNodeGraphs()) {
+			if (graph->getNodeDefString().rfind(prefix, 0) == 0) {
+				graphs.push_back(graph);
+			}
+		}
+		std::sort(graphs.begin(), graphs.end(),
+			[](const mx::NodeGraphPtr& a, const mx::NodeGraphPtr& b) { return a->getNodeDefString() < b->getNodeDefString(); });
+		std::vector<LoadedFunction> result;
+		for (const mx::NodeGraphPtr& graph : graphs) {
+			LoadedFunction f;
+			f.definition = graph->getNodeDefString();
+			const mx::NodeDefPtr nodedef = library->getNodeDef(f.definition);
+			if (!nodedef) {
+				f.diagnostics.push_back(Make(Severity::Error, DiagnosticCode::InvalidReference, graph->getName(), "no node definition " + f.definition));
+				result.push_back(std::move(f));
+				continue;
+			}
+			f.node = nodedef->getNodeString();
+			Loader loader(libraries.Get(), doc, options, f.definition);
+			std::vector<std::pair<std::string, Port>> outputs;
+			const bool ok = Guarded(loader.Diagnostics(), f.definition, [&] { outputs = loader.LoadFunctionBody(nodedef, graph); });
+			f.diagnostics = std::move(loader.Diagnostics());
+			MaterialGraphBuilder outer(f.definition);
+			if (ok) {
+				f.function = outer.AddFunction(f.definition, f.node, std::move(loader.Builder()), std::move(outputs));
+			}
+			f.graph = outer.Build();
+			if (ok) {
+				// A function has no surface: validation's missing-surface error does not apply.
+				for (const Diagnostic& d : ValidateGraph(f.graph)) {
+					if (d.code != DiagnosticCode::BadOutput || d.message.rfind("the material has no surface", 0) != 0) {
+						f.diagnostics.push_back(d);
+					}
+				}
+			}
+			result.push_back(std::move(f));
+		}
+		return result;
+	}
 
 	// --- Libraries ---
 

@@ -204,12 +204,30 @@ material. It links MaterialXCore and MaterialXFormat and exists only with `BASIC
   library functions are OP9's. Any other shader node is `LoadFailed`.
 - The result is validated (`ValidateGraph`). A material with an error renders as its proxy (`LoadedMaterial::proxy`).
 
-Tests (`MaterialsMtlxLoadTests`): all 26 fixtures load, link and evaluate, plus input classes, UV orientation, colour
+Tests (`MaterialsMtlxLoadTests`): all 27 fixtures load, link and evaluate, plus input classes, UV orientation, colour
 spaces, units, geometric properties, filenames, versions, the 1.38 upgrade, kinds and custom nodes, the stand-ins and the
 invalid documents. `MaterialsMtlxTestSuite` loads MaterialX's `TestSuite/stdlib` as value graphs and evaluates every
 output: 79 documents, 616 outputs, all finite but one known case. Its 11 load errors are the suite's own: a top-level
 output naming a node graph as a node (`cascade_nodegraphs`), space-separated vector2 values (`tiledimage_unit`), a
 malformed matrix, a `dot` feeding a uniform filename (`organization`).
+
+**Library functions from brlib definitions (OP5 stage 4d, decision C2/OD14).** brlib's definitions implemented by node
+graphs (`brlib_ng.mtlx`, names `ND_br_*`) are usable from C++ code that does not link MaterialX:
+- `Loader::LoadFunctionBody` loads a definition's node graph as a `GraphFunction`: each interface input is a
+  `Parameter` (its value the default, `uniform` kept, `defaultgeomprop` recorded on the parameter), each output a
+  function output. Nested node-graph definitions expand inside the body, as in documents. `LoadLibraryFunctions` does
+  this for every `ND_br_*` node-graph definition.
+- The build tool `MaterialsLibraryFunctions` (`tools/MaterialsLibraryFunctions.cpp`) writes the result as a node table,
+  `SlabCore/src/MaterialLibraryFunctions.inc`, checked in. The ctest `MaterialsLibraryFunctionsCheck` fails when the
+  table is stale. Regenerate it with the same command without `--check`.
+- SlabCore's `LibraryFunction(builder, definition, colour spaces)` (`MaterialLibraryFunctions.h`) rebuilds the function in
+  a builder by its nodes' definition names, once per builder. Image nodes reading a `filename` parameter take the
+  caller's colour space for it, as a document's image would take its file's.
+- `FunctionParameter::defaultGeomprop`: a call that leaves such a parameter unset reads the caller's geometric node
+  (`Pobject`, `Nobject`, ...), as MaterialX's `defaultgeomprop` does.
+- Why a generated table and not MaterialX at run time: the renderer and SlabCore do not link MaterialX (OD14), and the
+  table reuses MaterialX's own resolution (definitions, defaults, nested graphs, types) without a second parser. OP9's
+  library functions can take the same path.
 
 A value graph's externals are read only through a slice. The tests export each output as a blend export
 (`value.<name>`) so the link binds what the outputs read.
@@ -221,5 +239,5 @@ Open:
   follows it (TestSuite `definition_using_definitions`, `layered_normal_map_output`).
 - A `dot` carrying a filename into a uniform input is rejected as a connected uniform.
 - The stand-ins are not checked against MaterialX's renderer. Golden values (§9) are still open.
-- Node graphs with a definition are expanded, not made `AddFunction` bodies. Functions come from brlib definitions in a
-  later stage.
+- Node graphs with a definition are expanded in a document, not made `AddFunction` bodies. brlib's own node-graph
+  definitions are functions for the C++ library since OP5 stage 4d (below).

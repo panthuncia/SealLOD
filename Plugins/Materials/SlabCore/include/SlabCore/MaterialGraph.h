@@ -186,6 +186,9 @@ namespace slab::mg {
 		ValueType type;
 		Value defaultValue;
 		bool uniform = false;
+		// MaterialX's defaultgeomprop ("Pobject", "UV0", ...): an unset argument is the caller's geometric node for it, not
+		// defaultValue (library functions written in MaterialX, MaterialLibraryFunctions.h).
+		std::string defaultGeomprop;
 	};
 	struct FunctionOutput {
 		std::string name;
@@ -402,8 +405,9 @@ namespace slab::mg {
 		NodeId Layer(Port top, Port base, std::variant<Port, double> thickness, std::variant<Port, double> darkening = 1.0, std::string name = {});
 
 		// Functions: a body built by another builder whose Parameter nodes (AddParameter) are the interface. The body's
-		// literals, externals and functions move into this graph. Returns the function index.
-		Port Parameter(std::string paramName, ValueType type, slab::mg::Value defaultValue, bool uniform = false);
+		// literals, externals and functions move into this graph. Returns the function index. A parameter with a defaultGeomprop
+		// that a Call leaves unset reads the caller's geometric node for it (Geomprop).
+		Port Parameter(std::string paramName, ValueType type, slab::mg::Value defaultValue, bool uniform = false, std::string defaultGeomprop = {});
 		uint32_t AddFunction(std::string defName, std::string node, MaterialGraphBuilder&& body, std::vector<std::pair<std::string, Port>> outputs);
 		NodeId Call(uint32_t function, std::span<const Arg> args, std::string name = {});
 		NodeId Call(uint32_t function, std::initializer_list<Arg> args, std::string name = {}) {

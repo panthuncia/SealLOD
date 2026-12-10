@@ -95,7 +95,13 @@ namespace br::materials {
 				// D3D texture space. MaterialX's frame has B along its own +v (-v in D3D), where an OpenGL map reads as stored: a
 				// tangent-space map flips green when the description does not ask to. Object-space maps have no frame.
 				n.invertGreen = n.objectSpace ? m_desc.invertNormalGreen : !m_desc.invertNormalGreen;
+				// Under object triplanar (stage 4d) the flag is the fixed decode's sign on each plane's green, with no frame to convert.
+				if (Triplanar() && !n.objectSpace) {
+					n.invertGreen = m_desc.invertNormalGreen;
+				}
 			}
+
+			bool Triplanar() const { return UsesObjectTriplanarStochastic(m_desc); }
 
 			// The sampled or legacy emissive when present, else OpenPBR's colour times luminance (LowerEmission's rule).
 			void Emission(library::OpenPBRSurfaceArguments& a, const OpenPBRMaterialParameters* openPBR) {
@@ -144,6 +150,9 @@ namespace br::materials {
 					Displacement(a);
 					return;
 				}
+				if (Triplanar()) {
+					return; // the fixed triplanar body has no parallax (stage 4d)
+				}
 				if (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor)) {
 					a.heightTexture = Slot(m_desc.baseColor, true);
 					a.heightTexture.channels[0] = 3;
@@ -158,9 +167,6 @@ namespace br::materials {
 
 			uint32_t Gaps() const {
 				uint32_t gaps = 0;
-				if (UsesObjectTriplanarStochastic(m_desc)) {
-					gaps |= DescriptionGraphGap::ObjectTriplanar;
-				}
 				if (!m_desc.extensionKind.name.empty()) {
 					const slab::ClosureKindModel* kind = slab::FindClosureKind(m_desc.extensionKind.name);
 					if (kind != nullptr && slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
@@ -177,6 +183,10 @@ namespace br::materials {
 				// lays it in UV set 0 untransformed (materials_program_host.hlsli MaterialsProgramGlintWords).
 				if (m_desc.glintEnabled
 					&& (!m_desc.uvTransform.IsIdentity() || (HasMaterialTextureBinding(m_desc.baseColor) && m_desc.baseColor.uvSetIndex != 0u))) {
+					gaps |= DescriptionGraphGap::GlintFootprint;
+				}
+				// Under object triplanar the fixed path lays it in the dominant axis's projection (stage 4d).
+				if (m_desc.glintEnabled && Triplanar()) {
 					gaps |= DescriptionGraphGap::GlintFootprint;
 				}
 				return gaps;
@@ -224,6 +234,11 @@ namespace br::materials {
 				a.metalF0Scale = 1.0;
 				a.diffuseRoughness = 0.0;
 			}
+			// Object triplanar (stage 4d): the slots the fixed body samples (base colour, opacity, metalness, roughness, occlusion,
+			// emission, normal) read by br_object_triplanar; coat and fuzz textures stay unbound, as the fixed body samples none.
+			const bool triplanar = Triplanar();
+			a.objectTriplanar = triplanar;
+			a.objectTexelDensity = (std::max)(static_cast<double>(m_desc.objectSurfaceTexelDensity), 1.0e-6);
 			Emission(a, isOpenPBR ? &canonical : nullptr);
 			Normal(a);
 			Height(a);
@@ -231,21 +246,25 @@ namespace br::materials {
 			a.coat = (isOpenPBR && canonical.coatWeight > 0.0f) || AnyBound({ &pbrTextures.coatColor, &pbrTextures.coatWeight, &pbrTextures.coatRoughness });
 			if (a.coat) {
 				a.coatWeight = Clamp01(canonical.coatWeight);
-				a.coatWeightTexture = ScalarSlot(pbrTextures.coatWeight, 0);
 				a.coatColor = Rgb(canonical.coatColor);
-				a.coatColorTexture = ColorSlot(pbrTextures.coatColor);
 				a.coatRoughness = Clamp01(canonical.coatRoughness);
-				a.coatRoughnessTexture = ScalarSlot(pbrTextures.coatRoughness, 0);
+				if (!triplanar) {
+					a.coatWeightTexture = ScalarSlot(pbrTextures.coatWeight, 0);
+					a.coatColorTexture = ColorSlot(pbrTextures.coatColor);
+					a.coatRoughnessTexture = ScalarSlot(pbrTextures.coatRoughness, 0);
+				}
 				a.coatIor = canonical.coatIor;
 			}
 			a.fuzz = (isOpenPBR && canonical.fuzzWeight > 0.0f) || AnyBound({ &pbrTextures.fuzzColor, &pbrTextures.fuzzWeight, &pbrTextures.fuzzRoughness });
 			if (a.fuzz) {
 				a.fuzzWeight = Clamp01(canonical.fuzzWeight);
-				a.fuzzWeightTexture = ScalarSlot(pbrTextures.fuzzWeight, 0);
 				a.fuzzColor = Rgb(canonical.fuzzColor); // the library clamps colour times texel
-				a.fuzzColorTexture = ColorSlot(pbrTextures.fuzzColor);
 				a.fuzzRoughness = Clamp01(canonical.fuzzRoughness);
-				a.fuzzRoughnessTexture = ScalarSlot(pbrTextures.fuzzRoughness, 0);
+				if (!triplanar) {
+					a.fuzzWeightTexture = ScalarSlot(pbrTextures.fuzzWeight, 0);
+					a.fuzzColorTexture = ColorSlot(pbrTextures.fuzzColor);
+					a.fuzzRoughnessTexture = ScalarSlot(pbrTextures.fuzzRoughness, 0);
+				}
 			}
 
 			a.glint = m_desc.glintEnabled;
@@ -261,6 +280,9 @@ namespace br::materials {
 				a.opacity = Clamp01(canonical.geometryOpacity);
 				a.coverageFromBaseAlpha = true;
 				a.opacityTexture = ScalarSlot(m_desc.opacity, 3);
+				if (triplanar && a.opacityTexture.Present()) {
+					a.opacityTexture.channels[0] = 3; // the fixed triplanar body reads opacity's alpha
+				}
 			}
 			a.alphaCutoff = Clamp01(m_desc.alphaCutoff);
 			a.twoSided = PickDescriptionDoubleSided(m_desc);
@@ -284,7 +306,6 @@ namespace br::materials {
 		}
 
 		constexpr std::pair<uint32_t, const char*> kGapNames[] = {
-			{ DescriptionGraphGap::ObjectTriplanar, "object_triplanar" },
 			{ DescriptionGraphGap::ExtensionKind, "extension_kind" },
 			{ DescriptionGraphGap::Terrain, "terrain" },
 			{ DescriptionGraphGap::AdditionalTextures, "additional_textures" },

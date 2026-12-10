@@ -440,10 +440,10 @@ Flattened nodes have no rule of their own: they are differentiated through their
 | Products and quotients | `multiply`, `divide`, `mix` (varying weight), `remap`, `modulo`, `magnitude`, `distance`, `normalize` | product and quotient rules. Every quotient in a gradient uses the guarded divide (§2.3), so where the value's divisor is 0 the gradient term is 0. `modulo`: `da − floor(a/b)·db`. |
 | Smooth elementary | `sin`, `cos`, `tan`, `asin`, `acos`, `atan2`, `exp`, `ln`, `sqrt`, `power`, `safepower`, `smoothstep` | chain rule on the totalised function of §2.3: zero where an input is clamped (`sqrt` and `ln` below their domain, `asin`/`acos` outside [−1, 1], `power`'s base below 0); the chain rule's own divisions guarded (`d sqrt(x) = dx / (2 sqrt x)` is 0 at `x = 0`) |
 | Piecewise linear | `absval` (`sign(a)·da`), `min`/`max` (the selected operand's; `in1` on ties), `clamp` (`da` strictly inside, else the bound's gradient), `fract` (`da`) | as stated. `fract` passes the gradient through its jumps: tiled coordinates filter without seam spikes, unlike hardware quad derivatives. |
-| Piecewise constant | `floor`, `ceil`, `round`, `sign`, comparisons, `and`/`or`/`not`, every integer or boolean output | zero |
+| Piecewise constant | `floor`, `ceil`, `round`, `sign`, `cellnoise2d`, `cellnoise3d` (constant on each unit cell), comparisons, `and`/`or`/`not`, every integer or boolean output | zero |
 | Selection | `ifgreater`, `ifgreatereq`, `ifequal`, `switch` | the gradient of the selected input; the condition contributes none |
 | Texture sample | `image` and every sampling node (ours) | **none**: §3.4 |
-| Imported function without a hand rule | the 28 function-implemented primitives (noise family, `cellnoise*`, `worley*`, `fractal*`, ramps, splits, `burn`/`dodge`, HSV, `luminance`, `premult`/`unpremult`, `rotate2d`/`3d`, `creatematrix`, `flake*`, `disjointover`, `normalmap`, `smoothstep_float`) | three-point evaluation (§3.6) |
+| Imported function without a hand rule | the 28 function-implemented primitives but `cellnoise*` (piecewise constant, above; since OP5 stage 4d) (noise family, `worley*`, `fractal*`, ramps, splits, `burn`/`dodge`, HSV, `luminance`, `premult`/`unpremult`, `rotate2d`/`3d`, `creatematrix`, `flake*`, `disjointover`, `normalmap`, `smoothstep_float`) | three-point evaluation (§3.6) |
 
 A hand rule may replace three-point evaluation for an imported function (linear ones first: `rotate2d`, `rotate3d`,
 `luminance`, `creatematrix`, the `transformmatrix` functions, `ramplr`/`ramptb`, `smoothstep_float`), once a test checks
@@ -473,9 +473,12 @@ rules.
 **Normative.**
 
 - A conditional selects the gradient with the value. The condition carries none (it is piecewise constant).
-- Both sides are evaluated, duals included, unless the compiler marks the node `branch` (plan §3.2). Then the duals of
-  each side are computed inside that side. Because gradients are analytic (§3.1), a gradient-filtered sample inside a
-  branch side is valid in every consumer.
+- Both sides are evaluated, duals included, unless the node is a branch (plan §3.2). Then each side is computed inside
+  its block, and the unselected side is not evaluated. Because gradients are analytic (§3.1), a gradient-filtered sample
+  inside a branch side is valid in every consumer.
+- Which conditionals are branches (generator 9, OP5 stage 4d; Materials_Codegen.md §3): those marked `branch`, and those
+  one of whose sides alone reads a texture or a custom node. The value is the same either way, so a graph cannot tell;
+  only the cost differs. A conditional whose value carries gradients stays a select for now.
 - At the switch point the gradient is discontinuous. Nothing smooths it; the hardware behaves the same.
 
 ### 3.6 Integer, boolean and matrix values

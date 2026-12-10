@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "SlabCore/MaterialLibraryFunctions.h"
 #include "SlabCore/MaterialNodeDefs.h"
 #include "SlabCore/MaterialProviders.h"
 
@@ -64,7 +65,7 @@ namespace slab::mg::library {
 				m_affine = { P("uv_affine_u", BaseType::Float, Value::Float(1.0)), P("uv_affine_v", BaseType::Float, Value::Float(0.0)),
 					P("uv_affine_offset_u", BaseType::Float, Value::Float(0.0)), P("uv_affine_x", BaseType::Float, Value::Float(0.0)),
 					P("uv_affine_y", BaseType::Float, Value::Float(1.0)), P("uv_affine_offset_v", BaseType::Float, Value::Float(0.0)) };
-				if (a.heightTexture.Present() && !a.displacement) {
+				if (a.heightTexture.Present() && !a.displacement && !a.objectTriplanar) {
 					Parallax();
 				}
 
@@ -211,6 +212,9 @@ namespace slab::mg::library {
 			// A colour-4 sample of the slot's file parameter (an absent slot arrives as its canonical slot). A parameter is declared
 			// once and shared by every read of it.
 			Port Image(const std::string& fileParameter, const TextureSlot& slot, bool marched = true) {
+				if (m_a.objectTriplanar) {
+					return Triplanar(fileParameter, slot);
+				}
 				std::string name = fileParameter.substr(0, fileParameter.size() - 5);
 				if (!marched && m_parallax && slot.uvSet == m_parallaxSet) {
 					name += " unmarched";
@@ -221,6 +225,37 @@ namespace slab::mg::library {
 			Port ImageAt(const std::string& fileParameter, const TextureSlot& slot, Port coordinate, std::string name) {
 				const std::vector<Arg> args{ Arg("file", File(fileParameter)), Arg("texcoord", coordinate) };
 				return B::Out(fb.NodeByDef(FindNodeDef("ND_image_color4"), args, std::move(name), slot.colorSpace));
+			}
+
+			// Object triplanar (stage 4d): br_object_triplanar of the slot's file at the geometric Pobject and Nobject (the
+			// function's defaultgeomprops), in the slot's colour space. One call per file.
+			Port Triplanar(const std::string& fileParameter, const TextureSlot& slot) {
+				if (const auto it = m_triplanar.find(fileParameter); it != m_triplanar.end()) {
+					return it->second;
+				}
+				const FileColorSpace space{ "file", slot.colorSpace };
+				const uint32_t fn = LibraryFunction(fb, kObjectTriplanarFunction, std::span<const FileColorSpace>(&space, 1));
+				const Port texel = B::Out(fb.Call(fn, { Arg("file", File(fileParameter)), Arg("density", Density()) },
+					fileParameter.substr(0, fileParameter.size() - 5) + " triplanar"));
+				m_triplanar.emplace(fileParameter, texel);
+				return texel;
+			}
+
+			Port Density() { return P("object_texel_density", BaseType::Float, Value::Float(1.0)); }
+
+			// A tangent-space normal map by object triplanar: br_object_triplanar_normal decodes each plane's texel with the slot's
+			// channels and Z reconstruction; negation and an inverted green are signs on the decoded normal, in that order, as the
+			// fixed path decodes (DecodeMaterialNormalSample).
+			Port TriplanarNormal() {
+				const NormalSlot& n = m_a.normal;
+				const auto channel = [&](size_t i) { return Value::Integer(n.texture.channels[i] > 3 ? static_cast<int32_t>(i) : n.texture.channels[i]); };
+				const double s = n.negate ? -1.0 : 1.0;
+				const uint32_t fn = LibraryFunction(fb, kObjectTriplanarNormalFunction);
+				return B::Out(fb.Call(fn,
+					{ Arg("file", File("normal_file")), Arg("density", Density()), Arg("channel_x", channel(0)), Arg("channel_y", channel(1)),
+						Arg("channel_z", channel(2)), Arg("reconstruct_z", Value::Boolean(n.reconstructZ)),
+						Arg("sign", Value::Vector3(s, n.invertGreen ? -s : s, s)) },
+					"normal triplanar"));
 			}
 
 			// The displacement output (stage 4c): mix(displacement_min, displacement_max, saturate(h)) with h the height texel's
@@ -298,7 +333,12 @@ namespace slab::mg::library {
 			// then normalmap with the scale (tangent space) or transformnormal (object space); negate flips the result.
 			Port Normal() {
 				const NormalSlot& n = m_a.normal;
-				const Port texel = Image("normal_file", n.texture);
+				if (m_a.objectTriplanar && !n.objectSpace) {
+					return TriplanarNormal();
+				}
+				// An object-space map reads its UV set under object triplanar too, as the fixed path does.
+				const Port texel = m_a.objectTriplanar ? ImageAt("normal_file", n.texture, Coordinate(n.texture.uvSet), "normal")
+													   : Image("normal_file", n.texture);
 				Port x = Channel(texel, n.texture.channels[0]);
 				Port y = Channel(texel, n.texture.channels[1]);
 				if (n.invertGreen) {
@@ -336,6 +376,7 @@ namespace slab::mg::library {
 			std::array<Port, 6> m_affine{};
 			std::map<uint32_t, Port> m_coordinates;
 			std::map<std::string, Port> m_files;
+			std::map<std::string, Port> m_triplanar; // object triplanar texels by file parameter
 			std::optional<Port> m_parallax; // the marched coordinate
 			uint32_t m_parallaxSet = 0;
 		};
@@ -508,7 +549,7 @@ namespace slab::mg::library {
 		};
 		if (a.normal.texture.Present()) {
 			args.emplace_back("normal_file", Value::Filename(a.normal.texture.file));
-			if (!a.normal.objectSpace) {
+			if (!a.normal.objectSpace && !a.objectTriplanar) { // the triplanar normal has no scale, as the fixed path
 				args.emplace_back("normal_scale", a.normal.scale);
 			}
 		}
@@ -542,7 +583,7 @@ namespace slab::mg::library {
 			args.emplace_back("occlusion_file", Value::Filename(a.occlusionTexture.file));
 			args.emplace_back("occlusion_strength", a.occlusionStrength);
 		}
-		if (a.heightTexture.Present()) {
+		if (a.heightTexture.Present() && (a.displacement || !a.objectTriplanar)) {
 			args.emplace_back("height_file", Value::Filename(a.heightTexture.file));
 			if (a.displacement) {
 				args.emplace_back("displacement_min", a.displacementMin);
@@ -550,6 +591,9 @@ namespace slab::mg::library {
 			} else {
 				args.emplace_back("height_scale", a.heightScale);
 			}
+		}
+		if (a.objectTriplanar) {
+			args.emplace_back("object_texel_density", std::max(a.objectTexelDensity, 1.0e-6));
 		}
 
 		const NodeId call = b.Call(fn, args, "surface");

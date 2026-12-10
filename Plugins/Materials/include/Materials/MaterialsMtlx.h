@@ -93,6 +93,23 @@ namespace materials::mtlx {
 	LoadResult LoadFile(const Libraries& libraries, const std::filesystem::path& document, const LoadOptions& options = {});
 	LoadResult LoadString(const Libraries& libraries, std::string_view xml, const LoadOptions& options = {});
 
+	// A library definition implemented by a node graph, as a graph function (docs/material/Materials_Cutover.md stage 4d): the
+	// form in which a function written in MaterialX reaches code that does not link MaterialX. tools/MaterialsLibraryFunctions.cpp
+	// writes these to SlabCore's MaterialLibraryFunctions.inc. The definition's inputs are the function's parameters (default,
+	// uniform, defaultgeomprop); the graph is built as a document's instance of the definition expands, with every definition it
+	// uses expanded in place.
+	struct LoadedFunction {
+		std::string definition; // ND_...
+		std::string node;
+		slab::mg::MaterialGraph graph; // graph.functions[function] is the function; the root body is empty
+		uint32_t function = slab::mg::kInvalid;
+		std::vector<slab::mg::Diagnostic> diagnostics; // loading, then validation
+	};
+
+	// Every definition in the libraries whose node graph implementation names a definition starting with `prefix` (brlib's
+	// "ND_br_"), sorted by definition name.
+	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix = "ND_br_");
+
 	// The scene units the loader converts to (language reference §1.4).
 	inline constexpr std::string_view kSceneDistanceUnit = "meter";
 	inline constexpr std::string_view kSceneAngleUnit = "degree";

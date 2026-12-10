@@ -91,6 +91,19 @@ then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `ma
 - The `constant` address mode is a span-entry bit (§5): outside [0, 1] the node's default is read. Other address modes
   are the sampler's.
 
+**Conditionals (generator 9, OP5 stage 4d).**
+- `ifgreater`, `ifgreatereq` and `ifequal` are selects by default: both sides are evaluated, then `cond ? in1 : in2`.
+- A conditional becomes a lazy branch when a side has work worth skipping. That is: the node is marked `branch`, or the
+  nodes only that side reads include a texture node or a custom node.
+- "Only that side reads": a node is exclusive to a side when every reader is that input or another exclusive node, and no
+  material output reads it. Nodes the other side, the condition or later code also read are emitted before the branch.
+- The emitted form: `T v; [branch] if (cond) { v = side 1; } else { v = side 2; }`. Each block keeps its own record of
+  emitted values, so nothing emitted inside one block is used outside it.
+- Gradients: a conditional whose value carries duals stays a select. Lazy branches apply to value-only conditionals.
+- Nesting works: brlib's `br_object_triplanar` gates each plane by its weight, and each tap inside a plane by its
+  barycentric weight, so a pixel reads only the taps it uses (24 branches in a two-texture program).
+- The reference and the equivalence check do not change: a branch computes what the select computes.
+
 **Externals.**
 - Dynamic slots (per-frame and per-instance) read `MaterialsHostLoadDynamicRow(s, class, slot offset, row)` and fall back
   to the default when it returns false. The host returns false when the sample has no record or the record does not set
@@ -263,8 +276,10 @@ hard, and a point on the test suite's 0.3 centre would compare MaterialX's filte
 5. **N6 is an error, not an expansion.** No fixture needs it. Shannon expansion is §9.
 6. **Three-point fallback.** An analytic primitive without an HLSL hand rule uses `f(x + dx) − f(x)`, which matches the
    reference's gradient within tolerance. A hand rule is added when profiling shows it matters.
-7. **No branch flag.** Slices are straight-line code. The plan's branch hint (§4.1 stage 8) waits for in-app bins and
-   measurements.
+7. **Lazy branches by structure (generator 9, OP5 stage 4d; replaces "no branch flag").** A conditional is a branch when
+   the node is marked `branch` or a side alone reads a texture or a custom node (§3 "Conditionals"). Otherwise slices stay
+   straight-line code. The rule is generic: it does not know triplanar. A cheap side stays a select, because a branch
+   around a few ALU instructions costs more than it saves.
 8. **Statically flattened form.** The closure slots, paths and split kinds are compile-time constants. Zero-weight
    closures stay as slots, so OP4's storage can index them statically.
 9. **One finite select per boundary component, always.** The finite-safe analysis of §2.4 is not emitted yet, so constant

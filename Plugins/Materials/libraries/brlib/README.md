@@ -37,6 +37,29 @@ see them.
 Geometry-bound values are not brlib's: they are MaterialX's `geompropvalue` (a named stream with a `default`) and the
 geometric nodes (`position`, `normal`, `tangent`, `texcoord`, `geomcolor`, `time`, `frame`), §3.3.
 
+## Library functions
+
+`brlib_ng.mtlx` holds functions written in MaterialX: node definitions implemented by node graphs of the standard library,
+as `stdlib_ng.mtlx` implements its own (OP5 stage 4d, Materials_Cutover.md §5). A document can use them; the loader expands
+them in place. The C++ library (`br_openpbr_surface`) calls them through SlabCore's `LibraryFunction()`, from a table the
+build tool `MaterialsLibraryFunctions` generates (`SlabCore/src/MaterialLibraryFunctions.inc`; Materials_Graph_IR.md §10).
+After editing `brlib_ng.mtlx`, regenerate the table; the ctest `MaterialsLibraryFunctionsCheck` fails until then.
+`mtlx_nodedef_table.py` reads only `brlib_defs.mtlx`, so these definitions do not become node-table rows.
+
+| Definition | Meaning |
+|---|---|
+| `ND_br_triplanar_weights_vector3` | The yz, zx and xy plane weights for a normal: `pow(abs(normalize(n)), exponent)`, normalised (sum held at 1e-5 or more). |
+| `ND_br_stochastic_image_color4` | A three-tap stochastic image read. The texcoord's unit cell is split along its anti-diagonal; tap k reads at `fract(texcoord + o(cell + e_k))`, e = (0, 0), (1, 0), (0, 1), with the offset o from `cellnoise3d` in [-0.5, 0.5)². The taps blend by the barycentric weights of `fract(texcoord)`. A tap with weight 0 is not read. |
+| `ND_br_triplanar_coordinates_vector2` | The three planes' coordinates at a position times a density (outputs `yz`, `zx`, `xy`), in MaterialX texture space: D3D's (y, z) is MaterialX's (y, -z). |
+| `ND_br_object_triplanar_color4` | Object triplanar: the three planes' stochastic reads of one image at `Pobject` (default), blended by the weights of `Nobject` (default). A plane with weight 0 is not read. |
+| `ND_br_normal_decode_vector3` | A tangent-space normal texel decoded as BasicRenderer's fixed path does: the chosen channels times 2 minus 1, z rebuilt from x and y when asked, normalised, times a sign per axis (negation, inverted green). |
+| `ND_br_object_triplanar_normal_vector3` | Object triplanar for a tangent-space normal map: each plane's texel decoded, turned into the plane's object-space normal (the axis sign follows the normal's), blended by the weights, normalised, then to world space. |
+
+These port `ObjectSurfaceSampleTriplanar4` and its normal (`materialInputs.hlsli`). One difference is on purpose: the cell
+hash is `cellnoise3d`, not the fixed path's arithmetic `frac` hash. That hash is chaotic between f32 and f64, so the
+reference and the GPU could not agree on which offset a cell gets. The cells also lie in MaterialX's texture space, so the
+triangle split is mirrored in v. The images differ in texel placement, not in statistics (Materials_Cutover.md §5 stage 4d).
+
 ## Registered kinds
 
 A closure or cover kind registered by another module (§8) publishes its own node definition the same way, with an output

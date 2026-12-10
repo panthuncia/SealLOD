@@ -55,7 +55,14 @@ bindless SRVs.
 
 Glints (`MATERIALS_HOST_GLINT_WORDS`): the glint lattice lies in UV set 0 in D3D texture space, with its screen gradients.
 That is the fixed path's default. A glint description whose base colour uses another UV set, or that has a UV transform,
-keeps the fixed path (gap `glint_footprint`).
+keeps the fixed path (gap `glint_footprint`). So does an object triplanar description with glints: the fixed path lays
+the lattice in the dominant axis's projection.
+
+Object triplanar (OP5 stage 4d): such materials bind like any other. Their programs read `Pobject` and `Nobject` with
+gradients and the object-to-world matrix, all standard host inputs, and report one footprint on the `Pobject` base. The
+taps are lazy branches (Materials_Codegen.md §3), so a pixel reads only the taps it uses. Test switch:
+`BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR=1` keeps them on the fixed path, for an on-against-off image check with everything
+else equal.
 
 Time and frame: `time` is `PerFrameBuffer.materialTimeSeconds` (seconds since start, wrapped at 16384 s, holdable with
 `material.time`); `frame` is `frameIndex`. Per-frame records (`material.*`): the program table keeps values per material row

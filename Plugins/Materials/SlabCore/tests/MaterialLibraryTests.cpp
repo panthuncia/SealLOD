@@ -4,15 +4,19 @@
 // coverage; the UV transform, the normal decode and the occlusion strength agree with formulas written out here; parallax
 // (br_parallax_uv's CPU twin through the reference's per-sample hook) agrees with BasicRenderer's parallax.hlsli written out
 // here in D3D texture space; the displacement output (stage 4c) agrees with reyesPatchCommon.hlsli's fixed formula written out
-// here, and the generated program names the texture role and UV set it reads. CPU only.
+// here, and the generated program names the texture role and UV set it reads; object triplanar (stage 4d, brlib's
+// br_object_triplanar written in MaterialX) agrees with materialInputs.hlsli's ObjectSurfaceSampleTriplanar4 and its normal
+// written out here, with the cell hash replaced by cellnoise3d and the cells in MaterialX texture space. CPU only.
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -22,6 +26,7 @@
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
+#include "SlabCore/MaterialNodeImport.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
@@ -76,6 +81,8 @@ namespace {
 		in.sample.values[kViewDirectionWorld] = Value::Vector3(0.3, -0.2, -0.932738);
 		in.sample.values["test.parallax_scale"] = Value::Float(0.8);
 		in.sample.values["test.parallax_steps"] = Value::Float(0.55);
+		in.sample.values["Pobject"] = Value::Vector3(0.37 + u, -1.21, 2.05 * v);
+		in.sample.values["Nobject"] = Value::Vector3(0.3, -0.5, 0.81);
 		AddLibraryCustomTwins(in);
 		in.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
 			if (q.file.empty()) {
@@ -710,6 +717,179 @@ namespace {
 		Require(hlsl.displacementRoles.empty() && hlsl.displacementUvSet == kInvalid, "parallax: no displacement metadata");
 	}
 
+	// cellnoise3d's float32 twin (the same source as the HLSL), as the reference evaluates it.
+	double Cellnoise3(double x, double y, double z) {
+		static const ImportedFunction* f = FindImportedFunction("ND_cellnoise3d_float");
+		Require(f != nullptr, "no cellnoise3d twin");
+		std::array<uint32_t, 16> in{};
+		std::array<uint32_t, 16> out{};
+		const float p[3] = { static_cast<float>(x), static_cast<float>(y), static_cast<float>(z) };
+		std::memcpy(in.data(), p, sizeof(p));
+		Require(EvaluateImported(ImportedFunctionIndex(*f), std::span(in).first(f->inWords), std::span(out).first(f->outWords)), "cellnoise3d");
+		float r;
+		std::memcpy(&r, out.data(), sizeof(r));
+		return r;
+	}
+
+	using Texel = std::array<double, 4>;
+	using TexelAt = std::function<Texel(double u, double v)>; // at D3D texture coordinates
+
+	// ObjectSurfaceBuildStochasticContext + ObjectSurfaceSampleStochastic4NoFeedback, with ObjectSurfaceHash22 replaced by
+	// (cellnoise3d(cell, 0), cellnoise3d(cell, 1)) - 0.5 and the cells laid in MaterialX space t = (u, -v) (D3D (u, v)).
+	Texel Stochastic(const TexelAt& texel, double tx, double ty) {
+		const auto frac = [](double x) { return x - std::floor(x); };
+		const double fx = frac(tx), fy = frac(ty);
+		std::array<double, 3> w{ std::clamp(1.0 - fx - fy, 0.0, 1.0), std::clamp(fx, 0.0, 1.0), std::clamp(fy, 0.0, 1.0) };
+		const double sum = (std::max)(w[0] + w[1] + w[2], 1e-5);
+		const std::array<std::pair<double, double>, 3> e{ std::pair{ 0.0, 0.0 }, std::pair{ 1.0, 0.0 }, std::pair{ 0.0, 1.0 } };
+		Texel r{};
+		for (size_t k = 0; k < 3; ++k) {
+			const double cx = tx + e[k].first, cy = ty + e[k].second;
+			const double u = frac(tx + (Cellnoise3(cx, cy, 0.0) - 0.5));
+			const double v = frac(ty + (Cellnoise3(cx, cy, 1.0) - 0.5));
+			const Texel t = texel(u, 1.0 - v);
+			for (size_t c = 0; c < 4; ++c) {
+				r[c] += t[c] * (w[k] / sum);
+			}
+		}
+		return r;
+	}
+
+	// ObjectSurfaceTriplanarWeights.
+	std::array<double, 3> PlaneWeights(Vec3 n) {
+		n = n * Splat(1.0 / std::sqrt(Dot(n, n)));
+		std::array<double, 3> w{ std::pow(std::abs(n.x), 4.0), std::pow(std::abs(n.y), 4.0), std::pow(std::abs(n.z), 4.0) };
+		const double sum = (std::max)(w[0] + w[1] + w[2], 1e-5);
+		for (double& x : w) {
+			x /= sum;
+		}
+		return w;
+	}
+
+	// ObjectSurfaceProjection's D3D (yz, zx, xy) times density, in MaterialX space.
+	std::array<std::pair<double, double>, 3> PlaneCoordinates(Vec3 p, double d) {
+		return { std::pair{ p.y * d, -(p.z * d) }, std::pair{ p.z * d, -(p.x * d) }, std::pair{ p.x * d, -(p.y * d) } };
+	}
+
+	// Object triplanar (stage 4d): the base colour and the tangent-space normal of br_openpbr_surface with objectTriplanar
+	// against ObjectSurfaceSampleTriplanar4 and ObjectSurfaceSampleTriplanarNormalWSFromTexture written out here.
+	void TestTriplanar() {
+		const TexelAt albedo = [](double u, double v) {
+			return Texel{ 0.2 + 0.6 * u, 0.1 + 0.8 * v * v, 0.5 + 0.4 * std::sin(6.0 * u * v), 1.0 };
+		};
+		const TexelAt normalMap = [](double u, double v) {
+			return Texel{ 0.5 + 0.35 * std::sin(6.28318530718 * u), 0.5 + 0.3 * std::cos(6.28318530718 * v), 0.75 + 0.2 * u * v, 1.0 };
+		};
+		struct Case {
+			const char* what;
+			bool invertGreen, negate, reconstructZ;
+			double density;
+		};
+		const Vec3 positions[] = { { 0.37, -1.21, 2.05 }, { 3.4, 0.25, -0.6 }, { -2.2, 4.7, 1.3 }, { 0.0, 0.0, 0.0 }, { 10.5, -7.25, 0.125 } };
+		const Vec3 normals[] = { { 0.3, -0.5, 0.81 }, { 0.0, 0.0, -1.0 }, { 1.0, 0.0, 0.0 }, { -0.6, 0.7, 0.2 }, { 0.2, -0.95, 0.1 } };
+		uint32_t skipped = 0;
+		for (const Case& c : { Case{ "plain", false, false, false, 0.5 }, Case{ "inverted green, negated", true, true, false, 1.7 },
+				 Case{ "two channels", false, false, true, 0.25 } }) {
+			OpenPBRSurfaceArguments a;
+			a.name = std::string("triplanar ") + c.what;
+			a.baseColor = { 1.0, 1.0, 1.0 };
+			a.vertexColor = false;
+			a.baseColorTexture = Slot("albedo.png");
+			a.normal.texture = Slot("n.png");
+			a.normal.invertGreen = c.invertGreen;
+			a.normal.negate = c.negate;
+			a.normal.reconstructZ = c.reconstructZ;
+			a.objectTriplanar = true;
+			a.objectTexelDensity = c.density;
+			a.uvTransform.m = { 3.0, 0.5, -0.2, 2.0 }; // ignored under triplanar, as the fixed path ignores it
+			const MaterialGraph g = BuildOpenPBRSurface(a);
+			for (const Vec3& p : positions) {
+				for (const Vec3& nOS : normals) {
+					ReferenceInputs in = Inputs();
+					in.sample.values["Pobject"] = Value::Vector3(p.x, p.y, p.z);
+					in.sample.values["Nobject"] = Value::Vector3(nOS.x, nOS.y, nOS.z);
+					Value model = Value::Identity(BaseType::Matrix44);
+					model.f[0] = 2.0;
+					model.f[10] = 0.5;
+					in.sample.values["matrix.object_to_world"] = model;
+					in.texels = [&](const TextureQuery& q) -> std::optional<Texel> {
+						return q.file == "n.png" ? normalMap(q.uv[0], q.uv[1]) : albedo(q.uv[0], q.uv[1]);
+					};
+					const ReferenceMaterial m = Evaluate(g, in);
+
+					const std::array<double, 3> w = PlaneWeights(nOS);
+					const auto planes = PlaneCoordinates(p, c.density);
+					Vec3 colour{ 0.0, 0.0, 0.0 };
+					Vec3 blended{ 0.0, 0.0, 0.0 };
+					for (size_t k = 0; k < 3; ++k) {
+						skipped += w[k] == 0.0 ? 1u : 0u;
+						const Texel t = Stochastic(albedo, planes[k].first, planes[k].second);
+						colour = colour + Vec3{ t[0], t[1], t[2] } * Splat(w[k]);
+						// DecodeMaterialNormalSample: *2 - 1 (or z rebuilt), normalised, negated, green inverted.
+						const Texel nt = Stochastic(normalMap, planes[k].first, planes[k].second);
+						Vec3 d{ 2.0 * nt[0] - 1.0, 2.0 * nt[1] - 1.0, 2.0 * nt[2] - 1.0 };
+						if (c.reconstructZ) {
+							d.z = std::sqrt(std::clamp(1.0 - d.x * d.x - d.y * d.y, 0.0, 1.0));
+						}
+						d = Normalized(d);
+						if (c.negate) {
+							d = d * Splat(-1.0);
+						}
+						if (c.invertGreen) {
+							d.y = -d.y;
+						}
+						// ObjectSurfaceProjectionNormalOS.
+						Vec3 o;
+						if (k == 0) {
+							o = { (nOS.x < 0.0 ? -1.0 : 1.0) * d.z, d.x, d.y };
+						} else if (k == 1) {
+							o = { d.y, (nOS.y < 0.0 ? -1.0 : 1.0) * d.z, d.x };
+						} else {
+							o = { d.x, d.y, (nOS.z < 0.0 ? -1.0 : 1.0) * d.z };
+						}
+						blended = blended + Normalized(o) * Splat(w[k]);
+					}
+					blended = Normalized(blended);
+					const Vec3 expectedNormal = Normalized({ blended.x * 0.5, blended.y * 1.0, blended.z * 2.0 }); // inverse transpose of diag(2, 1, 0.5)
+					const Vec3 gotColour = m.closures.at(0).parameters.diffuseAlbedo;
+					const Vec3 gotNormal = m.closures.at(0).normal;
+					char buffer[512];
+					std::snprintf(buffer, sizeof(buffer),
+						"triplanar (%s) at P (%g, %g, %g), N (%g, %g, %g): colour (%.9f, %.9f, %.9f) expected (%.9f, %.9f, %.9f); normal (%.9f, %.9f, "
+						"%.9f) expected (%.9f, %.9f, %.9f)",
+						c.what, p.x, p.y, p.z, nOS.x, nOS.y, nOS.z, gotColour.x, gotColour.y, gotColour.z, colour.x, colour.y, colour.z, gotNormal.x,
+						gotNormal.y, gotNormal.z, expectedNormal.x, expectedNormal.y, expectedNormal.z);
+					const auto near = [](Vec3 x, Vec3 y) { return std::abs(x.x - y.x) < 1e-9 && std::abs(x.y - y.y) < 1e-9 && std::abs(x.z - y.z) < 1e-9; };
+					Require(near(gotColour, colour) && near(gotNormal, expectedNormal), buffer);
+				}
+			}
+			// The program: equivalent at f64 and binary32, lazy taps, one triplanar footprint on Pobject at log2(density).
+			const CompileResult r = Compile(g);
+			RequireEquivalent(g, r, a.name);
+			const GeneratedProgram hlsl = GenerateProgramHlsl(*r.program, Host());
+			Require(hlsl.ok, "triplanar: no HLSL:\n" + FormatDiagnostics(hlsl.diagnostics));
+			size_t branches = 0;
+			for (size_t at = hlsl.source.find("[branch] if"); at != std::string::npos; at = hlsl.source.find("[branch] if", at + 1)) {
+				++branches;
+			}
+			Require(branches >= 6, "triplanar: the planes and taps are lazy branches (" + std::to_string(branches) + ")");
+			const FeedbackPlan& plan = hlsl.feedback;
+			Require(plan.bases.size() == 1 && plan.bases[0].declaration == "Pobject", "triplanar: one footprint base, Pobject");
+			const std::vector<float> offsets = FeedbackOffsets(*r.program, r.instance, plan);
+			uint32_t sampled = 0;
+			for (uint32_t role = 0; role < plan.roles.size(); ++role) {
+				const RoleFeedback& f = plan.roles[role];
+				if (f.reason == "not sampled") continue;
+				++sampled;
+				Require(f.base == 0 && f.offsetKnown, "triplanar role " + std::to_string(role) + " has no base or offset: " + f.reason);
+				Require(std::abs(offsets[role] - std::log2(c.density)) < 1e-4,
+					"triplanar role " + std::to_string(role) + " offset " + std::to_string(offsets[role]) + ", expected log2 density");
+			}
+			Require(sampled == 2, "triplanar: two roles sampled (" + std::to_string(sampled) + ")");
+		}
+		Require(skipped > 0, "triplanar: no plane had weight 0");
+	}
+
 	struct TestCase {
 		const char* name;
 		void (*run)();
@@ -728,6 +908,7 @@ int main() {
 		{ "occlusion", TestOcclusion },
 		{ "parallax", TestParallax },
 		{ "displacement", TestDisplacement },
+		{ "triplanar", TestTriplanar },
 	};
 	int failed = 0;
 	for (const TestCase& t : tests) {

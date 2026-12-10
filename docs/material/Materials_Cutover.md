@@ -68,8 +68,8 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 4 | Library coverage | Custom nodes `br_parallax_uv` and `br_object_triplanar` (C9), height from base alpha, vertex alpha, registered kinds through their schemas. Stage 1's gaps go away except terrain. | T1/T2 for the custom nodes against their twins. Image check on parallax and triplanar content. Zero non-terrain materials on the old path in the demo scenes; the SARP SaveLab census is run by the main session. Moved from 3f: Reyes and voxel image checks, on against off, on SaveLab and a configured object-Reyes test scene, with an off-against-off noise baseline and a voxel mask; and why the fixed path drops the synthetic displaced panel with Reyes on. | Split into 4a-4f below |
 | 4a | Host inputs for custom nodes | The program host supplies `view` and `view_tangent` (camera position from the frame), and host-named renderer values (parallax on/off, object parallax height scale, height fade distances, object Reyes displacement scale). SlabCore gains a per-sample CPU twin hook for custom nodes, so T1/T2 can check them. | WARP: a probe custom node reads the view vector and the host values; the CPU twin hook evaluates a custom node per sample. | Done 2026-12-10 (§5). `Vworld` and the UV-set frames `Tworld1-3`/`Bworld1-3`, not `view_tangent`; parallax scale and fade only (Reyes scale is 4c). |
 | 4b | Parallax | `br_parallax_uv` (C9): module HLSL ported from `parallax.hlsli` (same march, same 16-step cap and screen-length steps, height centred on 0.5, softened view z), CPU twin. `br_openpbr_surface` takes a height slot (map or base alpha) and runs every slot in the height's UV set through the parallaxed coordinate, as the fixed path does. Closes Height for parallax materials. | T1/T2: the node against its twin. Image check on parallax content (a synthetic parallax scene, Bistro if it has any), on against off. | Done 2026-12-10 (§5). Bistro not run. |
-| 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | 4c1 done 2026-12-10 (§5): library, metadata, gap closed, test route fixed. 4c2 open: dicing and fetch through the program (§5 stage 4c "Open"). SaveLab not run. |
-| 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | |
+| 4c | Displacement | `br_openpbr_surface` exports displacement: `lerp(min, max, h)` along the normal, in object units. CLod's dicing calls the program's displacement slice for bound materials (host side; the fixed row stays for unbound ones), and the Reyes patch fetch follows it. Program metadata names the height slot and its UV set (keeps the host-parallax direction of §4 open; 4b does not export it yet). Closes Height for Reyes materials. | T1: displacement against the fixed formula. Moved from 3f: Reyes image check on against off, on a configured object-Reyes scene; why the fixed path drops the synthetic panel with Reyes on. | 4c1 done 2026-12-10 (§5): library, metadata, gap closed, test route fixed. 4c2 open: dicing and fetch through the program (§5 stage 4c "Open"), after 4d-4f (decided 2026-12-10). 4c2 makes the work graph build asynchronous (a synchronous build is a hitch and conflicts with the no-on-demand-compile rule), and its dispatch warm-up joins D1's upfront compile so the preprocess covers it. SaveLab not run. |
+| 4d | Object triplanar | `br_object_triplanar` (§4 "Two paths for library functions", amending C9): a nodedef implemented by a MaterialX nodegraph from stdlib nodes, in brlib (or a Skyrim library if the conventions are Skyrim's), expanded by our loader as stdlib's `NG_triplanarprojection` is. Ports `ObjectSurfaceSampleTriplanar4`: `pow(|n|,4)` weights, per-plane normal decode and swizzle, stochastic tap choice from a position hash (cellnoise). Inputs from the host's standard inputs (object position, normal, frame). Unselected taps must be skipped: check whether codegen emits real branches for selects whose sides sample textures; if not, make it emit lazy branches (generic, in Materials_Codegen.md) or measure and report. No fallback to custom HLSL without the owner. Closes ObjectTriplanar. | T1/T2 against the fixed path's behaviour. Image check on SaveLab trees. Moved from 3f: voxel image check with an off-against-off noise baseline and a voxel mask. | Done 2026-12-10 (§5). brlib_ng.mtlx functions through a generated table; lazy branches (generator 9); cellnoise hash, not bit-exact; SaveLab census, not trees (triplanar content is rocks). Triplanar glints keep `glint_footprint`. |
 | 4e | Registered kinds | C++ schema registration beside `ClosureKindModel` registration; `br_openpbr_surface` builds the registered kind's closure with the base's values and the description's record parameters. Closes ExtensionKind. | The kinds scene through content descriptions matches the fixed path. | |
 | 4f | Census | Vertex alpha: nothing on the GPU reads it today (only the USD decal cutoff at import), so the host's `color0` alpha stays 1; recorded. AdditionalTextures: no importer fills it; recorded. | Zero non-terrain materials on the old path in the demo scenes; SaveLab census (main session). | |
 | 5 | Proxy and coalescing | An always-compiled constant-slab proxy program replaces "old variant bin until ready". Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting). | Cold start: no frame waits on a compile; proxies visible, then replaced. Coalesced against uncoalesced images equal where neutral inputs are exact identities. Bin count before and after on SaveLab-like content. Defect D1 (§7): geometry variants compiled at bind and warmed by the preprocess; the demand word and its readback removed. | |
@@ -1478,6 +1478,147 @@ off. HDR, whole frame (4,096,000 pixels):
 `MaterialDescriptionGraph.h/.cpp`, `Store/MaterialManager.cpp`, `Assets/Material.h`,
 `Import/USD/USDGeometryConversion.cpp`, `shaders/host/materials/materials_program_pixel.hlsli` (comment),
 `tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`, docs.
+
+### Stage 4d: object triplanar (done 2026-12-10)
+
+Object triplanar is a function written in MaterialX, per §4 "Two paths for library functions". It is not a custom HLSL
+node. Materials with object triplanar sampling now bind to programs. The ObjectTriplanar gap is gone (bit 1 is free).
+
+**brlib.** New file `Plugins/Materials/libraries/brlib/brlib_ng.mtlx`: six node definitions, each implemented by a node
+graph of stdlib nodes (brlib README "Library functions").
+- `br_triplanar_weights`: `pow(|normalize(n)|, 4)`, normalised.
+- `br_stochastic_image`: three taps per cell with barycentric weights from `fract(uv)`; offsets from `cellnoise3d`;
+  `fract` wraps the coordinate; the gradients are the coordinate's (cellnoise is piecewise constant).
+- `br_triplanar_coordinates`: the planes yz, zx, xy times the density, in MaterialX texture space.
+- `br_object_triplanar` (color4): defaults `Pobject` and `Nobject`.
+- `br_normal_decode`: channels, `*2 - 1` or z rebuilt, normalised, a sign per axis.
+- `br_object_triplanar_normal`: per plane decode, axis-sign swizzle, normalise, blend, normalise, object to world.
+- Each plane is gated by its weight and each tap by its barycentric weight (`ifgreater`), so unused taps are skipped.
+
+**How C++ calls MaterialX functions (decision for C2/OD14).** A build tool turns the definitions into a checked-in table.
+- `ORGMaterialsMtlx` gained `Loader::LoadFunctionBody` and `LoadLibraryFunctions`: a node-graph definition becomes a
+  `GraphFunction`. Parameters keep defaults, `uniform` and `defaultgeomprop`.
+- `tools/MaterialsLibraryFunctions.cpp` writes `SlabCore/src/MaterialLibraryFunctions.inc` (6 functions, 21 images).
+  The ctest `MaterialsLibraryFunctionsCheck` fails when it is stale.
+- SlabCore's `LibraryFunction(builder, definition, colour spaces)` rebuilds a function from the table. The renderer does
+  not link MaterialX.
+- `FunctionParameter::defaultGeomprop`: an unset argument reads the caller's geometric node, as in MaterialX.
+- Why: MaterialX resolves the graphs (definitions, defaults, nested graphs, types), so there is no second parser. OP9's
+  library functions can take the same path. Rejected: linking MaterialX into SlabCore (OD14); hand-built C++ graphs
+  (two sources of truth).
+- Documents can use the nodes too. The loader expands them in place. New fixture `object_triplanar.mtlx`.
+
+**Lazy branches (generator 9).** Codegen emitted every conditional as a select, so both sides ran. Now a conditional
+is a `[branch] if` when a side alone reads a texture or a custom node, or when the node is marked `branch`
+(Materials_Codegen.md §3 "Conditionals"). It is generic: the rule knows nothing about triplanar. `kHlslGeneratorVersion`
+8 to 9, so every program file is renamed once. Conditionals with gradients stay selects.
+
+**Library.** `br_openpbr_surface` version 4 (`kOpenPBRSurfaceVersion` 3 to 4). New arguments `objectTriplanar` and
+`objectTexelDensity`.
+- Under triplanar, every texture slot reads through `br_object_triplanar` (one call per file). UV sets and the UV
+  transform do not apply.
+- A tangent-space normal map reads through `br_object_triplanar_normal`, with no normal scale, as the fixed path.
+- An object-space normal map and a displacement height still read their UV sets. There is no parallax.
+
+**Converter.** `MaterialDescriptionGraph` sets triplanar from `UsesObjectTriplanarStochastic`, with density
+`max(objectSurfaceTexelDensity, 1e-6)`.
+- It binds the slots the fixed body samples: base colour, opacity (alpha), metalness, roughness, occlusion, emission,
+  normal. Coat and fuzz keep their constants; their textures are not bound.
+- A tangent-space normal's green sign is the raw `invertNormalGreen`, because each plane decodes as the fixed path does.
+- Triplanar with glints keeps the `glint_footprint` gap: the fixed path lays the lattice in the dominant axis's
+  projection, and the host lays it in UV set 0.
+- Test switch `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR=1` keeps triplanar materials on the fixed path.
+
+**Triplanar Reyes materials (decision).** They bind. The atlas wins in the fixed path, so their displacement is 4c1's
+atlas output (UV set as stored, clamped); shading is triplanar. Dicing and fetch stay on the fixed row until 4c2, as for
+all Reyes materials. The fixed triplanar height (`ReyesSampleObjectSurfaceDisplacementOffset`) cannot be reached by
+non-terrain content, so it is not ported.
+
+**Hash: not bit-exact (owner asked to say so).** The fixed path's `ObjectSurfaceHash22` is `frac` arithmetic, which is
+chaotic between f32 and f64, so the reference and the GPU could not agree on a cell's offset. `cellnoise3d` is an integer
+hash, the same in both. The cells also lie in MaterialX texture space, so the triangle split is mirrored in v. Texel
+placement differs from the fixed path; statistics do not (gate below).
+
+**Tests.**
+- `MaterialLibraryTests` "triplanar" (T1): the reference against a C++ port of `ObjectSurfaceSampleTriplanar4` and the
+  triplanar normal, with cellnoise and MaterialX-space cells. 3 cases (plain; green inverted and negated; z rebuilt) at 25
+  positions and normals each, including axis normals where planes have weight 0. Colour and normal within 1e-9. The
+  program: equivalent at f64 and binary32, at least 6 `[branch]` blocks, one footprint base `Pobject` at log2(density).
+- `MaterialDescriptionGraphTests`: triplanar is covered; no parallax; coat texture unbound; raw green; opacity alpha;
+  lazy branches in the HLSL; triplanar glints keep `glint_footprint`. Corpus: triplanar textured, and triplanar with
+  Reyes atlas displacement.
+- `MaterialsCodegenGpuTests` (WARP): two library cases and the fixture. Worst errors: surface 2.0e-6, gradients 2.6e-7,
+  coverage 2.5e-7, occlusion 2.7e-7, displacement 1.1e-7.
+- `ctest -R "Material|Slab|Mtlx" -j16` (ninja-renderer-host): 48 of 48 pass.
+
+**Gate (SaveLab).** Host built from BR ad61d23b and SARP 3617679 plus this change; deployed, then preprocessed
+04:19-04:23 (exit 0). Redeployed twice after that, for the skip switch and the capture target; neither is in a cache
+fingerprint. Census pose, stochastic, statistical profiler.
+- Programs on: 15 programs, 3,815-3,818 rows live; gaps only terrain (1 row). With the skip switch: 13-14 programs,
+  3,767-3,768 rows. So about 50 rows are triplanar, in one program here (`Material_81c633e80b74#tes-texture-override`,
+  2 texture files plus the atlas height). Its feedback: one `Pobject` base; the atlas height takes the instance's finest
+  footprint (4c, expected).
+- Ready in 7.6-8.9 s in all seven launches. Shader compile tasks: 0 in all.
+- Triplanar mask: pixels whose material resolves to sampling mode 2 (picks of the 133 largest of 739 tables): 26,222
+  pixels, 2% of the frame. Relative mean abs difference:
+
+  | Pair | Base | Normal | Lit | Lit mean ratio |
+  |---|---|---|---|---|
+  | Triplanar on against off (run 1) | 15.25% | 21.49% | 19.55% | 0.9992 |
+  | Triplanar on against off (run 2) | 14.93% | 20.13% | 19.44% | 1.0035 |
+  | Off against off (noise) | 10.08% | 15.85% | 14.63% | 0.9995 |
+  | On against on (noise) | 7.14% | 11.87% | 11.44% | 0.9952 |
+
+  In 16-pixel blocks (27 blocks at least 75% triplanar), which removes texel placement: on against off 2.05-2.26% base,
+  2.86-2.97% normal, 2.82-3.02% lit; noise 0.79-1.06% base, 1.53-2.05% normal, 1.40-1.41% lit. The excess is the hash
+  change. Side by side, the rocks look the same (scratchpad crop).
+- Voxels: mask from programs-off captures with `outputType` 70 (`OUTPUT_VOXEL_UV_DENSITY`, blue 1 on the voxel path),
+  read through a new capture target, `debug-visualization` (SARP `FrameCapture.cpp`). 511 voxel pixels, the same in
+  both mask runs. The voxel geometry variant was live (bin 29). On against off: base 17.5%/24.4%, normal 86%/90%, lit
+  71%/68%. Off against off: 27.8%, 94%, 74%. On against on: 23.5%, 93%, 77%. On against off is inside the noise. The
+  noise is large because voxel pixels are small and jittered.
+- `EvaluateMaterialGroupsPass` (ms, 95% interval): triplanar on 1.143 [1.130, 1.156] and 1.149 [1.141, 1.158]; skip
+  switch 1.127 [1.110, 1.144] and 1.150 [1.144, 1.156]; programs off 1.072 [1.054, 1.090] and 1.050 [1.036, 1.063]. On
+  against skip is flat at 2% coverage.
+- SaveLab has no Reyes pixels at this pose, so triplanar Reyes shading through the patch variant was not seen.
+
+**Comparison: parallax (custom HLSL, 4b) and triplanar (MaterialX graph, 4d).** The criteria §4 asked for.
+
+| Criterion | Parallax (HLSL node) | Triplanar (MaterialX node graph) |
+|---|---|---|
+| Generated code | 289-line program plus the shared 152-line `materialParallax.hlsli` | Inlined: 1,202 lines for 2 textures (fixture), 1,408 in SaveLab (2 textures and a height), 4,693 for 7 texture slots (WARP case). About 600 lines per texture. |
+| Registers | not measured | not measured: no SASS or register report on this machine |
+| Time per pass | 4b: flat at its coverage | SaveLab: flat at 2% coverage (above); taps skipped by lazy branches |
+| CPU twin | Hand-written twin (`ParallaxUv`, about 60 lines) that must track the HLSL | None: the reference evaluates the graph. The T1 port only checks parity with the fixed path. |
+| Portability | Only our host runs it | Any MaterialX host with brlib_ng's definitions; only stdlib nodes. MaterialX `validate()` passes on the fixture. |
+
+The MaterialX path costs code size, which grows with the number of textures, because each call inlines. It saves the
+twin and is portable. Loops (parallax) still need HLSL.
+
+**Traps.**
+- MaterialX names are unique per scope: a node graph output and a node with the same name fail `validate()` as "Invalid
+  port connection" on the consumer, not on the graph.
+- Inside `struct Gen` in `MaterialHlsl.cpp`, `Input` names the member function. Write `slab::mg::Input` for the type.
+- SlabCore includes the table the tool generates, so a fresh tree needs the table (checked in) before the tool exists.
+- Program bins keys (`materialTable` in records) change per launch; mask by picks within one launch, then apply the mask
+  by pixel to other launches at the same pose.
+- Visibility keys differ between launches (cluster ids), so a mask cannot require equal keys.
+
+**Open.**
+- Triplanar glints (`glint_footprint`): the host's glint footprint needs the dominant-axis projection.
+- Registers and per-program time are not measured.
+- Coalescing (stage 5) will run maximal programs with every triplanar slot (9 taps each, lazily gated) for members that
+  bind fewer.
+- Lazy branches for conditionals with gradients.
+- Triplanar Reyes shading through the patch variant was not seen live (no Reyes pixels in SaveLab).
+
+**Files.** BasicRenderer: `Plugins/Materials/libraries/brlib/brlib_ng.mtlx` (new), `libraries/brlib/README.md`,
+`tools/MaterialsLibraryFunctions.cpp` (new), `CMakeLists.txt`, `src/mtlx/MaterialsMtlxLoader.cpp`,
+`include/Materials/MaterialsMtlx.h`, `fixtures/mtlx/object_triplanar.mtlx` (new), `fixtures/mtlx/README.md`,
+`tests/MaterialCompilerFixtureTests.cpp`, `tests/MaterialsMtlxLoadTests.cpp`; SlabCore `MaterialLibraryFunctions.h/.cpp/.inc`
+(new), `MaterialGraph.h/.cpp`, `MaterialHlsl.h/.cpp`, `MaterialDerivatives.cpp`, `MaterialLibrary.h/.cpp`,
+`CMakeLists.txt`, `tests/MaterialLibraryTests.cpp`; `MaterialDescriptionGraph.h/.cpp`, `Store/MaterialManager.cpp`,
+`tests/MaterialDescriptionGraphTests.cpp`, `tests/MaterialsCodegenGpuTests.cpp`, docs. SARP: `apps/RendererHost/FrameCapture.cpp`.
 
 ## 6. Stage 1 detail
 

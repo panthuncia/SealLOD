@@ -36,6 +36,7 @@ Texture file names are placeholders: validation does not open them. Later phases
 | `numeric_edges.mtlx` | Numeric edge cases as slots, one nodegraph output each: divide by zero, negative sqrt and power bases, `ln 0`, zero normalize, inverted clamp, degenerate smoothstep and remap, modulo, out-of-range acos, `atan2(0, 0)`, rounding, float-to-int overflow, a singular matrix, an overflowing `exp` reaching a closure (§2). | OP1 (f64 reference), OP3 (WARP agreement) |
 | `derivative_rules.mtlx` | Derivatives: a flow-map dependent read, `fract` tiling, an integer cell path, a conditional on world position, `heighttonormal` from a sampled height (§3). | OP2 (against finite differences), OP3, OP5 (ray hits) |
 | `pom_texture_handle.mtlx` | Parallax occlusion as a custom node taking a texture handle (`filename` input), a uniform loop bound, and the document-level registration attributes `brpure`, `brderivative`, `brrequires`, `brstages` (§3.7, §3.8). | OP1, OP3, OP8 |
+| `object_triplanar.mtlx` | brlib's `br_object_triplanar` and `br_object_triplanar_normal`: functions written in MaterialX (`brlib_ng.mtlx`), expanded by the loader; their taps compile to lazy branches (Materials_Cutover.md stage 4d). | OP5 |
 
 `invalid/` holds documents the validator must reject (a misspelt node; a type mismatch and an undeclared input). They run
 as `MaterialsMtlxRejects_*`, expected to fail, so the fixture test cannot pass by accepting everything.

@@ -41,8 +41,9 @@ namespace slab::mg {
 	// 5: OP5 stage 3c (kClosureRecordComponents; the kernel encodes registered kinds' records). 6: OP5 stage 3d (a dynamic slot's
 	// read passes the slot's byte offset, so the host can tell set slots from unset ones). 7: OP5 stage 3e (FeedbackFootprint and
 	// kFeedbackBaseCount: footprint feedback per coordinate base). 8: OP5 stage 4b (a passthrough custom node receives its
-	// derivative input as a dual: the value, then its two screen gradients).
-	inline constexpr uint32_t kHlslGeneratorVersion = 8;
+	// derivative input as a dual: the value, then its two screen gradients). 9: OP5 stage 4d (lazy conditionals: a conditional
+	// one of whose sides alone reads a texture or a custom node is a branch, and the unselected side is not evaluated).
+	inline constexpr uint32_t kHlslGeneratorVersion = 9;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
