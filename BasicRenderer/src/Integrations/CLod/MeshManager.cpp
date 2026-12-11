@@ -955,6 +955,13 @@ void MeshManager::UpdatePerMeshBuffer(std::unique_ptr<org::BufferView>& view, Pe
 	view->GetBuffer()->UpdateView(view.get(), &data);
 }
 
+void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
+	const auto& asset = mesh.GetCLodAsset();
+	bool voxels = asset && asset->VoxelPageCount() != 0u;
+	for (const auto& part : mesh.GetPortalParts()) voxels = voxels || (part && part->GetCLodAsset() && part->GetCLodAsset()->VoxelPageCount() != 0u);
+	if (voxels) br::render::NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t>(&materialRow, 1u));
+}
+
 std::unique_ptr<org::BufferView> MeshManager::AllocatePerMeshOverrideBuffer(const PerMeshCB& data) {
 	return m_perMeshBuffers->AddData(&data, sizeof(PerMeshCB), sizeof(PerMeshCB));
 }

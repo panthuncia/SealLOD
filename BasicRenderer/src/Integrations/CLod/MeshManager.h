@@ -147,6 +147,9 @@ public:
 	void UpdatePerMeshBuffer(std::unique_ptr<org::BufferView>& view, PerMeshCB& data);
 	void UpdatePerMeshInstanceBuffer(std::unique_ptr<org::BufferView>& view, PerMeshInstanceCB& data);
 	std::unique_ptr<org::BufferView> AllocatePerMeshOverrideBuffer(const PerMeshCB& data);
+	// A scene mesh instance's material row, when its geometry has voxels: the program table builds that row's program's voxel
+	// variant at bind, as for static templates (NoteVoxelMaterialRows; Materials_Cutover.md stage 14b).
+	void NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow);
 	void ReleasePerMeshOverrideBuffer(std::unique_ptr<org::BufferView>& view);
 	void SetViewManager(ViewManager* viewManager) { m_pViewManager = viewManager; }
 

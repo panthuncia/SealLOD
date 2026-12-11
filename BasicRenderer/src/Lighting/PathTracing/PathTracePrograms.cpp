@@ -77,6 +77,8 @@ namespace br::render {
 			if (define.name == L"MATERIAL_PROGRAM") ns = define.value;
 			// The evaluation entry; the closest hit is this library's.
 			if (define.name == L"MATERIALS_EVALUATE_PROGRAM") continue;
+			// The proxy's bins read the row's proxy instance (materials_program_pixel.hlsli); its closest hit has its own switch.
+			if (define.name == L"MATERIALS_PROGRAM_PROXY") continue;
 			out.library.defines.emplace_back(define.name, define.value);
 		}
 		if (ns.empty()) return {};
@@ -197,9 +199,13 @@ namespace br::render {
 							shared->finished.fetch_add(1, std::memory_order_acq_rel);
 						});
 					compiling = true;
+					selection.awaitingProxy = selection.awaitingProxy || program.proxy;
 					continue;
 				}
-				if (found->second == Shared::State::Compiling) compiling = true;
+				if (found->second == Shared::State::Compiling) {
+					compiling = true;
+					selection.awaitingProxy = selection.awaitingProxy || program.proxy;
+				}
 				if (found->second == Shared::State::Ready) ready.push_back({ program.index, program.proxy, std::move(library) });
 			}
 			// Each set of hit groups is its own state object, about 1 s in the driver with a dozen programs. Taking every closest

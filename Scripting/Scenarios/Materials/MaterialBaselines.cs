@@ -9,7 +9,8 @@
 // furnace: the spheres alone, 3 m apart, in a uniform environment of radiance 1 with no sun; sun_only: the sky_sun layout
 // under the sun with a black environment; disc: that layout without the sun, lit by make_fixtures.py's disc.hdr, a sun
 // disc inside the environment map), SLAB_BASELINE_MODES (comma list, default all of deferred_noshadow, deferred_vsm,
-// stochastic, pathtraced), SLAB_BASELINE_PT_SPP (default 256), and SLAB_BR_REVISION / SLAB_SARP_REVISION, copied into
+// stochastic, pathtraced), SLAB_BASELINE_PT_SPP (default 256), SLAB_BASELINE_REFLECTIONS=1 (ray-traced reflections in the raster
+// modes), and SLAB_BR_REVISION / SLAB_SARP_REVISION, copied into
 // every capture's sidecar. Per mode and repeat N the directory gets <lighting>/<mode>/<N>/{raw_sarp.surface.*.bin, hdr.bin}
 // (pathtraced: accumulation.dds) and a .capture.json sidecar. The furnace and black environments are copied from
 // make_fixtures.py's output into the renderer's textures/environment folder.
@@ -200,6 +201,8 @@ public sealed class MaterialBaselines : Scenario
             // experiment never collects a sample; path-traced material cost is inside PathTracePass and needs its own config.
             if (profile && mode.PathTraced) continue;
             ctx.Settings.Set("enableShadows", mode.Shadows);
+            // SLAB_BASELINE_REFLECTIONS=1: ray-traced reflections on in the raster modes.
+            if (Environment.GetEnvironmentVariable("SLAB_BASELINE_REFLECTIONS") == "1") ctx.Settings.Set("enableRayTracedReflections", !mode.PathTraced);
             ctx.Settings.Set("enableStochasticLighting", mode.Stochastic);
             ctx.Settings.Set("enablePathTracing", mode.PathTraced);
             ctx.Settings.Set("pathTracingAccumulate", mode.PathTraced);
@@ -252,6 +255,8 @@ public sealed class MaterialBaselines : Scenario
                 }
                 ctx.Log($"{mode.Name} {repeat}: captured to {directory}");
             }
+            // The program table's counts, the fixed path's work among them (old_path, old_path_peak: Materials_Cutover.md 14a, 14b).
+            ctx.Log($"{mode.Name}: programs {ctx.Commands.Invoke("material.programs")}");
         }
         ctx.Settings.Set("enablePathTracing", false);
         ctx.Settings.Set("pathTracingAccumulate", false);

@@ -139,29 +139,12 @@ bool CLodAssemblyDirectPartIdFromVisKey(uint64_t vis, out uint directPartId)
 }
 
 #if defined(PSO_TERRAIN)
-// The module's material views (MaterialWriteDebugView, materials.debug.v1) for the terrain's own surface.
+// The evaluation's own material views (MaterialWriteDebugView, materials.debug.v1) for the terrain's own surface. The surface
+// views come from the stored surface (MaterialsDebugViewFromSurface), as for every writer.
 bool BrTerrainWriteDebugView(uint2 pixel, uint view, TerrainSurface surface)
 {
     switch (view)
     {
-    case MATERIALS_DEBUG_VIEW_NORMAL:
-        MaterialsHostWriteDebugValue(pixel, surface.normalWS * 0.5 + 0.5);
-        return true;
-    case MATERIALS_DEBUG_VIEW_BASE_COLOR:
-        MaterialsHostWriteDebugValue(pixel, surface.albedo);
-        return true;
-    case MATERIALS_DEBUG_VIEW_METALLIC:
-        MaterialsHostWriteDebugValue(pixel, surface.metallic.xxx);
-        return true;
-    case MATERIALS_DEBUG_VIEW_ROUGHNESS:
-        MaterialsHostWriteDebugValue(pixel, surface.roughness.xxx);
-        return true;
-    case MATERIALS_DEBUG_VIEW_EMISSIVE:
-        MaterialsHostWriteDebugValue(pixel, surface.emissive);
-        return true;
-    case MATERIALS_DEBUG_VIEW_AO:
-        MaterialsHostWriteDebugValue(pixel, surface.ambientOcclusion.xxx);
-        return true;
     case MATERIALS_DEBUG_VIEW_GEOMETRIC_HEIGHT:
         MaterialsHostWriteDebugValue(pixel, surface.geometricHeightDebug.xxx);
         return true;

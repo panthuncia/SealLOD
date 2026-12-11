@@ -3,9 +3,10 @@
 
 // BasicRenderer's implementation of the CLod displacement interface (CLodHost/clod_material_displacement.hlsli). BR displaces by
 // material height maps, object triplanar height and terrain heights (the terrain RVT, else the direct terrain sample): the
-// arithmetic is reyesPatchCommon.hlsli's, which these forward to unchanged. A material row bound to a material program with a
-// displacement output displaces through the program instead, once the program table marks it live (clodProgramDisplacement.hlsli;
-// only in passes compiled with the host's displacement variant, MATERIALS_DISPLACEMENT_DISPATCH).
+// arithmetic is reyesPatchCommon.hlsli's, which these forward to unchanged. Content (every row but terrain) displaces only through
+// its material program's displacement output, once the program table marks it live (clodProgramDisplacement.hlsli; only in passes
+// compiled with the host's displacement variant, MATERIALS_DISPLACEMENT_DISPATCH). Until then it is not displaced (stage 14b):
+// the fixed atlas path displaces terrain only.
 
 #include "include/structs.hlsli"
 #include "include/reyesPatchCommon.hlsli"
@@ -17,7 +18,7 @@
 struct ClodHostDisplacementMaterial
 {
     MaterialInfo info;
-    uint programCase;        // the displacement dispatch's case of the row's program; 0: the fixed row displaces
+    uint programCase;        // the displacement dispatch's case of the row's program; 0: not displaced (terrain: its heights)
     uint programInstanceRow; // the program table's instance row
 };
 
@@ -62,6 +63,12 @@ bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial material)
 float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial material)
 {
     return ReyesGeometricDisplacementMagnitude(material.info);
+}
+
+// Whether the fixed atlas path displaces the row: terrain only. Content displaces through its program (stage 14b).
+bool ClodHostDisplacesFixed(ClodHostDisplacementMaterial material)
+{
+    return (material.info.materialFlags & MATERIAL_TERRAIN) != 0u;
 }
 
 // The UV set displacement samples. A patch whose page has fewer sets is not displaced.
@@ -188,7 +195,7 @@ void ClodHostDisplacePatchTriangle(
 #endif
     ReyesEvaluateDisplacedPatchTriangle(
         material.info,
-        displacementEnabled,
+        displacementEnabled && ClodHostDisplacesFixed(material),
         camera,
         reyesFadeStartDistance,
         reyesFadeEndDistance,
@@ -257,7 +264,7 @@ void ClodHostDisplacePatchTriangle(
 #endif
     ReyesEvaluateDisplacedPatchTriangle(
         material.info,
-        displacementEnabled,
+        displacementEnabled && ClodHostDisplacesFixed(material),
         sourcePosition0,
         sourcePosition1,
         sourcePosition2,

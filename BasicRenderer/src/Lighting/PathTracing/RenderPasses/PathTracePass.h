@@ -68,11 +68,18 @@ struct PathTraceState {
     uint64_t cachedPrograms = ~0ull;
     uint64_t tableLibrary = 0u;
     bool tablePrograms = false;
+    bool tableHasProxy = false;
+    // The frame the programs' group words were last uploaded (UploadGroups). The upload lands in a later frame, so a table made
+    // with new words traces nothing for two frames: hits would otherwise read the old words and shade through the general hit
+    // (stage 14b). Accumulation does not count those frames.
+    uint64_t groupsUploadFrame = ~0ull;
 
     // The table for this frame. The pipeline the published lens needs compiles on a worker: until it exists the last table
     // stays (its shader traces the surfaces for a polynomial it wasn't compiled with). Null until any has compiled. The state
     // object with the material programs' hit groups is built in the background too: until it exists, the last table made from
     // the same library stays (PathTracePrograms.h).
+    bool WordsLanded(uint64_t frame) const { return groupsUploadFrame == ~0ull || frame - groupsUploadFrame >= 2u; }
+
     std::shared_ptr<const br::render::RtShaderTable> CurrentTable(uint64_t frame) {
         std::scoped_lock lock(mutex);
         if (frame == tableFrame) return frameTable;
@@ -82,7 +89,7 @@ struct PathTraceState {
         const auto generation = manager.PipelineCacheGeneration();
         const uint64_t programRevision = programs->Revision();
         if (cachedWanted && table && published == cachedPublished && generation == cachedGeneration && programRevision == cachedPrograms) {
-            frameTable = table;
+            frameTable = WordsLanded(frame) ? table : nullptr;
             return frameTable;
         }
         cachedWanted = false;
@@ -94,7 +101,7 @@ struct PathTraceState {
         }
         const br::PipelineState* pipeline = manager.TryGetRayTracingPipeline(wanted);
         if (!pipeline && table) {
-            frameTable = table;
+            frameTable = WordsLanded(frame) ? table : nullptr;
             return frameTable;
         }
         const bool found = pipeline != nullptr;
@@ -116,15 +123,23 @@ struct PathTraceState {
             } else {
                 complete = false;
                 if (table && tableLibrary == selection.library) {
-                    frameTable = table;
+                    frameTable = WordsLanded(frame) ? table : nullptr;
                     return frameTable;
                 }
                 const uint64_t library = selection.library;
+                const bool proxy = selection.groupWords[0] != 0u;
                 selection = {};
                 selection.recipe = base;
                 selection.groupWords.assign(1u, 0u);
                 selection.library = library;
+                selection.awaitingProxy = proxy;
             }
+        }
+        // Until the proxy's hit group is in a table, rows bound to programs would shade through the general hit: no table yet,
+        // so the pass traces nothing (stage 14b). The proxy's closest hit is a store hit, in the table about 1 s after the base.
+        if (selection.awaitingProxy && selection.groupWords[0] == 0u && !(table && tableHasProxy)) {
+            frameTable = nullptr;
+            return frameTable;
         }
         if (!table || !table->IsCurrent(*pipeline)) {
             auto& device = DeviceManager::GetInstance();
@@ -140,14 +155,16 @@ struct PathTraceState {
                     selection.groupWords[0] != 0u ? ", the proxy's among them" : "");
             }
             tablePrograms = selection.programs != 0u;
+            tableHasProxy = selection.groupWords[0] != 0u;
             tableLibrary = selection.library;
             programs->UploadGroups(selection.groupWords);
+            groupsUploadFrame = frame;
         }
         cachedPrograms = programRevision;
         cachedWanted = found && complete;
         cachedPublished = published;
         cachedGeneration = generation;
-        frameTable = table;
+        frameTable = WordsLanded(frame) ? table : nullptr;
         return frameTable;
     }
     // Whether this frame's table has material programs' hit groups (kPathTraceProgramGroupsSlot binds only then).

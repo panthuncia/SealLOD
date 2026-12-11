@@ -70,7 +70,8 @@ bool CLodResolveNeedsWorldDerivatives(uint materialFlags)
 }
 
 // Displaces a Reyes micro-triangle's corners (ClodFetchSurfaceCorners) by the material's height, when the material has
-// geometric displacement (clodReyesDisplace.hlsli).
+// geometric displacement (clodReyesDisplace.hlsli). Terrain only: content displaces only through its program (stage 14b), as the
+// dicing (clodHostDisplacement.hlsli ClodHostDisplacesFixed).
 void CLodResolveDisplaceReyesPatch(
     ClodGeometrySample geo,
     ClodCamera cam,
@@ -81,8 +82,9 @@ void CLodResolveDisplaceReyesPatch(
     inout float3 patchPos1,
     inout float3 patchPos2)
 {
-    ClodReyesDisplacePatch(geo, cam, perFrame, materialInfo.geometricDisplacementEnabled != 0u, materialInfo.heightUvSetIndex,
-        reyesMaterialInfo, patchPos0, patchPos1, patchPos2);
+    ClodReyesDisplacePatch(geo, cam, perFrame,
+        materialInfo.geometricDisplacementEnabled != 0u && (reyesMaterialInfo.materialFlags & MATERIAL_TERRAIN) != 0u,
+        materialInfo.heightUvSetIndex, reyesMaterialInfo, patchPos0, patchPos1, patchPos2);
 }
 
 #if defined(PSO_TERRAIN) || defined(CLOD_RESOLVE_PATH_HIT)

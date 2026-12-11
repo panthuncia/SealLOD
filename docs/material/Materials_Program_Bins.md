@@ -32,7 +32,9 @@ A program bin is a compile-flag slot of the MaterialManager's registry under a s
   `PSO_CLOD_REYES_PATCH` or `PSO_CLOD_VOXEL`; these defines reach only host code. Since stage 4c2 a displacing program's
   Reyes variant is made at bind, and the preprocess compiles it. Since stage 5b the voxel variant is made at bind too, for
   a program bound to a material row whose CLod geometry has voxels; the preprocess compiles the voxel variant of every
-  two-sided program. A Reyes or voxel pixel of a bound material whose program has no such bin yet keeps its variant's bin.
+  two-sided program; since stage 14b the voxel rows of scene mesh instances are noted too. A Reyes or voxel pixel of a
+  bound material whose program has no such bin yet lists under the proxy's variant bin, which reads the row's proxy
+  instance (`MATERIALS_PROGRAM_PROXY`, `Materials::Programs::ProxyRows`).
   Once built and published, every binding into the program names it.
   The voxel's material is the side band's palette entry, as `ClodFetchVoxel` resolves it.
 - **Evaluation.** `materialProgramEvaluation.hlsli` (module) evaluates the program and runs the kernel's fit, compose and
@@ -42,8 +44,12 @@ A program bin is a compile-flag slot of the MaterialManager's registry under a s
   content row renders through a live family parent if one exists (stage 5d), else through the proxy program (stage 5c).
   The proxy is one built-in program that writes a constant surface from a small instance per material: base colour,
   metalness, roughness, F0 and emission, with a texture counted as a mid texel. It is compiled at startup and warmed by
-  the preprocess, with its Reyes patch and voxel variants. A row with no proxy instance, or bound while the proxy is not
-  built yet, renders through its own variant's bin. A row already live on another program keeps it.
+  the preprocess, with its Reyes patch and voxel variants; since stage 14b its table entry is made at the first commit.
+  A row already live on another program keeps it. Since stage 14b a row with no program of its own (no description, a
+  failed compile or bind) renders through the proxy for good (`BindRowToProxy`; no description: default arguments), a
+  row whose program's ray hit variant is not built yet takes the proxy's in reflections, and a blended row whose
+  program's forward bucket is not live is held in that bucket (drawn by no one) until it is. Only terrain rows (gap
+  `terrain`) keep the fixed evaluation.
 - **Coalescing.** Every 8 commits the table reads the per-bin pixel counts back. A live family member with 1 to 8,191
   pixels at two readbacks in a row moves its live rows to its smallest live superset in the family
   (`BR_MATERIAL_COALESCE_PIXELS`, 0 turns it off). Each moved row gets an instance of the parent, built from its family
@@ -113,10 +119,10 @@ gradients) and its outputs. Where a representation cannot supply an input, the h
 interface (`MaterialsHostInput` reports the input missing, or the host fills it). No representation-specific capability
 was needed:
 - A Reyes patch is displaced where CLod's dicing put it. Since stage 4c2 the dicing calls the program's displacement
-  (`EvaluateDisplacement`) for a row whose entry in `Materials::Programs::Displacement` (case, instance row) is set, and
-  the fixed material row otherwise. The fetch reads the same entry and displaces the same way
-  (`MaterialsProgramDisplacePatch`; the fixed path through `include/materials/clodReyesDisplace.hlsli`), so the two never
-  disagree. The dicer reaches programs through a generated dispatch, `MaterialsPrograms/d_<content hash>.hlsli`, a switch
+  (`EvaluateDisplacement`) for a row whose entry in `Materials::Programs::Displacement` (case, instance row) is set; since
+  stage 14b any other content row is not displaced (the fixed material row displaces terrain only). The fetch reads the
+  same entry and displaces the same way (`MaterialsProgramDisplacePatch`; terrain through
+  `include/materials/clodReyesDisplace.hlsli`), so the two never disagree. The dicer reaches programs through a generated dispatch, `MaterialsPrograms/d_<content hash>.hlsli`, a switch
   over the live displacing programs, compiled into CLod's Reyes passes through `MATERIALS_DISPLACEMENT_DISPATCH` and the
   host's point-only mode (`MATERIALS_HOST_POINT_ONLY`). A new dispatch builds in the background in every displacing pass;
   the entries name a program only once its case is in the dispatch CLod runs (Materials_Cutover.md stage 4c2). It shades with the displaced micro-triangle's normal while
@@ -286,7 +292,7 @@ bench, same machine), not a fresh run.
 - Bindings by material name serve the demo's command. Content binds by material row since OP5 stage 2
   (`BrMaterialProgramTable::BindRow`, `MaterialManager::BindContentProgram`; Materials_Cutover.md §5). A rebind of the
   same program repacks the row in place; a different program goes live when its bin does, and the old binding serves
-  until then. `UnbindRow` returns the row to its variant's bin when the material retires or stops being covered.
+  until then. `UnbindRow` clears the row's binding when the material retires.
 - A program with no instance rows retires after a grace period (600 commits, `BR_MATERIAL_PROGRAM_RETIRE_COMMITS`) and
   returns its bin; the registry reuses the slot for the next program (Materials_Cutover.md §5, stage 3a).
 - A content program reserves no record words when it is `maySimple`. Literals inside a library function's body are

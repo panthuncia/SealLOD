@@ -299,6 +299,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			pathTraceDefines.push_back(programDefines);
 			pathTraceProxy.push_back(true);
 			for (const auto& define : programDefines) all.push_back(define);
+			all.push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" }); // as the table registers the proxy (BrMaterialPrograms.cpp)
 			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL", L"PSO_CLOD_RAY_HIT" }) {
 				auto defs = all;
 				if (variant[0] != L'\0') defs.push_back({ variant, L"1" });

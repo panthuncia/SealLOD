@@ -91,7 +91,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | Done 2026-12-10 (§5). Equal to stage 12 within launch noise; region pass 3.22 to 3.10 ms. |
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | Split into 14a-14f below (2026-12-11) |
 | 14a | Isolated deletions and counters | Delete `slabTemplates.hlsli` and its test batch, CLod's Reyes atlas debug telemetry (`CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY`, which reads BR's `MaterialInfo`), the `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR` and `_ALLOW_GAPS` switches. Settle the `extension_kind` and `additional_textures` gaps (0 rows). Count old-path pixels or hits per consumer: main bins, voxel, Reyes, forward, deep visibility, RT, PT. | Build and ctest; counters reported on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
-| 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | In progress: path tracer load and deep visibility done 2026-12-11 (§5) |
+| 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
 | 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | |
 | 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. | |
 | 14e | Rows and templates | `MaterialEvalInfo` (with `materialTextureResolve.hlsl` and its pass), `OpenPBRMaterialInfo` (the program pixel's coat and fuzz flags come from metadata), the slab row's template fields, `SlabProgramRegistry`, the SlabGraph lowering, the template bits in the compile flags. `MaterialInfo` shrinks to a host row (textures, raster flags, OMM identity; every evaluation field goes, §4); it cannot go, since the program host, CLod's raster and displacement hosts and SARP read it. SlabCore's `ProgramTemplate` goes here too (§4). | Build, ctest, images equal to 14d. | |
@@ -3309,6 +3309,92 @@ Not done yet in 14b: the proxy for rows with no description, failed rows and gap
 non-static voxels and pending forward buckets; debug views from the encoded surface; the off baselines and removing
 `BR_MATERIAL_PROGRAMS=0`.
 
+### Stage 14b, part 2: the proxy takes every content row, debug views from the surface, the switch goes (done 2026-12-11)
+
+Part 1 is above. This part finishes the row: no content row reaches the old path in any mode. Terrain is the only row
+left on it.
+
+**The proxy takes every row without a live program of its own.**
+- Rows with no description, failed rows and rows whose binding failed bind to the proxy (`BindRowToProxy`). A row
+  offered to programs with no binding yet is bound to the default proxy before its compile is posted
+  (`MaterialManager`'s offer mutation), so no row waits on the fixed path while its program compiles. Terrain is the
+  exception: its rows keep `UnbindRow` and their own path.
+- A row that is live on the proxy and gets a new proxy instance moves to it (`MoveLiveRow`), with no unbound frame.
+- The proxy is made at the first commit (`EnsureProxyProgram`), and goes live as soon as it is ready, even with no row
+  waiting on it.
+- Geometry variants: a row whose program's Reyes or voxel variant is not live yet draws through the proxy's variant
+  bins. The proxy registry compiles with `MATERIALS_PROGRAM_PROXY`, and the preprocess warms it. Non-static voxels
+  report their rows (`NoteVoxelMaterialRow`, from the mesh manager and residency service), so they get bins too.
+- Forward buckets: an unpublished bucket's rows are held (`kForwardBucketHeld`, also before the bucket is first
+  published). The program surface and the fixed resolve both discard held rows (`ClodHostForwardHeld`), so a frame
+  draws a transparent row late rather than through the fixed path. The first fixtures run showed 109,615 fixed forward
+  fragments in the frame before the blended bucket was published; now 0.
+- RT reflections: a row with a proxy row and no live ray hit of its own takes the proxy's hit bin.
+- Path tracer: the pass holds its output until the proxy table exists (`awaitingProxy`, `tableHasProxy`). A table is
+  also not used until its group words upload has landed, two frames after it (`PathTraceState::WordsLanded`); held
+  frames do not accumulate. Without that, SaveLab's first proxy table frame sent 1,004,726 hits through the general hit.
+
+**Reyes displaces content only through programs.** The fixed atlas displacement in the Reyes host, the program
+pixel's Reyes branch and the CLod resolve now run for terrain only (`ClodHostDisplacesFixed`). Until a row's
+displacement is live, its patches are not displaced. The `BR_TEST_REYES_DICE_FIXED` switch is gone.
+
+**Deep visibility has no fixed path.** Part 1 left Reyes patches' nodes to the resolve's fixed path. Deep-visibility
+transparency now rasterizes clusters only: the Reyes deep-visibility raster is deleted (`reyesPatchDeepVisibilityRaster.hlsl`,
+its root constants and `ReyesDeepVisibilityRasterizationPass`; ClusterLOD), and `DeepVisibilityResolve.hlsl` composites
+shaded nodes only. The deep visibility counter is 0 by construction.
+
+**Debug views from the encoded surface.** `MaterialsDebugViewFromSurface` (`materialDebug.hlsli`) decodes the guide
+targets in `deferred.hlsl` (`DeferredWriteMaterialDebugView`), one implementation for every program. The views in
+`materialInputs.hlsli` and `canonicalSurfaceDebug.hlsli` are gone. Fixtures, new against old, mean |difference|:
+normal 0.0004, albedo 0.0002, metallic 0.0003, roughness 0.0002, emissive 0.0001, AO 0.043. AO differs because the old
+view read the material's AO input and the new one reads the AO the writer stores.
+
+**Old-path peak.** The table now keeps the fieldwise peak of the old-path counters (`MaterialProgramStats::oldPathPeak`,
+the demo's `material.programs` JSON field `old_path_peak`). The first non-terrain old-path work in a session logs once
+at warn level ("Material programs (old path): first non-terrain work"). `MaterialBaselines.cs` logs the programs
+stats after each mode and takes `SLAB_BASELINE_REFLECTIONS=1` to turn on RT reflections in the raster modes.
+
+**Off baselines, then the switch goes.** Off captures (`BR_MATERIAL_PROGRAMS=0`, pre-14b build) are stored in
+`build/material_baselines_off` (SARP tree, 4.2 GB): fixtures (`sky_sun`), gltfext, glint, kinds and gltfcoat, each
+deferred VSM, stochastic and path traced (64 spp), two repeats. `BR_MATERIAL_PROGRAMS` is then removed.
+
+**Counters.** Non-terrain old-path peak over each run, every field (bins, voxel, Reyes, forward, deep visibility, RT,
+PT):
+
+| Run | Modes | Non-terrain peak | Terrain |
+|---|---|---|---|
+| Demo fixtures, gltfext, glint, kinds, gltfcoat | deferred VSM, stochastic, path traced (AVBOIT) | 0 | none in these scenes |
+| Demo fixtures, deep visibility (`BR_DEMO_CLOD_TRANSPARENCY=0`) + RT reflections | deferred VSM, stochastic | 0 | none |
+| SaveLab | stochastic + RT reflections | 0 (no first-work warning) | bin pixels 139,777 then 47,938 per frame; reflection hits about 360,000 per 8 frames |
+| SaveLab | path traced | 0: general hits 0 from the first frame | 2.4-3.6 million hits per 7-8 frames |
+
+SaveLab readiness: stochastic 2.1 s after the pipe opened, path traced 1.4 s (first table: 15 hit groups with the
+proxy); 0 compiles in either. 18 programs, 4,005 rows live, 1 gap (terrain).
+
+**Images against the off baselines.** `material_image_compare.py`, tile_max on against off / off against off (raster
+repeat 2, path traced repeat 1):
+
+| Scene | Deferred VSM | Stochastic | Path traced |
+|---|---|---|---|
+| fixtures | 0.030 / 0.016 | 0.018 / 0.021 | 0.035 / 0.0018 |
+| gltfext | 0.060 / 0.014 | 0.050 / 0.029 | 0.0068 / 0 |
+| glint | 0.71 / 0.46 | 0.108 / 0.60 | 0.0071 / 0.0072 |
+| kinds | 0.0147 / 0.0119 | 0.0150 / 0.0216 | 0.0002 / 0.0002 |
+| gltfcoat | 0.0123 / 0.0110 | 0.0155 / 0.0150 | 0.0024 / 0.0024 |
+
+Mean absolute difference is at the off/off noise everywhere, and luminance ratios within 1e-4. On against off has
+always run somewhat above the A/A tolerances (stage 2 measured fixtures deferred 0.021, gltfext 0.030). gltfext's high
+tiles are specular highlights (radiance about 7) with equal tile means; glint's are sparkle. The fixtures path traced
+tile (y about 688, x 1700-1760, +0.7%) is in the pre-change on capture too. Deferred repeat 1 is an unsettled outlier
+(0.147) and is not used.
+
+**Displaced panel: D15** (§7). With program displacement live, the panel shows long rods (3.4% mean against off). The
+pre-14b build shows the same once its displacement variant builds, so it is not from this stage, but 14b makes the
+program path the only one for content.
+
+**Gate.** `build.cmd 16 all` with deploy, preprocess exit 0, ctest 174 of 174 passed (`-E "[Hh]air|Vulkan"`, -j16).
+`Audit-RendererBoundaries.py` 0 violations; the header inventory is regenerated.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -3392,3 +3478,4 @@ Open for stage 2:
 | C9 | An after-graph readback capture (`ReadbackCaptureService::RequestReadbackCaptureAfterGraph`) asked for just before a graph rebuild can wait seconds for its answer, and then answers with old contents. | Open, not investigated | Seen once in four launches of the displaced panel (D12): the program table's three requests made at model-ready were answered together 4.5 s later, when the next request was. The likely cause is a submission on the client of a graph that the rebuild replaced. Callers that need prompt answers retry; the program table does after 16 commits. |
 | D13 | A displaced surface dices from its height's bootstrap mip for about 0.6 s after its program goes live, until the first footprint loads the window. | Fixed in 14a (2026-12-11) | Visible as a pop when displaced content appears. Fix: when a row with displacement binds and when it goes live, the program table reports the textures of its displacement slice's roles at the finest footprint (`BrMaterialProgramTable::ReportDisplacementTextures`). The roles come from the program's static slice metadata, so no texture is special-cased. The readback's footprints take over at the next ticks, and the window comes down after streaming's 5 s downgrade wait. Measured on the displaced panel: the height's mip 0 is resident 0.43 s before the row goes live, where it arrived 0.6 s after before. |
 | D14 | Every frame graph rebuild in deep visibility failed: "Publication snapshot shape disagrees with admission" for the head pointer texture in `DeepVisibilityResolvePass`. Mode changes and the first capture both rebuild, so deep visibility could not be switched or captured. | Fixed in 14b (2026-12-11) | It was there before 14b (checked with the port reverted). The pass rebound a recreated head pointer texture in place (`RebindsConcreteResources`), and the texture a graph build makes for itself had no admitted layout. The pass now declares it again, as the capture raster does. |
+| D15 | The displaced test panel (`displaced_panel.usda`, `BR_TEST_REYES_ANY_HEIGHT=1`) shows long rod artifacts once its program displacement goes live: 3.4% mean difference against the off baseline, tile max 3.9. | Open (found in 14b, 2026-12-11) | There before 14b: the pre-14b build shows the same numbers once its displacement variant builds (an earlier match came from a run where it never built). Not from 14b's shader edits, the offer-time proxy or the RVT (each checked by reverting it). The program's value is clamped to the role's range [0, 0.25] (heightScale 0.25, object surface mode 2), so the cause is unknown. 14b makes the program path the only one for content displacement, so this now shows wherever programs displace. |

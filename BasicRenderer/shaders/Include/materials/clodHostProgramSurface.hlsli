@@ -41,7 +41,8 @@ bool ClodHostEvaluateSurface(inout ClodGeometrySample geo, ClodCamera cam, out C
     StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     const uint4 binding = bindings[ClodHostMaterialDataIndex(geo.materialSlot)];
-    if (binding.x == 0u)
+    // A row held in this bucket is not live on the program yet (clodHostMaterial.hlsli): it draws nothing.
+    if (binding.x == 0u || ClodHostForwardHeld(geo.materialSlot))
     {
         return false;
     }

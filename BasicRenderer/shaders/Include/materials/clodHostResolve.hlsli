@@ -13,7 +13,21 @@
 
 typedef ClodShadingSample ClodHostSurface;
 
-#define ClodHostEvaluateSurface ResolveClodShadingSampleFromGeometry
+#include "include/materials/clodHostMaterial.hlsli"
+
+// A row held for its blended program (clodHostMaterial.hlsli BR_MATERIAL_FORWARD_BUCKET_HELD, stage 14b) is not evaluated
+// here: it draws nothing until its program's forward bucket is live, never through the fixed forward path.
+bool ClodHostEvaluateFixedSurface(inout ClodGeometrySample geo, ClodCamera cam, out ClodShadingSample sample)
+{
+    if (ClodHostForwardHeld(geo.materialSlot))
+    {
+        sample = (ClodShadingSample)0;
+        return false;
+    }
+    return ResolveClodShadingSampleFromGeometry(geo, cam, sample);
+}
+
+#define ClodHostEvaluateSurface ClodHostEvaluateFixedSurface
 #define ClodHostSurfaceLinearDepth(s) ((s).linearDepth)
 #endif
 

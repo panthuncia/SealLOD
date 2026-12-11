@@ -3024,7 +3024,14 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                     { "forward", stats.oldPath.forward }, { "deep_visibility", stats.oldPath.deepVisibility },
                     { "ray_hits", stats.oldPath.rayHits }, { "ray_hits_terrain", stats.oldPath.rayHitsTerrain },
                     { "path_hits", stats.oldPath.pathHits }, { "path_hits_terrain", stats.oldPath.pathHitsTerrain },
-                    { "frames", stats.oldPath.frames } } } };
+                    { "frames", stats.oldPath.frames } } },
+                // Each count's largest value since launch (stage 14b's gate).
+                { "old_path_peak", nlohmann::json{ { "main_pixels", stats.oldPathPeak.mainPixels },
+                    { "voxel_pixels", stats.oldPathPeak.voxelPixels }, { "reyes_pixels", stats.oldPathPeak.reyesPixels },
+                    { "terrain_pixels", stats.oldPathPeak.terrainPixels }, { "forward", stats.oldPathPeak.forward },
+                    { "deep_visibility", stats.oldPathPeak.deepVisibility }, { "ray_hits", stats.oldPathPeak.rayHits },
+                    { "ray_hits_terrain", stats.oldPathPeak.rayHitsTerrain }, { "path_hits", stats.oldPathPeak.pathHits },
+                    { "path_hits_terrain", stats.oldPathPeak.pathHitsTerrain } } } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
             const uint32_t x = request.args.at("x").get<uint32_t>();

@@ -49,22 +49,6 @@ namespace {
 	constexpr std::string_view kTextureStreamingFeedbackReadbackAnchorPass = "MenuRenderPass";
 	constexpr bool kEnableMaterialStateGraph = true;
 
-	// BR_MATERIAL_PROGRAMS (default on): content materials the library function covers are evaluated by compiled programs
-	// (docs/material/Materials_Cutover.md stage 2). 0 keeps every material on its variant's bin.
-	bool MaterialProgramsEnabled() {
-		static const bool enabled = [] {
-			char* value = nullptr;
-			size_t length = 0;
-			bool on = true;
-			if (_dupenv_s(&value, &length, "BR_MATERIAL_PROGRAMS") == 0 && value != nullptr) {
-				on = !(value[0] == '0' || value[0] == 'f' || value[0] == 'F' || value[0] == 'n' || value[0] == 'N');
-			}
-			std::free(value);
-			return on;
-		}();
-		return enabled;
-	}
-
 	const std::string& MaterialTextureTraceFilter() {
 		static const std::string filter = [] {
 			char* value = nullptr;
@@ -983,12 +967,18 @@ struct MaterialManager::ContentCompileResult {
 void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArtifact& row) {
 	// Every admission path lands its row here: the batched usage commit (static import, SARP) and a flushed material's row
 	// reservation. The offer is posted, because this runs under the registry lock; the conversion and compile then run on
-	// workers (EnqueueContentCompile) and the bind comes back as another posted mutation. Until then the row renders on its
-	// variant's bin, so binding is not on the load's critical path (Materials_Cutover.md stage 2d).
-	if (!MaterialProgramsEnabled() || !m_programTable) return;
+	// workers (EnqueueContentCompile) and the bind comes back as another posted mutation, so binding is not on the load's
+	// critical path (Materials_Cutover.md stage 2d). Until then a row with no binding renders through the proxy with default
+	// arguments (stage 14b), never the fixed path; terrain rows keep the terrain evaluation.
+	if (!m_programTable) return;
 	PostMaterialMutation([this, job = ContentCompileJob{ row.materialID, row.materialSlot, row.sourceRevision, row.name,
 		row.programSource }]() mutable {
 		if (!ContentRowCurrent(job)) return;
+		const bool terrain = job.source && job.source->sourceFamily == MaterialSourceFamily::SarpTerrain;
+		if (!terrain && !m_programTable->RowHasBinding(job.slot)) {
+			if (const auto proxy = br::render::MakeBrMaterialProxyInstance({}))
+				m_programTable->BindRowToProxy(job.slot, *proxy, [](uint32_t, const slab::mg::RoleBinding&) { return ::materials::ProgramTextureBinding{}; });
+		}
 		EnqueueContentCompile(std::move(job));
 	});
 }
@@ -1047,7 +1037,12 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	};
 	const std::shared_ptr<const MaterialDescription>& source = result.job.source;
-	if (!source) return result;
+	if (!source) {
+		// The proxy with default arguments (stage 14b): the row still renders through a program.
+		result.proxy = br::render::MakeBrMaterialProxyInstance({});
+		finish();
+		return result;
+	}
 	result.converted = br::materials::BuildMaterialDescriptionGraph(*source);
 	if (result.converted.gaps != 0u) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
@@ -1066,18 +1061,39 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 }
 
 void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& result) {
-	if (!MaterialProgramsEnabled() || !m_programTable) return;
+	if (!m_programTable) return;
 	if (!ContentRowCurrent(result.job)) return;
 	ZoneScopedN("MaterialManager::ApplyContentCompileResult");
 	ContentProgramStats& stats = m_contentProgramStats;
 	const unsigned int materialSlot = result.job.slot;
 	const std::string& name = result.job.name;
+	// A role's texture: the asset's SRV (the white fallback until it has an image; streamed images resolve on the GPU by the
+	// streaming id), its sampler, and whether its view decodes sRGB (the asset was loaded as sRGB).
+	const MaterialTextureFallbacks fallbacks = TextureFallbacks();
+	const auto resolve = [&](uint32_t, const slab::mg::RoleBinding& role) {
+		::materials::ProgramTextureBinding t;
+		const auto found = result.converted.textures.find(role.file);
+		if (found == result.converted.textures.end() || !found->second || !m_descriptorService) return t;
+		const std::shared_ptr<TextureAsset>& texture = found->second;
+		const auto image = texture->ImagePtr();
+		if (!image && fallbacks.white == MaterialTextureFallbacks::kUnset) return t;
+		t.descriptorIndex = image ? image->GetSRVInfo(0).slot.index : fallbacks.white;
+		t.samplerIndex = texture->SamplerDescriptorIndex(*m_descriptorService);
+		t.streamingTextureID = IsMaterialTextureStreamingEnabledSetting() ? texture->GetStreamingTextureID() : 0u;
+		t.srgbView = texture->Meta().preferSRGB;
+		return t;
+	};
+	// A row with no program of its own renders through the proxy (stage 14b); without a proxy instance it keeps its variant.
+	const auto toProxy = [&] {
+		if (result.proxy) m_programTable->BindRowToProxy(materialSlot, *result.proxy, resolve);
+		else m_programTable->UnbindRow(materialSlot);
+		SetSlotCoverage(materialSlot, {});
+	};
 	switch (result.outcome) {
 	case ContentCompileResult::Outcome::NoDescription:
 		++stats.noDescription;
-		spdlog::info("Material programs: '{}' keeps the old path (no description)", name);
-		m_programTable->UnbindRow(materialSlot);
-		SetSlotCoverage(materialSlot, {});
+		spdlog::info("Material programs: '{}' has no description; it renders through the proxy", name);
+		toProxy();
 		return;
 	case ContentCompileResult::Outcome::Gap:
 		++stats.gapRows;
@@ -1091,10 +1107,9 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		return;
 	case ContentCompileResult::Outcome::Failed:
 		++stats.failedRows;
-		spdlog::warn("Material programs: '{}' does not compile; it keeps its variant's bin:\n{}", name,
+		spdlog::warn("Material programs: '{}' does not compile; it renders through the proxy:\n{}", name,
 			slab::mg::FormatDiagnostics(result.compiled.diagnostics));
-		m_programTable->UnbindRow(materialSlot);
-		SetSlotCoverage(materialSlot, {});
+		toProxy();
 		return;
 	case ContentCompileResult::Outcome::Compiled:
 		break;
@@ -1117,29 +1132,12 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	binding.program = compiled.program;
 	binding.instance = compiled.instance;
 	binding.source = sourceIt->second;
-	// A role's texture: the asset's SRV (the white fallback until it has an image; streamed images resolve on the GPU by the
-	// streaming id), its sampler, and whether its view decodes sRGB (the asset was loaded as sRGB).
-	const MaterialTextureFallbacks fallbacks = TextureFallbacks();
-	const auto resolve = [&](uint32_t, const slab::mg::RoleBinding& role) {
-		::materials::ProgramTextureBinding t;
-		const auto found = result.converted.textures.find(role.file);
-		if (found == result.converted.textures.end() || !found->second || !m_descriptorService) return t;
-		const std::shared_ptr<TextureAsset>& texture = found->second;
-		const auto image = texture->ImagePtr();
-		if (!image && fallbacks.white == MaterialTextureFallbacks::kUnset) return t;
-		t.descriptorIndex = image ? image->GetSRVInfo(0).slot.index : fallbacks.white;
-		t.samplerIndex = texture->SamplerDescriptorIndex(*m_descriptorService);
-		t.streamingTextureID = IsMaterialTextureStreamingEnabledSetting() ? texture->GetStreamingTextureID() : 0u;
-		t.srgbView = texture->Meta().preferSRGB;
-		return t;
-	};
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
 	if (!error.empty()) {
 		++stats.failedRows;
-		spdlog::warn("Material programs: '{}' does not bind ({}); it keeps its variant's bin", name, error);
-		m_programTable->UnbindRow(materialSlot);
-		SetSlotCoverage(materialSlot, {});
+		spdlog::warn("Material programs: '{}' does not bind ({}); it renders through the proxy", name, error);
+		toProxy();
 		return;
 	}
 	++stats.bound;
@@ -1202,7 +1200,7 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 }
 
 void MaterialManager::LogContentProgramStats(bool force) {
-	if (!MaterialProgramsEnabled() || !m_programTable) return;
+	if (!m_programTable) return;
 	const ContentProgramStats& stats = m_contentProgramStats;
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();

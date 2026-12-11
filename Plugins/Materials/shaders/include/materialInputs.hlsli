@@ -308,29 +308,13 @@ float3x3 cotangent_frame_from_derivs(
     return float3x3(T * invmax, B * invmax, N);
 }
 
-// Writes the active material debug view (materials.debug.v1) at a pixel; false when the view is not one of the module's.
+// Writes the active material debug view (materials.debug.v1) at a pixel when it is one of the evaluation's own; false otherwise.
+// The surface views (normal, base colour, metallic, roughness, emission, AO) come from the stored surface for every writer
+// (MaterialsDebugViewFromSurface).
 bool MaterialWriteDebugView(uint2 pixel, uint view, MaterialInputs materialInputs)
 {
     switch (view)
     {
-    case MATERIALS_DEBUG_VIEW_NORMAL:
-        MaterialsHostWriteDebugValue(pixel, materialInputs.normalWS * 0.5 + 0.5);
-        return true;
-    case MATERIALS_DEBUG_VIEW_BASE_COLOR:
-        MaterialsHostWriteDebugValue(pixel, materialInputs.albedo);
-        return true;
-    case MATERIALS_DEBUG_VIEW_METALLIC:
-        MaterialsHostWriteDebugValue(pixel, materialInputs.metallic.xxx);
-        return true;
-    case MATERIALS_DEBUG_VIEW_ROUGHNESS:
-        MaterialsHostWriteDebugValue(pixel, materialInputs.roughness.xxx);
-        return true;
-    case MATERIALS_DEBUG_VIEW_EMISSIVE:
-        MaterialsHostWriteDebugValue(pixel, materialInputs.emissive);
-        return true;
-    case MATERIALS_DEBUG_VIEW_AO:
-        MaterialsHostWriteDebugValue(pixel, materialInputs.ambientOcclusion.xxx);
-        return true;
     case MATERIALS_DEBUG_VIEW_GEOMETRIC_HEIGHT:
         MaterialsHostWriteDebugValue(pixel, materialInputs.geometricHeightDebug.xxx);
         return true;

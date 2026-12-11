@@ -62,8 +62,8 @@
 // The passes build a new dispatch in the background and report which one they run (SetBrMaterialDisplacementDispatchActive);
 // the table marks a row's displacement live (Materials::Programs::Displacement) only while the active dispatch has its case and
 // the program's Reyes variant is live, so the dicing and the program's Reyes fetch switch together. A displacing program's
-// Reyes variant is made when it is first bound, not on demand. BR_TEST_REYES_DICE_FIXED=1 never marks a row live: Reyes keeps
-// the fixed row with programs on (the stage's image check).
+// Reyes variant is made when it is first bound, not on demand. Until a row's displacement is live it is not displaced: Reyes
+// displaces content only through programs (stage 14b; terrain by its own heights).
 //
 // Coalescing (stage 5d; docs/material/Materials_Fit.md §9): every 8 commits the table reads the per-bin pixel counts back
 // (Materials::Evaluation::PixelCounts). A live content program of a coalescing family whose bin had 1 to 8,191 pixels at two
@@ -288,6 +288,13 @@ namespace br::render {
 		// With `proxy`, a row not yet live renders through the proxy program with that instance until the binding goes live.
 		std::string BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve,
 			const slab::mg::Instance* proxy = nullptr);
+		// Acceptance domain. A row with no program of its own (no description, a failed compile or bind; Materials_Cutover.md
+		// stage 14b): it renders through the proxy program with this instance for good. Unbinds what the row had.
+		void BindRowToProxy(uint32_t materialRow, const slab::mg::Instance& proxy, const ::materials::ResolveProgramTexture& resolve);
+		// Whether the row has any binding: live, pending or a proxy instance.
+		bool RowHasBinding(uint32_t materialRow) const {
+			return m_liveRows.contains(materialRow) || m_rowInstances.contains(materialRow) || m_rowProxies.contains(materialRow);
+		}
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
 		// Its instance rows are freed for reuse.
 		void UnbindRow(uint32_t materialRow);
@@ -354,6 +361,8 @@ namespace br::render {
 		void RequestFootprintReadback();
 		// The old-path counters (stage 14a): the last readback taken and logged when it changed, then the next asked for.
 		void TakeOldPathCounters();
+		// Folds m_oldPath into the peaks; the first non-terrain work is logged at once, not rate limited (stage 14b's gate).
+		void NoteOldPathPeak();
 		// D13: a displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback.
 		void ReportDisplacementTextures(uint32_t instanceRow, uint32_t programIndex);
 		void RequestOldPathReadback();
@@ -456,6 +465,8 @@ namespace br::render {
 		ActiveBinsSource m_activeBins;
 		br::diagnostics::MaterialOldPathCounts m_oldPath;
 		br::diagnostics::MaterialOldPathCounts m_loggedOldPath;
+		br::diagnostics::MaterialOldPathCounts m_oldPathPeak;
+		bool m_loggedFirstOldPath = false;
 		std::chrono::steady_clock::time_point m_lastOldPathLog{};
 		uint32_t m_commitsSincePixelReadback = 0;
 		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
@@ -464,6 +475,9 @@ namespace br::render {
 		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;
 		// Per material row: its forward buckets + 1 for unskinned and skinned geometry, or 0 (stage 6c).
 		struct ForwardBucketEntry { uint32_t unskinned = 0, skinned = 0; };
+		// A forward entry's bit: the row is held in the bucket, not drawn (clodHostMaterial.hlsli BR_MATERIAL_FORWARD_BUCKET_HELD).
+		static constexpr uint32_t kForwardBucketHeld = 0x80000000u;
+		uint32_t m_forwardHeldRows = 0;
 		std::shared_ptr<DynamicStructuredBuffer<ForwardBucketEntry>> m_forwardBuckets;
 		bool m_skinnedGeometry = false; // a published bucket has been skinned: programs acquire their skinned forward buckets
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_rayHitBins;     // per material row: its ray hits' bin, or ~0

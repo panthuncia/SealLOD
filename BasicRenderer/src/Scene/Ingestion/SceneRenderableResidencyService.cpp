@@ -84,6 +84,10 @@ std::unique_ptr<org::BufferView> SceneRenderableResidencyService::AllocateMeshOv
         .AllocatePerMeshOverrideBuffer(data);
 }
 
+void SceneRenderableResidencyService::NoteVoxelMaterialRow(const Mesh& mesh, unsigned int materialRow) const {
+    Storage(m_meshes, "Renderable residency geometry storage is unavailable").NoteVoxelMaterialRow(mesh, materialRow);
+}
+
 void SceneRenderableResidencyService::ReleaseMeshOverride(
     std::unique_ptr<org::BufferView>& view) const {
     Storage(m_meshes, "Renderable residency geometry storage is unavailable")

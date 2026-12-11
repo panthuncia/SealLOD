@@ -391,6 +391,7 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 			m_sceneIngestionServices.renderables->MergeReyesUvDensity(
 				*meshInstance->GetMesh(),
 				*effectiveMaterial);
+			m_sceneIngestionServices.renderables->NoteVoxelMaterialRow(*meshInstance->GetMesh(), materialDataIndex);
 			const auto materialEvalVariants =
 				ComposeMaterialEvalVariantSet(*meshInstance->GetMesh(), *effectiveMaterial);
 			auto acquireCompileFlags = [&](MaterialCompileFlags flags) {
@@ -850,6 +851,7 @@ bool Scene::SetMeshInstanceMaterialOverride(flecs::entity entity, std::size_t me
 		m_sceneIngestionServices.renderables->MergeReyesUvDensity(
 			*mesh,
 			*material);
+		m_sceneIngestionServices.renderables->NoteVoxelMaterialRow(*mesh, materialDataIndex);
 		const auto materialEvalVariants = ComposeMaterialEvalVariantSet(*mesh, *material);
 		const auto materialEvalCompileFlagsID =
 			m_sceneIngestionServices.renderables->AcquireCompileFlags(materialEvalVariants.regular);

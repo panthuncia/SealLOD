@@ -30,6 +30,8 @@ public:
     void ReleaseRasterBucket(MaterialRasterFlags flags) const;
 
     std::unique_ptr<org::BufferView> AllocateMeshOverride(const PerMeshCB& data) const;
+    // The material row a mesh instance draws with, for its voxel geometry's program variant (MeshManager::NoteVoxelMaterialRow).
+    void NoteVoxelMaterialRow(const Mesh& mesh, unsigned int materialRow) const;
     void ReleaseMeshOverride(std::unique_ptr<org::BufferView>& view) const;
     bool MaterializeMesh(std::shared_ptr<Mesh>& mesh, bool reordered) const;
     bool MaterializeInstance(MeshInstance& instance, bool reordered) const;

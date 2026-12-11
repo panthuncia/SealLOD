@@ -53,24 +53,41 @@ uint ClodHostMaterialBin(uint materialSlot, uint featureMask)
 // bucket per geometry key, the base bucket's skinned bit (BR_MATERIAL_RASTER_FLAGS_SKINNED in Materials::Programs::BucketFlags):
 // a row's entry is (bucket + 1 without it, bucket + 1 with it), 0 while not live. Reyes patches keep their own bucket: AVBOIT
 // rasterizes clusters only.
+//
+// An entry with BR_MATERIAL_FORWARD_BUCKET_HELD names the bucket of a program the row is not live on yet (stage 14b): the row
+// draws in that bucket and its kernel discards it (ClodHostForwardHeld), so it draws nothing until it is live.
+#define BR_MATERIAL_FORWARD_BUCKET_HELD 0x80000000u // BrMaterialPrograms.h kForwardBucketHeld
+
+uint ClodHostForwardEntry(ClodHostMaterialRecord record)
+{
+    StructuredBuffer<uint2> forwardBuckets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ForwardBuckets)];
+    const uint2 forward = forwardBuckets[record.materialDataIndex];
+    if (all(forward == 0u))
+    {
+        return 0u;
+    }
+    StructuredBuffer<uint> bucketFlags = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::BucketFlags)];
+    return (bucketFlags[record.rasterBucket] & BR_MATERIAL_RASTER_FLAGS_SKINNED) != 0u ? forward.y : forward.x;
+}
+
 uint ClodHostRasterBucket(uint materialSlot, uint featureMask)
 {
     const ClodHostMaterialRecord record = ClodHostLoadMaterialRecord(materialSlot);
     if ((featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) == 0u)
     {
-        StructuredBuffer<uint2> forwardBuckets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ForwardBuckets)];
-        const uint2 forward = forwardBuckets[record.materialDataIndex];
-        if (any(forward != 0u))
+        const uint bucket = ClodHostForwardEntry(record) & ~BR_MATERIAL_FORWARD_BUCKET_HELD;
+        if (bucket != 0u)
         {
-            StructuredBuffer<uint> bucketFlags = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::BucketFlags)];
-            const uint bucket = (bucketFlags[record.rasterBucket] & BR_MATERIAL_RASTER_FLAGS_SKINNED) != 0u ? forward.y : forward.x;
-            if (bucket != 0u)
-            {
-                return bucket - 1u;
-            }
+            return bucket - 1u;
         }
     }
     return record.rasterBucket;
+}
+
+// Whether a cluster's row is held in its forward bucket (above).
+bool ClodHostForwardHeld(uint materialSlot)
+{
+    return (ClodHostForwardEntry(ClodHostLoadMaterialRecord(materialSlot)) & BR_MATERIAL_FORWARD_BUCKET_HELD) != 0u;
 }
 
 // BR's material table row for a slot: what BR's material evaluation reads material data with.

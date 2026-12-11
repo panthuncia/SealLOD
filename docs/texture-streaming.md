@@ -29,7 +29,7 @@ Both keep the minimum (finest) value through a wave-reduced `InterlockedMin`, an
 triplanar planes) to the slot its row names (`MaterialInfo::streamingFeedbackSlot`, the row's slot + 1, stamped by
 `MaterialManager::JournalMaterialRow`). Samples inside the scope write nothing of their own.
 
-**Material programs** (`BR_MATERIAL_PROGRAMS`) write one footprint per (instance row, coordinate base) to their own
+**Material programs** write one footprint per (instance row, coordinate base) to their own
 buffer (`Materials::Programs::Footprints`, contract in `Plugins/Materials/shaders/include/materialFootprint.hlsli`).
 Their samples write nothing. `BrMaterialProgramTable` reads the buffer back every 8 commits, turns each texture role's
 base footprint plus its static log2 offset (SlabCore `AnalyzeFeedback`) into a footprint for the role's texture, and

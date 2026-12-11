@@ -36,9 +36,9 @@ public sealed class ProgramKinds : Scenario
         ctx.Camera.Fov(40).LookAt(eye: (0, 1.4, 3.6), target: (0, 0.5, 0.0));
 
         for (int n = 0; n < 2; n++) await Capture(ctx, Path.Combine(root, n.ToString()), "fixed path");
-        // Since stage 4e the kind spheres' content descriptions bind to programs themselves, so the fixed path above is the
-        // programs' path unless BR_MATERIAL_PROGRAMS=0. A name binding replaces a row's content binding: the live row count stays
-        // and the program count grows.
+        // Since stage 4e the kind spheres' content descriptions bind to programs themselves, so the "fixed path" captures above
+        // are the content programs' path. A name binding replaces a row's content binding: the live row count stays and the
+        // program count grows.
         var initial = ctx.Commands.Invoke("material.programs");
         int before = initial.GetProperty("live_rows").GetInt32(), programsBefore = initial.GetProperty("programs").GetInt32();
         foreach (var b in Bindings) {

@@ -144,7 +144,7 @@ namespace br::render {
                 ::materials::res::Rows::BindingSpans); // MATERIAL_EVAL_BINDING_SPANS
             // Compiled program bins (materials_program_host.hlsli, materials_program_pixel.hlsli).
             builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement);
+                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
             // Their footprint feedback (materialFootprint.hlsli), which texture streaming's requests come from.
             builder.UnorderedAccess(program_res::Footprints);
             builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
@@ -246,7 +246,7 @@ namespace br::render {
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
                 Builtin::SkeletonResources::InverseSkinMatrices, Builtin::PerMaterialOpenPBRDataBuffer);
             builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement);
+                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
             // Materials seen in reflections ask for their mips like any others.
             builder.UnorderedAccess(program_res::Footprints);
             builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);

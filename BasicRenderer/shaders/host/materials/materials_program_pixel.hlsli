@@ -107,7 +107,10 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
     }
     else
     {
-        ClodReyesDisplacePatch(geo, cam, perFrame, material.geometricDisplacementEnabled != 0u, material.heightUvSetIndex,
+        // Content displaces only through its program (stage 14b): the fixed atlas path is terrain's (as the dicing,
+        // clodHostDisplacement.hlsli ClodHostDisplacesFixed).
+        ClodReyesDisplacePatch(geo, cam, perFrame,
+            material.geometricDisplacementEnabled != 0u && (material.materialFlags & MATERIAL_TERRAIN) != 0u, material.heightUvSetIndex,
             ClodReyesDisplacementInfo(material), p0, p1, p2);
     }
     const float objectNormalMapBlend = saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT));
@@ -156,12 +159,22 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     const uint4 binding = bindings[materialDataIndex];
-    if (binding.x == 0u)
+    uint instance = binding.x;
+#if defined(MATERIALS_PROGRAM_PROXY)
+    // The proxy's bins: the row's proxy instance. A row bound to a program whose Reyes patch or voxel variant is not live yet
+    // lists those pixels under the proxy's variant (BrMaterialPrograms.cpp; Materials_Cutover.md stage 14b).
+    StructuredBuffer<uint> proxies = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ProxyRows)];
+    if (proxies[materialDataIndex] != 0u)
+    {
+        instance = proxies[materialDataIndex];
+    }
+#endif
+    if (instance == 0u)
     {
         return false;
     }
-    row = rows[binding.x - 1u];
-    input.instanceRow = binding.x - 1u;
+    row = rows[instance - 1u];
+    input.instanceRow = instance - 1u;
 #if defined(PSO_CLOD_RAY_HIT)
     // A two-sided program's back face, hit by a ray, shades the side facing the ray: the normals turn over, as in raster below.
     if (MATERIAL_PROGRAM::kTwoSided != 0u && input.geo.isBackface)

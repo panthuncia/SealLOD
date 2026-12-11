@@ -34,6 +34,22 @@
 #include "include/gammaCorrection.hlsli"
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
+#include "MaterialsShaders/include/materialDebug.hlsli"
+
+// The module's surface views (materials.debug.v1) from the stored guide targets, for every writer's pixels
+// (MaterialsDebugViewFromSurface; Materials_Cutover.md stage 14b).
+void DeferredWriteMaterialDebugView(uint2 pixel)
+{
+    Texture2D<float4> baseColor = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::BaseColorOpacity)];
+    Texture2D<float4> normalRoughness = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::NormalRoughness)];
+    Texture2D<float4> specularAo = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SpecularAo)];
+    Texture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
+    float3 value;
+    if (MaterialsDebugViewFromSurface(MaterialsHostDebugView(), baseColor[pixel], normalRoughness[pixel], specularAo[pixel], emissive[pixel], value))
+    {
+        MaterialsHostWriteDebugValue(pixel, value);
+    }
+}
 
 // DEFERRED_SHADOWING_MODE (SHADOWING_MODE_*) is set by PSOManager::CreateDeferredPSO for a variant compiled for one
 // shadowing mode, which folds the other modes' code out; without it the mode comes from the root constants.
@@ -100,6 +116,10 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
             Texture2D<float4> emissiveTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
             RWTexture2D<float4> domainTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
             domainTarget[pixel] = float4(emissiveTexture[pixel].rgb, 1.0f);
+            if (perFrameBuffer.outputType != OUTPUT_COLOR)
+            {
+                DeferredWriteMaterialDebugView(pixel);
+            }
             return;
         }
     }
@@ -256,6 +276,9 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
             case OUTPUT_VSM_CLIP_GRID_OFFSET:
             case OUTPUT_VSM_TRACE_FOOTPRINT:
                 payload = lightingOutput.shadowDebugPayload;
+                break;
+            default:
+                DeferredWriteMaterialDebugView(pixel);
                 break;
         }
         if (payload.x != DEBUG_SENTINEL) {

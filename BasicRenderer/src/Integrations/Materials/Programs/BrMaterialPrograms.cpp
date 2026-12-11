@@ -298,7 +298,8 @@ namespace br::render {
 		struct ForwardBucket {
 			uint32_t flags = 0; // WithForwardProgram(two-sided? | skinned?, index + 1)
 			bool acquired = false;
-			uint32_t bucket = UINT32_MAX; // its index in the published buckets once live
+			uint32_t bucket = UINT32_MAX;	 // its index in the published buckets once live
+			uint32_t published = UINT32_MAX; // its index in the published buckets once acquired, live or not (stage 14b's hold)
 			org::modules::ModulePipeline occupancy, capture;
 			// The shading pipeline for each host flag set (BrSwitchableHostPipelineFlagSets' order), all requested at acquisition.
 			std::array<org::modules::ModulePipeline, 8> shading;
@@ -867,6 +868,9 @@ namespace br::render {
 			std::scoped_lock lock(registry.mutex);
 			if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
 			registry.defines[programIndex] = HostProgramBinDefines(written.includePath, binding.source.ns);
+			// The proxy's bins also serve rows bound to programs whose geometry variant is not live yet: they read the row's
+			// proxy instance (materials_program_pixel.hlsli; Materials_Cutover.md stage 14b).
+			if (&binding == BrMaterialProxyProgram()) registry.defines[programIndex].push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" });
 		}
 		// A displacement case joins the dispatch the displacing passes build (stage 4c2).
 		program->displacementCase = BrMaterialDisplacementCase(binding.source);
@@ -976,6 +980,10 @@ namespace br::render {
 				const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, proxyBinding.source.streams, resolve);
 				AddInstanceUse(proxyRow);
 				m_rowProxies[materialRow] = proxyRow;
+				// A row live on the proxy (its offer's default instance, stage 14b) takes the new instance at once.
+				if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end() && live->second < m_instances.Rows().size()
+					&& m_instances.Rows()[live->second].program == m_proxyProgram)
+					MoveLiveRow(materialRow, proxyRow, m_proxyProgram);
 			}
 		} catch (const std::exception& e) {
 			return e.what();
@@ -1058,6 +1066,34 @@ namespace br::render {
 		}
 	}
 
+	void BrMaterialProgramTable::BindRowToProxy(uint32_t materialRow, const slab::mg::Instance& proxy, const ::materials::ResolveProgramTexture& resolve) {
+		EnsureProxyProgram();
+		// A row live on the proxy (the default instance it got at its offer) moves to the new instance without a gap.
+		const auto live = m_liveRows.find(materialRow);
+		const bool liveOnProxy = m_proxyProgram != UINT32_MAX && live != m_liveRows.end() && live->second < m_instances.Rows().size()
+			&& m_instances.Rows()[live->second].program == m_proxyProgram;
+		if (liveOnProxy) {
+			DropPendingRow(materialRow);
+			ReleaseRowProxy(materialRow);
+			m_rowFamilies.erase(materialRow);
+			if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
+				ReleaseInstanceUse(target->second.instanceRow);
+				m_rowInstances.erase(target);
+			}
+		} else {
+			UnbindRow(materialRow);
+		}
+		if (m_proxyProgram == UINT32_MAX) return;
+		MaterialProgramBinding proxyBinding = *BrMaterialProxyProgram();
+		proxyBinding.instance = proxy;
+		const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, proxyBinding.source.streams, resolve);
+		AddInstanceUse(proxyRow);
+		// Made live by the commit's waiting-row pass once the proxy is published, like a row waiting for its program.
+		m_rowProxies[materialRow] = proxyRow;
+		if (liveOnProxy) MoveLiveRow(materialRow, proxyRow, m_proxyProgram);
+		m_dirty = true;
+	}
+
 	void BrMaterialProgramTable::UnbindRow(uint32_t materialRow) {
 		DropPendingRow(materialRow);
 		ReleaseRowProxy(materialRow);
@@ -1119,6 +1155,7 @@ namespace br::render {
 		for (const auto& program : m_programs) stats.rayHitPrograms += !program->retired && program->rayHitLive ? 1u : 0u;
 		stats.rayHitLiveRows = m_rayHitLiveRows;
 		stats.oldPath = m_oldPath;
+		stats.oldPathPeak = m_oldPathPeak;
 		return stats;
 	}
 
@@ -1127,7 +1164,9 @@ namespace br::render {
 		const RasterBuckets& buckets) {
 		// Programs with no instance for RetireIdleCommits() commits: their bin goes back to the registry and their pipeline is
 		// dropped. A later binding of the same program makes a new entry (new index, new key), so no key is ever reused.
-		// The proxy's entry is made by the first content bind (BindRow), so a process with programs off has no proxy steps.
+		// The proxy's entry is made at the first commit (stage 14b): its pipelines, variants and path tracer closest hit build with
+		// the base tables, so no row waits on the fixed path for it, and the path tracer holds its output until it is in.
+		EnsureProxyProgram();
 		for (auto& program : m_programs) {
 			if (program->retired) continue;
 			if (program->instances != 0u || (m_proxyProgram != UINT32_MAX && program.get() == m_programs[m_proxyProgram].get())) {
@@ -1265,7 +1304,9 @@ namespace br::render {
 						spdlog::info("Material programs: {} waiting rows render through a live family parent", onParents);
 					});
 				}
-				if (made != 0u) {
+				// Also live with no row waiting: rows on programs whose ray hit or geometry variant is not built yet take its bins
+				// (Upload; stage 14b).
+				if (made != 0u || (proxyReady && !proxy.live)) {
 					if (!proxy.live) spdlog::info("Material programs: the proxy program is live in bin {}", proxy.bin);
 					proxy.live = true;
 					m_dirty = true;
@@ -1417,6 +1458,29 @@ namespace br::render {
 		});
 	}
 
+	void BrMaterialProgramTable::NoteOldPathPeak() {
+		auto& p = m_oldPathPeak;
+		const auto& o = m_oldPath;
+		p.mainPixels = (std::max)(p.mainPixels, o.mainPixels);
+		p.voxelPixels = (std::max)(p.voxelPixels, o.voxelPixels);
+		p.reyesPixels = (std::max)(p.reyesPixels, o.reyesPixels);
+		p.terrainPixels = (std::max)(p.terrainPixels, o.terrainPixels);
+		p.forward = (std::max)(p.forward, o.forward);
+		p.deepVisibility = (std::max)(p.deepVisibility, o.deepVisibility);
+		p.rayHits = (std::max)(p.rayHits, o.rayHits);
+		p.rayHitsTerrain = (std::max)(p.rayHitsTerrain, o.rayHitsTerrain);
+		p.pathHits = (std::max)(p.pathHits, o.pathHits);
+		p.pathHitsTerrain = (std::max)(p.pathHitsTerrain, o.pathHitsTerrain);
+		p.frames = (std::max)(p.frames, o.frames);
+		const bool content = (o.mainPixels | o.voxelPixels | o.reyesPixels | o.forward | o.deepVisibility | o.rayHits | o.pathHits) != 0u;
+		if (content && !m_loggedFirstOldPath) {
+			m_loggedFirstOldPath = true;
+			spdlog::warn("Material programs (old path): first non-terrain work: bin pixels main {}, voxel {}, Reyes {}; over {} frames: "
+				"forward {}, deep visibility {}, reflection hits {}, path tracer hits {}", o.mainPixels, o.voxelPixels, o.reyesPixels,
+				o.frames, o.forward, o.deepVisibility, o.rayHits, o.pathHits);
+		}
+	}
+
 	void BrMaterialProgramTable::TakeOldPathCounters() {
 		std::vector<uint32_t> words;
 		{
@@ -1436,6 +1500,7 @@ namespace br::render {
 		m_oldPath.pathHitsTerrain = words[5];
 		m_oldPath.frames = m_commitsInOldPathWindow;
 		m_commitsInOldPathWindow = 0;
+		NoteOldPathPeak();
 		// Logged when the counts change, at most every 5 s.
 		auto comparable = m_oldPath;
 		comparable.frames = m_loggedOldPath.frames;
@@ -1489,12 +1554,17 @@ namespace br::render {
 					}
 					if (sets[set] == shadingFlags) current = set;
 				}
+				uint32_t published = UINT32_MAX;
+				if (const auto found = std::ranges::find(m_publishedBucketFlags, forward.flags); found != m_publishedBucketFlags.end())
+					published = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
+				if (published != forward.published) {
+					forward.published = published;
+					m_dirty = true;
+				}
 				uint32_t bucket = UINT32_MAX;
 				if (forward.occupancy.Ready() && forward.capture.Ready() && current < sets.size() && forward.shading[current].Ready()
-					&& forward.deepVisibility[current].Ready()) {
-					const auto found = std::ranges::find(m_publishedBucketFlags, forward.flags);
-					if (found != m_publishedBucketFlags.end()) bucket = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
-				}
+					&& forward.deepVisibility[current].Ready())
+					bucket = published;
 				if (bucket != forward.bucket) {
 					if (bucket != UINT32_MAX && forward.bucket == UINT32_MAX)
 						spdlog::info("Material programs: {} draws forward in raster bucket {}{}", program->name, bucket, key == 1u ? " (skinned)" : "");
@@ -1664,6 +1734,7 @@ namespace br::render {
 				else if ((key & MaterialCompileClodReyesPatch) != 0u) m_oldPath.reyesPixels += pixels;
 				else m_oldPath.mainPixels += pixels;
 			}
+			NoteOldPathPeak();
 		}
 		// A program's pixels: its bin's and its geometry variants'.
 		uint32_t programBinsWithPixels = 0;
@@ -1865,22 +1936,37 @@ namespace br::render {
 			std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
 			uint32_t forwardLive = 0;
 			uint32_t rayHitLive = 0;
-			// The cases of the dispatch the displacing passes run (stage 4c2); none under the test switch.
-			static const bool diceFixed = [] {
-				char* value = nullptr;
-				size_t length = 0;
-				const bool set = _dupenv_s(&value, &length, "BR_TEST_REYES_DICE_FIXED") == 0 && value != nullptr && value[0] == '1';
-				free(value);
-				return set;
-			}();
+			// The cases of the dispatch the displacing passes run (stage 4c2).
 			std::vector<uint32_t> activeCases;
-			if (!diceFixed) {
+			{
 				auto& displacements = Displacements();
 				std::scoped_lock lock(displacements.mutex);
 				if (const auto found = displacements.made.find(m_activeDisplacementDispatch); found != displacements.made.end())
 					activeCases = found->second->cases;
 			}
+			// Held (stage 14b): a blended row whose program's forward bucket is not live for it yet (the row waits for the program,
+			// or the bucket's pipelines build) does not draw. Its entry names the bucket once published, with kForwardBucketHeld:
+			// the raster passes skip the bucket until its pipelines are built, and the bucket's kernel discards held rows
+			// (clodHostProgramSurface.hlsli). Before the bucket is published the entry is kForwardBucketHeld alone: the clusters
+			// stay in their fixed bucket, whose resolve discards them (clodHostResolve.hlsli). Before, these clusters drew through
+			// the fixed forward path.
+			uint32_t forwardHeld = 0;
+			const auto holdForward = [&](uint32_t row, uint32_t programIndex) {
+				const auto& buckets = m_programs[programIndex]->forward.buckets;
+				ForwardBucketEntry& entry = forwardBuckets[row];
+				bool held = false;
+				for (uint32_t key = 0; key < 2u; ++key) {
+					uint32_t& word = key == 0u ? entry.unskinned : entry.skinned;
+					if (word != 0u) continue;
+					word = (buckets[key].published == UINT32_MAX ? 0u : buckets[key].published + 1u) | kForwardBucketHeld;
+					held = true;
+				}
+				forwardHeld += held ? 1u : 0u;
+			};
 			const auto& instanceRows = m_instances.Rows();
+			const auto* proxyVariants = m_proxyProgram < m_programs.size() ? &m_programs[m_proxyProgram]->geometryVariants : nullptr;
+			const bool proxyRayHit = m_proxyProgram < m_programs.size() && m_programs[m_proxyProgram]->rayHitLive
+				&& m_programs[m_proxyProgram]->live;
 			uint32_t displacementLive = 0;
 			for (uint32_t row = 0; row < rows; ++row) {
 				BindingEntry& entry = entries[row];
@@ -1894,6 +1980,9 @@ namespace br::render {
 				if (m_programs[programIndex]->rayHitLive) {
 					rayHitBins[row] = entry.bin;
 					++rayHitLive;
+				} else if (proxyRayHit && m_rowProxies.contains(row)) {
+					// Until then, through the proxy's ray hit variant, whose bin reads the row's proxy instance (stage 14b).
+					rayHitBins[row] = m_programs[m_proxyProgram]->bin;
 				}
 				// Its clusters draw in its program's forward bucket for their geometry key while that is live (stages 6 and 6c): the
 				// row's binding names an instance of the program, so the bucket's kernel reads the row's instance.
@@ -1901,9 +1990,16 @@ namespace br::render {
 				if (forward[0].bucket != UINT32_MAX) forwardBuckets[row].unskinned = forward[0].bucket + 1u;
 				if (forward[1].bucket != UINT32_MAX) forwardBuckets[row].skinned = forward[1].bucket + 1u;
 				forwardLive += forwardBuckets[row].unskinned != 0u || forwardBuckets[row].skinned != 0u ? 1u : 0u;
+				if (m_programs[programIndex]->forward.eligible) holdForward(row, programIndex);
 				const auto& variants = m_programs[programIndex]->geometryVariants;
 				if (variants[0].live) entry.reyesBin = variants[0].bin;
 				if (variants[1].live) entry.voxelBin = variants[1].bin;
+				// Until its program's variant is live, a row with a proxy instance lists those pixels under the proxy's variant,
+				// whose bins read the proxy instance (stage 14b).
+				if (proxyVariants && m_rowProxies.contains(row)) {
+					if (!variants[0].live && (*proxyVariants)[0].live) entry.reyesBin = (*proxyVariants)[0].bin;
+					if (!variants[1].live && (*proxyVariants)[1].live) entry.voxelBin = (*proxyVariants)[1].bin;
+				}
 				// Its displacement is live once the passes run a dispatch with its case and its Reyes fetch variant is live, so the
 				// dicing (clodHostDisplacement.hlsli) and the fetch (materials_program_pixel.hlsli) read the same entry.
 				const uint32_t caseId = m_programs[programIndex]->displacementCase;
@@ -1912,6 +2008,17 @@ namespace br::render {
 					++displacementLive;
 				}
 			}
+			// Rows waiting for a blended program, with no live binding of their own on it: held in its bucket.
+			for (const auto& [row, target] : m_rowInstances) {
+				if (row >= forwardBuckets.size() || target.program >= m_programs.size() || !m_programs[target.program]->forward.eligible) continue;
+				if (forwardBuckets[row].unskinned != 0u && forwardBuckets[row].skinned != 0u) continue;
+				const uint32_t live = entries[row].instance;
+				if (live != 0u && live - 1u < instanceRows.size() && instanceRows[live - 1u].program < m_programs.size()
+					&& m_programs[instanceRows[live - 1u].program]->forward.eligible)
+					continue; // live on a blended program (handled above)
+				holdForward(row, target.program);
+			}
+			m_forwardHeldRows = forwardHeld;
 			// Logged when the first rows go live and when the dispatch changes (streaming grows the count every few frames; the
 			// stats carry it).
 			if (displacementLive != 0u && (m_displacementLiveRows == 0u || m_loggedDisplacementDispatch != m_activeDisplacementDispatch)) {
