@@ -86,7 +86,7 @@ public:
         builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
         builder.ShaderResource(Builtin::CameraBuffer, Builtin::Environment::CurrentPrefilteredCubemap);
         builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
-            Builtin::Environment::InfoBuffer, Builtin::Environment::IrradianceSHBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, "Builtin::PerMaterialEvalDataBuffer",
+            Builtin::Environment::InfoBuffer, Builtin::Environment::IrradianceSHBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, "Builtin::PerMaterialEvalDataBuffer",
             Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
             Builtin::NormalMatrixBuffer, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
             Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap, Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps,

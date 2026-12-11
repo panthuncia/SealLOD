@@ -29,6 +29,7 @@
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include <SlabCore/MaterialCoverage.h>
 
 namespace org::runtime {
 class IUploadService;
@@ -206,6 +207,7 @@ private:
 	void RunContentCompileWorker(const br::TaskContext& context);
 	static ContentCompileResult CompileContentProgram(ContentCompileJob job);
 	void ApplyContentCompileResult(const ContentCompileResult& result);
+	void ApplyContentCoverage(const ContentCompileResult& result);
 	tbb::concurrent_queue<ContentCompileJob> m_contentCompileJobs;
 	std::atomic<uint32_t> m_contentCompileWorkers{ 0 };
 	void LogContentProgramStats(bool force);
@@ -222,13 +224,21 @@ private:
 		uint32_t gapRows = 0;        // rows the library does not cover yet
 		uint32_t failedRows = 0;     // rows whose program did not compile or bind
 		uint32_t noDescription = 0;  // materials made without a description
+		// Coverage rows (Materials_Cutover.md stage 10), per bind: the program's coverage is exact (class 0 or 1) or the class 1
+		// projection (class 2 or 3, until OP6); it differs from the description's (the row then drops its micromaps); a read
+		// whose texture the row cannot name (the row keeps the description's); a read of a UV set other than 0 (alpha tests
+		// take UV set 0).
+		uint32_t coverageExact = 0, coverageProjected = 0, coverageDiffers = 0, coverageUnresolved = 0, coverageUvSet = 0;
+		// Variant keys the program's metadata gives otherwise than the material's (alpha test, two-sided, UV set count, vertex
+		// colour). The CLod raster flags in the coverage row take the program's; the raster bucket keeps the material's.
+		uint32_t keyAlphaTest = 0, keyTwoSided = 0, keyUvSets = 0, keyVertexColor = 0;
 		std::unordered_map<uint32_t, uint32_t> gaps; // gap bit -> rows
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
-	std::array<uint32_t, 10> m_lastContentProgramKey{};
+	std::array<uint32_t, 19> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
-	std::array<std::shared_ptr<PublishedStateResourceResolver>, 5> m_materialTableResolvers;
+	std::array<std::shared_ptr<PublishedStateResourceResolver>, 6> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;
 	std::atomic<uint64_t> m_trackedTexturesRevision{ 1 };
 	// Debug statistics: rebuilt off-thread when their inputs change; the owner
@@ -308,6 +318,19 @@ private:
 	br::render::VersionedGpuBufferJournal m_materialEvalJournal{ sizeof(PerMaterialEvalCB) };
 	br::render::VersionedGpuBufferJournal m_materialOpenPbrJournal{ sizeof(PerMaterialOpenPBRCB) };
 	br::render::VersionedGpuBufferJournal m_materialSlabJournal{ sizeof(PerMaterialSlabCB) };
+	// Coverage rows (Materials_Cutover.md stage 10): JournalMaterialRow writes each slot's from its program's coverage, kept here
+	// from the bind (a role's texture asset per read), else from the description's row. Acceptance domain.
+	br::render::VersionedGpuBufferJournal m_materialCoverageJournal{ sizeof(PerMaterialCoverageCB) };
+	struct SlotCoverage {
+		bool bound = false;
+		slab::mg::CoverageRow row;
+		std::array<std::shared_ptr<TextureAsset>, slab::mg::kMaxCoverageReads> textures;
+		bool alphaTest = false; // the program's raster flags
+		bool twoSided = false;
+	};
+	std::vector<SlotCoverage> m_slotCoverage;
+	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);
+	PerMaterialCoverageCB BuildCoverageRow(unsigned int materialSlot, const PerMaterialCB& base, bool* differs = nullptr) const;
 	::materials::SlabProgramRegistry m_slabPrograms;
 	// Binding spans (P3.3): one shared table of MaterialBindingSpanEntry rows, written before the rows that name them and
 	// captured after them, so a published row never names a span its table version lacks. Per-slot state is kept apart
@@ -366,7 +389,7 @@ private:
 	bool m_materialGraphActive = false;
 	std::uint64_t m_activeMaterialPublishedRevision = 0;
 	std::uint64_t m_acknowledgedMaterialPublishedRevision = 0;
-	std::array<std::shared_ptr<org::Resource>, 5> m_materialStartupFallbacks;
+	std::array<std::shared_ptr<org::Resource>, 6> m_materialStartupFallbacks;
 	std::uint64_t m_materialStateFingerprint = 0;
 	std::uint64_t m_pendingMaterialStateFingerprint = 0;
 	std::uint32_t m_materialStateStableFrames = 0;
@@ -376,9 +399,9 @@ private:
 	std::chrono::steady_clock::time_point m_materialCaptureDeferredLogged{};
 	std::uint64_t m_materialStateRevision = 0;
 	br::render::ArtifactVersionHandle m_materialStateHandle{};
-	std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 5> m_materialBufferFamilies;
+	std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 6> m_materialBufferFamilies;
 	std::uint64_t m_materialTableHandleRowsRevision = 0;
-	std::array<br::render::ArtifactVersionHandle, 5> m_materialTableHandles{};
+	std::array<br::render::ArtifactVersionHandle, 6> m_materialTableHandles{};
 	std::unordered_set<uint64_t> m_traceReadbackResourceIDs;
 	std::weak_ptr<TextureAsset> m_traceBaseColorTexture;
 	bool m_traceLateReadbackRequested = false;

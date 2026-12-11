@@ -42,10 +42,11 @@ namespace br::render {
 	};
 	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy);
 
-	// The preprocess: each program's closest hit compiled against the path tracer's default library, as the runtime asks for it.
-	// Returns the libraries that compiled; failures are logged.
+	// The preprocess: each program's closest hit compiled against the path tracer's library, as the runtime asks for it: the
+	// default library, then the library with each of mainDefineSets (the polynomial lenses' defines, LensManager::
+	// PolynomialShaderDefineSets). Returns the libraries that compiled; failures are logged.
 	size_t PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
-		const std::vector<bool>& proxy);
+		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets = {});
 
 	class PathTracePrograms {
 	public:

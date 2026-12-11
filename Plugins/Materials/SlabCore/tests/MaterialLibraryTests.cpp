@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialCoverage.h"
 #include "SlabCore/MaterialFeedback.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialHlsl.h"
@@ -337,6 +338,29 @@ namespace {
 				Require(c.cls == CoverageClass::Canonical, "masked: class " + std::string(CoverageClassName(c.cls)) + ": " + c.reason);
 				Require(c.channel == 3 && c.uvSet == 0 && c.transformed, "masked: the class 1 record");
 			}
+			// The coverage row (MaterialCoverage.h): the reference's coverage at other coordinates, from the row's reads.
+			const MaterialGraph g = BuildOpenPBRSurface(arguments);
+			const CoverageRow row = DeriveCoverageRow(*r.program, r.instance, Host());
+			Require(row.test == (arguments.alphaMode != AlphaMode::Opaque), what + ": the row's test");
+			if (!row.test) {
+				continue;
+			}
+			// Class 1 is exact; the others take the projection (counted by the host), which here still reproduces the coverage.
+			Require(row.exact == (r.program->coverage.cls == CoverageClass::Canonical), what + ": exact " + std::to_string(row.exact) + ": " + row.reason);
+			Require(std::abs(row.cutoff - (arguments.alphaMode == AlphaMode::Mask ? arguments.alphaCutoff : 0.5)) < 1e-9 || arguments.alphaMode != AlphaMode::Mask,
+				what + ": the row's cutoff " + std::to_string(row.cutoff));
+			const ReferenceInputs fixture = Inputs();
+			for (const auto& [u, v] : { std::pair{ 0.31, 0.72 }, std::pair{ 0.05, 0.4 }, std::pair{ 0.83, 0.97 }, std::pair{ 0.6, 0.1 } }) {
+				const double expected = Evaluate(g, Inputs(u, v)).coverage;
+				const double got = EvaluateCoverageRow(row, { u, 1.0 - v }, [&](uint32_t role, std::array<double, 2> t) {
+					TextureQuery q;
+					q.file = r.instance.bindings[role].file;
+					q.uv = { t[0] - std::floor(t[0]), t[1] - std::floor(t[1]) }; // repeat
+					return *fixture.texels(q);
+				});
+				Require(std::abs(got - expected) < 1e-6, what + ": the row's coverage " + std::to_string(got) + ", the reference's " + std::to_string(expected));
+			}
+			std::printf("  %-22s row: factor %.4f, cutoff %.3f, uv%u, reads %zu\n", what.c_str(), row.factor, row.cutoff, row.uvSet, row.reads.size());
 		}
 	}
 

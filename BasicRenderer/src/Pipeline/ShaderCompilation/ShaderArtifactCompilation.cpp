@@ -25,6 +25,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Lighting/PathTracing/PathTracePrograms.h"
+#include "Camera/Lens/LensManager.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <spdlog/spdlog.h>
 
@@ -373,10 +374,12 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	}
 
 	// Each program's and the proxy's path tracer closest hit (stage 9: compiled at runtime when the program appears,
-	// PathTracePrograms.h), against the path tracer's default library.
+	// PathTracePrograms.h), against the path tracer's default library and against its library for each polynomial lens, which
+	// a setting turns on at runtime (stage 10).
 	if (!pathTraceDefines.empty()) {
 		InitializeShaderArtifactCompiler();
-		result.pathTraceHits = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy);
+		result.pathTraceHits = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy,
+			br::lens::LensManager::PolynomialShaderDefineSets());
 	}
 
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every

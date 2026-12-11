@@ -4,15 +4,18 @@
 // BasicRenderer's implementation of the CLod ray tracing material interface (CLodHost/clod_material_ray.hlsli): the any-hit alpha
 // test, micromap identities, and the streaming requests that keep ray alpha tests' mips resident.
 //
-// A raster material is BR's PerMaterialDataBuffer row (clodHostMaterial.hlsli). The arithmetic is the code CLod ran before the
-// interface, in the same order. Path hits (CLOD_RESOLVE_PATH_HIT, pathTracingHit.hlsli) record streaming feedback from primary
-// hits here, as before: CLod has no say in what streams.
+// A raster material is a row of BR's material tables (clodHostMaterial.hlsli). The alpha test reads the row's coverage
+// (MaterialCoverageInfo, docs/material/Materials_Cutover.md stage 10): the program's when the row is bound to one, else the
+// description's. Path hits (CLOD_RESOLVE_PATH_HIT, pathTracingHit.hlsli) record streaming feedback from primary hits here, as
+// before: CLod has no say in what streams.
 
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/clodAlphaCutoff.hlsli"
 #include "include/clodRayTracingAlpha.hlsli"
+#include "include/materialUvTransform.hlsli"
+#include "include/materials/clodHostCoverage.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 
 #ifndef CLOD_RT_FIXED_ALPHA_MIP
@@ -25,7 +28,7 @@
 // testMip: the cluster has micromaps, so its any-hit answers must be theirs. A cluster without them (merge hierarchy
 // node geometry has none yet) samples the footprint's mip instead: asking every primary hit for the test mip keeps
 // distant foliage textures at full resolution.
-float ClodHostRtSampleAlpha(uint textureIndex, uint samplerIndex, uint streamingTextureID, float2 uv, float footprintUv, bool testMip)
+float ClodHostRtSampleAlpha(uint textureIndex, uint samplerIndex, uint streamingTextureID, float2 uv, float footprintUv, bool testMip, uint channel)
 {
 #if CLOD_RT_FIXED_ALPHA_MIP
     if (testMip) {
@@ -46,7 +49,7 @@ float ClodHostRtSampleAlpha(uint textureIndex, uint samplerIndex, uint streaming
         }
     }
 #endif
-    return fixedImage.SampleLevel(fixedSampler, uv, float(alphaImage.mip)).a;
+    return fixedImage.SampleLevel(fixedSampler, uv, float(alphaImage.mip))[channel];
     }
 #endif
     if (streamingTextureID != 0u) {
@@ -71,50 +74,55 @@ float ClodHostRtSampleAlpha(uint textureIndex, uint samplerIndex, uint streaming
 #endif
     const float footprintTexels = footprintUv * float(max(width, height));
     const float mipLevel = log2(max(footprintTexels, 1.0f));
-    return image.SampleLevel(imageSampler, uv, mipLevel).a;
+    return image.SampleLevel(imageSampler, uv, mipLevel)[channel];
 }
 
 // The any-hit alpha test: whether the material is transparent at uv. footprintUv is the ray cone's footprint in the triangle's
 // UV space; testMip says the cluster has micromaps, whose answers any-hit must reproduce (see ClodHostRtSampleAlpha).
 bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)
 {
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const MaterialInfo material = materials[rasterMaterial];
-    // The material's KHR_texture_transform. Such a material has no micromaps (Material::SetUvTransform).
-    const float2 materialUv = TransformMaterialUv(material, uv);
-    const float materialFootprintUv = footprintUv * MaterialUvTransformFootprintScale(material.uvTransformLinearDelta);
-    float alpha = material.baseColorFactor.a;
-    if ((material.materialFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u) {
-        alpha *= ClodHostRtSampleAlpha(material.baseColorTextureIndex, material.baseColorSamplerIndex, material.baseColorStreamingTextureID, materialUv, materialFootprintUv,
-            testMip);
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
+    // The row's UV transform. A row with one has no micromaps (Material::SetUvTransform).
+    const float2 materialUv = ApplyMaterialUvTransformToUv(coverage.uvTransformLinearDelta, coverage.uvTransformOffset, uv);
+    const float materialFootprintUv = footprintUv * MaterialUvTransformFootprintScale(coverage.uvTransformLinearDelta);
+    const uint reads = coverage.reads & MATERIAL_COVERAGE_READ_COUNT_MASK;
+    float alpha = coverage.factor;
+    if (reads > 0u) {
+        alpha *= ClodHostRtSampleAlpha(coverage.read0.x, coverage.read0.y, coverage.read0.z, materialUv, materialFootprintUv, testMip,
+            ClodHostCoverageChannel(coverage, 0u));
     }
-    if ((material.materialFlags & MATERIAL_OPACITY_TEXTURE) != 0u) {
-        alpha *= ClodHostRtSampleAlpha(material.opacityTextureIndex, material.opacitySamplerIndex, material.opacityStreamingTextureID, materialUv, materialFootprintUv,
-            testMip);
+    if (reads > 1u) {
+        alpha *= ClodHostRtSampleAlpha(coverage.read1.x, coverage.read1.y, coverage.read1.z, materialUv, materialFootprintUv, testMip,
+            ClodHostCoverageChannel(coverage, 1u));
     }
-    return !CLodRtAlphaIsOpaque(alpha, material.alphaCutoff);
+    return !CLodRtAlphaIsOpaque(alpha, coverage.cutoff);
 }
 
-// The identity of the opacity micromaps baked offline for the material (CLodOpacityMicromapCache.h), else 0.
+// The identity of the opacity micromaps baked offline for the material (CLodOpacityMicromapCache.h), else 0. The coverage row
+// drops it when its coverage is not the description's the micromaps were baked from.
 uint ClodHostOmmIdentity(uint rasterMaterial)
 {
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    return materials[rasterMaterial].ommIdentity;
+    return ClodHostLoadCoverage(rasterMaterial).ommIdentity;
 }
 
-// Asks streaming for each alpha texture's test mip (clodRayTracingAlpha.hlsli), for an alpha-tested instance in the BVH.
+void ClodHostRequestRayAlphaTestMip(uint textureIndex, uint streamingTextureID)
+{
+    if (streamingTextureID != 0u) {
+        const CLodRtAlphaImage image = CLodRtResolveAlphaImage(textureIndex, streamingTextureID);
+        RecordTextureStreamingFeedbackRequestedTopMip(LoadTextureStreamingInfo(streamingTextureID), streamingTextureID, image.absoluteMip);
+    }
+}
+
+// Asks streaming for each coverage texture's test mip (clodRayTracingAlpha.hlsli), for an alpha-tested instance in the BVH.
 void ClodHostRequestRayAlphaTestMips(uint rasterMaterial)
 {
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const MaterialInfo alphaMaterial = materials[rasterMaterial];
-    const uint materialFlags = alphaMaterial.materialFlags;
-    if ((materialFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u && alphaMaterial.baseColorStreamingTextureID != 0u) {
-        const CLodRtAlphaImage image = CLodRtResolveAlphaImage(alphaMaterial.baseColorTextureIndex, alphaMaterial.baseColorStreamingTextureID);
-        RecordTextureStreamingFeedbackRequestedTopMip(LoadTextureStreamingInfo(alphaMaterial.baseColorStreamingTextureID), alphaMaterial.baseColorStreamingTextureID, image.absoluteMip);
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
+    const uint reads = coverage.reads & MATERIAL_COVERAGE_READ_COUNT_MASK;
+    if (reads > 0u) {
+        ClodHostRequestRayAlphaTestMip(coverage.read0.x, coverage.read0.z);
     }
-    if ((materialFlags & MATERIAL_OPACITY_TEXTURE) != 0u && alphaMaterial.opacityStreamingTextureID != 0u) {
-        const CLodRtAlphaImage image = CLodRtResolveAlphaImage(alphaMaterial.opacityTextureIndex, alphaMaterial.opacityStreamingTextureID);
-        RecordTextureStreamingFeedbackRequestedTopMip(LoadTextureStreamingInfo(alphaMaterial.opacityStreamingTextureID), alphaMaterial.opacityStreamingTextureID, image.absoluteMip);
+    if (reads > 1u) {
+        ClodHostRequestRayAlphaTestMip(coverage.read1.x, coverage.read1.z);
     }
 }
 

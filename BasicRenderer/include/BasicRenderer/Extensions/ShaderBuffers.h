@@ -289,6 +289,31 @@ static_assert(offsetof(PerMaterialCB, ommIdentity) == 332, "PerMaterialCB layout
 static_assert(offsetof(PerMaterialCB, uvTransformLinearDelta) == 340, "PerMaterialCB layout mismatch.");
 static_assert(offsetof(PerMaterialCB, uvTransformOffset) == 356, "PerMaterialCB layout mismatch.");
 
+// A material's coverage (docs/material/Materials_Cutover.md stage 10): the row every alpha test reads (raster, software raster,
+// ray any-hit) and the raster flags CLod decides by. Coverage is factor x read 0's channel x read 1's channel at the transformed
+// UV, against cutoff. A row bound to a program carries the program's coverage (slab::mg::DeriveCoverageRow); any other row
+// carries the description's (base colour alpha, opacity alpha). HLSL MaterialCoverageInfo (structs.hlsli).
+inline constexpr const char* kPerMaterialCoverageBuffer = "Builtin::PerMaterialCoverageBuffer";
+inline constexpr unsigned int kMaterialCoverageReadCountMask = 0x3u;  // reads: read count (0-2)
+inline constexpr unsigned int kMaterialCoverageChannelShift = 8u;     // reads: read i's channel at bits 8 + 2i
+inline constexpr unsigned int kMaterialCoverageSourceDescription = 0u;
+inline constexpr unsigned int kMaterialCoverageSourceProgram = 1u;           // class 0 or 1: the program's coverage
+inline constexpr unsigned int kMaterialCoverageSourceProgramProjection = 2u; // class 2 or 3: the class 1 projection
+struct PerMaterialCoverageCB {
+    unsigned int rasterFlags = 0u; // CLOD_RASTER_FLAG_*: alpha test 1, double-sided 2, terrain 4
+    unsigned int reads = 0u;
+    float factor = 1.0f;
+    float cutoff = 0.5f;
+    DirectX::XMFLOAT4 uvTransformLinearDelta = { 0.0f, 0.0f, 0.0f, 0.0f }; // as PerMaterialCB's: zero is the identity
+    DirectX::XMFLOAT2 uvTransformOffset = { 0.0f, 0.0f };
+    // The opacity micromaps' identity (PerMaterialCB::ommIdentity), 0 when the row's coverage is not the one they were baked from.
+    unsigned int ommIdentity = 0u;
+    unsigned int source = 0u; // kMaterialCoverageSource*: diagnostics only
+    DirectX::XMUINT4 read0 = { 0u, 0u, 0u, 0u }; // texture descriptor, sampler descriptor, streaming texture id, 0
+    DirectX::XMUINT4 read1 = { 0u, 0u, 0u, 0u };
+};
+static_assert(sizeof(PerMaterialCoverageCB) == 80, "PerMaterialCoverageCB must match HLSL MaterialCoverageInfo stride.");
+
 struct PerMaterialEvalCB {
     unsigned int materialFlags;
     unsigned int baseColorTextureIndex;

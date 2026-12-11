@@ -96,17 +96,25 @@ namespace br::render {
 	}
 
 	size_t PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
-		const std::vector<bool>& proxy) {
+		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets) {
 		if (binDefines.empty()) return 0u;
-		ShaderLibraryBundle main;
-		try {
-			main = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget));
-		} catch (const std::exception& error) {
-			spdlog::warn("Path tracer program closest hits: the path tracer's library did not compile: {}", error.what());
-			return 0u;
+		std::vector<std::vector<std::pair<std::wstring, std::wstring>>> mains{ {} };
+		mains.insert(mains.end(), mainDefineSets.begin(), mainDefineSets.end());
+		std::vector<ShaderLibraryBundle> libraries(mains.size());
+		for (size_t m = 0; m < mains.size(); ++m) {
+			try {
+				const auto defines = DxcDefines(mains[m]);
+				libraries[m] = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget), defines);
+			} catch (const std::exception& error) {
+				spdlog::warn("Path tracer program closest hits: the path tracer's library ({} defines) did not compile: {}", mains[m].size(), error.what());
+			}
 		}
 		std::atomic<size_t> compiled{ 0 };
-		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", binDefines.size(), [&](std::size_t index) {
+		const size_t count = binDefines.size() * mains.size();
+		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", count, [&](std::size_t work) {
+			const size_t index = work % binDefines.size();
+			const ShaderLibraryBundle& main = libraries[work / binDefines.size()];
+			if (!main.slotNames) return;
 			const PathTraceProgramLibrary library = MakePathTraceProgramLibrary(binDefines[index], index < proxy.size() && proxy[index]);
 			if (library.library.path.empty()) return;
 			try {

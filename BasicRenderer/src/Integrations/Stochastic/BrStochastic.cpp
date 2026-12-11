@@ -60,7 +60,7 @@ namespace br::render {
 		// stochastic.surface (shaders/host/stochastic/stochastic_surface.hlsli): the canonical surface and its OpenPBR shading, as the
 		// deferred pass declares them.
 		void DeclareSurface(org::PassBuilder& builder) {
-			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, Builtin::PerMaterialOpenPBRDataBuffer);
+			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::PerMaterialOpenPBRDataBuffer);
 			// The canonical surface and the closure tables: pixels are lit through the shared closure API (stochastic_surface.hlsli).
 			::materials::DeclareClosureLighting(builder, {});
 		}
@@ -105,7 +105,7 @@ namespace br::render {
 			if (slabs) builder.ShaderResource(ResourceGroupResolver(slabs));
 			builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
 			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
-				Builtin::PerMaterialDataBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
+				Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
 				Builtin::PerObjectBuffer, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
 				Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
 				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);

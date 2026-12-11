@@ -221,6 +221,12 @@ public:
     // The defines a pipeline that traces camera rays through this published lens needs: LENS_POLYNOMIAL_INCLUDE for a
     // polynomial lens, none otherwise. Pipelines compiled without them trace the surfaces.
     static std::vector<std::pair<std::wstring, std::wstring>> ShaderDefines(const LensPublishedState& state);
+    // The polynomial degree the lensPolynomialDegree setting starts at (RendererSettings.cpp): SARP_LENS_POLYNOMIAL_DEGREE, else 5.
+    static uint32_t DefaultPolynomialDegree();
+    // ShaderDefines for each polynomial lens the renderer can switch to at runtime (every lens in LensDirectory with a .brlens
+    // holding a polynomial of the default degree), their generated includes registered. The preprocess compiles the path
+    // tracer's material program closest hits against each, so turning the lens on compiles nothing.
+    static std::vector<std::vector<std::pair<std::wstring, std::wstring>>> PolynomialShaderDefineSets();
 
     std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
     std::vector<org::ResourceIdentifier> GetSupportedKeys() override;

@@ -83,7 +83,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | Done 2026-12-10 (§5). Program against fixed reflection term: mirror sphere 2.2% mean, 0.39% median per pixel. Shade 3.08 ms against 3.38 ms; the hit chain adds evaluation (0.25 ms) and classification. |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | Done 2026-12-10 (§5). Sampled against quadrature within 0.40 of the bound; pdf integral 0.999 to 1.003; PT against the old PT within 4e-5 of the mean; PathTracePass 10.74 ms against 11.13 ms. |
 | 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | Done 2026-12-10 (§5). Program hit groups shade every program pixel on hardware; PT against the stage 8 PT within 1e-5 of the mean; PathTracePass 6.23 ms against 10.74 ms. |
-| 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. | |
+| 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. || Done 2026-12-10 (§5). Alpha tests and CLod raster flags read a coverage row per slot; programs write it (classes 0 and 1 exact, others projected and counted). UV set and vertex colour keys counted, not applied. No span requests: 3e covers streaming. Fixtures within noise in deferred VSM, stochastic and PT. |
 | 11 | Contributors | Grass registers a program and calls the kernel with its own fetch (plan §5.3). | Grass images within tolerance; grass pass timing. | |
 | 12 | Hair contributor | Hair's surface write through the kernel. | Hair scene within tolerance. Needs the hair session's files (see §4). | |
 | 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | |
@@ -2765,10 +2765,92 @@ with a cold store. The same function copied the program defines with a move befo
 
 **Open items.**
 - The lens and the pixel watch add defines to the main library. Program hit groups then compile at runtime, against
-  that library: the preprocess does not cover them.
+  that library: the preprocess does not cover them. Stage 10 warms the lens; the pixel watch stays a debug exception.
 - A program appearing mid-run rebuilds the state object, and accumulation restarts.
 - The first preprocess run after this build failed with "mesh preprocessing artifact failed: bad function call", before
   the program step. The rerun passed. Not investigated.
+
+### Stage 10: coverage and variant keys from programs (done 2026-12-10)
+
+Alpha tests in the CLod raster and in inline rays read a coverage row per material slot. A bound program writes it; other
+rows copy the description.
+
+**The row.** `slab::mg::DeriveCoverageRow` (`SlabCore/MaterialCoverage.h`) finds the class 1 form of a program's
+coverage: a factor, at most two texture reads (role and channel), one affine map of one UV set, and the cutoff. It probes
+the reference interpreter: the factor with every texel 1, each read's channel with a probe texel, the map from where the
+samples land, then a check at other coordinates and texels. Classes 0 and 1 give an exact row. Classes 2 and 3, and class 1
+shapes outside the form, keep the projection found at the probe point, with `exact` false and the reason. Per-frame values
+take their defaults. `MaterialLibraryTests` compares `EvaluateCoverageRow` against the reference coverage at four
+coordinates for every fixture (1e-6).
+
+**On the GPU.** `PerMaterialCoverageCB` (80 bytes, `Builtin::PerMaterialCoverageBuffer`) holds the raster flags, the read
+count and channels, factor, cutoff, the UV map in `materialUvTransform` form, the OMM identity, the source (description,
+program, projection) and two reads (descriptor, sampler, streaming id). It is the sixth versioned table, in lockstep with
+the others (`kMaterialCoverageTableVariant`). `clodHostCoverage.hlsli` loads it.
+- `ClodHostRayAlphaTransparent` (shadows, stochastic visibility, RT reflections, path tracer any-hit paths) and the raster
+  `ClodHostAlphaTest` read only the row. The test-mip requests and the minimum-resident rule are unchanged; they now take
+  the row's reads.
+- `ClodHostRasterFlags` returns the row's `CLOD_RASTER_FLAG_*`. For a program row: alpha test from the program's
+  `alphaMode == Mask`, two-sided from `program.twoSided`, terrain from the material's flags.
+- `ClodHostOmmIdentity` returns the row's identity. A program row whose coverage differs from the description's has 0, so
+  rays do not use an OMM baked from the description.
+- Nothing in these paths reads `MaterialInfo` for coverage. `ClodHostHasMeaningfulDisplacement` still reads it; that is
+  displacement, not coverage.
+
+**Binding.** At a content bind, each read's streaming id is matched against the base row's eight texture slots, then the
+binding span entries, else the asset's image (white fallback). A read that resolves nowhere makes the row the
+description's, counted as unresolved. Unbind, retire and failed binds return the slot to the description row.
+
+**Variant keys.** The raster flags above come from the program. The raster bucket (hardware PSO choice) stays the
+material's. UV sets (the slices' `uvN` streams and texcoord requirement) and vertex colour (`color*` or the colour
+requirement) are compared with the material's forward keys. Differences are counted and logged ("variant keys differ"),
+not applied. Making the bucket and forward keys follow the program waits for OP6.
+
+**Streaming.** No span-based or per-texture requests were added. The 3e feedback per coordinate base covers what programs
+sample. The only coverage-side requests are the existing alpha-test mip requests for rays, which now name the row's reads.
+
+**Lens warm-up.** `lensMode` and `lensFile` are runtime settings, so the polynomial lens (mode 2) is warmed.
+`LensManager::PolynomialShaderDefineSets` builds the `LENS_POLYNOMIAL_INCLUDE` define for each listed lens with a fitted
+`.brlens`, at the default degree (5, or `SARP_LENS_POLYNOMIAL_DEGREE`). `PrecompilePathTraceProgramLibraries` compiles the
+main library for each set and every program hit group against each. Two lenses have fits (`double_gauss_50mm`,
+`wide_22mm`), so the preprocess compiles 2 × 38 more closest hits. SaveLab preprocess: 114 path tracer closest hits
+(38 before), content programs 177 s; the renderer bundles took 725 s because `structs.hlsli` changed.
+The pixel watch (`SARP_RT_PIXEL_WATCH*`) also changes the main library's defines. It is a debug tool and is not warmed:
+the one recorded exception to no on-demand compiles.
+
+**Not moved.**
+- Scripted binds (`BindMaterialProgram`) keep the description row.
+- The offline OMM bake uses the description's coverage until OP6. Rows that differ drop their OMM (above).
+- A row whose coverage uses a UV set other than 0 still reads UV 0 on the GPU. It is counted ("UV set other than 0").
+- Surface evaluation (`materialInputs.hlsli`) is not coverage and is not part of this stage.
+
+**Counts.** Fixtures scene: tested rows exact 3, projection 0, differ 0, unresolved 0, UV set 0; keys alpha test 0,
+two-sided 0, UV sets 0, vertex colour 0. SaveLab (one PT launch, about 15 s): tested rows
+exact 403, projection 0, differ 0, unresolved 0, UV set 0; all keys 0. The PT shader table had 13 program hit groups and no
+runtime compiles.
+- The first SaveLab run counted 2,091 rows as differing: opaque rows, whose description lists a base colour read and
+  cutoff 0 while the program row has none. They test nothing, so the comparison now treats two untested rows as equal; that
+  also keeps their OMM identity.
+
+**Demo gate (`MaterialBaselines`, fixtures, sky and sun, includes the masked card; worst 64-pixel tile).**
+
+| Mode | After against before | Before against before (noise) |
+|---|---|---|
+| deferred, VSM shadows | 0.53%, 0.29% | 0.38% |
+| stochastic | 0.48%, 0.51% | 0.33% |
+| path traced (accumulation) | 0.00% | |
+
+Shadows, stochastic visibility and RT visibility on the alpha-tested card are unchanged within noise.
+
+**ctest** (`-E "[Hh]air|Vulkan" --timeout 120`): 173 of 174 pass. `SlabComposeGpuTests` fails on the hardware GPU without
+the debug layer (device removed, 0x887a0005, at a fence or buffer wait), four runs of four. It passes with
+`BR_GPU_TESTS_WARP=1` and with `BR_GPU_TESTS_DEBUG_LAYER=1`. Its inputs did not change in this stage, and it passed in the
+stage 9 ctest. No TDR in the event log. Recorded as C2.
+
+**Notes.**
+- In `MaterialBaselines`, deferred VSM followed by stochastic in one launch hung about 35 s at the mode switch, also with
+  the stage 9 exe. One mode per launch works.
+- The first launches after the `structs.hlsli` change recompiled about 300 shaders. Gate numbers come from warm reruns.
 
 ## 6. Stage 1 detail
 
@@ -2833,4 +2915,5 @@ Open for stage 2:
 | A1 | General asynchronous pipeline replacement. Today a variant switch either rebuilds the graph (settings, stage 5b) or has its own code. | Future, not scheduled | One mechanism: a variant key per consumer, the old pipeline serves while the new one builds, switching grouped so one frame never mixes old and new. First users: 4c2's `CLodDisplacementVariants` switching, ray-tracing state objects (`MakeRayTracingPipeline`, synchronous), work graphs, and `PipelineState::Bound()` waits for undeclared pipelines. |
 | M1 | The normal-form material model is not reciprocal: swapping the light and view directions changes the result. Measured in stage 8 (`MaterialsSurfaceGpuTests.sampling`, CPU model): 0.36 relative difference with fuzz, 0.046 without. The GPU matches the CPU model (0.0006), so the model itself is the cause. | Future, owner wants it fixed; not scheduled | Path tracer estimates are biased where the asymmetry is large (fuzz layers first). Find which terms break symmetry (fuzz layering and albedo-scaled transmission are the first suspects), then make the reciprocity check a gate with a limit instead of a report. |
 | C1 | A normal run logs thousands of "DXN GetCompletedValue called with a stale timeline handle" errors (seen in stage DT). Not chased. | Later cleanup | The flood hides real errors in the log. Find the caller that keeps a retired timeline handle. |
-
+| C2 | `SlabComposeGpuTests` fails on the hardware GPU without the debug layer: device removed (0x887a0005) at a fence or buffer wait, every run since stage 10's ctest. It passes on WARP and with the debug layer. Its inputs did not change in stage 10; it passed in stage 9. | Open | Likely a driver or device state issue, or a race the debug layer hides. Next: run it alone after a reboot, then with DRED. |
+| D8 | One preprocess run (after the stage 9 build) failed with "mesh preprocessing artifact failed: bad function call", before the program step. The rerun passed. Not seen in the stage 10 preprocess. | Open, not investigated | "bad function call" is `std::bad_function_call`: an empty `std::function` invoked in the mesh artifact step. Find which callback can be unset there, likely on a path that depends on timing. |

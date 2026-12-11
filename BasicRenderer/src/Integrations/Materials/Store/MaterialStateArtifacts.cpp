@@ -73,10 +73,11 @@ ArtifactBuildResult BuildMaterialState(const ArtifactBuildContext& context) {
     state->evalTable = resolveTable(input->evalTableKey, sizeof(PerMaterialEvalCB), rows, rowCount);
     state->openPbrTable = resolveTable(input->openPbrTableKey, sizeof(PerMaterialOpenPBRCB), rows, rowCount);
     state->slabTable = resolveTable(input->slabTableKey, sizeof(PerMaterialSlabCB), rows, rowCount);
+    state->coverageTable = resolveTable(input->coverageTableKey, sizeof(PerMaterialCoverageCB), rows, rowCount);
     state->bindingSpanTable = resolveTable(input->bindingSpanTableKey, sizeof(::materials::MaterialBindingSpanEntry),
         input->bindingSpanSequence, input->bindingSpanCount);
     state->materialRowsRevision = input->materialRowsRevision;
-    if (!state->baseTable || !state->evalTable || !state->openPbrTable || !state->slabTable || !state->bindingSpanTable) {
+    if (!state->baseTable || !state->evalTable || !state->openPbrTable || !state->slabTable || !state->bindingSpanTable || !state->coverageTable) {
         basic_telemetry::AddCounter("SARP.Material.RootRetry.Count");
         // Dependencies are minimum-revision requirements. During rapid material
         // streaming an older root build can therefore be scheduled after its
@@ -104,6 +105,7 @@ ArtifactBuildResult BuildMaterialState(const ArtifactBuildContext& context) {
     addCatalogEntry(kMaterialOpenPbrTableVariant, published->openPbrTable);
     addCatalogEntry(kMaterialSlabTableVariant, published->slabTable);
     addCatalogEntry(kMaterialBindingSpanTableVariant, published->bindingSpanTable);
+    addCatalogEntry(kMaterialCoverageTableVariant, published->coverageTable);
     return ArtifactBuildResult::Ready(ArtifactPayload::Make<RendererStateFragmentArtifact>(std::move(root)));
 }
 

@@ -4,39 +4,23 @@
 // BasicRenderer's implementation of the CLod raster-time material interface (CLodHost/clod_material_raster.hlsli): the raster
 // flags, the alpha tests of the hardware and software rasterizers, and the displacement check culling classifies by.
 //
-// In BR a raster material is the material's PerMaterialDataBuffer row (ClodHostRasterMaterial in clodHostMaterial.hlsli).
-// Every function here reads that row as the code it replaced read it, in the same order, so results are bit-identical.
+// In BR a raster material is a row of the material tables (ClodHostRasterMaterial in clodHostMaterial.hlsli). The raster flags
+// and the alpha tests read the row's coverage (clodHostCoverage.hlsli; docs/material/Materials_Cutover.md stage 10): the
+// program's when the row is bound to one, else the description's. The displacement check reads the PerMaterialDataBuffer row.
 // The alpha tests ask texture streaming for nothing: what is seen asks through its material evaluation.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/materialTextureBinding.hlsli"
+#include "include/materialUvTransform.hlsli"
+#include "include/materials/clodHostCoverage.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 
-uint ClodHostRasterFlagsFromMaterialFlags(uint materialFlags)
-{
-    uint flags = 0u;
-    if ((materialFlags & MATERIAL_ALPHA_TEST) != 0u)
-    {
-        flags |= CLOD_RASTER_FLAG_ALPHA_TEST;
-    }
-    if ((materialFlags & MATERIAL_DOUBLE_SIDED) != 0u)
-    {
-        flags |= CLOD_RASTER_FLAG_DOUBLE_SIDED;
-    }
-    if ((materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        flags |= CLOD_RASTER_FLAG_TERRAIN;
-    }
-    return flags;
-}
-
-// The per-slot raster flag table, read from the material's own flags.
+// The per-slot raster flag table: the coverage row's, which a program row takes from the program's alpha mode and sidedness.
 uint ClodHostRasterFlags(uint rasterMaterial)
 {
-    StructuredBuffer<MaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    return ClodHostRasterFlagsFromMaterialFlags(materialDataBuffer[rasterMaterial].materialFlags);
+    return ClodHostLoadCoverage(rasterMaterial).rasterFlags;
 }
 
 // Whether the material displaces its surface by enough to matter: Reyes takes the cluster, and ray tracing leaves it to raster.
@@ -82,53 +66,34 @@ float4 SampleAlphaTestMaterialTexture2DGrad(
     return texture.SampleGrad(samplerState, uv, dUVdx, dUVdy);
 }
 
-// The hardware rasterizer's pixel alpha test: discards the pixel when the material's coverage at texcoords is below its cutoff.
-// The UV gradients are the pixel's. The base colour test applies to alpha-tested and blended variants (PSO_ALPHA_TEST,
-// PSO_BLEND); the opacity texture's always does.
+// The hardware rasterizer's pixel alpha test (alpha-tested variants, PSO_ALPHA_TEST): discards the pixel when the row's coverage at
+// texcoords is below its cutoff. The UV gradients are the pixel's. One coverage, as the software rasterizer
+// (ClodHostAlphaTestFailed) and ray any-hit (ClodHostRayAlphaTransparent) compute it, tested once.
 void ClodHostAlphaTest(uint rasterMaterial, float2 texcoords)
 {
-    StructuredBuffer<MaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    MaterialInfo materialInfo = materialDataBuffer[rasterMaterial];
-    uint materialFlags = materialInfo.materialFlags;
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
     float2 dTexcoordsDx = ddx(texcoords);
     float2 dTexcoordsDy = ddy(texcoords);
-    TransformMaterialUvAndGradients(materialInfo, texcoords, dTexcoordsDx, dTexcoordsDy);
+    texcoords = ApplyMaterialUvTransformToUv(coverage.uvTransformLinearDelta, coverage.uvTransformOffset, texcoords);
+    dTexcoordsDx = ApplyMaterialUvTransformToGradient(coverage.uvTransformLinearDelta, dTexcoordsDx);
+    dTexcoordsDy = ApplyMaterialUvTransformToGradient(coverage.uvTransformLinearDelta, dTexcoordsDy);
 
-    // One coverage, as the software rasterizer (ClodHostAlphaTestFailed), ray any-hit (ClodHostRayAlphaTransparent) and the
-    // opacity micromap bake compute it: baseColorFactor.a x base colour texture alpha x opacity texture alpha, tested once.
-    // Testing the base colour and opacity textures separately, or skipping the factor when no texture is bound, let a
-    // texel be opaque to the raster and transparent to shadows and rays.
-    float alpha = materialInfo.baseColorFactor.a;
-    bool tested = false;
-#if defined(PSO_ALPHA_TEST) || defined (PSO_BLEND)
-    tested = true;
-    if (materialFlags & MATERIAL_BASE_COLOR_TEXTURE)
+    const uint reads = coverage.reads & MATERIAL_COVERAGE_READ_COUNT_MASK;
+    float alpha = coverage.factor;
+    if (reads > 0u)
     {
-        SamplerState baseColorSamplerState = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.baseColorSamplerIndex)];
-        alpha *= SampleAlphaTestMaterialTexture2DGrad(
-            materialInfo.baseColorTextureIndex,
-            baseColorSamplerState,
-            materialInfo.baseColorStreamingTextureID,
-            texcoords,
-            dTexcoordsDx,
-            dTexcoordsDy).a;
+        SamplerState samplerState = SamplerDescriptorHeap[NonUniformResourceIndex(coverage.read0.y)];
+        alpha *= SampleAlphaTestMaterialTexture2DGrad(coverage.read0.x, samplerState, coverage.read0.z, texcoords, dTexcoordsDx,
+            dTexcoordsDy)[ClodHostCoverageChannel(coverage, 0u)];
     }
-#endif // PSO_ALPHA_TEST || PSO_BLEND
-
-    if (materialFlags & MATERIAL_OPACITY_TEXTURE)
+    if (reads > 1u)
     {
-        tested = true;
-        SamplerState opacitySamplerState = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.opacitySamplerIndex)];
-        alpha *= SampleAlphaTestMaterialTexture2DGrad(
-            materialInfo.opacityTextureIndex,
-            opacitySamplerState,
-            materialInfo.opacityStreamingTextureID,
-            texcoords,
-            dTexcoordsDx,
-            dTexcoordsDy).a;
+        SamplerState samplerState = SamplerDescriptorHeap[NonUniformResourceIndex(coverage.read1.y)];
+        alpha *= SampleAlphaTestMaterialTexture2DGrad(coverage.read1.x, samplerState, coverage.read1.z, texcoords, dTexcoordsDx,
+            dTexcoordsDy)[ClodHostCoverageChannel(coverage, 1u)];
     }
 
-    if (tested && alpha < materialInfo.alphaCutoff)
+    if (alpha < coverage.cutoff)
     {
         discard;
     }
@@ -138,36 +103,30 @@ void ClodHostAlphaTest(uint rasterMaterial, float2 texcoords)
 // uniform across the wave), then the test per covered sample.
 struct ClodHostAlphaMaterial
 {
-    uint materialFlags;
-    float baseAlpha;
-    float alphaCutoff;
-    uint baseColorTextureIndex;
-    uint baseColorSamplerIndex;
-    uint opacityTextureIndex;
-    uint opacitySamplerIndex;
-    float4 uvTransformLinearDelta; // The material's KHR_texture_transform (materialUvTransform.hlsli).
+    uint reads;     // MaterialCoverageInfo.reads
+    float factor;
+    float cutoff;
+    uint texture0;  // the images the textures' streaming rows publish, as the hardware rasterizer's alpha test samples
+    uint sampler0;
+    uint texture1;
+    uint sampler1;
+    float4 uvTransformLinearDelta;
     float2 uvTransformOffset;
 };
 
 ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)
 {
-    StructuredBuffer<MaterialInfo> materialDataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const MaterialInfo materialInfo = materialDataBuffer[rasterMaterial];
-
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
     ClodHostAlphaMaterial material;
-    material.materialFlags = materialInfo.materialFlags;
-    material.baseAlpha = materialInfo.baseColorFactor.a;
-    material.alphaCutoff = materialInfo.alphaCutoff;
-    // The images the textures' streaming rows publish, as the hardware rasterizer's alpha test samples.
-    material.baseColorTextureIndex = ResolveMaterialTextureDescriptor(
-        materialInfo.baseColorTextureIndex, materialInfo.baseColorStreamingTextureID);
-    material.baseColorSamplerIndex = materialInfo.baseColorSamplerIndex;
-    material.opacityTextureIndex = ResolveMaterialTextureDescriptor(
-        materialInfo.opacityTextureIndex, materialInfo.opacityStreamingTextureID);
-    material.opacitySamplerIndex = materialInfo.opacitySamplerIndex;
-    material.uvTransformLinearDelta = materialInfo.uvTransformLinearDelta;
-    material.uvTransformOffset = materialInfo.uvTransformOffset;
+    material.reads = coverage.reads;
+    material.factor = coverage.factor;
+    material.cutoff = coverage.cutoff;
+    material.texture0 = ResolveMaterialTextureDescriptor(coverage.read0.x, coverage.read0.z);
+    material.sampler0 = coverage.read0.y;
+    material.texture1 = ResolveMaterialTextureDescriptor(coverage.read1.x, coverage.read1.z);
+    material.sampler1 = coverage.read1.y;
+    material.uvTransformLinearDelta = coverage.uvTransformLinearDelta;
+    material.uvTransformOffset = coverage.uvTransformOffset;
     return material;
 }
 
@@ -175,26 +134,26 @@ ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)
 // derivatives. Mip 0 cost a shadow texel covering many texture texels scattered, uncached samples.
 bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial material, float2 texcoords, float2 texcoordsDx, float2 texcoordsDy)
 {
-    float alpha = material.baseAlpha;
+    float alpha = material.factor;
     texcoords = ApplyMaterialUvTransformToUv(material.uvTransformLinearDelta, material.uvTransformOffset, texcoords);
     texcoordsDx = ApplyMaterialUvTransformToGradient(material.uvTransformLinearDelta, texcoordsDx);
     texcoordsDy = ApplyMaterialUvTransformToGradient(material.uvTransformLinearDelta, texcoordsDy);
 
-    if ((material.materialFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u)
+    const uint reads = material.reads & MATERIAL_COVERAGE_READ_COUNT_MASK;
+    if (reads > 0u)
     {
-        Texture2D<float4> baseColorTexture = ResourceDescriptorHeap[material.baseColorTextureIndex];
-        SamplerState baseColorSamplerState = SamplerDescriptorHeap[material.baseColorSamplerIndex];
-        alpha *= baseColorTexture.SampleGrad(baseColorSamplerState, texcoords, texcoordsDx, texcoordsDy).a;
+        Texture2D<float4> texture = ResourceDescriptorHeap[material.texture0];
+        SamplerState samplerState = SamplerDescriptorHeap[material.sampler0];
+        alpha *= texture.SampleGrad(samplerState, texcoords, texcoordsDx, texcoordsDy)[(material.reads >> MATERIAL_COVERAGE_CHANNEL_SHIFT) & 3u];
+    }
+    if (reads > 1u)
+    {
+        Texture2D<float4> texture = ResourceDescriptorHeap[material.texture1];
+        SamplerState samplerState = SamplerDescriptorHeap[material.sampler1];
+        alpha *= texture.SampleGrad(samplerState, texcoords, texcoordsDx, texcoordsDy)[(material.reads >> (MATERIAL_COVERAGE_CHANNEL_SHIFT + 2u)) & 3u];
     }
 
-    if ((material.materialFlags & MATERIAL_OPACITY_TEXTURE) != 0u)
-    {
-        Texture2D<float4> opacityTexture = ResourceDescriptorHeap[material.opacityTextureIndex];
-        SamplerState opacitySamplerState = SamplerDescriptorHeap[material.opacitySamplerIndex];
-        alpha *= opacityTexture.SampleGrad(opacitySamplerState, texcoords, texcoordsDx, texcoordsDy).a;
-    }
-
-    return alpha < material.alphaCutoff;
+    return alpha < material.cutoff;
 }
 
 #endif // BR_CLOD_HOST_RASTER_MATERIAL_HLSLI

@@ -10,6 +10,7 @@
 #include "BuiltinResources.h"
 #include "Resources/GloballyIndexedResource.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
+#include <BasicRenderer/Extensions/ShaderBuffers.h>
 #include <CLod/Runtime/CLodAnchors.h>
 #include <CLod/Runtime/CLodShaderInterfaces.h>
 
@@ -129,6 +130,7 @@ namespace br::render {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(kPerMaterialCoverageBuffer),
 			Srv(program_res::ForwardBuckets),
 			Srv(program_res::BucketFlags),
 		}));
@@ -136,6 +138,7 @@ namespace br::render {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(kPerMaterialCoverageBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 			Srv(program_res::ForwardBuckets),
@@ -145,6 +148,7 @@ namespace br::render {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(kPerMaterialCoverageBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
@@ -154,6 +158,7 @@ namespace br::render {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(kPerMaterialCoverageBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 			Srv(program_res::Displacement),
@@ -180,6 +185,7 @@ namespace br::render {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(kPerMaterialCoverageBuffer),
 			Srv(Builtin::PerMaterialOpenPBRDataBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),

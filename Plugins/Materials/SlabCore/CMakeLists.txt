@@ -11,6 +11,7 @@ endif()
 
 add_library(SlabCore STATIC
     "include/SlabCore/MaterialCompiler.h"
+    "include/SlabCore/MaterialCoverage.h"
     "include/SlabCore/MaterialDerivatives.h"
     "include/SlabCore/MaterialFeedback.h"
     "include/SlabCore/MaterialGraph.h"
@@ -43,6 +44,7 @@ add_library(SlabCore STATIC
     "include/SlabCore/SlabTables.h"
     "include/SlabCore/SlabValidate.h"
     "src/MaterialCompiler.cpp"
+    "src/MaterialCoverage.cpp"
     "src/MaterialDerivatives.cpp"
     "src/MaterialFeedback.cpp"
     "src/MaterialFitCompile.cpp"

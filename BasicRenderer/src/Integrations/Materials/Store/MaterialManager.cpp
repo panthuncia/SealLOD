@@ -35,6 +35,7 @@
 #include <BasicTelemetry/Tracy.h>
 #include <Materials/Materials.h>
 #include <SlabCore/MaterialCompiler.h>
+#include <SlabCore/MaterialCoverage.h>
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
@@ -551,6 +552,7 @@ void MaterialManager::DrainPostedMaterialMutations() {
 			m_materialUploadSignatures.resize(static_cast<std::size_t>(slot) + 1u);
 		}
 		m_materialUploadSignatures[slot].valid = false;
+		if (slot < m_slotCoverage.size()) m_slotCoverage[slot] = {};
 	}
 	std::function<void()> mutation;
 	while (m_postedMaterialMutations.try_pop(mutation)) {
@@ -569,6 +571,7 @@ MaterialManager::MaterialManager() {
 	m_materialEvalJournal.Initialize({}, 0, m_materialBufferCapacity);
 	m_materialOpenPbrJournal.Initialize({}, 0, m_materialBufferCapacity);
 	m_materialSlabJournal.Initialize({}, 0, m_materialBufferCapacity);
+	m_materialCoverageJournal.Initialize({}, 0, m_materialBufferCapacity);
 	{
 		// Row 0 of the binding span table is reserved (offset 0: no span), so the table is never empty.
 		const ::materials::MaterialBindingSpanEntry reserved{};
@@ -581,12 +584,14 @@ MaterialManager::MaterialManager() {
 	auto startupSlab = DynamicStructuredBuffer<PerMaterialSlabCB>::CreateShared(1, "StartupFallback::PerMaterialSlabDataBuffer", true);
 	auto startupBindingSpans = DynamicStructuredBuffer<::materials::MaterialBindingSpanEntry>::CreateShared(1,
 		"StartupFallback::PerMaterialBindingSpanBuffer", true);
+	auto startupCoverage = DynamicStructuredBuffer<PerMaterialCoverageCB>::CreateShared(1, "StartupFallback::PerMaterialCoverageBuffer", true);
 	m_textureStreamingManager = TextureStreamingManager::CreateUnique();
 	org::memory::SetResourceUsageHint(*startupBase, "Material startup fallback");
 	org::memory::SetResourceUsageHint(*startupEval, "Material startup fallback");
 	org::memory::SetResourceUsageHint(*startupOpenPbr, "Material startup fallback");
 	org::memory::SetResourceUsageHint(*startupSlab, "Material startup fallback");
 	org::memory::SetResourceUsageHint(*startupBindingSpans, "Material startup fallback");
+	org::memory::SetResourceUsageHint(*startupCoverage, "Material startup fallback");
 
 	// GPU-written frame scratch is not authored scene data. Allocate the bounded
 	// compile-flag domain up front so async material admission never replaces a
@@ -649,13 +654,15 @@ MaterialManager::MaterialManager() {
 		std::shared_ptr<org::Resource>(startupEval),
 		std::shared_ptr<org::Resource>(startupOpenPbr),
 		std::shared_ptr<org::Resource>(startupSlab),
-		std::shared_ptr<org::Resource>(startupBindingSpans)
+		std::shared_ptr<org::Resource>(startupBindingSpans),
+		std::shared_ptr<org::Resource>(startupCoverage)
 	};
 	m_materialStartupFallbacks[0]->SetName("StartupFallback::PerMaterialDataBuffer");
 	m_materialStartupFallbacks[1]->SetName("StartupFallback::PerMaterialEvalDataBuffer");
 	m_materialStartupFallbacks[2]->SetName("StartupFallback::PerMaterialOpenPBRDataBuffer");
 	m_materialStartupFallbacks[3]->SetName("StartupFallback::PerMaterialSlabDataBuffer");
 	m_materialStartupFallbacks[4]->SetName("StartupFallback::PerMaterialBindingSpanBuffer");
+	m_materialStartupFallbacks[5]->SetName("StartupFallback::PerMaterialCoverageBuffer");
 	const auto publishedSource = br::render::PublishedStateSource::ProcessSource();
 	const auto makeMaterialResolver = [&](std::uint64_t variant,
 		const std::shared_ptr<org::Resource>& fallback) {
@@ -670,13 +677,15 @@ MaterialManager::MaterialManager() {
 		makeMaterialResolver(br::render::kMaterialEvalTableVariant, m_materialStartupFallbacks[1]),
 		makeMaterialResolver(br::render::kMaterialOpenPbrTableVariant, m_materialStartupFallbacks[2]),
 		makeMaterialResolver(br::render::kMaterialSlabTableVariant, m_materialStartupFallbacks[3]),
-		makeMaterialResolver(br::render::kMaterialBindingSpanTableVariant, m_materialStartupFallbacks[4])
+		makeMaterialResolver(br::render::kMaterialBindingSpanTableVariant, m_materialStartupFallbacks[4]),
+		makeMaterialResolver(br::render::kMaterialCoverageTableVariant, m_materialStartupFallbacks[5])
 	};
 	m_resolvers[Builtin::PerMaterialDataBuffer] = m_materialTableResolvers[0];
 	m_resolvers["Builtin::PerMaterialEvalDataBuffer"] = m_materialTableResolvers[1];
 	m_resolvers[Builtin::PerMaterialOpenPBRDataBuffer] = m_materialTableResolvers[2];
 	m_resolvers[::materials::res::Rows::Slab] = m_materialTableResolvers[3];
 	m_resolvers[::materials::res::Rows::BindingSpans] = m_materialTableResolvers[4];
+	m_resolvers[kPerMaterialCoverageBuffer] = m_materialTableResolvers[5];
 
 	// Reserve built-in material bins up front so render-graph material evaluation buffers are
 	// fully sized before passes/materialization/upload steps touch them.
@@ -811,6 +820,8 @@ void MaterialManager::BindMaterialProgram(br::render::MaterialProgramBinding bin
 			rows.push_back(GetMaterialSlot(materialID));
 		}
 		std::string error = m_programTable ? m_programTable->Bind(binding, rows) : std::string("no program table");
+		// A scripted program's coverage is not derived yet: its rows keep the description's (Materials_Cutover.md stage 10).
+		for (const uint32_t row : rows) SetSlotCoverage(row, {});
 		if (done) done(std::move(error));
 	});
 }
@@ -821,6 +832,7 @@ void MaterialManager::UnbindContentPrograms(std::string name, std::function<void
 		for (const auto& [materialID, material] : m_activeMaterialsByID) {
 			if (!material || (name != "*" && material->GetName() != name)) continue;
 			if (m_programTable) m_programTable->UnbindRow(GetMaterialSlot(materialID));
+			SetSlotCoverage(GetMaterialSlot(materialID), {});
 			++unbound;
 		}
 		if (done) done(unbound);
@@ -927,6 +939,61 @@ void MaterialManager::FlushDirtyMaterials() {
 	LogContentProgramStats(false);
 }
 
+namespace {
+	// clodMaterialSlot.hlsli's CLOD_RASTER_FLAG_*: the raster flags CLod decides by, carried in the coverage row.
+	constexpr unsigned int kClodRasterFlagAlphaTest = 1u << 0u;
+	constexpr unsigned int kClodRasterFlagDoubleSided = 1u << 1u;
+	constexpr unsigned int kClodRasterFlagTerrain = 1u << 2u;
+
+	void AddCoverageRead(PerMaterialCoverageCB& row, DirectX::XMUINT4 read, unsigned int channel) {
+		const unsigned int index = row.reads & kMaterialCoverageReadCountMask;
+		(index == 0u ? row.read0 : row.read1) = read;
+		row.reads = (row.reads & ~kMaterialCoverageReadCountMask) | (index + 1u);
+		row.reads |= (channel & 3u) << (kMaterialCoverageChannelShift + 2u * index);
+	}
+
+	// The description's coverage, which the alpha tests read from MaterialInfo before stage 10: baseColorFactor.a x the base
+	// colour texture's alpha x the opacity texture's alpha, at the material's UV transform, against alphaCutoff.
+	PerMaterialCoverageCB DescriptionCoverageRow(const PerMaterialCB& base) {
+		PerMaterialCoverageCB row;
+		const unsigned int flags = base.materialFlags;
+		if ((flags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u) row.rasterFlags |= kClodRasterFlagAlphaTest;
+		if ((flags & MaterialFlags::MATERIAL_DOUBLE_SIDED) != 0u) row.rasterFlags |= kClodRasterFlagDoubleSided;
+		if ((flags & MaterialFlags::MATERIAL_TERRAIN) != 0u) row.rasterFlags |= kClodRasterFlagTerrain;
+		row.factor = base.baseColorFactor.w;
+		row.cutoff = base.alphaCutoff;
+		row.uvTransformLinearDelta = base.uvTransformLinearDelta;
+		row.uvTransformOffset = base.uvTransformOffset;
+		row.ommIdentity = base.ommIdentity;
+		row.source = kMaterialCoverageSourceDescription;
+		if ((flags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u)
+			AddCoverageRead(row, { base.baseColorTextureIndex, base.baseColorSamplerIndex, base.baseColorStreamingTextureID, 0u }, 3u);
+		if ((flags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u)
+			AddCoverageRead(row, { base.opacityTextureIndex, base.opacitySamplerIndex, base.opacityStreamingTextureID, 0u }, 3u);
+		return row;
+	}
+
+	// Whether two rows compute the same coverage: the same factor, cutoff and transform (to float rounding) and the same reads in
+	// either order. The raster flags are compared apart (ContentProgramStats' key counts).
+	bool SameCoverage(const PerMaterialCoverageCB& a, const PerMaterialCoverageCB& b) {
+		const auto nearlyEqual = [](float x, float y) { return std::abs(x - y) <= 1e-5f * (std::max)({ 1.0f, std::abs(x), std::abs(y) }); };
+		if (!nearlyEqual(a.factor, b.factor) || !nearlyEqual(a.cutoff, b.cutoff) || !nearlyEqual(a.uvTransformLinearDelta.x, b.uvTransformLinearDelta.x) ||
+			!nearlyEqual(a.uvTransformLinearDelta.y, b.uvTransformLinearDelta.y) || !nearlyEqual(a.uvTransformLinearDelta.z, b.uvTransformLinearDelta.z) ||
+			!nearlyEqual(a.uvTransformLinearDelta.w, b.uvTransformLinearDelta.w) || !nearlyEqual(a.uvTransformOffset.x, b.uvTransformOffset.x) ||
+			!nearlyEqual(a.uvTransformOffset.y, b.uvTransformOffset.y))
+			return false;
+		const unsigned int count = a.reads & kMaterialCoverageReadCountMask;
+		if (count != (b.reads & kMaterialCoverageReadCountMask)) return false;
+		const auto read = [](const PerMaterialCoverageCB& row, unsigned int i) {
+			const DirectX::XMUINT4& r = i == 0u ? row.read0 : row.read1;
+			return std::array<unsigned int, 4>{ r.x, r.y, r.z, (row.reads >> (kMaterialCoverageChannelShift + 2u * i)) & 3u };
+		};
+		if (count == 0u) return true;
+		if (count == 1u) return read(a, 0) == read(b, 0);
+		return (read(a, 0) == read(b, 0) && read(a, 1) == read(b, 1)) || (read(a, 0) == read(b, 1) && read(a, 1) == read(b, 0));
+	}
+} // namespace
+
 // The off-domain half of a content bind: converting the description and compiling it, which is most of a bind's cost (about
 // 0.65 ms a row). Pure: it reads the job and the static providers only.
 struct MaterialManager::ContentCompileResult {
@@ -936,6 +1003,7 @@ struct MaterialManager::ContentCompileResult {
 	br::materials::MaterialDescriptionGraph converted;
 	slab::mg::CompileResult compiled;
 	std::optional<slab::mg::Instance> proxy; // the proxy program's instance (stage 5c), until the program goes live
+	slab::mg::CoverageRow coverage;          // the program's coverage row (stage 10)
 	uint64_t microseconds = 0;
 };
 
@@ -1018,6 +1086,8 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	result.proxy = br::render::MakeBrMaterialProxyInstance(result.converted.arguments);
 	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
 		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
+	if (result.outcome == ContentCompileResult::Outcome::Compiled)
+		result.coverage = slab::mg::DeriveCoverageRow(*result.compiled.program, result.compiled.instance, br::render::ContentProgramProviders());
 	finish();
 	return result;
 }
@@ -1034,6 +1104,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		++stats.noDescription;
 		spdlog::info("Material programs: '{}' keeps the old path (no description)", name);
 		m_programTable->UnbindRow(materialSlot);
+		SetSlotCoverage(materialSlot, {});
 		return;
 	case ContentCompileResult::Outcome::Gap:
 		++stats.gapRows;
@@ -1044,12 +1115,14 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		spdlog::info("Material programs: '{}' keeps the old path (gaps: {})", name,
 			result.gaps != 0u ? br::materials::DescribeDescriptionGraphGaps(result.gaps) : std::string("test switch"));
 		m_programTable->UnbindRow(materialSlot);
+		SetSlotCoverage(materialSlot, {});
 		return;
 	case ContentCompileResult::Outcome::Failed:
 		++stats.failedRows;
 		spdlog::warn("Material programs: '{}' does not compile; it keeps its variant's bin:\n{}", name,
 			slab::mg::FormatDiagnostics(result.compiled.diagnostics));
 		m_programTable->UnbindRow(materialSlot);
+		SetSlotCoverage(materialSlot, {});
 		return;
 	case ContentCompileResult::Outcome::Compiled:
 		break;
@@ -1086,9 +1159,97 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		++stats.failedRows;
 		spdlog::warn("Material programs: '{}' does not bind ({}); it keeps its variant's bin", name, error);
 		m_programTable->UnbindRow(materialSlot);
+		SetSlotCoverage(materialSlot, {});
 		return;
 	}
 	++stats.bound;
+	ApplyContentCoverage(result);
+}
+
+// The bound program's coverage row and raster flags (Materials_Cutover.md stage 10), counted against the description's.
+void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
+	ContentProgramStats& stats = m_contentProgramStats;
+	const unsigned int materialSlot = result.job.slot;
+	const slab::mg::Program& program = *result.compiled.program;
+	SlotCoverage coverage;
+	coverage.bound = true;
+	coverage.row = result.coverage;
+	coverage.alphaTest = program.alphaMode == slab::mg::AlphaMode::Mask;
+	coverage.twoSided = program.twoSided;
+	for (size_t i = 0; i < coverage.row.reads.size() && i < coverage.textures.size(); ++i) {
+		const uint32_t role = coverage.row.reads[i].role;
+		if (role >= result.compiled.instance.bindings.size()) continue;
+		const auto found = result.converted.textures.find(result.compiled.instance.bindings[role].file);
+		if (found != result.converted.textures.end()) coverage.textures[i] = found->second;
+	}
+	if (coverage.row.test) ++(coverage.row.exact ? stats.coverageExact : stats.coverageProjected);
+	if (coverage.row.test && coverage.row.uvSet != 0u) ++stats.coverageUvSet;
+	if (coverage.row.test && !coverage.row.exact)
+		spdlog::debug("Material programs: '{}' coverage is the class 1 projection ({})", result.job.name, coverage.row.reason);
+
+	// The variant keys from the program's metadata against the material's (its technique and flags).
+	const bool signatureValid = materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid;
+	if (signatureValid) {
+		const PerMaterialCB& base = m_materialUploadSignatures[materialSlot].materialData;
+		std::vector<std::string> keys;
+		if (coverage.alphaTest != ((base.materialFlags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u)) {
+			++stats.keyAlphaTest;
+			keys.emplace_back("alpha test");
+		}
+		if (coverage.twoSided != ((base.materialFlags & MaterialFlags::MATERIAL_DOUBLE_SIDED) != 0u)) {
+			++stats.keyTwoSided;
+			keys.emplace_back("two-sided");
+		}
+		const Material* material = nullptr;
+		if (const auto active = m_activeMaterialsByID.find(result.job.materialID); active != m_activeMaterialsByID.end()) material = active->second;
+		std::shared_ptr<Material> ingested;
+		if (!material) {
+			if (const auto source = m_ingestedMaterialSourcesByID.find(result.job.materialID); source != m_ingestedMaterialSourcesByID.end()) {
+				ingested = source->second.lock();
+				material = ingested.get();
+			}
+		}
+		if (material) {
+			// The surface's vertex inputs: UV sets 0..n-1 and vertex colour.
+			slab::mg::RequirementSet requirements;
+			for (const slab::mg::ProgramSlice& slice : program.slices)
+				if (slice.present) requirements.Add(slice.requirements);
+			uint32_t uvSets = (requirements.bits & slab::mg::kRequireTexcoord) != 0u ? 1u : 0u;
+			bool vertexColor = (requirements.bits & slab::mg::kRequireColor) != 0u;
+			for (const std::string& stream : requirements.streams) {
+				if (stream.size() > 2 && stream.rfind("uv", 0) == 0 && std::isdigit(static_cast<unsigned char>(stream[2])))
+					uvSets = (std::max)(uvSets, static_cast<uint32_t>(std::atoi(stream.c_str() + 2)) + 1u);
+				if (stream.rfind("color", 0) == 0) vertexColor = true;
+			}
+			const MaterialRasterFlags flags = material->Technique().rasterFlags;
+			if (uvSets > GetForwardUvSetCount(flags)) {
+				++stats.keyUvSets;
+				keys.emplace_back(std::format("UV sets {} > {}", uvSets, GetForwardUvSetCount(flags)));
+			}
+			if ((flags & MaterialRasterFlagsForwardVertexColorKnown) != 0u && vertexColor != HasForwardVertexColor(flags)) {
+				++stats.keyVertexColor;
+				keys.emplace_back("vertex colour");
+			}
+		}
+		if (!keys.empty()) {
+			std::string list;
+			for (const std::string& key : keys) list += (list.empty() ? "" : ", ") + key;
+			spdlog::info("Material programs: '{}' variant keys differ from the material's: {}", result.job.name, list);
+		}
+	}
+	SetSlotCoverage(materialSlot, std::move(coverage));
+	if (signatureValid) {
+		bool differs = false;
+		const PerMaterialCoverageCB row = BuildCoverageRow(materialSlot, m_materialUploadSignatures[materialSlot].materialData, &differs);
+		if (row.source == kMaterialCoverageSourceDescription && result.coverage.test && !result.coverage.reads.empty()) ++stats.coverageUnresolved;
+		if (differs) {
+			++stats.coverageDiffers;
+			spdlog::info("Material programs: '{}' coverage differs from the description's (factor {} cutoff {} reads {}; description factor {} cutoff {} reads {})",
+				result.job.name, row.factor, row.cutoff, row.reads & kMaterialCoverageReadCountMask,
+				m_materialUploadSignatures[materialSlot].materialData.baseColorFactor.w, m_materialUploadSignatures[materialSlot].materialData.alphaCutoff,
+				DescriptionCoverageRow(m_materialUploadSignatures[materialSlot].materialData).reads & kMaterialCoverageReadCountMask);
+		}
+	}
 }
 
 void MaterialManager::LogContentProgramStats(bool force) {
@@ -1097,8 +1258,10 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 10> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
-		stats.noDescription, table.retiredPrograms, table.freeInstanceRows, table.proxyRows };
+	const std::array<uint32_t, 19> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+		stats.noDescription, table.retiredPrograms, table.freeInstanceRows, table.proxyRows, stats.coverageExact, stats.coverageProjected,
+		stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest, stats.keyTwoSided, stats.keyUvSets,
+		stats.keyVertexColor };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -1112,6 +1275,11 @@ void MaterialManager::LogContentProgramStats(bool force) {
 		"free; binds {} ({:.1f} ms converting and compiling), old path: gaps {}{}, failed {}, no description {}",
 		table.programs, table.retiredPrograms, table.liveRows, table.proxyRows, table.pendingRows, table.freeInstanceRows, stats.bound,
 		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.failedRows, stats.noDescription);
+	// Stage 10: alpha tests read the programs' coverage rows; the CLod raster flags come from the programs' metadata.
+	spdlog::info("Material programs (coverage): tested rows exact {}, class 1 projection {}; differ from the description {}, unresolved {}, "
+		"UV set other than 0 {}; variant keys differing from the material's: alpha test {}, two-sided {}, UV sets {}, vertex colour {}",
+		stats.coverageExact, stats.coverageProjected, stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest,
+		stats.keyTwoSided, stats.keyUvSets, stats.keyVertexColor);
 }
 
 void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {
@@ -1264,8 +1432,15 @@ void MaterialManager::SetRendererStateServices(br::render::RendererStateRequestS
 				"Published::PerMaterialBindingSpanBuffer", sizeof(::materials::MaterialBindingSpanEntry), false, false,
 				br::render::PublishedFragmentKind::Materials,
 				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialBindingSpanTableVariant });
+		m_materialBufferFamilies[5] = std::make_unique<br::render::VersionedBufferFamily>(requests->VersionedBuffers(),
+			br::render::VersionedBufferFamily::Config{
+				{ br::render::ArtifactKind::BufferVersion, 0, br::render::kMaterialCoverageTableVariant },
+				"Published::PerMaterialCoverageBuffer", sizeof(PerMaterialCoverageCB), false, false,
+				br::render::PublishedFragmentKind::Materials,
+				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialCoverageTableVariant });
 		m_materialSlabJournal.SetBackingPool(m_materialBufferFamilies[3]->Configuration().pool);
 		m_materialBindingSpanJournal.SetBackingPool(m_materialBufferFamilies[4]->Configuration().pool);
+		m_materialCoverageJournal.SetBackingPool(m_materialBufferFamilies[5]->Configuration().pool);
 	}
 	if (m_textureStreamingManager) m_textureStreamingManager->SetRendererStateRequestService(requests, uploads);
 }
@@ -2046,6 +2221,7 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 	// Authoring half: texture tracking, the upload signature and the journal.
 	const auto retire = [this, materialID, materialSlot](const Material& target) {
 		if (m_programTable) m_programTable->UnbindRow(materialSlot);
+		if (materialSlot < m_slotCoverage.size()) m_slotCoverage[materialSlot] = {};
 		UpdateMaterialTextureUsage(target, -1);
 		UntrackMaterialTextureAssets(materialID);
 		if (materialSlot < m_materialUploadSignatures.size()) {
@@ -2076,6 +2252,7 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 				materialSlot < m_materialUsageCounts.size() && m_materialUsageCounts[materialSlot] != 0u) return;
 		}
 		if (m_programTable) m_programTable->UnbindRow(materialSlot);
+		if (materialSlot < m_slotCoverage.size()) m_slotCoverage[materialSlot] = {};
 		auto& tracked = m_trackedMaterialTextures[materialID];
 		tracked.clear();
 		m_trackedMaterialTextures.erase(materialID);
@@ -2396,6 +2573,7 @@ void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 	m_materialEvalJournal.RequestCapacity(capacity);
 	m_materialOpenPbrJournal.RequestCapacity(capacity);
 	m_materialSlabJournal.RequestCapacity(capacity);
+	m_materialCoverageJournal.RequestCapacity(capacity);
 	const auto count = (std::max<std::uint64_t>)(m_materialSlotsUsed,
 		static_cast<std::uint64_t>(materialSlot) + 1u);
 	const auto asBytes = [](const auto& value) {
@@ -2425,9 +2603,86 @@ void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 	}
 	m_bindingSpans.Release(releasedOffset, releasedCount, revision);
 	const auto slabRevision = m_materialSlabJournal.AppendWrite(materialSlot, asBytes(slab), count);
-	assert(revision == evalRevision && revision == openPbrRevision && revision == slabRevision);
+	const PerMaterialCoverageCB coverage = valid ? BuildCoverageRow(materialSlot, base) : PerMaterialCoverageCB{};
+	const auto coverageRevision = m_materialCoverageJournal.AppendWrite(materialSlot, asBytes(coverage), count);
+	assert(revision == evalRevision && revision == openPbrRevision && revision == slabRevision && revision == coverageRevision);
 	(void)slabRevision;
+	(void)coverageRevision;
 	m_materialRowsRevision.store(revision, std::memory_order_release);
+}
+
+PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlot, const PerMaterialCB& base, bool* differs) const {
+	const PerMaterialCoverageCB description = DescriptionCoverageRow(base);
+	if (differs) *differs = false;
+	if (materialSlot >= m_slotCoverage.size() || !m_slotCoverage[materialSlot].bound) return description;
+	const SlotCoverage& slot = m_slotCoverage[materialSlot];
+	// A read's texture: the descriptors the material's own row names for it (the same texture by streaming id), so the row
+	// publishes through the same texture binding gate; else the asset's image as a program binding resolves it.
+	const auto* signature = materialSlot < m_materialUploadSignatures.size() ? &m_materialUploadSignatures[materialSlot] : nullptr;
+	const auto resolve = [&](const std::shared_ptr<TextureAsset>& texture) -> std::optional<DirectX::XMUINT4> {
+		if (!texture) return std::nullopt;
+		const uint32_t id = IsMaterialTextureStreamingEnabledSetting() ? texture->GetStreamingTextureID() : 0u;
+		if (id != 0u) {
+			const std::array<std::array<unsigned int, 3>, 8> named{ {
+				{ base.baseColorTextureIndex, base.baseColorSamplerIndex, base.baseColorStreamingTextureID },
+				{ base.opacityTextureIndex, base.opacitySamplerIndex, base.opacityStreamingTextureID },
+				{ base.normalTextureIndex, base.normalSamplerIndex, base.normalStreamingTextureID },
+				{ base.metallicTextureIndex, base.metallicSamplerIndex, base.metallicStreamingTextureID },
+				{ base.roughnessTextureIndex, base.roughnessSamplerIndex, base.roughnessStreamingTextureID },
+				{ base.emissiveTextureIndex, base.emissiveSamplerIndex, base.emissiveStreamingTextureID },
+				{ base.aoMapIndex, base.aoSamplerIndex, base.aoStreamingTextureID },
+				{ base.heightMapIndex, base.heightSamplerIndex, base.heightStreamingTextureID },
+			} };
+			for (const auto& n : named)
+				if (n[2] == id) return DirectX::XMUINT4{ n[0], n[1], id, 0u };
+			if (signature)
+				for (const auto& binding : signature->bindings)
+					if (binding.streamingTextureID == id) return DirectX::XMUINT4{ binding.descriptorIndex, binding.samplerIndex, id, 0u };
+		}
+		const MaterialTextureFallbacks fallbacks = TextureFallbacks();
+		const auto image = texture->ImagePtr();
+		if (!m_descriptorService || (!image && fallbacks.white == MaterialTextureFallbacks::kUnset)) return std::nullopt;
+		return DirectX::XMUINT4{ image ? image->GetSRVInfo(0).slot.index : fallbacks.white, texture->SamplerDescriptorIndex(*m_descriptorService), id, 0u };
+	};
+	PerMaterialCoverageCB row = description;
+	row.rasterFlags = (description.rasterFlags & kClodRasterFlagTerrain) | (slot.alphaTest ? kClodRasterFlagAlphaTest : 0u) |
+		(slot.twoSided ? kClodRasterFlagDoubleSided : 0u);
+	row.factor = static_cast<float>(slot.row.factor);
+	row.cutoff = static_cast<float>(slot.row.cutoff);
+	// The row's D3D transform u' = t0 u + t1 v + t2, v' = t3 u + t4 v + t5, as MaterialInfo encodes one (zero is the identity).
+	const std::array<double, 6>& t = slot.row.transform;
+	row.uvTransformLinearDelta = { static_cast<float>(t[0] - 1.0), static_cast<float>(t[1]), static_cast<float>(t[3]), static_cast<float>(t[4] - 1.0) };
+	row.uvTransformOffset = { static_cast<float>(t[2]), static_cast<float>(t[5]) };
+	row.reads = 0u;
+	row.read0 = row.read1 = {};
+	for (size_t i = 0; i < slot.row.reads.size() && i < slot.textures.size(); ++i) {
+		const auto read = resolve(slot.textures[i]);
+		if (!read) return description; // counted at the bind (coverageUnresolved)
+		AddCoverageRead(row, *read, slot.row.reads[i].channel);
+	}
+	row.source = slot.row.exact ? kMaterialCoverageSourceProgram : kMaterialCoverageSourceProgramProjection;
+	// Opacity micromaps were baked from the description's coverage: a row that computes another leaves the answers to any-hit.
+	// Rows that test nothing compute no coverage, so two untested rows agree whatever their reads.
+	const bool rowTests = (row.rasterFlags & kClodRasterFlagAlphaTest) != 0u;
+	const bool descriptionTests = (description.rasterFlags & kClodRasterFlagAlphaTest) != 0u;
+	const bool same = rowTests == descriptionTests && (!rowTests || SameCoverage(row, description));
+	if (!same) row.ommIdentity = 0u;
+	if (differs) *differs = !same;
+	return row;
+}
+
+void MaterialManager::SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage) {
+	if (materialSlot >= m_slotCoverage.size()) {
+		if (!coverage.bound) return;
+		m_slotCoverage.resize(static_cast<std::size_t>(materialSlot) + 1u);
+	}
+	if (!coverage.bound && !m_slotCoverage[materialSlot].bound) return;
+	m_slotCoverage[materialSlot] = std::move(coverage);
+	// The coverage table publishes with the other per-slot tables: a new write of the slot's row carries the change.
+	if (materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid) {
+		JournalMaterialRow(materialSlot);
+		ScheduleGpuVisibleSnapshotCommit(false);
+	}
 }
 
 void MaterialManager::EnsureMaterialBufferCapacity(unsigned int requiredSlots) {
@@ -2643,11 +2898,13 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 					m_materialOpenPbrJournal.Acknowledge(materialState->openPbrTable);
 					m_materialSlabJournal.Acknowledge(materialState->slabTable);
 					m_materialBindingSpanJournal.Acknowledge(materialState->bindingSpanTable);
+					m_materialCoverageJournal.Acknowledge(materialState->coverageTable);
 					m_materialBufferFamilies[0]->Acknowledge(materialState->baseTable);
 					m_materialBufferFamilies[1]->Acknowledge(materialState->evalTable);
 					m_materialBufferFamilies[2]->Acknowledge(materialState->openPbrTable);
 					m_materialBufferFamilies[3]->Acknowledge(materialState->slabTable);
 					m_materialBufferFamilies[4]->Acknowledge(materialState->bindingSpanTable);
+					m_materialBufferFamilies[5]->Acknowledge(materialState->coverageTable);
 					m_slabPrograms.Acknowledge(materialState->materialRowsRevision);
 					m_bindingSpans.Acknowledge(materialState->materialRowsRevision);
 					m_acknowledgedMaterialPublishedRevision = revision;
@@ -2705,6 +2962,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			auto evalCapture = m_materialEvalJournal.CaptureDesired();
 			auto openPbrCapture = m_materialOpenPbrJournal.CaptureDesired();
 			auto slabCapture = m_materialSlabJournal.CaptureDesired();
+			auto coverageCapture = m_materialCoverageJournal.CaptureDesired();
 			// Last: it then holds every span the captured rows name (JournalMaterialRow writes spans first).
 			auto bindingSpanCapture = m_materialBindingSpanJournal.CaptureDesired();
 			const auto bindingSpanSequence = bindingSpanCapture.writeSequence;
@@ -2727,11 +2985,13 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			if (rowsRevision == 0 || evalCapture.writeSequence != rowsRevision ||
 				openPbrCapture.writeSequence != rowsRevision ||
 				slabCapture.writeSequence != rowsRevision ||
+				coverageCapture.writeSequence != rowsRevision ||
 				m_materialRowsRevision.load(std::memory_order_acquire) != rowsRevision ||
 				baseCapture.elementCount != materialRowCount ||
 				evalCapture.elementCount != materialRowCount ||
 				openPbrCapture.elementCount != materialRowCount ||
-				slabCapture.elementCount != materialRowCount) {
+				slabCapture.elementCount != materialRowCount ||
+				coverageCapture.elementCount != materialRowCount) {
 				m_materialStateFingerprint = 0;
 				m_materialStateDirtyFrames = 4;
 				basic_telemetry::AddCounter("SARP.Material.GraphCaptureRaceDeferred");
@@ -2751,7 +3011,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				return m_materialStateRevision;
 			}
 			m_materialCaptureDeferredSince = {};
-			std::array<br::render::ArtifactRequestResult, 5> tableRequests{};
+			std::array<br::render::ArtifactRequestResult, 6> tableRequests{};
 			const bool reuseTableHandles = m_materialTableHandleRowsRevision == rowsRevision &&
 				std::ranges::all_of(m_materialTableHandles, [](const auto& handle) {
 					return static_cast<bool>(handle);
@@ -2779,21 +3039,26 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				tableRequests[4] = m_materialBufferFamilies[4]->RequestCapture(
 					*m_rendererStateRequests, m_uploadService, bindingSpanSequence,
 					std::move(bindingSpanCapture));
+				tableRequests[5] = m_materialBufferFamilies[5]->RequestCapture(
+					*m_rendererStateRequests, m_uploadService, rowsRevision,
+					std::move(coverageCapture));
 			}
 			const auto& baseRequest = tableRequests[0];
 			const auto& evalRequest = tableRequests[1];
 			const auto& openPbrRequest = tableRequests[2];
 			const auto& slabRequest = tableRequests[3];
 			const auto& bindingSpanRequest = tableRequests[4];
-			if (!baseRequest || !evalRequest || !openPbrRequest || !slabRequest || !bindingSpanRequest) {
+			const auto& coverageRequest = tableRequests[5];
+			if (!baseRequest || !evalRequest || !openPbrRequest || !slabRequest || !bindingSpanRequest || !coverageRequest) {
 				spdlog::error(
-					"Material graph table request rejected: rows={} base={} eval={} openPbr={} slab={} spans={}",
+					"Material graph table request rejected: rows={} base={} eval={} openPbr={} slab={} spans={} coverage={}",
 					rowsRevision,
 					static_cast<unsigned>(baseRequest.status),
 					static_cast<unsigned>(evalRequest.status),
 					static_cast<unsigned>(openPbrRequest.status),
 					static_cast<unsigned>(slabRequest.status),
-					static_cast<unsigned>(bindingSpanRequest.status));
+					static_cast<unsigned>(bindingSpanRequest.status),
+					static_cast<unsigned>(coverageRequest.status));
 				m_materialStateFingerprint = 0;
 				m_materialStateDirtyFrames = 4;
 				return m_materialStateRevision;
@@ -2819,6 +3084,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			input->openPbrTableKey = m_materialBufferFamilies[2]->Configuration().address;
 			input->slabTableKey = m_materialBufferFamilies[3]->Configuration().address;
 			input->bindingSpanTableKey = m_materialBufferFamilies[4]->Configuration().address;
+			input->coverageTableKey = m_materialBufferFamilies[5]->Configuration().address;
 			input->bindingSpanSequence = bindingSpanSequence;
 			input->bindingSpanCount = bindingSpanCount;
 			const auto revision = ++m_materialStateRevision;
@@ -2827,7 +3093,8 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				br::render::Exact(evalRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
 				br::render::Exact(openPbrRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
 				br::render::Exact(slabRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
-				br::render::Exact(bindingSpanRequest.version, br::render::ArtifactReadiness::UploadSubmitted)
+				br::render::Exact(bindingSpanRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
+				br::render::Exact(coverageRequest.version, br::render::ArtifactReadiness::UploadSubmitted)
 			};
 			const auto materialRequest = m_rendererStateRequests->SubmitLatest({
 				{ br::render::ArtifactKind::MaterialTable, 0, 0 }, revision, requirements,
@@ -2919,7 +3186,7 @@ bool MaterialManager::TryActivatePublishedMaterialState(
 		? published->materials.payload.Get<br::render::PublishedMaterialState>() : nullptr;
 	if (!materialState || !materialState->baseTable || !materialState->evalTable ||
 		!materialState->openPbrTable || !materialState->slabTable || !materialState->bindingSpanTable ||
-		published->materials.revision == 0 ||
+		!materialState->coverageTable || published->materials.revision == 0 ||
 		published->materials.revision < m_activeMaterialPublishedRevision) {
 		return false;
 	}

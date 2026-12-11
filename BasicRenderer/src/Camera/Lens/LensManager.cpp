@@ -730,6 +730,34 @@ std::vector<std::pair<std::wstring, std::wstring>> LensManager::ShaderDefines(co
     return { { L"LENS_POLYNOMIAL_INCLUDE", state.polynomialInclude } };
 }
 
+uint32_t LensManager::DefaultPolynomialDegree() {
+    const char* value = std::getenv("SARP_LENS_POLYNOMIAL_DEGREE");
+    return value ? static_cast<uint32_t>(std::atoi(value)) : 5u;
+}
+
+std::vector<std::vector<std::pair<std::wstring, std::wstring>>> LensManager::PolynomialShaderDefineSets() {
+    std::vector<std::vector<std::pair<std::wstring, std::wstring>>> sets;
+    const uint32_t degree = DefaultPolynomialDegree();
+    for (const std::string& name : ListLenses()) {
+        const auto path = ResolveLensPath(name);
+        const auto polynomialFile = PolynomialPathFor(path);
+        std::error_code error;
+        if (!std::filesystem::exists(polynomialFile, error)) continue;
+        const ::lens::LoadResult loaded = ::lens::LoadPrescription(path);
+        if (!loaded.lens) continue;
+        ::lens::SamplingDomain domain;
+        std::string fitJson;
+        std::string polynomialError;
+        const auto polynomial = LoadPolynomial(polynomialFile, *loaded.lens, degree, domain, fitJson, polynomialError);
+        if (!polynomial) continue;
+        uint64_t key = 0;
+        std::wstring include;
+        RegisterPolynomialInclude(*polynomial, loaded.lens->name, polynomialFile.filename().string(), fitJson, key, include);
+        sets.push_back({ { L"LENS_POLYNOMIAL_INCLUDE", include } });
+    }
+    return sets;
+}
+
 LensManager::LensManager(br::render::RendererStateRequestService* requests, std::shared_ptr<org::runtime::IUploadService> uploads)
     : m_shared(std::make_shared<Shared>()), m_requests(requests), m_uploads(std::move(uploads)) {
     m_shared->published.store(std::make_shared<LensPublishedState>());

@@ -37,6 +37,8 @@ inline constexpr std::uint64_t kMaterialSlabTableVariant = 4;
 // The binding span table (P3.3): rows of ::materials::MaterialBindingSpanEntry the slab rows name by offset. Not indexed by
 // slot, so it has its own write sequence and count.
 inline constexpr std::uint64_t kMaterialBindingSpanTableVariant = 5;
+// The coverage rows (docs/material/Materials_Cutover.md stage 10): PerMaterialCoverageCB, indexed by slot like the first four.
+inline constexpr std::uint64_t kMaterialCoverageTableVariant = 6;
 
 struct MaterialCompileFlagEntryDTO {
     MaterialCompileFlags flags{};
@@ -60,6 +62,7 @@ struct MaterialStateBuildInput {
     ArtifactKey openPbrTableKey{ ArtifactKind::BufferVersion, 0, kMaterialOpenPbrTableVariant };
     ArtifactKey slabTableKey{ ArtifactKind::BufferVersion, 0, kMaterialSlabTableVariant };
     ArtifactKey bindingSpanTableKey{ ArtifactKind::BufferVersion, 0, kMaterialBindingSpanTableVariant };
+    ArtifactKey coverageTableKey{ ArtifactKind::BufferVersion, 0, kMaterialCoverageTableVariant };
     std::uint64_t bindingSpanSequence = 0;
     std::uint64_t bindingSpanCount = 0;
 };
@@ -75,7 +78,8 @@ struct PublishedMaterialState {
     std::shared_ptr<const PublishedGpuBufferVersion> openPbrTable;
     std::shared_ptr<const PublishedGpuBufferVersion> slabTable;
     std::shared_ptr<const PublishedGpuBufferVersion> bindingSpanTable;
-    // The rows revision all four tables were captured at: acknowledging this state retires slab programs released at or
+    std::shared_ptr<const PublishedGpuBufferVersion> coverageTable;
+    // The rows revision all five per-slot tables were captured at: acknowledging this state retires slab programs released at or
     // before it (SlabProgramRegistry).
     std::uint64_t materialRowsRevision = 0;
 

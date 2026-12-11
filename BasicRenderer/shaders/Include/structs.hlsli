@@ -228,6 +228,22 @@ struct MaterialInfo {
     uint padStreamingFeedback;
 };
 
+// A material's coverage row (PerMaterialCoverageCB in ShaderBuffers.h; docs/material/Materials_Cutover.md stage 10).
+#define MATERIAL_COVERAGE_READ_COUNT_MASK 0x3u
+#define MATERIAL_COVERAGE_CHANNEL_SHIFT 8u
+struct MaterialCoverageInfo {
+    uint rasterFlags;
+    uint reads;
+    float factor;
+    float cutoff;
+    float4 uvTransformLinearDelta;
+    float2 uvTransformOffset;
+    uint ommIdentity;
+    uint source;
+    uint4 read0; // texture descriptor, sampler descriptor, streaming texture id, 0
+    uint4 read1;
+};
+
 struct MaterialEvalInfo {
     uint materialFlags;
     uint baseColorTextureIndex;
