@@ -121,6 +121,7 @@
 #include <vector>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <BasicRenderer/Assets/ContributorProgram.h>
 #include <BasicRenderer/Assets/MaterialProgramBinding.h>
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
@@ -245,6 +246,8 @@ namespace br::render {
 	// a binding does, and returns the program bin's shader defines without the renderer's base defines
 	// (materials::evaluation::ProgramBinDefines); empty with `error` set when the file cannot be written.
 	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error);
+
+	// RegisterContributorProgram: BasicRenderer/Assets/ContributorProgram.h (stage 11).
 	using BrMaterialProgramTableStats = br::diagnostics::MaterialProgramStats;
 
 

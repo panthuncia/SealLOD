@@ -499,6 +499,33 @@ namespace br::render {
 		return HostProgramBinDefines(written.includePath, source.ns);
 	}
 
+	ContributorProgram RegisterContributorProgram(const slab::mg::library::OpenPBRSurfaceArguments& arguments) {
+		ContributorProgram result;
+		const slab::mg::CompileResult compiled =
+			slab::mg::CompileMaterial(slab::mg::library::BuildOpenPBRSurface(arguments), ContentProgramProviders(), ContentProgramOptions());
+		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || compiled.proxy) {
+			result.error = "the program does not compile";
+			for (const auto& diagnostic : compiled.diagnostics) result.error += "; " + diagnostic.message;
+			return result;
+		}
+		const slab::mg::GeneratedProgram source = slab::mg::GenerateProgramHlsl(*compiled.program, ContentProgramProviders());
+		if (!source.ok) {
+			result.error = "the program's HLSL was not generated";
+			return result;
+		}
+		result.defines = WriteContentProgramSource(source, result.error);
+		if (result.defines.empty()) return result;
+		// The contributor's pass is not a bin: no evaluation entry.
+		std::erase_if(result.defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
+		result.key = source.key;
+		const std::vector<uint8_t>& block = compiled.instance.block;
+		result.block.assign((block.size() + 15u) / 16u * 4u, 0u);
+		if (!block.empty()) std::memcpy(result.block.data(), block.data(), block.size());
+		for (const auto& binding : compiled.instance.bindings) result.roles.push_back(binding.file);
+		result.ok = true;
+		return result;
+	}
+
 	namespace {
 		// The proxy's arguments for one material: br_openpbr_surface with no texture, opaque, two-sided (a back face then shades
 		// as the fixed path's two-sided resolve does; a one-sided material never shows one), the vertex colour stream on. Every

@@ -652,6 +652,7 @@ foreach(_basicrenderer_api_category IN ITEMS
 endforeach()
 add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Assets_ClusterLODShaderTypes.cpp"
+    "tests/PublicHeaders/Assets_ContributorProgram.cpp"
     "tests/PublicHeaders/Assets_Import_Filetypes.cpp"
     "tests/PublicHeaders/Assets_Import_ImportProfile.cpp"
     "tests/PublicHeaders/Assets_Import_SceneCache.cpp"

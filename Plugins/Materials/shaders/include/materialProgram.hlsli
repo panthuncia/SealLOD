@@ -11,7 +11,8 @@
 // The includer defines the slab table loaders (slabTables.hlsli: SLAB_TABLE_GGX, _FON, _AVERAGE, _FUZZ) as every slab consumer
 // does; a fuzz leaf's normal-incidence transmittance reads the fuzz table (as slabCoverFuzz.hlsli Transmission does).
 //
-// The host implements (MaterialsHost/materials_program_host.hlsli), after this file's types:
+// The host implements (MaterialsHost/materials_program_host.hlsli, or the file MATERIALS_PROGRAM_HOST_FILE names: a
+// contributor that calls the kernel with its own fetch, Materials_Cutover.md stage 11), after this file's types:
 //
 //   struct MaterialsHostSample           what the host fetched for one sample (opaque to programs)
 //   struct MaterialsHostKernelInput      what a consumer hands the kernel (a pixel, a hit; opaque)
@@ -91,7 +92,11 @@ struct MaterialsInstanceRow
 };
 #define MATERIALS_ROW_PROXY 0x80000000u // the instance renders as its proxy (a required value is missing)
 
+#if defined(MATERIALS_PROGRAM_HOST_FILE)
+#include MATERIALS_PROGRAM_HOST_FILE
+#else
 #include "MaterialsHost/materials_program_host.hlsli"
+#endif
 
 // --- Numeric rules (Materials_Language_Reference.md §2.3) ------------------------------------------------------------------
 

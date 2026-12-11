@@ -83,8 +83,8 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | Done 2026-12-10 (§5). Program against fixed reflection term: mirror sphere 2.2% mean, 0.39% median per pixel. Shade 3.08 ms against 3.38 ms; the hit chain adds evaluation (0.25 ms) and classification. |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | Done 2026-12-10 (§5). Sampled against quadrature within 0.40 of the bound; pdf integral 0.999 to 1.003; PT against the old PT within 4e-5 of the mean; PathTracePass 10.74 ms against 11.13 ms. |
 | 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | Done 2026-12-10 (§5). Program hit groups shade every program pixel on hardware; PT against the stage 8 PT within 1e-5 of the mean; PathTracePass 6.23 ms against 10.74 ms. |
-| 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. || Done 2026-12-10 (§5). Alpha tests and CLod raster flags read a coverage row per slot; programs write it (classes 0 and 1 exact, others projected and counted). UV set and vertex colour keys counted, not applied. No span requests: 3e covers streaming. Fixtures within noise in deferred VSM, stochastic and PT. |
-| 11 | Contributors | Grass registers a program and calls the kernel with its own fetch (plan §5.3). | Grass images within tolerance; grass pass timing. | |
+| 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. | Done 2026-12-10 (§5). Alpha tests and CLod raster flags read a coverage row per slot; programs write it (classes 0 and 1 exact, others projected and counted). UV set and vertex colour keys counted, not applied. No span requests: 3e covers streaming. Fixtures within noise in deferred VSM, stochastic and PT. |
+| 11 | Contributors | Grass registers a program and calls the kernel with its own fetch (plan §5.3). | Grass images within tolerance; grass pass timing. | Done 2026-12-10 (§5). Grass resolve through the program with its own host; surface targets bit-identical, lit grass within 0.01% of the mean; resolve 0.13 ms either way. |
 | 12 | Hair contributor | Hair's surface write through the kernel. | Hair scene within tolerance. Needs the hair session's files (see §4). | |
 | 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | |
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | |
@@ -2852,6 +2852,60 @@ stage 9 ctest. No TDR in the event log. Recorded as C2.
   the stage 9 exe. One mode per launch works.
 - The first launches after the `structs.hlsli` change recompiled about 300 shaders. Gate numbers come from warm reruns.
 
+### Stage 11: contributors, grass (done 2026-12-10)
+
+Grass's canonical surface resolve calls a program's fitted kernel with grass's own fetch. The fixed resolve stays behind
+an `#else`.
+
+**Registration.** `br::render::RegisterContributorProgram` (`BasicRenderer/Assets/ContributorProgram.h`) takes
+`OpenPBRSurfaceArguments` and returns the program's key, its compile defines, its constant block (uint32 words padded to
+16 bytes) and its texture roles. It compiles with the content providers and options, writes the source like a content
+program, and drops `MATERIALS_EVALUATE_PROGRAM`. A proxy or a compile error is returned as an error, not a program.
+- SARP's `GetGrassMaterialProgram` (`src/RendererHost/Grass/GrassMaterialProgram.cpp`) registers one surface: base colour
+  1 times the texture `sarp.grass.base` and vertex colour, metalness 0, roughness 0.8, F0 0.04, normal texture
+  `sarp.grass.normal`, alpha mode Mask with cutoff 0, coverage from base alpha, one-sided. Key `a298916456c3b2ad`.
+- It adds `MATERIALS_PROGRAM_HOST_FILE`, the block as a `uint4` list and the two roles to the defines.
+  `SARP_GRASS_MATERIAL_PROGRAM=0` in the environment turns it off and the resolve takes the fixed path.
+
+**The host.** `materialProgram.hlsli` includes `MATERIALS_PROGRAM_HOST_FILE` when it is defined, else the renderer's
+host. Grass's host is `shaders/RendererHost/Grass/SARPGrassProgramHost.hlsli`.
+- The sample holds the position, the authored frame (`SARPGrassCalculateAuthoredTBN`, after the resolve's back-face flip),
+  UV, vertex colour, camera position, whether the normal map applies, and the cluster's `SARPGrassMaterial`.
+- Constants come from the block in a static array. Span entries carry only the role. There are no dynamic rows.
+- The base role samples mip 0 times `baseColorFactor` (the complex texture's lower half, as before). No texture gives
+  white. The normal role re-encodes `SARPGrassDecodeNormalSample`, or a flat normal when the map does not apply.
+- No footprint feedback and no glints. Grass's textures stream through grass's own path.
+
+**Coverage floor.** A tree with coverage 0 has no closures, so the guide read gave the default closure (albedo 0.8,
+roughness 0.5) on 157 grass pixels whose alpha was 0. Grass writes those pixels with opacity 0 and lights them, so lit
+grass came out 16.5% brighter. Cutoff 0 alone did not change the program. The host floors base alpha at 1/1024; after
+that the surface targets are bit-identical.
+
+**Resolve.** It takes the guide closure's diffuse albedo, normal, roughness and F0, and the tree's coverage, occlusion
+and emission, and writes them through `MaterialsWriteSurface` as before. The pass declares the slab tables
+(`GgxAlbedo`, `FonAlbedo`, `SpecularMoments`, `FuzzTable`) when the program is on. The preprocess
+(`PrecompileGrassShaderArtifacts`) compiles the resolve with the program defines, so the renderer compiles nothing.
+
+**Gate (SARP SaveLab, terrain pose, raster with stochastic lighting, grass on, deterministic mode, frame 450).** 16,752
+grass pixels (0.9%).
+
+| Program against fixed | Value |
+|---|---|
+| base-color-opacity, normal-roughness, specular-ao on grass | identical |
+| lit grass, mean ratio | 1.00004 |
+| lit grass, mean absolute difference | 0.00009 |
+| lit grass, pixels over 5% | 0.13% |
+| whole frame, mean ratio | 1.00000 |
+
+**Timing (statistical profiler, `SARPGrass::CanonicalSurfaceResolve`).** Program 0.128, 0.130 and 0.130 ms over three
+runs; fixed 0.131 ms. The runs compiled no shaders.
+
+**ctest** (`-E "[Hh]air|Vulkan" --timeout 120`): 173 of 174 pass. `RendererBuildInputAudit` fails only because the new
+header and its smoke unit are not yet tracked; it passes once they are committed. `SlabComposeGpuTests` passed (C2).
+
+**Notes.**
+- The first preprocess after the build failed with D8. The rerun passed.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -2915,5 +2969,5 @@ Open for stage 2:
 | A1 | General asynchronous pipeline replacement. Today a variant switch either rebuilds the graph (settings, stage 5b) or has its own code. | Future, not scheduled | One mechanism: a variant key per consumer, the old pipeline serves while the new one builds, switching grouped so one frame never mixes old and new. First users: 4c2's `CLodDisplacementVariants` switching, ray-tracing state objects (`MakeRayTracingPipeline`, synchronous), work graphs, and `PipelineState::Bound()` waits for undeclared pipelines. |
 | M1 | The normal-form material model is not reciprocal: swapping the light and view directions changes the result. Measured in stage 8 (`MaterialsSurfaceGpuTests.sampling`, CPU model): 0.36 relative difference with fuzz, 0.046 without. The GPU matches the CPU model (0.0006), so the model itself is the cause. | Future, owner wants it fixed; not scheduled | Path tracer estimates are biased where the asymmetry is large (fuzz layers first). Find which terms break symmetry (fuzz layering and albedo-scaled transmission are the first suspects), then make the reciprocity check a gate with a limit instead of a report. |
 | C1 | A normal run logs thousands of "DXN GetCompletedValue called with a stale timeline handle" errors (seen in stage DT). Not chased. | Later cleanup | The flood hides real errors in the log. Find the caller that keeps a retired timeline handle. |
-| C2 | `SlabComposeGpuTests` fails on the hardware GPU without the debug layer: device removed (0x887a0005) at a fence or buffer wait, every run since stage 10's ctest. It passes on WARP and with the debug layer. Its inputs did not change in stage 10; it passed in stage 9. | Open | Likely a driver or device state issue, or a race the debug layer hides. Next: run it alone after a reboot, then with DRED. |
-| D8 | One preprocess run (after the stage 9 build) failed with "mesh preprocessing artifact failed: bad function call", before the program step. The rerun passed. Not seen in the stage 10 preprocess. | Open, not investigated | "bad function call" is `std::bad_function_call`: an empty `std::function` invoked in the mesh artifact step. Find which callback can be unset there, likely on a path that depends on timing. |
+| C2 | `SlabComposeGpuTests` fails on the hardware GPU without the debug layer: device removed (0x887a0005) at a fence or buffer wait, every run since stage 10's ctest. It passes on WARP and with the debug layer. | Open; not stage 10 | Checked after stage 10: the test compiles `tests/data/slab_compose_test.hlsl`, which includes only `slabTemplates.hlsli`, `slabTemplateIds.hlsli`, `slabCompose.hlsli`, `slabTables.hlsli` and `slab_gpu_test_count.hlsli`. None includes `structs.hlsli` or another stage 10 file, and none of the test's sources changed since stage 8 (SlabCore only gained `MaterialCoverage.cpp`, which the test does not call). So the stage 9 binary is the same program; it was not rebuilt. Two more hardware runs failed in 0.4 s after the tables step, one with `BR_GPU_TESTS_GUARD=1` (not an input overrun). `SlabGpuTests`, `SlabSurfaceGpuTests` and `SlabKindGenericGpuTests` pass on the same device. `SlabGpuTests` also runs batches on several threads, so concurrency alone does not explain it. It passed in the stage 11 ctest, so it is intermittent. Next: serialize the hardware dispatches once to see whether it passes, then DRED for the faulting batch. |
+| D8 | One preprocess run (after the stage 9 build) failed with "mesh preprocessing artifact failed: bad function call", before the program step. The rerun passed. Not seen in the stage 10 preprocess. Seen again in stage 11: the first preprocess after a shader-changing build, at the mesh artifact wait just after the grass shaders. The rerun passed. Both times it was the first preprocess after a build. | Open, not investigated | "bad function call" is `std::bad_function_call`: an empty `std::function` invoked in the mesh artifact step. Find which callback can be unset there, likely on a path that depends on timing. |
