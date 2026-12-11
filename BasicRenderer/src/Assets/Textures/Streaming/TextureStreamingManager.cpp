@@ -790,6 +790,15 @@ void TextureStreamingManager::ReportTextureFootprints(std::span<const std::pair<
 	if (footprints.empty()) return;
 	std::lock_guard lock(m_textureStreamingFeedbackMutex);
 	m_pendingTextureFootprints.insert(m_pendingTextureFootprints.end(), footprints.begin(), footprints.end());
+	// A report that asks a windowed texture for finer mips than the last tick's demand and its window give is pending work
+	// until the next tick takes it (readiness, D12). Half a mip of slack keeps footprint jitter from counting.
+	for (const auto& [id, footprint] : footprints) {
+		const auto found = m_tickDemand.find(id);
+		if (found == m_tickDemand.end()) continue;
+		const TickDemand& demand = found->second;
+		const bool more = !std::isfinite(demand.heldFootprint) || footprint < demand.heldFootprint - 0.5f;
+		if (more && br::texturestreaming::TopForFootprint(demand.largest, footprint, demand.coarsest) < demand.resident) m_unconsumedDemand.insert(id);
+	}
 }
 
 void TextureStreamingManager::SetMaterialFeedbackTextures(uint32_t materialSlot, std::span<const uint32_t> streamingTextureIDs)
@@ -980,6 +989,7 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		}
 		m_budgetStats.textureReports += m_textureFootprintSinceTick.size();
 		m_textureFootprintSinceTick.clear();
+		m_unconsumedDemand.clear();
 	}
 	std::unordered_map<uint32_t, uint32_t> reportedTops;
 	reportedTops.swap(m_textureTopSinceTick);
@@ -1137,6 +1147,22 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		else if (action == ts::Action::Downgrade && wanted > entry.resident) {
 			downgrades.push_back({ &entry, wanted, 0u, bytesAt(entry, entry.resident) - bytesAt(entry, wanted), visible });
 		}
+	}
+
+	// Readiness (D12): what is on screen and short of its wanted window (an upgrade in flight, or not started), and each windowed
+	// texture's demand as this tick saw it, so ReportTextureFootprints can tell a report that asks for more.
+	{
+		uint32_t shortVisible = 0;
+		std::unordered_map<uint32_t, TickDemand> demand;
+		demand.reserve(entries.size());
+		for (const auto& entry : entries) {
+			if (entry.resident == ts::kNoWindow) continue;
+			if (entry.policy->visible && entry.policy->wantedTop < entry.resident && !entry.texture->HasTerminalLoadFailure()) ++shortVisible;
+			demand.emplace(entry.id, TickDemand{ entry.policy->heldFootprint, entry.largest, entry.coarsest, entry.resident });
+		}
+		m_shortVisibleTextures.store(shortVisible, std::memory_order_release);
+		std::lock_guard lock(m_textureStreamingFeedbackMutex);
+		m_tickDemand.swap(demand);
 	}
 
 	const auto post = [&](Candidate& candidate, const char* reason) {
@@ -2439,10 +2465,16 @@ MaterialTextureStreamingStats TextureStreamingManager::GetTextureStreamingStats(
 
 MaterialTextureStreamingReadinessStats TextureStreamingManager::GetTextureStreamingReadinessStats() const
 {
+	uint32_t pendingDemand = 0;
+	if (IsMaterialTextureStreamingEnabledSetting()) {
+		std::lock_guard lock(m_textureStreamingFeedbackMutex);
+		pendingDemand = m_shortVisibleTextures.load(std::memory_order_acquire) + static_cast<uint32_t>(m_unconsumedDemand.size());
+	}
 	std::lock_guard statsLock(m_statsMutex);
 	return {
 		.fullResolutionResidentTextureCount = m_publishedStats.fullResolutionResidentTextureCount,
 		.pendingReloadTextureCount = m_publishedStats.pendingReloadTextureCount,
+		.pendingDemandTextureCount = pendingDemand,
 	};
 }
 

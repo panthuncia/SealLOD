@@ -67,6 +67,20 @@ Then, per texture with a window:
 -   **Over the allowance**, the wait is off and the largest surplus goes first, down to what is wanted.
 -   A window asked for and not resident after 10 s is asked again.
 
+## Readiness
+
+A streamed texture shows its bootstrap mip until a footprint reaches the policy and its window loads. Readiness counts
+that as pending work (`MaterialTextureStreamingReadinessStats::pendingDemandTextureCount`, added to the readiness
+snapshot's `pendingTextureReloads`):
+
+-   Live material program rows whose streamed textures have had no footprint yet. A row stops counting when a readback
+    asked for after it went live shows it, or after two such readbacks without it (off screen).
+-   Textures a footprint since the last tick asks for finer mips than that tick's demand and window give.
+-   Textures on screen whose window is coarser than wanted, with the upgrade in flight or not yet started.
+
+The demo sampler, `WaitUntilStable` and SARP's readiness all read it. From a program going live to its window, expect about
+0.6 s: a readback (every 8 commits), the next tick, and the load.
+
 ## The budget
 
 The windows fit an **allowance**: 92% of the budget, less everything that is not a window. The budget is

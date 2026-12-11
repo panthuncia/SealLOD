@@ -131,13 +131,16 @@ Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool 
     snapshot.pendingSceneSnapshotSequence = sceneStatus.pendingSnapshotSequence;
 
     if (m_pMaterialManager && !includeExpensiveDiagnostics) {
+        // Pending texture work: reloads, and demand not yet resident (D12: a streamed texture shows its bootstrap mip until
+        // the first footprint reaches streaming and its window loads).
         const auto textureStats = m_pMaterialManager->GetMaterialTextureStreamingReadinessStats();
-        snapshot.pendingTextureReloads = textureStats.pendingReloadTextureCount;
+        snapshot.pendingTextureReloads = textureStats.pendingReloadTextureCount + textureStats.pendingDemandTextureCount;
         snapshot.fullResolutionTextures = textureStats.fullResolutionResidentTextureCount;
     }
     else if (m_pMaterialManager) {
         const auto textureStats = m_pMaterialManager->GetMaterialTextureStreamingStats();
-        snapshot.pendingTextureReloads = textureStats.pendingReloadTextureCount;
+        snapshot.pendingTextureReloads = textureStats.pendingReloadTextureCount +
+            m_pMaterialManager->GetMaterialTextureStreamingReadinessStats().pendingDemandTextureCount;
         snapshot.fullResolutionTextures = textureStats.fullResolutionResidentTextureCount;
         snapshot.materialTextures = textureStats.uniqueMaterialTextureCount;
         snapshot.streamableMaterialTextures = textureStats.uniqueStreamableTextureCount;

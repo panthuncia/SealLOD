@@ -1292,6 +1292,20 @@ namespace br::render {
 			}
 			if (!program.live) spdlog::info("Material programs: {} live in bin {}", program.name, program.bin);
 			m_programs[it->program]->live = true;
+			// Its streamed textures hold their bootstrap mip until a footprint reaches streaming: readiness waits for it (D12).
+			if (it->instanceRow < m_instances.Rows().size()) {
+				const auto& instance = m_instances.Rows()[it->instanceRow];
+				const auto& spans = m_instances.Spans();
+				bool streamed = false;
+				for (size_t role = 0; role < program.feedback.roles.size(); ++role) {
+					const size_t span = size_t{ instance.spanOffset } + role;
+					streamed |= span < spans.size() && spans[span].streamingTextureID != 0u;
+				}
+				if (streamed) {
+					m_awaitingFootprint[it->instanceRow] = { m_footprintRequestSequence + 1u, 0u };
+					m_awaitingFootprintCount.store(static_cast<uint32_t>(m_awaitingFootprint.size()), std::memory_order_release);
+				}
+			}
 			ReleaseInstanceUse(it->instanceRow); // the pending binding's
 			it = m_pending.erase(it);
 			m_dirty = true;
@@ -1330,20 +1344,22 @@ namespace br::render {
 			spdlog::info("Material programs: record pool grown to {} words ({:.2f} MB) for a demand of {} words", words,
 				words * 4.0 / (1024.0 * 1024.0), demand);
 		}
-		// One readback at a time, every 8 commits; one never answered (a shutdown) is given up after 240.
+		// One readback at a time, every 8 commits; one not answered in 16 is asked again (see the footprints below).
 		++m_commitsSinceReadback;
-		if (m_commitsSinceReadback >= 240u) m_readbackInFlight->store(false, std::memory_order_release);
+		if (m_commitsSinceReadback >= 16u) m_readbackInFlight->store(false, std::memory_order_release);
 		if (m_commitsSinceReadback >= 8u) RequestDemandReadback();
 
 		// Coalescing (stage 5d): the next pixel count readback is 8 commits on.
 		++m_commitsSincePixelReadback;
-		if (m_commitsSincePixelReadback >= 240u) m_pixelReadback->inFlight.store(false, std::memory_order_release);
+		if (m_commitsSincePixelReadback >= 16u) m_pixelReadback->inFlight.store(false, std::memory_order_release);
 		if (m_commitsSincePixelReadback >= 8u) RequestPixelCountReadback();
 
-		// Footprint feedback: what the last readback found goes to the sink; the next readback is 8 commits on.
+		// Footprint feedback: what the last readback found goes to the sink; the next readback is 8 commits on. One not answered
+		// in 16 commits is asked again (an answer normally takes 3 or 4): the first request after a graph rebuild can wait seconds
+		// for its answer, and new rows' textures stay at their bootstrap mip until one comes (D12). A late answer is still used.
 		ReportFootprints();
 		++m_commitsSinceFootprintReadback;
-		if (m_commitsSinceFootprintReadback >= 240u) m_footprintReadback->inFlight.store(false, std::memory_order_release);
+		if (m_commitsSinceFootprintReadback >= 16u) m_footprintReadback->inFlight.store(false, std::memory_order_release);
 		if (m_commitsSinceFootprintReadback >= 8u) RequestFootprintReadback();
 	}
 
@@ -1638,9 +1654,11 @@ namespace br::render {
 		if (!service || !m_footprintSink) return;
 		if (m_footprintReadback->inFlight.exchange(true)) return;
 		m_commitsSinceFootprintReadback = 0;
-		service->RequestReadbackCaptureAfterGraph(m_footprints.get(), {}, [readback = m_footprintReadback](ReadbackCaptureResult&& result) {
+		const uint64_t sequence = ++m_footprintRequestSequence;
+		service->RequestReadbackCaptureAfterGraph(m_footprints.get(), {}, [readback = m_footprintReadback, sequence](ReadbackCaptureResult&& result) {
 			{
 				std::scoped_lock lock(readback->mutex);
+				readback->answeredSequence = sequence;
 				readback->words.resize(result.data.size() / sizeof(uint32_t));
 				if (!readback->words.empty()) std::memcpy(readback->words.data(), result.data.data(), readback->words.size() * sizeof(uint32_t));
 				readback->fresh = true;
@@ -1651,15 +1669,35 @@ namespace br::render {
 
 	void BrMaterialProgramTable::ReportFootprints() {
 		std::vector<uint32_t> words;
+		uint64_t answered = 0;
 		{
 			std::scoped_lock lock(m_footprintReadback->mutex);
 			if (!m_footprintReadback->fresh) return;
 			m_footprintReadback->fresh = false;
 			words.swap(m_footprintReadback->words);
+			answered = m_footprintReadback->answeredSequence;
 		}
+		// Rows waiting for their first footprint (AwaitingFootprintRows): settled once the sink has the reports. A row is done when
+		// an answer to a request made after it went live shows it, after two such answers without it, or when it is unused.
+		std::vector<uint32_t> reportedRows;
+		const auto settleAwaiting = [&] {
+			for (auto it = m_awaitingFootprint.begin(); it != m_awaitingFootprint.end();) {
+				const uint32_t row = it->first;
+				const bool unused = row >= m_instanceUses.size() || m_instanceUses[row] == 0u;
+				const bool counts = answered >= it->second.firstSequence;
+				const bool seen = counts && std::ranges::find(reportedRows, row) != reportedRows.end();
+				if (counts && !seen) ++it->second.misses;
+				if (unused || seen || it->second.misses >= 2u) it = m_awaitingFootprint.erase(it);
+				else ++it;
+			}
+			m_awaitingFootprintCount.store(static_cast<uint32_t>(m_awaitingFootprint.size()), std::memory_order_release);
+		};
 		// The words go back to empty: the next readback holds only what was evaluated after this.
 		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
-		if (!m_footprintSink) return;
+		if (!m_footprintSink) {
+			settleAwaiting();
+			return;
+		}
 		std::vector<std::pair<uint32_t, float>> reports;
 		const auto& rows = m_instances.Rows();
 		const auto& spans = m_instances.Spans();
@@ -1672,6 +1710,7 @@ namespace br::render {
 				if (base[b] != slab::mg::kFootprintNone && base[b] != 0u) finest = std::min(finest, slab::mg::DecodeFootprint(base[b]));
 			}
 			if (!std::isfinite(finest)) continue;
+			reportedRows.push_back(r);
 			const uint32_t programIndex = rows[r].program;
 			if (programIndex >= m_programs.size()) continue;
 			const slab::mg::FeedbackPlan& plan = m_programs[programIndex]->feedback;
@@ -1689,6 +1728,7 @@ namespace br::render {
 			}
 		}
 		if (!reports.empty()) m_footprintSink(reports);
+		settleAwaiting();
 	}
 
 	void BrMaterialProgramTable::PublishPathTracePrograms() {

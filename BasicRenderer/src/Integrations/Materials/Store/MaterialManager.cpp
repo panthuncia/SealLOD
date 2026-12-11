@@ -1694,9 +1694,14 @@ MaterialManager::ReserveMaterialUsage(
 }
 
 MaterialTextureStreamingReadinessStats MaterialManager::GetMaterialTextureStreamingReadinessStats() const {
-	return m_textureStreamingManager
+	MaterialTextureStreamingReadinessStats stats = m_textureStreamingManager
 		? m_textureStreamingManager->GetTextureStreamingReadinessStats()
 		: MaterialTextureStreamingReadinessStats{};
+	// Program rows whose textures have had no footprint yet still hold their bootstrap mips (D12).
+	if (m_textureStreamingManager && m_programTable && IsMaterialTextureStreamingEnabledSetting()) {
+		stats.pendingDemandTextureCount += m_programTable->AwaitingFootprintRows();
+	}
+	return stats;
 }
 
 bool MaterialManager::ApplyMaterialRowArtifact(const br::render::MaterialRowArtifact& row) {

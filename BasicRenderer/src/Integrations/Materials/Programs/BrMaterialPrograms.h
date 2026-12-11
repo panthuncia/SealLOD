@@ -299,6 +299,10 @@ namespace br::render {
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
 		void SetFootprintSink(FootprintSink sink) { m_footprintSink = std::move(sink); }
+		// Any thread. Live rows whose textures have not had their first footprint yet: a readback asked for after the row went
+		// live has not shown it, and two such readbacks have not passed without it (a row off screen). Readiness waits for them,
+		// since until then a streamed texture holds only its bootstrap mip (Materials_Cutover.md D12).
+		uint32_t AwaitingFootprintRows() const { return m_awaitingFootprintCount.load(std::memory_order_acquire); }
 		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts), read back for coalescing.
 		void SetPixelCountBuffer(std::shared_ptr<DynamicStructuredBuffer<uint32_t>> counts) { m_pixelCounts = std::move(counts); }
 
@@ -416,9 +420,19 @@ namespace br::render {
 			std::vector<uint32_t> words;
 			bool fresh = false;
 			std::atomic<bool> inFlight{ false };
+			uint64_t answeredSequence = 0; // the request the words answer (footprints only)
 		};
 		std::shared_ptr<WordsReadback> m_footprintReadback;
 		uint32_t m_commitsSinceFootprintReadback = 0;
+		uint64_t m_footprintRequestSequence = 0;
+		// Instance rows waiting for their first footprint (AwaitingFootprintRows): the first request that can show it, and the
+		// answers since that did not.
+		struct AwaitingFootprint {
+			uint64_t firstSequence = 0;
+			uint32_t misses = 0;
+		};
+		std::unordered_map<uint32_t, AwaitingFootprint> m_awaitingFootprint;
+		std::atomic<uint32_t> m_awaitingFootprintCount{ 0 };
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_pixelCounts;
 		std::shared_ptr<WordsReadback> m_pixelReadback;
 		uint32_t m_commitsSincePixelReadback = 0;

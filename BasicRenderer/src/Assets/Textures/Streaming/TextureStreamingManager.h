@@ -256,6 +256,18 @@ private:
 	std::vector<float> m_materialFootprintSinceTick;
 	std::unordered_map<uint32_t, uint32_t> m_textureTopSinceTick;
 	std::unordered_map<uint32_t, float> m_textureFootprintSinceTick; // ReportTextureFootprints since the last tick
+	// Readiness (Materials_Cutover.md D12). Each windowed texture's demand as the last tick saw it; the textures a report since
+	// that tick asks more of (both under m_textureStreamingFeedbackMutex); and the textures on screen short of their wanted
+	// window at the last tick (in flight or not started).
+	struct TickDemand {
+		float heldFootprint = std::numeric_limits<float>::infinity();
+		uint32_t largest = 1;
+		uint32_t coarsest = 0;
+		uint32_t resident = 0;
+	};
+	std::unordered_map<uint32_t, TickDemand> m_tickDemand;
+	std::unordered_set<uint32_t> m_unconsumedDemand;
+	std::atomic<uint32_t> m_shortVisibleTextures{ 0 };
 	struct TexturePolicyState {
 		float heldFootprint = std::numeric_limits<float>::infinity();  // the last report, held kHoldTicks
 		uint32_t age = br::texturestreaming::kHoldTicks;               // ticks since that report
