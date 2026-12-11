@@ -37,7 +37,6 @@
 #include <nlohmann/json.hpp>
 
 namespace {
-constexpr const char* ObjectReyesAtlasTelemetryDebugSettingName = "objectReyesAtlasTelemetryDebug";
 
 bool ReadTruthyEnvironmentFlag(const char* name)
 {
@@ -654,7 +653,6 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<bool>("autoAliasEnableLogging", ReadTruthyEnvironmentFlag("BASICRENDERER_AUTO_ALIAS_LOG"));
 	settingsManager.registerSetting<uint32_t>("autoAliasPoolRetireIdleFrames", 120u);
 	settingsManager.registerSetting<float>("autoAliasPoolGrowthHeadroom", 1.5f);
-    settingsManager.registerSetting<bool>(ObjectReyesAtlasTelemetryDebugSettingName, false);
     // CLod's settings, as CLod declares them (CLodSettings.h). Here, after path tracing may have replaced the recipe, whose
     // Reyes mode is clodDisableReyesRasterization's default; nothing above reads a CLod setting.
     clod::CLodSettingHostDefaults clodHostDefaults;

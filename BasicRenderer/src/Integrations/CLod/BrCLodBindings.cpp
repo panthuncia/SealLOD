@@ -219,6 +219,8 @@ namespace br::render {
 					 program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords })
 				shade.resources.push_back(Srv(name));
 			shade.resources.push_back(Uav(program_res::Footprints));
+			// The fixed branch's count of what it shades (stage 14a; include/materials/oldPathCounters.hlsli).
+			shade.resources.push_back(Uav(program_res::OldPathCounters));
 			service.RegisterInterface(std::move(shade));
 		}
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolveCompact, "", {

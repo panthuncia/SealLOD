@@ -111,6 +111,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -169,7 +170,12 @@ namespace br::render {
 		inline constexpr const char* BucketFlags = "Materials::Programs::BucketFlags";
 		inline constexpr const char* RayHitBins = "Materials::Programs::RayHitBins";
 		inline constexpr const char* ProxyRows = "Materials::Programs::ProxyRows";
+		// Fixed-path work per consumer (stage 14a; include/materials/oldPathCounters.hlsli): kOldPathCounterWords uints.
+		inline constexpr const char* OldPathCounters = "Materials::Programs::OldPathCounters";
 	} // namespace program_res
+	inline constexpr uint32_t kOldPathCounterWords = 8u;
+	// A footprint finer than any texture's top mip (log2 UV per pixel): streaming clamps it to mip 0 (D13).
+	inline constexpr float kFinestFootprint = -32.0f;
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases.
 	struct BrMaterialDisplacementDispatch {
@@ -303,6 +309,9 @@ namespace br::render {
 		// live has not shown it, and two such readbacks have not passed without it (a row off screen). Readiness waits for them,
 		// since until then a streamed texture holds only its bootstrap mip (Materials_Cutover.md D12).
 		uint32_t AwaitingFootprintRows() const { return m_awaitingFootprintCount.load(std::memory_order_acquire); }
+		// The registry's active bins as (slot, compile-flag key), for the old-path counts of fixed variant bins (stage 14a).
+		using ActiveBinsSource = std::function<std::vector<std::pair<uint32_t, uint64_t>>()>;
+		void SetActiveBinsSource(ActiveBinsSource source) { m_activeBins = std::move(source); }
 		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts), read back for coalescing.
 		void SetPixelCountBuffer(std::shared_ptr<DynamicStructuredBuffer<uint32_t>> counts) { m_pixelCounts = std::move(counts); }
 
@@ -343,6 +352,11 @@ namespace br::render {
 		void UploadDynamicRecords();
 		void RequestDemandReadback();
 		void RequestFootprintReadback();
+		// The old-path counters (stage 14a): the last readback taken and logged when it changed, then the next asked for.
+		void TakeOldPathCounters();
+		// D13: a displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback.
+		void ReportDisplacementTextures(uint32_t instanceRow, uint32_t programIndex);
+		void RequestOldPathReadback();
 		// Rows noted with voxel geometry since the last commit: the programs bound to them want their voxel variant.
 		void TakeVoxelGeometryRows();
 		void WantVoxelVariant(uint32_t programIndex);
@@ -435,6 +449,14 @@ namespace br::render {
 		std::atomic<uint32_t> m_awaitingFootprintCount{ 0 };
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_pixelCounts;
 		std::shared_ptr<WordsReadback> m_pixelReadback;
+		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_oldPathCounters;
+		std::shared_ptr<WordsReadback> m_oldPathReadback;
+		uint32_t m_commitsSinceOldPathReadback = 0;
+		uint32_t m_commitsInOldPathWindow = 0;
+		ActiveBinsSource m_activeBins;
+		br::diagnostics::MaterialOldPathCounts m_oldPath;
+		br::diagnostics::MaterialOldPathCounts m_loggedOldPath;
+		std::chrono::steady_clock::time_point m_lastOldPathLog{};
 		uint32_t m_commitsSincePixelReadback = 0;
 		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
 		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).

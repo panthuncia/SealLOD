@@ -39,6 +39,7 @@
 using br::materials::BuildMaterialDescriptionGraph;
 using br::materials::MaterialDescriptionGraph;
 namespace Gap = br::materials::DescriptionGraphGap;
+namespace Approx = br::materials::DescriptionGraphApproximation;
 
 namespace {
 
@@ -635,7 +636,8 @@ namespace {
 		Require(BuildMaterialDescriptionGraph(terrain).gaps == Gap::Terrain, "terrain is a gap");
 		MaterialDescription extra;
 		extra.additionalTextures.push_back({});
-		Require(BuildMaterialDescriptionGraph(extra).gaps == Gap::AdditionalTextures, "additional textures are a gap");
+		const MaterialDescriptionGraph extraGraph = BuildMaterialDescriptionGraph(extra);
+		Require(extraGraph.Covered() && extraGraph.approximations == Approx::AdditionalTexturesIgnored, "additional textures are ignored, counted (stage 14a)");
 		MaterialDescription unknown;
 		unknown.extensionKind.name = "nobody_registered_this";
 		Require(BuildMaterialDescriptionGraph(unknown).Covered(), "an unknown kind is covered (it renders as its base)");
@@ -652,12 +654,16 @@ namespace {
 		// Two parameters are sigma and a grey tint to EncodeRecord, which the schema's inputs (sigma, tint) cannot state.
 		MaterialDescription grey = kind;
 		grey.extensionKind.parameters = { 0.3f, 0.5f };
-		Require(BuildMaterialDescriptionGraph(grey).gaps == Gap::ExtensionKind, "a record the schema cannot state keeps the gap");
+		const MaterialDescriptionGraph greyGraph = BuildMaterialDescriptionGraph(grey);
+		Require(greyGraph.Covered() && greyGraph.approximations == Approx::KindAsBase && greyGraph.arguments.kindNode.empty(),
+			"a record the schema cannot state renders as the base (stage 14a)");
 		// The kind has no glint inputs.
 		MaterialDescription glintKind = kind;
 		glintKind.glintEnabled = true;
-		Require(BuildMaterialDescriptionGraph(glintKind).gaps == Gap::ExtensionKind, "a glint on a kind without glint inputs keeps the gap");
-		Require(br::materials::DescribeDescriptionGraphGaps(Gap::AdditionalTextures | Gap::Terrain) == "terrain additional_textures", "gap names");
+		Require(BuildMaterialDescriptionGraph(glintKind).approximations == Approx::KindAsBase, "a glint on a kind without glint inputs renders as the base");
+		Require(br::materials::DescribeDescriptionGraphGaps(Gap::Terrain) == "terrain", "gap names");
+		Require(br::materials::DescribeDescriptionGraphApproximations(Approx::KindAsBase | Approx::AdditionalTexturesIgnored) == "kind_as_base additional_textures_ignored",
+			"approximation names");
 		std::printf("[pass] gaps\n");
 	}
 

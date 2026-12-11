@@ -1,7 +1,7 @@
 #ifndef SLAB_TEMPLATE_IDS_HLSLI
 #define SLAB_TEMPLATE_IDS_HLSLI
 
-// Program template ids, numbered as SlabCore's ProgramTemplate (SlabProgram.h); slabTemplates.hlsli describes the shapes.
+// Program template ids, numbered as SlabCore's ProgramTemplate (SlabProgram.h); SlabProgram.h describes the shapes.
 // Shared by the composer variants, the material-evaluation key (PSO_SLAB_TEMPLATE) and deferred storage (slabStorage.hlsli).
 
 #define SLAB_TEMPLATE_UNSUPPORTED 0

@@ -156,7 +156,6 @@
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
-#include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"

@@ -17,7 +17,6 @@
 #include "OpenRenderGraph/OpenRenderGraph.h"
 #include <CLod/Runtime/CLodDiagnostics.h>
 #include <CLod/Runtime/CLodTelemetry.h>
-#include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include <BasicRenderer/Extensions/ResourceComponent.h>
@@ -26,7 +25,6 @@
 
 namespace {
 constexpr size_t TerrainRvtTelemetryMipBins = 16u;
-constexpr const char* ObjectReyesAtlasTelemetryDebugSettingName = "objectReyesAtlasTelemetryDebug";
 struct TerrainRvtTelemetryStatsReadback {
     uint32_t heightRequests;
     uint32_t materialRequests;
@@ -120,182 +118,6 @@ std::string FormatTerrainRvtMipHistogram(const std::array<uint32_t, TerrainRvtTe
     return any ? output.str() : "none";
 }
 
-}
-
-void Renderer::MaybeRequestObjectReyesAtlasTelemetry() {
-    if (!currentRenderGraph) {
-        return;
-    }
-
-    // Shares the environment override with the shader define in
-    // ReyesPatchRasterizationPass, so a benchmark run that cannot reach the debug
-    // menu still gets both the compiled-in counters and this readback.
-    if (!IsObjectReyesAtlasTelemetryDebugEnabled()) {
-        m_loggedObjectReyesAtlasTelemetryEnabled = false;
-        return;
-    }
-
-    if (!m_loggedObjectReyesAtlasTelemetryEnabled) {
-        spdlog::info(
-            "SARP Object Reyes atlas shader telemetry debug enabled (setting '{}').",
-            ObjectReyesAtlasTelemetryDebugSettingName);
-        m_loggedObjectReyesAtlasTelemetryEnabled = true;
-    }
-
-    // The first sample waits one interval: at frame 0 no Reyes geometry has
-    // streamed in, so it only ever reported zeros. Short benchmark runs set
-    // SARP_OBJECT_REYES_ATLAS_TELEMETRY_INTERVAL to sample within their window.
-    static const uint64_t captureIntervalFrames = [] {
-        char* value = nullptr;
-        size_t length = 0;
-        _dupenv_s(&value, &length, "SARP_OBJECT_REYES_ATLAS_TELEMETRY_INTERVAL");
-        const uint64_t frames = value ? std::strtoull(value, nullptr, 10) : 0u;
-        std::free(value);
-        return frames ? frames : 300u;
-    }();
-    const uint64_t lastRequestFrame = m_lastObjectReyesAtlasTelemetryRequestFrame == UINT64_MAX
-        ? 0u : m_lastObjectReyesAtlasTelemetryRequestFrame;
-    if (m_totalFramesRendered - lastRequestFrame < captureIntervalFrames) {
-        return;
-    }
-    if (m_objectReyesAtlasTelemetryPhase1ReadbackPending ||
-        m_objectReyesAtlasTelemetryPhase2ReadbackPending) {
-        return;
-    }
-
-    auto* readbackService = m_readbackCaptures.get();
-    if (!readbackService) {
-        return;
-    }
-
-    const std::shared_ptr<org::Resource> phase1Resource =
-        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::VisibilityBuffer, clod::CLodDiagnosticBuffer::ReyesTelemetryPhase1);
-    const std::shared_ptr<org::Resource> phase2Resource =
-        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::VisibilityBuffer, clod::CLodDiagnosticBuffer::ReyesTelemetryPhase2);
-
-    if (!phase1Resource && !phase2Resource) {
-        return;
-    }
-
-    const uint64_t requestedFrame = m_totalFramesRendered;
-    m_lastObjectReyesAtlasTelemetryRequestFrame = requestedFrame;
-
-    auto logTelemetry = [requestedFrame](const char* phaseLabel, br::ReadbackCaptureResult&& result) {
-        if (result.data.size() < sizeof(CLodReyesTelemetry)) {
-            spdlog::warn(
-                "SARP Object Reyes atlas shader telemetry: frame={} phase={} payload too small ({} bytes).",
-                requestedFrame,
-                phaseLabel,
-                result.data.size());
-            return;
-        }
-
-        CLodReyesTelemetry telemetry{};
-        std::memcpy(&telemetry, result.data.data(), sizeof(CLodReyesTelemetry));
-        const auto normalizeSentinel = [](uint32_t value) {
-            return value == 0xFFFFFFFFu ? 0u : value;
-        };
-        spdlog::info(
-            "SARP Object Reyes atlas shader telemetry: frame={} phase={} phaseIndex={} atlasMaterials={} displacementEnabled={} zeroDescriptor={} sourceSamples={} materialSlot=[{},{}] heightDescriptor=[{},{}] sampler=[{},{}] sourceHeightU16=[{},{}] patchSamples={} patchHeightU16=[{},{}] patchUvU16=([{},{}],[{},{}]) pageUvSets=[{},{}] heightUvSet=[{},{}] invalidHeightUvSet={} rasterWork={} patches={} microTris={} classify=[in={} full={} owned={} dropped={}] overflow=[split={} dice={} rasterWorkPatch={} rasterWorkBatch={} microTri={}] rasterCull=[clip={} preArea={} emptyBounds={} zeroMicroTri={} tinyFallback={} nearPlaneQuad={} windingSwap={}] occlusion=[splitTest={} splitDrop={} diceTest={} diceDrop={}] patchDomain=[invalidSplit={} invalidDice={} diced={} splitCollapse={} deepestSplit={} maxSplitPasses={} dicedTriEst={}]",
-            requestedFrame,
-            phaseLabel,
-            telemetry.phaseIndex,
-            telemetry.objectReyesAtlasDebugMaterialCount,
-            telemetry.objectReyesAtlasDebugDisplacementEnabledCount,
-            telemetry.objectReyesAtlasDebugZeroHeightDescriptorCount,
-            telemetry.objectReyesAtlasDebugSampleCount,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinMaterialSlot),
-            telemetry.objectReyesAtlasDebugMaxMaterialSlot,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinHeightDescriptor),
-            telemetry.objectReyesAtlasDebugMaxHeightDescriptor,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinSamplerDescriptor),
-            telemetry.objectReyesAtlasDebugMaxSamplerDescriptor,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinHeightValueU16),
-            telemetry.objectReyesAtlasDebugMaxHeightValueU16,
-            telemetry.objectReyesAtlasDebugPatchSampleCount,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinPatchHeightValueU16),
-            telemetry.objectReyesAtlasDebugMaxPatchHeightValueU16,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinPatchUvXU16),
-            telemetry.objectReyesAtlasDebugMaxPatchUvXU16,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinPatchUvYU16),
-            telemetry.objectReyesAtlasDebugMaxPatchUvYU16,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinPageUvSetCount),
-            telemetry.objectReyesAtlasDebugMaxPageUvSetCount,
-            normalizeSentinel(telemetry.objectReyesAtlasDebugMinHeightUvSetIndex),
-            telemetry.objectReyesAtlasDebugMaxHeightUvSetIndex,
-            telemetry.objectReyesAtlasDebugInvalidHeightUvSetCount,
-            telemetry.rasterWorkEntryCount,
-            telemetry.patchRasterizedPatchCount,
-            telemetry.patchRasterizedMicroTriangleCount,
-            // reyesClassify.hlsl routes every visible cluster to exactly one of
-            // the full or owned outputs, unless the destination buffer is full,
-            // in which case it returns without emitting anything and the cluster
-            // is never drawn by either path. "dropped" is that loss.
-            telemetry.visibleClusterInputCount,
-            telemetry.fullClusterOutputCount,
-            telemetry.ownedClusterOutputCount,
-            telemetry.visibleClusterInputCount >
-                    telemetry.fullClusterOutputCount + telemetry.ownedClusterOutputCount
-                ? telemetry.visibleClusterInputCount -
-                    (telemetry.fullClusterOutputCount + telemetry.ownedClusterOutputCount)
-                : 0u,
-            telemetry.splitQueueOverflowCounts[0] + telemetry.splitQueueOverflowCounts[1] +
-                telemetry.splitQueueOverflowCounts[2] + telemetry.splitQueueOverflowCounts[3],
-            telemetry.diceQueueOverflowCounts[0] + telemetry.diceQueueOverflowCounts[1] +
-                telemetry.diceQueueOverflowCounts[2] + telemetry.diceQueueOverflowCounts[3],
-            telemetry.rasterWorkOverflowPatchCount,
-            telemetry.rasterWorkOverflowBatchCount,
-            telemetry.rasterMicroTriangleOverflowCount,
-            // patchRasterizedMicroTriangleCount counts micro-triangles handed to
-            // the rasterizer, not visibility-buffer writes. These say how many
-            // were thrown away inside it, which is the difference between "Reyes
-            // ran" and "Reyes produced pixels".
-            telemetry.rasterClipCullCount,
-            telemetry.rasterPreAreaCullCount,
-            telemetry.rasterEmptyBoundsCullCount,
-            telemetry.rasterZeroMicroTriangleCount,
-            telemetry.rasterTinyTriangleFallbackCount,
-            telemetry.rasterNearPlaneClippedQuadCount,
-            telemetry.rasterWindingSwapCount,
-            telemetry.splitOcclusionTestCount,
-            telemetry.splitOcclusionDropCount,
-            telemetry.diceOcclusionTestCount,
-            telemetry.diceOcclusionDropCount,
-            // The patch domain is what maps a diced micro-triangle back onto its
-            // source triangle. A degenerate or out-of-range domain extrapolates
-            // the interpolated positions away from the source geometry, which is
-            // how a micro-triangle ends up projecting off-screen with real area
-            // and no near-plane clip.
-            telemetry.invalidSplitPatchDomainCount,
-            telemetry.invalidDicePatchDomainCount,
-            telemetry.dicedPatchCount,
-            telemetry.splitCollapseFallbackDiceCount,
-            telemetry.deepestSplitLevelReached,
-            telemetry.configuredMaxSplitPassCount,
-            telemetry.dicedTriangleEstimateCount);
-    };
-
-    if (phase1Resource) {
-        m_objectReyesAtlasTelemetryPhase1ReadbackPending = true;
-        readbackService->RequestReadbackCaptureAfterGraph(
-            phase1Resource.get(),
-            org::RangeSpec{},
-            [this, logTelemetry](br::ReadbackCaptureResult&& result) mutable {
-                m_objectReyesAtlasTelemetryPhase1ReadbackPending = false;
-                logTelemetry("phase1", std::move(result));
-            });
-    }
-
-    if (phase2Resource) {
-        m_objectReyesAtlasTelemetryPhase2ReadbackPending = true;
-        readbackService->RequestReadbackCaptureAfterGraph(
-            phase2Resource.get(),
-            org::RangeSpec{},
-            [this, logTelemetry](br::ReadbackCaptureResult&& result) mutable {
-                m_objectReyesAtlasTelemetryPhase2ReadbackPending = false;
-                logTelemetry("phase2", std::move(result));
-            });
-    }
 }
 
 void Renderer::MaybeRequestTerrainRvtTelemetry() {

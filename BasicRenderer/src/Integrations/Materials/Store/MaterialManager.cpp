@@ -65,43 +65,6 @@ namespace {
 		return enabled;
 	}
 
-	// BR_MATERIAL_PROGRAMS_ALLOW_GAPS (test only, OP5 stage 3f): a comma list of gap names (DescribeDescriptionGraphGaps:
-	// additional_textures, ...) whose materials are bound to programs anyway, without the gap's feature. Lets a gate reach
-	// materials before stage 4 closes their gaps (Height closed in 4c, ObjectTriplanar in 4d, GlintFootprint in 4g).
-	uint32_t AllowedContentGaps() {
-		static const uint32_t allowed = [] {
-			char* value = nullptr;
-			size_t length = 0;
-			uint32_t gaps = 0;
-			if (_dupenv_s(&value, &length, "BR_MATERIAL_PROGRAMS_ALLOW_GAPS") == 0 && value != nullptr) {
-				const std::string list = std::string(",") + value + ",";
-				for (uint32_t bit = 0; bit < 32u; ++bit) {
-					const std::string name = br::materials::DescribeDescriptionGraphGaps(1u << bit);
-					if (!name.empty() && list.find("," + name + ",") != std::string::npos) gaps |= 1u << bit;
-				}
-				spdlog::warn("Material programs: BR_MATERIAL_PROGRAMS_ALLOW_GAPS binds materials with gaps '{}' (test only)",
-					br::materials::DescribeDescriptionGraphGaps(gaps));
-			}
-			std::free(value);
-			return gaps;
-		}();
-		return allowed;
-	}
-
-	// BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR (test only, OP5 stage 4d): object triplanar materials stay on their variant's bin,
-	// as before 4d, so a gate can compare triplanar through programs against the fixed path with everything else equal.
-	bool SkipTriplanarPrograms() {
-		static const bool skip = [] {
-			char* value = nullptr;
-			size_t length = 0;
-			const bool on = _dupenv_s(&value, &length, "BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR") == 0 && value != nullptr && value[0] == '1';
-			std::free(value);
-			if (on) spdlog::warn("Material programs: BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR keeps object triplanar materials on the old path (test only)");
-			return on;
-		}();
-		return skip;
-	}
-
 	const std::string& MaterialTextureTraceFilter() {
 		static const std::string filter = [] {
 			char* value = nullptr;
@@ -649,6 +612,16 @@ MaterialManager::MaterialManager() {
 	m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {
 		if (streaming) streaming->ReportTextureFootprints(footprints);
 	});
+	// The old-path counts of fixed variant bins (Materials_Cutover.md stage 14a) need each active bin's key.
+	m_programTable->SetActiveBinsSource([this] {
+		RegistryLock registryLock(m_registryMutex);
+		const auto& slots = m_compileFlagsRegistry.GetActiveSlots();
+		const auto& flags = m_compileFlagsRegistry.GetActiveFlags();
+		std::vector<std::pair<uint32_t, uint64_t>> bins;
+		bins.reserve(slots.size());
+		for (size_t i = 0; i < slots.size() && i < flags.size(); ++i) bins.emplace_back(slots[i], static_cast<uint64_t>(flags[i]));
+		return bins;
+	});
 	m_materialStartupFallbacks = {
 		std::shared_ptr<org::Resource>(startupBase),
 		std::shared_ptr<org::Resource>(startupEval),
@@ -1076,7 +1049,7 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	const std::shared_ptr<const MaterialDescription>& source = result.job.source;
 	if (!source) return result;
 	result.converted = br::materials::BuildMaterialDescriptionGraph(*source);
-	if ((result.converted.gaps & ~AllowedContentGaps()) != 0u || (SkipTriplanarPrograms() && UsesObjectTriplanarStochastic(*source))) {
+	if (result.converted.gaps != 0u) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
 		result.gaps = result.converted.gaps;
 		finish();
@@ -1112,8 +1085,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 			if ((result.gaps & (1u << bit)) != 0u) ++stats.gaps[1u << bit];
 		}
 		// The census line (Materials_Cutover.md stage 4f): each row left on the old path, by name and gap reason. Gap rows are few.
-		spdlog::info("Material programs: '{}' keeps the old path (gaps: {})", name,
-			result.gaps != 0u ? br::materials::DescribeDescriptionGraphGaps(result.gaps) : std::string("test switch"));
+		spdlog::info("Material programs: '{}' keeps the old path (gaps: {})", name, br::materials::DescribeDescriptionGraphGaps(result.gaps));
 		m_programTable->UnbindRow(materialSlot);
 		SetSlotCoverage(materialSlot, {});
 		return;
@@ -1128,6 +1100,14 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		break;
 	}
 	const slab::mg::CompileResult& compiled = result.compiled;
+	// Bound without a feature the library has no form for (stage 14a): counted, and logged per row. Such rows are few.
+	if (result.converted.approximations != 0u) {
+		for (uint32_t bit = 0; bit < 32u; ++bit) {
+			if ((result.converted.approximations & (1u << bit)) != 0u) ++stats.approximations[1u << bit];
+		}
+		spdlog::warn("Material programs: '{}' binds without: {}", name,
+			br::materials::DescribeDescriptionGraphApproximations(result.converted.approximations));
+	}
 	auto sourceIt = m_contentSources.find(compiled.program->hash.value);
 	if (sourceIt == m_contentSources.end()) {
 		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, br::render::ContentProgramProviders())).first;
@@ -1238,6 +1218,9 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	std::string gaps;
 	for (const auto& [bit, rows] : stats.gaps) {
 		gaps += std::format(" {}={}", br::materials::DescribeDescriptionGraphGaps(bit), rows);
+	}
+	for (const auto& [bit, rows] : stats.approximations) {
+		gaps += std::format(" (bound without {}: {})", br::materials::DescribeDescriptionGraphApproximations(bit), rows);
 	}
 	spdlog::info("Material programs (content): {} programs ({} retired), {} rows live ({} on the proxy), {} pending, {} instance rows "
 		"free; binds {} ({:.1f} ms converting and compiling), old path: gaps {}{}, failed {}, no description {}",

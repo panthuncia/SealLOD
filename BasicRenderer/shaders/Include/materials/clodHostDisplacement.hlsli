@@ -34,10 +34,6 @@ float ClodHostDisplacementFadeEnd()
     return frame.heightFadeEndDistance;
 }
 
-// BR's material row behind a displacement material, for BR-only diagnostics compiled into CLod passes (the object height
-// atlas telemetry in reyesPatchRaster.hlsl). CLod logic never reads it.
-#define ClodHostDisplacementMaterialInfo(material) ((material).info)
-
 ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMaterial)
 {
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];

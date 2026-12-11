@@ -101,7 +101,6 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabTableLoads.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabTables.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabTemplateIds.hlsli"
-    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabTemplates.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabTypes.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabVariantGlint.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceCompose.hlsli"

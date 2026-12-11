@@ -5,6 +5,24 @@
 
 namespace br::diagnostics {
 
+	// Work that still reaches the fixed material path, per consumer (Materials_Cutover.md stage 14a). Goes with the fixed path.
+	// Bin pixels are one frame's (the classification's per-bin counts); fragments and hits add up over a readback window
+	// (`frames` frames).
+	struct MaterialOldPathCounts {
+		uint32_t mainPixels = 0;      // visibility-buffer pixels in fixed variant bins (not voxel, Reyes or terrain)
+		uint32_t voxelPixels = 0;     // in fixed voxel bins
+		uint32_t reyesPixels = 0;     // in fixed Reyes patch bins
+		uint32_t terrainPixels = 0;   // in terrain bins (terrain keeps its evaluation, decision C5)
+		uint32_t forward = 0;         // AVBOIT fragments shaded by the fixed forward branch
+		uint32_t deepVisibility = 0;  // deep visibility samples shaded by the fixed branch
+		uint32_t rayHits = 0;         // reflection hits shaded by the fixed hit shade
+		uint32_t rayHitsTerrain = 0;  // its terrain variant
+		uint32_t pathHits = 0;        // path tracer hits on the general closest hit
+		uint32_t pathHitsTerrain = 0; // on the terrain closest hit
+		uint32_t frames = 0;          // commits the fragment and hit counts cover
+		bool operator==(const MaterialOldPathCounts&) const = default;
+	};
+
 	struct MaterialProgramStats {
 		uint32_t programs = 0;               // generated programs with a bin or waiting for one
 		uint32_t retiredPrograms = 0;        // programs whose bin was released after they went unused
@@ -25,6 +43,7 @@ namespace br::diagnostics {
 		uint32_t forwardLiveRows = 0;        // material rows whose clusters draw in their program's forward bucket
 		uint32_t rayHitPrograms = 0;         // programs whose ray hit variant is built (stage 7)
 		uint32_t rayHitLiveRows = 0;         // material rows whose reflection hits evaluate through their program
+		MaterialOldPathCounts oldPath;       // the last readback's fixed-path work (stage 14a)
 	};
 
 	// The stats as of the program table's last commit.

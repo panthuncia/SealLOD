@@ -90,7 +90,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 12 | Hair contributor | Hair's surface write through the kernel. | Hair scene within tolerance. Needs the hair session's files (see §4). | Done 2026-12-10 (§5). Hair's resolve writes through a program with its own host; the groom's values are inputs, one program for every groom. Surfaces identical where runs show the same strand; resolve 0.33 ms either way. |
 | 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | Done 2026-12-10 (§5). Equal to stage 12 within launch noise; region pass 3.22 to 3.10 ms. |
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | Split into 14a-14f below (2026-12-11) |
-| 14a | Isolated deletions and counters | Delete `slabTemplates.hlsli` and its test batch, CLod's Reyes atlas debug telemetry (`CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY`, which reads BR's `MaterialInfo`), the `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR` and `_ALLOW_GAPS` switches. Settle the `extension_kind` and `additional_textures` gaps (0 rows). Count old-path pixels or hits per consumer: main bins, voxel, Reyes, forward, deep visibility, RT, PT. | Build and ctest; counters reported on the demo scenes and SaveLab. | |
+| 14a | Isolated deletions and counters | Delete `slabTemplates.hlsli` and its test batch, CLod's Reyes atlas debug telemetry (`CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY`, which reads BR's `MaterialInfo`), the `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR` and `_ALLOW_GAPS` switches. Settle the `extension_kind` and `additional_textures` gaps (0 rows). Count old-path pixels or hits per consumer: main bins, voxel, Reyes, forward, deep visibility, RT, PT. | Build and ctest; counters reported on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
 | 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | |
 | 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | |
 | 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. | |
@@ -1860,8 +1860,8 @@ cache readers (`NifLoader.cpp`, `USDMaterialCache.cpp`, which restore what was w
 |---|---|---|---|
 | `terrain` | SaveLab: 1 | Terrain as a program | OP7 (C5); stage 13 moves it off `MaterialInputs` |
 | `glint_footprint` | 0 | The host's glint footprint in the base colour's UV set under the UV transform, or in the triplanar dominant projection | Closed by stage 4g (`glint_texcoord`) |
-| `extension_kind` | 0 | A kind-specific `RecordInputs`, or giving up exact record parity | Stage 14 (4e) |
-| `additional_textures` | 0 | Nothing fills it; delete the field or give the library binding-span slots | Stage 14 |
+| `extension_kind` | 0 | Settled in 14a: an approximation the row binds without (`kind_as_base`), not a gap | Closed by stage 14a |
+| `additional_textures` | 0 | Settled in 14a: an approximation (`additional_textures_ignored`), not a gap | Closed by stage 14a |
 | Program not yet bound | transient | The proxy program | Stage 5 |
 | Runtime compile of content the preprocess missed | 1 program, one launch | Find why the static descriptions miss it | Stage 5 (warming, with D1) |
 
@@ -3207,6 +3207,57 @@ Forward pass timing with the fix, one session, statistical profiler, ms (occupan
   on a tiger covering about 123,000 pixels. The interpolant path skinned once per vertex. §7 A3 (coverage-only kernel)
   would remove most of the occupancy and capture cost; the shade cost is noted in §7 A4.
 
+### Stage 14a: isolated deletions, counters, D13 (done 2026-12-11)
+
+**Deleted.**
+- `slabTemplates.hlsli` and its test batch. `SlabComposeGpuTests` now has one "general" batch: the fixtures plus the
+  compiled tiers with at most 8 nodes. `slab_compose_test.hlsl` includes `slabCompose.hlsli`.
+- CLod's Reyes atlas debug telemetry: the `CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY` blocks in
+  `reyesPatchRaster.hlsl`, the 24 `objectReyesAtlasDebug*` counters, BR's `ObjectReyesAtlasTelemetry.h`,
+  `MaybeRequestObjectReyesAtlasTelemetry` and its setting, and the `ClodHostDisplacementMaterialInfo` macro.
+- The `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR` and `BR_MATERIAL_PROGRAMS_ALLOW_GAPS` switches. Any gap now sends a row to
+  the old path.
+
+**The two gaps are settled as approximations.** `extension_kind` and `additional_textures` had 0 rows. They are no longer
+gaps. A row binds without them, and the description records it in `MaterialDescriptionGraph::approximations`
+(`DescriptionGraphApproximation::KindAsBase`, `AdditionalTexturesIgnored`). The manager warns once per row ("binds
+without: ...") and adds the counts to the content log. The only gap left is `terrain`. No demo scene or SaveLab row
+has either approximation.
+
+**Old-path counters.** `MaterialProgramStats::oldPath` (`MaterialOldPathCounts`) counts the work still on the old path,
+per consumer. The program table logs it as "Material programs (old path)" when it changes, at most every 5 s. The demo's
+`material.programs` JSON has it as `old_path`.
+- Bin pixels (main, voxel, Reyes, terrain): pixels per frame in active non-program bins, from the classification's pixel
+  counts.
+- Forward, deep visibility, reflection hits, path tracer hits (each with terrain where it applies): fragments or hits
+  over the readback window, whose frame count the log gives. The fixed branches count them into
+  `Materials::Programs::OldPathCounters` (`shaders/Include/materials/oldPathCounters.hlsli`, one atomic per wave).
+- They go with the fixed path in 14b-14d.
+
+**D13 fixed** (§7). When a displacing row binds and when it goes live, the table asks for its displacement slice's
+textures at the finest footprint (`ReportDisplacementTextures`). On the displaced panel, the height's mip 0 is resident
+0.43 s before the row goes live. Before, it arrived 0.6 s after.
+
+**Counters measured.** Demo: the fixtures (deferred, stochastic, path traced), gltfext, glint, coat and kinds spheres, the
+displaced panel through Reyes, AVBOIT and deep visibility. SaveLab: census pose, radius 20.
+
+| Scene and mode | Non-zero counters |
+|---|---|
+| Demo, raster, AVBOIT | none |
+| Demo, raster, deep visibility | deep visibility: about 116,000 fragments per frame (the glass) |
+| Demo, raster, RT reflections | none |
+| Demo, path traced | path tracer hits, about 1.6 million per frame, until the program hit groups are in the table (12-20 s after launch, longer when `pathTrace.lib.hlsl` changed); 0 after |
+| SaveLab, stochastic | terrain bin pixels: about 75,000 per frame; reflection terrain hits: about 150,000 per frame |
+| SaveLab, path traced | terrain hits about 350,000 per frame; general hits about 530,000 per frame until the 16 program hit groups are in the table (about 16 s after launch), then 0 |
+
+- What remains for 14b: deep visibility (to programs, §4), and the path tracer before its program hit groups exist (the
+  proxy takes the base table). Terrain stays until OP7.
+- SaveLab readiness: 8.0 s after the pipe opened (stochastic), as in 5a. Path traced: 13.3 s, waiting on the path tracer's
+  program libraries (all store hits, 0 compiled). The general hits above fall in that wait.
+
+**Gate.** `build.cmd 16 all` with deploy, ctest 174 of 174 passed. Preprocess exit 0. Store after it on SaveLab: 0
+compiled.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -3288,4 +3339,4 @@ Open for stage 2:
 | D12 | A displaced panel diced flat for seconds after its displacement went live, and readiness did not wait for it. | Fixed before 14a (2026-12-11) | Not a missing texture. The height map was resident at its bootstrap mip (1x1 of 256), and the dicer read that average, so the panel moved but stayed flat. Streaming loads finer mips only after a footprint reaches it. Two causes. (1) The program table's first footprint readback after the variant went live waited 4.5 s for its answer: one request at a time, retried only after 240 commits (the after-graph capture of a graph that a rebuild replaced; C9). The demand and pixel count readbacks waited with it. (2) Readiness counted only texture reloads, and nothing is pending between a texture's bootstrap and its first footprint. Fix: the three readbacks are asked again after 16 commits (an answer takes 3 or 4). Readiness counts demand not yet resident (`MaterialTextureStreamingReadinessStats::pendingDemandTextureCount`, added to `pendingTextureReloads`, which the demo sampler, `WaitUntilStable` and SARP's readiness read): live program rows whose streamed textures have had no footprint yet (`BrMaterialProgramTable::AwaitingFootprintRows`), textures a footprint since the last policy tick asks more of, and textures on screen short of their wanted window. Client speed, measured: footprint to request at the next tick (about 0.1 s), resident one tick later (0.25 s); live to resident about 0.6 s in all. Readiness now settles after that: a capture at stable matches one 700 frames later (0.47%, launch noise), where it was 14.6% apart before. The 0.6 s of flat dicing after a program goes live remains, see D13. |
 | C8 | `OpenRenderGraphCopyQueueUploadTests` fails intermittently: `WaitTicket(ticket, Submitted)` (`CopyQueueUploadServiceTests.cpp`:119). | Open, not investigated | Seen 2026-12-11: once in a full ctest at -j8 and once in 4 runs alone. It passed in the earlier suites that day. Not touched by the materials stages. |
 | C9 | An after-graph readback capture (`ReadbackCaptureService::RequestReadbackCaptureAfterGraph`) asked for just before a graph rebuild can wait seconds for its answer, and then answers with old contents. | Open, not investigated | Seen once in four launches of the displaced panel (D12): the program table's three requests made at model-ready were answered together 4.5 s later, when the next request was. The likely cause is a submission on the client of a graph that the rebuild replaced. Callers that need prompt answers retry; the program table does after 16 commits. |
-| D13 | A displaced surface dices from its height's bootstrap mip for about 0.6 s after its program goes live, until the first footprint loads the window. | Open | Visible as a pop when displaced content appears. Possible fix: when a row with displacement goes live, report its height textures' footprint at once (the dicer samples the window's top mip), instead of waiting for a readback. |
+| D13 | A displaced surface dices from its height's bootstrap mip for about 0.6 s after its program goes live, until the first footprint loads the window. | Fixed in 14a (2026-12-11) | Visible as a pop when displaced content appears. Fix: when a row with displacement binds and when it goes live, the program table reports the textures of its displacement slice's roles at the finest footprint (`BrMaterialProgramTable::ReportDisplacementTextures`). The roles come from the program's static slice metadata, so no texture is special-cased. The readback's footprints take over at the next ticks, and the window comes down after streaming's 5 s downgrade wait. Measured on the displaced panel: the height's mip 0 is resident 0.43 s before the row goes live, where it arrived 0.6 s after before. |

@@ -168,24 +168,29 @@ namespace br::materials {
 
 			uint32_t Gaps() const {
 				uint32_t gaps = 0;
-				// A registered kind the library cannot state as the fixed path writes it (KindArguments). An unknown kind renders as its
-				// base, as the lowering does: no gap.
-				if (m_kindGap) {
-					gaps |= DescriptionGraphGap::ExtensionKind;
-				}
 				if (m_desc.sourceFamily == MaterialSourceFamily::SarpTerrain) {
 					gaps |= DescriptionGraphGap::Terrain;
-				}
-				if (!m_desc.additionalTextures.empty()) {
-					gaps |= DescriptionGraphGap::AdditionalTextures;
 				}
 				// Glints are not a gap since stage 4g: br_openpbr_surface lays the lattice where the fixed path does (glint_texcoord).
 				return gaps;
 			}
 
+			uint32_t Approximations() const {
+				uint32_t approximations = 0;
+				// A registered kind the library cannot state as the fixed path writes it (KindArguments) renders as its base, as an
+				// unknown kind does.
+				if (m_kindAsBase) {
+					approximations |= DescriptionGraphApproximation::KindAsBase;
+				}
+				if (!m_desc.additionalTextures.empty()) {
+					approximations |= DescriptionGraphApproximation::AdditionalTexturesIgnored;
+				}
+				return approximations;
+			}
+
 			// A registered closure kind (stage 4e): the base becomes the kind's closure through its schema, the description's
 			// parameters its record. The fixed path builds closure 0 from the base's Slab values and EncodeRecord(parameters)
-			// (MaterialDescriptionLowering, materialSurfaceWrite.hlsli), so the kind stays a gap when the schema cannot say the same:
+			// (MaterialDescriptionLowering, materialSurfaceWrite.hlsli), so the kind renders as its base when the schema cannot say the same:
 			// it lacks a Slab input the base sets, it has no glint inputs for a glint, or the record the schema's inputs make (the
 			// parameters padded with the inputs' defaults, or cut to their count) encodes differently from the parameters themselves.
 			void KindArguments(library::OpenPBRSurfaceArguments& a) {
@@ -196,7 +201,7 @@ namespace br::materials {
 				if (kind == nullptr || !slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
 					return;
 				}
-				m_kindGap = true;
+				m_kindAsBase = true;
 				const slab::mg::KindSchemaId id = slab::mg::FindKindSchema(kind->Id());
 				if (id == slab::mg::kInvalid) {
 					return;
@@ -221,12 +226,12 @@ namespace br::materials {
 				}
 				a.kindNode = schema.node;
 				a.kindParameters = parameters;
-				m_kindGap = false;
+				m_kindAsBase = false;
 			}
 
 			const MaterialDescription& m_desc;
 			MaterialDescriptionGraph m_result;
-			bool m_kindGap = false;
+			bool m_kindAsBase = false;
 		};
 
 		bool AnyBound(std::initializer_list<const TextureAndConstant*> slots) {
@@ -334,16 +339,32 @@ namespace br::materials {
 			a.uvTransform.offset = { t.offset.x, t.offset.y };
 
 			m_result.gaps = Gaps();
+			m_result.approximations = Approximations();
 			m_result.graph = library::BuildOpenPBRSurface(a);
 			m_result.arguments = std::move(a);
 			return std::move(m_result);
 		}
 
 		constexpr std::pair<uint32_t, const char*> kGapNames[] = {
-			{ DescriptionGraphGap::ExtensionKind, "extension_kind" },
 			{ DescriptionGraphGap::Terrain, "terrain" },
-			{ DescriptionGraphGap::AdditionalTextures, "additional_textures" },
 		};
+
+		constexpr std::pair<uint32_t, const char*> kApproximationNames[] = {
+			{ DescriptionGraphApproximation::KindAsBase, "kind_as_base" },
+			{ DescriptionGraphApproximation::AdditionalTexturesIgnored, "additional_textures_ignored" },
+		};
+
+		template <size_t N>
+		std::string DescribeBits(uint32_t bits, const std::pair<uint32_t, const char*> (&names)[N]) {
+			std::string text;
+			for (const auto& [bit, name] : names) {
+				if ((bits & bit) != 0) {
+					text += text.empty() ? "" : " ";
+					text += name;
+				}
+			}
+			return text;
+		}
 
 	} // namespace
 
@@ -352,14 +373,11 @@ namespace br::materials {
 	}
 
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps) {
-		std::string text;
-		for (const auto& [bit, name] : kGapNames) {
-			if ((gaps & bit) != 0) {
-				text += text.empty() ? "" : " ";
-				text += name;
-			}
-		}
-		return text;
+		return DescribeBits(gaps, kGapNames);
+	}
+
+	std::string DescribeDescriptionGraphApproximations(uint32_t approximations) {
+		return DescribeBits(approximations, kApproximationNames);
 	}
 
 } // namespace br::materials

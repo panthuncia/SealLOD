@@ -222,14 +222,10 @@ int main() {
 		fixtures.push_back({ "weighted coat over mix", WeightedCoatOverMix() });
 		fixtures.push_back({ "weighted mix", WeightedMix() });
 
-		// Batch 0: the general composer on the authored fixtures. Batches 1..5: each template's shader on every compiled
-		// tier (SlabCompiler.h) of that template.
-		std::vector<Batch> batches(kProgramTemplateCount);
+		// The general composer on the authored fixtures and on every compiled tier (SlabCompiler.h) that fits its node maximum.
+		// (The per-template batches went with slabTemplates.hlsli, Materials_Cutover.md stage 14a.)
+		std::vector<Batch> batches(1);
 		batches[0].name = "general";
-		for (uint32_t t = 1; t < kProgramTemplateCount; ++t) {
-			batches[t].name = ProgramTemplateName(static_cast<ProgramTemplate>(t));
-			batches[t].defines = { L"SLAB_TEMPLATE=" + std::to_wstring(t) };
-		}
 		for (const auto& [name, graph] : fixtures) {
 			if (graph.nodes.size() <= kGeneralMaxNodes) {
 				AddCases(graph, name, batches[0].cases, batches[0].expected);
@@ -237,11 +233,10 @@ int main() {
 			const CompileResult compiled = CompileSurface(graph);
 			Require(compiled.valid, name + " did not compile:\n" + FormatDiagnostics(graph, compiled.diagnostics));
 			for (const TierResult& tier : compiled.tiers) {
-				const uint32_t t = static_cast<uint32_t>(tier.program.programTemplate);
-				if (t == 0) {
+				if (tier.graph.nodes.size() > kGeneralMaxNodes) {
 					continue;
 				}
-				AddCases(tier.graph, name + " tier " + std::to_string(tier.maxClosures), batches[t].cases, batches[t].expected);
+				AddCases(tier.graph, name + " tier " + std::to_string(tier.maxClosures), batches[0].cases, batches[0].expected);
 			}
 		}
 		stage("reference");

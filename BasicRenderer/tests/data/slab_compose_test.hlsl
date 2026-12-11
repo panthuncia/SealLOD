@@ -1,7 +1,6 @@
 // SlabComposeGpuTests: composes each case's surface with slabCompose.hlsli and evaluates it for the case's light and view.
-// Layout mirrors ComposeCase in SlabComposeGpuTests.cpp. Tables are SlabCore's quadratures (slabTables.hlsli). Compiled
-// once without SLAB_TEMPLATE (the general composer) and once per template (slabTemplates.hlsli); the case layout is the
-// same for all, sized for the largest.
+// Layout mirrors ComposeCase in SlabComposeGpuTests.cpp. Tables are SlabCore's quadratures (slabTables.hlsli). The general
+// composer, with its own maximums.
 
 StructuredBuffer<float2> ggxTable : register(t1);
 StructuredBuffer<float> fonTable : register(t2);
@@ -12,7 +11,7 @@ StructuredBuffer<float4> fuzzTable : register(t4);
 #define SLAB_TABLE_AVERAGE(i) averageTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]
 
-#include "MaterialsShaders/include/slabTemplates.hlsli"
+#include "MaterialsShaders/include/slabCompose.hlsli"
 
 #define CASE_NODES 10
 #define CASE_SLABS 4

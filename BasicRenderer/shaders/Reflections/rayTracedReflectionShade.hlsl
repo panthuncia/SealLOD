@@ -24,6 +24,7 @@ static float g_clodRtConeWidth;
 #include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "include/clodRayTracingScene.hlsli"
 #include "include/reflections/rayTracedReflectionHit.hlsli"
+#include "include/materials/oldPathCounters.hlsli"
 
 // RAYQUERY_FLAG_ALLOW_CLUSTERED_GEOMETRY. See clodRayTracingHits.hlsli.
 #define CLOD_RT_RAYQUERY_FLAGS 2
@@ -57,6 +58,11 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
     if ((materialFlags & (MATERIAL_TERRAIN)) != 0u) {
         return;
     }
+#endif
+#if defined(PSO_TERRAIN)
+    BrCountOldPath(BR_OLD_PATH_RAY_HIT_TERRAIN);
+#else
+    BrCountOldPath(BR_OLD_PATH_RAY_HIT);
 #endif
 
     g_clodRtPackedCluster = hit.packedCluster;

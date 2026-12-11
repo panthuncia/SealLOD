@@ -31,6 +31,7 @@
 #include "include/lighting.hlsli"
 #include "include/utilities.hlsli"
 #include "include/materials/clodHostResolve.hlsli"
+#include "include/materials/oldPathCounters.hlsli"
 
 typedef DirectLightingOptions ClodHostShadingOptions;
 
@@ -69,6 +70,12 @@ float3 ClodHostSurfaceThrough(ClodHostSurface surface)
 
 float3 ClodHostShadeSurface(ClodHostSurface surface, Camera camera, uint2 pixel, bool isFrontFace, ClodHostShadingOptions options)
 {
+    // Stage 14a's counters: AVBOIT includes this under the OIT fragment contract, the deep visibility resolve without it.
+#if defined(OIT_FRAGMENT_EXPECTED_VERSION)
+    BrCountOldPath(BR_OLD_PATH_FORWARD);
+#else
+    BrCountOldPath(BR_OLD_PATH_DEEP_VISIBILITY);
+#endif
     FragmentInfo fragment = (FragmentInfo)0;
     fragment.pixelCoords = float2(pixel);
     fragment.fragPosWorldSpace = surface.positionWS;

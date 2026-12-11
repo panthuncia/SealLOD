@@ -30,6 +30,7 @@
 #if defined(PATH_TRACE_PROGRAM)
 #include "include/pathTracingProgram.hlsli"
 #endif
+#include "include/materials/oldPathCounters.hlsli"
 #include "include/pathTracingBsdf.hlsli"
 #include "include/pathTracingLights.hlsli"
 #include "include/pathTracingWatch.hlsli"
@@ -751,12 +752,14 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
 [shader("closesthit")]
 void PathTraceGeneralClosestHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
+    BrCountOldPath(BR_OLD_PATH_PATH_HIT);
     PathTraceShadeHit(payload, attributes, false);
 }
 
 [shader("closesthit")]
 void PathTraceTerrainClosestHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
+    BrCountOldPath(BR_OLD_PATH_PATH_HIT_TERRAIN);
     PathTraceShadeHit(payload, attributes, true);
 }
 

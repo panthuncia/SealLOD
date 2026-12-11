@@ -233,6 +233,7 @@ private:
 		// the coverage row take the program's; the raster bucket keeps the material's.
 		uint32_t keyAlphaTest = 0, keyTwoSided = 0;
 		std::unordered_map<uint32_t, uint32_t> gaps; // gap bit -> rows
+		std::unordered_map<uint32_t, uint32_t> approximations; // approximation bit -> rows bound without the feature (stage 14a)
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};

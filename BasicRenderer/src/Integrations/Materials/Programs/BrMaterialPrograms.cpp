@@ -731,6 +731,9 @@ namespace br::render {
 		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
 		m_footprintReadback = std::make_shared<WordsReadback>();
 		m_pixelReadback = std::make_shared<WordsReadback>();
+		m_oldPathCounters = MakeTable<uint32_t>(kOldPathCounterWords, program_res::OldPathCounters, true);
+		m_oldPathCounters->ReplaceData(std::vector<uint32_t>(kOldPathCounterWords, 0u));
+		m_oldPathReadback = std::make_shared<WordsReadback>();
 		// No row displaces through a program yet.
 		m_displacement = MakeTable<DisplacementEntry>(1024u, program_res::Displacement);
 		m_displacement->ReplaceData(std::vector<DisplacementEntry>(1024u));
@@ -763,6 +766,7 @@ namespace br::render {
 		resources[program_res::BucketFlags] = m_bucketFlags;
 		resources[program_res::RayHitBins] = m_rayHitBins;
 		resources[program_res::ProxyRows] = m_proxyRows;
+		resources[program_res::OldPathCounters] = m_oldPathCounters;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
 		resources[::materials::surface::RecordPool] = m_recordPool;
@@ -949,6 +953,7 @@ namespace br::render {
 			AddInstanceUse(instanceRow);
 			AddInstanceUse(instanceRow);
 			m_pending.push_back({ programIndex, instanceRow, { materialRow } });
+			ReportDisplacementTextures(instanceRow, programIndex);
 			if (IsVoxelGeometryRow(materialRow)) WantVoxelVariant(programIndex);
 			// Its family data, for running on a parent (stage 5d): the textures resolved now, by family role.
 			if (binding.program->family.valid && !binding.instance.familyBlock.empty()) {
@@ -1111,6 +1116,7 @@ namespace br::render {
 		stats.forwardLiveRows = m_forwardLiveRows;
 		for (const auto& program : m_programs) stats.rayHitPrograms += !program->retired && program->rayHitLive ? 1u : 0u;
 		stats.rayHitLiveRows = m_rayHitLiveRows;
+		stats.oldPath = m_oldPath;
 		return stats;
 	}
 
@@ -1306,6 +1312,7 @@ namespace br::render {
 					m_awaitingFootprintCount.store(static_cast<uint32_t>(m_awaitingFootprint.size()), std::memory_order_release);
 				}
 			}
+			ReportDisplacementTextures(it->instanceRow, it->program);
 			ReleaseInstanceUse(it->instanceRow); // the pending binding's
 			it = m_pending.erase(it);
 			m_dirty = true;
@@ -1361,6 +1368,83 @@ namespace br::render {
 		++m_commitsSinceFootprintReadback;
 		if (m_commitsSinceFootprintReadback >= 16u) m_footprintReadback->inFlight.store(false, std::memory_order_release);
 		if (m_commitsSinceFootprintReadback >= 8u) RequestFootprintReadback();
+
+		// Old-path counters (stage 14a): the same cadence.
+		TakeOldPathCounters();
+		++m_commitsSinceOldPathReadback;
+		++m_commitsInOldPathWindow;
+		if (m_commitsSinceOldPathReadback >= 16u) m_oldPathReadback->inFlight.store(false, std::memory_order_release);
+		if (m_commitsSinceOldPathReadback >= 8u) RequestOldPathReadback();
+	}
+
+	void BrMaterialProgramTable::ReportDisplacementTextures(uint32_t instanceRow, uint32_t programIndex) {
+		// The dicer evaluates displacement at points with zero gradients (clodProgramDisplacement.hlsli), so it reads the top mip of
+		// the height's resident window. Until a footprint arrives that window is the bootstrap mip, and the surface dices flat
+		// (Materials_Cutover.md D13). The program's static metadata says which roles its displacement slice reads; their
+		// textures are asked for at their finest now. The readback's footprints take over at the next policy ticks, and the
+		// window comes down to the screen's demand after streaming's downgrade wait.
+		if (!m_footprintSink || programIndex >= m_programs.size() || instanceRow >= m_instances.Rows().size()) return;
+		const Program& program = *m_programs[programIndex];
+		if (program.displacementCase == 0u || !program.binding.program) return;
+		const auto& spans = m_instances.Spans();
+		const uint32_t spanOffset = m_instances.Rows()[instanceRow].spanOffset;
+		std::vector<std::pair<uint32_t, float>> reports;
+		for (const slab::mg::ProgramSlice& slice : program.binding.program->slices) {
+			if (slice.output != slab::mg::SliceOutput::Displacement || !slice.present) continue;
+			for (const uint32_t role : slice.roles) {
+				const size_t span = size_t{ spanOffset } + role;
+				if (span < spans.size() && spans[span].streamingTextureID != 0u) reports.emplace_back(spans[span].streamingTextureID, kFinestFootprint);
+			}
+		}
+		if (!reports.empty()) m_footprintSink(reports);
+	}
+
+	void BrMaterialProgramTable::RequestOldPathReadback() {
+		auto* service = br::GetReadbackCaptureService();
+		if (!service) return;
+		if (m_oldPathReadback->inFlight.exchange(true)) return;
+		m_commitsSinceOldPathReadback = 0;
+		service->RequestReadbackCaptureAfterGraph(m_oldPathCounters.get(), {}, [readback = m_oldPathReadback](ReadbackCaptureResult&& result) {
+			{
+				std::scoped_lock lock(readback->mutex);
+				readback->words.resize(result.data.size() / sizeof(uint32_t));
+				if (!readback->words.empty()) std::memcpy(readback->words.data(), result.data.data(), readback->words.size() * sizeof(uint32_t));
+				readback->fresh = true;
+			}
+			readback->inFlight.store(false, std::memory_order_release);
+		});
+	}
+
+	void BrMaterialProgramTable::TakeOldPathCounters() {
+		std::vector<uint32_t> words;
+		{
+			std::scoped_lock lock(m_oldPathReadback->mutex);
+			if (!m_oldPathReadback->fresh) return;
+			m_oldPathReadback->fresh = false;
+			words.swap(m_oldPathReadback->words);
+		}
+		// The words go back to 0: the next readback holds what ran after this (oldPathCounters.hlsli's order).
+		m_oldPathCounters->ReplaceData(std::vector<uint32_t>(kOldPathCounterWords, 0u));
+		words.resize(kOldPathCounterWords, 0u);
+		m_oldPath.forward = words[0];
+		m_oldPath.deepVisibility = words[1];
+		m_oldPath.rayHits = words[2];
+		m_oldPath.rayHitsTerrain = words[3];
+		m_oldPath.pathHits = words[4];
+		m_oldPath.pathHitsTerrain = words[5];
+		m_oldPath.frames = m_commitsInOldPathWindow;
+		m_commitsInOldPathWindow = 0;
+		// Logged when the counts change, at most every 5 s.
+		auto comparable = m_oldPath;
+		comparable.frames = m_loggedOldPath.frames;
+		const auto now = std::chrono::steady_clock::now();
+		if (comparable == m_loggedOldPath || now - m_lastOldPathLog < std::chrono::seconds(5)) return;
+		m_loggedOldPath = m_oldPath;
+		m_lastOldPathLog = now;
+		const auto& o = m_oldPath;
+		spdlog::info("Material programs (old path): bin pixels main {}, voxel {}, Reyes {}, terrain {}; over {} frames: forward {}, deep "
+			"visibility {}, reflection hits {} (terrain {}), path tracer hits {} (terrain {})", o.mainPixels, o.voxelPixels, o.reyesPixels,
+			o.terrainPixels, o.frames, o.forward, o.deepVisibility, o.rayHits, o.rayHitsTerrain, o.pathHits, o.pathHitsTerrain);
 	}
 
 	void BrMaterialProgramTable::CommitForwardBuckets(const RasterBuckets& buckets) {
@@ -1563,6 +1647,18 @@ namespace br::render {
 			g_lastPixelCounts = counts;
 		}
 		const auto pixelsOf = [&](uint32_t bin) { return bin < counts.size() ? counts[bin] : 0u; };
+		// Old-path bin pixels (stage 14a): every active bin that is not a program's, by its geometry, terrain apart.
+		if (m_activeBins) {
+			m_oldPath.mainPixels = m_oldPath.voxelPixels = m_oldPath.reyesPixels = m_oldPath.terrainPixels = 0u;
+			for (const auto& [bin, key] : m_activeBins()) {
+				if ((key & kMaterialProgramBinFlag) != 0u) continue;
+				const uint32_t pixels = pixelsOf(bin);
+				if ((key & MaterialCompileTerrain) != 0u) m_oldPath.terrainPixels += pixels;
+				else if ((key & MaterialCompileVoxel) != 0u) m_oldPath.voxelPixels += pixels;
+				else if ((key & MaterialCompileClodReyesPatch) != 0u) m_oldPath.reyesPixels += pixels;
+				else m_oldPath.mainPixels += pixels;
+			}
+		}
 		// A program's pixels: its bin's and its geometry variants'.
 		uint32_t programBinsWithPixels = 0;
 		for (auto& program : m_programs) {

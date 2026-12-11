@@ -3017,7 +3017,14 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 { "displacement_live_rows", stats.displacementLiveRows }, { "displacement_dispatch", stats.displacementDispatch },
                 { "forward_programs", stats.forwardPrograms }, { "forward_buckets", stats.forwardBuckets },
                 { "forward_live_rows", stats.forwardLiveRows },
-                { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows } };
+                { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows },
+                // Fixed-path work (Materials_Cutover.md stage 14a): bin pixels of one frame; fragments and hits over `frames`.
+                { "old_path", nlohmann::json{ { "main_pixels", stats.oldPath.mainPixels }, { "voxel_pixels", stats.oldPath.voxelPixels },
+                    { "reyes_pixels", stats.oldPath.reyesPixels }, { "terrain_pixels", stats.oldPath.terrainPixels },
+                    { "forward", stats.oldPath.forward }, { "deep_visibility", stats.oldPath.deepVisibility },
+                    { "ray_hits", stats.oldPath.rayHits }, { "ray_hits_terrain", stats.oldPath.rayHitsTerrain },
+                    { "path_hits", stats.oldPath.pathHits }, { "path_hits_terrain", stats.oldPath.pathHitsTerrain },
+                    { "frames", stats.oldPath.frames } } } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
             const uint32_t x = request.args.at("x").get<uint32_t>();

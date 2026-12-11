@@ -126,6 +126,7 @@ public:
             builder.NameUse(org::ResourceIdentifier{ plane }, builder.ShaderResource(std::string_view{ host }));
         }
         builder.ShaderResource(br::render::program_res::RayHitBins);
+        builder.UnorderedAccess(br::render::program_res::OldPathCounters); // the fixed hit shade's count (stage 14a)
         // What every material could need. Unlike primary evaluation there's one program per surface kind rather than one per
         // material combination, because material flags still decide at run time what is sampled.
         const std::vector<br::PipelineShaderDefine> materialDefines = {

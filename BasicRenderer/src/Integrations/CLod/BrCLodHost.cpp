@@ -26,7 +26,6 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
-#include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
@@ -47,14 +46,12 @@ namespace br::render {
 		}
 
 		// The terrain virtual texture's telemetry (terrainRvtCommon.hlsli, in the terrain displacement interface) in each Reyes
-		// raster, and the object atlas telemetry block of the patch raster, which RendererTelemetryRequests reads back.
+		// raster.
 		std::vector<modules::PipelineShaderDefine> BrPipelineDebugDefines(std::string_view pipelineName) {
 			std::vector<modules::PipelineShaderDefine> out;
 			const bool reyesRaster = pipelineName == "CLod.ReyesPatchRaster.PSO" || pipelineName == "CLod.ReyesPatchDeepVisibilityRaster.PSO"
 				|| pipelineName == "CLod.ReyesPatchVirtualShadowRaster.PSO";
 			if (reyesRaster && IsTerrainRvtTelemetryDebugEnabled()) out.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
-			if (pipelineName == "CLod.ReyesPatchRaster.PSO" && IsObjectReyesAtlasTelemetryDebugEnabled())
-				out.push_back({ L"CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY", L"1" });
 			return out;
 		}
 

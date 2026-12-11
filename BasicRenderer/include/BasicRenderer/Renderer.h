@@ -894,7 +894,6 @@ private:
     void MaybeRequestCLodVisibilityTelemetry();
     void MaybeRequestCLodVirtualShadowTelemetry();
     void MaybeRequestCLodVirtualShadowFrameTelemetry();
-    void MaybeRequestObjectReyesAtlasTelemetry();
     void MaybeRequestTerrainRvtTelemetry();
     void ApplyWindowResolutionPreset(WindowResolutionPreset preset);
     // Asks for the upscaler configuration again when UpscalingManager asks: a Ray Reconstruction retry.
@@ -1040,10 +1039,6 @@ private:
     uint32_t m_virtualShadowCasterTelemetryReadbacksPending = 0u;
     bool m_loggedCLodVirtualShadowTelemetryEnabled = false;
     std::shared_ptr<CLodVirtualShadowFrameTelemetryState> m_clodVirtualShadowFrameTelemetry;
-    uint64_t m_lastObjectReyesAtlasTelemetryRequestFrame = UINT64_MAX;
-    bool m_objectReyesAtlasTelemetryPhase1ReadbackPending = false;
-    bool m_objectReyesAtlasTelemetryPhase2ReadbackPending = false;
-    bool m_loggedObjectReyesAtlasTelemetryEnabled = false;
 
     class CoreResourceProvider : public org::IResourceProvider {
 	public:

@@ -17,7 +17,7 @@ namespace slab {
 	inline constexpr uint32_t kSlabProgramCompilerVersion = 3;
 
 	// The fixed GPU program shapes (plan decision D4, P2.6). W? is an optional Weight; every template may also have one
-	// at its root. The numbering is shared with slabTemplates.hlsli (SLAB_TEMPLATE_*). A template is a shape: it does not
+	// at its root. The numbering is shared with slabTemplateIds.hlsli (SLAB_TEMPLATE_*). A template is a shape: it does not
 	// name the slabs' kinds (a Layer's top may be a coat or a fuzz).
 	enum class ProgramTemplate : uint8_t {
 		Unsupported = 0,

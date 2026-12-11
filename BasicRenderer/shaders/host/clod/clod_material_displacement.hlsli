@@ -7,7 +7,6 @@
 // Besides the functions listed there, the host supplies:
 //   float ClodHostDisplacementFadeStart()   distance from the camera where displacement starts fading (full before it)
 //   float ClodHostDisplacementFadeEnd()     distance where displacement has faded out
-//   ClodHostDisplacementMaterialInfo(ClodHostDisplacementMaterial m)   the host's material row, for host-only diagnostics
 
 #include "include/materials/clodHostDisplacement.hlsli"
 

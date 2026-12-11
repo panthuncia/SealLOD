@@ -119,7 +119,6 @@
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
-#include "Assets/GeometryProcessing/Reyes/ObjectReyesAtlasTelemetry.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Camera/Lens/LensManager.h"
 #include "Camera/Lens/GhostFlareManager.h"
@@ -1048,7 +1047,6 @@ void Renderer::Update(float elapsedSeconds) {
     context.beforeCompileFrame = [this]() {
         BT_ZONE_SCOPE("Renderer::Update::TerrainRvtTelemetry");
         MaybeRequestTerrainRvtTelemetry();
-        MaybeRequestObjectReyesAtlasTelemetry();
         // Opt-in, bounded camera-buffer stream. At most one capture may be in
         // flight, which preserves request/completion ordering and avoids
         // retaining an unbounded readback tail during shutdown.
