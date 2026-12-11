@@ -197,8 +197,64 @@ Uses in code and living docs at the survey (stage records not counted):
 
 Not part of the scheme, and kept: format and cache versions that make stale data rejected (`kTerrainMaterialCacheVersion`,
 generator versions, `kSlotScanVersion`, record layout numbers) and `kModuleRootAbiVersion`. The C++ service `kVersion`
-constants passed to `IModuleHost::QueryService(id, version)` (ten services, all 1) are the same scheme on the C++ side; see
-the open decision in the plan's §11.1.
+constants passed to `IModuleHost::QueryService(id, version)` (ten services, all 1) are the same scheme on the C++ side
+(plan OD26).
+
+### 4.1 Binary and source contracts (reconsidered 2026-12-11; owner accepted (d) the same day)
+
+The owner asked whether dropping versions is still right if modules are later compiled as external DLLs and loaded
+through ORG's external contributor API, or whether one top-level API version that bumps on any change would be better.
+
+**What exists.**
+
+| Contract | Crosses a DLL today? | Kind | Versioning | What checks it |
+|---|---|---|---|---|
+| ORG contributor ABI (`OpenRenderGraph/include/OpenRenderGraph/ContributorAPI.h`) | Yes, by design: plain C, `extern "C"` entry `ORG_GetRenderGraphAPI(version, out)`, found with `GetProcAddress`; `samples/ContributorSample.cpp` builds as a shared library | Binary | One API version (`ORG_RENDER_GRAPH_API_VERSION_2`); every struct starts with `structSize, apiVersion`; C services by id and version through `ORGRenderGraphAPI::QueryService` (`ORG_PIPELINE_SERVICE_VERSION_1`) | The host at load and at every call: rejects a struct smaller than its own or of another version. SARP's `SARPContributorAbiAudit` (`tests/ContributorAbiAudit.cmake`) fails if retired v1 names return or the current version is not 2. |
+| SARP's public contributor ABI (`SARP/include/SARP/RenderModule/`) | `sarp_register_render_contributor` is an exported C entry; `RenderModuleAPI.h`, `Surface.h`, `Vsm.h` are C | Binary | `SARP_PRODUCER_CONTRACT_VERSION 1`, `SARP_SURFACE_VERSION_1`, `SARP_VSM_VERSION_1`; capability structs carry `structure_size` and `contract_version` | Callers check the version fields. The audit also compares three `Surface.h` values with BasicRenderer HLSL as text (the slab flag and payload profile in `slabTypes.hlsli`, the no-material-row value in `Inc/slab/surfaceContributor.hlsli`). `ProducerCore.h` is a C++ class, used only in-process (the renderer host and the SKSE plugin link it). |
+| Module root ABI (`ORGModuleServices/.../Modules/ModuleRootAbi.h`) | Indirectly: the pipeline layouts `ORGPipelineService` hands out are this layout | Binary (GPU root layout) | `kModuleRootAbiVersion = 1` | A `static_assert` in `ModuleHostTests.cpp` only. Nothing exposes it to an external contributor. |
+| C++ module services (`IModuleHost`, `QueryService(id, kVersion)`, ten services) | No. `IModuleHost`'s comment anticipates "an extension shipped outside the host", but nothing loads one | Source | `kVersion` per service, all 1 | An exact-match lookup, which catches only a change someone remembered to bump. The services pass `std::string_view`, `std::function`, `std::vector`, `std::shared_ptr` and vtables: a different compiler, STL version, CRT or debug/release setting breaks them with no version change at all. |
+| ORG and facade C++ (`ModuleManifest`, `ModuleBindings`, `IRenderGraphExtension`, `facade::Module`) | No | Source | None | The compiler. |
+| Shader interface ids, include prefixes, HLSL host functions | No | Source, compiled at run time against the host's headers | `.vN` suffixes on three ids; the OIT `#error` check | A signature change fails to compile, loudly. A change of meaning under the same signature compiles and is wrong. |
+| External contributors' shaders | Yes | Binary: a contributor passes DXIL bytes to `create_pipeline` (`BasicRHI/rhi_c.h`, `basicrhi_c_pipeline_desc_v1`); the C ABI offers no shader compilation and no host shader interfaces | — | Nothing beyond the root layout it binds against. |
+| Layouts written by C++ and read by HLSL (root-constant slots, uploaded structs such as `CLodMaterialPaletteEntry`, `Surface.h` values) | Only if a DLL writes them | Binary across languages | None | `static_assert`s and the text audit, where present. |
+
+No code in ORG, ORGModuleServices, BasicRenderer, the plugins or SARP loads a module dynamically. The only `LoadLibrary`
+and `dlopen` calls load vendor libraries (DXC, NvPerf, FidelityFX) and, in the sample, the host.
+
+**The options.**
+
+- **(a) Per-contract versions, as today.** On source contracts they check nothing the compiler does not, and cost renames
+  across modules at every bump (23 hits for `oit.fragment.v3`). On C++ services they check only what someone bumped, and
+  they cannot detect layout drift from a toolchain change, so a passing check still allows memory corruption.
+- **(b) No versions anywhere.** Right for source contracts; wrong for the C ABI, where a size or version mismatch must be
+  refused before any call.
+- **(c) One top-level version that bumps on any change of the external surface.** Right for a binary surface that is
+  small and C: it is what ORG's contributor ABI already does (`ORG_RENDER_GRAPH_API_VERSION_2` plus `structSize`). Over
+  everything, it would bump on every in-tree shader or C++ change, reject compatible external modules, and still depend on
+  people remembering to bump.
+- **(d) Two boundaries (recommended).**
+  1. **The binary boundary is ORG's C contributor ABI and SARP's C headers, and nothing else.** Keep their scheme: one
+     top-level API version, `structSize` and `apiVersion` in every struct, C services by id and version through the C
+     `QueryService`. This is option (c), applied where a loader can check it.
+  2. **C++ module interfaces never cross a DLL.** They are source contracts with no hand versions (OD26 stands). If a C++
+     module is ever loaded as a DLL, the loader compares a build identity generated from the public C++ headers, compiler,
+     STL and configuration (the way `BasicRenderer/cmake/SourceFingerprint.cmake` fingerprints converters), exported by
+     the DLL. That check is mechanical and catches what hand versions miss; it is not needed until such a loader exists.
+  3. **Shader contracts are source contracts** (OD24 stands), with one rule: a change of meaning must change a signature
+     (a function, parameter or struct name), so stale callers fail to compile. An external module that uses host shader
+     interfaces must ship HLSL and compile it through the host at run time, so it gets the same loud failure. A module
+     that ships DXIL may rely only on the binary GPU contracts: the root layout and its own resources.
+  4. **Cross-language layouts are binary.** A layout a DLL writes and host HLSL reads is defined in a C header of the
+     binary boundary and checked against the HLSL by `static_assert` or audit, as `Surface.h` is today.
+
+What a loader can check at load time: the API version and struct sizes (a C ABI), the presence of a service or shader
+interface by id (a query), and a generated build identity (a C++ DLL). It cannot check the meaning of an HLSL function or
+the layout of a C++ class from a hand-maintained number.
+
+**What (d) adds to the plan:** OP5c.3 keeps its renames and records the rule; OP5c.1 and OP6b.4 move
+`SARPContributorAbiAudit`'s text checks with the files they read; OP8 gains the external route's missing pieces (a C
+shader service, the root ABI version through `ORGPipelineService`, interface presence queries), each in the C ABI's own
+versioning. See the plan's OD24, OD26 and OD27.
 
 ## 5. Survey recommendations, ranked by value against cost
 
@@ -229,7 +285,7 @@ concept in `MaterialEvaluation.h`; the description-to-graph converter in the hos
 | R2 | **Resources.** Investigate before committing. Goals: a simple app interface, and no lost flexibility over how and when resources are replaced or resized. Consider making part of the ORG extension machinery core, so any module can provide its own buffers when the app need not drive them. | [Module_Resource_Ownership.md](Module_Resource_Ownership.md); plan OD21 (proposed); OP6b.1, OP6b.3 |
 | R3 | **Identity** leaves the module as a host payload or hook: no SARP record and no `sarp.surface.*` names in Materials. | Plan OD22; OP6b.4 |
 | R4 | **CLod coverage in OP6:** first the per-material UV set, then the rich raster sample with a host coverage hook. No `.v2` contract: the existing interface changes in place. | Plan OD23; OP6.1, OP6.3 |
-| R5 | **Versioned names go.** Remove what drives `clod.material.*.vN`, `oit.fragment.vN`, `OIT_FRAGMENT_EXPECTED_VERSION` and the like (§4), in the cleanup stage. | Plan OD24; OP5c |
+| R5 | **Versioned names go.** Remove what drives `clod.material.*.vN`, `oit.fragment.vN`, `OIT_FRAGMENT_EXPECTED_VERSION` and the like (§4), in the cleanup stage. Reconsidered the same day for external DLLs (§4.1): source contracts stay unversioned, the C contributor ABI keeps its single API version. Accepted 2026-12-11 (OD27). | Plan OD24, OD26, OD27; OP5c, OP8 |
 | S1 | Delete the dead textures and debug interfaces. | OP5c |
 | S2 | Every shader names its program host explicitly. | OP5c |
 | S3 | The tile-classification names go to the host. | OP5c |
