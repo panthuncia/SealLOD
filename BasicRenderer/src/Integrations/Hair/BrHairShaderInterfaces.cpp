@@ -1,15 +1,21 @@
 #include "Integrations/Hair/BrHairShaderInterfaces.h"
 
 #include "Hair/HairExtension.h"
+#include <Materials/Materials.h>
 #include <Materials/SurfaceContract.h>
 
+#include <BasicRenderer/Assets/ContributorProgram.h>
 #include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 #include <Resources/GloballyIndexedResource.h>
 
+#include <spdlog/spdlog.h>
+
 #include <cstdint>
+#include <cstdlib>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,6 +53,80 @@ ShaderInterfaceResource OptionalCbv(std::string_view name) { return Resource(nam
 
 // The linear depth map has a mip chain the renderer builds later; hair reads and writes mip 0 only, as it declared before.
 constexpr std::pair<uint32_t, uint32_t> kMip0 = { 0u, 1u };
+
+// The roles hair's fetch answers (hairProgramHost.hlsli): the sample's roughness and occlusion in one texel, its emission in
+// another.
+constexpr const char* kSurfaceRole = "br.hair.surface";
+constexpr const char* kEmissionRole = "br.hair.emission";
+
+// The surface path's material (hairResolve.hlsl's placeholder) as br_openpbr_surface: base colour 1 times vertex colour (the
+// groom's colour), roughness and occlusion from the surface role, emission from the emission role, F0 0.04, opaque. The
+// values are the sample's, so one program serves every groom.
+slab::mg::library::OpenPBRSurfaceArguments HairArguments()
+{
+    slab::mg::library::OpenPBRSurfaceArguments a;
+    a.name = "br.hair";
+    a.baseColor = { 1.0, 1.0, 1.0 };
+    a.vertexColor = true;
+    a.metalness = 0.0;
+    a.roughness = 1.0;
+    a.roughnessTexture.file = kSurfaceRole;
+    a.roughnessTexture.channels = { 0, 1, 2, 3 };
+    a.diffuseRoughness = 0.0;
+    a.dielectricF0 = { 0.04, 0.04, 0.04 };
+    a.emission = { 1.0, 1.0, 1.0 };
+    a.emissionTexture.file = kEmissionRole;
+    a.occlusionTexture.file = kSurfaceRole;
+    a.occlusionTexture.channels = { 1, 1, 1, 1 };
+    a.occlusionStrength = 1.0;
+    a.alphaMode = slab::mg::AlphaMode::Opaque;
+    a.twoSided = false;
+    return a;
+}
+
+std::string Narrow(const std::wstring& text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (const wchar_t c : text) out.push_back(static_cast<char>(c));
+    return out;
+}
+
+// The program's defines for hair's resolve, or none (the sample's values as they are) when it is off or does not compile.
+std::vector<std::pair<std::string, std::string>> HairProgramDefines()
+{
+    if (const char* value = std::getenv("BR_HAIR_MATERIAL_PROGRAM"); value && value[0] == '0') {
+        spdlog::info("hair: no material program (BR_HAIR_MATERIAL_PROGRAM=0); the resolve writes the sample's values");
+        return {};
+    }
+    const br::render::ContributorProgram program = br::render::RegisterContributorProgram(HairArguments());
+    if (!program.ok) {
+        spdlog::warn("hair: no material program ({}); the resolve writes the sample's values", program.error);
+        return {};
+    }
+    uint32_t surfaceRole = 0xFFFFFFFFu;
+    uint32_t emissionRole = 0xFFFFFFFFu;
+    for (uint32_t role = 0; role < program.roles.size(); ++role) {
+        if (program.roles[role] == kSurfaceRole) surfaceRole = role;
+        if (program.roles[role] == kEmissionRole) emissionRole = role;
+    }
+    std::string block;
+    for (size_t i = 0; i + 3 < program.block.size(); i += 4) {
+        if (!block.empty()) block += ",";
+        block += std::format("uint4({}u,{}u,{}u,{}u)", program.block[i], program.block[i + 1], program.block[i + 2], program.block[i + 3]);
+    }
+    const size_t rows = program.block.size() / 4;
+    std::vector<std::pair<std::string, std::string>> defines;
+    for (const auto& define : program.defines) defines.emplace_back(Narrow(define.name), Narrow(define.value));
+    defines.emplace_back("BR_HAIR_MATERIAL_PROGRAM", "1");
+    defines.emplace_back("MATERIALS_PROGRAM_HOST_FILE", "\"HairHost/hairProgramHost.hlsli\"");
+    defines.emplace_back("BR_HAIR_PROGRAM_BLOCK_ROWS", std::to_string(rows == 0 ? 1 : rows));
+    defines.emplace_back("BR_HAIR_PROGRAM_BLOCK", rows == 0 ? std::string("uint4(0u,0u,0u,0u)") : block);
+    defines.emplace_back("BR_HAIR_PROGRAM_SURFACE_ROLE", std::to_string(surfaceRole) + "u");
+    defines.emplace_back("BR_HAIR_PROGRAM_EMISSION_ROLE", std::to_string(emissionRole) + "u");
+    spdlog::info("hair: material program {:016x} ({} defines, roles {} and {})", program.key, defines.size(), surfaceRole, emissionRole);
+    return defines;
+}
 
 bool HasIncludePrefix(std::string_view prefix)
 {
@@ -124,6 +204,17 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
             Uav(Builtin::PrimaryCamera::ProjectedDepthTexture),
             Uav(Builtin::Surface::DeviceDepth),
         });
+        // The material program the surface comes from (hairSurfaceWrite.hlsli; Materials_Cutover.md stage 12), and the slab
+        // tables its kernel reads.
+        surfaceWrite.defines = HairProgramDefines();
+        if (!surfaceWrite.defines.empty()) {
+            surfaceWrite.resources.insert(surfaceWrite.resources.end(), {
+                Srv(::materials::res::Slab::GgxAlbedo),
+                Srv(::materials::res::Slab::FonAlbedo),
+                Srv(::materials::res::Slab::SpecularMoments),
+                Srv(::materials::res::Slab::FuzzTable),
+            });
+        }
         service.RegisterInterface(std::move(surfaceWrite));
     }
     {
