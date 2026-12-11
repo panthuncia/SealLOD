@@ -97,8 +97,36 @@ namespace br::render {
             return bindings;
         }
 
-        // Evaluation: everything CLod's resolve and the material code read, the debug target, texture streaming's feedback and
-        // the terrain module's sampling.
+        // What the program host and CLod's fetch read in both evaluations (pixels and ray hits): CLod's pages and frame, the
+        // geometry and skinning, the material rows and texture streaming, the program tables and their footprint feedback, the
+        // debug target and the terrain module's sampling.
+        void DeclareProgramHostReads(org::PassBuilder& builder, const std::shared_ptr<org::ResourceGroup>& clodSlabs, bool terrainRvtEnabled,
+            HostBindings& bindings) {
+            if (clodSlabs) builder.ShaderResource(ResourceGroupResolver(clodSlabs));
+            builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
+            builder.ShaderResource(Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
+                Builtin::PerObjectBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::CameraBuffer,
+                Builtin::NormalMatrixBuffer, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
+                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
+                Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
+                Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
+                Builtin::SkeletonResources::InverseSkinMatrices);
+            // Compiled programs (materials_program_host.hlsli, materials_program_pixel.hlsli, materials_program_binding.hlsli).
+            builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
+                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
+            // Their footprint feedback (materialFootprint.hlsli), which texture streaming's requests come from; materials seen in
+            // reflections ask for their mips like any others.
+            builder.UnorderedAccess(program_res::Footprints);
+            builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
+            builder.ConstantBuffer(Builtin::PerFrameBuffer);
+            // The terrain module's frame, the material rows and, with the RVT, its pages and requests. Without the RVT the
+            // programs still name the Terrain::Rvt* slots; they bind as absent.
+            DeclareBrTerrainSampling(builder, terrainRvtEnabled);
+            if (!terrainRvtEnabled) bindings.absentPrefixes = kRvtPrefixes;
+        }
+
+        // Evaluation: everything CLod's resolve and the material code read (DeclareProgramHostReads), with the visibility
+        // buffer and the Reyes resolve's tables.
         HostBindings DeclareEvaluate(org::PassBuilder& builder, const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled) {
             HostBindings bindings;
             bindings.constants.push_back(ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, builder.ShaderResource(inputs.visibleClusters)));
@@ -128,28 +156,8 @@ namespace br::render {
                 spdlog::info("EvaluateMaterialGroups Reyes resolve bindings: diceQueue={} tessTables={} patchIndexBase={} visibleClusterCapacity={}",
                     inputs.reyesDiceQueue != nullptr, tessTables, patchIndexBase, inputs.visibleClusterCapacity);
             }
-            if (inputs.clodSlabResources) builder.ShaderResource(ResourceGroupResolver(inputs.clodSlabResources));
-            builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
-            builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::PrimaryCamera::LinearDepthMap, Builtin::PerMeshInstanceBuffer,
-                Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::PerMeshBuffer,
-                Builtin::CLod::AssemblyMaterialBases, Builtin::CameraBuffer, Builtin::NormalMatrixBuffer,
-                Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
-                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer,
-                Builtin::Material::TextureStreamingMetadataBuffer,
-                Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
-                Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
-                Builtin::SkeletonResources::InverseSkinMatrices);
-            // Compiled program bins (materials_program_host.hlsli, materials_program_pixel.hlsli).
-            builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
-            // Their footprint feedback (materialFootprint.hlsli), which texture streaming's requests come from.
-            builder.UnorderedAccess(program_res::Footprints);
-            builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
-            builder.ConstantBuffer(Builtin::PerFrameBuffer);
-            // The terrain module's frame, the material rows and, with the RVT, its pages and requests. Without the RVT the
-            // programs still name the Terrain::Rvt* slots; they bind as absent.
-            DeclareBrTerrainSampling(builder, terrainRvtEnabled);
-            if (!terrainRvtEnabled) bindings.absentPrefixes = kRvtPrefixes;
+            builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::PrimaryCamera::LinearDepthMap);
+            DeclareProgramHostReads(builder, inputs.clodSlabResources, terrainRvtEnabled, bindings);
             return bindings;
         }
 
@@ -223,7 +231,7 @@ namespace br::render {
         }
 
         // Evaluation of hits: the hit, CLod's fetch from the hit's cluster (no visible cluster buffer, no Reyes), and what the
-        // program host reads.
+        // program host reads (DeclareProgramHostReads).
         HostBindings DeclareHitEvaluate(org::PassBuilder& builder, const std::shared_ptr<org::ResourceGroup>& clodSlabs,
             const std::shared_ptr<org::Buffer>& hits, bool terrainRvtEnabled) {
             HostBindings bindings;
@@ -233,23 +241,7 @@ namespace br::render {
                      VISBUF_REYES_TESS_TABLE_VERTICES_DESCRIPTOR_INDEX, VISBUF_REYES_TESS_TABLE_TRIANGLES_DESCRIPTOR_INDEX })
                 bindings.constants.push_back(ValueConstant(index, UINT32_MAX));
             bindings.constants.push_back(ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, UINT32_MAX));
-            if (clodSlabs) builder.ShaderResource(ResourceGroupResolver(clodSlabs));
-            builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
-            builder.ShaderResource(Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
-                Builtin::PerObjectBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::CameraBuffer,
-                Builtin::NormalMatrixBuffer, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
-                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
-                Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
-                Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
-                Builtin::SkeletonResources::InverseSkinMatrices);
-            builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
-            // Materials seen in reflections ask for their mips like any others.
-            builder.UnorderedAccess(program_res::Footprints);
-            builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
-            builder.ConstantBuffer(Builtin::PerFrameBuffer);
-            DeclareBrTerrainSampling(builder, terrainRvtEnabled);
-            if (!terrainRvtEnabled) bindings.absentPrefixes = kRvtPrefixes;
+            DeclareProgramHostReads(builder, clodSlabs, terrainRvtEnabled, bindings);
             return bindings;
         }
 

@@ -174,6 +174,9 @@ namespace slab::mg {
 
 	// FNV-1a 32 of an input name: the id MaterialsHostInput switches on.
 	uint32_t HlslInputId(std::string_view name);
+	// The materials module's include/materialInputIds.hlsli: MATERIALS_PROGRAM_INPUT_* and MATERIALS_PROGRAM_MATRIX_* for the
+	// geometric inputs and space matrices a host binds, so hosts include the ids instead of copying them.
+	std::string GenerateInputIdsHlsl();
 
 	// Generates the program's HLSL. The registry is the one the program was compiled against (the link is part of the program's
 	// identity, so the same registry state gives the same output). ok is false, with an error diagnostic, for a construct the

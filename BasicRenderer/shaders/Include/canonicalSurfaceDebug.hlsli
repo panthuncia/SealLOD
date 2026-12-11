@@ -4,7 +4,7 @@
 // The debug views of the terrain's evaluation (MaterialsHost/materials_evaluation.hlsli). Only compiled into variants that can
 // show them. Requires clodResolveCommon.hlsli.
 
-#include "MaterialsShaders/include/materialDebug.hlsli"
+#include "include/materials/materialDebugViews.hlsli"
 
 bool CLodAssemblyPartDebugColorFromVisKey(uint64_t vis, out float3 debugColor)
 {
@@ -140,23 +140,23 @@ bool CLodAssemblyDirectPartIdFromVisKey(uint64_t vis, out uint directPartId)
     return true;
 }
 
-// The evaluation's own material views (MaterialWriteDebugView, materials.debug.v1) for the terrain's own surface. The surface
+// The evaluation's own material views (MaterialWriteDebugView, materialDebug.hlsli) for the terrain's own surface. The surface
 // views come from the stored surface (MaterialsDebugViewFromSurface), as for every writer.
 bool BrTerrainWriteDebugView(uint2 pixel, uint view, TerrainSurface surface)
 {
     switch (view)
     {
     case MATERIALS_DEBUG_VIEW_GEOMETRIC_HEIGHT:
-        MaterialsHostWriteDebugValue(pixel, surface.geometricHeightDebug.xxx);
+        BrWriteMaterialDebugValue(pixel, surface.geometricHeightDebug.xxx);
         return true;
     case MATERIALS_DEBUG_VIEW_SELECTED_MIP:
         if (surface.hostFeedback.selectedMaterialMipLevel != MATERIAL_DEBUG_INVALID_MIP_LEVEL)
         {
-            MaterialsHostWriteDebugMip(pixel, surface.hostFeedback.selectedMaterialMipLevel, surface.hostFeedback.selectedMaterialMipMaxLevel);
+            BrWriteMaterialDebugMip(pixel, surface.hostFeedback.selectedMaterialMipLevel, surface.hostFeedback.selectedMaterialMipMaxLevel);
         }
         return true;
     case MATERIALS_DEBUG_VIEW_PARALLAX_PIXELS:
-        MaterialsHostWriteDebugValue(pixel, surface.parallaxApplied != 0u ? 1.0f.xxx : 0.0f.xxx);
+        BrWriteMaterialDebugValue(pixel, surface.parallaxApplied != 0u ? 1.0f.xxx : 0.0f.xxx);
         return true;
     default:
         return false;
@@ -177,9 +177,9 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
             VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX != 0xFFFFFFFFu;
     }
 
-    // The evaluation's own views (materials.debug.v1) from the terrain's surface; the geometry and terrain views are the host's.
+    // The evaluation's own views (materialDebug.hlsli) from the terrain's surface; the geometry and terrain views are the host's.
     const TerrainSurface terrain = sample.terrain.surface;
-    if (BrTerrainWriteDebugView(pixel, MaterialsHostDebugView(), terrain))
+    if (BrTerrainWriteDebugView(pixel, BrMaterialDebugView(), terrain))
     {
         return;
     }

@@ -33,9 +33,9 @@
 #include "include/gammaCorrection.hlsli"
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
-#include "MaterialsShaders/include/materialDebug.hlsli"
+#include "include/materials/materialDebugViews.hlsli"
 
-// The module's surface views (materials.debug.v1) from the stored guide targets, for every writer's pixels
+// The module's surface views (materialDebug.hlsli) from the stored guide targets, for every writer's pixels
 // (MaterialsDebugViewFromSurface; Materials_Cutover.md stage 14b).
 void DeferredWriteMaterialDebugView(uint2 pixel)
 {
@@ -44,9 +44,9 @@ void DeferredWriteMaterialDebugView(uint2 pixel)
     Texture2D<float4> specularAo = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SpecularAo)];
     Texture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
     float3 value;
-    if (MaterialsDebugViewFromSurface(MaterialsHostDebugView(), baseColor[pixel], normalRoughness[pixel], specularAo[pixel], emissive[pixel], value))
+    if (MaterialsDebugViewFromSurface(BrMaterialDebugView(), baseColor[pixel], normalRoughness[pixel], specularAo[pixel], emissive[pixel], value))
     {
-        MaterialsHostWriteDebugValue(pixel, value);
+        BrWriteMaterialDebugValue(pixel, value);
     }
 }
 

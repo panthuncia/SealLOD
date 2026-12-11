@@ -52,6 +52,22 @@ uint MaterialsHostSurfaceRecordCursor()
     return ResourceDescriptorIndex(Builtin::Surface::RecordCursor);
 }
 
+// The contributor write's targets (materials.surface.write: SurfaceContract.h WriteInterfaceResources), naming no other
+// target for the same reason.
+MaterialSurfaceWriteTargets MaterialsHostSurfaceWriteTargets()
+{
+    MaterialSurfaceWriteTargets targets;
+    targets.baseColorOpacity = ResourceDescriptorIndex(Builtin::Surface::BaseColorOpacity);
+    targets.normalRoughness = ResourceDescriptorIndex(Builtin::Surface::NormalRoughness);
+    targets.specularAo = ResourceDescriptorIndex(Builtin::Surface::SpecularAo);
+    targets.emissive = ResourceDescriptorIndex(Builtin::Surface::Emissive);
+    targets.motion = ResourceDescriptorIndex(Builtin::Surface::Motion);
+    targets.identity = ResourceDescriptorIndex(Builtin::Surface::Identity);
+    targets.records = ResourceDescriptorIndex(Builtin::Surface::Records);
+    targets.slabHeader = ResourceDescriptorIndex(Builtin::Surface::SlabHeader);
+    return targets;
+}
+
 // The view direction through the pixel's centre, as the deferred pass reconstructs it (no depth needed: the camera's
 // projection has no skew).
 float3 MaterialsHostSurfaceView(uint2 pixel)

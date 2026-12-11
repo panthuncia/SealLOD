@@ -20,8 +20,9 @@ A host:
 - creates the classification buffers under `materials::evaluation::res::*`;
 - implements the HLSL host interfaces under `MaterialsHost/` (BasicRenderer's: `BasicRenderer/shaders/host/materials/`).
 
-BasicRenderer still keeps two adapters in `BasicRenderer/shaders/Include/slab/` (`slabLighting.hlsli`: its FragmentInfo to the
-closures; `surfaceContributor.hlsli`: the contributor write).
+BasicRenderer still keeps an adapter in `BasicRenderer/shaders/Include/slab/` (`slabLighting.hlsli`: its FragmentInfo to the
+closures). The contributor write (`materials.surface.write`) is the module's `shaders/include/materialSurfaceWrite.hlsli`;
+`Include/slab/surfaceContributor.hlsli` only forwards to it until hair's surface write includes the module's file.
 
 ## Public surface
 

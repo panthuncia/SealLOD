@@ -1,15 +1,17 @@
-#ifndef HOST_MATERIALS_DEBUG_HLSLI
-#define HOST_MATERIALS_DEBUG_HLSLI
+#ifndef BR_MATERIAL_DEBUG_VIEWS_HLSLI
+#define BR_MATERIAL_DEBUG_VIEWS_HLSLI
 
-// BasicRenderer's materials.debug.v1 (MaterialsShaders/include/materialDebug.hlsli): the module's views are BasicRenderer
-// output types (PerFrameBuffer.outputType), written to Builtin::DebugVisualization in debugPayload.hlsli's packing. Writers
-// declare both (material evaluation's debug variants do).
+// Where BasicRenderer shows the materials module's debug views (MaterialsShaders/include/materialDebug.hlsli): the views are
+// BasicRenderer output types (PerFrameBuffer.outputType), written to Builtin::DebugVisualization in debugPayload.hlsli's
+// packing. Writers declare both (the deferred pass and the terrain evaluation's debug variants do). Host code only: the module
+// calls none of it.
 
 #include "include/outputTypes.hlsli"
 #include "include/cbuffers.hlsli"
 #include "include/debugPayload.hlsli"
+#include "MaterialsShaders/include/materialDebug.hlsli"
 
-uint MaterialsHostDebugView()
+uint BrMaterialDebugView()
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     switch (perFrame.outputType)
@@ -37,16 +39,16 @@ uint MaterialsHostDebugView()
     }
 }
 
-void MaterialsHostWriteDebugValue(uint2 pixel, float3 value)
+void BrWriteMaterialDebugValue(uint2 pixel, float3 value)
 {
     RWTexture2D<uint2> debugTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
     WriteDebugPixel(debugTexture, pixel, PackDebugFloat3(value));
 }
 
-void MaterialsHostWriteDebugMip(uint2 pixel, uint mip, uint maxMip)
+void BrWriteMaterialDebugMip(uint2 pixel, uint mip, uint maxMip)
 {
     RWTexture2D<uint2> debugTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
     WriteDebugPixel(debugTexture, pixel, PackDebugUint2(mip, maxMip));
 }
 
-#endif // HOST_MATERIALS_DEBUG_HLSLI
+#endif // BR_MATERIAL_DEBUG_VIEWS_HLSLI

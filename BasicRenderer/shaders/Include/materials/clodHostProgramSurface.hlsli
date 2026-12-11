@@ -9,9 +9,9 @@
 // the coverage C and the occupied transmittance U; the shade host (clodHostShade.hlsli) gives AVBOIT its throughput
 // (MaterialsTreeThroughput) and lights the tree as a FormSurface.
 //
-// The two-sided flip is the bin's (materials_program_pixel.hlsli): a two-sided program seen from behind shades the side facing
-// the viewer. CLod fetched a back face with corners 1 and 2 swapped, which turns the derivatives' winding too, so the face
-// the camera sees is the swap's and the winding's disagreement.
+// The two-sided flip is the program host's (MaterialsHostTwoSidedFlip): a two-sided program seen from behind shades the side
+// facing the viewer. CLod fetched a back face with corners 1 and 2 swapped, which turns the derivatives' winding too, so the
+// face the camera sees is the swap's and the winding's disagreement.
 
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
 #include "MaterialsShaders/include/slabTableLoads.hlsli"
@@ -38,22 +38,17 @@ bool ClodHostEvaluateSurface(inout ClodGeometrySample geo, ClodCamera cam, out C
     ClodFetchSurfaceCorners(geo, p0, p1, p2);
     ClodFetchSurface(geo, cam, p0, p1, p2, true, false);
 
-    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
-    const uint4 binding = bindings[ClodHostMaterialDataIndex(geo.materialSlot)];
+    const uint instance = MaterialsHostProgramInstance(ClodHostMaterialDataIndex(geo.materialSlot));
     // A row held in this bucket is not live on the program yet (clodHostMaterial.hlsli): it draws nothing.
-    if (binding.x == 0u || ClodHostForwardHeld(geo.materialSlot))
+    if (instance == 0u || ClodHostForwardHeld(geo.materialSlot))
     {
         return false;
     }
     MaterialsHostKernelInput input = (MaterialsHostKernelInput)0;
     input.geo = geo;
-    input.instanceRow = binding.x - 1u;
-    if (MATERIAL_PROGRAM::kTwoSided != 0u && geo.isBackface != geo.derivativesBackFacing)
-    {
-        input.geo.normalWS = -input.geo.normalWS;
-        input.geo.normalOS = -input.geo.normalOS;
-    }
+    input.instanceRow = instance - 1u;
+    MaterialsHostTwoSidedFlip(input.geo, MATERIAL_PROGRAM::kTwoSided, geo.isBackface != geo.derivativesBackFacing);
     const float3 v = normalize(cam.positionWorldSpace.xyz - geo.positionWS);
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], v, 0u);
     surface.tree = MaterialsTreeFromForm(form);

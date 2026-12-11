@@ -114,12 +114,13 @@ void CreateTargets(uint32_t width, uint32_t height, const ResourceSink& sink);
 
 // The surface contributor interface: what a pass outside material evaluation declares to write the surface through
 // MaterialsWriteSurface (the V1 targets less the payloads, the identity, the records and the slab header; a contributor's pixel
-// is simple or domain, so it has no record).
+// is simple or domain, so it has no record). kWriteInclude defines MaterialsWriteSurface; the host implements its
+// MaterialsHostSurfaceWriteTargets (surfaceTargets.hlsli).
 inline constexpr std::string_view kWriteInterface = "materials.surface.write";
+inline constexpr std::string_view kWriteInclude = "MaterialsShaders/include/materialSurfaceWrite.hlsli";
 std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources();
 
-// Registers materials.surface.write. `include` is the path under a registered shader prefix that defines MaterialsWriteSurface
-// (the host's adapter until the material inputs move into the module).
-void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service, std::string_view include);
+// Registers materials.surface.write (kWriteInclude).
+void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service);
 
 } // namespace materials::surface

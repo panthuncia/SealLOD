@@ -17,6 +17,7 @@
 #include "include/visibleClusterPacking.hlsli"
 #include "include/materialFlags.hlsli"
 #include "CLodHost/clod_material.hlsli"
+#include "MaterialsHost/materials_program_binding.hlsli"
 
 // BrMaterialPrograms.h kProgramBindingRowsConstant.
 #define MATERIALS_HOST_PROGRAM_BINDING_ROWS UintRootConstant18
@@ -35,8 +36,7 @@ bool MaterialsHostProgramBinding(uint materialSlot, out uint4 binding)
     {
         return false;
     }
-    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
-    binding = bindings[materialDataIndex];
+    binding = MaterialsHostLoadProgramBinding(materialDataIndex);
     return binding.x != 0u;
 }
 

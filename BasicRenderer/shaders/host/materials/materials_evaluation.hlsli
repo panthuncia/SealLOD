@@ -10,8 +10,8 @@
 #if !defined(PSO_TERRAIN)
 #error "MaterialsHost/materials_evaluation.hlsli evaluates terrain only (PSO_TERRAIN): content evaluates through its program"
 #endif
-// The terrain's tree is one closure; the encoder is sized for 3, as the transitional writer compiled it before stage 14d.
-#define MATERIALS_FORM_MAX_CLOSURES 3
+// The terrain's tree is one closure (terrainSurfaceTree.hlsli), so the tree and its encoder hold one.
+#define MATERIALS_FORM_MAX_CLOSURES 1
 #define MATERIALS_HOST_SURFACE_WRITE "include/materials/terrainSurfaceWrite.hlsli"
 
 #include "include/cbuffers.hlsli"

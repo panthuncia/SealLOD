@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -684,6 +686,26 @@ namespace {
 		void (*run)();
 	};
 
+	// The materials module's materialInputIds.hlsli is GenerateInputIdsHlsl's output (line endings aside), so hosts include the
+	// ids instead of copying them; SLAB_WRITE_INPUT_IDS_HLSL=1 rewrites it.
+	void TestInputIdsCurrent() {
+		const char *path = SLAB_INPUT_IDS_HLSL_PATH;
+		const std::string expected = GenerateInputIdsHlsl();
+		const char *write = std::getenv("SLAB_WRITE_INPUT_IDS_HLSL");
+		if (write && std::string(write) == "1") {
+			std::ofstream out(path, std::ios::binary);
+			out << expected;
+			Require(bool(out), std::string("cannot write ") + path);
+			std::printf("wrote %s\n", path);
+			return;
+		}
+		std::ifstream in(path, std::ios::binary);
+		Require(bool(in), std::string("cannot read ") + path);
+		std::string actual((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		std::erase(actual, '\r');
+		Require(actual == expected, std::string(path) + " differs from GenerateInputIdsHlsl: run MaterialCompilerTests with SLAB_WRITE_INPUT_IDS_HLSL=1");
+	}
+
 } // namespace
 
 int main() {
@@ -700,6 +722,7 @@ int main() {
 		{"families", TestFamilies},
 		{"fused branches", TestFusedBranches},
 		{"invalid", TestInvalid},
+		{"input ids current", TestInputIdsCurrent},
 	};
 	int failed = 0;
 	for (const TestCase &t : tests) {

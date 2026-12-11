@@ -5,6 +5,9 @@
 // the descriptor index of the resource it registered under the target's name:
 //   uint MaterialsHostSurfaceTarget(uint target)   (MaterialsHost/materials_surface.hlsli)
 //   uint MaterialsHostSurfaceRecordCursor()        the RECORD_CURSOR target's index alone, naming no other target
+//   MaterialSurfaceWriteTargets MaterialsHostSurfaceWriteTargets()
+//                                                  the contributor write's targets (materials.surface.write) alone, naming
+//                                                  no record-offset, pool or cursor target
 // and gives the view direction at a pixel of its primary view, which the writer folds emission at (normal form N8):
 //   float3 MaterialsHostSurfaceView(uint2 pixel)   unit, world space, toward the viewer
 
@@ -19,6 +22,21 @@
 #define MATERIAL_SURFACE_TARGET_RECORD_OFFSET 10u     // R32_UInt: a complex pixel's record offset
 #define MATERIAL_SURFACE_TARGET_RECORD_POOL 11u       // uint words: the per-frame record pool
 #define MATERIAL_SURFACE_TARGET_RECORD_CURSOR 12u     // uint: the pool's allocation cursor (word 0)
+
+// Descriptor indices of the targets a writer stores a pixel's guides, identity and record in. A host's pipeline slot scan
+// follows calls by name, so a pass that writes only these (a contributor) resolves them through
+// MaterialsHostSurfaceWriteTargets rather than MaterialsHostSurfaceTarget, which reaches every target's name.
+struct MaterialSurfaceWriteTargets
+{
+    uint baseColorOpacity;
+    uint normalRoughness;
+    uint specularAo;
+    uint emissive;
+    uint motion;
+    uint identity;
+    uint records;
+    uint slabHeader;
+};
 
 #include "MaterialsHost/materials_surface.hlsli"
 

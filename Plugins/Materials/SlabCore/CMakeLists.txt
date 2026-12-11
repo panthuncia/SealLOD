@@ -141,6 +141,8 @@ target_link_libraries(MaterialReferenceTests PRIVATE SlabCore SlabTablesBaked)
 # MaterialCompilerFixtureTests (Plugins/Materials), which links the loader.
 add_executable(MaterialCompilerTests "tests/MaterialCompilerTests.cpp")
 target_link_libraries(MaterialCompilerTests PRIVATE SlabCore SlabTablesBaked)
+target_compile_definitions(MaterialCompilerTests PRIVATE
+    "SLAB_INPUT_IDS_HLSL_PATH=\"${CMAKE_CURRENT_LIST_DIR}/../shaders/include/materialInputIds.hlsli\"")
 # OP2 stage 2: forward-mode derivatives against central finite differences, and the compiler's budget fit (plans per preset,
 # SurfaceLite, overlay plans, the fit error table per kind pair, the report).
 add_executable(MaterialDerivativeTests "tests/MaterialDerivativeTests.cpp")

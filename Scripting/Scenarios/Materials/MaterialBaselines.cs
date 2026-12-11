@@ -10,7 +10,8 @@
 // under the sun with a black environment; disc: that layout without the sun, lit by make_fixtures.py's disc.hdr, a sun
 // disc inside the environment map), SLAB_BASELINE_MODES (comma list, default all of deferred_noshadow, deferred_vsm,
 // stochastic, pathtraced), SLAB_BASELINE_PT_SPP (default 256), SLAB_BASELINE_REFLECTIONS=1 (ray-traced reflections in the raster
-// modes), and SLAB_BR_REVISION / SLAB_SARP_REVISION, copied into
+// modes), SLAB_BASELINE_EXACT=1 (raster captures in renderer.deterministic at a named frame, so launches of one build give equal
+// images: the bit-identity gates), and SLAB_BR_REVISION / SLAB_SARP_REVISION, copied into
 // every capture's sidecar. Per mode and repeat N the directory gets <lighting>/<mode>/<N>/{raw_sarp.surface.*.bin, hdr.bin}
 // (pathtraced: accumulation.dds) and a .capture.json sidecar. The furnace and black environments are copied from
 // make_fixtures.py's output into the renderer's textures/environment folder.
@@ -75,6 +76,7 @@ public sealed class MaterialBaselines : Scenario
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         int spp = int.TryParse(Environment.GetEnvironmentVariable("SLAB_BASELINE_PT_SPP"), out var n) ? n : 256;
         bool profile = Environment.GetEnvironmentVariable("SLAB_BASELINE_PROFILE") == "1";
+        bool exact = Environment.GetEnvironmentVariable("SLAB_BASELINE_EXACT") == "1";
         // The profiler's readiness counts the overlapped scene update as pending work, and with overlap on it is in flight
         // whenever readiness is sampled; scene updates are CPU work, so the GPU timings do not change without it.
         if (profile) ctx.Settings.Set("enableSceneRenderOverlap", false);
@@ -238,11 +240,18 @@ public sealed class MaterialBaselines : Scenario
                         target = "accumulation", spp, meta,
                     }, TimeSpan.FromSeconds(30));
                 } else {
-                    await ctx.Commands.RunJob("capture.hdr", new
-                    {
-                        path = Path.GetFullPath(Path.Combine(directory, "{target}.bin")),
-                        targets = extraTargets.Length == 0 ? new[] { "surface", "hdr" } : new[] { "surface", "hdr" }.Concat(extraTargets).ToArray(), meta,
-                    });
+                    string[] targets = extraTargets.Length == 0 ? new[] { "surface", "hdr" } : new[] { "surface", "hdr" }.Concat(extraTargets).ToArray();
+                    string path = Path.GetFullPath(Path.Combine(directory, "{target}.bin"));
+                    if (exact) {
+                        // Time held, jitter off, streaming frozen (docs/determinism.md), and a frame named ahead of the request. The
+                        // frame is a multiple of 64: per-frame noise indices (frame mod 16..64) still differ between frames, and
+                        // launches that capture at different phases differ in sharp highlights.
+                        var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
+                        ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
+                        await ctx.Commands.RunJob("capture.hdr", new { path, targets, meta, at_frame = atFrame, timeout_seconds = 20.0 });
+                    } else {
+                        await ctx.Commands.RunJob("capture.hdr", new { path, targets, meta });
+                    }
                     await ctx.Frames(60);
                     // SLAB_BASELINE_PICK="x,y;x,y": log what drew those pixels, slab storage included (plan P3.8).
                     if (repeat == 1 && Environment.GetEnvironmentVariable("SLAB_BASELINE_PICK") is { Length: > 0 } picks) {
@@ -255,6 +264,7 @@ public sealed class MaterialBaselines : Scenario
                 }
                 ctx.Log($"{mode.Name} {repeat}: captured to {directory}");
             }
+            if (exact && !mode.PathTraced) ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
             // The program table's counts, the fixed path's work among them (old_path, old_path_peak: Materials_Cutover.md 14a, 14b).
             ctx.Log($"{mode.Name}: programs {ctx.Commands.Invoke("material.programs")}");
         }

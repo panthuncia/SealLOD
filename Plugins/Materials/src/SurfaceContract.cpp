@@ -122,11 +122,11 @@ std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources()
     return resources;
 }
 
-void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service, std::string_view include)
+void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service)
 {
     org::modules::ShaderInterface surfaceWrite;
     surfaceWrite.id = std::string(kWriteInterface);
-    surfaceWrite.include = std::string(include);
+    surfaceWrite.include = std::string(kWriteInclude);
     surfaceWrite.resources = WriteInterfaceResources();
     service.RegisterInterface(std::move(surfaceWrite));
 }

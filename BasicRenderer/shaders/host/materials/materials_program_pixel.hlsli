@@ -10,6 +10,7 @@
 // (materials_classify.hlsli), so every pixel here has one.
 
 #include "MaterialsHost/materials_program_host.hlsli"
+#include "MaterialsShaders/include/slabTypes.hlsli"
 #if defined(PSO_CLOD_RAY_HIT)
 #include "CLodShaders/include/clodFetchPathHit.hlsli"
 #endif
@@ -138,9 +139,6 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
 #endif
 }
 
-#ifndef SURFACE_FLAG_SLAB
-#define SURFACE_FLAG_SLAB (1u << 14u) // slabTypes.hlsli
-#endif
 
 bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out MaterialsHostKernelInput input, out MaterialsInstanceRow row,
     out MaterialsProgramPixel info)
@@ -156,41 +154,25 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
         return false;
     }
     const uint materialDataIndex = ClodHostMaterialDataIndex(input.geo.materialSlot);
-    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
-    StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
-    const uint4 binding = bindings[materialDataIndex];
-    uint instance = binding.x;
 #if defined(MATERIALS_PROGRAM_PROXY)
     // The proxy's bins: the row's proxy instance. A row bound to a program whose Reyes patch or voxel variant is not live yet
     // lists those pixels under the proxy's variant (BrMaterialPrograms.cpp; Materials_Cutover.md stage 14b).
-    StructuredBuffer<uint> proxies = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ProxyRows)];
-    if (proxies[materialDataIndex] != 0u)
-    {
-        instance = proxies[materialDataIndex];
-    }
+    const uint instance = MaterialsHostProgramProxyInstance(materialDataIndex);
+#else
+    const uint instance = MaterialsHostProgramInstance(materialDataIndex);
 #endif
     if (instance == 0u)
     {
         return false;
     }
+    StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     row = rows[instance - 1u];
     input.instanceRow = instance - 1u;
 #if defined(PSO_CLOD_RAY_HIT)
-    // A two-sided program's back face, hit by a ray, shades the side facing the ray: the normals turn over, as in raster below.
-    if (MATERIAL_PROGRAM::kTwoSided != 0u && input.geo.isBackface)
-    {
-        input.geo.normalWS = -input.geo.normalWS;
-        input.geo.normalOS = -input.geo.normalOS;
-    }
+    // A ray hit's back face (MaterialsHostTwoSidedFlip).
+    MaterialsHostTwoSidedFlip(input.geo, MATERIAL_PROGRAM::kTwoSided, input.geo.isBackface);
 #elif !defined(PSO_CLOD_VOXEL)
-    // A two-sided program seen from behind shades the side facing the viewer: the interpolated normals turn over, and with
-    // them the cotangent frames built from them, so a normal map's result turns over too (the fixed resolve's
-    // VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE; docs/material/Materials_Cutover.md stage 5b, D7).
-    if (MATERIAL_PROGRAM::kTwoSided != 0u && input.geo.derivativesBackFacing)
-    {
-        input.geo.normalWS = -input.geo.normalWS;
-        input.geo.normalOS = -input.geo.normalOS;
-    }
+    MaterialsHostTwoSidedFlip(input.geo, MATERIAL_PROGRAM::kTwoSided, input.geo.derivativesBackFacing);
 #endif
 
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];

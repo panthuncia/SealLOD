@@ -709,9 +709,8 @@ BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl
 	// when the prefix is free.
 	br::RegisterRendererShaderIncludePrefixes();
 	// The materials module's surface contributor interface (Materials/SurfaceContract.h, materials.surface.write): every writer
-	// of the canonical surface outside material evaluation declares it. MaterialsWriteSurface is BasicRenderer's adapter until the
-	// material inputs move into the module (Materials_Module_Plan.md stage 7).
-	::materials::surface::RegisterShaderInterfaces(m_impl->shaderInterfaces, "include/slab/surfaceContributor.hlsli");
+	// of the canonical surface outside material evaluation declares it and includes the module's MaterialsWriteSurface.
+	::materials::surface::RegisterShaderInterfaces(m_impl->shaderInterfaces);
 	auto& live = GetLiveHosts();
 	std::scoped_lock lock(live.mutex);
 	live.hosts.push_back(this);

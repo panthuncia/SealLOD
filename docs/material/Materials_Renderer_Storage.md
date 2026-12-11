@@ -11,7 +11,7 @@ Writers:
 |---|---|---|
 | Material evaluation | `Plugins/Materials/shaders/include/materialSurfaceWrite.hlsli` (`MaterialWriteSurfaceSample`) | Simple pixels write the guide targets and `MATERIALS_HEADER_SIMPLE_SLAB`. Complex pixels build a normal form and store it with `MaterialsEncodeSurface`. |
 | Terrain region evaluation | `TerrainRegionMaterialEvaluationPasses.h`, through the same writer | Same as above. |
-| Contributors (grass, hair) | `shaders/Include/slab/surfaceContributor.hlsli` | `MATERIALS_HEADER_SIMPLE_SLAB` or `MATERIALS_HEADER_DOMAIN_PIXEL`. |
+| Contributors (grass, hair) | `Plugins/Materials/shaders/include/materialSurfaceWrite.hlsli` | `MATERIALS_HEADER_SIMPLE_SLAB` or `MATERIALS_HEADER_DOMAIN_PIXEL`. |
 | Clear | `ClearVisibilityBufferPass.h` | The header clears to 0 (background). The payload clears are gone. |
 | Counter reset | `materialClassify.hlsl` `ClearMaterialCountersCS` | Thread 0 zeroes the record pool cursor. Since OP4 stage 3 the cursor's end value is read back to size the pool ([Materials_Program_Bins.md](Materials_Program_Bins.md)). |
 

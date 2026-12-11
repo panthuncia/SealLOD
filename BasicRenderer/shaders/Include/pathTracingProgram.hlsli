@@ -10,7 +10,7 @@
 // (Materials::Programs::ProxyRows), which ray generation selects the proxy's hit group for while the row's own program has no
 // hit group in the state object.
 //
-// A two-sided program's back face shades the side facing the ray: the normals turn over, as in the ray hit variant.
+// A two-sided program's back face shades the side facing the ray (MaterialsHostTwoSidedFlip), as in the ray hit variant.
 
 #ifndef MATERIAL_PROGRAM_FILE
 #error "pathTracingProgram.hlsli: define MATERIAL_PROGRAM_FILE as the generated program's include path"
@@ -41,11 +41,10 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
     }
     const uint materialRow = ClodHostMaterialDataIndex(input.geo.materialSlot);
 #if defined(PATH_TRACE_PROGRAM_PROXY)
-    StructuredBuffer<uint> proxies = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ProxyRows)];
-    const uint instance = proxies[materialRow];
+    // Ray generation takes the proxy's group only for a row with a proxy instance (PathTraceProgramGroup).
+    const uint instance = MaterialsHostProgramProxyInstance(materialRow);
 #else
-    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
-    const uint instance = bindings[materialRow].x;
+    const uint instance = MaterialsHostProgramInstance(materialRow);
 #endif
     if (instance == 0u)
     {
@@ -62,11 +61,7 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
         hit.motionVector = ClodFetchPathHitMotionVector(input.geo);
     }
     input.geo.positionWS = worldPosition; // the ray's, as the fixed closest hit shades at
-    if (MATERIAL_PROGRAM::kTwoSided != 0u && input.geo.isBackface)
-    {
-        input.geo.normalWS = -input.geo.normalWS;
-        input.geo.normalOS = -input.geo.normalOS;
-    }
+    MaterialsHostTwoSidedFlip(input.geo, MATERIAL_PROGRAM::kTwoSided, input.geo.isBackface);
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], -rayDirection, 0u);
     hit.tree = MaterialsTreeFromForm(form);

@@ -3,7 +3,8 @@
 
 // What every material evaluation writer stores beside the closures (SurfaceContract.h's kEvaluationWrite targets): the guide
 // targets, motion and header as one write, and the pixel's identity and SARP record. A host's own surface write
-// (materialHostSurfaceWrite.hlsli) and the compiled-program writer (materialProgramEvaluation.hlsli) share them.
+// (materialHostSurfaceWrite.hlsli), the compiled-program writer (materialProgramEvaluation.hlsli) and the contributor write
+// (materialSurfaceWrite.hlsli) share them.
 
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
 
@@ -18,22 +19,45 @@ struct MaterialSurfaceRecord
     uint diagnosticReason;
 };
 
-// The guide targets, the motion vector and the header (and the record offset of a pixel that has a record).
-void MaterialWriteSurfaceTargets(uint2 pixel, float4 baseColorOpacity, float4 normalRoughness, float4 specularAo, float4 emissive,
-    float2 motionVector, uint header, bool hasRecord, uint recordOffset)
+// The guide targets, the motion vector and the header, through targets the caller resolved (a contributor's from
+// MaterialsHostSurfaceWriteTargets, which names no record target).
+void MaterialWriteSurfaceGuides(MaterialSurfaceWriteTargets targets, uint2 pixel, float4 baseColorOpacity, float4 normalRoughness,
+    float4 specularAo, float4 emissive, float2 motionVector, uint header)
 {
-    RWTexture2D<float4> baseColorTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_BASE_COLOR_OPACITY)];
-    RWTexture2D<float4> normalTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_NORMAL_ROUGHNESS)];
-    RWTexture2D<float4> specularTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SPECULAR_AO)];
-    RWTexture2D<float4> emissiveTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_EMISSIVE)];
-    RWTexture2D<float2> motionTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_MOTION)];
-    RWTexture2D<uint> headerTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SLAB_HEADER)];
+    RWTexture2D<float4> baseColorTexture = ResourceDescriptorHeap[targets.baseColorOpacity];
+    RWTexture2D<float4> normalTexture = ResourceDescriptorHeap[targets.normalRoughness];
+    RWTexture2D<float4> specularTexture = ResourceDescriptorHeap[targets.specularAo];
+    RWTexture2D<float4> emissiveTexture = ResourceDescriptorHeap[targets.emissive];
+    RWTexture2D<float2> motionTexture = ResourceDescriptorHeap[targets.motion];
+    RWTexture2D<uint> headerTexture = ResourceDescriptorHeap[targets.slabHeader];
     baseColorTexture[pixel] = baseColorOpacity;
     normalTexture[pixel] = normalRoughness;
     specularTexture[pixel] = specularAo;
     emissiveTexture[pixel] = emissive;
     motionTexture[pixel] = motionVector;
     headerTexture[pixel] = header;
+}
+
+// identity.y: the semantic family, the payload profile and the record's flags.
+uint MaterialSurfaceIdentityWord(uint semanticFamily, uint payloadProfile, uint flags)
+{
+    return (semanticFamily & 0xffu) | ((payloadProfile & 0xffu) << 8u) | ((flags & 0xffffu) << 16u);
+}
+
+// The guide targets, the motion vector and the header (and the record offset of a pixel that has a record).
+void MaterialWriteSurfaceTargets(uint2 pixel, float4 baseColorOpacity, float4 normalRoughness, float4 specularAo, float4 emissive,
+    float2 motionVector, uint header, bool hasRecord, uint recordOffset)
+{
+    MaterialSurfaceWriteTargets targets;
+    targets.baseColorOpacity = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_BASE_COLOR_OPACITY);
+    targets.normalRoughness = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_NORMAL_ROUGHNESS);
+    targets.specularAo = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SPECULAR_AO);
+    targets.emissive = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_EMISSIVE);
+    targets.motion = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_MOTION);
+    targets.identity = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_IDENTITY);
+    targets.records = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORDS);
+    targets.slabHeader = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SLAB_HEADER);
+    MaterialWriteSurfaceGuides(targets, pixel, baseColorOpacity, normalRoughness, specularAo, emissive, motionVector, header);
     if (hasRecord)
     {
         RWTexture2D<uint> offsetTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_OFFSET)];
@@ -65,9 +89,7 @@ void MaterialWriteSurfaceIdentity(uint2 pixel, MaterialSurfaceRecord record, uin
             break;
         }
     }
-    surfaceIdentity[pixel] = uint2(
-        sharedRecordIndex,
-        (semanticFamily & 0xffu) | ((payloadProfile & 0xffu) << 8u) | ((record.flags & 0xffffu) << 16u));
+    surfaceIdentity[pixel] = uint2(sharedRecordIndex, MaterialSurfaceIdentityWord(semanticFamily, payloadProfile, record.flags));
     if (sharedRecordIndex == recordIndex)
     {
         surfaceRecords[recordIndex] = record;

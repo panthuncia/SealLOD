@@ -2,9 +2,9 @@
 #define BR_MATERIAL_TEXTURE_STREAMING_HLSLI
 
 // BasicRenderer's material texture streaming (src/Assets/Textures/Streaming/): the streaming rows, the feedback words the
-// streaming worker reads, the selected-mip debug view and the streaming-aware samplers. The materials module reaches it only
-// through materials.textures.v1 (host/materials/materials_textures.hlsli); BasicRenderer's own samplers (terrain layers, RVT
-// pages, Reyes displacement, ray tracing's alpha) call it directly.
+// streaming worker reads, the selected-mip debug view and the streaming-aware samplers. Compiled programs reach it through
+// the program host (MaterialsHostResolveTextureDescriptor, host/materials/materials_program_host.hlsli); BasicRenderer's own
+// samplers (terrain layers, RVT pages, Reyes displacement, ray tracing's alpha) call it directly.
 //
 // Split out of utilities.hlsli in stage 6 of docs/material/Materials_Module_Plan.md, unchanged.
 
