@@ -200,7 +200,7 @@ namespace br::render {
                     for (const auto& program : frame.programs) programBins += IsMaterialProgramBinKey(program.key) ? 1u : 0u;
                     const uint64_t key = (uint64_t{ programBins } << 32) | frame.programs.size();
                     if (logged.exchange(key, std::memory_order_relaxed) != key)
-                        spdlog::info("Material evaluation: {} steps ({} program bins, {} fixed-path variant bins)", frame.programs.size(),
+                        spdlog::info("Material evaluation: {} steps ({} program bins, {} terrain bins)", frame.programs.size(),
                             programBins, frame.programs.size() - programBins);
                 }
                 if (frame.programs.empty()) return true;
@@ -329,7 +329,10 @@ namespace br::render {
                 consume(flags, flags, slot);
                 continue;
             }
-            if (terrainEvaluation && (flags & MaterialCompileFlags::MaterialCompileTerrain) != 0) continue;
+            // Every other bin is terrain's (stage 14d): a content compile-flag slot's pixels list under its program's bin, so its
+            // own bin stays empty (the old-path counters) and has no evaluation variant to dispatch.
+            if ((flags & MaterialCompileFlags::MaterialCompileTerrain) == 0) continue;
+            if (terrainEvaluation) continue;
             auto key = GetMaterialEvaluationShaderKey(flags);
             if (outputType == OutputType::COLOR) key |= MaterialCompileFlags::MaterialCompileMaterialEvalColorOnly;
             consume(flags, key, slot);
@@ -347,7 +350,7 @@ namespace br::render {
         }
         for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, shaderKey))
             defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
-        // The resolve's configuration for material evaluation (clodResolveCommon.hlsli, materialInputs.hlsli).
+        // The resolve's configuration for the terrain bins (clodResolveCommon.hlsli).
         defines.push_back({ L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1" });
         defines.push_back({ L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1" });
         defines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });

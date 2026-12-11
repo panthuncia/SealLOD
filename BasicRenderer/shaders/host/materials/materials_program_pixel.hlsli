@@ -201,8 +201,8 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     info.record.sourceMaterialId = material.sourceMaterialId;
     info.record.materialTableIndex = materialDataIndex;
     info.record.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0 (layout 7)
-    // The fixed writer's record flags (materialSurfaceWrite.hlsli), per material: metallic workflow (bit 8; the fixed writer
-    // also clears it where a metalness texel is 0), coat (9), fuzz (10), glint (12).
+    // The record flags the fixed writer stored (deleted in stage 14d), per material: metallic workflow (bit 8; the fixed writer
+    // also cleared it where a metalness texel was 0), coat (9), fuzz (10), glint (12).
     float coatWeight = 0.0f;
     float fuzzWeight = 0.0f;
     if (material.openPBRMaterialDataIndex != 0xFFFFFFFFu)

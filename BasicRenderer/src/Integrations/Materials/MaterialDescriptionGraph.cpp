@@ -123,7 +123,7 @@ namespace br::materials {
 			}
 
 			// A height map or height from base alpha: parallax (stage 4b), or Reyes displacement (stage 4c). The fixed path's rules
-			// (Material.cpp compile flags, materialInputs.hlsli): base alpha wins over a height map; heights read channel 0 of the
+			// (Material.cpp compile flags; materialInputs.hlsli until stage 14d): base alpha wins over a height map; heights read channel 0 of the
 			// map or channel 3 of the base colour; the scale is heightMapScale.
 			bool HasHeight() const {
 				return HasMaterialHeightBinding(m_desc) || (m_desc.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(m_desc.baseColor));
@@ -190,7 +190,7 @@ namespace br::materials {
 
 			// A registered closure kind (stage 4e): the base becomes the kind's closure through its schema, the description's
 			// parameters its record. The fixed path builds closure 0 from the base's Slab values and EncodeRecord(parameters)
-			// (MaterialDescriptionLowering, materialSurfaceWrite.hlsli), so the kind renders as its base when the schema cannot say the same:
+			// (MaterialDescriptionLowering; materialSurfaceWrite.hlsli until stage 14d), so the kind renders as its base when the schema cannot say the same:
 			// it lacks a Slab input the base sets, it has no glint inputs for a glint, or the record the schema's inputs make (the
 			// parameters padded with the inputs' defaults, or cut to their count) encodes differently from the parameters themselves.
 			void KindArguments(library::OpenPBRSurfaceArguments& a) {

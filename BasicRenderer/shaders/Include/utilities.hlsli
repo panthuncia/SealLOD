@@ -13,12 +13,18 @@
 #include "include/materialTextureBinding.hlsli"
 #include "include/outputTypes.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
-// Material input evaluation and closure 0 are the materials module's (materialInputs.hlsli, materialSurface.hlsli, which
-// also bring the slab storage decode). What stays here is BasicRenderer's: the forward-transparent UV fetch, screen-space
-// AO, and the FragmentInfo the lighting passes read.
-#include "MaterialsShaders/include/materialSurface.hlsli"
+// BasicRenderer's shading helpers: screen-space AO and the FragmentInfo the lighting passes read from the stored surface. Material
+// evaluation is the materials module's and is not included here: compiled programs evaluate in their own passes, and the
+// terrain's surface is terrainMaterial.hlsli's (Materials_Cutover.md stage 14d).
 
 #define FLT_MAX 3.402823466e+38f
+
+// Perceptual roughness (what surfaces store) to the GGX alpha.
+float PerceptualRoughnessToRoughness(float perceptualRoughness)
+{
+    return perceptualRoughness * perceptualRoughness;
+}
+
 float3 SignedOctEncode(float3 n)
 {
     float3 OutN;
@@ -125,60 +131,6 @@ void GetFragmentInfoCanonicalSurface(in uint2 pixelCoordinates, in float3 viewWS
     ret.baseDiffuseRoughness = saturate(emissive.a);
     ret.emissive = emissive.rgb;
     ret.materialFlags = record.flags;
-}
-
-// The fragment of a surface where nothing stored it, from its closure 0 (MakeSlabMaterialBase) and its own values: what
-// BasicRenderer's terrain fills from its own surface (terrainMaterial.hlsli). A forward PSO compiled without diffuse roughness
-// or emission (CLOD_FORWARD_DIFFUSE_ROUGHNESS, CLOD_FORWARD_EMISSION 0) has none.
-void FillFragmentInfoFromBase(inout FragmentInfo ret, in SlabMaterialBase base, in float3 normalWS, in float perceptualRoughness, in float3 emissive,
-    in float opacity, in float ambientOcclusion, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool transparent,
-    in bool isFrontFace, in uint materialFlags)
-{
-    ret.materialFlags = materialFlags;
-    ret.perceptualRoughnessUnclamped = perceptualRoughness;
-    // Clamp the roughness to a minimum value to avoid divisions by 0 during lighting
-    ret.perceptualRoughness = clamp(perceptualRoughness, MIN_PERCEPTUAL_ROUGHNESS, 1.0);
-    // Remaps the roughness to a perceptually linear roughness (roughness^2)
-    ret.roughness = PerceptualRoughnessToRoughness(ret.perceptualRoughness);
-
-    ret.normalWS = normalWS;
-    if (!isFrontFace && ((materialFlags & MATERIAL_DOUBLE_SIDED) != 0u)) {
-        ret.normalWS = -ret.normalWS;
-    }
-
-    ret.viewWS = viewWS;
-    ret.NdotV = dot(ret.normalWS, ret.viewWS);
-    ret.normalWS = normalize(ret.normalWS + max(0, -ret.NdotV + MIN_N_DOT_V) * ret.viewWS);
-    ret.NdotV = max(MIN_N_DOT_V, ret.NdotV);
-
-    ret.reflectedWS = reflect(-ret.viewWS, ret.normalWS);
-
-    ret.diffuseColor = base.diffuseAlbedo;
-    ret.F0 = base.f0;
-#if !defined(CLOD_FORWARD_DIFFUSE_ROUGHNESS) || CLOD_FORWARD_DIFFUSE_ROUGHNESS
-    ret.baseDiffuseRoughness = base.diffuseRoughness;
-#else
-    ret.baseDiffuseRoughness = 0.0f;
-#endif
-    ret.coatF0 = base.coatF0;
-    ret.coatDarkening = base.coatDarkening;
-#if !defined(CLOD_FORWARD_EMISSION) || CLOD_FORWARD_EMISSION
-    ret.emissive = emissive;
-#else
-    ret.emissive = 0.0f.xxx;
-#endif
-
-    if (transparent)
-    {
-        ret.alpha = opacity;
-        ret.diffuseAmbientOcclusion = ambientOcclusion; // Screen-space AO not applied to transparent objects
-        ret.bentNormalWS = ret.normalWS;
-    }
-    else
-    {
-        ret.alpha = 1.0; // Opaque objects
-        ApplyScreenSpaceAO(screenSpaceAOMode, uint2(pixelCoords), ambientOcclusion, ret.normalWS, ret.diffuseAmbientOcclusion, ret.bentNormalWS);
-    }
 }
 
 float unprojectDepth(float depth, float near, float far)

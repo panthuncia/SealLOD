@@ -3,13 +3,14 @@
 
 // BasicRenderer's terrain material: the terrain module's terrain.sample (Plugins/Terrain, TerrainShaders/include/terrain.hlsli)
 // for a MATERIAL_TERRAIN material. Terrain keeps its own surface, TerrainSurface: material parameters and its RVT lookup's debug
-// state. It never becomes MaterialInputs (Materials_Cutover.md C5). Its closure is the slab's base layer with the OpenPBR
-// defaults (terrain has no OpenPBR row). Evaluation writes it through the surface encoder (terrainSurfaceWrite.hlsli); ray hits
+// state (Materials_Cutover.md C5). Its closure is the slab's base layer with the OpenPBR defaults (terrain has no OpenPBR row,
+// materialSurface.hlsli). Evaluation writes it through the surface encoder (terrainSurfaceWrite.hlsli); ray hits
 // light it from the same closure (terrainSurfaceTree.hlsli, BrTerrainFillFragment).
 
 #include "include/structs.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/utilities.hlsli"
+#include "MaterialsShaders/include/materialSurface.hlsli"
 
 // Path tracing and reflections evaluate ray hits: only a primary hit gets parallax, glint and stochastic tiling.
 #if defined(CLOD_RESOLVE_PATH_HIT)
@@ -67,6 +68,41 @@ SlabMaterialBase BrTerrainSlabBase(TerrainSurface surface)
     return MakeSlabMaterialBaseFromRow(surface.albedo, surface.metallic, DefaultOpenPBRMaterialInfo());
 }
 
+// The fragment of an opaque surface where nothing stored it, from its closure 0 (MakeSlabMaterialBaseFromRow) and its own values:
+// what a terrain ray hit fills from its surface (BrTerrainFillFragment).
+void FillFragmentInfoFromBase(inout FragmentInfo ret, in SlabMaterialBase base, in float3 normalWS, in float perceptualRoughness, in float3 emissive,
+    in float ambientOcclusion, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool isFrontFace, in uint materialFlags)
+{
+    ret.materialFlags = materialFlags;
+    ret.perceptualRoughnessUnclamped = perceptualRoughness;
+    // Clamp the roughness to a minimum value to avoid divisions by 0 during lighting
+    ret.perceptualRoughness = clamp(perceptualRoughness, MIN_PERCEPTUAL_ROUGHNESS, 1.0);
+    // Remaps the roughness to a perceptually linear roughness (roughness^2)
+    ret.roughness = PerceptualRoughnessToRoughness(ret.perceptualRoughness);
+
+    ret.normalWS = normalWS;
+    if (!isFrontFace && ((materialFlags & MATERIAL_DOUBLE_SIDED) != 0u)) {
+        ret.normalWS = -ret.normalWS;
+    }
+
+    ret.viewWS = viewWS;
+    ret.NdotV = dot(ret.normalWS, ret.viewWS);
+    ret.normalWS = normalize(ret.normalWS + max(0, -ret.NdotV + MIN_N_DOT_V) * ret.viewWS);
+    ret.NdotV = max(MIN_N_DOT_V, ret.NdotV);
+
+    ret.reflectedWS = reflect(-ret.viewWS, ret.normalWS);
+
+    ret.diffuseColor = base.diffuseAlbedo;
+    ret.F0 = base.f0;
+    ret.baseDiffuseRoughness = base.diffuseRoughness;
+    ret.coatF0 = base.coatF0;
+    ret.coatDarkening = base.coatDarkening;
+    ret.emissive = emissive;
+
+    ret.alpha = 1.0;
+    ApplyScreenSpaceAO(screenSpaceAOMode, uint2(pixelCoords), ambientOcclusion, ret.normalWS, ret.diffuseAmbientOcclusion, ret.bentNormalWS);
+}
+
 // The fragment of a terrain ray hit, from its base (FillFragmentInfoFromBase).
 void BrTerrainFillFragment(inout FragmentInfo fragment, TerrainSurface surface, float3 viewWS, float2 pixelCoords, uint screenSpaceAOMode,
     bool isFrontFace, uint materialFlags)
@@ -75,8 +111,8 @@ void BrTerrainFillFragment(inout FragmentInfo fragment, TerrainSurface surface, 
     fragment.selectedMaterialMipMaxLevel = surface.hostFeedback.selectedMaterialMipMaxLevel;
     fragment.parallaxApplied = surface.parallaxApplied;
     fragment.geometricHeightDebug = surface.geometricHeightDebug;
-    FillFragmentInfoFromBase(fragment, BrTerrainSlabBase(surface), surface.normalWS, surface.roughness, surface.emissive, surface.opacity,
-        surface.ambientOcclusion, viewWS, pixelCoords, screenSpaceAOMode, false, isFrontFace, materialFlags);
+    FillFragmentInfoFromBase(fragment, BrTerrainSlabBase(surface), surface.normalWS, surface.roughness, surface.emissive,
+        surface.ambientOcclusion, viewWS, pixelCoords, screenSpaceAOMode, isFrontFace, materialFlags);
 }
 
 #endif // __BR_TERRAIN_MATERIAL_HLSLI__

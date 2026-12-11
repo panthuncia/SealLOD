@@ -5,7 +5,7 @@
 // (br_parallax_uv's CPU twin through the reference's per-sample hook) agrees with BasicRenderer's parallax.hlsli written out
 // here in D3D texture space; the displacement output (stage 4c) agrees with reyesPatchCommon.hlsli's fixed formula written out
 // here, and the generated program names the texture role and UV set it reads; object triplanar (stage 4d, brlib's
-// br_object_triplanar written in MaterialX) agrees with materialInputs.hlsli's ObjectSurfaceSampleTriplanar4 and its normal
+// br_object_triplanar written in MaterialX) agrees with the fixed path's ObjectSurfaceSampleTriplanar4 (materialInputs.hlsli until stage 14d) and its normal
 // written out here, with the cell hash replaced by cellnoise3d and the cells in MaterialX texture space. CPU only.
 
 #include <algorithm>
@@ -440,7 +440,7 @@ namespace {
 		return v * Splat(1.0 / l);
 	}
 
-	// The normal decode, as materialInputs.hlsli's DecodeMaterialNormalSample and its TBN do, plus the scale on x and y
+	// The normal decode, as the fixed path's DecodeMaterialNormalSample and its TBN did, plus the scale on x and y
 	// (MaterialX normalmap, glTF's normal scale; Materials_Cutover.md C3).
 	void TestNormals() {
 		const std::array<double, 4> texel{ 0.7, 0.35, 0.8, 1.0 };

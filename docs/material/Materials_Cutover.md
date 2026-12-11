@@ -93,7 +93,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 14a | Isolated deletions and counters | Delete `slabTemplates.hlsli` and its test batch, CLod's Reyes atlas debug telemetry (`CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY`, which reads BR's `MaterialInfo`), the `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR` and `_ALLOW_GAPS` switches. Settle the `extension_kind` and `additional_textures` gaps (0 rows). Count old-path pixels or hits per consumer: main bins, voxel, Reyes, forward, deep visibility, RT, PT. | Build and ctest; counters reported on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
 | 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
 | 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | Done 2026-12-11 (§5) |
-| 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. | |
+| 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. || Done 2026-12-11 (§5) |
 | 14e | Rows and templates | `MaterialEvalInfo` (with `materialTextureResolve.hlsl` and its pass), `OpenPBRMaterialInfo` (the program pixel's coat and fuzz flags come from metadata), the slab row's template fields, `SlabProgramRegistry`, the SlabGraph lowering, the template bits in the compile flags. `MaterialInfo` shrinks to a host row (textures, raster flags, OMM identity; every evaluation field goes, §4); it cannot go, since the program host, CLod's raster and displacement hosts and SARP read it. SlabCore's `ProgramTemplate` goes here too (§4). | Build, ctest, images equal to 14d. | |
 | 14f | Program slots; `MaterialCompileFlags` goes | The compile-flag slot registry becomes (program, geometry variant) slots plus a terrain key. Mesh and palette records lose the compile-flag ids. `MaterialEvalVariants.h` and the material `PSO_*` defines go (`PSO_TERRAIN` and the CLod geometry defines stay). `DrawWorkloadKey` is keyed by blend, alpha test and phase (recipe cache version bump). The preprocess warms programs and a fixed terrain list. SARP's `AssetBridge` compile-flag evaluation (dead today) goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against PT; T4 SaveLab green with the performance gates; warm load compiles nothing. | |
 
@@ -3457,6 +3457,79 @@ noise.
 
 **Build and tests.** `build.cmd 16 all` with deploy; preprocess exit 0. Its one failed compile is the recorded fixed
 reflection shade, which the store drops from the manifest ("no longer compiles"). ctest 174 of 174 passed.
+
+### Stage 14d: MaterialInputs and the fixed writer deleted (done 2026-12-11)
+
+After 14c the only reader of `MaterialInputs` was the fixed evaluation writer, whose content bins were dispatched empty
+(the 14c demo logged 4-12 "fixed-path variant bins" a frame, SaveLab 7-12). Terrain evaluates its own surface since stage 13.
+
+**Deleted.** Module: `materialInputs.hlsli`, `materialSurfaceWrite.hlsli` (`MaterialWriteSurfaceSample`),
+`materialSurfaceTree.hlsli` and `materialGeometry.hlsli` (`materials.geometry.v1`). BasicRenderer:
+`host/materials/materials_inputs.hlsli`, `Include/materials/clodMaterialUvs.hlsli` and its forwarder. In the CLod resolve:
+`ClodEvaluateMaterial`, `ClodMaterialGeometry` and the non-terrain branches of `clodResolveCommon.hlsli`,
+`clodResolveTypes.hlsli` (always `BrTerrainMaterial`), `clodResolveVoxel.hlsli` (`BuildVoxelMaterialInputs`) and
+`clodNormalSpreadApply.hlsli`'s `MaterialInputs` overload. `canonicalSurfaceDebug.hlsli` is terrain only. In
+`reyesPatchCommon.hlsli` the object height atlas (`OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT`, the UV derivative
+estimates, every `ReyesSample*DisplacementOffset` and the object branches of `ReyesApplyGeometricDisplacement3` and
+`ReyesEvaluateDisplacedPatchTriangle`); content displaces through its program (4c, 4c2).
+
+**What terrain keeps.** `PSO_TERRAIN`; `clodResolveCommon.hlsli`'s terrain branch (it `#error`s without `PSO_TERRAIN` or
+`CLOD_RESOLVE_PATH_HIT`); the host-write pieces, now the module header `materialHostSurfaceWrite.hlsli` (surface targets,
+slab table loads, the record pool store, record allocation, surface lighting, identity), which
+`materialEvaluation.hlsli` includes before the host's write (`MATERIALS_HOST_SURFACE_WRITE`, BasicRenderer's
+`terrainSurfaceWrite.hlsli`). `materialEvaluation.hlsli` is the host-written evaluation only and `#error`s without that
+write; `materials_evaluation.hlsli` `#error`s without `PSO_TERRAIN`. The bin key is still the compile-flag slot
+(`MaterialCompileTerrain`); 14f replaces it with a terrain key.
+
+**`utilities.hlsli`** no longer includes `materialSurface.hlsli`. It keeps `PerceptualRoughnessToRoughness`;
+`FillFragmentInfoFromBase` moved to `terrainMaterial.hlsli` as a terrain-only, opaque-only function.
+`materialSurface.hlsli` keeps the IOR helpers, `SlabMaterialBase`, `MakeSlabMaterialBaseFromRow` and
+`DefaultOpenPBRMaterialInfo`. Three files that got texture streaming through `materialInputs.hlsli` include
+`materialTextureStreaming.hlsli` themselves (`clodHostRayMaterial.hlsli`, `clodRayTracingAlpha.hlsli`,
+`terrain_textures.hlsli`), and `canonicalSurfaceDebug.hlsli` includes `materialDebug.hlsli`.
+
+**Dispatch.** `VisitMaterialEvaluationPrograms` visits program bins and terrain's compile-flag bins only, so the
+evaluation logs "N program bins, M terrain bins". Static import requests evaluation variants only for terrain flags, and
+SARP's preprocessor no longer warms the `MaterialCompileNone` and colour-only content variants.
+`PipelineRecipeTests`' selection test now expects that rule.
+
+**Gate (demo fixtures, 14c against 14d, same launch settings).** HDR, `material_image_compare.py`; noise is 14c repeat 1
+against repeat 2.
+
+| Mode | Repeat 1: mean_abs / tile_max | Repeat 2: mean_abs / tile_max | Noise | Ratio |
+|---|---|---|---|---|
+| Deferred VSM, AVBOIT, RT reflections | 0.0038 / 0.012 | 0.0038 / 0.017 | 0.0035 / 0.017 | 1.0001, 0.9999 |
+| Stochastic, AVBOIT, RT reflections | 0.0039 / 0.026 | 0.0039 / 0.025 | 0.0036 / 0.044 | 0.9999, 0.9998 |
+| Deep visibility, RT reflections | 0.0009 / 0.020 | 0.0007 / 0.032 | (repeats differ by 0.0084) | 0.9999, 1.0000 |
+| Path traced, 64 spp | 2.0e-6 / 0.0072 | 1.6e-6 / 0.0022 | 2.1e-6 / 0.0073 | 1.0000 |
+| Displaced panel (`objectReyesDisplacementScale` 1) | 0.0065 / 0.026 | | | 0.9999 |
+
+Every mode's `old_path_peak` stayed empty; 18 rows live, 2 forward, 18 ray hit (panel: 1 live). Evaluation steps went from
+"6 program bins, 4 fixed-path variant bins" to "6 program bins, 0 terrain bins".
+
+**Terrain (SaveLab census pose, deterministic `frame.capture` with `SARP_FRAME_CAPTURE_LIT`).** One 14d launch per mode
+against the 14c baseline launch; the 14c record's noise row applies (stochastic lit 0.0178 / 0.446, path traced lit 0.335
+/ 3.96).
+
+| Pair | Stochastic + RT reflections, lit HDR | Upscaled | Path traced, lit HDR | Upscaled |
+|---|---|---|---|---|
+| 14d against 14c (mean_abs / p99 / ratio) | 0.0177 / 0.443 / 1.0001 | 0.0111 / 0.221 / 0.9999 | 0.330 / 3.91 / 1.0002 | 0.0390 / 0.395 / 0.9995 |
+
+Old-path counters: stochastic, terrain bin pixels 139,777 per frame and terrain reflection hits 25,674 over 4 frames, every
+content field 0; path traced, general hits 0 and terrain hits 3.15-3.16 million per 8 frames. Evaluation: 14-21 program
+bins and 1 terrain bin (14c: 10-18 program bins and 7-12 fixed-path variant bins). 0 compiled in both launches; readiness
+2.2 s (stochastic) and 5.8 s (path traced, first launch after the preprocess) after the pipe.
+
+**Build and tests.** `build.cmd 16 all` with deploy; preprocess exit 0. Its 50 failed compiles are the recorded content
+evaluation bundles (`materialEvaluate.hlsl` without `PSO_TERRAIN`), which hit the new `#error` and are dropped from the
+manifest ("no longer compiles"). ctest 174 of 174 passed after the selection test update (it failed once before it).
+
+**For 14e/14f: the stub forward pipelines.** The fixed raster buckets' AVBOIT and deep visibility pipelines (the empty
+`ClodNoSurface` resolve and shade, 14c) remain. They exist only for rows held before their program's forward bucket is
+published (`BrMaterialPrograms.cpp`, the forward hold in `Upload`). Drawing those rows through the proxy's forward bucket
+instead does not remove them: nothing guarantees the proxy's bucket is published either, so a held row can still have no
+program bucket. Removing the stubs needs the raster passes to skip fixed blend buckets (no pipeline, no draw) while rows
+are held, which fits 14f's `DrawWorkloadKey` rework (blend, alpha test and phase).
 
 ## 6. Stage 1 detail
 

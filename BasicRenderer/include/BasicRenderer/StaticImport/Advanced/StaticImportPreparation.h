@@ -82,6 +82,9 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 				materialData.geometricDisplacementMax,
 				IsTerrainRvtTelemetryDebugEnabled());
 			const auto addMaterialEvaluationVariants = [&](MaterialCompileFlags flags) {
+				// Only terrain evaluates outside a compiled program (stage 14d, Materials_Cutover.md C5): a content material's
+				// evaluation is its program's bin, which the program registry warms (PrecompileRecordedShaderArtifacts).
+				if ((flags & MaterialCompileTerrain) == 0u) return;
 				AddUniqueDirectStaticShaderRequest(requests, {
 					.kind = ShaderVariantKind::MaterialEvaluation,
 					.materialCompileFlags = flags });

@@ -1,11 +1,13 @@
 #ifndef HOST_MATERIALS_EVALUATION_HLSLI
 #define HOST_MATERIALS_EVALUATION_HLSLI
 
-// BasicRenderer's pixel resolve for the module's material evaluation (MaterialsShaders/include/materialEvaluation.hlsli):
-// CLod's visibility fetch reconstructs the pixel's geometry and evaluates its material on it (clodResolveCommon.hlsli calls
-// the module's MaterialEvaluateAtGeometry), and the debug output types add their views after the surface write.
+// BasicRenderer's pixel resolve for the module's host-written evaluation (MaterialsShaders/include/materialEvaluation.hlsli):
+// the terrain's (Materials_Cutover.md C5), the only surface BasicRenderer evaluates outside a compiled program since stage 14d.
+// CLod's visibility fetch reconstructs the pixel's geometry and evaluates the terrain on it (clodResolveCommon.hlsli), the
+// terrain writes its surface through the module's pieces (terrainSurfaceWrite.hlsli), and the debug output types add their
+// views after the write. Material evaluation's terrain bins (PSO_TERRAIN) and the terrain region pass compile it.
 //
-// Material evaluation programs read the resolved texture table (materialTextureBinding.hlsli) and the material's binding span
+// The evaluation bins read the resolved texture table (materialTextureBinding.hlsli) and the material's binding span
 // (materialBindingSpan.hlsli). A writer that wants neither (terrain region evaluation) defines
 // MATERIALS_HOST_NO_EVALUATION_DEFAULTS before it includes the module's evaluation header.
 #if !defined(MATERIALS_HOST_NO_EVALUATION_DEFAULTS)
@@ -16,11 +18,12 @@
 #define MATERIAL_EVAL_BINDING_SPANS 1
 #endif
 
-// Terrain variants (PSO_TERRAIN) carry the terrain's own surface, not MaterialInputs (Materials_Cutover.md C5), and write it
-// themselves through the module's encoder (terrainSurfaceWrite.hlsli).
-#if defined(PSO_TERRAIN)
-#define MATERIALS_HOST_SURFACE_WRITE "include/materials/terrainSurfaceWrite.hlsli"
+#if !defined(PSO_TERRAIN)
+#error "MaterialsHost/materials_evaluation.hlsli evaluates terrain only (PSO_TERRAIN): content evaluates through its program"
 #endif
+// The terrain's tree is one closure; the encoder is sized for 3, as the transitional writer compiled it before stage 14d.
+#define MATERIALS_FORM_MAX_CLOSURES 3
+#define MATERIALS_HOST_SURFACE_WRITE "include/materials/terrainSurfaceWrite.hlsli"
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"

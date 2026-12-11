@@ -51,7 +51,8 @@ ClodCullingCamera ClodReyesCullingCamera(ClodCamera cam)
     return reyesCamera;
 }
 
-// Displaces a Reyes micro-triangle's corners (ClodFetchSurfaceCorners) by the material's height, when displacementEnabled.
+// Displaces a Reyes micro-triangle's corners (ClodFetchSurfaceCorners) by the terrain's height, when displacementEnabled
+// (terrain only: content displaces through its program).
 void ClodReyesDisplacePatch(
     ClodGeometrySample geo,
     ClodCamera cam,
@@ -69,19 +70,6 @@ void ClodReyesDisplacePatch(
     }
     const ClodCullingCamera reyesCamera = ClodReyesCullingCamera(cam);
     const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, heightUvSetIndex);
-    const float patchDepth = max(corners.sourceViewDepth, max(cam.zNear, 1.0e-3f));
-    float2 dUVdx = 0.0f.xx;
-    float2 dUVdy = 0.0f.xx;
-    const bool useUvDerivatives = ReyesEstimateUvDerivativesFromPatch(
-        reyesCamera,
-        corners.position0WS,
-        corners.position1WS,
-        corners.position2WS,
-        corners.uv0,
-        corners.uv1,
-        corners.uv2,
-        dUVdx,
-        dUVdy);
     ReyesApplyGeometricDisplacement3(
         reyesMaterialInfo,
         patchPos0,
@@ -93,14 +81,7 @@ void ClodReyesDisplacePatch(
         corners.normal0OS,
         corners.normal1OS,
         corners.normal2OS,
-        corners.uv0,
-        corners.uv1,
-        corners.uv2,
         reyesCamera,
-        patchDepth,
-        useUvDerivatives,
-        dUVdx,
-        dUVdy,
         perFrame.heightFadeStartDistance,
         perFrame.heightFadeEndDistance);
 }

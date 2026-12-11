@@ -11,7 +11,7 @@
 //                                          carries it and reads it only through the two functions below
 //   MaterialsHostTextureFeedback MaterialsHostMakeTextureFeedback(uint selectedMip, uint selectedMaxMip)
 //   void MaterialsHostReadTextureFeedback(MaterialsHostTextureFeedback f, out uint selectedMip, out uint selectedMaxMip)
-//                                          the feedback as the two debug values MaterialInputs carries
+//                                          the feedback as the two selected-mip debug values
 //   void MaterialsHostInitTextureFeedback(out MaterialsHostTextureFeedback f)   no mip selected yet
 //   float4 MaterialsHostSampleGrad(Texture2D<float4> t, SamplerState s, uint streamingId, float2 uv, float2 ddx, float2 ddy,
 //       inout MaterialsHostTextureFeedback f)   a material sample: the resident image, the mip it wanted recorded

@@ -773,7 +773,10 @@ void TestPixelListRecording()
 void TestMaterialCommandSelection()
 {
     br::render::PublishedMaterialState materials;
-    materials.activeCompileFlags = {MaterialCompileNone,MaterialCompileTerrain,MaterialCompileNormalMap,MaterialCompileAlphaTest};
+    // Content compile-flag slots (None, AlphaTest) have no evaluation variant since stage 14d: their pixels list under their
+    // programs' bins. Only terrain's slots are dispatched, and not by the terrain region pass, which evaluates terrain itself.
+    const auto terrainNormalMap = static_cast<MaterialCompileFlags>(MaterialCompileTerrain | MaterialCompileNormalMap);
+    materials.activeCompileFlags = {MaterialCompileNone,MaterialCompileTerrain,terrainNormalMap,MaterialCompileAlphaTest};
     materials.activeCompileFlagSlots = {3,1,7,2};
     materials.compileFlagSlotsUsed = 8;
     struct Entry { MaterialCompileFlags key; uint32_t slot; };
@@ -783,12 +786,13 @@ void TestMaterialCommandSelection()
             [&](MaterialCompileFlags,MaterialCompileFlags key,uint32_t slot) { entries.push_back({key,slot}); });
         return entries;
     };
-    auto selected = select(true,OutputType::COLOR);
-    Require(selected.size() == 3 && selected[0].slot == 3 && selected[1].slot == 7 && selected[2].slot == 2,
-        "material command selection changed active order or terrain filtering");
+    Require(select(true,OutputType::COLOR).empty(), "the terrain region pass selected a material evaluation bin");
+    auto selected = select(false,OutputType::COLOR);
+    Require(selected.size() == 2 && selected[0].slot == 1 && selected[1].slot == 7,
+        "material command selection changed active order or dispatched a content compile-flag slot");
     Require((selected[1].key & MaterialCompileMaterialEvalColorOnly) != 0, "material selection lost the color program variant");
     auto all = select(false,OutputType::NORMAL);
-    Require(all.size() == 4 && all[1].slot == 1 && (all[1].key & MaterialCompileMaterialEvalColorOnly) == 0,
+    Require(all.size() == 2 && all[0].slot == 1 && (all[0].key & MaterialCompileMaterialEvalColorOnly) == 0,
         "material non-color selection used color-only program or dropped a slot");
     materials.compileFlagSlotsUsed = 3;
     materials.activeCompileFlagSlots.pop_back();

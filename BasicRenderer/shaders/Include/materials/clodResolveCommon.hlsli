@@ -1,8 +1,15 @@
 #ifndef __CLOD_RESOLVE_COMMON_HLSLI__
 #define __CLOD_RESOLVE_COMMON_HLSLI__
 
-// CLod's visibility buffer resolve as BR evaluates it: the geometry fetch (clod/clodFetch.hlsli), then BR's material
-// evaluation (ClodEvaluateMaterial), into the resolve samples (clodResolveTypes.hlsli).
+// CLod's visibility buffer resolve for terrain: the geometry fetch (clod/clodFetch.hlsli), then the terrain's own surface
+// (ClodEvaluateTerrain, terrainMaterial.hlsli), into the resolve samples (clodResolveTypes.hlsli). Terrain is the only surface
+// evaluated outside a compiled program (Materials_Cutover.md C5); content resolves in its program's host
+// (MaterialsHost/materials_program_pixel.hlsli). Material evaluation's terrain variants and the terrain region pass (PSO_TERRAIN),
+// terrain reflection hits and path hits (pathTracingHit.hlsli, CLOD_RESOLVE_PATH_HIT) include it.
+
+#if !defined(PSO_TERRAIN) && !defined(CLOD_RESOLVE_PATH_HIT)
+#error "clodResolveCommon.hlsli resolves terrain only (PSO_TERRAIN): content evaluates through its program"
+#endif
 
 //#include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -32,41 +39,21 @@
 #include "CLodHost/clod_material.hlsli"
 #include "include/clodResolveTypes.hlsli"
 #include "include/clodResolveTerrainDerivatives.hlsli"
-#include "include/clodMaterialUvs.hlsli"
 #include "include/materials/clodNormalSpreadApply.hlsli"
 #include "include/clodResolveVoxel.hlsli"
 #include "include/materials/clodReyesDisplace.hlsli"
 
-// The material row evaluation reads (utilities.hlsli's MaterialEvaluationInfo: compact under VISUTIL_USE_COMPACT_MATERIAL_EVAL).
-typedef MaterialEvaluationInfo ClodResolveMaterialInfo;
-
-// The geometry the materials module evaluates a material on (materials.geometry.v1), from CLod's fetch. dpdxWS/dpdyWS are the
-// resolve's world derivatives (terrain may replace the fetch's).
-MaterialGeometrySample ClodMaterialGeometry(ClodGeometrySample geo, float3 dpdxWS, float3 dpdyWS)
-{
-    MaterialGeometrySample sample;
-    sample.positionWS = geo.positionWS;
-    sample.dpdxWS = dpdxWS;
-    sample.dpdyWS = dpdyWS;
-    sample.positionOS = geo.posOS;
-    sample.dpdxOS = geo.dpdxOS;
-    sample.dpdyOS = geo.dpdyOS;
-    sample.normalWS = geo.normalWS;
-    sample.normalOS = geo.normalOS;
-    sample.tangentWS = geo.tangentWS;
-    sample.normalMatrix = geo.normalMatrix;
-    sample.vertexColor = geo.vertexColor;
-    return sample;
-}
+// The material row the resolve reads: structs.hlsli's compact evaluation row under VISUTIL_USE_COMPACT_MATERIAL_EVAL, else the full row.
+#if defined(VISUTIL_USE_COMPACT_MATERIAL_EVAL)
+typedef MaterialEvalInfo ClodResolveMaterialInfo;
+#else
+typedef MaterialInfo ClodResolveMaterialInfo;
+#endif
 
 // Whether the material reads world-space position derivatives, so the fetch should compute them.
 bool CLodResolveNeedsWorldDerivatives(uint materialFlags)
 {
-    uint derivativeMaterialFlags = MATERIAL_NORMAL_MAP | MATERIAL_PARALLAX;
-#if defined(PSO_TERRAIN) || defined(CLOD_RESOLVE_PATH_HIT)
-    derivativeMaterialFlags |= MATERIAL_TERRAIN;
-#endif
-    return (materialFlags & derivativeMaterialFlags) != 0u;
+    return (materialFlags & (MATERIAL_NORMAL_MAP | MATERIAL_PARALLAX | MATERIAL_TERRAIN)) != 0u;
 }
 
 // Displaces a Reyes micro-triangle's corners (ClodFetchSurfaceCorners) by the material's height, when the material has
@@ -87,9 +74,7 @@ void CLodResolveDisplaceReyesPatch(
         materialInfo.heightUvSetIndex, reyesMaterialInfo, patchPos0, patchPos1, patchPos2);
 }
 
-#if defined(PSO_TERRAIN) || defined(CLOD_RESOLVE_PATH_HIT)
-// The terrain's surface at a geometry sample (terrainMaterial.hlsli; never MaterialInputs, Materials_Cutover.md C5). Terrain
-// replaces the sample's world derivatives with ones from its tangent plane. isReyesPatch and useReyesGeometricNormal are the
+// The terrain's surface at a geometry sample (terrainMaterial.hlsli, Materials_Cutover.md C5). Terrain replaces the sample's world derivatives with ones from its tangent plane. isReyesPatch and useReyesGeometricNormal are the
 // resolve's Reyes settings: a displaced patch blends in a coarser RVT normal.
 TerrainSurface ClodEvaluateTerrain(
     inout ClodGeometrySample geo,
@@ -153,71 +138,10 @@ TerrainSurface ClodEvaluateTerrain(
     geo.dpdyWS = dpdy;
     return surface;
 }
-#endif
-
-#if !defined(PSO_TERRAIN)
-// Samples the material at a geometry sample. isReyesPatch, useReyesGeometricNormal and reyesObjectNormalMapBlend are the
-// resolve's Reyes settings. Terrain is ClodEvaluateTerrain's.
-MaterialInputs ClodEvaluateMaterial(
-    inout ClodGeometrySample geo,
-    ClodResolveMaterialInfo materialInfo,
-    uint materialFlags,
-    bool useReyesGeometricNormal,
-    float reyesObjectNormalMapBlend,
-    out float2 materialDebugUv,
-    out float materialDebugUvValid,
-    out float2 materialDebugUvDerivative)
-{
-    materialDebugUv = 0.0f.xx;
-    materialDebugUvValid = 0.0f;
-    materialDebugUvDerivative = 0.0f.xx;
-    const float3 worldNormal = geo.normalWS;
-
-    // The material is evaluated by the materials module on the geometry the fetch reconstructed (materials.geometry.v1); the
-    // UV sets come from CLod's vertex layout, so the host fills them when the material reads any.
-    const MaterialGeometrySample materialGeometry = ClodMaterialGeometry(geo, geo.dpdxWS, geo.dpdyWS);
-#if defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
-    const bool needsMaterialDebugUv = false;
-#else
-    const bool needsMaterialDebugUv = true;
-#endif
-    MaterialUvCache uvCache = (MaterialUvCache)0;
-    MaterialUvBindings uvBindings;
-    if (MaterialNeedsUvData(materialInfo, materialFlags, needsMaterialDebugUv))
-    {
-        BuildClodMaterialUvData(materialInfo, materialFlags, geo, uvCache, uvBindings);
-    }
-#if !defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
-    if (uvCache.count > 0u)
-    {
-        materialDebugUv = uvCache.samples[0].uv;
-        materialDebugUvValid = 1.0f;
-        materialDebugUvDerivative = float2(
-            length(uvCache.samples[0].dUVdx),
-            length(uvCache.samples[0].dUVdy));
-    }
-#endif
-    MaterialInputs materialInputs;
-    MaterialEvaluateAtGeometry(materialGeometry, uvCache, uvBindings, materialInfo, materialFlags, materialInputs);
-
-    if (useReyesGeometricNormal)
-    {
-        const float normalMapLengthSq = dot(materialInputs.normalWS, materialInputs.normalWS);
-        const float3 materialNormalWS = normalMapLengthSq > 1.0e-8f
-            ? materialInputs.normalWS * rsqrt(normalMapLengthSq)
-            : worldNormal;
-        materialInputs.normalWS = normalize(lerp(worldNormal, materialNormalWS, reyesObjectNormalMapBlend));
-    }
-
-    // Stage 6 step 3: a coarse cluster's normal spread widens the material's roughness (clodNormalSpread.hlsli).
-    CLodApplyNormalSpread(geo, materialInputs);
-    return materialInputs;
-}
-#endif
 
 // Path hits resolve in pathTracingHit.hlsli: they have no visibility key, and this path reaches wave ops and Reyes.
 #if !defined(CLOD_RESOLVE_PATH_HIT)
-// Evaluates the material on a geometry sample ClodFetchVisKey filled under cam, finishing the fetch on the way: the material
+// Evaluates the terrain on a geometry sample ClodFetchVisKey filled under cam, finishing the fetch on the way: the material
 // decides whether world derivatives are needed and how a Reyes patch is displaced and shaded (ClodFetchSurfaceCorners,
 // ClodFetchSurface). Voxel samples come complete.
 bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamera cam, out ClodResolvedCommonSample sample)
@@ -323,26 +247,11 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
     materialInfo = materialDataBuffer[materialDataIndex];
     materialInfo.materialFlags = materialFlags;
 #endif
-    float2 materialDebugUv = 0.0f.xx;
-    float materialDebugUvValid = 0.0f;
-    float2 materialDebugUvDerivative = 0.0f.xx;
 #if defined(MATERIAL_EVAL_RESOLVED_TEXTURE_TABLE)
     g_materialEvalResolvedTextureRow = materialDataIndex; // ResolveMaterialEvalTextureDescriptor
 #endif
-#if defined(PSO_TERRAIN)
     BrTerrainMaterial material;
     material.surface = ClodEvaluateTerrain(geo, materialInfo, cam, isReyesPatch, useReyesGeometricNormal);
-#else
-    MaterialInputs material = ClodEvaluateMaterial(
-        geo,
-        materialInfo,
-        materialFlags,
-        useReyesGeometricNormal,
-        reyesObjectNormalMapBlend,
-        materialDebugUv,
-        materialDebugUvValid,
-        materialDebugUvDerivative);
-#endif
 #if !defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
     const float3 reyesDebugSourceBarycentrics = geo.bary.m_lambda;
 #endif
@@ -360,10 +269,7 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
 #endif
     sample.vertexColor = geo.vertexColor;
 #if !defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
-    sample.materialDebugUv = materialDebugUv;
-    sample.materialDebugUvValid = materialDebugUvValid;
-    sample.materialDebugUvDerivative = materialDebugUvDerivative;
-    sample.reyesDebugSourceBarycentrics = reyesDebugSourceBarycentrics;
+    sample.reyesDebugSourceBarycentrics = reyesDebugSourceBarycentrics; // the material UV views stay empty: terrain has no UV set
 #endif
     sample.dpdxWS = geo.dpdxWS;
     sample.dpdyWS = geo.dpdyWS;
@@ -372,10 +278,6 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
     // Read after the sampling rather than through materialInfo, which would load them before it.
     material.sourceMaterialId = materialDataBuffer[materialDataIndex].sourceMaterialId;
     material.materialTableIndex = materialDataIndex;
-#if !defined(PSO_TERRAIN)
-    // The coat keeps the interpolated normal: no coat normal map is imported, and the base's does not bend it.
-    material.coatNormalWS = normalize(geo.normalWS);
-#endif
     material.semanticFamily = materialDataBuffer[materialDataIndex].semanticFamily;
     material.surfaceFlags = materialDataBuffer[materialDataIndex].surfaceFlags;
     material.diagnosticReason = materialDataBuffer[materialDataIndex].diagnosticReason;
@@ -386,20 +288,11 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
 #if !defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
         sample.normalOS = -sample.normalOS;
 #endif
-#if defined(PSO_TERRAIN)
         material.surface.normalWS = -material.surface.normalWS;
-#else
-        material.normalWS = -material.normalWS;
-        material.coatNormalWS = -material.coatNormalWS;
-#endif
     }
 #endif
     sample.materialFlags = materialFlags;
-#if defined(PSO_TERRAIN)
     sample.terrain = material;
-#else
-    sample.materialInputs = material;
-#endif
 #undef CLOD_RESOLVE_LATE_MATERIAL_LOAD
     return true;
 #endif // PSO_CLOD_VOXEL

@@ -1373,7 +1373,7 @@ struct GltfSceneDescriber {
         // KHR_materials_clearcoat: OpenPBR's coat (weight clearcoatFactor x clearcoatTexture.r, roughness
         // clearcoatRoughnessFactor x clearcoatRoughnessTexture.g, the extension's fixed IOR 1.5, untinted), which the slab
         // backend lowers to a Layer (P4.4). Without clearcoatNormalTexture the coat keeps the geometric normal, unbent by
-        // the base's normal map, as the extension specifies (MaterialInputs::coatNormalWS); that texture is not read yet.
+        // the base's normal map, as the extension specifies; that texture is not read yet.
         if (const json* clearcoat = unlit ? nullptr : extension("KHR_materials_clearcoat")) {
             const float weight = std::clamp(clearcoat->value("clearcoatFactor", 0.0f), 0.0f, 1.0f);
             if (weight > 0.0f) {

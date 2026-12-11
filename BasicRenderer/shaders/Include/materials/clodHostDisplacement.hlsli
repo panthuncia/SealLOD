@@ -1,12 +1,11 @@
 #ifndef BR_CLOD_HOST_DISPLACEMENT_HLSLI
 #define BR_CLOD_HOST_DISPLACEMENT_HLSLI
 
-// BasicRenderer's implementation of the CLod displacement interface (CLodHost/clod_material_displacement.hlsli). BR displaces by
-// material height maps, object triplanar height and terrain heights (the terrain RVT, else the direct terrain sample): the
-// arithmetic is reyesPatchCommon.hlsli's, which these forward to unchanged. Content (every row but terrain) displaces only through
-// its material program's displacement output, once the program table marks it live (clodProgramDisplacement.hlsli; only in passes
-// compiled with the host's displacement variant, MATERIALS_DISPLACEMENT_DISPATCH). Until then it is not displaced (stage 14b):
-// the fixed atlas path displaces terrain only.
+// BasicRenderer's implementation of the CLod displacement interface (CLodHost/clod_material_displacement.hlsli). Terrain displaces
+// by its heights (the terrain RVT, else the direct terrain sample; reyesPatchCommon.hlsli's arithmetic, which these forward to).
+// Content (every row but terrain) displaces only through its material program's displacement output, once the program table
+// marks it live (clodProgramDisplacement.hlsli; only in passes compiled with the host's displacement variant,
+// MATERIALS_DISPLACEMENT_DISPATCH). Until then it is not displaced (stage 14b). The fixed object height atlas path went in 14d.
 
 #include "include/structs.hlsli"
 #include "include/reyesPatchCommon.hlsli"
@@ -65,7 +64,7 @@ float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial material)
     return ReyesGeometricDisplacementMagnitude(material.info);
 }
 
-// Whether the fixed atlas path displaces the row: terrain only. Content displaces through its program (stage 14b).
+// Whether the fixed path displaces the row: terrain only. Content displaces through its program (stage 14b).
 bool ClodHostDisplacesFixed(ClodHostDisplacementMaterial material)
 {
     return (material.info.materialFlags & MATERIAL_TERRAIN) != 0u;
@@ -78,7 +77,7 @@ uint ClodHostDisplacementUvSet(ClodHostDisplacementMaterial material)
 }
 
 #if defined(MATERIALS_DISPLACEMENT_DISPATCH)
-// The program path of ClodHostDisplacePatchTriangle: the fixed atlas path's corners (ReyesEvaluateDisplacedPatchTriangle), each
+// The program path of ClodHostDisplacePatchTriangle: the fixed path's corners (ReyesEvaluateDisplacedPatchTriangle), each
 // displaced by the program's value (clodProgramDisplacement.hlsli). fadeOut false: the view-independent form (no fade).
 void ClodHostProgramDisplacePatchTriangle(
     ClodHostDisplacementMaterial material,
@@ -116,7 +115,7 @@ void ClodHostProgramDisplacePatchTriangle(
     patchPosition0 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary0);
     patchPosition1 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary1);
     patchPosition2 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary2);
-    // The atlas height is not resident: the fixed path does not displace either (see ReyesEvaluateDisplacedPatchTriangle).
+    // The height atlas is not resident (it streams separately; HeightAtlasStreamer): not displaced (clodProgramDisplacement.hlsli).
     if (material.info.heightMapIndex == 0u)
     {
         return;

@@ -46,9 +46,9 @@ namespace br::render {
     // The program for a shader key, requested from the renderer's program cache (the one the Evaluate pass uses). Ready once built.
     org::modules::ModulePipeline RequestBrMaterialEvaluationProgram(MaterialCompileFlags shaderKey);
 
-    // The evaluation programs of a published material state, in publication order: each active compile-flag slot below the
-    // slots in use, as its shader key (color-only under the colour output), skipping terrain materials when terrain region
-    // evaluation shades them. `consume(flags, shaderKey, slot)`.
+    // The evaluation programs of a published material state, in publication order: each program bin, and each terrain
+    // compile-flag slot below the slots in use as its shader key (color-only under the colour output) unless terrain region
+    // evaluation shades them. Other compile-flag slots have no evaluation variant (stage 14d). `consume(flags, shaderKey, slot)`.
     void VisitMaterialEvaluationPrograms(const PublishedMaterialState& materials, bool terrainEvaluation, uint32_t outputType,
         const std::function<void(MaterialCompileFlags, MaterialCompileFlags, uint32_t)>& consume);
 } // namespace br::render

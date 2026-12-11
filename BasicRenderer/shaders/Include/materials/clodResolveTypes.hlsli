@@ -1,21 +1,13 @@
 #ifndef CLOD_RESOLVE_TYPES_HLSLI
 #define CLOD_RESOLVE_TYPES_HLSLI
 
-// The samples the CLod resolve paths produce, from full debug detail down to colour only. Material evaluation fills them
-// from a ClodGeometrySample (clod/clodFetch.hlsli).
-//
-// A sample's material is MaterialInputs (member materialInputs), except in the terrain variants (PSO_TERRAIN): there it is the
-// terrain's own surface (member terrain, BrTerrainMaterial, terrainMaterial.hlsli), which never becomes MaterialInputs
-// (Materials_Cutover.md C5). CLOD_COPY_SAMPLE_MATERIAL copies whichever the variant has.
+// The samples the CLod terrain resolve produces (clodResolveCommon.hlsli), from full debug detail down to colour only, filled from
+// a ClodGeometrySample (clod/clodFetch.hlsli). A sample's material is the terrain's own surface (member terrain,
+// BrTerrainMaterial, terrainMaterial.hlsli; Materials_Cutover.md C5); CLOD_COPY_SAMPLE_MATERIAL copies it.
 
-#if defined(PSO_TERRAIN)
 #include "include/materials/terrainMaterial.hlsli"
 #define CLOD_SAMPLE_MATERIAL_MEMBER BrTerrainMaterial terrain;
 #define CLOD_COPY_SAMPLE_MATERIAL(dst, src) (dst).terrain = (src).terrain
-#else
-#define CLOD_SAMPLE_MATERIAL_MEMBER MaterialInputs materialInputs;
-#define CLOD_COPY_SAMPLE_MATERIAL(dst, src) (dst).materialInputs = (src).materialInputs
-#endif
 
 struct ClodResolvedSample
 {

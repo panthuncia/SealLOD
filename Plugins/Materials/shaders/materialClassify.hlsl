@@ -32,7 +32,7 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
         pixelCounts[tid.x] = 0u;
         writeCursors[tid.x] = 0u;
     }
-    // The surface record pool's allocation cursor (layout 7, materialSurfaceWrite.hlsli): allocation is per frame. Word 0 ends
+    // The surface record pool's allocation cursor (layout 7, surfaceRecordAllocation.hlsli): allocation is per frame. Word 0 ends
     // the frame at the words its pixels asked for, fitted or not; the host reads it back and grows the pool to it
     // (Materials_Program_Bins.md "Record pool"). A second classification (UintRootConstant1 = 1, Options::appendRecords) keeps
     // it: its records follow the primary classification's.
@@ -103,7 +103,7 @@ void BlockScanCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_Grou
 
 // Scan level two, twice: the list offsets and the pixel total, then the record bases. The bins' records take the pool's first
 // words this frame: one atomic moves the cursor past them (word 0) and keeps where they start (word 1), so writers that
-// allocate per wave (materialSurfaceWrite.hlsli) take the words after them.
+// allocate per wave (surfaceRecordAllocation.hlsli: the host's own surfaces) take the words after them.
 [shader("compute")]
 [numthreads(MATERIAL_SCAN_THREADS, 1, 1)]
 void BlockOffsetsCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_GroupID)

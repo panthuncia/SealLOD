@@ -85,7 +85,7 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
     fragment.pixelCoords = id.xy;
     fragment.fragPosWorldSpace = position;
     fragment.fragPosViewSpace = mul(float4(position, 1.0f), camera.view).xyz;
-    // Terrain's own surface (terrainMaterial.hlsli), never MaterialInputs (Materials_Cutover.md C5).
+    // Terrain's own surface (terrainMaterial.hlsli, Materials_Cutover.md C5).
     const TerrainSurface terrain = sample.terrain.surface;
     BrTerrainFillFragment(fragment, terrain, -hit.direction, float2(id.xy), SCREEN_SPACE_AO_MODE_OFF, hit.frontFace != 0u, materialFlags);
 

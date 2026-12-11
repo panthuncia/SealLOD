@@ -11,7 +11,7 @@ struct UpdateContext;
 // BasicRenderer publishes the material rows (TerrainManager, under terrain::res names), implements terrain.textures over its
 // texture streaming (shaders/host/terrain/terrain_textures.hlsli), makes each frame's terrain::Frame (the primary camera and the terrain settings), and its
 // material evaluation, path tracer and reflections call terrain.sample (shaders/Include/materials/terrainMaterial.hlsli). The
-// terrain keeps its own surface, never MaterialInputs; evaluation writes it through the surface encoder (terrainSurfaceWrite.hlsli).
+// terrain keeps its own surface; evaluation writes it through the surface encoder (terrainSurfaceWrite.hlsli).
 namespace br::render {
 
 	// The module's frame (terrain::Frame) from an UpdateContext and the terrain settings: the primary camera, the switches, the

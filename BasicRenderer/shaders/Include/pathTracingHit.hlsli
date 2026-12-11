@@ -48,7 +48,7 @@ static uint g_clodPathHitMaterialSlot = 0u;
 
 struct CLodPathHitSurface
 {
-    TerrainSurface terrain;   // The terrain's surface (terrainMaterial.hlsli; never MaterialInputs, Materials_Cutover.md C5).
+    TerrainSurface terrain;   // The terrain's surface (terrainMaterial.hlsli, Materials_Cutover.md C5).
     uint materialFlags;
     float3 geometricNormalWS; // On the same side as interpolatedNormalWS, not necessarily towards the ray.
     float3 interpolatedNormalWS; // Before normal mapping.

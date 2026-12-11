@@ -6,7 +6,7 @@
 //
 //   TerrainHostFeedback                the material's selected-mip debug state (MaterialTextureFeedback)
 //   TerrainHostSampleGrad              SampleMaterialTexture2DGrad: the resident image, and the wanted mip recorded in the
-//                                      streaming feedback buffer (word 2 * id, utilities.hlsli)
+//                                      streaming feedback buffer (word 2 * id, materialTextureStreaming.hlsli)
 //   TerrainHostTextureFullSize         the streaming metadata's full mip 0 size
 //   TerrainHostResidentTopMip          the streaming metadata's resident top mip
 //   TerrainHostRequestTopMip           the streaming feedback buffer's word for the texture
@@ -26,6 +26,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
+#include "include/materialTextureStreaming.hlsli"
 
 typedef MaterialTextureFeedback TerrainHostFeedback;
 

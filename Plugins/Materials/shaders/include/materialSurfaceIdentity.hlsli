@@ -2,8 +2,8 @@
 #define MATERIALS_MATERIAL_SURFACE_IDENTITY_HLSLI
 
 // What every material evaluation writer stores beside the closures (SurfaceContract.h's kEvaluationWrite targets): the guide
-// targets, motion and header as one write, and the pixel's identity and SARP record. The transitional writer
-// (materialSurfaceWrite.hlsli) and the compiled-program writer (materialProgramEvaluation.hlsli) share them.
+// targets, motion and header as one write, and the pixel's identity and SARP record. A host's own surface write
+// (materialHostSurfaceWrite.hlsli) and the compiled-program writer (materialProgramEvaluation.hlsli) share them.
 
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
 

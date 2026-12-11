@@ -1,16 +1,40 @@
 #ifndef MATERIALS_MATERIAL_SURFACE_HLSLI
 #define MATERIALS_MATERIAL_SURFACE_HLSLI
 
-// The surface built from a material's inputs (Materials_Module_Plan.md stage 7): closure 0, the slab's base layer
-// (MakeSlabMaterialBase), as material evaluation stores it, and the slab storage that holds the rest.
+// Closure 0 from a base colour, a metalness and an OpenPBR row (Materials_Module_Plan.md stage 7): the slab's base layer
+// (MakeSlabMaterialBaseFromRow), and the slab storage that holds the rest. BasicRenderer's terrain builds its closure with it
+// (Materials_Cutover.md C5); compiled programs build theirs in their kernel.
 
-#include "MaterialsShaders/include/materialInputs.hlsli"
 #include "MaterialsShaders/include/slabTypes.hlsli"
 #include "MaterialsShaders/include/slabStorage.hlsli"
 
-float PerceptualRoughnessToRoughness(float perceptualRoughness)
+// OpenPBR's defaults (OpenPBRMaterialParameters in MaterialDescription.h): the row of a surface with none.
+OpenPBRMaterialInfo DefaultOpenPBRMaterialInfo()
 {
-    return perceptualRoughness * perceptualRoughness;
+    OpenPBRMaterialInfo info = (OpenPBRMaterialInfo)0;
+    info.baseWeight = 1.0f;
+    info.baseColor = 0.8f.xxx;
+    info.subsurfaceColor = 0.8f.xxx;
+    info.subsurfaceRadius = 1.0f;
+    info.subsurfaceRadiusScale = float3(1.0f, 0.5f, 0.25f);
+    info.specularWeight = 1.0f;
+    info.specularColor = 1.0f.xxx;
+    info.specularRoughness = 0.3f;
+    info.specularIor = 1.5f;
+    info.specularAnisotropyRotationCosSin = float2(1.0f, 0.0f);
+    info.coatColor = 1.0f.xxx;
+    info.coatIor = 1.6f;
+    info.coatDarkening = 1.0f;
+    info.coatAnisotropyRotationCosSin = float2(1.0f, 0.0f);
+    info.fuzzColor = 1.0f.xxx;
+    info.fuzzRoughness = 0.5f;
+    info.transmissionColor = 1.0f.xxx;
+    info.transmissionDispersionAbbeNumber = 20.0f;
+    info.thinFilmThickness = 0.5f;
+    info.thinFilmIor = 1.4f;
+    info.emissionColor = 1.0f.xxx;
+    info.geometryOpacity = 1.0f;
+    return info;
 }
 
 float OpenPBRIorToF0(float ior)
@@ -34,12 +58,11 @@ float OpenPBRApplySpecularWeightToIor(float ior, float specularWeight)
     return OpenPBRIorFromF0(scaledF0);
 }
 
-// Closure 0 of a material: the slab's base layer (slabClosureSlab.hlsli: one GGX lobe with Schlick Fresnel from an RGB F0,
-// F90 from F0, over an EON diffuse), from the material's inputs and its OpenPBR row. Material evaluation stores it
-// (canonicalSurface.hlsl: BaseColorOpacity.rgb, SpecularAo.rgb), and terrain fills its fragment from it
-// (FillFragmentInfoFromBase). Metalness mixes the endpoints' parameters (TG 8.1): with B = base_color * base_weight,
-// the diffuse albedo is B (1 - m) and F0 = lerp(specular_color * F0(ior, specular_weight applied), B * specular_color, m).
-// The coat's F0 comes from coat_ior.
+// Closure 0: the slab's base layer (slabClosureSlab.hlsli: one GGX lobe with Schlick Fresnel from an RGB F0, F90 from F0, over an
+// EON diffuse), from a base colour, a metalness and an OpenPBR row. The terrain's evaluation stores it and its ray hits fill
+// their fragment from it (terrainMaterial.hlsli FillFragmentInfoFromBase). Metalness mixes the endpoints' parameters (TG 8.1):
+// with B = base_color * base_weight, the diffuse albedo is B (1 - m) and
+// F0 = lerp(specular_color * F0(ior, specular_weight applied), B * specular_color, m). The coat's F0 comes from coat_ior.
 struct SlabMaterialBase
 {
     float3 diffuseAlbedo;
@@ -65,11 +88,6 @@ SlabMaterialBase MakeSlabMaterialBaseFromRow(float3 albedo, float metallic, Open
     base.coatF0 = OpenPBRIorToF0(row.coatIor);
     base.coatDarkening = saturate(row.coatDarkening);
     return base;
-}
-
-SlabMaterialBase MakeSlabMaterialBase(MaterialInputs m)
-{
-    return MakeSlabMaterialBaseFromRow(m.albedo, m.metallic, LoadOpenPBRMaterialInfo(m.openPBRMaterialDataIndex));
 }
 
 #endif // MATERIALS_MATERIAL_SURFACE_HLSLI

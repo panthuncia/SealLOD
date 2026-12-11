@@ -1,42 +1,10 @@
 #ifndef CLOD_RESOLVE_VOXEL_HLSLI
 #define CLOD_RESOLVE_VOXEL_HLSLI
 
-// Material evaluation for a pixel the voxel rasterizer wrote. The voxel's surface comes from the geometry fetch
-// (ClodFetchVoxel, clod/clodFetch.hlsli). A terrain variant (PSO_TERRAIN) evaluates the terrain there instead.
-// Requires clodResolveTypes.hlsli.
+// The terrain's evaluation for a pixel the voxel rasterizer wrote. The voxel's geometry comes from the fetch (ClodFetchVoxel,
+// clod/clodFetch.hlsli). Content voxels evaluate through their program's voxel variant. Requires clodResolveTypes.hlsli.
 
-MaterialInputs BuildVoxelMaterialInputs(
-    MaterialInfo materialInfo,
-    uint materialFlags,
-    float3 normalWS,
-    float3 posWS,
-    float2 uv,
-    float2 dUVdx,
-    float2 dUVdy,
-    float opacity)
-{
-    MaterialUvCache uvCache = BuildSingleUvCache(uv, dUVdx, dUVdy);
-    ApplyMaterialUvTransformToCache(uvCache, materialInfo);
-    const uint voxelMaterialFlags = materialFlags & ~(MATERIAL_NORMAL_MAP | MATERIAL_PARALLAX | MATERIAL_GEOMETRIC_DISPLACEMENT);
-    MaterialUvBindings uvBindings = BuildMaterialUvBindings(materialInfo, voxelMaterialFlags, uvCache);
-
-    MaterialInputs inputs;
-    SampleMaterialFromUvCacheRuntime(
-        uvCache,
-        uvBindings,
-        normalWS,
-        posWS,
-        float3(1.0f, 1.0f, 1.0f),
-        materialInfo,
-        voxelMaterialFlags,
-        float3(0.0f, 0.0f, 0.0f),
-        float3(0.0f, 0.0f, 0.0f),
-        inputs);
-    inputs.opacity *= opacity;
-    return inputs;
-}
-
-// Fills a resolve sample from a voxel geometry sample, evaluating the voxel's material.
+// Fills a resolve sample from a voxel geometry sample, evaluating the terrain there.
 bool ResolveClodVoxelCommonSample(ClodGeometrySample geo, out ClodResolvedCommonSample sample)
 {
     sample = (ClodResolvedCommonSample)0;
@@ -64,23 +32,11 @@ bool ResolveClodVoxelCommonSample(ClodGeometrySample geo, out ClodResolvedCommon
     sample.dpdyWS = geo.dpdyWS;
     sample.motionVector = geo.motionVector;
     sample.materialFlags = materialFlags;
-#if defined(PSO_TERRAIN)
-    // Terrain's own surface at the voxel (terrainMaterial.hlsli), never MaterialInputs.
+    // Terrain's own surface at the voxel (terrainMaterial.hlsli).
     sample.terrain = (BrTerrainMaterial)0;
     sample.terrain.surface = BrTerrainEvaluate(materialFlags, materialInfo.terrainSetIndex, geo.positionWS, geo.dpdxWS, geo.dpdyWS, geo.normalWS,
         geo.vertexColor);
     sample.terrain.surface.opacity *= geo.voxelOpacity;
-#else
-    sample.materialInputs = BuildVoxelMaterialInputs(
-        materialInfo,
-        materialFlags,
-        geo.normalWS,
-        geo.positionWS,
-        geo.voxelUv.uv,
-        geo.voxelUv.dUVdx,
-        geo.voxelUv.dUVdy,
-        geo.voxelOpacity);
-#endif
     return true;
 }
 

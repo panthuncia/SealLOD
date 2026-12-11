@@ -5,7 +5,7 @@
 // Materials_Program_Bins.md): one atomic per wave on the pool's cursor. The wave's complex lanes share a record size R, the
 // largest of their bounds, and take records 0..k-1 of the wave's blocks of 32. The pool is content-sized (SurfaceContract.h): a
 // wave whose records do not fit gets none, and its complex pixels are stored as their simple projection until the host has grown
-// it. Writers: the transitional writer (materialSurfaceWrite.hlsli) and the host's own surfaces (BasicRenderer's terrain).
+// it. Writers: the host's own surfaces (materialHostSurfaceWrite.hlsli; BasicRenderer's terrain).
 //
 // The includer defines MATERIALS_RECORD_POOL_STORE (surfaceRecord.hlsli) before including this, and the host implements
 // MaterialsHostSurfaceTarget (surfaceTargets.hlsli).

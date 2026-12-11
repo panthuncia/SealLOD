@@ -31,8 +31,8 @@
 #if defined(FORM_SURFACE_CLASS) && FORM_SURFACE_CLASS == 3 && !defined(MATERIALS_FORM_MAX_CLOSURES)
 #define MATERIALS_FORM_MAX_CLOSURES 2
 #endif
-// The general class and the any-class surface hold 3 closures while the transitional writer stores at most 3 (base, coat,
-// fuzz: materialSurfaceWrite.hlsli). Sizing them for the format's 4 doubles the term slots (15 against 7) and costs the
+// The general class and the any-class surface hold 3 closures (base, coat, fuzz: what the deleted transitional writer stored;
+// stage 14d). Sizing them for the format's 4 doubles the term slots (15 against 7) and costs the
 // general class more (Materials_Renderer_Storage.md §5). A pixel with more closures than the surface holds is lit by its
 // simple projection (FormSurfaceLoad). Compiled programs (stage 3) lift this with a 4-closure permutation.
 #if !defined(MATERIALS_FORM_MAX_CLOSURES)

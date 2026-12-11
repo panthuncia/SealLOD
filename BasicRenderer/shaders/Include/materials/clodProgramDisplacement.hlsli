@@ -8,12 +8,13 @@
 // (MATERIALS_DISPLACEMENT_DISPATCH, a host displacement variant) and its Reyes fetch variant is live, so the dicing and the
 // program fetch (MaterialsHost/materials_program_pixel.hlsli) read the same bit and displace alike.
 //
-// The arithmetic is the fixed atlas path's (reyesPatchCommon.hlsli ReyesEvaluateDisplacedPatchTriangle): each micro-triangle
-// corner moves along its interpolated normal by the program's value times the row's renderer scale
-// (ReyesGeometricDisplacementGlobalScale) and the distance fade (CLodReyesDisplacementFade). The program evaluates at the corner
-// as a point (materials_program_host.hlsli, Points): the height's UV set at the corner, zero gradients, so the base mip. A
-// height role with no texture displaces by 0, as the fixed path without a height map. A row whose atlas height is not
-// resident (heightMapIndex 0) is not displaced, as in the fixed path.
+// The arithmetic is the fixed path's (reyesPatchCommon.hlsli ReyesEvaluateDisplacedPatchTriangle, which since stage 14d displaces
+// only terrain; the object height atlas path it replaced did the same): each micro-triangle corner moves along its interpolated
+// normal by the program's value times the row's renderer scale (ReyesGeometricDisplacementGlobalScale) and the distance fade
+// (CLodReyesDisplacementFade). The program evaluates at the corner as a point (materials_program_host.hlsli, Points): the
+// height's UV set at the corner, zero gradients, so the base mip. A height role with no texture displaces by 0. A row whose
+// height atlas is not resident (heightMapIndex 0) is not displaced: the atlas streams separately (HeightAtlasStreamer), and the
+// row's bounds and the dicing must agree while it is absent.
 //
 // The dicing passes include this through clodHostDisplacement.hlsli: with MATERIALS_DISPLACEMENT_DISPATCH, the host has only
 // points (MATERIALS_HOST_POINT_ONLY), and the dispatch file defines

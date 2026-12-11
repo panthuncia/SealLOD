@@ -1,8 +1,10 @@
 #ifndef __REYES_PATCH_COMMON_HLSLI__
 #define __REYES_PATCH_COMMON_HLSLI__
 
-// BasicRenderer's Reyes displacement: material height maps, object triplanar height and terrain heights, behind the CLod
-// displacement interface (include/materials/clodHostDisplacement.hlsli). The patch geometry and camera-derivative helpers it
+// BasicRenderer's fixed Reyes displacement, terrain heights (the terrain RVT, else the direct terrain sample), behind the CLod
+// displacement interface (include/materials/clodHostDisplacement.hlsli), and the displacement settings content shares. Content
+// displaces only through its program (clodProgramDisplacement.hlsli; stage 14b): the object height atlas, triplanar height and
+// material height maps were deleted in stage 14d. The patch geometry and camera-derivative helpers it
 // builds on are CLod's (include/clod/clodReyesPatch*.hlsli), included where their text used to be so the preprocessed order
 // is unchanged.
 
@@ -13,8 +15,6 @@
 #include "CLodShaders/include/clodScene.hlsli"
 
 #include "CLodShaders/include/clodReyesPatch.hlsli"
-
-static const uint OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT = 2u;
 
 float ReyesGeometricDisplacementGlobalScale(uint materialFlags)
 {
@@ -90,18 +90,6 @@ float ReyesGeometricDisplacementMagnitude(MaterialEvalInfo materialInfo)
 
 #include "CLodShaders/include/clodReyesPatchCamera.hlsli"
 
-float2 ReyesEstimateUvDerivative(MaterialInfo materialInfo, ClodCullingCamera camera, float depth)
-{
-    const float worldUnitsPerPixel = ReyesEstimateWorldUnitsPerPixel(camera, depth);
-    return max(materialInfo.reyesUvDensity, 1.0e-6f.xx) * worldUnitsPerPixel;
-}
-
-float2 ReyesEstimateUvDerivative(MaterialEvalInfo materialInfo, ClodCullingCamera camera, float depth)
-{
-    const float worldUnitsPerPixel = ReyesEstimateWorldUnitsPerPixel(camera, depth);
-    return max(materialInfo.reyesUvDensity, 1.0e-6f.xx) * worldUnitsPerPixel;
-}
-
 #include "CLodShaders/include/clodReyesPatchScreenDerivatives.hlsli"
 
 bool ReyesEstimateTerrainDerivativesFromPatch(
@@ -137,513 +125,6 @@ bool ReyesEstimateTerrainDerivativesFromPatch(
     return all(isfinite(dpdxWS)) && all(isfinite(dpdyWS));
 }
 
-bool ReyesEstimateUvDerivativesFromPatch(
-    ClodCullingCamera camera,
-    float3 position0WS,
-    float3 position1WS,
-    float3 position2WS,
-    float2 uv0,
-    float2 uv1,
-    float2 uv2,
-    out float2 dUVdx,
-    out float2 dUVdy)
-{
-    return ReyesEstimateFloat2DerivativesFromPatch(
-        camera,
-        position0WS,
-        position1WS,
-        position2WS,
-        uv0,
-        uv1,
-        uv2,
-        dUVdx,
-        dUVdy);
-}
-
-float ReyesSampleMaterialDisplacementOffset(
-    MaterialInfo materialInfo,
-    float2 uv,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    const float2 sampleUv = saturate(uv);
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        if (materialInfo.heightMapIndex == 0u)
-        {
-            return 0.0f;
-        }
-        Texture2D<float4> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-        SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-        const float heightValue = saturate(ObjectReyesSampleAtlasHeightSmooth(heightTexture, heightSampler, sampleUv));
-        return lerp(
-            materialInfo.geometricDisplacementMin,
-            materialInfo.geometricDisplacementMax,
-            heightValue);
-    }
-
-    Texture2D<float4> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-    SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-    // The material's KHR_texture_transform; the baked height atlas above has its own UV set and takes none.
-    float2 materialUv = uv;
-    float2 materialDUVdx = dUVdx;
-    float2 materialDUVdy = dUVdy;
-    TransformMaterialUvAndGradients(materialInfo, materialUv, materialDUVdx, materialDUVdy);
-    const float4 heightSample = useUvDerivatives
-        ? heightTexture.SampleGrad(heightSampler, materialUv, materialDUVdx, materialDUVdy)
-        : heightTexture.SampleLevel(heightSampler, materialUv, 0.0f);
-    const float heightValue = saturate(heightSample.r);
-    return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-}
-
-float ReyesSampleMaterialDisplacementOffset(
-    MaterialEvalInfo materialInfo,
-    float2 uv,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    const float2 sampleUv = saturate(uv);
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        if (materialInfo.heightMapIndex == 0u)
-        {
-            return 0.0f;
-        }
-        Texture2D<float4> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-        SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-        const float heightValue = saturate(ObjectReyesSampleAtlasHeightSmooth(heightTexture, heightSampler, sampleUv));
-        return lerp(
-            materialInfo.geometricDisplacementMin,
-            materialInfo.geometricDisplacementMax,
-            heightValue);
-    }
-
-    Texture2D<float4> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-    SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-    // The material's KHR_texture_transform; the baked height atlas above has its own UV set and takes none.
-    float2 materialUv = uv;
-    float2 materialDUVdx = dUVdx;
-    float2 materialDUVdy = dUVdy;
-    TransformMaterialUvAndGradients(materialInfo, materialUv, materialDUVdx, materialDUVdy);
-    const float4 heightSample = useUvDerivatives
-        ? heightTexture.SampleGrad(heightSampler, materialUv, materialDUVdx, materialDUVdy)
-        : heightTexture.SampleLevel(heightSampler, materialUv, 0.0f);
-    const float heightValue = saturate(heightSample.r);
-    return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-}
-
-float ReyesSampleMaterialDisplacementOffset(MaterialInfo materialInfo, float2 uv, ClodCullingCamera camera, float depth)
-{
-    const float2 uvDerivative = ReyesEstimateUvDerivative(materialInfo, camera, depth);
-    return ReyesSampleMaterialDisplacementOffset(materialInfo, uv, true, float2(uvDerivative.x, 0.0f), float2(0.0f, uvDerivative.y));
-}
-
-float ReyesSampleMaterialDisplacementOffset(MaterialEvalInfo materialInfo, float2 uv, ClodCullingCamera camera, float depth)
-{
-    const float2 uvDerivative = ReyesEstimateUvDerivative(materialInfo, camera, depth);
-    return ReyesSampleMaterialDisplacementOffset(materialInfo, uv, true, float2(uvDerivative.x, 0.0f), float2(0.0f, uvDerivative.y));
-}
-
-float ReyesSampleDisplacementOffset(MaterialInfo materialInfo, float3 positionOS, float2 uv, ClodCullingCamera camera, float depth)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        float3 dpdxWS;
-        float3 dpdyWS;
-        ReyesEstimateStableTerrainDerivatives(camera, positionOS, dpdxWS, dpdyWS);
-        const float heightValue = saturate(TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(materialInfo.terrainSetIndex, positionOS, dpdxWS, dpdyWS));
-        return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-    }
-
-    return ReyesSampleMaterialDisplacementOffset(materialInfo, uv, camera, depth);
-}
-
-float ReyesSampleDisplacementOffset(
-    MaterialInfo materialInfo,
-    float3 positionOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        // Geometric displacement must be edge-deterministic. Per-microtriangle
-        // projected derivatives can choose different RVT clips for the same
-        // shared edge point, so terrain RVT mip selection uses the point itself.
-        float3 terrainDpdxWS;
-        float3 terrainDpdyWS;
-        ReyesEstimateStableTerrainDerivatives(camera, positionOS, terrainDpdxWS, terrainDpdyWS);
-        const float heightValue = saturate(TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(materialInfo.terrainSetIndex, positionOS, terrainDpdxWS, terrainDpdyWS));
-        return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-    }
-
-    return useUvDerivatives
-        ? ReyesSampleMaterialDisplacementOffset(materialInfo, uv, true, dUVdx, dUVdy)
-        : ReyesSampleMaterialDisplacementOffset(materialInfo, uv, camera, depth);
-}
-
-float ReyesSampleDisplacementOffset(MaterialEvalInfo materialInfo, float3 positionOS, float2 uv, ClodCullingCamera camera, float depth)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        float3 dpdxWS;
-        float3 dpdyWS;
-        ReyesEstimateStableTerrainDerivatives(camera, positionOS, dpdxWS, dpdyWS);
-        const float heightValue = saturate(TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(materialInfo.terrainSetIndex, positionOS, dpdxWS, dpdyWS));
-        return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-    }
-
-    return ReyesSampleMaterialDisplacementOffset(materialInfo, uv, camera, depth);
-}
-
-float ReyesSampleDisplacementOffset(
-    MaterialEvalInfo materialInfo,
-    float3 positionOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        // Geometric displacement must be edge-deterministic. Per-microtriangle
-        // projected derivatives can choose different RVT clips for the same
-        // shared edge point, so terrain RVT mip selection uses the point itself.
-        float3 terrainDpdxWS;
-        float3 terrainDpdyWS;
-        ReyesEstimateStableTerrainDerivatives(camera, positionOS, terrainDpdxWS, terrainDpdyWS);
-        const float heightValue = saturate(TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(materialInfo.terrainSetIndex, positionOS, terrainDpdxWS, terrainDpdyWS));
-        return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-    }
-
-    return useUvDerivatives
-        ? ReyesSampleMaterialDisplacementOffset(materialInfo, uv, true, dUVdx, dUVdy)
-        : ReyesSampleMaterialDisplacementOffset(materialInfo, uv, camera, depth);
-}
-
-void ReyesObjectSurfaceDerivativeBasis(float3 normalOS, out float3 dpdxOS, out float3 dpdyOS)
-{
-    const float3 n = normalize(normalOS);
-    const float3 up = abs(n.z) < 0.9f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
-    dpdxOS = normalize(cross(up, n));
-    dpdyOS = normalize(cross(n, dpdxOS));
-}
-
-float ReyesSampleObjectSurfaceDisplacementOffset(MaterialInfo materialInfo, float3 positionOS, float3 normalOS)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-    Texture2D<float> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-    SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-    float3 dpdxOS;
-    float3 dpdyOS;
-    ReyesObjectSurfaceDerivativeBasis(normalOS, dpdxOS, dpdyOS);
-    MaterialTextureFeedback unusedFeedback;
-    InitializeMaterialTextureFeedback(unusedFeedback);
-    const float heightValue = saturate(ObjectSurfaceSampleTriplanarHeight(
-        heightTexture,
-        heightSampler,
-        materialInfo.heightStreamingTextureID,
-        positionOS,
-        normalOS,
-        dpdxOS,
-        dpdyOS,
-        max(materialInfo.objectSurfaceTexelDensity, 1.0e-6f),
-        unusedFeedback));
-    return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-}
-
-float ReyesSampleObjectSurfaceDisplacementOffset(MaterialEvalInfo materialInfo, float3 positionOS, float3 normalOS)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-    Texture2D<float> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-    SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-    float3 dpdxOS;
-    float3 dpdyOS;
-    ReyesObjectSurfaceDerivativeBasis(normalOS, dpdxOS, dpdyOS);
-    MaterialTextureFeedback unusedFeedback;
-    InitializeMaterialTextureFeedback(unusedFeedback);
-    const float heightValue = saturate(ObjectSurfaceSampleTriplanarHeight(
-        heightTexture,
-        heightSampler,
-        materialInfo.heightStreamingTextureID,
-        positionOS,
-        normalOS,
-        dpdxOS,
-        dpdyOS,
-        max(materialInfo.objectSurfaceTexelDensity, 1.0e-6f),
-        unusedFeedback));
-    return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-}
-
-float ReyesSampleObjectDisplacementOffset(MaterialInfo materialInfo, float3 positionOS, float3 normalOS, float2 uv, ClodCullingCamera camera, float depth)
-{
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth);
-    }
-    if ((materialInfo.materialFlags & MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) != 0u)
-    {
-        return ReyesSampleObjectSurfaceDisplacementOffset(materialInfo, positionOS, normalOS);
-    }
-    return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth);
-}
-
-float ReyesSampleObjectDisplacementOffset(
-    MaterialInfo materialInfo,
-    float3 positionOS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth, useUvDerivatives, dUVdx, dUVdy);
-    }
-    if ((materialInfo.materialFlags & MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) != 0u)
-    {
-        return ReyesSampleObjectSurfaceDisplacementOffset(materialInfo, positionOS, normalOS);
-    }
-    return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth, useUvDerivatives, dUVdx, dUVdy);
-}
-
-float ReyesSampleObjectDisplacementOffset(MaterialEvalInfo materialInfo, float3 positionOS, float3 normalOS, float2 uv, ClodCullingCamera camera, float depth)
-{
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth);
-    }
-    if ((materialInfo.materialFlags & MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) != 0u)
-    {
-        return ReyesSampleObjectSurfaceDisplacementOffset(materialInfo, positionOS, normalOS);
-    }
-    return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth);
-}
-
-float ReyesSampleObjectDisplacementOffset(
-    MaterialEvalInfo materialInfo,
-    float3 positionOS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth, useUvDerivatives, dUVdx, dUVdy);
-    }
-    if ((materialInfo.materialFlags & MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) != 0u)
-    {
-        return ReyesSampleObjectSurfaceDisplacementOffset(materialInfo, positionOS, normalOS);
-    }
-    return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv, camera, depth, useUvDerivatives, dUVdx, dUVdy);
-}
-
-float3 ReyesApplyGeometricDisplacement(MaterialInfo materialInfo, float3 positionOS, float3 normalOS, float2 uv, ClodCullingCamera camera, float depth)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(materialInfo, positionOS, normalOS, uv, camera, depth) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
-float3 ReyesApplyGeometricDisplacement(
-    MaterialInfo materialInfo,
-    float3 positionOS,
-    float3 positionWS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    float reyesFadeStartDistance,
-    float reyesFadeEndDistance)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(materialInfo, positionOS, normalOS, uv, camera, depth) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo) *
-        CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, positionWS);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
-float3 ReyesApplyGeometricDisplacement(
-    MaterialInfo materialInfo,
-    float3 positionOS,
-    float3 positionWS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy,
-    float reyesFadeStartDistance,
-    float reyesFadeEndDistance)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(
-        materialInfo,
-        positionOS,
-        normalOS,
-        uv,
-        camera,
-        depth,
-        useUvDerivatives,
-        dUVdx,
-        dUVdy) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo) *
-        CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, positionWS);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
-float3 ReyesApplyGeometricDisplacement(
-    MaterialInfo materialInfo,
-    float3 positionOS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(
-        materialInfo,
-        positionOS,
-        normalOS,
-        uv,
-        camera,
-        depth,
-        useUvDerivatives,
-        dUVdx,
-        dUVdy) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
-float3 ReyesApplyGeometricDisplacement(MaterialEvalInfo materialInfo, float3 positionOS, float3 normalOS, float2 uv, ClodCullingCamera camera, float depth)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(materialInfo, positionOS, normalOS, uv, camera, depth) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
-float3 ReyesApplyGeometricDisplacement(
-    MaterialEvalInfo materialInfo,
-    float3 positionOS,
-    float3 positionWS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    float reyesFadeStartDistance,
-    float reyesFadeEndDistance)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(materialInfo, positionOS, normalOS, uv, camera, depth) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo) *
-        CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, positionWS);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
-float3 ReyesApplyGeometricDisplacement(
-    MaterialEvalInfo materialInfo,
-    float3 positionOS,
-    float3 positionWS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy,
-    float reyesFadeStartDistance,
-    float reyesFadeEndDistance)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(
-        materialInfo,
-        positionOS,
-        normalOS,
-        uv,
-        camera,
-        depth,
-        useUvDerivatives,
-        dUVdx,
-        dUVdy) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo) *
-        CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, positionWS);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
-float3 ReyesApplyGeometricDisplacement(
-    MaterialEvalInfo materialInfo,
-    float3 positionOS,
-    float3 normalOS,
-    float2 uv,
-    ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(
-        materialInfo,
-        positionOS,
-        normalOS,
-        uv,
-        camera,
-        depth,
-        useUvDerivatives,
-        dUVdx,
-        dUVdy) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo);
-    return positionOS + normalize(normalOS) * displacementOffset;
-}
-
 void ReyesApplyGeometricDisplacement3(
     MaterialEvalInfo materialInfo,
     inout float3 position0OS,
@@ -655,14 +136,7 @@ void ReyesApplyGeometricDisplacement3(
     float3 normal0OS,
     float3 normal1OS,
     float3 normal2OS,
-    float2 uv0,
-    float2 uv1,
-    float2 uv2,
     ClodCullingCamera camera,
-    float depth,
-    bool useUvDerivatives,
-    float2 dUVdx,
-    float2 dUVdy,
     float reyesFadeStartDistance,
     float reyesFadeEndDistance)
 {
@@ -671,6 +145,7 @@ void ReyesApplyGeometricDisplacement3(
         return;
     }
 
+    // Terrain only: content displaces through its program.
     if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
     {
         float3 terrainDpdx0WS;
@@ -714,79 +189,7 @@ void ReyesApplyGeometricDisplacement3(
             (lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, saturate(height2)) *
             displacementScale *
             CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, position2WS));
-        return;
     }
-
-    position0OS = ReyesApplyGeometricDisplacement(materialInfo, position0OS, position0WS, normal0OS, uv0, camera, depth, useUvDerivatives, dUVdx, dUVdy, reyesFadeStartDistance, reyesFadeEndDistance);
-    position1OS = ReyesApplyGeometricDisplacement(materialInfo, position1OS, position1WS, normal1OS, uv1, camera, depth, useUvDerivatives, dUVdx, dUVdy, reyesFadeStartDistance, reyesFadeEndDistance);
-    position2OS = ReyesApplyGeometricDisplacement(materialInfo, position2OS, position2WS, normal2OS, uv2, camera, depth, useUvDerivatives, dUVdx, dUVdy, reyesFadeStartDistance, reyesFadeEndDistance);
-}
-
-float ReyesSampleMaterialDisplacementOffset(MaterialInfo materialInfo, float2 uv)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    const float2 sampleUv = materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT
-        ? saturate(uv)
-        : uv;
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        if (materialInfo.heightMapIndex == 0u)
-        {
-            return 0.0f;
-        }
-        Texture2D<float4> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-        SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-        const float heightValue = saturate(ObjectReyesSampleAtlasHeightSmooth(heightTexture, heightSampler, sampleUv));
-        return lerp(
-            materialInfo.geometricDisplacementMin,
-            materialInfo.geometricDisplacementMax,
-            heightValue);
-    }
-
-    Texture2D<float4> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-    SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-    const float heightValue = saturate(heightTexture.SampleLevel(heightSampler, TransformMaterialUv(materialInfo, sampleUv), 0.0f).r);
-    return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-}
-
-float ReyesSampleDisplacementOffset(MaterialInfo materialInfo, float3 positionOS, float2 uv)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        const float heightValue = saturate(TerrainSampleGeometricHeightDirect(materialInfo.terrainSetIndex, positionOS));
-        return lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, heightValue);
-    }
-
-    return ReyesSampleMaterialDisplacementOffset(materialInfo, uv);
-}
-
-float ReyesSampleObjectDisplacementOffset(MaterialInfo materialInfo, float3 positionOS, float3 normalOS, float2 uv)
-{
-    if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-    {
-        return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv);
-    }
-    if ((materialInfo.materialFlags & MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) != 0u)
-    {
-        return ReyesSampleObjectSurfaceDisplacementOffset(materialInfo, positionOS, normalOS);
-    }
-    return ReyesSampleDisplacementOffset(materialInfo, positionOS, uv);
-}
-
-float3 ReyesApplyGeometricDisplacement(MaterialInfo materialInfo, float3 positionOS, float3 normalOS, float2 uv)
-{
-    const float displacementOffset = ReyesSampleObjectDisplacementOffset(materialInfo, positionOS, normalOS, uv) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo);
-    return positionOS + normalize(normalOS) * displacementOffset;
 }
 
 void ReyesEvaluateDisplacedPatchTriangle(
@@ -833,6 +236,7 @@ void ReyesEvaluateDisplacedPatchTriangle(
         const float3 patchNormal1 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary1));
         const float3 patchNormal2 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary2));
 
+        // Terrain only: content displaces through its program.
         if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
         {
             float3 terrainDpdx0WS;
@@ -875,63 +279,6 @@ void ReyesEvaluateDisplacedPatchTriangle(
                 ReyesGeometricDisplacementGlobalScale(materialInfo) *
                 CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition2WS);
         }
-        else
-        {
-            const float2 patchUv0 = ReyesInterpolateFloat2Precise(sourceUv0, sourceUv1, sourceUv2, sourceBary0);
-            const float2 patchUv1 = ReyesInterpolateFloat2Precise(sourceUv0, sourceUv1, sourceUv2, sourceBary1);
-            const float2 patchUv2 = ReyesInterpolateFloat2Precise(sourceUv0, sourceUv1, sourceUv2, sourceBary2);
-            const float3 patchPosition0WS = mul(float4(patchPosition0, 1.0f), objectModelMatrix).xyz;
-            const float3 patchPosition1WS = mul(float4(patchPosition1, 1.0f), objectModelMatrix).xyz;
-            const float3 patchPosition2WS = mul(float4(patchPosition2, 1.0f), objectModelMatrix).xyz;
-            if (materialInfo.objectSurfaceSamplingMode == OBJECT_SURFACE_SAMPLING_ATLAS_BAKED_HEIGHT)
-            {
-                // The height atlas streams in separately from the material's own
-                // textures (HeightAtlasStreamer), so heightMapIndex is 0 whenever
-                // the atlas for this cell is not resident yet or has been evicted.
-                // Index 0 is the "no texture" sentinel every other atlas sampling
-                // site tests for; sampling it here reads an unrelated descriptor
-                // as a Texture2D and the resulting displacement propagates into
-                // the patch bounds that workGraphCulling.hlsl culls against, so
-                // the object disappears instead of merely rendering flat.
-                if (materialInfo.heightMapIndex != 0u)
-                {
-                    Texture2D<float4> heightTexture = ResourceDescriptorHeap[NonUniformResourceIndex(ResolveMaterialTextureDescriptor(materialInfo.heightMapIndex, materialInfo.heightStreamingTextureID))];
-                    SamplerState heightSampler = SamplerDescriptorHeap[NonUniformResourceIndex(materialInfo.heightSamplerIndex)];
-                    const float displacementScale = ReyesGeometricDisplacementGlobalScale(materialInfo);
-                    const float displacementRange = materialInfo.geometricDisplacementMax - materialInfo.geometricDisplacementMin;
-                    const float displacement0 = (materialInfo.geometricDisplacementMin + displacementRange *
-                        saturate(ObjectReyesSampleAtlasHeightSmooth(heightTexture, heightSampler, patchUv0))) * displacementScale;
-                    const float displacement1 = (materialInfo.geometricDisplacementMin + displacementRange *
-                        saturate(ObjectReyesSampleAtlasHeightSmooth(heightTexture, heightSampler, patchUv1))) * displacementScale;
-                    const float displacement2 = (materialInfo.geometricDisplacementMin + displacementRange *
-                        saturate(ObjectReyesSampleAtlasHeightSmooth(heightTexture, heightSampler, patchUv2))) * displacementScale;
-                    patchPosition0 += patchNormal0 * displacement0 *
-                        CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition0WS);
-                    patchPosition1 += patchNormal1 * displacement1 *
-                        CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition1WS);
-                    patchPosition2 += patchNormal2 * displacement2 *
-                        CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition2WS);
-                }
-            }
-            else
-            {
-                float2 dUVdx = 0.0f.xx;
-                float2 dUVdy = 0.0f.xx;
-                const bool useUvDerivatives = ReyesEstimateUvDerivativesFromPatch(
-                    camera,
-                    patchPosition0WS,
-                    patchPosition1WS,
-                    patchPosition2WS,
-                    patchUv0,
-                    patchUv1,
-                    patchUv2,
-                    dUVdx,
-                    dUVdy);
-                patchPosition0 = ReyesApplyGeometricDisplacement(materialInfo, patchPosition0, patchPosition0WS, patchNormal0, patchUv0, camera, patchDepth, useUvDerivatives, dUVdx, dUVdy, reyesFadeStartDistance, reyesFadeEndDistance);
-                patchPosition1 = ReyesApplyGeometricDisplacement(materialInfo, patchPosition1, patchPosition1WS, patchNormal1, patchUv1, camera, patchDepth, useUvDerivatives, dUVdx, dUVdy, reyesFadeStartDistance, reyesFadeEndDistance);
-                patchPosition2 = ReyesApplyGeometricDisplacement(materialInfo, patchPosition2, patchPosition2WS, patchNormal2, patchUv2, camera, patchDepth, useUvDerivatives, dUVdx, dUVdy, reyesFadeStartDistance, reyesFadeEndDistance);
-            }
-        }
     }
 }
 
@@ -973,12 +320,17 @@ void ReyesEvaluateDisplacedPatchTriangle(
         const float3 patchNormal0 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary0));
         const float3 patchNormal1 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary1));
         const float3 patchNormal2 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary2));
-        const float2 patchUv0 = ReyesInterpolateFloat2Precise(sourceUv0, sourceUv1, sourceUv2, sourceBary0);
-        const float2 patchUv1 = ReyesInterpolateFloat2Precise(sourceUv0, sourceUv1, sourceUv2, sourceBary1);
-        const float2 patchUv2 = ReyesInterpolateFloat2Precise(sourceUv0, sourceUv1, sourceUv2, sourceBary2);
-        patchPosition0 = ReyesApplyGeometricDisplacement(materialInfo, patchPosition0, patchNormal0, patchUv0);
-        patchPosition1 = ReyesApplyGeometricDisplacement(materialInfo, patchPosition1, patchNormal1, patchUv1);
-        patchPosition2 = ReyesApplyGeometricDisplacement(materialInfo, patchPosition2, patchNormal2, patchUv2);
+        // Terrain only (the direct terrain height at the base mip): content displaces through its program.
+        if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u && ReyesGeometricDisplacementEnabled(materialInfo))
+        {
+            const float scale = ReyesGeometricDisplacementGlobalScale(materialInfo);
+            const float height0 = saturate(TerrainSampleGeometricHeightDirect(materialInfo.terrainSetIndex, patchPosition0));
+            const float height1 = saturate(TerrainSampleGeometricHeightDirect(materialInfo.terrainSetIndex, patchPosition1));
+            const float height2 = saturate(TerrainSampleGeometricHeightDirect(materialInfo.terrainSetIndex, patchPosition2));
+            patchPosition0 += normalize(patchNormal0) * (lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, height0) * scale);
+            patchPosition1 += normalize(patchNormal1) * (lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, height1) * scale);
+            patchPosition2 += normalize(patchNormal2) * (lerp(materialInfo.geometricDisplacementMin, materialInfo.geometricDisplacementMax, height2) * scale);
+        }
     }
 }
 

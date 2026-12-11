@@ -4,10 +4,11 @@
 // The terrain's surface as a canonical tree (terrainMaterial.hlsli): one slab closure, the base layer with the OpenPBR defaults,
 // with the dominant layer's glint. Evaluation encodes it (terrainSurfaceWrite.hlsli); the path tracer lights it in registers.
 //
-// The includer sets MATERIALS_FORM_MAX_CLOSURES and the closure table loaders, as for materialSurfaceTree.hlsli.
+// The includer sets MATERIALS_FORM_MAX_CLOSURES (1 holds this tree) and the closure table loaders.
 
 #include "include/materials/terrainMaterial.hlsli"
-#include "MaterialsShaders/include/materialSurfaceTree.hlsli"
+#include "MaterialsShaders/include/surfaceRecord.hlsli" // MaterialsTree, MaterialsF90FromF0; its encoder only with the pool macros
+#include "MaterialsShaders/include/slabGlint.hlsli"
 
 // normalWS is the closure's shading normal (a ray hit passes it on the hit's side).
 MaterialsTree BrTerrainSurfaceTree(TerrainSurface surface, float3 normalWS)

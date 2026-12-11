@@ -11,6 +11,7 @@
 
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
+#include "include/materialTextureStreaming.hlsli"
 #include "include/materialFlags.hlsli"
 #include "include/clodAlphaCutoff.hlsli"
 #include "include/clodRayTracingAlpha.hlsli"

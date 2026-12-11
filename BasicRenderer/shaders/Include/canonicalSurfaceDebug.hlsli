@@ -1,8 +1,10 @@
 #ifndef CANONICAL_SURFACE_DEBUG_HLSLI
 #define CANONICAL_SURFACE_DEBUG_HLSLI
 
-// The debug views of material evaluation. Only compiled into variants that can show them.
-// Requires clodResolveCommon.hlsli.
+// The debug views of the terrain's evaluation (MaterialsHost/materials_evaluation.hlsli). Only compiled into variants that can
+// show them. Requires clodResolveCommon.hlsli.
+
+#include "MaterialsShaders/include/materialDebug.hlsli"
 
 bool CLodAssemblyPartDebugColorFromVisKey(uint64_t vis, out float3 debugColor)
 {
@@ -138,7 +140,6 @@ bool CLodAssemblyDirectPartIdFromVisKey(uint64_t vis, out uint directPartId)
     return true;
 }
 
-#if defined(PSO_TERRAIN)
 // The evaluation's own material views (MaterialWriteDebugView, materials.debug.v1) for the terrain's own surface. The surface
 // views come from the stored surface (MaterialsDebugViewFromSurface), as for every writer.
 bool BrTerrainWriteDebugView(uint2 pixel, uint view, TerrainSurface surface)
@@ -161,7 +162,6 @@ bool BrTerrainWriteDebugView(uint2 pixel, uint view, TerrainSurface surface)
         return false;
     }
 }
-#endif
 
 void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType, ClodGBufferDebugSample sample)
 {
@@ -177,21 +177,12 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
             VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX != 0xFFFFFFFFu;
     }
 
-    // The material's own views go through the module (materials.debug.v1); the geometry and terrain views are the host's. A
-    // terrain variant's pixel is the terrain's own surface; any other variant shows the terrain views of an empty one.
-#if defined(PSO_TERRAIN)
+    // The evaluation's own views (materials.debug.v1) from the terrain's surface; the geometry and terrain views are the host's.
     const TerrainSurface terrain = sample.terrain.surface;
     if (BrTerrainWriteDebugView(pixel, MaterialsHostDebugView(), terrain))
     {
         return;
     }
-#else
-    const TerrainSurface terrain = BrTerrainSurfaceEmpty();
-    if (MaterialWriteDebugView(pixel, MaterialsHostDebugView(), sample.materialInputs))
-    {
-        return;
-    }
-#endif
 
     RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
     uint2 payload = uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);

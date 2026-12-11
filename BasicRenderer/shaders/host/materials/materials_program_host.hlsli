@@ -25,7 +25,7 @@
 // viewdirection) is from the main camera (PerFrameBuffer.mainCameraIndex in the camera buffer) to the sample. Host-named
 // renderer values (BrMaterialPrograms.cpp ContentProgramProviders): br.parallax_scale is PerFrameBuffer's object parallax height
 // scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; br.parallax_fade is the
-// fade (the march's step cap follows it), as materialInputs.hlsli's parallax computes them. Time is PerFrameBuffer.materialTimeSeconds (seconds since
+// fade (the march's step cap follows it), as the fixed path's parallax computed them. Time is PerFrameBuffer.materialTimeSeconds (seconds since
 // start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table
 // by instance row; per-instance (instance.*) records by the object's stable scene id (ClodFetchStableSceneId) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
@@ -42,8 +42,8 @@
 // coordinate base (MaterialsHostFootprintTarget), which the program table maps to the instance's textures. An entry with MATERIALS_SPAN_SRGB_VIEW reads
 // an sRGB view: the program skips its decode.
 //
-// The tangent frame: the cotangent frame of a UV set from the screen derivatives, as the variant evaluation builds it
-// (materialInputs.hlsli cotangent_frame_from_derivs), whether or not the mesh has tangents. MaterialX orients it: T along +u,
+// The tangent frame: the cotangent frame of a UV set from the screen derivatives, as the variant evaluation built it
+// (the deleted fixed path's cotangent_frame_from_derivs), whether or not the mesh has tangents. MaterialX orients it: T along +u,
 // B along MaterialX's +v, which is -v in D3D texture space (so an OpenGL-convention normal map reads as stored).
 //
 // Points (OP5 stage 4c2): a sample can be a point with no screen footprint, a Reyes micro-triangle's corner, where a program's
@@ -337,7 +337,7 @@ float3 MaterialsProgramCameraPosition()
     return cameras[perFrame.mainCameraIndex].positionWorldSpace.xyz;
 }
 
-// The parallax fade at the sample's distance from the camera (materialInputs.hlsli's parallax): 1 without a fade range, 0 past
+// The parallax fade at the sample's distance from the camera (as the fixed path's parallax faded): 1 without a fade range, 0 past
 // its end; 0 when parallax is off.
 float MaterialsProgramParallaxFade(MaterialsHostSample s)
 {
@@ -538,7 +538,7 @@ bool MaterialsHostFootprintTarget(MaterialsHostKernelInput input, out uint buffe
 #define MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow) MaterialsHostFootprintTarget(input, buffer, instanceRow)
 
 // A glint closure's storage words (materialKernel.hlsli): its parameters (density, micro roughness, filter width) at its
-// lattice coordinate's footprint, as materialSurfaceWrite.hlsli encodes the fixed path's glint. The program's coordinate
+// lattice coordinate's footprint, as the fixed path encoded its glint. The program's coordinate
 // (glint_texcoord, stage 4g) is in MaterialX space and the lattice in D3D texture space: v flips. A closure with no coordinate
 // takes UV set 0.
 uint4 MaterialsProgramGlintWords(MaterialsHostKernelInput input, MaterialsClosure c)

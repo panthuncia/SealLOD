@@ -3,9 +3,9 @@
 
 // The terrain's surface write (Materials_Cutover.md C5): the materials module's host surface write
 // (MATERIALS_HOST_SURFACE_WRITE, MaterialsShaders/include/materialEvaluation.hlsli) for terrain evaluation, the region pass and
-// material evaluation's terrain variants. Included after the module's surface writer, whose pieces it uses.
+// material evaluation's terrain variants. Included after the module's pieces (materialHostSurfaceWrite.hlsli), which it uses.
 //
-// A pixel without a glint is simple: its guide targets are its closure, written directly as the module's writer writes a simple
+// A pixel without a glint is simple: its guide targets are its closure, written directly as the module's encoder writes a simple
 // pixel. A glint pixel stores its tree (terrainSurfaceTree.hlsli) through MaterialsEncodeTree, in a record the wave allocates.
 
 #include "include/materials/terrainSurfaceTree.hlsli"
@@ -18,7 +18,7 @@ void BrTerrainWriteSurface(uint2 pixel, float2 motionVector, BrTerrainMaterial m
 
     float4 guideBaseColor = float4(base.diffuseAlbedo, saturate(surface.opacity));
     float4 guideNormal = float4(normalize(surface.normalWS), saturate(surface.roughness));
-    // F0 square-root encoded (BF-21), as the module's writer stores it.
+    // F0 square-root encoded (BF-21), as the module's encoder stores a simple pixel.
     float4 guideSpecular = float4(sqrt(saturate(base.f0)), saturate(surface.ambientOcclusion));
     float4 guideEmissive = float4(surface.emissive, base.diffuseRoughness);
     uint header = MATERIALS_HEADER_SIMPLE_SLAB;
