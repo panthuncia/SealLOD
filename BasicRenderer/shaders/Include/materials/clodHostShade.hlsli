@@ -6,7 +6,7 @@
 // (lightFragmentSurface) over the fragment FillFragmentInfoDirect makes of the surface, lit as a transparent surface without
 // screen-space AO.
 //
-// Both paths answer with oit.fragment's two values (Plugins/Transparency oitFragment.hlsli; Materials_Cutover.md stage 6b): the
+// Both paths answer with oit.fragment.v3's two values (Plugins/Transparency oitFragment.hlsli; Materials_Cutover.md stage 6b): the
 // throughput Q per channel (ClodHostSurfaceThrough) and the radiance premultiplied by coverage (ClodHostShadeSurface).
 //
 // The fixed path (docs/material/Slab_Implementation_Plan.md P4.6) lights a surface built in registers from the material

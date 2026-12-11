@@ -95,7 +95,7 @@ Current callers:
 | Pass | Options |
 |---|---|
 | Deferred (`deferred.hlsl`) | From root, plus the ray traced sun mask as `sunOcclusion` when it runs. In `StochasticRayTraced`, no analytic light: it adds stochastic lighting's result. |
-| AVBOIT shading, deep visibility resolve | `ClodHostMakeShadingOptions` (clod.material.shade, `include/materials/clodHostShade.hlsli`) from the CLod pass's own shading flags (`CLOD_RASTER_SHADING_FLAGS`, `CLOD_DEEP_VISIBILITY_RESOLVE_SHADING_FLAGS`). In `StochasticRayTraced` there is no shadow map, so every light is unshadowed here. |
+| AVBOIT shading, deep visibility resolve | `ClodHostMakeShadingOptions` (clod.material.shade.v2, `include/materials/clodHostShade.hlsli`) from the CLod pass's own shading flags (`CLOD_RASTER_SHADING_FLAGS`, `CLOD_DEEP_VISIBILITY_RESOLVE_SHADING_FLAGS`). In `StochasticRayTraced` there is no shadow map, so every light is unshadowed here. |
 | Hair shade | `HairLightingLoadOptions` (hair.lighting) from the shade pass's `HAIR_SHADE_FLAGS`; unshadowed without a shadow map, as above. |
 | Ray traced reflections | Every light; the sun's occlusion from one ray; no shadow map. |
 

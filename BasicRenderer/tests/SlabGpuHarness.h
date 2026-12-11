@@ -98,14 +98,21 @@ namespace slab_gpu_test {
 			return directory;
 		}
 
-		// Wraps DXC's default include handler and records the files it opened.
+		// A file a compile read, with the hash of the bytes it read (not of the file afterwards: a file saved during the compile
+		// must not vouch for a binary made from its old text).
+		struct Dependency {
+			std::filesystem::path path;
+			uint64_t hash;
+		};
+
+		// Wraps DXC's default include handler and records the files it opened, hashed as DXC got them.
 		class RecordingIncludeHandler final : public IDxcIncludeHandler {
 		public:
 			explicit RecordingIncludeHandler(ComPtr<IDxcIncludeHandler> inner) : m_inner(std::move(inner)) {}
 			HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR filename, IDxcBlob** includeSource) override {
 				const HRESULT hr = m_inner->LoadSource(filename, includeSource);
-				if (SUCCEEDED(hr) && filename) {
-					files.emplace_back(filename);
+				if (SUCCEEDED(hr) && filename && includeSource && *includeSource) {
+					files.push_back({ filename, Fnv64((*includeSource)->GetBufferPointer(), (*includeSource)->GetBufferSize()) });
 				}
 				return hr;
 			}
@@ -120,14 +127,15 @@ namespace slab_gpu_test {
 			}
 			ULONG STDMETHODCALLTYPE AddRef() override { return ++m_refs; }
 			ULONG STDMETHODCALLTYPE Release() override { return --m_refs; } // stack-owned
-			std::vector<std::wstring> files;
+			std::vector<Dependency> files;
 
 		private:
 			ComPtr<IDxcIncludeHandler> m_inner;
 			std::atomic<ULONG> m_refs{ 1 };
 		};
 
-		// Entry layout: "dxil1\n", instruction count, dependency count, then per dependency its hash and path, then the DXIL.
+		// Entry layout: "dxil2\n", instruction count, dependency count, then per dependency its hash and path, then the DXIL. dxil2:
+		// the hashes are of the bytes the compile read (dxil1 hashed the files after the compile).
 		inline bool LoadCachedDxil(const std::filesystem::path& entry, std::vector<uint8_t>& dxil, uint32_t& instructions) {
 			std::string bytes;
 			if (!ReadFileBytes(entry, bytes)) {
@@ -136,7 +144,7 @@ namespace slab_gpu_test {
 			std::istringstream in(bytes);
 			std::string magic;
 			std::getline(in, magic);
-			if (magic != "dxil1") {
+			if (magic != "dxil2") {
 				return false;
 			}
 			size_t dependencies = 0;
@@ -163,16 +171,12 @@ namespace slab_gpu_test {
 		}
 
 		inline void StoreCachedDxil(const std::filesystem::path& entry, const std::vector<uint8_t>& dxil, uint32_t instructions,
-			const std::vector<std::filesystem::path>& dependencies) {
+			const std::vector<Dependency>& dependencies) {
 			std::ostringstream out;
-			out << "dxil1\n" << instructions << ' ' << dependencies.size() << '\n';
-			for (const auto& dependency : dependencies) {
-				const uint64_t hash = FileHash(dependency);
-				if (hash == 0ull) {
-					return; // a dependency this process cannot read back: do not cache
-				}
-				const std::u8string utf8 = dependency.u8string();
-				out << hash << ' ' << std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size()) << '\n';
+			out << "dxil2\n" << instructions << ' ' << dependencies.size() << '\n';
+			for (const Dependency& dependency : dependencies) {
+				const std::u8string utf8 = dependency.path.u8string();
+				out << dependency.hash << ' ' << std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size()) << '\n';
 			}
 			out << dxil.size() << '\n';
 			out.write(reinterpret_cast<const char*>(dxil.data()), static_cast<std::streamsize>(dxil.size()));
@@ -308,10 +312,9 @@ namespace slab_gpu_test {
 		const auto* bytes = static_cast<const uint8_t*>(object->GetBufferPointer());
 		std::vector<uint8_t> dxil(bytes, bytes + object->GetBufferSize());
 		if (!cacheEntry.empty()) {
-			std::vector<std::filesystem::path> dependencies{ std::filesystem::path(path) };
-			for (const std::wstring& file : includes.files) {
-				dependencies.emplace_back(file);
-			}
+			std::vector<detail::Dependency> dependencies{ { std::filesystem::path(path),
+				detail::Fnv64(source->GetBufferPointer(), source->GetBufferSize()) } };
+			dependencies.insert(dependencies.end(), includes.files.begin(), includes.files.end());
 			detail::StoreCachedDxil(cacheEntry, dxil, instructionCount ? *instructionCount : 0u, dependencies);
 		}
 		return dxil;

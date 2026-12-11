@@ -3018,8 +3018,19 @@ in its opacity math. The program shade still costs about 2.3 times the fixed one
 **ctest** (`-E "[Hh]air|Vulkan" --timeout 120 -j16`): 173 of 174 pass. `BasicTelemetryTests` crashed (0xc0000409) under `-j16`
 and passed alone. Before that run, `MaterialsSurfaceGpuTests` record, fit, compose and emission hung the device: their
 DXIL cache entry (`%TEMP%\br_gpu_tests_dxil`) held a binary that did not match the test's form layout. With
-`BR_GPU_TESTS_DXIL_CACHE=off` they passed, and they still pass with the rebuilt entry. Which write made the bad entry was not
-found. Its key is the arguments only (with content hashes of the sources), and parallel test processes write the same entry.
+`BR_GPU_TESTS_DXIL_CACHE=off` they passed, and they still pass with the rebuilt entry. Cause and fix in the follow-up below.
+
+**Follow-up (after the 6b commit).**
+- The contract is now `oit.fragment.v3`. `oitFragment.hlsli` defines `OIT_FRAGMENT_VERSION` 3, and a provider must define
+  `OIT_FRAGMENT_EXPECTED_VERSION` before including it; a missing or different version stops the compile. CLod's AVBOIT
+  shaders and the transparency sample define 3. Old callers also fail on arity (capture took 5 arguments, shade 7).
+- CLod's host interface id is now `clod.material.shade.v2`, since its meaning changed (throughput and premultiplied radiance
+  instead of opacity, tint and radiance). A host that registers the old id no longer matches.
+- The GPU-test DXIL cache (`SlabGpuHarness.h`) stored hashes of the source files read back after the compile. A file saved
+  while a test compiled got its new hash stored beside a binary of its old text, and that entry then validated. Entries now
+  store hashes of the bytes the compile read (the main file and every include, from DXC's own blobs). Writes were already
+  atomic (temporary file and rename), so parallel writers were not the cause. The entry format is `dxil2`, so `dxil1`
+  entries are ignored.
 
 **Left for 6c and later.** §3 row 6c: forward buckets keyed by (geometry flags, program), with the skinned bit from the
 shared constant; Reyes patches in the fetch variant; the three surface paths collapsed to the fetch path, and the interpolant
