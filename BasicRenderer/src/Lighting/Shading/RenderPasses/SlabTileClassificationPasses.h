@@ -39,7 +39,7 @@ namespace br::render::slab_tiles {
 
 	inline constexpr uint32_t kTileSize = 8;
 	inline constexpr uint32_t kArgsUints = 18;
-	// Byte offsets of the five dispatches in ::materials::res::Slab::TileArgs.
+	// Byte offsets of the five dispatches in Builtin::SlabTiles::TileArgs.
 	inline constexpr uint64_t kComplexTilesArgsOffset = 0;
 	inline constexpr uint64_t kSimpleTilesArgsOffset = 12;
 	inline constexpr uint64_t kSmallPixelsArgsOffset = 24;
@@ -68,10 +68,10 @@ namespace br::render::slab_tiles {
 		const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 		const auto grid = TileGrid(resolution);
 		const uint32_t tiles = std::max(grid.x * grid.y, 1u);
-		graph->RegisterResource(::materials::res::Slab::TileArgs, MakeBuffer(kArgsUints, "Slab::TileArgs"));
-		graph->RegisterResource(::materials::res::Slab::TileList, MakeBuffer(2 * tiles, "Slab::TileList"));
+		graph->RegisterResource(Builtin::SlabTiles::TileArgs, MakeBuffer(kArgsUints, "Slab::TileArgs"));
+		graph->RegisterResource(Builtin::SlabTiles::TileList, MakeBuffer(2 * tiles, "Slab::TileList"));
 		// The small, the general and the general4 pixel lists (GeneralPixelListBase).
-		graph->RegisterResource(::materials::res::Slab::PixelList, MakeBuffer(3 * GeneralPixelListBase(tiles), "Slab::PixelList"));
+		graph->RegisterResource(Builtin::SlabTiles::PixelList, MakeBuffer(3 * GeneralPixelListBase(tiles), "Slab::PixelList"));
 	}
 
 	struct PipelineBindings {
@@ -82,7 +82,7 @@ namespace br::render::slab_tiles {
 	public:
 		PipelineBindings Declare(org::PassBuilder& builder) {
 			builder.PreferQueue(org::QueueKind::Compute);
-			builder.UnorderedAccess(::materials::res::Slab::TileArgs);
+			builder.UnorderedAccess(Builtin::SlabTiles::TileArgs);
 			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileResetCS", "SlabTileResetPSO")) };
 		}
 		static void Record(const PipelineBindings& bindings, org::PassRecordContext& context) {
@@ -102,7 +102,7 @@ namespace br::render::slab_tiles {
 		PipelineBindings Declare(org::PassBuilder& builder) {
 			builder.PreferQueue(org::QueueKind::Compute);
 			builder.ShaderResource(Builtin::Surface::SlabHeader);
-			builder.UnorderedAccess(::materials::res::Slab::TileArgs, ::materials::res::Slab::TileList, ::materials::res::Slab::PixelList);
+			builder.UnorderedAccess(Builtin::SlabTiles::TileArgs, Builtin::SlabTiles::TileList, Builtin::SlabTiles::PixelList);
 			builder.ConstantBuffer(Builtin::PerFrameBuffer);
 			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileClassifyCS", "SlabTileClassifyPSO")) };
 		}
@@ -141,7 +141,7 @@ namespace br::render::slab_tiles {
 	public:
 		PipelineBindings Declare(org::PassBuilder& builder) {
 			builder.PreferQueue(org::QueueKind::Compute);
-			builder.UnorderedAccess(::materials::res::Slab::TileArgs, ::materials::res::Slab::PixelList);
+			builder.UnorderedAccess(Builtin::SlabTiles::TileArgs, Builtin::SlabTiles::PixelList);
 			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileFinalizeCS", "SlabTileFinalizePSO")) };
 		}
 		void TakeFrameValues(const org::UpdateExecutionContext& execution) override {

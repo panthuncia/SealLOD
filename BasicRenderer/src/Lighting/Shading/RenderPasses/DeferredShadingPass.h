@@ -86,9 +86,9 @@ public:
 		DeferredShadingBindings bindings;
 		bindings.dispatch = m_dispatch;
 		if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Grid) {
-			bindings.tileArgs = builder.IndirectArguments(::materials::res::Slab::TileArgs);
+			bindings.tileArgs = builder.IndirectArguments(Builtin::SlabTiles::TileArgs);
 			bindings.signature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
-			builder.ShaderResource(::materials::res::Slab::TileList, ::materials::res::Slab::PixelList);
+			builder.ShaderResource(Builtin::SlabTiles::TileList, Builtin::SlabTiles::PixelList);
 		}
 		builder.ShaderResource(Builtin::CameraBuffer,
 			Builtin::Environment::PrefilteredCubemapsGroup,

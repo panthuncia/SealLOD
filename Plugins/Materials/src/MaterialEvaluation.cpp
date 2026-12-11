@@ -234,14 +234,14 @@ Constants Pass::BuildConstants(const PassBindings& bindings, const Frame& frame,
     Constants constants{};
     switch (bindings.stage) {
     case Stage::Reset:
-        constants[0] = frame.bins;
-        constants[1] = bindings.appendRecords ? 1u : 0u; // keep the record cursor (Options::appendRecords)
+        constants[MATERIALS_CLASSIFY_BINS] = frame.bins;
+        constants[MATERIALS_CLASSIFY_ARGUMENT] = bindings.appendRecords ? 1u : 0u; // keep the record cursor (Options::appendRecords)
         break;
     case Stage::BlockScan:
-    case Stage::Commands: constants[0] = frame.bins; break;
+    case Stage::Commands: constants[MATERIALS_CLASSIFY_BINS] = frame.bins; break;
     case Stage::BlockOffsets:
-        constants[0] = frame.bins;
-        constants[1] = BlockCount(frame.bins);
+        constants[MATERIALS_CLASSIFY_BINS] = frame.bins;
+        constants[MATERIALS_CLASSIFY_ARGUMENT] = BlockCount(frame.bins);
         break;
     default: break;
     }

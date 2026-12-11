@@ -1,6 +1,12 @@
 #ifndef MATERIALS_MATERIAL_PROGRAM_HLSLI
 #define MATERIALS_MATERIAL_PROGRAM_HLSLI
 
+// Every shader that includes this names its program host (OD25): there is no default, so a shader that runs programs states whose
+// fetch they read through. The compiler's include stack names the shader.
+#if !defined(MATERIALS_PROGRAM_HOST_FILE)
+#error "materialProgram.hlsli: this shader names no program host; define MATERIALS_PROGRAM_HOST_FILE as the host's include path (OD25)"
+#endif
+
 // What generated material programs build on (Materials_Overhaul_Plan.md §5.1, §5.2; docs/material/Materials_Codegen.md). A
 // program's file (MaterialsPrograms/p_<key>.hlsli, written by the module's program-source registry from SlabCore's
 // GenerateProgramHlsl) includes this. It holds:
@@ -11,8 +17,8 @@
 // The includer defines the slab table loaders (slabTables.hlsli: SLAB_TABLE_GGX, _FON, _AVERAGE, _FUZZ) as every slab consumer
 // does; a fuzz leaf's normal-incidence transmittance reads the fuzz table (as slabCoverFuzz.hlsli Transmission does).
 //
-// The host implements (MaterialsHost/materials_program_host.hlsli, or the file MATERIALS_PROGRAM_HOST_FILE names: a
-// contributor that calls the kernel with its own fetch, Materials_Cutover.md stage 11), after this file's types:
+// The host implements (the file MATERIALS_PROGRAM_HOST_FILE names: BasicRenderer's MaterialsHost/materials_program_host.hlsli, or
+// a contributor's that calls the kernel with its own fetch, Materials_Cutover.md stage 11), after this file's types:
 //
 //   struct MaterialsHostSample           what the host fetched for one sample (opaque to programs)
 //   struct MaterialsHostKernelInput      what a consumer hands the kernel (a pixel, a hit; opaque)
@@ -92,11 +98,7 @@ struct MaterialsInstanceRow
 };
 #define MATERIALS_ROW_PROXY 0x80000000u // the instance renders as its proxy (a required value is missing)
 
-#if defined(MATERIALS_PROGRAM_HOST_FILE)
 #include MATERIALS_PROGRAM_HOST_FILE
-#else
-#include "MaterialsHost/materials_program_host.hlsli"
-#endif
 
 // --- Numeric rules (Materials_Language_Reference.md §2.3) ------------------------------------------------------------------
 

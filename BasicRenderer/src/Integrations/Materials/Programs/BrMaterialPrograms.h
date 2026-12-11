@@ -141,12 +141,6 @@
 
 namespace br::render {
 
-	// The root constant the classification reads the binding table's rows from (materials_classify.hlsli, UintRootConstant18).
-	inline constexpr uint32_t kProgramBindingRowsConstant = 18;
-	// The root constant the hit classification and the ray hit variants read the hit buffer's descriptor from (stage 7;
-	// materials_classify.hlsli, materials_surface.hlsli: UintRootConstant19).
-	inline constexpr uint32_t kRayHitsConstant = 19;
-
 	namespace program_res {
 		inline constexpr const char* Bindings = "Materials::Programs::Bindings";
 		inline constexpr const char* Rows = "Materials::Programs::Rows";

@@ -81,6 +81,11 @@
       "InfoBuffer": {},
       "DirectionalLightCascadeBuffer": {}
     },
+    "SlabTiles": {
+      "TileArgs": {},
+      "TileList": {},
+      "PixelList": {}
+    },
     "Environment": {
       "InfoBuffer": {},
       "IrradianceSHBuffer": {},

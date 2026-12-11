@@ -29,10 +29,6 @@ namespace res {
         inline constexpr std::string_view FonAlbedo = "Materials::Slab::FonAlbedo";             // R32_Float
         inline constexpr std::string_view SpecularMoments = "Materials::Slab::SpecularMoments"; // R32G32B32A32_Float
         inline constexpr std::string_view FuzzTable = "Materials::Slab::FuzzTable";             // R32G32B32A32_Float
-        // Slab tile classification's outputs (the deferred shading's indirect dispatch over complex tiles).
-        inline constexpr std::string_view TileArgs = "Materials::Slab::TileArgs";
-        inline constexpr std::string_view TileList = "Materials::Slab::TileList";
-        inline constexpr std::string_view PixelList = "Materials::Slab::PixelList";
     } // namespace Slab
 } // namespace res
 

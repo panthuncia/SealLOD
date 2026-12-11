@@ -1,8 +1,9 @@
 // Material classification (Materials_Module_Plan.md stage 8; include/materialClassification.hlsli): the passes
 // materials::evaluation runs before evaluation, in order. Root constants (src/MaterialEvaluation.cpp):
-//   ClearMaterialCountersCS                                             UintRootConstant0 = bins, UintRootConstant1 = keep the record cursor
-//   BlockScanCS, BuildEvaluateIndirectArgsCS                            UintRootConstant0 = bins
-//   BlockOffsetsCS                                                      UintRootConstant0 = bins, UintRootConstant1 = blocks
+//   ClearMaterialCountersCS                                             MATERIALS_CLASSIFY_BINS, MATERIALS_CLASSIFY_ARGUMENT = keep the record cursor
+//   BlockScanCS, BuildEvaluateIndirectArgsCS                            MATERIALS_CLASSIFY_BINS
+//   BlockOffsetsCS                                                      MATERIALS_CLASSIFY_BINS, MATERIALS_CLASSIFY_ARGUMENT = blocks
+// (materialClassifyRootConstants.h)
 //   MaterialHistogramCS, BuildPixelListCS                               the host's (materials_classify.hlsli reads its own)
 //
 // The host implements (MaterialsHost/materials_classify.hlsli):
@@ -13,6 +14,7 @@
 
 #include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
 #include "ORGModuleServices/Modules/orgWaveIntrinsics.hlsli"
+#include "MaterialsShaders/include/materialClassifyRootConstants.h"
 #include "MaterialsHost/materials_classify.hlsli"
 #include "MaterialsShaders/include/materialClassification.hlsli"
 #include "MaterialsShaders/include/materialPrefixScan.hlsli"
@@ -27,16 +29,16 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
 {
     RWStructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelCounts)];
     RWStructuredBuffer<uint> writeCursors = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::WriteCursors)];
-    if (tid.x < UintRootConstant0)
+    if (tid.x < MATERIALS_CLASSIFY_BINS)
     {
         pixelCounts[tid.x] = 0u;
         writeCursors[tid.x] = 0u;
     }
     // The surface record pool's allocation cursor (layout 7, surfaceRecordAllocation.hlsli): allocation is per frame. Word 0 ends
     // the frame at the words its pixels asked for, fitted or not; the host reads it back and grows the pool to it
-    // (Materials_Program_Bins.md "Record pool"). A second classification (UintRootConstant1 = 1, Options::appendRecords) keeps
+    // (Materials_Program_Bins.md "Record pool"). A second classification (MATERIALS_CLASSIFY_ARGUMENT = 1, Options::appendRecords) keeps
     // it: its records follow the primary classification's.
-    if (tid.x == 0u && UintRootConstant1 == 0u)
+    if (tid.x == 0u && MATERIALS_CLASSIFY_ARGUMENT == 0u)
     {
         RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[MaterialsHostSurfaceRecordCursor()];
         recordCursor[0] = 0u;
@@ -84,11 +86,11 @@ void BlockScanCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_Grou
     StructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelCounts)];
     RWStructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Offsets)];
     RWStructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BlockSums)];
-    MaterialScanBlocks(pixelCounts, offsets, blockSums, UintRootConstant0, groupId.x, groupThreadId.x);
+    MaterialScanBlocks(pixelCounts, offsets, blockSums, MATERIALS_CLASSIFY_BINS, groupId.x, groupThreadId.x);
 
     StructuredBuffer<uint> recordWords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BinRecordWords)];
     RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
-    const uint bins = UintRootConstant0;
+    const uint bins = MATERIALS_CLASSIFY_BINS;
     const uint blocks = (bins + MATERIAL_SCAN_BLOCK - 1u) / MATERIAL_SCAN_BLOCK;
     const uint base = groupId.x * MATERIAL_SCAN_BLOCK;
     GroupMemoryBarrierWithGroupSync();
@@ -116,8 +118,8 @@ void BlockOffsetsCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_G
     StructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BlockSums)];
     RWStructuredBuffer<uint> scannedBlockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::ScannedBlockSums)];
     RWStructuredBuffer<uint> total = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::TotalPixelCount)];
-    const uint bins = UintRootConstant0;
-    const uint blocks = UintRootConstant1;
+    const uint bins = MATERIALS_CLASSIFY_BINS;
+    const uint blocks = MATERIALS_CLASSIFY_ARGUMENT;
     MaterialScanBlockOffsets(offsets, blockSums, scannedBlockSums, total, bins, blocks, groupThreadId.x);
 
     RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
@@ -180,7 +182,7 @@ void BuildPixelListCS(uint3 dtid : SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void BuildEvaluateIndirectArgsCS(uint3 dtid : SV_DispatchThreadID)
 {
-    if (dtid.x >= UintRootConstant0)
+    if (dtid.x >= MATERIALS_CLASSIFY_BINS)
     {
         return;
     }

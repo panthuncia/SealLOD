@@ -5,7 +5,7 @@
 // included, is simple. The pixels modes split the general class by closure count: up to 3 closures (general) and 4 (general4,
 // compiled programs only: docs/material/Materials_Program_Bins.md), so the common general permutation keeps its 3-closure size.
 //
-// Materials::Slab::TileArgs (uint[18]):
+// Builtin::SlabTiles::TileArgs (uint[18]):
 //   [0..2]   complex tiles: groups, 1, 1
 //   [3..5]   simple tiles: groups, 1, 1
 //   [6..8]   small pixels: groups of 64, 1, 1
@@ -14,8 +14,8 @@
 //   [13]     general pixel count
 //   [14..16] general4 pixels: groups of 64, 1, 1
 //   [17]     general4 pixel count
-// Materials::Slab::TileList: complex tiles from 0, simple tiles from the tile count (root constant 1), each x | y << 16.
-// Materials::Slab::PixelList: small pixels from 0, general pixels from the general base (root constant 2 here, 0 in finalize),
+// Builtin::SlabTiles::TileList: complex tiles from 0, simple tiles from the tile count (root constant 1), each x | y << 16.
+// Builtin::SlabTiles::PixelList: small pixels from 0, general pixels from the general base (root constant 2 here, 0 in finalize),
 // general4 pixels from twice it, x | y << 16, each list padded with SLAB_TILE_LIST_END to a multiple of 64.
 //
 // Modes (root constant 0): SLAB_TILE_MODE_TILES, a tile with any complex pixel goes to the complex list whole, every other
@@ -45,7 +45,7 @@ groupshared uint g_general4Base;
 [numthreads(32, 1, 1)]
 void SlabTileResetCS(uint3 id : SV_DispatchThreadID)
 {
-    RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileArgs)];
+    RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
     if (id.x < SLAB_TILE_ARGS_UINTS)
     {
         // Counts (0, 3, 6, 9, 10, 13, 14, 17) zero; the dispatches' y and z one.
@@ -100,8 +100,8 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     // The tile shaders' complex classes: the general4 pixels are the pixel list's in both modes.
     const uint complexCount = g_smallCount + g_generalCount;
 
-    RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileArgs)];
-    RWStructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileList)];
+    RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
+    RWStructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileList)];
     const uint packedTile = groupId.x | (groupId.y << 16u);
     if (mode == SLAB_TILE_MODE_PIXELS)
     {
@@ -135,7 +135,7 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
         GroupMemoryBarrierWithGroupSync();
         if (small || general || general4)
         {
-            RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::PixelList)];
+            RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
             const uint base = small ? g_smallBase : general ? g_generalBase : g_general4Base;
             pixels[base + slot] = pixel.x | (pixel.y << 16u);
         }
@@ -155,7 +155,7 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     GroupMemoryBarrierWithGroupSync();
     if (general4)
     {
-        RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::PixelList)];
+        RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
         pixels[g_general4Base + slot] = pixel.x | (pixel.y << 16u);
     }
     if (groupIndex == 0u && (complexCount + g_simpleCount + g_general4Count) > 0u)
@@ -178,8 +178,8 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
 [numthreads(64, 1, 1)]
 void SlabTileFinalizeCS(uint3 id : SV_DispatchThreadID)
 {
-    RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileArgs)];
-    RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::PixelList)];
+    RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
+    RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
     const uint generalBase = UintRootConstant0;
     const uint smallCount = args[9];
     const uint smallGroups = (smallCount + 63u) / 64u;

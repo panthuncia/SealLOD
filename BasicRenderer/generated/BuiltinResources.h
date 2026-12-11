@@ -150,6 +150,11 @@ struct Builtin {
     inline static constexpr std::string_view SkinningInstanceInfo = "Builtin::SkeletonResources::SkinningInstanceInfo";
   };
   inline static constexpr std::string_view SkinnedAssemblyPlacements = "Builtin::SkinnedAssemblyPlacements";
+  struct SlabTiles {
+    inline static constexpr std::string_view PixelList = "Builtin::SlabTiles::PixelList";
+    inline static constexpr std::string_view TileArgs = "Builtin::SlabTiles::TileArgs";
+    inline static constexpr std::string_view TileList = "Builtin::SlabTiles::TileList";
+  };
   struct StochasticLighting {
     inline static constexpr std::string_view Diffuse = "Builtin::StochasticLighting::Diffuse";
     inline static constexpr std::string_view Specular = "Builtin::StochasticLighting::Specular";

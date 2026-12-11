@@ -562,7 +562,7 @@ enum MiscUintRootConstantSlots : uint32_t {
     MiscScreenSpaceAOMode = UintRootConstant26, // ScreenSpaceAOMode (SCREEN_SPACE_AO_MODE_*).
     MiscEnableSkybox = UintRootConstant27, // Deferred pass only.
     MiscEnableRayTracedSunShadow = UintRootConstant28, // Deferred pass only.
-    MiscDeferredTileListBase = UintRootConstant29, // Deferred pass only: where its tile class starts in ::materials::res::Slab::TileList.
+    MiscDeferredTileListBase = UintRootConstant29, // Deferred pass only: where its tile class starts in Builtin::SlabTiles::TileList.
     MiscSpecularIblFourClosureDraw = UintRootConstant29, // Specular IBL pass only: 1 when a third draw lights the 4-closure pixels.
 };
 

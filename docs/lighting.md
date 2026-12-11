@@ -126,8 +126,8 @@ Changing either setting rebuilds the graph.
 - The *opaque* count covers the lights whose sphere touches the froxel's box between its nearest and farthest opaque
   pixel. Only the primary surface's own pixels may read it: deferred shading and stochastic lighting.
 - The *forward* count covers the whole froxel in front of the tile's farthest opaque pixel (a pixel of slack for
-  jittered fragments), with the opaque lights first. Forward passes (AVBOIT shading, deep visibility resolve) define
-  `LIGHT_GRID_FORWARD 1` to read it: a transparent fragment can lie anywhere in front of the opaque surface. It is built
+  jittered fragments), with the opaque lights first. Forward passes define `LIGHT_GRID_FORWARD 1` to read it (the CLod
+  shade interface, `include/materials/clodHostShade.hlsli`, for AVBOIT shading and deep visibility; hair's lighting): a transparent fragment can lie anywhere in front of the opaque surface. It is built
   only when the recipe has `ClusterLodAlphaTechnique`; otherwise it equals the opaque count.
 
 Froxels behind every opaque pixel of their tile get no lights at all, and froxels with no opaque pixel get only forward

@@ -75,11 +75,13 @@ namespace br::render {
 			return voxels.rows.contains(row);
 		}
 
-		// A program bin's defines: the module's, and no embedded debug info (PSOManager.cpp, BR_SHADER_OMIT_DEBUG_INFO). Program
-		// bins are many and generated; debug info is about a third of each compile (Materials_Cutover.md stage 5b, P3).
-		// BR_PROGRAM_SHADER_DEBUG_INFO=1 keeps it; the define is in the store key, so either choice keeps its own artifacts.
+		// A program bin's defines: the module's, BasicRenderer's program host (OD25: a shader that runs programs names its host), and
+		// no embedded debug info (PSOManager.cpp, BR_SHADER_OMIT_DEBUG_INFO). Program bins are many and generated; debug info is
+		// about a third of each compile (Materials_Cutover.md stage 5b, P3). BR_PROGRAM_SHADER_DEBUG_INFO=1 keeps it; the define
+		// is in the store key, so either choice keeps its own artifacts.
 		std::vector<org::modules::PipelineShaderDefine> HostProgramBinDefines(std::string_view includePath, std::string_view ns) {
 			auto defines = ::materials::evaluation::ProgramBinDefines(includePath, ns);
+			defines.push_back({ L"MATERIALS_PROGRAM_HOST_FILE", L"\"MaterialsHost/materials_program_host.hlsli\"" });
 			static const bool keepDebugInfo = [] {
 				const char* value = std::getenv("BR_PROGRAM_SHADER_DEBUG_INFO");
 				return value && value[0] == '1';
@@ -545,8 +547,10 @@ namespace br::render {
 		}
 		result.defines = WriteContentProgramSource(source, result.error);
 		if (result.defines.empty()) return result;
-		// The contributor's pass is not a bin: no evaluation entry.
-		std::erase_if(result.defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
+		// The contributor's pass is not a bin: no evaluation entry, and the contributor names its own program host.
+		std::erase_if(result.defines, [](const org::modules::PipelineShaderDefine& d) {
+			return d.name == L"MATERIALS_EVALUATE_PROGRAM" || d.name == L"MATERIALS_PROGRAM_HOST_FILE";
+		});
 		result.key = source.key;
 		const std::vector<uint8_t>& block = compiled.instance.block;
 		result.block.assign((block.size() + 15u) / 16u * 4u, 0u);

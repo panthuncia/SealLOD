@@ -38,6 +38,11 @@ float3 ClodProgramDisplaceCorner(float3 positionOS, float3 normalOS, float value
 #endif
 
 #define MATERIALS_HOST_POINT_ONLY 1
+// The dicing passes run the dispatch's programs through BasicRenderer's program host (OD25). A program fetch that includes this
+// after its own program has named it already.
+#ifndef MATERIALS_PROGRAM_HOST_FILE
+#define MATERIALS_PROGRAM_HOST_FILE "MaterialsHost/materials_program_host.hlsli"
+#endif
 #include "MaterialsShaders/include/materialProgram.hlsli"
 #include MATERIALS_DISPLACEMENT_DISPATCH
 #endif // MATERIALS_DISPLACEMENT_DISPATCH

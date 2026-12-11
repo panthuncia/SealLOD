@@ -41,6 +41,16 @@ namespace br::render {
         static_assert(sizeof(MaterialEvaluationIndirectCommand) == materials::evaluation::kCommandStride,
             "BasicRenderer's MaterialEvaluationIndirectCommand is the module's command layout");
 
+        // The material evaluation passes' root constants: the module's classification, CLod's fetch and material resolve
+        // options, and the program host's (materialsHostRootConstants.h). Each owner declares its slots; none may share one.
+        static_assert((kMaterialsClassifyRootConstantMask & kCLodFetchRootConstantMask) == 0u
+                && (kMaterialsClassifyRootConstantMask & kCLodMaterialResolveRootConstantMask) == 0u
+                && (kMaterialsClassifyRootConstantMask & kMaterialsHostRootConstantMask) == 0u
+                && (kCLodFetchRootConstantMask & kCLodMaterialResolveRootConstantMask) == 0u
+                && (kCLodFetchRootConstantMask & kMaterialsHostRootConstantMask) == 0u
+                && (kCLodMaterialResolveRootConstantMask & kMaterialsHostRootConstantMask) == 0u,
+            "the material evaluation passes' root constant ranges overlap");
+
         constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
 
         org::modules::IModuleHost& ModuleHost() {
@@ -178,7 +188,7 @@ namespace br::render {
                 frame.width = resolution.x;
                 frame.height = resolution.y;
                 frame.constants.emplace_back(VISBUF_VOXEL_MATERIAL_BIN_INDEX, voxelBin);
-                frame.constants.emplace_back(kProgramBindingRowsConstant, BrMaterialProgramBindingRows());
+                frame.constants.emplace_back(MATERIALS_HOST_PROGRAM_BINDING_ROWS, BrMaterialProgramBindingRows());
                 return true;
             }
             case Stage::Evaluate: {
@@ -224,7 +234,7 @@ namespace br::render {
         // The hit classification (stage 7). Histogram and pixel list: the hits and the rows' ray hit bins.
         HostBindings DeclareHitClassify(org::PassBuilder& builder, const std::shared_ptr<org::Buffer>& hits) {
             HostBindings bindings;
-            bindings.constants.push_back(ViewConstant(kRayHitsConstant, builder.ShaderResource(hits)));
+            bindings.constants.push_back(ViewConstant(MATERIALS_HOST_RAY_HITS_BUFFER, builder.ShaderResource(hits)));
             builder.ShaderResource(program_res::RayHitBins);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             return bindings;
@@ -235,7 +245,7 @@ namespace br::render {
         HostBindings DeclareHitEvaluate(org::PassBuilder& builder, const std::shared_ptr<org::ResourceGroup>& clodSlabs,
             const std::shared_ptr<org::Buffer>& hits, bool terrainRvtEnabled) {
             HostBindings bindings;
-            bindings.constants.push_back(ViewConstant(kRayHitsConstant, builder.ShaderResource(hits)));
+            bindings.constants.push_back(ViewConstant(MATERIALS_HOST_RAY_HITS_BUFFER, builder.ShaderResource(hits)));
             for (const uint32_t index : { VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX,
                      VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, VISBUF_REYES_TESS_TABLE_CONFIGS_DESCRIPTOR_INDEX,
                      VISBUF_REYES_TESS_TABLE_VERTICES_DESCRIPTOR_INDEX, VISBUF_REYES_TESS_TABLE_TRIANGLES_DESCRIPTOR_INDEX })

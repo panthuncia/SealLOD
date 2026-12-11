@@ -8,6 +8,8 @@ StructuredBuffer<float4> fuzzTable : register(t8);
 #define SLAB_TABLE_AVERAGE(i) (fuzzTable[i])
 #define SLAB_TABLE_FUZZ(i) (fuzzTable[i])
 
+// The test's program host (data/MaterialsCodegen/MaterialsHost/materials_program_host.hlsli).
+#define MATERIALS_PROGRAM_HOST_FILE "MaterialsHost/materials_program_host.hlsli"
 #include "MaterialsShaders/include/materialProgram.hlsli"
 #include MATERIAL_PROGRAM_FILE
 #include "MaterialsShaders/include/materialKernel.hlsli"

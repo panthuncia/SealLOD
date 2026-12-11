@@ -466,6 +466,15 @@ terrain_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/Te
 # And the materials module's, from MaterialsShaders/ ("MaterialsShaders/" prefix): the closure and surface headers the renderer's
 # material evaluation and lighting include. The WARP slab tests compile them from the same staged folder.
 materials_stage_module_shaders(BasicRenderer "${CMAKE_BINARY_DIR}/BasicRenderer/MaterialsShaders")
+# OD25 (docs/material/Materials_Overhaul_Plan.md, OP5c.2): a shader that includes materialProgram.hlsli names its program host, and
+# one that does not fails to compile with materialProgram.hlsli's message and its own name. Compiles against the staged folder.
+add_test(NAME MaterialsProgramHostRequired
+    COMMAND "${CMAKE_COMMAND}"
+        "-DDXC=${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/dxc.exe"
+        "-DSHADER=${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/materials_no_program_host_test.hlsl"
+        "-DINCLUDE_DIR=${CMAKE_BINARY_DIR}/BasicRenderer"
+        "-DEXPECT=materialProgram.hlsli: this shader names no program host"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/cmake/ExpectShaderCompileError.cmake")
 if(TARGET MaterialsNodeImportGpuTests)
     add_dependencies(MaterialsNodeImportGpuTests BasicRenderer_MaterialsShaders)
 endif()

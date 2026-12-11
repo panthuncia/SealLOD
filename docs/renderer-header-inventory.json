@@ -1841,6 +1841,13 @@
       "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/rootConstantEncoding.h"
     ]
   },
+  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/materialsHostRootConstants.h": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModuleRootAbi.h"
+    ]
+  },
   "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/meshletCullingRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -1871,7 +1878,9 @@
   "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/visUtilRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
-    "dependencies": []
+    "dependencies": [
+      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/materialsHostRootConstants.h"
+    ]
   },
   "BasicRenderer/BasicRenderer/src/Animation/Playback/AnimationClip.cpp": {
     "category": "private",
@@ -23497,6 +23506,13 @@
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
+  },
+  "BasicRenderer/Plugins/Materials/include/Materials/RootConstants/materialClassifyRootConstants.h": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModuleRootAbi.h"
+    ]
   },
   "BasicRenderer/Plugins/Materials/include/Materials/SurfaceContract.h": {
     "category": "dependency",

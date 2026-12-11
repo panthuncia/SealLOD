@@ -10,8 +10,8 @@
 #include "include/structs.hlsli"
 #if defined(PSO_CLOD_RAY_HIT)
 #include "include/reflections/rayTracedReflectionHitRecord.hlsli"
-// The hit buffer (BrMaterialEvaluation.cpp, kRayHitsConstant).
-#define MATERIALS_HOST_RAY_HITS_BUFFER UintRootConstant19
+// The hit buffer, MATERIALS_HOST_RAY_HITS_BUFFER.
+#include "PerPassRootConstants/materialsHostRootConstants.h"
 #endif
 
 uint MaterialsHostSurfaceTarget(uint target)

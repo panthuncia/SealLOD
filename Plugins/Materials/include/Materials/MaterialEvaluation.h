@@ -26,6 +26,7 @@
 #include <vector>
 
 #include <Materials/Materials.h>
+#include <Materials/RootConstants/materialClassifyRootConstants.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ModuleRootAbi.h>
 

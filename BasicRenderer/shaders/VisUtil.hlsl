@@ -98,7 +98,7 @@ void BuildTerrainRegionCommandBuildDispatchArgsCS(uint3 tid : SV_DispatchThreadI
 [numthreads(64, 1, 1)]
 void ClearTerrainRegionCountersCS(uint3 tid : SV_DispatchThreadID)
 {
-    uint regionCount = UintRootConstant0;
+    uint regionCount = MATERIALS_TERRAIN_REGION_COUNT;
     RWStructuredBuffer<uint> counts = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::VisUtil::TerrainRegionPixelCountBuffer)];
     RWStructuredBuffer<uint> cursors = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::VisUtil::TerrainRegionWriteCursorBuffer)];
     RWStructuredBuffer<uint> activeCount = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::VisUtil::TerrainRegionActiveCountBuffer)];
@@ -121,7 +121,7 @@ void TerrainRegionHistogramFromMaterialRangeCS(uint3 tid : SV_DispatchThreadID)
     uint baseOffset = IndirectCommandSignatureRootConstant1;
     uint count = IndirectCommandSignatureRootConstant2;
     uint dispatchXDimension = IndirectCommandSignatureRootConstant3;
-    uint terrainSetIndex = UintRootConstant0;
+    uint terrainSetIndex = MATERIALS_TERRAIN_REGION_RANGE_SET;
     uint idx = tid.y * dispatchXDimension + tid.x;
     if (idx >= count)
     {
@@ -180,7 +180,7 @@ void TerrainRegionListFromMaterialRangeCS(uint3 tid : SV_DispatchThreadID)
     uint baseOffset = IndirectCommandSignatureRootConstant1;
     uint count = IndirectCommandSignatureRootConstant2;
     uint dispatchXDimension = IndirectCommandSignatureRootConstant3;
-    uint terrainSetIndex = UintRootConstant0;
+    uint terrainSetIndex = MATERIALS_TERRAIN_REGION_RANGE_SET;
     uint idx = tid.y * dispatchXDimension + tid.x;
     if (idx >= count)
     {
@@ -231,8 +231,8 @@ void TerrainRegionListFromMaterialRangeCS(uint3 tid : SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void BuildTerrainRegionEvaluateIndirectArgsCS(uint3 tid : SV_DispatchThreadID)
 {
-    uint maxRegionCommands = UintRootConstant0;
-    uint terrainSetIndex = UintRootConstant1;
+    uint maxRegionCommands = MATERIALS_TERRAIN_REGION_COUNT;
+    uint terrainSetIndex = MATERIALS_TERRAIN_REGION_COMMAND_SET;
     if (tid.x >= maxRegionCommands)
     {
         return;

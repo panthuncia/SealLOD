@@ -6,8 +6,8 @@
 // ClodHostMaterialBin (CLodHost/clod_material.hlsli). SARP grass pixels are shaded by its own pass and are not listed.
 //
 // Root constants (the CLod fetch's, set by the host's half of the pass, Integrations/Materials/Evaluation): the visible
-// clusters, the Reyes dice queue and patch index base, the palette side band and the voxel bin; and the rows of the program
-// bindings (Materials::Programs::Bindings, 0 when no material is bound to a compiled program).
+// clusters, the Reyes dice queue and patch index base, the palette side band; and the host's own (materialsHostRootConstants.h):
+// the voxel bin, the rows of the program bindings and the reflection hits.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -18,9 +18,6 @@
 #include "include/materialFlags.hlsli"
 #include "CLodHost/clod_material.hlsli"
 #include "MaterialsHost/materials_program_binding.hlsli"
-
-// BrMaterialPrograms.h kProgramBindingRowsConstant.
-#define MATERIALS_HOST_PROGRAM_BINDING_ROWS UintRootConstant18
 
 // The program binding of a material table row (Materials::Programs::Bindings): instance row + 1 (0: not bound), the program's
 // bin, its Reyes bin and its voxel bin (~0: none yet).
@@ -102,12 +99,11 @@ uint MaterialsHostClusterBin(uint clusterIndex)
 }
 
 // The hit classification (stage 7; docs/material/Materials_Cutover.md): with MATERIALS_HOST_RAY_HITS a sample is a reflection
-// ray's hit at a pixel (RayTracedReflectionsPass.h's hit buffer, UintRootConstant19), listed under its program's bin while its
+// ray's hit at a pixel (RayTracedReflectionsPass.h's hit buffer, MATERIALS_HOST_RAY_HITS_BUFFER), listed under its program's bin while its
 // material row is live on a program whose ray hit variant is built (Materials::Programs::RayHitBins). Other hits are the fixed
 // hit shade's.
 #if defined(MATERIALS_HOST_RAY_HITS)
 #include "include/reflections/rayTracedReflectionHitRecord.hlsli"
-#define MATERIALS_HOST_RAY_HITS_BUFFER UintRootConstant19
 #endif
 
 uint2 MaterialsHostClassifyExtent()

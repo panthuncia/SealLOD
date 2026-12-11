@@ -28,8 +28,10 @@ materials::MaterialInstancePool pool;
 pool.Add(programSlot, *r.program, r.instance, g, meshStreams, resolveTexture);
 ```
 
-A consumer shader includes `materialProgram.hlsli` (which includes the host's `MaterialsHost/materials_program_host.hlsli`),
-then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and includes `materialKernel.hlsli`.
+A consumer shader defines `MATERIALS_PROGRAM_HOST_FILE` as its program host's include path (BasicRenderer's
+`MaterialsHost/materials_program_host.hlsli`, or a contributor's own), includes `materialProgram.hlsli` (which includes that
+host; without the define it stops with an `#error`, OD25), then `g.includePath`, then defines `MATERIAL_PROGRAM` as `g.ns` and
+includes `materialKernel.hlsli`.
 
 ## 2. Identity
 
@@ -197,7 +199,8 @@ reference does.
 
 `MaterialsEvaluateCoverageKernel` is the visibility test for masked programs: coverage ≥ cutoff.
 
-The host implements `MaterialsHost/materials_program_host.hlsli`. The complete list is in `materialProgram.hlsli`'s
+The host implements the file `MATERIALS_PROGRAM_HOST_FILE` names (BasicRenderer's is `MaterialsHost/materials_program_host.hlsli`).
+The complete list is in `materialProgram.hlsli`'s
 header:
 - `MaterialsHostSample` and `MaterialsHostKernelInput` (both opaque);
 - `MaterialsHostFetch`;

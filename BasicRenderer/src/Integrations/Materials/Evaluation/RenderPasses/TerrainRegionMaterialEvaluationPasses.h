@@ -50,7 +50,7 @@ public:
 
     static void Record(const TerrainRegionMaterialEval::PipelineBindings& bindings, org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
-        constants[0] = TerrainRegionMaterialEval::MaxTerrainRegions;
+        constants[MATERIALS_TERRAIN_REGION_COUNT] = TerrainRegionMaterialEval::MaxTerrainRegions;
         br::render::DispatchCompute(context, bindings.pipeline, constants,
             (TerrainRegionMaterialEval::MaxTerrainRegions + 63u) / 64u);
     }
@@ -98,7 +98,7 @@ public:
     static void Record(const TerrainRegionMaterialRangeBindings& bindings, const TerrainRegionMaterialRangeFrame& frame,
         org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
-        constants[0] = TerrainRegionMaterialEval::TerrainSetIndexV1;
+        constants[MATERIALS_TERRAIN_REGION_RANGE_SET] = TerrainRegionMaterialEval::TerrainSetIndexV1;
         for (const uint64_t argumentOffset : frame.argumentOffsets)
             br::render::DispatchComputeIndirect(context, bindings.pipeline, constants, bindings.signature,
                 bindings.arguments, argumentOffset);
@@ -153,7 +153,7 @@ public:
 
     static void Record(const TerrainRegionMaterialEval::PipelineBindings& bindings, org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
-        constants[0] = TerrainRegionMaterialEval::MaxTerrainRegions;
+        constants[MATERIALS_TERRAIN_REGION_COUNT] = TerrainRegionMaterialEval::MaxTerrainRegions;
         br::render::DispatchCompute(context, bindings.pipeline, constants,
             (TerrainRegionMaterialEval::MaxTerrainRegions + TerrainRegionMaterialEval::PrefixBlockSize - 1u) / TerrainRegionMaterialEval::PrefixBlockSize);
     }
@@ -178,8 +178,8 @@ public:
 
     static void Record(const TerrainRegionMaterialEval::PipelineBindings& bindings, org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
-        constants[0] = TerrainRegionMaterialEval::MaxTerrainRegions;
-        constants[1] = (TerrainRegionMaterialEval::MaxTerrainRegions + TerrainRegionMaterialEval::PrefixBlockSize - 1u) / TerrainRegionMaterialEval::PrefixBlockSize;
+        constants[MATERIALS_TERRAIN_REGION_COUNT] = TerrainRegionMaterialEval::MaxTerrainRegions;
+        constants[MATERIALS_TERRAIN_REGION_BLOCK_COUNT] = (TerrainRegionMaterialEval::MaxTerrainRegions + TerrainRegionMaterialEval::PrefixBlockSize - 1u) / TerrainRegionMaterialEval::PrefixBlockSize;
         br::render::DispatchCompute(context, bindings.pipeline, constants, 1u);
     }
 };
@@ -249,8 +249,8 @@ public:
     static void Record(const BuildTerrainRegionMaterialIndirectCommandBufferBindings& bindings,
         org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
-        constants[0] = TerrainRegionMaterialEval::MaxTerrainRegions;
-        constants[1] = TerrainRegionMaterialEval::TerrainSetIndexV1;
+        constants[MATERIALS_TERRAIN_REGION_COUNT] = TerrainRegionMaterialEval::MaxTerrainRegions;
+        constants[MATERIALS_TERRAIN_REGION_COMMAND_SET] = TerrainRegionMaterialEval::TerrainSetIndexV1;
         br::render::DispatchComputeIndirect(context, bindings.pipeline, constants, bindings.signature, bindings.dispatchArgs);
     }
 };

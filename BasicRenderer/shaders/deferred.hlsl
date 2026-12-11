@@ -5,7 +5,7 @@
 #define LIGHTING_SLAB_SURFACES 1
 #define LIGHTING_FORM_SURFACES 1
 // Dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the tiles
-// listed in Materials::Slab::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Materials::Slab::PixelList
+// listed in Builtin::SlabTiles::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Builtin::SlabTiles::PixelList
 // from GetRootDeferredTileListBase() (the small class's list, then the general class's).
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
 // skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures. Undefined, any pixel (the grid and complex-tile
@@ -65,12 +65,12 @@ uint DeferredShadowingMode()
 bool DeferredPixel(uint3 dispatchThreadId, uint3 groupId, uint3 groupThreadId, out uint2 pixel)
 {
 #if DEFERRED_DISPATCH == 1
-    StructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::TileList)];
+    StructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileList)];
     const uint tile = tiles[GetRootDeferredTileListBase() + groupId.x];
     pixel = uint2(tile & 0xFFFFu, tile >> 16u) * 8u + groupThreadId.xy;
     return true;
 #elif DEFERRED_DISPATCH == 2
-    StructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::PixelList)];
+    StructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
     const uint packed = pixels[GetRootDeferredTileListBase() + groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x];
     pixel = uint2(packed & 0xFFFFu, packed >> 16u);
     return packed != 0xFFFFFFFFu;

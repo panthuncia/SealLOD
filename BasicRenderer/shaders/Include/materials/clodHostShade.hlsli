@@ -1,6 +1,16 @@
 #ifndef BR_CLOD_HOST_SHADE_HLSLI
 #define BR_CLOD_HOST_SHADE_HLSLI
 
+// The fragments this interface shades are transparent and lie anywhere in front of the opaque surface: they read the light
+// grid's forward runs (lightGrid.hlsli). Set before anything here includes the grid; a shader that included it first, with the
+// opaque runs, would light its fragments with the wrong lights.
+#if defined(LIGHT_GRID_FORWARD) && !LIGHT_GRID_FORWARD
+#error "clodHostShade.hlsli: lightGrid.hlsli was included before the CLod shade interface, with the opaque runs (LIGHT_GRID_FORWARD 0)"
+#endif
+#ifndef LIGHT_GRID_FORWARD
+#define LIGHT_GRID_FORWARD 1
+#endif
+
 // BasicRenderer's implementation of the CLod shade interface (CLodHost/clod_material_shade.hlsli). Both functions answer with
 // oit.fragment.v3's two values (Plugins/Transparency oitFragment.hlsli; Materials_Cutover.md stage 6b): the throughput Q per
 // channel (ClodHostSurfaceThrough) and the radiance premultiplied by coverage (ClodHostShadeSurface).

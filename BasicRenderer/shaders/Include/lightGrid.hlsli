@@ -12,7 +12,7 @@
 // the primary surface's pixels may read it (deferred shading, stochastic lighting). The forward count (high 16 bits)
 // covers the whole froxel in front of the tile's farthest opaque pixel, and its first entries are the opaque ones; forward
 // passes, whose fragments lie anywhere in front of the opaque surface, read it by defining LIGHT_GRID_FORWARD 1 before
-// including this file.
+// including this file (the CLod shade interface does in include/materials/clodHostShade.hlsli).
 
 #include "include/structs.hlsli"
 
