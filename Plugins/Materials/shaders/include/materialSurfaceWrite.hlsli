@@ -4,8 +4,9 @@
 // The surface material evaluation writes (Materials_Module_Plan.md stage 8), in storage layout 7
 // (docs/material/Materials_Storage_Layout.md; docs/material/Materials_Renderer_Storage.md): the guide targets, the header, a
 // complex pixel's record offset and its record in the per-frame pool, the pixel's identity and its SARP record
-// (SurfaceContract.h's kEvaluationWrite targets). The writers are material evaluation (materialEvaluation.hlsli) and the
-// host's terrain region evaluation, which writes through MaterialWriteSurfaceSample too (MM7).
+// (SurfaceContract.h's kEvaluationWrite targets). The writer is material evaluation (materialEvaluation.hlsli). A host surface
+// that is not MaterialInputs (BasicRenderer's terrain) writes through the same pieces: the record allocation, MaterialsEncodeTree,
+// MaterialWriteSurfaceTargets and MaterialWriteSurfaceIdentity.
 //
 // This is the transitional writer: until the compiled kernel replaces it (OP5), the surface comes from the material's OpenPBR
 // inputs as before. A pixel with no coat, fuzz, glint or registered kind is simple: its targets are written directly, with
@@ -13,11 +14,9 @@
 //     Layer(Weight(fuzz, w_f), Layer(Weight(coat, C), base))     (absent tops left out)
 // folds its emission at the view (N8) and stores it with MaterialsEncodeTree.
 //
-// Record allocation: one atomic per wave on the pool's cursor (the tail-region mechanism of the storage spike, OD4), after the
-// compiled program bins' records (the classification scan moved the cursor past them; Materials_Program_Bins.md). The wave's
-// complex lanes share a record size R, the largest of their record sizes, and take records 0..k-1 of the wave's blocks of 32.
-// The pool is content-sized (SurfaceContract.h); a wave whose records do not fit stores its complex pixels as their simple
-// projection (closure 0 alone) until the host has grown it.
+// Record allocation: one atomic per wave on the pool's cursor (surfaceRecordAllocation.hlsli; the tail-region mechanism of the
+// storage spike, OD4), after the compiled program bins' records. A wave whose records do not fit stores its complex pixels as
+// their simple projection (closure 0 alone) until the host has grown it.
 //
 // The host implements MaterialsHostSurfaceTarget and MaterialsHostSurfaceView (surfaceTargets.hlsli). The evaluation passes
 // declare the closure tables (the emission fold reads them).
@@ -38,26 +37,10 @@ void MaterialSurfacePoolStore(uint address, uint value)
 }
 #define MATERIALS_RECORD_POOL_STORE(address, value) MaterialSurfacePoolStore(address, value)
 
-#include "MaterialsShaders/include/surfaceRecord.hlsli"
+#include "MaterialsShaders/include/surfaceRecordAllocation.hlsli"
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 #include "MaterialsShaders/include/materialSurfaceIdentity.hlsli"
 #include "MaterialsShaders/include/materialSurfaceTree.hlsli"
-
-// The record words MaterialsEncodeTree writes for the transitional tree (Materials_Storage_Layout.md §4): the shape word, a
-// fraction word per split, the payloads, the extra bases and the glint. The fuzz shares the normal of the interface beneath
-// it and the guide closure is the coat when there is one, so the only extra basis is the base's normal when it differs from the
-// coat's (the encoder's 1e-6 rule, counted with a margin so the size is never short).
-uint MaterialSurfaceRecordWords(bool hasCoat, bool hasFuzz, bool hasGlint, bool registered, float3 normal, float3 coatNormal)
-{
-    const uint n = 1u + (hasCoat ? 1u : 0u) + (hasFuzz ? 1u : 0u);
-    uint words = 1u + (n - 1u);
-    words += registered ? MATERIALS_RECORD_REGISTERED_WORDS : MATERIALS_RECORD_SLAB_WORDS;
-    words += hasCoat ? MATERIALS_RECORD_SLAB_WORDS : 0u;
-    words += hasFuzz ? MATERIALS_RECORD_FUZZ_WORDS : 0u;
-    words += hasCoat && dot(normalize(coatNormal), normalize(normal)) < 1.0f - 0.5e-6f ? 1u : 0u; // a margin over the encoder's test
-    words += hasGlint ? MATERIALS_RECORD_GLINT_WORDS : 0u;
-    return words;
-}
 
 void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs material)
 {
@@ -91,45 +74,24 @@ void MaterialWriteSurfaceSample(uint2 pixel, float2 motionVector, MaterialInputs
 
     // The wave's records: one atomic for its complex lanes, R the largest of their bounds.
     const uint bound = complexPixel ? MaterialSurfaceRecordWords(hasCoat, hasFuzz, hasGlint, registered, material.normalWS, material.coatNormalWS) : 0u;
-    const uint complexLanes = WaveActiveCountBits(complexPixel);
+    uint offset;
     [branch]
-    if (complexLanes > 0u)
+    if (MaterialSurfaceAllocateRecord(complexPixel, bound, offset))
     {
-        const uint recordWords = WaveActiveMax(bound);
-        const uint blockWords = MATERIALS_RECORD_BLOCK * recordWords;
-        const uint waveWords = ((complexLanes + MATERIALS_RECORD_BLOCK - 1u) / MATERIALS_RECORD_BLOCK) * blockWords;
-        uint waveBase = 0u;
-        if (WaveIsFirstLane())
-        {
-            RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_CURSOR)];
-            InterlockedAdd(cursor[0], waveWords, waveBase);
-        }
-        waveBase = WaveReadLaneFirst(waveBase);
-        RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_POOL)];
-        uint poolWords;
-        uint poolStride;
-        pool.GetDimensions(poolWords, poolStride);
-        const bool fits = waveBase + waveWords <= poolWords;
+        MaterialsTree tree = MaterialSurfaceTree(material, base, slabRow, hasCoat, hasFuzz, hasGlint);
         [branch]
-        if (complexPixel && fits)
+        if (any(material.emissive != 0.0f))
         {
-            const uint offset = MaterialsRecordOffset(waveBase, WavePrefixCountBits(complexPixel), recordWords);
-            MaterialsTree tree = MaterialSurfaceTree(material, base, slabRow, hasCoat, hasFuzz, hasGlint);
-            [branch]
-            if (any(material.emissive != 0.0f))
-            {
-                MaterialsTreeFoldEmission(tree, MaterialsHostSurfaceView(pixel));
-            }
-            const MaterialsEncodedSurface encoded = MaterialsEncodeTree(tree, offset);
-            guideBaseColor = encoded.baseColorOpacity;
-            guideNormal = encoded.normalRoughness;
-            guideSpecular = encoded.specularAo;
-            guideEmissive = encoded.emissive;
-            header = encoded.header;
-            hasRecord = encoded.recordWords > 0u;
-            recordOffset = offset;
+            MaterialsTreeFoldEmission(tree, MaterialsHostSurfaceView(pixel));
         }
-        complexPixel = complexPixel && fits;
+        const MaterialsEncodedSurface encoded = MaterialsEncodeTree(tree, offset);
+        guideBaseColor = encoded.baseColorOpacity;
+        guideNormal = encoded.normalRoughness;
+        guideSpecular = encoded.specularAo;
+        guideEmissive = encoded.emissive;
+        header = encoded.header;
+        hasRecord = encoded.recordWords > 0u;
+        recordOffset = offset;
     }
 
     MaterialWriteSurfaceTargets(pixel, guideBaseColor, guideNormal, guideSpecular, guideEmissive, motionVector, header, hasRecord, recordOffset);

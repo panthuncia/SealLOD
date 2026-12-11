@@ -2,8 +2,10 @@
 #define __BR_TERRAIN_MATERIAL_HLSLI__
 
 // BasicRenderer's terrain material: the terrain module's terrain.sample (Plugins/Terrain, TerrainShaders/include/terrain.hlsli)
-// for a MATERIAL_TERRAIN material, into MaterialInputs. The module returns material parameters and its RVT lookup's debug state
-// (TerrainSurface); MaterialInputs carries both on to shading and the OUTPUT_TERRAIN_* debug views.
+// for a MATERIAL_TERRAIN material. Terrain keeps its own surface, TerrainSurface: material parameters and its RVT lookup's debug
+// state. It never becomes MaterialInputs (Materials_Cutover.md C5). Its closure is the slab's base layer with the OpenPBR
+// defaults (terrain has no OpenPBR row). Evaluation writes it through the surface encoder (terrainSurfaceWrite.hlsli); ray hits
+// light it from the same closure (terrainSurfaceTree.hlsli, BrTerrainFillFragment).
 
 #include "include/structs.hlsli"
 #include "include/materialFlags.hlsli"
@@ -17,110 +19,64 @@
 
 #include "TerrainShaders/include/terrain.hlsli"
 
-TerrainSurface TerrainSurfaceFromMaterialInputs(in MaterialInputs inputs)
+// A terrain pixel as the resolve carries it: the terrain's surface and the identity its SARP record stores.
+struct BrTerrainMaterial
 {
     TerrainSurface surface;
-    surface.albedo = inputs.albedo;
-    surface.normalWS = inputs.normalWS;
-    surface.emissive = inputs.emissive;
-    surface.metallic = inputs.metallic;
-    surface.roughness = inputs.roughness;
-    surface.opacity = inputs.opacity;
-    surface.ambientOcclusion = inputs.ambientOcclusion;
-    surface.parallaxApplied = inputs.parallaxApplied;
-    surface.glintEnabled = inputs.glintEnabled;
-    surface.glintParameters = inputs.glintParameters;
-    surface.glintUv = inputs.glintUv;
-    surface.glintDUVdx = inputs.glintDUVdx;
-    surface.glintDUVdy = inputs.glintDUVdy;
-    surface.geometricHeightDebug = inputs.geometricHeightDebug;
-    surface.rvtDebugFlags = inputs.terrainRvtDebugFlags;
-    surface.rvtRequestedMip = inputs.terrainRvtRequestedMip;
-    surface.rvtResidentMip = inputs.terrainRvtResidentMip;
-    surface.rvtPageTableIndex = inputs.terrainRvtPageTableIndex;
-    surface.rvtPhysicalPageIndex = inputs.terrainRvtPhysicalPageIndex;
-    surface.rvtAtlasPoolIndex = inputs.terrainRvtAtlasPoolIndex;
-    surface.rvtOwnerPageTableIndex = inputs.terrainRvtOwnerPageTableIndex;
-    surface.rvtFallbackReason = inputs.terrainRvtFallbackReason;
-    surface.rvtPageCoord = inputs.terrainRvtPageCoord;
-    surface.rvtPageUv = inputs.terrainRvtPageUv;
-    surface.rvtAtlasUv = inputs.terrainRvtAtlasUv;
-    surface.rvtPhysicalTileUv = inputs.terrainRvtPhysicalTileUv;
-    surface.rvtSampleAlbedo = inputs.terrainRvtSampleAlbedo;
-    surface.rvtSampleAlbedoPoint = inputs.terrainRvtSampleAlbedoPoint;
-    surface.rvtSampleNormal = inputs.terrainRvtSampleNormal;
-    surface.rvtSampleMaterial = inputs.terrainRvtSampleMaterial;
-    surface.rvtHeightScale = inputs.terrainRvtHeightScale;
-    surface.rvtLocal = inputs.terrainRvtLocal;
-    surface.rvtTerrainClipCount = inputs.terrainRvtTerrainClipCount;
-    surface.hostFeedback.selectedMaterialMipLevel = inputs.selectedMaterialMipLevel;
-    surface.hostFeedback.selectedMaterialMipMaxLevel = inputs.selectedMaterialMipMaxLevel;
+    uint2 sourceObjectId;
+    uint2 sourceMaterialId;
+    uint materialTableIndex;
+    uint semanticFamily;
+    uint surfaceFlags;
+    uint diagnosticReason;
+};
+
+// A surface before evaluation: no RVT lookup, no selected mip, no glint.
+TerrainSurface BrTerrainSurfaceEmpty()
+{
+    TerrainSurface surface = (TerrainSurface)0;
+    surface.hostFeedback.selectedMaterialMipLevel = MATERIAL_DEBUG_INVALID_MIP_LEVEL;
+    surface.hostFeedback.selectedMaterialMipMaxLevel = 0u;
+    surface.rvtRequestedMip = MATERIAL_DEBUG_INVALID_MIP_LEVEL;
+    surface.rvtResidentMip = MATERIAL_DEBUG_INVALID_MIP_LEVEL;
+    surface.rvtPageTableIndex = 0xffffffffu;
+    surface.rvtPhysicalPageIndex = 0xffffffffu;
+    surface.rvtAtlasPoolIndex = 0xffffffffu;
+    surface.rvtOwnerPageTableIndex = 0xffffffffu;
+    surface.rvtPageCoord = 0xffffffffu.xx;
+    surface.glintParameters = float4(1.0e6f, 0.02f, 1.0f, 0.0f);
     return surface;
 }
 
-void TerrainSurfaceToMaterialInputs(in TerrainSurface surface, inout MaterialInputs inputs)
+// The terrain's surface at a point, for a material with MATERIAL_TERRAIN; an empty surface for any other.
+TerrainSurface BrTerrainEvaluate(uint materialFlags, uint terrainSetIndex, float3 positionWS, float3 dpdxWS, float3 dpdyWS, float3 normalWSBase,
+    float3 vertexColor)
 {
-    inputs.albedo = surface.albedo;
-    inputs.normalWS = surface.normalWS;
-    inputs.coatNormalWS = surface.normalWS;
-    inputs.emissive = surface.emissive;
-    inputs.metallic = surface.metallic;
-    inputs.roughness = surface.roughness;
-    inputs.opacity = surface.opacity;
-    inputs.ambientOcclusion = surface.ambientOcclusion;
-    inputs.parallaxApplied = surface.parallaxApplied;
-    inputs.glintEnabled = surface.glintEnabled;
-    inputs.glintParameters = surface.glintParameters;
-    inputs.glintUv = surface.glintUv;
-    inputs.glintDUVdx = surface.glintDUVdx;
-    inputs.glintDUVdy = surface.glintDUVdy;
-    inputs.geometricHeightDebug = surface.geometricHeightDebug;
-    inputs.terrainRvtDebugFlags = surface.rvtDebugFlags;
-    inputs.terrainRvtRequestedMip = surface.rvtRequestedMip;
-    inputs.terrainRvtResidentMip = surface.rvtResidentMip;
-    inputs.terrainRvtPageTableIndex = surface.rvtPageTableIndex;
-    inputs.terrainRvtPhysicalPageIndex = surface.rvtPhysicalPageIndex;
-    inputs.terrainRvtAtlasPoolIndex = surface.rvtAtlasPoolIndex;
-    inputs.terrainRvtOwnerPageTableIndex = surface.rvtOwnerPageTableIndex;
-    inputs.terrainRvtFallbackReason = surface.rvtFallbackReason;
-    inputs.terrainRvtPageCoord = surface.rvtPageCoord;
-    inputs.terrainRvtPageUv = surface.rvtPageUv;
-    inputs.terrainRvtAtlasUv = surface.rvtAtlasUv;
-    inputs.terrainRvtPhysicalTileUv = surface.rvtPhysicalTileUv;
-    inputs.terrainRvtSampleAlbedo = surface.rvtSampleAlbedo;
-    inputs.terrainRvtSampleAlbedoPoint = surface.rvtSampleAlbedoPoint;
-    inputs.terrainRvtSampleNormal = surface.rvtSampleNormal;
-    inputs.terrainRvtSampleMaterial = surface.rvtSampleMaterial;
-    inputs.terrainRvtHeightScale = surface.rvtHeightScale;
-    inputs.terrainRvtLocal = surface.rvtLocal;
-    inputs.terrainRvtTerrainClipCount = surface.rvtTerrainClipCount;
-    inputs.selectedMaterialMipLevel = surface.hostFeedback.selectedMaterialMipLevel;
-    inputs.selectedMaterialMipMaxLevel = surface.hostFeedback.selectedMaterialMipMaxLevel;
-}
-
-void ApplyTerrainMaterialFlags(uint materialFlags, uint terrainSetIndex, in float3 positionWS, in float3 dpdxWS, in float3 dpdyWS,
-    in float3 normalWSBase, in float3 vertexColor, inout MaterialInputs inputs)
-{
-    if ((materialFlags & MATERIAL_TERRAIN) == 0u)
+    TerrainSurface surface = BrTerrainSurfaceEmpty();
+    if ((materialFlags & MATERIAL_TERRAIN) != 0u)
     {
-        return;
+        const uint sampleFlags = (materialFlags & MATERIAL_GEOMETRIC_DISPLACEMENT) != 0u ? TERRAIN_SAMPLE_GEOMETRIC_DISPLACEMENT : 0u;
+        TerrainEvaluateSurface(sampleFlags, terrainSetIndex, positionWS, dpdxWS, dpdyWS, normalWSBase, vertexColor, surface);
     }
-    const uint sampleFlags = (materialFlags & MATERIAL_GEOMETRIC_DISPLACEMENT) != 0u ? TERRAIN_SAMPLE_GEOMETRIC_DISPLACEMENT : 0u;
-    TerrainSurface surface = TerrainSurfaceFromMaterialInputs(inputs);
-    TerrainEvaluateSurface(sampleFlags, terrainSetIndex, positionWS, dpdxWS, dpdyWS, normalWSBase, vertexColor, surface);
-    TerrainSurfaceToMaterialInputs(surface, inputs);
+    return surface;
 }
 
-void ApplyTerrainMaterial(in MaterialInfo materialInfo, in float3 positionWS, in float3 dpdxWS, in float3 dpdyWS, in float3 normalWSBase,
-    in float3 vertexColor, inout MaterialInputs inputs)
+// The terrain's closure 0: the slab's base layer from its albedo and metalness with the OpenPBR defaults.
+SlabMaterialBase BrTerrainSlabBase(TerrainSurface surface)
 {
-    ApplyTerrainMaterialFlags(materialInfo.materialFlags, materialInfo.terrainSetIndex, positionWS, dpdxWS, dpdyWS, normalWSBase, vertexColor, inputs);
+    return MakeSlabMaterialBaseFromRow(surface.albedo, surface.metallic, DefaultOpenPBRMaterialInfo());
 }
 
-void ApplyTerrainMaterial(in MaterialEvalInfo materialInfo, in float3 positionWS, in float3 dpdxWS, in float3 dpdyWS, in float3 normalWSBase,
-    in float3 vertexColor, inout MaterialInputs inputs)
+// The fragment of a terrain ray hit, as FillFragmentInfoDirect fills a material's.
+void BrTerrainFillFragment(inout FragmentInfo fragment, TerrainSurface surface, float3 viewWS, float2 pixelCoords, uint screenSpaceAOMode,
+    bool isFrontFace, uint materialFlags)
 {
-    ApplyTerrainMaterialFlags(materialInfo.materialFlags, materialInfo.terrainSetIndex, positionWS, dpdxWS, dpdyWS, normalWSBase, vertexColor, inputs);
+    fragment.selectedMaterialMipLevel = surface.hostFeedback.selectedMaterialMipLevel;
+    fragment.selectedMaterialMipMaxLevel = surface.hostFeedback.selectedMaterialMipMaxLevel;
+    fragment.parallaxApplied = surface.parallaxApplied;
+    fragment.geometricHeightDebug = surface.geometricHeightDebug;
+    FillFragmentInfoFromBase(fragment, BrTerrainSlabBase(surface), surface.normalWS, surface.roughness, surface.emissive, surface.opacity,
+        surface.ambientOcclusion, viewWS, pixelCoords, screenSpaceAOMode, false, isFrontFace, materialFlags);
 }
 
 #endif // __BR_TERRAIN_MATERIAL_HLSLI__

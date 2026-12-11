@@ -111,6 +111,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceKinds.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceLighting.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceRecord.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceRecordAllocation.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceSampling.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceTargets.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/include/Materials/MaterialGpuTypes.h")

@@ -51,14 +51,15 @@ struct SlabMaterialBase
     float coatDarkening; // OpenPBR coat_darkening (the dielectric cover's darkening)
 };
 
-SlabMaterialBase MakeSlabMaterialBase(MaterialInputs m)
+// Closure 0 from a base colour, a metalness and an OpenPBR row. A surface with no material row (BasicRenderer's terrain) passes
+// DefaultOpenPBRMaterialInfo().
+SlabMaterialBase MakeSlabMaterialBaseFromRow(float3 albedo, float metallic, OpenPBRMaterialInfo row)
 {
-    const OpenPBRMaterialInfo row = LoadOpenPBRMaterialInfo(m.openPBRMaterialDataIndex);
     const float3 specularColor = saturate(row.specularColor);
-    const float3 weightedBaseColor = saturate(m.albedo * saturate(row.baseWeight));
+    const float3 weightedBaseColor = saturate(albedo * saturate(row.baseWeight));
     const float3 dielectricF0 = saturate(specularColor * OpenPBRIorToF0(OpenPBRApplySpecularWeightToIor(row.specularIor, saturate(row.specularWeight))));
     const float3 metalF0 = saturate(weightedBaseColor * specularColor);
-    const float metalness = saturate(m.metallic);
+    const float metalness = saturate(metallic);
     SlabMaterialBase base;
     base.diffuseAlbedo = weightedBaseColor * (1.0f - metalness);
     base.f0 = lerp(dielectricF0, metalF0, metalness);
@@ -66,6 +67,11 @@ SlabMaterialBase MakeSlabMaterialBase(MaterialInputs m)
     base.coatF0 = OpenPBRIorToF0(row.coatIor);
     base.coatDarkening = saturate(row.coatDarkening);
     return base;
+}
+
+SlabMaterialBase MakeSlabMaterialBase(MaterialInputs m)
+{
+    return MakeSlabMaterialBaseFromRow(m.albedo, m.metallic, LoadOpenPBRMaterialInfo(m.openPBRMaterialDataIndex));
 }
 
 #endif // MATERIALS_MATERIAL_SURFACE_HLSLI

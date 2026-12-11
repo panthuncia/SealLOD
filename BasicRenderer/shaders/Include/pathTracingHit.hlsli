@@ -53,7 +53,8 @@ static uint g_clodPathHitMaterialSlot = 0u;
 
 struct CLodPathHitSurface
 {
-    MaterialInputs materialInputs;
+    MaterialInputs materialInputs; // A general hit's material.
+    TerrainSurface terrain;        // A terrain hit's surface (terrainMaterial.hlsli; never MaterialInputs, Materials_Cutover.md C5).
     uint materialFlags;
     float3 geometricNormalWS; // On the same side as interpolatedNormalWS, not necessarily towards the ray.
     float3 interpolatedNormalWS; // Before normal mapping.
@@ -117,9 +118,6 @@ bool CLodResolvePathHit(
 
     geo.positionWS = worldPosition;
 
-    float2 unusedDebugUv;
-    float unusedDebugUvValid;
-    float2 unusedDebugUvDerivative;
 #if PATH_TRACE_EXPERIMENT == 1 // Cost breakdown only: a constant material instead of evaluating it.
     hit.materialInputs = (MaterialInputs)0;
     hit.materialInputs.albedo = 0.5f.xxx;
@@ -128,28 +126,42 @@ bool CLodResolvePathHit(
     hit.materialInputs.roughness = 0.8f;
     hit.materialInputs.opacity = 1.0f;
     hit.materialInputs.ambientOcclusion = 1.0f;
-    if (false)
+    hit.terrain = BrTerrainSurfaceEmpty();
+    hit.terrain.albedo = 0.5f.xxx;
+    hit.terrain.normalWS = geo.normalWS;
+    hit.terrain.roughness = 0.8f;
+    hit.terrain.opacity = 1.0f;
+    hit.terrain.ambientOcclusion = 1.0f;
+#else
+    if (isTerrain)
+    {
+        hit.terrain = ClodEvaluateTerrain(geo, materialInfo, (Camera)0, false, false);
+    }
+    else
+    {
+        float2 unusedDebugUv;
+        float unusedDebugUvValid;
+        float2 unusedDebugUvDerivative;
+        hit.materialInputs = ClodEvaluateMaterial(
+            geo,
+            materialInfo,
+            materialFlags,
+            false,
+            1.0f,
+            unusedDebugUv,
+            unusedDebugUvValid,
+            unusedDebugUvDerivative);
+        // The coat keeps the interpolated normal (MaterialInputs::coatNormalWS), unbent by the base's normal map.
+        hit.materialInputs.coatNormalWS = normalize(geo.normalWS);
+    }
 #endif
-    hit.materialInputs = ClodEvaluateMaterial(
-        geo,
-        materialInfo,
-        materialFlags,
-        (Camera)0,
-        false,
-        false,
-        1.0f,
-        isTerrain,
-        unusedDebugUv,
-        unusedDebugUvValid,
-        unusedDebugUvDerivative);
-    // The coat keeps the interpolated normal (MaterialInputs::coatNormalWS), unbent by the base's normal map.
-    hit.materialInputs.coatNormalWS = normalize(geo.normalWS);
     hit.materialFlags = materialFlags;
     return true;
 }
 
-// What the slab surface builder and the BSDF read, for a surface CLodResolvePathHit produced. No GTAO: it's a screen-space input.
-void CLodPathHitFillFragment(CLodPathHitSurface hit, float3 worldPosition, float3 rayDirection, uint2 pixel, out FragmentInfo fragment)
+// What the slab surface builder and the BSDF read, for a surface CLodResolvePathHit produced (isTerrain as it was given). No
+// GTAO: it's a screen-space input.
+void CLodPathHitFillFragment(CLodPathHitSurface hit, bool isTerrain, float3 worldPosition, float3 rayDirection, uint2 pixel, out FragmentInfo fragment)
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
@@ -158,7 +170,14 @@ void CLodPathHitFillFragment(CLodPathHitSurface hit, float3 worldPosition, float
     fragment.pixelCoords = pixel;
     fragment.fragPosWorldSpace = worldPosition;
     fragment.fragPosViewSpace = mul(float4(worldPosition, 1.0f), cameras[perFrame.mainCameraIndex].view).xyz;
-    FillFragmentInfoDirect(fragment, hit.materialInputs, -rayDirection, float2(pixel), SCREEN_SPACE_AO_MODE_OFF, false, hit.frontFace, hit.materialFlags);
+    if (isTerrain)
+    {
+        BrTerrainFillFragment(fragment, hit.terrain, -rayDirection, float2(pixel), SCREEN_SPACE_AO_MODE_OFF, hit.frontFace, hit.materialFlags);
+    }
+    else
+    {
+        FillFragmentInfoDirect(fragment, hit.materialInputs, -rayDirection, float2(pixel), SCREEN_SPACE_AO_MODE_OFF, false, hit.frontFace, hit.materialFlags);
+    }
 }
 
 #endif // PATH_TRACING_HIT_HLSLI

@@ -16,6 +16,12 @@
 #define MATERIAL_EVAL_BINDING_SPANS 1
 #endif
 
+// Terrain variants (PSO_TERRAIN) carry the terrain's own surface, not MaterialInputs (Materials_Cutover.md C5), and write it
+// themselves through the module's encoder (terrainSurfaceWrite.hlsli).
+#if defined(PSO_TERRAIN)
+#define MATERIALS_HOST_SURFACE_WRITE "include/materials/terrainSurfaceWrite.hlsli"
+#endif
+
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/visUtilCommon.hlsli"
@@ -35,7 +41,7 @@ bool MaterialsHostResolveColorPixel(uint2 pixel, uint64_t visibility, out Materi
         return false;
     }
     sample.motionVector = color.motionVector;
-    sample.materialInputs = color.materialInputs;
+    CLOD_COPY_SAMPLE_MATERIAL(sample, color);
     return true;
 }
 

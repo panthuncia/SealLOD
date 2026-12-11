@@ -583,24 +583,21 @@ void GetFragmentInfoCanonicalSurface(in uint2 pixelCoordinates, in float3 viewWS
     ret.materialFlags = record.flags;
 }
 
-// The fragment of a material's surface where nothing stored it (ray hits, forward and transparent surfaces): closure 0 from
-// the material (MakeSlabMaterialBase), as material evaluation stores it. A forward PSO compiled without diffuse roughness
-// or emission (CLOD_FORWARD_DIFFUSE_ROUGHNESS, CLOD_FORWARD_EMISSION 0) has none.
-void FillFragmentInfoDirect(inout FragmentInfo ret, in MaterialInputs materialInfo, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool transparent, in bool isFrontFace, in uint materialFlags)
+// The fragment of a surface where nothing stored it, from its closure 0 (MakeSlabMaterialBase) and its own values: what
+// FillFragmentInfoDirect fills from a material, and BasicRenderer's terrain from its own surface (terrainMaterial.hlsli). A
+// forward PSO compiled without diffuse roughness or emission (CLOD_FORWARD_DIFFUSE_ROUGHNESS, CLOD_FORWARD_EMISSION 0) has none.
+void FillFragmentInfoFromBase(inout FragmentInfo ret, in SlabMaterialBase base, in float3 normalWS, in float perceptualRoughness, in float3 emissive,
+    in float opacity, in float ambientOcclusion, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool transparent,
+    in bool isFrontFace, in uint materialFlags)
 {
     ret.materialFlags = materialFlags;
-    ret.selectedMaterialMipLevel = materialInfo.selectedMaterialMipLevel;
-    ret.selectedMaterialMipMaxLevel = materialInfo.selectedMaterialMipMaxLevel;
-    ret.parallaxApplied = materialInfo.parallaxApplied;
-    ret.geometricHeightDebug = materialInfo.geometricHeightDebug;
-    float perceptualRoughness = materialInfo.roughness;
     ret.perceptualRoughnessUnclamped = perceptualRoughness;
     // Clamp the roughness to a minimum value to avoid divisions by 0 during lighting
     ret.perceptualRoughness = clamp(perceptualRoughness, MIN_PERCEPTUAL_ROUGHNESS, 1.0);
     // Remaps the roughness to a perceptually linear roughness (roughness^2)
     ret.roughness = PerceptualRoughnessToRoughness(ret.perceptualRoughness);
 
-    ret.normalWS = materialInfo.normalWS;
+    ret.normalWS = normalWS;
     if (!isFrontFace && ((materialFlags & MATERIAL_DOUBLE_SIDED) != 0u)) {
         ret.normalWS = -ret.normalWS;
     }
@@ -612,7 +609,6 @@ void FillFragmentInfoDirect(inout FragmentInfo ret, in MaterialInputs materialIn
 
     ret.reflectedWS = reflect(-ret.viewWS, ret.normalWS);
 
-    const SlabMaterialBase base = MakeSlabMaterialBase(materialInfo);
     ret.diffuseColor = base.diffuseAlbedo;
     ret.F0 = base.f0;
 #if !defined(CLOD_FORWARD_DIFFUSE_ROUGHNESS) || CLOD_FORWARD_DIFFUSE_ROUGHNESS
@@ -623,22 +619,34 @@ void FillFragmentInfoDirect(inout FragmentInfo ret, in MaterialInputs materialIn
     ret.coatF0 = base.coatF0;
     ret.coatDarkening = base.coatDarkening;
 #if !defined(CLOD_FORWARD_EMISSION) || CLOD_FORWARD_EMISSION
-    ret.emissive = materialInfo.emissive;
+    ret.emissive = emissive;
 #else
     ret.emissive = 0.0f.xxx;
 #endif
 
     if (transparent)
     {
-        ret.alpha = materialInfo.opacity;
-        ret.diffuseAmbientOcclusion = materialInfo.ambientOcclusion; // Screen-space AO not applied to transparent objects
+        ret.alpha = opacity;
+        ret.diffuseAmbientOcclusion = ambientOcclusion; // Screen-space AO not applied to transparent objects
         ret.bentNormalWS = ret.normalWS;
     }
     else
     {
         ret.alpha = 1.0; // Opaque objects
-        ApplyScreenSpaceAO(screenSpaceAOMode, uint2(pixelCoords), materialInfo.ambientOcclusion, ret.normalWS, ret.diffuseAmbientOcclusion, ret.bentNormalWS);
+        ApplyScreenSpaceAO(screenSpaceAOMode, uint2(pixelCoords), ambientOcclusion, ret.normalWS, ret.diffuseAmbientOcclusion, ret.bentNormalWS);
     }
+}
+
+// The fragment of a material's surface where nothing stored it (ray hits, forward and transparent surfaces): closure 0 from
+// the material (MakeSlabMaterialBase), as material evaluation stores it.
+void FillFragmentInfoDirect(inout FragmentInfo ret, in MaterialInputs materialInfo, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool transparent, in bool isFrontFace, in uint materialFlags)
+{
+    ret.selectedMaterialMipLevel = materialInfo.selectedMaterialMipLevel;
+    ret.selectedMaterialMipMaxLevel = materialInfo.selectedMaterialMipMaxLevel;
+    ret.parallaxApplied = materialInfo.parallaxApplied;
+    ret.geometricHeightDebug = materialInfo.geometricHeightDebug;
+    FillFragmentInfoFromBase(ret, MakeSlabMaterialBase(materialInfo), materialInfo.normalWS, materialInfo.roughness, materialInfo.emissive,
+        materialInfo.opacity, materialInfo.ambientOcclusion, viewWS, pixelCoords, screenSpaceAOMode, transparent, isFrontFace, materialFlags);
 }
 
 float unprojectDepth(float depth, float near, float far)

@@ -138,6 +138,48 @@ bool CLodAssemblyDirectPartIdFromVisKey(uint64_t vis, out uint directPartId)
     return true;
 }
 
+#if defined(PSO_TERRAIN)
+// The module's material views (MaterialWriteDebugView, materials.debug.v1) for the terrain's own surface.
+bool BrTerrainWriteDebugView(uint2 pixel, uint view, TerrainSurface surface)
+{
+    switch (view)
+    {
+    case MATERIALS_DEBUG_VIEW_NORMAL:
+        MaterialsHostWriteDebugValue(pixel, surface.normalWS * 0.5 + 0.5);
+        return true;
+    case MATERIALS_DEBUG_VIEW_BASE_COLOR:
+        MaterialsHostWriteDebugValue(pixel, surface.albedo);
+        return true;
+    case MATERIALS_DEBUG_VIEW_METALLIC:
+        MaterialsHostWriteDebugValue(pixel, surface.metallic.xxx);
+        return true;
+    case MATERIALS_DEBUG_VIEW_ROUGHNESS:
+        MaterialsHostWriteDebugValue(pixel, surface.roughness.xxx);
+        return true;
+    case MATERIALS_DEBUG_VIEW_EMISSIVE:
+        MaterialsHostWriteDebugValue(pixel, surface.emissive);
+        return true;
+    case MATERIALS_DEBUG_VIEW_AO:
+        MaterialsHostWriteDebugValue(pixel, surface.ambientOcclusion.xxx);
+        return true;
+    case MATERIALS_DEBUG_VIEW_GEOMETRIC_HEIGHT:
+        MaterialsHostWriteDebugValue(pixel, surface.geometricHeightDebug.xxx);
+        return true;
+    case MATERIALS_DEBUG_VIEW_SELECTED_MIP:
+        if (surface.hostFeedback.selectedMaterialMipLevel != MATERIAL_DEBUG_INVALID_MIP_LEVEL)
+        {
+            MaterialsHostWriteDebugMip(pixel, surface.hostFeedback.selectedMaterialMipLevel, surface.hostFeedback.selectedMaterialMipMaxLevel);
+        }
+        return true;
+    case MATERIALS_DEBUG_VIEW_PARALLAX_PIXELS:
+        MaterialsHostWriteDebugValue(pixel, surface.parallaxApplied != 0u ? 1.0f.xxx : 0.0f.xxx);
+        return true;
+    default:
+        return false;
+    }
+}
+#endif
+
 void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType, ClodGBufferDebugSample sample)
 {
     bool isReyesPatch = false;
@@ -152,11 +194,21 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
             VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX != 0xFFFFFFFFu;
     }
 
-    // The material's own views go through the module (materials.debug.v1); the geometry and terrain views are the host's.
+    // The material's own views go through the module (materials.debug.v1); the geometry and terrain views are the host's. A
+    // terrain variant's pixel is the terrain's own surface; any other variant shows the terrain views of an empty one.
+#if defined(PSO_TERRAIN)
+    const TerrainSurface terrain = sample.terrain.surface;
+    if (BrTerrainWriteDebugView(pixel, MaterialsHostDebugView(), terrain))
+    {
+        return;
+    }
+#else
+    const TerrainSurface terrain = BrTerrainSurfaceEmpty();
     if (MaterialWriteDebugView(pixel, MaterialsHostDebugView(), sample.materialInputs))
     {
         return;
     }
+#endif
 
     RWTexture2D<uint2> debugVisTex = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
     uint2 payload = uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
@@ -233,100 +285,100 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
             break;
         case OUTPUT_TERRAIN_RVT_HIT:
             payload = PackDebugFloat3(
-                (sample.materialInputs.terrainRvtDebugFlags & 0x2u) != 0u ? float3(0.10f, 0.95f, 0.20f) :
-                ((sample.materialInputs.terrainRvtDebugFlags & 0x1u) != 0u ? float3(0.95f, 0.15f, 0.10f) : 0.0f.xxx));
+                (terrain.rvtDebugFlags & 0x2u) != 0u ? float3(0.10f, 0.95f, 0.20f) :
+                ((terrain.rvtDebugFlags & 0x1u) != 0u ? float3(0.95f, 0.15f, 0.10f) : 0.0f.xxx));
             break;
         case OUTPUT_TERRAIN_RVT_REQUESTED_MIP:
-            if (sample.materialInputs.terrainRvtRequestedMip != MATERIAL_DEBUG_INVALID_MIP_LEVEL)
+            if (terrain.rvtRequestedMip != MATERIAL_DEBUG_INVALID_MIP_LEVEL)
             {
-                payload = PackDebugUint2(sample.materialInputs.terrainRvtRequestedMip, 15u);
+                payload = PackDebugUint2(terrain.rvtRequestedMip, 15u);
             }
             break;
         case OUTPUT_TERRAIN_RVT_RESIDENT_MIP:
-            if (sample.materialInputs.terrainRvtResidentMip != MATERIAL_DEBUG_INVALID_MIP_LEVEL)
+            if (terrain.rvtResidentMip != MATERIAL_DEBUG_INVALID_MIP_LEVEL)
             {
-                payload = PackDebugUint2(sample.materialInputs.terrainRvtResidentMip, 15u);
+                payload = PackDebugUint2(terrain.rvtResidentMip, 15u);
             }
             break;
         case OUTPUT_TERRAIN_RVT_VIRTUAL_PAGE:
-            if (sample.materialInputs.terrainRvtPageTableIndex != 0xffffffffu)
+            if (terrain.rvtPageTableIndex != 0xffffffffu)
             {
-                payload = PackDebugUint(sample.materialInputs.terrainRvtPageTableIndex);
+                payload = PackDebugUint(terrain.rvtPageTableIndex);
             }
             break;
         case OUTPUT_TERRAIN_RVT_PHYSICAL_PAGE:
-            if (sample.materialInputs.terrainRvtPhysicalPageIndex != 0xffffffffu)
+            if (terrain.rvtPhysicalPageIndex != 0xffffffffu)
             {
-                payload = PackDebugUint(sample.materialInputs.terrainRvtPhysicalPageIndex);
+                payload = PackDebugUint(terrain.rvtPhysicalPageIndex);
             }
             break;
         case OUTPUT_TERRAIN_RVT_PAGE_UV:
-            if (sample.materialInputs.terrainRvtPageTableIndex != 0xffffffffu)
+            if (terrain.rvtPageTableIndex != 0xffffffffu)
             {
-                payload = PackDebugFloat3(float3(sample.materialInputs.terrainRvtPageUv, 0.0f));
+                payload = PackDebugFloat3(float3(terrain.rvtPageUv, 0.0f));
             }
             break;
         case OUTPUT_TERRAIN_RVT_ATLAS_POOL:
-            if (sample.materialInputs.terrainRvtAtlasPoolIndex != 0xffffffffu)
+            if (terrain.rvtAtlasPoolIndex != 0xffffffffu)
             {
-                payload = PackDebugUint(sample.materialInputs.terrainRvtAtlasPoolIndex);
+                payload = PackDebugUint(terrain.rvtAtlasPoolIndex);
             }
             break;
         case OUTPUT_TERRAIN_RVT_ATLAS_UV:
-            if (sample.materialInputs.terrainRvtPageTableIndex != 0xffffffffu)
+            if (terrain.rvtPageTableIndex != 0xffffffffu)
             {
-                payload = PackDebugFloat3(sample.materialInputs.terrainRvtAtlasUv);
+                payload = PackDebugFloat3(terrain.rvtAtlasUv);
             }
             break;
         case OUTPUT_TERRAIN_RVT_SAMPLED_ALBEDO:
-            if ((sample.materialInputs.terrainRvtDebugFlags & 0x2u) != 0u)
+            if ((terrain.rvtDebugFlags & 0x2u) != 0u)
             {
-                payload = PackDebugFloat3(sample.materialInputs.terrainRvtSampleAlbedo);
+                payload = PackDebugFloat3(terrain.rvtSampleAlbedo);
             }
             break;
         case OUTPUT_TERRAIN_RVT_FALLBACK_REASON:
-            payload = PackDebugUint(sample.materialInputs.terrainRvtFallbackReason);
+            payload = PackDebugUint(terrain.rvtFallbackReason);
             break;
         case OUTPUT_TERRAIN_RVT_OWNER_PAGE:
-            if (sample.materialInputs.terrainRvtOwnerPageTableIndex != 0xffffffffu)
+            if (terrain.rvtOwnerPageTableIndex != 0xffffffffu)
             {
-                payload = PackDebugUint(sample.materialInputs.terrainRvtOwnerPageTableIndex);
+                payload = PackDebugUint(terrain.rvtOwnerPageTableIndex);
             }
             break;
         case OUTPUT_TERRAIN_RVT_PAGE_DELTA:
-            if (sample.materialInputs.terrainRvtPageTableIndex != 0xffffffffu)
+            if (terrain.rvtPageTableIndex != 0xffffffffu)
             {
-                payload = PackDebugUint(sample.materialInputs.terrainRvtPageTableIndex ^ sample.materialInputs.terrainRvtOwnerPageTableIndex);
+                payload = PackDebugUint(terrain.rvtPageTableIndex ^ terrain.rvtOwnerPageTableIndex);
             }
             break;
         case OUTPUT_TERRAIN_RVT_PHYSICAL_TILE_UV:
-            if (sample.materialInputs.terrainRvtPageTableIndex != 0xffffffffu)
+            if (terrain.rvtPageTableIndex != 0xffffffffu)
             {
-                payload = PackDebugFloat3(float3(sample.materialInputs.terrainRvtPhysicalTileUv, 0.0f));
+                payload = PackDebugFloat3(float3(terrain.rvtPhysicalTileUv, 0.0f));
             }
             break;
         case OUTPUT_TERRAIN_RVT_SAMPLED_NORMAL:
-            if ((sample.materialInputs.terrainRvtDebugFlags & 0x2u) != 0u)
+            if ((terrain.rvtDebugFlags & 0x2u) != 0u)
             {
-                payload = PackDebugFloat3(sample.materialInputs.terrainRvtSampleNormal * 0.5f + 0.5f);
+                payload = PackDebugFloat3(terrain.rvtSampleNormal * 0.5f + 0.5f);
             }
             break;
         case OUTPUT_TERRAIN_RVT_SAMPLED_MATERIAL:
-            if ((sample.materialInputs.terrainRvtDebugFlags & 0x2u) != 0u)
+            if ((terrain.rvtDebugFlags & 0x2u) != 0u)
             {
-                payload = PackDebugFloat3(sample.materialInputs.terrainRvtSampleMaterial);
+                payload = PackDebugFloat3(terrain.rvtSampleMaterial);
             }
             break;
         case OUTPUT_TERRAIN_RVT_SAMPLED_ALBEDO_POINT:
-            if ((sample.materialInputs.terrainRvtDebugFlags & 0x2u) != 0u)
+            if ((terrain.rvtDebugFlags & 0x2u) != 0u)
             {
-                payload = PackDebugFloat3(sample.materialInputs.terrainRvtSampleAlbedoPoint);
+                payload = PackDebugFloat3(terrain.rvtSampleAlbedoPoint);
             }
             break;
         case OUTPUT_TERRAIN_RVT_HEIGHT_SCALE:
-            if ((sample.materialInputs.terrainRvtDebugFlags & 0x2u) != 0u)
+            if ((terrain.rvtDebugFlags & 0x2u) != 0u)
             {
-                payload = PackDebugFloat3(sample.materialInputs.terrainRvtHeightScale.xxx);
+                payload = PackDebugFloat3(terrain.rvtHeightScale.xxx);
             }
             break;
     }

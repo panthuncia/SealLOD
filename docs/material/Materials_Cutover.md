@@ -18,7 +18,7 @@ Status per stage is the last column. The plan's §17 row "OP5 (cutover)" says wh
 | Consumer | Entry | Reads | Lights with |
 |---|---|---|---|
 | Visibility bins (deferred, stochastic, IBL) | `materialEvaluation.hlsli` → `MaterialWriteSurfaceSample` | `MaterialInputs` per compile-flag variant | `FormSurface` (layout 7) |
-| Terrain region evaluation | `TerrainRegionMaterialEvaluationPasses.h`, `terrainMaterial.hlsli` | `MaterialInputs` via `TerrainSurfaceToMaterialInputs` | `FormSurface` |
+| Terrain region evaluation | `TerrainRegionMaterialEvaluationPasses.h`, `terrainMaterial.hlsli` | `TerrainSurface`, its own (stage 13) | `FormSurface` |
 | Reyes and voxel CLod evaluation | `clodResolveCommon.hlsli`, `clodResolveVoxel.hlsli` | `MaterialInputs` | `FormSurface` |
 | Forward / AVBOIT | `clodHostForwardSurface.hlsli` `LoadAVBOITShadingSample` | `MaterialInputs` from `MaterialInfo[rasterMaterial]` | `SlabSurface` (`slabLighting.hlsli`) |
 | RT reflections shade | `rayTracedReflectionShade.hlsl` | all-features resolve, `MaterialInputs` | `SlabSurface` |
@@ -88,7 +88,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. | Done 2026-12-10 (§5). Alpha tests and CLod raster flags read a coverage row per slot; programs write it (classes 0 and 1 exact, others projected and counted). UV set and vertex colour keys counted, not applied. No span requests: 3e covers streaming. Fixtures within noise in deferred VSM, stochastic and PT. |
 | 11 | Contributors | Grass registers a program and calls the kernel with its own fetch (plan §5.3). | Grass images within tolerance; grass pass timing. | Done 2026-12-10 (§5). Grass resolve through the program with its own host; surface targets bit-identical, lit grass within 0.01% of the mean; resolve 0.13 ms either way. |
 | 12 | Hair contributor | Hair's surface write through the kernel. | Hair scene within tolerance. Needs the hair session's files (see §4). | Done 2026-12-10 (§5). Hair's resolve writes through a program with its own host; the groom's values are inputs, one program for every groom. Surfaces identical where runs show the same strand; resolve 0.33 ms either way. |
-| 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | |
+| 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | Done 2026-12-10 (§5). Equal to stage 12 within launch noise; region pass 3.22 to 3.10 ms. |
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | |
 
 ## 4. Owner decisions (decided 2026-12-09)
@@ -3036,6 +3036,69 @@ DXIL cache entry (`%TEMP%\br_gpu_tests_dxil`) held a binary that did not match t
 shared constant; Reyes patches in the fetch variant; the three surface paths collapsed to the fetch path, and the interpolant
 forward path deleted. Unscheduled: §7 A2-A5.
 
+### Stage 13: terrain off MaterialInputs (done 2026-12-10)
+
+Terrain keeps its own surface, `TerrainSurface`. No terrain path fills `MaterialInputs` any more.
+
+**The terrain surface (`shaders/Include/materials/`).**
+- `terrainMaterial.hlsli`: `BrTerrainMaterial` (the surface and the SARP record's identity), `BrTerrainSurfaceEmpty`,
+  `BrTerrainEvaluate`, `BrTerrainSlabBase` and `BrTerrainFillFragment`. `TerrainSurfaceFrom/ToMaterialInputs` and
+  `ApplyTerrainMaterial` are gone.
+- `terrainSurfaceTree.hlsli` (new): one slab closure with the dominant layer's glint.
+- `terrainSurfaceWrite.hlsli` (new): the write. A pixel without a glint writes its guides directly, as the module's writer
+  writes a simple pixel. A glint pixel encodes its tree with `MaterialsEncodeTree` in a wave-allocated record.
+- Closure 0 uses the OpenPBR defaults (`DefaultOpenPBRMaterialInfo`). Before, terrain's `MaterialInputs` had row index 0, so
+  it read OpenPBR and slab row 0: whatever material held that row. No image difference came from this.
+
+**Module (Plugins/Materials).**
+- `surfaceRecordAllocation.hlsli` (new): `MaterialSurfaceRecordWords` and `MaterialSurfaceAllocateRecord`, the per-wave record
+  allocation, shared by the transitional writer and terrain.
+- `materialEvaluation.hlsli`: a host may define `MATERIALS_HOST_SURFACE_WRITE` (a file that implements
+  `MaterialsHostWriteSurface`). Then the module calls it instead of `MaterialWriteSurfaceSample`. BR defines it for
+  `PSO_TERRAIN`.
+- `MakeSlabMaterialBaseFromRow` takes a colour, a metalness and an OpenPBR row.
+- `MaterialInputs` lost its 19 `terrainRvt*` fields.
+
+**Consumers.**
+- Resolve samples (`clodResolveTypes.hlsli`) carry `terrain` instead of `materialInputs` in `PSO_TERRAIN` variants. Any
+  `MaterialInputs` read in a terrain variant fails to compile.
+- `ClodEvaluateTerrain` holds the terrain branch of the old `ClodEvaluateMaterial`, including the Reyes RVT normal blend and
+  the normal spread. `ClodEvaluateMaterial` no longer handles terrain.
+- Debug views: terrain variants show the module's material views from `TerrainSurface`. Other variants show the RVT views of
+  an empty surface, as before.
+- Path tracer: a terrain hit builds its tree and context from `TerrainSurface` (`PathBsdfMakeContextTerrain`). The pixel
+  watch reads the terrain surface.
+- Reflections terrain variant: `BrTerrainFillFragment`, then one slab closure and the glint.
+- A terrain voxel sample (if any) evaluates the terrain at the voxel. Before, it sampled the terrain row as a plain material.
+- `FillFragmentInfoDirect` is split; `FillFragmentInfoFromBase` is the shared part.
+
+**Gate (SaveLab, terrain pose, stochastic, deterministic captures at frames 1500 and 2400 or 2700).** One stage 12 launch and
+two stage 13 launches. Terrain is 986,028 of 1,793,128 covered pixels.
+
+| Pair (region off capture) | Normal xyz differ | Over 0.01 | Roughness differ | Base colour differ |
+|---|---|---|---|---|
+| Stage 12 against stage 13 | 541,870 | 7,957 | 6,974 | 4,753 |
+| Stage 13 against stage 13 | 545,955 | 7,906 | 7,073 | 4,819 |
+
+The two stage 13 launches differ as much as stage 12 and stage 13: the difference is launch noise (terrain RVT state). Within
+a launch, region off against on differs in about 200 normals, in both builds. Specular-AO differs in 30 pixels, emissive in
+none. Lit terrain mean ratio 1.00001 (off) and 0.99999 (on).
+
+**Timing (statistical profiler, ms).**
+
+| Pass | Stage 12 | Stage 13 |
+|---|---|---|
+| `EvaluateTerrainRegionMaterialGroupsPass` (region on) | 3.215 | 3.102, 3.109 |
+| `EvaluateMaterialGroupsPass` (region on) | 0.598 | 0.571, 0.576 |
+| `EvaluateMaterialGroupsPass` (region off) | not taken | 1.314 |
+
+The deployed store compiled nothing at launch: the preprocess compiled the 101 changed variants.
+
+**Not checked.** Path tracing and reflections on terrain were compiled (warm store) but not image-compared.
+
+**ctest** (`-E "[Hh]air|Vulkan" --timeout 120 -j8`): 172 of 174. `OpenRenderGraphCopyQueueUploadTests` is the known
+flaky one. `SlabComposeGpuTests` fails with device removed (0x887a0005), also with this stage's changes stashed (§7 C7).
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -3108,3 +3171,5 @@ Open for stage 2:
 | C4 | Composition made an overlaid blended surface opaque: `MaterialsComposeOverlay` set coverage to 1 and dropped `occupied` (audit finding 3). | Fixed in stage 6b (§5) | Composition now carries C and U by slabCompose's rules: Mix lerps both; Layer takes C = Ct + Cb (1 - Ct) and U = Ut (1 - Cb) + Ub (1 - Ct) + Ut Ub. `MaterialsSurfaceGpuTests.compose` checks 8 cases. |
 | C5 | Forward shading pipelines compiled at first use: a host flag change (IBL, clustered, SSR) requested a new shading pipeline, and the bucket fell back to the fixed path until it was built (audit finding 9). | Fixed in stage 6b (§5) | Each forward bucket requests all 8 shading flag sets at its first commit, from `BrSwitchableHostPipelineFlagSets`. The preprocess compiles the same list. |
 | D8 | One preprocess run (after the stage 9 build) failed with "mesh preprocessing artifact failed: bad function call", before the program step. The rerun passed. Not seen in the stage 10 preprocess. Seen again in stage 11: the first preprocess after a shader-changing build, at the mesh artifact wait just after the grass shaders. The rerun passed. Both times it was the first preprocess after a build. | Open, not investigated | "bad function call" is `std::bad_function_call`: an empty `std::function` invoked in the mesh artifact step. Find which callback can be unset there, likely on a path that depends on timing. |
+| C6 | `BasicTelemetryTests` crashes with 0xc0000409 (fail-fast, for example an invalid parameter or a stack buffer check) under `ctest -j16`: twice in a row (stage 6b and its follow-up). It passed alone. | Open, not investigated | Repeatable under load. First seen in stage 6b; stage 12 ran ctest at -j8 without it. Not touched by the materials stages. |
+| C7 | `SlabComposeGpuTests` fails with device removed (0x887a0005) on the hardware GPU, alone or in the suite, at stage 13 and with its changes stashed. The other GPU tests pass. | Open, not investigated | First seen in stage 13. Stage 12's ctest passed it. Not caused by stage 13. |

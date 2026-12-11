@@ -656,12 +656,17 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
         return;
     }
     FragmentInfo fragment;
-    CLodPathHitFillFragment(hit, position, rayDirection, DispatchRaysIndex().xy, fragment);
+    CLodPathHitFillFragment(hit, isTerrain, position, rayDirection, DispatchRaysIndex().xy, fragment);
 
     const float3 viewDirection = -rayDirection;
-    // The form material evaluation would store for this material (pathTracingBsdf.hlsli).
+    // The form material evaluation would store for this material, or for terrain its own surface (pathTracingBsdf.hlsli).
     const bool flipNormal = !hit.frontFace && (hit.materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
-    const PathBsdfContext context = PathBsdfMakeContext(fragment, hit.materialInputs, flipNormal, hit.geometricNormalWS, viewDirection);
+    PathBsdfContext context;
+    if (isTerrain) {
+        context = PathBsdfMakeContextTerrain(fragment, hit.terrain, flipNormal, hit.geometricNormalWS, viewDirection);
+    } else {
+        context = PathBsdfMakeContext(fragment, hit.materialInputs, flipNormal, hit.geometricNormalWS, viewDirection);
+    }
     const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
         fragment.roughness);
 
@@ -681,14 +686,21 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     }
 
     if (PathWatchEnabled()) {
-        const MaterialInputs m = hit.materialInputs;
+        // The hit's surface values: the material's, or the terrain's own surface (no coat, fuzz or material row).
+        const MaterialInputs mi = hit.materialInputs;
+        const TerrainSurface ts = hit.terrain;
+        const float3 albedo = isTerrain ? ts.albedo : mi.albedo;
+        const float3 emissive = isTerrain ? ts.emissive : mi.emissive;
+        const float3 normalWS = isTerrain ? ts.normalWS : mi.normalWS;
+        const float4 scalars = isTerrain ? float4(ts.roughness, ts.metallic, 0.0f, 0.0f) : float4(mi.roughness, mi.metallic, mi.coatWeight, mi.fuzzWeight);
+        const uint materialRow = isTerrain ? 0xFFFFFFFFu : mi.openPBRMaterialDataIndex;
         uint bad = 0u;
-        if (!PathWatchFinite3(m.albedo)) bad |= CLOD_RT_WATCH_ALBEDO_NON_FINITE;
-        else if (any(m.albedo > 1.001f) || any(m.albedo < 0.0f)) bad |= CLOD_RT_WATCH_ALBEDO_RANGE;
-        if (!PathWatchFinite3(m.emissive)) bad |= CLOD_RT_WATCH_EMISSIVE_NON_FINITE;
-        else if (PathTraceLuminance(m.emissive) > CLOD_RT_WATCH_EMISSIVE_LIMIT) bad |= CLOD_RT_WATCH_EMISSIVE_HUGE;
-        if (!all(isfinite(float4(m.roughness, m.metallic, m.coatWeight, m.fuzzWeight)))) bad |= CLOD_RT_WATCH_SCALAR_NON_FINITE;
-        if (!PathWatchFinite3(m.normalWS) || dot(m.normalWS, m.normalWS) < 0.25f) bad |= CLOD_RT_WATCH_NORMAL_BAD;
+        if (!PathWatchFinite3(albedo)) bad |= CLOD_RT_WATCH_ALBEDO_NON_FINITE;
+        else if (any(albedo > 1.001f) || any(albedo < 0.0f)) bad |= CLOD_RT_WATCH_ALBEDO_RANGE;
+        if (!PathWatchFinite3(emissive)) bad |= CLOD_RT_WATCH_EMISSIVE_NON_FINITE;
+        else if (PathTraceLuminance(emissive) > CLOD_RT_WATCH_EMISSIVE_LIMIT) bad |= CLOD_RT_WATCH_EMISSIVE_HUGE;
+        if (!all(isfinite(scalars))) bad |= CLOD_RT_WATCH_SCALAR_NON_FINITE;
+        if (!PathWatchFinite3(normalWS) || dot(normalWS, normalWS) < 0.25f) bad |= CLOD_RT_WATCH_NORMAL_BAD;
         if (payload.hitT >= 0.0f) {
             if (!PathWatchFinite3(payload.weight)) bad |= CLOD_RT_WATCH_WEIGHT_NON_FINITE;
             else if (PathTraceLuminance(payload.weight) > CLOD_RT_WATCH_WEIGHT_LIMIT) bad |= CLOD_RT_WATCH_WEIGHT_HUGE;
@@ -700,8 +712,8 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
         const uint4 ids = uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex());
         if (bad != 0u) {
             PathWatchRecord(CLOD_RT_WATCH_BAD_MATERIAL, payload.bounce, bad | (isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u), DispatchRaysIndex().xy, ids,
-                m.openPBRMaterialDataIndex, asuint(m.albedo), asuint(m.emissive),
-                asuint(float3(m.roughness, m.metallic, PathTraceLuminance(payload.hitT >= 0.0f ? payload.weight : payload.unoccluded))));
+                materialRow, asuint(albedo), asuint(emissive),
+                asuint(float3(scalars.x, scalars.y, PathTraceLuminance(payload.hitT >= 0.0f ? payload.weight : payload.unoccluded))));
         }
         if (isPrimary && PathWatchIsPicked(DispatchRaysIndex().xy, DispatchRaysDimensions().xy)) {
             // How the hit found its material, in the fields CLodPixelPick reports for raster (CLOD_RT_WATCH_PICKED_HIT).
@@ -728,10 +740,10 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
                 uint4(palette[0], palette[1], palette[2], palette[3]), palette[4], uint3(palette[5], palette[6], palette[7]),
                 uint3(palette[8], palette[9], palette[10]), uint3(palette[11], palette[12], palette[13]));
         }
-        if (isPrimary && isTerrain && PathTraceLuminance(m.albedo) < 0.005f) {
-            PathWatchRecord(CLOD_RT_WATCH_DARK_TERRAIN_ALBEDO, 0u, m.terrainRvtFallbackReason & 0xFFFFu, DispatchRaysIndex().xy, ids,
-                m.terrainRvtDebugFlags, asuint(m.albedo), uint3(m.terrainRvtRequestedMip, m.terrainRvtResidentMip, m.terrainRvtPageTableIndex),
-                uint3(m.terrainRvtPhysicalPageIndex, m.terrainRvtAtlasPoolIndex, asuint(t)));
+        if (isPrimary && isTerrain && PathTraceLuminance(ts.albedo) < 0.005f) {
+            PathWatchRecord(CLOD_RT_WATCH_DARK_TERRAIN_ALBEDO, 0u, ts.rvtFallbackReason & 0xFFFFu, DispatchRaysIndex().xy, ids,
+                ts.rvtDebugFlags, asuint(ts.albedo), uint3(ts.rvtRequestedMip, ts.rvtResidentMip, ts.rvtPageTableIndex),
+                uint3(ts.rvtPhysicalPageIndex, ts.rvtAtlasPoolIndex, asuint(t)));
         }
     }
 }

@@ -5,6 +5,7 @@
 #include "include/pathTracingRandom.hlsli"
 #if !defined(PATH_TRACE_PROGRAM)
 #include "MaterialsShaders/include/materialSurfaceTree.hlsli"
+#include "include/materials/terrainSurfaceTree.hlsli"
 #endif
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
 
@@ -93,6 +94,19 @@ PathBsdfContext PathBsdfMakeContext(FragmentInfo fragmentInfo, MaterialInputs ma
 {
     const float3 materialNormal = normalize(material.normalWS);
     PathBsdfContext context = PathBsdfMakeContextFromTree(PathBsdfMaterialTree(material, flipNormal ? -materialNormal : materialNormal),
+        geometricNormal, viewDir);
+    context.normal = fragmentInfo.normalWS;
+    context.normDotView = saturate(dot(context.normal, viewDir));
+    context.specularAlpha = fragmentInfo.roughness;
+    return context;
+}
+
+// A terrain hit's context: its own surface's tree (terrainSurfaceTree.hlsli), as evaluation stores it. The shading normal and
+// roughness are the fragment's (BrTerrainFillFragment), as PathBsdfMakeContext takes them.
+PathBsdfContext PathBsdfMakeContextTerrain(FragmentInfo fragmentInfo, TerrainSurface surface, bool flipNormal, float3 geometricNormal, float3 viewDir)
+{
+    const float3 surfaceNormal = normalize(surface.normalWS);
+    PathBsdfContext context = PathBsdfMakeContextFromTree(BrTerrainSurfaceTree(surface, flipNormal ? -surfaceNormal : surfaceNormal),
         geometricNormal, viewDir);
     context.normal = fragmentInfo.normalWS;
     context.normDotView = saturate(dot(context.normal, viewDir));

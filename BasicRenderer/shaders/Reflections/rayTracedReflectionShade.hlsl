@@ -78,7 +78,13 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
     fragment.pixelCoords = id.xy;
     fragment.fragPosWorldSpace = position;
     fragment.fragPosViewSpace = mul(float4(position, 1.0f), camera.view).xyz;
+#if defined(PSO_TERRAIN)
+    // Terrain's own surface (terrainMaterial.hlsli), never MaterialInputs (Materials_Cutover.md C5).
+    const TerrainSurface terrain = sample.terrain.surface;
+    BrTerrainFillFragment(fragment, terrain, -hit.direction, float2(id.xy), SCREEN_SPACE_AO_MODE_OFF, hit.frontFace != 0u, materialFlags);
+#else
     FillFragmentInfoDirect(fragment, sample.materialInputs, -hit.direction, float2(id.xy), SCREEN_SPACE_AO_MODE_OFF, false, hit.frontFace != 0u, materialFlags);
+#endif
 
     // This pass sets none of the lighting root switches, so it states its options: every light, and the sun's
     // visibility by ray.
@@ -103,7 +109,16 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
 
     // The lit surface, emission included: the material's slab closures.
     SlabSurface surface;
+#if defined(PSO_TERRAIN)
+    // One slab closure, as terrain evaluation stores it (terrainSurfaceTree.hlsli), with the dominant layer's glint.
+    BuildSlabLightingSurface(fragment, false, (SlabStoredCover)0, false, (SlabStoredFuzz)0, 0u, 0u.xxxx, surface);
+    if (terrain.glintEnabled != 0u) {
+        SlabLightingApplyGlint(surface, SlabGlintPrepare(SlabUnpackGlintParameters(terrain.glintParameters), terrain.glintUv, terrain.glintDUVdx,
+            terrain.glintDUVdy));
+    }
+#else
     BuildSlabMaterialSurface(fragment, sample.materialInputs, surface);
+#endif
     const float3 lit = lightFragmentSurface(fragment, surface, camera, perFrame.activeEnvironmentIndex, lightingOptions).lighting;
     RWTexture2D<float4> output = ResourceDescriptorHeap[CLOD_RT_SEC_OUTPUT_UAV];
     output[id.xy] = float4(lit, 1.0f);

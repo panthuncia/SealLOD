@@ -85,54 +85,26 @@ void CLodResolveDisplaceReyesPatch(
         reyesMaterialInfo, patchPos0, patchPos1, patchPos2);
 }
 
-// Samples the material at a geometry sample. Terrain replaces the sample's world derivatives with ones from its tangent
-// plane. isReyesPatch, useReyesGeometricNormal and reyesObjectNormalMapBlend are the resolve's Reyes settings.
-MaterialInputs ClodEvaluateMaterial(
+#if defined(PSO_TERRAIN) || defined(CLOD_RESOLVE_PATH_HIT)
+// The terrain's surface at a geometry sample (terrainMaterial.hlsli; never MaterialInputs, Materials_Cutover.md C5). Terrain
+// replaces the sample's world derivatives with ones from its tangent plane. isReyesPatch and useReyesGeometricNormal are the
+// resolve's Reyes settings: a displaced patch blends in a coarser RVT normal.
+TerrainSurface ClodEvaluateTerrain(
     inout ClodGeometrySample geo,
     ClodResolveMaterialInfo materialInfo,
-    uint materialFlags,
     ClodCamera cam,
     bool isReyesPatch,
-    bool useReyesGeometricNormal,
-    float reyesObjectNormalMapBlend,
-#if defined(CLOD_RESOLVE_PATH_HIT)
-    bool isTerrain, // A literal at each closest-hit entry, so after inlining the other branch is gone.
-#endif
-    out float2 materialDebugUv,
-    out float materialDebugUvValid,
-    out float2 materialDebugUvDerivative)
+    bool useReyesGeometricNormal)
 {
-    materialDebugUv = 0.0f.xx;
-    materialDebugUvValid = 0.0f;
-    materialDebugUvDerivative = 0.0f.xx;
-
-    const uint2 pixel = geo.pixel;
-    const float2 winSize = geo.winSize;
-    const float3 posOS = geo.posOS;
-    const float3 dpdxOS = geo.dpdxOS;
-    const float3 dpdyOS = geo.dpdyOS;
-    const float3 worldPosition = geo.positionWS;
     float3 dpdx = geo.dpdxWS;
     float3 dpdy = geo.dpdyWS;
-    const float3 normalOS = geo.normalOS;
-    const float3 vertexColor = geo.vertexColor;
-    const float3x3 normalMatrix = geo.normalMatrix;
-    const float3 interpolatedWorldNormal = geo.interpolatedNormalWS;
     const float3 worldNormal = geo.normalWS;
-    const float4 tangentWS = geo.tangentWS;
-
-    MaterialInputs materialInputs;
-#if defined(CLOD_RESOLVE_PATH_HIT)
-    if (isTerrain)
-    {
-#endif
-#if defined(PSO_TERRAIN) || defined(CLOD_RESOLVE_PATH_HIT)
     if (!isReyesPatch)
     {
         float3 terrainDpdxWS;
         float3 terrainDpdyWS;
 #if !defined(CLOD_RESOLVE_RAY_HIT) // This reprojects the camera ray through the pixel, which isn't this ray.
-        if (CLodResolveEstimateTerrainTangentPlaneDerivatives(cam, pixel, winSize, worldPosition, worldNormal, terrainDpdxWS, terrainDpdyWS))
+        if (CLodResolveEstimateTerrainTangentPlaneDerivatives(cam, geo.pixel, geo.winSize, geo.positionWS, worldNormal, terrainDpdxWS, terrainDpdyWS))
         {
             dpdx = terrainDpdxWS;
             dpdy = terrainDpdyWS;
@@ -140,9 +112,8 @@ MaterialInputs ClodEvaluateMaterial(
 #endif
     }
 
-    materialInputs = (MaterialInputs)0;
-    InitializeMaterialSelectedMipDebug(materialInputs);
-    ApplyTerrainMaterial(materialInfo, worldPosition, dpdx, dpdy, worldNormal, vertexColor, materialInputs);
+    TerrainSurface surface = BrTerrainEvaluate(materialInfo.materialFlags, materialInfo.terrainSetIndex, geo.positionWS, dpdx, dpdy, worldNormal,
+        geo.vertexColor);
     if (useReyesGeometricNormal && (materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
     {
         const float reyesTerrainNormalBlend = saturate(asfloat(VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT));
@@ -151,36 +122,58 @@ MaterialInputs ClodEvaluateMaterial(
             float3 lowFrequencyTerrainNormalTS;
             float3 lowFrequencyTerrainNormalWS;
             TerrainRvtMaterialSample rvtBaseSample = (TerrainRvtMaterialSample)0;
-            rvtBaseSample.fallbackReason = materialInputs.terrainRvtFallbackReason;
-            rvtBaseSample.requestedMip = materialInputs.terrainRvtRequestedMip;
-            rvtBaseSample.local = materialInputs.terrainRvtLocal;
-            rvtBaseSample.terrainClipCount = materialInputs.terrainRvtTerrainClipCount;
+            rvtBaseSample.fallbackReason = surface.rvtFallbackReason;
+            rvtBaseSample.requestedMip = surface.rvtRequestedMip;
+            rvtBaseSample.local = surface.rvtLocal;
+            rvtBaseSample.terrainClipCount = surface.rvtTerrainClipCount;
             if (TerrainRvtTrySampleNormalBiasedFromMaterialSample(
                 materialInfo.terrainSetIndex,
                 rvtBaseSample,
-                interpolatedWorldNormal,
+                geo.interpolatedNormalWS,
                 VISBUF_REYES_TERRAIN_NORMAL_MIP_BIAS,
                 lowFrequencyTerrainNormalTS,
                 lowFrequencyTerrainNormalWS))
             {
-                const float highFrequencyNormalLengthSq = dot(materialInputs.normalWS, materialInputs.normalWS);
+                const float highFrequencyNormalLengthSq = dot(surface.normalWS, surface.normalWS);
                 const float3 highFrequencyTerrainNormalWS = highFrequencyNormalLengthSq > 1.0e-8f
-                    ? materialInputs.normalWS * rsqrt(highFrequencyNormalLengthSq)
+                    ? surface.normalWS * rsqrt(highFrequencyNormalLengthSq)
                     : worldNormal;
-                materialInputs.normalWS = normalize(lerp(highFrequencyTerrainNormalWS, lowFrequencyTerrainNormalWS, reyesTerrainNormalBlend));
+                surface.normalWS = normalize(lerp(highFrequencyTerrainNormalWS, lowFrequencyTerrainNormalWS, reyesTerrainNormalBlend));
             }
         }
     }
+
+    // Stage 6 step 3: a coarse cluster's normal spread widens the roughness (clodNormalSpread.hlsli). Terrain has no coat.
+    float noCoatRoughness = 0.0f;
+    CLodApplyNormalSpread(geo, surface.roughness, surface.metallic, noCoatRoughness);
+
+    geo.dpdxWS = dpdx;
+    geo.dpdyWS = dpdy;
+    return surface;
+}
 #endif
-#if defined(CLOD_RESOLVE_PATH_HIT)
-    }
-    else
-    {
-#endif
-#if !defined(PSO_TERRAIN) || defined(CLOD_RESOLVE_PATH_HIT)
+
+#if !defined(PSO_TERRAIN)
+// Samples the material at a geometry sample. isReyesPatch, useReyesGeometricNormal and reyesObjectNormalMapBlend are the
+// resolve's Reyes settings. Terrain is ClodEvaluateTerrain's.
+MaterialInputs ClodEvaluateMaterial(
+    inout ClodGeometrySample geo,
+    ClodResolveMaterialInfo materialInfo,
+    uint materialFlags,
+    bool useReyesGeometricNormal,
+    float reyesObjectNormalMapBlend,
+    out float2 materialDebugUv,
+    out float materialDebugUvValid,
+    out float2 materialDebugUvDerivative)
+{
+    materialDebugUv = 0.0f.xx;
+    materialDebugUvValid = 0.0f;
+    materialDebugUvDerivative = 0.0f.xx;
+    const float3 worldNormal = geo.normalWS;
+
     // The material is evaluated by the materials module on the geometry the fetch reconstructed (materials.geometry.v1); the
     // UV sets come from CLod's vertex layout, so the host fills them when the material reads any.
-    const MaterialGeometrySample materialGeometry = ClodMaterialGeometry(geo, dpdx, dpdy);
+    const MaterialGeometrySample materialGeometry = ClodMaterialGeometry(geo, geo.dpdxWS, geo.dpdyWS);
 #if defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
     const bool needsMaterialDebugUv = false;
 #else
@@ -202,6 +195,7 @@ MaterialInputs ClodEvaluateMaterial(
             length(uvCache.samples[0].dUVdy));
     }
 #endif
+    MaterialInputs materialInputs;
     MaterialEvaluateAtGeometry(materialGeometry, uvCache, uvBindings, materialInfo, materialFlags, materialInputs);
 
     if (useReyesGeometricNormal)
@@ -212,18 +206,12 @@ MaterialInputs ClodEvaluateMaterial(
             : worldNormal;
         materialInputs.normalWS = normalize(lerp(worldNormal, materialNormalWS, reyesObjectNormalMapBlend));
     }
-#endif
-#if defined(CLOD_RESOLVE_PATH_HIT)
-    }
-#endif
 
     // Stage 6 step 3: a coarse cluster's normal spread widens the material's roughness (clodNormalSpread.hlsli).
     CLodApplyNormalSpread(geo, materialInputs);
-
-    geo.dpdxWS = dpdx;
-    geo.dpdyWS = dpdy;
     return materialInputs;
 }
+#endif
 
 // Path hits resolve in pathTracingHit.hlsli: they have no visibility key, and this path reaches wave ops and Reyes.
 #if !defined(CLOD_RESOLVE_PATH_HIT)
@@ -330,23 +318,26 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
     materialInfo = materialDataBuffer[materialDataIndex];
     materialInfo.materialFlags = materialFlags;
 #endif
-    float2 materialDebugUv;
-    float materialDebugUvValid;
-    float2 materialDebugUvDerivative;
+    float2 materialDebugUv = 0.0f.xx;
+    float materialDebugUvValid = 0.0f;
+    float2 materialDebugUvDerivative = 0.0f.xx;
 #if defined(MATERIAL_EVAL_RESOLVED_TEXTURE_TABLE)
     g_materialEvalResolvedTextureRow = materialDataIndex; // ResolveMaterialEvalTextureDescriptor
 #endif
-    MaterialInputs materialInputs = ClodEvaluateMaterial(
+#if defined(PSO_TERRAIN)
+    BrTerrainMaterial material;
+    material.surface = ClodEvaluateTerrain(geo, materialInfo, cam, isReyesPatch, useReyesGeometricNormal);
+#else
+    MaterialInputs material = ClodEvaluateMaterial(
         geo,
         materialInfo,
         materialFlags,
-        cam,
-        isReyesPatch,
         useReyesGeometricNormal,
         reyesObjectNormalMapBlend,
         materialDebugUv,
         materialDebugUvValid,
         materialDebugUvDerivative);
+#endif
 #if !defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
     const float3 reyesDebugSourceBarycentrics = geo.bary.m_lambda;
 #endif
@@ -372,17 +363,17 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
     sample.dpdxWS = geo.dpdxWS;
     sample.dpdyWS = geo.dpdyWS;
     sample.motionVector = geo.motionVector;
-    materialInputs.sourceObjectId = ClodFetchStableSceneId(geo);
+    material.sourceObjectId = ClodFetchStableSceneId(geo);
     // Read after the sampling rather than through materialInfo, which would load them before it.
-    materialInputs.sourceMaterialId = materialDataBuffer[materialDataIndex].sourceMaterialId;
-    materialInputs.materialTableIndex = materialDataIndex;
+    material.sourceMaterialId = materialDataBuffer[materialDataIndex].sourceMaterialId;
+    material.materialTableIndex = materialDataIndex;
+#if !defined(PSO_TERRAIN)
     // The coat keeps the interpolated normal: no coat normal map is imported, and the base's does not bend it.
-    materialInputs.coatNormalWS = normalize(geo.normalWS);
-    materialInputs.semanticFamily = materialDataBuffer[materialDataIndex].semanticFamily;
-    materialInputs.surfaceFlags = materialDataBuffer[materialDataIndex].surfaceFlags;
-    materialInputs.diagnosticReason = materialDataBuffer[materialDataIndex].diagnosticReason;
-    sample.materialFlags = materialFlags;
-    sample.materialInputs = materialInputs;
+    material.coatNormalWS = normalize(geo.normalWS);
+#endif
+    material.semanticFamily = materialDataBuffer[materialDataIndex].semanticFamily;
+    material.surfaceFlags = materialDataBuffer[materialDataIndex].surfaceFlags;
+    material.diagnosticReason = materialDataBuffer[materialDataIndex].diagnosticReason;
 #if defined(VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE)
     if (geo.derivativesBackFacing)
     {
@@ -390,9 +381,19 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
 #if !defined(VISUTIL_COLOR_ONLY_GBUFFER_EVAL)
         sample.normalOS = -sample.normalOS;
 #endif
-        sample.materialInputs.normalWS = -sample.materialInputs.normalWS;
-        sample.materialInputs.coatNormalWS = -sample.materialInputs.coatNormalWS;
+#if defined(PSO_TERRAIN)
+        material.surface.normalWS = -material.surface.normalWS;
+#else
+        material.normalWS = -material.normalWS;
+        material.coatNormalWS = -material.coatNormalWS;
+#endif
     }
+#endif
+    sample.materialFlags = materialFlags;
+#if defined(PSO_TERRAIN)
+    sample.terrain = material;
+#else
+    sample.materialInputs = material;
 #endif
 #undef CLOD_RESOLVE_LATE_MATERIAL_LOAD
     return true;
@@ -444,7 +445,7 @@ bool ResolveClodSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool isBackf
     sample.dpdyWS = resolvedSample.dpdyWS;
     sample.motionVector = resolvedSample.motionVector;
     sample.materialFlags = resolvedSample.materialFlags;
-    sample.materialInputs = resolvedSample.materialInputs;
+    CLOD_COPY_SAMPLE_MATERIAL(sample, resolvedSample);
     return true;
 }
 
@@ -469,7 +470,7 @@ bool ResolveClodGBufferSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool 
     sample.reyesDebugSourceBarycentrics = resolvedSample.reyesDebugSourceBarycentrics;
     sample.materialDebugFlags = resolvedSample.materialFlags;
     sample.motionVector = resolvedSample.motionVector;
-    sample.materialInputs = resolvedSample.materialInputs;
+    CLOD_COPY_SAMPLE_MATERIAL(sample, resolvedSample);
     return true;
 }
 
@@ -486,7 +487,7 @@ bool ResolveClodShadingSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool 
     sample.positionWS = resolvedSample.positionWS;
     sample.positionVS = resolvedSample.positionVS;
     sample.materialFlags = resolvedSample.materialFlags;
-    sample.materialInputs = resolvedSample.materialInputs;
+    CLOD_COPY_SAMPLE_MATERIAL(sample, resolvedSample);
     return true;
 }
 
@@ -504,7 +505,7 @@ bool ResolveClodShadingSampleFromGeometry(inout ClodGeometrySample geo, ClodCame
     sample.positionWS = resolvedSample.positionWS;
     sample.positionVS = resolvedSample.positionVS;
     sample.materialFlags = resolvedSample.materialFlags;
-    sample.materialInputs = resolvedSample.materialInputs;
+    CLOD_COPY_SAMPLE_MATERIAL(sample, resolvedSample);
     return true;
 }
 
@@ -523,7 +524,7 @@ bool ResolveClodGBufferColorSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, 
     }
 
     sample.motionVector = resolvedSample.motionVector;
-    sample.materialInputs = resolvedSample.materialInputs;
+    CLOD_COPY_SAMPLE_MATERIAL(sample, resolvedSample);
     return true;
 }
 
@@ -552,7 +553,7 @@ bool ResolveClodGBufferDebugSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, 
     sample.reyesDebugSourceBarycentrics = resolvedSample.reyesDebugSourceBarycentrics;
     sample.materialDebugFlags = resolvedSample.materialDebugFlags;
     sample.motionVector = resolvedSample.motionVector;
-    sample.materialInputs = resolvedSample.materialInputs;
+    CLOD_COPY_SAMPLE_MATERIAL(sample, resolvedSample);
     return true;
 }
 
