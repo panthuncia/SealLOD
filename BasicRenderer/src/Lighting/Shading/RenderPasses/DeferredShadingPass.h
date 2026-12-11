@@ -97,7 +97,6 @@ public:
 			Builtin::Light::DirectionalLightCascadeBuffer,
 			Builtin::Environment::InfoBuffer,
 			Builtin::Environment::IrradianceSHBuffer,
-			Builtin::PerMaterialOpenPBRDataBuffer,
 			Builtin::Environment::CurrentCubemap,
 			Builtin::Noise::BlueNoise2D);
 		// The stored surface (header, record offset, pool) and the closure tables (FormSurfaceLoad).

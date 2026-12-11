@@ -1431,7 +1431,7 @@ struct GltfSceneDescriber {
 
         // BR_materials_kind (BasicRenderer's vendor extension): the base is a closure kind a module registered (P5b.5,
         // Materials/MaterialKinds.h): name, its SLAB_CLOSURE_KIND_ suffix; parameters, the constants it encodes into its record.
-        // A name nobody registered renders as the plain base (LoweringReason::UnknownExtensionKind).
+        // A name nobody registered renders as the plain base (MaterialDescriptionGraph).
         if (const json* kind = unlit ? nullptr : extension("BR_materials_kind")) {
             desc.extensionKind.name = kind->value("name", std::string());
             if (kind->contains("parameters") && (*kind)["parameters"].is_array()) {
@@ -1442,7 +1442,7 @@ struct GltfSceneDescriber {
         }
 
         // KHR_materials_transmission and KHR_materials_volume: OpenPBR's transmission, recorded for Phase 6 and rendered
-        // opaque until then (LoweringReason::IgnoredTransmission). Transmission is never alpha: the surface keeps its
+        // opaque until then. Transmission is never alpha: the surface keeps its
         // coverage. Volume's attenuationColor at attenuationDistance is OpenPBR's transmission_color at transmission_depth,
         // the same absorption sigma_a = -ln(color) / distance in metres (glTF units); infinite distance absorbs nothing.
         // thicknessFactor 0 is a thin-walled surface. Volume without transmission does nothing, as the extension says.

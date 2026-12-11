@@ -111,7 +111,7 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
         // clodHostDisplacement.hlsli ClodHostDisplacesFixed).
         ClodReyesDisplacePatch(geo, cam, perFrame,
             material.geometricDisplacementEnabled != 0u && (material.materialFlags & MATERIAL_TERRAIN) != 0u, material.heightUvSetIndex,
-            ClodReyesDisplacementInfo(material), p0, p1, p2);
+            material, p0, p1, p2);
     }
     const float objectNormalMapBlend = saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT));
     ClodFetchSurface(geo, cam, p0, p1, p2, true, objectNormalMapBlend < 0.999f);
@@ -201,20 +201,9 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     info.record.sourceMaterialId = material.sourceMaterialId;
     info.record.materialTableIndex = materialDataIndex;
     info.record.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0 (layout 7)
-    // The record flags the fixed writer stored (deleted in stage 14d), per material: metallic workflow (bit 8; the fixed writer
-    // also cleared it where a metalness texel was 0), coat (9), fuzz (10), glint (12).
-    float coatWeight = 0.0f;
-    float fuzzWeight = 0.0f;
-    if (material.openPBRMaterialDataIndex != 0xFFFFFFFFu)
-    {
-        StructuredBuffer<OpenPBRMaterialInfo> openPBR = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialOpenPBRDataBuffer)];
-        const OpenPBRMaterialInfo layers = openPBR[material.openPBRMaterialDataIndex];
-        coatWeight = layers.coatWeight;
-        fuzzWeight = layers.fuzzWeight;
-    }
-    const uint layerFlags = (material.metallicFactor > 0.0f ? (1u << 8u) : 0u) | (coatWeight > 0.0f ? (1u << 9u) : 0u) |
-        (fuzzWeight > 0.0f ? (1u << 10u) : 0u) | (material.glintEnabled != 0u ? (1u << 12u) : 0u);
-    info.record.flags = material.surfaceFlags | layerFlags | SURFACE_FLAG_SLAB;
+    // The record flags the fixed writer stored (deleted in stage 14d), per material: the surface's with metallic workflow (bit 8),
+    // coat (9), fuzz (10) and glint (12), which the host row carries (MaterialManager::CaptureMaterialData, stage 14e).
+    info.record.flags = material.recordFlags | SURFACE_FLAG_SLAB;
     info.record.diagnosticReason = material.diagnosticReason;
     return true;
 }

@@ -145,19 +145,11 @@ std::span<const std::string_view> ClosureTableNames()
     return kClosureTables;
 }
 
-std::span<const std::string_view> ClosureMaterialRowNames()
-{
-    static constexpr std::array<std::string_view, 1> kRows{ res::Rows::Slab };
-    return kRows;
-}
-
 void DeclareClosureLighting(org::RenderPassBuilder& builder, const ClosureLightingUse& use)
 {
     for (const std::string_view table : kClosureTables) builder.ShaderResource(table);
     if (use.surface) {
         for (const std::string_view plane : surface::TargetNames(surface::kLightingRead)) builder.ShaderResource(plane);
-    } else {
-        for (const std::string_view row : ClosureMaterialRowNames()) builder.ShaderResource(row);
     }
 }
 

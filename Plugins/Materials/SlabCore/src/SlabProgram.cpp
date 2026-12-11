@@ -117,51 +117,6 @@ namespace slab {
 			}
 		}
 
-		bool ValidNode(const SlabGraph& g, NodeId id) { return id < g.nodes.size(); }
-
-		// The node below an optional Weight.
-		NodeId StripWeight(const SlabGraph& g, NodeId id) {
-			return ValidNode(g, id) && g.nodes[id].kind == NodeKind::Weight ? g.nodes[id].a : id;
-		}
-
-		bool IsWeightedSlab(const SlabGraph& g, NodeId id) {
-			const NodeId inner = StripWeight(g, id);
-			return ValidNode(g, inner) && g.nodes[inner].kind == NodeKind::Slab;
-		}
-
-		bool IsMix2(const SlabGraph& g, NodeId id) {
-			return ValidNode(g, id) && g.nodes[id].kind == NodeKind::Mix && IsWeightedSlab(g, g.nodes[id].a) && IsWeightedSlab(g, g.nodes[id].b);
-		}
-
-		bool IsLayer1(const SlabGraph& g, NodeId id) {
-			return ValidNode(g, id) && g.nodes[id].kind == NodeKind::Layer && IsWeightedSlab(g, g.nodes[id].a) && IsWeightedSlab(g, g.nodes[id].b);
-		}
-
-		ProgramTemplate ClassifyTemplate(const SlabGraph& g) {
-			const NodeId inner = StripWeight(g, g.root);
-			if (!ValidNode(g, inner)) {
-				return ProgramTemplate::Unsupported;
-			}
-			const SurfaceNode& n = g.nodes[inner];
-			switch (n.kind) {
-			case NodeKind::Slab: return inner == g.root ? ProgramTemplate::Single : ProgramTemplate::SingleCoverage;
-			case NodeKind::Mix: return IsMix2(g, inner) ? ProgramTemplate::Mix2 : ProgramTemplate::Unsupported;
-			case NodeKind::Layer:
-				if (!IsWeightedSlab(g, n.a)) {
-					return ProgramTemplate::Unsupported;
-				}
-				if (IsWeightedSlab(g, n.b)) {
-					return ProgramTemplate::Layer;
-				}
-				if (IsMix2(g, StripWeight(g, n.b))) {
-					return ProgramTemplate::LayerMix2;
-				}
-				return IsLayer1(g, StripWeight(g, n.b)) ? ProgramTemplate::Layer2 : ProgramTemplate::Unsupported;
-			case NodeKind::Weight: return ProgramTemplate::Unsupported; // nested weights: the compiler collapses them
-			}
-			return ProgramTemplate::Unsupported;
-		}
-
 	} // namespace
 
 	uint64_t TopologyHash(const SlabGraph& graph) {
@@ -218,19 +173,11 @@ namespace slab {
 		return h.Value();
 	}
 
-	ProgramInfo AnalyzeProgram(const SlabGraph& graph, std::vector<Diagnostic>* diagnostics) {
+	ProgramInfo AnalyzeProgram(const SlabGraph& graph) {
 		ProgramInfo info;
 		info.topologyHash = TopologyHash(graph);
 		info.slabCount = static_cast<uint32_t>(graph.slabs.size());
 		info.surfaceNodeCount = static_cast<uint32_t>(graph.nodes.size());
-
-		if (graph.root < graph.nodes.size()) {
-			info.programTemplate = ClassifyTemplate(graph);
-		}
-		if (info.programTemplate == ProgramTemplate::Unsupported && diagnostics) {
-			diagnostics->push_back({ Severity::Error, DiagnosticCode::UnsupportedTopology, DiagnosticSubject::Graph, kInvalidId,
-				"no program template represents this surface graph (Slab, Mix2, Layer, LayerMix2 or Layer2, each with optional weights)" });
-		}
 
 		// Live values: those reachable from the slabs the root uses, the coverage weight and occlusion.
 		std::vector<bool> live(graph.values.size(), false);
@@ -291,19 +238,6 @@ namespace slab {
 		}
 		info.textureSampleCount += static_cast<uint32_t>(samples.size());
 		return info;
-	}
-
-	const char* ProgramTemplateName(ProgramTemplate programTemplate) {
-		switch (programTemplate) {
-		case ProgramTemplate::Unsupported: return "unsupported";
-		case ProgramTemplate::Single: return "single";
-		case ProgramTemplate::SingleCoverage: return "single_coverage";
-		case ProgramTemplate::Mix2: return "mix2";
-		case ProgramTemplate::Layer: return "layer";
-		case ProgramTemplate::LayerMix2: return "layer_mix2";
-		case ProgramTemplate::Layer2: return "layer2";
-		}
-		return "?";
 	}
 
 } // namespace slab

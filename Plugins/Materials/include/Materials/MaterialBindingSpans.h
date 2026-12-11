@@ -1,22 +1,18 @@
 #pragma once
 
-// Material binding spans (docs/material/Slab_Implementation_Plan.md P3.3): the textures a material binds beyond the fixed
-// slots of PerMaterialCB/PerMaterialEvalCB. A span is a run of MaterialBindingSpanEntry rows in one shared table
-// (res::Rows::BindingSpans), named by the slab row's bindingSpanOffset, bindingSpanCount and
-// bindingSpanRoleMask. Entries are sorted by role and a role appears at most once, so the entry of a role is found without
-// a search: its index in the span is the number of lower roles the mask holds (MaterialBindingSpanIndex; HLSL:
-// materialBindingSpan.hlsli).
+// Material binding spans (docs/material/Slab_Implementation_Plan.md P3.3): a run of MaterialBindingSpanEntry rows, one per bound
+// texture role. A program instance's spans are rows of Materials::Programs::Spans (MaterialInstanceData.h); a host also keeps a
+// material's own entries on the CPU (BasicRenderer: the coverage row's texture resolution). Entries are sorted by role and a role
+// appears at most once, so the entry of a role is found without a search: its index in the span is the number of lower roles
+// the mask holds (MaterialBindingSpanIndex; HLSL: slabBindingSpan.hlsli).
 //
-// Roles 0-5 are the OpenPBR coat and fuzz textures the OpenPBR row also names; material evaluation samples them through
-// the span (MATERIAL_EVAL_BINDING_SPANS). Roles from kMaterialBindingRoleFirstAdditional up are a program's own textures
-// (MaterialDescription::additionalTextures): published and streamed, sampled once slab programs read them.
+// Roles 0-5 are the OpenPBR coat and fuzz textures. Roles from kMaterialBindingRoleFirstAdditional up are a program's own
+// textures (MaterialDescription::additionalTextures).
 //
 // CPU-only and free of renderer types, so MaterialBindingSpanTests drives it without a device.
 
 #include <bit>
 #include <cstdint>
-#include <map>
-#include <mutex>
 #include <span>
 #include <vector>
 
@@ -35,7 +31,7 @@ namespace materials {
 	inline constexpr uint32_t kMaterialBindingRoleCount = 32; // the role mask is one uint
 	inline constexpr uint32_t kMaterialBindingInvalidIndex = 0xFFFFFFFFu;
 
-	// One bound texture. HLSL: MaterialBindingSpanEntry (materialBindingSpan.hlsli).
+	// One bound texture. HLSL: MaterialBindingSpanEntry (slabBindingSpan.hlsli).
 	struct MaterialBindingSpanEntry {
 		uint32_t descriptorIndex = kMaterialBindingInvalidIndex; // the material's own SRV (the white fallback until published)
 		uint32_t samplerIndex = kMaterialBindingInvalidIndex;
@@ -43,7 +39,7 @@ namespace materials {
 		uint32_t packedRole = 0;                                  // PackMaterialBindingRole
 		bool operator==(const MaterialBindingSpanEntry&) const = default;
 	};
-	static_assert(sizeof(MaterialBindingSpanEntry) == 16, "MaterialBindingSpanEntry must match materialBindingSpan.hlsli");
+	static_assert(sizeof(MaterialBindingSpanEntry) == 16, "MaterialBindingSpanEntry must match slabBindingSpan.hlsli");
 
 	// role: bits 0-7; UV set: bits 8-15; channel swizzle (2 bits a component, x first): bits 16-23.
 	inline constexpr uint32_t kMaterialBindingIdentityChannels = 0u | (1u << 2u) | (2u << 4u) | (3u << 6u);
@@ -78,35 +74,5 @@ namespace materials {
 	// Sorts the entries by role and builds the mask. Throws std::invalid_argument on a role >= kMaterialBindingRoleCount or
 	// a role bound twice.
 	MaterialBindingSpan BuildMaterialBindingSpan(std::vector<MaterialBindingSpanEntry> entries);
-
-	struct MaterialBindingSpanAllocatorStats {
-		uint32_t highWater = 0;     // table rows in use or freed, the reserved row 0 included
-		uint32_t liveEntries = 0;
-		uint32_t freeEntries = 0;   // reusable now
-		uint32_t retiringEntries = 0; // released, waiting for acknowledgement
-		uint32_t freeRanges = 0;
-	};
-
-	// Ranges of the span table. Row 0 is reserved, so offset 0 means "no span". First fit over the free ranges, coalesced
-	// on free; a released range is reused only once the material publication at or after its release revision is
-	// acknowledged, as SlabProgramRegistry retires ids, so a frame reading an older table never sees its rows rewritten.
-	class MaterialBindingSpanAllocator {
-	public:
-		uint32_t Allocate(uint32_t count);                                 // 0 for count 0
-		void Release(uint32_t offset, uint32_t count, uint64_t rowsRevision);
-		void Acknowledge(uint64_t acknowledgedRowsRevision);
-		uint32_t HighWater() const;
-		MaterialBindingSpanAllocatorStats Stats() const;
-
-	private:
-		void FreeLocked(uint32_t offset, uint32_t count);
-
-		struct Retiring { uint32_t offset; uint32_t count; uint64_t revision; };
-		mutable std::mutex m_mutex;
-		std::map<uint32_t, uint32_t> m_free; // offset -> count, disjoint and never adjacent
-		std::vector<Retiring> m_retiring;
-		uint32_t m_highWater = 1;
-		uint32_t m_live = 0;
-	};
 
 } // namespace materials

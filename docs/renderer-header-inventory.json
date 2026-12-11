@@ -1846,11 +1846,6 @@
       "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/rootConstantEncoding.h"
     ]
   },
-  "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/materialTextureResolveConstants.h": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": []
-  },
   "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/meshletCullingRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -3177,7 +3172,6 @@
       "BasicRenderer/BasicRenderer/include/d3d12.h",
       "BasicRenderer/BasicRenderer/src/Diagnostics/Telemetry/FrameTaskGraphTelemetry.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CLod/MeshManager.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionLowering.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialManager.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PipelineLibrary.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
@@ -3803,7 +3797,6 @@
       "BasicRenderer/BasicRenderer/src/Integrations/BrModuleShaderRoots.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodBindings.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/BrMaterialEvaluation.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrMaterialPrograms.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialStateArtifacts.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Terrain/BrTerrain.h",
@@ -3825,20 +3818,6 @@
     "owner": "Integrations/Materials",
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/TechniqueDescriptor.h"
-    ]
-  },
-  "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h": {
-    "category": "private",
-    "owner": "Integrations/Materials",
-    "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/materialTextureResolveConstants.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PassSupport/PassRevision.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PassSupport/RecordHelpers.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PipelineDescs.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
-      "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
-      "BasicRenderer/OpenRenderGraph/include/RenderPasses/Base/TypedRenderGraphPass.h"
     ]
   },
   "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h": {
@@ -3874,21 +3853,6 @@
     ]
   },
   "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionGraph.h": {
-    "category": "private",
-    "owner": "Integrations/Materials",
-    "dependencies": []
-  },
-  "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionLowering.cpp": {
-    "category": "private",
-    "owner": "Integrations/Materials",
-    "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Material.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialDescription.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Texture.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionLowering.h"
-    ]
-  },
-  "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionLowering.h": {
     "category": "private",
     "owner": "Integrations/Materials",
     "dependencies": []
@@ -3941,8 +3905,6 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialFlags.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/PSOFlags.h",
       "BasicRenderer/BasicRenderer/src/Assets/Textures/TextureFactory.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionLowering.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialSlabRow.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Resources/ResourceManager.h",
       "BasicRenderer/BasicRenderer/src/Utilities/Utilities.h",
       "BasicRenderer/OpenRenderGraph/include/Render/MemoryIntrospectionAPI.h",
@@ -4002,13 +3964,6 @@
     "category": "private",
     "owner": "Integrations/Materials",
     "dependencies": []
-  },
-  "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialSlabRow.h": {
-    "category": "private",
-    "owner": "Integrations/Materials",
-    "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/ShaderBuffers.h"
-    ]
   },
   "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialStateArtifacts.cpp": {
     "category": "private",
@@ -5153,7 +5108,6 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/Components.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CORTAO/BrCortao.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/BrMaterialEvaluation.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h",
       "BasicRenderer/BasicRenderer/src/Lighting/Clustered/RenderPasses/LightCullingPass.h",
       "BasicRenderer/BasicRenderer/src/Lighting/Environment/RenderPasses/brdfIntegrationPass.h",
@@ -5433,7 +5387,6 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/VersionedGpuBuffer.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/ViewStateArtifacts.h",
       "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/lightCullingRootConstants.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/materialTextureResolveConstants.h",
       "BasicRenderer/BasicRenderer/src/Animation/Skeletons/SkeletonManager.h",
       "BasicRenderer/BasicRenderer/src/Assets/Textures/Streaming/TextureBindingArtifacts.h",
       "BasicRenderer/BasicRenderer/src/Assets/Textures/Streaming/TextureImageTableArtifacts.h",
@@ -5903,7 +5856,6 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RendererSettings.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Renderer.h",
       "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/lightCullingRootConstants.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/materialTextureResolveConstants.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PipelineLibrary.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h",
@@ -6969,8 +6921,7 @@
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Material.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialDescription.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionGraph.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionLowering.h"
+      "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionGraph.h"
     ]
   },
   "BasicRenderer/BasicRenderer/tests/MaterialEvalVariantTests.cpp": {
@@ -8573,19 +8524,6 @@
     "owner": "consumer-or-dependency",
     "dependencies": [
       "BasicRenderer/BasicRenderer/tests/SlabGpuHarness.h"
-    ]
-  },
-  "BasicRenderer/BasicRenderer/tests/SlabLoweringTests.cpp": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Import/CLodCache.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Import/SceneCache.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Import/USDMaterialCache.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Material.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialDescription.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionLowering.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialSlabRow.h"
     ]
   },
   "BasicRenderer/BasicRenderer/tests/SlabSurfaceGpuTests.cpp": {
@@ -23539,22 +23477,12 @@
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModuleRootAbi.h"
     ]
   },
-  "BasicRenderer/Plugins/Materials/include/Materials/MaterialGpuTypes.h": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": []
-  },
   "BasicRenderer/Plugins/Materials/include/Materials/MaterialInstanceData.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
   "BasicRenderer/Plugins/Materials/include/Materials/MaterialKinds.h": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": []
-  },
-  "BasicRenderer/Plugins/Materials/include/Materials/MaterialPrograms.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
@@ -23570,11 +23498,6 @@
     "dependencies": []
   },
   "BasicRenderer/Plugins/Materials/include/Materials/MaterialsMtlx.h": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": []
-  },
-  "BasicRenderer/Plugins/Materials/include/Materials/SlabProgramRegistry.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
@@ -24046,11 +23969,6 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
-  "BasicRenderer/Plugins/Materials/src/MaterialPrograms.cpp": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": []
-  },
   "BasicRenderer/Plugins/Materials/src/MaterialProgramSources.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -24062,11 +23980,6 @@
     "dependencies": []
   },
   "BasicRenderer/Plugins/Materials/src/mtlx/MaterialsMtlxLoader.cpp": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": []
-  },
-  "BasicRenderer/Plugins/Materials/src/SlabProgramRegistry.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
@@ -24092,11 +24005,6 @@
     "dependencies": []
   },
   "BasicRenderer/Plugins/Materials/tests/MaterialsMtlxLoadTests.cpp": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": []
-  },
-  "BasicRenderer/Plugins/Materials/tests/SlabProgramRegistryTests.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []

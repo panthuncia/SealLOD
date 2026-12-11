@@ -10,7 +10,6 @@
 #include "PostProcessing/Bloom/RenderPasses/BloomBlendPass.h"
 #include "Scene/Views/RenderPasses/PrimaryDepthCopyPass.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
-#include "Integrations/Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h"
 #include "Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h"
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include <Materials/SurfaceContract.h>
@@ -105,21 +104,6 @@ inline void RegisterVisUtilResources(org::RenderGraph* graph)
     pixelListBuffer->SetName("VisUtil::PixelListBuffer");
     org::memory::SetResourceUsageHint(*pixelListBuffer, "Visibility Buffer Resources");
     graph->RegisterResource(materials::evaluation::res::PixelList, pixelListBuffer);
-
-    // Per material evaluation table row, the descriptor each texture slot samples this frame (ResolveMaterialTextureDescriptorsPass).
-    const uint32_t resolvedTextureRows = std::max(MATERIAL_RESOLVED_TEXTURE_MIN_CAPACITY,
-        SettingsManager::GetInstance().getSettingGetter<uint32_t>(MaterialResolvedTextureCapacitySettingName)());
-    auto resolvedTextureDescriptors = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        resolvedTextureRows * MATERIAL_RESOLVED_TEXTURE_UINT4_PER_ROW,
-        sizeof(uint32_t) * 4u,
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    resolvedTextureDescriptors->SetAllowAlias(true);
-    resolvedTextureDescriptors->SetName("Material::ResolvedTextureDescriptors");
-    org::memory::SetResourceUsageHint(*resolvedTextureDescriptors, "Material evaluation buffers");
-    graph->RegisterResource(kMaterialResolvedTextureDescriptorsResource, resolvedTextureDescriptors);
 
     constexpr uint32_t maxTerrainRegions = 65536u;
     auto terrainRegionPixelCountBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
@@ -298,16 +282,9 @@ inline void BuildTerrainRegionMaterialEvaluationPipeline(org::RenderGraph* graph
     TagPassTechnique(graph, "EvaluateTerrainRegionMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
 }
 
-inline void BuildResolveMaterialTextureDescriptorsPass(org::RenderGraph* graph)
-{
-    graph->BuildPass<ResolveMaterialTextureDescriptorsPass>("ResolveMaterialTextureDescriptorsPass");
-    TagPassTechnique(graph, "ResolveMaterialTextureDescriptorsPass", "Primary Visibility::GBuffer Construction::Material Groups");
-}
-
 inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt,
     bool terrainRegion)
 {
-    BuildResolveMaterialTextureDescriptorsPass(graph);
     graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt, terrainRegion),
         materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");

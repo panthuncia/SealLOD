@@ -2,7 +2,6 @@
 // Created by matth on 6/25/2024.
 //
 
-#include "../shaders/PerPassRootConstants/materialTextureResolveConstants.h"
 #include "../shaders/PerPassRootConstants/lightCullingRootConstants.h"
 #include "Runtime/GraphIntegration/TextureJobGraph.h"
 #include "Runtime/GraphIntegration/EnvironmentJobGraph.h"
@@ -262,23 +261,6 @@ void Renderer::Update(float elapsedSeconds) {
     SyncOpenRenderGraphSettings(m_numFramesInFlight);
     m_preparationFrameIndex = m_frameIndex;
     ApplyPendingPipelineReplacement();
-
-    // Material evaluation reads its resolved texture table by material row without a range check
-    // (ResolveMaterialTextureDescriptorsPass): grow the table past the material tables' capacity, which doubles from 4096.
-    if (m_pMaterialManager) {
-        const uint32_t materialRows = m_pMaterialManager->GetMaterialBufferCapacity();
-        auto& settings = SettingsManager::GetInstance();
-        const uint32_t tableRows = settings.getSettingGetter<uint32_t>(MaterialResolvedTextureCapacitySettingName)();
-        if (materialRows > tableRows) {
-            uint32_t grown = std::max(tableRows, MATERIAL_RESOLVED_TEXTURE_MIN_CAPACITY);
-            while (grown < materialRows) grown *= 2u;
-            spdlog::info("Renderer: material resolved texture table {} -> {} rows (material tables {}); rebuilding the graph",
-                tableRows, grown, materialRows);
-            settings.getSettingSetter<uint32_t>(MaterialResolvedTextureCapacitySettingName)(grown);
-            // Material evaluation and the Shading passes that sample materials: the Visibility and Shading host epoch.
-            RequestGraphRebuild("material resolved texture table grown", br::render::HostEpochMaskOf({ br::render::kVisibilityEpoch }));
-        }
-    }
 
     // The light grid's index buffer and culling records (BuildLightClusteringPipeline): grow them past what the last
     // readback of the culling counters needed, and past the active light count, and rebuild the graph. Until then the
@@ -1413,8 +1395,7 @@ void Renderer::Update(float elapsedSeconds) {
                     const auto published = lease ? lease->state : nullptr;
                     const auto materialState = published
                         ? published->materials.payload.Get<br::render::PublishedMaterialState>() : nullptr;
-                    if (materialState && materialState->baseTable && materialState->evalTable &&
-                        materialState->openPbrTable && materialState->slabTable && materialState->bindingSpanTable) {
+                    if (materialState && materialState->baseTable && materialState->coverageTable) {
                         auto metadataPath = path;
                         metadataPath += L".meta.txt";
                         std::ofstream metadata(metadataPath, std::ios::trunc);
@@ -1532,10 +1513,7 @@ void Renderer::Update(float elapsedSeconds) {
                         };
                         materialBufferReadbackRequested = true;
                         requestTable("base", materialState->baseTable);
-                        requestTable("eval", materialState->evalTable);
-                        requestTable("openpbr", materialState->openPbrTable);
-                        requestTable("slab", materialState->slabTable);
-                        requestTable("spans", materialState->bindingSpanTable);
+                        requestTable("coverage", materialState->coverageTable);
                         const auto textureImages = published->textureImages.payload
                             .Get<br::render::PublishedTextureImageTable>();
                         if (textureImages && textureImages->table) {

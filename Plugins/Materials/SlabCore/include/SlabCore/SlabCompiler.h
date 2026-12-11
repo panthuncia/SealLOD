@@ -23,8 +23,8 @@
 //   5. Tiers: for each closure budget (1, 2, 4) the tree is simplified until its closures fit: first the deepest Mix of
 //      two compatible slabs is merged (parameters blended by area, roughness in alpha^2 space), then the deepest Layer
 //      of two slabs is fitted to one slab (below), then any Mix. Coverage, alpha and emitted energy are preserved
-//      exactly by every merge; what is lost is recorded. Each tier is matched to a template and its directional-albedo
-//      error against the full surface is measured with the f64 reference.
+//      exactly by every merge; what is lost is recorded. Each tier's directional-albedo error against the full surface
+//      is measured with the f64 reference.
 //
 // The layer fit (the lowest tier's approximation of a coat): over the coated area, the base is seen through the coat
 //   twice at normal incidence, tt = ((1 - F0_c) T_c(1))^2, with the cover's interreflection g (SlabCompose.h
@@ -73,7 +73,7 @@ namespace slab {
 		std::vector<std::string> lost;   // features a merge dropped
 		double albedoError = 0.0;        // max over views and channels of |albedo - full| / max(full, 0.02)
 		double coverageError = 0.0;      // |root coverage - full|, at the error sampler's texels
-		bool acceptable = false;         // has a template and albedoError <= acceptableError
+		bool acceptable = false;         // fits its closure budget and albedoError <= acceptableError
 	};
 
 	struct CompileResult {
@@ -105,10 +105,8 @@ namespace slab {
 	// Distinct texture samples a value reads.
 	uint32_t CountTextureSamples(const SlabGraph& graph, ValueId value);
 
-	// The P2.7 report for one material: source topology, optimizer actions, visibility, each tier's template, closures,
-	// bytes, sample count, merges, losses and error, the selected tier or the fallback, and the diagnostics.
-	// templateInstructions, when given, supplies the worst-case instruction count of a template's shader (0 = unknown).
-	std::string FormatCompileReport(const SlabGraph& source, const CompileResult& result,
-		const std::function<uint32_t(ProgramTemplate)>& templateInstructions = {});
+	// The P2.7 report for one material: source topology, optimizer actions, visibility, each tier's closures, bytes, sample
+	// count, merges, losses and error, the selected tier or the fallback, and the diagnostics.
+	std::string FormatCompileReport(const SlabGraph& source, const CompileResult& result);
 
 } // namespace slab

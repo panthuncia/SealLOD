@@ -170,8 +170,6 @@ namespace {
 		SlabGraph masked = MakeTexturedGraph(0.5, true);
 		const ProgramInfo opaqueInfo = AnalyzeProgram(opaque);
 		const ProgramInfo maskedInfo = AnalyzeProgram(masked);
-		Require(opaqueInfo.programTemplate == ProgramTemplate::Single, "opaque slab is the single template");
-		Require(maskedInfo.programTemplate == ProgramTemplate::SingleCoverage, "weighted slab is the coverage template");
 		Require(opaqueInfo.topologyHash != maskedInfo.topologyHash, "coverage changes the program");
 		Require(maskedInfo.textureSampleCount == 1, "albedo and alpha share one texture sample");
 		Require(maskedInfo.uvSetMask == 1u, "uv set 0 only");
@@ -190,17 +188,6 @@ namespace {
 		SlabGraph rechanneled = masked;
 		rechanneled.values.back().channels[0] = 0;
 		Require(TopologyHash(rechanneled) != TopologyHash(masked), "channel selection is program data");
-
-		// A coat over a mix of two layers has no template (SlabProgram.h); the compiler's tiers reduce it (SlabCompilerTests).
-		SlabGraphBuilder b;
-		const NodeId base = b.Slab(b.DefaultSlabDesc());
-		const NodeId coat = b.Slab(b.DefaultSlabDesc());
-		const NodeId inner = b.Layer(coat, base, b.Constant(1.0e-4));
-		b.SetRoot(b.Layer(coat, b.Mix(inner, base, b.Constant(0.5)), b.Constant(1.0e-4)));
-		const SlabGraph layered = b.Build();
-		std::vector<Diagnostic> diagnostics;
-		Require(AnalyzeProgram(layered, &diagnostics).programTemplate == ProgramTemplate::Unsupported, "Layer(S, Mix(Layer, S)) has no template");
-		Require(HasCode(diagnostics, DiagnosticCode::UnsupportedTopology), "unsupported topology reported");
 
 		const std::string dump = DumpGraph(masked);
 		Require(dump.find("node n1 = weight n0") != std::string::npos && dump.find("t0.a uv0") != std::string::npos, "dump shows the tree:\n" + dump);

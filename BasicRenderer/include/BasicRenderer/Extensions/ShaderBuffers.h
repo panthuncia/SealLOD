@@ -9,7 +9,6 @@
 #include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
 #include <CLod/Runtime/CLodGpuTypes.h>
 #include <CLod/Runtime/CLodSceneLayouts.h>
-#include <Materials/MaterialGpuTypes.h>
 
 struct ClippingPlane {
 	DirectX::XMFLOAT4 plane;
@@ -193,7 +192,11 @@ struct InstanceDrawRecordCB {
 };
 static_assert(sizeof(InstanceDrawRecordCB) == 24u, "InstanceDrawRecordCB must match HLSL InstanceDrawRecordBuffer.");
 
-struct PerMaterialCB {
+// A material's data as BasicRenderer builds it (Material::GetData): the description's textures, factors and channels with
+// their descriptors, and the host fields. CPU only since Materials_Cutover.md stage 14e: the coverage row is built from it
+// (MaterialManager::BuildCoverageRow) and the GPU row from its host fields (MakePerMaterialCB). Content evaluates through its
+// program, which binds its own textures and constants.
+struct MaterialData {
     unsigned int materialFlags;
     unsigned int baseColorTextureIndex;
     unsigned int baseColorSamplerIndex;
@@ -253,7 +256,6 @@ struct PerMaterialCB {
 	unsigned int heightUvSetIndex;
 	unsigned int opacityUvSetIndex;
 
-	unsigned int openPBRMaterialDataIndex;
     unsigned int baseColorStreamingTextureID;
     unsigned int normalStreamingTextureID;
     unsigned int metallicStreamingTextureID;
@@ -274,20 +276,63 @@ struct PerMaterialCB {
     // CLodOpacityMicromapCache.h's OpacityMicromapIdentity of an alpha-tested material, else 0: the path tracer's
     // cluster BVH uses micromaps baked for this identity only.
     unsigned int ommIdentity = 0u;
-    unsigned int padOmm = 0u;
     // KHR_texture_transform, encoded so zero is the identity (BuildMaterialUvTransformGpu in MaterialDescription.h).
     DirectX::XMFLOAT4 uvTransformLinearDelta = { 0.0f, 0.0f, 0.0f, 0.0f };
     DirectX::XMFLOAT2 uvTransformOffset = { 0.0f, 0.0f };
-    // Texture streaming's feedback slot: the material row's own slot + 1 (0: none). Shaders write one footprint per
-    // material evaluation to it (TextureStreamingManager, materialStreamingFeedback in utilities.hlsli).
-    unsigned int streamingFeedbackSlot = 0u;
-    unsigned int padStreamingFeedback = 0u;
+    // The record flags a program's pixel stores besides surfaceFlags (MaterialManager::CaptureMaterialData): metallic workflow
+    // (bit 8), coat (9), fuzz (10), glint (12).
+    unsigned int programRecordFlags = 0u;
 };
 
-static_assert(sizeof(PerMaterialCB) == 372, "PerMaterialCB must match HLSL MaterialInfo stride.");
-static_assert(offsetof(PerMaterialCB, ommIdentity) == 332, "PerMaterialCB layout mismatch.");
-static_assert(offsetof(PerMaterialCB, uvTransformLinearDelta) == 340, "PerMaterialCB layout mismatch.");
-static_assert(offsetof(PerMaterialCB, uvTransformOffset) == 356, "PerMaterialCB layout mismatch.");
+// The material table row (Builtin::PerMaterialDataBuffer; HLSL MaterialInfo in structs.hlsli), indexed by the material slot:
+// what hosts read beside a material's program (Materials_Cutover.md stage 14e). The raster flags, the displacement switch
+// and range with the description's height texture (CLod's dicing and culling, the program host's Reyes fetch), the terrain
+// set, the opacity micromap identity, and the surface identity and record flags the program host and the terrain store.
+struct PerMaterialCB {
+    unsigned int materialFlags = 0u;
+    unsigned int heightMapIndex = 0u;    // the description's height texture, 0 while it has none (MaterialData::heightMapIndex)
+    unsigned int heightUvSetIndex = 0u;
+    unsigned int terrainSetIndex = 0u;
+
+    float geometricDisplacementMin = 0.0f;
+    float geometricDisplacementMax = 0.0f;
+    unsigned int geometricDisplacementEnabled = 0u;
+    // CLodOpacityMicromapCache.h's OpacityMicromapIdentity of an alpha-tested material, else 0.
+    unsigned int ommIdentity = 0u;
+
+    DirectX::XMUINT2 sourceMaterialId = {};
+    unsigned int semanticFamily = 0u;
+    unsigned int surfaceFlags = 0u;
+
+    DirectX::XMFLOAT4 glintParameters = { 1.0e6f, 0.02f, 1.0f, 0.0f }; // PackMaterialGlint (MaterialDescription.h)
+
+    unsigned int glintEnabled = 0u;
+    unsigned int diagnosticReason = 0u;
+    unsigned int recordFlags = 0u; // surfaceFlags with MaterialData::programRecordFlags: what a program's pixel stores
+    unsigned int pad0 = 0u;
+};
+static_assert(sizeof(PerMaterialCB) == 80, "PerMaterialCB must match HLSL MaterialInfo stride.");
+static_assert(offsetof(PerMaterialCB, glintParameters) == 48, "PerMaterialCB layout mismatch.");
+
+inline PerMaterialCB MakePerMaterialCB(const MaterialData& data) {
+    PerMaterialCB row;
+    row.materialFlags = data.materialFlags;
+    row.heightMapIndex = data.heightMapIndex;
+    row.heightUvSetIndex = data.heightUvSetIndex;
+    row.terrainSetIndex = data.terrainSetIndex;
+    row.geometricDisplacementMin = data.geometricDisplacementMin;
+    row.geometricDisplacementMax = data.geometricDisplacementMax;
+    row.geometricDisplacementEnabled = data.geometricDisplacementEnabled;
+    row.ommIdentity = data.ommIdentity;
+    row.sourceMaterialId = data.sourceMaterialId;
+    row.semanticFamily = data.semanticFamily;
+    row.surfaceFlags = data.surfaceFlags;
+    row.glintParameters = data.glintParameters;
+    row.glintEnabled = data.glintEnabled;
+    row.diagnosticReason = data.diagnosticReason;
+    row.recordFlags = data.surfaceFlags | data.programRecordFlags;
+    return row;
+}
 
 // A material's coverage (docs/material/Materials_Cutover.md stage 10): the row every alpha test reads (raster, software raster,
 // ray any-hit) and the raster flags CLod decides by. Coverage is factor x read 0's channel x read 1's channel at the transformed
@@ -304,9 +349,9 @@ struct PerMaterialCoverageCB {
     unsigned int reads = 0u;
     float factor = 1.0f;
     float cutoff = 0.5f;
-    DirectX::XMFLOAT4 uvTransformLinearDelta = { 0.0f, 0.0f, 0.0f, 0.0f }; // as PerMaterialCB's: zero is the identity
+    DirectX::XMFLOAT4 uvTransformLinearDelta = { 0.0f, 0.0f, 0.0f, 0.0f }; // as MaterialData's: zero is the identity
     DirectX::XMFLOAT2 uvTransformOffset = { 0.0f, 0.0f };
-    // The opacity micromaps' identity (PerMaterialCB::ommIdentity), 0 when the row's coverage is not the one they were baked from.
+    // The opacity micromaps' identity (MaterialData::ommIdentity), 0 when the row's coverage is not the one they were baked from.
     unsigned int ommIdentity = 0u;
     unsigned int source = 0u; // kMaterialCoverageSource*: diagnostics only
     DirectX::XMUINT4 read0 = { 0u, 0u, 0u, 0u }; // texture descriptor, sampler descriptor, streaming texture id, 0
@@ -314,192 +359,6 @@ struct PerMaterialCoverageCB {
 };
 static_assert(sizeof(PerMaterialCoverageCB) == 80, "PerMaterialCoverageCB must match HLSL MaterialCoverageInfo stride.");
 
-struct PerMaterialEvalCB {
-    unsigned int materialFlags;
-    unsigned int baseColorTextureIndex;
-    unsigned int baseColorSamplerIndex;
-    unsigned int normalTextureIndex;
-
-    unsigned int normalSamplerIndex;
-    unsigned int metallicTextureIndex;
-    unsigned int metallicSamplerIndex;
-    unsigned int roughnessTextureIndex;
-
-    unsigned int roughnessSamplerIndex;
-    unsigned int emissiveTextureIndex;
-    unsigned int emissiveSamplerIndex;
-    unsigned int aoMapIndex;
-
-    unsigned int aoSamplerIndex;
-    unsigned int heightMapIndex;
-    unsigned int heightSamplerIndex;
-    unsigned int opacityTextureIndex;
-
-    unsigned int opacitySamplerIndex;
-    float metallicFactor;
-    float roughnessFactor;
-    float heightMapScale;
-
-    float alphaCutoff;
-    float geometricDisplacementMin;
-    float geometricDisplacementMax;
-    unsigned int geometricDisplacementEnabled;
-
-    DirectX::XMFLOAT4 baseColorFactor;
-    DirectX::XMFLOAT4 emissiveFactor;
-    DirectX::XMUINT4 baseColorChannels;
-
-    DirectX::XMUINT3 normalChannels;
-    unsigned int terrainSetIndex;
-
-    unsigned int aoChannel;
-    unsigned int heightChannel;
-    unsigned int metallicChannel;
-    unsigned int roughnessChannel;
-
-    DirectX::XMUINT3 emissiveChannels;
-    unsigned int openPBRMaterialDataIndex;
-
-    unsigned int baseColorUvSetIndex;
-    unsigned int normalUvSetIndex;
-    unsigned int metallicUvSetIndex;
-    unsigned int roughnessUvSetIndex;
-
-    unsigned int emissiveUvSetIndex;
-    unsigned int aoUvSetIndex;
-    unsigned int heightUvSetIndex;
-    unsigned int opacityUvSetIndex;
-    unsigned int baseColorStreamingTextureID;
-    unsigned int normalStreamingTextureID;
-    unsigned int metallicStreamingTextureID;
-    unsigned int roughnessStreamingTextureID;
-    unsigned int emissiveStreamingTextureID;
-    unsigned int aoStreamingTextureID;
-    unsigned int heightStreamingTextureID;
-    unsigned int opacityStreamingTextureID;
-    DirectX::XMFLOAT2 reyesUvDensity = { 1.0f, 1.0f };
-    float objectSurfaceTexelDensity = 1.0f;
-    unsigned int objectSurfaceSamplingMode = 0u;
-    DirectX::XMUINT2 sourceMaterialId = {};
-    unsigned int semanticFamily = 0u;
-    unsigned int surfaceFlags = 0u;
-    DirectX::XMFLOAT4 glintParameters = { 1.0e6f, 0.02f, 1.0f, 0.0f }; // PackMaterialGlint (MaterialDescription.h)
-    unsigned int glintEnabled = 0u;
-    unsigned int diagnosticReason = 0u;
-    DirectX::XMUINT2 padGlint = {};
-    // KHR_texture_transform, encoded so zero is the identity (BuildMaterialUvTransformGpu in MaterialDescription.h).
-    DirectX::XMFLOAT4 uvTransformLinearDelta = { 0.0f, 0.0f, 0.0f, 0.0f };
-    DirectX::XMFLOAT2 uvTransformOffset = { 0.0f, 0.0f };
-    // Texture streaming's feedback slot: the material row's own slot + 1 (0: none). Shaders write one footprint per
-    // material evaluation to it (TextureStreamingManager, materialStreamingFeedback in utilities.hlsli).
-    unsigned int streamingFeedbackSlot = 0u;
-    unsigned int padStreamingFeedback = 0u;
-};
-
-static_assert(sizeof(PerMaterialEvalCB) == 352, "PerMaterialEvalCB must match HLSL MaterialEvalInfo stride.");
-static_assert(offsetof(PerMaterialEvalCB, geometricDisplacementEnabled) == 92, "PerMaterialEvalCB layout mismatch.");
-static_assert(offsetof(PerMaterialEvalCB, baseColorFactor) == 96, "PerMaterialEvalCB layout mismatch.");
-static_assert(offsetof(PerMaterialEvalCB, emissiveStreamingTextureID) == 240, "PerMaterialEvalCB layout mismatch.");
-static_assert(offsetof(PerMaterialEvalCB, reyesUvDensity) == 256, "PerMaterialEvalCB layout mismatch.");
-static_assert(offsetof(PerMaterialEvalCB, glintParameters) == 288, "PerMaterialEvalCB layout mismatch.");
-static_assert(offsetof(PerMaterialEvalCB, glintEnabled) == 304, "PerMaterialEvalCB layout mismatch.");
-static_assert(offsetof(PerMaterialEvalCB, uvTransformLinearDelta) == 320, "PerMaterialEvalCB layout mismatch.");
-static_assert(offsetof(PerMaterialEvalCB, uvTransformOffset) == 336, "PerMaterialEvalCB layout mismatch.");
-
-struct PerMaterialOpenPBRCB {
-    float baseWeight;
-    DirectX::XMFLOAT3 baseColor;
-    float baseDiffuseRoughness;
-    float baseMetalness;
-    float subsurfaceWeight;
-    float subsurfaceRadius;
-
-    DirectX::XMFLOAT3 subsurfaceColor;
-    float subsurfaceScatterAnisotropy;
-    DirectX::XMFLOAT3 subsurfaceRadiusScale;
-    float specularWeight;
-
-    DirectX::XMFLOAT3 specularColor;
-    float specularRoughness;
-    float specularRoughnessAnisotropy;
-    float specularIor;
-    DirectX::XMFLOAT2 specularAnisotropyRotationCosSin;
-
-    float coatWeight;
-    DirectX::XMFLOAT3 coatColor;
-    float coatRoughness;
-    float coatRoughnessAnisotropy;
-    float coatIor;
-    float coatDarkening;
-    DirectX::XMFLOAT2 coatAnisotropyRotationCosSin;
-
-    float fuzzWeight;
-    DirectX::XMFLOAT3 fuzzColor;
-    float fuzzRoughness;
-    float transmissionWeight;
-    DirectX::XMFLOAT3 transmissionColor;
-    float transmissionDepth;
-
-    DirectX::XMFLOAT3 transmissionScatter;
-    float transmissionScatterAnisotropy;
-    float transmissionDispersionScale;
-    float transmissionDispersionAbbeNumber;
-    float thinFilmWeight;
-    float thinFilmThickness;
-    float thinFilmIor;
-    float emissionLuminance;
-
-    DirectX::XMFLOAT3 emissionColor;
-    float geometryOpacity;
-    unsigned int geometryThinWalled;
-    unsigned int pad0;
-    unsigned int pad1;
-    unsigned int pad2;
-
-    unsigned int coatColorTextureIndex;
-    unsigned int coatColorSamplerIndex;
-    unsigned int coatWeightTextureIndex;
-    unsigned int coatWeightSamplerIndex;
-
-    unsigned int coatRoughnessTextureIndex;
-    unsigned int coatRoughnessSamplerIndex;
-    unsigned int fuzzColorTextureIndex;
-    unsigned int fuzzColorSamplerIndex;
-
-    unsigned int fuzzWeightTextureIndex;
-    unsigned int fuzzWeightSamplerIndex;
-    unsigned int fuzzRoughnessTextureIndex;
-    unsigned int fuzzRoughnessSamplerIndex;
-
-    DirectX::XMUINT4 coatColorChannels;
-    unsigned int coatWeightChannel;
-    unsigned int coatRoughnessChannel;
-    unsigned int coatTexturePad0;
-
-    DirectX::XMUINT4 fuzzColorChannels;
-    unsigned int fuzzWeightChannel;
-    unsigned int fuzzRoughnessChannel;
-    unsigned int fuzzTexturePad0;
-
-    unsigned int coatColorUvSetIndex;
-    unsigned int coatWeightUvSetIndex;
-    unsigned int coatRoughnessUvSetIndex;
-    unsigned int fuzzColorUvSetIndex;
-
-    unsigned int fuzzWeightUvSetIndex;
-    unsigned int fuzzRoughnessUvSetIndex;
-    unsigned int coatColorStreamingTextureID;
-    unsigned int coatWeightStreamingTextureID;
-    unsigned int coatRoughnessStreamingTextureID;
-    unsigned int fuzzColorStreamingTextureID;
-    unsigned int fuzzWeightStreamingTextureID;
-    unsigned int fuzzRoughnessStreamingTextureID;
-};
-
-// The slab instance row (docs/material/Slab_Implementation_Plan.md P3.1), a fourth per-slot table beside PerMaterialCB,
-// PerMaterialEvalCB and PerMaterialOpenPBRCB, indexed by the material slot like them: the materials module's
-// materials::gpu::SlabMaterialInfo (Materials/MaterialGpuTypes.h, shared with its HLSL). programId 0 names no program.
-using PerMaterialSlabCB = materials::gpu::SlabMaterialInfo;
 
 struct TextureStreamingGPUInfo {
     unsigned int flags;

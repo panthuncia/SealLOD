@@ -34,13 +34,6 @@ namespace res {
         inline constexpr std::string_view TileList = "Materials::Slab::TileList";
         inline constexpr std::string_view PixelList = "Materials::Slab::PixelList";
     } // namespace Slab
-    // The host's published material tables the module's row layouts describe (MaterialGpuTypes.h), indexed by the material
-    // slot. The host's store binds its published versions to these names; the module's shaders read them through the host's
-    // MaterialsHost/ headers.
-    namespace Rows {
-        inline constexpr std::string_view Slab = "Materials::Rows::Slab";                 // SlabMaterialInfo per material
-        inline constexpr std::string_view BindingSpans = "Materials::Rows::BindingSpans"; // MaterialBindingSpanEntry rows
-    } // namespace Rows
 } // namespace res
 
 // Material classification and evaluation's buffers (MaterialEvaluation.h, materialClassification.hlsli), which the host creates

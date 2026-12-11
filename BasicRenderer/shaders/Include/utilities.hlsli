@@ -5,7 +5,6 @@
 #include "Common/defines.h"
 #include "include/vertex.hlsli"
 #include "include/materialFlags.hlsli"
-#include "include/materialBindingSpan.hlsli"
 #include "include/parallax.hlsli"
 #include "include/gammaCorrection.hlsli"
 #include "include/constants.hlsli"

@@ -1,9 +1,8 @@
 #ifndef SLAB_BINDING_SPAN_HLSLI
 #define SLAB_BINDING_SPAN_HLSLI
 
-// The pure part of material binding spans (materialBindingSpan.hlsli; CPU: include/BasicRenderer/Materials/
-// MaterialBindingSpans.h): the entry layout and the role lookup. No resources, so SlabGpuTests runs it on WARP against the
-// CPU's MaterialBindingSpanIndex and packing.
+// The pure part of material binding spans (CPU: Materials/MaterialBindingSpans.h): the entry layout and the role lookup. No
+// resources, so SlabGpuTests runs it on WARP against the CPU's MaterialBindingSpanIndex and packing.
 
 #define MATERIAL_BINDING_ROLE_COAT_COLOR 0u
 #define MATERIAL_BINDING_ROLE_COAT_WEIGHT 1u

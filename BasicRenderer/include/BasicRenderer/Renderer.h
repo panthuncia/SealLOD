@@ -210,10 +210,6 @@ public:
     // runs on the material acceptance domain with the number of objects changed.
     void SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::string slot, std::optional<std::array<float, 4>> value,
         std::function<void(std::size_t)> done);
-    // Any thread: writes the slab compiler's report (Slab_Implementation_Plan.md P2.7) for every material in use to `path`: each
-    // distinct material lowered, compiled to quality tiers up to `maxClosures`, with its templates, merges, losses, errors and
-    // diagnostics, after a summary. Compilation runs on a worker thread; `done` runs there with the summary (or an error).
-    void WriteSlabReport(std::string path, uint32_t maxClosures, std::function<void(std::string summary)> done);
     // The same as RequestOutputSize (kept for hosts that call it from WM_SIZE).
     void OnResize(UINT newWidth, UINT newHeight) { RequestOutputSize(newWidth, newHeight); }
     void Update(float elapsedSeconds);

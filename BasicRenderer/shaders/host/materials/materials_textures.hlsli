@@ -73,11 +73,6 @@ uint MaterialsHostResolveTextureDescriptor(uint descriptor, uint streamingId)
     return ResolveMaterialTextureDescriptor(descriptor, streamingId);
 }
 
-uint MaterialsHostResolveEvalTextureDescriptor(uint slot, uint descriptor, uint streamingId)
-{
-    return ResolveMaterialEvalTextureDescriptor(slot, descriptor, streamingId);
-}
-
 bool MaterialsHostEnterMaterialFeedback()
 {
     const uint depth = g_materialStreamingFeedbackDepth;

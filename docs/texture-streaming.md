@@ -111,14 +111,9 @@ change and kept recordings stay current. The declaration still carries the table
 the table must declare `Builtin::PerFrameBuffer`. `BASICRENDERER_TEXTURE_TABLE_LATE_BOUND=0` binds the table as before (for
 A/B; shaders still read the per-frame index).
 
-Material evaluation doesn't chain. `ResolveMaterialTextureDescriptorsPass` runs every frame just before it (~6 us on
-Zorah) and writes `Builtin::Material::ResolvedTextureDescriptors`: per material evaluation table row, the descriptor each of
-eight texture slots resolves to. Evaluation reads it by material index (`ResolveMaterialEvalTextureDescriptor`). The table
-covers the material tables' capacity, at least 65536 rows. When the material tables grow past it, the renderer grows the
-`materialResolvedTextureCapacity` setting and rebuilds the graph.
-
-The pass re-resolves every row each frame because streaming does not patch the evaluation table when an image's
-descriptor changes.
+Material programs bind their textures through their instance rows and resolve them the same way. The per-row resolved
+descriptor table the fixed material evaluation read (`ResolveMaterialTextureDescriptorsPass`) went with that evaluation's
+table in Materials_Cutover.md stage 14e.
 
 ## Settings and switches
 

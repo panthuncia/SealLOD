@@ -263,7 +263,7 @@ namespace slab {
 		}
 
 		// A registered closure kind (P5b.5) is stored as closure 0's extension: one per pixel, on the base (the storage header's
-		// extensionKind, MaterialPrograms' selection). The base is the slab reached from the root through Weights and Layer
+		// extensionKind). The base is the slab reached from the root through Weights and Layer
 		// bottoms. A registered kind on a Layer's top, under a Mix, or on a second slab would be stored as the base's, or not
 		// at all.
 		void ValidateRegisteredKindPlacement(const SlabGraph& graph, Reporter& report) {

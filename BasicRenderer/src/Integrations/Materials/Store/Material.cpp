@@ -16,27 +16,6 @@
 #include <BasicRenderer/Assets/Import/CLodOpacityMicromapCache.h>
 #include "Resources/PixelBuffer.h"
 #include "Render/MemoryIntrospectionAPI.h"
-#include "Integrations/Materials/MaterialDescriptionLowering.h"
-#include "Integrations/Materials/Store/MaterialSlabRow.h"
-#include <Materials/MaterialPrograms.h>
-
-namespace {
-    // Live materials per content family (GetMaterialBackendStats), counted by the materials module's program model.
-    materials::BackendStats& Backends() {
-        static materials::BackendStats stats;
-        return stats;
-    }
-    uint32_t FamilyIndex(MaterialSourceFamily family) {
-        static_assert(static_cast<uint32_t>(MaterialSourceFamily::Count) <= materials::kMaxFamilies);
-        const uint32_t index = static_cast<uint32_t>(family);
-        return index < static_cast<uint32_t>(MaterialSourceFamily::Count) ? index : 0u;
-    }
-    // Every material is a slab (P5b.3, P5b.4): one material evaluation writes and every lighting path reads. The module selects
-    // what evaluation writes for the lowered program (materials::LowerProgram).
-    materials::ProgramSelection SelectSlab(const MaterialDescription& d) {
-        return materials::LowerProgram(br::materials::LowerMaterialDescription(d).graph);
-    }
-} // namespace
 
 const char* MaterialSourceFamilyName(MaterialSourceFamily family) {
     switch (family) {
@@ -50,24 +29,6 @@ const char* MaterialSourceFamilyName(MaterialSourceFamily family) {
     case MaterialSourceFamily::SarpGrass: return "sarp_grass";
     default: return "unknown";
     }
-}
-
-MaterialBackendStats GetMaterialBackendStats() {
-    MaterialBackendStats stats;
-    for (uint32_t f = 0; f < static_cast<uint32_t>(MaterialSourceFamily::Count); ++f) {
-        const materials::BackendFamilyStats family = Backends().Family(f);
-        stats.families[f].slab = family.slab;
-        stats.families[f].fallbackSingle = family.fallbackSingle;
-    }
-    return stats;
-}
-
-uint32_t SlabProgramTemplateFor(const MaterialDescription& d) {
-    return SelectSlab(d).programTemplate;
-}
-
-PerMaterialSlabCB BuildSlabMaterialRow(const MaterialDescription& d) {
-    return materials::MakeSlabRow(SelectSlab(d));
 }
 
 TechniqueDescriptor PickTechnique(const MaterialDescription& d) { // TODO: The alpha-test/double-sided logic is wrong here
@@ -152,7 +113,6 @@ TechniqueDescriptor PickTechnique(const MaterialDescription& d) { // TODO: The a
     if (UsesObjectSpaceNormalMap(d)) {
         tech.compileFlags |= MaterialCompileFlags::MaterialCompileObjectSpaceNormalMap;
     }
-    tech.compileFlags = WithMaterialSlabTemplate(tech.compileFlags, SlabProgramTemplateFor(d));
     if (HasMaterialTextureBinding(d.openPBRTextures.coatColor)) {
         tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRCoatColorTexture;
     }
@@ -412,19 +372,12 @@ Material::Material(const std::string& name,
     }
 }
 
-Material::~Material() {
-    if (m_backendCategory == kNotRecorded) return;
-    Backends().Remove(FamilyIndex(m_sourceFamily), static_cast<materials::ProgramCategory>(m_backendCategory));
-}
+Material::~Material() = default;
 
-void Material::RecordBackend(const MaterialDescription& desc) {
-    if (m_backendCategory != kNotRecorded) return;
-    const materials::ProgramSelection selection = SelectSlab(desc);
-    m_slabRow = materials::MakeSlabRow(selection);
+void Material::RecordProgramSource(const MaterialDescription& desc) {
+    if (m_programSource) return;
     m_programSource = std::make_shared<const MaterialDescription>(desc);
     m_sourceFamily = desc.sourceFamily;
-    m_backendCategory = static_cast<uint32_t>(selection.category);
-    Backends().Add(FamilyIndex(m_sourceFamily), static_cast<materials::ProgramCategory>(m_backendCategory));
 }
 
 void Material::SetUvTransform(const MaterialUvTransform& transform)
@@ -609,10 +562,6 @@ void Material::SetHeightmapScale(float scale) {
 
 void Material::SetCompileFlagsID(uint32_t id) {
     m_materialData.compileFlagsID = id;
-}
-
-void Material::SetOpenPBRMaterialDataIndex(uint32_t index) {
-    m_materialData.openPBRMaterialDataIndex = index;
 }
 
 void Material::MergeReyesUvDensity(DirectX::XMFLOAT2 density) {

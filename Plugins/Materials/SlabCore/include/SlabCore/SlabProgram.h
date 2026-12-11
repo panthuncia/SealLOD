@@ -12,26 +12,11 @@
 
 namespace slab {
 
-	// Bump when the meaning of a program changes (new operator semantics, a new template), so shader caches keyed on
-	// program identity are invalidated.
+	// Bump when the meaning of a program changes (new operator semantics), so shader caches keyed on program identity are
+	// invalidated.
 	inline constexpr uint32_t kSlabProgramCompilerVersion = 3;
 
-	// The fixed GPU program shapes (plan decision D4, P2.6). W? is an optional Weight; every template may also have one
-	// at its root. The numbering is shared with slabTemplateIds.hlsli (SLAB_TEMPLATE_*). A template is a shape: it does not
-	// name the slabs' kinds (a Layer's top may be a coat or a fuzz).
-	enum class ProgramTemplate : uint8_t {
-		Unsupported = 0,
-		Single = 1,         // Slab
-		SingleCoverage = 2, // Weight(Slab, coverage)
-		Mix2 = 3,           // Mix(W?(Slab), W?(Slab))
-		Layer = 4,          // Layer(W?(Slab), W?(Slab)): a coat over a slab
-		LayerMix2 = 5,      // Layer(W?(Slab), W?(Mix(W?(Slab), W?(Slab)))): a coat over a mix
-		Layer2 = 6,         // Layer(W?(Slab), W?(Layer(W?(Slab), W?(Slab)))): a fuzz over a coat over a slab
-	};
-	inline constexpr uint32_t kProgramTemplateCount = 7;
-
 	struct ProgramInfo {
-		ProgramTemplate programTemplate = ProgramTemplate::Unsupported;
 		uint64_t topologyHash = 0;
 		uint32_t slabCount = 0;
 		uint32_t surfaceNodeCount = 0;
@@ -51,10 +36,9 @@ namespace slab {
 	// Hash of the instance data: constants, texture identities, UV transform values, the alpha cutoff.
 	uint64_t InstanceHash(const SlabGraph& graph);
 
-	// Classifies a valid graph into a template. A graph no template represents gets Unsupported and an
-	// UnsupportedTopology diagnostic in `diagnostics`.
-	ProgramInfo AnalyzeProgram(const SlabGraph& graph, std::vector<Diagnostic>* diagnostics = nullptr);
-
-	const char* ProgramTemplateName(ProgramTemplate programTemplate);
+	// What a valid graph reads: its topology hash, slab and node counts, texture samples, UV sets, normal maps, emission and
+	// occlusion. (The fixed program templates it was once classified into went in Materials_Cutover.md stage 14e: programs
+	// are compiled from material graphs.)
+	ProgramInfo AnalyzeProgram(const SlabGraph& graph);
 
 } // namespace slab

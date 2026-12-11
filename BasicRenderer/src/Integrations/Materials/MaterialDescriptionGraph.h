@@ -2,9 +2,9 @@
 
 // Converts a MaterialDescription to a material graph: one call of the material library's br_openpbr_surface
 // (docs/material/Materials_Cutover.md stage 1, decision C1; SlabCore/MaterialLibrary.h). It reads the description the way
-// LowerMaterialDescription does (MaterialDescriptionLowering.h), so the two agree on every closure parameter, weight and
-// coverage, with the differences Materials_Cutover.md §5 lists (vertex colour, normal scale, occlusion strength, the base
-// colour alpha channel).
+// the old SlabGraph lowering (deleted in stage 14e) did, so the two agreed on every closure parameter, weight and coverage,
+// with the differences Materials_Cutover.md §5 lists (vertex colour, normal scale, occlusion strength, the base colour alpha
+// channel).
 //
 // Features the library does not express yet are gaps: such a description keeps the old path until the stage that covers it
 // (decision C4). Textures are named by file: the asset's path, else the description's source path, else the asset's address.

@@ -23,7 +23,6 @@
 #include "Assets/Textures/Streaming/ITextureStreamingFeedbackService.h"
 #include "Integrations/Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
-#include <Materials/SlabProgramRegistry.h>
 #include <Materials/MaterialBindingSpans.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
@@ -52,7 +51,7 @@ public:
 	unsigned int AcquireCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count = 1u);
 	bool ReleaseCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count = 1u);
 	bool TryGetCompileFlagsSlot(MaterialCompileFlags flags, unsigned int& slot) const;
-	unsigned int GetMaterialSlot(unsigned int materialID, std::optional<PerMaterialCB> data = std::nullopt);
+	unsigned int GetMaterialSlot(unsigned int materialID, std::optional<MaterialData> data = std::nullopt);
 	unsigned int AcquireRasterBucket(MaterialRasterFlags rasterFlags, unsigned int count = 1u);
 	void ReleaseRasterBucket(MaterialRasterFlags rasterFlags);
 
@@ -85,10 +84,6 @@ public:
 	MaterialTextureStreamingReadinessStats GetMaterialTextureStreamingReadinessStats() const;
 	void RegisterStreamingTexture(const std::shared_ptr<TextureAsset>& texture, TextureFactory& textureFactory);
 	TextureStreamingManager* GetTextureStreamingManager() const { return m_textureStreamingManager.get(); }
-	// Slab programs named by the journaled slab rows (P3.2).
-	const ::materials::SlabProgramRegistry& SlabPrograms() const { return m_slabPrograms; }
-	// The binding span table's rows (P3.3).
-	::materials::MaterialBindingSpanAllocatorStats BindingSpanStats() const { return m_bindingSpans.Stats(); }
 	using RequestTextureReadbackFn =
 		std::function<void(std::shared_ptr<org::PixelBuffer>, std::wstring, std::function<void()>)>;
 	void SetRequestTextureReadbackFn(RequestTextureReadbackFn fn) {
@@ -100,9 +95,6 @@ public:
 	// Sets the base colour of every material in use named `name` (the material.set command). Posted to the acceptance
 	// domain, where `done` runs with the number of materials changed; their rows are flushed with the next dirty flush.
 	void EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done);
-	// The descriptions of every material in use (Material::ToCacheDescription), for slab.report. Posted to the acceptance
-	// domain, where `done` runs with them.
-	void CollectActiveMaterialDescriptions(std::function<void(std::vector<MaterialDescription>)> done);
 	// Binds every material in use named binding.material to an instance of a compiled program (Materials_Program_Bins.md):
 	// their pixels are evaluated in the program's bin once its pipeline is built. Posted to the acceptance domain, where `done`
 	// runs with an error, or empty.
@@ -239,7 +231,7 @@ private:
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
 	std::array<uint32_t, 17> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
-	std::array<std::shared_ptr<PublishedStateResourceResolver>, 6> m_materialTableResolvers;
+	std::array<std::shared_ptr<PublishedStateResourceResolver>, 2> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;
 	std::atomic<uint64_t> m_trackedTexturesRevision{ 1 };
 	// Debug statistics: rebuilt off-thread when their inputs change; the owner
@@ -290,11 +282,8 @@ private:
 	std::unordered_set<std::uint32_t> m_materialReservationOwnedIDs;
 	std::unordered_map <unsigned int, unsigned int> m_materialIDSlotMapping;
 	struct MaterialGpuUploadSignature {
-		PerMaterialCB materialData = {};
-		PerMaterialEvalCB evalData = {};
-		PerMaterialOpenPBRCB openPBRData = {};
-		PerMaterialSlabCB slabData = {}; // programId 0: JournalMaterialRow binds it
-		std::vector<::materials::MaterialBindingSpanEntry> bindings; // unsorted; JournalMaterialRow places the span
+		MaterialData materialData = {};
+		std::vector<::materials::MaterialBindingSpanEntry> bindings; // unsorted (BuildMaterialBindingEntries)
 		bool valid = false;
 	};
 	std::vector<MaterialGpuUploadSignature> m_materialUploadSignatures;
@@ -303,7 +292,7 @@ private:
 	// recursive mutex from callers that held it; the registry lock is not
 	// recursive, so nesting is expressed by calling this directly.
 	unsigned int GetMaterialSlotLocked(unsigned int materialID,
-		std::optional<PerMaterialCB> data = std::nullopt);
+		std::optional<MaterialData> data = std::nullopt);
 	// Registry lock already held.
 	unsigned int GetRasterBucketForFlagsLocked(MaterialRasterFlags rasterFlags) const;
 	// Registry lock already held. The usage reservation's commit applies rows
@@ -316,9 +305,6 @@ private:
 	// already hold it and applies mutations that take it themselves.
 	tbb::concurrent_queue<unsigned int> m_slotsNeedingSignatureReset;
 	br::render::VersionedGpuBufferJournal m_materialBaseJournal{ sizeof(PerMaterialCB) };
-	br::render::VersionedGpuBufferJournal m_materialEvalJournal{ sizeof(PerMaterialEvalCB) };
-	br::render::VersionedGpuBufferJournal m_materialOpenPbrJournal{ sizeof(PerMaterialOpenPBRCB) };
-	br::render::VersionedGpuBufferJournal m_materialSlabJournal{ sizeof(PerMaterialSlabCB) };
 	// Coverage rows (Materials_Cutover.md stage 10): JournalMaterialRow writes each slot's from its program's coverage, kept here
 	// from the bind (a role's texture asset per read), else from the description's row. Acceptance domain.
 	br::render::VersionedGpuBufferJournal m_materialCoverageJournal{ sizeof(PerMaterialCoverageCB) };
@@ -331,16 +317,7 @@ private:
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
 	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);
-	PerMaterialCoverageCB BuildCoverageRow(unsigned int materialSlot, const PerMaterialCB& base, bool* differs = nullptr) const;
-	::materials::SlabProgramRegistry m_slabPrograms;
-	// Binding spans (P3.3): one shared table of MaterialBindingSpanEntry rows, written before the rows that name them and
-	// captured after them, so a published row never names a span its table version lacks. Per-slot state is kept apart
-	// from the upload signature, which a recycled slot resets without journaling.
-	br::render::VersionedGpuBufferJournal m_materialBindingSpanJournal{ sizeof(::materials::MaterialBindingSpanEntry) };
-	::materials::MaterialBindingSpanAllocator m_bindingSpans;
-	struct SlotBindingSpan { std::uint32_t offset = 0; ::materials::MaterialBindingSpan span; };
-	std::vector<SlotBindingSpan> m_slotBindingSpans;
-	std::uint64_t m_bindingSpanCapacity = 1024;
+	PerMaterialCoverageCB BuildCoverageRow(unsigned int materialSlot, const MaterialData& base, bool* differs = nullptr) const;
 	// Written by the registry when it grows, read by the acceptance domain when
 	// it journals a row. Monotonic, so an atomic scalar is the whole contract.
 	std::atomic<unsigned int> m_materialBufferCapacity{ 0u };
@@ -390,7 +367,7 @@ private:
 	bool m_materialGraphActive = false;
 	std::uint64_t m_activeMaterialPublishedRevision = 0;
 	std::uint64_t m_acknowledgedMaterialPublishedRevision = 0;
-	std::array<std::shared_ptr<org::Resource>, 6> m_materialStartupFallbacks;
+	std::array<std::shared_ptr<org::Resource>, 2> m_materialStartupFallbacks;
 	std::uint64_t m_materialStateFingerprint = 0;
 	std::uint64_t m_pendingMaterialStateFingerprint = 0;
 	std::uint32_t m_materialStateStableFrames = 0;
@@ -400,9 +377,9 @@ private:
 	std::chrono::steady_clock::time_point m_materialCaptureDeferredLogged{};
 	std::uint64_t m_materialStateRevision = 0;
 	br::render::ArtifactVersionHandle m_materialStateHandle{};
-	std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 6> m_materialBufferFamilies;
+	std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 2> m_materialBufferFamilies;
 	std::uint64_t m_materialTableHandleRowsRevision = 0;
-	std::array<br::render::ArtifactVersionHandle, 6> m_materialTableHandles{};
+	std::array<br::render::ArtifactVersionHandle, 2> m_materialTableHandles{};
 	std::unordered_set<uint64_t> m_traceReadbackResourceIDs;
 	std::weak_ptr<TextureAsset> m_traceBaseColorTexture;
 	bool m_traceLateReadbackRequested = false;

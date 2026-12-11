@@ -1,9 +1,7 @@
 #define TERRAIN_REGION_GROUPSHARED_WEIGHTS 1
 #define TERRAIN_REGION_KNOWN_REGION 1
 // Terrain region evaluation writes the surface through the materials module (Materials_Module_Plan.md MM7): BasicRenderer's
-// pixel resolve (MaterialsHost/materials_evaluation.hlsli) and the module's surface write. It reads neither the resolved
-// texture table nor binding spans.
-#define MATERIALS_HOST_NO_EVALUATION_DEFAULTS 1
+// pixel resolve (MaterialsHost/materials_evaluation.hlsli) and the module's surface write.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/visUtilCommon.hlsli"

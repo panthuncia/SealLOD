@@ -42,7 +42,6 @@ public:
         builder.ShaderResource(Builtin::PostProcessing::ScreenSpaceReflections,
             Builtin::Environment::InfoBuffer,
             Builtin::Environment::IrradianceSHBuffer,
-            Builtin::PerMaterialOpenPBRDataBuffer,
             Builtin::PrimaryCamera::DepthTexture,
             Builtin::Environment::PrefilteredCubemapsGroup,
             Builtin::CameraBuffer);

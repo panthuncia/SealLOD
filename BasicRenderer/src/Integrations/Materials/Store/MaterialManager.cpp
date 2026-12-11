@@ -141,157 +141,12 @@ namespace {
 		return info;
 	}
 
-	PerMaterialOpenPBRCB BuildOpenPBRMaterialData(
-		const Material& material,
-		org::runtime::IDescriptorService& descriptorService,
-		const MaterialTextureFallbacks& fallbacks) {
-		// A texture without a published image binds the white fallback: until then it samples 1, as with no texture, and
-		// once published the shader resolves the image through the texture's streaming row.
-		const auto boundIndex = [&](const std::shared_ptr<org::PixelBuffer>& image) {
-			if (image) return image->GetSRVInfo(0).slot.index;
-			if (fallbacks.white == MaterialTextureFallbacks::kUnset) {
-				throw std::logic_error("MaterialManager: an OpenPBR texture has no image, and no fallback textures exist");
-			}
-			return fallbacks.white;
-		};
-		const OpenPBRMaterialParameters& materialParameters = material.GetOpenPBRMaterial();
-		const OpenPBRTextureBindings& textures = material.GetOpenPBRTextures();
-		constexpr uint32_t kInvalidDescriptor = std::numeric_limits<uint32_t>::max();
-		constexpr uint32_t kInvalidStreamingTextureID = 0u;
-		PerMaterialOpenPBRCB result = {};
-		result.baseWeight = materialParameters.baseWeight;
-		result.baseColor = materialParameters.baseColor;
-		result.baseDiffuseRoughness = materialParameters.baseDiffuseRoughness;
-		result.baseMetalness = materialParameters.baseMetalness;
-		result.subsurfaceWeight = materialParameters.subsurfaceWeight;
-		result.subsurfaceRadius = materialParameters.subsurfaceRadius;
-		result.subsurfaceColor = materialParameters.subsurfaceColor;
-		result.subsurfaceScatterAnisotropy = materialParameters.subsurfaceScatterAnisotropy;
-		result.subsurfaceRadiusScale = materialParameters.subsurfaceRadiusScale;
-		result.specularWeight = materialParameters.specularWeight;
-		result.specularColor = materialParameters.specularColor;
-		result.specularRoughness = materialParameters.specularRoughness;
-		result.specularRoughnessAnisotropy = materialParameters.specularRoughnessAnisotropy;
-		result.specularIor = materialParameters.specularIor;
-		result.specularAnisotropyRotationCosSin = materialParameters.specularAnisotropyRotationCosSin;
-		result.coatWeight = materialParameters.coatWeight;
-		result.coatColor = materialParameters.coatColor;
-		result.coatRoughness = materialParameters.coatRoughness;
-		result.coatRoughnessAnisotropy = materialParameters.coatRoughnessAnisotropy;
-		result.coatIor = materialParameters.coatIor;
-		result.coatDarkening = materialParameters.coatDarkening;
-		result.coatAnisotropyRotationCosSin = materialParameters.coatAnisotropyRotationCosSin;
-		result.fuzzWeight = materialParameters.fuzzWeight;
-		result.fuzzColor = materialParameters.fuzzColor;
-		result.fuzzRoughness = materialParameters.fuzzRoughness;
-		result.transmissionWeight = materialParameters.transmissionWeight;
-		result.transmissionColor = materialParameters.transmissionColor;
-		result.transmissionDepth = materialParameters.transmissionDepth;
-		result.transmissionScatter = materialParameters.transmissionScatter;
-		result.transmissionScatterAnisotropy = materialParameters.transmissionScatterAnisotropy;
-		result.transmissionDispersionScale = materialParameters.transmissionDispersionScale;
-		result.transmissionDispersionAbbeNumber = materialParameters.transmissionDispersionAbbeNumber;
-		result.thinFilmWeight = materialParameters.thinFilmWeight;
-		result.thinFilmThickness = materialParameters.thinFilmThickness;
-		result.thinFilmIor = materialParameters.thinFilmIor;
-		result.emissionLuminance = materialParameters.emissionLuminance;
-		result.emissionColor = materialParameters.emissionColor;
-		result.geometryOpacity = materialParameters.geometryOpacity;
-		result.geometryThinWalled = materialParameters.geometryThinWalled ? 1u : 0u;
-
-		auto initializeColorTextureMetadata = [&](const TextureAndConstant& binding,
-			uint32_t& textureIndex,
-			uint32_t& samplerIndex,
-			DirectX::XMUINT4& channels,
-			uint32_t& uvSetIndex,
-			uint32_t& streamingTextureID) {
-			textureIndex = kInvalidDescriptor;
-			samplerIndex = kInvalidDescriptor;
-			uvSetIndex = binding.uvSetIndex;
-			streamingTextureID = kInvalidStreamingTextureID;
-			channels = DirectX::XMUINT4(0u, 1u, 2u, 3u);
-
-			if (binding.texture == nullptr) {
-				return;
-			}
-
-			textureIndex = boundIndex(binding.texture->ImagePtr());
-			samplerIndex = binding.texture->SamplerDescriptorIndex(descriptorService);
-			streamingTextureID = IsMaterialTextureStreamingEnabledSetting() ? binding.texture->GetStreamingTextureID() : kInvalidStreamingTextureID;
-			if (binding.channels.size() > 0u) channels.x = binding.channels[0];
-			if (binding.channels.size() > 1u) channels.y = binding.channels[1];
-			if (binding.channels.size() > 2u) channels.z = binding.channels[2];
-			if (binding.channels.size() > 3u) channels.w = binding.channels[3];
-		};
-
-		auto initializeScalarTextureMetadata = [&](const TextureAndConstant& binding,
-			uint32_t& textureIndex,
-			uint32_t& samplerIndex,
-			uint32_t& channel,
-			uint32_t& uvSetIndex,
-			uint32_t& streamingTextureID) {
-			textureIndex = kInvalidDescriptor;
-			samplerIndex = kInvalidDescriptor;
-			channel = 0u;
-			uvSetIndex = binding.uvSetIndex;
-			streamingTextureID = kInvalidStreamingTextureID;
-
-			if (binding.texture == nullptr) {
-				return;
-			}
-
-			textureIndex = boundIndex(binding.texture->ImagePtr());
-			samplerIndex = binding.texture->SamplerDescriptorIndex(descriptorService);
-			streamingTextureID = IsMaterialTextureStreamingEnabledSetting() ? binding.texture->GetStreamingTextureID() : kInvalidStreamingTextureID;
-			if (!binding.channels.empty()) {
-				channel = binding.channels[0];
-			}
-		};
-
-		initializeColorTextureMetadata(textures.coatColor,
-			result.coatColorTextureIndex,
-			result.coatColorSamplerIndex,
-			result.coatColorChannels,
-			result.coatColorUvSetIndex,
-			result.coatColorStreamingTextureID);
-		initializeScalarTextureMetadata(textures.coatWeight,
-			result.coatWeightTextureIndex,
-			result.coatWeightSamplerIndex,
-			result.coatWeightChannel,
-			result.coatWeightUvSetIndex,
-			result.coatWeightStreamingTextureID);
-		initializeScalarTextureMetadata(textures.coatRoughness,
-			result.coatRoughnessTextureIndex,
-			result.coatRoughnessSamplerIndex,
-			result.coatRoughnessChannel,
-			result.coatRoughnessUvSetIndex,
-			result.coatRoughnessStreamingTextureID);
-		initializeColorTextureMetadata(textures.fuzzColor,
-			result.fuzzColorTextureIndex,
-			result.fuzzColorSamplerIndex,
-			result.fuzzColorChannels,
-			result.fuzzColorUvSetIndex,
-			result.fuzzColorStreamingTextureID);
-		initializeScalarTextureMetadata(textures.fuzzWeight,
-			result.fuzzWeightTextureIndex,
-			result.fuzzWeightSamplerIndex,
-			result.fuzzWeightChannel,
-			result.fuzzWeightUvSetIndex,
-			result.fuzzWeightStreamingTextureID);
-		initializeScalarTextureMetadata(textures.fuzzRoughness,
-			result.fuzzRoughnessTextureIndex,
-			result.fuzzRoughnessSamplerIndex,
-			result.fuzzRoughnessChannel,
-			result.fuzzRoughnessUvSetIndex,
-			result.fuzzRoughnessStreamingTextureID);
-		return result;
-	}
-
-	// The material's binding span entries, unsorted (P3.3): the OpenPBR row's coat/fuzz textures, as the row names them,
-	// then the program textures (MaterialDescription::additionalTextures), bound the way the row binds its own.
+	// The material's binding entries beyond the host row's textures, unsorted (P3.3): the OpenPBR coat/fuzz textures, then the
+	// program textures (MaterialDescription::additionalTextures). A texture without a published image binds the white fallback.
+	// Kept on the CPU (stage 14e: no GPU span table): coverage rows resolve a program read's texture through them, texture
+	// streaming's feedback names their textures, and a change to them republishes the row.
 	std::vector<::materials::MaterialBindingSpanEntry> BuildMaterialBindingEntries(
 		const Material& material,
-		const PerMaterialOpenPBRCB& openPbr,
 		org::runtime::IDescriptorService& descriptorService,
 		const MaterialTextureFallbacks& fallbacks) {
 		using ::materials::MaterialBindingRole;
@@ -299,32 +154,34 @@ namespace {
 		using ::materials::PackMaterialBindingRole;
 		constexpr uint32_t kInvalidDescriptor = std::numeric_limits<uint32_t>::max();
 		std::vector<MaterialBindingSpanEntry> entries;
-		const auto addRow = [&](MaterialBindingRole role, uint32_t textureIndex, uint32_t samplerIndex, uint32_t streamingID,
-			uint32_t uvSet, uint32_t channels) {
+		const auto boundIndex = [&](const std::shared_ptr<org::PixelBuffer>& image) {
+			if (image) return image->GetSRVInfo(0).slot.index;
+			if (fallbacks.white == MaterialTextureFallbacks::kUnset) {
+				throw std::logic_error("MaterialManager: an OpenPBR texture has no image, and no fallback textures exist");
+			}
+			return fallbacks.white;
+		};
+		// A color texture packs up to four channels, a scalar one its first (the rest keep the identity).
+		const auto addRow = [&](MaterialBindingRole role, const TextureAndConstant& binding, bool color) {
+			if (!binding.texture) return;
+			const uint32_t textureIndex = boundIndex(binding.texture->ImagePtr());
+			const uint32_t samplerIndex = binding.texture->SamplerDescriptorIndex(descriptorService);
 			if (textureIndex == kInvalidDescriptor || samplerIndex == kInvalidDescriptor) return;
-			entries.push_back({ textureIndex, samplerIndex, streamingID,
-				PackMaterialBindingRole(static_cast<uint32_t>(role), uvSet, channels) });
+			uint32_t channels[4] = { 0u, 1u, 2u, 3u };
+			const size_t used = color ? (std::min<size_t>)(binding.channels.size(), 4u) : (std::min<size_t>)(binding.channels.size(), 1u);
+			for (size_t i = 0; i < used; ++i) channels[i] = binding.channels[i];
+			entries.push_back({ textureIndex, samplerIndex,
+				IsMaterialTextureStreamingEnabledSetting() ? binding.texture->GetStreamingTextureID() : 0u,
+				PackMaterialBindingRole(static_cast<uint32_t>(role), binding.uvSetIndex,
+					::materials::PackMaterialBindingChannels(std::span<const uint32_t>(channels, color ? 4u : 1u))) });
 		};
-		const auto colorChannels = [](const DirectX::XMUINT4& c) {
-			const uint32_t channels[4] = { c.x, c.y, c.z, c.w };
-			return ::materials::PackMaterialBindingChannels(channels);
-		};
-		const auto scalarChannel = [](uint32_t c) {
-			const uint32_t channels[1] = { c };
-			return ::materials::PackMaterialBindingChannels(channels);
-		};
-		addRow(MaterialBindingRole::CoatColor, openPbr.coatColorTextureIndex, openPbr.coatColorSamplerIndex,
-			openPbr.coatColorStreamingTextureID, openPbr.coatColorUvSetIndex, colorChannels(openPbr.coatColorChannels));
-		addRow(MaterialBindingRole::CoatWeight, openPbr.coatWeightTextureIndex, openPbr.coatWeightSamplerIndex,
-			openPbr.coatWeightStreamingTextureID, openPbr.coatWeightUvSetIndex, scalarChannel(openPbr.coatWeightChannel));
-		addRow(MaterialBindingRole::CoatRoughness, openPbr.coatRoughnessTextureIndex, openPbr.coatRoughnessSamplerIndex,
-			openPbr.coatRoughnessStreamingTextureID, openPbr.coatRoughnessUvSetIndex, scalarChannel(openPbr.coatRoughnessChannel));
-		addRow(MaterialBindingRole::FuzzColor, openPbr.fuzzColorTextureIndex, openPbr.fuzzColorSamplerIndex,
-			openPbr.fuzzColorStreamingTextureID, openPbr.fuzzColorUvSetIndex, colorChannels(openPbr.fuzzColorChannels));
-		addRow(MaterialBindingRole::FuzzWeight, openPbr.fuzzWeightTextureIndex, openPbr.fuzzWeightSamplerIndex,
-			openPbr.fuzzWeightStreamingTextureID, openPbr.fuzzWeightUvSetIndex, scalarChannel(openPbr.fuzzWeightChannel));
-		addRow(MaterialBindingRole::FuzzRoughness, openPbr.fuzzRoughnessTextureIndex, openPbr.fuzzRoughnessSamplerIndex,
-			openPbr.fuzzRoughnessStreamingTextureID, openPbr.fuzzRoughnessUvSetIndex, scalarChannel(openPbr.fuzzRoughnessChannel));
+		const OpenPBRTextureBindings& textures = material.GetOpenPBRTextures();
+		addRow(MaterialBindingRole::CoatColor, textures.coatColor, true);
+		addRow(MaterialBindingRole::CoatWeight, textures.coatWeight, false);
+		addRow(MaterialBindingRole::CoatRoughness, textures.coatRoughness, false);
+		addRow(MaterialBindingRole::FuzzColor, textures.fuzzColor, true);
+		addRow(MaterialBindingRole::FuzzWeight, textures.fuzzWeight, false);
+		addRow(MaterialBindingRole::FuzzRoughness, textures.fuzzRoughness, false);
 		for (const auto& additional : material.GetAdditionalTextures()) {
 			const auto& binding = additional.binding;
 			if (!binding.texture) continue;
@@ -348,72 +205,15 @@ namespace {
 		return entries;
 	}
 
-	PerMaterialEvalCB BuildMaterialEvalData(const Material& material) {
-		const PerMaterialCB& base = material.GetData();
-		PerMaterialEvalCB result = {};
-		result.materialFlags = base.materialFlags;
-		result.baseColorTextureIndex = base.baseColorTextureIndex;
-		result.baseColorSamplerIndex = base.baseColorSamplerIndex;
-		result.normalTextureIndex = base.normalTextureIndex;
-		result.normalSamplerIndex = base.normalSamplerIndex;
-		result.metallicTextureIndex = base.metallicTextureIndex;
-		result.metallicSamplerIndex = base.metallicSamplerIndex;
-		result.roughnessTextureIndex = base.roughnessTextureIndex;
-		result.roughnessSamplerIndex = base.roughnessSamplerIndex;
-		result.emissiveTextureIndex = base.emissiveTextureIndex;
-		result.emissiveSamplerIndex = base.emissiveSamplerIndex;
-		result.aoMapIndex = base.aoMapIndex;
-		result.aoSamplerIndex = base.aoSamplerIndex;
-		result.heightMapIndex = base.heightMapIndex;
-		result.heightSamplerIndex = base.heightSamplerIndex;
-		result.opacityTextureIndex = base.opacityTextureIndex;
-		result.opacitySamplerIndex = base.opacitySamplerIndex;
-		result.metallicFactor = base.metallicFactor;
-		result.roughnessFactor = base.roughnessFactor;
-		result.heightMapScale = base.heightMapScale;
-		result.alphaCutoff = base.alphaCutoff;
-		result.geometricDisplacementMin = base.geometricDisplacementMin;
-		result.geometricDisplacementMax = base.geometricDisplacementMax;
-		result.geometricDisplacementEnabled = base.geometricDisplacementEnabled;
-		result.baseColorFactor = base.baseColorFactor;
-		result.emissiveFactor = base.emissiveFactor;
-		result.baseColorChannels = base.baseColorChannels;
-		result.normalChannels = base.normalChannels;
-		result.terrainSetIndex = base.terrainSetIndex;
-		result.aoChannel = base.aoChannel;
-		result.heightChannel = base.heightChannel;
-		result.metallicChannel = base.metallicChannel;
-		result.roughnessChannel = base.roughnessChannel;
-		result.emissiveChannels = base.emissiveChannels;
-		result.openPBRMaterialDataIndex = base.openPBRMaterialDataIndex;
-		result.baseColorUvSetIndex = base.baseColorUvSetIndex;
-		result.normalUvSetIndex = base.normalUvSetIndex;
-		result.metallicUvSetIndex = base.metallicUvSetIndex;
-		result.roughnessUvSetIndex = base.roughnessUvSetIndex;
-		result.emissiveUvSetIndex = base.emissiveUvSetIndex;
-		result.aoUvSetIndex = base.aoUvSetIndex;
-		result.heightUvSetIndex = base.heightUvSetIndex;
-		result.opacityUvSetIndex = base.opacityUvSetIndex;
-		result.baseColorStreamingTextureID = base.baseColorStreamingTextureID;
-		result.normalStreamingTextureID = base.normalStreamingTextureID;
-		result.metallicStreamingTextureID = base.metallicStreamingTextureID;
-		result.roughnessStreamingTextureID = base.roughnessStreamingTextureID;
-		result.emissiveStreamingTextureID = base.emissiveStreamingTextureID;
-		result.aoStreamingTextureID = base.aoStreamingTextureID;
-		result.heightStreamingTextureID = base.heightStreamingTextureID;
-		result.opacityStreamingTextureID = base.opacityStreamingTextureID;
-		result.reyesUvDensity = base.reyesUvDensity;
-		result.objectSurfaceTexelDensity = base.objectSurfaceTexelDensity;
-		result.objectSurfaceSamplingMode = base.objectSurfaceSamplingMode;
-		result.sourceMaterialId = base.sourceMaterialId;
-		result.semanticFamily = base.semanticFamily;
-		result.surfaceFlags = base.surfaceFlags;
-		result.glintParameters = base.glintParameters;
-		result.glintEnabled = base.glintEnabled;
-		result.diagnosticReason = base.diagnosticReason;
-		result.uvTransformLinearDelta = base.uvTransformLinearDelta;
-		result.uvTransformOffset = base.uvTransformOffset;
-		return result;
+	// The material's data with the record flags a program's pixel stores besides the surface's (MakePerMaterialCB folds them
+	// into the host row's recordFlags): metallic workflow (bit 8), coat (9), fuzz (10), glint (12), as the fixed writer
+	// (deleted in stage 14d) stored them, from the material's factors.
+	MaterialData CaptureMaterialData(const Material& material) {
+		MaterialData data = material.GetData();
+		const OpenPBRMaterialParameters& openPbr = material.GetOpenPBRMaterial();
+		data.programRecordFlags = (data.metallicFactor > 0.0f ? (1u << 8u) : 0u) | (openPbr.coatWeight > 0.0f ? (1u << 9u) : 0u) |
+			(openPbr.fuzzWeight > 0.0f ? (1u << 10u) : 0u) | (data.glintEnabled != 0u ? (1u << 12u) : 0u);
+		return data;
 	}
 
 	std::vector<std::shared_ptr<org::Resource>> CollectMaterialTextureResources(const Material& material) {
@@ -515,29 +315,11 @@ MaterialManager::MaterialManager() {
 
 	m_materialBufferCapacity = kInitialMaterialBufferCapacity;
 	m_materialBaseJournal.Initialize({}, 0, m_materialBufferCapacity);
-	m_materialEvalJournal.Initialize({}, 0, m_materialBufferCapacity);
-	m_materialOpenPbrJournal.Initialize({}, 0, m_materialBufferCapacity);
-	m_materialSlabJournal.Initialize({}, 0, m_materialBufferCapacity);
 	m_materialCoverageJournal.Initialize({}, 0, m_materialBufferCapacity);
-	{
-		// Row 0 of the binding span table is reserved (offset 0: no span), so the table is never empty.
-		const ::materials::MaterialBindingSpanEntry reserved{};
-		m_materialBindingSpanJournal.Initialize(std::as_bytes(std::span(&reserved, 1)), 1, m_bindingSpanCapacity);
-	}
 	auto startupBase = DynamicStructuredBuffer<PerMaterialCB>::CreateShared(1, "StartupFallback::PerMaterialDataBuffer", true);
-	auto startupEval = DynamicStructuredBuffer<PerMaterialEvalCB>::CreateShared(1, "StartupFallback::PerMaterialEvalDataBuffer", true);
-	auto startupOpenPbr = DynamicStructuredBuffer<PerMaterialOpenPBRCB>::CreateShared(1, "StartupFallback::PerMaterialOpenPBRDataBuffer", true);
-	// One zero row: the legacy backend (PerMaterialSlabCB).
-	auto startupSlab = DynamicStructuredBuffer<PerMaterialSlabCB>::CreateShared(1, "StartupFallback::PerMaterialSlabDataBuffer", true);
-	auto startupBindingSpans = DynamicStructuredBuffer<::materials::MaterialBindingSpanEntry>::CreateShared(1,
-		"StartupFallback::PerMaterialBindingSpanBuffer", true);
 	auto startupCoverage = DynamicStructuredBuffer<PerMaterialCoverageCB>::CreateShared(1, "StartupFallback::PerMaterialCoverageBuffer", true);
 	m_textureStreamingManager = TextureStreamingManager::CreateUnique();
 	org::memory::SetResourceUsageHint(*startupBase, "Material startup fallback");
-	org::memory::SetResourceUsageHint(*startupEval, "Material startup fallback");
-	org::memory::SetResourceUsageHint(*startupOpenPbr, "Material startup fallback");
-	org::memory::SetResourceUsageHint(*startupSlab, "Material startup fallback");
-	org::memory::SetResourceUsageHint(*startupBindingSpans, "Material startup fallback");
 	org::memory::SetResourceUsageHint(*startupCoverage, "Material startup fallback");
 
 	// GPU-written frame scratch is not authored scene data. Allocate the bounded
@@ -608,18 +390,10 @@ MaterialManager::MaterialManager() {
 	});
 	m_materialStartupFallbacks = {
 		std::shared_ptr<org::Resource>(startupBase),
-		std::shared_ptr<org::Resource>(startupEval),
-		std::shared_ptr<org::Resource>(startupOpenPbr),
-		std::shared_ptr<org::Resource>(startupSlab),
-		std::shared_ptr<org::Resource>(startupBindingSpans),
 		std::shared_ptr<org::Resource>(startupCoverage)
 	};
 	m_materialStartupFallbacks[0]->SetName("StartupFallback::PerMaterialDataBuffer");
-	m_materialStartupFallbacks[1]->SetName("StartupFallback::PerMaterialEvalDataBuffer");
-	m_materialStartupFallbacks[2]->SetName("StartupFallback::PerMaterialOpenPBRDataBuffer");
-	m_materialStartupFallbacks[3]->SetName("StartupFallback::PerMaterialSlabDataBuffer");
-	m_materialStartupFallbacks[4]->SetName("StartupFallback::PerMaterialBindingSpanBuffer");
-	m_materialStartupFallbacks[5]->SetName("StartupFallback::PerMaterialCoverageBuffer");
+	m_materialStartupFallbacks[1]->SetName("StartupFallback::PerMaterialCoverageBuffer");
 	const auto publishedSource = br::render::PublishedStateSource::ProcessSource();
 	const auto makeMaterialResolver = [&](std::uint64_t variant,
 		const std::shared_ptr<org::Resource>& fallback) {
@@ -631,18 +405,10 @@ MaterialManager::MaterialManager() {
 	};
 	m_materialTableResolvers = {
 		makeMaterialResolver(br::render::kMaterialBaseTableVariant, m_materialStartupFallbacks[0]),
-		makeMaterialResolver(br::render::kMaterialEvalTableVariant, m_materialStartupFallbacks[1]),
-		makeMaterialResolver(br::render::kMaterialOpenPbrTableVariant, m_materialStartupFallbacks[2]),
-		makeMaterialResolver(br::render::kMaterialSlabTableVariant, m_materialStartupFallbacks[3]),
-		makeMaterialResolver(br::render::kMaterialBindingSpanTableVariant, m_materialStartupFallbacks[4]),
-		makeMaterialResolver(br::render::kMaterialCoverageTableVariant, m_materialStartupFallbacks[5])
+		makeMaterialResolver(br::render::kMaterialCoverageTableVariant, m_materialStartupFallbacks[1])
 	};
 	m_resolvers[Builtin::PerMaterialDataBuffer] = m_materialTableResolvers[0];
-	m_resolvers["Builtin::PerMaterialEvalDataBuffer"] = m_materialTableResolvers[1];
-	m_resolvers[Builtin::PerMaterialOpenPBRDataBuffer] = m_materialTableResolvers[2];
-	m_resolvers[::materials::res::Rows::Slab] = m_materialTableResolvers[3];
-	m_resolvers[::materials::res::Rows::BindingSpans] = m_materialTableResolvers[4];
-	m_resolvers[kPerMaterialCoverageBuffer] = m_materialTableResolvers[5];
+	m_resolvers[kPerMaterialCoverageBuffer] = m_materialTableResolvers[1];
 
 	// Reserve built-in material bins up front so render-graph material evaluation buffers are
 	// fully sized before passes/materialization/upload steps touch them.
@@ -821,17 +587,6 @@ void MaterialManager::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, 
 	});
 }
 
-void MaterialManager::CollectActiveMaterialDescriptions(std::function<void(std::vector<MaterialDescription>)> done) {
-	PostMaterialMutation([this, done = std::move(done)] {
-		std::vector<MaterialDescription> descriptions;
-		descriptions.reserve(m_activeMaterialsByID.size());
-		for (const auto& [materialID, material] : m_activeMaterialsByID) {
-			if (material) descriptions.push_back(material->ToCacheDescription());
-		}
-		if (done) done(std::move(descriptions));
-	});
-}
-
 void MaterialManager::ScheduleDirtyMaterialFlush() {
 	bool expected = false;
 	if (!m_dirtyMaterialFlushScheduled.compare_exchange_strong(
@@ -911,7 +666,7 @@ namespace {
 
 	// The description's coverage, which the alpha tests read from MaterialInfo before stage 10: baseColorFactor.a x the base
 	// colour texture's alpha x the opacity texture's alpha, at the material's UV transform, against alphaCutoff.
-	PerMaterialCoverageCB DescriptionCoverageRow(const PerMaterialCB& base) {
+	PerMaterialCoverageCB DescriptionCoverageRow(const MaterialData& base) {
 		PerMaterialCoverageCB row;
 		const unsigned int flags = base.materialFlags;
 		if ((flags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u) row.rasterFlags |= kClodRasterFlagAlphaTest;
@@ -1168,7 +923,7 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	// The variant keys from the program's metadata against the material's (its technique and flags).
 	const bool signatureValid = materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid;
 	if (signatureValid) {
-		const PerMaterialCB& base = m_materialUploadSignatures[materialSlot].materialData;
+		const MaterialData& base = m_materialUploadSignatures[materialSlot].materialData;
 		std::vector<std::string> keys;
 		if (coverage.alphaTest != ((base.materialFlags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u)) {
 			++stats.keyAlphaTest;
@@ -1293,11 +1048,10 @@ unsigned int MaterialManager::IncrementMaterialUsageCount(
 		materialSlot = alreadyResident
 			? existingSlotIt->second
 			: GetMaterialSlotLocked(materialID, refreshTextureBindings
-				? std::optional<PerMaterialCB>{ material.GetData() } : std::nullopt);
+				? std::optional<MaterialData>{ material.GetData() } : std::nullopt);
 		m_materialUsageCounts[materialSlot] += count;
 		firstUse = m_materialUsageCounts[materialSlot] == count;
 	}
-	material.SetOpenPBRMaterialDataIndex(materialSlot);
 
 	const auto activate = [this, materialID, &material] {
 		m_activeMaterialsByID[materialID] = &material;
@@ -1356,40 +1110,12 @@ void MaterialManager::SetRendererStateServices(br::render::RendererStateRequestS
 				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialBaseTableVariant });
 		m_materialBufferFamilies[1] = std::make_unique<br::render::VersionedBufferFamily>(requests->VersionedBuffers(),
 			br::render::VersionedBufferFamily::Config{
-				{ br::render::ArtifactKind::BufferVersion, 0, br::render::kMaterialEvalTableVariant },
-				"Published::PerMaterialEvalDataBuffer", sizeof(PerMaterialEvalCB), false, false,
-				br::render::PublishedFragmentKind::Materials,
-				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialEvalTableVariant });
-		m_materialBufferFamilies[2] = std::make_unique<br::render::VersionedBufferFamily>(requests->VersionedBuffers(),
-			br::render::VersionedBufferFamily::Config{
-				{ br::render::ArtifactKind::BufferVersion, 0, br::render::kMaterialOpenPbrTableVariant },
-				"Published::PerMaterialOpenPBRDataBuffer", sizeof(PerMaterialOpenPBRCB), false, false,
-				br::render::PublishedFragmentKind::Materials,
-				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialOpenPbrTableVariant });
-		m_materialBufferFamilies[3] = std::make_unique<br::render::VersionedBufferFamily>(requests->VersionedBuffers(),
-			br::render::VersionedBufferFamily::Config{
-				{ br::render::ArtifactKind::BufferVersion, 0, br::render::kMaterialSlabTableVariant },
-				"Published::PerMaterialSlabDataBuffer", sizeof(PerMaterialSlabCB), false, false,
-				br::render::PublishedFragmentKind::Materials,
-				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialSlabTableVariant });
-		m_materialBaseJournal.SetBackingPool(m_materialBufferFamilies[0]->Configuration().pool);
-		m_materialEvalJournal.SetBackingPool(m_materialBufferFamilies[1]->Configuration().pool);
-		m_materialOpenPbrJournal.SetBackingPool(m_materialBufferFamilies[2]->Configuration().pool);
-		m_materialBufferFamilies[4] = std::make_unique<br::render::VersionedBufferFamily>(requests->VersionedBuffers(),
-			br::render::VersionedBufferFamily::Config{
-				{ br::render::ArtifactKind::BufferVersion, 0, br::render::kMaterialBindingSpanTableVariant },
-				"Published::PerMaterialBindingSpanBuffer", sizeof(::materials::MaterialBindingSpanEntry), false, false,
-				br::render::PublishedFragmentKind::Materials,
-				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialBindingSpanTableVariant });
-		m_materialBufferFamilies[5] = std::make_unique<br::render::VersionedBufferFamily>(requests->VersionedBuffers(),
-			br::render::VersionedBufferFamily::Config{
 				{ br::render::ArtifactKind::BufferVersion, 0, br::render::kMaterialCoverageTableVariant },
 				"Published::PerMaterialCoverageBuffer", sizeof(PerMaterialCoverageCB), false, false,
 				br::render::PublishedFragmentKind::Materials,
 				br::render::PublishedResourceUsage::ShaderResource, br::render::kMaterialCoverageTableVariant });
-		m_materialSlabJournal.SetBackingPool(m_materialBufferFamilies[3]->Configuration().pool);
-		m_materialBindingSpanJournal.SetBackingPool(m_materialBufferFamilies[4]->Configuration().pool);
-		m_materialCoverageJournal.SetBackingPool(m_materialBufferFamilies[5]->Configuration().pool);
+		m_materialBaseJournal.SetBackingPool(m_materialBufferFamilies[0]->Configuration().pool);
+		m_materialCoverageJournal.SetBackingPool(m_materialBufferFamilies[1]->Configuration().pool);
 	}
 	if (m_textureStreamingManager) m_textureStreamingManager->SetRendererStateRequestService(requests, uploads);
 }
@@ -1493,11 +1219,8 @@ br::render::MaterialUsageCapture MaterialManager::CaptureMaterialUsage(
 	auto& entry = capture.entry;
 	entry.materialID = material.GetMaterialID();
 	entry.count = count;
-	entry.base = material.GetData();
-	entry.evaluation = BuildMaterialEvalData(material);
-	entry.openPbr = BuildOpenPBRMaterialData(material, *m_descriptorService, fallbacks);
-	entry.slab = material.GetSlabRow();
-	entry.bindings = BuildMaterialBindingEntries(material, entry.openPbr, *m_descriptorService, fallbacks);
+	entry.base = CaptureMaterialData(material);
+	entry.bindings = BuildMaterialBindingEntries(material, *m_descriptorService, fallbacks);
 	entry.compileFlags = material.Technique().compileFlags;
 	entry.programSource = material.GetProgramSource();
 	entry.name = material.GetName();
@@ -1652,7 +1375,7 @@ MaterialManager::ReserveMaterialUsage(
 					++m_trackedTexturesRevision;
 					const auto sourceRevision = ++m_materialRowSourceRevisions[entry.materialID];
 					if (!ApplyMaterialRowArtifactLocked({ entry.materialID, reservedEntry.slot, sourceRevision,
-						entry.base, entry.evaluation, entry.openPbr, entry.slab, entry.bindings, entry.programSource,
+						entry.base, entry.bindings, entry.programSource,
 						entry.name })) return false;
 				}
 			}
@@ -1723,9 +1446,6 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 		m_materialUploadSignatures.resize(static_cast<std::size_t>(row.materialSlot) + 1u);
 	auto& signature = m_materialUploadSignatures[row.materialSlot];
 	signature.materialData = row.base;
-	signature.evalData = row.evaluation;
-	signature.openPBRData = row.openPbr;
-	signature.slabData = row.slab;
 	signature.bindings = row.bindings;
 	signature.valid = true;
 	JournalMaterialRow(row.materialSlot);
@@ -1759,7 +1479,6 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 	ZoneScopedN("MaterialManager::FlushDirtyMaterial");
 	ZoneValue(material.GetMaterialID());
 	const unsigned int materialSlot = GetMaterialSlot(material.GetMaterialID());
-	material.SetOpenPBRMaterialDataIndex(materialSlot);
 	// Collected once and reused for the change test, the binding registration and
 	// the graph requirements below. Each of those used to walk the material's
 	// textures again, so a single flush built this list three times.
@@ -1781,10 +1500,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		}
 	}
 
-	PerMaterialCB materialData{};
-	PerMaterialEvalCB evalData{};
-	PerMaterialOpenPBRCB openPBRData{};
-	const PerMaterialSlabCB slabData = material.GetSlabRow();
+	MaterialData materialData{};
 	std::vector<::materials::MaterialBindingSpanEntry> bindings;
 	{
 		ZoneScopedN("MaterialManager::FlushDirtyMaterial::BuildMaterialCBs");
@@ -1794,19 +1510,14 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		}
 		{
 			ZoneScopedN("MaterialManager::FlushDirtyMaterial::BuildMaterialCBs::Base");
-			materialData = material.GetData();
+			materialData = CaptureMaterialData(material);
 		}
 		{
-			ZoneScopedN("MaterialManager::FlushDirtyMaterial::BuildMaterialCBs::Eval");
-			evalData = BuildMaterialEvalData(material);
-		}
-		{
-			ZoneScopedN("MaterialManager::FlushDirtyMaterial::BuildMaterialCBs::OpenPBR");
+			ZoneScopedN("MaterialManager::FlushDirtyMaterial::BuildMaterialCBs::Bindings");
 			if (!m_descriptorService) {
 				throw std::runtime_error("MaterialManager: descriptor service unavailable while publishing material data");
 			}
-			openPBRData = BuildOpenPBRMaterialData(material, *m_descriptorService, TextureFallbacks());
-			bindings = BuildMaterialBindingEntries(material, openPBRData, *m_descriptorService, TextureFallbacks());
+			bindings = BuildMaterialBindingEntries(material, *m_descriptorService, TextureFallbacks());
 		}
 	}
 	if (materialSlot >= m_materialUploadSignatures.size()) {
@@ -1821,9 +1532,6 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		dataChanged =
 			!signature.valid ||
 			!BytewiseEqual(signature.materialData, materialData) ||
-			!BytewiseEqual(signature.evalData, evalData) ||
-			!BytewiseEqual(signature.openPBRData, openPBRData) ||
-			!BytewiseEqual(signature.slabData, slabData) ||
 			signature.bindings != bindings;
 	}
 	// ToCacheDescription copies every texture path, name and UV set of the
@@ -1952,18 +1660,12 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		input->materialSlot = materialSlot;
 		input->sourceRevision = ++m_materialRowSourceRevisions[input->materialID];
 		input->base = materialData;
-		input->evaluation = evalData;
-		input->openPbr = openPBRData;
-		input->slab = slabData;
 		input->bindings = bindings;
 		auto row = std::make_shared<br::render::MaterialRowArtifact>();
 		row->materialID = input->materialID;
 		row->materialSlot = input->materialSlot;
 		row->sourceRevision = input->sourceRevision;
 		row->base = input->base;
-		row->evaluation = input->evaluation;
-		row->openPbr = input->openPbr;
-		row->slab = input->slab;
 		row->bindings = input->bindings;
 		row->programSource = material.GetProgramSource();
 		row->name = material.GetName();
@@ -2023,7 +1725,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 				fingerprint *= 1099511628211ull;
 			}
 		};
-		mix(input->base); mix(input->evaluation); mix(input->openPbr); mix(input->slab);
+		mix(input->base);
 		for (const auto& binding : input->bindings) mix(binding);
 		fingerprint ^= input->sourceRevision;
 		// The requirement set is part of the request's identity: two requests for
@@ -2408,12 +2110,12 @@ std::shared_ptr<org::IResourceResolver> MaterialManager::ProvideResolver(org::Re
 }
 
 // TODO: C++26 will allow optional references
-unsigned int MaterialManager::GetMaterialSlot(unsigned int materialID, std::optional<PerMaterialCB> data) {
+unsigned int MaterialManager::GetMaterialSlot(unsigned int materialID, std::optional<MaterialData> data) {
 	RegistryLock registryLock(m_registryMutex);
 	return GetMaterialSlotLocked(materialID, std::move(data));
 }
 
-unsigned int MaterialManager::GetMaterialSlotLocked(unsigned int materialID, std::optional<PerMaterialCB> data) {
+unsigned int MaterialManager::GetMaterialSlotLocked(unsigned int materialID, std::optional<MaterialData> data) {
 	ZoneScopedN("MaterialManager::GetMaterialSlot");
 	ZoneValue(materialID);
 	unsigned int slot;
@@ -2459,113 +2161,38 @@ unsigned int MaterialManager::GetMaterialSlotLocked(unsigned int materialID, std
 void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 	const auto valid = materialSlot < m_materialUploadSignatures.size() &&
 		m_materialUploadSignatures[materialSlot].valid;
-	auto base = valid ? m_materialUploadSignatures[materialSlot].materialData : PerMaterialCB{};
-	auto eval = valid ? m_materialUploadSignatures[materialSlot].evalData : PerMaterialEvalCB{};
-	auto openPbr = valid ? m_materialUploadSignatures[materialSlot].openPBRData : PerMaterialOpenPBRCB{};
-	// Every per-slot table is indexed by the material slot. The canonical surface writer loads the OpenPBR row through
-	// openPBRMaterialDataIndex while the deferred decoder loads it through the record's materialTableIndex (the slot), so
-	// the two must agree; a new per-slot table must keep the same rule (docs/material/Slab_Implementation_Plan.md P0.5).
-	assert(!valid || base.openPBRMaterialDataIndex == materialSlot);
-	// Texture streaming's feedback: a material evaluation writes one footprint to its row's slot, and the streaming
-	// worker turns it into a mip for each texture the row names.
-	base.streamingFeedbackSlot = valid ? materialSlot + 1u : 0u;
-	eval.streamingFeedbackSlot = base.streamingFeedbackSlot;
+	const MaterialData base = valid ? m_materialUploadSignatures[materialSlot].materialData : MaterialData{};
+	// Texture streaming's feedback: the textures the row names, the host row's and its bindings' (the OpenPBR coat and fuzz
+	// textures, then the program textures, P3.3).
 	if (m_textureStreamingManager) {
-		const std::array<std::uint32_t, 14> textureIDs{
+		std::vector<std::uint32_t> feedbackIDs{
 			base.baseColorStreamingTextureID, base.normalStreamingTextureID, base.metallicStreamingTextureID,
 			base.roughnessStreamingTextureID, base.emissiveStreamingTextureID, base.aoStreamingTextureID,
-			base.heightStreamingTextureID, base.opacityStreamingTextureID,
-			openPbr.coatColorStreamingTextureID, openPbr.coatWeightStreamingTextureID, openPbr.coatRoughnessStreamingTextureID,
-			openPbr.fuzzColorStreamingTextureID, openPbr.fuzzWeightStreamingTextureID, openPbr.fuzzRoughnessStreamingTextureID };
-		// The program textures of the binding span stream from the same footprint (P3.3).
-		std::vector<std::uint32_t> feedbackIDs(textureIDs.begin(), textureIDs.end());
+			base.heightStreamingTextureID, base.opacityStreamingTextureID };
 		if (valid) {
-			for (const auto& binding : m_materialUploadSignatures[materialSlot].bindings) {
-				if (::materials::MaterialBindingEntryRole(binding) >= ::materials::kMaterialBindingRoleFirstAdditional)
-					feedbackIDs.push_back(binding.streamingTextureID);
-			}
+			for (const auto& binding : m_materialUploadSignatures[materialSlot].bindings) feedbackIDs.push_back(binding.streamingTextureID);
 		}
 		m_textureStreamingManager->SetMaterialFeedbackTextures(materialSlot, valid ? std::span<const std::uint32_t>(feedbackIDs) : std::span<const std::uint32_t>{});
 	}
-	// The binding span (P3.3): written before the rows that name it, so a table capture taken after the rows' (the commit
-	// captures it last) holds every span they name. An unchanged span keeps its rows; a changed one gets new rows, and the
-	// old ones are released at this write's revision, for reuse once a publication at or after it is acknowledged.
-	if (materialSlot >= m_slotBindingSpans.size()) m_slotBindingSpans.resize(static_cast<std::size_t>(materialSlot) + 1u);
-	auto& slotSpan = m_slotBindingSpans[materialSlot];
-	auto span = valid ? ::materials::BuildMaterialBindingSpan(m_materialUploadSignatures[materialSlot].bindings)
-		: ::materials::MaterialBindingSpan{};
-	std::uint32_t releasedOffset = 0;
-	std::uint32_t releasedCount = 0;
-	if (span != slotSpan.span) {
-		releasedOffset = slotSpan.offset;
-		releasedCount = static_cast<std::uint32_t>(slotSpan.span.entries.size());
-		const auto count = static_cast<std::uint32_t>(span.entries.size());
-		slotSpan.offset = m_bindingSpans.Allocate(count);
-		slotSpan.span = std::move(span);
-		if (count) {
-			const std::uint64_t highWater = m_bindingSpans.HighWater();
-			while (m_bindingSpanCapacity < highWater) m_bindingSpanCapacity *= 2u;
-			m_materialBindingSpanJournal.RequestCapacity(m_bindingSpanCapacity);
-			const auto spanCount = (std::max)(highWater, m_materialBindingSpanJournal.CaptureDesired().elementCount);
-			m_materialBindingSpanJournal.AppendWrite(slotSpan.offset,
-				std::as_bytes(std::span(slotSpan.span.entries)), spanCount);
-		}
-	}
-	// Validation (BR_MATERIAL_BINDING_SPAN_ONLY=1): the OpenPBR row forgets its coat/fuzz textures, so material evaluation
-	// can only sample them through the span. Paths that read the row's textures directly lose them.
-	static const bool spanOnly = [] {
-		const char* value = std::getenv("BR_MATERIAL_BINDING_SPAN_ONLY");
-		return value && value[0] == '1';
-	}();
-	if (spanOnly) {
-		constexpr std::uint32_t kInvalid = std::numeric_limits<std::uint32_t>::max();
-		openPbr.coatColorTextureIndex = openPbr.coatWeightTextureIndex = openPbr.coatRoughnessTextureIndex = kInvalid;
-		openPbr.fuzzColorTextureIndex = openPbr.fuzzWeightTextureIndex = openPbr.fuzzRoughnessTextureIndex = kInvalid;
-	}
 	const auto capacity = (std::max<unsigned int>)(m_materialBufferCapacity, 1u);
 	m_materialBaseJournal.RequestCapacity(capacity);
-	m_materialEvalJournal.RequestCapacity(capacity);
-	m_materialOpenPbrJournal.RequestCapacity(capacity);
-	m_materialSlabJournal.RequestCapacity(capacity);
 	m_materialCoverageJournal.RequestCapacity(capacity);
 	const auto count = (std::max<std::uint64_t>)(m_materialSlotsUsed,
 		static_cast<std::uint64_t>(materialSlot) + 1u);
 	const auto asBytes = [](const auto& value) {
 		return std::span<const std::byte>(reinterpret_cast<const std::byte*>(&value), sizeof(value));
 	};
-	const auto revision = m_materialBaseJournal.AppendWrite(materialSlot, asBytes(base), count);
-	const auto evalRevision = m_materialEvalJournal.AppendWrite(materialSlot, asBytes(eval), count);
-	const auto openPbrRevision = m_materialOpenPbrJournal.AppendWrite(materialSlot, asBytes(openPbr), count);
-	// The slab row names its program by id (P3.2): bind the slot at this write's revision, so a program the slot stops
-	// naming retires only after the publication carrying this write is acknowledged.
-	auto slab = valid ? m_materialUploadSignatures[materialSlot].slabData : PerMaterialSlabCB{};
-	slab.bindingSpanOffset = slotSpan.offset;
-	slab.bindingSpanCount = static_cast<std::uint32_t>(slotSpan.span.entries.size());
-	slab.bindingSpanRoleMask = slotSpan.span.roleMask;
-	if (slab.programTemplate != 0u) {
-		slab.programId = m_slabPrograms.BindSlot(materialSlot, ::materials::SlabProgramDesc{
-			(static_cast<std::uint64_t>(slab.topologyHashHigh) << 32u) | slab.topologyHashLow,
-			slab.programTemplate, slab.tier, slab.closureCount }, revision);
-	} else {
-		// A legacy row names no program; its binding span stays (the coat/fuzz textures are sampled through it).
-		const auto spanOffset = slab.bindingSpanOffset, spanCount = slab.bindingSpanCount, spanMask = slab.bindingSpanRoleMask;
-		slab = {};
-		slab.bindingSpanOffset = spanOffset;
-		slab.bindingSpanCount = spanCount;
-		slab.bindingSpanRoleMask = spanMask;
-		m_slabPrograms.UnbindSlot(materialSlot, revision);
-	}
-	m_bindingSpans.Release(releasedOffset, releasedCount, revision);
-	const auto slabRevision = m_materialSlabJournal.AppendWrite(materialSlot, asBytes(slab), count);
+	// The host row (stage 14e): what the program host, CLod's hosts and terrain read.
+	const PerMaterialCB row = valid ? MakePerMaterialCB(base) : PerMaterialCB{};
+	const auto revision = m_materialBaseJournal.AppendWrite(materialSlot, asBytes(row), count);
 	const PerMaterialCoverageCB coverage = valid ? BuildCoverageRow(materialSlot, base) : PerMaterialCoverageCB{};
 	const auto coverageRevision = m_materialCoverageJournal.AppendWrite(materialSlot, asBytes(coverage), count);
-	assert(revision == evalRevision && revision == openPbrRevision && revision == slabRevision && revision == coverageRevision);
-	(void)slabRevision;
+	assert(revision == coverageRevision);
 	(void)coverageRevision;
 	m_materialRowsRevision.store(revision, std::memory_order_release);
 }
 
-PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlot, const PerMaterialCB& base, bool* differs) const {
+PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlot, const MaterialData& base, bool* differs) const {
 	const PerMaterialCoverageCB description = DescriptionCoverageRow(base);
 	if (differs) *differs = false;
 	if (materialSlot >= m_slotCoverage.size() || !m_slotCoverage[materialSlot].bound) return description;
@@ -2848,26 +2475,16 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				// sizeable host-thread cost while a material revision remained current.
 				if (revision > m_acknowledgedMaterialPublishedRevision && m_materialBufferFamilies[0]) {
 					m_materialBaseJournal.Acknowledge(materialState->baseTable);
-					m_materialEvalJournal.Acknowledge(materialState->evalTable);
-					m_materialOpenPbrJournal.Acknowledge(materialState->openPbrTable);
-					m_materialSlabJournal.Acknowledge(materialState->slabTable);
-					m_materialBindingSpanJournal.Acknowledge(materialState->bindingSpanTable);
 					m_materialCoverageJournal.Acknowledge(materialState->coverageTable);
 					m_materialBufferFamilies[0]->Acknowledge(materialState->baseTable);
-					m_materialBufferFamilies[1]->Acknowledge(materialState->evalTable);
-					m_materialBufferFamilies[2]->Acknowledge(materialState->openPbrTable);
-					m_materialBufferFamilies[3]->Acknowledge(materialState->slabTable);
-					m_materialBufferFamilies[4]->Acknowledge(materialState->bindingSpanTable);
-					m_materialBufferFamilies[5]->Acknowledge(materialState->coverageTable);
-					m_slabPrograms.Acknowledge(materialState->materialRowsRevision);
-					m_bindingSpans.Acknowledge(materialState->materialRowsRevision);
+					m_materialBufferFamilies[1]->Acknowledge(materialState->coverageTable);
 					m_acknowledgedMaterialPublishedRevision = revision;
 				}
 			}
 		}
 	}
 	if constexpr (kEnableMaterialStateGraph) if (m_rendererStateRequests) {
-		// The four per-slot tables and their MaterialTable root are one mutable
+		// The per-slot tables and their MaterialTable root are one mutable
 		// publication epoch. Keep newer row mutations in the authoritative journals
 		// until the previously admitted root is render-visible and acknowledged.
 		// Admitting another root earlier retains another exact four-backing closure;
@@ -2913,16 +2530,9 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				return m_materialStateRevision;
 			}
 			auto baseCapture = m_materialBaseJournal.CaptureDesired();
-			auto evalCapture = m_materialEvalJournal.CaptureDesired();
-			auto openPbrCapture = m_materialOpenPbrJournal.CaptureDesired();
-			auto slabCapture = m_materialSlabJournal.CaptureDesired();
 			auto coverageCapture = m_materialCoverageJournal.CaptureDesired();
-			// Last: it then holds every span the captured rows name (JournalMaterialRow writes spans first).
-			auto bindingSpanCapture = m_materialBindingSpanJournal.CaptureDesired();
-			const auto bindingSpanSequence = bindingSpanCapture.writeSequence;
-			const auto bindingSpanCount = bindingSpanCapture.elementCount;
 			const auto rowsRevision = baseCapture.writeSequence;
-			// The four tables form one material version. Worker admission may
+			// The tables form one material version. Worker admission may
 			// append a row between these individually locked captures; defer that
 			// sample instead of submitting different bytes under one revision. Slot
 			// allocation can also run ahead of immutable row completion; requesting a
@@ -2936,15 +2546,9 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				RegistryLock registryLock(m_registryMutex);
 				return m_materialSlotsUsed;
 			}();
-			if (rowsRevision == 0 || evalCapture.writeSequence != rowsRevision ||
-				openPbrCapture.writeSequence != rowsRevision ||
-				slabCapture.writeSequence != rowsRevision ||
-				coverageCapture.writeSequence != rowsRevision ||
+			if (rowsRevision == 0 || coverageCapture.writeSequence != rowsRevision ||
 				m_materialRowsRevision.load(std::memory_order_acquire) != rowsRevision ||
 				baseCapture.elementCount != materialRowCount ||
-				evalCapture.elementCount != materialRowCount ||
-				openPbrCapture.elementCount != materialRowCount ||
-				slabCapture.elementCount != materialRowCount ||
 				coverageCapture.elementCount != materialRowCount) {
 				m_materialStateFingerprint = 0;
 				m_materialStateDirtyFrames = 4;
@@ -2955,17 +2559,16 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				if (m_materialCaptureDeferredSince == std::chrono::steady_clock::time_point{}) m_materialCaptureDeferredSince = now;
 				if (now - m_materialCaptureDeferredSince > std::chrono::seconds(1) && now - m_materialCaptureDeferredLogged > std::chrono::seconds(2)) {
 					m_materialCaptureDeferredLogged = now;
-					spdlog::warn("Material table capture deferred for {} ms: rows revision {} (eval {}, openPbr {}, slab {}, last row write {}), "
-						"row counts base {} eval {} openPbr {} slab {}, slots used {}",
+					spdlog::warn("Material table capture deferred for {} ms: rows revision {} (coverage {}, last row write {}), "
+						"row counts base {} coverage {}, slots used {}",
 						std::chrono::duration_cast<std::chrono::milliseconds>(now - m_materialCaptureDeferredSince).count(), rowsRevision,
-						evalCapture.writeSequence, openPbrCapture.writeSequence, slabCapture.writeSequence,
-						m_materialRowsRevision.load(std::memory_order_acquire), baseCapture.elementCount, evalCapture.elementCount,
-						openPbrCapture.elementCount, slabCapture.elementCount, materialRowCount);
+						coverageCapture.writeSequence, m_materialRowsRevision.load(std::memory_order_acquire), baseCapture.elementCount,
+						coverageCapture.elementCount, materialRowCount);
 				}
 				return m_materialStateRevision;
 			}
 			m_materialCaptureDeferredSince = {};
-			std::array<br::render::ArtifactRequestResult, 6> tableRequests{};
+			std::array<br::render::ArtifactRequestResult, 2> tableRequests{};
 			const bool reuseTableHandles = m_materialTableHandleRowsRevision == rowsRevision &&
 				std::ranges::all_of(m_materialTableHandles, [](const auto& handle) {
 					return static_cast<bool>(handle);
@@ -2983,35 +2586,15 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 					std::move(baseCapture));
 				tableRequests[1] = m_materialBufferFamilies[1]->RequestCapture(
 					*m_rendererStateRequests, m_uploadService, rowsRevision,
-					std::move(evalCapture));
-				tableRequests[2] = m_materialBufferFamilies[2]->RequestCapture(
-					*m_rendererStateRequests, m_uploadService, rowsRevision,
-					std::move(openPbrCapture));
-				tableRequests[3] = m_materialBufferFamilies[3]->RequestCapture(
-					*m_rendererStateRequests, m_uploadService, rowsRevision,
-					std::move(slabCapture));
-				tableRequests[4] = m_materialBufferFamilies[4]->RequestCapture(
-					*m_rendererStateRequests, m_uploadService, bindingSpanSequence,
-					std::move(bindingSpanCapture));
-				tableRequests[5] = m_materialBufferFamilies[5]->RequestCapture(
-					*m_rendererStateRequests, m_uploadService, rowsRevision,
 					std::move(coverageCapture));
 			}
 			const auto& baseRequest = tableRequests[0];
-			const auto& evalRequest = tableRequests[1];
-			const auto& openPbrRequest = tableRequests[2];
-			const auto& slabRequest = tableRequests[3];
-			const auto& bindingSpanRequest = tableRequests[4];
-			const auto& coverageRequest = tableRequests[5];
-			if (!baseRequest || !evalRequest || !openPbrRequest || !slabRequest || !bindingSpanRequest || !coverageRequest) {
+			const auto& coverageRequest = tableRequests[1];
+			if (!baseRequest || !coverageRequest) {
 				spdlog::error(
-					"Material graph table request rejected: rows={} base={} eval={} openPbr={} slab={} spans={} coverage={}",
+					"Material graph table request rejected: rows={} base={} coverage={}",
 					rowsRevision,
 					static_cast<unsigned>(baseRequest.status),
-					static_cast<unsigned>(evalRequest.status),
-					static_cast<unsigned>(openPbrRequest.status),
-					static_cast<unsigned>(slabRequest.status),
-					static_cast<unsigned>(bindingSpanRequest.status),
 					static_cast<unsigned>(coverageRequest.status));
 				m_materialStateFingerprint = 0;
 				m_materialStateDirtyFrames = 4;
@@ -3034,20 +2617,10 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			input->activeCompileFlags = activeCompileFlags;
 			input->rasterBucketFlags = rasterBucketFlags;
 			input->baseTableKey = m_materialBufferFamilies[0]->Configuration().address;
-			input->evalTableKey = m_materialBufferFamilies[1]->Configuration().address;
-			input->openPbrTableKey = m_materialBufferFamilies[2]->Configuration().address;
-			input->slabTableKey = m_materialBufferFamilies[3]->Configuration().address;
-			input->bindingSpanTableKey = m_materialBufferFamilies[4]->Configuration().address;
-			input->coverageTableKey = m_materialBufferFamilies[5]->Configuration().address;
-			input->bindingSpanSequence = bindingSpanSequence;
-			input->bindingSpanCount = bindingSpanCount;
+			input->coverageTableKey = m_materialBufferFamilies[1]->Configuration().address;
 			const auto revision = ++m_materialStateRevision;
 			std::vector<br::render::ArtifactRequirement> requirements{
 				br::render::Exact(baseRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
-				br::render::Exact(evalRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
-				br::render::Exact(openPbrRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
-				br::render::Exact(slabRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
-				br::render::Exact(bindingSpanRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
 				br::render::Exact(coverageRequest.version, br::render::ArtifactReadiness::UploadSubmitted)
 			};
 			const auto materialRequest = m_rendererStateRequests->SubmitLatest({
@@ -3138,8 +2711,7 @@ bool MaterialManager::TryActivatePublishedMaterialState(
 	const std::shared_ptr<const br::render::PublishedRendererState>& published) {
 	const auto materialState = published
 		? published->materials.payload.Get<br::render::PublishedMaterialState>() : nullptr;
-	if (!materialState || !materialState->baseTable || !materialState->evalTable ||
-		!materialState->openPbrTable || !materialState->slabTable || !materialState->bindingSpanTable ||
+	if (!materialState || !materialState->baseTable ||
 		!materialState->coverageTable || published->materials.revision == 0 ||
 		published->materials.revision < m_activeMaterialPublishedRevision) {
 		return false;

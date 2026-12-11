@@ -8,30 +8,6 @@
 
 #include "include/reyesPatchCommon.hlsli"
 
-// The displacement fields of a material row (MaterialInfo) as the Reyes helpers read them (MaterialEvalInfo): the resolve's
-// non-compact copy.
-MaterialEvalInfo ClodReyesDisplacementInfo(MaterialInfo materialInfo)
-{
-    MaterialEvalInfo info = (MaterialEvalInfo)0;
-    info.materialFlags = materialInfo.materialFlags;
-    info.heightMapIndex = materialInfo.heightMapIndex;
-    info.heightSamplerIndex = materialInfo.heightSamplerIndex;
-    info.heightMapScale = materialInfo.heightMapScale;
-    info.geometricDisplacementMin = materialInfo.geometricDisplacementMin;
-    info.geometricDisplacementMax = materialInfo.geometricDisplacementMax;
-    info.geometricDisplacementEnabled = materialInfo.geometricDisplacementEnabled;
-    info.terrainSetIndex = materialInfo.terrainSetIndex;
-    info.heightChannel = materialInfo.heightChannel;
-    info.heightUvSetIndex = materialInfo.heightUvSetIndex;
-    info.heightStreamingTextureID = materialInfo.heightStreamingTextureID;
-    info.reyesUvDensity = materialInfo.reyesUvDensity;
-    info.objectSurfaceTexelDensity = materialInfo.objectSurfaceTexelDensity;
-    info.objectSurfaceSamplingMode = materialInfo.objectSurfaceSamplingMode;
-    info.uvTransformLinearDelta = materialInfo.uvTransformLinearDelta;
-    info.uvTransformOffset = materialInfo.uvTransformOffset;
-    return info;
-}
-
 // The camera the dicing displaced with, from the resolve's camera (its fade and footprint estimates read it).
 ClodCullingCamera ClodReyesCullingCamera(ClodCamera cam)
 {
@@ -59,7 +35,7 @@ void ClodReyesDisplacePatch(
     PerFrameBuffer perFrame,
     bool displacementEnabled,
     uint heightUvSetIndex,
-    MaterialEvalInfo reyesMaterialInfo,
+    MaterialInfo materialInfo,
     inout float3 patchPos0,
     inout float3 patchPos1,
     inout float3 patchPos2)
@@ -71,7 +47,7 @@ void ClodReyesDisplacePatch(
     const ClodCullingCamera reyesCamera = ClodReyesCullingCamera(cam);
     const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, heightUvSetIndex);
     ReyesApplyGeometricDisplacement3(
-        reyesMaterialInfo,
+        materialInfo,
         patchPos0,
         patchPos1,
         patchPos2,

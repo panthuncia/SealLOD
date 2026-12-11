@@ -1,13 +1,10 @@
 // MaterialDescription -> br_openpbr_surface graph (docs/material/Materials_Cutover.md stage 1). Every description of an
 // importer-shaped corpus and of a seeded random sweep converts, compiles, evaluates as its source (CheckEquivalence) and
-// generates HLSL; its f64 reference agrees with the old lowering's normal form (LowerMaterialDescription, FlattenSurface)
-// closure by closure: parameters, area weights (coverage included), media crossings and splits. The differences the cutover
-// takes on purpose are checked against their own formulas: occlusion strength (glTF's mix), Mask weights without the coverage
-// (§7 C3), and the base colour alpha the coverage reads (the texel's alpha, where the old lowering read the slot's first
-// channel). Normals are not in the normal form; MaterialLibraryTests checks their decode. Parallax descriptions (stage 4b)
-// convert to a height slot: with no view direction in the sample the march leaves the coordinate alone, so they agree with
-// the old lowering too; MaterialLibraryTests checks the march. Registered kinds (stage 4e) use the example module's EXTERNAL_DIFFUSE: the kind and its record must equal
-// the lowering's. Textures are bound by source path only, so no GPU or asset is needed.
+// generates HLSL; its f64 reference's occlusion (glTF's strength), glint and alpha and two-sided modes are checked against the
+// description. Until stage 14e it was also compared closure by closure with the old SlabGraph lowering's normal form, which
+// that stage deleted. Normals are not checked here; MaterialLibraryTests checks their decode and the parallax march.
+// Registered kinds (stage 4e) use the example module's EXTERNAL_DIFFUSE. Textures are bound by source path only, so no GPU
+// or asset is needed.
 
 #include <algorithm>
 #include <array>
@@ -26,14 +23,12 @@
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "ExampleMaterialKinds/ExternalDiffuse.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
-#include "Integrations/Materials/MaterialDescriptionLowering.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
-#include "SlabCore/SlabNormalForm.h"
 #include "SlabCore/SlabTables.h"
 
 using br::materials::BuildMaterialDescriptionGraph;
@@ -70,8 +65,8 @@ namespace {
 		return o;
 	}
 
-	// The stored texel of a file: a fixed RGBA in (0.05, 0.95) from the name. The old lowering's sampler reads it as linear;
-	// the new reference decodes what it is given, so an sRGB read is handed the encoded texel.
+	// The stored texel of a file: a fixed RGBA in (0.05, 0.95) from the name. The reference decodes what it is given, so an
+	// sRGB read is handed the encoded texel.
 	std::array<double, 4> Texel(const std::string& file) {
 		uint64_t h = 1469598103934665603ull;
 		for (const char c : file) {
@@ -87,30 +82,11 @@ namespace {
 
 	double SrgbEncode(double x) { return x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055; }
 
-	// The old lowering's texels. Its one 1-component sample of a colour texture is the base colour's coverage alpha: it is
-	// handed the texel's alpha, which is what the old evaluation shader read and what the new graph reads (the old lowering
-	// read the slot's first channel when the slot names channels: USD and SARP's MaterialBridge name {0, 1, 2, 3}).
-	slab::TexelSampler OldTexels() {
-		return [](const slab::SlabGraph& graph, const slab::ValueNode& node) {
-			const slab::TextureBinding& binding = graph.textures[node.texture];
-			const std::array<double, 4> texel = Texel(binding.sourcePath);
-			std::array<double, 4> out = { 0.0, 0.0, 0.0, 0.0 };
-			if (node.components == 1 && binding.usage == slab::TextureUsage::Color) {
-				out[0] = texel[3];
-				return out;
-			}
-			for (uint32_t c = 0; c < node.components; ++c) {
-				out[c] = texel[node.channels[c]];
-			}
-			return out;
-		};
-	}
-
 	slab::mg::ReferenceInputs NewInputs() {
 		slab::mg::ReferenceInputs in;
 		in.sample.values["uv0"] = slab::mg::Value::Vector2(0.31, 0.72);
 		in.sample.values["uv1"] = slab::mg::Value::Vector2(0.6, 0.15);
-		in.sample.values["color0"] = slab::mg::Value::Color3(1.0, 1.0, 1.0); // the old lowering has no vertex colour
+		in.sample.values["color0"] = slab::mg::Value::Color3(1.0, 1.0, 1.0); // no vertex colour
 		in.sample.values["Nworld"] = slab::mg::Value::Vector3(0.0, 0.0, 1.0);
 		in.sample.values["Tworld"] = slab::mg::Value::Vector3(1.0, 0.0, 0.0);
 		in.sample.values["Bworld"] = slab::mg::Value::Vector3(0.0, 1.0, 0.0);
@@ -140,13 +116,7 @@ namespace {
 		return buffer;
 	}
 
-	void Compare(double a, double b, const std::string& what) { Require(Near(a, b), what + ": new " + Num(a) + ", old " + Num(b)); }
-
-	void Compare(const slab::Vec3& a, const slab::Vec3& b, const std::string& what) {
-		Compare(a.x, b.x, what + ".x");
-		Compare(a.y, b.y, what + ".y");
-		Compare(a.z, b.z, what + ".z");
-	}
+	void Compare(double a, double b, const std::string& what) { Require(Near(a, b), what + ": got " + Num(a) + ", expected " + Num(b)); }
 
 	struct Stats {
 		uint32_t materials = 0;
@@ -156,7 +126,7 @@ namespace {
 		std::map<uint32_t, uint32_t> classes;
 	};
 
-	// Converts, compiles, checks the compile against the source, generates HLSL and compares the reference with the old lowering.
+	// Converts, compiles, checks the compile against the source, generates HLSL and checks the reference's occlusion, glint and modes.
 	void Check(const MaterialDescription& desc, const std::string& what, Stats& stats) {
 		const MaterialDescriptionGraph converted = BuildMaterialDescriptionGraph(desc);
 		const slab::mg::MaterialGraph& g = converted.graph;
@@ -181,50 +151,10 @@ namespace {
 		slab::mg::MaterialReference reference(g, link, NewInputs(), &slab::BakedSlabTables());
 		const slab::mg::ReferenceMaterial now = reference.EvaluateMaterial();
 		Require(!slab::mg::HasErrors(now.diagnostics), label + ": the reference reports errors:\n" + slab::mg::FormatDiagnostics(now.diagnostics));
-		const br::materials::MaterialLoweringResult lowered = br::materials::LowerMaterialDescription(desc);
-		const slab::NormalForm old = slab::FlattenSurface(lowered.graph, OldTexels());
-
-		Require(now.form.closures.size() == old.closures.size(), label + ": " + std::to_string(now.form.closures.size()) + " closures, old " +
-			std::to_string(old.closures.size()));
-		// Mask does not weigh the surface by its coverage (Materials_Cutover.md §7 C3); the old lowering did, so its weights are
-		// the new ones times the coverage.
-		const double maskCoverage = now.alphaMode == slab::mg::AlphaMode::Mask ? now.coverage : 1.0;
-		for (size_t i = 0; i < old.closures.size(); ++i) {
-			const slab::NormalFormClosure& a = now.form.closures[i];
-			const slab::NormalFormClosure& b = old.closures[i];
-			const std::string c = label + ": closure " + std::to_string(i) + " ";
-			Require(a.parameters.kind == b.parameters.kind, c + "kind");
-			Require(a.parameters.kindRecord == b.parameters.kindRecord, c + "kind record");
-			Compare(a.weight * maskCoverage, b.weight, c + "weight");
-			Compare(a.crossing, b.crossing, c + "crossing");
-			Compare(a.parameters.diffuseAlbedo, b.parameters.diffuseAlbedo, c + "diffuse albedo");
-			Compare(a.parameters.f0, b.parameters.f0, c + "f0");
-			// F90: the graph leaves it unconnected, which storage stores as saturate(50 F0) (surfaceRecord.hlsli
-			// MaterialsF90FromF0), the lowering's rule; the reference reads br_slab's default, 1 (open in Materials_Cutover.md §6).
-			const slab::Vec3 f90 = { std::clamp(50.0 * a.parameters.f0.x, 0.0, 1.0), std::clamp(50.0 * a.parameters.f0.y, 0.0, 1.0),
-				std::clamp(50.0 * a.parameters.f0.z, 0.0, 1.0) };
-			Compare(f90, b.parameters.f90, c + "f90 (derived)");
-			Compare(a.parameters.roughness, b.parameters.roughness, c + "roughness");
-			Compare(a.parameters.diffuseRoughness, b.parameters.diffuseRoughness, c + "diffuse roughness");
-			Compare(a.parameters.emission, b.parameters.emission, c + "emission");
-			Require(a.parameters.hasMedium == b.parameters.hasMedium, c + "medium");
-			if (b.parameters.hasMedium) {
-				Compare(a.parameters.mediumTransmittance, b.parameters.mediumTransmittance, c + "medium transmittance");
-				Compare(a.parameters.mediumDistance, b.parameters.mediumDistance, c + "medium distance");
-			}
-		}
-		Require(now.form.splits.size() == old.splits.size(), label + ": split count");
-		for (size_t i = 0; i < old.splits.size(); ++i) {
-			Require(now.form.splits[i].kind == old.splits[i].kind, label + ": split " + std::to_string(i) + " kind");
-			// Under Mask the old root split carries the coverage as well.
-			const double weight = now.form.splits[i].weight;
-			Compare(Near(weight * maskCoverage, old.splits[i].weight) ? weight * maskCoverage : weight, old.splits[i].weight,
-				label + ": split " + std::to_string(i) + " weight");
-		}
 		Require(std::any_of(now.closures.begin(), now.closures.end(), [](const slab::mg::ReferenceClosure& c) { return c.glint; }) == desc.glintEnabled,
 			label + ": glint");
 
-		// Occlusion: glTF's strength, 1 + strength (texel - 1); the old lowering scaled the texel by it.
+		// Occlusion: glTF's strength, 1 + strength (texel - 1).
 		double occlusion = 1.0;
 		if (HasMaterialTextureBinding(desc.aoMap)) {
 			const std::array<double, 4> t = Texel(desc.aoMap.sourcePath);
@@ -234,7 +164,7 @@ namespace {
 		}
 		Compare(now.occlusion, occlusion, label + ": occlusion");
 
-		// The modes the old lowering picked.
+		// The modes the description picks.
 		const TransparencyPick transparency = PickTransparency(desc);
 		const slab::mg::AlphaMode mode =
 			!transparency.isTransparent ? slab::mg::AlphaMode::Opaque : transparency.masked ? slab::mg::AlphaMode::Mask : slab::mg::AlphaMode::Blend;

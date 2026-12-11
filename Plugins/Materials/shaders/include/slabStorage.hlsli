@@ -21,7 +21,6 @@
 // with the 16-byte record in materials.surface.slab-ext (R32G32B32A32_UInt; SlabExtensionClosureFromBase). SlabStorage.h has
 // the rest.
 
-#include "MaterialsShaders/include/slabTemplateIds.hlsli"
 #include "MaterialsShaders/include/slabGlint.hlsli"
 
 #define SLAB_STORAGE_LAYOUT_VERSION 6u

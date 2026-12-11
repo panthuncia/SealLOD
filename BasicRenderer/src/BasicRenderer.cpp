@@ -2884,30 +2884,6 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             throw std::runtime_error("material.program needs a build with BASICRENDERER_WITH_MATERIALX");
 #endif
         });
-        // slab.report {path, max_closures}: the slab compiler's report for every material in use (Slab_Implementation_Plan.md
-        // P2.7), written to `path` (default slab_report.txt in the working directory) by a worker; the summary is logged.
-        m_commands.Register("slab.report", [&renderer](const br::diagnostics::ControlRequest& request) {
-            const std::string path = request.args.value("path", std::string("slab_report.txt"));
-            const uint32_t maxClosures = request.args.value("max_closures", 4u);
-            renderer.WriteSlabReport(path, maxClosures, [](std::string summary) { spdlog::info("{}", summary); });
-            return nlohmann::json{ { "posted", true }, { "path", path } };
-        });
-        // material.backend: per content family, how many live materials render as their lowered slab program and how many as Single because
-        // no evaluation template writes their program (GetMaterialBackendStats; Slab_Implementation_Plan.md P5, P5b.4).
-        m_commands.Register("material.backend", [](const br::diagnostics::ControlRequest&) {
-            const MaterialBackendStats stats = GetMaterialBackendStats();
-            nlohmann::json families = nlohmann::json::object();
-            std::string summary;
-            for (size_t index = 0; index < static_cast<size_t>(MaterialSourceFamily::Count); ++index) {
-                const MaterialBackendFamilyStats& f = stats.families[index];
-                if (f.slab + f.fallbackSingle == 0u) continue;
-                const char* name = MaterialSourceFamilyName(static_cast<MaterialSourceFamily>(index));
-                families[name] = { { "slab", f.slab }, { "fallback_single", f.fallbackSingle } };
-                summary += std::format(" {}: slab {}, as Single (no template) {};", name, f.slab, f.fallbackSingle);
-            }
-            spdlog::info("material.backend:{}", summary);
-            return nlohmann::json{ { "families", families } };
-        });
         // material.programs: the content program table as of its last commit (Materials_Cutover.md stage 3a): programs, those retired
         // after going unused, the registry bins they hold, rows live and pending, instance rows and the free ones.
         // material.unbind {name}: unbinds the content programs of the materials named `name` ("*": all), as their retirement would

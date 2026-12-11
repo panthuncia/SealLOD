@@ -31,7 +31,7 @@
 // compiled with LIGHTING_FORM_SURFACES (which declare Materials::Slab::*), the lighting of a FormSurface through the shared
 // closure API (slab/formSurface.hlsli, docs/material/Slab_Implementation_Plan.md P4.1): its direct light, image-based light
 // and emission. Every surface is a slab (P5b.4): the OpenPBR layered BSDF this file used to evaluate is gone; OpenPBR stays
-// as the material's input description (MakeSlabMaterialBase, MaterialDescriptionLowering).
+// as the material's input description (MaterialDescription::openPBR, the material library's br_openpbr_surface).
 
 // One light's unshadowed contribution, split by lobe (stochastic lighting's estimator and guide).
 struct DirectLightContribution

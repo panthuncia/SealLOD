@@ -936,8 +936,8 @@ namespace USDLoader {
 			return true;
 		}
 
-		// Recorded, not yet rendered (Phase 6): lowering reports them (LoweringReason::Ignored*) and slab.report lists them,
-		// so a material that needs them is visible as a fallback rather than silently plain.
+		// Recorded, not yet rendered (Phase 6): the material graph conversion reports them as gaps (MaterialDescriptionGraph), so a
+		// material that needs them is visible as a fallback rather than silently plain.
 		struct Scalar { const char* name; float OpenPBRMaterialParameters::*field; };
 		static constexpr Scalar kRecordedScalars[] = {
 			{ "subsurfaceweight", &OpenPBRMaterialParameters::subsurfaceWeight },

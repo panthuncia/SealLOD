@@ -13,7 +13,6 @@
       "TextureGroup": {}
     },
     "PerMaterialDataBuffer": {},
-    "PerMaterialOpenPBRDataBuffer": {},
     "PrimaryCamera": {
       "LinearDepthMap": {},
       "DepthTexture": {},

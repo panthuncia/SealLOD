@@ -24,20 +24,15 @@ namespace br::render {
 using PublishedGpuBufferVersion = org::services::PublishedBufferVersion;
 struct MaterialRowArtifact {
     std::uint32_t materialID = 0, materialSlot = 0; std::uint64_t sourceRevision = 0;
-    PerMaterialCB base{}; PerMaterialEvalCB evaluation{}; PerMaterialOpenPBRCB openPbr{}; PerMaterialSlabCB slab{};
+    MaterialData base{};
     std::vector<::materials::MaterialBindingSpanEntry> bindings; // MaterialUsageBatchEntry::bindings
     std::shared_ptr<const MaterialDescription> programSource; std::string name; // MaterialUsageBatchEntry::programSource, name
 };
 
+// The host rows (PerMaterialCB), indexed by the material slot.
 inline constexpr std::uint64_t kMaterialBaseTableVariant = 1;
-inline constexpr std::uint64_t kMaterialEvalTableVariant = 2;
-inline constexpr std::uint64_t kMaterialOpenPbrTableVariant = 3;
-// The slab instance rows (docs/material/Slab_Implementation_Plan.md P3.1).
-inline constexpr std::uint64_t kMaterialSlabTableVariant = 4;
-// The binding span table (P3.3): rows of ::materials::MaterialBindingSpanEntry the slab rows name by offset. Not indexed by
-// slot, so it has its own write sequence and count.
-inline constexpr std::uint64_t kMaterialBindingSpanTableVariant = 5;
-// The coverage rows (docs/material/Materials_Cutover.md stage 10): PerMaterialCoverageCB, indexed by slot like the first four.
+// The coverage rows (docs/material/Materials_Cutover.md stage 10): PerMaterialCoverageCB, indexed by slot like the host rows.
+// Variants 2-5 named the evaluation, OpenPBR, slab and binding span tables, deleted in stage 14e.
 inline constexpr std::uint64_t kMaterialCoverageTableVariant = 6;
 
 struct MaterialCompileFlagEntryDTO {
@@ -58,13 +53,7 @@ struct MaterialStateBuildInput {
     // publication assigns them again.
     std::vector<MaterialRasterFlags> rasterBucketFlags;
     ArtifactKey baseTableKey{ ArtifactKind::BufferVersion, 0, kMaterialBaseTableVariant };
-    ArtifactKey evalTableKey{ ArtifactKind::BufferVersion, 0, kMaterialEvalTableVariant };
-    ArtifactKey openPbrTableKey{ ArtifactKind::BufferVersion, 0, kMaterialOpenPbrTableVariant };
-    ArtifactKey slabTableKey{ ArtifactKind::BufferVersion, 0, kMaterialSlabTableVariant };
-    ArtifactKey bindingSpanTableKey{ ArtifactKind::BufferVersion, 0, kMaterialBindingSpanTableVariant };
     ArtifactKey coverageTableKey{ ArtifactKind::BufferVersion, 0, kMaterialCoverageTableVariant };
-    std::uint64_t bindingSpanSequence = 0;
-    std::uint64_t bindingSpanCount = 0;
 };
 
 struct PublishedMaterialState {
@@ -74,13 +63,8 @@ struct PublishedMaterialState {
     std::vector<std::uint32_t> activeCompileFlagSlots;
     std::vector<MaterialRasterFlags> rasterBucketFlags;
     std::shared_ptr<const PublishedGpuBufferVersion> baseTable;
-    std::shared_ptr<const PublishedGpuBufferVersion> evalTable;
-    std::shared_ptr<const PublishedGpuBufferVersion> openPbrTable;
-    std::shared_ptr<const PublishedGpuBufferVersion> slabTable;
-    std::shared_ptr<const PublishedGpuBufferVersion> bindingSpanTable;
     std::shared_ptr<const PublishedGpuBufferVersion> coverageTable;
-    // The rows revision all five per-slot tables were captured at: acknowledging this state retires slab programs released at or
-    // before it (SlabProgramRegistry).
+    // The rows revision both per-slot tables were captured at.
     std::uint64_t materialRowsRevision = 0;
 
     [[nodiscard]] bool TryGetCompileFlagsSlot(
@@ -127,7 +111,7 @@ private:
 
 struct MaterialRowInput {
     std::uint32_t materialID = 0, materialSlot = 0; std::uint64_t sourceRevision = 0;
-    PerMaterialCB base{}; PerMaterialEvalCB evaluation{}; PerMaterialOpenPBRCB openPbr{}; PerMaterialSlabCB slab{};
+    MaterialData base{};
     std::vector<::materials::MaterialBindingSpanEntry> bindings;
     std::shared_ptr<const MaterialRowReservation> reservation;
 };

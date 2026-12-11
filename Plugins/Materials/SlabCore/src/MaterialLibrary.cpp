@@ -19,7 +19,7 @@ namespace slab::mg::library {
 
 		using B = MaterialGraphBuilder;
 
-		constexpr double kCoatThicknessMeters = 1.0e-3; // MaterialDescriptionLowering's: the coat's tint is stated for 1 mm
+		constexpr double kCoatThicknessMeters = 1.0e-3; // the old lowering's: the coat's tint is stated for 1 mm
 
 		ValueType Plain(BaseType type) { return { type, Space::None }; }
 

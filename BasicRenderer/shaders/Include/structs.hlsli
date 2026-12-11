@@ -20,8 +20,6 @@ struct PSInput {
 #include "CLodShaders/include/clodSceneTypes.hlsli"
 
 #include "OitShaders/include/avboitTypes.hlsli"
-// The materials module's rows: SlabMaterialInfo (PerMaterialSlabCB in ShaderBuffers.h), indexed by the material slot.
-#include "MaterialsShaders/include/MaterialGpuTypes.h"
 
 struct ClippingPlane {
     float4 plane;
@@ -139,93 +137,30 @@ struct LightInfo {
     uint pad2;
 };
 
+// The material table row (PerMaterialCB in ShaderBuffers.h; Materials_Cutover.md stage 14e): what hosts read beside a material's
+// program. The raster flags, the displacement switch and range with the description's height texture, the terrain set, the
+// opacity micromap identity, and the surface identity and record flags the program host and the terrain store.
 struct MaterialInfo {
     uint materialFlags;
-    uint baseColorTextureIndex;
-    uint baseColorSamplerIndex;
-    uint normalTextureIndex;
-    
-    uint normalSamplerIndex;
-    uint metallicTextureIndex;
-    uint metallicSamplerIndex;
-    uint roughnessTextureIndex;
-    
-    uint roughnessSamplerIndex;
-    uint emissiveTextureIndex;
-    uint emissiveSamplerIndex;
-    uint aoMapIndex;
-    
-    uint aoSamplerIndex;
-    uint heightMapIndex;
-    uint heightSamplerIndex;
-    uint opacityTextureIndex;
-    
-    uint opacitySamplerIndex;
-    float metallicFactor;
-    float roughnessFactor;
-    float ambientStrength;
-    
-    float specularStrength;
-    float textureScale;
-    float heightMapScale;
-    float alphaCutoff;
+    uint heightMapIndex; // the description's height texture, 0 while it has none
+    uint heightUvSetIndex;
+    uint terrainSetIndex;
 
     float geometricDisplacementMin;
     float geometricDisplacementMax;
     uint geometricDisplacementEnabled;
-    uint terrainSetIndex;
-    
-    float4 baseColorFactor;
-    float4 emissiveFactor;
-    
-    uint4 baseColorChannels;
-    
-    uint3 normalChannels;
-    uint compileFlagsID;
-    
-    uint aoChannel;
-    uint heightChannel;
-    uint metallicChannel;
-    uint roughnessChannel;
+    uint ommIdentity; // opacity micromaps baked for this material (CLodOpacityMicromapCache.h), else 0
 
-    uint3 emissiveChannels;
-    uint rasterBucketIndex;
-
-    uint baseColorUvSetIndex;
-    uint normalUvSetIndex;
-    uint metallicUvSetIndex;
-    uint roughnessUvSetIndex;
-
-    uint emissiveUvSetIndex;
-    uint aoUvSetIndex;
-    uint heightUvSetIndex;
-    uint opacityUvSetIndex;
-
-    uint openPBRMaterialDataIndex;
-    uint baseColorStreamingTextureID;
-    uint normalStreamingTextureID;
-    uint metallicStreamingTextureID;
-    uint roughnessStreamingTextureID;
-    uint emissiveStreamingTextureID;
-    uint aoStreamingTextureID;
-    uint heightStreamingTextureID;
-    uint opacityStreamingTextureID;
-    float2 reyesUvDensity;
-    float objectSurfaceTexelDensity;
-    uint objectSurfaceSamplingMode;
     uint2 sourceMaterialId;
     uint semanticFamily;
     uint surfaceFlags;
+
     float4 glintParameters;
+
     uint glintEnabled;
     uint diagnosticReason;
-    uint ommIdentity; // Opacity micromaps baked for this material (CLodOpacityMicromapCache.h), else 0.
-    uint padOmm;
-    // KHR_texture_transform, zero = identity: materialUvTransform.hlsli.
-    float4 uvTransformLinearDelta;
-    float2 uvTransformOffset;
-    uint streamingFeedbackSlot; // the row's own material slot + 1, 0: none (texture streaming feedback)
-    uint padStreamingFeedback;
+    uint recordFlags; // surfaceFlags with the metallic (8), coat (9), fuzz (10) and glint (12) bits a program's pixel stores
+    uint pad0;
 };
 
 // A material's coverage row (PerMaterialCoverageCB in ShaderBuffers.h; docs/material/Materials_Cutover.md stage 10).
@@ -242,177 +177,6 @@ struct MaterialCoverageInfo {
     uint source;
     uint4 read0; // texture descriptor, sampler descriptor, streaming texture id, 0
     uint4 read1;
-};
-
-struct MaterialEvalInfo {
-    uint materialFlags;
-    uint baseColorTextureIndex;
-    uint baseColorSamplerIndex;
-    uint normalTextureIndex;
-
-    uint normalSamplerIndex;
-    uint metallicTextureIndex;
-    uint metallicSamplerIndex;
-    uint roughnessTextureIndex;
-
-    uint roughnessSamplerIndex;
-    uint emissiveTextureIndex;
-    uint emissiveSamplerIndex;
-    uint aoMapIndex;
-
-    uint aoSamplerIndex;
-    uint heightMapIndex;
-    uint heightSamplerIndex;
-    uint opacityTextureIndex;
-
-    uint opacitySamplerIndex;
-    float metallicFactor;
-    float roughnessFactor;
-    float heightMapScale;
-
-    float alphaCutoff;
-    float geometricDisplacementMin;
-    float geometricDisplacementMax;
-    uint geometricDisplacementEnabled;
-
-    float4 baseColorFactor;
-    float4 emissiveFactor;
-    uint4 baseColorChannels;
-
-    uint3 normalChannels;
-    uint terrainSetIndex;
-
-    uint aoChannel;
-    uint heightChannel;
-    uint metallicChannel;
-    uint roughnessChannel;
-
-    uint3 emissiveChannels;
-    uint openPBRMaterialDataIndex;
-
-    uint baseColorUvSetIndex;
-    uint normalUvSetIndex;
-    uint metallicUvSetIndex;
-    uint roughnessUvSetIndex;
-
-    uint emissiveUvSetIndex;
-    uint aoUvSetIndex;
-    uint heightUvSetIndex;
-    uint opacityUvSetIndex;
-
-    uint baseColorStreamingTextureID;
-    uint normalStreamingTextureID;
-    uint metallicStreamingTextureID;
-    uint roughnessStreamingTextureID;
-    uint emissiveStreamingTextureID;
-    uint aoStreamingTextureID;
-    uint heightStreamingTextureID;
-    uint opacityStreamingTextureID;
-    float2 reyesUvDensity;
-    float objectSurfaceTexelDensity;
-    uint objectSurfaceSamplingMode;
-    uint2 sourceMaterialId;
-    uint semanticFamily;
-    uint surfaceFlags;
-    float4 glintParameters;
-    uint glintEnabled;
-    uint diagnosticReason;
-    uint2 padGlint;
-    // KHR_texture_transform, zero = identity: materialUvTransform.hlsli.
-    float4 uvTransformLinearDelta;
-    float2 uvTransformOffset;
-    uint streamingFeedbackSlot; // the row's own material slot + 1, 0: none (texture streaming feedback)
-    uint padStreamingFeedback;
-};
-
-struct OpenPBRMaterialInfo {
-    float baseWeight;
-    float3 baseColor;
-    float baseDiffuseRoughness;
-    float baseMetalness;
-    float subsurfaceWeight;
-    float subsurfaceRadius;
-
-    float3 subsurfaceColor;
-    float subsurfaceScatterAnisotropy;
-    float3 subsurfaceRadiusScale;
-    float specularWeight;
-
-    float3 specularColor;
-    float specularRoughness;
-    float specularRoughnessAnisotropy;
-    float specularIor;
-    float2 specularAnisotropyRotationCosSin;
-
-    float coatWeight;
-    float3 coatColor;
-    float coatRoughness;
-    float coatRoughnessAnisotropy;
-    float coatIor;
-    float coatDarkening;
-    float2 coatAnisotropyRotationCosSin;
-
-    float fuzzWeight;
-    float3 fuzzColor;
-    float fuzzRoughness;
-    float transmissionWeight;
-    float3 transmissionColor;
-    float transmissionDepth;
-
-    float3 transmissionScatter;
-    float transmissionScatterAnisotropy;
-    float transmissionDispersionScale;
-    float transmissionDispersionAbbeNumber;
-    float thinFilmWeight;
-    float thinFilmThickness;
-    float thinFilmIor;
-    float emissionLuminance;
-
-    float3 emissionColor;
-    float geometryOpacity;
-    uint geometryThinWalled;
-    uint pad0;
-    uint pad1;
-    uint pad2;
-
-    uint coatColorTextureIndex;
-    uint coatColorSamplerIndex;
-    uint coatWeightTextureIndex;
-    uint coatWeightSamplerIndex;
-
-    uint coatRoughnessTextureIndex;
-    uint coatRoughnessSamplerIndex;
-    uint fuzzColorTextureIndex;
-    uint fuzzColorSamplerIndex;
-
-    uint fuzzWeightTextureIndex;
-    uint fuzzWeightSamplerIndex;
-    uint fuzzRoughnessTextureIndex;
-    uint fuzzRoughnessSamplerIndex;
-
-    uint4 coatColorChannels;
-    uint coatWeightChannel;
-    uint coatRoughnessChannel;
-    uint coatTexturePad0;
-
-    uint4 fuzzColorChannels;
-    uint fuzzWeightChannel;
-    uint fuzzRoughnessChannel;
-    uint fuzzTexturePad0;
-
-    uint coatColorUvSetIndex;
-    uint coatWeightUvSetIndex;
-    uint coatRoughnessUvSetIndex;
-    uint fuzzColorUvSetIndex;
-
-    uint fuzzWeightUvSetIndex;
-    uint fuzzRoughnessUvSetIndex;
-    uint coatColorStreamingTextureID;
-    uint coatWeightStreamingTextureID;
-    uint coatRoughnessStreamingTextureID;
-    uint fuzzColorStreamingTextureID;
-    uint fuzzWeightStreamingTextureID;
-    uint fuzzRoughnessStreamingTextureID;
 };
 
 struct TextureStreamingGPUInfo {

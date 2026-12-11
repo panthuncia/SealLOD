@@ -94,7 +94,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
 | 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | Done 2026-12-11 (§5) |
 | 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. || Done 2026-12-11 (§5) |
-| 14e | Rows and templates | `MaterialEvalInfo` (with `materialTextureResolve.hlsl` and its pass), `OpenPBRMaterialInfo` (the program pixel's coat and fuzz flags come from metadata), the slab row's template fields, `SlabProgramRegistry`, the SlabGraph lowering, the template bits in the compile flags. `MaterialInfo` shrinks to a host row (textures, raster flags, OMM identity; every evaluation field goes, §4); it cannot go, since the program host, CLod's raster and displacement hosts and SARP read it. SlabCore's `ProgramTemplate` goes here too (§4). | Build, ctest, images equal to 14d. | |
+| 14e | Rows and templates | `MaterialEvalInfo` (with `materialTextureResolve.hlsl` and its pass), `OpenPBRMaterialInfo` (the program pixel's coat and fuzz flags come from metadata), the slab row's template fields, `SlabProgramRegistry`, the SlabGraph lowering, the template bits in the compile flags. `MaterialInfo` shrinks to a host row (textures, raster flags, OMM identity; every evaluation field goes, §4); it cannot go, since the program host, CLod's raster and displacement hosts and SARP read it. SlabCore's `ProgramTemplate` goes here too (§4). | Build, ctest, images equal to 14d. || Done 2026-12-11 (§5) |
 | 14f | Program slots; `MaterialCompileFlags` goes | The compile-flag slot registry becomes (program, geometry variant) slots plus a terrain key. Mesh and palette records lose the compile-flag ids. `MaterialEvalVariants.h` and the material `PSO_*` defines go (`PSO_TERRAIN` and the CLod geometry defines stay). `DrawWorkloadKey` is keyed by blend, alpha test and phase (recipe cache version bump). The preprocess warms programs and a fixed terrain list. SARP's `AssetBridge` compile-flag evaluation (dead today) goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against PT; T4 SaveLab green with the performance gates; warm load compiles nothing. | |
 
 ## 4. Owner decisions (decided 2026-12-09)
@@ -3530,6 +3530,75 @@ published (`BrMaterialPrograms.cpp`, the forward hold in `Upload`). Drawing thos
 instead does not remove them: nothing guarantees the proxy's bucket is published either, so a held row can still have no
 program bucket. Removing the stubs needs the raster passes to skip fixed blend buckets (no pipeline, no draw) while rows
 are held, which fits 14f's `DrawWorkloadKey` rework (blend, alpha test and phase).
+
+### Stage 14e: rows and templates (done 2026-12-11)
+
+After 14d nothing evaluated content from the fixed rows: programs read their own records, and terrain reads only the host
+fields of `MaterialInfo`. 14e deletes the rows, the template machinery and the lowering that fed them.
+
+**Deleted.** Shaders: `MaterialEvalInfo` and `OpenPBRMaterialInfo` (`structs.hlsli`), `materialTextureResolve.hlsl` with
+its root constants and `ResolveMaterialTextureDescriptorsPass`, `Include/materialBindingSpan.hlsli`, the module's
+`slabTemplateIds.hlsli`, the eval-descriptor resolve in the texture host and `materials_evaluation.hlsli`'s defaults, and
+`MakeSlabMaterialBaseFromRow` / `DefaultOpenPBRMaterialInfo` (terrain uses `MakeSlabMaterialBaseOpenPBRDefaults`). CPU:
+`PerMaterialEvalCB`, `PerMaterialOpenPBRCB`, `PerMaterialSlabCB`, `MaterialGpuTypes.h`, `MaterialPrograms.h/.cpp`,
+`SlabProgramRegistry.h/.cpp` and its test, `MaterialDescriptionLowering.h/.cpp`, `MaterialSlabRow.h`, `SlabLoweringTests`,
+the binding-span allocator, `Materials::Rows`, `ClosureMaterialRowNames`, CLod's `materials.resolve-compact` interface,
+`VISUTIL_USE_COMPACT_MATERIAL_EVAL`, the compile flags' template bits (31-33 now free), `PSO_SLAB_TEMPLATE`,
+`Material::GetSlabRow`/`SetOpenPBRMaterialDataIndex`/backend stats, the `material.backend` and `slab.report` commands
+(`WriteSlabReport`, `SlabReport.cs`) and SARP's `material_backend_*` benchmark output. The store publishes two tables, base
+(variant 1) and coverage (variant 6); variants 2-5 are retired.
+
+**`MaterialInfo` is a host row** (80 bytes, `PerMaterialCB` mirrors it): texture flags, height map and UV set, terrain set,
+geometric displacement range, OMM identity, source material id, semantic family, surface flags, glint parameters, the
+diagnostic reason and the record flags. The CPU keeps the full description as `MaterialData` (`ShaderBuffers.h`), which
+`MakePerMaterialCB` packs. The binding entries (coat and fuzz textures) stay on the CPU only: coverage-row texture
+resolution, change detection and streaming feedback use them; no GPU table holds them.
+
+**SlabCore.** `ProgramTemplate`, `ClassifyTemplate` and `ProgramInfo::programTemplate` are gone; `AnalyzeProgram` takes no
+diagnostics. A compiler tier is acceptable when it fits the closure budget and the albedo error, with no template
+requirement, so a `Mix(Layer, Layer)` graph now selects its full tier (the tests check closure counts instead). The storage
+header's bits 7-9 are kept and always written 0, so the storage layout does not change.
+
+**Choices.**
+- The program pixel's record flags (metal, coat, fuzz, glint: bits 8, 9, 10, 12) come from the host row's `recordFlags`,
+  which the store computes from the material's factors (`CaptureMaterialData`), not from program metadata as the row text
+  suggested. It is one CPU expression with the same result as the old row fields; moving it to metadata needs no shader
+  change.
+- Dead, left for later: the texture host's `MaterialsHostEnterMaterialFeedback` and `MaterialsHostRecordMaterialFootprint`
+  have no callers, so the per-material footprint feedback the CPU still decodes (`SetMaterialFeedbackTextures`) receives
+  nothing from them; programs report footprints per coordinate base (3e).
+
+**Gate (demo, 14d exe against 14e exe, same launch settings).** The 14d runs used a runtime directory whose shaders came from
+a worktree at BR 021ee1ef. HDR, `material_image_compare.py`; the 14d record's noise row applies.
+
+| Mode | Capture 1: mean_abs / tile_max / ratio | Capture 2 |
+|---|---|---|
+| Deferred VSM, AVBOIT, RT reflections | 0.0039 / 0.016 / 1.0001 | 0.0038 / 0.021 / 0.9998 |
+| Stochastic, AVBOIT, RT reflections | 0.0038 / 0.018 / 1.0000 | 0.0038 / 0.022 / 1.0000 |
+| Deep visibility, RT reflections | 0.0031 / 0.025 / 1.0001 | 0.0029 / 0.018 / 1.0000 |
+| Path traced, 64 spp | 1.9e-6 / 0.0066 / 1.0000 | 1.5e-6 / 0.0026 / 1.0000 |
+| Displaced panel (`objectReyesDisplacementScale` 1) | 0.0058 / 0.015 / 1.0000 | |
+
+Deep visibility ran with reflections this time (14d's row did not), hence the larger mean. Every mode's `old_path_peak`
+stayed empty; 18 rows live, 2 forward, 18 ray hit (panel: 1 live). The first 14e demo launch compiled the demo's shaders
+(the preprocess warms SARP's set, not the demo's) and was discarded.
+
+**Terrain (SaveLab census pose, deterministic `frame.capture`, `SARP_FRAME_CAPTURE_LIT`).** One 14d launch per mode (the
+deployed 14d host with its `shaders` link pointed at the worktree for the run) against one 14e launch after the preprocess.
+
+| Pair | Stochastic + RT reflections, lit HDR | Upscaled | Path traced, lit HDR | Upscaled |
+|---|---|---|---|---|
+| 14e against 14d (mean_abs / p99 / ratio) | 0.0182 / 0.453 / 0.9998 | 0.0117 / 0.234 / 1.0013 | 0.330 / 3.90 / 1.0001 | 0.0262 / 0.275 / 0.9999 |
+
+Inside the 14c noise row (stochastic lit 0.0178 / 0.446, path traced lit 0.335 / 3.96). Old-path counters: every content
+field 0; terrain bin pixels and terrain hits as in 14d. 0 compiled in both 14e launches. Both hosts log "GetCompletedValue
+called with a stale timeline handle" errors (14d too, so not this stage).
+
+**Build and tests.** `build.cmd 16 all` with deploy (one fix: the material readback's table check); preprocess exit 0, NIF
+payload and USD manifest caches rebuilt (the converter fingerprint covers `Material.cpp`, `MaterialDescription.h` and
+`USDMaterialConversion.cpp`). ctest 172 of 172 passed (174 before; `SlabLoweringTests` and `SlabProgramRegistryTests` are
+gone). `renderer-header-inventory.json` regenerated; `generated/BuiltinResources.h` regenerated without
+`PerMaterialOpenPBRDataBuffer`.
 
 ## 6. Stage 1 detail
 

@@ -39,21 +39,8 @@ enum MaterialCompileFlags : uint64_t {
 	MaterialCompileMultipleUvSets = 1ull << 28, // Textures on more than one UV set (SamplesMultipleUvSets).
 	MaterialCompileObjectSpaceNormalMap = 1ull << 29, // A model-space normal map (UsesObjectSpaceNormalMap).
 	// Bit 30 is free (it selected the slab lighting path before every material was a slab, P5b.4).
-	// Bits 31-33: the slab program template (slab::ProgramTemplate; docs/material P3.2), never 0 on a material. A small
-	// field rather than a bit per feature, so the shader key grows by templates, not by authored topologies.
-	MaterialCompileSlabTemplateMask = 7ull << 31,
+	// Bits 31-33 are free (they held the slab program template until Materials_Cutover.md stage 14e).
 };
-
-inline constexpr uint32_t kMaterialCompileSlabTemplateShift = 31;
-
-inline MaterialCompileFlags WithMaterialSlabTemplate(MaterialCompileFlags flags, uint32_t programTemplate) {
-	const uint64_t field = (static_cast<uint64_t>(programTemplate) << kMaterialCompileSlabTemplateShift) & MaterialCompileSlabTemplateMask;
-	return static_cast<MaterialCompileFlags>((static_cast<uint64_t>(flags) & ~static_cast<uint64_t>(MaterialCompileSlabTemplateMask)) | field);
-}
-
-inline uint32_t GetMaterialSlabTemplate(MaterialCompileFlags flags) {
-	return static_cast<uint32_t>((static_cast<uint64_t>(flags) & MaterialCompileSlabTemplateMask) >> kMaterialCompileSlabTemplateShift);
-}
 
 inline MaterialCompileFlags operator|=(MaterialCompileFlags& a, MaterialCompileFlags b) {
 	a = static_cast<MaterialCompileFlags>(static_cast<uint64_t>(a) | static_cast<uint64_t>(b));

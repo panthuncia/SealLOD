@@ -133,25 +133,12 @@ inline bool SamplesMultipleUvSets(const MaterialDescription& d) {
     return multiple;
 }
 
-// How each live material renders (docs/material/Slab_Implementation_Plan.md P5, P5b.3): every material is a slab; one whose
-// program no material-evaluation template writes renders as one slab of its base (Single). Counted per content family by
-// GetMaterialBackendStats.
-struct MaterialBackendFamilyStats {
-    uint32_t slab = 0;            // rendered as its lowered program
-    uint32_t fallbackSingle = 0;  // no evaluation template writes the program (a mix); rendered as Single
-};
-struct MaterialBackendStats {
-    MaterialBackendFamilyStats families[static_cast<size_t>(MaterialSourceFamily::Count)];
-};
-MaterialBackendStats GetMaterialBackendStats();
-
-// The technique a description renders with: passes, raster flags and compile flags (the compile flags' slab template
-// included). Defined in Material.cpp, which owns the slab lowering.
+// The technique a description renders with: passes, raster flags and compile flags. Defined in Material.cpp.
 TechniqueDescriptor PickTechnique(const MaterialDescription& d);
 
 class Material {
 public:
-    // An importer's material, tagged with the content family it came from (GetMaterialBackendStats).
+    // An importer's material, tagged with the content family it came from (MaterialDescription::sourceFamily).
     static std::shared_ptr<Material> CreateShared(const MaterialDescription& desc, MaterialSourceFamily family) {
         MaterialDescription tagged = desc;
         tagged.sourceFamily = family;
@@ -311,19 +298,17 @@ public:
         material->m_extensionKind = desc.extensionKind;
         material->SetLogicalTextureSourcePaths(desc);
         material->m_additionalTextures = desc.additionalTextures;
-        material->RecordBackend(desc);
+        material->RecordProgramSource(desc);
         return material;
     }
     ~Material();
-    // Sets the material's slab row and counts it in GetMaterialBackendStats while it lives (CreateShared from a description
-    // calls it).
-    void RecordBackend(const MaterialDescription& desc);
+    // Keeps the description for content programs and its content family (CreateShared from a description calls it).
+    void RecordProgramSource(const MaterialDescription& desc);
 
     void SetHeightmap(std::shared_ptr<TextureAsset> heightmap);
     void SetTextureScale(float scale);
     void SetHeightmapScale(float scale);
     void SetCompileFlagsID(uint32_t id);
-    void SetOpenPBRMaterialDataIndex(uint32_t index);
     void MergeReyesUvDensity(DirectX::XMFLOAT2 density);
     DirectX::XMFLOAT2 GetReyesUvDensity() const { return m_materialData.reyesUvDensity; }
     void SetTerrainSetIndex(uint32_t index, bool terrainParallaxCapable = false);
@@ -356,10 +341,8 @@ public:
     }
     uint32_t GetMaterialID() const { return m_materialID; }
     uint32_t GetDiagnosticReason() const { return m_diagnosticReason; }
-    PerMaterialCB const& GetData() const { return m_materialData; }
-    // The slab instance row, without its program id (BuildSlabMaterialRow).
-    PerMaterialSlabCB const& GetSlabRow() const { return m_slabRow; }
-    // The description the material was created from (RecordBackend), kept for content programs (docs/material/
+    MaterialData const& GetData() const { return m_materialData; }
+    // The description the material was created from (RecordProgramSource), kept for content programs (docs/material/
     // Materials_Cutover.md stage 2); null for a material made another way. SetBaseColor keeps it current.
     std::shared_ptr<const MaterialDescription> GetProgramSource() const { return m_programSource; }
     bool IsObjectReyesAtlasHeightMaterial() const {
@@ -414,15 +397,11 @@ private:
     float m_roughnessFactor;
     DirectX::XMFLOAT4 m_baseColorFactor;
     DirectX::XMFLOAT4 m_emissiveFactor;
-    PerMaterialCB m_materialData = { 0 };
-    PerMaterialSlabCB m_slabRow = {};
+    MaterialData m_materialData = {};
     PSOFlags m_psoFlags;
     TechniqueDescriptor m_technique;
     MaterialModel m_materialModel = MaterialModel::LegacyPreviewSurface;
     MaterialSourceFamily m_sourceFamily = MaterialSourceFamily::Unknown;
-    // RecordBackend's entry: which counters this material holds (kNotRecorded until then).
-    static constexpr uint32_t kNotRecorded = 0xffffffffu;
-    uint32_t m_backendCategory = kNotRecorded;
     std::shared_ptr<const MaterialDescription> m_programSource;
     OpenPBRMaterialParameters m_openPBRMaterial = {};
     OpenPBRTextureBindings m_openPBRTextures = {};

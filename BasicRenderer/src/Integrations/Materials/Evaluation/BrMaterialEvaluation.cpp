@@ -22,7 +22,6 @@
 #include "BuiltinResources.h"
 #include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
-#include "Integrations/Materials/Evaluation/RenderPasses/ResolveMaterialTextureDescriptorsPass.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "Integrations/Terrain/BrTerrain.h"
@@ -135,13 +134,11 @@ namespace br::render {
                 Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::PerMeshBuffer,
                 Builtin::CLod::AssemblyMaterialBases, Builtin::CameraBuffer, Builtin::NormalMatrixBuffer,
                 Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
-                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, "Builtin::PerMaterialEvalDataBuffer",
+                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer,
                 Builtin::Material::TextureStreamingMetadataBuffer,
-                kMaterialResolvedTextureDescriptorsResource, // ResolveMaterialTextureDescriptorsPass
                 Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
-                Builtin::SkeletonResources::InverseSkinMatrices, Builtin::PerMaterialOpenPBRDataBuffer, ::materials::res::Rows::Slab,
-                ::materials::res::Rows::BindingSpans); // MATERIAL_EVAL_BINDING_SPANS
+                Builtin::SkeletonResources::InverseSkinMatrices);
             // Compiled program bins (materials_program_host.hlsli, materials_program_pixel.hlsli).
             builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
                 program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
@@ -244,7 +241,7 @@ namespace br::render {
                 Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
                 Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
-                Builtin::SkeletonResources::InverseSkinMatrices, Builtin::PerMaterialOpenPBRDataBuffer);
+                Builtin::SkeletonResources::InverseSkinMatrices);
             builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
                 program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
             // Materials seen in reflections ask for their mips like any others.
@@ -352,7 +349,6 @@ namespace br::render {
             defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
         // The resolve's configuration for the terrain bins (clodResolveCommon.hlsli).
         defines.push_back({ L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1" });
-        defines.push_back({ L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1" });
         defines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });
         defines.push_back({ L"MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS", L"1" });
         defines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });

@@ -297,43 +297,16 @@ namespace {
 		}
 	}
 
-	void TestTemplates() {
-		Builder t;
-		const NodeId s = t.Plastic({ 0.5, 0.5, 0.5 }, 0.5);
-		const NodeId m = t.Metal({ 0.9, 0.9, 0.9 }, 0.3);
-		const NodeId c = t.Coat(0.04, 0.1, { 1.0, 1.0, 1.0 }, 1.0e-3);
-		const ValueId w = t.b.Texture(t.Texture("mask.png"), 1);
-		const NodeId mix = t.b.Mix(t.b.Weight(s, w), m, t.b.Constant(0.3));
-		const NodeId shapes[] = {
-			s,
-			t.b.Weight(s, w),
-			mix,
-			t.b.Layer(c, m, t.b.Constant(1.0e-3)),
-			t.b.Layer(t.b.Weight(c, w), mix, t.b.Constant(1.0e-3)),
-			t.b.Mix(t.b.Layer(c, m, t.b.Constant(1.0e-3)), s, t.b.Constant(0.5)),
-			t.b.Layer(t.b.Weight(t.Fuzz({ 0.9, 0.9, 0.9 }, 0.5), w), t.b.Layer(c, m, t.b.Constant(1.0e-3)), t.b.Constant(0.0)),
-		};
-		const ProgramTemplate expected[] = { ProgramTemplate::Single, ProgramTemplate::SingleCoverage, ProgramTemplate::Mix2, ProgramTemplate::Layer,
-			ProgramTemplate::LayerMix2, ProgramTemplate::Unsupported, ProgramTemplate::Layer2 };
-		SlabGraph g = t.Finish(shapes[0]);
-		for (size_t i = 0; i < std::size(shapes); ++i) {
-			g.root = shapes[i];
-			const ProgramTemplate got = AnalyzeProgram(g).programTemplate;
-			Require(got == expected[i], std::string("shape ") + std::to_string(i) + " classified as " + ProgramTemplateName(got));
-		}
-	}
-
 	void TestTiers() {
 		for (double scratch : { 0.0, 0.35 }) {
 			const SlabGraph g = VarnishedMetal(scratch);
 			const CompileResult r = CompileSurface(g);
 			Require(r.valid && r.tiers.size() == 3, "varnished metal should compile three tiers");
 			const uint32_t closures = scratch == 0.0 ? 2u : 3u; // scratch 0 prunes the plastic
-			const ProgramTemplate full = scratch == 0.0 ? ProgramTemplate::Layer : ProgramTemplate::LayerMix2;
-			Require(r.tiers[2].closureCount == closures && r.tiers[2].program.programTemplate == full, "tier 4 keeps every closure");
+			Require(r.tiers[2].closureCount == closures, "tier 4 keeps every closure");
 			Require(r.tiers[2].albedoError == 0.0, "the full tier is exact");
-			Require(r.tiers[1].closureCount == 2 && r.tiers[1].program.programTemplate == ProgramTemplate::Layer, "tier 2 keeps the coat");
-			Require(r.tiers[0].closureCount == 1 && r.tiers[0].program.programTemplate == ProgramTemplate::Single, "tier 1 is one slab");
+			Require(r.tiers[1].closureCount == 2, "tier 2 keeps the coat");
+			Require(r.tiers[0].closureCount == 1, "tier 1 is one slab");
 			for (const TierResult& tier : r.tiers) {
 				Require(tier.coverageError < 1.0e-12, "a tier changed coverage");
 			}
@@ -389,8 +362,7 @@ namespace {
 			Builder t;
 			const SlabGraph g = t.Finish(t.b.Layer(t.Fuzz({ 1.0, 1.0, 1.0 }, 0.5), t.Plastic({ 0.5, 0.5, 0.5 }, 0.5), t.b.Constant(0.0)));
 			const CompileResult r = CompileSurface(g);
-			Require(r.valid && r.tiers.back().closureCount == 2 && r.tiers.back().program.programTemplate == ProgramTemplate::Layer,
-				"a fully covering fuzz must keep the base beneath it");
+			Require(r.valid && r.tiers.back().closureCount == 2, "a fully covering fuzz must keep the base beneath it");
 		}
 		{
 			Builder t;
@@ -405,9 +377,8 @@ namespace {
 				}
 				return false;
 			};
-			Require(r.tiers[2].closureCount == 3 && r.tiers[2].program.programTemplate == ProgramTemplate::Layer2 && hasFuzz(r.tiers[2].graph),
-				"tier 4 keeps the fuzz, the coat and the base (Layer2)");
-			Require(r.tiers[1].closureCount == 2 && r.tiers[1].program.programTemplate == ProgramTemplate::Layer && hasFuzz(r.tiers[1].graph),
+			Require(r.tiers[2].closureCount == 3 && hasFuzz(r.tiers[2].graph), "tier 4 keeps the fuzz, the coat and the base");
+			Require(r.tiers[1].closureCount == 2 && hasFuzz(r.tiers[1].graph),
 				"tier 2 fits the coat and keeps the fuzz");
 			Require(r.tiers[0].closureCount == 1 && !hasFuzz(r.tiers[0].graph), "tier 1 is one slab");
 			bool fuzzLost = false;
@@ -423,22 +394,24 @@ namespace {
 	}
 
 	void TestFallbackAndReport() {
-		// Mix(Layer, Layer) has no template at four closures; tier 2 fits both layers into Mix2.
+		// Mix(Layer, Layer): the full tier keeps its four closures exactly; tier 2 fits both layers into a mix of two slabs.
 		Builder t;
 		const NodeId l1 = t.b.Layer(t.Coat(0.04, 0.1, { 0.9, 0.9, 0.9 }, 1.0e-3), t.Metal({ 0.9, 0.6, 0.3 }, 0.3), t.b.Constant(1.0e-3), "left");
 		const NodeId l2 = t.b.Layer(t.Coat(0.05, 0.3, { 0.7, 0.8, 0.9 }, 1.0e-3), t.Plastic({ 0.2, 0.4, 0.6 }, 0.5), t.b.Constant(1.0e-3), "right");
 		const SlabGraph g = t.Finish(t.b.Mix(l1, l2, t.b.Constant(0.5)));
 		const CompileResult r = CompileSurface(g);
-		Require(r.tiers[2].program.programTemplate == ProgramTemplate::Unsupported && !r.tiers[2].acceptable, "Mix(Layer, Layer) has no template");
-		Require(r.tiers[1].program.programTemplate == ProgramTemplate::Mix2, "tier 2 should fit both layers");
+		Require(r.tiers[2].closureCount == 4 && r.tiers[2].acceptable, "the full tier of a mix of layers is acceptable");
+		Require(r.tiers[1].closureCount == 2, "tier 2 should fit both layers");
 		std::printf("  mix of layers: tier errors 1 closure %.3f, 2 closures %.3f\n", r.tiers[0].albedoError, r.tiers[1].albedoError);
-		Require(r.selectedTier == 1, "tier 2 should be selected");
-		const std::string report = FormatCompileReport(g, r, [](ProgramTemplate) { return 123u; });
-		for (const char* needle : { "material \"test\"", "tier 2: template mix2", "[selected]", "fitted layer", "123 instructions" }) {
+		Require(r.selectedTier == 2, "the full tier should be selected");
+		const std::string report = FormatCompileReport(g, r);
+		for (const char* needle : { "material \"test\"", "tier 2: 2 closures", "[selected]", "fitted layer" }) {
 			Require(report.find(needle) != std::string::npos, std::string("report lacks \"") + needle + "\":\n" + report);
 		}
+		// Below four closures every tier approximates the layers, so an exact budget leaves no tier.
 		CompileOptions strict;
 		strict.acceptableError = 0.0;
+		strict.maxClosures = 2;
 		const CompileResult none = CompileSurface(g, strict);
 		Require(none.selectedTier < 0 && HasDiagnostic(none, DiagnosticCode::FallbackTaken, Severity::Warning), "expected the fallback");
 	}
@@ -457,7 +430,6 @@ int main() {
 		{ "OptimizePreservesSurface", TestOptimizePreservesSurface },
 		{ "Expansion", TestExpansion },
 		{ "VisibilitySlice", TestVisibilitySlice },
-		{ "Templates", TestTemplates },
 		{ "Tiers", TestTiers },
 		{ "Fuzz", TestFuzz },
 		{ "FallbackAndReport", TestFallbackAndReport },

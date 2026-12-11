@@ -228,9 +228,8 @@ namespace br::diagnostics {
 	std::string DescribeMaterialForPick(const Material& material)
 	{
 		const MaterialDescription desc = material.ToCacheDescription();
-		const auto& data = material.GetData();
-		std::string text = std::format("'{}' id={} slot={} srcId=0x{:016x} sampling={} displace={} [{}, {}] heightScale={}",
-			desc.name, material.GetMaterialID(), data.openPBRMaterialDataIndex, desc.sourceMaterialIdentity,
+		std::string text = std::format("'{}' id={} srcId=0x{:016x} sampling={} displace={} [{}, {}] heightScale={}",
+			desc.name, material.GetMaterialID(), desc.sourceMaterialIdentity,
 			static_cast<int>(desc.objectSurfaceSamplingMode), desc.enableGeometricDisplacement ? 1 : 0,
 			desc.geometricDisplacementMin, desc.geometricDisplacementMax, desc.heightMapScale);
 		const auto texture = [&](const char* label, const TextureAndConstant& binding) {

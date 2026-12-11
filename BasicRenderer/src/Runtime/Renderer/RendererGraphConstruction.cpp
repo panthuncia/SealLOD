@@ -2275,7 +2275,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
         org::ExternalInsertPoint terrainInsert;
         if (m_pipelineRecipe.Contains<br::pipeline::VisibilityMaterialBinningTechnique>()) terrainInsert.after.push_back("BuildMaterialIndirectCommandBufferPass");
         if (m_pipelineRecipe.Contains<br::pipeline::TerrainRegionMaterialEvaluationTechnique>()) terrainInsert.before.push_back("TerrainRegionCounterResetPass");
-        if (m_pipelineRecipe.Contains<br::pipeline::MaterialEvaluationTechnique>()) terrainInsert.before.push_back("ResolveMaterialTextureDescriptorsPass");
+        if (m_pipelineRecipe.Contains<br::pipeline::MaterialEvaluationTechnique>()) terrainInsert.before.push_back("EvaluateMaterialGroupsPass");
         if (terrainInsert.after.empty() && terrainInsert.before.empty()) terrainInsert = org::ExternalInsertPoint::End();
         makers["Terrain"] = [terrainState = in.terrain, rvt = in.terrainRvt, terrainInsert]() -> ExtensionPtr {
             return br::render::MakeBrTerrainExtension(terrainState, rvt, terrainInsert);

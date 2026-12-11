@@ -1555,14 +1555,6 @@ std::vector<DxcDefine> PSOManager::GetShaderDefines(UINT psoFlags, MaterialCompi
         macro.Name = L"PSO_OBJECT_SPACE_NORMAL_MAP";
         defines.insert(defines.begin(), macro);
     }
-    if (const uint32_t slabTemplate = GetMaterialSlabTemplate(static_cast<MaterialCompileFlags>(materialFlags)); slabTemplate != 0u) {
-        // The template id (slabTemplateIds.hlsli): what the evaluation writes to deferred storage (canonicalSurface.hlsl).
-        static constexpr const wchar_t* kTemplateIds[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7" };
-        DxcDefine macro;
-        macro.Value = kTemplateIds[slabTemplate & 7u];
-        macro.Name = L"PSO_SLAB_TEMPLATE";
-        defines.insert(defines.begin(), macro);
-    }
     if (materialFlags & MaterialCompileFlags::MaterialCompileObjectTriplanar) {
         DxcDefine macro;
         macro.Value = L"1";

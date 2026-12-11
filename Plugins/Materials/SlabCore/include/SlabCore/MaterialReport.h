@@ -1,7 +1,7 @@
 #pragma once
 
 // The per-program report (Materials_Overhaul_Plan.md §4.1 stage 8's metadata, §4.2; docs/material/Materials_Compiler.md §10):
-// what a program is and costs, as text for people and as JSON for tools. It is the seed of `slab.report`'s replacement.
+// what a program is and costs, as text for people and as JSON for tools. It replaces the deleted `slab.report`.
 //
 // Sections: identity (hash, versions), structure (canonical nodes by class, samples, custom nodes, compile statistics), outputs,
 // slices (requirement masks and streams, providers, slots, roles, dynamic values), constant layouts per slot class, binding

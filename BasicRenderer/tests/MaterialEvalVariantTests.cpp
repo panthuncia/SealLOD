@@ -21,9 +21,9 @@ bool HasFlag(MaterialCompileFlags flags, MaterialCompileFlags flag)
     return (static_cast<uint64_t>(flags) & static_cast<uint64_t>(flag)) != 0u;
 }
 
-PerMaterialCB DisplacedMaterialData(float minHeight = 0.0f, float maxHeight = 1.0f)
+MaterialData DisplacedMaterialData(float minHeight = 0.0f, float maxHeight = 1.0f)
 {
-    PerMaterialCB data{};
+    MaterialData data{};
     data.geometricDisplacementEnabled = 1u;
     data.geometricDisplacementMin = minHeight;
     data.geometricDisplacementMax = maxHeight;
@@ -32,7 +32,7 @@ PerMaterialCB DisplacedMaterialData(float minHeight = 0.0f, float maxHeight = 1.
 
 void TestVariantComposition()
 {
-    const PerMaterialCB ordinary{};
+    const MaterialData ordinary{};
     auto variants = ComposeMaterialEvalVariantSet(MaterialCompileNone, 0u, true, ordinary);
     Require(!variants.hasDistinctReyes && variants.reyes == variants.regular,
         "ordinary CLod material must alias Reyes to its regular variant");
@@ -178,23 +178,6 @@ void TestRasterBucketTraits()
 }
 }
 
-// The slab template (docs/material P3.2) is a 3-bit field in the evaluation shader key: it survives the key, is a material
-// feature rather than a geometry variant, and setting it replaces the previous value.
-void TestSlabTemplateField()
-{
-    const MaterialCompileFlags base = static_cast<MaterialCompileFlags>(MaterialCompileNormalMap | MaterialCompileObjectSpaceNormalMap);
-    for (uint32_t id = 0; id < 8; ++id) {
-        const MaterialCompileFlags flags = WithMaterialSlabTemplate(base, id);
-        Require(GetMaterialSlabTemplate(flags) == id, "the slab template must round-trip");
-        Require(GetMaterialSlabTemplate(GetMaterialEvaluationShaderKey(flags)) == id, "the shader key must keep the slab template");
-        Require(GetMaterialCompileGeometryVariant(flags) == MaterialCompileNone, "the slab template is not a geometry variant");
-        Require((static_cast<uint64_t>(flags) & ~static_cast<uint64_t>(MaterialCompileSlabTemplateMask)) == static_cast<uint64_t>(base),
-            "the slab template must not touch other flags");
-    }
-    Require(GetMaterialSlabTemplate(WithMaterialSlabTemplate(WithMaterialSlabTemplate(base, 5u), 1u)) == 1u,
-        "setting the slab template must replace the old one");
-}
-
 int main()
 {
     try {
@@ -202,7 +185,6 @@ int main()
         TestGeometryMaterialSplit();
         TestSlotLifecycle();
         TestRasterBucketTraits();
-        TestSlabTemplateField();
         std::cout << "MaterialEvalVariantTests passed\n";
         return 0;
     }

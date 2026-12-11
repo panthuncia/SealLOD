@@ -361,7 +361,7 @@ public:
             Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap,
             Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
             Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms, Builtin::SkeletonResources::SkinningInstanceInfo,
-            Builtin::NormalMatrixBuffer, "Builtin::PerMaterialEvalDataBuffer", Builtin::PerMaterialOpenPBRDataBuffer,
+            Builtin::NormalMatrixBuffer,
             Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices, Builtin::Environment::InfoBuffer,
             Builtin::Environment::IrradianceSHBuffer, // the bright cone (pathTracingLights.hlsli)
             Builtin::Noise::BlueNoise2D);

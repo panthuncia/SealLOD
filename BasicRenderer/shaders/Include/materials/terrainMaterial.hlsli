@@ -65,10 +65,10 @@ TerrainSurface BrTerrainEvaluate(uint materialFlags, uint terrainSetIndex, float
 // The terrain's closure 0: the slab's base layer from its albedo and metalness with the OpenPBR defaults.
 SlabMaterialBase BrTerrainSlabBase(TerrainSurface surface)
 {
-    return MakeSlabMaterialBaseFromRow(surface.albedo, surface.metallic, DefaultOpenPBRMaterialInfo());
+    return MakeSlabMaterialBaseOpenPBRDefaults(surface.albedo, surface.metallic);
 }
 
-// The fragment of an opaque surface where nothing stored it, from its closure 0 (MakeSlabMaterialBaseFromRow) and its own values:
+// The fragment of an opaque surface where nothing stored it, from its closure 0 (MakeSlabMaterialBaseOpenPBRDefaults) and its own values:
 // what a terrain ray hit fills from its surface (BrTerrainFillFragment).
 void FillFragmentInfoFromBase(inout FragmentInfo ret, in SlabMaterialBase base, in float3 normalWS, in float perceptualRoughness, in float3 emissive,
     in float ambientOcclusion, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool isFrontFace, in uint materialFlags)

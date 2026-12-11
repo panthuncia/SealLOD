@@ -69,7 +69,7 @@ namespace br::materials {
 				return s;
 			}
 
-			// A scalar slot: its first channel, else the fallback (LowerMaterialDescription's rule).
+			// A scalar slot: its first channel, else the fallback (the old lowering's rule).
 			library::TextureSlot ScalarSlot(const TextureAndConstant& slot, uint8_t fallback) {
 				library::TextureSlot s = Slot(slot, false);
 				s.channels[0] = slot.channels.empty() ? fallback : ChannelIndex(slot.channels[0], 3);
@@ -190,7 +190,7 @@ namespace br::materials {
 
 			// A registered closure kind (stage 4e): the base becomes the kind's closure through its schema, the description's
 			// parameters its record. The fixed path builds closure 0 from the base's Slab values and EncodeRecord(parameters)
-			// (MaterialDescriptionLowering; materialSurfaceWrite.hlsli until stage 14d), so the kind renders as its base when the schema cannot say the same:
+			// (the old lowering until stage 14e; materialSurfaceWrite.hlsli until stage 14d), so the kind renders as its base when the schema cannot say the same:
 			// it lacks a Slab input the base sets, it has no glint inputs for a glint, or the record the schema's inputs make (the
 			// parameters padded with the inputs' defaults, or cut to their count) encodes differently from the parameters themselves.
 			void KindArguments(library::OpenPBRSurfaceArguments& a) {
@@ -250,7 +250,7 @@ namespace br::materials {
 			library::OpenPBRSurfaceArguments a;
 			a.name = m_desc.name.empty() ? std::string("material") : m_desc.name;
 
-			// Base colour B, metalness m, roughness r and the two F0 sources, as LowerMaterialDescription states them.
+			// Base colour B, metalness m, roughness r and the two F0 sources, as the old lowering stated them.
 			a.baseColorTexture = ColorSlot(m_desc.baseColor);
 			a.metalnessTexture = ScalarSlot(m_desc.metallic, 0);
 			a.roughnessTexture = ScalarSlot(m_desc.roughness, 0);

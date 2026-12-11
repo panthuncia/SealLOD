@@ -21,7 +21,7 @@ enum class MaterialModel : uint32_t {
 };
 
 // The content family a description came from (docs/material/Slab_Implementation_Plan.md P5): set by each importer, kept
-// through Material::Describe, and counted per backend (GetMaterialBackendStats). Append only: the values are reported.
+// through Material::Describe. Append only: the values are reported.
 enum class MaterialSourceFamily : uint32_t {
     Unknown = 0,
     GlTF = 1,
@@ -134,7 +134,7 @@ struct MaterialUvTransform {
     bool IsIdentity() const { return offset.x == 0.0f && offset.y == 0.0f && scale.x == 1.0f && scale.y == 1.0f && rotation == 0.0f; }
 };
 
-// The transform as the GPU material tables store it (PerMaterialCB / PerMaterialEvalCB uvTransform*): the 2x2 linear part
+// The transform as the material data stores it (MaterialData / PerMaterialCoverageCB uvTransform*): the 2x2 linear part
 // minus identity, (m00 - 1, m01, m10, m11 - 1), and the offset, so a zero-initialized material row is the identity.
 // Shaders apply u' = u + dot(delta.xy, uv) + offset.x, v' = v + dot(delta.zw, uv) + offset.y. The rotation follows the
 // Khronos glTF sample renderer: u' = cos * sx * u + sin * sy * v, v' = -sin * sx * u + cos * sy * v.
@@ -152,7 +152,7 @@ inline void BuildMaterialUvTransformGpu(const MaterialUvTransform& transform, Di
 
 // A registered closure kind for the material's base (P5b.5; Materials/MaterialKinds.h): the kind's name (its SLAB_CLOSURE_KIND_
 // suffix, e.g. "EXTERNAL_DIFFUSE") and constant parameters it encodes into its 16-byte record. Empty name: the base is a Slab
-// closure. A name no module registered lowers as a Slab closure (LoweringReason::UnknownExtensionKind).
+// closure. A name no module registered renders as a Slab closure (MaterialDescriptionGraph).
 struct MaterialExtensionKind {
     std::string name;
     std::vector<float> parameters;

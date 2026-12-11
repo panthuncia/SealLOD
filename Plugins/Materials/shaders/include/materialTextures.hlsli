@@ -23,9 +23,6 @@
 //   uint MaterialsHostStreamedImage(uint streamingId)   the descriptor of the image streaming published for the texture;
 //                                          0xffffffff while it has none (or streamingId is 0)
 //   uint MaterialsHostResolveTextureDescriptor(uint descriptor, uint streamingId)   the streamed image, else descriptor
-//   uint MaterialsHostResolveEvalTextureDescriptor(uint slot, uint descriptor, uint streamingId)   the same inside material
-//                                          evaluation, where the host may have resolved the material's textures ahead
-//                                          (slot: a MATERIAL_RESOLVED_TEXTURE_* constant)
 //   bool MaterialsHostEnterMaterialFeedback()   opens a material evaluation's feedback scope; true for the outermost,
 //                                          which then reports its footprint
 //   void MaterialsHostRecordMaterialFootprint(uint feedbackSlot, float footprintLog2)   the finest footprint (log2 of the UV

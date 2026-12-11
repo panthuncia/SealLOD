@@ -6,17 +6,6 @@
 // CLod's visibility fetch reconstructs the pixel's geometry and evaluates the terrain on it (clodResolveCommon.hlsli), the
 // terrain writes its surface through the module's pieces (terrainSurfaceWrite.hlsli), and the debug output types add their
 // views after the write. Material evaluation's terrain bins (PSO_TERRAIN) and the terrain region pass compile it.
-//
-// The evaluation bins read the resolved texture table (materialTextureBinding.hlsli) and the material's binding span
-// (materialBindingSpan.hlsli). A writer that wants neither (terrain region evaluation) defines
-// MATERIALS_HOST_NO_EVALUATION_DEFAULTS before it includes the module's evaluation header.
-#if !defined(MATERIALS_HOST_NO_EVALUATION_DEFAULTS)
-// 0 keeps the binding but resolves through the streaming rows, for A/B with pso.recompile.
-#ifndef MATERIAL_EVAL_RESOLVED_TEXTURE_TABLE
-#define MATERIAL_EVAL_RESOLVED_TEXTURE_TABLE 1
-#endif
-#define MATERIAL_EVAL_BINDING_SPANS 1
-#endif
 
 #if !defined(PSO_TERRAIN)
 #error "MaterialsHost/materials_evaluation.hlsli evaluates terrain only (PSO_TERRAIN): content evaluates through its program"

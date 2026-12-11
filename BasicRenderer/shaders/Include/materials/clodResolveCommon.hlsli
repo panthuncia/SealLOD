@@ -43,12 +43,8 @@
 #include "include/clodResolveVoxel.hlsli"
 #include "include/materials/clodReyesDisplace.hlsli"
 
-// The material row the resolve reads: structs.hlsli's compact evaluation row under VISUTIL_USE_COMPACT_MATERIAL_EVAL, else the full row.
-#if defined(VISUTIL_USE_COMPACT_MATERIAL_EVAL)
-typedef MaterialEvalInfo ClodResolveMaterialInfo;
-#else
+// The material row the resolve reads (structs.hlsli's host row).
 typedef MaterialInfo ClodResolveMaterialInfo;
-#endif
 
 // Whether the material reads world-space position derivatives, so the fetch should compute them.
 bool CLodResolveNeedsWorldDerivatives(uint materialFlags)
@@ -64,14 +60,13 @@ void CLodResolveDisplaceReyesPatch(
     ClodCamera cam,
     PerFrameBuffer perFrame,
     ClodResolveMaterialInfo materialInfo,
-    MaterialEvalInfo reyesMaterialInfo,
     inout float3 patchPos0,
     inout float3 patchPos1,
     inout float3 patchPos2)
 {
     ClodReyesDisplacePatch(geo, cam, perFrame,
-        materialInfo.geometricDisplacementEnabled != 0u && (reyesMaterialInfo.materialFlags & MATERIAL_TERRAIN) != 0u,
-        materialInfo.heightUvSetIndex, reyesMaterialInfo, patchPos0, patchPos1, patchPos2);
+        materialInfo.geometricDisplacementEnabled != 0u && (materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u,
+        materialInfo.heightUvSetIndex, materialInfo, patchPos0, patchPos1, patchPos2);
 }
 
 // The terrain's surface at a geometry sample (terrainMaterial.hlsli, Materials_Cutover.md C5). Terrain replaces the sample's world derivatives with ones from its tangent plane. isReyesPatch and useReyesGeometricNormal are the
@@ -159,11 +154,7 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
 
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     const uint materialDataIndex = ClodHostMaterialDataIndex(geo.materialSlot);
-#if defined(VISUTIL_USE_COMPACT_MATERIAL_EVAL)
-    StructuredBuffer<ClodResolveMaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialEvalDataBuffer)];
-#else
     StructuredBuffer<ClodResolveMaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-#endif
 #if defined(VISUTIL_SPECIALIZED_MATERIAL_EVAL) && !defined(PSO_CLOD_REYES_PATCH)
     // Material evaluation loads the material just before sampling it: copied here, every field it reads was loaded here and
     // held through the triangle fetch, the barycentrics and the motion vector. Only the flags are needed before then.
@@ -172,27 +163,6 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
     materialInfo.materialFlags = materialDataBuffer[materialDataIndex].materialFlags;
 #else
     ClodResolveMaterialInfo materialInfo = materialDataBuffer[materialDataIndex];
-#endif
-    MaterialEvalInfo reyesMaterialInfo = (MaterialEvalInfo)0;
-#if defined(VISUTIL_USE_COMPACT_MATERIAL_EVAL)
-    reyesMaterialInfo = materialInfo;
-#else
-    reyesMaterialInfo.materialFlags = materialInfo.materialFlags;
-    reyesMaterialInfo.heightMapIndex = materialInfo.heightMapIndex;
-    reyesMaterialInfo.heightSamplerIndex = materialInfo.heightSamplerIndex;
-    reyesMaterialInfo.heightMapScale = materialInfo.heightMapScale;
-    reyesMaterialInfo.geometricDisplacementMin = materialInfo.geometricDisplacementMin;
-    reyesMaterialInfo.geometricDisplacementMax = materialInfo.geometricDisplacementMax;
-    reyesMaterialInfo.geometricDisplacementEnabled = materialInfo.geometricDisplacementEnabled;
-    reyesMaterialInfo.terrainSetIndex = materialInfo.terrainSetIndex;
-    reyesMaterialInfo.heightChannel = materialInfo.heightChannel;
-    reyesMaterialInfo.heightUvSetIndex = materialInfo.heightUvSetIndex;
-    reyesMaterialInfo.heightStreamingTextureID = materialInfo.heightStreamingTextureID;
-    reyesMaterialInfo.reyesUvDensity = materialInfo.reyesUvDensity;
-    reyesMaterialInfo.objectSurfaceTexelDensity = materialInfo.objectSurfaceTexelDensity;
-    reyesMaterialInfo.objectSurfaceSamplingMode = materialInfo.objectSurfaceSamplingMode;
-    reyesMaterialInfo.uvTransformLinearDelta = materialInfo.uvTransformLinearDelta;
-    reyesMaterialInfo.uvTransformOffset = materialInfo.uvTransformOffset;
 #endif
     uint materialFlags = materialInfo.materialFlags;
     const float reyesObjectNormalMapBlend = isReyesPatch
@@ -218,7 +188,6 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
             cam,
             perFrame,
             materialInfo,
-            reyesMaterialInfo,
             evalPos0,
             evalPos1,
             evalPos2);
@@ -246,9 +215,6 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
 #if defined(CLOD_RESOLVE_LATE_MATERIAL_LOAD)
     materialInfo = materialDataBuffer[materialDataIndex];
     materialInfo.materialFlags = materialFlags;
-#endif
-#if defined(MATERIAL_EVAL_RESOLVED_TEXTURE_TABLE)
-    g_materialEvalResolvedTextureRow = materialDataIndex; // ResolveMaterialEvalTextureDescriptor
 #endif
     BrTerrainMaterial material;
     material.surface = ClodEvaluateTerrain(geo, materialInfo, cam, isReyesPatch, useReyesGeometricNormal);

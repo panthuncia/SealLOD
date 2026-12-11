@@ -32,7 +32,6 @@
 #include <VSM/VsmSettings.h>
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
-#include "../shaders/PerPassRootConstants/materialTextureResolveConstants.h"
 #include "../shaders/PerPassRootConstants/lightCullingRootConstants.h"
 #include <nlohmann/json.hpp>
 
@@ -480,7 +479,6 @@ void Renderer::SetSettings() {
 		settingsManager.registerSetting<float>(ao::CortaoFilterNormalSensitivitySettingName, ao::CortaoParameterDefaults.filterNormalSensitivity);
 	}
 	settingsManager.registerSetting<bool>("enableOcclusionCulling", m_occlusionCulling);
-    settingsManager.registerSetting<uint32_t>(MaterialResolvedTextureCapacitySettingName, MATERIAL_RESOLVED_TEXTURE_MIN_CAPACITY);
     settingsManager.registerSetting<bool>("enableBloom", m_bloom);
     settingsManager.registerSetting<bool>("enableJitter", m_jitter);
     settingsManager.registerSetting<bool>("rayReconstructionGuidesAvailable", false);

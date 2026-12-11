@@ -1,6 +1,5 @@
-// Material binding spans (docs/material/Slab_Implementation_Plan.md P3.3): span building, role lookup and the span table's
-// allocator. The materials here bind more textures than any current asset does (the six OpenPBR coat/fuzz roles plus up to
-// 24 program textures), so the table's lookup and churn are exercised before a real material needs them. CPU-only.
+// Material binding spans (docs/material/Slab_Implementation_Plan.md P3.3): span building and role lookup. The materials here bind
+// more textures than any current asset does (the six OpenPBR coat/fuzz roles plus up to 24 program textures). CPU-only.
 
 #include <algorithm>
 #include <atomic>
@@ -85,93 +84,11 @@ namespace {
 		Require(threw, "a role past the mask is rejected");
 	}
 
-	void TestAllocator() {
-		MaterialBindingSpanAllocator a;
-		Require(a.Allocate(0u) == 0u && a.HighWater() == 1u, "row 0 reserved; empty spans take nothing");
-		const uint32_t x = a.Allocate(4u), y = a.Allocate(6u), z = a.Allocate(2u);
-		Require(x == 1u && y == 5u && z == 11u && a.HighWater() == 13u, "bump allocation");
-		a.Release(x, 4u, 10u);
-		a.Release(y, 6u, 11u);
-		Require(a.Allocate(3u) == 13u, "released rows wait for acknowledgement");
-		a.Acknowledge(10u);
-		Require(a.Stats().retiringEntries == 6u && a.Stats().freeEntries == 4u, "acknowledged up to the release revision only");
-		a.Acknowledge(11u);
-		Require(a.Stats().freeRanges == 1u && a.Stats().freeEntries == 10u, "neighbouring releases coalesce");
-		Require(a.Allocate(10u) == 1u, "a coalesced range is reused whole");
-		a.Release(z, 2u, 12u);
-		a.Release(13u, 3u, 12u);
-		a.Acknowledge(12u);
-		Require(a.Allocate(8u) == 11u && a.HighWater() == 19u, "a free tail grows in place");
-		const auto stats = a.Stats();
-		Require(stats.liveEntries == 18u && stats.freeEntries == 0u && stats.retiringEntries == 0u, "stats");
-	}
-
-	// Many materials churn through one table from several threads: spans are allocated, written, looked up, released at
-	// a revision and reused after acknowledgement. No two live spans overlap and every lookup returns its own entry.
-	void TestChurn() {
-		constexpr uint32_t kThreads = 8, kRounds = 4000;
-		MaterialBindingSpanAllocator allocator;
-		constexpr uint32_t kTableRows = 1u << 20;
-		std::vector<std::atomic<uint32_t>> owner(kTableRows);
-		std::vector<MaterialBindingSpanEntry> table(kTableRows);
-		std::atomic<uint64_t> revision{ 1 };
-		std::atomic<bool> failed{ false };
-		std::string failure;
-		std::mutex failureMutex;
-		auto worker = [&](uint32_t thread) {
-			try {
-				std::mt19937 rng(100u + thread);
-				struct Live { uint32_t offset; MaterialBindingSpan span; };
-				std::vector<Live> live;
-				for (uint32_t round = 0; round < kRounds && !failed; ++round) {
-					if (!live.empty() && (rng() % 3u == 0u || live.size() > 32u)) {
-						const size_t pick = rng() % live.size();
-						auto& l = live[pick];
-						CheckLookup(l.span, table, l.offset);
-						const auto count = static_cast<uint32_t>(l.span.entries.size());
-						for (uint32_t i = 0; i < count; ++i) owner[l.offset + i].store(0u);
-						allocator.Release(l.offset, count, revision.fetch_add(1));
-						live[pick] = std::move(live.back());
-						live.pop_back();
-					} else {
-						const uint32_t seed = thread * kRounds + round;
-						auto span = BuildMaterialBindingSpan(Material(rng() & 0x3Fu, rng() % 25u, seed, rng));
-						const auto count = static_cast<uint32_t>(span.entries.size());
-						const uint32_t offset = allocator.Allocate(count);
-						Require(count == 0u || offset >= 1u, "spans never use row 0");
-						Require(offset + count <= kTableRows, "table rows");
-						for (uint32_t i = 0; i < count; ++i) {
-							uint32_t expected = 0u;
-							Require(owner[offset + i].compare_exchange_strong(expected, seed + 1u), "live spans overlap");
-							table[offset + i] = span.entries[i];
-						}
-						if (count) live.push_back({ offset, std::move(span) });
-					}
-					if (round % 64u == 0u) allocator.Acknowledge(revision.load() - 8u);
-				}
-				for (auto& l : live) CheckLookup(l.span, table, l.offset);
-			} catch (const std::exception& e) {
-				std::scoped_lock lock(failureMutex);
-				failure = e.what();
-				failed = true;
-			}
-		};
-		std::vector<std::thread> threads;
-		for (uint32_t t = 0; t < kThreads; ++t) threads.emplace_back(worker, t);
-		for (auto& t : threads) t.join();
-		Require(!failed, failure);
-		allocator.Acknowledge(revision.load());
-		const auto stats = allocator.Stats();
-		Require(stats.retiringEntries == 0u && stats.liveEntries + stats.freeEntries + 1u == stats.highWater,
-			"every row is live, free or reserved");
-		// Reuse keeps the table compact: without it the rows written would be several times the high water.
-		Require(stats.highWater < 4u * 8u * 33u * 30u, "released rows are reused (high water " + std::to_string(stats.highWater) + ")");
-	}
 }
 
 int main() {
 	struct Test { const char* name; void (*fn)(); };
-	const Test tests[] = { { "BuildAndPack", TestBuildAndPack }, { "Allocator", TestAllocator }, { "Churn", TestChurn } };
+	const Test tests[] = { { "BuildAndPack", TestBuildAndPack } };
 	int failures = 0;
 	for (const auto& test : tests) {
 		try {

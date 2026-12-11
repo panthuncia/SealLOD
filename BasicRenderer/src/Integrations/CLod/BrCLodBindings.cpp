@@ -91,9 +91,6 @@ namespace br::render {
 		using org::modules::ShaderInterfaceAccess;
 		using org::modules::ShaderInterfaceResource;
 
-		// Not in the generated Builtin table; the renderer's materials register it under this literal.
-		constexpr std::string_view kPerMaterialEvalDataBuffer = "Builtin::PerMaterialEvalDataBuffer";
-
 		ShaderInterfaceResource Srv(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource }; }
 		ShaderInterfaceResource Uav(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::UnorderedAccess }; }
 		ShaderInterfaceResource Cbv(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::ConstantBuffer }; }
@@ -122,7 +119,6 @@ namespace br::render {
 	// - clod.material.displacement: work graph culling with Reyes, Reyes split, Reyes patch, deep visibility and shadow raster.
 	// - clod.material.displacement.terrain: work graph culling with Reyes, Reyes patch, deep visibility and shadow raster.
 	// - clod.material.resolve.v3: deep visibility resolve, hardware raster, Reyes split.
-	// - clod.material.resolve.compact: Reyes patch and deep visibility raster.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
 		// ClodHostRasterBucket's forward bucket remap (stage 6) reads the program table's ForwardBuckets and BucketFlags.
@@ -176,7 +172,6 @@ namespace br::render {
 				"CLodHost/clod_material_displacement.hlsli", {
 					Srv(Builtin::PerMeshBuffer),
 					Cbv(Builtin::PerFrameBuffer),
-					Srv(Builtin::PerMaterialOpenPBRDataBuffer),
 				});
 			for (auto& resource : terrain::SamplingInterfaceResources(true)) terrainDisplacement.resources.push_back(std::move(resource));
 			service.RegisterInterface(std::move(terrainDisplacement));
@@ -187,7 +182,6 @@ namespace br::render {
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
 			Srv(kPerMaterialCoverageBuffer),
-			Srv(Builtin::PerMaterialOpenPBRDataBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
@@ -208,10 +202,8 @@ namespace br::render {
 				Srv(Builtin::Light::GridIndices),
 				Srv(Builtin::Noise::BlueNoise2D),
 			});
-			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables and
-			// the slab rows (a registered kind's record).
+			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables.
 			for (const std::string_view table : ::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));
-			for (const std::string_view row : ::materials::ClosureMaterialRowNames()) shade.resources.push_back(Srv(row));
 			// A blended program's forward bucket (stage 6; include/materials/clodHostProgramSurface.hlsli) evaluates the program's
 			// kernel in the AVBOIT passes: the program table's binding, instance and footprint data. Listed here, not under the
 			// resolve interface, so only the passes that shade a transparent surface declare them.
@@ -221,11 +213,6 @@ namespace br::render {
 			shade.resources.push_back(Uav(program_res::Footprints));
 			service.RegisterInterface(std::move(shade));
 		}
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolveCompact, "", {
-			Srv(Builtin::PerMeshBuffer),
-			Cbv(Builtin::PerFrameBuffer),
-			Srv(kPerMaterialEvalDataBuffer),
-		}));
 	}
 
 	org::ModuleBindings MakeBrCLodBindings()

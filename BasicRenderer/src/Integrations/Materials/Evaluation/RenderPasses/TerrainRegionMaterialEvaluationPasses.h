@@ -298,7 +298,6 @@ public:
             "VisUtil_EvaluateTerrainRegionMaterialGroupPSO",
             {{L"PSO_TERRAIN", L"1"},
              {L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1"},
-             {L"VISUTIL_USE_COMPACT_MATERIAL_EVAL", L"1"},
              {L"VSM_RECEIVER_SCREEN_TRACE", L"1"}}));
         bindings.visibleClusters = builder.ShaderResource(m_visibleClusterResource).View();
         if (m_reyesDiceQueueResource) {
@@ -335,7 +334,6 @@ public:
             Builtin::SkeletonResources::BoneTransforms,
             Builtin::SkeletonResources::SkinningInstanceInfo,
             Builtin::PerMaterialDataBuffer,
-            "Builtin::PerMaterialEvalDataBuffer",
             Builtin::Material::TextureStreamingMetadataBuffer,
             Builtin::CLod::GroupChunks,
             Builtin::CLod::Groups,
@@ -344,9 +342,7 @@ public:
             Builtin::CLod::AssemblyTransforms,
             Builtin::CLod::AssemblyBoneRemaps,
             Builtin::CLod::AssemblyBoneRemapIndices,
-            Builtin::SkeletonResources::InverseSkinMatrices,
-            Builtin::PerMaterialOpenPBRDataBuffer,
-            ::materials::res::Rows::Slab);
+            Builtin::SkeletonResources::InverseSkinMatrices);
         // Every plane material evaluation writes (the materials module's surface contract).
         for (const std::string_view plane : ::materials::surface::TargetNames(::materials::surface::kEvaluationWrite)) b->UnorderedAccess(plane);
         // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).

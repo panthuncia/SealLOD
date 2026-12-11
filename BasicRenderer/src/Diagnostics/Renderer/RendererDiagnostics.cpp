@@ -24,9 +24,6 @@
 #include <tuple>
 #include <thread>
 
-#include "Integrations/Materials/MaterialDescriptionLowering.h"
-#include "SlabCore/SlabCompiler.h"
-
 void Renderer::BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done) {
     if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
     m_pMaterialManager->BindMaterialProgram(std::move(binding), std::move(done));
@@ -55,61 +52,6 @@ void Renderer::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::st
 void Renderer::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done) {
     if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
     m_pMaterialManager->EditMaterialBaseColor(std::move(name), color, std::move(done));
-}
-
-void Renderer::WriteSlabReport(std::string path, uint32_t maxClosures, std::function<void(std::string summary)> done) {
-    if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
-    // The shared slab programs material slots name (plan P3.2), as of the request.
-    const ::materials::SlabProgramRegistryStats programs = m_pMaterialManager->SlabPrograms().Stats();
-    const ::materials::MaterialBindingSpanAllocatorStats spans = m_pMaterialManager->BindingSpanStats();
-    m_pMaterialManager->CollectActiveMaterialDescriptions(
-        [path = std::move(path), maxClosures, programs, spans, done = std::move(done)](std::vector<MaterialDescription> descriptions) mutable {
-            // Off the acceptance domain: compiling measures every tier against the f64 reference.
-            std::thread([path = std::move(path), maxClosures, programs, spans, done = std::move(done), descriptions = std::move(descriptions)] {
-                std::string summary;
-                try {
-                    std::ostringstream body;
-                    // Distinct by what was compiled: names and source identities are not unique (USD materials are often all
-                    // "Material" with no identity).
-                    std::set<std::tuple<std::string, uint64_t, uint64_t>> seen;
-                    std::map<std::string, uint32_t> templates;
-                    uint32_t reported = 0, fallbacks = 0, invalid = 0;
-                    slab::CompileOptions options;
-                    options.maxClosures = maxClosures;
-                    for (const MaterialDescription& description : descriptions) {
-                        const br::materials::MaterialLoweringResult lowered = br::materials::LowerMaterialDescription(description);
-                        if (!seen.insert({ description.name, slab::TopologyHash(lowered.graph), slab::InstanceHash(lowered.graph) }).second) continue;
-                        const slab::CompileResult compiled = slab::CompileSurface(lowered.graph, options);
-                        ++reported;
-                        if (!compiled.valid) {
-                            ++invalid;
-                        } else if (compiled.selectedTier < 0) {
-                            ++fallbacks;
-                        } else {
-                            ++templates[slab::ProgramTemplateName(compiled.tiers[compiled.selectedTier].program.programTemplate)];
-                        }
-                        body << slab::FormatCompileReport(lowered.graph, compiled);
-                        body << "  lowering: " << br::materials::DescribeLoweringReasons(lowered.reasons) << "\n\n";
-                    }
-                    std::ostringstream head;
-                    head << "slab.report: " << reported << " distinct materials (" << descriptions.size() << " in use); selected templates:";
-                    for (const auto& [name, count] : templates) head << " " << name << " " << count;
-                    head << "; " << fallbacks << " fallbacks, " << invalid << " invalid";
-                    head << "; programs: " << programs.live << " live, " << programs.retiring << " retiring, " << programs.freeIds
-                         << " free ids, high water " << programs.highWater << ", " << programs.acquisitions << " slot bindings"
-                         << "; binding spans: " << spans.liveEntries << " live entries, " << spans.retiringEntries << " retiring, "
-                         << spans.freeEntries << " free in " << spans.freeRanges << " ranges, high water " << spans.highWater;
-                    summary = head.str();
-                    std::ofstream out(path, std::ios::binary);
-                    if (!out) throw std::runtime_error("cannot write " + path);
-                    out << summary << "\n\n" << body.str();
-                    summary += "; written to " + path;
-                } catch (const std::exception& e) {
-                    summary = std::string("slab.report failed: ") + e.what();
-                }
-                if (done) done(summary);
-            }).detach();
-        });
 }
 
 uint32_t Renderer::GetPendingShaderCompileCount() const {

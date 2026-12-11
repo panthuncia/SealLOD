@@ -29,11 +29,6 @@ float ReyesGeometricDisplacementGlobalScale(MaterialInfo materialInfo)
     return ReyesGeometricDisplacementGlobalScale(materialInfo.materialFlags);
 }
 
-float ReyesGeometricDisplacementGlobalScale(MaterialEvalInfo materialInfo)
-{
-    return ReyesGeometricDisplacementGlobalScale(materialInfo.materialFlags);
-}
-
 bool ReyesGeometricDisplacementEnabled(MaterialInfo materialInfo)
 {
     if (materialInfo.geometricDisplacementEnabled == 0u)
@@ -50,34 +45,7 @@ bool ReyesGeometricDisplacementEnabled(MaterialInfo materialInfo)
         (materialInfo.materialFlags & MATERIAL_HEIGHT_FROM_BASE_ALPHA) == 0u;
 }
 
-bool ReyesGeometricDisplacementEnabled(MaterialEvalInfo materialInfo)
-{
-    if (materialInfo.geometricDisplacementEnabled == 0u)
-    {
-        return false;
-    }
-
-    if ((materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        return true;
-    }
-
-    return (materialInfo.materialFlags & MATERIAL_GEOMETRIC_DISPLACEMENT) != 0u &&
-        (materialInfo.materialFlags & MATERIAL_HEIGHT_FROM_BASE_ALPHA) == 0u;
-}
-
 float ReyesGeometricDisplacementMagnitude(MaterialInfo materialInfo)
-{
-    if (!ReyesGeometricDisplacementEnabled(materialInfo))
-    {
-        return 0.0f;
-    }
-
-    return max(abs(materialInfo.geometricDisplacementMin), abs(materialInfo.geometricDisplacementMax)) *
-        ReyesGeometricDisplacementGlobalScale(materialInfo);
-}
-
-float ReyesGeometricDisplacementMagnitude(MaterialEvalInfo materialInfo)
 {
     if (!ReyesGeometricDisplacementEnabled(materialInfo))
     {
@@ -126,7 +94,7 @@ bool ReyesEstimateTerrainDerivativesFromPatch(
 }
 
 void ReyesApplyGeometricDisplacement3(
-    MaterialEvalInfo materialInfo,
+    MaterialInfo materialInfo,
     inout float3 position0OS,
     inout float3 position1OS,
     inout float3 position2OS,

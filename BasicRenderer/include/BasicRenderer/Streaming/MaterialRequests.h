@@ -29,11 +29,8 @@ struct MaterialTextureBindingDependencyDTO {
 struct MaterialUsageBatchEntry {
     std::uint32_t materialID = 0;
     std::uint32_t count = 0;
-    PerMaterialCB base{};
-    PerMaterialEvalCB evaluation{};
-    PerMaterialOpenPBRCB openPbr{};
-    PerMaterialSlabCB slab{};
-    // The binding span's entries, unsorted (P3.3): the OpenPBR coat/fuzz textures and the program textures.
+    MaterialData base{}; // with its program record flags (MaterialManager::CaptureMaterialData)
+    // The binding entries, unsorted (P3.3): the OpenPBR coat/fuzz textures and the program textures.
     std::vector<::materials::MaterialBindingSpanEntry> bindings;
     MaterialCompileFlags compileFlags{};
     std::vector<std::shared_ptr<org::Resource>> retainedTextureResources;

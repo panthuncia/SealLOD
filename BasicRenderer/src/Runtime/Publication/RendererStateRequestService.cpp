@@ -749,7 +749,7 @@ ArtifactBuildResult RendererStateRequestService::BuildManifest(const ArtifactBui
             if (key.owner == PublishedFragmentKind::Materials) {
                 if (const auto material = artifact->fragment.payload.Get<PublishedMaterialState>();
                     material && material->baseTable && material->baseTable->hostState)
-                    versions = {material->baseTable,material->evalTable,material->openPbrTable,material->slabTable,material->bindingSpanTable};
+                    versions = {material->baseTable};
             } else if (key.owner == PublishedFragmentKind::Geometry) {
                 const auto geometry = patch->fragments[index]->selectedState.Get<PublishedGeometryBufferState>();
                 if (geometry && !geometry->versions.empty() && geometry->versions.front()->hostState) versions = geometry->versions;

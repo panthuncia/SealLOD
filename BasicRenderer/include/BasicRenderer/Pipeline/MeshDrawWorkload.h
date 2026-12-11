@@ -45,7 +45,7 @@ inline MaterialEvalVariantSet ComposeMaterialEvalVariantSet(
     MaterialCompileFlags materialFlags,
     uint32_t vertexFlags,
     bool isClodMesh,
-    const PerMaterialCB& materialData,
+    const MaterialData& materialData,
     bool terrainTelemetryDebug = false)
 {
     return ComposeMaterialEvalVariantSet(

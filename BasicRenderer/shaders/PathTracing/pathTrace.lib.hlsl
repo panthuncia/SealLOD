@@ -249,8 +249,7 @@ void PathTraceProgramSlots(inout PathTraceProgramSlotsParameters parameters)
 {
     parameters.value = ResourceDescriptorIndex(Materials::Programs::Constants) + ResourceDescriptorIndex(Materials::Programs::Spans)
         + ResourceDescriptorIndex(Materials::Programs::DynamicOffsets) + ResourceDescriptorIndex(Materials::Programs::Dynamic)
-        + ResourceDescriptorIndex(Materials::Programs::InstanceRecords) + ResourceDescriptorIndex(Materials::Programs::Footprints)
-        + ResourceDescriptorIndex(Materials::Rows::Slab);
+        + ResourceDescriptorIndex(Materials::Programs::InstanceRecords) + ResourceDescriptorIndex(Materials::Programs::Footprints);
 }
 
 [shader("raygeneration")]

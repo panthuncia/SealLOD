@@ -1046,8 +1046,7 @@ namespace slab {
 				}
 				tier.coverageError = std::abs(composed.root.coverage - fullComposed.root.coverage);
 			}
-			tier.acceptable = tier.closureCount <= budget && tier.program.programTemplate != ProgramTemplate::Unsupported &&
-				tier.albedoError <= options.acceptableError;
+			tier.acceptable = tier.closureCount <= budget && tier.albedoError <= options.acceptableError;
 			r.tiers.push_back(std::move(tier));
 		}
 		for (int i = static_cast<int>(r.tiers.size()); i-- > 0;) {
@@ -1058,12 +1057,12 @@ namespace slab {
 		}
 		if (r.selectedTier < 0) {
 			r.diagnostics.push_back({ Severity::Warning, DiagnosticCode::FallbackTaken, DiagnosticSubject::Graph, kInvalidId,
-				"no tier represents this surface acceptably (template and error budget); the material takes its declared fallback" });
+				"no tier represents this surface acceptably (closure and error budget); the material takes its declared fallback" });
 		}
 		return r;
 	}
 
-	std::string FormatCompileReport(const SlabGraph& source, const CompileResult& r, const std::function<uint32_t(ProgramTemplate)>& templateInstructions) {
+	std::string FormatCompileReport(const SlabGraph& source, const CompileResult& r) {
 		std::ostringstream out;
 		char identity[32];
 		std::snprintf(identity, sizeof(identity), "0x%016llx", static_cast<unsigned long long>(source.sourceIdentity));
@@ -1082,14 +1081,8 @@ namespace slab {
 		}
 		for (size_t i = 0; i < r.tiers.size(); ++i) {
 			const TierResult& t = r.tiers[i];
-			out << "  tier " << t.maxClosures << ": template " << ProgramTemplateName(t.program.programTemplate) << ", " << t.closureCount << " closures, "
+			out << "  tier " << t.maxClosures << ": " << t.closureCount << " closures, "
 				<< t.bytesPerPixel << " B/pixel beyond V1, " << t.program.textureSampleCount << " texture samples";
-			if (templateInstructions) {
-				const uint32_t instructions = templateInstructions(t.program.programTemplate);
-				if (instructions > 0) {
-					out << ", " << instructions << " instructions";
-				}
-			}
 			out << Fmt(", albedo error %.3g, coverage error %.3g", t.albedoError, t.coverageError) << (t.acceptable ? "" : " (not acceptable)")
 				<< (static_cast<int>(i) == r.selectedTier ? " [selected]" : "") << "\n";
 			for (const std::string& m : t.merges) {

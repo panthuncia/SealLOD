@@ -9,7 +9,7 @@
 //
 //   bits  0-3   layout version (kSlabStorageLayoutVersion; 0 = no slab header)
 //   bits  4-6   closure count (1 to 4)
-//   bits  7-9   program template (ProgramTemplate)
+//   bits  7-9   program template: written 0 (the fixed program templates went in Materials_Cutover.md stage 14e)
 //   bits 10-11  tier index (0: 1 closure, 1: 2 closures, 2: 4 closures)
 //   bits 12-14  shading bases
 //   bit  15     closures have different shading normals

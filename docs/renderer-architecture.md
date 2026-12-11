@@ -175,14 +175,13 @@ under the renderer's names, and CLod finds its draw lists by its own phase key (
 the adapters' remaining ones; `CLodRuntimeBoundaryAudit` ratchets the other direction.
 
 The material system's model is the materials module (`Plugins/Materials`, target `ORGMaterials::Materials`, with SlabCore under it;
-[plan](material/Materials_Module_Plan.md)): the slab language and its compiler (SlabCore), the program registry and row selection
-(`Materials/MaterialPrograms.h`, `SlabProgramRegistry.h`), binding spans, the GPU rows (`MaterialGpuTypes.h`, aliased by
-`ShaderBuffers.h`), the surface contract (`SurfaceContract.h`: the surface planes and the `materials.surface.write` interface), the
+[plan](material/Materials_Module_Plan.md)): the slab language and its compiler (SlabCore), the material language's program sources (`MaterialProgramSources.h`),
+binding entries (`MaterialBindingSpans.h`), the surface contract (`SurfaceContract.h`: the surface planes and the `materials.surface.write` interface), the
 lighting passes' declarations of what they read (`ClosureLighting.h`), material classification and evaluation
 (`MaterialEvaluation.h`, with its entry shaders), and the closure, surface and material-input HLSL behind the `MaterialsShaders/`
 prefix. The module reaches BasicRenderer only through three HLSL host interfaces under `MaterialsHost/` (textures, geometry,
 debug; BasicRenderer's in `shaders/host/materials/`) and the module services. BasicRenderer keeps the input side and the store:
-`Material`/`MaterialDescription` and the importers, `MaterialDescriptionLowering` (description to `slab::SlabGraph`), the material
+`Material`/`MaterialDescription` and the importers, the host row (`MaterialInfo`, `PerMaterialCB` in `ShaderBuffers.h`), the material
 store with row publication through the state graph and its texture gating (`Integrations/Materials/Store/`), texture streaming
 (`Assets/Textures/Streaming/`), the evaluation adapter (`Integrations/Materials/Evaluation/`), the lighting passes, and two
 lighting adapters (`shaders/Include/slab/`). `MaterialsModuleBoundaryAudit` fails on any BasicRenderer include of the module's

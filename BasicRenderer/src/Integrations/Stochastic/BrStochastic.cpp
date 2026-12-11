@@ -60,7 +60,7 @@ namespace br::render {
 		// stochastic.surface (shaders/host/stochastic/stochastic_surface.hlsli): the canonical surface and its OpenPBR shading, as the
 		// deferred pass declares them.
 		void DeclareSurface(org::PassBuilder& builder) {
-			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::PerMaterialOpenPBRDataBuffer);
+			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer);
 			// The canonical surface and the closure tables: pixels are lit through the shared closure API (stochastic_surface.hlsli).
 			::materials::DeclareClosureLighting(builder, {});
 		}

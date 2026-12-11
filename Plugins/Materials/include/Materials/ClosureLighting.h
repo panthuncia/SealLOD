@@ -15,8 +15,7 @@ namespace materials {
 
 struct ClosureLightingUse {
     // The pass loads the stored surface (FormSurfaceLoad, storage layout 7: deferred, specular IBL, stochastic lighting). False: it
-    // lights trees in registers (ray and path-traced hits, forward shading) and reads the tables and the slab rows
-    // (ClosureMaterialRowNames).
+    // lights trees in registers (ray and path-traced hits, forward shading) and reads only the tables.
     bool surface = true;
 };
 
@@ -24,13 +23,8 @@ struct ClosureLightingUse {
 // reads them.
 std::span<const std::string_view> ClosureTableNames();
 
-// What a pass that builds closures from the material reads besides the tables: the slab rows (res::Rows::Slab), which carry a
-// registered closure kind and its record (P5b.5). Bound through an interface rather than DeclareClosureLighting, as CLod's
-// shade interface is, a pass lists these too.
-std::span<const std::string_view> ClosureMaterialRowNames();
-
 // Declares, as shader resources, the closure tables and, with use.surface, every surface plane the closure lighting reads
-// (surface::Targets() with kLightingRead); without it, the slab rows (ClosureMaterialRowNames).
+// (surface::Targets() with kLightingRead).
 void DeclareClosureLighting(org::RenderPassBuilder& builder, const ClosureLightingUse& use);
 
 } // namespace materials
