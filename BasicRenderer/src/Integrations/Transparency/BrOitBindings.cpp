@@ -38,6 +38,10 @@ namespace br::render {
 
 	org::ExternalInsertPoint BrTransparentCompositeInsertPoint() {
 		org::ExternalInsertPoint insertPoint;
+		// Transparency composites over the lit opaque image, so after the pass that writes it. The other anchors are
+		// optional passes that follow deferred shading in some graphs only: with stochastic lighting none of them is in
+		// the graph, and the deep visibility resolve ran before deferred shading, which then wrote over it (D16).
+		insertPoint.AlsoAfterIfPresent("DeferredShadingPass");
 		insertPoint.AlsoAfterIfPresent("Specular IBL & SSR Composite Pass");
 		insertPoint.AlsoAfterIfPresent("SkyboxPass");
 		insertPoint.AlsoAfterIfPresent("Screen-Space Reflections Pass");
