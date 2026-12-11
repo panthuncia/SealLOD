@@ -29,9 +29,10 @@
 //                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
 //   Materials::Programs::Displacement  uint2 per material table row: (displacement case, instance row) while the row's Reyes
 //                                   patches displace through its program (stage 4c2, below); (0, 0): the fixed row displaces
-//   Materials::Programs::ForwardBuckets  uint per material table row: its program's forward raster bucket + 1 while the row is
-//                                   live on a blended program with a live forward bucket (stage 6, below); 0: the row's own
-//   Materials::Programs::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap keeps skinned buckets)
+//   Materials::Programs::ForwardBuckets  uint2 per material table row: its program's forward raster buckets + 1 for unskinned
+//                                   and skinned geometry, while the row is live on a blended program with that bucket live
+//                                   (stages 6 and 6c, below); 0: the row's own
+//   Materials::Programs::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
 //   Materials::Programs::RayHitBins  uint per material table row: the bin its reflection ray hits list under while the row is
 //                                   live on a program whose ray hit variant is built (stage 7, below); ~0: the fixed hit shade
 //   Materials::Programs::ProxyRows  uint per material table row: its proxy instance row + 1, or 0 (stage 9, below)
@@ -74,16 +75,17 @@
 // is no parent. A row waiting for its program also renders through such a parent, before the constant proxy. Test switch:
 // BR_TEST_COALESCE_ALL=1 coalesces every family member with a parent, whatever its pixels (the image check).
 //
-// Forward/AVBOIT (stage 6; docs/material/Materials_Cutover.md C6): a blended program (alpha mode blend, no displacement) gets
-// a raster bucket of its own, keyed by its slot (program index + 1) in the raster flags' program bits (WithForwardProgram),
-// two-sided when the program is. The table acquires it through the MaterialManager's raster buckets at the program's first
-// commit and releases it when the program retires. The bucket's AVBOIT pipelines run the program's kernel in the pixel shader
-// (BrMaterialProgramForwardDefines; include/materials/clodHostProgramSurface.hlsli) on the triangle CLod fetches for the
-// fragment (CLodRasterBucketTraitSurfaceFetch); every other pass draws it with its geometry flags' pipelines. Once the bucket is
-// published and its occupancy, capture and shading pipelines are built (shading for the frame's host flags:
-// SetBrMaterialForwardShadingFlags), each row live on the program has its clusters moved into the bucket
-// (Materials::Programs::ForwardBuckets, read by clodHostMaterial.hlsli's ClodHostRasterBucket). Until then, and for rows on the
-// proxy, the row's clusters keep their own bucket and the fixed forward path. Skinned geometry keeps its own bucket.
+// Forward/AVBOIT (stages 6 and 6c; docs/material/Materials_Cutover.md C6): a blended program (alpha mode blend, no displacement)
+// gets raster buckets of its own, keyed by its slot (program index + 1) in the raster flags' program bits and by geometry: one
+// without and one with MaterialRasterFlagsSkinned (BrMaterialProgramForwardFlags), two-sided when the program is. The table
+// acquires the unskinned bucket at the program's first commit and the skinned one once a published bucket is skinned, through
+// the MaterialManager's raster buckets, and releases both when the program retires. A bucket's AVBOIT pipelines run the
+// program's kernel in the pixel shader (BrMaterialProgramForwardDefines; include/materials/clodHostProgramSurface.hlsli) on the
+// triangle CLod fetches for the fragment; every other pass draws it with its geometry flags' pipelines
+// (CLodRasterBucketTraitShadingVariant). Once a bucket is published and its occupancy, capture and shading pipelines are built
+// (shading for the frame's host flags: SetBrMaterialForwardShadingFlags), each row live on the program has its clusters of that
+// geometry moved into the bucket (Materials::Programs::ForwardBuckets, read by clodHostMaterial.hlsli's ClodHostRasterBucket).
+// Until then, and for rows on the proxy, the row's clusters keep their own bucket and the fixed resolve.
 //
 // Ray-traced reflections (stage 7; docs/material/Materials_Cutover.md): the table requests every program's ray hit variant
 // (kMaterialProgramRayHitGeometry, PSO_CLOD_RAY_HIT) at its first commit. The preprocess compiles it for every program and the
@@ -201,6 +203,9 @@ namespace br::render {
 	// combinations), in a fixed order. The preprocess compiles each switchable variant for each (stage 5b), and a forward bucket
 	// requests its shading pipeline for each at its first commit (stage 6b), so a settings change never waits on a build.
 	std::span<const uint32_t> BrSwitchableHostPipelineFlagSets();
+	// A blended program's forward bucket's raster flags (stages 6 and 6c): its slot (program index + 1), double-sided when the
+	// program is two-sided, skinned for its skinned geometry key.
+	uint32_t BrMaterialProgramForwardFlags(bool twoSided, bool skinned, uint32_t slot);
 	// The preprocess (stage 6): a forward slot for a blended program, from its bin defines (WriteContentProgramSource's), so the
 	// AVBOIT pipelines of the slot's bucket compile ahead of a runtime (their keys hold the program, not the slot). The slots are
 	// this process's own; a process with a program table does not call it. Thread-safe.
@@ -325,7 +330,8 @@ namespace br::render {
 		// The proxy program's table entry, made at the first content bind (UINT32_MAX: none, or it does not compile).
 		void EnsureProxyProgram();
 		void ReleaseRowProxy(uint32_t materialRow);
-		// Forward buckets (stage 6): acquired, requested, live or released per program; BucketFlags kept to the published buckets.
+		// Forward buckets (stages 6 and 6c): acquired, requested, live or released per program and geometry key; BucketFlags kept to
+		// the published buckets.
 		void CommitForwardBuckets(const RasterBuckets& buckets);
 		// The programs the path tracer gives hit groups (BrMaterialPathTraceProgramSet), published when they change.
 		void PublishPathTracePrograms();
@@ -420,7 +426,10 @@ namespace br::render {
 		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
 		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
 		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_forwardBuckets; // per material row: forward bucket + 1, or 0
+		// Per material row: its forward buckets + 1 for unskinned and skinned geometry, or 0 (stage 6c).
+		struct ForwardBucketEntry { uint32_t unskinned = 0, skinned = 0; };
+		std::shared_ptr<DynamicStructuredBuffer<ForwardBucketEntry>> m_forwardBuckets;
+		bool m_skinnedGeometry = false; // a published bucket has been skinned: programs acquire their skinned forward buckets
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_rayHitBins;     // per material row: its ray hits' bin, or ~0
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_proxyRows;      // per material row: its proxy instance row + 1, or 0
 		std::vector<uint32_t> m_pathTraceProgramKey;                         // the programs last published for the path tracer

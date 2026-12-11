@@ -293,15 +293,19 @@ namespace br::render {
 		uint32_t pixels = 0;                 // its bin's pixels at the last pixel count readback (stage 5d)
 		uint32_t smallReadbacks = 0;         // readbacks in a row under the coalescing threshold, with pixels
 		uint32_t coalescedInto = UINT32_MAX; // the family parent its live rows run on
-		// Forward/AVBOIT (stage 6): a blended program's forward bucket, its raster flags and AVBOIT pipelines.
+		// Forward/AVBOIT (stages 6 and 6c): a blended program's forward buckets, one per geometry key (the skinned bit), their raster
+		// flags and AVBOIT pipelines.
 		struct ForwardBucket {
-			bool eligible = false; // blended, no displacement, a slot in the raster flags
-			uint32_t flags = 0;    // WithForwardProgram(two-sided?, index + 1)
+			uint32_t flags = 0; // WithForwardProgram(two-sided? | skinned?, index + 1)
 			bool acquired = false;
 			uint32_t bucket = UINT32_MAX; // its index in the published buckets once live
 			org::modules::ModulePipeline occupancy, capture;
-			// The shading pipeline for each host flag set (BrSwitchableHostPipelineFlagSets' order), all requested at the first commit.
+			// The shading pipeline for each host flag set (BrSwitchableHostPipelineFlagSets' order), all requested at acquisition.
 			std::array<org::modules::ModulePipeline, 8> shading;
+		};
+		struct Forward {
+			bool eligible = false;                // blended, no displacement, a slot in the raster flags
+			std::array<ForwardBucket, 2> buckets; // without and with MaterialRasterFlagsSkinned
 		} forward;
 		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
 		org::modules::ModulePipeline rayHit;
@@ -408,6 +412,12 @@ namespace br::render {
 		std::scoped_lock lock(registry.mutex);
 		if (slot == 0u || slot - 1u >= registry.forwardDefines.size()) return {};
 		return registry.forwardDefines[slot - 1u];
+	}
+
+	uint32_t BrMaterialProgramForwardFlags(bool twoSided, bool skinned, uint32_t slot) {
+		MaterialRasterFlags flags = twoSided ? MaterialRasterFlagsDoubleSided : MaterialRasterFlagsNone;
+		if (skinned) flags |= MaterialRasterFlagsSkinned;
+		return WithForwardProgram(flags, slot);
 	}
 
 	uint32_t RegisterBrMaterialForwardPrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines) {
@@ -725,8 +735,8 @@ namespace br::render {
 		m_displacement = MakeTable<DisplacementEntry>(1024u, program_res::Displacement);
 		m_displacement->ReplaceData(std::vector<DisplacementEntry>(1024u));
 		// No row draws in a forward bucket yet; no bucket is known.
-		m_forwardBuckets = MakeTable<uint32_t>(1024u, program_res::ForwardBuckets);
-		m_forwardBuckets->ReplaceData(std::vector<uint32_t>(1024u, 0u));
+		m_forwardBuckets = MakeTable<ForwardBucketEntry>(1024u, program_res::ForwardBuckets);
+		m_forwardBuckets->ReplaceData(std::vector<ForwardBucketEntry>(1024u));
 		m_bucketFlags = MakeTable<uint32_t>(64u, program_res::BucketFlags);
 		m_bucketFlags->ReplaceData(std::vector<uint32_t>(64u, 0u));
 		// No row's ray hits evaluate through a program yet.
@@ -867,13 +877,16 @@ namespace br::render {
 				program->displacementCase = 0u;
 			}
 		}
-		// Forward/AVBOIT (stage 6): a blended program without displacement runs its kernel in AVBOIT's pixel shaders, in a bucket
-		// keyed by its slot. The defines are the bin's, with the forward host in place of the evaluation entry.
+		// Forward/AVBOIT (stages 6 and 6c): a blended program without displacement runs its kernel in AVBOIT's pixel shaders, in
+		// buckets keyed by its slot and the skinned bit. The defines are the bin's, with the forward host in place of the
+		// evaluation entry.
 		program->forward.eligible = binding.program->alphaMode == slab::mg::AlphaMode::Blend && program->displacementCase == 0u &&
 			programIndex + 1u <= kMaterialRasterMaxForwardProgramSlot;
 		if (program->forward.eligible) {
-			program->forward.flags = WithForwardProgram(binding.program->twoSided ? MaterialRasterFlagsDoubleSided : MaterialRasterFlagsNone,
-				programIndex + 1u);
+			for (uint32_t skinned = 0; skinned < 2u; ++skinned) {
+				program->forward.buckets[skinned].flags = BrMaterialProgramForwardFlags(binding.program->twoSided, skinned != 0u,
+					programIndex + 1u);
+			}
 			auto defines = ForwardDefinesFromBin(HostProgramBinDefines(written.includePath, binding.source.ns));
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
@@ -1088,7 +1101,13 @@ namespace br::render {
 		for (const auto& program : m_programs) stats.coalescedPrograms += !program->retired && program->coalescedInto != UINT32_MAX ? 1u : 0u;
 		stats.displacementLiveRows = m_displacementLiveRows;
 		stats.displacementDispatch = m_activeDisplacementDispatch;
-		for (const auto& program : m_programs) stats.forwardPrograms += !program->retired && program->forward.bucket != UINT32_MAX ? 1u : 0u;
+		for (const auto& program : m_programs) {
+			if (program->retired) continue;
+			uint32_t live = 0;
+			for (const auto& bucket : program->forward.buckets) live += bucket.bucket != UINT32_MAX ? 1u : 0u;
+			stats.forwardPrograms += live != 0u ? 1u : 0u;
+			stats.forwardBuckets += live;
+		}
 		stats.forwardLiveRows = m_forwardLiveRows;
 		for (const auto& program : m_programs) stats.rayHitPrograms += !program->retired && program->rayHitLive ? 1u : 0u;
 		stats.rayHitLiveRows = m_rayHitLiveRows;
@@ -1123,11 +1142,12 @@ namespace br::render {
 			}
 			spdlog::info("Material programs: {} retired after {} commits unused; bin {} released", program->name, program->idleCommits,
 				program->bin);
-			if (program->forward.acquired) {
-				buckets.releaseBucket(program->forward.flags);
+			for (const auto& bucket : program->forward.buckets) {
+				if (!bucket.acquired) continue;
+				buckets.releaseBucket(bucket.flags);
 				m_dirty = true;
 			}
-			program->forward = Program::ForwardBucket{};
+			program->forward = Program::Forward{};
 			program->rayHit = {};
 			program->rayHitLive = false;
 			program->bin = UINT32_MAX;
@@ -1328,45 +1348,53 @@ namespace br::render {
 	}
 
 	void BrMaterialProgramTable::CommitForwardBuckets(const RasterBuckets& buckets) {
-		// The published buckets' flags, for the remap's skinned test (clodHostMaterial.hlsli).
+		// The published buckets' flags, for the remap's skinned key (clodHostMaterial.hlsli).
 		if (!std::ranges::equal(buckets.publishedBuckets, m_publishedBucketFlags)) {
 			m_publishedBucketFlags.assign(buckets.publishedBuckets.begin(), buckets.publishedBuckets.end());
 			std::vector<uint32_t> flags(std::max<size_t>(m_publishedBucketFlags.size(), 64u), 0u);
 			std::ranges::copy(m_publishedBucketFlags, flags.begin());
 			m_bucketFlags->ReplaceData(std::move(flags));
+			// A skinned key is acquired once skinned geometry has a bucket of its own, and kept until its program retires.
+			m_skinnedGeometry = m_skinnedGeometry || std::ranges::any_of(m_publishedBucketFlags, [](uint32_t flags) {
+				return (flags & MaterialRasterFlagsSkinned) != 0u && GetForwardProgram(static_cast<MaterialRasterFlags>(flags)) == 0u;
+			});
 			m_dirty = true;
 		}
 		const uint32_t shadingFlags = g_forwardShadingFlags.load(std::memory_order_acquire);
+		const auto sets = BrSwitchableHostPipelineFlagSets();
 		for (auto& program : m_programs) {
-			auto& forward = program->forward;
-			if (program->retired || !forward.eligible) continue;
-			// The bucket at the program's first commit, so its pipelines build while the program's bin does.
-			if (!forward.acquired) {
-				buckets.acquireBucket(forward.flags);
-				forward.acquired = true;
-			}
-			if (!forward.occupancy) forward.occupancy = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITOccupancy, forward.flags, false, false);
-			if (!forward.capture) forward.capture = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOIT, forward.flags, false, false);
-			// Every flag set's shading pipeline at once (the preprocess compiled them all), so a settings change finds its pipeline
-			// built and the bucket stays on the program.
-			const auto sets = BrSwitchableHostPipelineFlagSets();
-			size_t current = sets.size();
-			for (size_t set = 0; set < sets.size(); ++set) {
-				if (!forward.shading[set]) {
-					forward.shading[set] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, sets[set]);
+			if (program->retired || !program->forward.eligible) continue;
+			for (uint32_t key = 0; key < program->forward.buckets.size(); ++key) {
+				auto& forward = program->forward.buckets[key];
+				// The bucket at the program's first commit (the skinned one once skinned geometry is drawn), so its pipelines build
+				// while the program's bin does.
+				if (!forward.acquired) {
+					if (key == 1u && !m_skinnedGeometry) continue;
+					buckets.acquireBucket(forward.flags);
+					forward.acquired = true;
 				}
-				if (sets[set] == shadingFlags) current = set;
-			}
-			uint32_t bucket = UINT32_MAX;
-			if (forward.occupancy.Ready() && forward.capture.Ready() && current < sets.size() && forward.shading[current].Ready()) {
-				const auto found = std::ranges::find(m_publishedBucketFlags, forward.flags);
-				if (found != m_publishedBucketFlags.end()) bucket = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
-			}
-			if (bucket != forward.bucket) {
-				if (bucket != UINT32_MAX && forward.bucket == UINT32_MAX)
-					spdlog::info("Material programs: {} draws forward in raster bucket {}", program->name, bucket);
-				forward.bucket = bucket;
-				m_dirty = true;
+				if (!forward.occupancy) forward.occupancy = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITOccupancy, forward.flags, false, false);
+				if (!forward.capture) forward.capture = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOIT, forward.flags, false, false);
+				// Every flag set's shading pipeline at once (the preprocess compiled them all), so a settings change finds its pipeline
+				// built and the bucket stays on the program.
+				size_t current = sets.size();
+				for (size_t set = 0; set < sets.size(); ++set) {
+					if (!forward.shading[set]) {
+						forward.shading[set] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, sets[set]);
+					}
+					if (sets[set] == shadingFlags) current = set;
+				}
+				uint32_t bucket = UINT32_MAX;
+				if (forward.occupancy.Ready() && forward.capture.Ready() && current < sets.size() && forward.shading[current].Ready()) {
+					const auto found = std::ranges::find(m_publishedBucketFlags, forward.flags);
+					if (found != m_publishedBucketFlags.end()) bucket = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
+				}
+				if (bucket != forward.bucket) {
+					if (bucket != UINT32_MAX && forward.bucket == UINT32_MAX)
+						spdlog::info("Material programs: {} draws forward in raster bucket {}{}", program->name, bucket, key == 1u ? " (skinned)" : "");
+					forward.bucket = bucket;
+					m_dirty = true;
+				}
 			}
 		}
 	}
@@ -1691,7 +1719,7 @@ namespace br::render {
 		if (!m_bindingWords.empty()) {
 			std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
 			std::vector<DisplacementEntry> displacement(entries.size());
-			std::vector<uint32_t> forwardBuckets(entries.size(), 0u);
+			std::vector<ForwardBucketEntry> forwardBuckets(entries.size());
 			std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
 			uint32_t forwardLive = 0;
 			uint32_t rayHitLive = 0;
@@ -1725,12 +1753,12 @@ namespace br::render {
 					rayHitBins[row] = entry.bin;
 					++rayHitLive;
 				}
-				// Its clusters draw in its program's forward bucket while that is live (stage 6): the row's binding names an instance of
-				// the program, so the bucket's kernel reads the row's instance.
-				if (const uint32_t bucket = m_programs[programIndex]->forward.bucket; bucket != UINT32_MAX) {
-					forwardBuckets[row] = bucket + 1u;
-					++forwardLive;
-				}
+				// Its clusters draw in its program's forward bucket for their geometry key while that is live (stages 6 and 6c): the
+				// row's binding names an instance of the program, so the bucket's kernel reads the row's instance.
+				const auto& forward = m_programs[programIndex]->forward.buckets;
+				if (forward[0].bucket != UINT32_MAX) forwardBuckets[row].unskinned = forward[0].bucket + 1u;
+				if (forward[1].bucket != UINT32_MAX) forwardBuckets[row].skinned = forward[1].bucket + 1u;
+				forwardLive += forwardBuckets[row].unskinned != 0u || forwardBuckets[row].skinned != 0u ? 1u : 0u;
 				const auto& variants = m_programs[programIndex]->geometryVariants;
 				if (variants[0].live) entry.reyesBin = variants[0].bin;
 				if (variants[1].live) entry.voxelBin = variants[1].bin;

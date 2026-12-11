@@ -15,9 +15,6 @@ typedef ClodShadingSample ClodHostSurface;
 
 #define ClodHostEvaluateSurface ResolveClodShadingSampleFromGeometry
 #define ClodHostSurfaceLinearDepth(s) ((s).linearDepth)
-#define ClodHostForwardSurface LoadAVBOITShadingSample
-
-#include "include/materials/clodHostForwardSurface.hlsli"
 #endif
 
 #endif // BR_CLOD_HOST_RESOLVE_HLSLI

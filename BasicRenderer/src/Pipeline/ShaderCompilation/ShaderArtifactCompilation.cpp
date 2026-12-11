@@ -231,7 +231,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
 	std::vector<std::string> names;
 	std::vector<slab::mg::GeneratedProgram> written;
-	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stage 6), and names
+	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stages 6, 6c), and names
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
 	std::vector<bool> pathTraceProxy;                                              // whether it is the proxy
 	for (const auto& [hash, source] : programs) {
@@ -273,12 +273,12 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			names.push_back(source.fileName + " (ray hit)");
 			++result.rayHitVariants;
 		}
-		// A blended program's forward bucket (stage 6: made at bind, BrMaterialPrograms.h), without displacement, as the table
-		// makes it.
+		// A blended program's forward buckets (stages 6 and 6c: made at bind, BrMaterialPrograms.h), without displacement, as the
+		// table makes them. The preprocess does not see meshes, so it compiles the skinned geometry key for every blended program.
 		if (blended.contains(hash) && br::render::BrMaterialDisplacementCase(source) == 0u) {
 			const uint32_t slot = br::render::RegisterBrMaterialForwardPrecompileSlot(programDefines);
-			forwardFlags.emplace_back(WithForwardProgram(twoSided.contains(hash) ? MaterialRasterFlagsDoubleSided : MaterialRasterFlagsNone, slot),
-				source.fileName);
+			for (const bool skinned : { false, true })
+				forwardFlags.emplace_back(br::render::BrMaterialProgramForwardFlags(twoSided.contains(hash), skinned, slot), source.fileName);
 		}
 		pathTraceDefines.push_back(programDefines);
 		pathTraceProxy.push_back(false);
@@ -353,7 +353,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 					spdlog::warn("Content material programs: a forward AVBOIT pipeline did not compile: {}", error.what());
 				}
 			});
-		result.forwardPrograms = forwardFlags.size();
+		result.forwardPrograms = forwardFlags.size() / 2u;
 		result.forwardPipelines = work.size() - forwardFailed.load();
 	}
 

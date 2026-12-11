@@ -3015,7 +3015,8 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 { "live_rows", stats.liveRows }, { "pending_rows", stats.pendingRows }, { "instance_rows", stats.instanceRows },
                 { "free_instance_rows", stats.freeInstanceRows }, { "geometry_variant_bins", stats.geometryVariantBins },
                 { "displacement_live_rows", stats.displacementLiveRows }, { "displacement_dispatch", stats.displacementDispatch },
-                { "forward_programs", stats.forwardPrograms }, { "forward_live_rows", stats.forwardLiveRows },
+                { "forward_programs", stats.forwardPrograms }, { "forward_buckets", stats.forwardBuckets },
+                { "forward_live_rows", stats.forwardLiveRows },
                 { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {

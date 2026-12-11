@@ -81,7 +81,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | Done 2026-12-10 (§5). Bistro: coalesced and uncoalesced surfaces equal within launch noise; 6 bins with pixels to 5 at a 20,000-pixel threshold, none at 8,192. SaveLab: 15 programs in 12 families, no member with pixels has a family mate, so no bin goes away. P1: empty steps 0.05 ms, the rest is the programs' per-pixel cost (open, OP6). P2: equal branches fused, 108 to 36 branches for 7 slots. |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.1% mean; shade pass 0.63 ms against 0.26 ms. |
 | 6b | OIT contract | The OIT fragment contract takes per-channel throughput Q and premultiplied radiance; the module derives opacity. Transmission (C, U) is first-class in the library and kept through composition. Mask surfaces that pass their test have C = 1 (§7 C3). Grass passes its real alpha cutoff per instance. The preprocess compiles every reachable forward shading flag set. | Stage 6 fixtures program against fixed (both spheres, sheets); an overlaid blended surface stays transparent (GPU test); SaveLab grass against the fixed grass path; MaterialBaselines' masked card in deferred; AVBOIT pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.0004% mean, sheets bit-identical; an overlaid blended surface keeps C and U; SaveLab grass within noise; shade 0.375 ms against 0.164 ms. |
-| 6c | Forward buckets by geometry and program | Key forward buckets by (geometry flags, program), with the skinned bit from the shared constant. Reyes patch support in the fetch variant. Collapse the three surface paths to the fetch path and delete the interpolant forward path. | Skinned, Reyes and voxel blended content on program buckets; forward images against stage 6b; forward pass timing. | Before stage 14 |
+| 6c | Forward buckets by geometry and program | Key forward buckets by (geometry flags, program), with the skinned bit from the shared constant. Reyes patch support in the fetch variant. Collapse the three surface paths to the fetch path and delete the interpolant forward path. | Skinned, Reyes and voxel blended content on program buckets; forward images against stage 6b; forward pass timing. | Done 2026-12-10 (§5). Skinned content draws in its own program bucket. AVBOIT draws no Reyes patches or voxels, so those parts are open (§7 A6). |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | Done 2026-12-10 (§5). Program against fixed reflection term: mirror sphere 2.2% mean, 0.39% median per pixel. Shade 3.08 ms against 3.38 ms; the hit chain adds evaluation (0.25 ms) and classification. |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | Done 2026-12-10 (§5). Sampled against quadrature within 0.40 of the bound; pdf integral 0.999 to 1.003; PT against the old PT within 4e-5 of the mean; PathTracePass 10.74 ms against 11.13 ms. |
 | 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | Done 2026-12-10 (§5). Program hit groups shade every program pixel on hardware; PT against the stage 8 PT within 1e-5 of the mean; PathTracePass 6.23 ms against 10.74 ms. |
@@ -3099,6 +3099,64 @@ The deployed store compiled nothing at launch: the preprocess compiled the 101 c
 **ctest** (`-E "[Hh]air|Vulkan" --timeout 120 -j8`): 172 of 174. `OpenRenderGraphCopyQueueUploadTests` is the known
 flaky one. `SlabComposeGpuTests` fails with device removed (0x887a0005), also with this stage's changes stashed (§7 C7).
 
+### Stage 6c: forward buckets by geometry and program (done 2026-12-10)
+
+**Buckets by geometry key.** A forward-eligible program has up to two buckets: unskinned and skinned. Their flags are
+`BrMaterialProgramForwardFlags(twoSided, skinned, slot)`. `Materials::Programs::ForwardBuckets` is now one `uint2` per
+material row (unskinned bucket + 1, skinned bucket + 1). `ClodHostRasterBucket` loads both and picks one by the fragment's
+own bucket flags, using `BR_MATERIAL_RASTER_FLAGS_SKINNED` (`shaders/Common/defines.h`). A `static_assert` in
+`BrCLodRasterBuckets.cpp` keeps it equal to `MaterialRasterFlagsSkinned`.
+- The skinned bucket is acquired only once a published bucket is skinned, and kept until the program retires.
+- The preprocess compiles both keys for every blended program, since it does not see meshes.
+- Program stats gain `forward_buckets` (JSON field of the same name).
+
+**One surface path.** Every AVBOIT raster pipeline now fetches its triangle (`CLOD_AVBOIT_SURFACE_FETCH`). The interpolant
+forward path is gone: `clodHostForwardSurface.hlsli`, the forward UV helpers in `utilities.hlsli`, the interpolant mesh
+shader vertex, and the forward UV-set and vertex-colour raster flags (bits 4-9 are free now). Rows without a program bucket
+use the fixed resolve through the fetch. CLod's trait `CLodRasterBucketTraitSurfaceFetch` is now
+`CLodRasterBucketTraitShadingVariant`. The resolve contract is `clod.material.resolve.v3`.
+
+**Root-constant slots.** ORG gives a pipeline a slot for every resource its source can reach, whether a branch is taken or
+not. The fixed resolve's runtime Reyes branch therefore pulled the terrain displacement resources into AVBOIT, and its
+graph build failed without them. The branch is now compiled only with `PSO_CLOD_REYES_PATCH`.
+
+**Not done: Reyes patches and voxels in AVBOIT.** AVBOIT has no Reyes or voxel raster pass
+(`CLodAlphaVariant::AppendSinglePassPasses`). Reyes-owned clusters leave bucket compaction, so blended Reyes patches are
+not drawn. The voxel branch is global, so blended voxel clusters are not drawn either. Displaced blended programs are not
+forward-eligible. Reyes raster work carries a bucket index that nothing reads, and all Reyes raster shaders are compute.
+Both need new raster paths for AVBOIT (§7 A6).
+
+**Gates.** Demo scene: floor, a clay sphere, two glass panels, and a blended skinned tiger (alpha 0.5, animation removed).
+Sun only, deferred, no shadows. Baseline: a demo build with this stage's files reverted (stage 6b).
+
+| Check | Result |
+|---|---|
+| Program stats | `forward_programs` 2, `forward_buckets` 4, `forward_live_rows` 3; the tiger's program draws in its skinned bucket |
+| Noise: one launch repeated | glass 0.09-0.10% mean; tiger region 0.89% mean, 8.9% of pixels over 5% |
+| 6c against 6b, programs on | glass 0.04%; tiger region 3.0% mean, 22.7% of pixels over 5% |
+| 6c against 6b, programs off | glass 0.04%; tiger region 3.05% |
+| 6c programs on against off (skinned program bucket against fixed fetch) | tiger region 0.71% (noise) |
+
+- The tiger difference is the move from interpolants to the fetch: high-frequency texture and normal detail. The mean
+  colour is equal and the images look the same.
+
+Forward pass timing, statistical profiler, ms (occupancy / capture / shade):
+
+| Build | Programs on | Programs off |
+|---|---|---|
+| 6b | 0.0628 / 0.0491 / 1.2565 | 0.0642 / 0.0469 / 1.0085 |
+| 6c | 0.0662 / 0.0399 / 1.2022 | 0.1299 / 0.1187 / 1.9120 |
+
+- Programs on is level with 6b.
+- Programs off is slower: the fixed fetch runs the full fixed resolve in all three passes. Only proxy, unbound and
+  ineligible rows take it with programs on (§7 A3 covers the coverage-only kernel).
+
+**SaveLab (terrain pose).** Deploy and preprocess passed. A path-traced capture shows terrain correct: dirt, grass, the
+road and the rock layers, with no black or missing areas. This is also stage 13's first path-traced terrain check. A
+stochastic run with ray-traced reflections on and off: equal means (0.04% apart), no NaN or negative pixels, no errors in
+the log. The terrain is rough enough that reflections change little. The rest of the difference is stochastic noise
+between frames.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -3164,6 +3222,7 @@ Open for stage 2:
 | A3 | A coverage-only kernel for AVBOIT occupancy and capture. Today all three passes run the full kernel. | Future, not scheduled | Noted in stage 6b. Occupancy and capture need only C and U. |
 | A4 | Profile the program shade pass: it costs about 2.4 times the fixed path (stage 6). | Future, not scheduled | Noted in stage 6b. Stage 6 put the cost in the fetch and kernel, not the lighting. |
 | A5 | Bucket forward programs by program shape, so programs of one shape share a pipeline. | Future, not scheduled | Noted in stage 6b. |
+| A6 | AVBOIT draws no Reyes patches and no voxels. Blended Reyes patches leave bucket compaction, and the voxel branch is global, so neither reaches the AVBOIT passes. Displaced blended programs are not forward-eligible. | Future, not scheduled | Found in stage 6c. Needs hardware raster paths for both in `CLodAlphaVariant`; the Reyes raster shaders are all compute. Reyes raster work already carries its bucket index. |
 | M1 | The normal-form material model is not reciprocal: swapping the light and view directions changes the result. Measured in stage 8 (`MaterialsSurfaceGpuTests.sampling`, CPU model): 0.36 relative difference with fuzz, 0.046 without. The GPU matches the CPU model (0.0006), so the model itself is the cause. | Future, owner wants it fixed; not scheduled | Path tracer estimates are biased where the asymmetry is large (fuzz layers first). Find which terms break symmetry (fuzz layering and albedo-scaled transmission are the first suspects), then make the reciprocity check a gate with a limit instead of a report. |
 | C1 | A normal run logs thousands of "DXN GetCompletedValue called with a stale timeline handle" errors (seen in stage DT). Not chased. | Later cleanup | The flood hides real errors in the log. Find the caller that keeps a retired timeline handle. |
 | C2 | `SlabComposeGpuTests` fails on the hardware GPU without the debug layer: device removed (0x887a0005) at a fence or buffer wait, every run since stage 10's ctest. It passes on WARP and with the debug layer. | Open; not stage 10 | Checked after stage 10: the test compiles `tests/data/slab_compose_test.hlsl`, which includes only `slabTemplates.hlsli`, `slabTemplateIds.hlsli`, `slabCompose.hlsli`, `slabTables.hlsli` and `slab_gpu_test_count.hlsli`. None includes `structs.hlsli` or another stage 10 file, and none of the test's sources changed since stage 8 (SlabCore only gained `MaterialCoverage.cpp`, which the test does not call). So the stage 9 binary is the same program; it was not rebuilt. Two more hardware runs failed in 0.4 s after the tables step, one with `BR_GPU_TESTS_GUARD=1` (not an input overrun). `SlabGpuTests`, `SlabSurfaceGpuTests` and `SlabKindGenericGpuTests` pass on the same device. `SlabGpuTests` also runs batches on several threads, so concurrency alone does not explain it. It passed in the stage 11 ctest, so it is intermittent. Next: serialize the hardware dispatches once to see whether it passes, then DRED for the faulting batch. |

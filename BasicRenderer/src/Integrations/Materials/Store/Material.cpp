@@ -72,7 +72,6 @@ PerMaterialSlabCB BuildSlabMaterialRow(const MaterialDescription& d) {
 
 TechniqueDescriptor PickTechnique(const MaterialDescription& d) { // TODO: The alpha-test/double-sided logic is wrong here
     TechniqueDescriptor tech{};
-    tech.rasterFlags = WithForwardUvSetCount(tech.rasterFlags, PickForwardUvSetCount(d));
     tech.rasterFlags = WithForwardGlint(tech.rasterFlags, d.glintEnabled);
     tech.rasterFlags = WithForwardCoat(tech.rasterFlags,
         d.openPBR.coatWeight > 0.0f ||

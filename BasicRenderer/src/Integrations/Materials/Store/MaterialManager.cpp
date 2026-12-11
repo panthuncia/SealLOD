@@ -1200,37 +1200,6 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 			++stats.keyTwoSided;
 			keys.emplace_back("two-sided");
 		}
-		const Material* material = nullptr;
-		if (const auto active = m_activeMaterialsByID.find(result.job.materialID); active != m_activeMaterialsByID.end()) material = active->second;
-		std::shared_ptr<Material> ingested;
-		if (!material) {
-			if (const auto source = m_ingestedMaterialSourcesByID.find(result.job.materialID); source != m_ingestedMaterialSourcesByID.end()) {
-				ingested = source->second.lock();
-				material = ingested.get();
-			}
-		}
-		if (material) {
-			// The surface's vertex inputs: UV sets 0..n-1 and vertex colour.
-			slab::mg::RequirementSet requirements;
-			for (const slab::mg::ProgramSlice& slice : program.slices)
-				if (slice.present) requirements.Add(slice.requirements);
-			uint32_t uvSets = (requirements.bits & slab::mg::kRequireTexcoord) != 0u ? 1u : 0u;
-			bool vertexColor = (requirements.bits & slab::mg::kRequireColor) != 0u;
-			for (const std::string& stream : requirements.streams) {
-				if (stream.size() > 2 && stream.rfind("uv", 0) == 0 && std::isdigit(static_cast<unsigned char>(stream[2])))
-					uvSets = (std::max)(uvSets, static_cast<uint32_t>(std::atoi(stream.c_str() + 2)) + 1u);
-				if (stream.rfind("color", 0) == 0) vertexColor = true;
-			}
-			const MaterialRasterFlags flags = material->Technique().rasterFlags;
-			if (uvSets > GetForwardUvSetCount(flags)) {
-				++stats.keyUvSets;
-				keys.emplace_back(std::format("UV sets {} > {}", uvSets, GetForwardUvSetCount(flags)));
-			}
-			if ((flags & MaterialRasterFlagsForwardVertexColorKnown) != 0u && vertexColor != HasForwardVertexColor(flags)) {
-				++stats.keyVertexColor;
-				keys.emplace_back("vertex colour");
-			}
-		}
 		if (!keys.empty()) {
 			std::string list;
 			for (const std::string& key : keys) list += (list.empty() ? "" : ", ") + key;
@@ -1258,10 +1227,9 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 19> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+	const std::array<uint32_t, 17> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
 		stats.noDescription, table.retiredPrograms, table.freeInstanceRows, table.proxyRows, stats.coverageExact, stats.coverageProjected,
-		stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest, stats.keyTwoSided, stats.keyUvSets,
-		stats.keyVertexColor };
+		stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest, stats.keyTwoSided };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -1277,9 +1245,9 @@ void MaterialManager::LogContentProgramStats(bool force) {
 		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.failedRows, stats.noDescription);
 	// Stage 10: alpha tests read the programs' coverage rows; the CLod raster flags come from the programs' metadata.
 	spdlog::info("Material programs (coverage): tested rows exact {}, class 1 projection {}; differ from the description {}, unresolved {}, "
-		"UV set other than 0 {}; variant keys differing from the material's: alpha test {}, two-sided {}, UV sets {}, vertex colour {}",
+		"UV set other than 0 {}; variant keys differing from the material's: alpha test {}, two-sided {}",
 		stats.coverageExact, stats.coverageProjected, stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest,
-		stats.keyTwoSided, stats.keyUvSets, stats.keyVertexColor);
+		stats.keyTwoSided);
 }
 
 void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {

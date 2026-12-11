@@ -283,7 +283,9 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
     float3 evalPos2;
     ClodFetchSurfaceCorners(geo, evalPos0, evalPos1, evalPos2);
 
-    if (isReyesPatch)
+    // Only a Reyes patch variant displaces: the call is compiled out of the rest, so their passes (AVBOIT's raster, the deep
+    // visibility resolve) need not declare what the displacement reads (clod.material.displacement and its terrain form).
+#if defined(PSO_CLOD_REYES_PATCH)
     {
         CLodResolveDisplaceReyesPatch(
             geo,
@@ -301,6 +303,7 @@ bool ResolveClodCommonSampleFromGeometry(inout ClodGeometrySample geo, ClodCamer
             materialInfo.materialFlags = materialFlags;
         }
     }
+#endif
 
     // The barycentrics, the surface, then the motion vector: the fetch reads the motion vector's inputs (the camera's
     // matrices, the object's previous transform, the previous position) before the material, so they aren't held across the
@@ -491,7 +494,7 @@ bool ResolveClodShadingSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool 
     return true;
 }
 
-// The shading sample of a geometry sample (ResolveClodCommonSampleFromGeometry): BR's clod.material.resolve.v2 surface.
+// The shading sample of a geometry sample (ResolveClodCommonSampleFromGeometry): BR's clod.material.resolve.v3 surface.
 bool ResolveClodShadingSampleFromGeometry(inout ClodGeometrySample geo, ClodCamera cam, out ClodShadingSample sample)
 {
     ClodResolvedCommonSample resolvedSample;

@@ -12,6 +12,10 @@
 #include "CLodShaders/CLod/clodPageFormat.h"
 #endif
 
+// MaterialRasterFlagsSkinned (RasterBucketFlags.h; BrCLodRasterBuckets.cpp checks they agree): the raster bucket bit of deforming
+// geometry. A blended program's forward buckets are keyed by it (ClodHostRasterBucket, clodHostMaterial.hlsli).
+#define BR_MATERIAL_RASTER_FLAGS_SKINNED (1u << 3)
+
 // How analytic lights are shadowed: ShadowingMode in RenderContext.h, GetRootShadowingMode() in shaders.
 #define SHADOWING_MODE_NONE 0
 #define SHADOWING_MODE_VIRTUAL_SHADOW_MAPS 1 // The sun and the budgeted local lights through the virtual shadow map.

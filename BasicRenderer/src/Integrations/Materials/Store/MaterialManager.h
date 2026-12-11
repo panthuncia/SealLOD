@@ -229,14 +229,14 @@ private:
 		// whose texture the row cannot name (the row keeps the description's); a read of a UV set other than 0 (alpha tests
 		// take UV set 0).
 		uint32_t coverageExact = 0, coverageProjected = 0, coverageDiffers = 0, coverageUnresolved = 0, coverageUvSet = 0;
-		// Variant keys the program's metadata gives otherwise than the material's (alpha test, two-sided, UV set count, vertex
-		// colour). The CLod raster flags in the coverage row take the program's; the raster bucket keeps the material's.
-		uint32_t keyAlphaTest = 0, keyTwoSided = 0, keyUvSets = 0, keyVertexColor = 0;
+		// Variant keys the program's metadata gives otherwise than the material's (alpha test, two-sided). The CLod raster flags in
+		// the coverage row take the program's; the raster bucket keeps the material's.
+		uint32_t keyAlphaTest = 0, keyTwoSided = 0;
 		std::unordered_map<uint32_t, uint32_t> gaps; // gap bit -> rows
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
-	std::array<uint32_t, 19> m_lastContentProgramKey{};
+	std::array<uint32_t, 17> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 6> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;

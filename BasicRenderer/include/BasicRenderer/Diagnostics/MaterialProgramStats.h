@@ -21,6 +21,7 @@ namespace br::diagnostics {
 		uint32_t displacementLiveRows = 0;   // material rows whose Reyes patches displace through their program (stage 4c2)
 		uint64_t displacementDispatch = 0;   // the displacement dispatch the displacing passes ran at the last commit
 		uint32_t forwardPrograms = 0;        // blended programs with a live forward bucket (stage 6)
+		uint32_t forwardBuckets = 0;         // their live forward buckets, one per geometry key (stage 6c)
 		uint32_t forwardLiveRows = 0;        // material rows whose clusters draw in their program's forward bucket
 		uint32_t rayHitPrograms = 0;         // programs whose ray hit variant is built (stage 7)
 		uint32_t rayHitLiveRows = 0;         // material rows whose reflection hits evaluate through their program

@@ -14,6 +14,7 @@
 // ComposeRuntimeRasterFlags, ComposeDirectStaticRasterFlags), so the mesh's geometry variant (skinning, vertex colours) is
 // already folded into the bins and the bucket. The per-pixel geometry bits come in through featureMask.
 
+#include "Common/defines.h"
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
@@ -47,23 +48,25 @@ uint ClodHostMaterialBin(uint materialSlot, uint featureMask)
 }
 
 // The raster bucket a cluster is sorted into. The bucket's raster flags (published with the buckets) choose its PSO. A material
-// row live on a blended program draws in the program's forward bucket (docs/material/Materials_Cutover.md stage 6; the program
-// table's Materials::Programs::ForwardBuckets), where AVBOIT runs the program's kernel; Reyes patches and skinned geometry keep
-// their own bucket (MaterialRasterFlagsSkinned in Materials::Programs::BucketFlags).
-#define BR_RASTER_FLAGS_SKINNED (1u << 3u)
+// row live on a blended program draws in one of the program's forward buckets (docs/material/Materials_Cutover.md stages 6 and
+// 6c; the program table's Materials::Programs::ForwardBuckets), where AVBOIT runs the program's kernel. The program has a
+// bucket per geometry key, the base bucket's skinned bit (BR_MATERIAL_RASTER_FLAGS_SKINNED in Materials::Programs::BucketFlags):
+// a row's entry is (bucket + 1 without it, bucket + 1 with it), 0 while not live. Reyes patches keep their own bucket: AVBOIT
+// rasterizes clusters only.
 uint ClodHostRasterBucket(uint materialSlot, uint featureMask)
 {
     const ClodHostMaterialRecord record = ClodHostLoadMaterialRecord(materialSlot);
     if ((featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) == 0u)
     {
-        StructuredBuffer<uint> forwardBuckets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ForwardBuckets)];
-        const uint forward = forwardBuckets[record.materialDataIndex];
-        if (forward != 0u)
+        StructuredBuffer<uint2> forwardBuckets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ForwardBuckets)];
+        const uint2 forward = forwardBuckets[record.materialDataIndex];
+        if (any(forward != 0u))
         {
             StructuredBuffer<uint> bucketFlags = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::BucketFlags)];
-            if ((bucketFlags[record.rasterBucket] & BR_RASTER_FLAGS_SKINNED) == 0u)
+            const uint bucket = (bucketFlags[record.rasterBucket] & BR_MATERIAL_RASTER_FLAGS_SKINNED) != 0u ? forward.y : forward.x;
+            if (bucket != 0u)
             {
-                return forward - 1u;
+                return bucket - 1u;
             }
         }
     }

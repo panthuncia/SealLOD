@@ -190,9 +190,6 @@ namespace {
 
 	MaterialRasterFlags ComposeRuntimeRasterFlags(Mesh& mesh, const Material& material) {
 		MaterialRasterFlags rasterFlags = material.Technique().rasterFlags;
-		rasterFlags = WithForwardVertexColor(
-			rasterFlags,
-			(mesh.GetGeometryInfo().vertexFlags & VERTEX_COLORS) != 0u);
 		if ((mesh.GetGeometryInfo().vertexFlags & VERTEX_SKINNED) != 0u) {
 			rasterFlags |= MaterialRasterFlagsSkinned;
 		}

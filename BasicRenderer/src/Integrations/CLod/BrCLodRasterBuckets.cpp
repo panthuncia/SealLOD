@@ -5,13 +5,16 @@
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "../shaders/Common/defines.h"
 
 namespace br::render {
 
-// BasicRenderer's raster buckets are keyed by MaterialRasterFlags. Its forward-shading bits (UV set count, vertex colour, the
-// OpenPBR lobes) only choose defines for AVBOIT shading, so they have no trait. A blended program's forward bucket (its program
-// bits set; docs/material/Materials_Cutover.md stage 6) fetches its surface in AVBOIT and draws elsewhere with the flags
-// without the program.
+static_assert(BR_MATERIAL_RASTER_FLAGS_SKINNED == MaterialRasterFlagsSkinned, "the shaders' skinned raster bit (defines.h)");
+
+// BasicRenderer's raster buckets are keyed by MaterialRasterFlags. Its forward-shading bits (the OpenPBR lobes) only choose
+// defines for AVBOIT shading, so they have no trait. A blended program's forward bucket (its program bits set;
+// docs/material/Materials_Cutover.md stages 6 and 6c) shades with the program's kernel in AVBOIT and draws elsewhere with the
+// flags without the program.
 uint32_t BrCLodRasterBucketTraits(uint32_t hostRasterFlags)
 {
 	uint32_t traits = CLodRasterBucketTraitNone;
@@ -28,7 +31,7 @@ uint32_t BrCLodRasterBucketTraits(uint32_t hostRasterFlags)
 		traits |= CLodRasterBucketTraitSkinned;
 	}
 	if (GetForwardProgram(static_cast<MaterialRasterFlags>(hostRasterFlags)) != 0u) {
-		traits |= CLodRasterBucketTraitSurfaceFetch;
+		traits |= CLodRasterBucketTraitShadingVariant;
 	}
 	return traits;
 }
@@ -39,10 +42,7 @@ std::vector<org::modules::PipelineShaderDefine> BrCLodRasterBucketDefines(uint32
 	if (const uint32_t slot = GetForwardProgram(flags); slot != 0u) {
 		return BrMaterialProgramForwardDefines(slot);
 	}
-	static constexpr const wchar_t* uvCountValues[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8" };
 	return {
-		{ L"CLOD_FORWARD_UV_SET_COUNT", uvCountValues[GetForwardUvSetCount(flags)] },
-		{ L"CLOD_FORWARD_VERTEX_COLOR", HasForwardVertexColor(flags) ? L"1" : L"0" },
 		{ L"CLOD_FORWARD_GLINT", HasForwardGlint(flags) ? L"1" : L"0" },
 		{ L"CLOD_FORWARD_COAT", HasForwardCoat(flags) ? L"1" : L"0" },
 		{ L"CLOD_FORWARD_FUZZ", HasForwardFuzz(flags) ? L"1" : L"0" },

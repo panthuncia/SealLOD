@@ -172,7 +172,7 @@ void TestRasterBucketTraits()
         CLodRasterBucketTraitDisplaced | CLodRasterBucketTraitSkinned), "each raster flag maps to its trait");
     Require(br::render::BrCLodRasterBucketTraits(MaterialRasterFlagsDoubleSided) == CLodRasterBucketTraitDoubleSided,
         "double-sided buckets disable culling and nothing else");
-    const MaterialRasterFlags forwardOnly = WithForwardGlint(WithForwardUvSetCount(MaterialRasterFlagsNone, 2u), true);
+    const MaterialRasterFlags forwardOnly = WithForwardGlint(WithForwardCoat(MaterialRasterFlagsNone, true), true);
     Require(br::render::BrCLodRasterBucketTraits(forwardOnly) == CLodRasterBucketTraitNone,
         "forward shading bits choose defines only, not traits");
 }

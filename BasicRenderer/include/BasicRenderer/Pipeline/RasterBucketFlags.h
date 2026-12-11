@@ -10,11 +10,7 @@ enum MaterialRasterFlags : uint32_t {
 	MaterialRasterFlagsDoubleSided = 1 << 1,
 	MaterialRasterFlagsGeometricDisplacement = 1 << 2,
 	MaterialRasterFlagsSkinned = 1 << 3,
-	// Encoded as (required UV set count + 1), so legacy callers which do not
-	// specify a span retain the conservative eight-UV interface.
-	MaterialRasterFlagsForwardUvCountMask = 0xf << 4,
-	MaterialRasterFlagsForwardVertexColor = 1 << 8,
-	MaterialRasterFlagsForwardVertexColorKnown = 1 << 9,
+	// Bits 4-9 are free: they keyed the interpolant forward path's UV sets and vertex colour (Materials_Cutover.md stage 6c).
 	MaterialRasterFlagsForwardGlint = 1 << 10,
 	MaterialRasterFlagsForwardGlintKnown = 1 << 11,
 	MaterialRasterFlagsForwardCoat = 1 << 12,
@@ -41,32 +37,6 @@ inline constexpr MaterialRasterFlags WithForwardProgram(MaterialRasterFlags flag
 
 inline constexpr uint32_t GetForwardProgram(MaterialRasterFlags flags) {
 	return (static_cast<uint32_t>(flags) & static_cast<uint32_t>(MaterialRasterFlagsForwardProgramMask)) >> kMaterialRasterForwardProgramShift;
-}
-
-inline constexpr MaterialRasterFlags WithForwardUvSetCount(MaterialRasterFlags flags, uint32_t count) {
-	const uint32_t clampedCount = count > 8u ? 8u : count;
-	return static_cast<MaterialRasterFlags>(
-		(static_cast<uint32_t>(flags) & ~static_cast<uint32_t>(MaterialRasterFlagsForwardUvCountMask)) |
-		((clampedCount + 1u) << 4));
-}
-
-inline constexpr uint32_t GetForwardUvSetCount(MaterialRasterFlags flags) {
-	const uint32_t encoded =
-		(static_cast<uint32_t>(flags) & static_cast<uint32_t>(MaterialRasterFlagsForwardUvCountMask)) >> 4;
-	return encoded == 0u ? 8u : encoded - 1u;
-}
-
-inline constexpr MaterialRasterFlags WithForwardVertexColor(MaterialRasterFlags flags, bool enabled) {
-	uint32_t value = static_cast<uint32_t>(flags) |
-		static_cast<uint32_t>(MaterialRasterFlagsForwardVertexColorKnown);
-	if (enabled) value |= static_cast<uint32_t>(MaterialRasterFlagsForwardVertexColor);
-	else value &= ~static_cast<uint32_t>(MaterialRasterFlagsForwardVertexColor);
-	return static_cast<MaterialRasterFlags>(value);
-}
-
-inline constexpr bool HasForwardVertexColor(MaterialRasterFlags flags) {
-	const bool known = (flags & MaterialRasterFlagsForwardVertexColorKnown) != 0;
-	return !known || (flags & MaterialRasterFlagsForwardVertexColor) != 0;
 }
 
 inline constexpr MaterialRasterFlags WithForwardGlint(MaterialRasterFlags flags, bool enabled) {

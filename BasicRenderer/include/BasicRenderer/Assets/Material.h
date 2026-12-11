@@ -36,33 +36,6 @@ inline bool HasMaterialTextureBinding(const TextureAndConstant& binding) {
     return binding.texture != nullptr || !binding.sourcePath.empty();
 }
 
-inline uint32_t PickForwardUvSetCount(const MaterialDescription& d) {
-    uint32_t count = 0u;
-    const auto includeBinding = [&count](const TextureAndConstant& binding) {
-        if (HasMaterialTextureBinding(binding)) {
-            count = (std::max)(count, binding.uvSetIndex + 1u);
-        }
-    };
-    includeBinding(d.baseColor);
-    includeBinding(d.normal);
-    includeBinding(d.aoMap);
-    includeBinding(d.heightMap);
-    includeBinding(d.metallic);
-    includeBinding(d.roughness);
-    includeBinding(d.emissive);
-    includeBinding(d.opacity);
-    includeBinding(d.openPBRTextures.coatColor);
-    includeBinding(d.openPBRTextures.coatWeight);
-    includeBinding(d.openPBRTextures.coatRoughness);
-    includeBinding(d.openPBRTextures.fuzzColor);
-    includeBinding(d.openPBRTextures.fuzzWeight);
-    includeBinding(d.openPBRTextures.fuzzRoughness);
-    if (d.glintEnabled) {
-        count = (std::max)(count, 1u); // a glint reads UV set 0 where the base colour binds none (GetGlintUvSample)
-    }
-    return (std::min)(count, 8u);
-}
-
 inline TransparencyPick PickTransparency(const MaterialDescription& d) {
     TransparencyPick t{};
     const bool hasOpacityTex = HasMaterialTextureBinding(d.opacity);
