@@ -406,9 +406,25 @@ namespace slab_gpu_test {
 		return warp;
 	}
 
+	// The process's compute queue, shared by every RunOnGpu call. A queue per call removed the device on NVIDIA (RTX 5070
+	// Laptop, 2026-12-11): with three or more queues submitting at once, SlabComposeGpuTests failed every run with
+	// DXGI_ERROR_DEVICE_REMOVED before any submit returned. DRED showed no page fault and no unfinished breadcrumb, and no
+	// driver event was logged. Each batch alone, the debug layer, and serialized submits all passed. So did never releasing
+	// the queues, which rules out queue teardown.
+	inline ID3D12CommandQueue* TestQueue(ID3D12Device* device) {
+		static ComPtr<ID3D12CommandQueue> queue;
+		static std::once_flag once;
+		std::call_once(once, [device] {
+			D3D12_COMMAND_QUEUE_DESC desc{};
+			desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+			Check(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)), "queue");
+		});
+		return queue.Get();
+	}
+
 	// Runs the shader once over groupsX groups, inputs[i] bound as root SRV ti, and returns the outputBytes of the UAV u0.
-	// Each call has its own queue, list and fence, so calls from several threads overlap on a hardware device. On WARP they
-	// are serialized process-wide: WARP's shader JIT crashes intermittently (d3d10warp FeCleanup::Pass2, in
+	// Each call has its own list and fence and records in parallel; every call submits to the process's one compute queue
+	// (TestQueue). On WARP calls are serialized process-wide: WARP's shader JIT crashes intermittently (d3d10warp FeCleanup::Pass2, in
 	// Task_CompileShader) when several WARP devices compile at once, seen in 6 of 48 loaded SlabComposeGpuTests runs
 	// (2026-12-07).
 	inline std::vector<uint8_t> RunOnGpu(const std::vector<uint8_t>& shader, const std::vector<std::vector<uint8_t>>& inputs, size_t outputBytes,
@@ -449,10 +465,7 @@ namespace slab_gpu_test {
 		ComPtr<ID3D12PipelineState> pso;
 		Check(device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&pso)), "pipeline");
 
-		D3D12_COMMAND_QUEUE_DESC queueDesc{};
-		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
-		ComPtr<ID3D12CommandQueue> queue;
-		Check(device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue)), "queue");
+		ID3D12CommandQueue* const queue = TestQueue(device);
 		ComPtr<ID3D12CommandAllocator> allocator;
 		Check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE, IID_PPV_ARGS(&allocator)), "allocator");
 		ComPtr<ID3D12GraphicsCommandList> list;
