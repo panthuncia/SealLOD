@@ -62,7 +62,7 @@ namespace br::render {
 			uint64_t key = 0;
 			uint64_t library = 0;
 			// The published set has the proxy program and its closest hit still compiles: the path tracer waits for it, so no
-			// bound row's hit shades through the general hit (Materials_Cutover.md stage 14b).
+			// bound row's hit ends in the unbound hit (Materials_Cutover.md stages 14b, 14c).
 			bool awaitingProxy = false;
 		};
 		Selection Select(const RayTracingPipelineRecipe& base, uint32_t firstGroup);

@@ -22,7 +22,6 @@
 #define FORM_SURFACE_CLASS DEFERRED_FORM_CLASS
 #if DEFERRED_FORM_CLASS == 2
 #define SLAB_SURFACE_MAX_CLOSURES 1
-#define SLAB_LIGHTING_SINGLE_CLOSURE 1
 #endif
 #endif
 #include "include/vertex.hlsli"

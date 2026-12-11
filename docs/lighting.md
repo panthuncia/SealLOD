@@ -63,10 +63,11 @@ surface is a slab since P5b.4), and accumulates:
 - `diffuse`, `specular`: the same contribution split by lobe (glint counts as specular). The compiler drops them
   where unused.
 
-`lightFragmentSurface` wraps it with image-based lighting (`EvaluateSlabIBL`) and emission, for deferred (the surface from
-storage, `LoadSlabLightingSurface`) and for forward and ray-hit paths (the surface built from the material,
-`BuildSlabMaterialSurface`). The surface half of the file is compiled only in passes that define `LIGHTING_SLAB_SURFACES`,
-which declare the slab tables.
+`lightFragmentSurface` wraps it with image-based lighting (`LightingSurfaceIBL`, a split sum per closure) and emission. Its
+surface is a `FormSurface` (`shaders/Include/slab/formSurface.hlsli`): for deferred, specular IBL and stochastic lighting the
+stored surface (`FormSurfaceLoad`); for a blended program's forward bucket, terrain reflection hits and program reflection
+hits a tree in registers (`FormSurfaceFromTree`). The surface half of the file is compiled only in passes that define
+`LIGHTING_FORM_SURFACES` (with `LIGHTING_SLAB_SURFACES`, which declares the slab tables).
 
 One loop is not this one: strand hair's layered path lights strand vertices in `Plugins/Hair/shaders/hairShade.hlsl`
 with a loop of its own, because a fibre has no surface normal and takes light from behind. It is built from the same

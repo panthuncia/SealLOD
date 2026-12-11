@@ -296,7 +296,7 @@ namespace {
 	using Environment = Vec3 (*)(Vec3);
 	const uint32_t kSheenIblTaps = 8u; // slabLighting.hlsli SLAB_SHEEN_IBL_TAPS
 
-	// slabLighting.hlsli EvaluateSlabIBL without AO, with the renderer's environment terms ideal: the irradiance integrated
+	// formSurface.hlsli's split sum (FormSurfaceClosureIBL) without AO, with the renderer's environment terms ideal: the irradiance integrated
 	// exactly (the renderer's order-2 SH is a separate approximation) and blurEnvironment.hlsl's prefilter converged
 	// (GGX normals around R with n = v = R, each direction weighted by n . l: the integral of L n.l D / 4 over its own
 	// normalization), looked up at the dominant direction lerp(r, n, alpha^2) as getReflectedVector does.

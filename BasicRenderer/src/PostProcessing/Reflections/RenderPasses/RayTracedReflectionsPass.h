@@ -31,9 +31,9 @@
 //     scene it records no hits.
 //   - the hit classification (BrMaterialEvaluation.h MakeBrMaterialHitEvaluationOptions): hits on materials live on a program
 //     are listed by program and evaluated into the hit surface (the surface planes under BrRayHitResourceName).
-//   - Shade: the fixed hit shade for the other hits (two variants: terrain and not), then the program hits' shade, which
-//     lights the hit surface (rayTracedReflectionProgramShade.hlsl). This pass names the hit surface's planes under the surface's
-//     names, so the shared surface loads read them.
+//   - Shade: the terrain hits' shade (rayTracedReflectionShade.hlsl, which resolves the terrain at the hit), then the program
+//     hits' shade, which lights the hit surface (rayTracedReflectionProgramShade.hlsl). This pass names the hit surface's planes
+//     under the surface's names, so the shared surface loads read them. Content hits have no fixed shade (stage 14c).
 // The hit buffer holds one 80-byte record per pixel (rayTracedReflectionHitRecord.hlsli).
 inline constexpr uint32_t kRayTracedReflectionHitStride = 80u;
 
@@ -49,7 +49,7 @@ struct RayTracedReflectionsFrameData {
 struct RayTracedReflectionsBindings {
     bool trace = true;
     br::PipelineState tracePipeline, clearPipeline;                                    // Trace
-    br::PipelineState shadePipeline, shadeTerrainPipeline, programShadePipeline; // Shade
+    br::PipelineState shadeTerrainPipeline, programShadePipeline; // Shade
     org::DeclaredViewToken outputShader, outputCpu, hits;
     // The RVT is declared only when the pipeline recipe has terrain RVT. Without it the terrain shading's RVT slots bind as
     // absent, as material evaluation's do.
@@ -94,7 +94,7 @@ public:
             Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer,
             Builtin::Light::DirectionalLightCascadeBuffer,
             Builtin::PerMaterialOpenPBRDataBuffer, Builtin::Noise::BlueNoise2D);
-        // Hits are lit through the shared slab closure API: the tables and the slab rows (the fixed shade).
+        // Hits are lit through the shared slab closure API: the tables and the slab rows.
         ::materials::DeclareClosureLighting(builder, { .surface = false });
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
         // Materials seen in reflections ask for their mips like any others.
@@ -126,18 +126,13 @@ public:
             builder.NameUse(org::ResourceIdentifier{ plane }, builder.ShaderResource(std::string_view{ host }));
         }
         builder.ShaderResource(br::render::program_res::RayHitBins);
-        builder.UnorderedAccess(br::render::program_res::OldPathCounters); // the fixed hit shade's count (stage 14a)
-        // What every material could need. Unlike primary evaluation there's one program per surface kind rather than one per
-        // material combination, because material flags still decide at run time what is sampled.
-        const std::vector<br::PipelineShaderDefine> materialDefines = {
+        builder.UnorderedAccess(br::render::program_res::OldPathCounters); // the terrain shade's count (stage 14a)
+        // The terrain shade's defines: the terrain resolve, with the material texture switches its shared resolve code reads.
+        const std::vector<br::PipelineShaderDefine> terrainDefines = {
             { L"PSO_BASE_COLOR_TEXTURE", L"1" }, { L"PSO_NORMAL_MAP", L"1" }, { L"PSO_ROUGHNESS_TEXTURE", L"1" },
             { L"PSO_METALLIC_TEXTURE", L"1" }, { L"PSO_AO_TEXTURE", L"1" }, { L"PSO_EMISSIVE_TEXTURE", L"1" }, { L"PSO_OPACITY_TEXTURE", L"1" },
-            { L"PSO_IMAGE_BASED_LIGHTING", L"1" }, { L"PSO_DEFERRED", L"1" }, { L"VISUTIL_COLOR_ONLY_GBUFFER_EVAL", L"1" },
+            { L"PSO_IMAGE_BASED_LIGHTING", L"1" }, { L"PSO_DEFERRED", L"1" }, { L"VISUTIL_COLOR_ONLY_GBUFFER_EVAL", L"1" }, { L"PSO_TERRAIN", L"1" },
         };
-        std::vector<br::PipelineShaderDefine> terrainDefines = materialDefines;
-        terrainDefines.push_back({ L"PSO_TERRAIN", L"1" });
-        bindings.shadePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",
-            L"CLodRtReflectionShadeCS", "CLod.RayTracing.ReflectionShade.PSO", materialDefines)));
         bindings.shadeTerrainPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",
             L"CLodRtReflectionShadeCS", "CLod.RayTracing.ReflectionShadeTerrain.PSO", terrainDefines)));
         bindings.programShadePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(
@@ -183,13 +178,10 @@ public:
                     br::render::PushMiscConstants(recording, constants);
                     recording.Commands().Dispatch(groupsX, groupsY, 1u);
                 } else {
-                    // Both fixed shading programs name the RVT's slots (the material one through shared shading code).
+                    // The terrain shade names the RVT's slots.
                     static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
                     org::PassRecordContext::BindOptions options{};
                     if (!bindings.terrainRvt) options.absentPrefixes = kRvtPrefixes;
-                    recording.BindComputePipeline(bindings.shadePipeline, options);
-                    br::render::PushMiscConstants(recording, constants);
-                    recording.Commands().Dispatch(groupsX, groupsY, 1u);
                     recording.BindComputePipeline(bindings.shadeTerrainPipeline, options);
                     br::render::PushMiscConstants(recording, constants);
                     recording.Commands().Dispatch(groupsX, groupsY, 1u);

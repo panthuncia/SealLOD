@@ -15,7 +15,7 @@
 // form (the stochastic host, specular IBL and the unclassified deferred dispatches).
 //
 // The light loop's interface (lighting.hlsli): LightingSurfaceFacesLight, LightingSurfaceEvaluate, LightingSurfaceIBL,
-// LightingSurfaceEmission. Image-based light is the split sum per closure (as EvaluateSlabIBL): each closure's directional
+// LightingSurfaceEmission. Image-based light is the split sum per closure (FormSurfaceClosureIBL): each closure's directional
 // albedo times its transfer, the generic lighting's terms with every present cover's transmission taken at the lobe's
 // dominant direction (the reflection for the specular lobe, the closure's normal for the diffuse one).
 //
@@ -211,8 +211,13 @@ float3 LightingSurfaceEmission(FormSurface s, float3 v)
     return s.emission;
 }
 
-// One closure's split sum (EvaluateSlabIBL's per-closure body): its directional albedo times its transfer, the environment's
-// radiance over the lobe, AO as the legacy path applies it.
+// One closure's split sum (Karis 2013): the environment's radiance over the lobe times the lobe's directional albedo
+// (SlabClosureKindAlbedo) and its transfer. The split sum treats the radiance as constant over the lobe, so a constant
+// environment returns exactly the albedo. Diffuse: the order-2 SH irradiance at the closure's normal (bent toward the
+// screen-space bent normal for closures in no top) over pi. Specular: the prefiltered environment at the closure's dominant
+// direction and roughness, or the sheen's filtered importance samples (SlabSheenPrefilteredRadiance); the traced closure takes
+// the screen-space or ray traced reflection sample instead when the caller has one. AO: the diffuse AO with Jimenez's
+// multi-bounce on the diffuse, Lagarde's specular occlusion with multi-bounce on F0.
 void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse through, bool bend, bool traced, float3 v, float3 bentNormal,
     float diffuseAO, uint environmentIndex, bool diffuse, bool specular, bool hasTracedSample, float3 tracedSample, inout SlabLightingResponse result)
 {

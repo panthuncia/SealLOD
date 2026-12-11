@@ -83,7 +83,10 @@ Ray-traced reflections (OP5 stage 7): every program, the proxy too, also compile
 (`PSO_CLOD_RAY_HIT`). It reads the hit record instead of the visibility buffer and uses the same bin. The table owns
 `RayHitBins` (per material row, the program's bin, or ~0). A row's entry is set once its program's ray hit variant is
 ready. Reflection hits classify against it into their own bins, and the hit chain appends its records after the
-primary chain's in the same pool. See [Materials_Cutover.md](Materials_Cutover.md) stage 7.
+primary chain's in the same pool. See [Materials_Cutover.md](Materials_Cutover.md) stage 7. Since stage 14c the shade pass
+has no fixed material shade: terrain hits get the terrain shade (its tree lit as a `FormSurface`), program hits the program
+shade, and a content hit with no bin is left unshaded. Likewise the path tracer's general hit group ends the path for a row
+with neither a program group nor the proxy's, and a fixed raster bucket's forward passes evaluate no surface.
 
 Registered kinds (OP5 stage 4e): a description with a registered extension kind binds when the kind's schema can state it
 (Materials_Cutover.md §5 stage 4e). Its program writes closure 0 as the kind, with the base's Slab values and the record the

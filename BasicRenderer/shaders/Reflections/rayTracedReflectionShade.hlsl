@@ -1,14 +1,21 @@
-// Reflections, second stage: shade each hit with the same material resolve and light loop as primary surfaces. Hits whose
-// material is live on a program are left to rayTracedReflectionProgramShade.hlsl (stage 7). The resolve
-// is compiled with CLOD_RESOLVE_RAY_HIT, which takes barycentrics from the ray and gradients from a ray cone instead of
-// projecting a pixel. Built twice: without PSO_TERRAIN for everything else, and with it for terrain, each skipping the other.
+// Reflections, second stage, terrain hits: resolve the terrain at the hit and light it with the same light loop as primary
+// surfaces. Hits on content rows are classified into their program's bin (or the proxy's) and lit by
+// rayTracedReflectionProgramShade.hlsl (stage 7); the fixed shade for them is gone (stage 14c). The resolve is compiled with
+// CLOD_RESOLVE_RAY_HIT, which takes barycentrics from the ray and gradients from a ray cone instead of projecting a pixel.
+// Compiled with PSO_TERRAIN (RayTracedReflectionsPass.h).
 #define CLOD_RESOLVE_RAY_HIT 1
 // The shadow map only has pages for what the camera sees; the sun is shadowed by a ray instead.
 #define LIGHTING_NO_VIRTUAL_SHADOW_MAPS 1
-// Every hit is lit through the shared slab closure API (docs/material/Slab_Implementation_Plan.md P4.5), its surface
-// built from the material (BuildSlabMaterialSurface): RayTracedReflectionsPass declares Materials::Slab::*.
+// The terrain's surface as evaluation stores it (terrainSurfaceTree.hlsli: one slab closure with the dominant layer's glint),
+// lit as the deferred passes light a stored tree: a FormSurface (slab/formSurface.hlsli FormSurfaceFromTree). The pass declares
+// Materials::Slab::*.
 #define LIGHTING_SLAB_SURFACES 1
+#define LIGHTING_FORM_SURFACES 1
 #define SLAB_LIGHTING_NO_STORAGE 1
+#define MATERIALS_FORM_MAX_CLOSURES 1
+#if !defined(PSO_TERRAIN)
+#error rayTracedReflectionShade.hlsl shades terrain hits only
+#endif
 
 static uint4 g_clodRtPackedCluster;
 static uint g_clodRtHitTransformIndex = 0xFFFFFFFFu;
@@ -24,6 +31,7 @@ static float g_clodRtConeWidth;
 #include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "include/clodRayTracingScene.hlsli"
 #include "include/reflections/rayTracedReflectionHit.hlsli"
+#include "include/materials/terrainSurfaceTree.hlsli"
 #include "include/materials/oldPathCounters.hlsli"
 
 // RAYQUERY_FLAG_ALLOW_CLUSTERED_GEOMETRY. See clodRayTracingHits.hlsli.
@@ -50,20 +58,13 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
     const PerMeshBuffer perMesh = perMeshBuffer[LoadMeshTemplateForDraw(hit.drawRecord).materialSlotBase];
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
     const uint materialFlags = materials[perMesh.materialDataIndex].materialFlags;
-#if defined(PSO_TERRAIN)
+    // A content hit without a bin (no program or proxy ray hit variant live for its row yet) is not shaded: the output stays
+    // cleared there. The 14a counter counts it.
     if ((materialFlags & (MATERIAL_TERRAIN)) == 0u) {
+        BrCountOldPath(BR_OLD_PATH_RAY_HIT);
         return;
     }
-#else
-    if ((materialFlags & (MATERIAL_TERRAIN)) != 0u) {
-        return;
-    }
-#endif
-#if defined(PSO_TERRAIN)
     BrCountOldPath(BR_OLD_PATH_RAY_HIT_TERRAIN);
-#else
-    BrCountOldPath(BR_OLD_PATH_RAY_HIT);
-#endif
 
     g_clodRtPackedCluster = hit.packedCluster;
     g_clodRtHitTransformIndex = hit.transformIndex;
@@ -84,13 +85,9 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
     fragment.pixelCoords = id.xy;
     fragment.fragPosWorldSpace = position;
     fragment.fragPosViewSpace = mul(float4(position, 1.0f), camera.view).xyz;
-#if defined(PSO_TERRAIN)
     // Terrain's own surface (terrainMaterial.hlsli), never MaterialInputs (Materials_Cutover.md C5).
     const TerrainSurface terrain = sample.terrain.surface;
     BrTerrainFillFragment(fragment, terrain, -hit.direction, float2(id.xy), SCREEN_SPACE_AO_MODE_OFF, hit.frontFace != 0u, materialFlags);
-#else
-    FillFragmentInfoDirect(fragment, sample.materialInputs, -hit.direction, float2(id.xy), SCREEN_SPACE_AO_MODE_OFF, false, hit.frontFace != 0u, materialFlags);
-#endif
 
     // This pass sets none of the lighting root switches, so it states its options: every light, and the sun's
     // visibility by ray.
@@ -113,18 +110,11 @@ void CLodRtReflectionShadeCS(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    // The lit surface, emission included: the material's slab closures.
-    SlabSurface surface;
-#if defined(PSO_TERRAIN)
-    // One slab closure, as terrain evaluation stores it (terrainSurfaceTree.hlsli), with the dominant layer's glint.
-    BuildSlabLightingSurface(fragment, false, (SlabStoredCover)0, false, (SlabStoredFuzz)0, 0u, 0u.xxxx, surface);
-    if (terrain.glintEnabled != 0u) {
-        SlabLightingApplyGlint(surface, SlabGlintPrepare(SlabUnpackGlintParameters(terrain.glintParameters), terrain.glintUv, terrain.glintDUVdx,
-            terrain.glintDUVdy));
-    }
-#else
-    BuildSlabMaterialSurface(fragment, sample.materialInputs, surface);
-#endif
+    // The lit surface, emission included: the terrain's tree on the fragment's shading normal (the two-sided flip and the
+    // view-side bend BrTerrainFillFragment applied), its emission folded at the view as a stored pixel's is.
+    const MaterialsTree tree = BrTerrainSurfaceTree(terrain, fragment.normalWS);
+    FormSurface surface = FormSurfaceFromTree(tree, fragment.viewWS);
+    surface.emission = tree.emission + MaterialsTreeEmissionAt(tree, fragment.viewWS);
     const float3 lit = lightFragmentSurface(fragment, surface, camera, perFrame.activeEnvironmentIndex, lightingOptions).lighting;
     RWTexture2D<float4> output = ResourceDescriptorHeap[CLOD_RT_SEC_OUTPUT_UAV];
     output[id.xy] = float4(lit, 1.0f);

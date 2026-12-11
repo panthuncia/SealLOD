@@ -128,8 +128,8 @@ void GetFragmentInfoCanonicalSurface(in uint2 pixelCoordinates, in float3 viewWS
 }
 
 // The fragment of a surface where nothing stored it, from its closure 0 (MakeSlabMaterialBase) and its own values: what
-// FillFragmentInfoDirect fills from a material, and BasicRenderer's terrain from its own surface (terrainMaterial.hlsli). A
-// forward PSO compiled without diffuse roughness or emission (CLOD_FORWARD_DIFFUSE_ROUGHNESS, CLOD_FORWARD_EMISSION 0) has none.
+// BasicRenderer's terrain fills from its own surface (terrainMaterial.hlsli). A forward PSO compiled without diffuse roughness
+// or emission (CLOD_FORWARD_DIFFUSE_ROUGHNESS, CLOD_FORWARD_EMISSION 0) has none.
 void FillFragmentInfoFromBase(inout FragmentInfo ret, in SlabMaterialBase base, in float3 normalWS, in float perceptualRoughness, in float3 emissive,
     in float opacity, in float ambientOcclusion, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool transparent,
     in bool isFrontFace, in uint materialFlags)
@@ -179,18 +179,6 @@ void FillFragmentInfoFromBase(inout FragmentInfo ret, in SlabMaterialBase base, 
         ret.alpha = 1.0; // Opaque objects
         ApplyScreenSpaceAO(screenSpaceAOMode, uint2(pixelCoords), ambientOcclusion, ret.normalWS, ret.diffuseAmbientOcclusion, ret.bentNormalWS);
     }
-}
-
-// The fragment of a material's surface where nothing stored it (ray hits, forward and transparent surfaces): closure 0 from
-// the material (MakeSlabMaterialBase), as material evaluation stores it.
-void FillFragmentInfoDirect(inout FragmentInfo ret, in MaterialInputs materialInfo, in float3 viewWS, in float2 pixelCoords, in uint screenSpaceAOMode, in bool transparent, in bool isFrontFace, in uint materialFlags)
-{
-    ret.selectedMaterialMipLevel = materialInfo.selectedMaterialMipLevel;
-    ret.selectedMaterialMipMaxLevel = materialInfo.selectedMaterialMipMaxLevel;
-    ret.parallaxApplied = materialInfo.parallaxApplied;
-    ret.geometricHeightDebug = materialInfo.geometricHeightDebug;
-    FillFragmentInfoFromBase(ret, MakeSlabMaterialBase(materialInfo), materialInfo.normalWS, materialInfo.roughness, materialInfo.emissive,
-        materialInfo.opacity, materialInfo.ambientOcclusion, viewWS, pixelCoords, screenSpaceAOMode, transparent, isFrontFace, materialFlags);
 }
 
 float unprojectDepth(float depth, float near, float far)

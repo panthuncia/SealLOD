@@ -18,20 +18,18 @@
 #include "include/debugPayload.hlsli"
 #if defined(LIGHTING_SLAB_SURFACES)
 #include "include/slab/slabLighting.hlsli"
-// The surface type the light loop takes: a SlabSurface (forward surfaces, ray hits), or with LIGHTING_FORM_SURFACES a stored
-// pixel of storage layout 7 (formSurface.hlsli: the deferred, specular IBL and stochastic passes). Either has
-// LightingSurfaceFacesLight, LightingSurfaceEvaluate, LightingSurfaceIBL and LightingSurfaceEmission.
+// The surface type the light loop takes, with LIGHTING_FORM_SURFACES: a FormSurface (formSurface.hlsli), a stored pixel of
+// storage layout 7 (the deferred, specular IBL and stochastic passes) or a tree in registers (a program's forward bucket, ray
+// hits). It has LightingSurfaceFacesLight, LightingSurfaceEvaluate, LightingSurfaceIBL and LightingSurfaceEmission.
 #if defined(LIGHTING_FORM_SURFACES)
 #include "include/slab/formSurface.hlsli"
 #define LIGHTING_SURFACE FormSurface
-#else
-#define LIGHTING_SURFACE SlabSurface
 #endif
 #endif
 
 // The analytic lights' loop (options, occlusion, the per-light walk) for every pass that lights from them, and, in passes
-// compiled with LIGHTING_SLAB_SURFACES (which declare Materials::Slab::*), the lighting of a slab surface through the shared
-// closure API (slab/slabLighting.hlsli, docs/material/Slab_Implementation_Plan.md P4.1): its direct light, image-based light
+// compiled with LIGHTING_FORM_SURFACES (which declare Materials::Slab::*), the lighting of a FormSurface through the shared
+// closure API (slab/formSurface.hlsli, docs/material/Slab_Implementation_Plan.md P4.1): its direct light, image-based light
 // and emission. Every surface is a slab (P5b.4): the OpenPBR layered BSDF this file used to evaluate is gone; OpenPBR stays
 // as the material's input description (MakeSlabMaterialBase, MaterialDescriptionLowering).
 
@@ -239,7 +237,7 @@ uint2 VirtualShadowDebugPayload(DirectLightingResult direct, uint outputType)
     return PackDebugFloat3(VsmReceiverDebugColor(view, direct.shadowDebug));
 }
 
-#if defined(LIGHTING_SLAB_SURFACES)
+#if defined(LIGHTING_FORM_SURFACES)
 void AccumulateDirectLight(
     uint lightIndex,
     FragmentInfo fragmentInfo,
@@ -346,6 +344,6 @@ LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, LIGHTING_SURFACE 
     output.lighting = lighting + LightingSurfaceEmission(surface, fragmentInfo.viewWS);
     return output;
 }
-#endif // LIGHTING_SLAB_SURFACES
+#endif // LIGHTING_FORM_SURFACES
 
 #endif // __LIGHTING_HLSLI__

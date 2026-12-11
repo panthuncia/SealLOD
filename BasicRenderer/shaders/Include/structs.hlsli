@@ -533,7 +533,7 @@ struct FragmentInfo {
     float3 diffuseColor;
     float3 F0;
     float baseDiffuseRoughness; // EON sigma
-    float coatF0; // A coat's F0, for a surface built from its material (BuildSlabMaterialSurface); deferred reads its stored cover.
+    float coatF0; // A coat's F0, from a surface's base (FillFragmentInfoFromBase); deferred reads its stored cover.
     float coatDarkening; // OpenPBR coat_darkening from the material's row (the dielectric cover's darkening; 1 physical).
     float alpha;
     float diffuseAmbientOcclusion;

@@ -2,9 +2,7 @@
 #define MATERIALS_MATERIAL_SURFACE_HLSLI
 
 // The surface built from a material's inputs (Materials_Module_Plan.md stage 7): closure 0, the slab's base layer
-// (MakeSlabMaterialBase), as material evaluation stores it and ray and forward hits build it, and the slab storage that holds
-// the rest. WriteCanonicalSurfaceSample (canonicalSurface.hlsl) and BuildSlabMaterialSurface (slabLighting.hlsli) stay with
-// the host until stage 8: they write the host's surface targets and fill its FragmentInfo.
+// (MakeSlabMaterialBase), as material evaluation stores it, and the slab storage that holds the rest.
 
 #include "MaterialsShaders/include/materialInputs.hlsli"
 #include "MaterialsShaders/include/slabTypes.hlsli"
@@ -38,8 +36,8 @@ float OpenPBRApplySpecularWeightToIor(float ior, float specularWeight)
 
 // Closure 0 of a material: the slab's base layer (slabClosureSlab.hlsli: one GGX lobe with Schlick Fresnel from an RGB F0,
 // F90 from F0, over an EON diffuse), from the material's inputs and its OpenPBR row. Material evaluation stores it
-// (canonicalSurface.hlsl: BaseColorOpacity.rgb, SpecularAo.rgb) and ray and forward hits build it (FillFragmentInfoDirect),
-// so every path lights the same slab. Metalness mixes the endpoints' parameters (TG 8.1): with B = base_color * base_weight,
+// (canonicalSurface.hlsl: BaseColorOpacity.rgb, SpecularAo.rgb), and terrain fills its fragment from it
+// (FillFragmentInfoFromBase). Metalness mixes the endpoints' parameters (TG 8.1): with B = base_color * base_weight,
 // the diffuse albedo is B (1 - m) and F0 = lerp(specular_color * F0(ior, specular_weight applied), B * specular_color, m).
 // The coat's F0 comes from coat_ior.
 struct SlabMaterialBase

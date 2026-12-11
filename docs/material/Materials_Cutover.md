@@ -92,7 +92,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | Split into 14a-14f below (2026-12-11) |
 | 14a | Isolated deletions and counters | Delete `slabTemplates.hlsli` and its test batch, CLod's Reyes atlas debug telemetry (`CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY`, which reads BR's `MaterialInfo`), the `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR` and `_ALLOW_GAPS` switches. Settle the `extension_kind` and `additional_textures` gaps (0 rows). Count old-path pixels or hits per consumer: main bins, voxel, Reyes, forward, deep visibility, RT, PT. | Build and ctest; counters reported on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
 | 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
-| 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | |
+| 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | Done 2026-12-11 (§5) |
 | 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. | |
 | 14e | Rows and templates | `MaterialEvalInfo` (with `materialTextureResolve.hlsl` and its pass), `OpenPBRMaterialInfo` (the program pixel's coat and fuzz flags come from metadata), the slab row's template fields, `SlabProgramRegistry`, the SlabGraph lowering, the template bits in the compile flags. `MaterialInfo` shrinks to a host row (textures, raster flags, OMM identity; every evaluation field goes, §4); it cannot go, since the program host, CLod's raster and displacement hosts and SARP read it. SlabCore's `ProgramTemplate` goes here too (§4). | Build, ctest, images equal to 14d. | |
 | 14f | Program slots; `MaterialCompileFlags` goes | The compile-flag slot registry becomes (program, geometry variant) slots plus a terrain key. Mesh and palette records lose the compile-flag ids. `MaterialEvalVariants.h` and the material `PSO_*` defines go (`PSO_TERRAIN` and the CLod geometry defines stay). `DrawWorkloadKey` is keyed by blend, alpha test and phase (recipe cache version bump). The preprocess warms programs and a fixed terrain list. SARP's `AssetBridge` compile-flag evaluation (dead today) goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against PT; T4 SaveLab green with the performance gates; warm load compiles nothing. | |
@@ -3394,6 +3394,69 @@ At scale 1 the program path matches the fixed path within noise.
 
 **Gate.** `build.cmd 16 all` with deploy, preprocess exit 0, ctest 174 of 174 passed (`-E "[Hh]air|Vulkan"`, -j16).
 `Audit-RendererBoundaries.py` 0 violations; the header inventory is regenerated.
+
+### Stage 14c: the fixed forward, RT and PT consumers and SlabSurface lighting deleted (done 2026-12-11)
+
+After 14b no content row reached these paths, so they are deleted, not ported.
+
+**Forward and deep visibility.** `clodHostShade.hlsli` and `clodHostResolve.hlsli` keep only the program path
+(`BR_MATERIALS_FORWARD_PROGRAM`). Every other pipeline that includes them still compiles: a fixed raster bucket's AVBOIT and
+deep visibility passes, and the deep visibility resolve. Its resolve evaluates nothing (`ClodHostEvaluateSurface` returns
+false; the surface is an empty `ClodNoSurface`), and its shade passes everything and emits nothing. Such a bucket still
+holds clusters of rows that are held before their program's bucket is published (14b). Terrain is never forward. The shade
+interface no longer lists the old-path counters.
+
+**Ray-traced reflections.** The non-terrain fixed shade pipeline (`CLod.RayTracing.ReflectionShade.PSO`) is gone.
+`rayTracedReflectionShade.hlsl` is terrain only (`#error` without `PSO_TERRAIN`). It lights the terrain's tree
+(`BrTerrainSurfaceTree`, the tree terrain evaluation stores and the path tracer lights) on the fragment's shading normal as a
+`FormSurface` (`FormSurfaceFromTree`, `MATERIALS_FORM_MAX_CLOSURES` 1). Before, it built a one-closure `SlabSurface` and
+applied the glint to it; the tree carries the same closure and glint. A content hit with no bin is left unshaded (the
+output is cleared by the trace) and still counts as an old-path ray hit.
+
+**Path tracer.** `PathTraceGeneralClosestHit` and its fixed material shade are gone. The general radiance group (instance
+contribution 0, the slot `PathTraceProgramGroup` overrides) now runs `PathTraceUnboundClosestHit`, which ends the path and
+counts an old-path path hit. `CLodResolvePathHit`, `CLodPathHitFillFragment` and `PathTraceShadeTerrainHit` are terrain only.
+`CLodPathHitSurface` loses `materialInputs`, `pathTracingBsdf.hlsli` loses `PathBsdfMaterialTree` and `PathBsdfMakeContext`,
+and `pathTracingHit.hlsli` loses the OpenPBR coat and fuzz texture defines.
+
+**SlabSurface lighting.** `slabLighting.hlsli` keeps only what `FormSurface` and the path tracer share:
+`SlabLightingFaceView`, `SlabF90FromF0`, `SlabLightingResponse` and the sheen's filtered importance samples
+(`SlabSheenPrefilteredRadiance`). Deleted: `BuildSlabLightingSurface`, `BuildSlabMaterialSurface`,
+`SlabLightingMaterialFuzz`, `SlabLightingHasCoat`, `SlabLightingApplyGlint`, `SlabLightingFacesLight`,
+`SlabLightingTracedClosure`, `EvaluateSlabIBL` and the `SlabSurface` overloads of the light loop's surface interface. The
+light loop (`lighting.hlsli`) compiles its surface half under `LIGHTING_FORM_SURFACES` and takes a `FormSurface` only. The
+split-sum description moved to `FormSurfaceClosureIBL`. `FillFragmentInfoDirect` (`utilities.hlsli`) is gone; terrain keeps
+`FillFragmentInfoFromBase`. The deferred pass's `SLAB_LIGHTING_SINGLE_CLOSURE` had no reader left and is gone.
+
+**Gate (demo fixtures, the 14b build against 14c, same launch settings).** HDR, `material_image_compare.py`; noise is the
+same build's other repeat.
+
+| Mode | Repeat 1: mean_abs / tile_max | Repeat 2: mean_abs / tile_max | Noise (14b repeat 1 against 2) | Ratio |
+|---|---|---|---|---|
+| Deferred VSM, AVBOIT, RT reflections | 0.0039 / 0.017 | 0.0038 / 0.012 | 0.0035 / 0.012 | 1.0000, 0.9999 |
+| Stochastic, AVBOIT, RT reflections | 0.0036 / 0.029 | 0.0035 / 0.020 | 0.0036 / 0.017 | 1.0002, 0.9999 |
+| Deep visibility, RT reflections | 0.0039 / 0.030 | 0.0038 / 0.013 | (repeats differ by 0.0085 in both builds) | 1.0002, 0.9997 |
+| Path traced, 64 spp | 2.1e-6 / 0.0073 | 1.8e-6 / 0.0050 | 2.1e-6 / 0.0073 | 1.0000 |
+
+Every mode's `old_path_peak` stayed empty. 18 rows live, 2 forward, 18 ray hit.
+
+**Terrain (SaveLab census pose, deterministic `frame.capture` with `SARP_FRAME_CAPTURE_LIT`).** One 14b launch, two 14c
+launches per mode; whole frame.
+
+| Pair | Stochastic + RT reflections, lit HDR | Upscaled | Path traced, lit HDR | Upscaled |
+|---|---|---|---|---|
+| 14c against 14b (mean_abs / p99 / ratio) | 0.0176 / 0.443 / 1.0000 | 0.0125 / 0.233 / 0.9993 | 0.331 / 3.91 / 1.0009 | 0.0386 / 0.395 / 1.0004 |
+| 14c against 14c (noise) | 0.0178 / 0.446 / 0.9997 | 0.0125 / 0.235 / 1.0003 | 0.335 / 3.96 / 1.0003 | 0.0457 / 0.527 / 1.0006 |
+
+Old-path counters: stochastic, terrain bin pixels 139,777 then 47,938 per frame and terrain reflection hits 449,453 over 9
+frames, every content field 0; path traced, general hits 0 and terrain hits 2.4-3.9 million per 7-9 frames. 0 compiled in
+all four launches. Path traced readiness was 6.6 s after the pipe on the first launch after the preprocess (the state object
+is rebuilt; part 1 measured 5.8 s), 2.1 s for 14b warm. Not checked: terrain reflections in isolation. The frame capture
+has no target for the reflection term after its shade, so terrain reflections are compared only as part of the frame, at
+noise.
+
+**Build and tests.** `build.cmd 16 all` with deploy; preprocess exit 0. Its one failed compile is the recorded fixed
+reflection shade, which the store drops from the manifest ("no longer compiles"). ctest 174 of 174 passed.
 
 ## 6. Stage 1 detail
 

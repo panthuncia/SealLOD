@@ -208,8 +208,8 @@ namespace br::render {
 				Srv(Builtin::Light::GridIndices),
 				Srv(Builtin::Noise::BlueNoise2D),
 			});
-			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables.
-			// Surfaces are built from the material (BuildSlabMaterialSurface), so the slab rows too: a registered kind's record.
+			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables and
+			// the slab rows (a registered kind's record).
 			for (const std::string_view table : ::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));
 			for (const std::string_view row : ::materials::ClosureMaterialRowNames()) shade.resources.push_back(Srv(row));
 			// A blended program's forward bucket (stage 6; include/materials/clodHostProgramSurface.hlsli) evaluates the program's
@@ -219,8 +219,6 @@ namespace br::render {
 					 program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords })
 				shade.resources.push_back(Srv(name));
 			shade.resources.push_back(Uav(program_res::Footprints));
-			// The fixed branch's count of what it shades (stage 14a; include/materials/oldPathCounters.hlsli).
-			shade.resources.push_back(Uav(program_res::OldPathCounters));
 			service.RegisterInterface(std::move(shade));
 		}
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolveCompact, "", {

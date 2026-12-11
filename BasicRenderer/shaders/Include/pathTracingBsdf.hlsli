@@ -4,14 +4,13 @@
 #include "include/lighting.hlsli"
 #include "include/pathTracingRandom.hlsli"
 #if !defined(PATH_TRACE_PROGRAM)
-#include "MaterialsShaders/include/materialSurfaceTree.hlsli"
 #include "include/materials/terrainSurfaceTree.hlsli"
 #endif
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
 
-// A hit's BSDF for the path tracer: the hit's normal form (OP5 stage 8, Materials_Cutover.md C7). The all-features material
-// inputs become the canonical tree material evaluation would store (MaterialSurfaceTree), lit in registers through the
-// module's state sum (MaterialsLightingPrepare, MaterialsLightingEvaluate), as deferred lights a stored pixel. f cos is
+// A hit's BSDF for the path tracer: the hit's normal form (OP5 stage 8, Materials_Cutover.md C7). A program's fitted tree, or
+// terrain's own surface's tree (terrainSurfaceTree.hlsli), lit in registers through the module's state sum
+// (MaterialsLightingPrepare, MaterialsLightingEvaluate), as deferred lights a stored pixel. f cos is
 // MaterialsLightingEvaluate. A sample picks a lobe by its directional albedo times its chain's transfer and the pdf is the
 // whole mixture's (MaterialsSamplingPrepare, surfaceSampling.hlsli). There are no delta or transmission lobes yet: every
 // closure reflects.
@@ -35,28 +34,9 @@ struct PathBsdfContext
     float guideRoughness;
 };
 
-#if !defined(PATH_TRACE_PROGRAM)
-// The tree material evaluation would store for these inputs (MaterialWriteSurfaceSample). normalWS is the shading normal on the
-// hit's side (FillFragmentInfoDirect's two-sided flip), the coat's normal on the same side as it.
-MaterialsTree PathBsdfMaterialTree(MaterialInputs m, float3 normalWS)
-{
-    SlabMaterialInfo slabRow = (SlabMaterialInfo)0;
-    bool layered = true;
-    if (m.openPBRMaterialDataIndex != 0xFFFFFFFFu)
-    {
-        slabRow = LoadSlabMaterialInfo(m.openPBRMaterialDataIndex);
-        layered = slabRow.programTemplate == SLAB_TEMPLATE_LAYER || slabRow.programTemplate == SLAB_TEMPLATE_LAYER2;
-    }
-    m.normalWS = normalWS;
-    m.coatNormalWS = dot(m.coatNormalWS, normalWS) < 0.0f ? -m.coatNormalWS : m.coatNormalWS;
-    const SlabMaterialBase base = MakeSlabMaterialBase(m);
-    return MaterialSurfaceTree(m, base, slabRow, layered && m.coatWeight > 0.0f, layered && m.fuzzWeight > 0.0f, m.glintEnabled != 0u);
-}
-#endif
-
 // The context for a canonical tree (normals as evaluation made them, on the hit's side): what a material program's closest hit
-// evaluates (pathTrace.lib.hlsl PATH_TRACE_PROGRAM), and the end of PathBsdfMakeContext. The shading normal and roughness are
-// the guide closure's.
+// evaluates (pathTrace.lib.hlsl PATH_TRACE_PROGRAM), and the end of PathBsdfMakeContextTerrain. The shading normal and
+// roughness are the guide closure's.
 PathBsdfContext PathBsdfMakeContextFromTree(MaterialsTree tree, float3 geometricNormal, float3 viewDir)
 {
     PathBsdfContext context = (PathBsdfContext)0;
@@ -88,21 +68,8 @@ PathBsdfContext PathBsdfMakeContextFromTree(MaterialsTree tree, float3 geometric
 }
 
 #if !defined(PATH_TRACE_PROGRAM)
-// A fixed material's context: its inputs become the tree material evaluation would store. The shading normal and roughness are
-// the fragment's (the pixel watch reads them).
-PathBsdfContext PathBsdfMakeContext(FragmentInfo fragmentInfo, MaterialInputs material, bool flipNormal, float3 geometricNormal, float3 viewDir)
-{
-    const float3 materialNormal = normalize(material.normalWS);
-    PathBsdfContext context = PathBsdfMakeContextFromTree(PathBsdfMaterialTree(material, flipNormal ? -materialNormal : materialNormal),
-        geometricNormal, viewDir);
-    context.normal = fragmentInfo.normalWS;
-    context.normDotView = saturate(dot(context.normal, viewDir));
-    context.specularAlpha = fragmentInfo.roughness;
-    return context;
-}
-
 // A terrain hit's context: its own surface's tree (terrainSurfaceTree.hlsli), as evaluation stores it. The shading normal and
-// roughness are the fragment's (BrTerrainFillFragment), as PathBsdfMakeContext takes them.
+// roughness are the fragment's (BrTerrainFillFragment; the pixel watch reads them).
 PathBsdfContext PathBsdfMakeContextTerrain(FragmentInfo fragmentInfo, TerrainSurface surface, bool flipNormal, float3 geometricNormal, float3 viewDir)
 {
     const float3 surfaceNormal = normalize(surface.normalWS);

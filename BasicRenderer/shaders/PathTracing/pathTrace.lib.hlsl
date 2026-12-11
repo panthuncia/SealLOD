@@ -9,8 +9,8 @@
 // Alpha tests use one fixed mip per texture, which opacity micromaps are baked against: see clodRayTracingAlpha.hlsli.
 #define CLOD_RT_FIXED_ALPHA_MIP 1
 // Every hit through its normal form (pathTracingBsdf.hlsli; PathTracePass declares Materials::Slab::*). Hits have no surface
-// targets: the form is lit and sampled in registers. A fixed material's form is the tree material evaluation would store for
-// it (MaterialSurfaceTree); the transitional tree holds at most 3 closures (base, coat, fuzz).
+// targets: the form is lit and sampled in registers. This library's own closest hits are terrain's (its surface's tree, as
+// evaluation stores it) and the unbound one, which ends the path (stage 14c); content shades in its program's hit group.
 //
 // Material programs (OP5 stage 9; docs/material/Materials_Cutover.md): each program has a hit group of its own, whose closest
 // hit is this file compiled with PATH_TRACE_PROGRAM, the program's defines (MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM) and
@@ -190,7 +190,8 @@ void PathTraceWritePrimaryMiss(uint2 pixel, float3 direction, Camera camera)
 }
 
 #if !defined(PATH_TRACE_PROGRAM)
-// Material programs (OP5 stage 9): the radiance hit group a general hit's material shades in, or 0 to keep the general one.
+// Material programs (OP5 stage 9): the radiance hit group a general hit's material shades in, or 0 to keep the general group,
+// whose closest hit ends the path (PathTraceUnboundClosestHit, stage 14c).
 // The material row is found as the closest hit finds it (the cluster's descriptor word 15 through the drawing root's palette).
 // A row bound to a program (Materials::Programs::Bindings, then the instance's program in Materials::Programs::Rows) takes
 // its program's group in the bound state object (PATH_TRACE_PROGRAM_GROUPS: word 0 the proxy's group, word 1 + p program p's,
@@ -635,7 +636,8 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
 }
 
 #if !defined(PATH_TRACE_PROGRAM)
-void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes, bool isTerrain)
+// A terrain hit: the terrain's own surface at the hit, its tree as evaluation stores it (terrainSurfaceTree.hlsli).
+void PathTraceShadeTerrainHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
     const float t = RayTCurrent();
     const float3 rayDirection = WorldRayDirection();
@@ -645,29 +647,24 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
 
     CLodPathHitSurface hit;
     if (!CLodResolvePathHit(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(), attributes.barycentrics, HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE,
-            position, rayDirection, coneWidth, isPrimary, isTerrain, hit)) {
+            position, rayDirection, coneWidth, isPrimary, hit)) {
         payload.hitT = -1.0f;
         if (PathWatchEnabled()) {
             StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
             const CLodRtClasInfo info = clasInfo[ClusterID()];
-            PathWatchRecord(CLOD_RT_WATCH_RESOLVE_FAILED, payload.bounce, g_clodPathHitFailure | (isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u),
+            PathWatchRecord(CLOD_RT_WATCH_RESOLVE_FAILED, payload.bounce, g_clodPathHitFailure | CLOD_RT_WATCH_TERRAIN,
                 DispatchRaysIndex().xy, uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex()), g_clodPathHitFailureDetail,
                 uint3(info.slabDescriptor, info.pageOffsetUnits, info.localMeshlet), uint3(info.groupLocalIndex, asuint(t), 0u), asuint(position));
         }
         return;
     }
     FragmentInfo fragment;
-    CLodPathHitFillFragment(hit, isTerrain, position, rayDirection, DispatchRaysIndex().xy, fragment);
+    CLodPathHitFillFragment(hit, position, rayDirection, DispatchRaysIndex().xy, fragment);
 
     const float3 viewDirection = -rayDirection;
-    // The form material evaluation would store for this material, or for terrain its own surface (pathTracingBsdf.hlsli).
+    // The form evaluation would store for the terrain's own surface (pathTracingBsdf.hlsli).
     const bool flipNormal = !hit.frontFace && (hit.materialFlags & MATERIAL_DOUBLE_SIDED) != 0u;
-    PathBsdfContext context;
-    if (isTerrain) {
-        context = PathBsdfMakeContextTerrain(fragment, hit.terrain, flipNormal, hit.geometricNormalWS, viewDirection);
-    } else {
-        context = PathBsdfMakeContext(fragment, hit.materialInputs, flipNormal, hit.geometricNormalWS, viewDirection);
-    }
+    const PathBsdfContext context = PathBsdfMakeContextTerrain(fragment, hit.terrain, flipNormal, hit.geometricNormalWS, viewDirection);
     const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
         fragment.roughness);
 
@@ -678,7 +675,7 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
         const uint why = (light.valid ? 1u : 0u) | (all(context.lobeProbabilities == 0.0f) ? 2u : 0u)
             | (!all(isfinite(context.lobeProbabilities)) ? 4u : 0u) | (!PathWatchFinite3(lightValue) ? 8u : 0u)
             | (!PathWatchFinite3(context.normal) ? 16u : 0u) | (!all(isfinite(float4(light.radiance, light.pdf))) ? 32u : 0u);
-        PathWatchRecord(CLOD_RT_WATCH_PRIMARY_ENDED, 0u, isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u, DispatchRaysIndex().xy,
+        PathWatchRecord(CLOD_RT_WATCH_PRIMARY_ENDED, 0u, CLOD_RT_WATCH_TERRAIN, DispatchRaysIndex().xy,
             uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex()), why,
             asuint(float3(context.normDotView, context.specularAlpha, t)),
             asuint(float3(light.valid ? dot(context.normal, light.direction) : -2.0f, light.valid ? dot(context.geometricNormal, light.direction) : -2.0f,
@@ -687,14 +684,13 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     }
 
     if (PathWatchEnabled()) {
-        // The hit's surface values: the material's, or the terrain's own surface (no coat, fuzz or material row).
-        const MaterialInputs mi = hit.materialInputs;
+        // The hit's surface values: the terrain's own surface (no coat, fuzz or material row).
         const TerrainSurface ts = hit.terrain;
-        const float3 albedo = isTerrain ? ts.albedo : mi.albedo;
-        const float3 emissive = isTerrain ? ts.emissive : mi.emissive;
-        const float3 normalWS = isTerrain ? ts.normalWS : mi.normalWS;
-        const float4 scalars = isTerrain ? float4(ts.roughness, ts.metallic, 0.0f, 0.0f) : float4(mi.roughness, mi.metallic, mi.coatWeight, mi.fuzzWeight);
-        const uint materialRow = isTerrain ? 0xFFFFFFFFu : mi.openPBRMaterialDataIndex;
+        const float3 albedo = ts.albedo;
+        const float3 emissive = ts.emissive;
+        const float3 normalWS = ts.normalWS;
+        const float4 scalars = float4(ts.roughness, ts.metallic, 0.0f, 0.0f);
+        const uint materialRow = 0xFFFFFFFFu;
         uint bad = 0u;
         if (!PathWatchFinite3(albedo)) bad |= CLOD_RT_WATCH_ALBEDO_NON_FINITE;
         else if (any(albedo > 1.001f) || any(albedo < 0.0f)) bad |= CLOD_RT_WATCH_ALBEDO_RANGE;
@@ -712,7 +708,7 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
         }
         const uint4 ids = uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex());
         if (bad != 0u) {
-            PathWatchRecord(CLOD_RT_WATCH_BAD_MATERIAL, payload.bounce, bad | (isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u), DispatchRaysIndex().xy, ids,
+            PathWatchRecord(CLOD_RT_WATCH_BAD_MATERIAL, payload.bounce, bad | CLOD_RT_WATCH_TERRAIN, DispatchRaysIndex().xy, ids,
                 materialRow, asuint(albedo), asuint(emissive),
                 asuint(float3(scalars.x, scalars.y, PathTraceLuminance(payload.hitT >= 0.0f ? payload.weight : payload.unoccluded))));
         }
@@ -727,7 +723,7 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
             const uint pageOffset = CLodVisibleClusterPageSlabByteOffset(g_clodRtPackedCluster);
             const uint descriptorWord = CLodLoadMeshletMaterialSlot(slab, pageOffset, LoadPageHeader(slab, pageOffset).descriptorOffset, meshlet);
             const uint partSlots = CLodGroupPartHasMaterialSlots(group) ? 1u : 0u;
-            PathWatchRecord(CLOD_RT_WATCH_PICKED_HIT, 0u, isTerrain ? CLOD_RT_WATCH_TERRAIN : 0u, DispatchRaysIndex().xy, ids,
+            PathWatchRecord(CLOD_RT_WATCH_PICKED_HIT, 0u, CLOD_RT_WATCH_TERRAIN, DispatchRaysIndex().xy, ids,
                 ClodHostMaterialDataIndex(g_clodPathHitMaterialSlot), uint3(draw, transformIndex, group),
                 uint3(meshlet, CLodAssemblyMaterialBase(transformIndex), descriptorWord | (partSlots << 31u)),
                 uint3(g_clodPathHitMaterialSlot, meshTemplate.materialSlotBase, meshTemplate.materialSlotCount));
@@ -741,7 +737,7 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
                 uint4(palette[0], palette[1], palette[2], palette[3]), palette[4], uint3(palette[5], palette[6], palette[7]),
                 uint3(palette[8], palette[9], palette[10]), uint3(palette[11], palette[12], palette[13]));
         }
-        if (isPrimary && isTerrain && PathTraceLuminance(ts.albedo) < 0.005f) {
+        if (isPrimary && PathTraceLuminance(ts.albedo) < 0.005f) {
             PathWatchRecord(CLOD_RT_WATCH_DARK_TERRAIN_ALBEDO, 0u, ts.rvtFallbackReason & 0xFFFFu, DispatchRaysIndex().xy, ids,
                 ts.rvtDebugFlags, asuint(ts.albedo), uint3(ts.rvtRequestedMip, ts.rvtResidentMip, ts.rvtPageTableIndex),
                 uint3(ts.rvtPhysicalPageIndex, ts.rvtAtlasPoolIndex, asuint(t)));
@@ -749,18 +745,22 @@ void PathTraceShadeHit(inout PathTracePayload payload, BuiltInTriangleIntersecti
     }
 }
 
+// The general radiance group's closest hit: a content hit whose row has neither a program hit group nor the proxy's in the
+// bound table (PathTraceProgramGroup returned 0). There is no fixed material shade any more (stage 14c), so the path ends
+// here, as a program hit that does not resolve ends it. The pass holds its output until the proxy's group is in the table
+// (PathTracePass.h), so this runs only for rows with no binding at all; the 14a counter counts it.
 [shader("closesthit")]
-void PathTraceGeneralClosestHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
+void PathTraceUnboundClosestHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
     BrCountOldPath(BR_OLD_PATH_PATH_HIT);
-    PathTraceShadeHit(payload, attributes, false);
+    payload.hitT = -1.0f;
 }
 
 [shader("closesthit")]
 void PathTraceTerrainClosestHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
     BrCountOldPath(BR_OLD_PATH_PATH_HIT_TERRAIN);
-    PathTraceShadeHit(payload, attributes, true);
+    PathTraceShadeTerrainHit(payload, attributes);
 }
 
 // Instances without alpha-tested materials are forced opaque when the TLAS is built, so these run only for alpha.

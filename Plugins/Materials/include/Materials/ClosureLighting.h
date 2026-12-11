@@ -15,8 +15,8 @@ namespace materials {
 
 struct ClosureLightingUse {
     // The pass loads the stored surface (FormSurfaceLoad, storage layout 7: deferred, specular IBL, stochastic lighting). False: it
-    // builds its closures from the material (BuildSlabMaterialSurface: ray and path-traced hits, forward shading) and reads the
-    // tables and the slab rows (ClosureMaterialRowNames).
+    // lights trees in registers (ray and path-traced hits, forward shading) and reads the tables and the slab rows
+    // (ClosureMaterialRowNames).
     bool surface = true;
 };
 

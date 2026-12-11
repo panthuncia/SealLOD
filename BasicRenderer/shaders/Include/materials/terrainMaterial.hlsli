@@ -67,7 +67,7 @@ SlabMaterialBase BrTerrainSlabBase(TerrainSurface surface)
     return MakeSlabMaterialBaseFromRow(surface.albedo, surface.metallic, DefaultOpenPBRMaterialInfo());
 }
 
-// The fragment of a terrain ray hit, as FillFragmentInfoDirect fills a material's.
+// The fragment of a terrain ray hit, from its base (FillFragmentInfoFromBase).
 void BrTerrainFillFragment(inout FragmentInfo fragment, TerrainSurface surface, float3 viewWS, float2 pixelCoords, uint screenSpaceAOMode,
     bool isFrontFace, uint materialFlags)
 {

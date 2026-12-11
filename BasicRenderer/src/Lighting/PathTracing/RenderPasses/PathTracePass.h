@@ -70,8 +70,8 @@ struct PathTraceState {
     bool tablePrograms = false;
     bool tableHasProxy = false;
     // The frame the programs' group words were last uploaded (UploadGroups). The upload lands in a later frame, so a table made
-    // with new words traces nothing for two frames: hits would otherwise read the old words and shade through the general hit
-    // (stage 14b). Accumulation does not count those frames.
+    // with new words traces nothing for two frames: hits would otherwise read the old words and end in the unbound hit
+    // (stages 14b, 14c). Accumulation does not count those frames.
     uint64_t groupsUploadFrame = ~0ull;
 
     // The table for this frame. The pipeline the published lens needs compiles on a worker: until it exists the last table
@@ -135,7 +135,7 @@ struct PathTraceState {
                 selection.awaitingProxy = proxy;
             }
         }
-        // Until the proxy's hit group is in a table, rows bound to programs would shade through the general hit: no table yet,
+        // Until the proxy's hit group is in a table, rows bound to programs would end in the unbound hit: no table yet,
         // so the pass traces nothing (stage 14b). The proxy's closest hit is a store hit, in the table about 1 s after the base.
         if (selection.awaitingProxy && selection.groupWords[0] == 0u && !(table && tableHasProxy)) {
             frameTable = nullptr;
@@ -184,13 +184,14 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
         { rhi::ShaderStage::RayGen, "PathTraceRayGen" },
         { rhi::ShaderStage::Miss, "PathTraceRadianceMiss" },
         { rhi::ShaderStage::Miss, "PathTraceShadowMiss" },
-        { rhi::ShaderStage::ClosestHit, "PathTraceGeneralClosestHit" },
+        { rhi::ShaderStage::ClosestHit, "PathTraceUnboundClosestHit" },
         { rhi::ShaderStage::ClosestHit, "PathTraceTerrainClosestHit" },
         { rhi::ShaderStage::AnyHit, "PathTraceRadianceAnyHit" },
         { rhi::ShaderStage::AnyHit, "PathTraceShadowAnyHit" },
     };
     state->recipe.hitGroups = {
-        { "PathTraceGeneralRadiance", "PathTraceGeneralClosestHit", "PathTraceRadianceAnyHit" },
+        // Content (general instances) shades in its program's group (PathTraceProgramGroup); a row with none ends its path.
+        { "PathTraceGeneralRadiance", "PathTraceUnboundClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceGeneralShadow", "", "PathTraceShadowAnyHit" },
         { "PathTraceTerrainRadiance", "PathTraceTerrainClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceTerrainShadow", "", "PathTraceShadowAnyHit" },
