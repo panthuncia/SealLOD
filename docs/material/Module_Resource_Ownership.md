@@ -1,0 +1,209 @@
+# Module resource ownership: who makes a module's buffers, and how they are resized
+
+Written 2026-12-11 for owner decision R2 of the [module boundary survey](Module_Boundary_Survey.md) §6. Status: proposal;
+the recommendation (§5) waits for the owner (plan OD21). The plan stages that carry it out are OP6b.1 and OP6b.3 in
+[Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md) §11.1.
+
+The owner's goals, in order:
+
+1. **A simple application interface.** An app that does not care how a module's buffers are made should not have to make
+   them, name them or resize them.
+2. **No lost flexibility.** An app that does care keeps control over how and when a resource is replaced or resized, per
+   resource.
+3. Consistent with the renderer's state model: GPU-side changes (resizes, refills, uploads) are published revisions in the
+   asynchronous dependency graph, not main-thread hooks at the frame boundary
+   ([renderer-state-ownership.md](../../OpenRenderGraph/docs/renderer-state-ownership.md), "Migration invariants").
+
+## 1. What exists
+
+### 1.1 ORG's module system
+
+- **Extensions** (`OpenRenderGraph/include/Render/RenderGraph/RenderGraphExtension.h`). `GraphHost::AddExtension(id, factory,
+  epochs, bindings)` makes a new extension instance from the factory at every graph build, once per graph, "so they may size
+  resources from current host state". An extension may also be an `IResourceProvider` (`ProvideResource`,
+  `ProvideResolver`), so the graph can ask it for the resources it names.
+- **Module bindings** (`ModuleBindings.h`, [module-bindings.md](../../OpenRenderGraph/docs/module-bindings.md)). A
+  `ModuleManifest` declares `imports` (with required flag and shape), anchors and epochs. `ModuleBindings` maps logical
+  names to host names, in strict mode with an `ownedPrefix` for module-owned names. Lookups *and registrations* by the
+  extension translate through the bindings. Shader slot names stay logical (`ShaderSlotAliases`). The manifest has no
+  `exports`: nothing declares which resources a module makes.
+- **The facade** (`ORGModuleServices/include/ORGModuleServices/Facade/`). A `facade::Module` is one object that serves every
+  extension instance its factory makes ("Setup, AddPasses and Teardown run once per graph"). `OwnedResource::CreateBuffer`
+  and `CreateTexture` make module resources in `Setup`. The module object outlives graph builds, so it can keep state
+  across them; nothing in it covers resources whose size changes while graphs run.
+- **Host frames** (`Modules/HostFrame.h`): a module's per-frame values travel in the frame's host data.
+
+### 1.2 How the existing modules own resources
+
+| Module | Frame-sized | Kept across builds | Content-sized, changing while frames run |
+|---|---|---|---|
+| Transparency (AVBOIT) | `OitAvboitExtension` makes its targets per build from the render size read once; a resize is a new graph. | `OitAvboitPersistentState` (the adaptive fit), held by the host in `ProducerPersistentState::oitAvboit` (`BasicRenderer/include/BasicRenderer/Extensions/ProducerPersistentState.h`) and handed to each new instance. | None. |
+| CLod | Per build, inside the extension. | `CLodStreamingSystem` in `ProducerPersistentState::clodStreaming`. | The residency bitset: streaming fills a new buffer, then hands it to `ICLodResidencyPublisher::PublishStorage(capacity, buffer)`; frames bind through `ICLodNonResidentBitsBinding::Resolver()` (`CLod/Runtime/CLodPublishedState.h`). "A storage never grows in place." The host implements both interfaces over its state graph. |
+| Terrain | — | `terrain::Persistent` in `ProducerPersistentState::terrain`, dropped on device loss by `InvalidateTerrainRvt()`. | Through BasicRenderer's terrain artifacts. |
+| VSM | — | `ProducerPersistentState::directionalVsm`, `virtualShadowInvalidations`. | — |
+| Materials | Surface targets: the module describes them (`surface::CreateTargets`), the host registers them. | Lookup tables: the host makes them (`SlabLookupResources.cpp`). | Everything else, made by the host by name: 10 classification buffers twice, record pool and cursor, 14 program buffers. |
+
+`ProducerPersistentState` is a host struct with one typed field per module. Every module with state that outlives a build
+adds a field, and the host must know the module's type.
+
+### 1.3 How resizes and replacements flow today
+
+- **The published path.** BasicRenderer's material tables are `PublishedMaterialState{baseTable, coverageTable}`
+  (`src/Integrations/Materials/Store/MaterialStateArtifacts.h`), built as published buffer versions by the state graph and
+  bound through `PublishedStateResourceResolver` with a `PublishedResourceKey` (`MaterialManager.cpp:387-400`). A frame
+  binds the version its accepted publication selected. Growth is a new version (`VersionedBufferBuild.h`: Patch or
+  Replace, `gpuWritten` growth copies, suspension when the backing pool is exhausted), registered by
+  `RegisterVersionedBufferProducer` on the host's `async::StateGraph<Binding>` (`Async/VersionedBufferProducer.h`).
+- **The mutable path.** The program table's 14 buffers (and the classification buffers) are `DynamicStructuredBuffer`s,
+  written in place by uploads and resized through `org::IDeferredBackingResizeClient` at the frame boundary, and found by
+  frames through `MaterialManager`'s bootstrap resource map (`MaterialManager.cpp:348-378`). That is the "resource-provider
+  lookup" the state-ownership inventory lists as compatibility to remove for `MaterialManager`, and the frame-boundary
+  resize the owner ruled out for GPU state changes. It also breaks the plan's own §5.2 rule that rows, constant blocks and
+  spans publish as one atomic set.
+
+The state model's rule that decides the design: "The state graph builds persistent versions; the render graph schedules one
+accepted frame. Neither graph absorbs the other's lifetime domain."
+
+## 2. Lifetime classes
+
+Every module resource falls into one of four classes. The class, not the module, decides who makes it and how it changes.
+
+| Class | Size set by | Changes | Lives in | Example |
+|---|---|---|---|---|
+| **Frame** | The build's inputs: render extent, settings | Only by a new graph (as AVBOIT's targets today) | The extension instance | Surface targets, the pixel list |
+| **Persistent** | Fixed, or by the module at a rebuild | Contents by the module's own passes; never resized while graphs run | Across builds: the module object (facade) or a host-held store keyed by extension id | Lookup tables, the record cursor, the AVBOIT fit |
+| **Published** | Content: programs, instances, bins, demand | New versions built off the frame thread and published; frames bind the accepted one | The host's state graph and publication catalog | Program storage, the record pool, bin-sized classification buffers |
+| **Imported** | The host | The host's business | The host | Visibility buffer, camera, CLod slabs |
+
+Anything whose size depends on content and changes while frames run is Published. That is the only class that touches
+the state graph, and the only place where resizing happens without a rebuild.
+
+## 3. Alternatives
+
+### A. Status quo: the host makes everything by name
+
+The module names its resources; every host makes, sizes, resizes and registers them. Maximum control, no new mechanism.
+Every app reimplements the same 35 resources, and BasicRenderer's implementation is the mutable path of §1.3. Fails goal 1.
+
+### B. Bespoke per module (Transparency, CLod and Terrain today)
+
+Each module makes Frame resources in its extension, asks the host to hold a typed persistent object across builds, and
+defines its own publisher interface for content-sized resources (as `ICLodResidencyPublisher`). It works and keeps the
+state model, but each module invents its own publisher, the host implements each one, and `ProducerPersistentState` grows
+a field per module. Partly fails goal 1 (per-module host work), and the app interface grows with the module count.
+
+### C. Lifetime classes in ORG, publication as a module service (recommended)
+
+Two parts, split along the state model's line between the render graph and the state graph.
+
+**C1, ORG core (render-graph domain): exports, supplied resources, kept state.**
+
+- `ModuleManifest` gains `exports`: `ModuleExport{ logical, kind, lifetime }`, each a resource the module makes. Validation
+  as for imports (`::`-segmented names, no dots, no duplicates).
+- An export is **provided by the module** unless the host supplies it. The graph registers the extension as the provider
+  of its unsupplied exports (the `IResourceProvider` path exists; this makes it declared and checked). A build that needs
+  an export nobody provides fails naming the module and the export, instead of "No resource provider registered for key".
+- `ModuleBindings` gains `supplied`: the exports the **host** provides itself, under the bound name. That is the
+  flexibility escape hatch, per resource. Renaming (`resources`) and ownership (`supplied`) are independent: an export
+  bound to a host name and not supplied is made by the module and registered under the host's name, so host passes that
+  declare the host name read the module's resource.
+- **Kept state across builds.** A facade module already keeps it in its module object. For raw extensions, `GraphHost`
+  gains a store keyed by extension id (`GraphHost::KeptState<T>(id)`, dropped with the extension or by
+  `GraphHost::DropKeptState(id)` on device loss). The `oitAvboit`, `terrain` and `directionalVsm` fields of
+  `ProducerPersistentState` become entries in it, so the host no longer names module types.
+- Frame exports are sized from the build's inputs. The facade's `ModuleSetup` gains the build's render extent, so a module
+  sizes them without importing a host setting.
+
+**C2, ORGModuleServices (state-graph domain): a publication service.**
+
+- `IModulePublicationService` (queried like the other module services): a module registers a **buffer family** (name,
+  stride, growth policy, `gpuWritten`, backing pool hint) and gets a handle; posts **intents** to it (a patch of writes or a
+  replacement image, the existing `VersionedBufferBuildInput`); and gets a **resolver** to provide for its export. Families
+  may be grouped so that several publish as one atomic set (program rows, constants and spans; plan §5.2).
+- The host implements the service over its state graph. In BasicRenderer: one generic artifact kind for module buffers,
+  keyed by family in the artifact address (the binding's `ArtifactKind` enum is fixed at compile time, so modules cannot add
+  kinds), built by `RegisterVersionedBufferProducer`, published into the catalog, bound through
+  `PublishedStateResourceResolver`. Frames bind the version their accepted publication selected; retired versions return
+  their backings when their frames complete.
+- `DefaultModuleHost` gets an implementation over ORGModuleServices' own `async::StateGraph`, so a small host or a test has
+  the same semantics with no work of its own.
+- Readbacks that drive growth (record-cursor demand, footprints, pixel counts) stay on the readback service; the module turns
+  them into intents.
+
+What this keeps of the app's control:
+
+| Control | How |
+|---|---|
+| Who makes a resource | Per export: module by default, host when listed in `supplied`. |
+| How it grows | The module's growth policy by default; the host's service may impose its pools, budgets and growth policy per family. |
+| When a change takes effect | The module posts when content changes; the host's graph schedules, admits and publishes; a frame never sees a version it did not accept. A host can hold publication (budget, loading screen) without the module knowing. |
+| Patch or replace, copy on growth | Per intent and per family (`gpuWritten`), as `VersionedBufferBuild` already does. |
+| What a frame-sized resource costs | Frame exports are ordinary graph resources: aliasing and transient placement apply. |
+
+What the app writes, for Materials after OP6b:
+
+```cpp
+auto materials = materials::Module::Create(moduleHost, { .shaderRoot = ..., .generatedRoot = ...,
+    .classifications = { "Main", "RayHits" } });
+graphHost.AddExtension("Materials", materials->ExtensionFactory(), {}, hostBindings); // hostBindings optional
+```
+
+plus its HLSL host files. BasicRenderer's `hostBindings` maps the surface exports to its `Builtin::Surface::*` names and
+supplies nothing. A minimal app passes no bindings and reads `Materials::Surface::*`.
+
+### C'. The same, in the facade only
+
+Exports and kept state in `facade::ManifestBuilder` and `facade::Module` only, with no change to ORG's manifest or
+`GraphHost`. Less ORG work, but raw extensions (CLod, Transparency, Terrain) cannot use it, and the build-time check of
+exports would live outside the graph that resolves them. The publication service (C2) is the same in both.
+
+### D. Module-internal mutable buffers with deferred resize (rejected)
+
+The module keeps `DynamicStructuredBuffer`s and resizes them through `IDeferredBackingResizeClient`, as BasicRenderer does
+on its behalf today. Simple, but it is the frame-boundary path the owner ruled out, it lets a producer change resources
+after frame acceptance, and the program storage cannot publish atomically.
+
+## 4. Materials resources by class
+
+| Resource | Today | Class | Notes |
+|---|---|---|---|
+| Surface targets (11) | Described by the module, registered by the host | Frame | Exports; BasicRenderer binds `Builtin::Surface::*`. The `sarp.surface.*` names leave the module (R3): SARP's names are a host binding. |
+| Lookup tables (4) | Host, `SlabLookupResources.cpp` | Persistent | Made once with their contents. |
+| Record cursor | Host (program table) | Persistent | One word, reset by the module's passes. |
+| Render-sized classification buffers (pixel list) | Host, `MaterialManager.cpp:348-371` | Frame | Per classification instance. |
+| Bin-sized classification buffers (pixel counts, offsets, write cursors, record bases, block sums, commands) | Host, mutable | Published | `gpuWritten`, replaced without copy when the bin capacity grows. One set per classification instance the host names (`Main`, `RayHits`), replacing the `ReflectionHits::` copies. |
+| `BinRecordWords` | Host, mutable | Published | CPU-written per bin. |
+| Record pool | Host, mutable, grown from the cursor readback | Published | Replaced without copy (records are rewritten every frame). |
+| Program rows, constant blocks, spans | Host, mutable | Published, one group | Atomic per plan §5.2. |
+| Dynamic offsets and records, instance records | Host, mutable | Published | The per-frame and per-instance slot classes (plan §16 item 5). |
+| Footprints | Host, mutable | Published | `gpuWritten`, sized by instance rows. |
+| Row records (`Bindings`, `ProxyRows`, `RayHitBins`, `Displacement`, `ForwardBuckets`), `BucketFlags` | Host, mutable, under `Materials::Programs::` | Host's, Published | Merged into one row-record table under a host name, published with `PublishedMaterialState` beside the base and coverage tables. |
+| `OldPathCounters` | Host | — | Deleted in OP7 (S4). |
+| Tile classification (`TileArgs`, `TileList`, `PixelList`) | Host, module names | Host's | Names move to the host (S3). |
+
+After OP6b.3, BasicRenderer makes no resource under a `Materials::` name and no materials buffer is an
+`IDeferredBackingResizeClient`.
+
+## 5. Recommendation
+
+**C**, with exports, `supplied` and kept state in ORG core (C1) and the publication service in ORGModuleServices (C2).
+
+- It meets goal 1: a module with no host bindings provides everything it exports; the app adds one extension.
+- It meets goal 2 per resource: `supplied` hands any export back to the host, and the host's publication service keeps
+  control of when and how content-sized resources change.
+- It is the state model, generalised: Frame and Persistent stay in the render graph's domain, Published in the state
+  graph's. No module touches a frame-boundary resize hook.
+- It retires two bespoke mechanisms over time: `ProducerPersistentState`'s typed fields, and per-module publishers such as
+  `ICLodResidencyPublisher` (CLod may move later; the plan does not require it).
+
+Order: C1 and C2 with tests in ORG and ORGModuleServices; Transparency's kept state as the first real user (small, already
+clean); then Materials (OP6b.3).
+
+## 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| One generic artifact kind for all module families makes BasicRenderer's graph traces and policies coarser | Families carry names into traces; per-family policy (`ArtifactKindPolicy`) set at registration. |
+| Kept state shared by the graphs of several epochs | A module declares which epochs use an export (`epochsUsed`); kept resources written by one epoch's passes only. |
+| A version per bin-capacity change adds a frame of latency before new bins can be used | Capacity grows ahead of demand (the growth policy), as the record pool already does. |
+| Exports change what a build checks, and old hosts registered some of these names themselves | Duplicate registration of an export that is not `supplied` fails the build with both owners named, so a missed host registration is found at once. |
