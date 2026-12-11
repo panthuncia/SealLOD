@@ -1,5 +1,6 @@
 #include <BasicRenderer/Assets/Import/USDGeometryExtractor.h>
 #include <BasicRenderer/Assets/Import/USDMaterialCache.h>
+#include <BasicRenderer/Assets/Material.h>
 
 #include <cstring>
 #include <cmath>
@@ -1771,6 +1772,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		// groups carry the joint/weight payload chosen by this build.
 		cacheIdentity.sourceIdentifier += kSkinningPayloadAbiSuffix;
 	}
+	cacheIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 	if (options.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None) {
 		cacheIdentity.sourceIdentifier += "#object_surface_sampling=" +
 			std::to_string(static_cast<std::uint32_t>(options.objectSurfaceSamplingMode));
@@ -2356,6 +2358,7 @@ std::optional<CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAssemblyIdentit
 	identity.subsetName = kAssetAssemblySubsetName;
 	identity.sourceIdentifier += kAssetAssemblyAbiSuffix;
 	identity.sourceIdentifier += kSkinningPayloadAbiSuffix;
+	identity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 	return identity;
 }
 
@@ -2499,6 +2502,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 		assemblyIdentity.primPath = defaultPrim ? defaultPrim.GetPath().GetString() + "/__CLodAssembly" : "/__CLodAssembly";
 		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=9#authored_up_axis_baked=1#assembly_double_sided_coverage=1#assembly_scaled_coverage_rays=1#weighted_voxel_coverage=1#hierarchical_voxel_sggx=2";
 		assemblyIdentity.sourceIdentifier += identitySuffix;
+		assemblyIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 
 		ClusterLODPrebuiltData savedPrebuiltData;
 		if (CLodCacheLoader::SavePrebuiltLocked(

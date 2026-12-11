@@ -79,6 +79,13 @@ inline bool TestReyesAnyHeight() {
     return on;
 }
 
+// The switch changes what an import resolves, and the CLod cache stores the resolved materials (a hit never opens the source).
+// So it is part of the USD cache identities: otherwise a launch with the switch reuses an entry written without it, and the
+// material has no atlas and does not displace.
+inline const char* TestReyesAnyHeightIdentitySuffix() {
+    return TestReyesAnyHeight() ? "#test_reyes_any_height=1" : "";
+}
+
 inline bool SupportsObjectReyesGeometricDisplacement(const MaterialDescription& d) {
     const bool hasBakedAtlasHeight =
         d.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight &&
