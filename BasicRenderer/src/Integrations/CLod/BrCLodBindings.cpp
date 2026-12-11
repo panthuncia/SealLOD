@@ -170,6 +170,7 @@ namespace br::render {
 		}));
 		// The host's mesh and material rows, and what sampling the terrain module (Plugins/Terrain) reads and writes: its frame,
 		// material rows and runtime virtual texture, from the module itself (terrain::SamplingInterfaceResources).
+		// The RVT's entries are optional, so a graph with the terrain RVT off builds its Reyes passes without them.
 		{
 			ShaderInterface terrainDisplacement = MakeInterface(clod::kShaderInterfaceMaterialDisplacementTerrain,
 				"CLodHost/clod_material_displacement.hlsli", {
